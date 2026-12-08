@@ -34,6 +34,8 @@ export interface SlackApi {
   postMessage(input: { token: string; channelId: string; text: string; threadTs?: string; blocks?: SlackBlock[]; signal?: AbortSignal }): Promise<{ ts: string }>;
   /** Spec 2795 R-S4: edit the progress checklist or an approval prompt in place (`chat.update`). */
   updateMessage?(input: { token: string; channelId: string; ts: string; text: string; blocks?: SlackBlock[]; signal?: AbortSignal }): Promise<void>;
+  /** R-S10: channels the bot is a member of (`users.conversations`, one page). */
+  listBotChannels?(input: { token: string; cursor?: string; signal?: AbortSignal }): Promise<{ channels: Array<{ id: string; name: string; isPrivate: boolean; isExtShared: boolean }>; nextCursor: string | null }>;
   /** R-S5: "Only <name> can approve this." to the person who clicked. */
   postEphemeral?(input: { token: string; channelId: string; userId: string; text: string; threadTs?: string; signal?: AbortSignal }): Promise<void>;
   replies(input: { token: string; channelId: string; ts: string; cursor?: string; signal?: AbortSignal }): Promise<SlackMessagePage>;

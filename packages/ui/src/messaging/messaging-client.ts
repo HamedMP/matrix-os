@@ -1,5 +1,6 @@
+import type { z } from "zod/v4";
 import {
-  RabbitConnectionStatusSchema, RabbitLinkStartSchema, type RabbitChannel, SlackRouteSettingsSchema, SlackWorkspaceListSchema,
+  RabbitConnectionStatusSchema, RabbitLinkStartSchema, SlackChannelPageSchema, type RabbitChannel, SlackRouteSettingsSchema, SlackWorkspaceListSchema,
   type RabbitConnectionStatus, type RabbitLinkStart, type SlackRouteSettings, type SlackRouteSettingsUpdate, type SlackWorkspaceSummary,
 } from "@matrix-os/contracts";
 
@@ -31,6 +32,15 @@ export interface MessagingClient {
     routes: {
       get(teamId: string): Promise<SlackRouteSettings>;
       update(teamId: string, input: SlackRouteSettingsUpdate): Promise<SlackRoutesUpdateResult>;
+    };
+    channels: {
+      list(teamId: string, cursor?: string | null): Promise<z.infer<typeof SlackChannelPageSchema>>;
+      /** 409 → "conflict": another admin changed this channel first (R-X2). */
+      setRoute(teamId: string, channelId: string, input: { route: "org_agent" | "disabled" | "unbound"; baseRevision: number }): Promise<"ok" | "conflict">;
+    };
+    grants: {
+      set(teamId: string, channelId: string, grantId: string, access: "read" | "write"): Promise<void>;
+      remove(teamId: string, channelId: string, grantId: string): Promise<void>;
     };
   };
   rabbit: {
@@ -75,8 +85,33 @@ export function createMessagingClient(transport: MessagingTransport): MessagingC
           }
         },
       },
+      channels: {
+        async list(teamId, cursor) {
+          const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
+          return SlackChannelPageSchema.parse(await transport.get(teamPath(teamId, `/channels${query}`)));
+        },
+        async setRoute(teamId, channelId, input) {
+          try { await transport.put(teamPath(teamId, `/channels/${channelPath(channelId)}/route`), { ...input, whoCanAsk: "members" }); return "ok"; }
+          catch (error: unknown) {
+            if (error instanceof MessagingRequestError && error.status === 409) return "conflict";
+            throw error;
+          }
+        },
+      },
+      grants: {
+        async set(teamId, channelId, grantId, access) { await transport.put(teamPath(teamId, `/channels/${channelPath(channelId)}/grants/${grantPath(grantId)}`), { access }); },
+        async remove(teamId, channelId, grantId) { await transport.delete(teamPath(teamId, `/channels/${channelPath(channelId)}/grants/${grantPath(grantId)}`)); },
+      },
     },
   };
+}
+function channelPath(channelId: string): string {
+  if (!/^[CG][A-Z0-9]{2,63}$/.test(channelId)) throw new MessagingRequestError(422);
+  return channelId;
+}
+function grantPath(grantId: string): string {
+  if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(grantId)) throw new MessagingRequestError(422);
+  return grantId;
 }
 
 /** A fetch transport for the Web surfaces (the platform is same-origin through the front door). */

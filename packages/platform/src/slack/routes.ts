@@ -17,6 +17,7 @@ import type { MessagingFeatureGate } from "../messaging-rabbit/feature-gate.js";
 import type { SlackRouteSettingsRepository, SlackMessagingV2Database } from "./route-settings.js";
 import { slackReplayEventId, type SlackReplayStore } from "./replay.js";
 import { createSlackSettingsRoutes } from "./settings-routes.js";
+import { createSlackChannelRoutes } from "./channel-routes.js";
 import type { Kysely } from "kysely";
 import { createSlackProgressRoutes, type SlackProgressDatabase } from "./progress-routes.js";
 import { createSlackInteractionRoutes, type SlackDecisionRelay } from "./interaction-routes.js";
@@ -214,7 +215,10 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
       return true;
     }
     const binding = inbound.kind === "mention" ? await options.repository.getChannelBinding(appId, teamId, inbound.channelId) : null;
-    const route: SlackRoute = inbound.kind === "direct_message" ? "dm" : binding?.approvedOutput && binding.organizationId === activeInstallation.organizationId ? "bound" : "unbound";
+    // R-S10: an admin-disabled channel never runs, even with a project binding.
+    const channelRoute = inbound.kind === "mention" ? await messaging.routeSettings.channelRoute(appId, teamId, inbound.channelId) : null;
+    const route: SlackRoute = inbound.kind === "direct_message" ? "dm"
+      : channelRoute?.route !== "disabled" && binding?.approvedOutput && binding.organizationId === activeInstallation.organizationId ? "bound" : "unbound";
     // Routes 3 and 4 have no runtime yet (B4/B5): they answer with the fixed notice even when switched on.
     if ((route === "dm" || route === "bound") && settings.routes[route]) return false;
     if (await messaging.routeSettings.claimNotice(appId, teamId, `route:${route}:${inbound.channelId}`)) {
@@ -363,6 +367,7 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
   app.route("/", createSlackReactionRoutes(options));
   app.route("/", createSlackContextRoutes(options));
   app.route("/", createSlackLinkPage(options));
+  if (options.messaging) app.route("/", createSlackChannelRoutes({ ...options, routeSettings: options.messaging.routeSettings, gate: options.messaging.gate }));
   if (options.messaging) app.route("/", createSlackSettingsRoutes({ appId: options.config.appId, routeSettings: options.messaging.routeSettings,
     gate: options.messaging.gate, resolveActor: options.resolveActor, requireOrgAdmin: options.requireOrgAdmin, isCurrentMember: options.isCurrentMember, now }));
   const progressDb = options.messaging?.db;

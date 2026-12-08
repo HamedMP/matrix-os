@@ -10,7 +10,12 @@ export interface SlackMessagingV2Database {
     kind: "mention" | "direct_message"; text_cipher: string; key_id: string; reason: "unlinked" | "at_cap"; expires_at: Date | string; created_at: Date | string };
   slack_installations: { app_id: string; team_id: string; organization_id: string; installed_by: string; state: "active" | "revoked"; updated_at: Date | string };
   slack_employee_links: { app_id: string; team_id: string; slack_user_id: string; actor_id: string; organization_id: string; created_at: Date | string };
+  slack_channel_routes: { app_id: string; team_id: string; channel_id: string; route: "org_agent" | "disabled"; who_can_ask: "members" | "group"; group_id: string | null;
+    revision: number; updated_by: string; updated_at: Date | string };
+  slack_channel_grants: { app_id: string; team_id: string; channel_id: string; grant_id: string; access: "read" | "write"; granted_by: string; created_at: Date | string };
+  slack_channel_bindings: { app_id: string; team_id: string; channel_id: string; scope_id: string; approved_output: boolean };
 }
+export const SLACK_GRANTS_PER_CHANNEL = 20;
 
 export interface SlackRouteState {
   routes: Record<SlackRoute, boolean>;
@@ -87,6 +92,57 @@ export class SlackRouteSettingsRepository {
     return Number(row.count);
   }
 
+  async channelRoutes(appId: string, teamId: string, channelIds: string[]) {
+    if (!channelIds.length) return { routes: new Map<string, SlackMessagingV2Database["slack_channel_routes"]>(), grants: new Map<string, Array<{ grantId: string; access: "read" | "write" }>>(), bound: new Set<string>() };
+    const [routes, grants, bindings] = await Promise.all([
+      this.db.selectFrom("slack_channel_routes").selectAll().where("app_id", "=", appId).where("team_id", "=", teamId).where("channel_id", "in", channelIds).execute(),
+      this.db.selectFrom("slack_channel_grants").select(["channel_id", "grant_id", "access"]).where("app_id", "=", appId).where("team_id", "=", teamId)
+        .where("channel_id", "in", channelIds).orderBy("grant_id").execute(),
+      this.db.selectFrom("slack_channel_bindings").select("channel_id").where("app_id", "=", appId).where("team_id", "=", teamId)
+        .where("channel_id", "in", channelIds).where("approved_output", "=", true).execute(),
+    ]);
+    const grantMap = new Map<string, Array<{ grantId: string; access: "read" | "write" }>>();
+    for (const row of grants) grantMap.set(row.channel_id, [...(grantMap.get(row.channel_id) ?? []), { grantId: row.grant_id, access: row.access }]);
+    return { routes: new Map(routes.map((row) => [row.channel_id, row])), grants: grantMap, bound: new Set(bindings.map((row) => row.channel_id)) };
+  }
+
+  async channelRoute(appId: string, teamId: string, channelId: string) {
+    return this.db.selectFrom("slack_channel_routes").selectAll().where("app_id", "=", appId).where("team_id", "=", teamId).where("channel_id", "=", channelId).executeTakeFirst() ?? null;
+  }
+
+  /** R-X2: revision-checked in the write. `unbound` removes the row (only at its current revision). */
+  async setChannelRoute(appId: string, teamId: string, channelId: string, input: { route: "org_agent" | "disabled" | "unbound"; baseRevision: number }, actorId: string):
+    Promise<"ok" | "conflict"> {
+    const at = this.now();
+    if (input.route === "unbound") {
+      const removed = await this.db.deleteFrom("slack_channel_routes").where("app_id", "=", appId).where("team_id", "=", teamId).where("channel_id", "=", channelId)
+        .where("revision", "=", input.baseRevision).returning("channel_id").executeTakeFirst();
+      return removed || input.baseRevision === 0 ? "ok" : "conflict";
+    }
+    const written = input.baseRevision === 0
+      ? await this.db.insertInto("slack_channel_routes").values({ app_id: appId, team_id: teamId, channel_id: channelId, route: input.route, who_can_ask: "members",
+        group_id: null, revision: 1, updated_by: actorId, updated_at: at }).onConflict((oc) => oc.columns(["app_id", "team_id", "channel_id"]).doNothing()).returning("revision").executeTakeFirst()
+      : await this.db.updateTable("slack_channel_routes").set({ route: input.route, updated_by: actorId, updated_at: at, revision: sql<number>`revision + 1` })
+        .where("app_id", "=", appId).where("team_id", "=", teamId).where("channel_id", "=", channelId).where("revision", "=", input.baseRevision).returning("revision").executeTakeFirst();
+    return written ? "ok" : "conflict";
+  }
+
+  async setGrant(appId: string, teamId: string, channelId: string, grantId: string, access: "read" | "write", actorId: string): Promise<"ok" | "capacity"> {
+    return this.db.transaction().execute(async (trx) => {
+      await sql`SELECT pg_advisory_xact_lock(hashtext(${`slack-grants:${appId}:${teamId}:${channelId}`}))`.execute(trx);
+      const count = await trx.selectFrom("slack_channel_grants").select(sql<string>`count(*)::text`.as("count")).where("app_id", "=", appId).where("team_id", "=", teamId)
+        .where("channel_id", "=", channelId).where("grant_id", "!=", grantId).executeTakeFirstOrThrow();
+      if (Number(count.count) >= SLACK_GRANTS_PER_CHANNEL) return "capacity";
+      await trx.insertInto("slack_channel_grants").values({ app_id: appId, team_id: teamId, channel_id: channelId, grant_id: grantId, access, granted_by: actorId, created_at: this.now() })
+        .onConflict((oc) => oc.columns(["app_id", "team_id", "channel_id", "grant_id"]).doUpdateSet({ access, granted_by: actorId })).execute();
+      return "ok";
+    });
+  }
+
+  async removeGrant(appId: string, teamId: string, channelId: string, grantId: string): Promise<void> {
+    await this.db.deleteFrom("slack_channel_grants").where("app_id", "=", appId).where("team_id", "=", teamId).where("channel_id", "=", channelId).where("grant_id", "=", grantId).execute();
+  }
+
   /** Uninstall or account deletion: drop settings, notices and held messages for the workspace. */
   /** Pass `inTransaction` to purge inside the revocation's own transaction (one atomic removal). */
   async purgeWorkspace(appId: string, teamId: string, inTransaction?: Transaction<SlackMessagingV2Database>): Promise<void> {
@@ -94,6 +150,8 @@ export class SlackRouteSettingsRepository {
       await trx.deleteFrom("slack_pending_replays").where("app_id", "=", appId).where("team_id", "=", teamId).execute();
       await trx.deleteFrom("slack_route_notices").where("app_id", "=", appId).where("team_id", "=", teamId).execute();
       await trx.deleteFrom("slack_route_settings").where("app_id", "=", appId).where("team_id", "=", teamId).execute();
+      await trx.deleteFrom("slack_channel_routes").where("app_id", "=", appId).where("team_id", "=", teamId).execute();
+      await trx.deleteFrom("slack_channel_grants").where("app_id", "=", appId).where("team_id", "=", teamId).execute();
       await sql`DELETE FROM slack_progress_messages WHERE app_id = ${appId} AND team_id = ${teamId}`.execute(trx);
       await sql`DELETE FROM slack_interaction_prompts WHERE app_id = ${appId} AND team_id = ${teamId}`.execute(trx);
     };
