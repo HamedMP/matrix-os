@@ -19,6 +19,8 @@ export interface MailUi {
   ownAddresses: readonly string[];
   /** Keys being dragged right now; `dragover` cannot read the payload. */
   dragKeys: MutableRefObject<ThreadKey[]>;
+  /** Opens the Mail agent with the open conversation pinned as context (spec 2788 MAIL-6). */
+  askAbout?: (label: string) => void;
   /** Leaves the Mail home for a list (spec 2788 MAIL-7); absent when the home is off. */
   leaveHome?: () => void;
   /** Shows a short message. */

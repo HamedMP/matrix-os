@@ -7,7 +7,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { triage, triageSentence, bucketOf } from "../../../../home/apps/mail/src/ui/home/triage-buckets";
-import { GMAIL, summary } from "../model/fixtures";
+import { GMAIL, message, summary, thread } from "../model/fixtures";
 import { NOW, renderWorkspace } from "../ui/harness";
 
 afterEach(() => cleanup());
@@ -76,6 +76,25 @@ describe("Mail Ask a rabbit", () => {
       fireEvent.click(within(box).getByRole("button", { name: /Who am I waiting on\?/ }));
       await waitFor(() => expect(prompts.some((prompt) => prompt.includes("Who am I waiting on?"))).toBe(true));
       expect(screen.getByRole("complementary", { name: "Mail agent" })).toBeTruthy();
+    } finally {
+      delete (window as unknown as { MatrixOS?: unknown }).MatrixOS;
+    }
+  });
+});
+
+describe("Mail Ask about this (MAIL-6)", () => {
+  // Fault: the conversation is not pinned, so the agent answers without knowing what the owner means.
+  it("pins the open conversation in the Mail agent", async () => {
+    (window as unknown as { MatrixOS: unknown }).MatrixOS = { ai: { generate: async () => ({ text: "ok" }) } };
+    try {
+      await renderWorkspace(threads, (provider) => {
+        provider.threads.t1 = thread("t1", [message("m1", { subject: "Invoice overdue" })], { subject: "Invoice overdue" });
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Home" }));
+      fireEvent.click(screen.getByRole("button", { name: /Invoice overdue/ }));
+      fireEvent.click(await screen.findByRole("button", { name: /Ask about this/ }, { timeout: 10_000 }));
+      expect(await screen.findByRole("button", { name: "Remove Ask about ‘Invoice overdue’" }, { timeout: 10_000 })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "What do they need from me?" })).toBeTruthy();
     } finally {
       delete (window as unknown as { MatrixOS?: unknown }).MatrixOS;
     }

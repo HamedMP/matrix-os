@@ -9,7 +9,7 @@
  * the owner's click; bulk drafts send only through ConfirmSend.
  */
 import { useMemo, useState } from "react";
-import { AgentPanel, type AgentResult } from "../../../../_shared/office-ui";
+import { AgentPanel, type AgentResult, AskContextChip } from "../../../../_shared/office-ui";
 import type { MailAgent, MailAgentState, PanelItem } from "../../agent/controller";
 import type { DraftProposal } from "../../agent/proposals";
 import type { MailState, MailStore } from "../../model";
@@ -28,6 +28,9 @@ export interface MailAgentPanelProps {
   /** Rows handed in from a sheet range; opens the bulk dialog with them. */
   bulkRows?: readonly (readonly unknown[])[] | null;
   onBulkRowsConsumed?: () => void;
+  /** The conversation pinned by "Ask about this" (spec 2788 MAIL-6). */
+  askContext?: string | null;
+  onClearAskContext?: () => void;
 }
 
 const EMPTY_STATE: MailAgentState = { busy: false, task: null, messages: [], status: [], items: [], error: null };
@@ -90,7 +93,7 @@ function resultFor(
   }
 }
 
-export function MailAgentPanel({ agent, store, onClose, onShowComposer, bulkRows, onBulkRowsConsumed }: MailAgentPanelProps) {
+export function MailAgentPanel({ agent, store, onClose, onShowComposer, bulkRows, onBulkRowsConsumed, askContext = null, onClearAskContext }: MailAgentPanelProps) {
   const state = useExternal(agent, (a) => (a as MailAgent).getState(), EMPTY_STATE);
   const proposals = useExternal(agent?.context.proposals, (p) => (p as { list(): readonly DraftProposal[] }).list(), NO_PROPOSALS);
   const mail = useExternal(store, (s) => (s as MailStore).getSnapshot(), store.getSnapshot()) as MailState;
@@ -142,6 +145,11 @@ export function MailAgentPanel({ agent, store, onClose, onShowComposer, bulkRows
           <button type="button" className="oui-button oui-button--ghost" onClick={agent.clearError}>Dismiss</button>
         </div>
       )}
+      {askContext && (
+        <div className="mail-agent__context">
+          <AskContextChip label={askContext} onRemove={() => onClearAskContext?.()} />
+        </div>
+      )}
       <AgentPanel
         className="mail-agent__panel"
         title="Mail assistant"
@@ -153,7 +161,9 @@ export function MailAgentPanel({ agent, store, onClose, onShowComposer, bulkRows
         onClose={onClose}
         onSubmit={(text) => afterDraft(agent.ask(text))}
         placeholder={hasThread ? "Reply, summarise, or ask about your mail…" : "Find a conversation or describe a new email…"}
-        suggestions={hasThread
+        suggestions={askContext && hasThread
+          ? ["Summarise this thread", "What do they need from me?", "Draft a reply"]
+          : hasThread
           ? ["Reply yes and ask for the agenda", "Summarise this thread"]
           : ["Find the document they pushed back on last month", "Write to a contact asking for a call next week"]}
         emptyHint={<p>Drafts the assistant writes open in the composer for your review. Nothing is sent without your click.</p>}

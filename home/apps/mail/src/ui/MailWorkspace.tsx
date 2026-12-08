@@ -66,6 +66,7 @@ export function MailWorkspace({ store, entries, bridge = hostBridge(), now = def
   const [helpOpen, setHelpOpen] = useState(false);
   // The Mail home (H.3) is the first rail entry; any list in the rail leaves it.
   const [homeOpen, setHomeOpen] = useState(false);
+  const [askContext, setAskContext] = useState<string | null>(null);
   const [agentOpen, setAgentOpen] = useState(false);
   const [layout, setLayout] = useState<MailLayout>(DEFAULT_LAYOUT);
   const [layoutStore] = useState(() => createLayoutStore(bridge));
@@ -97,6 +98,10 @@ export function MailWorkspace({ store, entries, bridge = hostBridge(), now = def
     ownAddresses: entries.map((entry) => entry.account.address.toLowerCase()),
     dragKeys,
     leaveHome: () => setHomeOpen(false),
+    askAbout: (label: string) => {
+      setAskContext(label);
+      setAgentOpen(true);
+    },
     notify: (title, tone = "info", action) => {
       toast.show({ title, tone, action });
     },
@@ -176,7 +181,7 @@ export function MailWorkspace({ store, entries, bridge = hostBridge(), now = def
         banner={banner}
         rightPanel={agentOpen ? (
           <div className="mail-agent-dock" data-mail-keys="off" onKeyDown={onAgentKeyDown}>
-            <MailAgentPanelSlot agent={agent} store={store} state={state} entries={entries} onClose={closeAgent} />
+            <MailAgentPanelSlot agent={agent} store={store} state={state} entries={entries} onClose={closeAgent} askContext={askContext} onClearAskContext={() => setAskContext(null)} />
           </div>
         ) : undefined}
         rightPanelLabel="Mail agent"

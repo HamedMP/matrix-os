@@ -39,6 +39,9 @@ export interface MailAgentPanelSlotProps {
   onClose: () => void;
   /** Called after an agent draft opens, so the composer can be shown. */
   onShowComposer?: () => void;
+  /** The conversation pinned by "Ask about this" (spec 2788 MAIL-6), shown as a context chip. */
+  askContext?: string | null;
+  onClearAskContext?: () => void;
 }
 
 type SlotModule = Record<string, unknown>;
