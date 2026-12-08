@@ -31,10 +31,10 @@ async function installApp(slug: string, dir = slug) {
   return { identity: dir, binding: (await directoryBinding(appDir))! };
 }
 
-async function seedLegacySlot() {
+async function seedLegacySlot(view = longView("")) {
   await lookup("views.state.get")!(principal, { view: "studio" }, owner);
   await sql`INSERT INTO os_view_slots (owner_id, view_id, revision, document, enabled)
-    VALUES ('default', ${longView("")}, 7, '{"legacy":true}'::jsonb, false)`.execute(kysely);
+    VALUES ('default', ${view}, 7, '{"legacy":true}'::jsonb, false)`.execute(kysely);
 }
 const principal = { userId: "default", source: "session" } as never;
 beforeEach(async () => {
@@ -86,19 +86,45 @@ describe("views.state binding (Codex P0)", () => {
     }
   });
 
-  it("moves an unambiguous legacy slot to its canonical view with its revision and disabled state", async () => {
+  it("quarantines a truncated legacy slot after the original app is replaced", async () => {
+    const original = `${prefix}-old`;
+    await installApp(original);
     await seedLegacySlot();
-    const app = await installApp(`${prefix}-only`);
-    const view = longView("-only");
+    await rm(join(home, "apps", original), { recursive: true });
+    const replacement = await installApp(`${prefix}-new`);
+    const get = lookup("views.state.get")!;
+    expect(await get(principal, { view: longView("-new") }, replacement)).toMatchObject({
+      ok: true, result: { revision: 0, document: {} },
+    });
+    expect(await kysely.selectFrom("os_view_slots").select(["view_id", "revision"]).execute()).toEqual([
+      { view_id: `legacy:${longView("")}`, revision: 7 },
+    ]);
+  });
+
+  it("migrates an exact short legacy slug with its revision and disabled state", async () => {
+    const view = "view:short.main";
+    await seedLegacySlot(view);
+    const app = await installApp("short");
+    await installApp("short-other");
     expect(await lookup("views.state.get")!(principal, { view }, app)).toMatchObject({
       ok: true, result: { view, revision: 7, document: { legacy: true } },
     });
     expect(await lookup("views.list")!(principal, {}, owner)).toMatchObject({
       result: { items: expect.arrayContaining([expect.objectContaining({ id: view, state: "disabled" })]) },
     });
-    expect(await lookup("views.state.get")!(principal, { view: longView("") }, owner)).toMatchObject({
-      result: { revision: 0, document: {} },
-    });
+    expect(await kysely.selectFrom("os_view_slots").select("view_id").execute()).toEqual([
+      { view_id: `canonical:${view}` },
+    ]);
+  });
+
+  it("quarantines a short legacy slug without an exact declaring app", async () => {
+    const view = "view:short.main";
+    await seedLegacySlot(view);
+    await installApp("short-other");
+    const get = lookup("views.state.get")!;
+    expect(await get(principal, { view }, owner)).toMatchObject({ ok: true, result: { revision: 0, document: {} } });
+    const app = await installApp("short");
+    expect(await get(principal, { view }, app)).toMatchObject({ ok: true, result: { revision: 0, document: {} } });
   });
 
   it("quarantines ambiguous legacy state even when one app exactly matches the old ID", async () => {

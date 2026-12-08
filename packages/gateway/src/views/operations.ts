@@ -6,8 +6,8 @@ import { registerOperationHandler, type OperationCaller } from "../public-api/op
 import { registerViewListEvents } from "./events.js";
 import { listViews } from "./registry.js";
 import { resolveInstalledApp } from "../app-os/trust.js";
-import { listAppManifestCandidates } from "../app-runtime/app-index.js";
-import { declaresView, installedViewId, listInstalledViews } from "./installed.js";
+import { listUniqueAppManifests } from "../app-runtime/app-index.js";
+import { declaresView, listInstalledViews } from "./installed.js";
 import type { ViewKillListClient } from "./kill-list.js";
 import { createViewInstaller, ViewInstallError, type ViewInstallErrorCode } from "./install.js";
 import type { AppOsErrorCode } from "@matrix-os/contracts/app-os";
@@ -52,14 +52,8 @@ export function registerViewOperations(deps: { kysely: () => Kysely<any> | null;
     if (homePath) {
       await repository.migrateLegacyIds(ownerId, async () => {
         await installer?.ready();
-        const apps = await listAppManifestCandidates(join(homePath, "apps"));
-        return (legacyId) => {
-          const [, prefix, contribution] = INSTALLED_VIEW_ID_PATTERN.exec(legacyId)!;
-          // Count all apps before applying registry limits or deciding whether the contribution still exists.
-          const matches = apps.filter((app) => app.slug.startsWith(prefix!));
-          const app = matches.length === 1 ? matches[0] : undefined;
-          return app && declaresView(app.manifest, contribution!) ? installedViewId(app.slug, contribution!) : null;
-        };
+        const apps = await listUniqueAppManifests(join(homePath, "apps"));
+        return (slug, contribution) => apps.some((app) => app.slug === slug && declaresView(app.manifest, contribution));
       });
     }
     return repository;

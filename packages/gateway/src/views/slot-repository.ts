@@ -35,9 +35,9 @@ export class ViewSlotLimitError extends Error {
   }
 }
 
-// A legacy 32-character ID can also be the true ID of an app. Give those
-// canonical rows a distinct key so even a failed migration cannot expose the old row.
-const LEGACY_ID = /^view:[a-z0-9][a-z0-9-]{31}\.[a-z0-9-]{1,48}$/;
+// Old writers truncated slugs at 32 characters. Keep new short IDs distinct
+// from raw legacy rows so reads cannot bypass migration or quarantine.
+const LEGACY_ID = /^view:([a-z0-9][a-z0-9-]{0,31})\.([a-z0-9-]{1,48})$/;
 const CANONICAL_PREFIX = "canonical:";
 const QUARANTINE_PREFIX = "legacy:";
 const storedViewId = (id: string) => LEGACY_ID.test(id) ? CANONICAL_PREFIX + id : id;
@@ -87,17 +87,17 @@ export class ViewSlotRepository {
   }
 
   /** Move each old row once. Unclaimed or ambiguous documents stay stored under an unreachable key. */
-  async migrateLegacyIds(ownerId: string, loadMapping: () => Promise<(legacyId: string) => string | null>): Promise<void> {
+  async migrateLegacyIds(ownerId: string, loadOwnership: () => Promise<(slug: string, contribution: string) => boolean>): Promise<void> {
     const legacyRows = (db: Kysely<ViewSlotDatabase>) =>
       db.selectFrom("os_view_slots").select("view_id").where("owner_id", "=", ownerId).where(legacyRow);
     if (!await legacyRows(this.db).limit(1).executeTakeFirst()) return;
-    const resolve = await loadMapping();
+    const owns = await loadOwnership();
     await this.db.transaction().execute(async (trx) => {
       await sql`SELECT pg_advisory_xact_lock(hashtext(${`os_view_slots:${ownerId}`}))`.execute(trx);
       const rows = await legacyRows(trx).limit(MAX_VIEW_SLOTS_PER_OWNER).execute();
       for (const { view_id: id } of rows) {
-        const view = resolve(id);
-        const key = view ? storedViewId(view) : QUARANTINE_PREFIX + id;
+        const [, slug, contribution] = LEGACY_ID.exec(id)!;
+        const key = slug!.length < 32 && owns(slug!, contribution!) ? storedViewId(id) : QUARANTINE_PREFIX + id;
         const updated = await sql`
           UPDATE os_view_slots SET view_id = ${key}
           WHERE owner_id = ${ownerId} AND view_id = ${id}
