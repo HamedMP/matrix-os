@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef } from "react";
 import { webProviderSettingsIdentityKey } from "@/lib/provider-settings-identity";
 import { AgentsProvidersView, sessionProviderSettingsSnapshotCache, useProviderSettingsController, type AgentsProvidersViewProps } from "@matrix-os/ui";
 import { WebChatUsageSettings } from "./ChatUsageSettings";
@@ -11,6 +11,8 @@ import { currentAiCreditRuntimeSlot, openWebAiCreditCheckout } from "@/lib/ai-cr
 import { createWebProviderWorkflowClient, createWebMatrixAnthropicClient, loadWebAiCreditHistory, openWebProviderWorkflowAuthorization } from "@/lib/provider-workflow-transport";
 import { createBrowserSpeechClient } from "@/lib/platform-speech-client";
 import { PROVIDER_SETTINGS_CHANGED_EVENT } from "@/lib/canonical-provider-setup";
+
+const WebChatDefaults = lazy(() => import("./WebChatDefaults"));
 
 export function AgentSection({
   onOpenTerminal,
@@ -96,6 +98,8 @@ export function AgentSection({
     <div className={studioRoutes ? undefined : "px-5 py-6"} data-provider-settings-adapter="shared">
       <AgentsProvidersView
         studioRoutes={studioRoutes}
+        studioDefaults={studioRoutes && <Suspense fallback={null}><WebChatDefaults key={controller.capabilityRefreshRevision}
+          gateway={identityKey} identity={controller.identityKey} /></Suspense>}
         key={`${identityKey}:${runtimeSlot}`}
         snapshot={controller.snapshot}
         capabilityRefreshRevision={controller.capabilityRefreshRevision}

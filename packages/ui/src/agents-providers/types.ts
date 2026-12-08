@@ -54,6 +54,7 @@ export type ProviderSettingsMutationIntent =
 
 export interface AgentsProvidersViewProps {
   studioRoutes?: boolean;
+  studioDefaults?: import("react").ReactNode;
   snapshot: ProviderSettingsSnapshot;
   /** Controller discovery revision; native timestamp-only renewals leave it stable. */
   capabilityRefreshRevision?: number;

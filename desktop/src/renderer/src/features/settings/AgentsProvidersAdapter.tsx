@@ -9,7 +9,7 @@ import {
   useProviderSettingsController,
 } from "@matrix-os/ui";
 import "@matrix-os/ui/agents-providers.css";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ApiClient } from "../../lib/api";
 import { useConnection } from "../../stores/connection";
 import { CreditDiagnosticDisclosure } from "./CreditDiagnosticDisclosure";
@@ -73,8 +73,11 @@ function ProviderSettingsUnavailable({
   );
 }
 
+const DesktopChatDefaults = lazy(() => import("./DesktopChatDefaults"));
+
 function ConnectedAgentsProvidersAdapter({
   api,
+  authGeneration,
   studioRoutes,
   identityKey,
   platformHost,
@@ -82,6 +85,7 @@ function ConnectedAgentsProvidersAdapter({
   automaticCreditRefreshEnabled,
 }: {
   api: ApiClient;
+  authGeneration: number;
   studioRoutes?: boolean;
   identityKey: string;
   platformHost: string;
@@ -185,6 +189,8 @@ function ConnectedAgentsProvidersAdapter({
     <>
     <AgentsProvidersView
       studioRoutes={studioRoutes}
+      studioDefaults={studioRoutes && <Suspense fallback={null}><DesktopChatDefaults key={controller.capabilityRefreshRevision}
+        api={runtimeApi} authGeneration={authGeneration} runtimeSlot={runtimeSlot} isIdentityCurrent={isIdentityCurrent} /></Suspense>}
       snapshot={controller.snapshot}
       capabilityRefreshRevision={controller.capabilityRefreshRevision}
       selectedHarnessId={controller.selectedHarnessId}
@@ -262,6 +268,7 @@ export default function AgentsProvidersAdapter({ automaticCreditRefreshEnabled =
       studioRoutes={studioRoutes}
       key={identityKey}
       api={api}
+      authGeneration={authGeneration}
       identityKey={identityKey}
       platformHost={platformHost}
       runtimeSlot={runtimeSlot}

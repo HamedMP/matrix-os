@@ -1,0 +1,96 @@
+// @vitest-environment jsdom
+import React from "react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
+import { StudioChatDefaults } from "../../packages/ui/src/agents-providers/StudioChatDefaults";
+import { canonicalChatProviderCatalogPath } from "../../packages/ui/src/provider-projection-paths";
+import { choose, stubPointerCapture } from "./messaging/select-helper";
+import { chatDefaultsCatalog, opusDefault } from "./chat/chat-defaults-fixtures";
+
+beforeEach(stubPointerCapture);
+const empty = { revision: 3, newChat: null, projects: {} };
+
+it("saves a runnable new-chat model with the owner's revision and the composer's modes", async () => {
+  const catalog = chatDefaultsCatalog();
+  const request = vi.fn(async (path: string, method: string, body?: unknown) => {
+    if (path === canonicalChatProviderCatalogPath()) return catalog;
+    if (method === "GET") return empty;
+    expect(path).toBe("/api/chat/defaults/new-chat");
+    const selection = { ...opusDefault, options: [{ id: "effort", value: "low" }],
+      interactionMode: catalog.instances[1]!.supports.interactionModes[0],
+      permissionMode: catalog.instances[1]!.supports.permissionModes[0] };
+    expect(body).toEqual({ baseRevision: 3, selection });
+    return { ...empty, revision: 4, newChat: selection };
+  });
+  render(<StudioChatDefaults request={request} />);
+  await screen.findByRole("combobox", { name: "New chats use" });
+  await choose("New chats use", "Claude fixture · Claude Opus 5");
+  await waitFor(() => expect(screen.getByRole("combobox").textContent).toContain("Claude Opus 5"));
+  expect(request).toHaveBeenCalledTimes(3);
+});
+
+it("refreshes a stale owner revision and lets the owner retry against the updated choice", async () => {
+  let reads = 0;
+  const put = vi.fn().mockRejectedValueOnce({ httpStatus: 409, detail: "chat_conflict" }).mockResolvedValueOnce({ ...empty, revision: 8 });
+  const request = vi.fn(async (path: string, method: string, body?: unknown) => {
+    if (path === canonicalChatProviderCatalogPath()) return chatDefaultsCatalog();
+    if (method === "GET") return { ...empty, revision: ++reads === 1 ? 3 : 7, newChat: opusDefault };
+    return put(body);
+  });
+  render(<StudioChatDefaults request={request} />);
+  await screen.findByRole("combobox");
+  await choose("New chats use", "Last choice on this device");
+  await screen.findByText(/Defaults changed/);
+  await choose("New chats use", "Last choice on this device");
+  await waitFor(() => expect(put).toHaveBeenLastCalledWith({ baseRevision: 7, selection: null }));
+});
+
+it("allows a retry after the selected computer cannot load its defaults", async () => {
+  let available = false;
+  const request = vi.fn(async (path: string) => {
+    if (path === canonicalChatProviderCatalogPath()) return chatDefaultsCatalog();
+    if (!available) throw new Error("offline");
+    return empty;
+  });
+  render(<StudioChatDefaults request={request} />);
+  await screen.findByRole("button", { name: "Retry" });
+  expect(screen.queryByRole("combobox")).toBeNull();
+  available = true;
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await screen.findByRole("combobox");
+});
+
+it("keeps a retired saved model visible until the owner clears or replaces it", async () => {
+  const puts = vi.fn();
+  const request = async (path: string, method: string) => {
+    if (path === canonicalChatProviderCatalogPath()) return chatDefaultsCatalog();
+    if (method === "PUT") puts();
+    return { ...empty, newChat: { ...opusDefault, model: "retired" } };
+  };
+  render(<StudioChatDefaults request={request} />);
+  expect((await screen.findByRole("combobox")).textContent).toContain("Saved model unavailable");
+  expect(puts).not.toHaveBeenCalled();
+});
+
+it("pins and clears a named project's model independently of the owner's new-chat default", async () => {
+  const put = vi.fn();
+  const request = async (path: string, method: string, body?: unknown) => {
+    if (path === canonicalChatProviderCatalogPath()) return chatDefaultsCatalog();
+    if (path === "/api/workspace/projects") return { projects: [{ id: "proj_labs", name: "Design lab" }] };
+    if (method === "GET") return empty;
+    expect(path).toBe("/api/chat/defaults/projects/proj_labs");
+    const change = body as { baseRevision: number; selection: typeof opusDefault | null };
+    put(change);
+    return { ...empty, revision: change.baseRevision + 1,
+      projects: change.selection ? { proj_labs: { selection: change.selection, source: "setting" } } : {} };
+  };
+  render(<StudioChatDefaults request={request} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Manage project models" }));
+  await screen.findByRole("combobox", { name: "Project" });
+  await choose("Project", "Design lab");
+  await choose("Model for Design lab", "Claude fixture · Claude Opus 5");
+  await waitFor(() => expect(put).toHaveBeenLastCalledWith({ baseRevision: 3, selection: expect.objectContaining({ model: "claude-opus-5" }) }));
+  await choose("Model for Design lab", "Use project recall");
+  await waitFor(() => expect(put).toHaveBeenLastCalledWith({ baseRevision: 4, selection: null }));
+  expect(screen.getByRole("combobox", { name: "New chats use" }).textContent).toContain("Last choice");
+});

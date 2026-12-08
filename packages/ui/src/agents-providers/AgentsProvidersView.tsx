@@ -45,6 +45,7 @@ function supportedActions(snapshot: ProviderSettingsSnapshot): readonly Supporte
 export function AgentsProvidersView({
   snapshot,
   studioRoutes = false,
+  studioDefaults,
   capabilityRefreshRevision,
   selectedHarnessId,
   connectionAttempt = null,
@@ -468,6 +469,7 @@ export function AgentsProvidersView({
             {supports("add_harness") && configurationHarnessKinds.length > 0 && <span>{studioRoutes ? "Open Accounts and credit to add an agent." : "Use + Add agent above to install or connect an agent."}</span>}
           </div>
         ) : null}
+        {studioRoutes && !readOnly && studioDefaults}
         {studioRoutes && gatewayPanel}
       </div>
 
