@@ -57,6 +57,35 @@ async function drain(service: ReturnType<typeof runtime>["service"]) { for (let 
 const write = (routes: Hono, route: string, method = "POST") => routes.request(route, { method, headers: { origin: "https://app.matrix-os.com" } });
 
 describe("Telegram review fixes", () => {
+  it("only runs Telegram text provably sent after the current owner's link was confirmed", async () => {
+    const { routes, service, repository } = runtime();
+    const first = await repository.startLink(owner);
+    await repository.bindStart(first.code, "42", "hamed");
+    await repository.confirm(owner, first.linkId);
+    const delayed = update(42, "sent to the previous owner");
+    await repository.disconnect({ owner });
+
+    now += 1_400;
+    const replacementOwner = "user_replacement";
+    const replacement = await repository.startLink(replacementOwner);
+    await repository.bindStart(replacement.code, "42", "hamed");
+    const ambiguous = update(42, "sent in the confirmation second");
+    await repository.confirm(replacementOwner, replacement.linkId);
+    expect((await hook(routes, delayed)).status).toBe(200);
+    expect((await hook(routes, ambiguous)).status).toBe(200);
+    await drain(service);
+    expect(agent.start).not.toHaveBeenCalled();
+    expect(api.sendMessage.mock.calls).toEqual([["42", TELEGRAM_TEXT.unlinked], ["42", TELEGRAM_TEXT.unlinked]]);
+
+    now += 1_000;
+    await hook(routes, update(42, "sent to the current owner"));
+    await drain(service);
+    expect(agent.start).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ owner: replacementOwner, text: "sent to the current owner" }),
+      expect.any(Function), expect.any(Function),
+    );
+  });
+
   it("never runs text sent before linking, revokes in-flight work on STOP, and asks Telegram to retry when full", async () => {
     const { routes, service, repository } = runtime();
     await hook(routes, update(42, "sent before linking"));
@@ -66,6 +95,7 @@ describe("Telegram review fixes", () => {
     await drain(service);
     expect(agent.start).not.toHaveBeenCalled();
     expect(api.sendMessage).toHaveBeenLastCalledWith("42", TELEGRAM_TEXT.unlinked);
+    now += 1_000;
     await hook(routes, update(42, "real request"));
     const leased = await repository.lease();
     expect(leased).not.toBeNull();
@@ -94,6 +124,7 @@ describe("Telegram STOP and checkpoints (codex P1-8, P1-9)", () => {
   it("honours STOP while the kill switch is off: unlinks, revokes queued work, runs and sends nothing", async () => {
     const { routes, service, repository } = runtime();
     await link(repository);
+    now += 1_000;
     await hook(routes, update(42, "queued before the pause"));
     on = false;
     expect((await hook(routes, update(42, "STOP"))).status).toBe(200);
@@ -139,6 +170,7 @@ describe("Telegram STOP and checkpoints (codex P1-8, P1-9)", () => {
   it("keeps the saved admission when the owner computer fails after it was persisted, and retries with it", async () => {
     const { routes, service, repository } = runtime();
     await link(repository);
+    now += 1_000;
     const prepared = { machineId: "machine_1", chatId: "chat_0123456789abcdef", request: { clientRequestId: `req_${"a".repeat(64)}`, baseRevision: 3,
       parts: [{ type: "text", text: "Book dinner" }], selection: { instanceId: "matrix_pi", model: "model_1" }, permissionMode: "supervised", interactionMode: "default" } };
     agent.start.mockImplementationOnce(async (_input: unknown, _authorize: unknown, persist: (value: unknown) => Promise<boolean>) => {
@@ -177,6 +209,7 @@ describe("Telegram rabbit (C2)", () => {
     expect(status).toMatchObject({ state: "confirm", maskedHandle: "@hamed", region: "everywhere" });
     expect((await write(routes, `/api/messaging/rabbit/telegram/link/${status.pendingLinkId}/confirm`)).status).toBe(200);
     expect(await (await routes.request("/api/messaging/rabbit/telegram")).json()).toMatchObject({ state: "linked", maskedHandle: "@hamed" });
+    now += 1_000;
     await hook(routes, update(42, "Book dinner for two"));
     await drain(service);
     expect(agent.start).toHaveBeenCalledWith(expect.objectContaining({ owner, sender: "tg:42", text: "Book dinner for two" }), expect.any(Function), expect.any(Function));
