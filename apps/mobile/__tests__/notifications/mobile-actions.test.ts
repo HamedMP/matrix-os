@@ -77,3 +77,44 @@ describe("decorated pushes still route on a default tap", () => {
     expect(parseNotificationAlert({ ...alert, mobileAction: { bogus: true } })).toBeNull();
   });
 });
+
+describe("push actions answer with the app closed (Greptile #4133)", () => {
+  const action = { v: 1 as const, approvalId: "apr_1", revision: 2, actionToken: TOKEN, diffLines: 3 };
+  const response = (actionIdentifier: string, id = "n-1") => ({
+    actionIdentifier,
+    notification: { request: { identifier: id, content: { data: { v: 1, notificationId: "n", handle: "alice", runtimeSlot: "primary", mobileAction: action } } } },
+  });
+
+  beforeEach(() => {
+    mockStore.clear();
+    const secureStore = jest.requireMock("expo-secure-store");
+    secureStore.getItemAsync.mockImplementation(async (key: string) => mockStore.get(key) ?? null);
+    mockStore.set(DEVICE_SECRET_KEY, SECRET.toString("base64url"));
+  });
+
+  it("answers an Approve response once, and asks to open the app for Open in Matrix", async () => {
+    const { answerPushAction } = require("../../lib/notifications/mobile-actions");
+    const fetchImpl = jest.fn(async () => new Response(JSON.stringify({ result: "applied" }), { status: 200 }));
+    await expect(answerPushAction(response("approve", "n-approve"), { fetchImpl })).resolves.toBe("submitted");
+    await expect(answerPushAction(response("approve", "n-approve"), { fetchImpl })).resolves.toBe("skipped");
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    await expect(answerPushAction(response("open", "n-open"), { fetchImpl })).resolves.toBe("open");
+    await expect(answerPushAction(response("expo.modules.notifications.actions.DEFAULT", "n-tap"), { fetchImpl })).resolves.toBe("skipped");
+  });
+
+  it("defines a background task that submits an action response when no screen is mounted", async () => {
+    const taskManager = jest.requireMock("expo-task-manager");
+    const notifications = jest.requireMock("expo-notifications");
+    expect(notifications.BackgroundNotificationTaskResult).toEqual({ NewData: 1, NoData: 2, Failed: 3 });
+    const fetchSpy = jest.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify({ result: "applied" }), { status: 200 }));
+    const { MOBILE_ACTION_TASK_NAME } = require("../../lib/notifications/mobile-actions");
+    require("../../lib/notifications/push-action-task");
+    const call = taskManager.defineTask.mock.calls.find((args: unknown[]) => args[0] === MOBILE_ACTION_TASK_NAME);
+    expect(call).toBeDefined();
+    const task = call[1] as (input: { data: unknown; error: unknown }) => Promise<number>;
+    await expect(task({ data: response("deny", "n-bg"), error: null })).resolves.toBe(1);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    await expect(task({ data: { notification: null, data: {} }, error: null })).resolves.toBe(2);
+    fetchSpy.mockRestore();
+  });
+});

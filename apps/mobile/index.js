@@ -9,4 +9,5 @@
 // runs first regardless of route require order.
 import "@/lib/unistyles";
 import "@/lib/notifications/silent-dismiss-task";
+import "@/lib/notifications/push-action-task";
 import "expo-router/entry";
