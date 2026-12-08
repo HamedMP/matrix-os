@@ -167,9 +167,9 @@ function MyAppsBody({ state, reload, updates, onReloadUpdates, client, port, inv
     <>
       {items.length === 0 ? (
         <div className="mxst-empty-state">
-          <p><strong>No Store apps on {computer.name} yet.</strong></p>
-          <p className="mxst-muted">Apps you get from the Matrix Store show up here, with what they connect to.</p>
-          <Button variant="primary" size="sm" onClick={onBrowse}>Browse the Store</Button>
+          <p><strong>No apps yet</strong></p>
+          <p className="mxst-muted">Apps you get show up here.</p>
+          <Button variant="primary" size="sm" onClick={onBrowse}>Browse</Button>
         </div>
       ) : (
         <>

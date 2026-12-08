@@ -7,6 +7,7 @@ import { z } from "zod/v4";
 import { createImageClient, loadIconStyle, buildIconPrompt, generateIconBatch } from "@matrix-os/kernel";
 import { registerAppGalleryRoutes } from "../app-gallery/routes.js";
 import { registerStoreRoutes, type StoreRouteOptions } from "../store/routes.js";
+import { storeComputerName } from "../store/computer-name.js";
 import { createAppGalleryService } from "../app-gallery/service.js";
 import { getVersion } from "../system-info.js";
 import { listApps } from "../apps.js";
@@ -29,7 +30,7 @@ export function registerAppManagementRoutes(app: Hono, options: { homePath: stri
   const { homePath } = options;
   registerAppGalleryRoutes(app, { homePath });
   const version = options.runningVersion ?? getVersion();
-  const computer = { name: process.env.MATRIX_HANDLE || "This computer", version };
+  const computer = { name: storeComputerName(process.env), version };
   const store = registerStoreRoutes(app, { homePath, appRegistry: options.appRegistry, gallery: createAppGalleryService({ homePath }), computer });
   const renameAppBodyLimit = bodyLimit({ maxSize: 4096 });
   const deleteAppBodyLimit = bodyLimit({ maxSize: 4096 });

@@ -19,6 +19,7 @@ import { createStoreAppMutationGuard, createStoreUpdates } from "./updates.js";
 import { createStoreInstallJobs, type StoreInstallJobs, type StoreInstallJobTiming } from "./install-jobs.js";
 import { createStoreNamespaceLookup, reconcileInterruptedInstalls, type StoreAppRegistry, type StoreNamespaceLookup } from "./community-installer.js";
 import { createStoreStagingSweeper } from "./staging.js";
+import { storeComputerName } from "./computer-name.js";
 
 export interface StoreRouteOptions {
   homePath: string;
@@ -157,7 +158,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     } catch (error) { return mapStoreError(c, error); }
   });
 
-  const computer = options.computer ?? { name: env.MATRIX_HANDLE || "This computer", version: "unknown" };
+  const computer = options.computer ?? { name: storeComputerName(env), version: "unknown" };
 
   // Detail says whether this computer can run the live release (R-ER-4), from the same rule as
   // the install plan, so the page shows what the app needs instead of a Get that would be refused.

@@ -52,6 +52,14 @@ describe("Store app detail laid out as Figma 79.4", () => {
     expect(within(rows[2]!).getByText("Post message · Optional")).toBeTruthy();
   });
 
+  it("an unknown connection state shows the integration name only, never 'Status unknown' (copy pass P1)", () => {
+    renderDetail({ inventory: undefined });
+    expect(screen.queryByText(/Status unknown/i)).toBeNull();
+    const chip = screen.getByLabelText("Gmail");
+    expect(chip.textContent).toBe("Gmail");
+    expect(screen.getByRole("heading", { name: "Works with" })).toBeTruthy();
+  });
+
   it("puts Where it runs, Permissions and Version history in a side column", () => {
     renderDetail();
     const aside = screen.getByRole("complementary", { name: "About this app" });

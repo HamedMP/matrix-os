@@ -33,4 +33,10 @@ describe("Web ⌘K and launcher entries for the Matrix Store (R-UI-1, R-UI-3)", 
     expect(apps.map(a => a.path)).toEqual(["__matrix-store__"]);
     expect(withMatrixStoreEntry(apps, true)).toHaveLength(1);
   });
+
+  it("hides the legacy App Gallery entry while the Store is on, and keeps it when off (copy pass P1)", () => {
+    const installed = [{ name: "App Gallery", path: "apps/app-gallery" }, { name: "Notes", path: "apps/notes" }];
+    expect(withMatrixStoreEntry(installed, true).map(a => a.name)).toEqual(["Notes", "Matrix Store"]);
+    expect(withMatrixStoreEntry(installed, false).map(a => a.name)).toEqual(["App Gallery", "Notes"]);
+  });
 });

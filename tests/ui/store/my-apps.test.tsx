@@ -65,7 +65,10 @@ describe("My apps (79.11)", () => {
     expect(screen.getByText("Folio")).toBeTruthy();
     await release();
     const toast = await screen.findByText("Folio moved to Trash.");
-    await screen.findByRole("button", { name: "Browse the Store" });
+    // Copy pass: "No apps yet" / "Apps you get show up here." / Browse (no computer handle, no explanation).
+    await screen.findByText("No apps yet");
+    expect(screen.getByText("Apps you get show up here.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Browse" })).toBeTruthy();
     fireEvent.click(within(toast.parentElement!).getByRole("button", { name: "Undo" }));
     expect(await screen.findByText("1 app installed on Maya's Matrix")).toBeTruthy();
     expect(calls).toEqual(["uninstall:folio", "restore:folio"]);
