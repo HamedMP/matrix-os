@@ -24,7 +24,10 @@ it("attaches the reply id to the next send in that chat only, once", () => {
   expect(withWebReply("chat_a", { retrySubmission: {} as never })).toEqual({ retrySubmission: {} });
   let sent: ReturnType<typeof withWebReply>;
   act(() => { sent = withWebReply("chat_a", { clientRequestId: "req_1" }); });
-  expect(sent!).toEqual({ clientRequestId: "req_1", replyToMessageId: "msg_target" });
+  expect(sent!).toMatchObject({ clientRequestId: "req_1", replyToMessageId: "msg_target" });
+  // Fault: a failed send drops the reply, so Send again sends an ordinary message.
+  expect(view.result.current).toEqual({ messageId: "msg_target", label: "x" });
+  act(() => { sent!.onAccepted?.(undefined); });
   expect(view.result.current).toBeNull();
   expect(withWebReply("chat_a", {})).toEqual({});
 });

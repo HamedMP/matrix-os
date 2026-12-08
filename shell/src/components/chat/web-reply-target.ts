@@ -30,10 +30,13 @@ export function useWebReplyTarget(chatId: string | null | undefined): Target | n
   );
 }
 
-/** Attaches and clears the pending reply when the user sends in that chat. */
+/** Attaches the pending reply when the user sends in that chat, and clears it once the turn is accepted. */
 export function withWebReply(chatId: string | null | undefined, options: WebChatSubmitOptions | undefined): WebChatSubmitOptions | undefined {
   const target = chatId ? targets.get(chatId) : undefined;
   if (!target || options?.retrySubmission) return options;
-  setWebReplyTarget(chatId!, null);
-  return { ...options, replyToMessageId: target.messageId };
+  // Cleared only once the turn is accepted: a failed send keeps the target, so Send again still replies.
+  return { ...options, replyToMessageId: target.messageId, onAccepted: (...args: Parameters<NonNullable<WebChatSubmitOptions["onAccepted"]>>) => {
+    if (targets.get(chatId!)?.messageId === target.messageId) setWebReplyTarget(chatId!, null);
+    return options?.onAccepted?.(...args);
+  } };
 }
