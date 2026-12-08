@@ -21,6 +21,7 @@ const FIRST_PAGE = 100;
 const MAX_PAGES = 5;
 /** Frames held while a resync reload is in flight; the resume after it replays the rest. */
 const RESYNC_BUFFER_MAX = 500;
+const STREAM_REVISIONS_MAX = 2_000;
 
 export interface AgentsInboxComputer {
   computerId: string;
@@ -79,6 +80,22 @@ export function createAgentsInboxStore(options: {
     for (const listener of listeners) listener();
   }
 
+  // Newest item revision each computer's stream delivered, so a failed action never restores a card
+  // over a state the server already committed. Bounded, oldest first out.
+  const streamRevisions = new Map<string, number>();
+  const revisionKey = (computerId: string, itemId: string) => `${computerId}\0${itemId}`;
+  function noteStreamRevision(computerId: string, item: ActivityInboxItem): void {
+    const key = revisionKey(computerId, item.id);
+    const next = Math.max(streamRevisions.get(key) ?? 0, item.revision);
+    streamRevisions.delete(key);
+    streamRevisions.set(key, next);
+    while (streamRevisions.size > STREAM_REVISIONS_MAX) {
+      const oldest = streamRevisions.keys().next().value;
+      if (oldest === undefined) break;
+      streamRevisions.delete(oldest);
+    }
+  }
+
   function update(computerId: string, change: (state: ComputerInboxState) => ComputerInboxState): void {
     states = states.map((state) => (state.computerId === computerId ? change(state) : state));
     publish();
@@ -105,6 +122,7 @@ export function createAgentsInboxStore(options: {
       const { event } = frame;
       if (event.type === "inbox.item.upserted" || event.type === "inbox.item.resolved") {
         const item = (event.payload as { item: ActivityInboxItem }).item;
+        noteStreamRevision(computer.computerId, item);
         update(computer.computerId, (state) => (frame.seq <= state.cursor ? state : applyInboxItem(state, item, frame.seq, now())));
       } else if (event.type.startsWith("node.")) {
         const node = (event.payload as { node: AgentNode }).node;
@@ -297,8 +315,11 @@ export function createAgentsInboxStore(options: {
         capture("agents_inbox_action", { kind: item.kind, action: request.type, latency_ms: Math.max(0, now() - started) });
         return next;
       } catch (error: unknown) {
-        // Never silently revert: restore the row so the person sees it, and let the caller show why.
-        update(computerId, (state) => ({ ...state, items: { ...state.items, [item.id]: state.items[item.id] ?? item } }));
+        // Never silently revert: restore the row so the person sees it, and let the caller show why,
+        // unless the stream already delivered a newer revision (the action committed; only the reply was lost).
+        if ((streamRevisions.get(revisionKey(computerId, item.id)) ?? 0) <= item.revision) {
+          update(computerId, (state) => ({ ...state, items: { ...state.items, [item.id]: state.items[item.id] ?? item } }));
+        }
         throw error;
       }
     },
