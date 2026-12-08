@@ -108,8 +108,10 @@ export class MemoryRepository {
     const after = cursor
       ? sql`AND (pinned, updated_at, id) < (${cursor.p}, ${cursor.u}::timestamptz, ${cursor.i})`
       : sql``;
+    const stateFilter = query.includeSuggested ? sql`state IN ('active', 'suggested')` : sql`state = ${query.state}`;
+    const sourceFilter = query.sourceRef ? sql`AND source->>'ref' = ${query.sourceRef}` : sql``;
     const rows = await sql<MemoryRow & { updated_exact: string }>`SELECT ${COLUMNS}, ${EXACT_UPDATED} FROM memory_items
-      WHERE ${this.where(owner)} AND state = ${query.state} ${tabFilter(query.tab)} ${searchFilter(query.q)} ${after}
+      WHERE ${this.where(owner)} AND ${stateFilter} ${sourceFilter} ${tabFilter(query.tab)} ${searchFilter(query.q)} ${after}
       ORDER BY pinned DESC, updated_at DESC, id DESC LIMIT ${query.limit + 1}`.execute(this.db);
     const items = rows.rows.slice(0, query.limit).map(toItem);
     const counts = await sql<{ all: string; pinned: string; work: string; suggested: string }>`SELECT
