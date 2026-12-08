@@ -24,6 +24,7 @@ describe("viewer card and access requests (spec 2789 B2)", () => {
   let actor: string;
   let scopeId: string;
   let adminRole = "org:admin";
+  let clerkDown = false;
 
   beforeEach(async () => {
     fixture = await createTestPlatformDb();
@@ -36,13 +37,17 @@ describe("viewer card and access requests (spec 2789 B2)", () => {
       repository, now: () => clock,
       upstream: {
         listOrganizationsForActor: async (actorId) => ([owner, admin, member].includes(actorId) ? [org] : []),
-        listMembers: async () => ({
+        listMembers: async () => {
+          if (clerkDown) throw new Error("Clerk upstream responded 503");
+          return {
           organization: { organizationId: org, name: "Northwind", slug: "northwind", aiSubmission: "members", sourceUpdatedAt: new Date(1_000) },
           members: [owner, admin, member].map((actorId) => ({ membershipId: `orgmem_${actorId}`, actorId, role: actorId === admin ? adminRole : "org:member", sourceUpdatedAt: new Date(1_000) })),
-        }),
+          };
+        },
       },
     });
     adminRole = "org:admin";
+    clerkDown = false;
     await projection.reconcile(org);
     scopeId = randomUUID();
     await sql`INSERT INTO collaboration_directory (scope_id, runtime_id, owner_id, kind, organization_id, audience, authority_generation, metadata_revision, last_event_id, updated_at, app_id, app_name, app_state)
@@ -172,5 +177,18 @@ describe("viewer card and access requests (spec 2789 B2)", () => {
     adminRole = "org:member"; // Clerk demotes Rosa; the local evidence is seconds old.
     expect((await call("GET", `/api/team/apps/${scopeId}/access-requests`)).status).toBe(403);
     expect((await call("POST", `/api/team/access-requests/${request.requestId}/decide`, { decision: "approve", revision: request.revision })).status).toBe(403);
+  });
+
+  it("refuses an admin decision when the role refresh fails, instead of trusting the stored role (#4127)", async () => {
+    await stopSharing();
+    const call = await app();
+    const request = AccessRequestSchema.parse(await (await call("POST", `/api/team/apps/${scopeId}/access-requests`, { message: "please" })).json());
+    actor = admin;
+    clerkDown = true;
+    expect((await call("GET", `/api/team/apps/${scopeId}/access-requests`)).status).toBe(503);
+    expect((await call("POST", `/api/team/access-requests/${request.requestId}/decide`, { decision: "approve", revision: request.revision })).status).toBe(503);
+    clerkDown = false;
+    actor = owner;
+    expect(AccessRequestListSchema.parse(await (await call("GET", `/api/team/apps/${scopeId}/access-requests`)).json()).requests).toHaveLength(1);
   });
 });
