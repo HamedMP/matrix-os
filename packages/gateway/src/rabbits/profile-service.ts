@@ -1,5 +1,6 @@
+import { ChatAgentInputFieldsSchema } from "@matrix-os/contracts";
 import {
-  DEFAULT_RABBIT_SLIDERS, MATRIX_RABBIT_ID, compileRabbitInstructions, RABBIT_PAUSED_INDEFINITELY, RabbitSlidersSchema,
+  DEFAULT_RABBIT_SLIDERS, MATRIX_RABBIT_ID, compileRabbitInstructions, mergeRabbitInstructions, RABBIT_PAUSED_INDEFINITELY, RabbitSlidersSchema,
   type RabbitMemoryItem, type RabbitPatchRequest, type RabbitProfile,
 } from "@matrix-os/contracts/rabbits";
 import { RabbitError } from "./errors.js";
@@ -8,15 +9,29 @@ import type { RabbitService } from "./service.js";
 
 /** The agent file is the source of truth for whether a rabbit is live; retire archives it there first. */
 export interface RabbitAgentArchiver {
-  get(owner: { type: "personal"; ownerId: string }, agentId: string): Promise<{ revision: number; archived: boolean; name: string } | null>;
+  get(owner: { type: "personal"; ownerId: string }, agentId: string): Promise<{ revision: number; archived: boolean; name: string; instructions: string } | null>;
   listArchived(owner: { type: "personal"; ownerId: string }): Promise<Array<{ id: string; revision: number; archived: boolean }>>;
   setArchived(owner: { type: "personal"; ownerId: string }, agentId: string, baseRevision: number, archived: boolean): Promise<void>;
-  /** Replaces the instructions future runs use; revision-checked on the agent. */
+  /** Stores the instructions future runs use; revision-checked on the agent. */
   setInstructions(owner: { type: "personal"; ownerId: string }, agentId: string, baseRevision: number, instructions: string): Promise<void>;
 }
 
 /** Profile fields the compiled instructions are made from. */
 const CHARACTER_FIELDS = ["career", "purpose", "aspirations", "traitChips", "sliders"] as const;
+
+/**
+ * The agent's instructions with this profile's character block in them. What the owner wrote on the agent stays as
+ * it is: only the block is replaced, or added when there is none. Refuses, instead of cutting the owner's text, when
+ * the result is over the agent instructions limit.
+ */
+function instructionsWithCharacter(profile: RabbitProfile, current: string): string {
+  const instructions = mergeRabbitInstructions(current, compileRabbitInstructions({
+    name: profile.name, career: profile.career, purpose: profile.purpose ?? "", aspirations: profile.aspirations,
+    traitChips: profile.traitChips, sliders: profile.sliders,
+  }));
+  if (!ChatAgentInputFieldsSchema.shape.instructions.safeParse(instructions).success) throw new RabbitError("invalid_request");
+  return instructions;
+}
 
 export class RabbitConflictError extends RabbitError {
   constructor(readonly current: RabbitProfile) {
@@ -89,26 +104,48 @@ export class RabbitProfileService {
       // FR-40: The rabbit always wears Cream and the coral bow tie.
       throw new RabbitError("invalid_request");
     }
+    const character = rabbitId !== MATRIX_RABBIT_ID && CHARACTER_FIELDS.some((field) => field in fields);
+    if (character) await this.assertCharacterFits(ownerId, rabbitId, baseRevision, fields);
     const profile = await this.write(ownerId, rabbitId, baseRevision, fields);
-    if (rabbitId !== MATRIX_RABBIT_ID && CHARACTER_FIELDS.some((field) => field in fields)) await this.syncInstructions(ownerId, profile);
+    if (character) await this.syncInstructions(ownerId, profile);
     return profile;
   }
 
-  /** Character edits reach the runs: recompile and store the instructions on the agent. */
   /**
-   * Character edits reach the runs. Each attempt compiles from the newest saved profile and writes it; if the
-   * profile moved on meanwhile, it compiles again, so an older save can never leave older instructions behind.
+   * Checked before the edit is saved, so an edit whose character block cannot fit beside the owner's instructions is
+   * refused whole instead of saving a profile the agent never receives. A stale base revision or a retired agent is
+   * left to the write and the sync, which answer those.
+   */
+  private async assertCharacterFits(ownerId: string, rabbitId: string, baseRevision: number, fields: RabbitProfileFields): Promise<void> {
+    // Reconcile first, so the row exists for a rabbit created since the last gallery read.
+    await this.options.rabbits.reconcile(ownerId);
+    const current = await this.profile(ownerId, rabbitId);
+    if (current.revision !== baseRevision) return;
+    const agent = await this.options.agents.get({ type: "personal", ownerId }, rabbitId);
+    if (!agent || agent.archived) return;
+    instructionsWithCharacter({
+      ...current,
+      career: fields.career ?? current.career,
+      purpose: fields.purpose !== undefined ? fields.purpose : current.purpose,
+      aspirations: fields.aspirations ?? current.aspirations,
+      traitChips: fields.traitChips ?? current.traitChips,
+      sliders: fields.sliders ?? current.sliders,
+    }, agent.instructions);
+  }
+
+  /**
+   * Character edits reach the runs. Each attempt compiles from the newest saved profile and writes it into the
+   * instructions read with the agent revision the write is checked against; if the profile moved on meanwhile, it
+   * compiles again, so an older save can never leave older instructions behind and an owner edit is never overwritten.
    */
   private async syncInstructions(ownerId: string, profile: RabbitProfile): Promise<void> {
     const owner = { type: "personal" as const, ownerId };
     let latest = profile;
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      const instructions = compileRabbitInstructions({
-        name: latest.name, career: latest.career, purpose: latest.purpose ?? "", aspirations: latest.aspirations,
-        traitChips: latest.traitChips, sliders: latest.sliders,
-      });
       const agent = await this.options.agents.get(owner, latest.rabbitId);
       if (!agent || agent.archived) throw new RabbitError("not_found");
+      // Outside the retry: an agent whose own instructions grew since the check is refused, not retried.
+      const instructions = instructionsWithCharacter(latest, agent.instructions);
       try {
         await this.options.agents.setInstructions(owner, latest.rabbitId, agent.revision, instructions);
       } catch (error: unknown) {

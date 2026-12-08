@@ -1,7 +1,7 @@
 import { sql } from "kysely";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  HatchCommitResponseSchema, HatchDraftResponseSchema, RABBIT_DRAFT_CAP, RabbitListResponseSchema, RabbitProfileResponseSchema,
+  HatchCommitResponseSchema, HatchDraftResponseSchema, RABBIT_DEFAULT_BUDGET_MICRO_USD, RABBIT_DRAFT_CAP, RabbitListResponseSchema, RabbitProfileResponseSchema,
 } from "../../../packages/contracts/src/rabbits/index.js";
 import { createRabbitHarness, OTHER, OWNER } from "./support.js";
 
@@ -149,17 +149,25 @@ describe("hatch commit (FR-11)", () => {
     expect(edited.status).toBe(200);
   });
 
-  it("keeps a token's hatch at the default autonomy, and a duplicate long name within 80 characters", async () => {
+  it("keeps a token's hatch at the default autonomy and daily budget, and a duplicate long name within 80 characters", async () => {
     harness = await createRabbitHarness();
+    const budgetOf = async (rabbitId: string) => Number((await sql<{ daily_budget_micro_usd: string | number | null }>`
+      SELECT daily_budget_micro_usd FROM rabbit_profiles WHERE rabbit_id = ${rabbitId}`.execute(harness!.db)).rows[0]!.daily_budget_micro_usd);
+    // The owner's own session keeps the budget it chose.
+    const { draft: owned } = await draft(harness, "req_owner_budget", { ...fullPayload, name: "Owned", dailyBudgetMicroUsd: 50_000_000 });
+    const ownerHatch = await send(harness, "POST", `/api/rabbits/drafts/${owned.draftId}/hatch`, { baseRevision: owned.revision, clientRequestId: "req_hatch_o" });
+    expect(ownerHatch.status).toBe(201);
+    expect(await budgetOf(HatchCommitResponseSchema.parse(await ownerHatch.json()).rabbitId)).toBe(50_000_000);
     const longName = "R".repeat(80);
     await harness.createAgent(OWNER, longName, 7);
-    const { draft: created } = await draft(harness, "req_token", { ...fullPayload, name: longName, autonomy: "full" });
+    const { draft: created } = await draft(harness, "req_token", { ...fullPayload, name: longName, autonomy: "full", dailyBudgetMicroUsd: 50_000_000 });
     const hatched = await harness.request(`/api/rabbits/drafts/${created.draftId}/hatch`, { method: "POST",
       body: JSON.stringify({ baseRevision: created.revision, clientRequestId: "req_hatch_t" }), headers: { "content-type": "application/json", "x-test-scopes": "rabbits.write" } });
     expect(hatched.status).toBe(201);
     const { rabbitId } = HatchCommitResponseSchema.parse(await hatched.json());
     const profile = RabbitProfileResponseSchema.parse(await (await harness.request(`/api/rabbits/${rabbitId}/profile`)).json()).profile;
     expect(profile.autonomy).toBe("ask_risky");
+    expect(await budgetOf(rabbitId)).toBe(RABBIT_DEFAULT_BUDGET_MICRO_USD);
     expect(profile.name.length).toBeLessThanOrEqual(80);
     expect(profile.name.endsWith(" 2")).toBe(true);
   });
