@@ -26,3 +26,21 @@ it("submits the approval before switching to Act mode, and switches once the sen
   await act(async () => { settle(); await Promise.resolve(); await Promise.resolve(); });
   expect(order).toEqual(["submit:default", "select:default"]);
 });
+
+// Fault: an approval that settles after the owner changed model writes the old settings back.
+it("does not write back stale settings when the selection changed during the approval", async () => {
+  const changes: string[] = [];
+  let settle!: () => void;
+  const catalog = { instances: [{ id: "inst", supports: { interactionModes: ["default", "review"] } }] } as never;
+  function Host({ model }: { model: string }) {
+    const selection = { instanceId: "inst", model, interactionMode: "review", permissionMode: "supervised" } as never;
+    return <>{useDesktopPlanMode({ catalog, selection, canApprove: true, draftEmpty: true,
+      onSelectionChange: (next) => { changes.push(next.model); },
+      onSubmit: () => new Promise<void>((resolve) => { settle = resolve; }) })}</>;
+  }
+  const view = render(<Host model="m1" />);
+  fireEvent.click(screen.getByRole("button", { name: /Approve plan/ }));
+  view.rerender(<Host model="m2" />);
+  await act(async () => { settle(); await Promise.resolve(); await Promise.resolve(); });
+  expect(changes).toEqual([]);
+});
