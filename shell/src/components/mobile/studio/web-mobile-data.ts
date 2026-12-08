@@ -6,6 +6,7 @@ import {
   createRequestLimiter,
   MAX_INBOX_ITEMS_PER_COMPUTER,
   computerIdOf,
+  isWaitingWs4Item,
   decisionResultFromWs4,
   inboxItemFromWs4,
   mapWithConcurrency,
@@ -127,7 +128,7 @@ export async function readInbox(computer: StudioComputer, fetchImpl: typeof fetc
     cursor = page.nextCursor;
   } while (cursor !== null && raw.length < MAX_INBOX_ITEMS_PER_COMPUTER);
   const list = { items: raw.slice(0, MAX_INBOX_ITEMS_PER_COMPUTER), nextCursor: cursor };
-  const wires = list.items.map((item) => Ws4InboxItemSchema.safeParse(item)).flatMap((parsed) => (parsed.success && parsed.data.state === "open" ? [parsed.data] : []));
+  const wires = list.items.map((item) => Ws4InboxItemSchema.safeParse(item)).flatMap((parsed) => (parsed.success && isWaitingWs4Item(parsed.data) ? [parsed.data] : []));
   const approvals = await mapWithConcurrency(wires, 4, async (wire) => {
     const id = wire.target.kind === "approval" ? wire.target.approvalId : undefined;
     if (!id) return null;
