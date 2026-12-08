@@ -10,8 +10,8 @@
 export const CHATGPT_EXPORT_LIMITS = {
   /** Compressed upload size. */
   maxArchiveBytes: 2 * 1024 ** 3,
-  /** Total inflated bytes: at most 8x the archive and never past 4 GiB. */
-  maxInflateRatio: 8,
+  /** Total inflated bytes: at most 20x the archive (real JSON exports compress 10-15x) and never past 4 GiB. */
+  maxInflateRatio: 20,
   maxInflatedBytes: 4 * 1024 ** 3,
   maxEntries: 100_000,
   maxConversations: 10_000,

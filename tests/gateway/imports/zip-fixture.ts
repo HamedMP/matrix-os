@@ -52,3 +52,34 @@ export function chatgptConversation(id: string, turns: Array<[role: string, text
   });
   return { id, conversation_id: id, title: `Chat ${id}`, create_time: 1_765_000_000, update_time: 1_765_000_100, current_node: parent, mapping, ...extra };
 }
+
+const SENTENCES = [
+  'Sure, here is a plan for your trip to Lisbon.', 'Can you make it shorter and add restaurants?',
+  'Day one starts in Alfama with a tram ride.', 'Here is the updated itinerary with prices.', 'Thanks, that looks great!',
+  'Let me explain how the function works step by step.', 'The error happens because the variable is undefined.',
+];
+
+/** Conversations shaped like a real ChatGPT export (UUID nodes, metadata, natural text): about 10-16x compressible. */
+export function realShapedExport(count: number, sentencesPerMessage: number): unknown[] {
+  let seed = 7;
+  const random = () => { seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648; return seed / 2_147_483_648; };
+  const hex = (length: number) => Array.from({ length }, () => Math.floor(random() * 16).toString(16)).join('');
+  const uuid = () => `${hex(8)}-${hex(4)}-${hex(4)}-${hex(4)}-${hex(12)}`;
+  return Array.from({ length: count }, () => {
+    const mapping: Record<string, unknown> = { root: { id: 'root', message: null, parent: null, children: [] } };
+    let parent = 'root';
+    for (let turn = 0; turn < 10; turn += 1) {
+      const id = uuid();
+      const text = Array.from({ length: sentencesPerMessage }, () => SENTENCES[Math.floor(random() * SENTENCES.length)]).join(' ');
+      mapping[id] = { id, parent, children: [], message: {
+        id, author: { role: turn % 2 ? 'assistant' : 'user', name: null, metadata: {} }, create_time: 1_765_000_000 + random() * 1e6,
+        update_time: null, content: { content_type: 'text', parts: [text] }, status: 'finished_successfully', end_turn: true, weight: 1,
+        metadata: { model_slug: 'gpt-4o', default_model_slug: 'gpt-4o', parent_id: parent, request_id: hex(16), timestamp_: 'absolute' }, recipient: 'all',
+      } };
+      parent = id;
+    }
+    const id = uuid();
+    return { title: 'Trip planning', create_time: 1_765_000_000, update_time: 1_765_000_100, mapping, moderation_results: [], current_node: parent,
+      plugin_ids: null, conversation_id: id, id, default_model_slug: 'gpt-4o', safe_urls: [], is_archived: false };
+  });
+}

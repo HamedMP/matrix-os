@@ -19,7 +19,9 @@ export interface ImportSourcesListProps {
 
 function countByHarness(library: LocalChatLibraryState): Partial<Record<"codex" | "claude", number>> {
   const counts: Partial<Record<"codex" | "claude", number>> = {};
-  for (const source of library.sources) counts[source.harness] = (counts[source.harness] ?? 0) + 1;
+  for (const source of library.sources) {
+    if (source.harness === "codex" || source.harness === "claude") counts[source.harness] = (counts[source.harness] ?? 0) + 1;
+  }
   return counts;
 }
 

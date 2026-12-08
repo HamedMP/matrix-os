@@ -1,10 +1,15 @@
+import { MessageSquare } from "lucide-react";
 
 import { SOURCE_OPTIONS, type ChatImportSourceFilterValue } from "./import-source.js";
 import { settingsHarnessArtworkSrc } from "../coding-agent-artwork.js";
 
 /** Exact Settings artwork identifies origin without implying the current execution harness. */
-export function ChatImportSourceIcon({ harness, size = 14, imported = true }: { harness: "claude" | "codex"; size?: number; imported?: boolean }) {
-  const label = `${imported ? "Imported from " : ""}${harness === "claude" ? "Claude Code" : "Codex"}`;
+export function ChatImportSourceIcon({ harness, size = 14, imported = true }: { harness: "claude" | "codex" | "chatgpt"; size?: number; imported?: boolean }) {
+  const label = `${imported ? "Imported from " : ""}${harness === "claude" ? "Claude Code" : harness === "chatgpt" ? "ChatGPT" : "Codex"}`;
+  // No shipped ChatGPT artwork: a neutral chat glyph with the same label and size.
+  if (harness === "chatgpt") {
+    return <MessageSquare size={size} aria-label={label} role="img" className="matrix-chat-import-source-icon" data-harness={harness} style={{ flexShrink: 0 }}/>;
+  }
   return (
     <img src={settingsHarnessArtworkSrc(harness)} alt={label} title={label}
       className="matrix-chat-import-source-icon" data-harness={harness}
