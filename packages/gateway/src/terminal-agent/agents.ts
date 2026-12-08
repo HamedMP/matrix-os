@@ -406,6 +406,13 @@ export function createTerminalAgents(options: {
       return resolveCaller(caller);
     },
 
+    /** `resolveCaller` with the runtime's incarnation of that tab, so a reused tab id is not mistaken for the tab before it. */
+    async resolveCallerTab(caller: TerminalCaller): Promise<(TerminalRef & { incarnation?: string }) | undefined> {
+      const ref = await resolveCaller(caller);
+      const tab = ref ? await findTab(ref) : undefined;
+      return ref && tab ? { ...ref, ...(tab.incarnation ? { incarnation: tab.incarnation } : {}) } : undefined;
+    },
+
     /** Herdr's `wait --children any|all` for one parent. */
     waitChildren(parent: TerminalRef, input: {
       mode: "any" | "all"; timeoutMs: number; signal?: AbortSignal; cursor?: string;

@@ -1,5 +1,7 @@
 import { z } from "zod/v4";
+import { approvalLineCount } from "@matrix-os/contracts/agents-orchestration";
 import { defineStudioV2Port } from "../../server/studio-v2-startup.js";
+import { AgentsError } from "../errors.js";
 import type { ApprovalsService } from "../approvals-service.js";
 import type { ApprovalDecisionPort } from "./decision-port.js";
 
@@ -31,6 +33,23 @@ const AttentionSchema = z.object({
   target: z.object({ type: z.literal("agent_item"), itemId: z.string().uuid(), approvalId: z.string().uuid().optional() }).passthrough().optional(),
 }).passthrough();
 
+/**
+ * The port behind the same gate as the routes: with the flag off (rollback) an outstanding
+ * push action decides nothing (`unavailable`) and no push gets approval facts.
+ */
+export function gateAgentApprovalsPort(port: AgentApprovalsPort, enabled: () => Promise<boolean>): AgentApprovalsPort {
+  return {
+    async decide(input) {
+      if (!await enabled()) throw new AgentsError("unavailable");
+      return port.decide(input);
+    },
+    async approvalForPush(attention) {
+      if (!port.approvalForPush || !await enabled()) return null;
+      return port.approvalForPush(attention);
+    },
+  };
+}
+
 export function createAgentApprovalsPort(options: {
   approvals: Pick<ApprovalsService, "get">;
   decisions: ApprovalDecisionPort;
@@ -59,7 +78,8 @@ export function createAgentApprovalsPort(options: {
       const expiresAt = Date.parse(approval.holdUntil);
       return {
         binding: { approvalId: approval.id, revision: approval.revision, actionDigest: approval.actionDigest, sessionGeneration: approval.sessionGeneration },
-        diffLines: approval.actionSummary.split("\n").length,
+        // The stored summary is one line; the bridge writes the action's real size into it.
+        diffLines: approvalLineCount(approval.actionSummary),
         humanDecidable: approval.state === "pending" && expiresAt > now(),
         expiresAt,
       };

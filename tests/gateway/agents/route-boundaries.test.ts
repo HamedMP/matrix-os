@@ -40,7 +40,8 @@ describe("agents route boundaries", () => {
     const hono = new Hono();
     mount = mountAgentOrchestration({
       app: hono, upgradeWebSocket: (() => () => new Response(null)) as never, db: fixture.db, ownerIds: [OWNER],
-      getPrincipal: () => ({ userId: user, source: "jwt" }), env,
+      // A browser session the platform proxied: the human-only routes parse their body before answering.
+      getPrincipal: () => ({ userId: user, source: "platform-verified" }), env,
     });
     return hono;
   }

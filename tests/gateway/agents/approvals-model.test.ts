@@ -98,15 +98,15 @@ describe("approvals service matches the TLA+ approval lifecycle", () => {
               if (!holdPassed) { clock += 61_000; holdPassed = true; }
               break;
             case "pane":
-              await service.paneResolved(OWNER, TAB);
+              await service.paneResolved(OWNER, TAB, "g");
               if (state === "pending") state = "resolved_elsewhere";
               break;
             case "bridge": {
-              const answer = await service.await(OWNER, approval.id, TAB, 0);
+              const answer = await service.await(OWNER, approval.id, { ...TAB, requestId: "model" }, 0);
               if (state === "pending" && holdPassed) state = "expired";
               if (answer.state === "decided" && answer.decision) {
                 bridgeRevision = answer.revision;
-                await service.applied(OWNER, approval.id, TAB, bridgeRevision);
+                await service.applied(OWNER, approval.id, { ...TAB, requestId: "model" }, bridgeRevision);
                 state = "applied"; applies += 1;
               }
               break;

@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { AgentKindSchema, AgentSessionStateStore, type AgentKind } from "./agent-session-state.js";
 import { normalizeAgentBridgeEvents } from "./agent-session-bridges.js";
 import { agentStatusForHookEvent, writeTerminalPaneStatus } from "@matrix-os/terminal-runtime";
-import { claudePermissionOutput, localBridgeConnection, requestApproval } from "../agents/approval-bridge.js";
+import { claudePermissionOutput, localBridgeConnection, notifyPaneResolved, requestApproval } from "../agents/approval-bridge.js";
 
 const MAX_BRIDGE_STDIN_BYTES = 65_536;
 const BRIDGE_LOCK_RETRIES = 50;
@@ -102,23 +102,17 @@ const PANE_MOVED_ON = new Set(["PostToolUse", "PostToolUseFailure", "UserPromptS
  */
 async function approvalMain(agent: AgentKind, payload: Record<string, unknown>, sessionName: string, paneId: string): Promise<void> {
   if (agent !== "claude") return;
-  const connection = await localBridgeConnection(process.env);
-  if (!connection) return;
-  const decision = await requestApproval({ connection, caller: { sessionName, paneId }, harness: agent, payload });
+  // No token at all means no gateway for this home: the pane prompts as before.
+  if (!await localBridgeConnection(process.env)) return;
+  // Read again before every call: a gateway restart during the hold writes a new token.
+  const decision = await requestApproval({ connection: () => localBridgeConnection(process.env), caller: { sessionName, paneId }, harness: agent, payload });
   if (decision) process.stdout.write(claudePermissionOutput(decision, payload));
 }
 
-async function notePaneMovedOn(sessionName: string, paneId: string): Promise<void> {
+async function notePaneMovedOn(sessionName: string, paneId: string, payload: Record<string, unknown>): Promise<void> {
   const connection = await localBridgeConnection(process.env);
   if (!connection) return;
-  const response = await fetch(`${connection.gatewayUrl}/api/agents/approvals/pane-resolved`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${connection.token}`, "content-type": "application/json" },
-    body: JSON.stringify({ caller: { sessionName, paneId } }),
-    signal: AbortSignal.timeout(2_000),
-    redirect: "error",
-  });
-  await response.body?.cancel();
+  await notifyPaneResolved({ connection, caller: { sessionName, paneId }, payload });
 }
 
 async function main(): Promise<void> {
@@ -136,7 +130,7 @@ async function main(): Promise<void> {
       return;
     }
     if (PANE_MOVED_ON.has(eventName) && paneId && /^[0-9]{1,9}$/.test(paneId)) {
-      await notePaneMovedOn(sessionName, paneId).catch((error: unknown) => {
+      await notePaneMovedOn(sessionName, paneId, payload).catch((error: unknown) => {
         console.warn("[matrix-agent-bridge] pane note skipped:", error instanceof Error ? error.name : "unknown_error");
       });
     }
