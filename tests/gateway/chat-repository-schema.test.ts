@@ -35,6 +35,7 @@ describe("ChatRepository", () => {
       "chat_deletions",
       "chat_drive_projects",
       "chat_execution_defaults",
+      "chat_fork_receipts",
       "chat_import_jobs",
       "chat_import_messages",
       "chat_legacy_imports",

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { sql } from "kysely";
 import { ChatRepository } from "../../../packages/gateway/src/chat/repository.js";
-import { ChatForkRepository } from "../../../packages/gateway/src/chat/fork-repository.js";
+import { ChatForkRepository, ChatForkRequestMismatchError, ChatForkTargetError } from "../../../packages/gateway/src/chat/fork-repository.js";
 import { MasterChatRepository } from "../../../packages/gateway/src/chat/master-chat-repository.js";
 import { createRealCollaborationTestDatabase } from "../collaboration-test-support.js";
 import { seedChatMessages } from "./ws5-test-app.js";
@@ -26,6 +26,49 @@ it("converges concurrent fork retries with one clientRequestId on one fully copi
   expect(new Set(results.map((r) => r.record.chat.id)).size).toBe(1);
   const copied = await sql<{ count: string }>`SELECT count(*)::text AS count FROM chat_messages WHERE chat_id=${results[0]!.record.chat.id}`.execute(fixture.db);
   expect(copied.rows[0]?.count).toBe("20");
+});
+
+// Fault: a rewind lands between cut validation and copying, so the fork commits a copy that matches neither state.
+it("waits for a rewind in flight on the parent and then refuses the rewound cut", async () => {
+  await chats.create(owner, { id: "chat_pg_rewound", clientRequestId: "req_pg_rewound", title: "Parent" });
+  const ids = await seedChatMessages(fixture.db, "chat_pg_rewound", 40);
+  const forks = new ChatForkRepository(chats);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  let locked = () => {};
+  const ready = new Promise<void>((resolve) => { locked = resolve; });
+  const rewind = fixture.db.transaction().execute(async (trx) => {
+    await sql`SELECT id FROM chats WHERE id='chat_pg_rewound' FOR UPDATE`.execute(trx);
+    await sql`UPDATE chat_messages SET rewound_by='rwd_pgrace01' WHERE chat_id='chat_pg_rewound' AND seq > 10`.execute(trx);
+    locked();
+    await held;
+  });
+  await ready;
+  let settled = false;
+  const forked = forks.fork(owner, "chat_pg_rewound", { clientRequestId: "req_pg_fork_race", throughMessageId: ids[19] })
+    .then((result) => ({ result }), (error: unknown) => ({ error })).finally(() => { settled = true; });
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  const settledWhileRewinding = settled;
+  release();
+  await rewind;
+  const outcome = await forked;
+  expect(settledWhileRewinding).toBe(false);
+  expect("error" in outcome && outcome.error).toBeInstanceOf(ChatForkTargetError);
+  const leftovers = await sql<{ count: string }>`SELECT count(*)::text AS count FROM chats WHERE fork_provenance IS NOT NULL`.execute(fixture.db);
+  expect(leftovers.rows[0]?.count).toBe("0");
+});
+
+it("converges concurrent forks that reuse a request id for different cuts on one fork and one conflict", async () => {
+  await chats.create(owner, { id: "chat_pg_bound", clientRequestId: "req_pg_bound", title: "Parent" });
+  const ids = await seedChatMessages(fixture.db, "chat_pg_bound", 40);
+  const forks = new ChatForkRepository(chats);
+  const outcomes = await Promise.allSettled([9, 19].map((index) =>
+    forks.fork(owner, "chat_pg_bound", { clientRequestId: "req_pg_bound_fork", throughMessageId: ids[index] })));
+  expect(outcomes.map((outcome) => outcome.status).sort()).toEqual(["fulfilled", "rejected"]);
+  const rejected = outcomes.find((outcome) => outcome.status === "rejected");
+  expect(rejected?.status === "rejected" && rejected.reason).toBeInstanceOf(ChatForkRequestMismatchError);
+  const forksStored = await sql<{ count: string }>`SELECT count(*)::text AS count FROM chats WHERE fork_provenance IS NOT NULL`.execute(fixture.db);
+  expect(forksStored.rows[0]?.count).toBe("1");
 });
 
 it("keeps one master chat per scope across concurrent ensures on separate connections", async () => {
