@@ -67,6 +67,7 @@ export default defineConfig({
       "@matrix-os/brand": path.resolve(__dirname, "packages/brand/src/index.ts"),
       "@matrix-os/contracts/notifications": path.resolve(__dirname, "packages/contracts/src/notifications.ts"),
       "@matrix-os/contracts/mac-verification-terminal": path.resolve(__dirname, "packages/contracts/src/mac-verification-terminal.ts"),
+      "@matrix-os/contracts/herdr-direct": path.resolve(__dirname, "packages/contracts/src/herdr-direct.ts"),
       "@matrix-os/contracts/terminal-engine": path.resolve(__dirname, "packages/contracts/src/terminal-engine.ts"),
       "@matrix-os/contracts/terminal-search": path.resolve(__dirname, "packages/contracts/src/terminal-search.ts"),
       "@matrix-os/contracts/terminal-themes": path.resolve(__dirname, "packages/contracts/src/terminal-themes.ts"),

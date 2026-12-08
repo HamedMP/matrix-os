@@ -329,6 +329,7 @@ type CreatePlatformApp = (deps: {
   freeTier?: FreeTierRuntime;
   ownerPlanSync?: Pick<import('./owner-plan-identity.js').OwnerPlanSync, 'schedule'>;
   ownedMachineRoutes?: Hono;
+  herdrDirectFlags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
   env?: NodeJS.ProcessEnv;
 }) => PlatformApp;
 
@@ -1419,6 +1420,7 @@ async function startPlatformServerWithCleanup(
     substrateRegistry,
     freeTier,
     ownerPlanSync: ownerTelemetry.planSync,
+    herdrDirectFlags: serverFlags,
     ownedMachineRoutes: ownedMachines?.routes,
     env: appEnv,
   });

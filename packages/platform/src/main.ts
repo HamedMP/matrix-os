@@ -102,6 +102,7 @@ import { createLegacyContainerRoutes } from './legacy-container-routes.js';
 import type { FreeTierRuntime } from './free-tier/provision-free-runtime.js';
 import { registerFreeTierOperatorRoutes } from './free-tier/invites.js';
 import { createAppSessionRoutes } from './app-session-routes.js';
+import { createPlatformHerdrDirectRoutes } from './herdr-direct-route.js';
 import { createComputerRoutes } from './computer-routes.js';
 import { createPlatformMcpRoutes } from './mcp-registration.js';
 import type { ExternalCoreMcp } from './mcp-core-tools.js';
@@ -322,6 +323,7 @@ export function createApp(deps: {
   ownerPlanSync?: Pick<OwnerPlanSync, 'schedule'>;
   /** Spec 2707: owned machine enrollment, machine and owner routes. */
   ownedMachineRoutes?: Hono;
+  herdrDirectFlags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
   env?: NodeJS.ProcessEnv;
 }) {
   const { db, docker, orchestrator, matrixProvisioner } = deps;
@@ -546,6 +548,7 @@ export function createApp(deps: {
     getGatewayUrlForHandle,
   }));
   if (deps.ownedMachineRoutes) app.route('/', deps.ownedMachineRoutes);
+  app.route('/', createPlatformHerdrDirectRoutes({ db, clerkAuth, env: appEnv, flags: deps.herdrDirectFlags }));
 
   const prebilling = deps.customerVpsService
     ? createPrebillingProvisioningCoordinator({
