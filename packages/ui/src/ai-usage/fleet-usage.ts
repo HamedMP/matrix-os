@@ -160,7 +160,12 @@ export async function loadFleetUsage(input: {
       ...(input.signal ? [input.signal] : []),
       AbortSignal.timeout(input.timeoutMs ?? FLEET_COMPUTER_TIMEOUT_MS),
     ]);
-    const snapshot = await input.load(computer, signal);
+    // The deadline holds even if a loader ignores the signal (a slow Mac sync, say).
+    const deadline = new Promise<never>((_, reject) => {
+      if (signal.aborted) reject(signal.reason);
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+    const snapshot = await Promise.race([input.load(computer, signal), deadline]);
     signal.throwIfAborted();
     return readUsageExport(snapshot);
   }));
