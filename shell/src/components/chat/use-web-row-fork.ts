@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { forkErrorCopy } from "@matrix-os/ui";
+import { forkErrorCopy, wholeChatForkRequestId, wholeChatForkSettled } from "@matrix-os/ui";
 import { webWs5ChatClient } from "./web-ws5-chat-client";
 import { useWebStudioV2Chat } from "@/components/chat/use-web-studio-v2-chat";
 
@@ -18,8 +18,11 @@ export function useWebRowFork(chatId: string, onOpenChat?: (chatId: string) => v
     error,
     fork: () => {
       setError(null);
-      const clientRequestId = `req_fork_${globalThis.crypto.randomUUID().replaceAll("-", "")}`;
-      void webWs5ChatClient().fork(chatId, { clientRequestId }).then((result) => onOpenChat(result.record.chat.id)).catch((cause: unknown) => {
+      const clientRequestId = wholeChatForkRequestId(chatId);
+      void webWs5ChatClient().fork(chatId, { clientRequestId }).then((result) => {
+        wholeChatForkSettled(chatId);
+        onOpenChat(result.record.chat.id);
+      }).catch((cause: unknown) => {
         console.warn("[chat] Row fork failed:", cause instanceof Error ? cause.name : "UnknownError");
         setError(forkErrorCopy(cause));
       });
@@ -36,8 +39,8 @@ export function useWebRecoveryFork(chatId: string | null | undefined, onOpenChat
   const enabled = useWebStudioV2Chat() === true;
   if (!enabled || !onOpenChat || !chatId?.startsWith("chat_")) return undefined;
   return async () => {
-    const clientRequestId = `req_fork_${globalThis.crypto.randomUUID().replaceAll("-", "")}`;
-    const result = await webWs5ChatClient().fork(chatId, { clientRequestId });
+    const result = await webWs5ChatClient().fork(chatId, { clientRequestId: wholeChatForkRequestId(chatId) });
+    wholeChatForkSettled(chatId);
     onOpenChat(result.record.chat.id);
   };
 }
