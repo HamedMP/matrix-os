@@ -4,6 +4,7 @@ import type { TeamClient } from "../team/team-client.js";
 import { ProvisionWizard } from "./ProvisionWizard.js";
 import { FleetView } from "./FleetView.js";
 import { PayerSettings } from "./PayerSettings.js";
+import { HandoverDialog } from "./HandoverDialog.js";
 
 /**
  * The provision wizard bound to one customer organization: works out whether the user acts as
@@ -38,13 +39,22 @@ function fdeBadgeFor(engagement: FdeEngagement | null): string | undefined {
   return engagement ? `As FDE${engagement.homeOrganizationName ? ` · ${engagement.homeOrganizationName}` : ""}` : undefined;
 }
 
-/** Frame 23.5 for one customer org, with "Provision more" back into the wizard. */
+/** Frame 23.5 for one customer org, with "Provision more" back into the wizard and Hand over (23.7) for an active FDE. */
 export function FleetViewSurface({ client, organizationId, onProvision }: { client: TeamClient; organizationId: string; onProvision?: () => void }) {
   const context = useFleetContext(client, organizationId);
+  const [handingOver, setHandingOver] = useState(false);
   if (context === "loading") return <p role="status" style={{ padding: 24, color: "var(--matrix-muted-fg)" }}>Loading…</p>;
   if (context === "failed") return <p role="alert" style={{ padding: 24 }}>Couldn't open the fleet for this organization.</p>;
   const badge = fdeBadgeFor(context.engagement);
-  return <FleetView client={client} organizationId={organizationId} organizationName={context.roster.organization.name} {...(badge ? { fdeBadge: badge } : {})} {...(onProvision ? { onProvision } : {})} />;
+  const activeFde = context.engagement?.state === "active";
+  return (
+    <>
+      <FleetView client={client} organizationId={organizationId} organizationName={context.roster.organization.name}
+        {...(badge ? { fdeBadge: badge } : {})} {...(onProvision ? { onProvision } : {})}
+        {...(activeFde ? { onHandOver: () => setHandingOver(true) } : {})} />
+      {handingOver ? <HandoverDialog client={client} organizationId={organizationId} onClose={() => setHandingOver(false)} /> : null}
+    </>
+  );
 }
 
 export function FleetProvisionSurface({ client, organizationId }: { client: TeamClient; organizationId: string }) {

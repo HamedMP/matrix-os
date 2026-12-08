@@ -22,6 +22,8 @@ import {
   FleetTemplateListSchema,
   FleetTemplateSchema,
   FleetViewSchema,
+  HandoverPreviewSchema,
+  HandoverSchema,
   InviteLandingSchema,
   JoinRequestNewResultSchema,
   OrganizationGroupListSchema,
@@ -47,6 +49,9 @@ import {
   type FleetTemplate,
   type FleetTemplateBody,
   type FleetView,
+  type Handover,
+  type HandoverInput,
+  type HandoverPreview,
   type OrganizationGroup,
   type OrganizationInvite,
   type OrganizationManagementRole,
@@ -85,6 +90,12 @@ export const TEAM_SAFE_SERVER_MESSAGES: ReadonlySet<string> = new Set([
   "Billing is unavailable. Try again.",
   "No FDE organization serves this customer",
   "More than one FDE organization serves this customer",
+  "Sign in again to hand over",
+  "Type the organization name to confirm",
+  "The new owner must be an admin of this organization",
+  "Move billing to the customer first",
+  "A handover is already in progress",
+  "Handover paused. It resumes on its own shortly.",
 ]);
 
 export class TeamClientError extends Error {
@@ -240,6 +251,11 @@ export interface TeamClient {
       requestChange(organizationId: string, input: PayerChangeInput): Promise<OrganizationPayer>;
       decide(organizationId: string, input: PayerDecisionInput): Promise<OrganizationPayer>;
     };
+    handover: {
+      preview(organizationId: string): Promise<HandoverPreview>;
+      /** Starts a handover, or resumes the one already started with this idempotency key. */
+      start(organizationId: string, input: HandoverInput): Promise<Handover>;
+    };
   };
   join: {
     landing(code: string): Promise<InviteLanding>;
@@ -340,6 +356,10 @@ export function createTeamClient(transport: TeamTransport): TeamClient {
         get: async (organizationId) => parsed(OrganizationPayerSchema, await call(transport, "GET", `${orgPath(organizationId)}/payer`)),
         requestChange: async (organizationId, input) => parsed(OrganizationPayerSchema, await call(transport, "POST", `${orgPath(organizationId)}/payer`, input)),
         decide: async (organizationId, input) => parsed(OrganizationPayerSchema, await call(transport, "POST", `${orgPath(organizationId)}/payer/decide`, input)),
+      },
+      handover: {
+        preview: async (organizationId) => parsed(HandoverPreviewSchema, await call(transport, "GET", `${orgPath(organizationId)}/handover`)),
+        start: async (organizationId, input) => parsed(HandoverSchema, await call(transport, "POST", `${orgPath(organizationId)}/handover`, input)),
       },
     },
     fde: {
