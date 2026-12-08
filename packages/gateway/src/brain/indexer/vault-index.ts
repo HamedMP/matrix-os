@@ -66,10 +66,12 @@ export class VaultIndex {
   }
 
   /** Soft-deletes many notes in batches of 1,000 per transaction (reconcile after files vanished). */
-  async removeNotes(paths: readonly string[]): Promise<number> {
+  async removeNotes(paths: readonly string[], shouldStop: () => boolean = () => false): Promise<number> {
     const sourceId = await this.sourceId();
     let removed = 0;
     for (let i = 0; i < paths.length; i += 1_000) {
+      // Pause takes effect between batches: a large cleanup never runs on after the owner paused.
+      if (i > 0 && shouldStop()) break;
       const batch = paths.slice(i, i + 1_000);
       removed += await this.db.transaction().execute(async (trx) => {
         const rows = await trx.updateTable("brain_items").set({ deleted_at: sql`now()` })
