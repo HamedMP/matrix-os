@@ -84,18 +84,18 @@ export function AccountPoolCard({ client }: { client: AccountPoolClient }) {
     }
   };
 
+  const pendingRef = useRef<{ id: string; label: string } | null>(null);
   const flushRemoval = useCallback(() => {
     if (removalTimer.current) clearTimeout(removalTimer.current);
     removalTimer.current = null;
-    setPendingRemoval((current) => {
-      if (current) {
-        void client.remove(current.id).then(() => load(), (failure: unknown) => {
-          console.warn("[ai-accounts] remove failed", failure instanceof Error ? failure.name : typeof failure);
-          setError(true);
-          void load();
-        });
-      }
-      return null;
+    const current = pendingRef.current;
+    pendingRef.current = null;
+    setPendingRemoval(null);
+    if (!current) return;
+    void client.remove(current.id).then(() => load(), (failure: unknown) => {
+      console.warn("[ai-accounts] remove failed", failure instanceof Error ? failure.name : typeof failure);
+      setError(true);
+      void load();
     });
   }, [client, load]);
 
@@ -150,7 +150,8 @@ export function AccountPoolCard({ client }: { client: AccountPoolClient }) {
             <button type="button" className="mx-button mx-button--quiet" aria-label={`Move ${member.label} down`} disabled={index === members.length - 1} onClick={() => move(index, 1)}>↓</button>
             <button type="button" className="mx-button mx-button--quiet" aria-label={`Remove ${member.label}`} onClick={() => {
               flushRemoval();
-              setPendingRemoval({ id: member.id, label: member.label });
+              pendingRef.current = { id: member.id, label: member.label };
+              setPendingRemoval(pendingRef.current);
               removalTimer.current = setTimeout(flushRemoval, POOL_UNDO_MS);
             }}>Remove</button>
           </li>
@@ -162,6 +163,7 @@ export function AccountPoolCard({ client }: { client: AccountPoolClient }) {
           <button type="button" className="mx-button" onClick={() => {
             if (removalTimer.current) clearTimeout(removalTimer.current);
             removalTimer.current = null;
+            pendingRef.current = null;
             setPendingRemoval(null);
           }}>Undo</button>
         </p>
