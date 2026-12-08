@@ -70,7 +70,7 @@ describe("terminal theme files", () => {
       writeFile(join(dir, `t${i}.json`), JSON.stringify({ ...base, id: `t${i}`, name: `T ${i}`, source: "user" }))));
     const result = await files.importBatch([input("Fits", "imported"), input("Too many", "imported")]);
     expect(result.imported.map((theme) => theme.name)).toEqual(["Fits"]);
-    expect(result.skipped).toEqual([{ name: "Too many", reason: "theme_limit_reached" }]);
+    expect(result.skipped).toEqual([{ index: 1, name: "Too many", reason: "theme_limit_reached" }]);
   });
 
   it("skips symlinked and oversized theme files; leaves no staging files behind", async () => {

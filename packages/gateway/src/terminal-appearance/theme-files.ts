@@ -299,18 +299,18 @@ export class TerminalThemeFiles {
   /** Each theme commits on its own; a full store stops the rest, earlier ones stay. */
   async importBatch(themes: readonly TerminalThemeInput[]): Promise<{
     imported: TerminalTheme[];
-    skipped: Array<{ name: string; reason: "theme_limit_reached" | "invalid" }>;
+    skipped: Array<{ index: number; name: string; reason: "theme_limit_reached" | "invalid" }>;
   }> {
     const imported: TerminalTheme[] = [];
-    const skipped: Array<{ name: string; reason: "theme_limit_reached" | "invalid" }> = [];
+    const skipped: Array<{ index: number; name: string; reason: "theme_limit_reached" | "invalid" }> = [];
     let full = false;
-    for (const theme of themes) {
-      if (full) { skipped.push({ name: theme.name, reason: "theme_limit_reached" }); continue; }
+    for (const [index, theme] of themes.entries()) {
+      if (full) { skipped.push({ index, name: theme.name, reason: "theme_limit_reached" }); continue; }
       try {
         imported.push(await this.create(theme));
       } catch (error: unknown) {
-        if (error instanceof ThemeLimitError) { full = true; skipped.push({ name: theme.name, reason: "theme_limit_reached" }); continue; }
-        if (error instanceof z.ZodError) { skipped.push({ name: theme.name, reason: "invalid" }); continue; }
+        if (error instanceof ThemeLimitError) { full = true; skipped.push({ index, name: theme.name, reason: "theme_limit_reached" }); continue; }
+        if (error instanceof z.ZodError) { skipped.push({ index, name: theme.name, reason: "invalid" }); continue; }
         throw error;
       }
     }

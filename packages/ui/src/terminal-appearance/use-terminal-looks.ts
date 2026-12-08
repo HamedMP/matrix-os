@@ -140,15 +140,15 @@ export function useTerminalLooks(
         result = await createTerminalThemes(request, drafts.slice(start, start + IMPORT_BATCH));
       } catch (error: unknown) {
         console.warn("[terminal-appearance] theme import failed", error instanceof Error ? error.name : "unknown_error");
-        outcome.skipped.push(...drafts.slice(start).map((draft) => ({ name: draft.name, reason: "unavailable" })));
+        outcome.skipped.push(...drafts.slice(start).map((draft, index) => ({ index: start + index, name: draft.name, reason: "unavailable" })));
         break;
       }
       if ("error" in result) {
-        outcome.skipped.push(...drafts.slice(start).map((draft) => ({ name: draft.name, reason: result.error })));
+        outcome.skipped.push(...drafts.slice(start).map((draft, index) => ({ index: start + index, name: draft.name, reason: result.error })));
         break;
       }
       outcome.imported += result.imported.length;
-      outcome.skipped.push(...result.skipped);
+      outcome.skipped.push(...result.skipped.map((entry) => entry.index === undefined ? entry : { ...entry, index: start + entry.index }));
     }
     await reloadThemes();
     return outcome;

@@ -8,7 +8,11 @@ export type TerminalThemeDraft = Omit<TerminalTheme, "id" | "source"> & { source
 const ListSchema = z.object({ themes: z.array(TerminalThemeSchema).max(400) });
 const BatchSchema = z.object({
   imported: z.array(TerminalThemeSchema).max(50),
-  skipped: z.array(z.object({ name: z.string().max(80), reason: z.enum(["theme_limit_reached", "invalid"]) })).max(50),
+  skipped: z.array(z.object({
+    index: z.number().int().min(0).max(49).optional(),
+    name: z.string().max(80),
+    reason: z.enum(["theme_limit_reached", "invalid"]),
+  })).max(50),
 });
 
 async function json(response: Response): Promise<unknown> {

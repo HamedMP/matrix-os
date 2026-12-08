@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -17,6 +19,38 @@ function Harness({ request }: { request: AppearanceRequest }) {
 }
 
 describe("Terminal looks panel", () => {
+  it("keeps failed files available after rate limits and resumes only the unfinished import", async () => {
+    const accepted = { ...BUILTIN_TERMINAL_THEMES[0], id: "sample-light", name: "Sample Light", source: "imported" };
+    const submissions: string[][] = [];
+    const request = vi.fn<AppearanceRequest>(async (path, init) => {
+      if (path !== "/api/terminal/themes") return json(doc());
+      if (init?.method !== "POST") return json({ themes: [] });
+      const { themes } = JSON.parse(init.body!) as { themes: Array<{ name: string }> };
+      submissions.push(themes.map((theme) => theme.name));
+      if (submissions.length === 1) return json({ error: "rate_limited" }, 429);
+      if (submissions.length === 2) return json({
+        imported: [accepted], skipped: [{ index: 1, name: "Retry", reason: "theme_limit_reached" }],
+      }, 201);
+      return json({ imported: [{ ...accepted, id: "retry", name: "Retry" }], skipped: [] }, 201);
+    });
+    render(<Harness request={request} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Import…" }));
+    const preset = readFileSync(join(__dirname, "../terminal-themes/fixtures/sample-light.itermcolors"), "utf8");
+    fireEvent.change(screen.getByLabelText("Choose theme files"), {
+      target: { files: [new File([preset], "Sample Light.itermcolors"), new File([preset], "Retry.itermcolors")] },
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Import 2 themes" }));
+    await screen.findByText(/Imported 0 themes/);
+    fireEvent.click(screen.getByRole("button", { name: "Import 2 themes" }));
+    await screen.findByText(/Imported 1 theme/);
+    expect(screen.queryByText(/Sample Light\.itermcolors ·/)).toBeNull();
+    expect(screen.getByText(/Retry\.itermcolors ·/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Import 1 theme" }));
+    await screen.findByRole("button", { name: "Import 0 themes" });
+    expect(submissions).toEqual([["Sample Light", "Retry"], ["Sample Light", "Retry"], ["Retry"]]);
+  });
+
   // Fault detected (review of #4092): a rejected save left Save disabled for good.
   it("a failed theme save shows an error and Save can be used again", async () => {
     const request = vi.fn<AppearanceRequest>(async (path, init) => {

@@ -24,7 +24,7 @@ export interface DetectedThemeSource {
 
 export interface ImportOutcome {
   imported: number;
-  skipped: Array<{ name: string; reason: string }>;
+  skipped: Array<{ index?: number; name: string; reason: string }>;
 }
 
 export function ImportThemesDialog(props: {
@@ -33,9 +33,14 @@ export function ImportThemesDialog(props: {
   onClose(): void;
 }): ReactElement {
   const [files, setFiles] = useState<ThemeFileResult[]>([]);
+  const [importedDetected, setImportedDetected] = useState<ImportedTheme[]>([]);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<ImportOutcome | null>(null);
-  const detectedThemes = (props.detected ?? []).flatMap((source) => source.themes);
+  const completed = new Set(importedDetected);
+  const detectedSources = (props.detected ?? []).map((source) => ({
+    ...source, themes: source.themes.filter((theme) => !completed.has(theme)),
+  }));
+  const detectedThemes = detectedSources.flatMap((source) => source.themes);
   const fileThemes = files.flatMap((file) => (file.ok ? [file.theme] : []));
   const themes = [...detectedThemes, ...fileThemes];
 
@@ -51,10 +56,31 @@ export function ImportThemesDialog(props: {
     setOutcome(null);
   };
 
+  const importSelected = async () => {
+    setBusy(true);
+    try {
+      const result = await props.onImport(themes);
+      setOutcome(result);
+      if (result.imported !== themes.length - result.skipped.length) return;
+      // A newer gateway identifies the exact submission. With an older gateway
+      // keep ambiguous same-name entries available instead of losing a failed file.
+      const imported = new Set(themes.filter((theme, index) => !result.skipped.some((entry) =>
+        entry.index === undefined ? entry.name === theme.name : entry.index === index,
+      )));
+      setFiles((current) => current.filter((file) => !file.ok || !imported.has(file.theme)));
+      setImportedDetected((current) => [...current, ...detectedThemes.filter((theme) => imported.has(theme))]);
+    } catch (error: unknown) {
+      console.warn("[terminal-appearance] theme import failed", error instanceof Error ? error.name : "unknown_error");
+      setOutcome({ imported: 0, skipped: themes.map((theme) => ({ name: theme.name, reason: "unavailable" })) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div role="dialog" aria-label="Import a terminal theme" className="matrix-terminal-import">
       <div className="matrix-terminal-import__title">Import a terminal theme</div>
-      {(props.detected ?? []).map((source) => (
+      {detectedSources.map((source) => (
         <div key={source.app} className="matrix-terminal-import__source">
           <span>{source.label} · {source.themes.length} {source.themes.length === 1 ? "theme" : "themes"} · {source.path}</span>
           {source.themes.length > 0 ? <span className="matrix-terminal-theme-card__badge">Found</span> : null}
@@ -62,7 +88,7 @@ export function ImportThemesDialog(props: {
       ))}
       <label className="matrix-terminal-import__source">
         <span>From a file… (.itermcolors, Ghostty theme, Base16 YAML)</span>
-        <input type="file" multiple aria-label="Choose theme files" accept=".itermcolors,.yaml,.yml,.conf,text/plain" onChange={(event) => { void onFiles(event); }} />
+        <input type="file" multiple aria-label="Choose theme files" accept=".itermcolors,.yaml,.yml,.conf,text/plain" disabled={busy} onChange={(event) => { void onFiles(event); }} />
       </label>
       {files.length > 0 ? (
         <ul className="matrix-terminal-import__files" aria-label="Files">
@@ -84,10 +110,7 @@ export function ImportThemesDialog(props: {
         <button
           type="button"
           disabled={themes.length === 0 || busy}
-          onClick={() => {
-            setBusy(true);
-            void props.onImport(themes).then((result) => { setOutcome(result); setFiles([]); }).finally(() => setBusy(false));
-          }}
+          onClick={() => { void importSelected(); }}
         >
           Import {themes.length} {themes.length === 1 ? "theme" : "themes"}
         </button>
