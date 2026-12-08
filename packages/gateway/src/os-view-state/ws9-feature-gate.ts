@@ -46,3 +46,44 @@ export function ws9FlagEnabled(flag: string, env: Env = process.env): boolean {
 export function ws9FeatureEnabled(env: Env = process.env): boolean {
   return ws9FlagEnabled(WS9_FLAGS.workstream, env);
 }
+
+/**
+ * D25: the composer's `public-api.featureGate` port (WS-2) is the source of
+ * truth, so PostHog reaches WS-9's flags. It is read lazily on every check;
+ * only when no gate is provided does the `MATRIX_FLAGS` stub above decide.
+ */
+export interface Ws9FeatureGate {
+  isEnabled(flag: string): Promise<boolean>;
+}
+
+/** Same id and shape as WS-2's port token (type-only import keeps the composer out of this file's graph). */
+export const FEATURE_GATE_PORT: import("../server/studio-v2-startup.js").StudioV2Port<Ws9FeatureGate> = { id: "public-api.featureGate" };
+
+type GateSource = () => Ws9FeatureGate | null;
+let gateSource: GateSource | null = null;
+
+/** The WS-9 module points the gate at the composer's ports; returns the undo for shutdown. */
+export function setWs9FeatureGateSource(source: GateSource): () => void {
+  gateSource = source;
+  return () => { if (gateSource === source) gateSource = null; };
+}
+
+/**
+ * Whether a WS-9 flag is on. A gate failure fails closed: a feature reads as
+ * off and a kill switch reads as on (killed).
+ */
+export async function ws9FlagOn(flag: string, env: Env = process.env, source: GateSource | null = gateSource): Promise<boolean> {
+  const gate = source?.() ?? null;
+  if (!gate) return ws9FlagEnabled(flag, env);
+  try {
+    return (await gate.isEnabled(flag)) === true;
+  } catch (error: unknown) {
+    console.warn("[ws9] Feature gate failed:", error instanceof Error ? error.name : "UnknownError");
+    return flag.endsWith("_kill");
+  }
+}
+
+/** `studio_v2` and `studio_v2_ws9` both on, through the gate. */
+export async function ws9FeatureOn(env: Env = process.env): Promise<boolean> {
+  return (await ws9FlagOn(WS9_FLAGS.umbrella, env)) && ws9FlagOn(WS9_FLAGS.workstream, env);
+}

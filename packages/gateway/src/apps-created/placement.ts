@@ -12,7 +12,8 @@ import { OsViewStateConflictError } from "../os-view-state/repository.js";
 const DEFAULT_BOUNDS: OsViewDesktopBounds = { width: 1280, height: 640 };
 const MAX_CONFLICT_ATTEMPTS = 3;
 
-export type NewAppPlacementResult = "added" | "already-present" | "desktop-full" | "not-found" | "failed";
+/** `disabled`: WS-9 is off for this owner (feature gate), so no icon was placed. */
+export type NewAppPlacementResult = "added" | "already-present" | "desktop-full" | "not-found" | "failed" | "disabled";
 
 export interface NewAppPlacementRepository {
   getOrCreateWithExtras(ownerId: string): Promise<OsViewStateWithExtrasResponse>;

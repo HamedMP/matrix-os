@@ -13,7 +13,7 @@ export interface BrowserRouteDeps {
   upgradeWebSocket: StudioV2StartupContext["upgradeWebSocket"];
   requirePrincipal: (c: Context) => { userId: string };
   /** `studio_v2_ws9` on and the routed-browser kill switch off. */
-  enabled: () => boolean;
+  enabled: () => boolean | Promise<boolean>;
   selfPorts: readonly number[];
   decide?: ReturnType<typeof createEgressPolicy>;
 }
@@ -42,8 +42,8 @@ export function registerBrowserRouteRoutes(deps: BrowserRouteDeps) {
   const decide = deps.decide ?? createEgressPolicy({ selfPorts: deps.selfPorts });
   const sessions = new Set<{ shutdown: (code?: "closed" | "route_lost") => void }>();
 
-  deps.app.post("/api/browser/route-tickets", bodyLimit({ maxSize: 1024, onError: (c) => c.json({ error: "Request body too large" }, 413) }), (c) => {
-    if (!deps.enabled()) return c.json({ error: "unavailable" }, 503);
+  deps.app.post("/api/browser/route-tickets", bodyLimit({ maxSize: 1024, onError: (c) => c.json({ error: "Request body too large" }, 413) }), async (c) => {
+    if (!(await deps.enabled())) return c.json({ error: "unavailable" }, 503);
     let ownerId: string;
     try {
       ownerId = deps.requirePrincipal(c).userId;
@@ -56,8 +56,8 @@ export function registerBrowserRouteRoutes(deps: BrowserRouteDeps) {
     return c.json({ ticket: minted.ticket, expiresAt: new Date(minted.expiresAt).toISOString() });
   });
 
-  deps.app.get("/ws/browser/route", (c, next) => {
-    if (!deps.enabled()) return c.json({ error: "unavailable" }, 503);
+  deps.app.get("/ws/browser/route", async (c, next) => {
+    if (!(await deps.enabled())) return c.json({ error: "unavailable" }, 503);
     // A ticket must never travel in the URL, where proxies and logs keep it.
     if (c.req.query("ticket") !== undefined) return c.json({ error: "Invalid route request" }, 400);
     return next();

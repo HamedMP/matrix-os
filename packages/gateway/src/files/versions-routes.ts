@@ -25,12 +25,12 @@ function errorResponse(c: Context, error: unknown): Response {
 }
 
 /** `files.versions.list|read|restore` (spec 2787 B2, F-6). Gated by `studio_v2_ws9` (503 when off). */
-export function registerFileVersionRoutes(app: Hono, deps: { homePath: string; enabled: () => boolean }): void {
+export function registerFileVersionRoutes(app: Hono, deps: { homePath: string; enabled: () => boolean | Promise<boolean> }): void {
   const versions = createFileVersions(deps.homePath);
-  const gate = (c: Context) => deps.enabled() ? null : c.json({ error: "unavailable" }, 503);
+  const gate = async (c: Context) => (await deps.enabled()) ? null : c.json({ error: "unavailable" }, 503);
 
   app.get("/api/files/versions", async (c) => {
-    const off = gate(c);
+    const off = await gate(c);
     if (off) return off;
     const query = FilesVersionsQuerySchema.safeParse({ path: c.req.query("path") ?? "", ...(c.req.query("limit") ? { limit: c.req.query("limit") } : {}) });
     if (!query.success) return c.json({ error: "Invalid path" }, 400);
@@ -44,7 +44,7 @@ export function registerFileVersionRoutes(app: Hono, deps: { homePath: string; e
   const textSearch = createTextSearch(deps.homePath);
   /** F-16 project text search (`files.search` mode text), bounded by time and matches. */
   app.get("/api/files/text-search", async (c) => {
-    const off = gate(c);
+    const off = await gate(c);
     if (off) return off;
     const query = FilesTextSearchQuerySchema.safeParse({
       q: c.req.query("q") ?? "",
@@ -64,7 +64,7 @@ export function registerFileVersionRoutes(app: Hono, deps: { homePath: string; e
   });
 
   app.get("/api/files/versions/:commit", async (c) => {
-    const off = gate(c);
+    const off = await gate(c);
     if (off) return off;
     const commit = FileVersionCommitSchema.safeParse(c.req.param("commit"));
     const path = c.req.query("path");
@@ -79,7 +79,7 @@ export function registerFileVersionRoutes(app: Hono, deps: { homePath: string; e
   });
 
   app.post("/api/files/versions/restore", bodyLimit({ maxSize: FILES_JSON_MUTATION_BODY_LIMIT, onError: (c) => c.json({ error: "Request body too large" }, 413) }), async (c) => {
-    const off = gate(c);
+    const off = await gate(c);
     if (off) return off;
     let raw: unknown;
     try {

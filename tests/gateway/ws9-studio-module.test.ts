@@ -44,3 +44,52 @@ describe("WS-9 Studio v2 module start order", () => {
     await handle?.close();
   });
 });
+
+describe("WS-9 flags through the composer's feature gate (D25)", () => {
+  function moduleCtx(app: Hono, gate: { isEnabled(flag: string): Promise<boolean> } | null, env: Record<string, string> = {}) {
+    let provided = gate;
+    return {
+      ctx: {
+        app,
+        upgradeWebSocket: () => async () => undefined,
+        requirePrincipal: () => ({ userId: "owner-1" }),
+        env,
+        homePath: "/nonexistent-ws9-home",
+        kysely: null,
+        ownerId: undefined,
+        watcher: undefined,
+        osViewState: null,
+        broadcastToOwner: () => undefined,
+        ports: { provide: () => undefined, get: (port: { id: string }) => port.id === "public-api.featureGate" ? provided : null, clear: () => undefined },
+      } as never,
+      swap: (next: typeof gate) => { provided = next; },
+    };
+  }
+  const flags = async (app: Hono) => ((await (await app.request("/api/ws9/flags")).json()) as { flags: Record<string, boolean> }).flags;
+
+  it("answers from the gate, read at request time, even when MATRIX_FLAGS says otherwise", async () => {
+    const app = new Hono();
+    const on = new Set(["studio_v2", "studio_v2_ws9"]);
+    const { ctx, swap } = moduleCtx(app, { isEnabled: async (flag) => on.has(flag) }, { MATRIX_FLAGS: "-studio_v2" });
+    const handle = await startDesktopFilesStudio(ctx);
+    expect(await flags(app)).toMatchObject({ studio_v2: true, studio_v2_ws9: true, ws9_routed_browser_kill: false });
+    expect((await app.request("/api/files/versions?path=a.md")).status).not.toBe(503);
+    // PostHog turns the workstream off: the next request sees it, no restart.
+    on.delete("studio_v2_ws9");
+    expect((await flags(app)).studio_v2_ws9).toBe(false);
+    expect((await app.request("/api/files/versions?path=a.md")).status).toBe(503);
+    // No gate provided: the MATRIX_FLAGS stub decides (here: off).
+    swap(null);
+    expect((await flags(app)).studio_v2).toBe(false);
+    await handle?.close();
+  });
+
+  it("fails closed when the gate throws: features off, kill switches on", async () => {
+    const app = new Hono();
+    const { ctx } = moduleCtx(app, { isEnabled: async () => { throw new Error("posthog down"); } }, { MATRIX_FLAGS: "all" });
+    const handle = await startDesktopFilesStudio(ctx);
+    expect(await flags(app)).toEqual({ studio_v2: false, studio_v2_ws9: false, ws9_routed_browser_kill: true, ws9_file_transfer_kill: true });
+    expect((await app.request("/api/browser/route-tickets", { method: "POST" })).status).toBe(503);
+    await handle?.close();
+  });
+});
