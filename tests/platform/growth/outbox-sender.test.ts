@@ -60,6 +60,28 @@ describe('invite outbox sender', () => {
     expect((await getHoldByToken(db, token, T0))?.clerkUserId).toBe('user_a');
   });
 
+  it.each(['email', 'region'])('stops an invite that expires during the %s lookup', async (stage) => {
+    const send = vi.fn();
+    let at = T0;
+    const expires = new Date(+T0 + 48 * 3_600_000);
+    const executor = db.executor.withPlugin({
+      transformQuery: ({ node }) => node,
+      async transformResult({ result }) {
+        if (stage === 'region' && result.rows.some(row => 'invites_per_day' in row)) at = expires;
+        return result;
+      },
+    });
+    const params = deps({ sendWaitlistInvite: send });
+    await sendDueInvites({ ...params, db: { ...db, executor }, now: () => at, emails: { read: async () => {
+      if (stage === 'email') at = expires;
+      return ADDRESS;
+    } } });
+    expect(send).not.toHaveBeenCalled();
+    const hold = await db.executor.selectFrom('growth_waitlist_holds').select('token_hash').executeTakeFirstOrThrow();
+    if (stage === 'email') expect(hold.token_hash).toBeNull();
+    else expect(hold.token_hash).toEqual(expect.any(String));
+  });
+
   it('backs off from the completion of a slow failed delivery', async () => {
     let clock = T0;
     const done = new Date(T0.getTime() + 121_000);
@@ -78,7 +100,7 @@ describe('invite outbox sender', () => {
     let now = T0;
     for (let attempt = 1; attempt <= MAX_OUTBOX_ATTEMPTS + 2; attempt += 1) {
       await sendDueInvites(deps({ sendWaitlistInvite: send }, now));
-      now = new Date(now.getTime() + 24 * 3_600_000);
+      now = new Date(now.getTime() + 3_600_000);
     }
     expect(send).toHaveBeenCalledTimes(MAX_OUTBOX_ATTEMPTS);
     const row = await db.executor.selectFrom('growth_outbox').selectAll().executeTakeFirstOrThrow();

@@ -20,7 +20,6 @@ export interface MilestoneRouteDeps {
   db: PlatformDB;
   platformSecret: string;
   gates: GrowthGates;
-  analyticsEnabled?: boolean;
   /** Runs after the activating report commits (referral rewards, R-REF-2); never inside its transaction. */
   onActivated?: (clerkUserId: string) => void;
   now?: () => Date;
@@ -84,7 +83,7 @@ export function createMilestoneRuntimeRoutes(deps: MilestoneRouteDeps): Hono {
         const at = Math.abs(reported - platformNow.getTime()) > MAX_CLOCK_SKEW_MS ? platformNow : new Date(reported);
         const result = await recordMilestone(deps.db, {
           clerkUserId: machine.clerkUserId, milestone: report.data.milestone, at, runRef: report.data.runRef, reportedAt: new Date(reported),
-          analyticsQueuedAt: deps.analyticsEnabled ? platformNow : undefined,
+          analyticsQueuedAt: platformNow,
           ...(report.data.harness ? { harness: report.data.harness } : {}),
           ...(report.data.durationSeconds === undefined ? {} : { durationSeconds: report.data.durationSeconds }),
         });

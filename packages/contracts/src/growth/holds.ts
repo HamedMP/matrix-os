@@ -10,7 +10,7 @@ import { GrowthRegionIdSchema } from "#growth/capacity";
 export const CLAIM_TOKEN_REGEX = /^[A-Za-z0-9_-]{43}$/;
 export const ClaimTokenSchema = z.string().regex(CLAIM_TOKEN_REGEX);
 
-export const HoldStateSchema = z.enum(["held", "claimed", "expired"]);
+export const HoldStateSchema = z.enum(["held", "claimed", "used", "expired"]);
 export type HoldState = z.infer<typeof HoldStateSchema>;
 
 export const HoldViewSchema = z.strictObject({

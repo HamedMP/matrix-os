@@ -106,11 +106,18 @@ function ClaimedHold({ onContinue, pending, online, failed }: {
   );
 }
 
+function sleepDuration(minutes: number): string {
+  const hours = Math.floor(minutes / 60);
+  const remainder = minutes % 60;
+  return [hours && `${hours} hour${hours === 1 ? "" : "s"}`, remainder && `${remainder} minute${remainder === 1 ? "" : "s"}`]
+    .filter(Boolean).join(" ");
+}
+
 export function ClaimHoldCard({ client, hold, claim, onClaimed, onJoinAgain, joiningAgain = false, joinAgainError = null, now = defaultNow }: ClaimHoldCardProps) {
   const offset = useServerOffset(hold.serverNow, now);
   const current = useNow(now) + offset;
   const [pending, setPending] = useState(false);
-  const [refused, setRefused] = useState<"expired" | "error" | null>(null);
+  const [refused, setRefused] = useState<"expired" | "used" | "error" | null>(null);
   const mounted = useRef(true);
   useEffect(() => {
     // StrictMode replays setup and cleanup: set it on every setup.
@@ -131,6 +138,10 @@ export function ClaimHoldCard({ client, hold, claim, onClaimed, onJoinAgain, joi
       if (mounted.current) onClaimed(result);
     } catch (error: unknown) {
       if (!mounted.current) return;
+      if (error instanceof GrowthClientError && error.code === "hold_used") {
+        setRefused("used");
+        return;
+      }
       const noHold = error instanceof GrowthClientError
         && (error.code === "hold_expired" || error.code === "not_found");
       setRefused(noHold ? "expired" : "error");
@@ -139,6 +150,9 @@ export function ClaimHoldCard({ client, hold, claim, onClaimed, onJoinAgain, joi
     }
   }
 
+  if (hold.state === "used" || refused === "used") {
+    return <section style={styles.card} data-testid="growth-claim-card"><h2 style={styles.title}>Your free computer is ready</h2></section>;
+  }
   if (expired) return <ExpiredHold onJoinAgain={onJoinAgain} joiningAgain={joiningAgain} joinAgainError={joinAgainError} />;
 
   if (hold.state === "claimed") {
@@ -169,7 +183,7 @@ export function ClaimHoldCard({ client, hold, claim, onClaimed, onJoinAgain, joi
       </Button>
       {hold.sleepAfterMinutes ? (
         <p style={styles.fine}>
-          Free computers sleep after {hold.sleepAfterMinutes >= 60 ? `${Math.round(hold.sleepAfterMinutes / 60)} hours` : `${hold.sleepAfterMinutes} minutes`} idle and wake in about 20 seconds.
+          Free computers sleep after {sleepDuration(hold.sleepAfterMinutes)} idle and wake in about 20 seconds.
         </p>
       ) : null}
     </section>

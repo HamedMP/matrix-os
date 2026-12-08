@@ -171,7 +171,7 @@ export interface HoldView {
   regionId: string;
   expiresAt: string;
   claimedAt: string | null;
-  state: 'held' | 'claimed' | 'expired';
+  state: 'held' | 'claimed' | 'used' | 'expired';
 }
 
 /** Call under the owner fence when deciding whether to queue or invite this owner again. */
@@ -181,7 +181,19 @@ export function getLiveOwnerHold(db: PlatformDB, input: HoldTime & { clerkUserId
     .where(ownerHoldIsLive(db, input)).orderBy('claimed_at', (ob) => ob.desc().nullsLast()).limit(1).executeTakeFirst();
 }
 
-function holdState(row: { live: boolean; claimed_at: string | null }): HoldView['state'] {
+// A redeemed invite can still be provisioning. Only a ready computer for this
+// owner and invite generation ends the setup handoff, including legacy ordinary admissions.
+const usedHold = sql<boolean>`growth_waitlist_holds.released_at IS NULL AND EXISTS (
+  SELECT 1 FROM free_tier_invites i JOIN billing_entitlements e USING (clerk_user_id)
+  JOIN user_machines m USING (clerk_user_id)
+  WHERE i.clerk_user_id = growth_waitlist_holds.clerk_user_id AND e.source = 'free'
+    AND i.growth_invite_id IS NOT DISTINCT FROM growth_waitlist_holds.growth_invite_id AND i.consumed_at IS NOT NULL
+    AND m.provisioning_class = 'customer' AND m.substrate = 'metal' AND m.runtime_slot = 'primary'
+    AND m.deleted_at IS NULL AND (m.status IN ('running', 'suspended') OR m.last_seen_at IS NOT NULL)
+)`;
+
+function holdState(row: { used: boolean; live: boolean; claimed_at: string | null }): HoldView['state'] {
+  if (row.used) return 'used';
   if (!row.live) return 'expired';
   return row.claimed_at ? 'claimed' : 'held';
 }
@@ -189,7 +201,7 @@ function holdState(row: { live: boolean; claimed_at: string | null }): HoldView[
 /** The owner's newest hold in a region (any state), for 81.2 and the in-app notice. */
 export async function getOwnerHold(db: PlatformDB, input: HoldTime & { clerkUserId: string; regionId: string }): Promise<HoldView | null> {
   const row = await db.executor.selectFrom('growth_waitlist_holds')
-    .select(['id', 'region_id', 'expires_at', 'claimed_at', ownerHoldIsLive(db, input).as('live')])
+    .select(['id', 'region_id', 'expires_at', 'claimed_at', usedHold.as('used'), ownerHoldIsLive(db, input).as('live')])
     .where('clerk_user_id', '=', input.clerkUserId).where('region_id', '=', input.regionId)
     .orderBy('created_at', 'desc').limit(1).executeTakeFirst();
   if (!row) return null;
@@ -204,7 +216,7 @@ export async function getHoldByToken(db: PlatformDB, token: string, at: Date, ma
   const hash = hashClaimToken(token);
   const row = await db.executor.selectFrom('growth_waitlist_holds')
     .select(['id', 'region_id', 'clerk_user_id', 'token_hash', 'expires_at', 'claimed_at',
-      ownerHoldIsLive(db, { at, maxProvisionAttempts }).as('live')])
+      usedHold.as('used'), ownerHoldIsLive(db, { at, maxProvisionAttempts }).as('live')])
     .where('token_hash', '=', hash).executeTakeFirst();
   // The index lookup finds the row; the constant-time compare keeps the check uniform.
   if (!row?.token_hash || !timingSafeEqual(Buffer.from(row.token_hash, 'hex'), Buffer.from(hash, 'hex'))) return null;
@@ -217,6 +229,7 @@ export async function getHoldByToken(db: PlatformDB, token: string, at: Date, ma
 
 export type ClaimResult =
   | { kind: 'claimed'; holdId: string; regionId: string }
+  | { kind: 'used' }
   | { kind: 'already_claimed'; holdId: string; regionId: string }
   | { kind: 'expired' }
   | { kind: 'not_found' };
@@ -237,13 +250,14 @@ export async function claimHold(
     if (!admission.newWorkAllowed) return { kind: 'not_found' };
     await takeFreeCapacityLock(trx);
     let holdQuery = trx.executor.selectFrom('growth_waitlist_holds')
-      .select(['id', 'region_id', 'entry_id', 'claimed_at'])
+      .select(['id', 'region_id', 'entry_id', 'claimed_at', usedHold.as('used')])
       .where('clerk_user_id', '=', input.clerkUserId);
     holdQuery = 'holdId' in input
       ? holdQuery.where('id', '=', input.holdId)
       : holdQuery.where('region_id', '=', input.regionId).where('released_at', 'is', null);
     const hold = await holdQuery.orderBy('created_at', 'desc').limit(1).forUpdate().executeTakeFirst();
     if (!hold) return { kind: 'not_found' };
+    if (hold.used) return { kind: 'used' };
     const committed = input.committedAt ? sql`${input.committedAt.toISOString()}::timestamptz` : sql`clock_timestamp()`;
     if (hold.claimed_at) {
       const at = input.committedAt ?? (await sql<{ at: Date }>`SELECT ${committed} AS at`.execute(trx.executor)).rows[0]!.at;
@@ -315,7 +329,7 @@ export async function releaseExpiredHoldForRejoin(trx: PlatformDB, input: HoldTi
 }
 
 function releasableHold(db: PlatformDB, input: HoldTime) {
-  return sql<boolean>`released_at IS NULL AND NOT ${ownerHoldIsLive(db, input)}`;
+  return sql<boolean>`released_at IS NULL AND NOT ${ownerHoldIsLive(db, input)} AND NOT (${usedHold})`;
 }
 
 function ownerHoldIsLive(db: PlatformDB, { at, maxProvisionAttempts }: HoldTime) {
@@ -335,7 +349,7 @@ export async function rotateClaimToken(db: PlatformDB, holdId: string): Promise<
 
 /** Reconstructs the same token while this outbox generation owns the lease. */
 export async function prepareInviteClaimToken(db: PlatformDB, input: {
-  holdId: string; outboxId: string; generation: number; leaseToken: string; key: Buffer;
+  holdId: string; outboxId: string; generation: number; leaseToken: string; key: Buffer; at: Date;
 }): Promise<string | null> {
   const derive = (generation: number) => createHmac('sha256', input.key)
     .update(`${input.holdId}:${generation}`).digest('base64url');
@@ -345,6 +359,7 @@ export async function prepareInviteClaimToken(db: PlatformDB, input: {
   if (input.generation > 1) recognizedHashes.push(hashClaimToken(derive(input.generation - 1)));
   const row = await db.executor.updateTable('growth_waitlist_holds').set({ token_hash: hash })
     .where('id', '=', input.holdId).where('claimed_at', 'is', null).where('released_at', 'is', null)
+    .where(sql<boolean>`expires_at > ${input.at.toISOString()}::timestamptz`)
     // Keep an older randomly issued link valid if this worker cannot recover it.
     .where((eb) => eb.or([eb('token_hash', 'is', null), eb('token_hash', 'in', recognizedHashes)]))
     .where((eb) => eb.exists(eb.selectFrom('growth_outbox').select('id')

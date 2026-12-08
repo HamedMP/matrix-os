@@ -72,6 +72,29 @@ describe("WaitlistCard (81.1)", () => {
     expect(screen.getByText("You're #1,284")).toBeInTheDocument();
   });
 
+  it.each(["focus", "reconnect", "poll"])("refreshes the open joined card on %s and stops polling after invitation", async (trigger) => {
+    vi.useFakeTimers();
+    const hold = { state: "held" as const, region: ENTRY.region, sleepAfterMinutes: 360,
+      expiresAt: new Date(Date.now() + 86_400_000).toISOString() };
+    const getMyWaitlist = vi.fn().mockResolvedValueOnce({ entries: [ENTRY] })
+      .mockResolvedValue({ entries: [{ ...ENTRY, status: "invited", hold }] });
+    render(<WaitlistCard client={fakeClient({ getMyWaitlist })} />);
+    await act(async () => {});
+    expect(screen.getByText("You're on the list")).toBeInTheDocument();
+    if (trigger === "focus") await act(async () => { window.dispatchEvent(new Event("focus")); });
+    if (trigger === "reconnect") {
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+      await act(async () => { window.dispatchEvent(new Event("offline")); });
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+      await act(async () => { window.dispatchEvent(new Event("online")); });
+      vi.restoreAllMocks();
+    }
+    if (trigger === "poll") await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(screen.getByTestId("growth-claim-card")).toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    expect(getMyWaitlist).toHaveBeenCalledTimes(2);
+  });
+
   it("shows a generic error with Retry, and Retry reloads", async () => {
     const getFreeCapacity = vi.fn()
       .mockRejectedValueOnce(new GrowthClientError("unavailable"))

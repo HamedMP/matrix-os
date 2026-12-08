@@ -1,9 +1,9 @@
 import { sql } from 'kysely';
 import type { FreeRegionState } from '@matrix-os/contracts/growth';
 import type { PlatformDB } from '../db.js';
-import { freeOwnerAdmissionExists, countFreeOwners } from '../free-tier/invites.js';
+import { freeOwnerAdmissionExists, countedFreeOwners } from '../free-tier/invites.js';
 import { CLAIMED_HOLD_RESERVE_MS, HOLD_CLAIM_GRACE_MS } from './hold-timing.js';
-import { getFreeRegion, type FreeRegion } from './regions-repository.js';
+import { toRegion, type FreeRegion } from './regions-repository.js';
 import { releaseInviteHolds, releaseStaffInviteHolds } from './hold-release.js';
 import { readReservation, redeemReservation, type ReservationRedemption, type ReservationState } from './reservation-redemption.js';
 
@@ -50,36 +50,45 @@ export function liveHoldWindow(at: Date) {
   )`;
 }
 
+interface ActiveHoldCountInput {
+  regionId?: string;
+  at: Date;
+  excludeOwner?: string;
+  maxProvisionAttempts?: number;
+}
+
 /**
  * Holds that still take a place in the region: unclaimed and not past the
  * claim grace, or claimed recently, for owners who are not admitted yet.
  * `excludeOwner` leaves out the caller's own hold during their admission.
  */
-export async function countActiveHolds(
-  db: PlatformDB,
-  input: { regionId?: string; at: Date; excludeOwner?: string; maxProvisionAttempts?: number },
-): Promise<number> {
+function activeHoldCount(db: PlatformDB, input: ActiveHoldCountInput) {
   let query = db.executor.selectFrom('growth_waitlist_holds as h')
     .select(sql<string>`count(*)`.as('count'))
     .where(liveHoldWindow(input.at))
     .where(sql<boolean>`NOT ${freeOwnerAdmissionExists(db, input.at, 'h.clerk_user_id', input.maxProvisionAttempts)}`);
   if (input.regionId !== undefined) query = query.where('h.region_id', '=', input.regionId);
   if (input.excludeOwner) query = query.where('h.clerk_user_id', '<>', input.excludeOwner);
-  const row = await query.executeTakeFirstOrThrow();
-  return Number(row.count);
+  return query;
 }
 
+export async function countActiveHolds(db: PlatformDB, input: ActiveHoldCountInput): Promise<number> {
+  const row = await activeHoldCount(db, input).executeTakeFirstOrThrow();
+  return Number(row.count);
+}
 
 export async function readRegionOccupancy(
   db: PlatformDB,
   input: { regionId: string; at: Date; maxProvisionAttempts?: number; excludeOwner?: string; lockRegion?: boolean },
 ): Promise<RegionOccupancy | null> {
-  const region = await getFreeRegion(db, input.regionId, input.lockRegion);
-  if (!region) return null;
-  const [admitted, holds] = await Promise.all([
-    countFreeOwners(db, input.at, input.maxProvisionAttempts),
-    countActiveHolds(db, input),
-  ]);
+  const owners = countedFreeOwners(db, input.at, input.maxProvisionAttempts).select(sql<string>`count(*)`.as('n'));
+  const query = db.executor.selectFrom('growth_free_regions').selectAll()
+    .select([owners.as('admitted'), activeHoldCount(db, input).as('holds')]).where('region_id', '=', input.regionId);
+  const row = await (input.lockRegion ? query.forShare() : query).executeTakeFirst();
+  if (!row) return null;
+  const region = toRegion(row);
+  const admitted = Number(row.admitted);
+  const holds = Number(row.holds);
   const state: FreeRegionState = !region.open ? 'closed' : admitted + holds >= region.cap ? 'full' : 'open';
   return { region, admitted, holds, state };
 }

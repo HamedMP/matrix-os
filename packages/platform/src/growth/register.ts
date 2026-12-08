@@ -1,7 +1,6 @@
 import type { Context, Hono } from 'hono';
 import type { MatrixTelemetryEvent } from '@matrix-os/observability/events';
 import { loadPilotCohortPolicy } from '@matrix-os/contracts';
-import { getPostHogConfig } from '@matrix-os/observability';
 import type { PlatformDB } from '../db.js';
 import type { AiFundedPromotionalGrantConfig } from '../ai-funded-policy-routes.js';
 import type { ServerFeatureFlags } from '../feature-flags/server-flags.js';
@@ -58,15 +57,19 @@ export function registerGrowthRoutes(app: Hono<any>, deps: RegisterGrowthDeps): 
     return;
   }
   const { config } = loaded;
-  // Seed once; an existing (staff-edited) region row is kept. Failures are
-  // logged and leave the routes answering 404 for the region, never crashing startup.
-  void ensureFreeRegion(deps.db, { ...config.defaultRegion, cap: config.defaultRegionCap }).catch((error: unknown) => {
-    log(`[growth] region seed failed: ${error instanceof Error ? error.name : 'unknown'}`);
-  });
+  let seeding = false;
+  const retryDefaultSeed = () => {
+    if (seeding) return;
+    seeding = true;
+    void ensureFreeRegion(deps.db, { ...config.defaultRegion, cap: config.defaultRegionCap })
+      .catch((error: unknown) => log(`[growth] region seed failed: ${error instanceof Error ? error.name : 'unknown'}`))
+      .finally(() => { seeding = false; });
+  };
+  retryDefaultSeed();
   const maxProvisionAttempts = Number(deps.env.CUSTOMER_VPS_MAX_PROVISION_ATTEMPTS) || undefined;
   const telemetry = telemetryFor(deps.capture);
   app.route('/', createWaitlistRoutes({
-    db: deps.db, config, env: deps.env, gates, resolveUserId: deps.resolveUserId,
+    db: deps.db, config, env: deps.env, retryDefaultSeed, gates, resolveUserId: deps.resolveUserId,
     ...(config.clerkSecretKey ? { emails: createClerkVerifiedEmailReader({ secretKey: config.clerkSecretKey }) } : {}),
     ...(telemetry ? { telemetry } : {}),
     ...(maxProvisionAttempts ? { maxProvisionAttempts } : {}),
@@ -76,7 +79,6 @@ export function registerGrowthRoutes(app: Hono<any>, deps: RegisterGrowthDeps): 
     app.route('/', createGmailGrantRoutes({ db: deps.db, platformSecret: deps.env.PLATFORM_SECRET, gates, pilot: loadPilotCohortPolicy(deps.env) }));
     app.route('/', createMilestoneRuntimeRoutes({
       db: deps.db, platformSecret: deps.env.PLATFORM_SECRET, gates,
-      analyticsEnabled: getPostHogConfig(deps.env) !== null,
       // R-REF-2: the referrer's reward follows the friend's activation.
       ...(grant ? { onActivated: (clerkUserId: string) => {
         void settleReferralRewards(deps.db, { refereeId: clerkUserId, at: new Date(), grant, activated: true }).catch((error: unknown) => {
@@ -151,7 +153,7 @@ export function registerGrowthWorkers(input: {
     { name: 'waitlist-retention', intervalMs: 60 * 60_000, run: pruneWaitlistHistory },
   ];
   const send = createMilestoneAnalyticsSender(input.env);
-  if (send) workers.push({ name: 'milestone-analytics', intervalMs: 5_000, singleFlight: false,
+  workers.push({ name: 'milestone-analytics', intervalMs: 5_000, singleFlight: false,
     run: (db, _at, signal) => dispatchMilestoneAnalytics(db, { send, signal, env: input.env }),
   });
   if (!gates.umbrellaOn || !loaded.ok) return startGrowthWorkers({ db: input.db, workers });

@@ -11,6 +11,7 @@ import {
   type WaitlistEntry,
 } from '@matrix-os/contracts/growth';
 import type { PlatformDB } from '../db.js';
+import { applyNoStoreResponseHeaders } from '../proxy-headers.js';
 import { createBoundedRateLimiter } from '../request-admission.js';
 import { AccountDeletionAdmissionError } from '../account-deletion/admission.js';
 import { emailHmac, type GrowthConfig } from './config.js';
@@ -41,6 +42,7 @@ export interface WaitlistRouteDeps {
   db: PlatformDB;
   config: GrowthConfig;
   env?: NodeJS.ProcessEnv;
+  retryDefaultSeed?: () => void;
   gates: GrowthGates;
   resolveUserId: (c: Context) => Promise<string | null>;
   emails?: VerifiedEmailReader;
@@ -58,6 +60,10 @@ export function growthError(c: Context, status: 400 | 401 | 403 | 404 | 409 | 41
 
 export function createWaitlistRoutes(deps: WaitlistRouteDeps): Hono {
   const app = new Hono();
+  app.use('/api/growth/*', async (c, next) => {
+    await next();
+    if (c.req.method === 'GET') applyNoStoreResponseHeaders(c.res.headers);
+  });
   const now = deps.now ?? (() => new Date());
   const limiter = createBoundedRateLimiter(PER_OWNER_PER_MINUTE);
   const limit = bodyLimit({ maxSize: MUTATION_BODY_LIMIT, onError: (c) => growthError(c, 400, 'invalid_request') });
@@ -95,6 +101,14 @@ export function createWaitlistRoutes(deps: WaitlistRouteDeps): Hono {
     };
   }
 
+  function missingRegion(c: Context, id: string, joining = false) {
+    if (id !== deps.config.defaultRegion.id) {
+      return joining ? growthError(c, 400, 'invalid_request') : growthError(c, 404, 'not_found');
+    }
+    deps.retryDefaultSeed?.();
+    return growthError(c, 503, 'capacity_unavailable');
+  }
+
   function handleFailure(c: Context, error: unknown): Response {
     if (error instanceof GrowthUnavailable) return growthError(c, 503, 'unavailable');
     if (error instanceof AccountDeletionAdmissionError) return growthError(c, 409, 'forbidden');
@@ -113,7 +127,7 @@ export function createWaitlistRoutes(deps: WaitlistRouteDeps): Hono {
       const occupancy = await readRegionOccupancy(deps.db, {
         regionId, at, ...(deps.maxProvisionAttempts ? { maxProvisionAttempts: deps.maxProvisionAttempts } : {}),
       });
-      if (!occupancy) return growthError(c, 404, 'not_found');
+      if (!occupancy) return missingRegion(c, regionId);
       // The email is shown only on the waitlist card, so an open region skips the Clerk read.
       const [{ active, waiting }, eta, accountEmail] = await Promise.all([
         countWaitlistEntries(deps.db, regionId), regionEta(deps.db, regionId, at),
@@ -149,7 +163,7 @@ export function createWaitlistRoutes(deps: WaitlistRouteDeps): Hono {
       const email = await verifiedEmail(userId);
       if (!email) return growthError(c, 403, 'email_unverified');
       const region = await getFreeRegion(deps.db, parsed.data.region);
-      if (!region) return growthError(c, 400, 'invalid_request');
+      if (!region) return missingRegion(c, parsed.data.region, true);
       const at = now();
       const result = await joinWaitlist(deps.db, {
         regionId: region.id, clerkUserId: userId, emailHmac: emailHmac(deps.config.emailHmacKey, email),

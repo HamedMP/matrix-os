@@ -1,4 +1,8 @@
+import { Hono } from 'hono';
+import { registerGrowthRoutes } from '../../../packages/platform/src/growth/register.js';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AccountDeletionRepository } from '../../../packages/platform/src/account-deletion/repository.js';
+import { eraseOwnerPlatformData } from '../../../packages/platform/src/account-deletion/cleanup-data.js';
 import { sql } from 'kysely';
 import { ensurePlatformUser, insertUserMachine, type PlatformDB } from '../../../packages/platform/src/db.js';
 import { listOwnerMilestones, recordMilestone } from '../../../packages/platform/src/growth/milestone-repository.js';
@@ -49,7 +53,7 @@ describe('milestone runtime route', () => {
   let db: PlatformDB;
   const capture = vi.fn();
   beforeEach(async () => {
-    ({ db } = await createTestPlatformDb());
+    ({ db } = await createTestPlatformDb({ serializeTransactions: true }));
     capture.mockClear();
     for (const [machineId, owner, handle] of [['m-ava', OWNER, 'ava'], ['m-bob', 'user_bob', 'bob']] as const) {
       await insertUserMachine(db, { machineId, clerkUserId: owner, handle, status: 'running', imageVersion: 'b1',
@@ -61,7 +65,7 @@ describe('milestone runtime route', () => {
   const token = (handle: string, machineId: string) =>
     buildPlatformRuntimeVerificationToken({ handle, machineId, runtimeSlot: 'primary' }, SECRET, 1);
   const app = (enabled = true) => createMilestoneRuntimeRoutes({
-    db, platformSecret: SECRET, gates: { umbrellaOn: true, enabled: async () => enabled }, analyticsEnabled: true, now: () => T0,
+    db, platformSecret: SECRET, gates: { umbrellaOn: true, enabled: async () => enabled }, now: () => T0,
   });
   const deliver = () => dispatchMilestoneAnalytics(db, {
     signal: new AbortController().signal, now: () => T0,
@@ -74,10 +78,93 @@ describe('milestone runtime route', () => {
       headers: { 'content-type': 'application/json', ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) },
     });
 
+  it('acknowledges a report with analytics durably queued even without a sender configured', async () => {
+    const runtime = new Hono();
+    registerGrowthRoutes(runtime, { db, env: { PLATFORM_SECRET: SECRET, MATRIX_FLAGS: 'all' },
+      resolveUserId: async () => OWNER });
+    const bearer = token('ava', 'm-ava');
+    const fresh = { ...report, occurredAt: new Date().toISOString() };
+    expect((await post('ava', bearer, fresh, runtime)).status).toBe(200);
+    expect((await post('ava', bearer, fresh, runtime)).status).toBe(200);
+    const signal = new AbortController().signal;
+    const queuedAt = new Date();
+    await dispatchMilestoneAnalytics(db, { signal, now: () => queuedAt });
+    expect(await db.executor.selectFrom('growth_milestone_analytics_outbox').select('attempts').execute())
+      .toEqual([{ attempts: 0 }, { attempts: 0 }]);
+    expect(await dispatchMilestoneAnalytics(db, { signal, now: () => new Date(+queuedAt + 3_600_000),
+      send: async () => true })).toBe(2);
+  });
+
+  it.each(['cancel', 'erase'])('retains the leased event through scheduled deletion until %s', async (outcome) => {
+    await post('ava', token('ava', 'm-ava'));
+    const env = { ACCOUNT_DELETION_SECRET: 'd'.repeat(48) };
+    const deletion = new AccountDeletionRepository(db.kysely, { secret: env.ACCOUNT_DELETION_SECRET, now: () => T0 });
+    await deletion.accept({ clerkUserId: OWNER, appleTokens: [] }, false);
+    const send = vi.fn(async () => true);
+    const signal = new AbortController().signal;
+    await dispatchMilestoneAnalytics(db, { env, send, signal, now: () => T0 });
+    expect(send).not.toHaveBeenCalled();
+    const queued = () => db.executor.selectFrom('growth_milestone_analytics_outbox').select('id').execute();
+    expect(await queued()).toHaveLength(2);
+    if (outcome === 'cancel') {
+      await db.executor.updateTable('account_deletion_jobs').set({ billing_stopped: true }).execute();
+      await deletion.cancel(OWNER);
+      expect(await dispatchMilestoneAnalytics(db, { env, send, signal, now: () => new Date(+T0 + 3_600_000) })).toBe(2);
+    } else {
+      await db.executor.updateTable('user_machines').set({ status: 'deleted', deleted_at: T0.toISOString() })
+        .where('clerk_user_id', '=', OWNER).execute();
+      await eraseOwnerPlatformData(db, OWNER);
+    }
+    expect(await queued()).toEqual([]);
+  });
+
+  it('keeps an event when deletion is accepted while ingestion is rejecting the request', async () => {
+    await post('ava', token('ava', 'm-ava'), { ...report, milestone: 'agent_started' });
+    const env = { ACCOUNT_DELETION_SECRET: 'd'.repeat(48) };
+    const deletion = new AccountDeletionRepository(db.kysely, { secret: env.ACCOUNT_DELETION_SECRET, now: () => T0 });
+    const signal = new AbortController().signal;
+    const fetchImpl = vi.fn(async () => {
+      await deletion.accept({ clerkUserId: OWNER, appleTokens: [] }, false);
+      return new Response(null, { status: 400 });
+    });
+    const send = createMilestoneAnalyticsSender(env, { token: 'test-token', host: 'https://analytics.test' }, fetchImpl)!;
+    await dispatchMilestoneAnalytics(db, { env, send, signal, now: () => T0 });
+    expect(await db.executor.selectFrom('growth_milestone_analytics_outbox').select('id').execute()).toHaveLength(1);
+    await db.executor.updateTable('account_deletion_jobs').set({ billing_stopped: true }).execute();
+    await deletion.cancel(OWNER);
+    expect(await dispatchMilestoneAnalytics(db, { env, send: async () => true, signal,
+      now: () => new Date(+T0 + 3_600_000) })).toBe(1);
+  });
+
+  it('discards a terminal analytics lease whose final attempt stopped before acknowledgment', async () => {
+    await post('ava', token('ava', 'm-ava'), { ...report, milestone: 'agent_started' });
+    await db.executor.updateTable('growth_milestone_analytics_outbox').set({ attempts: 16 }).execute();
+    const send = vi.fn(async () => true);
+    expect(await dispatchMilestoneAnalytics(db, { signal: new AbortController().signal, now: () => T0, send })).toBe(0);
+    expect(send).not.toHaveBeenCalled();
+    expect(await db.executor.selectFrom('growth_milestone_analytics_outbox').select('id').execute()).toEqual([]);
+  });
+
+  it.each(['rejection', 'retention', 'retry_limit'])('discards a terminal analytics delivery with a diagnostic (%s)', async (reason) => {
+    await post('ava', token('ava', 'm-ava'), { ...report, milestone: 'agent_started' });
+    if (reason === 'retry_limit') {
+      await db.executor.updateTable('growth_milestone_analytics_outbox').set({ attempts: 15 }).execute();
+    }
+    const fetchImpl = vi.fn(async () => new Response(null, { status: reason === 'rejection' ? 400 : 503 }));
+    const send = createMilestoneAnalyticsSender({}, { token: 'test-token', host: 'https://analytics.test' }, fetchImpl)!;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const now = reason === 'retention' ? new Date(+T0 + 31 * 86_400_000) : T0;
+      expect(await dispatchMilestoneAnalytics(db, { signal: new AbortController().signal, now: () => now, send })).toBe(0);
+      expect(await db.executor.selectFrom('growth_milestone_analytics_outbox').select('id').execute()).toEqual([]);
+      expect(warn.mock.calls.flat().join(' ')).toContain(reason);
+    } finally { warn.mockRestore(); }
+  });
+
   it('commits pending activation analytics with the receipt and retries the same event id', async () => {
     const runtime = createMilestoneRuntimeRoutes({
       db, platformSecret: SECRET, gates: { umbrellaOn: true, enabled: async () => true },
-      analyticsEnabled: true, now: () => T0,
+      now: () => T0,
     });
     const bearer = token('ava', 'm-ava');
     expect(await (await post('ava', bearer, report, runtime)).json()).toMatchObject({ activated: true, count: 1 });
@@ -240,6 +327,25 @@ describe.skipIf(!freeTierPostgresUrl)('milestones against real Postgres', () => 
   let scoped: ScopedPlatformDbs;
   beforeAll(async () => { scoped = await createScopedPlatformDbs('growth_milestones', 2); });
   afterAll(async () => { await scoped?.close(); });
+
+  it('reserves the final analytics queue place across two owners and rolls back the losing receipt', async () => {
+    const [a, b] = scoped.pools as [PlatformDB, PlatformDB];
+    await sql`INSERT INTO growth_milestone_analytics_outbox (clerk_user_id, event, properties, occurred_at, next_at)
+      SELECT 'user_filler', 'matrix_agent_started', '{}'::jsonb, now(), now() FROM generate_series(1, 9999)`.execute(a.executor);
+    try {
+      const record = (db: PlatformDB, owner: string) => recordMilestone(db, {
+        clerkUserId: owner, milestone: 'agent_started', at: T0, runRef: 'queue-cap', analyticsQueuedAt: T0,
+      });
+      const results = await Promise.allSettled([record(a, 'user_one'), record(b, 'user_two')]);
+      expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+      const loser = results[0]!.status === 'rejected' ? 'user_one' : 'user_two';
+      expect(await listOwnerMilestones(b, loser)).toEqual([]);
+      await a.executor.deleteFrom('growth_milestone_analytics_outbox').where('clerk_user_id', '=', 'user_filler').execute();
+      expect(await record(b, loser)).toMatchObject({ firstTime: true, count: 1 });
+    } finally {
+      await a.executor.deleteFrom('growth_milestone_analytics_outbox').where('clerk_user_id', 'in', ['user_filler', 'user_one', 'user_two']).execute();
+    }
+  });
 
   it('lets a second worker deliver another event while the first event is leased', async () => {
     const [a, b] = scoped.pools as [PlatformDB, PlatformDB];

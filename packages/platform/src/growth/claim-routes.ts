@@ -102,6 +102,7 @@ export function createClaimRoutes(deps: ClaimRouteDeps): Hono {
       }
       const result = await claimHold(deps.db, { clerkUserId: userId, at, maxProvisionAttempts: deps.maxProvisionAttempts, ...target });
       if (result.kind === 'not_found') return growthError(c, 404, 'not_found');
+      if (result.kind === 'used') return growthError(c, 409, 'hold_used');
       if (result.kind === 'expired') return growthError(c, 410, 'hold_expired');
       if (result.kind === 'claimed') {
         deps.telemetry?.capture('matrix_waitlist_claimed', userId, { region: result.regionId });
