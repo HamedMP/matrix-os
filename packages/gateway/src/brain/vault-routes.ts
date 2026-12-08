@@ -41,6 +41,7 @@ export interface BrainRuntime {
   /** What Brain learned from sources (7B-L2); null without a database or owner. */
   entities: BrainEntityRepository | null;
   sources: BrainSourcesService | null;
+  googleAskEnabled: boolean;
 }
 
 export interface BrainRouteOptions {
@@ -182,7 +183,7 @@ export function createBrainRoutes(options: BrainRouteOptions): Hono {
     const facts: BrainPrivacyFacts = {
       computerName: options.computerName().slice(0, 120), vaultPath: "~/brain", indexLocation: "owner_database",
       askRoute: route?.available ? { label: route.label, maxSnippets: BRAIN_ASK_MAX_SNIPPETS, snippetChars: BRAIN_ASK_SNIPPET_MAX_CHARS } : null,
-      googleDataToAskRoute: Boolean(route?.available && route.allowsGoogleData),
+      googleDataToAskRoute: Boolean(route?.available && route.allowsGoogleData && started.googleAskEnabled),
       onboardingSendsSourceContent: false,
       paused: (await settings().get()).paused,
     };

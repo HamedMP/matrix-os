@@ -1,4 +1,5 @@
 import { sql, type Kysely, type Transaction } from "kysely";
+import { migrateGoogleProvenance } from "../google-data/provenance/index.js";
 import type { BrainDatabase } from "./database.js";
 
 /** Fixed advisory key for Brain schema changes; distinct from every other owner-database bootstrap. */
@@ -281,20 +282,35 @@ export const BRAIN_MIGRATIONS: readonly BrainMigration[] = [
     async up(trx) {
       // Rebuild passages for notes that may have exceeded the vector's position budget.
       await sql`UPDATE brain_items SET content_hash = ''
-        WHERE deleted_at IS NULL AND char_length(coalesce(search_text, body)) > 510`.execute(trx);
+        WHERE source_id IN (SELECT id FROM brain_sources WHERE kind = 'vault')
+          AND deleted_at IS NULL AND char_length(coalesce(search_text, body)) > 510`.execute(trx);
+    },
+  },
+  {
+    id: "0013_personal_source_google_provenance",
+    async up(trx) {
+      await migrateGoogleProvenance<BrainDatabase>(trx);
+      await sql`ALTER TABLE brain_sources ADD COLUMN forget_revoke boolean NOT NULL DEFAULT true`.execute(trx);
+      await sql`ALTER TABLE brain_entities ADD COLUMN google_source_id uuid REFERENCES brain_sources(id)`.execute(trx);
+      await sql`CREATE INDEX brain_entities_google_source ON brain_entities (google_source_id) WHERE google_source_id IS NOT NULL`.execute(trx);
+      await sql`ALTER TABLE brain_source_artifacts ADD COLUMN write_until timestamptz, ADD COLUMN name_key text`.execute(trx);
     },
   },
 ];
+
+// Single-connection owner databases cannot start overlapping transactions on the same handle.
+const bootstrapping = new WeakMap<Kysely<BrainDatabase>, Promise<{ applied: string[] }>>();
 
 /**
  * Runs pending steps under one transaction-scoped advisory lock, so concurrent boots serialize and
  * each step runs once. The caller owns the pool and its shutdown.
  */
 export async function bootstrapBrainDatabase(db: Kysely<BrainDatabase>, options: { timeoutMs?: number } = {}): Promise<{ applied: string[] }> {
+  const running = bootstrapping.get(db);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new AbortController();
   const timeoutMs = options.timeoutMs;
-  const work = db.transaction().execute(async (trx) => {
+  const work = running ?? db.transaction().execute(async (trx) => {
     deadline.signal.throwIfAborted();
     if (timeoutMs !== undefined) {
       // Bound the SQL wait too, so a held lock does not pin an owner pool connection.
@@ -316,10 +332,10 @@ export async function bootstrapBrainDatabase(db: Kysely<BrainDatabase>, options:
     }
     deadline.signal.throwIfAborted();
     return { applied };
-  });
-  if (timeoutMs === undefined) return work;
+  }).finally(() => { bootstrapping.delete(db); });
+  if (!running) bootstrapping.set(db, work);
   // Also bound pool acquisition and drivers that do not honor a server-side statement timeout.
-  const timeout = new Promise<never>((_, reject) => {
+  const timeout = timeoutMs === undefined ? null : new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       const error = new Error("Brain migration timed out");
       deadline.abort(error);
@@ -327,7 +343,8 @@ export async function bootstrapBrainDatabase(db: Kysely<BrainDatabase>, options:
     }, timeoutMs);
   });
   try {
-    return await Promise.race([work, timeout]);
+    const result = await (timeout ? Promise.race([work, timeout]) : work);
+    return running ? { applied: [] } : result;
   } finally {
     clearTimeout(timer);
   }

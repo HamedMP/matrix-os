@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import { BotIntegrationError } from "../../bots/integration-client.js";
 import { PERSON_MIN_SENT } from "../extract/people.js";
 import { SNIPPET_MAX_CHARS, type SourceAddress, type SourceDoc } from "../extract/types.js";
 import { googleCall, type BrainGoogleRead } from "./google.js";
@@ -53,18 +54,31 @@ function addresses(raw: string): SourceAddress[] {
   });
 }
 
+function htmlText(html: string): string {
+  return html.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ")
+    .replace(/<!--[^]*?-->/g, " ").replace(/<[^>]*>/g, " ")
+    .replace(/&(?:nbsp|#160);/gi, " ").replace(/&euro;|&#8364;/gi, "€").replace(/&amp;/gi, "&")
+    .replace(/\s+/g, " ");
+}
+
 function snippet(payload: Mime | undefined): string {
   let remaining = BODY_MAX_BYTES;
   function text(entry: Mime): string {
     if (remaining <= 0 || entry.filename || entry.body?.attachmentId ||
       entry.headers?.some((h) => h.name.toLowerCase() === "content-disposition" && /^\s*attachment\b/i.test(h.value))) return "";
-    if (entry.mimeType === "text/plain" && entry.body?.data) {
+    if ((entry.mimeType === "text/plain" || entry.mimeType === "text/html") && entry.body?.data) {
       const bytes = Buffer.from(entry.body.data.slice(0, Math.ceil(remaining / 3) * 4), "base64url").subarray(0, remaining);
       remaining -= bytes.length;
-      return bytes.toString("utf8");
+      const decoded = bytes.toString("utf8");
+      return entry.mimeType === "text/html" ? htmlText(decoded) : decoded;
     }
     if (!entry.mimeType?.startsWith("multipart/")) return "";
-    return (entry.parts ?? []).map(text).join("\n");
+    const children = entry.parts ?? [];
+    if (entry.mimeType === "multipart/alternative") {
+      const preferred = children.find((part) => part.mimeType === "text/plain");
+      if (preferred) return text(preferred) || children.filter((part) => part !== preferred).map(text).join("\n");
+    }
+    return children.map(text).join("\n");
   }
   return (payload ? text(payload) : "").trim().slice(0, SNIPPET_MAX_CHARS);
 }
@@ -149,11 +163,16 @@ export async function gmailStep(input: {
   const batch = contacts.slice(contactBatch * CONTACTS_PER_SEARCH, (contactBatch + 1) * CONTACTS_PER_SEARCH);
   if (!cursor.ids) {
     if (mode === "history") {
-      const page = historyPage.parse(await googleCall(signal, (callSignal) => read({ method: "users.history.list", params: {
-        startHistoryId: syncHistoryId!, pageToken, maxResults: PAGE_SIZE, historyTypes: "messageAdded",
-      } }, callSignal)));
-      const messages = page.history?.flatMap((entry) => entry.messagesAdded?.map(({ message }) => message.id) ?? []) ?? [];
-      return { docs: [], cursor: { ...cursor, ids: [...new Set(messages)], nextPageToken: page.nextPageToken, historyId: page.historyId } };
+      try {
+        const page = historyPage.parse(await googleCall(signal, (callSignal) => read({ method: "users.history.list", params: {
+          startHistoryId: syncHistoryId!, pageToken, maxResults: PAGE_SIZE, historyTypes: "messageAdded",
+        } }, callSignal)));
+        const messages = page.history?.flatMap((entry) => entry.messagesAdded?.map(({ message }) => message.id) ?? []) ?? [];
+        return { docs: [], cursor: { ...cursor, ids: [...new Set(messages)], nextPageToken: page.nextPageToken, historyId: page.historyId } };
+      } catch (error: unknown) {
+        if (error instanceof BotIntegrationError && error.code === "resync_required") return { docs: [], cursor: { mode: "headers" } };
+        throw error;
+      }
     }
     const query = mode === "frequent" ? `{${batch.flatMap((address) => [`from:${address}`, `to:${address}`]).join(" ")}}` : mode === "receipts" ? RECEIPT_QUERY : "";
     const page = await list(read, signal, `after:${Math.floor(since / 1000)} ${query}`.trim(), pageToken);

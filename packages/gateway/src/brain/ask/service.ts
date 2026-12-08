@@ -6,6 +6,7 @@ import {
 import type { BrainDatabase } from "../database.js";
 import { BrainError } from "../errors.js";
 import { linkTargetsFor } from "../indexer/markdown.js";
+import { authorizeBrainGoogleSnippets, type BrainGoogleAskPolicy } from "./google-policy.js";
 import type { VaultIndex } from "../indexer/vault-index.js";
 import type { VaultService } from "../vault-service.js";
 import { BrainRateLimiter } from "../rate-limit.js";
@@ -44,12 +45,24 @@ export interface BrainAskOptions {
   answer: BrainAnswerPort | null;
   now?: () => number;
   timeoutMs?: number;
+  personalSourcesEnabled?: () => Promise<boolean>;
+  googlePolicy?: BrainGoogleAskPolicy;
 }
 
 /** For indexed passages, the headline locates a match within the winning passage text. */
-interface Row { id: string; title: string; path: string | null; text: string; occurred_at: Date; google_origin: boolean; content_hash: string; headline?: string | null }
+interface Row {
+  id: string;
+  kind: string;
+  title: string;
+  path: string | null;
+  text: string;
+  occurred_at: Date;
+  google_origin: boolean;
+  content_hash: string;
+  headline?: string | null;
+}
 
-const ROW_COLUMNS = ["id", "title", "path", sql<string>`coalesce(search_text, body)`.as("text"), "occurred_at", "google_origin", "content_hash"] as const;
+const ROW_COLUMNS = ["id", "kind", "title", "path", "occurred_at", "google_origin", "content_hash"] as const;
 
 /** Characters of context kept before the first matched word of an excerpt. */
 const EXCERPT_LEAD_CHARS = 300;
@@ -109,8 +122,15 @@ export class BrainAskService {
   async retrieve(raw: BrainAskRequest): Promise<{ sources: BrainAskSource[]; searched: number; rows: Row[] }> {
     const request = BrainAskRequestSchema.parse(raw);
     const sourceId = await this.options.index.sourceId();
+    const sourcesEnabled = request.scope.kind === "all" && await this.options.personalSourcesEnabled?.();
     let query = this.options.db.selectFrom("brain_items")
-      .where("source_id", "=", sourceId).where("deleted_at", "is", null);
+      .where("scope_id", "=", this.options.index.ownerId).where("deleted_at", "is", null)
+      .where((eb) => sourcesEnabled ? eb.or([
+        eb("source_id", "=", sourceId),
+        eb("source_id", "in", eb.selectFrom("brain_sources").select("id").where("scope_kind", "=", "personal")
+          .where("scope_id", "=", this.options.index.ownerId).where("kind", "in", ["gmail", "calendar"])
+          .where("status", "in", ["queued", "running", "slow", "partial", "complete", "failed"])),
+      ]) : eb("source_id", "=", sourceId));
     let paths: string[] | null = null;
     if (request.scope.kind === "note") paths = await this.neighbourhood(sourceId, request.scope.path);
     if (paths) query = query.where("path", "in", paths);
@@ -119,7 +139,7 @@ export class BrainAskService {
     const recall = words === null ? exact : sql`(${exact} || to_tsquery('english', ${words}))`;
     const ranked = await query
       .leftJoinLateral(bestMatchingPassage(sql`brain_items.id`, exact, recall).as("passage"), (join) => join.onTrue())
-      .select(["id", "title", "path", "occurred_at", "google_origin", "content_hash"])
+      .select(ROW_COLUMNS)
       .select(sql<string>`coalesce(passage.content, search_text, body)`.as("text"))
       .select(sql<string | null>`ts_headline('english', passage.content,
         CASE WHEN passage.exact THEN ${exact} ELSE ${recall} END, ${ASK_HEADLINE})`.as("headline"))
@@ -132,13 +152,14 @@ export class BrainAskService {
     if (rows.length === 0 && request.scope.kind === "note") {
       // Asking about a note always includes the note itself.
       rows = await this.options.db.selectFrom("brain_items").select(ROW_COLUMNS)
+        .select(sql<string>`coalesce(search_text, body)`.as("text"))
         .where("source_id", "=", sourceId).where("deleted_at", "is", null).where("path", "=", request.scope.path).execute();
     }
     const live = await Promise.all(rows.map((row) => this.matchesVault(row)));
     rows = rows.filter((_, i) => live[i]);
     const searched = paths ? paths.length : await this.options.index.liveCount();
-    const sources = rows.map((row, i) => ({
-      n: i + 1, itemId: row.id, type: "note" as const, title: row.title, path: row.path,
+    const sources = rows.map((row, i): BrainAskSource => ({
+      n: i + 1, itemId: row.id, type: row.kind === "email" || row.kind === "calendar" ? row.kind : "note" as const, title: row.title, path: row.path,
       // Excerpted from the text the note was ranked on, so the passage that matched is the one sent.
       excerpt: sourceExcerpt(row, request.question), occurredAt: new Date(row.occurred_at).toISOString(),
     }));
@@ -146,6 +167,8 @@ export class BrainAskService {
   }
 
   private async matchesVault(row: Row): Promise<boolean> {
+    // Connected sources have no vault file. Their snippets are subject to the Google policy.
+    if (row.kind === "email" || row.kind === "calendar") return true;
     if (!row.path) return false;
     try {
       return (await this.options.vault.read(row.path)).etag === row.content_hash;
@@ -189,9 +212,13 @@ export class BrainAskService {
     const route = this.options.answer ? await this.options.answer.describe(signal) : null;
     if (!route?.available || !this.options.answer) return finish({ ...base, status: "no_route", sources: retrieved.sources, route: null });
     // S-6: Google-origin snippets reach a model only when the route is authorized for them.
+    const googleRows = retrieved.rows.filter(({ google_origin }) => google_origin).map(({ id }) => id);
+    const googleAllowed = googleRows.length > 0 && route.allowsGoogleData && this.options.googlePolicy
+      ? await authorizeBrainGoogleSnippets(this.options.db, this.options.googlePolicy, ownerId, route, googleRows, signal)
+      : false;
     const live = await Promise.all(retrieved.rows.map((row) => this.matchesVault(row)));
     const verified = retrieved.sources.filter((_, i) => live[i]);
-    const allowed = retrieved.sources.filter((_, i) => live[i] && (route.allowsGoogleData || !retrieved.rows[i]!.google_origin));
+    const allowed = retrieved.sources.filter((_, i) => live[i] && (googleAllowed || !retrieved.rows[i]!.google_origin));
     const droppedGoogle = verified.length - allowed.length;
     const scope = { searched: { note: retrieved.searched }, droppedGoogle };
     // Only the sources written into the prompt count: a long question can leave no room for the last ones.
