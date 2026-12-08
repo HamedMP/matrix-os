@@ -132,7 +132,6 @@ export function SettingsSidebar({
   const installsAvailable = useInstalledApps()?.available === true;
   const viewsPluginsEnabled = useDesktopStudioFlag("studio_v2_api");
   const voiceVisible = useVoiceSettingsVisible();
-  if (studioSettingsEnabled()) {
   const studio = useStudioLifecycleEnabled();
   if (studio) {
     // The host's sidebar becomes the shared Settings nav (spec 2792 LC-11).
