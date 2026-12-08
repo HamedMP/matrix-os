@@ -69,6 +69,14 @@ describe("MatrixAgentOverlay", () => {
     expect(store.getSnapshot().draft).toMatch(/^my half-written thought\n\n/);
   });
 
+  it("says why there is no mic when the computer needs an update, and typing still works", () => {
+    mount(<MatrixAgentOverlay port={port} zIndex={665} greetingName="Hamed" talkNotice="Update your computer to use talk." />);
+    act(() => store.open());
+    expect(screen.getByText("Update your computer to use talk.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Talk to Matrix" })).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Message Matrix" })).toBeEnabled();
+  });
+
   it("leaves a removed chip out of the next turn only", async () => {
     mount();
     act(() => store.open({ context: CONTEXT }));

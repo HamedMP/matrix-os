@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { VoiceSurfaceSchema } from "@matrix-os/contracts/voice-session";
 import type { z } from "zod/v4";
 import { createReplyPlayback, startMicCapture } from "./audio-io.js";
-import { createTalkController, type TalkController, type TalkDefaults, type TalkTrack, type VoiceTransport } from "./talk-controller.js";
+import { createTalkController, VoiceTransportError, type TalkController, type TalkDefaults, type TalkTrack, type VoiceTransport } from "./talk-controller.js";
 import { setTalkLevels } from "./talk-levels.js";
 import { talkStore } from "./talk-store.js";
 import { createListenerSet } from "../matrix-agent/listeners.js";
@@ -25,6 +25,24 @@ export function getActiveTalkController(): TalkController | null {
 /** The renderer's one talk controller, for the titlebar mic and the overlay's mic. */
 export function useActiveTalkController(): TalkController | null {
   return useSyncExternalStore(listeners.add, () => active, () => null);
+}
+
+/** Whether this computer offers talk; `update_required` is an older gateway (say "Update your computer to use talk"). */
+export type TalkAvailability = "unknown" | "available" | "unavailable" | "update_required";
+let availability: TalkAvailability = "unknown";
+function setAvailability(next: TalkAvailability) {
+  if (availability === next) return;
+  availability = next;
+  listeners.notify();
+}
+
+export function useTalkAvailability(): TalkAvailability {
+  return useSyncExternalStore(listeners.add, () => availability, () => "unknown");
+}
+
+/** The overlay's note when there is no mic, or undefined (only an older gateway needs saying). */
+export function useTalkNotice(): string | undefined {
+  return useTalkAvailability() === "update_required" ? "Update your computer to use talk." : undefined;
 }
 
 const browserAudio = {
@@ -48,9 +66,15 @@ export function useTalkHost({ transport, surface, defaults, track }: { transport
     let retry: ReturnType<typeof setTimeout> | null = null;
     const check = (attempt: number) => {
       Promise.resolve().then(() => initialTransport.capabilities(AbortSignal.any([abort.signal, AbortSignal.timeout(CAPABILITIES_TIMEOUT_MS)]))).then(
-        (capabilities) => { if (!abort.signal.aborted && capabilities?.talk?.status === "available") setActive(controller); },
+        (capabilities) => {
+          if (abort.signal.aborted) return;
+          const offered = capabilities?.talk?.status === "available";
+          setAvailability(offered ? "available" : "unavailable");
+          if (offered) setActive(controller);
+        },
         (error: unknown) => {
           if (abort.signal.aborted) return;
+          if (error instanceof VoiceTransportError && error.code === "update_required") { setAvailability("update_required"); return; }
           console.warn("[voice] capabilities unavailable:", error instanceof Error ? error.name : typeof error);
           if (attempt === 0) retry = setTimeout(() => check(1), CAPABILITIES_RETRY_MS);
         },
@@ -61,6 +85,7 @@ export function useTalkHost({ transport, surface, defaults, track }: { transport
       abort.abort();
       if (retry) clearTimeout(retry);
       if (active === controller) setActive(null);
+      setAvailability("unknown");
       void controller.stop().finally(() => controller.dispose());
     };
   }, [controller, initialTransport]);

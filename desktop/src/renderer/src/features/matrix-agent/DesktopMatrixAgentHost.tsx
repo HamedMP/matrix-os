@@ -13,7 +13,7 @@ import { talkStore, useTalk } from "@matrix-os/ui/voice";
 import { useMatrixAgent } from "@matrix-os/ui/matrix-agent";
 import { openProviderSettings } from "../settings/open-provider-settings";
 import { desktopMatrixAgentPort } from "./desktop-matrix-agent-port";
-import { useActiveTalkController } from "@matrix-os/ui/voice";
+import { useActiveTalkController, useTalkNotice } from "@matrix-os/ui/voice";
 import DesktopTalkLayer from "../voice/DesktopTalkLayer";
 import { useDesktopMatrixAgentEnabled } from "./use-desktop-matrix-agent-enabled";
 
@@ -66,10 +66,11 @@ function EnabledHost({ generation, runtimeSlot }: { generation: number; runtimeS
     return () => window.removeEventListener(OWNED_SHORTCUT_EVENT, onShortcut);
   }, []);
   const talk = useActiveTalkController();
+  const talkNotice = useTalkNotice();
   const startTalk = useMemo(() => overlayTalkAction(talk, () => matrixAgentStore.close()), [talk]);
   return <>
     <MinimizedRabbit view={mode === "canvas" ? "canvas" : "desktop"} zIndex={DESKTOP_Z_INDEX.matrixAgent} onOpenTarget={openTarget} />
-    <MatrixAgentOverlay port={desktopMatrixAgentPort} zIndex={DESKTOP_Z_INDEX.matrixAgent} onChangeModel={openProviderSettings} onTalk={startTalk} />
+    <MatrixAgentOverlay port={desktopMatrixAgentPort} zIndex={DESKTOP_Z_INDEX.matrixAgent} onChangeModel={openProviderSettings} onTalk={startTalk} talkNotice={talkNotice} />
     <DesktopTalkLayer />
   </>;
 }

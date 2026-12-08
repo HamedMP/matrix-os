@@ -255,6 +255,7 @@
   justify-content: center;
   border-radius: 6px;
 }
+.matrix-agent-talk-notice { margin: 0; color: var(--text-secondary, #5c5a4f); font-size: 12px; }
 .matrix-agent-link { align-self: flex-start; color: var(--text-secondary, #5c5a4f); font-size: 12px; text-decoration: underline; text-underline-offset: 2px; }
 .matrix-agent-composer-wrap { display: flex; flex-direction: column; gap: 6px; }
 .matrix-agent-composer {

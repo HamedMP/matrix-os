@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 import { MatrixAgentOverlay, MinimizedRabbit, matrixAgentStore, overlayTalkAction, useMatrixAgentShortcut, type MatrixAgentView } from "@matrix-os/ui/matrix-agent";
 import { openTarget, useShellMatrixAgentFeed } from "./shell-matrix-agent-feed";
-import { useActiveTalkController } from "@matrix-os/ui/voice";
+import { useActiveTalkController, useTalkNotice } from "@matrix-os/ui/voice";
 import type { ChatState } from "@/hooks/useChatState";
 import { createShellMatrixAgentPort, overlayTranscript } from "./shell-matrix-agent-port";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
@@ -36,9 +36,10 @@ function EnabledHost({ view, chat, openChat, openModelSettings }: HostProps) {
   const messages = chat?.messages;
   const transcript = useMemo(() => overlayTranscript(messages ?? []), [messages]);
   const talk = useActiveTalkController();
+  const talkNotice = useTalkNotice();
   const startTalk = useMemo(() => overlayTalkAction(talk, () => matrixAgentStore.close()), [talk]);
   return <>
     <MinimizedRabbit view={view} zIndex={SHELL_Z_INDEX.matrixAgent} onOpenTarget={openTarget} />
-    {port ? <MatrixAgentOverlay port={port} zIndex={SHELL_Z_INDEX.matrixAgent} transcript={transcript} working={chat?.busy ?? false} onChangeModel={openModelSettings} onTalk={startTalk} /> : null}
+    {port ? <MatrixAgentOverlay port={port} zIndex={SHELL_Z_INDEX.matrixAgent} transcript={transcript} working={chat?.busy ?? false} onChangeModel={openModelSettings} onTalk={startTalk} talkNotice={talkNotice} /> : null}
   </>;
 }

@@ -23,6 +23,8 @@ export interface MatrixAgentBodyProps {
   onConnectApps?: () => void;
   /** The titlebar/composer mic: starts talk (WS-14 B). Hidden until talk is available. */
   onTalk?: () => void;
+  /** Why there is no mic (e.g. "Update your computer to use talk."); typing is unaffected. */
+  talkNotice?: string;
   /** The model's display name; never a provider name. */
   modelLabel?: string;
 }
@@ -94,7 +96,7 @@ function Transcript({ items, working }: { items: readonly MatrixAgentTranscriptI
 }
 
 /** The agent's body, shared by the overlay (18.4) and the Studio side panel (16.1). */
-export function MatrixAgentBody({ port, greetingName, transcript = [], working = false, onChangeModel, onConnectApps, onTalk, modelLabel = "Matrix AI" }: MatrixAgentBodyProps) {
+export function MatrixAgentBody({ port, greetingName, transcript = [], working = false, onChangeModel, onConnectApps, onTalk, talkNotice, modelLabel = "Matrix AI" }: MatrixAgentBodyProps) {
   const store = useMatrixAgentStore();
   const context = useMatrixAgent((snapshot) => snapshot.context);
   const dismissed = useMatrixAgent((snapshot) => snapshot.dismissedContext);
@@ -117,6 +119,7 @@ export function MatrixAgentBody({ port, greetingName, transcript = [], working =
       {hasTranscript ? null : <QuickStarts onPick={pick} />}
       {onConnectApps && !hasTranscript ? <button type="button" className="matrix-agent-link" onClick={onConnectApps}>Connect apps first</button> : null}
       <Composer port={port} onTalk={onTalk} focusKey={openGeneration + focusKey} />
+      {!onTalk && talkNotice ? <p className="matrix-agent-talk-notice" role="note">{talkNotice}</p> : null}
     </div>
     <footer className="matrix-agent-footer">
       <span>{modelLabel}{onChangeModel ? <> · <button type="button" className="matrix-agent-link" onClick={onChangeModel}>Change</button></> : null}</span>
