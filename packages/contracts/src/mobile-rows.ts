@@ -1,0 +1,55 @@
+import type { StudioSession, SummaryState } from "./mobile.js";
+
+/** The kind on a M/Session row's second line (M2.1 `3215:294`): "matrix-os · shell". */
+export function sessionKindLabel(session: Pick<StudioSession, "kind" | "agent">): "chat" | "agent" | "shell" {
+  if (session.kind === "chat") return "chat";
+  return session.agent ? "agent" : "shell";
+}
+
+/** "now", "2m", "1h", "3d": the M2.1 trailing time. */
+export function compactAge(at: number, now: number): string {
+  const minutes = Math.floor((now - at) / 60_000);
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
+}
+
+export type SessionTrailingTone = "attention" | "danger" | "muted";
+
+const TRAILING_WORD = { needs_you: "Needs you", done: "Done", failed: "Failed", offline: "Offline", working: "Working", idle: "Idle" } as const;
+
+/**
+ * The M2.1 trailing column: a word where the row asks for attention or has
+ * stopped, otherwise how long ago it changed. With no time known the status
+ * word stays, so the column is never blank.
+ */
+export function sessionTrailing(session: Pick<StudioSession, "status" | "lastActivityAt">, now: number): { text: string; tone: SessionTrailingTone } {
+  switch (session.status) {
+    case "needs_you": return { text: TRAILING_WORD.needs_you, tone: "attention" };
+    case "failed": return { text: TRAILING_WORD.failed, tone: "danger" };
+    case "done":
+    case "offline": return { text: TRAILING_WORD[session.status], tone: "muted" };
+    default:
+      return { text: session.lastActivityAt === undefined ? TRAILING_WORD[session.status] : compactAge(session.lastActivityAt, now), tone: "muted" };
+  }
+}
+
+/** Studio search: name, agent or project contains the query, ignoring case. */
+export function matchesSessionQuery(session: Pick<StudioSession, "name" | "agent" | "project">, query: string): boolean {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return true;
+  return [session.name, session.agent, session.project].some((value) => value?.toLowerCase().includes(needle) ?? false);
+}
+
+/** Each answered computer keeps only its matching rows; loading and failed computers stay as they are. */
+export function filterSummaryStates(states: Readonly<Record<string, SummaryState>>, query: string): Record<string, SummaryState> {
+  if (!query.trim()) return { ...states };
+  const filtered: Record<string, SummaryState> = {};
+  for (const [id, state] of Object.entries(states)) {
+    filtered[id] = state.kind === "ok"
+      ? { kind: "ok", summary: { ...state.summary, sessions: state.summary.sessions.filter((session) => matchesSessionQuery(session, query)) } }
+      : state;
+  }
+  return filtered;
+}

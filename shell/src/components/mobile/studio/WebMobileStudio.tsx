@@ -14,7 +14,7 @@ import { BrainTab, RabbitsTab, StoreScreen } from "./ReachTabs";
 import { StudioTab } from "./StudioTab";
 import { useWebDecide, useWebMobileData } from "./use-web-mobile-data";
 import { WebMobileOverlays } from "./web-mobile-overlays";
-import { isThisComputer } from "./web-mobile-data";
+import { createWebTerminal, isThisComputer } from "./web-mobile-data";
 import { WebPushPrePrompt } from "../web-push/WebPushPrePrompt";
 import { WebPushSettingsRow } from "../web-push/WebPushSettingsRow";
 
@@ -78,6 +78,20 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
     }
   };
 
+  // M2.1 "+": a new terminal on this page's own computer, opened in place.
+  const newTerminal = async (): Promise<boolean> => {
+    try {
+      const ref = await createWebTerminal(gateway);
+      if (!ref || !parseTerminalRefKey(ref)) return false;
+      openSessionView(`here/${ref}`);
+      void data.refresh();
+      return true;
+    } catch (error: unknown) {
+      console.warn("[web-mobile] new terminal failed", error instanceof Error ? error.name : typeof error);
+      return false;
+    }
+  };
+
   if (openSession) {
     const sessionId = openSession.slice(openSession.indexOf("/") + 1);
     return (
@@ -101,7 +115,7 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
       <WebMobileOverlays openChat={onClassic} />
       {tab === "studio" ? (
         <div className="relative flex min-h-0 flex-1 flex-col">
-          <StudioTab data={data} now={now} onOpen={open} />
+          <StudioTab data={data} now={now} onOpen={open} onNewTerminal={newTerminal} />
           <div data-testid="web-push-overlay" className="pointer-events-none absolute inset-x-0 bottom-0 z-10">
             <WebPushPrePrompt agentStarted={allSessions(data.states).some((session) => Boolean(session.agent))} needsYouNow={needsYouCount(data.inbox) > 0} />
           </div>
