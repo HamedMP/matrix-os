@@ -20,10 +20,13 @@ export function useBtwSideChat(client: Pick<Ws5ChatClient, "sideChat"> | null, c
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
+  /** The question that failed, kept so the owner can retry it instead of retyping it. */
+  const [failed, setFailed] = useState<{ chatId: string; question: string; forkedFromMessageId?: string } | null>(null);
   const ask = useCallback(async (question: string, forkedFromMessageId?: string) => {
     if (!client || !chatId) return;
     setOpen(true);
     setError(null);
+    setFailed(null);
     setAsking(true);
     try {
       await client.sideChat.create(chatId, forkedFromMessageId ? { forkedFromMessageId } : {});
@@ -33,6 +36,7 @@ export function useBtwSideChat(client: Pick<Ws5ChatClient, "sideChat"> | null, c
     } catch (cause: unknown) {
       console.warn("[chat] /btw failed:", cause instanceof Error ? cause.name : "UnknownError");
       setError(BTW_FAILED);
+      setFailed({ chatId, question, ...(forkedFromMessageId ? { forkedFromMessageId } : {}) });
     } finally {
       setAsking(false);
       setRevision((value) => value + 1);
@@ -44,5 +48,7 @@ export function useBtwSideChat(client: Pick<Ws5ChatClient, "sideChat"> | null, c
     createSideChat: (id) => client.sideChat.create(id),
     askSideChat: (id, input) => client.sideChat.ask(id, input),
   } : null, [client]);
-  return { open, asking, error, revision, ask, close: () => setOpen(false), panelClient };
+  const retryable = failed && failed.chatId === chatId ? failed : null;
+  const retry = retryable ? () => { void ask(retryable.question, retryable.forkedFromMessageId); } : null;
+  return { open, asking, error, revision, ask, retry, close: () => setOpen(false), panelClient };
 }

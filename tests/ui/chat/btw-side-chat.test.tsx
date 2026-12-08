@@ -69,3 +69,20 @@ it("renders the sheet header and the side thread", async () => {
   expect(await screen.findByText(/Forked from turn 2\./)).toBeTruthy();
   expect(screen.getByPlaceholderText("Ask on the side…")).toBeTruthy();
 });
+
+// Fault: a failed side question disappears with only an error, so the owner must retype it.
+it("keeps a failed side question for Retry", async () => {
+  const real = createWs5ChatClient(sideRequest());
+  let fail = true;
+  const client = { ...real, sideChat: { ...real.sideChat, ask: async (...args: Parameters<typeof real.sideChat.ask>) => {
+    if (fail) { fail = false; throw Object.assign(new Error("offline"), { name: "TypeError" }); }
+    return real.sideChat.ask(...args);
+  } } };
+  const { result } = renderHook(() => useBtwSideChat(client, "chat_btw"));
+  await act(async () => { await result.current.ask("is the retry safe?"); });
+  expect(result.current.error).not.toBeNull();
+  expect(result.current.retry).not.toBeNull();
+  await act(async () => { result.current.retry!(); await new Promise((resolve) => setTimeout(resolve, 200)); });
+  expect(result.current.error).toBeNull();
+  expect((await real.sideChat.get("chat_btw")).messages.map((m) => m.content)).toContain("is the retry safe?");
+});
