@@ -5,6 +5,7 @@ import type { Kysely } from "kysely";
 import { createSignOutReadinessRoutes, homeMirrorReadinessSource } from "../account/sign-out-readiness.js";
 import { AccountPoolRepository } from "../ai-accounts/repository.js";
 import { createAccountPoolRoutes, poolCandidatesFromAccounts } from "../ai-accounts/pool-routes.js";
+import { removeHarnessProfile } from "../ai-accounts/profile-dirs.js";
 import { BudgetRepository, createBudgetRoutes } from "../ai-accounts/budgets.js";
 import { SwitchEventRepository, createAccountSwitcher, createSwitchRoutes, type AccountSwitchPort } from "../ai-accounts/switch-events.js";
 import type { StudioV2ModuleContext, StudioV2Port } from "../server/studio-v2-startup.js";
@@ -42,6 +43,7 @@ export function registerStudioLifecycleRoutes(app: Hono, options: UsageSummaryRo
     : Promise.resolve(null);
   app.route("/", createAccountPoolRoutes({
     repository: () => poolReady,
+    onMemberRemoved: (memberId) => removeHarnessProfile(options.homePath, memberId),
     runtimeOwnerId: options.runtimeOwnerId,
     getOwnerId: options.getOwnerId,
     ...(options.providerAccounts ? { candidates: async (harness) => poolCandidatesFromAccounts(await options.providerAccounts!(), harness) } : {}),
@@ -72,7 +74,7 @@ export function registerStudioLifecycleRoutes(app: Hono, options: UsageSummaryRo
     events: () => switchesReady, runtimeOwnerId: options.runtimeOwnerId, getOwnerId: options.getOwnerId,
     ...(options.env ? { env: options.env } : {}),
   }));
-  const switcher = createAccountSwitcher({ pool: () => poolReady, events: () => switchesReady, env: options.env ?? process.env });
+  const switcher = createAccountSwitcher({ homePath: options.homePath, pool: () => poolReady, events: () => switchesReady, env: options.env ?? process.env });
   const sweep = setInterval(() => {
     void switchesReady.then((events) => events?.sweep(new Date())).catch((error: unknown) => {
       console.warn("[ai-accounts] switch event sweep failed", error instanceof Error ? error.name : typeof error);
