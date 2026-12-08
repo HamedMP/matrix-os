@@ -1,8 +1,7 @@
 /**
- * swarm-stub: `@matrix-os/client` agents namespace (`agents.inbox.*`, `agents.stream.subscribe`)
- * from WS-2. Same shapes as 2782 Contracts; the integrator swaps this for
- * `client.computer(slot).agents` once `packages/client` lands. Every response is
- * parsed with the contract schemas, so a drifting gateway fails closed here.
+ * Running uses the host’s slot-bound SDK operations when supplied.
+ * swarm-stub: other calls still use contract-validated gateway HTTP. Agents
+ * events use /ws/agents/stream with a cursor on the same computer.
  */
 import { z } from "zod/v4";
 import { TerminalWorkspaceSchema } from "@matrix-os/contracts";
@@ -25,6 +24,19 @@ export interface AgentsTransport {
   /** Absolute ws(s) URL for a gateway path, with whatever auth the surface needs. */
   socketUrl(path: string): string | Promise<string>;
   createSocket?(url: string): AgentsSocket;
+}
+
+/** Operations implemented by both Web and Electron slot-bound SDK clients. */
+export interface AgentsRunningOperations {
+  agents: {
+    nodes: { list(input: Record<string, never>, options: { signal?: AbortSignal }): Promise<{ nodes: AgentNode[] }> };
+    spawn(input: SpawnRequest): Promise<SpawnResponse>;
+  };
+  terminal: { tabs: {
+    list(input: Record<string, never>, options: { signal: AbortSignal }): Promise<{
+      workspaces: ReadonlyArray<{ id: string; scope: "main" | "project"; projectId?: string }>;
+    }>;
+  } };
 }
 
 /** The part of a WebSocket the client uses. Frames come only from our own gateway socket, never from postMessage. */
@@ -130,7 +142,7 @@ async function errorFrom(response: Response): Promise<AgentsClientError> {
   }
 }
 
-export function createAgentsClient(transport: AgentsTransport): AgentsClient {
+export function createAgentsClient(transport: AgentsTransport, slot?: AgentsRunningOperations): AgentsClient {
   async function request<T>(path: string, init: RequestInit, parse: (value: unknown) => T, signal?: AbortSignal): Promise<T> {
     const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
     let response: Response;
@@ -176,13 +188,23 @@ export function createAgentsClient(transport: AgentsTransport): AgentsClient {
       },
     },
     nodes: {
-      workspaceProjects(signal) {
+      async workspaceProjects(signal) {
+        if (slot) {
+          const { workspaces } = await slot.terminal.tabs.list({}, { signal });
+          const projects = new Map<string, string | null>();
+          for (const workspace of workspaces) {
+            if (workspace.scope === "main") projects.set(workspace.id, null);
+            else if (workspace.projectId) projects.set(workspace.id, workspace.projectId);
+          }
+          return projects;
+        }
         return request("/api/terminal/workspaces", { method: "GET" }, (value) => new Map(
           WorkspaceListSchema.parse(value).workspaces.map((workspace) =>
             [workspace.id, workspace.scope === "project" ? workspace.projectId : null] as const),
         ), signal);
       },
-      list(signal) {
+      async list(signal) {
+        if (slot) return (await slot.agents.nodes.list({}, { signal })).nodes;
         return request("/api/agents/nodes", { method: "GET" }, (value) => NodesListResponseSchema.parse(value).nodes, signal);
       },
       async send(nodeId, text) {
@@ -299,6 +321,7 @@ export function createAgentsClient(transport: AgentsTransport): AgentsClient {
       },
     },
     spawn(body) {
+      if (slot) return slot.agents.spawn(body);
       return request("/api/agents/spawn", { method: "POST", body: JSON.stringify(body) }, (value) => SpawnResponseSchema.parse(value));
     },
     approvals: {
