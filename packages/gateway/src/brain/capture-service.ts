@@ -68,9 +68,14 @@ export interface CaptureServiceOptions {
   ratePerMinute?: number;
 }
 
+/** Captures in flight at once (each queue entry lives only while its capture is being written). */
+const MAX_CAPTURE_QUEUES = 1_000;
+
 export class BrainCaptureService implements BrainCapturePort {
   private readonly limiter: BrainRateLimiter;
   private readonly now: () => Date;
+  /** Per-capture queue: an append (or its replay) and an undo of the same capture never interleave. */
+  private readonly captureQueues = new Map<string, Promise<void>>();
 
   constructor(private readonly options: CaptureServiceOptions) {
     this.now = options.now ?? (() => new Date());
@@ -95,15 +100,27 @@ export class BrainCaptureService implements BrainCapturePort {
     }
     // A replay of a capture that never finished appending finishes it; the marker keeps it single.
     if (row.status === "pending") {
-      await this.mutateNote(row.target_path, (content) => appendCapture(content, row.id, localTime, row.text),
-        row.target_path === dailyPath(localDateOf(row.local_date)) ? localDateOf(row.local_date) : null);
-      await this.options.db.updateTable("brain_captures").set({ status: "saved" }).where("id", "=", row.id).where("status", "=", "pending").execute();
+      await this.serialized(row.id, async () => {
+        // Re-read under the queue: an undo that ran first must not be followed by a re-append.
+        const fresh = await this.options.db.selectFrom("brain_captures").select("status").where("id", "=", row.id).executeTakeFirst();
+        if (fresh?.status !== "pending") return;
+        await this.mutateNote(row.target_path, (content) => appendCapture(content, row.id, localTime, row.text),
+          row.target_path === dailyPath(localDateOf(row.local_date)) ? localDateOf(row.local_date) : null);
+        await this.options.db.updateTable("brain_captures").set({ status: "saved" }).where("id", "=", row.id).where("status", "=", "pending").execute();
+      });
     }
     const current = await this.options.db.selectFrom("brain_captures").selectAll().where("id", "=", row.id).executeTakeFirstOrThrow();
     return toCapture(current, !inserted);
   }
 
   async undo(ownerId: string, id: string): Promise<BrainCapture> {
+    const known = await this.options.db.selectFrom("brain_captures").select("id")
+      .where("owner_id", "=", ownerId).where("id", "=", id).executeTakeFirst();
+    if (!known) throw new BrainError("not_found");
+    return this.serialized(id, () => this.undoNow(ownerId, id));
+  }
+
+  private async undoNow(ownerId: string, id: string): Promise<BrainCapture> {
     const row = await this.options.db.selectFrom("brain_captures").selectAll()
       .where("owner_id", "=", ownerId).where("id", "=", id).executeTakeFirst();
     if (!row) throw new BrainError("not_found");
@@ -121,6 +138,17 @@ export class BrainCaptureService implements BrainCapturePort {
     const updated = await this.options.db.updateTable("brain_captures").set({ status: "undone" })
       .where("id", "=", id).where("owner_id", "=", ownerId).returningAll().executeTakeFirstOrThrow();
     return toCapture(updated, false);
+  }
+
+  private serialized<T>(id: string, run: () => Promise<T>): Promise<T> {
+    const previous = this.captureQueues.get(id);
+    if (!previous && this.captureQueues.size >= MAX_CAPTURE_QUEUES) return Promise.reject(new BrainError("capacity"));
+    const result = (previous ?? Promise.resolve()).then(run);
+    // The caller sees the result and any error; the queue only needs to know it settled.
+    const settled = result.then(() => undefined, () => undefined);
+    this.captureQueues.set(id, settled);
+    void settled.then(() => { if (this.captureQueues.get(id) === settled) this.captureQueues.delete(id); });
+    return result;
   }
 
   detect(text: string, localDate: string | undefined, knownPeople: readonly string[]): BrainDetection {
