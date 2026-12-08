@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { storeErrorCopy, type StoreDraftPatch, type StorePublishDraft } from "@matrix-os/contracts/store";
 import { PrivacyProgress, PrivacyReview } from "./PublishPrivacy.js";
 import { SubmittedTimeline } from "./SubmittedTimeline.js";
+import { YourListings } from "./YourListings.js";
 import { PublishDetails, PublishIntegrations } from "./PublishDetails.js";
 import { StoreRequestError, type StoreClient } from "./store-port.js";
 import { useStoreLoad } from "./use-store-data.js";
@@ -115,6 +116,7 @@ export function Publishing({ client }: { client: StoreClient }) {
   if (!draft) {
     return (
       <>
+        <YourListings client={client} />
         <PickApp client={client} busy={busy} onPick={slug => run(() => client.draftCreate(slug)).then(() => setStep(null))} />
         {notice ? <p className="mxs-inline-error" role="alert">{notice}</p> : null}
       </>
