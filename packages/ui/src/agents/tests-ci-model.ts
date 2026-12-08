@@ -1,4 +1,4 @@
-import type { CiCheck, ProjectCi, ProjectTestFailure, ProjectTestRun } from "@matrix-os/contracts/agents-orchestration";
+import type { CiCheck, ProjectCi, ProjectTestFailure, ProjectTestRun, ProjectTestsState } from "@matrix-os/contracts/agents-orchestration";
 
 /** "214 passed, 2 failed"; without a parsed summary only the exit code (never "0 failed"). */
 export function runSummary(run: ProjectTestRun): string {
@@ -51,4 +51,13 @@ export function ciUnavailableText(ci: Extract<ProjectCi, { state: "unavailable" 
     case "gh_unauthenticated": return "Run gh auth login in a terminal to see CI";
     default: return "CI is unavailable right now";
   }
+}
+
+/** The Local row: its summary and the one action it offers (none without a command). */
+export function localHeader(state: ProjectTestsState | null, running: boolean): { label: string; action: string | null; failedOnly: boolean } {
+  const latest = state?.latest ?? null;
+  const label = latest ? `Local · ${runSummary(latest)}` : state ? "Local · not run yet" : "Local · reading…";
+  if (!state?.command) return { label, action: null, failedOnly: false };
+  const failedOnly = latest?.state === "done" && latest.failures.some((failure) => failure.file);
+  return { label, action: running ? "Running…" : failedOnly ? "Re-run failed" : "Run tests", failedOnly };
 }

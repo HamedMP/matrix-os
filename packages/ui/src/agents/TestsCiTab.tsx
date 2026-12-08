@@ -2,7 +2,7 @@ import { useEffect, useState, type CSSProperties } from "react";
 import { Check, CircleDashed, CircleX, ExternalLink, FlaskConical, LoaderCircle, MinusCircle } from "lucide-react";
 import type { CiCheck, ProjectCi, ProjectTestFailure, ProjectTestRun, ProjectTestsState } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentsClient } from "./agents-client.js";
-import { checkDetail, ciUnavailableText, durationText, failureTitle, filePath, runSummary } from "./tests-ci-model.js";
+import { checkDetail, ciUnavailableText, durationText, failureTitle, filePath, localHeader } from "./tests-ci-model.js";
 
 const muted: CSSProperties = { color: "var(--text-tertiary, var(--muted-foreground))" };
 const border: CSSProperties = { borderColor: "var(--border-subtle, var(--border))" };
@@ -127,21 +127,24 @@ function RunResults({ run, projectPath, openFile }: { run: ProjectTestRun; proje
   </ul>;
 }
 
+function LocalHeader({ tests }: { tests: ReturnType<typeof useProjectTests> }) {
+  const header = localHeader(tests.current, tests.running);
+  return <div className="flex items-center gap-2 px-3 py-2.5">
+    <p className="flex-1 font-medium">{header.label}</p>
+    {header.action ? <button type="button" disabled={tests.running} className="rounded-md border px-2 py-0.5 disabled:opacity-50" style={border}
+      onClick={() => { void tests.run(header.failedOnly); }}>{header.action}</button> : null}
+  </div>;
+}
+
 function LocalTests({ tests, projectPath, openFile }: { tests: ReturnType<typeof useProjectTests>; projectPath: string; openFile: TestsCiContext["openFile"] }) {
-  const { current, error, running } = tests;
-  const latest = current?.latest ?? null;
-  const rerunnable = latest?.state === "done" && latest.failures.some((failure) => failure.file);
-  const label = latest ? `Local · ${runSummary(latest)}` : current ? "Local · not run yet" : "Local · reading…";
+  const latest = tests.current?.latest ?? null;
+  const finished = latest && latest.state !== "running" ? latest : null;
   return <section aria-label="Local tests" className="border-b" style={border}>
-    {error ? <p role="alert" className="px-3 py-2" style={{ color: red }}>{error}</p> : null}
-    {current?.command === null
+    {tests.error ? <p role="alert" className="px-3 py-2" style={{ color: red }}>{tests.error}</p> : null}
+    {tests.current?.command === null
       ? <Empty title="No test command found" text="Add a test script to package.json, or a pyproject.toml for pytest." />
-      : <div className="flex items-center gap-2 px-3 py-2.5">
-        <p className="flex-1 font-medium">{label}</p>
-        {current?.command ? <button type="button" disabled={running} className="rounded-md border px-2 py-0.5 disabled:opacity-50" style={border}
-          onClick={() => { void tests.run(Boolean(rerunnable)); }}>{running ? "Running…" : rerunnable ? "Re-run failed" : "Run tests"}</button> : null}
-      </div>}
-    {latest && latest.state !== "running" ? <RunResults run={latest} projectPath={projectPath} openFile={openFile} /> : null}
+      : <LocalHeader tests={tests} />}
+    {finished ? <RunResults run={finished} projectPath={projectPath} openFile={openFile} /> : null}
   </section>;
 }
 
