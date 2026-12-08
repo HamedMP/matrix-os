@@ -181,6 +181,8 @@ export const SlackChannelRouteRowSchema = z.object({
   isPrivate: z.boolean(),
   /** `unbound`: no row yet, so a mention follows route 3's workspace switch. */
   route: z.enum(["project", "org_agent", "disabled", "unbound"]),
+  /** A paused channel retains its project binding. */
+  projectBound: z.boolean().default(false),
   whoCanAsk: z.enum(["members", "group"]),
   grants: z.array(SlackChannelGrantSchema).max(20),
   revision: z.number().int().min(0),
