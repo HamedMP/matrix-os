@@ -167,6 +167,36 @@ async function seededRunningChat() {
 // Route fixtures below exercise cancellation failures without a queue dispatcher.
 const holdQueuedDispatch = () => () => undefined;
 
+it.each(["missing", "pending", "rewound", "private interview", "no suffix"])(
+  "keeps the active run when the rewind cut is invalid (%s)", async (scenario) => {
+    const { app, ids, revision } = await seededRunningChat();
+    const target = scenario === "missing" ? "msg_missing_rewind" : scenario === "no suffix" ? ids.at(-1)! : ids[1]!;
+    if (scenario === "pending") {
+      await sql`UPDATE chat_messages SET state = 'pending' WHERE id = ${target}`.execute(app.fixture.db);
+    }
+    if (scenario === "rewound") {
+      await sql`UPDATE chat_messages SET rewound_by = 'rwd_earlier' WHERE id = ${target}`.execute(app.fixture.db);
+    }
+    if (scenario === "private interview") {
+      await sql`UPDATE chat_runs SET context_snapshot = '{"projectSetupDraft":{"mode":"interview"}}'::jsonb
+        WHERE id = 'run_stuck_x'`.execute(app.fixture.db);
+    }
+    const cancelRun = vi.fn(async () => {
+      await sql`UPDATE chat_runs SET status = 'aborted' WHERE id = 'run_stuck_x'`.execute(app.fixture.db);
+    });
+    const routes = new Hono().route("/", createChatBranchingRoutes({
+      fork: null, rewind: new ChatRewindRepository(app.chats), execution: { cancelRun, holdQueuedDispatch },
+      getPrincipal: () => principal, env: WS5_TEST_ENV,
+    }));
+    const response = await post(routes, {
+      clientRequestId: "req_rw_invalid", baseRevision: Number(revision), throughMessageId: target, cancelRunId: "run_stuck_x",
+    });
+    expect(cancelRun).not.toHaveBeenCalled();
+    expect(response.status).toBe(409);
+    expect((await response.json()).error.code).toBe("chat_conflict");
+  },
+);
+
 // Fault: a cancel that hangs holds the request open, or the rewind hides messages while the run is still going.
 it("answers 409 and hides nothing when the run does not stop in time", async () => {
   const { app, ids, revision } = await seededRunningChat();
