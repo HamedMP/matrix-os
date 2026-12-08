@@ -1,0 +1,56 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { Hono } from "hono";
+import { createNodeWebSocket } from "@hono/node-ws";
+import { authMiddleware } from "../../../../packages/gateway/src/auth.js";
+import { getOptionalRequestPrincipal, requireRequestPrincipal } from "../../../../packages/gateway/src/request-principal.js";
+import { startVoiceStudio, VOICE_INTERVIEW_PORT } from "../../../../packages/gateway/src/voice/live/studio.js";
+import { runStudioV2Modules, STUDIO_V2_MODULES, type StudioV2StartupContext } from "../../../../packages/gateway/src/server/studio-v2-startup.js";
+
+const savedEnv = { ...process.env };
+afterEach(() => { process.env = { ...savedEnv }; });
+
+describe("WS-14 Studio v2 module", () => {
+  it("is listed last, so it closes first, and mounts voice behind the flag", async () => {
+    expect(STUDIO_V2_MODULES.at(-1)?.id).toBe("ws14-voice");
+    const home = await mkdtemp(join(tmpdir(), "voice-studio-"));
+    try {
+      const token = "s".repeat(48);
+      process.env.MATRIX_AUTH_TOKEN = token;
+      process.env.MATRIX_USER_ID = "owner";
+      const app = new Hono();
+      app.use("*", authMiddleware(token));
+      const ws = createNodeWebSocket({ app });
+      const ctx = { app, upgradeWebSocket: ws.upgradeWebSocket, env: { NODE_ENV: "test", MATRIX_FLAGS: "all" }, homePath: home, requirePrincipal: requireRequestPrincipal, optionalPrincipal: getOptionalRequestPrincipal } as unknown as StudioV2StartupContext;
+      const started = await runStudioV2Modules(ctx, STUDIO_V2_MODULES.filter((module) => module.id === "ws14-voice"), { log: () => undefined });
+      expect(started.started).toEqual(["ws14-voice"]);
+      const response = await app.request("/api/voice/capabilities", { headers: { Authorization: `Bearer ${token}` } });
+      expect(response.status).toBe(200);
+      await started.close();
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it("provides the interview ports to other modules through ctx.ports", async () => {
+    const home = await mkdtemp(join(tmpdir(), "voice-studio-"));
+    try {
+      const values = new Map<string, unknown>();
+      const ports = { provide: (port: { id: string }, value: unknown) => { values.set(port.id, value); }, get: (port: { id: string }) => values.get(port.id) ?? null };
+      const app = new Hono();
+      const ws = createNodeWebSocket({ app });
+      const handle = await startVoiceStudio({ app, upgradeWebSocket: ws.upgradeWebSocket, env: { NODE_ENV: "test", MATRIX_FLAGS: "all" }, homePath: home, requirePrincipal: requireRequestPrincipal, optionalPrincipal: getOptionalRequestPrincipal, ports } as never);
+      const provided = ports.get(VOICE_INTERVIEW_PORT) as { registerBrief(id: string): () => void; openForRespondent(input: object): unknown } | null;
+      expect(provided).not.toBeNull();
+      expect(() => provided!.openForRespondent({ principalId: "owner", briefId: "her-life" })).toThrow(/Unknown interview brief/);
+      provided!.registerBrief("her-life");
+      expect(provided!.openForRespondent({ principalId: "owner", briefId: "her-life" })).toMatchObject({ wsPath: "/ws/voice/session" });
+      expect(() => provided!.registerBrief("../etc")).toThrow();
+      await handle.close?.();
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+});
