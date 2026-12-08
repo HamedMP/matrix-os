@@ -7,6 +7,7 @@ import { HcCallError } from "@desktop/main/local-terminals/hc-client";
 
 function setup(authorized = true) {
   let status: LocalTerminalHostStatus = "ready";
+  const sender = { postMessage: vi.fn() };
   const host = {
     status: () => status,
     list: vi.fn(async () => [{ id: "t1", title: "zsh", status: null }]),
@@ -14,7 +15,10 @@ function setup(authorized = true) {
     kill: vi.fn(async () => undefined),
     rename: vi.fn(async () => undefined),
     put: vi.fn(async () => "/tmp/hc/t1/shot.png"),
-    attach: vi.fn(async () => 5),
+    attach: vi.fn(async (_id: string, _size: { cols: number; rows: number }, options?: { onReserved?: (attachId: number) => void }) => {
+      options?.onReserved?.(5);
+      return 5;
+    }),
     input: vi.fn(() => true),
     resize: vi.fn(() => true),
     acknowledge: vi.fn(() => true),
@@ -38,10 +42,10 @@ function setup(authorized = true) {
   };
   const handlers = new Map<string, (event: unknown, payload: unknown) => unknown>();
   const authorize = vi.fn(() => authorized);
-  const streams = { open: vi.fn((_attachId: number) => true), release: vi.fn() };
-  registerLocalTerminalIpc({ handle: (channel, listener) => { handlers.set(channel, listener); } }, host as unknown as LocalTerminalHost, authorize, streams);
-  const invoke = (channel: string, payload: unknown) => Promise.resolve(handlers.get(channel)!({ sender: "window" }, payload));
-  return { host, handlers, authorize, invoke, streams, setStatus: (next: LocalTerminalHostStatus) => { status = next; } };
+  const streams = { open: vi.fn((_attachId: number) => true), release: vi.fn(), releaseFor: vi.fn(() => []) };
+  const releaseWindow = registerLocalTerminalIpc({ handle: (channel, listener) => { handlers.set(channel, listener); } }, host as unknown as LocalTerminalHost, authorize, streams);
+  const invoke = (channel: string, payload: unknown) => Promise.resolve(handlers.get(channel)!({ sender }, payload));
+  return { host, handlers, authorize, invoke, sender, streams, releaseWindow, setStatus: (next: LocalTerminalHostStatus) => { status = next; } };
 }
 
 describe("local terminal IPC", () => {
@@ -52,7 +56,7 @@ describe("local terminal IPC", () => {
   });
 
   it("refuses every channel from a sender the policy does not authorize, before touching a terminal", async () => {
-    const { host, invoke, authorize } = setup(false);
+    const { host, invoke, sender, authorize } = setup(false);
     const valid: Record<string, unknown> = {
       "local-terminal:list": {}, "local-terminal:create": { cols: 80, rows: 24 }, "local-terminal:kill": { id: "t1" },
       "local-terminal:attach": { id: "t1", cols: 80, rows: 24 },
@@ -69,7 +73,7 @@ describe("local terminal IPC", () => {
     };
     for (const channel of LOCAL_TERMINAL_INVOKE_CHANNELS) {
       await expect(invoke(channel, valid[channel]), channel).rejects.toThrow("invalid request");
-      expect(authorize).toHaveBeenLastCalledWith({ sender: "window" }, channel);
+      expect(authorize).toHaveBeenLastCalledWith({ sender }, channel);
     }
     for (const method of [host.list, host.create, host.kill, host.attach, host.resize, host.detach, host.watch, host.seen, host.addMachine, host.sshLogin]) {
       expect(method).not.toHaveBeenCalled();
@@ -86,13 +90,39 @@ describe("local terminal IPC", () => {
     expect(streams.open).toHaveBeenCalledWith(5, mainWindow);
   });
 
+  it("releases an attachment whose requester closes before the core replies", async () => {
+    const { host, handlers, streams } = setup();
+    let closed = false;
+    const studioWindow = { postMessage: vi.fn(), isDestroyed: () => closed };
+    let finish!: (attachId: number) => void;
+    host.attach.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    const reply = handlers.get("local-terminal:attach")!({ sender: studioWindow }, { id: "t1", cols: 80, rows: 24 });
+    closed = true;
+    finish(5);
+    await expect(reply).resolves.toEqual({ ok: false });
+    expect(streams.open).not.toHaveBeenCalled();
+    expect(host.detach).toHaveBeenCalledWith(5);
+  });
+
+  it("keeps watching local inventory for an open window with no attached local pane", async () => {
+    const { host, handlers, releaseWindow } = setup();
+    const studioWindow = { postMessage: vi.fn() };
+    const terminalWindow = { postMessage: vi.fn() };
+    await handlers.get("local-terminal:watch")!({ sender: terminalWindow }, {});
+
+    releaseWindow(studioWindow);
+    expect(host.unwatch).not.toHaveBeenCalled();
+    releaseWindow(terminalWindow);
+    expect(host.unwatch).toHaveBeenCalledOnce();
+  });
+
   // Fault detected (Greptile, #3567): terminals on added machines were listed but could not be opened, renamed or ended.
   it("takes the same actions on a terminal of an added machine", async () => {
     const { host, invoke } = setup();
     expect(await invoke("local-terminal:attach", { id: "vps/t7", cols: 80, rows: 24 })).toEqual({ ok: true, attachId: 5 });
     expect(await invoke("local-terminal:rename", { id: "vps/t7", name: "deploy" })).toEqual({ ok: true });
     expect(await invoke("local-terminal:kill", { id: "vps/t7" })).toEqual({ ok: true });
-    expect(host.attach).toHaveBeenCalledWith("vps/t7", { cols: 80, rows: 24 });
+    expect(host.attach).toHaveBeenCalledWith("vps/t7", { cols: 80, rows: 24 }, { onReserved: expect.any(Function) });
     await expect(invoke("local-terminal:kill", { id: "-vps/t7" })).rejects.toThrow("invalid request");
   });
 
@@ -173,18 +203,17 @@ describe("local terminal IPC", () => {
   });
 
   it("hands the window the attachment's port before replying, and takes it back on detach", async () => {
-    const { host, invoke, streams } = setup();
+    const { host, invoke, sender, streams } = setup();
     await expect(invoke("local-terminal:attach", { id: "t1", cols: 80, rows: 24 })).resolves.toEqual({ ok: true, attachId: 5 });
-    // The fake sender is not a window that can take a port, so the default (Terminal window) target is used.
-    expect(streams.open).toHaveBeenCalledWith(5, null);
+    expect(streams.open).toHaveBeenCalledWith(5, sender);
     await expect(invoke("local-terminal:detach", { attachId: 5 })).resolves.toEqual({ ok: true });
     expect(streams.release).toHaveBeenCalledWith(5);
     expect(host.detach).toHaveBeenCalledWith(5);
-    // No window to take the port: the attachment is not left held.
+    // A port handoff failure releases any partially opened port.
     streams.open.mockReturnValueOnce(false);
-    host.detach.mockClear();
+    streams.release.mockClear();
     await expect(invoke("local-terminal:attach", { id: "t1", cols: 80, rows: 24 })).resolves.toEqual({ ok: false });
-    expect(host.detach).toHaveBeenCalledWith(5);
+    expect(streams.release).toHaveBeenCalledWith(5);
   });
 
   it("turns every failure into a fixed outcome that says why local terminals are missing", async () => {
