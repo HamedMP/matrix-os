@@ -275,3 +275,8 @@ Decisions made while the swarm runs. Each names the request, the contract, and w
   - Admission takes an optional `capacity?: { admit(trx, { clerkUserId, at }): Promise<'ok' | 'busy'> }`. It is called right after `takeCapacityLock(trx)` in both `admit` and `claimFreeSlot`, and `busy` returns `{ kind: 'busy' }`. Without `capacity`, behaviour is unchanged.
 
   WS-16 exports `WaitlistCard`, `createGrowthClient` and `createFreeCapacityPort`. The composition line that passes them in lives at the mount site: the integrator adds it in `hamed/studio-v2-dev`, and on `main` it goes in whichever of the two PRs lands second. `FreeOfferState` derives from `GET /api/growth/free-capacity` (`open|full|closed`).
+- **D7 · Temporary mounts before the registries land (request `ws6-rabbits-mounts`).** WS-3's Studio registries (`registerRailItem`, `registerSidebarPane`, `registerStudioCommand`, `registerCreateAction`, `registerTabSurface`) and WS-9's `registerBuiltinSurface` are the only mount paths, and their contracts are already fixed.
+  - Until a registry lands, a consumer (WS-6, WS-7 `__brain__`, WS-12 `__discover__`, WS-8, and others) may add one-line mounts in WS-3 or WS-9 files on its own branch, each marked `// swarm-stub: mount via <registry> from WS-<n>`.
+  - The integrator keeps both sides of these lines in `hamed/studio-v2-dev`.
+  - When the registry lands, the consumer replaces its one-line mounts with registry calls in its own files. Such a mount never reaches a PR to `main`.
+  - WS-3 ships `packages/ui/src/studio/registry/` and WS-9 ships `ws9-builtins.tsx` as early as their plans allow, because many consumers depend on them.
