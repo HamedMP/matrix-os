@@ -186,6 +186,7 @@ jest.mock("expo-notifications", () => ({
   clearLastNotificationResponse: jest.fn(),
   DEFAULT_ACTION_IDENTIFIER: "expo.modules.notifications.actions.DEFAULT",
   BackgroundNotificationTaskResult: { NewData: 1, NoData: 2, Failed: 3 },
+  setNotificationCategoryAsync: jest.fn(() => Promise.resolve(null)),
   getPermissionsAsync: jest.fn(() => Promise.resolve({ granted: true, status: "granted" })),
   requestPermissionsAsync: jest.fn(() => Promise.resolve({ granted: true, status: "granted" })),
   getExpoPushTokenAsync: jest.fn(() => Promise.resolve({ data: "ExponentPushToken[test]" })),
