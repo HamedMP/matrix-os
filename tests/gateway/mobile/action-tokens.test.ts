@@ -149,4 +149,30 @@ describe("mobile action tokens (spec 2794 §6)", () => {
     await db.deleteFrom("notification_push_tokens").execute();
     await expect(devices.sweepOrphans()).resolves.toBe(1);
   });
+
+  it("revokes only the unused tokens of a device whose push token is no longer registered (Codex P0-2)", async () => {
+    const pushToken = "ExponentPushToken[abc]";
+    const device = sha256Hex(pushToken);
+    await db.insertInto("notification_push_tokens").values({ token: pushToken, owner_id: "user_1", platform: "ios", created_at: new Date(), last_seen_at: new Date() }).execute();
+    const devices = createDeviceStore({ db, now: () => clock });
+    const mintFor = (deviceTokenHash: string) => store().mint({ ownerId: "user_1", deviceTokenHash, approval, allowed: ["approve", "deny"], expiresAt: clock + 60_000 });
+    const used = await mintFor(device);
+    await store().claim(used!.tokenHash, "approve");
+    await store().consume(used!.tokenHash, { result: "applied" });
+    const unused = await mintFor(device);
+    const otherDevice = await mintFor(DEVICE);
+
+    await expect(devices.isRegistered({ ownerId: "user_1", tokenHash: device })).resolves.toBe(true);
+    await expect(devices.isRegistered({ ownerId: "user_2", tokenHash: device })).resolves.toBe(false);
+    // A registered device loses nothing, whoever asks.
+    await expect(store().revokeUnregisteredDevice({ ownerId: "user_1", deviceTokenHash: device })).resolves.toBe(0);
+
+    await db.deleteFrom("notification_push_tokens").execute();
+    await expect(devices.isRegistered({ ownerId: "user_1", tokenHash: device })).resolves.toBe(false);
+    await expect(store().revokeUnregisteredDevice({ ownerId: "user_1", deviceTokenHash: device })).resolves.toBe(1);
+    await expect(store().lookup(unused!.tokenHash)).resolves.toBeNull();
+    // The used token keeps its outcome for the 24 h sweep; another device's token is not touched.
+    await expect(store().lookup(used!.tokenHash)).resolves.toMatchObject({ consumed: true });
+    await expect(store().lookup(otherDevice!.tokenHash)).resolves.not.toBeNull();
+  });
 });
