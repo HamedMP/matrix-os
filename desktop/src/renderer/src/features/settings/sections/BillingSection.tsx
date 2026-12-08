@@ -5,13 +5,16 @@ import {
   getMatrixBillingTrialDurationDays,
   MATRIX_HOSTED_TRIAL_RETENTION_NOTICE,
   MATRIX_HOSTED_BILLING_REGIONS,
+  MATRIX_LARGE_SHAPE_CONTACT,
   closestMatrixRegionSlug,
   type MatrixHostedBillingRegionSlug,
   type MatrixBillingPublicEntitlement,
   type MatrixBillingStatus,
 } from "@matrix-os/contracts";
+import { checkoutRefusalMessage } from "@matrix-os/ui/billing";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { z } from "zod/v4";
+import { AppError } from "../../../../../shared/app-error";
 import { Button } from "../../../design/primitives";
 import { invoke } from "../../../lib/operator";
 import { useConnection } from "../../../stores/connection";
@@ -69,6 +72,8 @@ const DEVELOPER_TOOL_LABELS: Record<string, string> = {
 };
 
 // Max is not sold (Hamed, 2026-12-08): 64 GB is Contact us / waitlist. Existing Max owners keep their plan label.
+const LARGE_SHAPE_CONTACT_EMAIL = new URL(MATRIX_LARGE_SHAPE_CONTACT.contactHref).pathname;
+
 const PLANS: Array<{ slug: BillingPlan; label: string }> = [
   { slug: "matrix_starter", label: "Starter · $20/month" },
   { slug: "matrix_builder", label: "Builder · $100/month" },
@@ -207,7 +212,9 @@ export default function BillingSection() {
       dispatchUi({ type: "finish-action" });
     } catch (err: unknown) {
       console.warn("[billing] checkout unavailable:", err instanceof Error ? err.message : String(err));
-      dispatchUi({ type: "fail-action", message: "Checkout is unavailable. Try again in a moment." });
+      // Builder full, 64 GB by request, or a plan this region lacks: say what to do, not "unavailable".
+      const refusal = err instanceof AppError && err.httpStatus === 409 ? checkoutRefusalMessage({ error: err.detail }) : null;
+      dispatchUi({ type: "fail-action", message: refusal?.message ?? "Checkout is unavailable. Try again in a moment." });
     }
   }
 
@@ -329,6 +336,10 @@ export default function BillingSection() {
                   ))}
                 </select>
               </label>
+              {/* 64 GB is not sold (Hamed, 2026-12-08): contact, never a checkout. Electron opens https only, so the address is text. */}
+              <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
+                {MATRIX_LARGE_SHAPE_CONTACT.headline} {MATRIX_LARGE_SHAPE_CONTACT.contactLabel}: <span className="select-text">{LARGE_SHAPE_CONTACT_EMAIL}</span>
+              </p>
               <details className="rounded-md border px-3 py-2" style={{ borderColor: "var(--border-default)" }}>
                 <summary className="cursor-pointer text-xs" style={{ color: "var(--text-secondary)" }}>
                   Server location · {REGIONS.find((region) => region.slug === selectedRegion)?.label}
