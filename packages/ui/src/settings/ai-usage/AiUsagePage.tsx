@@ -194,7 +194,19 @@ function UsageResults({ parts, computer, view, timeZone, showComputers }: {
               <thead><tr><th scope="col">Model</th><th scope="col">Cost</th><th scope="col">Tokens</th></tr></thead>
               <tbody>
                 {usage.summary.models.slice(0, 20).map((row) => (
-                  <tr key={`${row.agent}:${row.model}`}><td>{row.model}</td><td>{money(row.estimatedUsd)}</td><td>{number(row.tokens)}</td></tr>
+                  <tr key={`${row.agent}:${row.model}`}>
+                    <td>{row.model}</td>
+                    <td>
+                      {money(row.estimatedUsd)}
+                      {row.unpriced > 0 ? (
+                        <span className="mx-usage-sub">
+                          {" · "}{row.estimatedUsd !== null ? "Partial · " : ""}
+                          {number(row.unpriced)} unpriced {row.unpriced === 1 ? "request" : "requests"}
+                        </span>
+                      ) : null}
+                    </td>
+                    <td>{number(row.tokens)}</td>
+                  </tr>
                 ))}
               </tbody>
             </table>
