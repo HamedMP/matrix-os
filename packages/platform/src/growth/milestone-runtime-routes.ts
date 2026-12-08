@@ -16,13 +16,11 @@ import { growthError } from './waitlist-routes.js';
  * must be the bearer's machine, 8 KiB body. Events go to PostHog with the
  * owner's Clerk id, ids and counts only.
  */
-export type MilestoneTelemetryEvent = 'matrix_agent_started' | 'matrix_agent_task_completed' | 'matrix_activated' | 'matrix_week2_return';
-
 export interface MilestoneRouteDeps {
   db: PlatformDB;
   platformSecret: string;
   gates: GrowthGates;
-  capture?: (event: MilestoneTelemetryEvent, distinctId: string, properties: Record<string, string | number | boolean>) => void;
+  analyticsEnabled?: boolean;
   /** Runs after the activating report commits (referral rewards, R-REF-2); never inside its transaction. */
   onActivated?: (clerkUserId: string) => void;
   now?: () => Date;
@@ -86,29 +84,11 @@ export function createMilestoneRuntimeRoutes(deps: MilestoneRouteDeps): Hono {
         const at = Math.abs(reported - platformNow.getTime()) > MAX_CLOCK_SKEW_MS ? platformNow : new Date(reported);
         const result = await recordMilestone(deps.db, {
           clerkUserId: machine.clerkUserId, milestone: report.data.milestone, at, runRef: report.data.runRef, reportedAt: new Date(reported),
+          analyticsQueuedAt: deps.analyticsEnabled ? platformNow : undefined,
           ...(report.data.harness ? { harness: report.data.harness } : {}),
           ...(report.data.durationSeconds === undefined ? {} : { durationSeconds: report.data.durationSeconds }),
         });
-        // A retried report replays its saved answer; analytics already counted it once.
-        if (result.replayed) {
-          const replay: MilestoneReportResponse = {
-            milestone: report.data.milestone, firstTime: result.firstTime, activated: result.activated, count: result.count,
-          };
-          return c.json(replay);
-        }
-        const props = {
-          harness: report.data.harness ?? 'other', first_time: result.firstTime, count: result.count,
-          ...(report.data.durationSeconds === undefined ? {} : { duration_seconds: report.data.durationSeconds }),
-        };
-        if (report.data.milestone === 'agent_started') deps.capture?.('matrix_agent_started', machine.clerkUserId, props);
-        if (report.data.milestone === 'agent_task_completed') deps.capture?.('matrix_agent_task_completed', machine.clerkUserId, props);
-        if (result.week2ReturnDays !== undefined) {
-          deps.capture?.('matrix_week2_return', machine.clerkUserId, { days_after_signup: result.week2ReturnDays });
-        }
-        if (result.activated) {
-          deps.capture?.('matrix_activated', machine.clerkUserId, props);
-          deps.onActivated?.(machine.clerkUserId);
-        }
+        if (result.activated && !result.replayed) deps.onActivated?.(machine.clerkUserId);
         const body: MilestoneReportResponse = {
           milestone: report.data.milestone, firstTime: result.firstTime, activated: result.activated, count: result.count,
         };

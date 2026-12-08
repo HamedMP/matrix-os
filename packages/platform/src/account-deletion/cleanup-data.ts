@@ -202,8 +202,9 @@ export async function eraseOwnerPlatformData(db: PlatformDB, owner: string,
     for (const table of ['billing_google_checkout_attribution','billing_google_purchases','billing_customers','billing_subscriptions','billing_entitlements','billing_entitlement_overrides',
       'prebilling_provisioning_intents','billing_checkout_attempts','billing_trial_accounts','onboarding_first_run',
       'onboarding_journey_events','onboarding_guardian_state','onboarding_guardian_messages','onboarding_guardian_incidents',
-      'growth_outbox','growth_waitlist_holds','growth_waitlist_entries','growth_waitlist_rejoin_positions','ai_funded_promotion_claims','growth_owner_milestones','growth_milestone_receipts','growth_run_shares','growth_referral_codes',
-      'growth_gmail_grants','device_codes'] as const) {
+      'growth_outbox','growth_waitlist_holds','growth_waitlist_entries','growth_waitlist_rejoin_positions',
+      'ai_funded_promotion_claims','growth_owner_milestones','growth_milestone_receipts','growth_milestone_analytics_outbox',
+      'growth_run_shares','growth_referral_codes','growth_gmail_grants','device_codes'] as const) {
       await trx.executor.deleteFrom(table).where('clerk_user_id','=',owner).execute();
     }
     await trx.executor.deleteFrom('growth_referrals').where((eb) => eb.or([eb('referee_clerk_user_id','=',owner), eb('referrer_clerk_user_id','=',owner)])).execute();

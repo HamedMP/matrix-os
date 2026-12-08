@@ -9,8 +9,9 @@ import { GrowthPlatformError, type GrowthPlatformClient } from './platform-clien
 
 /**
  * Durable gateway outbox for milestone reports (spec 2793 §6, §10, §11), in the
- * owner database next to the Chat tables. At most 256 rows; `(milestone,
- * run_ref)` dedupes retries. Unconfirmed rows retry with exponential backoff
+ * owner database next to the Chat tables. At most 256 rows. Reports dedupe
+ * by milestone and run, scoped to the report's UTC day for active_day.
+ * Unconfirmed rows retry with exponential backoff
  * for up to 24 h (the platform may be unreachable); a confirmed report is
  * published to listeners (the celebration), so the celebration only ever
  * follows a platform `firstTime`. Survives a gateway restart.
@@ -26,8 +27,14 @@ export const MILESTONE_POLL_MS = 10_000;
 
 type Db = Kysely<any>;
 
+function lockOutbox(db: Db) {
+  return sql`SELECT pg_advisory_xact_lock(hashtextextended('matrix:growth:milestone-outbox:' || current_schema(), 0))`.execute(db);
+}
+
 export async function bootstrapGrowthMilestones(db: Db): Promise<void> {
-  await sql`CREATE TABLE IF NOT EXISTS growth_milestone_outbox (
+  await db.transaction().execute(async (trx) => {
+    await lockOutbox(trx);
+    await sql`CREATE TABLE IF NOT EXISTS growth_milestone_outbox (
     milestone TEXT NOT NULL,
     run_ref TEXT NOT NULL CHECK (run_ref ~ '^[A-Za-z0-9_-]{1,64}$'),
     harness TEXT,
@@ -42,15 +49,31 @@ export async function bootstrapGrowthMilestones(db: Db): Promise<void> {
     activated BOOLEAN,
     celebrated_at TIMESTAMPTZ,
     PRIMARY KEY (milestone, run_ref)
-  )`.execute(db);
-  // Expand for outboxes created before the celebration flag (B1 → B2) and run shares (C1).
-  await sql`ALTER TABLE growth_milestone_outbox ADD COLUMN IF NOT EXISTS celebrated_at TIMESTAMPTZ`.execute(db);
-  await sql`ALTER TABLE growth_milestone_outbox ADD COLUMN IF NOT EXISTS workspace_id TEXT`.execute(db);
-  await sql`ALTER TABLE growth_milestone_outbox ADD COLUMN IF NOT EXISTS tab_id TEXT`.execute(db);
-  await sql`ALTER TABLE growth_milestone_outbox ADD COLUMN IF NOT EXISTS lease_token UUID,
-    ADD COLUMN IF NOT EXISTS lease_until TIMESTAMPTZ`.execute(db);
-  await sql`CREATE INDEX IF NOT EXISTS growth_milestone_outbox_due ON growth_milestone_outbox (next_at)
-    WHERE confirmed_at IS NULL AND failed_at IS NULL`.execute(db);
+    )`.execute(trx);
+    // Expand existing outboxes for celebrations, run shares and delivery leases.
+    await sql`ALTER TABLE growth_milestone_outbox
+      ADD COLUMN IF NOT EXISTS celebrated_at TIMESTAMPTZ,
+      ADD COLUMN IF NOT EXISTS workspace_id TEXT,
+      ADD COLUMN IF NOT EXISTS tab_id TEXT,
+      ADD COLUMN IF NOT EXISTS lease_token UUID,
+      ADD COLUMN IF NOT EXISTS lease_until TIMESTAMPTZ`.execute(trx);
+    // The generated day backfills both pending and confirmed rows from older gateways.
+    await sql`DO $$ BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_attribute WHERE attrelid = 'growth_milestone_outbox'::regclass
+          AND attname = 'dedupe_day' AND NOT attisdropped
+      ) THEN
+        ALTER TABLE growth_milestone_outbox
+          ADD COLUMN dedupe_day DATE GENERATED ALWAYS AS (
+            CASE WHEN milestone = 'active_day' THEN (occurred_at AT TIME ZONE 'UTC')::date ELSE DATE '1970-01-01' END
+          ) STORED,
+          DROP CONSTRAINT growth_milestone_outbox_pkey,
+          ADD PRIMARY KEY (milestone, run_ref, dedupe_day);
+      END IF;
+    END $$`.execute(trx);
+    await sql`CREATE INDEX IF NOT EXISTS growth_milestone_outbox_due ON growth_milestone_outbox (next_at)
+      WHERE confirmed_at IS NULL AND failed_at IS NULL`.execute(trx);
+  });
 }
 
 type Row = {
@@ -111,15 +134,18 @@ export function createMilestoneOutbox(input: {
   async function trim(db: Db): Promise<void> {
     // Drop failed reports first, then ordinary confirmed rows. Keep pending
     // completions ahead of other pending reports and confirmed activations last.
-    await sql`DELETE FROM growth_milestone_outbox WHERE (milestone, run_ref) IN (
-      SELECT milestone, run_ref FROM growth_milestone_outbox
+    await sql`WITH evict AS MATERIALIZED (
+      SELECT milestone, run_ref, dedupe_day FROM growth_milestone_outbox
       WHERE lease_token IS NULL
       ORDER BY (confirmed_at IS NOT NULL AND activated IS TRUE),
         (failed_at IS NULL),
-        (confirmed_at IS NULL AND milestone = 'agent_task_completed'), (confirmed_at IS NULL), created_at, milestone, run_ref
+        (confirmed_at IS NULL AND milestone = 'agent_task_completed'), (confirmed_at IS NULL), created_at, milestone, run_ref, dedupe_day
       LIMIT GREATEST(0, (SELECT count(*) FROM growth_milestone_outbox) - ${MILESTONE_OUTBOX_MAX_ROWS})
       FOR UPDATE SKIP LOCKED
-    )`.execute(db);
+    )
+    DELETE FROM growth_milestone_outbox AS outbox USING evict
+    WHERE (outbox.milestone, outbox.run_ref, outbox.dedupe_day) = (evict.milestone, evict.run_ref, evict.dedupe_day)
+    `.execute(db);
   }
 
   function publish(event: MilestoneEvent): void {
@@ -148,16 +174,18 @@ export function createMilestoneOutbox(input: {
     for (let index = 0; index < BATCH && !closed; index += 1) {
       const leaseAt = now();
       const row = (await sql<LeasedRow>`
-        UPDATE growth_milestone_outbox SET lease_token = gen_random_uuid(),
-          lease_until = ${new Date(leaseAt.getTime() + ROW_LEASE_MS).toISOString()}::timestamptz,
-          attempts = attempts + 1
-        WHERE (milestone, run_ref) IN (
-          SELECT milestone, run_ref FROM growth_milestone_outbox
+        WITH candidate AS MATERIALIZED (
+          SELECT milestone, run_ref, dedupe_day FROM growth_milestone_outbox
           WHERE confirmed_at IS NULL AND failed_at IS NULL AND next_at <= ${leaseAt.toISOString()}::timestamptz
             AND (lease_until IS NULL OR lease_until <= ${leaseAt.toISOString()}::timestamptz)
-          ORDER BY next_at, milestone, run_ref LIMIT 1 FOR UPDATE SKIP LOCKED
+          ORDER BY next_at, milestone, run_ref, dedupe_day LIMIT 1 FOR UPDATE SKIP LOCKED
         )
-        RETURNING *
+        UPDATE growth_milestone_outbox AS outbox SET lease_token = gen_random_uuid(),
+          lease_until = ${new Date(leaseAt.getTime() + ROW_LEASE_MS).toISOString()}::timestamptz,
+          attempts = outbox.attempts + 1
+        FROM candidate
+        WHERE (outbox.milestone, outbox.run_ref, outbox.dedupe_day) = (candidate.milestone, candidate.run_ref, candidate.dedupe_day)
+        RETURNING outbox.*
       `.execute(input.db)).rows[0];
       if (!row) break;
       const report: MilestoneReport = {
@@ -206,13 +234,13 @@ export function createMilestoneOutbox(input: {
       if (closed) return;
       // Insert and trim commit together, so the 256-row bound always holds.
       await input.db.transaction().execute(async (trx) => {
-        await sql`SELECT pg_advisory_xact_lock(hashtextextended('matrix:growth:milestone-outbox:' || current_schema(), 0))`.execute(trx);
+        await lockOutbox(trx);
         const queuedAt = now().toISOString();
         await sql`INSERT INTO growth_milestone_outbox (milestone, run_ref, harness, occurred_at, duration_seconds, created_at, next_at, workspace_id, tab_id)
           VALUES (${report.milestone}, ${report.runRef}, ${report.harness ?? null}, ${report.occurredAt}::timestamptz,
             ${report.durationSeconds ?? null}, ${queuedAt}::timestamptz, ${queuedAt}::timestamptz,
             ${tab?.workspaceId.slice(0, 128) ?? null}, ${tab?.tabId.slice(0, 128) ?? null})
-          ON CONFLICT (milestone, run_ref) DO NOTHING`.execute(trx);
+          ON CONFLICT (milestone, run_ref, dedupe_day) DO NOTHING`.execute(trx);
         await trim(trx);
       });
       void flush().catch((error: unknown) => {

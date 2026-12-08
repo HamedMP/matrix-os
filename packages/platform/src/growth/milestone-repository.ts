@@ -3,6 +3,7 @@ import { withAccountDeletionOwnerLock } from '../account-deletion/admission.js';
 import { sql } from 'kysely';
 import type { HarnessId, Milestone, OwnerMilestone } from '@matrix-os/contracts/growth';
 import type { PlatformDB } from '../db.js';
+import { enqueueMilestoneAnalytics, type MilestoneAnalyticsEvent } from './milestone-analytics.js';
 
 /**
  * Owner milestones (spec 2793 R-ACT-3). `firstTime` is decided by a single
@@ -60,7 +61,10 @@ function saveActiveDayReceipt(trx: PlatformDB, clerkUserId: string, key: string,
 
 export async function recordMilestone(
   db: PlatformDB,
-  input: { clerkUserId: string; milestone: Milestone; at: Date; harness?: HarnessId; durationSeconds?: number; runRef?: string; reportedAt?: Date },
+  input: {
+    clerkUserId: string; milestone: Milestone; at: Date; harness?: HarnessId; durationSeconds?: number;
+    runRef?: string; reportedAt?: Date; analyticsQueuedAt?: Date;
+  },
 ): Promise<MilestoneRecordResult> {
   // Under the owner's account-deletion lock: a report authenticated just before erasure
   // cannot write milestones or receipts back for a deleted owner.
@@ -110,6 +114,25 @@ export async function recordMilestone(
     const week2ReturnDays = input.milestone === 'active_day' ? await recordWeek2ReturnIfDue(trx, input) : undefined;
     const result = { ...recorded, activated, ...(week2ReturnDays === undefined ? {} : { week2ReturnDays }) };
     if (reportKey) await saveActiveDayReceipt(trx, input.clerkUserId, reportKey, result);
+    if (input.analyticsQueuedAt) {
+      const events: MilestoneAnalyticsEvent[] = [];
+      if (input.milestone === 'agent_started') events.push('matrix_agent_started');
+      if (input.milestone === 'agent_task_completed') events.push('matrix_agent_task_completed');
+      if (activated) events.push('matrix_activated');
+      const properties = {
+        harness: input.harness ?? 'other', first_time: recorded.firstTime, count: recorded.count,
+        ...(input.durationSeconds === undefined ? {} : { duration_seconds: input.durationSeconds }),
+      };
+      await enqueueMilestoneAnalytics(trx, {
+        distinctId: input.clerkUserId, occurredAt: at, queuedAt: input.analyticsQueuedAt,
+        events: [
+          ...events.map((event) => ({ event, properties })),
+          ...(week2ReturnDays === undefined ? [] : [{
+            event: 'matrix_week2_return' as const, properties: { days_after_signup: week2ReturnDays },
+          }]),
+        ],
+      });
+    }
     return result;
   });
 }

@@ -1,6 +1,7 @@
 import type { Context, Hono } from 'hono';
 import type { MatrixTelemetryEvent } from '@matrix-os/observability/events';
 import { loadPilotCohortPolicy } from '@matrix-os/contracts';
+import { getPostHogConfig } from '@matrix-os/observability';
 import type { PlatformDB } from '../db.js';
 import type { AiFundedPromotionalGrantConfig } from '../ai-funded-policy-routes.js';
 import type { ServerFeatureFlags } from '../feature-flags/server-flags.js';
@@ -12,6 +13,7 @@ import { createWaitlistRoutes, type GrowthTelemetry } from './waitlist-routes.js
 import { createClaimRoutes } from './claim-routes.js';
 import { createCampaignOperatorRoutes } from './campaign-operator-routes.js';
 import { seedFigmaFreeAiPolicy } from './campaign-seed.js';
+import { createMilestoneAnalyticsSender, dispatchMilestoneAnalytics } from './milestone-analytics.js';
 import { setFreeAiPolicyGate } from './free-ai-policy.js';
 import { createMilestoneRuntimeRoutes } from './milestone-runtime-routes.js';
 import { createGmailGrantRoutes } from './gmail-grant-routes.js';
@@ -74,7 +76,7 @@ export function registerGrowthRoutes(app: Hono<any>, deps: RegisterGrowthDeps): 
     app.route('/', createGmailGrantRoutes({ db: deps.db, platformSecret: deps.env.PLATFORM_SECRET, gates, pilot: loadPilotCohortPolicy(deps.env) }));
     app.route('/', createMilestoneRuntimeRoutes({
       db: deps.db, platformSecret: deps.env.PLATFORM_SECRET, gates,
-      ...(deps.capture ? { capture: (event, distinctId, properties) => deps.capture!(event, properties, { distinctId }) } : {}),
+      analyticsEnabled: getPostHogConfig(deps.env) !== null,
       // R-REF-2: the referrer's reward follows the friend's activation.
       ...(grant ? { onActivated: (clerkUserId: string) => {
         void settleReferralRewards(deps.db, { refereeId: clerkUserId, at: new Date(), grant, activated: true }).catch((error: unknown) => {
@@ -148,6 +150,10 @@ export function registerGrowthWorkers(input: {
     } },
     { name: 'waitlist-retention', intervalMs: 60 * 60_000, run: pruneWaitlistHistory },
   ];
+  const send = createMilestoneAnalyticsSender(input.env);
+  if (send) workers.push({ name: 'milestone-analytics', intervalMs: 5_000, singleFlight: false,
+    run: (db, _at, signal) => dispatchMilestoneAnalytics(db, { send, signal, env: input.env }),
+  });
   if (!gates.umbrellaOn || !loaded.ok) return startGrowthWorkers({ db: input.db, workers });
   workers.push({ name: 'milestone-receipts-prune', intervalMs: 60 * 60_000, run: async (db, at) => { await pruneMilestoneReceipts(db, at); } });
   workers.push(

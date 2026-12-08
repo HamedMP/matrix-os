@@ -238,6 +238,20 @@ export async function migrateGrowth(db: PlatformMigrationExecutor): Promise<void
       granted_at TIMESTAMPTZ NOT NULL
     )
   `.execute(db);
+  await sql`
+    CREATE TABLE IF NOT EXISTS growth_milestone_analytics_outbox (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      clerk_user_id TEXT NOT NULL CHECK (clerk_user_id ~ '^user_[A-Za-z0-9_-]{1,150}$'),
+      event TEXT NOT NULL CHECK (event IN ('matrix_agent_started', 'matrix_agent_task_completed', 'matrix_activated', 'matrix_week2_return')),
+      properties JSONB NOT NULL,
+      occurred_at TIMESTAMPTZ NOT NULL,
+      next_at TIMESTAMPTZ NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      lease_token UUID
+    )
+  `.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS growth_milestone_analytics_due ON growth_milestone_analytics_outbox (next_at, id)`.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS growth_milestone_analytics_owner ON growth_milestone_analytics_outbox (clerk_user_id)`.execute(db);
 }
 
 /**
@@ -383,6 +397,17 @@ export interface GrowthOutboxTable {
   last_error_code: string | null;
   lease_token: ColumnType<string | null, string | null | undefined, string | null>;
   created_at: ColumnType<string, string | undefined, never>;
+}
+
+export interface GrowthMilestoneAnalyticsOutboxTable {
+  id: ColumnType<string, string | undefined, never>;
+  clerk_user_id: string;
+  event: import('../../growth/milestone-analytics.js').MilestoneAnalyticsEvent;
+  properties: Record<string, string | number | boolean>;
+  occurred_at: string;
+  next_at: string;
+  attempts: ColumnType<number, number | undefined, number>;
+  lease_token: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 export interface AiFundedPromotionCampaignsTable {
