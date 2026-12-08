@@ -51,7 +51,8 @@
     "./routine-origin": "./src/chat/routine-origin.ts",
     "./random-uuid": "./src/random-uuid.ts",
     "./project-board": "./src/project-board/index.ts",
-    "./date-picker": "./src/date-picker/index.ts"
+    "./date-picker": "./src/date-picker/index.ts",
+    "./brain": "./src/brain/index.ts"
   },
   "dependencies": {
     "@dnd-kit/core": "6.3.1",

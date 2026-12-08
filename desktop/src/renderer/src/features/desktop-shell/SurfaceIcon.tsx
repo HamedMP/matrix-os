@@ -33,6 +33,7 @@ const SURFACE_ICON: Record<TabKind, LucideIcon> = {
   editor: FilePenLine,
   vscode: Code2,
   notes: Notebook,
+  brain: Notebook,
   apps: LayoutGrid,
   app: LayoutGrid,
   settings: Settings,
