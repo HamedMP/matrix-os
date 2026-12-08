@@ -22,6 +22,7 @@ import { useConnection, wireConnectionEvents } from "./stores/connection";
 import { wireDesktopNotificationRouting } from "./lib/notification-routing";
 import { wireNativeAppOpening } from "./lib/native-app-opening";
 import { SharedAppDeepLinkOpener, wireSharedAppDeepLinks } from "./features/collaboration/shared-app-deep-links";
+import { DesktopStudioGalleryGate } from "./features/studio/StudioGallery";
 
 export default function App() {
   const scope = useConnection((s) => JSON.stringify([s.platformHost, s.handle, s.runtimeSlot, s.authGeneration, s.status === "signed-out"]));
@@ -72,6 +73,7 @@ export default function App() {
       </GetStartedHost>
       <DesktopSupportWidget />
       <DesktopUpdateExperience />
+      <DesktopStudioGalleryGate />
       <Toaster
         position="bottom-right"
         toastOptions={{
