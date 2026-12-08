@@ -15,6 +15,7 @@ import {
   type TerminalWorkspace,
 } from "@matrix-os/contracts";
 import { z } from "zod/v4";
+import { TerminalEngineSchema, type TerminalEngine } from "@matrix-os/contracts/terminal-engine";
 import { TerminalRuntimeError } from "./errors.js";
 import {
   LAUNCH_FACT_KEYS, launchFactsKey, readLaunchFacts, serializeLaunchFacts, type LaunchFacts,
@@ -52,7 +53,10 @@ const InternalTabSchema = TerminalTabSchema.omit({}).extend({
 }).strict();
 const InternalWorkspaceBaseSchema = z.object({
   id: TerminalWorkspaceIdSchema,
-  zellijSessionName: z.string().regex(/^matrix-w-[0-9a-f]{32}$/),
+  // `matrix-w-` runs on Zellij, `matrix-h-` on herdr-core (spec 2772 E2).
+  zellijSessionName: z.string().regex(/^matrix-[wh]-[0-9a-f]{32}$/),
+  // Absent in state written before spec 2772: such workspaces are Zellij.
+  engine: TerminalEngineSchema.optional(),
   canonicalSize: TerminalGridSizeSchema,
   status: z.enum(["maintenance", "starting", "running", "degraded", "stopped"]),
   revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
@@ -97,6 +101,8 @@ export class TerminalStateCorruptError extends Error {
 
 export interface TerminalWorkspaceStoreOptions {
   homePath: string;
+  /** The engine new workspaces take (host `MATRIX_TERMINAL_ENGINE`); existing ones keep theirs. */
+  newWorkspaceEngine?: TerminalEngine;
   statePath?: string;
   now?: () => Date;
 }
@@ -106,6 +112,7 @@ export class TerminalWorkspaceStore {
   private readonly snapshotDirectory: string;
   private readonly launchFactsPath: string;
   private readonly now: () => Date;
+  private readonly newWorkspaceEngine: TerminalEngine;
   private writes: Promise<void> = Promise.resolve();
   /** The launch facts file as last written, so unchanged facts are not rewritten. */
   private writtenLaunchFacts: string | null = null;
@@ -115,6 +122,7 @@ export class TerminalWorkspaceStore {
     this.snapshotDirectory = join(dirname(this.statePath), "terminal-workspaces", "scrollback");
     this.launchFactsPath = join(dirname(this.statePath), "terminal-workspaces", "launch-facts.json");
     this.now = options.now ?? (() => new Date());
+    this.newWorkspaceEngine = options.newWorkspaceEngine ?? "zellij";
   }
 
   async ensureWorkspace(input: { projectId?: string } = {}): Promise<TerminalWorkspace> {
@@ -131,7 +139,7 @@ export class TerminalWorkspaceStore {
         ? {
             id,
             scope: "main",
-            zellijSessionName: zellijWorkspaceName(),
+            ...this.newWorkspaceIdentity(),
             canonicalSize: DEFAULT_SIZE,
             status: "starting",
             revision: 0,
@@ -143,7 +151,7 @@ export class TerminalWorkspaceStore {
             id,
             scope: "project",
             projectId,
-            zellijSessionName: zellijWorkspaceName(),
+            ...this.newWorkspaceIdentity(),
             canonicalSize: DEFAULT_SIZE,
             status: "starting",
             revision: 0,
@@ -155,6 +163,12 @@ export class TerminalWorkspaceStore {
       state.revision += 1;
       return this.toPublicWorkspace(workspace);
     });
+  }
+
+  private newWorkspaceIdentity(): { zellijSessionName: string; engine?: TerminalEngine } {
+    return this.newWorkspaceEngine === "herdr"
+      ? { zellijSessionName: herdrWorkspaceName(), engine: "herdr" }
+      : { zellijSessionName: zellijWorkspaceName() };
   }
 
   async createTab(workspaceIdInput: string, input: {
@@ -821,6 +835,10 @@ function tabId(): `tt_${string}` {
 
 function zellijWorkspaceName(): string {
   return `matrix-w-${randomBytes(16).toString("hex")}`;
+}
+
+function herdrWorkspaceName(): string {
+  return `matrix-h-${randomBytes(16).toString("hex")}`;
 }
 
 function zellijTabName(): string {
