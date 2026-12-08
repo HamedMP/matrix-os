@@ -39,10 +39,10 @@ export interface RecentFiles {
   list(): Promise<RecentFile[]>;
   /** Like `list`, but a failed read rejects instead of answering empty. */
   listStrict?(): Promise<RecentFile[]>;
-  /** Records that a file was opened or saved under this path; `edited` when the owner just saved it there. */
-  touch(path: string, options?: { edited?: boolean }): Promise<void>;
+  /** Records that a file was opened or saved under this path. Save As includes the write's timestamp. */
+  touch(path: string, options?: { editedAt?: string }): Promise<void>;
   /** The owner saved the file in place: only the office home hears it (edit time and who); the list is unchanged. */
-  saved?(path: string, editedAt?: string): void;
+  saved?(path: string, editedAt: string): void;
   /** Forgets a path, for a file that no longer opens. */
   remove(path: string): Promise<void>;
 }
@@ -152,16 +152,16 @@ export function createRecentFiles(
       return stored === null ? [] : stored.entries.slice(0, MAX_RECENT_FILES);
     },
 
-    touch(path: string, touchOptions: { edited?: boolean } = {}): Promise<void> {
+    touch(path: string, { editedAt }: { editedAt?: string } = {}): Promise<void> {
       if (!isValidFilePath(path)) return Promise.resolve();
-      if (options.mirror) void options.mirror(path, touchOptions.edited === true ? "saved-as" : "open").catch((error: unknown) => log("the office home could not be updated", error));
+      if (options.mirror) void options.mirror(path, editedAt === undefined ? "open" : "saved-as", editedAt).catch((error: unknown) => log("the office home could not be updated", error));
       return enqueue((entries) => {
         const entry: RecentFile = { path, name: fileName(path).slice(0, MAX_NAME_LENGTH), openedAt: new Date(now()).toISOString() };
         return [entry, ...entries.filter((other) => other.path !== path)].slice(0, MAX_RECENT_FILES);
       });
     },
 
-    saved(path: string, editedAt?: string): void {
+    saved(path: string, editedAt: string): void {
       if (!options.mirror || !isValidFilePath(path)) return;
       void options.mirror(path, "saved", editedAt).catch((error: unknown) => log("the office home could not be updated", error));
     },

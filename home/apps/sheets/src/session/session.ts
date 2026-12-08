@@ -107,7 +107,11 @@ export class SheetSession {
         reviewPending: () => this.wb.listChanges().length > 0,
         log: this.log,
         // The office home records the owner's edit, at most once a minute per file (autosave runs often).
-        savedInPlace: (path) => this.recordSaved(path),
+        savedInPlace: (path, writtenAt) => this.recordSaved(path, writtenAt),
+        pathBound: (path, editedAt) => {
+          this.flushSavedReport();
+          void this.recents.touch(path, { editedAt });
+        },
       },
       { files: deps.files, timers: deps.timers ?? DEFAULT_TIMERS, now: this.now, delayMs: deps.autosaveDelayMs ?? DEFAULT_AUTOSAVE_DELAY_MS },
       { ...target, csv: loaded.csv },
@@ -481,10 +485,8 @@ export class SheetSession {
   private pendingSavedReport: { path: string; writtenAt: string } | null = null;
   private savedReportTimer: ReturnType<typeof setTimeout> | null = null;
 
-  private recordSaved(path: string): void {
+  private recordSaved(path: string, writtenAt: string): void {
     const at = this.now();
-    // The write's own time travels with the report, so a late report never outdates a newer edit.
-    const writtenAt = new Date(at).toISOString();
     if (this.lastSavedReport?.path === path && at - this.lastSavedReport.at < SAVED_REPORT_INTERVAL_MS) {
       // Coalesced, not dropped: the latest save still reaches the home.
       this.pendingSavedReport = { path, writtenAt };
@@ -509,7 +511,6 @@ export class SheetSession {
   async saveAs(path: string): Promise<SaveOutcome> {
     const outcome = await this.saver.saveAs(path);
     if (outcome.status !== "saved") return outcome;
-    void this.recents.touch(outcome.path, { edited: true });
     // A local document saved to Matrix is a Matrix document from now on.
     if (this.origin === "local") {
       this.origin = "matrix";
@@ -519,10 +520,8 @@ export class SheetSession {
   }
 
   /** Saves beside the file as "name (copy).xlsx" and continues there. Resolves a conflict without losing edits. */
-  async saveCopy(): Promise<SaveOutcome> {
-    const outcome = await this.saver.saveCopy();
-    if (outcome.status === "saved") void this.recents.touch(outcome.path, { edited: true });
-    return outcome;
+  saveCopy(): Promise<SaveOutcome> {
+    return this.saver.saveCopy();
   }
 
   /** Saves pending edits now. Call before closing the session. */

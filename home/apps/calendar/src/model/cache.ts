@@ -3,7 +3,7 @@
  * records so the store stays serialisable. Size-capped with least-recently-used
  * eviction. Every function returns a new cache and never mutates its input.
  */
-import { allDayDate, instantToMs, type CalendarEvent, type IsoInstant } from "../../../_shared/office-accounts/types/calendar";
+import { allDayDate, instantToMs, type CalendarEvent, type CalendarInfo, type IsoInstant } from "../../../_shared/office-accounts/types/calendar";
 import { addDays, compareDayKeys, dayKeyAt } from "./dates";
 
 /**
@@ -49,6 +49,12 @@ export function emptyCache(): EventCache {
 
 export function cacheKey(calendarId: string, start: IsoInstant, end: IsoInstant): string {
   return `${calendarId}\u0000${instantToMs(start)}\u0000${instantToMs(end)}`;
+}
+
+/** Identity of a complete read of the visible calendars for one range. */
+export function eventReadKey(start: IsoInstant, end: IsoInstant, timeZone: string, calendars: readonly CalendarInfo[]): string {
+  const ids = calendars.filter((calendar) => calendar.visible).map((calendar) => calendar.id).sort();
+  return JSON.stringify([start, end, timeZone, ids]);
 }
 
 function entryKey(entry: EventCacheEntry): string {

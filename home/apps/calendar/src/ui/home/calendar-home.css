@@ -29,7 +29,7 @@
 .cal-home__upcoming li { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 8px; font-size: 13px; }
 .cal-home__upcoming-day { color: var(--app-muted-fg); }
 @media (max-width: 860px) { .cal-home { grid-template-columns: minmax(0, 1fr); } }
-.cal-home__rabbit { grid-column: 1 / -1; }
+.cal-home__rabbit { grid-column: 1 / -1; justify-self: stretch; align-self: start; }
 .cal-home--empty { display: grid; place-items: center; grid-template-columns: minmax(0, 1fr); }
 /* Free-busy across accounts (CAL-4). */
 .cal-home__split { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }

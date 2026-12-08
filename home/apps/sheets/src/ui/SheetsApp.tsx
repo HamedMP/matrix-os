@@ -79,7 +79,12 @@ export function SheetsApp({ bridge, sessionDeps, host: givenHost, download = dow
     files: bridge.files, db: bridge.db ?? null, log: logFailure,
     ...(officeHome ? {
       recentsMirror: (path: string, kind: "open" | "saved-as" | "saved", editedAt?: string) =>
-        officeHome.touch(kind === "saved" ? { path, intent: "save", ...(editedAt ? { editedAt } : {}) } : { path, intent: "open", edited: kind === "saved-as" }),
+        officeHome.touch({
+          path,
+          intent: kind === "saved" ? "save" : "open",
+          ...(kind === "saved-as" ? { edited: true } : {}),
+          ...(editedAt === undefined ? {} : { editedAt }),
+        }),
     } : {}),
     ...sessionDeps,
   }), [givenHost, bridge, sessionDeps, officeHome]);

@@ -8,7 +8,7 @@ import { CalendarDays } from "lucide-react";
 import { AppFrame, ShortcutSheet, aiAccessMessage, openIntegrationsSettings, useAiAccess, useOfficeHomeFlag, useShortcutSheet, type AiAccessBridge, type ConnectBridge, type OfficeHomeBridge } from "../../../_shared/office-ui";
 import { CalendarHome } from "./home/CalendarHome";
 import { usePendingDeclines } from "./home/pending-declines";
-import { instantToMs, type EventResponse, type IsoInstant } from "../../../_shared/office-accounts/types/calendar";
+import { instantToMs, type EventResponse } from "../../../_shared/office-accounts/types/calendar";
 import { dayKeyAt, defaultCalendar, type CalendarStore } from "../model";
 import { AgentSlot } from "./AgentSlot";
 import type { AgentHighlight, AgentSlotPanelProps } from "./agentSlotTypes";
@@ -53,13 +53,10 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
   // CAL-2 also holds when a composer was opened before the proposal's start and saved after it.
   useEffect(() => { store.setProposalExpiry(officeHomeOn); }, [store, officeHomeOn]);
   // Pending declines belong to the app, so Decline and its Undo survive switching from Today to the grid.
-  const dismissProposal = useCallback((proposalId: string) => store.dismissProposal(proposalId), [store]);
-  const declines = usePendingDeclines(dismissProposal);
+  const declines = usePendingDeclines(store.dismissProposal);
   // Ask a rabbit needs AI allowed for Calendar; otherwise Today says so instead of offering it.
   const aiAccess = useAiAccess(typeof window === "undefined" ? undefined : (window.MatrixOS as AiAccessBridge | undefined));
-  const declinedNow = useRef(declines.declining);
-  useEffect(() => { declinedNow.current = declines.declining; }, [declines.declining]);
-  const isDeclined = useCallback((proposalId: string) => declinedNow.current.includes(proposalId), []);
+  const isDeclined = useCallback((proposalId: string) => declines.declining.includes(proposalId), [declines.declining]);
   // A declined proposal waiting out its Undo is not drawn on the grid and cannot be opened (Codex P1).
   const gridState = useMemo(() => (declines.declining.length === 0 ? state
     : { ...state, proposals: state.proposals.filter((proposal) => !declines.declining.includes(proposal.id)) }), [state, declines.declining]);
@@ -101,7 +98,6 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
   }
 
   /** The marker belongs to the agent's answers, so it goes with the panel (and hides behind the composer, like the panel). */
-  const readUpcoming = useCallback((start: IsoInstant, end: IsoInstant) => store.readEvents(start, end), [store]);
   // The panel ran the home's request; a reopened panel must not run it again.
   const takeRabbitRequest = useCallback(() => setRabbitRequest(null), []);
 
@@ -207,7 +203,7 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
           state={state}
           now={currentTime}
           canCreate={defaultCalendar(state.calendars) !== null}
-          readEvents={readUpcoming}
+          readEvents={store.readEventRange}
           onView={(view) => {
             setHomeOpen(false);
             store.goToToday();
@@ -221,12 +217,14 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
             setHomeOpen(false);
             onProposal(proposalId);
           }}
-          onDecline={dismissProposal}
+          onDecline={store.dismissProposal}
           declines={declines}
           onRecheckAccounts={() => void store.loadAccounts()}
           aiUnavailable={aiAccess === "available" || aiAccess === "checking" ? null : aiAccessMessage(aiAccess, "Calendar", "calendar")}
+          aiChecking={aiAccess === "checking"}
           onConnect={() => void openIntegrationsSettings(officeBridge as ConnectBridge | undefined, "google_calendar")}
           onAskRabbit={(text) => {
+            if (aiAccess !== "available") return;
             setHomeOpen(false);
             setRabbitRequest({ text });
             setAgentOpen(true);

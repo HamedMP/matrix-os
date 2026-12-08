@@ -144,7 +144,7 @@ describe("Calendar Today home freshness (Codex P1)", () => {
     const { store } = await setup({ officeBridge: on, preferences: { view: "day" } });
     await settle();
     cleanup();
-    const read = vi.fn(async () => []);
+    const read = vi.fn(store.readEventRange);
     render(<CalendarHome state={store.getSnapshot()} now={NOW} canCreate onView={() => undefined} onNew={() => undefined}
       onProposal={() => undefined} onDecline={() => undefined} readEvents={read} />);
     await settle();

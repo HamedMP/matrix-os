@@ -6,6 +6,7 @@
  * applies what is still pending (no Undo was chosen).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { Proposal } from "../../model";
 
 /** How long a Decline can be undone before the proposal is dismissed. */
 export const DECLINE_UNDO_MS = 5_000;
@@ -13,42 +14,48 @@ export const DECLINE_UNDO_MS = 5_000;
 export interface PendingDeclines {
   /** Proposal ids declined and still undoable, oldest first. */
   declining: string[];
-  start(proposalId: string): void;
+  start(proposal: Pick<Proposal, "id" | "rowId">): void;
   /** Takes back the newest pending Decline. */
   undo(): void;
 }
 
-export function usePendingDeclines(onDecline: (proposalId: string) => void): PendingDeclines {
+interface PendingDecline {
+  id: string;
+  rowId: string | undefined;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+export function usePendingDeclines(onDecline: (proposalId: string, rowId?: string) => void): PendingDeclines {
   const [declining, setDeclining] = useState<string[]>([]);
-  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const pending = useRef<PendingDecline[]>([]);
   const onDeclineRef = useRef(onDecline);
   useEffect(() => { onDeclineRef.current = onDecline; }, [onDecline]);
   useEffect(() => {
-    const pending = timers.current;
     return () => {
-      for (const [proposalId, timer] of pending) { clearTimeout(timer); onDeclineRef.current(proposalId); }
-      pending.clear();
+      for (const { id, rowId, timer } of pending.current.splice(0)) {
+        clearTimeout(timer);
+        onDeclineRef.current(id, rowId);
+      }
     };
   }, []);
 
-  const start = useCallback((proposalId: string) => {
-    if (timers.current.has(proposalId)) return;
-    timers.current.set(proposalId, setTimeout(() => {
-      timers.current.delete(proposalId);
-      setDeclining((list) => list.filter((id) => id !== proposalId));
-      onDeclineRef.current(proposalId);
-    }, DECLINE_UNDO_MS));
-    setDeclining((list) => [...list, proposalId]);
+  const start = useCallback(({ id, rowId }: Pick<Proposal, "id" | "rowId">) => {
+    if (pending.current.some((entry) => entry.id === id)) return;
+    // A later Assistant answer can replace the proposal before the Undo window closes.
+    const timer = setTimeout(() => {
+      pending.current = pending.current.filter((entry) => entry.id !== id);
+      onDeclineRef.current(id, rowId);
+      setDeclining((list) => list.filter((proposalId) => proposalId !== id));
+    }, DECLINE_UNDO_MS);
+    pending.current.push({ id, rowId, timer });
+    setDeclining((list) => [...list, id]);
   }, []);
 
   const undo = useCallback(() => {
-    setDeclining((list) => {
-      const proposalId = list.at(-1);
-      if (proposalId === undefined) return list;
-      clearTimeout(timers.current.get(proposalId));
-      timers.current.delete(proposalId);
-      return list.slice(0, -1);
-    });
+    const latest = pending.current.pop();
+    if (!latest) return;
+    clearTimeout(latest.timer);
+    setDeclining((list) => list.filter((id) => id !== latest.id));
   }, []);
 
   return { declining, start, undo };

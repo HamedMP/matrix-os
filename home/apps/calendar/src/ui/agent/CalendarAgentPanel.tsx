@@ -14,6 +14,7 @@ import { AgentPanel, type AgentResult, type AgentStatusLine } from "../../../../
 import { runCalendarAgent, type CalendarAgentAnswer, type CalendarAgentDeps, type SlotRef } from "../../agent";
 import { instantToMs } from "../../../../_shared/office-accounts/types/calendar";
 import { PROPOSAL_USED_MESSAGE, dayKeyAt, type CalendarStore, type Proposal } from "../../model";
+import { useCalendarState } from "../hooks";
 import { AnswerBody, type CalendarHighlight } from "./AnswerBody";
 import {
   agentContext,
@@ -83,6 +84,7 @@ export const PROPOSAL_EXPIRED_MESSAGE = "This proposed time has passed. Ask agai
 export const PROPOSAL_DECLINED_MESSAGE = "You declined this proposed time. Undo the decline on Today to use it.";
 
 export function CalendarAgentPanel({ store, generate, getFreeBusy, onHighlight, onClose, now = Date.now, className, initialRequest = null, onRequestTaken, expireProposals = false, isDeclined }: CalendarAgentPanelProps) {
+  const { timeZone } = useCalendarState(store);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [busy, setBusy] = useState(false);
   const [active, setActive] = useState<ActiveChip | null>(null);
@@ -159,8 +161,9 @@ export function CalendarAgentPanel({ store, generate, getFreeBusy, onHighlight, 
         <AnswerBody
           answer={answer}
           proposals={entry.proposals}
-          timeZone={store.getSnapshot().timeZone}
+          timeZone={timeZone}
           activeId={active?.entryId === entry.id ? active.id : null}
+          isProposalDisabled={(id) => Boolean(isDeclined?.(id) || store.wasProposalDismissed(id))}
           actions={{
             highlight: (target: CalendarHighlight) => highlight(entry.id, target),
             openDraft: () => opened(answer.kind === "draft" && openAgentDraft(store, answer.draft)),
@@ -168,7 +171,7 @@ export function CalendarAgentPanel({ store, generate, getFreeBusy, onHighlight, 
               ? openRescheduleDraft(store, answer.eventId, slot)
               : openSlotDraft(store, slot, answer.kind === "slots" ? answer.attendees : [])),
             openProposal: (proposal: Proposal) => {
-              // Declined on Today and still in its Undo window: not openable from the answer either.
+              if (store.wasProposalDismissed(proposal.id)) return;
               if (isDeclined?.(proposal.id)) { setNotice(PROPOSAL_DECLINED_MESSAGE); return; }
               const result = openProposalDraft(store, proposal, expireProposals ? now() : null);
               if (result === "used") setNotice(PROPOSAL_USED_MESSAGE);

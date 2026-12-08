@@ -170,12 +170,15 @@ export interface ScheduleActions {
   receiveProposals(raw: unknown, source?: ProposalSource): Proposal[];
   /** Reads the agent's proposals from the proposals table. */
   loadAgentProposals(): Promise<void>;
-  dismissProposal(proposalId: string): void;
+  /** Removes the proposal, using the row id captured before any deferred decline. */
+  dismissProposal(proposalId: string, rowId?: string): void;
   clearProposals(source?: ProposalSource): void;
   /** Removes a proposal after it became an event (also deletes its stored row). */
   proposalUsed(proposalId: string): void;
   /** True when a draft from this proposal id was saved as an event (the most recent `MAX_USED_PROPOSALS`). */
   wasProposalUsed(proposalId: string): boolean;
+  /** True when the owner dismissed this proposal instead of adding it. */
+  wasProposalDismissed(proposalId: string): boolean;
 }
 
 /** How many used, and how many dismissed or used, proposal ids are remembered; older ones are forgotten first. */
@@ -287,12 +290,13 @@ export function createScheduleActions(ctx: StoreContext, persistence: CalendarPe
   // Ids of proposals dismissed or used, so a table read that was out when its row was deleted cannot put it back.
   const removedProposals: string[] = [];
 
-  function removeProposal(proposalId: string): void {
+  function removeProposal(proposalId: string, capturedRowId?: string): void {
     remember(removedProposals, proposalId);
     const proposal = ctx.get().proposals.find((item) => item.id === proposalId);
+    const rowId = capturedRowId ?? (proposal?.source === "agent" ? proposal.rowId : undefined);
     ctx.set((state) => ({ ...state, proposals: state.proposals.filter((item) => item.id !== proposalId) }));
-    if (proposal?.source === "agent" && proposal.rowId) {
-      persistence.deleteProposal(proposal.rowId).catch((error: unknown) => {
+    if (rowId) {
+      persistence.deleteProposal(rowId).catch((error: unknown) => {
         ctx.report("delete proposal", error);
       });
     }
@@ -461,11 +465,14 @@ export function createScheduleActions(ctx: StoreContext, persistence: CalendarPe
 
     dismissProposal: removeProposal,
     proposalUsed(proposalId) {
-      removeProposal(proposalId);
       remember(usedProposals, proposalId);
+      removeProposal(proposalId);
     },
     wasProposalUsed(proposalId) {
       return usedProposals.includes(proposalId);
+    },
+    wasProposalDismissed(proposalId) {
+      return removedProposals.includes(proposalId) && !usedProposals.includes(proposalId);
     },
 
     clearProposals(source) {
