@@ -1,7 +1,7 @@
 import { sql } from 'kysely';
 import type { FreeRegionState } from '@matrix-os/contracts/growth';
 import type { PlatformDB } from '../db.js';
-import { countedFreeOwners, countFreeOwners } from '../free-tier/invites.js';
+import { freeOwnerAdmissionExists, countFreeOwners } from '../free-tier/invites.js';
 import { CLAIMED_HOLD_RESERVE_MS, HOLD_CLAIM_GRACE_MS } from './hold-timing.js';
 import { getFreeRegion, type FreeRegion } from './regions-repository.js';
 
@@ -58,8 +58,7 @@ export async function countActiveHolds(
     .select(sql<string>`count(*)`.as('count'))
     .where('h.region_id', '=', input.regionId)
     .where(liveHoldWindow(input.at))
-    .where((eb) => eb.not(eb.exists(countedFreeOwners(db, input.at, input.maxProvisionAttempts)
-      .select('e.clerk_user_id').whereRef('e.clerk_user_id', '=', sql.ref('h.clerk_user_id')))));
+    .where(sql<boolean>`NOT ${freeOwnerAdmissionExists(db, input.at, 'h.clerk_user_id', input.maxProvisionAttempts)}`);
   if (input.excludeOwner) query = query.where('h.clerk_user_id', '<>', input.excludeOwner);
   const row = await query.executeTakeFirstOrThrow();
   return Number(row.count);

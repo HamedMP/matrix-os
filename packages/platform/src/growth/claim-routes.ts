@@ -63,7 +63,7 @@ export function createClaimRoutes(deps: ClaimRouteDeps): Hono {
     if (!token.success) return growthError(c, 404, 'not_found');
     try {
       const at = now();
-      const hold = await getHoldByToken(deps.db, token.data, at);
+      const hold = await getHoldByToken(deps.db, token.data, at, deps.maxProvisionAttempts);
       if (!hold) return growthError(c, 404, 'not_found');
       if (hold.clerkUserId !== userId) return growthError(c, 403, 'forbidden');
       const region = await getFreeRegion(deps.db, hold.regionId);
@@ -92,14 +92,14 @@ export function createClaimRoutes(deps: ClaimRouteDeps): Hono {
       const at = c.get('growthClaimArrival');
       let target: { holdId: string } | { regionId: string };
       if ('token' in parsed.data) {
-        const hold = await getHoldByToken(deps.db, parsed.data.token, at);
+        const hold = await getHoldByToken(deps.db, parsed.data.token, at, deps.maxProvisionAttempts);
         if (!hold) return growthError(c, 404, 'not_found');
         if (hold.clerkUserId !== userId) return growthError(c, 403, 'forbidden');
         target = { holdId: hold.holdId };
       } else {
         target = { regionId: parsed.data.region };
       }
-      const result = await claimHold(deps.db, { clerkUserId: userId, at, ...target });
+      const result = await claimHold(deps.db, { clerkUserId: userId, at, maxProvisionAttempts: deps.maxProvisionAttempts, ...target });
       if (result.kind === 'not_found') return growthError(c, 404, 'not_found');
       if (result.kind === 'expired') return growthError(c, 410, 'hold_expired');
       if (result.kind === 'claimed') {
@@ -133,6 +133,7 @@ export function createClaimRoutes(deps: ClaimRouteDeps): Hono {
       try {
         const result = await inviteNext(deps.db, {
           regionId: region.data, count: body.data.count, at: now(), invitedBy: 'growth-operator',
+          isOwnerEligible: (ownerId) => deps.gates.enabled('waitlist', ownerId),
           ...(deps.maxProvisionAttempts ? { maxProvisionAttempts: deps.maxProvisionAttempts } : {}),
         });
         if (result.kind === 'region_missing') return growthError(c, 404, 'not_found');

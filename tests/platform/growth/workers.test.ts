@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PlatformDB } from '../../../packages/platform/src/db.js';
 import { startGrowthWorkers } from '../../../packages/platform/src/growth/workers.js';
 import { registerGrowthWorkers } from '../../../packages/platform/src/growth/register.js';
-import { inviteNext, HOLD_DURATION_MS, HOLD_CLAIM_GRACE_MS } from '../../../packages/platform/src/growth/holds-repository.js';
+import { inviteNext, releaseExpiredHolds, HOLD_DURATION_MS, HOLD_CLAIM_GRACE_MS } from '../../../packages/platform/src/growth/holds-repository.js';
+import { paceInvites } from '../../../packages/platform/src/growth/invite-pacer.js';
 import { getFreeTierInvite } from '../../../packages/platform/src/free-tier/invites.js';
 import { joinWaitlist } from '../../../packages/platform/src/growth/waitlist-repository.js';
 import { destroyTestPlatformDb, growthDb, REGION } from './growth-test-db.js';
@@ -15,6 +16,71 @@ const join = (db: PlatformDB, clerkUserId: string) => joinWaitlist(db, {
 
 describe('growth worker lifetime', () => {
   afterEach(() => { vi.useRealTimers(); });
+
+  it.each([false, true])('paces by owner eligibility with platform subject set to %s', async (platformEnabled) => {
+    const db = await growthDb(5);
+    try {
+      await join(db, 'user_outside');
+      await join(db, 'user_inside');
+      vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+      vi.setSystemTime(T0);
+      const capture = vi.fn();
+      const workers = registerGrowthWorkers({
+        db, env, enabled: true, capture,
+        flags: {
+          configured: true,
+          evaluate: async (_flag, context) => context?.distinctId === 'matrix-platform'
+            ? platformEnabled : context?.distinctId === 'user_inside',
+          onFlagChange: () => () => {}, shutdown: async () => {},
+        },
+      });
+      try {
+        await vi.advanceTimersByTimeAsync(300_000);
+        await vi.waitFor(() => expect(capture).toHaveBeenCalledWith(
+          'matrix_waitlist_invited', { region: REGION.id, source: 'pacer' }, { distinctId: 'user_inside' },
+        ), { timeout: 500 });
+      } finally {
+        await workers?.stop();
+      }
+      expect(await getFreeTierInvite(db, 'user_outside')).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+      await destroyTestPlatformDb(db);
+    }
+  });
+
+  it.each(['pacer', 'sweeper'] as const)('drains one row and stops taking work in the %s', async (kind) => {
+    const db = await growthDb(5);
+    try {
+      for (const owner of ['user_first', 'user_second']) await join(db, owner);
+      const sweeping = kind === 'sweeper';
+      if (sweeping) await inviteNext(db, { regionId: REGION.id, count: 2, at: T0, invitedBy: 'ops' });
+      const at = sweeping ? new Date(T0.getTime() + HOLD_DURATION_MS + HOLD_CLAIM_GRACE_MS) : T0;
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+      const stopped = Promise.withResolvers<void>();
+      const processed = vi.fn(() => stopped.resolve(running.stop()));
+      const running = startGrowthWorkers({
+        db, now: () => at, workers: [{
+          name: kind, intervalMs: 100, singleFlight: false,
+          run: (db, at, signal) => sweeping
+            ? releaseExpiredHolds(db, { at, signal, onReleased: processed })
+            : paceInvites(db, { at, signal, onInvited: processed }),
+        }],
+      });
+      try {
+        await vi.advanceTimersByTimeAsync(100);
+        await stopped.promise;
+        expect(processed).toHaveBeenCalledOnce();
+        const invites = await db.executor.selectFrom('free_tier_invites').select('clerk_user_id').execute();
+        expect(invites).toHaveLength(1);
+      } finally {
+        await running.stop();
+      }
+    } finally {
+      vi.useRealTimers();
+      await destroyTestPlatformDb(db);
+    }
+  });
 
   it('skips overlapping ticks and waits for the running pass when stopped', async () => {
     vi.useFakeTimers();

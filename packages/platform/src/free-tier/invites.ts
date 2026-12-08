@@ -21,7 +21,7 @@ export interface FreeTierInvitesTable {
   invited_by: string;
   created_at: ColumnType<Date, Date | string | undefined, never>;
   consumed_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
-  growth_invite_id: ColumnType<string | null, string | null | undefined, never>;
+  growth_invite_id: ColumnType<string | null, string | null | undefined, string>;
 }
 
 export interface FreeTierInvite {
@@ -193,6 +193,13 @@ export function countedFreeOwners(
           AND m.last_seen_at IS NULL AND m.recovery_old_server_id IS NULL)
       )
     )`);
+}
+
+/** Correlates the capacity admission decision with an owner in an outer query. */
+export function freeOwnerAdmissionExists(db: PlatformDB, at: Date, owner: string, maxProvisionAttempts?: number) {
+  const admitted = countedFreeOwners(db, at, maxProvisionAttempts)
+    .select('e.clerk_user_id').whereRef('e.clerk_user_id', '=', sql.ref(owner));
+  return sql<boolean>`EXISTS (${admitted})`;
 }
 
 export async function readFreeTierCapacity(
