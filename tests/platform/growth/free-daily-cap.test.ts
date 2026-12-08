@@ -5,6 +5,7 @@ import { seedFigmaFreeAiPolicy } from '../../../packages/platform/src/growth/cam
 import { getCampaign } from '../../../packages/platform/src/growth/campaign-repository.js';
 import { getFreeAiPolicy, readOwnerPromotionalSpendToday } from '../../../packages/platform/src/growth/free-ai-policy.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from '../platform-db-test-helper.js';
+import { setFreeAiPolicyGate } from '../../../packages/platform/src/growth/free-ai-policy.js';
 import { addRuntime, enableGlobalPolicy, fundedHarness, USD } from './funded-fixture.js';
 
 /**
@@ -24,8 +25,9 @@ describe('free daily cap and starter credit', () => {
     ({ db } = await createTestPlatformDb());
     clock = { now: DAY };
     await enableGlobalPolicy(db);
+    setFreeAiPolicyGate(async () => true);
   });
-  afterEach(async () => { await destroyTestPlatformDb(db); });
+  afterEach(async () => { setFreeAiPolicyGate(null); await destroyTestPlatformDb(db); });
 
   it('keeps today\'s daily allowance while the policy is inert', async () => {
     expect(await getFreeAiPolicy(db.executor)).toEqual({ dailyOwnerCapMicrousd: null, starterCampaignId: null, revision: 1 });
@@ -66,6 +68,38 @@ describe('free daily cap and starter credit', () => {
     await expect(h.authorize(credential, 1)).rejects.toMatchObject({ code: 'busy' });
     clock.now = new Date('2026-12-09T00:00:01.000Z');
     await expect(h.spend(await h.credential(identity), 900_000)).resolves.toBeUndefined();
+  });
+
+  it('does not count a reservation that expired before it started, but keeps one that started with unknown usage', async () => {
+    await seedFigmaFreeAiPolicy(db, DAY);
+    const h = fundedHarness(db, clock);
+    const credential = await h.credential(await addRuntime(db, 'user_free', 'free', DAY));
+    await h.authorize(credential, 900_000);
+    expect(await readOwnerPromotionalSpendToday(db.executor, 'user_free', DAY)).toBe(900_000);
+    await db.executor.updateTable('ai_funded_usage_reservations').set({ status: 'expired' }).where('owner_id', '=', 'user_free').execute();
+    expect(await readOwnerPromotionalSpendToday(db.executor, 'user_free', DAY)).toBe(0);
+    await expect(h.authorize(credential, 900_000)).resolves.toBeDefined();
+    await db.executor.updateTable('ai_funded_usage_reservations').set({ status: 'expired', started_at: DAY.toISOString() }).where('owner_id', '=', 'user_free').execute();
+    expect(await readOwnerPromotionalSpendToday(db.executor, 'user_free', DAY)).toBe(1_800_000);
+  });
+
+  it('changes nothing while the switch is off, even with the policy saved', async () => {
+    await seedFigmaFreeAiPolicy(db, DAY);
+    setFreeAiPolicyGate(async () => false);
+    const h = fundedHarness(db, clock);
+    const credential = await h.credential(await addRuntime(db, 'user_free', 'free', DAY));
+    await h.spend(credential, 2 * USD);
+    const grants = await db.executor.selectFrom('ai_funded_credit_ledger').select('entry_id')
+      .where('owner_id', '=', 'user_free').where('kind', '=', 'promotional_grant').execute();
+    expect(grants.map((row) => row.entry_id)).toEqual([expect.stringMatching(/^free-daily:/)]);
+  });
+
+  it('never reverses an operator who cleared the starter campaign', async () => {
+    await seedFigmaFreeAiPolicy(db, DAY);
+    const { patchFreeAiPolicy, getFreeAiPolicy } = await import('../../../packages/platform/src/growth/free-ai-policy.js');
+    await patchFreeAiPolicy(db, { baseRevision: 2, starterCampaignId: null, dailyOwnerCapMicrousd: null, updatedBy: 'ops', at: DAY });
+    await seedFigmaFreeAiPolicy(db, DAY);
+    expect(await getFreeAiPolicy(db.executor)).toMatchObject({ starterCampaignId: null, dailyOwnerCapMicrousd: null, revision: 3 });
   });
 
   it('does not cap an owner holding purchased add-on credit', async () => {
