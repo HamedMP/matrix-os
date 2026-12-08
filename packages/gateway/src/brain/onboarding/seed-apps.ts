@@ -31,3 +31,43 @@ export async function seedPeopleApp(db: Kysely<any>, noted: readonly BrainNotedC
     return added;
   });
 }
+
+async function appColumns(db: Kysely<any>, schema: string, table: string): Promise<Set<string>> {
+  const columns = await sql<{ column_name: string }>`SELECT column_name FROM information_schema.columns
+    WHERE table_schema = ${schema} AND table_name = ${table}`.execute(db);
+  return new Set(columns.rows.map((row) => row.column_name));
+}
+
+/**
+ * A confirmed subscription appears in the Subscriptions app (A-1), once by name. Runs inside the
+ * confirming transaction; without the app's table it does nothing.
+ */
+export async function addSubscriptionToApp(trx: Kysely<any>, sub: { name: string; amountMinor: number | null; currency: string | null; cadence: string; nextRenewal: string | null; lastUsedAt: string | null }): Promise<boolean> {
+  const present = await appColumns(trx, "brain-subscriptions", "subscriptions");
+  if (!present.has("name")) return false;
+  const existing = await sql<{ n: string }>`SELECT count(*) AS n FROM "brain-subscriptions".subscriptions WHERE lower(name) = lower(${sub.name})`.execute(trx);
+  if (Number(existing.rows[0]?.n ?? 0) > 0) return false;
+  const values: Record<string, unknown> = { name: sub.name };
+  if (present.has("amount_minor")) values.amount_minor = sub.amountMinor;
+  if (present.has("currency")) values.currency = sub.currency;
+  if (present.has("cadence")) values.cadence = sub.cadence;
+  if (present.has("renews_on")) values.renews_on = sub.nextRenewal;
+  if (present.has("used_on")) values.used_on = sub.lastUsedAt ? sub.lastUsedAt.slice(0, 10) : null;
+  const keys = Object.keys(values);
+  await sql`INSERT INTO "brain-subscriptions".subscriptions (${sql.join(keys.map((key) => sql.ref(key)))}) VALUES (${sql.join(keys.map((key) => sql`${values[key]}`))})`.execute(trx);
+  return true;
+}
+
+/** A confirmed person appears in the People app (A-2), once by name; without its table it does nothing. */
+export async function addPersonToApp(trx: Kysely<any>, person: { name: string; relation: string | null }): Promise<boolean> {
+  const present = await appColumns(trx, "brain-people", "people");
+  if (!present.has("name")) return false;
+  const existing = await sql<{ n: string }>`SELECT count(*) AS n FROM "brain-people".people WHERE lower(name) = lower(${person.name})`.execute(trx);
+  if (Number(existing.rows[0]?.n ?? 0) > 0) return false;
+  if (present.has("relation") && person.relation) {
+    await sql`INSERT INTO "brain-people".people (name, relation) VALUES (${person.name}, ${person.relation})`.execute(trx);
+  } else {
+    await sql`INSERT INTO "brain-people".people (name) VALUES (${person.name})`.execute(trx);
+  }
+  return true;
+}
