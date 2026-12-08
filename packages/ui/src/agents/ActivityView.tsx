@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { inboxPill, isNeedsYou } from "@matrix-os/contracts/agents-orchestration";
-import { inboxRows, summarizeInbox, type InboxRowModel } from "./inbox-model.js";
+import { inboxRowKey, inboxRows, summarizeInbox, type InboxRowModel } from "./inbox-model.js";
 import type { AgentsInboxStore } from "./inbox-store.js";
 import { InboxEmpty } from "./InboxEmpty.js";
 import { InboxRow } from "./InboxRow.js";
@@ -31,8 +31,8 @@ export function ActivityView({ store, onOpen, device }: { store: AgentsInboxStor
   const rows = useMemo(() => inboxRows(computers), [computers]);
   const grouped = useMemo(() => groups(rows), [rows]);
   const ordered = useMemo(() => grouped.flatMap((group) => group.rows), [grouped]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const selected = ordered.find((row) => row.item.id === selectedId) ?? ordered[0] ?? null;
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const selected = ordered.find((row) => inboxRowKey(row) === selectedKey) ?? ordered[0] ?? null;
   const summary = summarizeInbox(computers);
   const actions = useInboxActions(store, onOpen);
 
@@ -42,8 +42,8 @@ export function ActivityView({ store, onOpen, device }: { store: AgentsInboxStor
       const needs = ordered.filter((row) => isNeedsYou(row.item.kind));
       if (needs.length === 0) return;
       event.preventDefault();
-      const index = needs.findIndex((row) => row.item.id === selected?.item.id);
-      setSelectedId(needs[(index + 1) % needs.length]!.item.id);
+      const index = selected ? needs.indexOf(selected) : -1;
+      setSelectedKey(inboxRowKey(needs[(index + 1) % needs.length]!));
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -56,13 +56,13 @@ export function ActivityView({ store, onOpen, device }: { store: AgentsInboxStor
       <div className="min-h-0 overflow-y-auto border-r p-2" style={border}>
         {grouped.map((group) => <div key={group.id} className="mb-2">
           <p className="px-3 pb-1 pt-2 text-[11px] font-medium" style={muted}>{group.label}</p>
-          {group.rows.map((row) => <InboxRow key={row.item.id} row={row} now={now} selected={row.item.id === selected.item.id} onSelect={() => setSelectedId(row.item.id)} />)}
+          {group.rows.map((row) => <InboxRow key={inboxRowKey(row)} row={row} now={now} selected={row === selected} onSelect={() => setSelectedKey(inboxRowKey(row))} />)}
         </div>)}
         {summary.kind === "items" && summary.unreachable.length > 0
           ? <p className="px-3 py-2 text-xs" style={muted}>{summary.unreachable.join(", ")} unreachable</p> : null}
       </div>
       <div className="min-h-0 overflow-y-auto p-4">
-        <ItemPreview key={selected.item.id} row={selected} approval={approvalFor(store, selected, device, true)} onAction={(type) => { void actions.run(selected, type); }} />
+        <ItemPreview key={inboxRowKey(selected)} row={selected} approval={approvalFor(store, selected, device, true)} onAction={(type) => { void actions.run(selected, type); }} />
       </div>
     </> : <InboxEmpty summary={summary} onRetry={() => store.retry()} />}
     <UndoBar pending={actions.pending} notice={actions.notice} onUndo={() => { void actions.undo(); }} />

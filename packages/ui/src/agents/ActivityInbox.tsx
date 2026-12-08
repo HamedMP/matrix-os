@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { inboxFilterOf, type InboxFilter } from "@matrix-os/contracts/agents-orchestration";
-import { inboxRows, summarizeInbox } from "./inbox-model.js";
+import { inboxRowKey, inboxRows, summarizeInbox } from "./inbox-model.js";
 import type { AgentsInboxStore } from "./inbox-store.js";
 import { InboxCard } from "./InboxRow.js";
 import { InboxEmpty } from "./InboxEmpty.js";
@@ -62,7 +62,7 @@ export function ActivityInbox({ store, onOpen, device, singleComputer = true }: 
     </div>
     <div className="min-h-0 flex-1 overflow-y-auto">
       {visible.length > 0
-        ? <ul aria-label="Inbox items">{visible.map((row) => <li key={row.item.id}><InboxCard row={row} now={now} onAction={(type) => { void actions.run(row, type); }}
+        ? <ul aria-label="Inbox items">{visible.map((row) => <li key={inboxRowKey(row)}><InboxCard row={row} now={now} onAction={(type) => { void actions.run(row, type); }}
           approval={approvalFor(store, row, device)} /></li>)}</ul>
         : rows.length > 0
           ? <p className="p-8 text-center text-xs" style={muted}>Nothing in this filter.</p>

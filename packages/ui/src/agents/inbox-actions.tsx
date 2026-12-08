@@ -53,7 +53,7 @@ export function useInboxActions(store: AgentsInboxStore, onOpen: InboxOpenHandle
         ? { type: "dismiss", baseRevision: row.item.revision }
         : { type: "snooze", baseRevision: row.item.revision, hours: 24 });
       if (pending) clearTimeout(pending.timer);
-      const timer = setTimeout(() => setPending((current) => (current?.next.id === next.id ? null : current)), UNDO_MS);
+      const timer = setTimeout(() => setPending((current) => (current?.next === next ? null : current)), UNDO_MS);
       setPending({ row, next, timer, label: type === "dismiss" ? "Dismissed" : "Snoozed for 1 day" });
     } catch (error: unknown) {
       setNotice(error instanceof AgentsClientError && error.code === "stale_revision"

@@ -106,6 +106,11 @@ export interface InboxRowModel {
   computerName: string;
 }
 
+/** An item's UUID is local to the computer that produced it. */
+export function inboxRowKey(row: InboxRowModel): string {
+  return `${row.computerId}:${row.item.id}`;
+}
+
 export function inboxRows(computers: readonly ComputerInboxState[]): InboxRowModel[] {
   return computers.flatMap((computer) => Object.values(computer.items).map((item) => ({ item, computerId: computer.computerId, computerName: computer.name })))
     .sort((a, b) => compareInboxItems(a.item, b.item));
