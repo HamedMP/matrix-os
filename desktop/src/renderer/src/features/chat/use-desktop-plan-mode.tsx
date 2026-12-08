@@ -18,12 +18,16 @@ export function useDesktopPlanMode(input: {
   onSubmit(submission: SharedChatComposerSubmission): void | Promise<unknown>;
   canApprove: boolean;
   draftEmpty: boolean;
+  /** The chat this composer belongs to; an approval settling after another chat opens leaves that chat alone. */
+  chatId?: string | null;
 }): ReactNode {
-  const { catalog, selection, onSelectionChange, onSubmit, canApprove, draftEmpty } = input;
+  const { catalog, selection, onSelectionChange, onSubmit, canApprove, draftEmpty, chatId = null } = input;
   const [flagSource] = useState(createDesktopFeatureFlagSource);
   const enabled = useStudioV2Chat(flagSource) === true;
   const latestSelection = useRef(selection);
   latestSelection.current = selection;
+  const latestChat = useRef(chatId);
+  latestChat.current = chatId;
   if (!enabled || !selection) return null;
   const instance = catalog?.instances.find((candidate) => candidate.id === selection.instanceId);
   return (
@@ -36,12 +40,13 @@ export function useDesktopPlanMode(input: {
       onApprove={() => {
         // Submit first, then switch to Act: changing the selection mid-submission would cancel the approval turn.
         const approvedKey = JSON.stringify(selection);
+        const approvedChat = chatId;
         const approved = onSubmit({ ...buildSharedChatComposerSubmission(APPROVE_PLAN_TEXT, []), interactionMode: ACT_INTERACTION_MODE });
         void Promise.resolve(approved).catch((error: unknown) => {
           console.warn("[chat] Plan approval send failed:", error instanceof Error ? error.name : "UnknownError");
         }).finally(() => {
           // Only if nothing changed meanwhile (another chat, model or mode): never write stale settings back.
-          if (JSON.stringify(latestSelection.current) === approvedKey) onSelectionChange({ ...selection, interactionMode: ACT_INTERACTION_MODE });
+          if (latestChat.current === approvedChat && JSON.stringify(latestSelection.current) === approvedKey) onSelectionChange({ ...selection, interactionMode: ACT_INTERACTION_MODE });
         });
       }}
     />
