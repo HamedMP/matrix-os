@@ -5,7 +5,8 @@ import {
   RabbitConflictBodySchema, RabbitErrorBodySchema, RabbitGetResponseSchema, RabbitLifeEventSchema, RabbitListResponseSchema,
   RabbitMemoryItemResponseSchema, RabbitMemoryListResponseSchema, RabbitProfileResponseSchema,
   HatchCommitResponseSchema, HatchDraftResponseSchema, RabbitActivityResponseSchema, RabbitNeedsYouResponseSchema, RabbitSkillsResponseSchema,
-  RabbitTemplateListResponseSchema, WarrenCardSchema, WarrenListResponseSchema, WarrenResponseSchema,
+  RabbitTemplateListResponseSchema, RabbitRelationshipListResponseSchema, RabbitRelationshipSchema, WarrenCardSchema,
+  type RabbitRelationship, type RabbitRelationshipKind, WarrenListResponseSchema, WarrenResponseSchema,
   type Warren, type WarrenCard, type WarrenColumn, type WarrenMember, type WarrenSummary,
   type RabbitNeedsYouItem, type RabbitRun, type RabbitSkill, type RabbitTemplateSummary,
   type HatchCommitResponse, type HatchDraft, type HatchDraftPayload, type HatchStep,
@@ -40,6 +41,11 @@ export interface RabbitsClient {
   skills(rabbitId: string, signal?: AbortSignal): Promise<RabbitSkill[]>;
   needsYou(rabbitId: string, signal?: AbortSignal): Promise<RabbitNeedsYouItem[]>;
   templates(signal?: AbortSignal): Promise<RabbitTemplateSummary[]>;
+  relationships: {
+    list(signal?: AbortSignal): Promise<RabbitRelationship[]>;
+    add(input: { fromRabbitId: string; toRabbitId: string; kind: RabbitRelationshipKind }): Promise<RabbitRelationship>;
+    remove(relationshipId: string): Promise<void>;
+  };
   warrens: {
     list(signal?: AbortSignal): Promise<WarrenSummary[]>;
     create(input: { clientRequestId: string; name: string }): Promise<Warren>;
@@ -65,12 +71,13 @@ export interface RabbitsClient {
 }
 
 /** Sends a mutation; a 409 resolves to the server's current profile rather than throwing. */
-export type RabbitsSender = (method: "POST" | "PATCH", path: string, body: unknown) => Promise<unknown>;
+export type RabbitsSender = (method: "POST" | "PATCH" | "DELETE", path: string, body: unknown) => Promise<unknown>;
 
 /** Sends a GET for a gateway path and resolves its parsed JSON body; throws RabbitsClientError. */
 export type RabbitsTransport = (path: string, signal?: AbortSignal) => Promise<unknown>;
 
 const ArchivedSchema = z.strictObject({ archived: z.literal(true) });
+const RelationshipResponseSchema = z.strictObject({ relationship: RabbitRelationshipSchema });
 const CardResponseSchema = z.strictObject({ card: WarrenCardSchema });
 const LifeEventsSchema = z.strictObject({ events: z.array(RabbitLifeEventSchema).max(32) });
 
@@ -112,6 +119,7 @@ export function createRabbitsClient(options: {
     return payload;
   };
   const send = options.sender ?? fetchSender;
+  const deleteRequest = (path: string) => send("DELETE", path, {});
   const id = (value: string) => encodeURIComponent(value);
   const parse = <S extends z.ZodType>(schema: S, value: unknown): z.infer<S> => {
     const parsed = schema.safeParse(value);
@@ -177,6 +185,18 @@ export function createRabbitsClient(options: {
     },
     async unarchive(rabbitId) {
       return parse(RabbitProfileResponseSchema, await send("POST", `/api/rabbits/${id(rabbitId)}/unarchive`, {})).profile;
+    },
+    relationships: {
+      async list(signal) {
+        return parse(RabbitRelationshipListResponseSchema, await request("/api/rabbits/relationships", signal)).relationships;
+      },
+      async add(input) {
+        return parse(RelationshipResponseSchema, await send("POST", "/api/rabbits/relationships",
+          { from: { kind: "rabbit", ref: input.fromRabbitId }, to: { kind: "rabbit", ref: input.toRabbitId }, kind: input.kind })).relationship;
+      },
+      async remove(relationshipId) {
+        await deleteRequest(`/api/rabbits/relationships/${id(relationshipId)}`);
+      },
     },
     warrens: {
       async list(signal) {

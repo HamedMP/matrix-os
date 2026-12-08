@@ -14,3 +14,4 @@ export * from "./activity.js";
 export * from "./skills.js";
 export * from "./templates.js";
 export * from "./warrens.js";
+export * from "./relationships.js";

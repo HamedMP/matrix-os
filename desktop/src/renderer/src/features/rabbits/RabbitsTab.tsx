@@ -17,6 +17,7 @@ function useDesktopRabbitsClient(): RabbitsClient {
     sender: async (method, path, body) => {
       if (!api) throw new RabbitsClientError("network");
       try {
+        if (method === "DELETE") return await api.delete<unknown>(path, body);
         return method === "PATCH" ? await api.patch<unknown>(path, body) : await api.post<unknown>(path, body);
       } catch (error: unknown) {
         throw rabbitsError(error);

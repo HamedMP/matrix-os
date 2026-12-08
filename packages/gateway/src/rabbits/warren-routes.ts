@@ -1,18 +1,20 @@
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import {
-  MATRIX_RABBIT_ID, WarrenCardCreateRequestSchema, WarrenCardIdSchema, WarrenCardPatchRequestSchema, WarrenCreateRequestSchema,
+  MATRIX_RABBIT_ID, RabbitRelationshipCreateRequestSchema, RabbitRelationshipIdSchema, WarrenCardCreateRequestSchema, WarrenCardIdSchema, WarrenCardPatchRequestSchema, WarrenCreateRequestSchema,
   WarrenIdSchema, WarrenMemberRequestSchema, WarrenMemoryCreateRequestSchema, WarrenMemoryIdSchema,
 } from "@matrix-os/contracts/rabbits";
 import type { z } from "zod/v4";
 import { RabbitError } from "./errors.js";
 import type { RabbitService } from "./service.js";
 import type { RabbitWarrenService } from "./warrens.js";
+import type { RabbitRelationshipService } from "./relationships.js";
 
 type Principal = { userId: string; scopes?: readonly string[] };
 
 /** R.6 warrens. Mount before `/api/rabbits/:rabbitId` so `warrens` is never read as a rabbit id. */
 export function registerRabbitWarrenRoutes(routes: Hono, options: {
   warrens: RabbitWarrenService;
+  relationships?: RabbitRelationshipService;
   rabbits: RabbitService;
   getPrincipal(context: Context): Principal;
   limit: MiddlewareHandler;
@@ -38,6 +40,23 @@ export function registerRabbitWarrenRoutes(routes: Hono, options: {
   };
   const warrenId = (context: Context) => param(context, "warrenId", WarrenIdSchema);
 
+  if (options.relationships) {
+    const relationships = options.relationships;
+    routes.get("/api/rabbits/relationships", async (context) => json(context, { relationships: await relationships.list(who(context, "rabbits.read")) }));
+    routes.post("/api/rabbits/relationships", options.limit, async (context) => {
+      const userId = who(context, "rabbits.write");
+      const request = await body(context, RabbitRelationshipCreateRequestSchema);
+      const live = await options.rabbits.reconcile(userId);
+      for (const node of [request.from, request.to]) {
+        if (node.kind === "rabbit" && node.ref !== MATRIX_RABBIT_ID && !live.has(node.ref)) throw new RabbitError("not_found");
+      }
+      return json(context, { relationship: await relationships.add(userId, request) }, 201);
+    });
+    routes.delete("/api/rabbits/relationships/:relationshipId", options.limit, async (context) => {
+      await relationships.remove(who(context, "rabbits.write"), param(context, "relationshipId", RabbitRelationshipIdSchema));
+      return json(context, { removed: true });
+    });
+  }
   routes.get("/api/rabbits/warrens", async (context) => json(context, { warrens: await options.warrens.list(who(context, "rabbits.read")) }));
   routes.post("/api/rabbits/warrens", options.limit, async (context) => {
     const userId = who(context, "rabbits.write");
