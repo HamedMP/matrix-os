@@ -510,4 +510,37 @@ describe("useOfficeHomeFlag recheck", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(result.current).toBe(true);
   });
+
+  // Fault (Codex r8 P1 7): two failed probes during a gateway outage dropped a confirmed home back to
+  // the legacy start screen, hiding the cached Home and its stale state.
+  it("keeps a probe-confirmed home on through a gateway outage of several rechecks", async () => {
+    let answer: () => Promise<unknown> = async () => ({ enabled: true });
+    const bridge = { officeHome: { enabled: () => answer() } } as never;
+    const { result } = renderHook(() => useOfficeHomeFlag(bridge));
+    await waitFor(() => expect(result.current).toBe(true));
+    answer = async () => { throw bridgeError("unavailable"); };
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      act(() => { window.dispatchEvent(new Event("focus")); });
+      await new Promise((resolve) => setTimeout(resolve, 2_100));
+    }
+    expect(result.current).toBe(true);
+  }, 15_000);
+
+  // Fault: the gateway's explicit off (flag or kill switch) waited for a second answer.
+  it("switches off at once when the gateway answers that the home is off", async () => {
+    let answer: () => Promise<unknown> = async () => ({ enabled: true });
+    const bridge = { features: { office_v2: true }, officeHome: { enabled: () => answer() } } as never;
+    const { result } = renderHook(() => useOfficeHomeFlag(bridge));
+    await waitFor(() => expect(result.current).toBe(true));
+    answer = async () => ({ enabled: false });
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    await waitFor(() => expect(result.current).toBe(false));
+  });
+
+  // Fault: a cold start on a host without a snapshot showed the new home when the gateway did not answer.
+  it("stays on the shipped screen on a cold start whose probe fails", async () => {
+    const bridge = { officeHome: { enabled: async () => { throw bridgeError("unavailable"); } } } as never;
+    const { result } = renderHook(() => useOfficeHomeFlag(bridge));
+    await waitFor(() => expect(result.current).toBe(false));
+  });
 });

@@ -269,12 +269,13 @@ export const OfficeSuiteAppSchema = z.enum(["docs", "sheets", "calendar", "mail"
 export type OfficeSuiteApp = z.infer<typeof OfficeSuiteAppSchema>;
 
 /**
- * Whether `studio_v2_office` is on for this host. A 503 `unavailable` means
- * off. swarm-stub: MatrixOS.features from WS-2; apps prefer the snapshot when
- * the host provides it, and this kind retires with it.
+ * Whether `studio_v2_office` is on for this host. `{ enabled: false }` is the
+ * gateway's decision (flag or kill switch); a rejection is a failure to ask,
+ * never "off". swarm-stub: MatrixOS.features from WS-2; apps prefer the
+ * snapshot when the host provides it, and this kind retires with it.
  */
 export const OfficeHomeEnabledInputSchema = z.strictObject({ kind: z.literal("home.enabled") });
-export const OfficeHomeEnabledReplySchema = z.strictObject({ enabled: z.literal(true) });
+export const OfficeHomeEnabledReplySchema = z.strictObject({ enabled: z.boolean() });
 
 export const OfficeBridgeRequestSchema = z.union([
   z.strictObject({ app: OfficeAppSchema, input: z.union([OfficeBridgeInputSchema, OfficeHomeEnabledInputSchema]) }),

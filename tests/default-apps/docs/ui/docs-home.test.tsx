@@ -119,12 +119,12 @@ describe("Docs home flag (HOME-1)", () => {
     expect(await screen.findByRole("heading", { name: "Recent documents" })).toBeTruthy();
   });
 
-  // Fault (Codex P1): a live kill (MATRIX_OFFICE_HOME=0, gateway answers unavailable) leaves the new
-  // home on because the client trusts its positive feature snapshot.
+  // Fault (Codex P1): a live kill (MATRIX_OFFICE_HOME=0, gateway answers that the home is off) leaves
+  // the new home on because the client trusts its positive feature snapshot.
   it("goes back to the shipped start screen when the gateway has switched the home off", async () => {
     installOfficeHome(true, { rows: [row("Documents/a.docx")] });
     const officeHome = (window as unknown as { MatrixOS: { officeHome: { enabled: () => Promise<unknown> } } }).MatrixOS.officeHome;
-    officeHome.enabled = async () => { throw bridgeError("unavailable"); };
+    officeHome.enabled = async () => ({ enabled: false });
     renderApp();
     expect(await screen.findByRole("heading", { name: "Recent documents" }, { timeout: 5000 })).toBeTruthy();
     expect(screen.queryByRole("navigation", { name: "Docs home" })).toBeNull();
@@ -136,7 +136,7 @@ describe("Docs home flag (HOME-1)", () => {
     renderApp();
     expect(await screen.findByRole("navigation", { name: "Docs home" })).toBeTruthy();
     const officeHome = (window as unknown as { MatrixOS: { officeHome: { enabled: () => Promise<unknown> } } }).MatrixOS.officeHome;
-    officeHome.enabled = async () => { throw bridgeError("unavailable"); };
+    officeHome.enabled = async () => ({ enabled: false });
     act(() => { window.dispatchEvent(new Event("focus")); });
     expect(await screen.findByRole("heading", { name: "Recent documents" }, { timeout: 5000 })).toBeTruthy();
   });

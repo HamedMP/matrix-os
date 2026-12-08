@@ -201,7 +201,21 @@ describe("/api/bridge/office", () => {
     expect((await bridge({ app: "mail", input: { kind: "home.enabled" } })).status).toBe(200);
     expect((await bridge({ app: "calendar", input: { kind: "home.list", view: "recent" } })).status).toBe(403);
     enabled = false;
-    expect((await bridge({ app: "calendar", input: { kind: "home.enabled" } })).status).toBe(503);
+    const off = await bridge({ app: "calendar", input: { kind: "home.enabled" } });
+    expect(off.status).toBe(200);
+    expect(await off.json()).toEqual({ enabled: false });
+  });
+
+  // Fault (Codex r8 P1 7): an explicit flag-off answer looked like a gateway outage, so apps could not
+  // tell "off" from a transient failure. Only home.enabled learns the decision; everything else stays 503.
+  it("answers an explicit off to home.enabled when the gate is off and refuses every other kind", async () => {
+    enabled = false;
+    const off = await bridge({ app: "docs", input: { kind: "home.enabled" } });
+    expect(off.status).toBe(200);
+    expect(await off.json()).toEqual({ enabled: false });
+    expect((await bridge({ app: "docs", input: { kind: "home.list", view: "recent" } })).status).toBe(503);
+    principal = "intruder";
+    expect((await bridge({ app: "docs", input: { kind: "home.enabled" } })).status).toBe(403);
   });
 
   // Fault: an app names another app inside its input.

@@ -48,10 +48,16 @@ async function readJson(context: Context): Promise<{ ok: true; value: unknown } 
   }
 }
 
-function createAdmission(options: OfficeHomeRouteOptions): MiddlewareHandler {
+/**
+ * `admitWhenOff`: the bridge lets the owner through with the gate off, so `home.enabled` can answer
+ * the decision itself; every other bridge kind still answers `unavailable`.
+ */
+function createAdmission(options: OfficeHomeRouteOptions, admitWhenOff = false): MiddlewareHandler {
   const enabled = options.enabled ?? (() => officeHomeEnabled());
   return async (context, next) => {
-    if (!(await enabled()) || !options.service || !options.homePath) return fail(context, "unavailable");
+    if (!options.service || !options.homePath) return fail(context, "unavailable");
+    const on = await enabled();
+    if (!on && !admitWhenOff) return fail(context, "unavailable");
     let owner: string | null;
     try { owner = options.resolveOwner(context); }
     catch (error: unknown) {
@@ -60,6 +66,7 @@ function createAdmission(options: OfficeHomeRouteOptions): MiddlewareHandler {
     }
     if (!owner || !options.ownerIds.includes(owner)) return fail(context, "forbidden");
     context.set("officeHomeOwner" as never, options.ownerIds[0] as never);
+    context.set("officeHomeOff" as never, !on as never);
     await next();
   };
 }
@@ -129,7 +136,7 @@ async function runBridge(service: OfficeHomeService, owner: string, app: OfficeA
  */
 export function createOfficeHomeBridgeRoutes(options: OfficeHomeRouteOptions): Hono {
   const routes = new Hono();
-  const admission = createAdmission(options);
+  const admission = createAdmission(options, true);
   const appAllowed = options.appAllowed ?? appFilesAllowed;
   // One entry per office app (at most four), so the map is bounded by the schema.
   const inFlight = new Map<OfficeSuiteApp, number>();
@@ -141,6 +148,9 @@ export function createOfficeHomeBridgeRoutes(options: OfficeHomeRouteOptions): H
     const parsed = OfficeBridgeRequestSchema.safeParse(body.value);
     if (!parsed.success) return fail(context, (app === "calendar" || app === "mail") ? "forbidden" : "invalid_request");
     const { app: officeApp, input } = parsed.data;
+    if (context.get("officeHomeOff" as never)) {
+      return input.kind === "home.enabled" ? context.json({ enabled: false }, 200) : fail(context, "unavailable");
+    }
     if (input.kind !== "home.import" && JSON.stringify(body.value).length > OFFICE_HOME_REQUEST_MAX_BYTES) return fail(context, "too_large");
     const current = inFlight.get(officeApp) ?? 0;
     if (current >= OFFICE_HOME_BRIDGE_MAX_IN_FLIGHT) return fail(context, "unavailable");

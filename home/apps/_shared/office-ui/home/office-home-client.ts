@@ -65,33 +65,21 @@ export function useOfficeHomeFlag(bridge: OfficeHomeBridge | undefined): OfficeH
     return () => { window.removeEventListener("focus", again); document.removeEventListener("visibilitychange", again); };
   }, []);
   // A positive snapshot is also checked with the gateway: its kill switch (MATRIX_OFFICE_HOME=0)
-  // or server-side flag answers `unavailable`, and the app goes back to its shipped screens.
-  // Consecutive `unavailable` answers after the home was confirmed on: one could be a transient
-  // bridge failure (same error code), so it switches off only after a second, a moment later.
-  const strikes = useRef(0);
+  // or server-side flag answers `{ enabled: false }`, and the app goes back to its shipped screens.
+  // A rejected probe is a failure to ask, not "off": a home already confirmed (snapshot or an earlier
+  // probe) stays on, so its cached lists show their stale state; a cold start stays fail-closed.
   useEffect(() => {
     if ((read !== "probe" && read !== true) || !bridge?.officeHome) return undefined;
     let live = true;
-    let retry: ReturnType<typeof setTimeout> | undefined;
     bridge.officeHome.enabled().then(
-      () => { strikes.current = 0; if (live) setProbed(true); },
+      (reply) => { if (live) setProbed(reply?.enabled === true); },
       (error: unknown) => {
         if (!isUnavailable(error)) console.warn("[office-home] probe failed", error instanceof Error ? error.name : "UnknownError");
         if (!live) return;
-        // A home already confirmed (snapshot or an earlier probe) is not switched off by a network
-        // hiccup, and only by a second `unavailable` a moment later; a cold start stays fail-closed.
-        const confirmed = read === true || probedRef.current === true;
-        if (confirmed && !isUnavailable(error)) { setProbed(true); return; }
-        if (confirmed && probedRef.current === true && strikes.current === 0) {
-          strikes.current = 1;
-          retry = setTimeout(() => setRecheck((value) => value + 1), FLAG_RECHECK_RETRY_MS);
-          return;
-        }
-        strikes.current = 0;
-        setProbed(false);
+        if (read !== true && probedRef.current !== true) setProbed(false);
       },
     );
-    return () => { live = false; clearTimeout(retry); };
+    return () => { live = false; };
   }, [bridge, read, recheck]);
   const probedRef = useRef(probed);
   useEffect(() => { probedRef.current = probed; }, [probed]);
@@ -136,8 +124,6 @@ export interface OfficeHomeState {
 
 /** How long Undo is offered after a removal (spec 2788 §4 Coyote time). */
 export const UNDO_WINDOW_MS = 5_000;
-/** A confirmed home rechecks this long after one `unavailable` answer before switching off. */
-export const FLAG_RECHECK_RETRY_MS = 2_000;
 /** Removals offered for Undo at once; older ones past this simply stay removed. */
 export const UNDO_MAX = 5;
 const PIN_RECOVERY_MAX = 64;
