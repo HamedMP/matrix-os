@@ -49,6 +49,28 @@ describe("Electron Settings with the Studio v2 frame", () => {
     expect(view.isSettingsSectionId("ai-usage")).toBe(true);
   });
 
+  it("bounds the shared nav to the sidebar so long groups scroll", { timeout: 60_000 }, async () => {
+    vi.stubEnv("VITE_MATRIX_FLAGS", "all");
+    const view = await import("../../desktop/src/renderer/src/features/settings/SettingsView");
+    render(<view.SettingsSidebar section={"usage" as never} onSectionChange={() => undefined} />);
+    const scroller = screen.getByTestId("settings-sidebar-scroll");
+    expect(scroller.className).toContain("h-full");
+    expect(scroller.className).toContain("overflow-y-auto");
+    expect(within(scroller).getByRole("navigation", { name: "Settings" })).toBeTruthy();
+  });
+
+  it("shows the matching page after a rollback for ids picked in the shared frame", { timeout: 60_000 }, async () => {
+    const view = await import("../../desktop/src/renderer/src/features/settings/SettingsView");
+    expect(view.legacySettingsSectionId("usage")).toBe("ai-usage");
+    expect(view.legacySettingsSectionId("integrations")).toBe("services");
+    expect(view.legacySettingsSectionId("mcp")).toBe("mcps");
+    expect(view.legacySettingsSectionId("voice")).toBe("agents-providers");
+    render(<><view.SettingsSidebar section={"usage" as never} onSectionChange={() => undefined} /><view.default section={"usage" as never} /></>);
+    expect(await screen.findByText("Electron usage page")).toBeTruthy();
+    const nav = screen.getByRole("navigation", { name: "Settings sections" });
+    expect(within(nav).getByRole("button", { name: "AI usage" }).getAttribute("aria-current")).toBe("page");
+  });
+
   it("keeps today's sidebar while the flags are off", async () => {
     const { default: SettingsView } = await import("../../desktop/src/renderer/src/features/settings/SettingsView");
     render(<SettingsView />);
