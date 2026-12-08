@@ -1,5 +1,6 @@
 import { defineStudioV2Port } from "../server/studio-v2-startup.js";
 import type { BrainCapturePort } from "./capture-service.js";
+import type { BrainFileMovesPort } from "./file-moves.js";
 import type { BrainSearchPort } from "./search-port.js";
 import type { BrainDailyResponse, BrainEntity, BrainEntityKind, BrainEntityStatus } from "@matrix-os/contracts/brain";
 import type { BrainAppPlacer } from "./onboarding/suggestions.js";
@@ -11,6 +12,7 @@ import type { BrainAppPlacer } from "./onboarding/suggestions.js";
  */
 export const BRAIN_CAPTURE_PORT = defineStudioV2Port<BrainCapturePort>("brain.capture");
 export const BRAIN_SEARCH_PORT = defineStudioV2Port<BrainSearchPort>("brain.search");
+export const BRAIN_FILE_MOVES_PORT = defineStudioV2Port<BrainFileMovesPort>("brain.fileMoves");
 
 /**
  * Read-only views for WS-6 routines (program interfaces: `brain.daily.get`, `brain.entities.list`).

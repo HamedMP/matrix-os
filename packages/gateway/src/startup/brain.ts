@@ -2,7 +2,7 @@ import { hostname } from "node:os";
 import { Hono } from "hono";
 import { PRODUCT_ANALYTICS_PORT, type StudioV2ModuleContext, type StudioV2ModuleHandle } from "../server/studio-v2-startup.js";
 import { safeBrainAnalytics } from "../brain/analytics.js";
-import { BRAIN_CAPTURE_PORT, BRAIN_DAILY_PORT, BRAIN_ENTITIES_PORT, BRAIN_SEARCH_PORT, DESKTOP_PLACE_NEW_PORT, FEATURE_GATE_PORT, type BrainDailyPort, type BrainEntitiesPort } from "../brain/ports.js";
+import { BRAIN_CAPTURE_PORT, BRAIN_DAILY_PORT, BRAIN_ENTITIES_PORT, BRAIN_FILE_MOVES_PORT, BRAIN_SEARCH_PORT, DESKTOP_PLACE_NEW_PORT, FEATURE_GATE_PORT, type BrainDailyPort, type BrainEntitiesPort } from "../brain/ports.js";
 import { BrainDateSchema } from "@matrix-os/contracts/brain";
 import { BRAIN_ONBOARDING_BUILT_IN_AI_ID, createKernelBrainAnswer } from "../brain/ask/kernel-answer.js";
 import type { Kysely } from "kysely";
@@ -12,6 +12,8 @@ import { BrainSourcesService } from "../brain/sources/service.js";
 import type { BrainGoogleAskPolicy } from "../brain/ask/google-policy.js";
 import type { BrainGoogleSourcesPort } from "../brain/sources/google.js";
 import { BrainEventBus } from "../brain/events.js";
+import { BrainError } from "../brain/errors.js";
+import { createBrainFileMoves, type BrainFileMovesPort } from "../brain/file-moves.js";
 import { createBrainFeatureGate, isBrainIngestKilled, type BrainFeatureGate } from "../brain/flags.js";
 import { bootstrapBrainDatabase } from "../brain/migrations.js";
 import { createBrainRoutes, type BrainRuntime } from "../brain/vault-routes.js";
@@ -74,6 +76,7 @@ export interface StartBrainOptions {
 export interface BrainHandle {
   /** BrainCapturePort for WS-13 (Telegram/WhatsApp) and Chat; null while Brain is unavailable. */
   capturePort: BrainCapturePort | null;
+  fileMovesPort: BrainFileMovesPort | null;
   /** BrainSearchPort for WS-5 Chat and kernel memory_search; null while the index is unavailable. */
   searchPort: BrainSearchPort | null;
   /** brain.daily / brain.entities for WS-6 routines; null while Brain is unavailable. */
@@ -95,6 +98,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
   const flags = options.flags ?? createBrainFeatureGate(env);
   const computerName = () => env.MATRIX_COMPUTER_NAME ?? env.MATRIX_HANDLE ?? hostname();
   let runtime: BrainRuntime | null = null;
+  let fileMovesPort: BrainFileMovesPort | null = null;
   let watcher: VaultWatcher | null = null;
   let sweepTimer: NodeJS.Timeout | null = null;
   let gateTimer: NodeJS.Timeout | null = null;
@@ -115,6 +119,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
     const events = new BrainEventBus({ db });
     startedEvents = events;
     const ownerId = options.ownerIds[0];
+    if (ownerId) fileMovesPort = createBrainFileMoves(db, ownerId);
     const vault = new VaultService({
       homePath: options.homePath,
       onChange: (change) => {
@@ -262,7 +267,11 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
         };
         // Writes respect the learning gates. Removals invalidate the mirror regardless of the gates.
         vault.setHooks({
-          trackMove: (from, to) => captures.trackMove(ownerId, from, to),
+          trackMove: async (from, to) => {
+            const move = await fileMovesPort?.prepare(ownerId, [{ from: `brain/${from}`, to: `brain/${to}` }]);
+            if (move?.kind === "blocked") throw new BrainError("conflict");
+            if (move?.kind === "tracked") await move.commit();
+          },
           afterWrite: async (path) => {
             if (await learningOff()) return;
             await indexPath(path);
@@ -337,6 +346,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
   return {
     runtime: started,
     capturePort: started?.capture.captures ?? null,
+    fileMovesPort,
     searchPort: started?.index ? createBrainSearchPort(started.index.search) : null,
     dailyPort: started ? { get: (ownerId, localDate) => started.capture.daily.get(ownerId, BrainDateSchema.parse(localDate)) } : null,
     entitiesPort: started?.entities ? { list: (ownerId, filter) => started.entities!.list(ownerId, filter) } : null,
@@ -396,6 +406,7 @@ export async function startBrainStudio(ctx: StudioV2ModuleContext): Promise<Stud
     ctx.brainGoogle?.onPurgeHandler?.((ownerId, connectionId, signal) =>
       brain.runtime?.sources?.purgeDelivery(ownerId, connectionId, signal) ?? Promise.resolve([]));
     if (brain.capturePort) ctx.ports.provide(BRAIN_CAPTURE_PORT, brain.capturePort);
+    if (brain.fileMovesPort) ctx.ports.provide(BRAIN_FILE_MOVES_PORT, brain.fileMovesPort);
     if (brain.searchPort) ctx.ports.provide(BRAIN_SEARCH_PORT, brain.searchPort);
     if (brain.dailyPort) ctx.ports.provide(BRAIN_DAILY_PORT, brain.dailyPort);
     if (brain.entitiesPort) ctx.ports.provide(BRAIN_ENTITIES_PORT, brain.entitiesPort);
