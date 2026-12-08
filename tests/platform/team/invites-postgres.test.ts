@@ -10,6 +10,7 @@ import { TeamGroups } from "../../../packages/platform/src/team/groups.js";
 import { TeamOrgError } from "../../../packages/platform/src/team/http.js";
 import { TeamInvites } from "../../../packages/platform/src/team/invites.js";
 import { mirrorClerkInvitation } from "../../../packages/platform/src/team/invitation-mirror.js";
+import { settleLinkTeams } from "../../../packages/platform/src/team/membership-hook.js";
 import { TeamJoin, type JoinUpstream } from "../../../packages/platform/src/team/join.js";
 import { TeamAppAccess } from "../../../packages/platform/src/team/app-access.js";
 import { readTeamRoster } from "../../../packages/platform/src/team/roster-read.js";
@@ -243,6 +244,38 @@ describe.skipIf(!process.env.MATRIX_TEST_POSTGRES_URL)("team groups and invites 
     const pause = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
     const redemptionStates = async () => (await db.selectFrom("organization_invite_redemptions").select(["actor_id", "state"]).orderBy("actor_id").execute());
     const seat = (inviteId: string) => db.selectFrom("organization_invites").select(["use_count", "state"]).where("invite_id", "=", inviteId).executeTakeFirstOrThrow();
+
+    it("keeps a replacement membership's team when the original link join finishes late", async () => {
+      const groups = new TeamGroups(db);
+      const repository = new PlatformOrganizationRepository(db);
+      const { group } = await groups.create({ organizationId: org, name: "Finance", actorId: admin });
+      const target = await link({ groupIds: [group.groupId] });
+      const applicant = racer(1);
+      const { join } = joining(async () => {
+        await repository.applyMembership({ organizationId: org, actorId: applicant, membershipId: "orgmem_replacement",
+          state: "active", role: "org:member", sourceUpdatedAt: new Date() });
+        await groups.addMember({ organizationId: org, groupId: group.groupId, memberActorId: applicant, actorId: admin });
+      });
+      await join.accept(target.code, applicant);
+      expect((await groups.list(org))[0]?.memberActorIds).toEqual([applicant]);
+    });
+
+    it("applies a link's team once when the matching membership arrives after the receipt", async () => {
+      const groups = new TeamGroups(db);
+      const { group } = await groups.create({ organizationId: org, name: "Finance", actorId: admin });
+      const { code } = await link({ groupIds: [group.groupId] });
+      const applicant = racer(1);
+      expect((await joining().join.accept(code, applicant)).status).toBe("joined");
+      const settle = () => db.transaction().execute(trx => settleLinkTeams(trx));
+      expect(await settle()).toBe(0);
+      await new PlatformOrganizationRepository(db).applyMembership({ organizationId: org, actorId: applicant,
+        membershipId: `orgmem_${applicant}`, state: "active", role: "org:member", sourceUpdatedAt: new Date() });
+      expect(await settle()).toBe(1);
+      expect((await groups.list(org))[0]?.memberActorIds).toEqual([applicant]);
+      await groups.removeMember({ organizationId: org, groupId: group.groupId, memberActorId: applicant, actorId: admin });
+      expect(await settle()).toBe(0);
+      expect((await groups.list(org))[0]?.memberActorIds).toEqual([]);
+    });
 
     it("P0-4: one person accepting two links at once has one Clerk call open at a time and ends joined on one membership", async () => {
       let open = 0;
@@ -509,21 +542,25 @@ describe.skipIf(!process.env.MATRIX_TEST_POSTGRES_URL)("team groups and invites 
       // Another writer holds the request row, so the settle has checked the share and waits for the request.
       const holder = holdOpen((trx) => sql`SELECT 1 FROM organization_access_requests WHERE request_id = ${requestId} FOR UPDATE`.execute(trx));
       await holder.inside;
-      const order: string[] = [];
-      const settling = access.settleActivations({ scopeId }).then((count) => { order.push("settle"); return count; });
+      const settling = access.settleActivations({ scopeId });
       for (let attempt = 0; attempt < 100; attempt += 1) {
         const waiting = await sql<{ waiting: number }>`SELECT count(*)::int AS waiting FROM pg_locks w WHERE NOT w.granted AND w.pid IN (
           SELECT l.pid FROM pg_locks l JOIN pg_class c ON c.oid = l.relation JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = current_schema())`.execute(db);
         if (waiting.rows[0]!.waiting > 0) break;
         await pause(20);
       }
-      const stopped = stop(db, scopeId).then(() => { order.push("stop"); });
+      // Observe the state inside the stopping transaction, immediately after it obtains the
+      // directory lock. Client promises on independent connections can resolve in either order.
+      const stopped = db.transaction().execute(async (trx) => {
+        await stop(trx, scopeId);
+        return trx.selectFrom("organization_access_requests").select("state")
+          .where("request_id", "=", requestId).executeTakeFirstOrThrow();
+      });
       await Promise.race([stopped, pause(400)]);
       holder.release();
       await holder.done;
       expect(await settling).toBe(1);
-      await stopped;
-      expect(order).toEqual(["settle", "stop"]);
+      expect(await stopped).toEqual({ state: "approved" });
       expect(await state(requestId)).toBe("approved");
     });
   });

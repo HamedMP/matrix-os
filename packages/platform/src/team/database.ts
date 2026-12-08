@@ -70,6 +70,7 @@ export interface OrganizationInviteRedemptionsTable {
   revision: Generated<number>;
   /** Clerk's id of the one membership this join stands on (set when it becomes `joined`). */
   membership_id: ColumnType<string | null, string | null | undefined, string | null>;
+  teams_pending: Generated<boolean>;
 }
 
 /** Clerk invitation revokes requested by Matrix and awaiting delivery. */
@@ -138,8 +139,8 @@ export interface TeamOrgDatabase extends OrganizationPlatformDatabase {
 
 export const TEAM_ORG_SCHEMA_REVISION = {
   // 8 is layer B2 below this one, 7 is A3; 4 and 6 were B2 on earlier A3 bases. Never reuse a generation.
-  generation: 10,
-  fingerprint: "ws11-team-org-c0-clerk-first-v10",
+  generation: 14,
+  fingerprint: "ws11-team-org-c0-link-teams-v14",
 } as const;
 
 export async function bootstrapTeamOrgDatabase(db: Kysely<TeamOrgDatabase>): Promise<void> {
@@ -239,7 +240,10 @@ async function createTeamOrgTables(db: Transaction<TeamOrgDatabase>): Promise<vo
     )
   `.execute(db);
   await sql`ALTER TABLE organization_invite_redemptions ADD COLUMN IF NOT EXISTS membership_id TEXT,
+    ADD COLUMN IF NOT EXISTS teams_pending BOOLEAN NOT NULL DEFAULT false,
     DROP COLUMN IF EXISTS first_claimed_at, DROP COLUMN IF EXISTS member_at_first_claim`.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS idx_organization_redemptions_pending_teams
+    ON organization_invite_redemptions (membership_id) WHERE teams_pending`.execute(db);
   // Older email attempts must never run the link create-membership worker.
   await sql`UPDATE organization_invite_redemptions r SET state = 'failed', revision = r.revision + 1
     FROM organization_invites i WHERE i.invite_id = r.invite_id AND i.kind <> 'link'

@@ -238,7 +238,7 @@ describe("Team groups and invites (spec 2789 A2)", () => {
       const invites = CreateEmailInvitesResultSchema.parse(await (await call("POST", `/api/organizations/${org}/invites`, { emailAddresses: ["ava@northwind.test", "leo@northwind.test"], role: "org:member" })).json()).invites;
       const pending = () => db.selectFrom("organization_clerk_cleanups").select(["kind", "target_id", "attempts"]).where("state", "=", "pending").orderBy("target_id").execute();
       upstream.revokeInvitation.mockRejectedValue(new Error("Clerk upstream responded 503"));
-      for (const invite of invites) expect((await call("DELETE", `/api/organizations/${org}/invites/${invite.inviteId}`)).status).toBe(200);
+      for (const invite of invites) expect((await call("DELETE", `/api/organizations/${org}/invites/${invite.inviteId}`)).status).toBe(503);
       expect(await pending()).toEqual([
         { kind: "revoke_invitation", target_id: "orginv_1", attempts: 1 },
         { kind: "revoke_invitation", target_id: "orginv_2", attempts: 1 },
@@ -263,7 +263,7 @@ describe("Team groups and invites (spec 2789 A2)", () => {
       expect(await queued()).toEqual([]);
       // Clerk refusing our credentials is not about the invitation, so that one is kept and retried.
       upstream.revokeInvitation.mockRejectedValueOnce(new ClerkUpstreamError(401));
-      expect((await call("DELETE", `/api/organizations/${org}/invites/${invites[1]!.inviteId}`)).status).toBe(200);
+      expect((await call("DELETE", `/api/organizations/${org}/invites/${invites[1]!.inviteId}`)).status).toBe(503);
       expect(await queued()).toEqual([{ target_id: "orginv_2", state: "pending" }]);
     });
 
@@ -361,9 +361,19 @@ describe("Team groups and invites (spec 2789 A2)", () => {
         max_uses: 1, state: "pending" as const, created_by: admin, expires_at: new Date(clock.getTime() + 86_400_000),
       }))).execute();
       expect((await call("POST", `/api/organizations/${org}/invites/${link.invite.inviteId}/undo-revoke`, { revision: revoked.revision })).status).toBe(409);
-      // Every pending invite stays reachable in the list, beyond the closed-history window.
+      // An expired Clerk mirror retains its source status until another event arrives.
+      // It belongs in history even if it is newer than every live invitation.
+      await db.insertInto("organization_invites").values({
+        invite_id: "00000000-0000-4000-8000-999999999999", organization_id: org, kind: "email",
+        clerk_invitation_id: "orginv_expired", email_lower: "expired@example.test", role: "org:member",
+        code_hash: Buffer.alloc(32, 255), code_preview: "AAAA", created_by: admin, state: "pending",
+        max_uses: 1, created_at: new Date(clock.getTime() - 2), expires_at: new Date(clock.getTime() - 1),
+      }).execute();
+      await db.updateTable("organization_invites").set({ created_at: new Date(clock.getTime() - 10_000) })
+        .where("kind", "=", "link").execute();
       const list = OrganizationInviteListSchema.parse(await (await call("GET", `/api/organizations/${org}/invites`)).json());
       expect(list.invites.filter((invite) => invite.status === "pending")).toHaveLength(500);
+      expect(list.invites.find(invite => invite.inviteId === "00000000-0000-4000-8000-999999999999")?.status).toBe("expired");
     });
 
 

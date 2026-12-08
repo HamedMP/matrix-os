@@ -8,7 +8,7 @@ import { TeamOrgError } from "./http.js";
 import { hashInviteCode } from "./invite-codes.js";
 import { lockOrganizationSeats, orgSeatsTaken } from "./invites.js";
 import { APPROVAL_REQUEST_TTL_MS, listJoinRequests } from "./join-requests.js";
-import { applyInviteTeams, lockMembershipProjection } from "./membership-hook.js";
+import { lockMembershipProjection, settleLinkTeams } from "./membership-hook.js";
 import type { TeamMemberProfile } from "./roster-read.js";
 
 export const UPSTREAM_MAX_ATTEMPTS = 5;
@@ -276,11 +276,11 @@ export class TeamJoin {
         membership = recovered;
       }
     }
-    const outcome = await this.finishJoin(invite, actorId, claimed.attempts, membership?.membershipId ?? null);
-    if (outcome !== "joined") return outcome === "failed" ? { status: "failed" } : { status: "pending", organizationName };
-    await this.deps.reconcileOrganization?.(invite.organization_id).catch((error: unknown) => {
+    if (membership) await this.deps.reconcileOrganization?.(invite.organization_id).catch((error: unknown) => {
       console.warn("[team] projection refresh after join failed", error instanceof Error ? error.name : "UnknownError");
     });
+    const outcome = await this.finishJoin(invite, actorId, claimed.attempts, membership?.membershipId ?? null);
+    if (outcome !== "joined") return outcome === "failed" ? { status: "failed" } : { status: "pending", organizationName };
     return { status: "joined", organizationId: invite.organization_id, organizationName };
   }
 
@@ -291,14 +291,15 @@ export class TeamJoin {
       await lockMembershipProjection(trx, invite.organization_id);
       const current = await trx.selectFrom("organization_invites").select("state")
         .where("invite_id", "=", invite.invite_id).forUpdate().executeTakeFirstOrThrow();
+      const teamsPending = Boolean(membershipId && invite.group_ids.length && current.state !== "revoked");
       const settled = await trx.updateTable("organization_invite_redemptions")
-        .set({ state: membershipId ? "joined" : "failed", membership_id: membershipId, updated_at: now, revision: sql`revision + 1` })
+        .set({ state: membershipId ? "joined" : "failed", membership_id: membershipId, teams_pending: teamsPending, updated_at: now, revision: sql`revision + 1` })
         .where("invite_id", "=", invite.invite_id).where("actor_id", "=", actorId)
         .where("state", "=", "awaiting_upstream").where("attempts", "=", attempt)
         .returning("state").executeTakeFirst();
       if (!settled) return "pending" as const;
       if (!membershipId) await returnSeat(trx, invite.invite_id, now);
-      if (membershipId && current.state !== "revoked") await applyInviteTeams(trx, invite, actorId, membershipId, now);
+      if (teamsPending) await settleLinkTeams(trx, { organizationId: invite.organization_id, actorId });
       return membershipId ? "joined" as const : "failed" as const;
     });
   }

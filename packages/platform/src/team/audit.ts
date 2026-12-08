@@ -10,7 +10,7 @@ import type { TeamOrgDatabase } from "./database.js";
 export type OrgAuditAction =
   | "team.access_request.approved" | "team.access_request.denied"
   | "team.group.created" | "team.group.renamed" | "team.group.deleted" | "team.group.member_added" | "team.group.member_removed"
-  | "team.invite.created" | "team.invite_link.created" | "team.invite.revoked" | "team.invite.restored" | "team.invite.resent"
+  | "team.invite.created" | "team.invite_link.created" | "team.invite.revocation_requested" | "team.invite.revoked" | "team.invite.restored" | "team.invite.resent"
   | "team.join.approved" | "team.join.denied" | "team.join.expired"
   | "team.member.removal_requested";
 

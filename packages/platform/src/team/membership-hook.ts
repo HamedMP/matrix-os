@@ -6,7 +6,26 @@ import type { OrganizationInvitesTable, TeamOrgDatabase } from "./database.js";
 export function createTeamMembershipHook(): MembershipProjectionHook {
   return async (executor, { organizationId, actorId }) => {
     await settleAcceptedInvites(executor as unknown as Kysely<TeamOrgDatabase>, { organizationId, actorId });
+    await settleLinkTeams(executor as unknown as Kysely<TeamOrgDatabase>, { organizationId, actorId });
   };
+}
+
+/** A link receipt can arrive before projection, or after a different membership replaced it. */
+export async function settleLinkTeams(db: Kysely<TeamOrgDatabase>, filter?: { organizationId: string; actorId: string }) {
+  let pending = db.selectFrom("organization_invite_redemptions as r")
+    .innerJoin("organization_invites as i", "i.invite_id", "r.invite_id")
+    .innerJoin("organization_memberships as m", (join) => join.onRef("m.organization_id", "=", "i.organization_id")
+      .onRef("m.actor_id", "=", "r.actor_id").onRef("m.membership_id", "=", "r.membership_id"))
+    .selectAll("i").select(["r.actor_id", "r.updated_at", "m.membership_id", "m.state as membership_state"])
+    .where("r.teams_pending", "=", true).where("r.state", "=", "joined");
+  if (filter) pending = pending.where("i.organization_id", "=", filter.organizationId).where("r.actor_id", "=", filter.actorId);
+  const rows = await pending.orderBy("r.membership_id").orderBy("r.invite_id").limit(50).forShare("m").forUpdate("r").execute();
+  for (const row of rows) {
+    if (row.membership_state === "active") await applyInviteTeams(db, row, row.actor_id, row.membership_id, row.updated_at);
+    await db.updateTable("organization_invite_redemptions").set({ teams_pending: false })
+      .where("invite_id", "=", row.invite_id).where("actor_id", "=", row.actor_id).execute();
+  }
+  return rows.length;
 }
 
 export async function lockMembershipProjection(db: Kysely<TeamOrgDatabase>, organizationId: string) {

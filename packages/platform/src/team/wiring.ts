@@ -25,7 +25,7 @@ import { TeamAppAccess } from "./app-access.js";
 import { createTeamAppAccessRoutes } from "./app-access-routes.js";
 import { createTeamJoinRoutes } from "./join-routes.js";
 import { TeamJoin, type JoinUpstream } from "./join.js";
-import { createTeamMembershipHook, settleAcceptedInvites } from "./membership-hook.js";
+import { createTeamMembershipHook, settleAcceptedInvites, settleLinkTeams } from "./membership-hook.js";
 import { mirrorClerkInvitation } from "./invitation-mirror.js";
 import { createRevokedJoinActions } from "./roster-read.js";
 import type { MembershipProjectionHook } from "../organizations/commands.js";
@@ -180,6 +180,7 @@ export async function createTeamOrg(options: {
         ["join-retry", () => joiner.retryAwaitingUpstream()],
         ["approval-expiry", () => joiner.expireApprovals()],
         ["email-invite-settle", () => db.transaction().execute((trx) => settleAcceptedInvites(trx))],
+        ["link-team-settle", () => db.transaction().execute((trx) => settleLinkTeams(trx))],
         ["clerk-cleanups", () => cleaner.run()],
         ["access-requests", () => requests.sweep()],
         ["retention", () => purgeTeamRetention(db, { now: now() })],

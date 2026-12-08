@@ -53,14 +53,14 @@ export class TeamInvites {
    * most recent INVITE_HISTORY_LIMIT closed ones for context.
    */
   async list(organizationId: string, organizationSlug: string): Promise<OrganizationInvite[]> {
+    const now = this.now();
+    const visible = this.deps.db.selectFrom("organization_invites").selectAll()
+      .where("organization_id", "=", organizationId)
+      .where((eb) => eb.or([eb("kind", "=", "link"), eb("clerk_invitation_id", "is not", null)]));
     const [pending, history] = await Promise.all([
-      this.deps.db.selectFrom("organization_invites").selectAll()
-        .where("organization_id", "=", organizationId).where("state", "=", "pending")
-        .where((eb) => eb.or([eb("kind", "=", "link"), eb("clerk_invitation_id", "is not", null)]))
+      visible.where("state", "=", "pending").where("expires_at", ">", now)
         .orderBy("created_at", "desc").limit(TEAM_PENDING_INVITES_PER_ORG).execute(),
-      this.deps.db.selectFrom("organization_invites").selectAll()
-        .where("organization_id", "=", organizationId).where("state", "<>", "pending")
-        .where((eb) => eb.or([eb("kind", "=", "link"), eb("clerk_invitation_id", "is not", null)]))
+      visible.where((eb) => eb.or([eb("state", "<>", "pending"), eb("expires_at", "<=", now)]))
         .orderBy("created_at", "desc").limit(INVITE_HISTORY_LIMIT).execute(),
     ]);
     return this.toInvites([...pending, ...history].sort((a, b) => b.created_at.getTime() - a.created_at.getTime()), organizationSlug);
@@ -181,9 +181,10 @@ export class TeamInvites {
       if (previous.state === "pending") {
         await this.deps.db.transaction().execute(async (trx) => {
           await enqueueClerkCleanup(trx, { organizationId: input.organizationId, targetId: previous.clerk_invitation_id!, now: this.now() });
-          await recordOrgAudit(trx, { ...input, action: "team.invite.revoked", subjectRef: input.inviteId });
+          await recordOrgAudit(trx, { ...input, action: "team.invite.revocation_requested", subjectRef: input.inviteId });
         });
-        await this.deps.cleanups?.run({ organizationId: input.organizationId, targetId: previous.clerk_invitation_id });
+        const result = await this.deps.cleanups?.run({ organizationId: input.organizationId, targetId: previous.clerk_invitation_id });
+        if (!result?.done) throw new TeamOrgError("unavailable", "Invite revocation could not be confirmed");
       }
       return { revision: (await this.get(input.organizationId, input.inviteId))?.revision ?? previous.revision };
     }
