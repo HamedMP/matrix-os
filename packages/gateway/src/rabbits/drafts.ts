@@ -54,8 +54,8 @@ export class HatchDraftRepository {
     });
   }
 
-  async get(ownerId: string, draftId: string) {
-    const result = await sql<DraftRow>`SELECT ${COLUMNS} FROM rabbit_hatch_drafts WHERE owner_id = ${ownerId} AND draft_id = ${draftId} AND expires_at > ${this.now().toISOString()}`.execute(this.db);
+  async get(ownerId: string, draftId: string, executor: Kysely<unknown> | Transaction<unknown> = this.db) {
+    const result = await sql<DraftRow>`SELECT ${COLUMNS} FROM rabbit_hatch_drafts WHERE owner_id = ${ownerId} AND draft_id = ${draftId} AND expires_at > ${this.now().toISOString()}`.execute(executor);
     return result.rows[0] ? toDraft(result.rows[0]) : null;
   }
 
@@ -103,7 +103,15 @@ export class HatchDraftRepository {
    * different commits can never make two rabbits. Re-claiming with the same
    * request id succeeds (a retry after a crash).
    */
-  async claim(ownerId: string, draftId: string, baseRevision: number, hatchRequestId: string, name: string):
+  /** Names held by other drafts that are being hatched right now (claimed, not yet hatched). */
+  async claimedNames(executor: Kysely<unknown> | Transaction<unknown>, ownerId: string, exceptDraftId: string): Promise<string[]> {
+    const result = await sql<{ name: string | null }>`SELECT payload->>'name' AS name FROM rabbit_hatch_drafts
+      WHERE owner_id = ${ownerId} AND draft_id <> ${exceptDraftId} AND hatch_request_id IS NOT NULL AND hatched_rabbit_id IS NULL`.execute(executor);
+    return result.rows.flatMap((row) => row.name ? [row.name] : []);
+  }
+
+  async claim(ownerId: string, draftId: string, baseRevision: number, hatchRequestId: string, name: string,
+    executor: Kysely<unknown> | Transaction<unknown> = this.db):
     Promise<{ kind: "claimed"; name: string } | { kind: "conflict" } | { kind: "taken" }> {
     // The first claim stores the chosen name; a retry of the same request reuses it, so the
     // idempotent bot create sees an identical payload.
@@ -113,10 +121,10 @@ export class HatchDraftRepository {
         hatch_request_id = ${hatchRequestId}
       WHERE owner_id = ${ownerId} AND draft_id = ${draftId} AND revision = ${baseRevision} AND hatched_rabbit_id IS NULL
         AND (hatch_request_id IS NULL OR hatch_request_id = ${hatchRequestId}) AND expires_at > ${this.now().toISOString()}
-      RETURNING payload->>'name' AS name`.execute(this.db);
+      RETURNING payload->>'name' AS name`.execute(executor);
     const row = result.rows[0];
     if (row?.name) return { kind: "claimed", name: row.name };
-    const current = await this.get(ownerId, draftId);
+    const current = await this.get(ownerId, draftId, executor);
     if (!current) return { kind: "conflict" };
     return current.hatchRequestId && current.hatchRequestId !== hatchRequestId ? { kind: "taken" } : { kind: "conflict" };
   }

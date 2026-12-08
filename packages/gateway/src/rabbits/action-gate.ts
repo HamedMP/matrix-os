@@ -17,7 +17,9 @@ export function rabbitActionsFor(request: BotToolRequest): string[] {
       return request.args.action === "push" || request.args.action === "pull_request" ? ["push_code"] : [];
     case "integration.call": {
       if (effectOf(request.args.service, request.args.action) !== "send") return [];
-      return request.args.service === "github" && /comment/.test(request.args.action) ? ["post_github_comment"] : ["message_external"];
+      // Every class the owner can name for a send is checked, so a deny on any of them stops it.
+      return request.args.service === "github" && /comment/.test(request.args.action)
+        ? ["post_github_comment", "send_message"] : ["send_message", "message_external"];
     }
     case "artifact.write":
       return [`edit_path:${request.args.relPath}`];

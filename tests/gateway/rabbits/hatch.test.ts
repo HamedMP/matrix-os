@@ -164,6 +164,23 @@ describe("hatch commit (FR-11)", () => {
     expect(profile.name.endsWith(" 2")).toBe(true);
   });
 
+  it("gives two concurrent hatches different default names", async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    harness = await createRabbitHarness({ wrapHatcher: (inner) => ({ async create(ownerId, input) { await gate; return inner.create(ownerId, input); } }) });
+    const a = (await draft(harness, "req_conc_a", { purpose: "Watch CI" })).draft;
+    const b = (await draft(harness, "req_conc_b", { purpose: "Watch deploys" })).draft;
+    const hatches = [
+      send(harness, "POST", `/api/rabbits/drafts/${a.draftId}/hatch`, { baseRevision: a.revision, clientRequestId: "req_hatch_ca" }),
+      send(harness, "POST", `/api/rabbits/drafts/${b.draftId}/hatch`, { baseRevision: b.revision, clientRequestId: "req_hatch_cb" }),
+    ];
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    release();
+    const ids = await Promise.all(hatches.map(async (response) => HatchCommitResponseSchema.parse(await (await response).json()).rabbitId));
+    const names = await Promise.all(ids.map(async (id) => (await harness!.agents.get({ type: "personal", ownerId: OWNER }, id))?.name));
+    expect(new Set(names).size).toBe(2);
+  });
+
   it("picks a family name that no live rabbit uses", async () => {
     harness = await createRabbitHarness();
     await harness.createAgent(OWNER, "Pixel", 9);

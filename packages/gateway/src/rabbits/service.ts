@@ -62,14 +62,24 @@ export class RabbitService {
     this.now = options.now ?? (() => new Date());
   }
 
+  /** Live agents now (no profile writes); read under the owner lock when a decision depends on it. */
+  async liveAgents(ownerId: string): Promise<Map<string, ChatAgent>> {
+    const agents = await this.options.agents.list({ type: "personal", ownerId });
+    return new Map(agents.filter((agent) => !agent.archived).map((agent) => [agent.id, agent]));
+  }
+
   /** Idempotent backfill: one profile per live agent, "The rabbit" for every owner. */
   async reconcile(ownerId: string, force = false): Promise<Map<string, ChatAgent>> {
-    const agents = await this.options.agents.list({ type: "personal", ownerId });
-    const live = new Map(agents.filter((agent) => !agent.archived).map((agent) => [agent.id, agent]));
+    const liveOf = (agents: ChatAgent[]) => new Map(agents.filter((agent) => !agent.archived).map((agent) => [agent.id, agent]));
     const last = this.reconciledAt.get(ownerId);
-    if (!force && last !== undefined && this.now().getTime() - last < RECONCILE_INTERVAL_MS) return live;
+    if (!force && last !== undefined && this.now().getTime() - last < RECONCILE_INTERVAL_MS) {
+      return liveOf(await this.options.agents.list({ type: "personal", ownerId }));
+    }
+    let live = new Map<string, ChatAgent>();
     await this.options.repository.transaction(async (trx) => {
       await this.options.lockOwner(trx, ownerId);
+      // Read the agents under the same owner lock agent writes take, so a hatch that just finished is never archived.
+      live = liveOf(await this.options.agents.list({ type: "personal", ownerId }));
       const rows = await this.options.repository.allProfiles(trx, ownerId);
       const byId = new Map(rows.map((row) => [row.rabbit_id, row]));
       const liveHandles = new Set(rows.filter((row) => row.archived_at === null).map((row) => row.handle));

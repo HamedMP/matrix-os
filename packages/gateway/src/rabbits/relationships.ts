@@ -39,8 +39,14 @@ export class RabbitRelationshipService {
       const inserted = await sql<Row>`
         INSERT INTO rabbit_relationships (owner_id, relationship_id, from_kind, from_ref, to_kind, to_ref, kind, created_at)
         VALUES (${ownerId}, ${`rel_${randomBytes(10).toString("hex")}`}, ${edge.from.kind}, ${edge.from.ref}, ${edge.to.kind}, ${edge.to.ref}, ${edge.kind}, ${this.now().toISOString()})
+        ON CONFLICT (owner_id, from_kind, from_ref, to_kind, to_ref, kind) DO NOTHING
         RETURNING relationship_id, from_kind, from_ref, to_kind, to_ref, kind, created_at`.execute(trx);
-      return toRelationship(inserted.rows[0]!)!;
+      if (inserted.rows[0]) return toRelationship(inserted.rows[0])!;
+      // The same link already exists (a racing add): return it.
+      const winner = (await this.rows(trx, ownerId)).find((entry) => entry.kind === edge.kind && entry.from.kind === edge.from.kind
+        && entry.from.ref === edge.from.ref && entry.to.kind === edge.to.kind && entry.to.ref === edge.to.ref);
+      if (!winner) throw new RabbitError("conflict");
+      return winner;
     });
   }
 
