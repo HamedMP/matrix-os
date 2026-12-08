@@ -1,4 +1,5 @@
-import { StoreError } from '@matrix-os/contracts/store';
+import { Readable } from 'node:stream';
+import { STORE_ARTIFACT_JSON_MAX_BYTES, StoreError } from '@matrix-os/contracts/store';
 import type { CustomerVpsObjectStore } from '../customer-vps-r2.js';
 import type { PlatformDB } from '../db.js';
 
@@ -14,13 +15,13 @@ export interface StoreArtifactStore {
 }
 
 /** What the artifact store needs from the object store; listing and deleting are used by the orphan sweep only. */
-export type StoreObjectStore = CustomerVpsObjectStore & {
+export type StoreObjectStore = Omit<CustomerVpsObjectStore, 'getObject'> & {
+  getObject(key: string, options?: { signal?: AbortSignal }): Promise<{ body: Readable | ReadableStream | null; contentLength?: number }>;
   listObjects?(prefix: string, options?: { cursor?: string; signal?: AbortSignal }): Promise<{ objects: { key: string; lastModified: Date | null }[]; nextCursor: string | null }>;
   deleteObject?(key: string, options?: { signal?: AbortSignal }): Promise<void>;
 };
 
 const SHA = /^[a-f0-9]{64}$/;
-const MAX_ARTIFACT_BYTES = 8 * 1024 * 1024;
 const PREFIX = 'store/v1/';
 
 /** Artifacts live at `store/v1/<sha256>` in the object store, with 30 s puts and gets. */
@@ -35,19 +36,15 @@ export function objectStoreArtifacts(store: StoreObjectStore): StoreArtifactStor
     },
     async get(sha256) {
       if (!SHA.test(sha256)) throw new StoreError('invalid_request');
-      const object = await store.getObject(`${PREFIX}${sha256}`, { signal: AbortSignal.timeout(30_000) });
-      if (!object.body) return null;
-      const reader = (object.body as ReadableStream<Uint8Array>).getReader();
-      const chunks: Uint8Array[] = [];
-      let size = 0;
-      for (;;) {
-        const part = await reader.read();
-        if (part.done) break;
-        size += part.value.length;
-        if (size > MAX_ARTIFACT_BYTES) { await reader.cancel(); throw new StoreError('too_large'); }
-        chunks.push(part.value);
+      const signal = AbortSignal.timeout(30_000);
+      try {
+        const { body } = await store.getObject(`${PREFIX}${sha256}`, { signal });
+        if (!body) return null;
+        return await readArtifactBody(body, signal);
+      } catch (error) {
+        if (signal.aborted) throw new StoreError('unavailable', error);
+        throw error;
       }
-      return Buffer.concat(chunks);
     },
     ...(listObjects && deleteObject ? {
       async list(cursor?: string) {
@@ -63,6 +60,36 @@ export function objectStoreArtifacts(store: StoreObjectStore): StoreArtifactStor
       },
     } : {}),
   };
+}
+
+async function readArtifactBody(body: Readable | ReadableStream, signal: AbortSignal): Promise<Buffer> {
+  const stream = body instanceof Readable ? Readable.toWeb(body, { strategy: { highWaterMark: 1 } }) : body;
+  const reader = stream.getReader();
+  const cancel = () => {
+    // Cancel resolves pending reads immediately. The source's cleanup can finish independently.
+    void reader.cancel().catch((error: unknown) =>
+      console.warn('[store] artifact read cleanup failed', error instanceof Error ? error.name : 'UnknownError'));
+  };
+  if (signal.aborted) cancel();
+  signal.addEventListener('abort', cancel, { once: true });
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const part = await reader.read();
+      signal.throwIfAborted();
+      if (part.done) return Buffer.concat(chunks, size);
+      size += part.value.byteLength;
+      if (size > STORE_ARTIFACT_JSON_MAX_BYTES) {
+        cancel();
+        throw new StoreError('too_large');
+      }
+      if (part.value.byteLength !== 0) chunks.push(part.value);
+    }
+  } finally {
+    signal.removeEventListener('abort', cancel);
+    reader.releaseLock();
+  }
 }
 
 /**

@@ -106,15 +106,18 @@ describe.skipIf(process.platform !== "linux")("clean copy (R-SC-1, Codex P0)", (
   });
 
   it("stops at an aggregate byte budget, however many files stay under the per-file limit (Codex P1)", async () => {
-    // Four files of 4.5 MiB: each is allowed, together they are past the 16 MiB a clean copy may stage.
-    const big = Buffer.alloc(4.5 * 1024 * 1024, 1);
-    for (const name of ["a.bin", "b.bin", "c.bin", "d.bin"]) await writeFile(join(appDir, name), big);
-    expect(CLEAN_COPY_LIMITS.maxTotalBytes).toBe(16 * 1024 * 1024);
+    // Files just under the per-file limit: each is allowed, together they pass the clean copy's total budget.
+    const size = CLEAN_COPY_LIMITS.maxFileBytes - 1024;
+    const big = Buffer.alloc(size, 1);
+    const count = Math.floor(CLEAN_COPY_LIMITS.maxTotalBytes / size) + 1;
+    const names = Array.from({ length: count }, (_, i) => `f${String(i).padStart(2, "0")}.bin`);
+    for (const name of names) await writeFile(join(appDir, name), big);
     await expect(makeCleanCopy(appDir, target)).rejects.toMatchObject({ code: "too_large" });
     expect(await bytesUnder(target)).toBeLessThanOrEqual(CLEAN_COPY_LIMITS.maxTotalBytes);
     // Under the budget it still copies.
-    await rm(join(appDir, "d.bin"));
-    expect((await makeCleanCopy(appDir, target)).map(f => f.path)).toEqual(["a.bin", "b.bin", "c.bin", "index.html", "src/app.ts"]);
+    await rm(join(appDir, names.at(-1)!));
+    await rm(join(appDir, names.at(-2)!));
+    expect((await makeCleanCopy(appDir, target)).map(f => f.path)).toEqual([...names.slice(0, -2), "index.html", "src/app.ts"]);
   });
 
   it("copies a plain app as before: hashes, sizes and the text flag come from the file's bytes", async () => {
@@ -150,16 +153,16 @@ describe.skipIf(process.platform !== "linux")("abandoned install staging is swep
   it("removes install staging older than an hour that no running install owns, and nothing else", async () => {
     await stage("11111111-2222-4333-8444-555555555555", 2 * HOUR);
     await stage("update-garden-1700000000000", 2 * HOUR);
-    await stage("fresh", 10 * 60_000);
-    const running = await stage("running", 2 * HOUR);
+    await stage("21111111-2222-4333-8444-555555555555", 10 * 60_000);
+    const running = await stage("31111111-2222-4333-8444-555555555555", 2 * HOUR);
     const leave = enterStage(running);
     // An old entry that is a symlink is neither followed nor removed.
     const outside = join(root, "outside");
     await mkdir(outside);
     await writeFile(join(outside, "keep.txt"), "owner data");
-    await symlink(outside, join(installs, "linked"));
+    await symlink(outside, join(installs, "41111111-2222-4333-8444-555555555555"));
     // A stage holding a link to owner data: the link goes, what it points at stays.
-    const withLink = await stage("holds-a-link", 2 * HOUR);
+    const withLink = await stage("51111111-2222-4333-8444-555555555555", 2 * HOUR);
     await symlink(outside, join(withLink, "escape"));
     await aged(withLink, 2 * HOUR);
     // Drafts are owned by the drafts module and are never swept by age.
@@ -171,7 +174,7 @@ describe.skipIf(process.platform !== "linux")("abandoned install staging is swep
     const sweeper = createStoreStagingSweeper({ homePath });
     try {
       expect(await sweeper.sweepOnce()).toBe(3);
-      expect((await readdir(installs)).sort()).toEqual(["fresh", "linked", "running"]);
+      expect((await readdir(installs)).sort()).toEqual(["21111111-2222-4333-8444-555555555555", "31111111-2222-4333-8444-555555555555", "41111111-2222-4333-8444-555555555555"]);
       expect(await readFile(join(outside, "keep.txt"), "utf8")).toBe("owner data");
       expect(await readdir(draft)).toEqual(["draft.json"]);
       // Once the install is no longer running, its staging is abandoned too.
@@ -180,26 +183,48 @@ describe.skipIf(process.platform !== "linux")("abandoned install staging is swep
     } finally { sweeper.close(); }
   });
 
+  it("leaves old unrelated directories in the installs folder", async () => {
+    const unrelated = await stage("customer-backups", 2 * HOUR);
+    const sweeper = createStoreStagingSweeper({ homePath });
+    expect(await sweeper.sweepOnce()).toBe(0);
+    expect((await stat(unrelated)).isDirectory()).toBe(true);
+    sweeper.close();
+  });
+
+  it.each(["data", "data/store-staging"])("never sweeps through a linked %s ancestor", async ancestor => {
+    const elsewhere = join(root, "elsewhere");
+    const redirected = join(elsewhere, ancestor === "data" ? "store-staging/installs" : "installs");
+    const job = "41111111-2222-4333-8444-555555555555";
+    await mkdir(join(redirected, job), { recursive: true });
+    await aged(join(redirected, job), 2 * HOUR);
+    await rm(join(homePath, ancestor), { recursive: true, force: true });
+    await symlink(elsewhere, join(homePath, ancestor));
+    const sweeper = createStoreStagingSweeper({ homePath });
+    expect(await sweeper.sweepOnce()).toBe(0);
+    expect(await readdir(redirected)).toEqual([job]);
+    sweeper.close();
+  });
+
   it("sweeps on a timer until closed, and never through a staging folder that is a symlink", async () => {
     const sweeper = createStoreStagingSweeper({ homePath, intervalMs: 5 });
     sweeper.start();
-    const first = await stage("old-one", 2 * HOUR);
+    const first = await stage("61111111-2222-4333-8444-555555555555", 2 * HOUR);
     for (let i = 0; i < 200 && (await readdir(installs)).length > 0; i += 1) await new Promise(r => setTimeout(r, 10));
     await expect(stat(first)).rejects.toMatchObject({ code: "ENOENT" });
     sweeper.close();
-    const later = await stage("old-two", 2 * HOUR);
+    const later = await stage("71111111-2222-4333-8444-555555555555", 2 * HOUR);
     await new Promise(r => setTimeout(r, 40));
     expect((await stat(later)).isDirectory()).toBe(true);
 
     // The staging folder itself replaced by a link to somewhere else: nothing there is touched.
     const elsewhere = join(root, "elsewhere");
-    await mkdir(join(elsewhere, "old-dir"), { recursive: true });
-    await aged(join(elsewhere, "old-dir"), 2 * HOUR);
+    await mkdir(join(elsewhere, "81111111-2222-4333-8444-555555555555"), { recursive: true });
+    await aged(join(elsewhere, "81111111-2222-4333-8444-555555555555"), 2 * HOUR);
     await rm(installs, { recursive: true, force: true });
     await symlink(elsewhere, installs);
     const again = createStoreStagingSweeper({ homePath });
     expect(await again.sweepOnce()).toBe(0);
-    expect(await readdir(elsewhere)).toEqual(["old-dir"]);
+    expect(await readdir(elsewhere)).toEqual(["81111111-2222-4333-8444-555555555555"]);
     again.close();
   });
 });

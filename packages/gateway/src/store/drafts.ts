@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, open as openFile, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open as openFile, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
-  STORE_ARTIFACT_MAX_BYTES,
+  STORE_ARTIFACT_JSON_MAX_BYTES, STORE_ARTIFACT_MAX_BYTES,
   STORE_SCRUB_CHUNK_BYTES,
   StoreError,
   STORE_BINARY_UNCHECKED_RULE,
@@ -22,16 +22,19 @@ import { listPublishableApps } from "./publishable-apps.js";
 import { applyFileHashes, applyScan, decide, emptyScrubState, leaveOut, markSeen, ScrubDecisionError, submitGuard, type ScrubState } from "./publish-state.js";
 
 export const MAX_OPEN_DRAFTS = 3;
+const MAX_SUBMITTED_DRAFTS = 10;
+const DRAFT_SLOTS_LOCK = "__draft_slots__";
 const DRAFT_ID = /^[0-9a-f-]{36}$/;
+const CLEAN_GENERATION = /^clean\.[0-9a-f-]{36}$/;
+const DRAFT_TEMP = /^draft\.json\.[0-9a-f-]{36}\.tmp$/;
 
 interface StoredDraft {
   id: string; appSlug: string; revision: number; step: StorePublishDraft["step"];
   listing: StorePublishDraft["listing"]; analysis: StorePublishDraft["analysis"];
   scrub: StoreScrubStatus; state: ScrubState; files: CleanFile[];
+  cleanGeneration?: string;
   visibility: StorePublishDraft["visibility"]; autoUpdate: boolean; updatedAt: string; tables: number;
   submission?: StorePublishDraft["submission"];
-  /** Set while an upload is in flight: other changes wait until the platform answered. */
-  submitting?: boolean;
   /**
    * The id of the last submit attempt, kept until the platform's answer is saved. A retry after a
    * lost reply reuses it, so the platform returns the version it already accepted.
@@ -51,20 +54,18 @@ function idleScrub(filesTotal: number): StoreScrubStatus {
  * resumes per file after a restart (a file's scan is committed with the draft).
  */
 /** The review shows at most 1000 findings, ones that still need a choice (or block) first. */
-const UTF8 = new TextDecoder("utf-8", { fatal: true });
+const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /**
  * A file with nothing to remove is sent byte for byte. A file that needs a rewrite must be valid
  * UTF-8 (the scanner and rewriter work on UTF-8 text); anything else blocks the submit instead of
  * changing unrelated bytes.
  */
-function rewriteBytes(path: string, bytes: Buffer, removed: ReadonlySet<string>): Buffer {
-  const text = bytes.toString("utf8");
-  const result = rewriteRemovedFindings(path, text, removed);
-  if (result.rewritten === 0) return bytes;
-  try { UTF8.decode(bytes); }
+function rewriteBytes(path: string, bytes: Buffer, removed: ReadonlySet<string>, starts: Readonly<Record<string, number>> | null): Buffer {
+  let text: string;
+  try { text = UTF8.decode(bytes); }
   catch (error) { throw new StoreError("conflict", error); }
-  return Buffer.from(result.text);
+  return Buffer.from(rewriteRemovedFindings(path, text, removed, starts).text);
 }
 
 /** Platform answers that prove a submission was not accepted. */
@@ -87,9 +88,63 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
   const root = join(options.homePath, "data/store-staging/drafts");
   const cache = new Map<string, StoredDraft>();
   const locks = new Map<string, Promise<unknown>>();
+  // Only resident drafts can submit, and each reservation is released when its attempt settles.
+  const submitting = new Set<string>();
   let activeScrub: string | null = null;
   let closed = false;
   let loading: Promise<void> | null = null;
+
+  function cleanName(draft: StoredDraft): string {
+    if (draft.cleanGeneration === undefined) return "clean";
+    if (!CLEAN_GENERATION.test(draft.cleanGeneration)) throw new StoreError("conflict");
+    return draft.cleanGeneration;
+  }
+
+  function cleanDir(draft: StoredDraft): string {
+    return join(root, draft.id, cleanName(draft));
+  }
+
+  async function sweepDraftFiles(dir: string, keep: string): Promise<void> {
+    for (const name of await readdir(dir)) {
+      if (name === keep) continue;
+      if (!DRAFT_TEMP.test(name) && !CLEAN_GENERATION.test(name) && name !== "clean" && name !== "clean.next" && name !== "clean.old") continue;
+      const path = join(dir, name);
+      if (!(await lstat(path)).isSymbolicLink()) await rm(path, { force: true, recursive: true });
+    }
+  }
+
+  async function removeCopy(path: string): Promise<void> {
+    try { await rm(path, { recursive: true, force: true }); }
+    catch (error) {
+      // The next load or rebuild retries cleanup using the committed generation pointer.
+      console.warn("[store] clean copy cleanup failed", error instanceof Error ? error.name : "UnknownError");
+    }
+  }
+
+  function expiredReceipts(): string[] {
+    return [...cache]
+      .flatMap(([id, draft]) => draft.submission ? [{ id, submittedAt: draft.submission.submittedAt }] : [])
+      .sort((a, b) => b.submittedAt.localeCompare(a.submittedAt))
+      .slice(MAX_SUBMITTED_DRAFTS)
+      .map(receipt => receipt.id);
+  }
+
+  async function pruneReceipt(id: string): Promise<void> {
+    if (!cache.get(id)?.submission) return;
+    const dir = join(root, id);
+    try { await rm(join(dir, "draft.json"), { force: true }); }
+    catch (error) {
+      console.warn("[store] receipt pruning failed", error instanceof Error ? error.name : "UnknownError");
+      return;
+    }
+    cache.delete(id);
+    await removeCopy(dir);
+  }
+
+  function requireOpenSlot(): void {
+    const open = [...cache.values()].filter(draft => !draft.submission).length;
+    if (open >= MAX_OPEN_DRAFTS) throw new StoreError("busy");
+  }
 
   async function persist(draft: StoredDraft): Promise<void> {
     const dir = join(root, draft.id);
@@ -109,37 +164,41 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
   /** One shared load; a failed load is retried by the next caller instead of hiding drafts. */
   function loadAll(): Promise<void> {
     loading ??= (async () => {
-      let ids: string[] = [];
-      try { ids = await readdir(root); }
+      let entries: string[] = [];
+      try { entries = (await readdir(root, { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => entry.name); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-      for (const id of ids.filter(i => DRAFT_ID.test(i)).slice(0, 50)) {
+      for (const id of entries.filter(i => DRAFT_ID.test(i)).slice(0, 50)) {
+        const dir = join(root, id);
+        let draft: StoredDraft;
         try {
-          // Temporary files a crash left behind are swept on load (persist removes its own on failure).
-          const names = await readdir(join(root, id));
-          for (const name of names) {
-            if (/^draft\.json\.[0-9a-f-]{36}\.tmp$/.test(name)) await rm(join(root, id, name), { force: true });
-          }
-          // A crash during a clean-copy swap: put the checked copy back, drop the half-made one.
-          if (!names.includes("clean") && names.includes("clean.old")) await rename(join(root, id, "clean.old"), join(root, id, "clean"));
-          await rm(join(root, id, "clean.next"), { recursive: true, force: true });
-          await rm(join(root, id, "clean.old"), { recursive: true, force: true });
-          const draft = JSON.parse(await readFile(join(root, id, "draft.json"), "utf8")) as StoredDraft;
-          // A scrub or upload that was running when the gateway stopped resumes or can be retried.
-          if (draft.scrub.status === "running") draft.scrub = { ...draft.scrub, status: "paused" };
-          draft.submitting = false;
-          cache.set(id, draft);
+          draft = JSON.parse(await readFile(join(dir, "draft.json"), "utf8")) as StoredDraft;
         } catch (error) {
           // A folder without a readable draft is a creation that failed part way: remove it.
-          if ((error as NodeJS.ErrnoException).code === "ENOENT" || (error as NodeJS.ErrnoException).code === "ENOTDIR" || error instanceof SyntaxError) { await rm(join(root, id), { recursive: true, force: true }); continue; }
+          if ((error as NodeJS.ErrnoException).code === "ENOENT" || (error as NodeJS.ErrnoException).code === "ENOTDIR" || error instanceof SyntaxError) { await rm(dir, { recursive: true, force: true }); continue; }
           throw error;
         }
+        const keep = cleanName(draft);
+        if (keep === "clean") {
+          // A legacy backup, if present, predates any metadata save for the replacement.
+          const names = await readdir(dir, { withFileTypes: true });
+          if (names.some(entry => entry.name === "clean.old" && entry.isDirectory())) {
+            if (names.some(entry => entry.name === "clean" && entry.isDirectory())) await rm(join(dir, "clean"), { recursive: true, force: true });
+            await rename(join(dir, "clean.old"), join(dir, "clean"));
+          }
+        }
+        await sweepDraftFiles(dir, keep);
+        // A scrub or upload that was running when the gateway stopped resumes or can be retried.
+        if (draft.scrub.status === "running") draft.scrub = { ...draft.scrub, status: "paused" };
+        delete (draft as StoredDraft & { submitting?: boolean }).submitting;
+        cache.set(id, draft);
       }
+      for (const id of expiredReceipts()) await pruneReceipt(id);
     })().catch((error: unknown) => { loading = null; throw error; });
     return loading;
   }
 
   function assertIdle(draft: StoredDraft): void {
-    if (draft.submitting) throw new StoreError("busy");
+    if (submitting.has(draft.id)) throw new StoreError("busy");
   }
 
   /**
@@ -149,27 +208,39 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
   function assertEditable(draft: StoredDraft): void {
     assertIdle(draft);
     if (draft.pendingRequestId) throw new StoreError("busy");
+    if (draft.submission) throw new StoreError("conflict");
   }
 
-  /**
-   * Re-copies the app into a fresh folder and swaps it in only once the copy succeeded, so a failed
-   * refresh (a new symlink, an oversized file) keeps the checked copy the draft still describes.
-   */
-  async function replaceCleanCopy(id: string, appSlug: string): Promise<CleanFile[]> {
-    const dir = join(root, id);
-    const next = join(dir, "clean.next");
-    let files: CleanFile[];
-    try { files = await makeCleanCopy(join(options.homePath, "apps", appSlug), next); }
-    catch (error) { await rm(next, { recursive: true, force: true }); throw error; }
-    await rm(join(dir, "clean.old"), { recursive: true, force: true });
-    await rename(join(dir, "clean"), join(dir, "clean.old"));
-    await rename(next, join(dir, "clean"));
-    await rm(join(dir, "clean.old"), { recursive: true, force: true });
-    return files;
+  async function rebuild(draft: StoredDraft, step: "privacy" | "details"): Promise<StorePublishDraft> {
+    const dir = join(root, draft.id);
+    await sweepDraftFiles(dir, cleanName(draft));
+    const cleanGeneration = `clean.${randomUUID()}`;
+    const target = join(dir, cleanGeneration);
+    let next: StoredDraft;
+    try {
+      const files = await makeCleanCopy(join(options.homePath, "apps", draft.appSlug), target);
+      const state = applyFileHashes(draft.state, Object.fromEntries(files.map(f => [f.path, f.sha256])));
+      const analysis = await analyze(target, files);
+      const scrub = idleScrub(files.length);
+      if (step === "details") scrub.filesChecked = files.filter(f => state.files[f.path]?.scannedSha === f.sha256).length;
+      next = {
+        ...draft, cleanGeneration, files, state, scrub, step, analysis: analysisSummary(analysis),
+        listing: { ...draft.listing, integrations: declaredIntegrations(analysis, draft.listing.integrations) },
+        revision: draft.revision + 1, updatedAt: new Date(now()).toISOString(),
+        ...(step === "details" ? { submission: null } : {}),
+      };
+      // Only a committed pointer makes the replacement visible to readers.
+      await persist(next);
+    } catch (error) {
+      await removeCopy(target);
+      throw error;
+    }
+    await removeCopy(cleanDir(draft));
+    return view(next);
   }
 
   /** Reads the clean copy's text files and finds the integrations the code calls. */
-  async function analyze(id: string, files: readonly CleanFile[]): Promise<ReturnType<typeof analyzeAppCapabilities>> {
+  async function analyze(dir: string, files: readonly CleanFile[]): Promise<ReturnType<typeof analyzeAppCapabilities>> {
     // Every text file the platform will check, up to the upload's own size cap (a larger app cannot
     // be submitted anyway), so no integration call goes undeclared.
     const texts: { path: string; text: string }[] = [];
@@ -177,20 +248,20 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
     for (const file of files.filter(f => f.text)) {
       total += file.bytes;
       if (total > STORE_ARTIFACT_MAX_BYTES) break;
-      texts.push({ path: file.path, text: (await readFile(join(root, id, "clean", file.path))).toString("utf8") });
+      texts.push({ path: file.path, text: (await readFile(join(dir, file.path))).toString("utf8") });
     }
     return analyzeAppCapabilities(texts);
   }
 
-  /** Keeps the owner's choices (required, without-it text) and adds what new code calls. */
-  function mergeIntegrations(current: StoredDraft["listing"]["integrations"], analysis: ReturnType<typeof analyzeAppCapabilities>): StoredDraft["listing"]["integrations"] {
-    const merged = current.map(i => ({ ...i, actions: [...i.actions] }));
-    for (const found of analysis.integrations) {
-      const existing = merged.find(i => i.service === found.service);
-      if (existing) existing.actions = [...new Set([...existing.actions, ...found.actions])].slice(0, 16);
-      else merged.push({ service: found.service, actions: found.actions.slice(0, 16), required: true, withoutIt: "" });
-    }
-    return merged.slice(0, 8);
+  /** Declare current capabilities and carry forward the owner's choices for surviving services. */
+  function declaredIntegrations(
+    analysis: ReturnType<typeof analyzeAppCapabilities>,
+    previous: StoredDraft["listing"]["integrations"] = [],
+  ): StoredDraft["listing"]["integrations"] {
+    return analysis.integrations.slice(0, 8).map(({ service, actions }) => {
+      const choice = previous.find(integration => integration.service === service);
+      return { service, actions: actions.slice(0, 16), required: choice?.required ?? true, withoutIt: choice?.withoutIt ?? "" };
+    });
   }
 
   function analysisSummary(analysis: ReturnType<typeof analyzeAppCapabilities>): StoredDraft["analysis"] {
@@ -222,9 +293,13 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
     return draft;
   }
 
-  async function readText(draft: StoredDraft, path: string): Promise<string> {
-    const handle = await openFile(join(root, draft.id, "clean", path), "r");
-    try { return (await handle.readFile()).toString("utf8"); } finally { await handle.close(); }
+  async function readText(draft: StoredDraft, file: CleanFile): Promise<string> {
+    const handle = await openFile(join(cleanDir(draft), file.path), "r");
+    try {
+      const bytes = await handle.readFile();
+      if (createHash("sha256").update(bytes).digest("hex") !== file.sha256) throw new StoreError("conflict");
+      return bytes.toString("utf8");
+    } finally { await handle.close(); }
   }
 
   function recountRows(draft: StoredDraft, tables: number): StoreScrubStatus["rows"] {
@@ -253,7 +328,7 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
         if (file.text) {
           // The whole file is scanned at once (files are capped at 5 MB), exactly as the rewriter scans
           // it at submit: a match that crosses a chunk edge is still found, and finding ids match.
-          const text = await readText(draft, file.path);
+          const text = await readText(draft, file);
           hits.push(...scanDeterministicSecrets(text));
           chunk += Math.max(1, Math.ceil(file.bytes / STORE_SCRUB_CHUNK_BYTES));
         } else {
@@ -287,16 +362,18 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
   async function createDraft(appSlug: string): Promise<StorePublishDraft> {
       const existing = [...cache.values()].find(d => d.appSlug === appSlug);
       if (existing) return view(existing);
-      if (cache.size >= MAX_OPEN_DRAFTS) throw new StoreError("busy");
+      requireOpenSlot();
       const app = (await listPublishableApps(options.homePath, new Map())).find(a => a.slug === appSlug);
       if (!app) throw new StoreError("not_found");
       if (app.blockedReason) throw new StoreError("incompatible");
       const id = randomUUID();
+      const cleanGeneration = `clean.${randomUUID()}`;
+      const target = join(root, id, cleanGeneration);
       let files: CleanFile[];
       let analysis: ReturnType<typeof analyzeAppCapabilities>;
       try {
-        files = await makeCleanCopy(join(options.homePath, "apps", appSlug), join(root, id, "clean"));
-        analysis = await analyze(id, files);
+        files = await makeCleanCopy(join(options.homePath, "apps", appSlug), target);
+        analysis = await analyze(target, files);
       } catch (error) {
         // A failed creation leaves nothing behind (the load-time sweep covers a crash here).
         await rm(join(root, id), { recursive: true, force: true });
@@ -304,11 +381,11 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
       }
       const draft: StoredDraft = {
         id, appSlug, revision: 1, step: "details",
-        listing: { name: app.name.slice(0, 40), category: "work", tagline: `${app.name}, made with Matrix`.slice(0, 80), about: "", integrations: analysis.integrations.map(i => ({ service: i.service, actions: i.actions.slice(0, 16), required: true, withoutIt: "" })).slice(0, 8) },
+        listing: { name: app.name.slice(0, 40), category: "work", tagline: `${app.name}, made with Matrix`.slice(0, 80), about: "", integrations: declaredIntegrations(analysis) },
         analysis: { ok: analysis.ok, filesAnalyzed: analysis.filesAnalyzed, notes: analysis.notes.map(n => n.slice(0, 300)) },
         scrub: idleScrub(files.length),
         state: applyFileHashes(emptyScrubState(), Object.fromEntries(files.map(f => [f.path, f.sha256]))),
-        files, visibility: "public", autoUpdate: true, updatedAt: new Date(now()).toISOString(), tables: app.tables,
+        files, cleanGeneration, visibility: "public", autoUpdate: true, updatedAt: new Date(now()).toISOString(), tables: app.tables,
       };
       try { await persist(draft); }
       catch (error) { await rm(join(root, id), { recursive: true, force: true }); throw error; }
@@ -322,7 +399,7 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
     },
     async create(appSlug: string): Promise<StorePublishDraft> {
       await loadAll();
-      return withLock("__create__", () => createDraft(appSlug));
+      return withLock(DRAFT_SLOTS_LOCK, () => createDraft(appSlug));
     },
     async get(id: string): Promise<StorePublishDraft> { return view(await get(id)); },
     async patch(id: string, patch: StoreDraftPatch): Promise<StorePublishDraft> {
@@ -378,12 +455,7 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
         const draft = await get(id);
         assertEditable(draft);
         if (activeScrub === id) throw new StoreError("busy");
-        const files = await replaceCleanCopy(id, draft.appSlug);
-        const state = applyFileHashes(draft.state, Object.fromEntries(files.map(f => [f.path, f.sha256])));
-        const analysis = await analyze(id, files);
-        const next = { ...draft, files, state, analysis: analysisSummary(analysis), listing: { ...draft.listing, integrations: mergeIntegrations(draft.listing.integrations, analysis) }, revision: draft.revision + 1, scrub: { ...idleScrub(files.length), status: "idle" as const }, step: "privacy" as const, updatedAt: new Date(now()).toISOString() };
-        await persist(next);
-        return view(next);
+        return rebuild(draft, "privacy");
       });
     },
     async discard(id: string): Promise<void> {
@@ -404,28 +476,35 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
         const draft = await get(id);
         assertIdle(draft);
         if (draft.submission) throw new StoreError("conflict");
+        if (activeScrub === id) throw new StoreError("busy");
         if (!submitGuard(draft.state).ok) throw new StoreError("conflict");
-        const removed = new Set(draft.state.findings.filter(f => f.state === "removed").map(f => f.id));
         const excluded = new Set(draft.state.excluded);
+        const findings = draft.state.findings.filter(f => !excluded.has(f.file));
+        // Findings are bounded by the clean copy's file cap and the scanner's per-file cap.
+        const removals = Map.groupBy(findings.filter(f => f.state === "removed"), f => f.file);
         const files: { path: string; base64: string }[] = [];
         let total = 0;
         for (const file of draft.files) {
           if (excluded.has(file.path)) continue;
-          const bytes = await readFile(join(root, draft.id, "clean", file.path));
+          const bytes = await readFile(join(cleanDir(draft), file.path));
           // The bytes sent must be the bytes the scrub checked.
-          if (createHash("sha256").update(bytes).digest("hex") !== draft.state.files[file.path]?.scannedSha) throw new StoreError("conflict");
+          const checked = draft.state.files[file.path];
+          if (createHash("sha256").update(bytes).digest("hex") !== checked?.scannedSha) throw new StoreError("conflict");
           // Binary bytes leave the computer only on the owner's explicit Keep. This also holds a draft
           // back that was checked before binary files were reported (it has no such finding).
           if (!file.text && !draft.state.findings.some(f => f.file === file.path && f.ruleId === STORE_BINARY_UNCHECKED_RULE && f.state === "kept")) throw new StoreError("conflict");
           // R-SC-3: what the creator removed is rewritten out of the bytes that leave the computer.
-          const out = file.text ? rewriteBytes(file.path, bytes, removed) : bytes;
+          const selected = removals.get(file.path);
+          if (selected && !file.text) throw new StoreError("conflict");
+          const out = selected ? rewriteBytes(file.path, bytes, new Set(selected.map(f => f.id)), checked.findingStarts ?? null) : bytes;
+          removals.delete(file.path);
           total += out.length;
           if (total > STORE_ARTIFACT_MAX_BYTES) throw new StoreError("too_large");
           files.push({ path: file.path, base64: out.toString("base64") });
         }
+        if (removals.size) throw new StoreError("conflict");
         const artifact = Buffer.from(JSON.stringify({ format: "matrix-store-artifact/1", files }));
-        if (artifact.length > STORE_ARTIFACT_MAX_BYTES) throw new StoreError("too_large");
-        const findings = draft.state.findings.filter(f => !excluded.has(f.file));
+        if (artifact.length > STORE_ARTIFACT_JSON_MAX_BYTES) throw new StoreError("too_large");
         const submission: StoreSubmission = {
           appSlug: draft.appSlug,
           listing: { ...draft.listing, integrations: draft.listing.integrations.map(i => ({ ...i, name: i.service.split("_").map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(" ").slice(0, 60) })) },
@@ -434,46 +513,53 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
           artifact: { sha256: createHash("sha256").update(artifact).digest("hex"), base64: artifact.toString("base64") },
           requestId: draft.pendingRequestId ?? randomUUID(),
         };
-        // Reserve the draft while the upload is in flight; edits and discard wait for the answer.
-        await persist({ ...draft, submitting: true, pendingRequestId: submission.requestId });
-        return { submission, revision: draft.revision };
+        // Persist the request ID before sending, then reserve the draft for this live attempt.
+        if (!draft.pendingRequestId) await persist({ ...draft, pendingRequestId: submission.requestId });
+        submitting.add(id);
+        return submission;
       });
-      let accepted: { listingId: string; versionId: string; version: string };
-      try { accepted = await send(prepared.submission); }
-      catch (error) {
-        // The platform answered "not accepted": the attempt is over and the draft is editable again.
-        // Anything else (timeout, lost reply, 5xx) may have been accepted, so the retry stays frozen.
-        const rejected = error instanceof StoreError && DEFINITE_REJECTIONS.has(error.code);
-        await withLock(id, async () => { const draft = await get(id); await persist({ ...draft, submitting: false, ...(rejected ? { pendingRequestId: undefined } : {}) }); });
-        throw error;
+      try {
+        let accepted: Awaited<ReturnType<typeof send>>;
+        try { accepted = await send(prepared); }
+        catch (error) {
+          // A definite rejection allows edits again. An uncertain result retains the same request ID.
+          if (error instanceof StoreError && DEFINITE_REJECTIONS.has(error.code)) {
+            await withLock(id, async () => {
+              const draft = await get(id);
+              await persist({ ...draft, pendingRequestId: undefined });
+            });
+          }
+          throw error;
+        }
+        return await withLock(DRAFT_SLOTS_LOCK, async () => {
+          const receipt = await withLock(id, async () => {
+            const draft = await get(id);
+            const submittedAt = new Date(now()).toISOString();
+            const next = { ...draft, pendingRequestId: undefined, revision: draft.revision + 1, step: "submitted" as const,
+              submission: { listingId: accepted.listingId, versionId: accepted.versionId, version: accepted.version, submittedAt }, updatedAt: submittedAt };
+            await persist(next);
+            return view(next);
+          });
+          for (const expired of expiredReceipts()) await withLock(expired, () => pruneReceipt(expired));
+          return receipt;
+        });
+      } finally {
+        submitting.delete(id);
       }
-      return withLock(id, async () => {
-        const draft = await get(id);
-        const next = { ...draft, submitting: false, pendingRequestId: undefined, revision: draft.revision + 1, step: "submitted" as const, submission: { listingId: accepted.listingId, versionId: accepted.versionId, version: accepted.version, submittedAt: new Date(now()).toISOString() }, updatedAt: new Date(now()).toISOString() };
-        await persist(next);
-        return view(next);
-      });
     },
     /**
      * S-B6: start the next version from a submitted draft. The listing details and decisions carry
      * over; the app is re-copied and only changed or added files lose their checks (R-PS-4).
      */
     async newVersion(id: string): Promise<StorePublishDraft> {
-      return withLock(id, async () => {
+      return withLock(DRAFT_SLOTS_LOCK, () => withLock(id, async () => {
         const draft = await get(id);
         if (!draft.submission) throw new StoreError("conflict");
         if (activeScrub === id) throw new StoreError("busy");
-        const files = await replaceCleanCopy(id, draft.appSlug);
-        const state = applyFileHashes(draft.state, Object.fromEntries(files.map(f => [f.path, f.sha256])));
-        assertEditable(draft);
-        // New code may call new integrations: they are declared here, so the platform accepts the upload.
-        const analysis = await analyze(id, files);
-        const next: StoredDraft = { ...draft, files, state, submission: null, analysis: analysisSummary(analysis), listing: { ...draft.listing, integrations: mergeIntegrations(draft.listing.integrations, analysis) }, revision: draft.revision + 1, step: "details",
-          // Only current files whose checked hash still matches count as checked.
-          scrub: { ...idleScrub(files.length), filesChecked: files.filter(f => state.files[f.path]?.scannedSha === f.sha256).length }, updatedAt: new Date(now()).toISOString() };
-        await persist(next);
-        return view(next);
-      });
+        assertIdle(draft);
+        requireOpenSlot();
+        return rebuild(draft, "details");
+      }));
     },
     close(): void { closed = true; },
   };

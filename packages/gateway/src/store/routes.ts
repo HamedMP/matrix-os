@@ -6,16 +6,16 @@ import { isRequestPrincipalError, mapRequestPrincipalError, requireRequestPrinci
 import type { AppGalleryService } from "../app-gallery/service.js";
 import { GalleryError } from "../app-gallery/filesystem.js";
 import { createStoreCatalogService, type StoreCatalogService } from "./catalog-service.js";
-import { createStorePlatformClient, type StorePlatformClient } from "./platform-client.js";
+import { createStoreInstallReports, createStorePlatformClient, type StorePlatformClient } from "./platform-client.js";
 import { isStoreEnabled, isStoreFlagEnabled } from "./feature-gate.js";
 import { createStoreInstallPlans } from "./install-plan.js";
 import { createStoreInstalled } from "./installed.js";
 import type { StoreDrafts } from "./drafts.js";
 import { registerStorePublishRoutes } from "./publish-routes.js";
 import { keyringFromEnv } from "./artifact-verify.js";
-import { createStoreUpdates } from "./updates.js";
-import { createStoreInstallJobs, type StoreInstallJobs } from "./install-jobs.js";
-import { reconcileInterruptedInstalls, type StoreAppRegistry } from "./community-installer.js";
+import { createStoreAppMutationGuard, createStoreUpdates } from "./updates.js";
+import { createStoreInstallJobs, type StoreInstallJobs, type StoreInstallJobTiming } from "./install-jobs.js";
+import { createStoreNamespaceLookup, reconcileInterruptedInstalls, type StoreAppRegistry, type StoreNamespaceLookup } from "./community-installer.js";
 import { createStoreStagingSweeper } from "./staging.js";
 
 export interface StoreRouteOptions {
@@ -34,6 +34,8 @@ export interface StoreRouteOptions {
    * that declares tables is not installed (an app without tables still is).
    */
   appRegistry?: StoreAppRegistry | null;
+  installJobTiming?: StoreInstallJobTiming;
+  namespaceExists?: StoreNamespaceLookup;
 }
 
 /**
@@ -41,7 +43,7 @@ export interface StoreRouteOptions {
  * `close()` is called from the gateway's shutdown: it stops the staging sweeper, and the job
  * runner and drafts accept nothing new.
  */
-export interface StoreRuntime { catalog: StoreCatalogService; gallery: AppGalleryService; jobs: StoreInstallJobs; drafts: StoreDrafts; ready: Promise<void>; close(): void }
+export interface StoreRuntime { catalog: StoreCatalogService; gallery: AppGalleryService; jobs: StoreInstallJobs; drafts: StoreDrafts; ready: Promise<void>; close(): Promise<void> }
 
 function platformFromEnv(env: NodeJS.ProcessEnv): StorePlatformClient | null {
   const url = env.PLATFORM_INTERNAL_URL;
@@ -157,7 +159,8 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     try {
       const id = StoreListingIdSchema.safeParse(c.req.param("id"));
       if (!id.success) throw new StoreError("invalid_request");
-      return c.json(await catalog.listing(id.data));
+      const { minMatrixVersion: _minimum, ...listing } = await catalog.listing(id.data);
+      return c.json(listing);
     } catch (error) { return mapStoreError(c, error); }
   });
 
@@ -171,28 +174,28 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     keyCache = { at: Date.now(), keys };
     return keys;
   };
-  // Install jobs live in memory, so a restart loses the ones that were running. What such a job
-  // left half done is put back here, before this process changes any installed app.
-  const ready = reconcileInterruptedInstalls(options.homePath).then(result => {
+  // Restore interrupted app mutations before resuming job polling or accepting new installs.
+  const recovered = reconcileInterruptedInstalls(options.homePath).then(result => {
     if (result.restored.length > 0 || result.pending.length > 0) console.warn("[store] interrupted installs", `restored=${result.restored.length}`, `pending=${result.pending.length}`);
   }, (error: unknown) => console.warn("[store] install recovery failed", error instanceof Error ? error.name : "UnknownError"));
-  // The platform's record of this computer's installs: analytics, update offers and who may rate
-  // (R-MY-3: the installed manifest stays the source of truth). Reports are best effort and go
-  // out one at a time in the order things happened, so an Undo right after an uninstall is never
-  // overtaken by it. Each call has the platform client's timeout.
-  let reports: Promise<void> = Promise.resolve();
-  const report = (what: string, send: () => Promise<void>): void => {
-    reports = reports.then(send).catch((error: unknown) => console.warn(`[store] ${what} not reported`, error instanceof StoreError ? error.code : "UnknownError"));
+  const reports = platform && (platform.recordInstall || platform.recordUninstall)
+    ? createStoreInstallReports(options.homePath, platform) : null;
+  const report = async (listingId: string, installed: boolean): Promise<void> => {
+    if (installed ? !platform?.recordInstall : !platform?.recordUninstall) return;
+    try { await reports?.enqueue(listingId, installed); }
+    catch (error) { console.warn("[store] could not queue install report", error instanceof StoreError ? error.code : "UnknownError"); }
   };
-  const reportInstalled = (listingId: string): void => { if (platform?.recordInstall) report("install", () => platform.recordInstall!(listingId, "other")); };
-  const reportUninstalled = (listingId: string): void => { if (platform?.recordUninstall) report("uninstall", () => platform.recordUninstall!(listingId)); };
+  const mutateApp = createStoreAppMutationGuard();
+  const namespaceExists = options.namespaceExists ?? (env.DATABASE_URL ? createStoreNamespaceLookup(env.DATABASE_URL) : undefined);
   const jobs = createStoreInstallJobs({
     gallery,
     homePath: options.homePath,
     tables: options.appRegistry ?? null,
-    ...(platform?.artifact ? { community: { homePath: options.homePath, download: (listingId: string) => platform.artifact!(listingId), keyring } } : {}),
-    onInstalled: job => reportInstalled(job.listingId),
+    recovered, timing: options.installJobTiming, mutateApp,
+    ...(platform?.artifact ? { community: { homePath: options.homePath, download: (listingId: string) => platform.artifact!(listingId), keyring, namespaceExists } } : {}),
+    onInstalled: job => report(job.listingId, true),
   });
+  const ready = jobs.ready;
   const requireInstallSwitch = () => { if (!isStoreFlagEnabled("matrix_store_install", env)) throw new StoreError("paused"); };
 
   app.post("/api/store/installs/plan", smallBody, async c => {
@@ -201,7 +204,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
       const body = StoreInstallPlanRequestSchema.safeParse(await readBody(c));
       if (!body.success) throw new StoreError("invalid_request");
       const listing = await catalog.listing(body.data.listingId);
-      return c.json(plans.create(listing));
+      return c.json(plans.create(listing, listing.minMatrixVersion ?? null));
     } catch (error) { return mapStoreError(c, error); }
   });
 
@@ -212,11 +215,11 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
       if (!body.success) throw new StoreError("invalid_request");
       const stored = plans.take(body.data.planId, body.data.planRevision);
       await ready;
-      return c.json(jobs.start(stored, body.data.skipped), 202);
+      return c.json(await jobs.start(stored, body.data.skipped), 202);
     } catch (error) { return mapStoreError(c, error); }
   });
 
-  const installed = createStoreInstalled({ homePath: options.homePath, gallery, onUninstalled: app => reportUninstalled(app.listingId), onRestored: app => reportInstalled(app.listingId) });
+  const installed = createStoreInstalled({ homePath: options.homePath, gallery, onUninstalled: app => report(app.listingId, false), onRestored: app => report(app.listingId, true) });
   const computerName = () => (options.computer?.() ?? { name: env.MATRIX_HANDLE || "This computer" }).name;
 
   app.get("/api/store/installed", async c => {
@@ -231,7 +234,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
       const body = StoreUninstallSchema.safeParse(await readBody(c));
       if (!slug.success || !body.success) throw new StoreError("invalid_request");
       await ready;
-      return c.json(await installed.uninstall(slug.data));
+      return c.json(await mutateApp(slug.data, () => installed.uninstall(slug.data)));
     } catch (error) { return mapStoreError(c, error); }
   });
 
@@ -258,7 +261,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
       const body = UpdateSchema.safeParse(await readBody(c));
       if (!slug.success || !body.success) throw new StoreError("invalid_request");
       await ready;
-      return c.json(await updates.update(slug.data, body.data.allowNewAccess, body.data.version, body.data.newAccess));
+      return c.json(await mutateApp(slug.data, () => updates.update(slug.data, body.data.allowNewAccess, body.data.version, body.data.newAccess)));
     } catch (error) { return mapStoreError(c, error); }
   });
 
@@ -268,15 +271,16 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
       const body = StoreRestoreSchema.safeParse(await readBody(c));
       if (!slug.success || !body.success) throw new StoreError("invalid_request");
       await ready;
-      await installed.restore(slug.data, body.data.trashPath, body.data.entryId);
+      await mutateApp(slug.data, () => installed.restore(slug.data, body.data.trashPath, body.data.entryId));
       return c.json({ slug: slug.data, restored: true });
     } catch (error) { return mapStoreError(c, error); }
   });
 
-  app.get("/api/store/installs/:jobId", c => {
+  app.get("/api/store/installs/:jobId", async c => {
     try {
       const id = UuidSchema.safeParse(c.req.param("jobId"));
       if (!id.success) throw new StoreError("invalid_request");
+      await ready;
       const job = jobs.get(id.data);
       if (!job) throw new StoreError("not_found");
       return c.json(job);
@@ -290,7 +294,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
   const stagingSweeper = createStoreStagingSweeper({ homePath: options.homePath });
   stagingSweeper.start();
 
-  return { catalog, gallery, jobs, drafts, ready, close: () => { stagingSweeper.close(); jobs.close(); drafts.close(); } };
+  return { catalog, gallery, jobs, drafts, ready, close: async () => { stagingSweeper.close(); drafts.close(); try { await jobs.close(); } finally { await reports?.close(); } } };
 }
 
 export const StoreFlagsResponseSchema = z.strictObject({ enabled: z.boolean() });

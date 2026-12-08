@@ -42,4 +42,3 @@ export function orderResults(items: StoreSearchPage["items"], readyFirst: boolea
   const ready = new Set(items.filter(i => isStoreListingReady(i.listing, inventory)));
   return [...ready, ...items.filter(i => !ready.has(i))];
 }
-

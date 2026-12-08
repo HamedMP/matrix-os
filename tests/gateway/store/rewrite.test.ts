@@ -1,12 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { scanDeterministicSecrets } from "../../../packages/contracts/src/store/index.js";
-import { findingId } from "../../../packages/gateway/src/store/publish-state.js";
+import { applyFileHashes, applyScan, emptyScrubState, findingId } from "../../../packages/gateway/src/store/publish-state.js";
 import { rewriteRemovedFindings } from "../../../packages/gateway/src/store/rewrite.js";
+
+function checkedFile(file: string, text: string) {
+  const state = applyFileHashes(emptyScrubState(), { [file]: "checked-hash" });
+  return applyScan(state, file, "checked-hash", scanDeterministicSecrets(text));
+}
+
+function removeAll(file: string, text: string) {
+  const checked = checkedFile(file, text);
+  return rewriteRemovedFindings(file, text, new Set(checked.findings.map(f => f.id)), checked.files[file]!.findingStarts!);
+}
 
 /** Greptile #4109: removing a finding must keep the app's code and JSON valid. */
 describe("rewriteRemovedFindings", () => {
-  const removeAll = (file: string, text: string) => rewriteRemovedFindings(file, text, new Set(scanDeterministicSecrets(text).map(hit => findingId(file, hit))));
-
   it("keeps an assignment's name, separator and quotes and empties only the value", () => {
     const out = removeAll("src/app.ts", 'const token = "abcdefghijklmnopqrstuvwx";\nconsole.log(token);');
     expect(out.rewritten).toBeGreaterThan(0);
@@ -22,8 +30,23 @@ describe("rewriteRemovedFindings", () => {
     expect(parsed.owner).toBe("someone@example.com");
   });
 
-  it("changes nothing for an id that matches no finding", () => {
-    expect(rewriteRemovedFindings("a.ts", 'const token = "abcdefghijklmnopqrstuvwx";', new Set(["0".repeat(24)])).rewritten).toBe(0);
+  it("blocks when a selected removal cannot be applied", () => {
+    expect(() => rewriteRemovedFindings("a.ts", 'const token = "abcdefghijklmnopqrstuvwx";', new Set(["0".repeat(24)]), {})).toThrow(expect.objectContaining({ code: "conflict" }));
+  });
+
+  it("removes the selected email occurrence without changing a kept path or identical email", () => {
+    const file = "a.ts";
+    const line = 'const values = ["🌱", "/home/sam/sam@gardens.co", "sam@gardens.co", "sam@gardens.co"];';
+    const checked = checkedFile(file, line);
+    const [email] = checked.findings.filter(hit => hit.ruleId === "personal.email");
+    const out = rewriteRemovedFindings(file, line, new Set([email!.id]), checked.files[file]!.findingStarts!);
+    expect(out.text).toBe('const values = ["🌱", "/home/sam/sam@gardens.co", "someone@example.com", "sam@gardens.co"];');
+  });
+
+  it("replays a legacy removal at the standalone match on the checked line", () => {
+    const text = '["/home/sam/sam@gardens.co", "sam@gardens.co"]';
+    const id = findingId("a.ts", { ruleId: "personal.email", line: 1, match: "sam@gardens.co" });
+    expect(rewriteRemovedFindings("a.ts", text, new Set([id]), null).text).toBe('["/home/sam/sam@gardens.co", "someone@example.com"]');
   });
 });
 
@@ -42,7 +65,6 @@ describe("shownFindings (Greptile #4174)", () => {
 });
 
 describe("rewriteRemovedFindings across lines and key blocks (Greptile #4174)", () => {
-  const removeAll = (file: string, text: string) => rewriteRemovedFindings(file, text, new Set(scanDeterministicSecrets(text).map(hit => findingId(file, hit))));
   it("removes an assignment whose value is on the next line", () => {
     const json = '{\n  "api_key":\n    "abcdefghijklmnopqrstuvwx"\n}';
     const out = removeAll("config.json", json);
@@ -61,7 +83,6 @@ describe("rewriteRemovedFindings across lines and key blocks (Greptile #4174)", 
 });
 
 describe("repeated secrets and chunk edges (Greptile #4174 round 5)", () => {
-  const removeAll = (file: string, text: string) => rewriteRemovedFindings(file, text, new Set(scanDeterministicSecrets(text).map(hit => findingId(file, hit))));
   it("removes every occurrence of the same secret on one line", () => {
     const line = 'a = { token: "abcdefghijklmnopqrstuvwx", backup: { token: "abcdefghijklmnopqrstuvwx" } }';
     expect(removeAll("a.ts", line).text).not.toContain("abcdefghijklmnopqrstuvwx");
@@ -71,7 +92,7 @@ describe("repeated secrets and chunk edges (Greptile #4174 round 5)", () => {
 describe("submit keeps bytes it does not need to change (Greptile #4174 round 6)", () => {
   it("leaves a Latin-1 file without findings byte for byte", () => {
     const latin1 = Buffer.from([0x3c, 0x70, 0x3e, 0x63, 0x61, 0x66, 0xe9, 0x3c, 0x2f, 0x70, 0x3e]);
-    const out = rewriteRemovedFindings("index.html", latin1.toString("utf8"), new Set(["x".repeat(24)]));
+    const out = rewriteRemovedFindings("index.html", latin1.toString("utf8"), new Set(), {});
     expect(out.rewritten).toBe(0);
   });
 });
