@@ -433,7 +433,9 @@ export function createRaceService(options: {
       const updated = await trx.updateTable("agent_race_entries").set(set).where("id", "=", entry.id).where("state", "=", from).returningAll().executeTakeFirst();
       if (!updated) return undefined;
       const race = failed ? await trx.updateTable("agent_races").set({ revision: sql<number>`revision + 1` })
-        .where("owner_id", "=", ownerId).where("id", "=", entry.race_id).returningAll().executeTakeFirstOrThrow() : undefined;
+        .where("owner_id", "=", ownerId).where("id", "=", entry.race_id)
+        // Once picked, the revision is the owner's Undo token.
+        .where("state", "in", ["running", "finished"]).returningAll().executeTakeFirst() : undefined;
       await appendProgress(trx, ownerId, updated);
       return { entry: updated, race };
     });

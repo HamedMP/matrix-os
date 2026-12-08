@@ -359,6 +359,19 @@ describe("round 2: races", () => {
     });
   });
 
+  it("accepts Undo with the Pick revision when a loser fails afterward", async () => {
+    await boot();
+    const race = await createRace();
+    await vi.waitFor(async () => expect((await entryRows(race.id)).map((row) => row.state)).toEqual(["running", "running"]));
+    const [winner, loser] = await entryRows(race.id);
+    const picked = await services.races.pick(OWNER, race.id, { entryId: winner!.id, baseRevision: race.revision, confirmNoTests: true });
+    await services.nodes.track(OWNER, { ref: { workspaceId: loser!.workspace_id!, tabId: loser!.tab_id! }, state: "finished", exitCode: 17 });
+    await services.races.advance();
+    await expect(services.races.unpick(OWNER, race.id, picked.revision)).resolves.toMatchObject({
+      state: "finished", winnerEntryId: null, entries: [expect.anything(), { id: loser!.id, state: "failed" }],
+    });
+  });
+
   it("rejects a stale Pick when the selected racer fails before the write", async () => {
     await boot();
     const race = await createRace();
