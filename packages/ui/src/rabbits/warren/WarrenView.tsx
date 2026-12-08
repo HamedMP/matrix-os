@@ -31,6 +31,7 @@ export function WarrenView({ client, warrenId, rabbits, onBack }: {
   const [newMemory, setNewMemory] = useState("");
   // Cards with a move in flight: their controls wait for the saved revision.
   const [moving, setMoving] = useState<string[]>([]);
+  const movingIds = new Set(moving);
   const reload = () => setGeneration((value) => value + 1);
   useEffect(() => {
     let cancelled = false;
@@ -57,7 +58,7 @@ export function WarrenView({ client, warrenId, rabbits, onBack }: {
   };
   // Optimistic: the card moves at once; its controls wait until the saved card (and revision) is back.
   const move = (card: WarrenCard, column: WarrenColumn) => {
-    if (card.column === column || moving.includes(card.cardId)) return;
+    if (card.column === column || movingIds.has(card.cardId)) return;
     setMoving((current) => [...current, card.cardId]);
     setWarren((current) => current && { ...current, cards: current.cards.map((entry) => entry.cardId === card.cardId ? { ...entry, column } : entry) });
     void run(async () => {
@@ -120,7 +121,7 @@ export function WarrenView({ client, warrenId, rabbits, onBack }: {
               <section key={column} className="matrix-warren-column" aria-label={COLUMN_LABEL[column]} onDragOver={(event) => event.preventDefault()} onDrop={drop(column)}>
                 <h2>{COLUMN_LABEL[column]}</h2>
                 {cards.length === 0 ? <p className="matrix-rabbit-empty-line">{EMPTY_COLUMN[column]}</p> : null}
-                <ul>{cards.map((card) => <Card key={card.cardId} card={card} rabbits={rabbits} busy={moving.includes(card.cardId)} onMove={(next) => move(card, next)} />)}</ul>
+                <ul>{cards.map((card) => <Card key={card.cardId} card={card} rabbits={rabbits} busy={movingIds.has(card.cardId)} onMove={(next) => move(card, next)} />)}</ul>
                 {column === "up_next" ? <form onSubmit={addCard}><input aria-label="Add a card" placeholder="Add a card" maxLength={200} value={newCard} onChange={(event) => setNewCard(event.target.value)} /></form> : null}
               </section>
             );
