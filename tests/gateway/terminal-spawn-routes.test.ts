@@ -255,6 +255,41 @@ describe("terminal spawn primitives", () => {
     expect(waitChildren).toHaveBeenCalledTimes(1);
   });
 
+  // Fault detected (Greptile review of #4093): a blocked child went back to work and
+  // blocked again inside one check-in. The agent service saw it and returned the new
+  // block; the route dropped that and compared facts that still said blocked, so the
+  // wait timed out on a child asking for help.
+  it("a children wait returns a child that blocks again, though it was blocked when the wait began", async () => {
+    let clock = 0;
+    const waitChildren = vi.fn(async (_parent: unknown, input: { timeoutMs: number }) => {
+      if (waitChildren.mock.calls.length === 1) return { reason: "changed" as const, child: ref(2), status: "blocked" as const };
+      clock += input.timeoutMs;
+      return { reason: "timeout" as const };
+    });
+    const ctx = setup({ now: () => clock, agents: { run: vi.fn(), waitChildren } });
+    ctx.world.statuses.set(key(2), "blocked");
+    const first = await (await ctx.post("wait", { waiter: ref(1), children: true, until: ["blocked"], timeoutMs: 60_000 })).json() as { result: unknown; cursor: string };
+    expect(first.result).toEqual({ reason: "changed", child: ref(2), status: "blocked" });
+    expect(waitChildren).toHaveBeenCalledTimes(1);
+    // The new block is returned once: the next wait on the same cursor has no news.
+    const second = await (await ctx.post("wait", { waiter: ref(1), children: true, until: ["blocked"], timeoutMs: 5_000, cursor: first.cursor })).json() as { result: unknown };
+    expect(second.result).toEqual({ reason: "timeout" });
+  });
+
+  it("a children wait returns a new block the agent service saw across two check-ins", async () => {
+    let clock = 0;
+    const waitChildren = vi.fn(async (_parent: unknown, input: { timeoutMs: number; cursor?: string }) => {
+      // First check-in: the service sees the child work, then times out; second: it blocks again.
+      if (!input.cursor) { clock += input.timeoutMs; return { reason: "timeout" as const, cursor: "wc_service" }; }
+      return { reason: "changed" as const, child: ref(3), status: "blocked" as const };
+    });
+    const ctx = setup({ now: () => clock, agents: { run: vi.fn(), waitChildren } });
+    ctx.world.statuses.set(key(3), "blocked");
+    const res = await ctx.post("wait", { waiter: ref(1), children: true, until: ["needs-you"], timeoutMs: 60_000 });
+    expect((await res.json()).result).toEqual({ reason: "changed", child: ref(3), status: "blocked" });
+    expect(waitChildren).toHaveBeenCalledTimes(2);
+  });
+
   it("a child's report ends a wait for done, blocked or needs-you, never a wait for exit only", async () => {
     let clock = 0;
     const waitChildren = vi.fn(async (_parent: unknown, input: { timeoutMs: number }) => {

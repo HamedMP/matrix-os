@@ -31,7 +31,7 @@ import { reportPredatesSend, type TerminalAgentStatusSource } from "../terminal-
 import { TERMINAL_SEND_TEXT_MAX_CHARS, TerminalAgentVerbError, type TerminalAgentStatus } from "../terminal-agent/verbs.js";
 import { TERMINAL_WAIT_MAX_MS as WAIT_CHECK_IN_MAX_MS, TerminalWaitCapacityError, type TerminalWaitResult } from "../terminal-agent/wait.js";
 import { agentSpace, isOwnerSession, type AgentSpace } from "./agent-space.js";
-import { advanceChildBaseline, ChildWaitCursors, statusEvents, type ChildFact, type WaitUntil } from "./child-wait.js";
+import { advanceChildBaseline, ChildWaitCursors, observeChildStatus, statusEvents, type ChildFact, type WaitUntil } from "./child-wait.js";
 import { studioV2TerminalsEnabled } from "./studio-v2-flag.js";
 import { WaitCapacityError, WaitCycleError, WaitGraph, type OpenWaitHandle } from "./wait-graph.js";
 
@@ -339,7 +339,14 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
       if (result.reported && baseline.has(refKey(result.child)) && REPORT_EVENTS.some((event) => until.has(event))) {
         return end({ reason: "changed", child: result.child, reported: true });
       }
-      // An exit or a status change: the next pass reads it from the facts.
+      if (result.status && !result.exited) {
+        // A stop the service saw arrive. The facts alone can hide it: a child that was
+        // blocked, worked and blocked again reads the same as one that never moved.
+        const seen = observeChildStatus(baseline, result.child, result.status, until);
+        baseline = seen.next;
+        if (seen.match?.status) return end({ reason: "changed", child: seen.match.child, status: seen.match.status });
+      }
+      // An exit, or a stop nobody asked for: the next pass reads the facts.
       serviceCursor = undefined;
     }
   }
