@@ -1,6 +1,6 @@
 import type { Context, Hono, Next } from 'hono';
 import type { Kysely } from 'kysely';
-import { GROWTH_ERROR_MESSAGES, type MilestoneList } from '@matrix-os/contracts/growth';
+import { GROWTH_ERROR_MESSAGES, type CreditState, type MilestoneList } from '@matrix-os/contracts/growth';
 import { requireRequestPrincipal } from '../request-principal.js';
 import { createGrowthGate, growthUmbrellaOn, type FeatureGatePort } from './flags.js';
 import { bootstrapGrowthMilestones, createMilestoneOutbox, type MilestoneOutbox } from './milestone-outbox.js';
@@ -21,6 +21,8 @@ import { defineStudioV2Port, PRODUCT_ANALYTICS_PORT, type StudioV2ModuleContext,
 export interface GatewayGrowth {
   /** Present when growth is on: the activation detector (B2) reports through it. */
   milestones?: MilestoneOutbox;
+  /** Spendable AI credit in USD (promotional + add-on), or null when unknown or growth is off. Never a guess. */
+  creditBalanceUsd?: () => Promise<number | null>;
   close(): Promise<void>;
 }
 
@@ -140,13 +142,26 @@ export async function registerGrowth(options: RegisterGrowthOptions): Promise<Ga
   });
 
   // 81.8 credit state (R-CR-5, R-CR-6): proxied from the platform, cached 5 s.
-  let credit: { at: number; body: unknown } | undefined;
+  let credit: { at: number; body: CreditState } | undefined;
+  async function cachedCreditState(): Promise<CreditState> {
+    if (!credit || Date.now() - credit.at > 5_000) credit = { at: Date.now(), body: await platform!.creditState!() };
+    return credit.body;
+  }
+  async function creditBalanceUsd(): Promise<number | null> {
+    if (!platform?.creditState || !await growthEnabled()) return null;
+    try {
+      const state = await cachedCreditState();
+      return (state.promotionalRemainingMicrousd + state.addonRemainingMicrousd) / 1_000_000;
+    } catch (error: unknown) {
+      log(`[growth] credit balance unknown: ${error instanceof Error ? error.name : 'unknown'}`);
+      return null;
+    }
+  }
   options.app.get('/api/growth/credit-state', async (c) => {
     if (!owner(c)) return c.json({ error: GROWTH_ERROR_MESSAGES.unauthorized, code: 'unauthorized' }, 401);
     if (!platform?.creditState) return c.json(unavailable(), 503);
     try {
-      if (!credit || Date.now() - credit.at > 5_000) credit = { at: Date.now(), body: await platform.creditState() };
-      return c.json(credit.body);
+      return c.json(await cachedCreditState());
     } catch (error: unknown) {
       log(`[growth] credit state failed: ${error instanceof Error ? error.name : 'unknown'}`);
       return c.json(unavailable(), 503);
@@ -225,6 +240,7 @@ export async function registerGrowth(options: RegisterGrowthOptions): Promise<Ga
 
   return {
     milestones,
+    creditBalanceUsd,
     async close() {
       detach?.();
       await milestones.close();
@@ -233,6 +249,8 @@ export async function registerGrowth(options: RegisterGrowthOptions): Promise<Ga
 }
 
 const FEATURE_GATE_PORT = defineStudioV2Port<FeatureGatePort>('public-api.featureGate');
+/** Spendable AI credit for other modules (D20): null when unknown, never a guess. */
+export const CREDIT_STATE_PORT = defineStudioV2Port<{ balanceUsd(): Promise<number | null> }>('growth.creditState');
 
 /** Studio v2 composer entry (D18): mounts growth from `STUDIO_V2_MODULES`, closed in reverse order. */
 export async function startGrowthStudio(ctx: StudioV2ModuleContext): Promise<StudioV2ModuleHandle> {
@@ -241,5 +259,7 @@ export async function startGrowthStudio(ctx: StudioV2ModuleContext): Promise<Stu
     featureGate: () => ctx.ports.get(FEATURE_GATE_PORT),
     analytics: () => ctx.ports.get(PRODUCT_ANALYTICS_PORT),
   });
+  // D20: WS-15 offers the Credit option only while this port is present.
+  if (growth.creditBalanceUsd) ctx.ports.provide(CREDIT_STATE_PORT, { balanceUsd: growth.creditBalanceUsd });
   return { close: () => growth.close() };
 }
