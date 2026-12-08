@@ -13,6 +13,7 @@ import { MAX_REQUEST_CHARS } from "../../agent/prompt";
 import { eventReadKey, type CalendarEventRead, type CalendarState, type CalendarStore } from "../../model";
 import { addDays, dayKeyAt, dayStartMs, instantAtWall } from "../../model/dates";
 import type { CalendarView } from "../../model/ranges";
+import { CalendarVisibilityList } from "../CalendarRail";
 import { formatTime, formatWeekdayShort } from "../format";
 import { freeBusyRows, todayTimeline, toApprove, uncheckedAccounts, upcoming, type TimelineEntry } from "./home-model";
 import { DeclineFeedback } from "./DeclineFeedback";
@@ -43,6 +44,8 @@ export interface CalendarHomeProps {
    * Upcoming covers the next days whatever view the grid was left in.
    */
   readEvents?: CalendarStore["readEventRange"];
+  /** Shows or hides a calendar from Today's Calendars list; without it, Calendars opens the Week view. */
+  onToggleCalendar?: CalendarStore["setCalendarVisible"];
   /** Ask a rabbit: opens the Agent with the request. Proposals come back drawn dashed for approval. */
   onAskRabbit?: (text: string) => void;
   /** Why the rabbit cannot help (AI not allowed for Calendar), shown instead of the request box; null when it can. */
@@ -72,9 +75,10 @@ const HOME_STALE_MS = 2 * HOME_REFRESH_MS;
 /**
  * The home's own window, today's midnight through {@link UPCOMING_DAYS} more days, read
  * apart from the grid (whose range can miss today, e.g. a Mon–Fri week on a Saturday):
- * null while loading, "failed" when a calendar could not be read.
+ * null while loading, "failed" when the read could not be made at all. Accounts the read could
+ * not include come back in `uncovered`; the others still count.
  */
-function useHomeEvents(read: CalendarHomeProps["readEvents"], state: CalendarState, now: number): CalendarEvent[] | null | "failed" {
+function useHomeEvents(read: CalendarHomeProps["readEvents"], state: CalendarState, now: number): { events: CalendarEvent[]; uncovered: readonly string[] } | null | "failed" {
   const today = dayKeyAt(now, state.timeZone);
   const [loaded, setLoaded] = useState<CalendarEventRead | { key: string; events: "failed" } | null>(null);
   const { accountsStatus, timeZone } = state;
@@ -110,23 +114,28 @@ function useHomeEvents(read: CalendarHomeProps["readEvents"], state: CalendarSta
   if (accountsStatus === "error") return "failed";
   if (!read || loaded === null || loaded.key !== key || accountsStatus !== "ready") return null;
   // A cache hit keeps the original provider fetch time even when focus triggered another read.
+  if (loaded.events === "failed") return "failed";
   if ("fetchedAt" in loaded && loaded.fetchedAt !== null && now - loaded.fetchedAt >= HOME_STALE_MS) return null;
-  return loaded.events;
+  return { events: loaded.events, uncovered: "uncovered" in loaded ? loaded.uncovered ?? [] : [] };
 }
 
-export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal, onDecline, onAskRabbit, onConnect, onRecheckAccounts, readEvents, declines: pending, aiUnavailable = null, aiChecking = false }: CalendarHomeProps) {
+export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal, onDecline, onAskRabbit, onConnect, onRecheckAccounts, readEvents, onToggleCalendar, declines: pending, aiUnavailable = null, aiChecking = false }: CalendarHomeProps) {
   const { declining, start: startDecline } = pending;
+  const [calendarsOpen, setCalendarsOpen] = useState(false);
 
   // Grid events can still display while the home's read catches up, without vouching for free time.
   const homeRead = useHomeEvents(readEvents, state, now);
-  const readOk = Array.isArray(homeRead);
-  const events = Array.isArray(homeRead) ? homeRead : state.events;
+  const readOk = homeRead !== null && homeRead !== "failed";
+  const events = readOk ? homeRead.events : state.events;
+  const uncovered = readOk ? homeRead.uncovered : null;
   // A declined proposal waiting out its Undo is gone from every surface (Codex P1).
   const proposals = useMemo(() => state.proposals.filter((proposal) => !declining.includes(proposal.id)), [state.proposals, declining]);
   // An account counts as checked only when every one of its calendars is shown and its events loaded.
   const homeStatus = readOk ? "ready" : homeRead === "failed" ? "error" : "loading";
-  const unchecked = useMemo(() => uncheckedAccounts({ accounts: state.accounts, calendars: state.calendars, unreadAccounts: state.unreadAccounts, eventsStatus: homeStatus }),
-    [state.accounts, state.calendars, state.unreadAccounts, homeStatus]);
+  // One account failing never blanks the home (CAL-3): only the accounts the read left out are unchecked.
+  const unchecked = useMemo(() => uncheckedAccounts({
+    accounts: state.accounts, calendars: state.calendars, unreadAccounts: [...state.unreadAccounts, ...(uncovered ?? [])], eventsStatus: homeStatus,
+  }), [state.accounts, state.calendars, state.unreadAccounts, uncovered, homeStatus]);
   // Accounts past the connection cap were never read at all (`accountsOmitted`): nothing is vouched for.
   const allCovered = unchecked.length === 0 && !state.accountsOmitted;
   const answered = readOk && state.accountsStatus === "ready" && allCovered;
@@ -135,8 +144,8 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
   // Clashes are vouched for only inside the window read, with every account covered.
   const checkedUntil = answered ? dayStartMs(addDays(dayKeyAt(now, state.timeZone), 1 + UPCOMING_DAYS), state.timeZone) : now;
   const approvals = useMemo(() => toApprove(proposals, events, now, state.timeZone, checkedUntil), [proposals, events, now, state.timeZone, checkedUntil]);
-  const upcomingEvents = homeRead;
-  const next = useMemo(() => upcoming(Array.isArray(upcomingEvents) ? upcomingEvents : [], proposals, state.timeZone, now), [upcomingEvents, proposals, state.timeZone, now]);
+  const upcomingEvents = readOk ? homeRead.events : null;
+  const next = useMemo(() => upcoming(upcomingEvents ?? [], proposals, state.timeZone, now), [upcomingEvents, proposals, state.timeZone, now]);
   const visibleCalendars = state.calendars.filter((calendar) => calendar.visible).length;
   const freeBusy = useMemo(() => freeBusyRows({
     accounts: state.accounts, calendars: state.calendars, events, unreadAccounts: unchecked, timeZone: state.timeZone, now,
@@ -155,12 +164,19 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
           </li>
         ))}
         <li>
-          <button type="button" className="oui-home__nav-item" onClick={() => onView("week")}>
+          <button type="button" className="oui-home__nav-item"
+            {...(onToggleCalendar ? { "aria-expanded": calendarsOpen, "aria-controls": "cal-home-calendars" } : {})}
+            onClick={() => (onToggleCalendar ? setCalendarsOpen((open) => !open) : onView("week"))}>
             <span aria-hidden="true"><Users size={16} /></span><span className="oui-home__nav-label">Calendars</span>
             {state.accountsStatus === "ready" && <span className="oui-home__nav-count">{visibleCalendars}</span>}
           </button>
         </li>
       </ul>
+      {onToggleCalendar && calendarsOpen && (
+        <div id="cal-home-calendars" className="cal-home__calendars">
+          <CalendarVisibilityList state={state} onToggle={onToggleCalendar} />
+        </div>
+      )}
     </div>
   );
 
@@ -269,9 +285,10 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
           )}
           <section className="cal-home__card" aria-labelledby="cal-home-upcoming">
             <h2 id="cal-home-upcoming" className="oui-home__heading">Upcoming</h2>
-            {upcomingEvents === "failed" && <p className="oui-home__muted" role="status">Couldn't check the next days.</p>}
+            {readOk && homeRead.uncovered.length > 0 && <p className="oui-home__muted" role="status">Couldn&apos;t check every account for the next days.</p>}
+            {homeRead === "failed" &&<p className="oui-home__muted" role="status">Couldn't check the next days.</p>}
             {next.length === 0 ? (
-              <p className="oui-home__muted">{Array.isArray(upcomingEvents) ? "Nothing else this week." : " "}</p>
+              <p className="oui-home__muted">{readOk && homeRead.uncovered.length === 0 ? "Nothing else this week." : " "}</p>
             ) : (
               <ul className="cal-home__upcoming">
                 {next.map((item) => (

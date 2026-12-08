@@ -260,6 +260,50 @@ describe("Calendar Today home Upcoming", () => {
     await waitFor(() => expect(screen.getByText("Clashes with Dinner")).toBeTruthy());
   });
 
+  // Fault (Codex r8 P1 3): one account's failed read marked every account "couldn't check" and hid
+  // the healthy account's meetings on Today.
+  it("keeps the healthy account checked when another account's read fails, and shows no Free time", async () => {
+    const familyAccount = { id: "google:family@example.com", provider: "google" as const, address: "family@example.com", displayName: "Family account" };
+    const work = new FakeCalendarProvider([calendarInfo("work", { name: "Work", primary: true })]);
+    work.events = [event({ id: "work/standup", calendarId: "work", title: "Standup", start: "2026-11-23T16:00:00Z", end: "2026-11-23T16:30:00Z" })];
+    const family = new FakeCalendarProvider([calendarInfo("kids", { name: "Kids", primary: true, accountId: familyAccount.id })]);
+    family.listEvents = async () => { throw new Error("family unreadable"); };
+    const store = createCalendarStore({
+      connect: async () => [{ account: ACCOUNT, provider: work }, { account: familyAccount, provider: family }],
+      persistence: createMemoryPersistence({ preferences: { timeZone: "America/New_York" } }),
+      now: () => NOW,
+      log: () => undefined,
+    });
+    await act(async () => { await store.init(); });
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    render(<CalendarHome state={store.getSnapshot()} now={NOW} canCreate onView={() => undefined} onNew={() => undefined}
+      onProposal={() => undefined} onDecline={async () => undefined} readEvents={store.readEventRange}
+      declines={{ declining: [], limitReached: false, start: vi.fn(), undo: vi.fn() }} />);
+    await settle();
+    const freeBusy = screen.getByRole("heading", { name: /Free-busy across accounts/ }).closest("section")!;
+    await waitFor(() => expect(within(freeBusy).getByRole("img", { name: /Work account: 1 busy block today/ })).toBeTruthy());
+    const familyRow = within(freeBusy).getByText("Family account").closest("li")!;
+    expect(within(familyRow).getByText("couldn't check")).toBeTruthy();
+    expect(screen.getAllByText("Standup").length).toBeGreaterThan(0);
+    expect(screen.queryAllByText(/^Free ·/)).toHaveLength(0);
+    expect(screen.getByText(/one account couldn't be fully checked/)).toBeTruthy();
+  });
+
+  // Fault (Codex r8 P2): Calendars (n) took the owner to Week instead of showing the calendars on Today.
+  it("shows the calendars on Today when Calendars is pressed, and hides one there", async () => {
+    const { store } = await setup({ officeBridge: on });
+    await settle();
+    const toggle = screen.getByRole("button", { name: /^Calendars/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("heading", { name: /^Today/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Family/ }));
+    await settle();
+    expect(store.getSnapshot().calendars.find((calendar) => calendar.id === "family")?.visible).toBe(false);
+    expect(screen.getByRole("heading", { name: /^Today/ })).toBeTruthy();
+  });
+
   // Fault: a failed read of the next days reads as an empty week.
   it("says it couldn't check the next days when that read fails", async () => {
     const { store } = await setup({ officeBridge: on, preferences: { view: "day" } });

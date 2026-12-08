@@ -6,6 +6,7 @@
 .cal-home:not(.cal-home--empty) { align-content: start; }
 .cal-home__nav { padding: 12px 10px; }
 .cal-home__nav ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
+.cal-home__calendars { margin-top: 8px; padding: 8px 4px 0; border-top: 1px solid var(--oui-line); max-height: 40vh; overflow: auto; }
 .cal-home__side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .cal-home__card { display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 1px solid var(--oui-line); border-radius: 14px; background: var(--app-card); }
 .cal-home__count { display: inline-grid; place-items: center; min-width: 20px; padding: 0 5px; border-radius: 6px; font-size: 12px; background: color-mix(in srgb, var(--app-danger, var(--oui-accent)) 14%, var(--app-card)); color: var(--app-fg); }
