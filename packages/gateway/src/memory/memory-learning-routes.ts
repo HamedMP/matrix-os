@@ -42,8 +42,9 @@ export function createMemoryLearningRoutes(options: {
     const owner = { type: "personal" as const, ownerId: options.getPrincipal(context).userId };
     if (!ws5GateEnabled("studio_v2_chat", options.env) || !options.learning || !options.port) throw new Error("MemoryLearningUnavailable");
     const run = context.get(MATRIX_MCP_RUN_CONTEXT_KEY as never) as MatrixMcpRunContext | undefined;
-    // Only chat-run credentials name a chat run; Core sessions (Codex workspaces, OpenCode) are owner tools without a chat.
-    const chatRun = run?.runId && run.scope.startsWith("chat_") ? { runId: run.runId } : null;
+    // Chat grants name the canonical run. Core grants (Codex, OpenCode) name a session or turn, so a canonical chat
+    // run's grant carries the chat it was issued for; only a Core session with no chat at all is a standalone owner tool.
+    const chatRun = run?.runId && run.scope.startsWith("chat_") ? { runId: run.runId } : run?.chatId ? { chatId: run.chatId } : null;
     // Writing a memory needs an explicit action grant; Plan and read-only runs hold discovery grants.
     const mayRemember = !run || run.scope === "call" || run.scope === "chat_call";
     return { owner, run: chatRun, delegated: Boolean(run), mayRemember, learning: options.learning, port: options.port };
@@ -65,7 +66,7 @@ export function createMemoryLearningRoutes(options: {
     try {
       const { owner, run, learning, port } = access(context);
       const input = RecallSchema.parse(await context.req.json());
-      const runChat = run ? await learning.runChatInfo(owner, run.runId) : null;
+      const runChat = run ? await learning.runChatInfo(owner, run) : null;
       // Search and browse share one scope filter: private never reaches a shared chat, other projects never leak.
       const items = await port.recallForConsumer(owner, { kind: "chat", shared: runChat?.shared ?? false,
         ...(runChat?.projectId ? { projectId: runChat.projectId } : {}), ...(input.query ? { query: input.query } : {}) }, input.limit);
