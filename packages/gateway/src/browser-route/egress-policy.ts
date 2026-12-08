@@ -31,11 +31,35 @@ const DENIED_PORTS = new Set([25, 465, 587]);
 /**
  * System and Matrix services on the routing computer itself; dev servers on other loopback ports
  * stay reachable. Matrix's own: browser stack (Xvnc 6901, supervisor 8730, Chrome CDP 9222),
- * code-server (8787, and its unauthenticated upstream 8788), the Matrix Connect tunnel (8790)
- * and cloudflared metrics (20241); see distro/customer-vps and scripts/install-server.sh.
- * Configured code-server ports also arrive through `selfPorts`.
+ * code-server (8787, and its unauthenticated upstream 8788), the Matrix Connect tunnel (8790),
+ * cloudflared metrics (20241), and the agent listeners whose launchers fix their port: the
+ * OpenClaw gateway (18789, host-bin/matrix-openclaw-gateway) and the Hermes dashboard (9119,
+ * host-bin/matrix-hermes-dashboard); see distro/customer-vps and scripts/install-server.sh.
+ * Ports a launcher reads from the environment arrive through `selfPorts` (`reservedSelfPorts`).
  */
-export const SYSTEM_LOOPBACK_PORTS: ReadonlySet<number> = new Set([22, 5432, 6379, 2019, 9090, 6901, 8730, 9222, 8787, 8788, 8790, 20241]);
+export const SYSTEM_LOOPBACK_PORTS: ReadonlySet<number> = new Set([22, 5432, 6379, 2019, 9090, 6901, 8730, 9222, 8787, 8788, 8790, 20241, 18789, 9119]);
+
+/**
+ * The listeners whose port the host launchers take from the environment, as
+ * configured on this computer: the gateway (`PORT`), the shell (`SHELL_PORT`, the
+ * name host-bin/matrix-shell reads; `MATRIX_SHELL_PORT` is the older name) and
+ * code-server with its upstream. A missing or unusable value means the launcher's default.
+ */
+export function reservedSelfPorts(env: Readonly<Record<string, string | undefined>>): number[] {
+  const port = (fallback: number, ...values: Array<string | undefined>) => {
+    for (const value of values) {
+      const parsed = Number(value?.trim() || Number.NaN);
+      if (Number.isInteger(parsed) && parsed > 0 && parsed <= 65_535) return parsed;
+    }
+    return fallback;
+  };
+  return [
+    port(4000, env.PORT),
+    port(3000, env.SHELL_PORT, env.MATRIX_SHELL_PORT),
+    port(8787, env.MATRIX_CODE_SERVER_PORT),
+    port(8788, env.MATRIX_CODE_SERVER_UPSTREAM_PORT),
+  ];
+}
 const LOOKUP_TIMEOUT_MS = 3_000;
 
 export type EgressDecision =
