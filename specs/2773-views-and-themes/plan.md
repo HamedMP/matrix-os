@@ -291,3 +291,12 @@ A layer that would pass 50 files or 3,000 additions splits along the gateway / c
 - live evidence per surface in the spec's surface matrix, with N/A rows carrying their recorded exception;
 - Greptile 5/5; Hamed approves the merge;
 - zero-bug policy: WS-2 starts no new layer while it has an open high bug from the dev build (fix within 2 days high, 7 days low).
+
+## Public docs deliverable
+
+Required by the constitution (documentation-driven development) and the 2780 quality bar §7.
+
+- **What:** a separate PR in `FinnaAI/matrix-os-site` under `content/docs/` covering the public API and OpenAPI reference, the `@matrix-os/client` SDK, scoped tokens, the MCP server, the CLI parity commands, and installing views and themes (including design tokens). Copy follows the shipped UI; no provider names or internal paths.
+- **Owner:** the WS-2 builder (ENG-758), reviewed by Hamed. ENG-702 (website) does not cover it.
+- **When:** drafted with the last user-visible layer of each stack, merged before `studio_v2_api` passes internal rollout.
+- **Done when:** the pages are live on matrix-os.com/docs and the site PR is linked from ENG-758 and from that last layer's PR body.
