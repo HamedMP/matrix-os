@@ -102,6 +102,22 @@ describe("desktop billing settings", () => {
     expect(screen.queryByText(/cpx\d+/i)).toBeNull();
   });
 
+  it.each([[360, "6 hours"], [60, "60 minutes"]] as const)("shows the server's %s-minute Free sleep policy in Electron", async (idleSleepMinutes, label) => {
+    const status = { ...activeBilling, entitlement: { ...activeBilling.entitlement,
+      source: "free", planSlug: "matrix_free", maxRuntimeSlots: 1, includedRuntimeSlots: 1,
+      addonRuntimeSlots: 0, portalAvailable: false,
+    } };
+    const api = makeApi(status);
+    api.get.mockImplementation(async (path) => path === "/billing/offers?view=free-sleep" ? {
+      free: { state: "unavailable", region: "eu", idleSleepMinutes },
+      catalog: "current",
+      observedAt: "2026-12-08T10:00:00Z",
+    } : status);
+    useConnection.setState({ api: api as never });
+    render(<BillingSection />);
+    expect(await screen.findByText(new RegExp(`sleeps after ${label} without use`))).toBeTruthy();
+  });
+
   it("blocks resuming a saved checkout whose pair is missing from desktop offers", async () => {
     const status = {
       access: { runtimeProxyAllowed: false, reason: "no_entitlement" },

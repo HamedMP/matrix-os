@@ -12,7 +12,8 @@ import {
   type MatrixBillingPublicEntitlement,
   type MatrixBillingStatus,
 } from "@matrix-os/contracts";
-import { BillingOffersSchema, type BillingOffers } from "@matrix-os/contracts/lifecycle";
+import { FREE_PLAN_COPY, freePlanSleepSentence } from "@matrix-os/contracts/free-plan-copy";
+import { BillingOffersSchema, FREE_SLEEP_OFFERS_PATH, type BillingOffers } from "@matrix-os/contracts/lifecycle";
 import { checkoutRefusalMessage, isBillingPlanOffered, UNAVAILABLE_SAVED_CHECKOUT_MESSAGE, type CheckoutMessage } from "@matrix-os/ui/billing";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { z } from "zod/v4";
@@ -61,6 +62,7 @@ const INITIAL_BILLING_UI_STATE: BillingUiState = {
 };
 
 const PLAN_LABELS: Record<string, string> = {
+  matrix_free: FREE_PLAN_COPY.planName,
   matrix_starter: "Starter",
   matrix_builder: "Builder",
   matrix_max: "Max",
@@ -132,11 +134,11 @@ async function openBillingUrl(url: string): Promise<void> {
   await invoke("shell:open-external", { url });
 }
 
-async function loadOfferedMachines(api: ApiClient): Promise<BillingOffers["machines"]> {
+async function loadBillingOffers(api: ApiClient, path: string): Promise<BillingOffers | undefined> {
   try {
-    const raw = await api.get<unknown>("/billing/offers", { cache: "no-store", timeoutMs: 10_000 });
+    const raw = await api.get<unknown>(path, { cache: "no-store", timeoutMs: 10_000 });
     const offers = BillingOffersSchema.safeParse(raw);
-    return offers.success ? offers.data.machines : undefined;
+    return offers.success ? offers.data : undefined;
   } catch (error: unknown) {
     console.warn("[billing] offers unavailable:", error instanceof Error ? error.name : typeof error);
     return undefined;
@@ -147,7 +149,7 @@ function useBillingStatus() {
   const api = useConnection((s) => s.api);
   const [billing, setBilling] = useState<{
     status: MatrixBillingStatus;
-    machines: BillingOffers["machines"];
+    offers?: BillingOffers;
   } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -169,9 +171,12 @@ function useBillingStatus() {
       });
       const parsed = MatrixBillingStatusSchema.parse(raw);
       if (refreshSequence !== refreshSequenceRef.current) return;
-      const machines = parsed.access.runtimeProxyAllowed ? undefined : await loadOfferedMachines(api);
+      const offersPath = parsed.entitlement?.source === "free"
+        ? FREE_SLEEP_OFFERS_PATH
+        : parsed.access.runtimeProxyAllowed ? null : "/billing/offers";
+      const offers = offersPath ? await loadBillingOffers(api, offersPath) : undefined;
       if (refreshSequence !== refreshSequenceRef.current) return;
-      setBilling({ status: parsed, machines });
+      setBilling({ status: parsed, offers });
     } catch (err: unknown) {
       if (refreshSequence !== refreshSequenceRef.current) return;
       console.warn("[billing] status unavailable:", err instanceof Error ? err.message : String(err));
@@ -192,13 +197,18 @@ function useBillingStatus() {
     return () => window.removeEventListener("focus", refreshOnFocus);
   }, [refresh]);
 
-  return { status: billing?.status, machines: billing?.machines, loading, error, refresh };
+  return {
+    status: billing?.status,
+    machines: billing?.offers?.machines,
+    freeIdleSleepMinutes: billing?.offers?.free.idleSleepMinutes,
+    loading, error, refresh,
+  };
 }
 
 export default function BillingSection() {
   const api = useConnection((s) => s.api);
   const platformHost = useConnection((s) => s.platformHost);
-  const { status, machines, loading, error, refresh } = useBillingStatus();
+  const { status, machines, freeIdleSleepMinutes, loading, error, refresh } = useBillingStatus();
   const [ui, dispatchUi] = useReducer(
     billingUiReducer,
     INITIAL_BILLING_UI_STATE,
@@ -322,6 +332,10 @@ export default function BillingSection() {
             />
           </>
         ) : null}
+
+        {entitlement?.source === "free"
+          ? <Row label="Sleep and wake" value={freePlanSleepSentence(freeIdleSleepMinutes)} />
+          : null}
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3" style={{ borderColor: "var(--border-subtle)" }}>
           <div className="min-w-0 flex-1 basis-64">

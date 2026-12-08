@@ -1,11 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useId, useState } from "react";
 import Image from "next/image";
 import { CheckIcon, Loader2Icon, ServerIcon } from "@/lib/hugeicons";
 import { MATRIX_TELEMETRY_EVENTS } from "@matrix-os/observability/events";
 import { FREE_PLAN_COPY } from "@matrix-os/contracts/free-plan-copy";
-import { freeSleepCopy, useStudioLifecycleEnabled } from "@/lib/billing";
+import { useFreePlanSleepCopy } from "@/hooks/useFreePlanSleepCopy";
 
 import {
   capturePostHogEvent,
@@ -95,25 +95,26 @@ function AcquisitionSourceStep({ onContinue }: { onContinue: () => void }) {
     onContinue();
   }, [onContinue, selectedSource]);
 
-  useEffect(() => {
-    function handleKeyDown(event: KeyboardEvent): void {
-      if (event.metaKey || event.ctrlKey || event.altKey || event.repeat || isTextEntryTarget(event.target)) return;
-      const optionIndex = Number(event.key) - 1;
-      const option = acquisitionSourceOptions[optionIndex];
-      if (option) {
-        event.preventDefault();
-        setSelectedSource(option.id);
-        return;
-      }
-      if (event.key === "Enter" && selectedSource) {
-        event.preventDefault();
-        submitSource();
-      }
+  const handleAcquisitionShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.repeat || isTextEntryTarget(event.target)) return;
+    const optionIndex = Number(event.key) - 1;
+    const option = acquisitionSourceOptions[optionIndex];
+    if (option) {
+      event.preventDefault();
+      setSelectedSource(option.id);
+      return;
     }
+    if (event.key === "Enter" && selectedSource) {
+      event.preventDefault();
+      submitSource();
+    }
+  });
 
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => handleAcquisitionShortcut(event);
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [selectedSource, submitSource]);
+  }, []);
 
   return (
     <div className="onboarding-step-enter mx-auto flex w-full max-w-5xl flex-col gap-5 p-4 text-left sm:p-6">
@@ -301,71 +302,85 @@ export function DeveloperToolsSelector({
             </li>
           );
         })}
-        {singleChoice ? (
-          <li className="onboarding-choice-enter" style={{ animationDelay: `${developerToolOptions.length * 48}ms` }}>
-            <label
-              className={`group flex min-h-14 cursor-pointer items-center justify-between rounded-xl border px-3 py-2 transition-all duration-200 active:scale-[0.995] ${
-                selectedTools.length === 0
-                  ? billingLayout
-                    ? "border-forest bg-forest/5 shadow-sm"
-                    : "translate-x-1 border-ember bg-ember/5 shadow-sm"
-                  : "border-forest/10 bg-white/90 hover:translate-x-0.5 hover:border-forest/25"
-              }`}
-            >
-              <span className="flex min-w-0 flex-1 items-center gap-2.5">
-                <kbd
-                  aria-hidden="true"
-                  className={`grid size-7 shrink-0 place-items-center rounded-lg border font-mono text-[11px] transition-colors ${
-                    selectedTools.length === 0
-                      ? billingLayout
-                        ? "border-forest bg-forest text-white"
-                        : "border-ember/35 bg-ember text-white"
-                      : "border-forest/15 bg-white text-forest/55 group-hover:text-forest"
-                  }`}
-                >
-                  {developerToolOptions.length + 1}
-                </kbd>
-                <span
-                  className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-deep text-white shadow-sm"
-                  aria-hidden="true"
-                >
-                  <ServerIcon className="size-5" />
-                </span>
-                <span className="block min-w-0 whitespace-normal break-words text-sm font-medium leading-5 text-deep">
-                  None
-                </span>
-              </span>
-              <input
-                type="radio"
-                name={radioGroupName}
-                aria-label="None"
-                checked={selectedTools.length === 0}
-                onChange={() => onClear?.()}
-                className="sr-only"
-              />
-              <span
-                className={`flex size-5 items-center justify-center rounded-full border transition-colors ${
-                  selectedTools.length === 0
-                    ? billingLayout
-                      ? "border-forest bg-forest text-white"
-                      : "border-ember bg-ember text-white"
-                    : "border-forest/20 bg-white"
-                }`}
-                aria-hidden="true"
-              >
-                {selectedTools.length === 0 ? <CheckIcon className="onboarding-selection-pop size-3.5" /> : null}
-              </span>
-            </label>
-          </li>
-        ) : null}
+        {singleChoice ? <SkipDeveloperTools
+          checked={selectedTools.length === 0}
+          billingLayout={billingLayout}
+          radioGroupName={radioGroupName}
+          onClear={onClear}
+        /> : null}
       </ol>
     </section>
   );
 }
 
+function SkipDeveloperTools({ checked, billingLayout, radioGroupName, onClear }: {
+  checked: boolean;
+  billingLayout: boolean;
+  radioGroupName: string;
+  onClear?: () => void;
+}) {
+  return (
+    <li className="onboarding-choice-enter" style={{ animationDelay: `${developerToolOptions.length * 48}ms` }}>
+      <label
+        className={`group flex min-h-14 cursor-pointer items-center justify-between rounded-xl border px-3 py-2 transition-all duration-200 active:scale-[0.995] ${
+          checked
+            ? billingLayout
+              ? "border-forest bg-forest/5 shadow-sm"
+              : "translate-x-1 border-ember bg-ember/5 shadow-sm"
+            : "border-forest/10 bg-white/90 hover:translate-x-0.5 hover:border-forest/25"
+        }`}
+      >
+        <span className="flex min-w-0 flex-1 items-center gap-2.5">
+          <kbd
+            aria-hidden="true"
+            className={`grid size-7 shrink-0 place-items-center rounded-lg border font-mono text-[11px] transition-colors ${
+              checked
+                ? billingLayout
+                  ? "border-forest bg-forest text-white"
+                  : "border-ember/35 bg-ember text-white"
+                : "border-forest/15 bg-white text-forest/55 group-hover:text-forest"
+            }`}
+          >
+            {developerToolOptions.length + 1}
+          </kbd>
+          <span
+            className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-deep text-white shadow-sm"
+            aria-hidden="true"
+          >
+            <ServerIcon className="size-5" />
+          </span>
+          <span className="block min-w-0 whitespace-normal break-words text-sm font-medium leading-5 text-deep">
+            None
+          </span>
+        </span>
+        <input
+          type="radio"
+          name={radioGroupName}
+          aria-label="None"
+          checked={checked}
+          onChange={onClear}
+          className="sr-only"
+        />
+        <span
+          className={`flex size-5 items-center justify-center rounded-full border transition-colors ${
+            checked
+              ? billingLayout
+                ? "border-forest bg-forest text-white"
+                : "border-ember bg-ember text-white"
+              : "border-forest/20 bg-white"
+          }`}
+          aria-hidden="true"
+        >
+          {checked ? <CheckIcon className="onboarding-selection-pop size-3.5" /> : null}
+        </span>
+      </label>
+    </li>
+  );
+}
+
 /** The free plan's fixed preinstalls, shown read-only in place of the selector. */
 function FreePreinstallsNote() {
-  const studioLifecycle = useStudioLifecycleEnabled();
+  const sleepCopy = useFreePlanSleepCopy();
   const tools = developerToolOptions.filter((tool) => FREE_PREINSTALLED_TOOL_IDS.includes(tool.id));
   return (
     <section className="max-w-3xl rounded-2xl border border-border/70 bg-background/55 p-3 sm:p-4">
@@ -381,7 +396,7 @@ function FreePreinstallsNote() {
         </ul>
       </div>
       <p className="px-1 text-xs text-forest/65">{FREE_PREINSTALLS_NOTE}</p>
-      <p className="mt-2 px-1 text-xs text-forest/65">{freeSleepCopy(studioLifecycle)}</p>
+      <p className="mt-2 px-1 text-xs text-forest/65">{sleepCopy}</p>
     </section>
   );
 }
@@ -417,33 +432,32 @@ export function DefaultInstallsStep({
     setSelectedTools((current) => nextDeveloperToolsSelection(current, tool));
   }, []);
 
-  // react-doctor-disable-next-line react-doctor/react-compiler-no-manual-memoization -- stable identity is required by the global keydown effect below while the closure must refresh when the selected snapshot changes.
-  const buildWithSelectedTools = useCallback((): void => {
+  const buildWithSelectedTools = (): void => {
     if (loading) return;
     onBuild(freePlan ? [...FREE_PREINSTALLED_TOOL_IDS] : [...selectedTools]);
-  }, [freePlan, loading, onBuild, selectedTools]);
+  };
+
+  const handleInstallShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.repeat || isTextEntryTarget(event.target)) return;
+    const toolIndex = Number(event.key) - 1;
+    const tool = freePlan ? undefined : developerToolOptions[toolIndex];
+    if (tool) {
+      event.preventDefault();
+      toggleTool(tool.id);
+      return;
+    }
+    if (event.key === "Enter" && !loading) {
+      event.preventDefault();
+      buildWithSelectedTools();
+    }
+  });
 
   useEffect(() => {
     if (step !== "installs") return;
-
-    function handleKeyDown(event: KeyboardEvent): void {
-      if (event.metaKey || event.ctrlKey || event.altKey || event.repeat || isTextEntryTarget(event.target)) return;
-      const toolIndex = Number(event.key) - 1;
-      const tool = freePlan ? undefined : developerToolOptions[toolIndex];
-      if (tool) {
-        event.preventDefault();
-        toggleTool(tool.id);
-        return;
-      }
-      if (event.key === "Enter" && !loading) {
-        event.preventDefault();
-        buildWithSelectedTools();
-      }
-    }
-
+    const handleKeyDown = (event: KeyboardEvent) => handleInstallShortcut(event);
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [buildWithSelectedTools, freePlan, loading, step, toggleTool]);
+  }, [step]);
 
   if (step === "acquisition") {
     return (

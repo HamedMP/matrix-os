@@ -1,5 +1,4 @@
 import type { useAuth } from "@clerk/nextjs";
-import { FREE_PLAN_COPY } from "@matrix-os/contracts/free-plan-copy";
 import type { FeatureFlagSource } from "@matrix-os/ui/feature-flags";
 import { getShellFeatureFlagSource } from "@/lib/posthog-client";
 import { useLifecycleFlag } from "@matrix-os/ui/billing";
@@ -105,10 +104,8 @@ export function getMatrixBillingSuccessRedirectUrl(): string {
   // expected there. The configured/default URL is a safety net for tests and
   // non-browser evaluation, not the normal checkout target.
   const configuredAppUrl = process.env.NEXT_PUBLIC_MATRIX_APP_URL;
-  const fallbackOrigin =
-    configuredAppUrl && URL.canParse(configuredAppUrl)
-      ? new URL(configuredAppUrl).origin
-      : MATRIX_BILLING_DEFAULT_APP_URL;
+  const configuredOrigin = configuredAppUrl ? URL.parse(configuredAppUrl)?.origin : undefined;
+  const fallbackOrigin = configuredOrigin ?? MATRIX_BILLING_DEFAULT_APP_URL;
   const appOrigin =
     typeof window !== "undefined" && window.location.origin
       ? window.location.origin
@@ -131,9 +128,4 @@ export function shellSettingsFlagSource(): FeatureFlagSource | undefined {
 /** Studio v2 lifecycle UI: installed capability AND the PostHog switch (repo rule; swarm-stub for WS-2 client.flags). */
 export function useStudioLifecycleEnabled(): boolean {
   return useLifecycleFlag(shellLifecycleFlagSource(), process.env.NEXT_PUBLIC_MATRIX_FLAGS);
-}
-
-/** The free computer's sleep sentence: today's exact copy, or the threshold-free one under Studio v2 (spec 2792 LC-4). */
-export function freeSleepCopy(studioLifecycle: boolean): string {
-  return studioLifecycle ? FREE_PLAN_COPY.sleepWhenIdle : FREE_PLAN_COPY.sleep;
 }
