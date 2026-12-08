@@ -11,7 +11,7 @@ import { registerFileRoutes } from "../../packages/gateway/src/server/file-route
 import { registerWs9Routes } from "../../packages/gateway/src/server/ws9-routes.js";
 import {
   FilesExplorer,
-  WS9_RIGHT_PANEL_TABS,
+  createWs9RightPanelTabs,
   clearFilesListingCacheForTests,
   createGatewayFilesProvider,
   type FilesComputer,
@@ -23,6 +23,13 @@ const git = (cwd: string, ...args: string[]) => execFileSync("git", args, {
 });
 
 describe("WS-9 B6 Studio right panel: Files and Search tabs", () => {
+  it("says to open a project when nothing is focused", () => {
+    const [FilesTab] = createWs9RightPanelTabs({ computerFor: () => null }).map((tab) => tab.component);
+    render(<FilesTab context={{ computerId: null, projectPath: null, openFile: () => {} }} />);
+    expect(screen.getByText("Open a project to see its files.")).toBeTruthy();
+    cleanup();
+  });
+
   let homePath: string;
   let computer: FilesComputer;
   const opened: string[] = [];
@@ -56,16 +63,16 @@ describe("WS-9 B6 Studio right panel: Files and Search tabs", () => {
     rmSync(homePath, { recursive: true, force: true });
   });
 
-  const context = () => ({
-    computer,
+  const tabs = () => createWs9RightPanelTabs({ computerFor: (id) => id === computer.id ? computer : null });
+  const context = {
+    computerId: "computer:main",
     projectPath: "projects/site",
-    openFile: (_c: FilesComputer, path: string) => opened.push(path),
-    openFileAt: (_c: FilesComputer, path: string, line: number) => opened.push(`${path}:${line}`),
-  });
+    openFile: (path: string, options?: { line?: number }) => opened.push(options?.line ? `${path}:${options.line}` : path),
+  };
 
   it("shows the project's files with git markers, the same rows as the window", async () => {
-    const tab = WS9_RIGHT_PANEL_TABS.find((entry) => entry.id === "files")!;
-    const { unmount } = render(<>{tab.render(context())}</>);
+    const Tab = tabs().find((entry) => entry.id === "files")!.component;
+    const { unmount } = render(<Tab context={context} />);
     await waitFor(() => expect(document.querySelector("[data-file-row='README.md'] [data-git-marker='M']")).toBeTruthy());
     expect(document.querySelector("[data-files-explorer='panel']")).toBeTruthy();
     const panelRows = [...document.querySelectorAll("[data-file-row]")].map((row) => row.getAttribute("data-file-row"));
@@ -76,8 +83,8 @@ describe("WS-9 B6 Studio right panel: Files and Search tabs", () => {
   });
 
   it("searches the project with toggles and opens a match at its line", async () => {
-    const tab = WS9_RIGHT_PANEL_TABS.find((entry) => entry.id === "search")!;
-    render(<>{tab.render(context())}</>);
+    const Tab = tabs().find((entry) => entry.id === "search")!.component;
+    render(<Tab context={context} />);
     fireEvent.change(screen.getByRole("searchbox", { name: "Search in project" }), { target: { value: "render" } });
     const panel = screen.getByRole("region", { name: "Search" });
     await waitFor(() => expect(within(panel).getByText(/2 results in 2 files/)).toBeTruthy(), { timeout: 5_000 });
