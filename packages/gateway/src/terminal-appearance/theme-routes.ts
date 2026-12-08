@@ -29,7 +29,18 @@ export interface TerminalThemeRouteDeps {
   terminalOwnerIds: readonly string[];
   enabled?: () => boolean | Promise<boolean>;
   importLimiter?: RateLimiter;
-  onChanged?(): void;
+  /**
+   * Tells the owner's connected clients that their themes changed, so they
+   * reload them (an edited selected palette repaints every window). Required so
+   * production wiring cannot leave it out.
+   */
+  notifyOwner(ownerId: string, event: TerminalThemesChangedEvent): void;
+}
+
+/** Generic change event: a timestamp only, never a theme or its id. */
+export interface TerminalThemesChangedEvent {
+  type: "terminal-themes:changed";
+  updatedAt: string;
 }
 
 export function createTerminalThemeRoutes(deps: TerminalThemeRouteDeps): Hono {
@@ -71,6 +82,15 @@ export function createTerminalThemeRoutes(deps: TerminalThemeRouteDeps): Hono {
     return c.json({ error: "runtime_unavailable" }, 503);
   }
 
+  // After a write succeeded; a failed broadcast never fails the write.
+  function announce(ownerId: string): void {
+    try {
+      deps.notifyOwner(ownerId, { type: "terminal-themes:changed", updatedAt: new Date().toISOString() });
+    } catch (error: unknown) {
+      console.warn("[terminal-themes] change notification failed:", error instanceof Error ? error.name : "UnknownError");
+    }
+  }
+
   app.get("/", async (c) => {
     const principal = await owner(c);
     if (principal instanceof Response) return principal;
@@ -91,7 +111,7 @@ export function createTerminalThemeRoutes(deps: TerminalThemeRouteDeps): Hono {
     if (!request.success) return c.json({ error: "invalid_request" }, 400);
     try {
       const result = await deps.files.importBatch(request.data.themes);
-      if (result.imported.length > 0) deps.onChanged?.();
+      if (result.imported.length > 0) announce(principal.userId);
       return c.json(result, result.imported.length > 0 ? 201 : 409);
     } catch (error: unknown) {
       return failure(c, error, "create");
@@ -108,7 +128,7 @@ export function createTerminalThemeRoutes(deps: TerminalThemeRouteDeps): Hono {
     if (!id.success || !theme.success) return c.json({ error: "invalid_request" }, 400);
     try {
       const updated = await deps.files.update(id.data, theme.data);
-      deps.onChanged?.();
+      announce(principal.userId);
       return c.json(updated);
     } catch (error: unknown) {
       return failure(c, error, "update");
@@ -122,7 +142,7 @@ export function createTerminalThemeRoutes(deps: TerminalThemeRouteDeps): Hono {
     if (!id.success) return c.json({ error: "invalid_request" }, 400);
     try {
       await deps.files.remove(id.data);
-      deps.onChanged?.();
+      announce(principal.userId);
       return c.json({ ok: true });
     } catch (error: unknown) {
       return failure(c, error, "remove");
