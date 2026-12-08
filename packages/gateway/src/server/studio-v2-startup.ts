@@ -13,6 +13,7 @@ import type { TerminalAgentServices } from "../terminal-agent/services.js";
 import type { Watcher } from "../watcher.js";
 import type { createFundedAiServices } from "./funded-ai-services.js";
 import type { ServerMessage } from "./types.js";
+import { startGrowthStudio } from "../growth/register.js";
 
 /**
  * Studio v2 startup composer (program spec 2780, ownership: gateway `server.ts` line budget).
@@ -110,6 +111,7 @@ export interface StudioV2Module {
  */
 export const STUDIO_V2_MODULES: readonly StudioV2Module[] = [
   // ws<N>: { id: "ws<N>-<area>", start: start<Area>Studio },
+  { id: "ws16-growth", start: startGrowthStudio },
 ];
 
 export interface StudioV2Started {
