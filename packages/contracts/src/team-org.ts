@@ -19,11 +19,17 @@ export const TEAM_STALE_AFTER_MS = 2 * 60_000;
 export const TeamActorIdSchema = z.string().regex(/^user_[A-Za-z0-9_-]{1,123}$/);
 export const TeamRosterCursorSchema = z.string().min(1).max(256).regex(/^[A-Za-z0-9_-]+$/);
 
-/** Who a ticket, message or assignment points at. AI employees are WS-6 org rabbits. */
+/**
+ * Who a ticket, message or assignment points at: a person or a rabbit. Rabbits and "AI employees" are
+ * one concept (WS-6 owns the record); a rabbit with a work role shows in Team with an "Employee" badge.
+ */
 export const PersonRefSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("person"), actorId: TeamActorIdSchema }).strict(),
-  z.object({ kind: z.literal("ai_employee"), rabbitId: z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/) }).strict(),
+  z.object({ kind: z.literal("rabbit"), rabbitId: z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/) }).strict(),
 ]);
+
+/** The Team badge on a rabbit that has a work role (computer, work identity, role). */
+export const TEAM_RABBIT_EMPLOYEE_BADGE = "Employee";
 
 export const TeamMemberSchema = z.object({
   actorId: TeamActorIdSchema,
