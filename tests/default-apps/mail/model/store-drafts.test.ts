@@ -3,7 +3,7 @@ import { createMailStore } from "../../../../home/apps/mail/src/model/store";
 import { noMailCache } from "../../../../home/apps/mail/src/model/cache";
 import { threadKey } from "../../../../home/apps/mail/src/model/ids";
 import { MAX_OPEN_DRAFTS } from "../../../../home/apps/mail/src/model/store-drafts";
-import type { Draft } from "../../../../home/apps/_shared/office-accounts/types/mail";
+import { ProviderError, type Draft } from "../../../../home/apps/_shared/office-accounts/types/mail";
 import { GMAIL, GMAIL_FOLDERS, message, summary, thread } from "./fixtures";
 import { FakeProvider, deferred } from "./fake-provider";
 
@@ -121,6 +121,23 @@ describe("autosave", () => {
     expect(store.getSnapshot().drafts[id]).toMatchObject({
       draft: { id: "draft-1", subject: "Unsaved local version" },
       error: { code: "failed" },
+    });
+  });
+
+  it("keeps the local text when deleting a newly acknowledged draft fails", async () => {
+    const { store, gmail } = await setup();
+    const firstSave = deferred<Draft>();
+    gmail.onSaveDraft = () => firstSave.promise;
+    const deleting = vi.spyOn(gmail, "deleteDraft").mockRejectedValue(new ProviderError("conflict"));
+    const id = store.compose()!;
+    store.editDraft(id, { subject: "Keep my first draft" });
+    const saving = store.saveDraft(id);
+    const discarding = store.discardDraft(id);
+    firstSave.resolve({ ...gmail.calls.saveDraft[0], id: "srv-2", providerMessageId: "v1" });
+    await Promise.all([saving, discarding]);
+    expect(deleting).toHaveBeenCalledWith("srv-2", "v1");
+    expect(store.getSnapshot().drafts[id]).toMatchObject({
+      draft: { subject: "Keep my first draft", id: "srv-2" }, error: { code: "conflict" },
     });
   });
 

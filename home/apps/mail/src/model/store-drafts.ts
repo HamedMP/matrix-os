@@ -168,7 +168,7 @@ export function createDraftActions(ctx: StoreContext, lists: ListActions): Draft
         const stored = await entry.provider.saveDraft(composed);
         const current = ctx.get().drafts[id];
         if (!current) {
-          if (stored.id && !draft.draft.id && entry.provider.deleteDraft) await entry.provider.deleteDraft(stored.id);
+          if (stored.id && !draft.draft.id && entry.provider.deleteDraft) await entry.provider.deleteDraft(stored.id, stored.providerMessageId);
           return;
         }
         const unchanged = current.revision === revision;
@@ -177,7 +177,8 @@ export function createDraftActions(ctx: StoreContext, lists: ListActions): Draft
           savedRevision: Math.max(current.savedRevision, revision),
           savedAt: ctx.now(),
           error: null,
-          draft: { ...current.draft, id: stored.id ?? current.draft.id, attachments: unchanged ? withStoredIds(current.draft.attachments, stored.attachments) : current.draft.attachments },
+          draft: { ...current.draft, id: stored.id ?? current.draft.id, providerMessageId: stored.providerMessageId ?? current.draft.providerMessageId,
+            attachments: unchanged ? withStoredIds(current.draft.attachments, stored.attachments) : current.draft.attachments },
         }));
       } catch (error: unknown) {
         ctx.log("draft.save.failed", error);
@@ -186,7 +187,7 @@ export function createDraftActions(ctx: StoreContext, lists: ListActions): Draft
         const current = ctx.get().drafts[id];
         if (partial && !current && !draft.draft.id && entry.provider.deleteDraft) {
           try {
-            await entry.provider.deleteDraft(partial.id);
+            await entry.provider.deleteDraft(partial.id, partial.providerMessageId);
           } catch (deleteError: unknown) {
             ctx.log("draft.discard.failed", deleteError);
           }
@@ -293,6 +294,7 @@ export function createDraftActions(ctx: StoreContext, lists: ListActions): Draft
           ? listedAttachments(message).map(({ id, name, mimeType, size }) => ({ id, name, mimeType, size }))
           : await copyAttachments(entry.provider, message, draftFromProviderMessage(thread, message, { ...options, attachments: [] }).draft, { keepIds: true });
         const built = draftFromProviderMessage(thread, message, { bodyHtml: options.bodyHtml, attachments });
+        if (entry.account.provider === "gmail") built.draft.providerMessageId = message.id;
         return add(entry.account.id, built.kind, built.draft, null, key);
       } catch (error: unknown) {
         ctx.log("draft.reopen.failed", error);
@@ -348,11 +350,11 @@ export function createDraftActions(ctx: StoreContext, lists: ListActions): Draft
       delete resave[id];
       try {
         await inFlight[id];
-        const providerId = ctx.get().drafts[id]?.draft.id;
-        if (providerId) {
+        const stored = ctx.get().drafts[id]?.draft;
+        if (stored?.id) {
           const provider = ctx.entry(draft.accountId)?.provider;
           if (!provider?.deleteDraft) throw localMailError("no_account");
-          await provider.deleteDraft(providerId);
+          await provider.deleteDraft(stored.id, stored.providerMessageId);
         }
         ctx.set((s) => removeDraft(s, id));
       } catch (error: unknown) {
@@ -391,6 +393,7 @@ export function createDraftActions(ctx: StoreContext, lists: ListActions): Draft
       const snapshot = draft;
       try {
         let providerId = snapshot.draft.id;
+        let providerMessageId = snapshot.draft.providerMessageId;
         if (!providerId || snapshot.revision > snapshot.savedRevision) {
           let stored: Draft;
           try {
@@ -401,10 +404,11 @@ export function createDraftActions(ctx: StoreContext, lists: ListActions): Draft
             throw error;
           }
           providerId = stored.id;
-          ctx.set((s) => patchDraft(s, id, { draft: { ...snapshot.draft, id: providerId }, savedRevision: snapshot.revision }));
+          providerMessageId = stored.providerMessageId;
+          ctx.set((s) => patchDraft(s, id, { draft: { ...snapshot.draft, id: providerId, providerMessageId }, savedRevision: snapshot.revision }));
         }
         if (!providerId) throw localMailError("draft_invalid");
-        await entry.provider.sendDraft(providerId);
+        await entry.provider.sendDraft(providerId, providerMessageId);
         ctx.set((s) => removeDraft(s, id));
         return true;
       } catch (error: unknown) {
