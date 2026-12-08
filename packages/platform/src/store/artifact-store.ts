@@ -25,7 +25,17 @@ export type StoreObjectStore = Omit<CustomerVpsObjectStore, 'getObject'> & {
 const SHA = /^[a-f0-9]{64}$/;
 const PREFIX = 'store/v1/';
 
-/** Artifacts live at `store/v1/<sha256>` in the object store, with 30 s puts and gets. */
+/** S3 and R2 report a missing key as `NoSuchKey` (GetObject) or a 404; everything else may be transient. */
+function isObjectMissing(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const candidate = error as { name?: unknown; $metadata?: { httpStatusCode?: unknown } };
+  return candidate.name === 'NoSuchKey' || candidate.name === 'NotFound' || candidate.$metadata?.httpStatusCode === 404;
+}
+
+/**
+ * Artifacts live at `store/v1/<sha256>` in the object store, with 30 s puts and gets. `get` is
+ * null only when the object does not exist; a timeout or any other failure throws, so it is retried.
+ */
 export function objectStoreArtifacts(store: StoreObjectStore): StoreArtifactStore {
   const listObjects = store.listObjects?.bind(store);
   const deleteObject = store.deleteObject?.bind(store);
@@ -44,6 +54,8 @@ export function objectStoreArtifacts(store: StoreObjectStore): StoreArtifactStor
         return await readArtifactBody(body, signal);
       } catch (error) {
         if (signal.aborted) throw new StoreError('unavailable', error);
+        // The object is gone (the SDK throws for it): a definite answer, unlike any other failure.
+        if (isObjectMissing(error)) return null;
         throw error;
       }
     },

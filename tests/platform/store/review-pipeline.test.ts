@@ -184,6 +184,26 @@ describe('platform store review pipeline (S-B4, R-RV-1..3)', () => {
     expect((await db.executor.selectFrom('store_listing_versions').select('state').where('id', '=', versionId).executeTakeFirstOrThrow()).state).toBe('rejected');
   });
 
+  it('an object the store no longer has is a failed integrity check; a transient read failure is retried', async () => {
+    const missing = () => Object.assign(new Error('The specified key does not exist.'), { name: 'NoSuchKey', $metadata: { httpStatusCode: 404 } });
+    let failure: Error = missing();
+    const backed = objectStoreArtifacts({ async putObject() { return {}; }, async getObject() { throw failure; } });
+    const { versionId } = await submitStoreVersion(db, backed, { ownerId: 'user_lost', handle: 'lost', submission: submission('lost-object', goodFiles, { visibility: 'link' }) });
+    const state = async () => (await db.executor.selectFrom('store_listing_versions').select('state').where('id', '=', versionId).executeTakeFirstOrThrow()).state;
+
+    failure = Object.assign(new Error('socket hang up'), { name: 'ServiceUnavailable', $metadata: { httpStatusCode: 503 } });
+    await expect(runChecksOnce(db, backed, testSigner)).rejects.toBe(failure);
+    expect(await state()).toBe('checks');
+    expect(await db.executor.selectFrom('store_checks').select('check_id').where('version_id', '=', versionId).execute()).toEqual([]);
+
+    failure = missing();
+    // The first claim's two-minute lease has run out: the version is claimed again.
+    expect(await runChecksOnce(db, backed, testSigner, () => new Date(Date.now() + 10 * 60_000))).toBe(versionId);
+    expect(await state()).toBe('rejected');
+    const integrity = await db.executor.selectFrom('store_checks').select(['status', 'detail_code']).where('version_id', '=', versionId).where('check_id', '=', 'integrity').executeTakeFirstOrThrow();
+    expect(integrity).toEqual({ status: 'failed', detail_code: 'artifact_missing' });
+  });
+
   it('code calling an undeclared integration fails the capabilities check', async () => {
     const { versionId } = await submitStoreVersion(db, artifacts, { ownerId: 'user_eve', handle: 'eve', submission: submission('sneaky', { ...goodFiles, 'src/mail.ts': "callIntegration('gmail', 'send_email', {})" }) });
     await runChecksOnce(db, artifacts, testSigner);
