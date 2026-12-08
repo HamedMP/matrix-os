@@ -269,6 +269,14 @@ export class AssistantStore {
   /** "Continue in Assistant": the inline card's exchange joins the conversation, with its selection pinned. */
   adoptAnswer(question: string, context: AskContext, result: Extract<AnswerResult, { status: "answered" }>): void {
     this.setAskContext(context);
+    this.recordAnswer(question, result);
+  }
+
+  /**
+   * An inline "Ask about this" exchange joins the conversation as soon as it is
+   * answered, so dismissing the card never loses it (Continue then only pins the selection).
+   */
+  recordAnswer(question: string, result: Extract<AnswerResult, { status: "answered" }>): void {
     this.say("user", question);
     this.present("Answer", this.options.session.getState().documentKey, result);
   }
