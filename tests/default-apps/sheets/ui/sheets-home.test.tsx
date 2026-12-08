@@ -93,6 +93,32 @@ describe("Sheets recents move to the office home", () => {
   });
 
   // Fault: opening a workbook does not reach the office home (no dual-write).
+  // Fault (Codex r9 P1 6): a report held until after Home was showing never reached it, so Home kept
+  // the old attribution until something else refreshed it.
+  it("reads Home again when a held report settles after Home is showing", async () => {
+    const bridge = new FakeBridge();
+    withOfficeHome(bridge, true);
+    const officeHome = (bridge as unknown as { officeHome: { list: (input: { view: "recent" | "pinned" }) => Promise<unknown>; touch: (input: { path: string }) => Promise<unknown> } }).officeHome;
+    const list = vi.fn(officeHome.list);
+    officeHome.list = list;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    // Only the open/save report is held; the anchor written on leaving settles at once.
+    officeHome.touch = async (input) => {
+      if ((input as { intent?: string }).intent !== "anchor") await held;
+      return { item: row(input.path) };
+    };
+    bridge.fileStore.put("Budget.xlsx", await workbookBytes());
+    bridge.pendingRequest = { path: "Budget.xlsx", requestedAt: new Date(0).toISOString(), nonce: "n1" };
+    render(<ToastProvider><SheetsApp bridge={bridge} /></ToastProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "Back to Sheets home" }));
+    await screen.findByRole("navigation", { name: "Sheets home" });
+    await act(async () => { await settle(); });
+    const before = list.mock.calls.length;
+    await act(async () => { release(); await settle(); });
+    await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(before));
+  });
+
   it("records an opened workbook in the office home", async () => {
     const bridge = new FakeBridge();
     const calls = withOfficeHome(bridge, false);

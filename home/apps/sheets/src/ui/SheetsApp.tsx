@@ -77,6 +77,8 @@ function sessionKey(session: object): number {
 
 export function SheetsApp({ bridge, sessionDeps, host: givenHost, download = downloadBytes }: SheetsAppProps) {
   const officeHome = bridge.officeHome;
+  // Bumped when an open or save report settles, so a Home already showing reads the new attribution (Codex r9).
+  const [reportedKey, setReportedKey] = useState(0);
   const host = useMemo(() => givenHost ?? new SessionHost({
     files: bridge.files, db: bridge.db ?? null, log: logFailure,
     ...(officeHome ? {
@@ -86,7 +88,7 @@ export function SheetsApp({ bridge, sessionDeps, host: givenHost, download = dow
           intent: kind === "saved" ? "save" : "open",
           ...(kind === "saved-as" ? { edited: true } : {}),
           ...(editedAt === undefined ? {} : { editedAt }),
-        }),
+        }).then((reply) => { setReportedKey((value) => value + 1); return reply; }),
     } : {}),
     ...sessionDeps,
   }), [givenHost, bridge, sessionDeps, officeHome]);
@@ -203,7 +205,7 @@ export function SheetsApp({ bridge, sessionDeps, host: givenHost, download = dow
           aiHint={aiAccess === "available" || aiAccess === "checking" ? null : aiAccessMessage(ai === null ? "unavailable" : aiAccess, "Sheets", "sheets")}
           onOpenLocal={openFromComputer}
           onResume={(path, request) => void run({ kind: "open", path, onOpened: (opened) => setResume({ request, session: opened }) })}
-          refreshKey={homeRefresh}
+          refreshKey={homeRefresh + reportedKey}
           onAskRabbit={(prompt) => {
             // The request belongs to the workbook this create opened, never to one a racing open put in its place.
             void run({ kind: "new", onOpened: (session) => setRabbit({ prompt, session }) });
