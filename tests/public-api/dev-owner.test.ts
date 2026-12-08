@@ -16,5 +16,6 @@ describe("dev-build token owner", () => {
     expect(tokenOwnerIds({ MATRIX_AUTH_ALLOW_INSECURE_DEV: "1" })).toEqual(["default"]);
     expect(tokenOwnerIds({ MATRIX_AUTH_ALLOW_INSECURE_DEV: "1", NODE_ENV: "production" })).toEqual([]);
     expect(tokenOwnerIds({})).toEqual([]);
+    expect(tokenOwnerIds({ MATRIX_AUTH_ALLOW_INSECURE_DEV: "1", MATRIX_PLATFORM_DEV_OWNER: "../x" })).toEqual([]);
   });
 });
