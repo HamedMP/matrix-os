@@ -9,7 +9,7 @@ import {
   type PoolCandidate,
   type PoolHarness,
 } from "@matrix-os/contracts/ai-accounts";
-import { lifecycleFlagEnabled } from "@matrix-os/contracts/lifecycle";
+import { lifecycleFlagOn, type FlagReader } from "../lifecycle/gate.js";
 import { PoolFull, PoolRevisionConflict, type AccountPoolRepository } from "./repository.js";
 
 /**
@@ -29,6 +29,8 @@ export function createAccountPoolRoutes(options: {
   candidates?: (harness: PoolHarness) => Promise<PoolCandidate[]>;
   /** Deletes the member's harness profile after the row is gone (best effort, logged). */
   onMemberRemoved?: (memberId: string) => Promise<void>;
+  /** WS-2 feature gate (D25); falls back to MATRIX_FLAGS when absent. */
+  flagOn?: FlagReader;
   env?: NodeJS.ProcessEnv;
 }) {
   const routes = new Hono();
@@ -36,7 +38,7 @@ export function createAccountPoolRoutes(options: {
 
   routes.use("/api/ai/accounts/*", async (c, next) => {
     c.header("Cache-Control", "no-store");
-    if (!lifecycleFlagEnabled("studio_v2_lifecycle", (options.env ?? process.env).MATRIX_FLAGS)) return c.json({ error: "unavailable" }, 503);
+    if (!await lifecycleFlagOn(options.flagOn, options.env, "studio_v2_lifecycle")) return c.json({ error: "unavailable" }, 503);
     const owner = options.getOwnerId(c);
     if (!owner) return c.json({ error: "unauthorized" }, 401);
     if (!options.runtimeOwnerId) return c.json({ error: "unavailable" }, 503);

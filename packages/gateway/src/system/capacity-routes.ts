@@ -1,7 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { freemem, totalmem } from "node:os";
 import { Hono, type Context } from "hono";
-import { SystemCapacitySchema, lifecycleFlagEnabled, type SystemCapacity } from "@matrix-os/contracts/lifecycle";
+import { lifecycleFlagOn, type FlagReader } from "../lifecycle/gate.js";
+import { SystemCapacitySchema, type SystemCapacity } from "@matrix-os/contracts/lifecycle";
 
 /**
  * `GET /api/system/capacity` (spec 2792 LC-24): memory from cgroup v2
@@ -37,6 +38,8 @@ export function createCapacityRoutes(options: {
   getOwnerId(c: Context): string | null;
   sessions?: () => SessionCapacitySource | null;
   cgroupRoot?: string;
+  /** WS-2 feature gate (D25); falls back to MATRIX_FLAGS when absent. */
+  flagOn?: FlagReader;
   env?: NodeJS.ProcessEnv;
   now?: () => Date;
 }) {
@@ -44,7 +47,7 @@ export function createCapacityRoutes(options: {
   const routes = new Hono();
   routes.get("/api/system/capacity", async (c) => {
     c.header("Cache-Control", "no-store");
-    if (!lifecycleFlagEnabled("studio_v2_lifecycle", (options.env ?? process.env).MATRIX_FLAGS)) return c.json({ error: "unavailable" }, 503);
+    if (!await lifecycleFlagOn(options.flagOn, options.env, "studio_v2_lifecycle")) return c.json({ error: "unavailable" }, 503);
     const owner = options.getOwnerId(c);
     if (!owner) return c.json({ error: "unauthorized" }, 401);
     if (!options.runtimeOwnerId || owner !== options.runtimeOwnerId) return c.json({ error: "forbidden" }, 403);

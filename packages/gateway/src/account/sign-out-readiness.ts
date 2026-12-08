@@ -1,8 +1,8 @@
 import { Hono, type Context } from "hono";
+import { lifecycleFlagOn, type FlagReader } from "../lifecycle/gate.js";
 import {
   MAX_SIGN_OUT_ITEMS,
   SignOutReadinessSchema,
-  lifecycleFlagEnabled,
   type SignOutReadinessItem,
 } from "@matrix-os/contracts/lifecycle";
 
@@ -23,6 +23,8 @@ export function createSignOutReadinessRoutes(options: {
   runtimeOwnerId?: string;
   getOwnerId(c: Context): string | null;
   sources: readonly SignOutReadinessSource[];
+  /** WS-2 feature gate (D25); falls back to MATRIX_FLAGS when absent. */
+  flagOn?: FlagReader;
   env?: NodeJS.ProcessEnv;
   now?: () => Date;
 }) {
@@ -30,7 +32,7 @@ export function createSignOutReadinessRoutes(options: {
   const routes = new Hono();
   routes.get("/api/account/sign-out-readiness", async (c) => {
     c.header("Cache-Control", "no-store");
-    if (!lifecycleFlagEnabled("studio_v2_lifecycle", (options.env ?? process.env).MATRIX_FLAGS)) {
+    if (!await lifecycleFlagOn(options.flagOn, options.env, "studio_v2_lifecycle")) {
       return c.json({ error: "unavailable" }, 503);
     }
     const owner = options.getOwnerId(c);

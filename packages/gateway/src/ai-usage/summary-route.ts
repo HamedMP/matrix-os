@@ -7,8 +7,8 @@ import {
   usageDay,
   type UsageStatusSummary,
 } from "@matrix-os/contracts/ai-usage";
+import { lifecycleFlagOn, type FlagReader } from "../lifecycle/gate.js";
 import { scanUsageRoots, usageRoots } from "@matrix-os/contracts/ai-usage/node";
-import { lifecycleFlagEnabled } from "@matrix-os/contracts/lifecycle";
 
 /**
  * `GET /api/ai-usage/summary` (spec 2792 LC-17): today's spend for the status
@@ -39,6 +39,8 @@ export interface UsageSummaryRouteOptions {
   getOwnerId(c: Context): string | null;
   history?: { read(timeZone?: string): Promise<unknown> };
   scan?: typeof scanUsageRoots;
+  /** WS-2 feature gate (D25); falls back to MATRIX_FLAGS when absent. */
+  flagOn?: FlagReader;
   env?: NodeJS.ProcessEnv;
   now?: () => Date;
 }
@@ -99,7 +101,7 @@ export function createUsageSummaryRoutes(options: UsageSummaryRouteOptions) {
   const routes = new Hono();
   routes.get("/api/ai-usage/summary", async (c) => {
     c.header("Cache-Control", "no-store");
-    if (!lifecycleFlagEnabled("studio_v2_lifecycle", (options.env ?? process.env).MATRIX_FLAGS)) {
+    if (!await lifecycleFlagOn(options.flagOn, options.env, "studio_v2_lifecycle")) {
       return c.json({ error: "unavailable" }, 503);
     }
     const owner = options.getOwnerId(c);
