@@ -146,7 +146,7 @@ export function defaultMobileClientDeps(getToken: () => Promise<string | null>, 
     getConnection: async () => getLive() ?? getSelectedGatewayConnection(),
     isHosted: isHostedGatewayUrl,
     hostedUrl: HOSTED_GATEWAY_URL,
-    listInventory: fetchComputers,
+    listInventory: (token) => fetchComputers(token, { includeOwned: true }),
     listTerminals: (baseUrl, token) => fetchTerminalSessions(token, baseUrl),
     now: Date.now,
   };
