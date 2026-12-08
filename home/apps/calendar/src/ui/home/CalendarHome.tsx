@@ -36,7 +36,7 @@ export interface CalendarHomeProps {
   onProposal: (proposalId: string) => void;
   onDecline: CalendarStore["dismissProposal"];
   /** H.5: opens Settings → Integrations to connect a calendar. */
-  onConnect?: () => void;
+  onConnect?: () => boolean;
   /** Reads the connected accounts again (after the owner connected one in Settings). */
   onRecheckAccounts?: () => void;
   /**
@@ -217,7 +217,7 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
             icon={<CalendarClock size={24} />}
             headline="Connect a calendar"
             description="See today, free-busy and proposals across your accounts."
-            primary={{ label: "Connect a calendar", icon: <Plug size={14} aria-hidden="true" />, onClick: () => onConnect?.() }}
+            primary={{ label: "Connect a calendar", icon: <Plug size={14} aria-hidden="true" />, onClick: () => (onConnect ? onConnect() : false) }}
             hint={connectAppsHint("Google Calendar")}
             {...(onRecheckAccounts ? { secondary: { label: "Check again", onClick: onRecheckAccounts } } : {})}
           />

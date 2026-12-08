@@ -224,7 +224,7 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
           onRecheckAccounts={() => void store.loadAccounts()}
           aiUnavailable={aiAccess === "available" || aiAccess === "checking" ? null : aiAccessMessage(aiAccess, "Calendar", "calendar")}
           aiChecking={aiAccess === "checking"}
-          onConnect={() => void openIntegrationsSettings(officeBridge as ConnectBridge | undefined, "google_calendar")}
+          onConnect={() => openIntegrationsSettings(officeBridge as ConnectBridge | undefined, "google_calendar")}
           onAskRabbit={(text) => {
             if (aiAccess !== "available") return;
             setHomeOpen(false);

@@ -4,12 +4,13 @@
  * "or ask a rabbit to start one" when the app has a rabbit to ask.
  */
 import { Rabbit } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 export interface EmptyHomeAction {
   label: string;
   icon?: ReactNode;
-  onClick: () => void;
+  /** `false` means the host refused (for example Settings could not open): the home then says so and names the manual way. */
+  onClick: () => void | boolean;
 }
 
 export interface EmptyHomeProps {
@@ -26,16 +27,19 @@ export interface EmptyHomeProps {
 }
 
 export function EmptyHome({ icon, headline, description, primary, secondary, onAskRabbit, disabled, hint }: EmptyHomeProps) {
+  const [refused, setRefused] = useState(false);
   return (
     <div className="oui-empty-home" role="region" aria-label={headline}>
       <span className="oui-empty-home__icon" aria-hidden="true">{icon}</span>
       <h2 className="oui-empty-home__headline">{headline}</h2>
       <p className="oui-empty-home__description">{description}</p>
       <div className="oui-empty-home__actions">
-        <button type="button" className="oui-button oui-button--primary" onClick={primary.onClick} disabled={disabled}>{primary.icon}{primary.label}</button>
-        {secondary && <button type="button" className="oui-button" onClick={secondary.onClick} disabled={disabled}>{secondary.icon}{secondary.label}</button>}
+        <button type="button" className="oui-button oui-button--primary" onClick={() => setRefused(primary.onClick() === false)} disabled={disabled}>{primary.icon}{primary.label}</button>
+        {secondary && <button type="button" className="oui-button" onClick={() => { secondary.onClick(); }} disabled={disabled}>{secondary.icon}{secondary.label}</button>}
       </div>
-      {hint && <p className="oui-empty-home__hint">{hint}</p>}
+      {refused ? (
+        <p className="oui-empty-home__hint" role="alert">Settings couldn&apos;t be opened from here. {hint ?? ""}</p>
+      ) : hint && <p className="oui-empty-home__hint">{hint}</p>}
       {onAskRabbit && (
         <button type="button" className="oui-empty-home__rabbit" onClick={onAskRabbit} disabled={disabled}>
           <Rabbit size={18} aria-hidden="true" /> or ask a rabbit to start one
