@@ -13,7 +13,9 @@ export interface TelegramDatabase {
     lease_expires_at: number | null; available_at: number; expires_at: number; created_at: number; finished_at: number | null };
 }
 type DB = Transaction<TelegramDatabase>;
-export interface TelegramConnection { id: string; owner: string; telegramUserId: string; username: string | null; chatId: string | null; machineId: string | null }
+export interface TelegramConnection { id: string; owner: string; telegramUserId: string; username: string | null; chatId: string | null; machineId: string | null;
+  /** When the link was confirmed (ms). */
+  createdAt: number }
 export interface TelegramJob { id: string; sender: string; fence: string; attempts: number; expiresAt: number; payload: Record<string, unknown> }
 
 export const TELEGRAM_LINK_TTL_MS = 10 * 60_000;
@@ -31,7 +33,7 @@ export class TelegramRepositoryError extends Error {
 }
 
 function connection(row: TelegramDatabase["telegram_connections"]): TelegramConnection {
-  return { id: row.id, owner: row.owner, telegramUserId: row.telegram_user_id, username: row.username, chatId: row.chat_id, machineId: row.machine_id };
+  return { id: row.id, owner: row.owner, telegramUserId: row.telegram_user_id, username: row.username, chatId: row.chat_id, machineId: row.machine_id, createdAt: Number(row.created_at) };
 }
 
 /** Uses the injected pool without owning it. One advisory lock fences links, connections and the queue. */
