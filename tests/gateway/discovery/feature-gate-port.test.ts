@@ -42,6 +42,17 @@ describe("D25: Discover reads flags through WS-2's featureGate port first", () =
       await close();
     });
 
+    it("names the computer for people, never by its internal handle", async () => {
+      const on = { isEnabled: async () => true };
+      const plain = await start({}, on);
+      const status = await (await plain.app.request("/api/discovery/status")).json() as { host: { label: string } };
+      expect(status.host.label).toBe("Main computer");
+      await plain.close();
+      const named = await start({ MATRIX_COMPUTER_NAME: "  Finance laptop  " }, on);
+      expect(((await (await named.app.request("/api/discovery/status")).json()) as { host: { label: string } }).host.label).toBe("Finance laptop");
+      await named.close();
+    });
+
     it("answers 503 when the port is absent and MATRIX_FLAGS is empty", async () => {
       const { app, close } = await start({}, null);
       expect((await app.request("/api/discovery/status")).status).toBe(503);
