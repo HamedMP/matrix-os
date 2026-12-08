@@ -25,6 +25,7 @@ import {
   herdrAddressToTabId,
   herdrPaneId,
   herdrTabIdToAddress,
+  isHerdrSessionName,
   isMatrixTerminal,
   matrixTabLabels,
   MATRIX_OWNER_VALUE,
@@ -40,6 +41,8 @@ const READ_FULL_LINES = 10_000;
 const MAX_LIST = 2_048;
 const MAX_EVENT_LINE_BYTES = 4 * 1024 * 1024;
 const MAX_OPEN_STREAMS = 256;
+/** Workspace lists read at once by statuses(); each list is bounded by MAX_LIST. */
+const STATUS_READ_CONCURRENCY = 8;
 
 const LabelsSchema = z.record(z.string().max(128), z.string().max(1_024)).nullable().optional().catch(null);
 const TerminalSchema = z.object({
@@ -431,22 +434,42 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
   }
 
   /**
-   * Status facts of every live Matrix terminal in one call (spec 2772 E3): what
-   * agents report through OSC 7501 and hooks, with no status files or sweeps.
+   * Status facts of the live Matrix terminals in these herdr workspaces (spec
+   * 2772 E3): what agents report through OSC 7501 and hooks, with no status
+   * files or sweeps. Tabs are uncapped (E4), so the read is one bounded list
+   * per workspace, never one list of every terminal. A workspace whose own list
+   * is over the bound is skipped with a warning; a failed call still fails the
+   * read, so the status index keeps its last facts.
    */
-  async statuses(): Promise<ReadonlyMap<string, HerdrStatusFact>> {
+  async statuses(sessionNames: readonly string[]): Promise<ReadonlyMap<string, HerdrStatusFact>> {
     const facts = new Map<string, HerdrStatusFact>();
-    const listed = terminals(await this.call("terminal.list", { labels: { [HERDR_LABEL.owner]: MATRIX_OWNER_VALUE } }));
-    for (const terminal of listed) {
-      const paneId = herdrPaneId(terminal.address);
-      if (!paneId || !terminal.status || isFinished(terminal)) continue;
-      facts.set(paneId, {
-        status: terminal.status.state,
-        ...(terminal.status.msg ? { message: terminal.status.msg } : {}),
-        reportedAt: new Date(terminal.status_ms ?? Date.now()).toISOString(),
-      });
+    const names = [...new Set(sessionNames)].filter(isHerdrSessionName);
+    for (let start = 0; start < names.length; start += STATUS_READ_CONCURRENCY) {
+      const groups = await Promise.all(names.slice(start, start + STATUS_READ_CONCURRENCY)
+        .map((sessionName) => this.listWorkspaceForStatuses(sessionName)));
+      for (const terminal of groups.flat()) {
+        const paneId = herdrPaneId(terminal.address);
+        if (!paneId || !terminal.status || isFinished(terminal)) continue;
+        facts.set(paneId, {
+          status: terminal.status.state,
+          ...(terminal.status.msg ? { message: terminal.status.msg } : {}),
+          reportedAt: new Date(terminal.status_ms ?? Date.now()).toISOString(),
+        });
+      }
     }
     return facts;
+  }
+
+  private async listWorkspaceForStatuses(sessionName: string): Promise<HerdrTerminal[]> {
+    const result = await this.call("terminal.list", {
+      labels: { [HERDR_LABEL.owner]: MATRIX_OWNER_VALUE, [HERDR_LABEL.workspace]: sessionName },
+    });
+    const listed = (result as { terminals?: unknown } | null)?.terminals;
+    if (Array.isArray(listed) && listed.length > MAX_LIST) {
+      console.warn("[terminal-runtime] herdr workspace has too many terminals to read statuses:", listed.length);
+      return [];
+    }
+    return terminals(result);
   }
 
   /** Each viewer sets its own size on attach; there is no session-wide grid. */
