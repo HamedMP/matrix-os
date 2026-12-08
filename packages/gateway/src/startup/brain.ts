@@ -22,6 +22,7 @@ import { createBrainSearchPort, type BrainSearchPort } from "../brain/search-por
 
 /** Paths with index work queued at once; beyond it the watcher rescans instead. */
 export const MAX_INDEX_QUEUE = 2_000;
+export const BRAIN_TEMP_SWEEP_INTERVAL_MS = 10 * 60_000;
 
 export interface StartBrainOptions {
   app: Hono;
@@ -57,6 +58,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
   const computerName = () => env.MATRIX_COMPUTER_NAME ?? env.MATRIX_HANDLE ?? hostname();
   let runtime: BrainRuntime | null = null;
   let watcher: VaultWatcher | null = null;
+  let sweepTimer: NodeJS.Timeout | null = null;
   try {
     if (!options.db) throw new Error("owner database is not configured");
     const db = options.db as Kysely<BrainDatabase>;
@@ -74,6 +76,16 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
     });
     const swept = await vault.sweepTemps();
     if (swept > 0) console.info(`[brain] removed ${swept} stray note temp files`);
+    // Then every 10 min, single-flight, so a temp left just before a restart is still removed (P-1).
+    let sweeping = false;
+    sweepTimer = setInterval(() => {
+      if (sweeping) return;
+      sweeping = true;
+      void vault.sweepTemps()
+        .catch((error: unknown) => console.warn("[brain] temp sweep failed:", error instanceof Error ? error.name : typeof error))
+        .finally(() => { sweeping = false; });
+    }, BRAIN_TEMP_SWEEP_INTERVAL_MS);
+    sweepTimer.unref();
     const captures = new BrainCaptureService({ db, vault });
     const settings = ownerId ? new BrainSettingsService(db, ownerId) : null;
     if (settings) {
@@ -172,6 +184,8 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
     searchPort: started?.index ? createBrainSearchPort(started.index.search) : null,
     idle: async () => { await watcher?.idle(); },
     async close() {
+      if (sweepTimer) clearInterval(sweepTimer);
+      sweepTimer = null;
       started?.events.close();
       await watcher?.close();
     },
