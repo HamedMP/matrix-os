@@ -211,6 +211,8 @@ describe('platform/guardian internal routes', () => {
         clerkUserId: USER, handle: 'alice', muted: false, messagesToday: 0, stalledSince: null,
         journey: expect.objectContaining({ phase: 'plan_required' }),
         phaseEnteredAt: NOW.toISOString(),
+        firstChatOkAt: null,
+        windowEndsAt: expect.any(String),
       })]);
     });
 
@@ -375,16 +377,17 @@ describe('platform/guardian internal routes', () => {
         expect((await getGuardianState(db, USER))?.messagesToday).toBe(1);
       });
 
-      it('answers vps_asleep when the ingress reports the runtime asleep', async () => {
+      it('maps an asleep runtime after reserving to vps_delivery_failed, since the slot is spent', async () => {
         const fetchImpl = vi.fn(async () => new Response('{"error":"runtime_asleep"}', {
           status: 503, headers: { 'x-matrix-ingress-error': 'runtime_asleep', 'content-type': 'application/json' },
         }));
-        expect(await (await send(routes({ fetchImpl }), 'inc-1')).json()).toEqual({ status: 'vps_asleep' });
+        expect(await (await send(routes({ fetchImpl }), 'inc-1')).json()).toEqual({ status: 'vps_delivery_failed' });
+        expect((await getGuardianState(db, USER))?.messagesToday).toBe(1);
       });
 
-      it('maps a network failure to vps_unreachable', async () => {
+      it('maps a network failure after reserving to vps_delivery_failed and still counts the reservation', async () => {
         const fetchImpl = vi.fn(async () => { throw new TypeError('fetch failed'); });
-        expect(await (await send(routes({ fetchImpl }), 'inc-1')).json()).toEqual({ status: 'vps_unreachable' });
+        expect(await (await send(routes({ fetchImpl }), 'inc-1')).json()).toEqual({ status: 'vps_delivery_failed' });
         expect((await getGuardianState(db, USER))?.messagesToday).toBe(1);
       });
     });
