@@ -3,7 +3,7 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import {
-  DEFAULT_STUDIO_LAYOUT_PREFS, DEFAULT_STUDIO_SHELL_PREFS, StudioShellPrefsV1Schema,
+  DEFAULT_STUDIO_LAYOUT_PREFS, DEFAULT_STUDIO_SHELL_PREFS, resolveStudioViewLaunch, StudioShellPrefsV1Schema,
   type ClientViewMode, type StudioLayoutPrefsV1, type StudioShellPrefsV1,
 } from "@matrix-os/contracts/studio";
 import { useDesktopMode } from "@/stores/desktop-mode";
@@ -34,7 +34,10 @@ export const useWebStudioShell = create<WebStudioShellState>()(
       layout: DEFAULT_STUDIO_LAYOUT_PREFS,
       available: false,
       setAvailable: (available) => { if (get().available !== available) set({ available }); },
-      setView: (mode) => {
+      setView: (requested) => {
+        // Every launch passes the view gate: an unregistered or not-allowed id falls back to Studio.
+        const { id: mode, refused } = resolveStudioViewLaunch(null, requested);
+        if (refused) console.warn("[studio] view launch refused:", refused);
         if (mode === "studio") {
           if (!get().active) set({ active: true });
           return;
