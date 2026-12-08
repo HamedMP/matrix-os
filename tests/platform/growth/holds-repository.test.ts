@@ -115,6 +115,30 @@ describe('waitlist holds', () => {
     expect(await getFreeTierInvite(db, 'user_staff')).toMatchObject({ invitedBy: 'ops', consumedAt: null });
   });
 
+  it('lets an owner join again at their old place before the expired-hold sweep', async () => {
+    const original = await join(db, 'user_a');
+    if (original.kind !== 'joined') throw new Error('test owner could not join');
+    await join(db, 'user_b');
+    const invited = await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });
+    if (invited.kind !== 'invited') throw new Error('unexpected');
+    const holdId = invited.holds[0]!.holdId;
+
+    const beforeExpiry = at(HOLD_DURATION_MS - 1);
+    expect(await join(db, 'user_a', beforeExpiry)).toMatchObject({
+      kind: 'existing', entry: { id: original.entry.id, status: 'invited' },
+    });
+    expect(await getFreeTierInvite(db, 'user_a')).toBeDefined();
+    expect(await getOwnerHold(db, { clerkUserId: 'user_a', regionId: REGION.id, at: beforeExpiry })).toMatchObject({ holdId, state: 'held' });
+
+    const insideGrace = at(HOLD_DURATION_MS + 1);
+    const rejoined = await join(db, 'user_a', insideGrace);
+    expect(rejoined).toMatchObject({ kind: 'joined', entry: { status: 'waiting', seq: original.entry.seq } });
+    expect(await waitingPosition(db, REGION.id, original.entry.seq)).toBe(1);
+    expect(await getFreeTierInvite(db, 'user_a')).toBeUndefined();
+    expect(await getOwnerHold(db, { clerkUserId: 'user_a', regionId: REGION.id, at: insideGrace })).toMatchObject({ holdId, state: 'expired' });
+    expect(await releaseExpiredHolds(db, { at: at(HOLD_DURATION_MS + HOLD_CLAIM_GRACE_MS + 1) })).toHaveLength(0);
+  });
+
   it('keeps a claimed hold visible until the owner is admitted (reload continues setup)', async () => {
     await join(db, 'user_a');
     await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });

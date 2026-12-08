@@ -249,28 +249,41 @@ export async function releaseExpiredHolds(
   db: PlatformDB,
   input: { at: Date; limit?: number },
 ): Promise<Array<{ holdId: string; clerkUserId: string; regionId: string }>> {
-  const graceCutoff = new Date(input.at.getTime() - HOLD_CLAIM_GRACE_MS).toISOString();
-  const atIso = input.at.toISOString();
   return db.transaction(async (trx) => {
     // First, and before any row write (lock order: capacity lock, then rows): claimed holds whose
     // reservation ran out without admission.
     const lapsed = await releaseLapsedClaims(trx, input);
-    const unclaimed = await trx.executor.updateTable('growth_waitlist_holds')
-      .set({ released_at: atIso, revision: sql<number>`LEAST(revision + 1, ${MAX_HOLD_REVISION})` })
-      .where('id', 'in', (eb) => eb.selectFrom('growth_waitlist_holds')
-        .select('id')
-        .where('claimed_at', 'is', null).where('released_at', 'is', null)
-        .where(sql<boolean>`expires_at::timestamptz <= ${graceCutoff}::timestamptz`)
-        .orderBy('expires_at').limit(input.limit ?? 500))
-      .where('claimed_at', 'is', null).where('released_at', 'is', null)
-      .returning(['id', 'entry_id', 'clerk_user_id', 'region_id', 'created_invite'])
-      .execute();
-    await closeReleasedHolds(trx, unclaimed, 'invited', atIso);
+    const unclaimed = await releaseUnclaimedHolds(trx, {
+      at: input.at, cutoff: new Date(input.at.getTime() - HOLD_CLAIM_GRACE_MS), limit: input.limit ?? 500,
+    });
     return [...lapsed, ...unclaimed].map((hold) => ({ holdId: hold.id, clerkUserId: hold.clerk_user_id, regionId: hold.region_id }));
   });
 }
 
 type ReleasedHold = { id: string; entry_id: string; clerk_user_id: string; region_id: string; created_invite: boolean };
+
+/** An explicit rejoin gives up an expired hold immediately, under the owner's join transaction. */
+export async function releaseExpiredHoldForRejoin(trx: PlatformDB, input: { entryId: string; at: Date }): Promise<void> {
+  await takeFreeCapacityLock(trx);
+  await releaseUnclaimedHolds(trx, { ...input, cutoff: input.at, limit: 1 });
+}
+
+async function releaseUnclaimedHolds(trx: PlatformDB, input: {
+  at: Date; cutoff: Date; limit: number; entryId?: string;
+}): Promise<ReleasedHold[]> {
+  const atIso = input.at.toISOString();
+  const eligible = sql<boolean>`claimed_at IS NULL AND released_at IS NULL
+    AND expires_at <= ${input.cutoff.toISOString()}::timestamptz`;
+  let candidates = trx.executor.selectFrom('growth_waitlist_holds').select('id')
+    .where(eligible).orderBy('expires_at').limit(input.limit);
+  if (input.entryId) candidates = candidates.where('entry_id', '=', input.entryId);
+  const released = await trx.executor.updateTable('growth_waitlist_holds')
+    .set({ released_at: atIso, revision: sql<number>`LEAST(revision + 1, ${MAX_HOLD_REVISION})` })
+    .where('id', 'in', candidates).where(eligible)
+    .returning(['id', 'entry_id', 'clerk_user_id', 'region_id', 'created_invite']).execute();
+  await closeReleasedHolds(trx, released, 'invited', atIso);
+  return released;
+}
 
 /** In the release's transaction: the entry expires (Join again keeps its `seq`) and the hold's own unused invite goes. */
 async function closeReleasedHolds(trx: PlatformDB, released: ReleasedHold[], entryStatus: 'invited' | 'claimed', atIso: string): Promise<void> {
