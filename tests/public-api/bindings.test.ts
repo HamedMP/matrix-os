@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { APP_OS_OPERATIONS, APP_OS_SCOPES } from "@matrix-os/contracts/app-os";
+import { decideTokenCall } from "../../packages/gateway/src/public-api/token-admission";
 import { PUBLIC_API_BINDINGS, findPublicApiBindingProblems, mcpToolName, type PublicApiBinding } from "@matrix-os/contracts/public-api";
 
 // Fault: a binding drifts from the registry (renamed op, duplicate CLI verb, bad MCP name) and CLI/MCP generation breaks.
@@ -8,6 +9,17 @@ describe("public API bindings", () => {
     expect(Object.keys(PUBLIC_API_BINDINGS).length).toBeGreaterThan(0);
     expect(findPublicApiBindingProblems(PUBLIC_API_BINDINGS)).toEqual([]);
   });
+
+  it.each(["views.install.preview", "views.install.commit", "views.uninstall"] as const)(
+    "admits %s only to a token with views.install",
+    (operation) => {
+      const claims = { scp: ["views.install"], cmp: null, tid: "tok_aaaaaaaaaaaaaaaaaaaa" };
+      const scope = APP_OS_OPERATIONS[operation].scope;
+      expect(decideTokenCall({ operation, claims: claims as never, scope, runtimeSlot: "primary" })).toEqual({ allowed: true });
+      expect(decideTokenCall({ operation, claims: { ...claims, scp: ["views.read"] } as never, scope, runtimeSlot: "primary" }))
+        .toEqual({ allowed: false, reason: "scope" });
+    },
+  );
 
   it("name only registry operations", () => {
     for (const name of Object.keys(PUBLIC_API_BINDINGS)) expect(Object.hasOwn(APP_OS_OPERATIONS, name), name).toBe(true);

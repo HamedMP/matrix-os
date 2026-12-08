@@ -23,7 +23,8 @@ export type GatewayNamespaces = Node<GatewayCallName, "">;
 
 /**
  * Public platform calls. `computers.*` and the token administration calls have
- * hand-written namespaces (client.computers, client.tokens), so they are left out here.
+ * hand-written namespaces (client.computers, client.tokens) that adapt the public
+ * operation shapes to their existing methods.
  */
 type HandWritten = `computers.${string}` | "tokens.list" | "tokens.revoke";
 export type PlatformCallName = Extract<PublicApiOperationName, AppOsCallName> extends infer N
