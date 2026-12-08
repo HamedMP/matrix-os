@@ -17,6 +17,7 @@ import NotesWorkspace from "../notes/NotesWorkspace";
 import DesktopChatCollaboration from "../chat/DesktopChatCollaboration";
 import { DesktopSharedTerminal } from "../terminal/DesktopSharedTerminal";
 const BrainView = lazy(() => import("../brain/BrainView"));
+import ElectronStoreHost from "../store/ElectronStoreHost";
 
 export class TabErrorBoundary extends Component<{
   children: ReactNode;
@@ -118,6 +119,8 @@ export function TabPane({
         : null;
     case "settings":
       return <SettingsView automaticCreditRefreshEnabled={visible} active={active && visible} section={settingsSection} onSectionChange={onSettingsSectionChange} />;
+    case "store":
+      return <ElectronStoreHost />;
     case "shared":
       return <DesktopChatCollaboration />;
     default:

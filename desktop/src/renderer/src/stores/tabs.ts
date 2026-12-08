@@ -24,6 +24,7 @@ export type TabKind =
   | "apps"
   | "app"
   | "settings"
+  | "store"
   | "shared";
 
 export type WorkRoute = "chat" | "projects" | "project";

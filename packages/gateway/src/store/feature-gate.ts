@@ -1,16 +1,44 @@
 /**
- * swarm-stub: featureGate from WS-2 (2773 F1). Order: host kill switch, then the dev
- * `MATRIX_FLAGS` list. The real gate adds the owner's platform flag snapshot between the two.
- * A disabled gate answers 503 `unavailable`, never 404.
+ * swarm-stub: featureGate from WS-2 (2773 F1, `packages/gateway/src/public-api/feature-gate.ts`).
+ * Mirrors the real contract so the swap is mechanical: `MATRIX_FLAGS` is comma-separated with
+ * `all` and `-name` for off, a flag is on only when its whole parent chain is on, and the platform
+ * snapshot (absent here) would sit after the dev override. Off answers 503 `unavailable`, never 404.
  */
-export const STORE_FLAGS = ["studio_v2", "studio_v2_store"] as const;
+const STORE_FLAG_PARENTS = {
+  studio_v2: null,
+  studio_v2_store: "studio_v2",
+  matrix_store: "studio_v2_store",
+  matrix_store_install: "studio_v2_store",
+  matrix_store_publish: "studio_v2_store",
+} as const;
 
-export function parseMatrixFlags(value: string | undefined): Set<string> {
-  return new Set((value ?? "").split(/[\s,]+/).map(flag => flag.trim()).filter(flag => /^[a-z0-9_-]{1,64}$/.test(flag)).slice(0, 128));
+export type StoreFlag = keyof typeof STORE_FLAG_PARENTS;
+const STORE_FLAG_NAMES = Object.keys(STORE_FLAG_PARENTS) as StoreFlag[];
+const MAX_MATRIX_FLAGS_ENV_CHARS = 4096;
+
+export function parseMatrixFlags(value: string | undefined): Partial<Record<StoreFlag, boolean>> {
+  const values: Partial<Record<StoreFlag, boolean>> = {};
+  if (!value) return values;
+  for (const raw of value.slice(0, MAX_MATRIX_FLAGS_ENV_CHARS).split(",")) {
+    const item = raw.trim();
+    if (!item) continue;
+    const off = item.startsWith("-");
+    const name = off ? item.slice(1) : item;
+    if (name === "all") for (const flag of STORE_FLAG_NAMES) values[flag] = !off;
+    else if (Object.hasOwn(STORE_FLAG_PARENTS, name)) values[name as StoreFlag] = !off;
+  }
+  return values;
 }
 
+export function isStoreFlagEnabled(flag: StoreFlag, env: NodeJS.ProcessEnv = process.env): boolean {
+  const values = parseMatrixFlags(env.MATRIX_FLAGS);
+  for (let current: StoreFlag | null = flag; current; current = STORE_FLAG_PARENTS[current]) {
+    if (values[current] !== true) return false;
+  }
+  return true;
+}
+
+/** The Store umbrella: `studio_v2 && studio_v2_store`. */
 export function isStoreEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  if (env.MATRIX_STUDIO_V2_STORE === "off") return false;
-  const flags = parseMatrixFlags(env.MATRIX_FLAGS);
-  return STORE_FLAGS.every(flag => flags.has(flag));
+  return isStoreFlagEnabled("studio_v2_store", env);
 }

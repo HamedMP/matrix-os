@@ -15,6 +15,8 @@ import { useConnection } from "../../stores/connection";
 import { useTabs } from "../../stores/tabs";
 import { trackDesktopEvent } from "../../lib/desktop-analytics";
 import { FIXED_DESKTOP_APPS, type DesktopAppConfig } from "../desktop-shell/desktop-apps";
+import { withMatrixStoreApp } from "../store/store-desktop-app";
+import { useElectronStoreEnabled } from "../store/use-electron-store-enabled";
 import { useInstallAppFlow } from "../installed-apps/use-install-app-flow";
 import { countGridColumns, isLauncherGridKey, launcherGridKeyNavigates, nextLauncherGridIndex } from "./launcher-grid-navigation";
 import {
@@ -116,6 +118,7 @@ export default function AppLauncher({
   const platformHost = useConnection((s) => s.platformHost);
   const runtimeSlot = useConnection((s) => s.runtimeSlot);
   const openTab = useTabs((s) => s.openTab);
+  const storeEnabled = useElectronStoreEnabled();
   const shared = useSharedLauncherApps(launcherActive);
   // Re-read memberships each time the launcher opens so a newly joined org gets its badge and chip.
   const organizationListing = useDesktopOrganizations(useOpenCount(launcherActive));
@@ -185,7 +188,7 @@ export default function AppLauncher({
         name: OS_VIEW_LABELS[destinationMode],
         mode: destinationMode,
       }] : []),
-      ...FIXED_DESKTOP_APPS.map((app) => {
+      ...withMatrixStoreApp(FIXED_DESKTOP_APPS, storeEnabled).map((app) => {
         const installed = apps.find((candidate) => candidate.name.toLowerCase() === app.name.toLowerCase());
         const appearance = osViewFixedAppAppearanceForPath(app.path);
         return {
@@ -201,7 +204,7 @@ export default function AppLauncher({
         .filter((app) => !fixedNames.has(app.name.toLowerCase()))
         .map((app) => ({ type: "installed" as const, key: `installed:${app.slug}`, name: app.name, app })),
     ];
-  }, [apps, osViewMode, platformHost, presentation, runtimeSlot]);
+  }, [apps, osViewMode, platformHost, presentation, runtimeSlot, storeEnabled]);
 
   const allEntries = useMemo<LauncherEntry[]>(() => [...entries, ...shared.items.map((target) => ({
     type: "shared" as const, key: `shared:${target.scopeId}`, name: sharedAppTargetName(target), target,

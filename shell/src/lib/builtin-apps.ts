@@ -12,6 +12,7 @@ const BUILT_IN_APP_VALUES = [
   "__browser__",
   "__cloud-desktop__",
   "__brain__",
+  "__matrix-store__",
 ] as const;
 
 const RETIRED_BUILT_IN_APP_PATHS = new Set(["__workspace__"]);
@@ -43,6 +44,7 @@ const BUILT_IN_APP_ALIASES = new Map<string, string>([
   ["apps/activity-monitor/index.html", "__activity-monitor__"],
   ["/files/apps/activity-monitor/index.html", "__activity-monitor__"],
   ["brain", "__brain__"],
+  ["matrix-store", "__matrix-store__"],
 ]);
 
 const BUILT_IN_APP_TITLES = new Map<string, string>([
@@ -54,6 +56,7 @@ const BUILT_IN_APP_TITLES = new Map<string, string>([
   ["__chat__", "Chat"],
   ["__activity-monitor__", "Activity Monitor"],
   ["__brain__", "Brain"],
+  ["__matrix-store__", "Matrix Store"],
 ]);
 
 export function normalizeBuiltInAppPath(path: string): string {

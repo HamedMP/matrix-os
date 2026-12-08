@@ -2,7 +2,7 @@ import type { Context, Hono } from "hono";
 import { z } from "zod/v4";
 import { StoreCatalogQuerySchema, StoreError, StoreListingIdSchema, storeErrorStatus } from "@matrix-os/contracts/store";
 import { isRequestPrincipalError, mapRequestPrincipalError, requireRequestPrincipal } from "../request-principal.js";
-import { createAppGalleryService, type AppGalleryService } from "../app-gallery/service.js";
+import type { AppGalleryService } from "../app-gallery/service.js";
 import { GalleryError } from "../app-gallery/filesystem.js";
 import { createStoreCatalogService, type StoreCatalogService } from "./catalog-service.js";
 import { createStorePlatformClient, type StorePlatformClient } from "./platform-client.js";
@@ -12,7 +12,7 @@ export interface StoreRouteOptions {
   homePath: string;
   ownerIds?: readonly string[];
   env?: NodeJS.ProcessEnv;
-  gallery?: AppGalleryService;
+  gallery: AppGalleryService;
   /** null: no platform configured (local dev, self-host without a platform). */
   platform?: StorePlatformClient | null;
   catalog?: StoreCatalogService;
@@ -54,7 +54,7 @@ export function mapStoreError(c: Context, error: unknown): Response {
 export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): StoreRuntime {
   const env = options.env ?? process.env;
   const owners = options.ownerIds ?? [env.MATRIX_USER_ID, env.MATRIX_CLERK_USER_ID].filter((id): id is string => Boolean(id));
-  const gallery = options.gallery ?? createAppGalleryService({ homePath: options.homePath });
+  const gallery = options.gallery;
   const platform = options.platform === undefined ? platformFromEnv(env) : options.platform;
   const catalog = options.catalog ?? createStoreCatalogService({ gallery, platform });
 
