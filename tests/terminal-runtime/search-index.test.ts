@@ -23,6 +23,11 @@ function entry(n: number, overrides: Partial<TerminalDirectoryEntry> = {}): Term
   };
 }
 
+/** A directory of these entries, each tab in its first incarnation. */
+function listing(entries: () => TerminalDirectoryEntry[]) {
+  return { listIncarnated: async () => entries().map((listed) => ({ entry: listed, incarnation: "ti_first" })) };
+}
+
 describe("terminal search index", () => {
   it("literal match only; regex metacharacters are not interpreted", async () => {
     const index = new TerminalSearchIndex({ capture: async () => ["error: a.b failed", "aXb", "(.*)+ boom", "fine"] });
@@ -65,7 +70,7 @@ describe("terminal search index", () => {
   it("purges an ended terminal", async () => {
     const index = new TerminalSearchIndex({ capture: async () => ["text"] });
     await index.refresh([entry(1), entry(2)]);
-    index.retain(new Set([`${entry(2).ref.workspaceId}:${entry(2).ref.tabId}`]));
+    index.retain(new Set([index.keyOf(entry(2))]));
     expect(index.size.terminals).toBe(1);
   });
 
@@ -180,7 +185,7 @@ describe("terminal search paging and coverage", () => {
   it("counts terminals evicted before the scan as not searched", async () => {
     const entries = [entry(1), entry(2), entry(3)];
     const search = createTerminalSearch({
-      directory: { list: async () => entries },
+      directory: listing(() => entries),
       capture: async () => [`needle ${"x".repeat(93)}`],
       // Room for two terminals' 480 bytes each (200 of text, 280 of overhead), not three.
       indexMaxBytes: 1_000,
@@ -198,7 +203,7 @@ describe("terminal search paging and coverage", () => {
     const entries = [entry(1, { updatedAt: "2026-12-08T01:00:01.000Z" }), entry(2, { updatedAt: "2026-12-08T01:00:02.000Z" })];
     const text = new Map([[1, ["needle a1", "needle a2"]], [2, ["needle b1", "needle b2"]]]);
     const search = createTerminalSearch({
-      directory: { list: async () => entries },
+      directory: listing(() => entries),
       capture: async (ref) => text.get(entries.findIndex((e) => e.ref.tabId === ref.tabId) + 1)!,
       now: () => clock,
     });
@@ -217,7 +222,7 @@ describe("terminal search paging and coverage", () => {
   it("answers an expired or mismatched cursor with no hits, marked incomplete", async () => {
     let clock = Date.parse("2026-12-08T02:00:00.000Z");
     const entries = [entry(1), entry(2), entry(3)];
-    const search = createTerminalSearch({ directory: { list: async () => entries }, capture: async () => ["needle"], now: () => clock });
+    const search = createTerminalSearch({ directory: listing(() => entries), capture: async () => ["needle"], now: () => clock });
     const first = await search.search({ q: "needle", limit: 1 });
     expect(first.nextCursor).not.toBeNull();
     const otherQuery = await search.search({ q: "need", limit: 1, cursor: first.nextCursor! });

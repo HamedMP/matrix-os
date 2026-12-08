@@ -52,14 +52,23 @@ export interface TerminalSearchIndexOptions {
    * `signal` aborts when the result is no longer wanted.
    */
   capture(entry: TerminalDirectoryEntry, signal: AbortSignal): Promise<string[] | null>;
+  /**
+   * The tab's incarnation. Text is kept per incarnation, so a replacement tab
+   * with the same ids never reads its predecessor's. Must answer the same for
+   * the same entry object every time. Without it, a ref has one incarnation.
+   */
+  incarnation?(entry: TerminalDirectoryEntry): string;
   maxBytes?: number;
   maxTerminals?: number;
   now?: () => number;
   refreshDeadlineMs?: number;
 }
 
-export function searchIndexKey(entry: TerminalDirectoryEntry): string {
-  return `${entry.ref.workspaceId}:${entry.ref.tabId}`;
+/** Ends remembered for searches still in flight; a search older than the oldest one trusts no terminal. */
+export const SEARCH_ENDS_REMEMBERED = 1_024;
+
+export function searchIndexKey(terminal: { ref: { workspaceId: string; tabId: string } }, incarnation = ""): string {
+  return `${terminal.ref.workspaceId}:${terminal.ref.tabId}:${incarnation}`;
 }
 
 /** The outcome, or false as soon as `signal` aborts. */
@@ -89,6 +98,14 @@ export class TerminalSearchIndex {
   private readonly capturing = new Map<string, RunningCapture>();
   /** Refresh workers waiting for a capture slot: at most four per search in flight, gone at its deadline. */
   private readonly slotWaiters = new Set<() => void>();
+  /**
+   * The generation each recent end happened at, by terminal, oldest first. A
+   * search that began before a terminal's end must not read it afterwards.
+   * Capped at SEARCH_ENDS_REMEMBERED; `endsForgottenThrough` says what was dropped.
+   */
+  private readonly ends = new Map<string, number>();
+  private endGeneration = 0;
+  private endsForgottenThrough = 0;
   private bytes = 0;
   private closed = false;
   private readonly maxBytes: number;
@@ -122,15 +139,51 @@ export class TerminalSearchIndex {
     }
   }
 
+  /** The key this terminal's text is kept under: its ids and its incarnation. */
+  keyOf(entry: TerminalDirectoryEntry): string {
+    return searchIndexKey(entry, this.options.incarnation?.(entry));
+  }
+
   /** Whether the terminal's text is in the index (read and not evicted). */
   holds(entry: TerminalDirectoryEntry): boolean {
-    return this.terminals.has(searchIndexKey(entry));
+    return this.terminals.has(this.keyOf(entry));
   }
 
   /** Forgets a terminal's text and cancels a capture of it still running. */
   drop(terminalKey: string): void {
     this.capturing.get(terminalKey)?.controller.abort();
     this.forget(terminalKey);
+  }
+
+  /** Counts the ends so far. A search notes it before it lists terminals and passes it to `refresh`. */
+  get generation(): number {
+    return this.endGeneration;
+  }
+
+  /**
+   * The terminal exited or was deleted: its text is forgotten, a capture of it
+   * is cancelled, and searches already in flight do not read it again.
+   */
+  end(terminalKey: string): void {
+    this.endGeneration += 1;
+    this.ends.delete(terminalKey);
+    this.ends.set(terminalKey, this.endGeneration);
+    while (this.ends.size > SEARCH_ENDS_REMEMBERED) {
+      const [oldest, generation] = this.ends.entries().next().value!;
+      this.ends.delete(oldest);
+      this.endsForgottenThrough = generation;
+    }
+    this.drop(terminalKey);
+  }
+
+  /** Whether the terminal ended after `generation`. True when that is too long ago to know. */
+  endedSince(terminalKey: string, generation: number): boolean {
+    return !this.knowsEndsSince(generation) || (this.ends.get(terminalKey) ?? 0) > generation;
+  }
+
+  /** Whether every end after `generation` is still remembered. */
+  knowsEndsSince(generation: number): boolean {
+    return generation >= this.endsForgottenThrough;
   }
 
   /** Forgets every terminal not in `live` (ended terminals are purged), and cancels their captures. */
@@ -143,15 +196,17 @@ export class TerminalSearchIndex {
   close(): void {
     this.closed = true;
     this.retain(new Set());
+    this.ends.clear();
     this.wakeSlotWaiters();
   }
 
   /**
    * Reads stale terminals' text until the refresh deadline. Returns how many
-   * could not be read, and which: failed, unreadable (null) or not reached in time.
+   * could not be read, and which: failed, unreadable (null), not reached in
+   * time, or ended since `began` (the `generation` when `entries` were listed).
    */
-  async refresh(entries: readonly TerminalDirectoryEntry[]): Promise<{ failed: number; failedKeys: ReadonlySet<string> }> {
-    const stale = entries.filter((entry) => !this.fresh(searchIndexKey(entry)));
+  async refresh(entries: readonly TerminalDirectoryEntry[], began = this.endGeneration): Promise<{ failed: number; failedKeys: ReadonlySet<string> }> {
+    const stale = entries.filter((entry) => this.endedSince(this.keyOf(entry), began) || !this.fresh(this.keyOf(entry)));
     if (stale.length === 0) return { failed: 0, failedKeys: new Set() };
     const readKeys = new Set<string>();
     const deadline = new AbortController();
@@ -160,7 +215,7 @@ export class TerminalSearchIndex {
     const worker = async () => {
       while (next < stale.length && !deadline.signal.aborted) {
         const entry = stale[next++]!;
-        if (await this.read(entry, deadline.signal)) readKeys.add(searchIndexKey(entry));
+        if (await this.read(entry, deadline.signal, began)) readKeys.add(this.keyOf(entry));
       }
     };
     try {
@@ -171,7 +226,7 @@ export class TerminalSearchIndex {
       // Cancels this search's captures still running, and its workers' waits.
       deadline.abort();
     }
-    const failedKeys = new Set(stale.map(searchIndexKey).filter((terminalKey) => !readKeys.has(terminalKey)));
+    const failedKeys = new Set(stale.map((entry) => this.keyOf(entry)).filter((terminalKey) => !readKeys.has(terminalKey)));
     return { failed: failedKeys.size, failedKeys };
   }
 
@@ -188,10 +243,12 @@ export class TerminalSearchIndex {
   }
 
   /** Whether the terminal's text is in the index when `wanted` aborts or the read ends. */
-  private async read(entry: TerminalDirectoryEntry, wanted: AbortSignal): Promise<boolean> {
-    const terminalKey = searchIndexKey(entry);
+  private async read(entry: TerminalDirectoryEntry, wanted: AbortSignal, began: number): Promise<boolean> {
+    const terminalKey = this.keyOf(entry);
     for (;;) {
       if (wanted.aborted || this.closed) return false;
+      // It ended after this search listed it: whatever is there now is not this search's to read.
+      if (this.endedSince(terminalKey, began)) return false;
       // Another search read it while this one waited for a slot.
       if (this.fresh(terminalKey)) return true;
       const running = this.capturing.get(terminalKey);
@@ -203,7 +260,8 @@ export class TerminalSearchIndex {
   }
 
   private startCapture(entry: TerminalDirectoryEntry, wanted: AbortSignal): RunningCapture {
-    const terminalKey = searchIndexKey(entry);
+    const terminalKey = this.keyOf(entry);
+    const started = this.endGeneration;
     const controller = new AbortController();
     const cancel = () => controller.abort();
     const timer = setTimeout(cancel, CAPTURE_TIMEOUT_MS);
@@ -213,7 +271,7 @@ export class TerminalSearchIndex {
       controller.signal.addEventListener("abort", () => resolve(false), { once: true });
       work.then((lines) => {
         // Late for its deadline, or its terminal ended meanwhile: the text is not kept.
-        if (!lines || controller.signal.aborted || this.closed) return resolve(false);
+        if (!lines || controller.signal.aborted || this.closed || this.endedSince(terminalKey, started)) return resolve(false);
         this.put(terminalKey, lines);
         resolve(true);
       }, (error: unknown) => {
@@ -264,11 +322,12 @@ export class TerminalSearchIndex {
     const hits: TerminalSearchHit[] = [];
     const ordered = [...entries].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
     for (const entry of ordered) {
-      const indexed = this.terminals.get(searchIndexKey(entry));
+      const terminalKey = this.keyOf(entry);
+      const indexed = this.terminals.get(terminalKey);
       if (indexed) {
         // Touch: a terminal searched is recently used.
-        this.terminals.delete(searchIndexKey(entry));
-        this.terminals.set(searchIndexKey(entry), indexed);
+        this.terminals.delete(terminalKey);
+        this.terminals.set(terminalKey, indexed);
       }
       const lines = indexed?.lines ?? [];
       const matchedName = entry.name.toLowerCase().includes(needle)

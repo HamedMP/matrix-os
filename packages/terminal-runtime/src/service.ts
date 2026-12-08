@@ -164,6 +164,7 @@ async function main(): Promise<void> {
   });
   const search = createTerminalSearch({
     directory,
+    ends: store,
     capture: async (ref, lines, signal) => {
       const screen = await runtime.captureScreen({ ...ref, lines }, signal);
       return screen ? [...screen.scrollback, ...screen.viewport] : null;
