@@ -312,7 +312,7 @@ export function DocsWorkspace({ session, state, file, pickDocument, resume, onLe
             ariaLabel="Document"
             onClipboardRefused={(kind) => toast.show({ ...clipboardRefusedNotice(kind), tone: "warning" })}
           />
-          {askAbout && <DocsAskAbout session={session} editor={editor} assistantSlot={assistantSlot} onOpenAssistant={() => setPanel("assistant")} />}
+          {askAbout && <DocsAskAbout key={state.documentKey} session={session} editor={editor} assistantSlot={assistantSlot} onOpenAssistant={() => setPanel("assistant")} />}
           <ReferenceLayer key={state.documentKey} session={session} editor={editor} docVersion={derivedVersion} container={pane} />
           <ReviewDocumentLayer controller={review} container={pane} readOnly={readOnly} onRequestComment={controls.requestComment} />
         </div>
