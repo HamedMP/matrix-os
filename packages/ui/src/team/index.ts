@@ -10,3 +10,4 @@ export * from "./InviteList.js";
 export * from "./InvitePeopleDialog.js";
 export * from "./TeamSettingsPanel.js";
 export * from "./TeamSidebar.js";
+export * from "./JoinCard.js";

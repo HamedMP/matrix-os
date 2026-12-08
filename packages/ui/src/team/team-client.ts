@@ -8,14 +8,19 @@
  */
 import {
   CreateEmailInvitesResultSchema,
+  AcceptInviteResultSchema,
   CreateInviteLinkResultSchema,
+  InviteLandingSchema,
+  JoinRequestNewResultSchema,
   OrganizationGroupListSchema,
   OrganizationGroupSchema,
   OrganizationInviteListSchema,
   OrganizationInviteSchema,
   RevokeInviteResultSchema,
   TeamRosterPageSchema,
+  type AcceptInviteResult,
   type CreateInviteLinkInput,
+  type InviteLanding,
   type CreateInviteLinkResult,
   type OrganizationGroup,
   type OrganizationInvite,
@@ -135,6 +140,12 @@ export interface TeamClient {
     revoke(organizationId: string, inviteId: string): Promise<{ revision: number }>;
     undoRevoke(organizationId: string, inviteId: string, revision: number): Promise<OrganizationInvite>;
     resend(organizationId: string, inviteId: string): Promise<OrganizationInvite>;
+    decide(organizationId: string, inviteId: string, actorId: string, decision: "approve" | "deny"): Promise<AcceptInviteResult>;
+  };
+  join: {
+    landing(code: string): Promise<InviteLanding>;
+    accept(code: string): Promise<AcceptInviteResult>;
+    requestNew(code: string, email: string): Promise<void>;
   };
 }
 
@@ -180,6 +191,15 @@ export function createTeamClient(transport: TeamTransport): TeamClient {
       revoke: async (organizationId, inviteId) => parsed(RevokeInviteResultSchema, await call(transport, "DELETE", `${orgPath(organizationId)}/invites/${encodeURIComponent(inviteId)}`)),
       undoRevoke: async (organizationId, inviteId, revision) => parsed(OrganizationInviteSchema, await call(transport, "POST", `${orgPath(organizationId)}/invites/${encodeURIComponent(inviteId)}/undo-revoke`, { revision })),
       resend: async (organizationId, inviteId) => parsed(OrganizationInviteSchema, await call(transport, "POST", `${orgPath(organizationId)}/invites/${encodeURIComponent(inviteId)}/resend`, {})),
+      decide: async (organizationId, inviteId, actorId, decision) => parsed(AcceptInviteResultSchema, await call(transport, "POST", `${orgPath(organizationId)}/invites/${encodeURIComponent(inviteId)}/decide`, { decision, actorId })),
+    },
+    join: {
+      // The code travels in the body only, never in an API path (spec 2789 §9).
+      landing: async (code) => parsed(InviteLandingSchema, await call(transport, "POST", "/api/join/landing", { code })),
+      accept: async (code) => parsed(AcceptInviteResultSchema, await call(transport, "POST", "/api/join/accept", { code })),
+      requestNew: async (code, email) => {
+        parsed(JoinRequestNewResultSchema, await call(transport, "POST", "/api/join/request", { code, email }));
+      },
     },
   };
 }
