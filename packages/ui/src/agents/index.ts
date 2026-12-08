@@ -13,3 +13,7 @@ export { AgentToastCard } from "./AgentToastCard.js";
 export { useAgentToasts, AGENT_TOAST_AUTO_DISMISS_MS, type AgentToasts } from "./agent-toasts.js";
 export { SpawnPicker } from "./SpawnPicker.js";
 export { defaultSpawnForm, spawnRequestFrom, SPAWN_HARNESSES, SPAWN_TARGETS } from "./spawn-form.js";
+export { ChildCardStrip } from "./ChildCardStrip.js";
+export { RunningTab } from "./RunningTab.js";
+export { SharedNotes } from "./SharedNotes.js";
+export { childStrip, finishedChipText, nodeAttention, nodeGroups } from "./nodes-model.js";

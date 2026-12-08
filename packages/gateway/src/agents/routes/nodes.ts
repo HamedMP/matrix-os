@@ -74,8 +74,9 @@ export function createAgentsNodeRoutes(context: AgentsRouteContext): Hono {
     try {
       const services = await context.authorize(c);
       const id = nodeId(c);
-      const input = NodeStopRequestSchema.safeParse(await body(c).catch(() => ({})));
-      if (!input.success) throw new AgentsError("invalid_request");
+      // The body is ignored (bodyLimit still bounds it); an empty or `{}` body is fine.
+      const raw = await c.req.text();
+      if (raw.trim() && !NodeStopRequestSchema.safeParse(JSON.parse(raw)).success) throw new AgentsError("invalid_request");
       await services.nodes.stop(services.ownerId, id);
       return c.json({ stopped: true });
     } catch (error: unknown) {

@@ -3,7 +3,7 @@
  * Reconciliation follows the linearizability rule: an incoming item replaces the
  * local one only when its revision is at least as new.
  */
-import { inboxPill, isNeedsYou, type ActivityInboxItem, type InboxCounts } from "@matrix-os/contracts/agents-orchestration";
+import { inboxPill, isNeedsYou, type ActivityInboxItem, type AgentNode, type InboxCounts } from "@matrix-os/contracts/agents-orchestration";
 
 /** Most rows a computer keeps in memory (spec: client store ≤ 1,000 rows per computer). */
 export const INBOX_CLIENT_MAX_ROWS = 1_000;
@@ -24,10 +24,12 @@ export interface ComputerInboxState {
   connection: InboxConnection;
   /** When this computer last answered (ms). */
   answeredAt: number | null;
+  /** Spawned agents (A4): the same stream keeps them fresh. */
+  nodes: Readonly<Record<string, AgentNode>>;
 }
 
 export function emptyComputerInbox(computerId: string, name: string): ComputerInboxState {
-  return { computerId, name, status: "idle", errorCode: null, items: {}, counts: null, cursor: 0, connection: "connecting", answeredAt: null };
+  return { computerId, name, status: "idle", errorCode: null, items: {}, counts: null, cursor: 0, connection: "connecting", answeredAt: null, nodes: {} };
 }
 
 const VISIBLE_STATES = new Set(["open"]);
@@ -156,4 +158,19 @@ export function formatAge(iso: string, now: number): string {
   if (elapsed < 60 * MINUTE) return `${Math.floor(elapsed / MINUTE)}m`;
   if (elapsed < 24 * 60 * MINUTE) return `${Math.floor(elapsed / (60 * MINUTE))}h`;
   return `${Math.floor(elapsed / (24 * 60 * MINUTE))}d`;
+}
+
+/** Applies a node from the list or the stream; an older revision never overwrites a newer one. */
+export function applyNode(state: ComputerInboxState, node: AgentNode, seq: number | null): ComputerInboxState {
+  const cursor = seq === null ? state.cursor : Math.max(state.cursor, seq);
+  const current = state.nodes[node.id];
+  if (current && current.revision > node.revision) return { ...state, cursor };
+  const nodes = { ...state.nodes };
+  if (node.state === "removed") delete nodes[node.id];
+  else nodes[node.id] = node;
+  return { ...state, nodes, cursor };
+}
+
+export function applyNodeList(state: ComputerInboxState, nodes: readonly AgentNode[]): ComputerInboxState {
+  return { ...state, nodes: Object.fromEntries(nodes.slice(0, INBOX_CLIENT_MAX_ROWS).map((node) => [node.id, node])) };
 }
