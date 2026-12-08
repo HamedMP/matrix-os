@@ -90,8 +90,8 @@ export function createWaitlistRoutes(deps: WaitlistRouteDeps): Hono {
       ? await getOwnerHold(deps.db, { clerkUserId: entry.clerkUserId, regionId: entry.regionId, at, maxProvisionAttempts: deps.maxProvisionAttempts })
       : null;
     const viewRegion = { id: region.id, label: region.label };
-    const hold = storedHold ? projectHoldView({
-      hold: storedHold, region: viewRegion, at,
+    const hold = storedHold ? await projectHoldView({
+      db: deps.db, gates: deps.gates, clerkUserId: entry.clerkUserId, hold: storedHold, region: viewRegion, at,
       sleepAfterMinutes: deps.config.sleepAfterMinutes,
     }) : null;
     return {
