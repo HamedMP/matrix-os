@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useWs9Flags } from "@matrix-os/ui/desktop";
+import { Ws9FilesExplorer } from "./Ws9FilesExplorer";
 import { useFileBrowser } from "@/hooks/useFileBrowser";
 import { usePreviewWindow } from "@/hooks/usePreviewWindow";
 import { useWindowManager } from "@/hooks/useWindowManager";
@@ -38,7 +40,20 @@ interface FileBrowserProps {
 }
 
 export function FileBrowser(props: FileBrowserProps) {
-  return <ShellFileAuthority>{(identity, gatewayUrl) => <FileBrowserForAuthority key={identity} {...props} identity={identity} gatewayUrl={gatewayUrl} />}</ShellFileAuthority>;
+  return <ShellFileAuthority>{(identity, gatewayUrl) => <FileBrowserGate key={identity} {...props} identity={identity} gatewayUrl={gatewayUrl} />}</ShellFileAuthority>;
+}
+
+/** WS-9: the shared multi-computer explorer replaces this one while `studio_v2_ws9` is on. */
+function FileBrowserGate(props: FileBrowserProps & { identity: string; gatewayUrl: string }) {
+  const loadFlags = useCallback(async () => {
+    const response = await fetch(`${props.gatewayUrl}/api/ws9/flags`, { cache: "no-store", signal: AbortSignal.timeout(5_000) });
+    if (!response.ok) throw new Error(`ws9 flags ${response.status}`);
+    return response.json() as Promise<unknown>;
+  }, [props.gatewayUrl]);
+  const flags = useWs9Flags(props.gatewayUrl, loadFlags);
+  // Today's explorer stays until the (cached, fail-closed) flag answer says otherwise.
+  if (flags?.studio_v2_ws9) return <Ws9FilesExplorer gatewayUrl={props.gatewayUrl} identity={props.identity} mobile={props.mobile ?? false} />;
+  return <FileBrowserForAuthority {...props} />;
 }
 
 // react-doctor-disable-next-line react-doctor/no-high-complexity-react-function -- The browser coordinates keyboard shortcuts, trash, search and organization drives.
