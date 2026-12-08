@@ -52,11 +52,13 @@ function Section({ section }: { section: TeamSidebarSection }) {
 
 const ALL_FLAGS_ON = () => true;
 
-export function TeamSidebar({ client, organizationId, events, onOpenOverview, isFlagOn = ALL_FLAGS_ON }: {
+export function TeamSidebar({ client, organizationId, events, onOpenOverview, onOpenAnalytics, isFlagOn = ALL_FLAGS_ON }: {
   client: TeamClient;
   organizationId: string;
   events?: OrgMembershipEventSource;
   onOpenOverview?: () => void;
+  /** Present when the host can open Org analytics (R-10); the row shows for admins only. */
+  onOpenAnalytics?: () => void;
   isFlagOn?: (flag: string) => boolean;
 }) {
   const roster = useTeamRoster({ client, organizationId, ...(events ? { events } : {}) });
@@ -72,15 +74,16 @@ export function TeamSidebar({ client, organizationId, events, onOpenOverview, is
       query,
       viewerIsAdmin: roster.state.viewerRole === "org:admin",
       boardOpenCount: null,
-      analyticsAvailable: false,
+      analyticsAvailable: Boolean(onOpenAnalytics),
     });
-  }, [groups, query, roster.state]);
+  }, [groups, onOpenAnalytics, query, roster.state]);
+  const onSelect = (id: "overview" | "board" | "analytics") => (id === "overview" ? onOpenOverview : id === "analytics" ? onOpenAnalytics : undefined);
   if (roster.view.kind === "unavailable") return null;
   return (
     <nav aria-label="Team" style={{ display: "flex", flexDirection: "column", gap: 2, padding: 8, overflowY: "auto", minHeight: 0 }}>
       <SidebarSearch value={query} onChange={setQuery} placeholder="Search team" />
       {(view?.nav ?? [{ id: "overview" as const, label: "Overview", detail: null }]).map((item) => (
-        <button key={item.id} type="button" onClick={item.id === "overview" ? onOpenOverview : undefined} className="st-sidebar-row"
+        <button key={item.id} type="button" onClick={onSelect(item.id)} className="st-sidebar-row"
           style={{ ...row, border: "none", background: "transparent", color: "inherit", cursor: "pointer", textAlign: "left" }}>
           <span>{item.label}</span>
           {item.detail ? <span style={detail}>{item.detail}</span> : null}

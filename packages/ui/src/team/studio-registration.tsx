@@ -9,7 +9,8 @@
  */
 import type { ComponentType } from "react";
 import { STUDIO_LOCAL_COMPUTER_ID } from "@matrix-os/contracts/studio";
-import { Link2, Server, UserPlus, Users } from "lucide-react";
+import { BarChart3, Link2, Server, UserPlus, Users } from "lucide-react";
+import { OrgAnalyticsTab } from "./OrgAnalyticsTab.js";
 import { FleetProvisionSurface, FleetViewSurface, PayerSettingsSurface } from "../fleet/FleetProvisionSurface.js";
 import { registerShareLinkSource } from "../share/share-link-sources.js";
 import { createInviteLinkShareSource } from "./invite-link-source.js";
@@ -27,6 +28,7 @@ export const SHARED_LINKS_TAB_PATH = "__shared-links__";
 export const FLEET_PROVISION_TAB_PATH = "__fleet-provision__";
 export const FLEET_TAB_PATH = "__fleet__";
 export const FLEET_PAYER_TAB_PATH = "__fleet-payer__";
+export const TEAM_ANALYTICS_TAB_PATH = "__team-analytics__";
 
 /**
  * Settings › Shared links (18.14) as a WS-15 settings page.
@@ -87,9 +89,17 @@ export function registerTeamStudioWith(host: StudioHost, environment: TeamStudio
         client={environment.client}
         organizationId={organization.organizationId}
         onOpenOverview={() => host.openTab(teamTabRef(organization.organizationId))}
+        onOpenAnalytics={() => host.openTab({ kind: "builtin", computerId: STUDIO_LOCAL_COMPUTER_ID, path: TEAM_ANALYTICS_TAB_PATH, params: { organizationId: organization.organizationId } })}
         {...(environment.events ? { events: environment.events(organization.organizationId) } : {})}
       />
     );
+  };
+
+  const AnalyticsTab: ComponentType<TabSurfaceProps> = ({ tabRef }) => {
+    const active = environment.useActiveOrganization();
+    const organizationId = readOrganizationId(tabRef) ?? active?.organizationId ?? null;
+    if (!organizationId) return null;
+    return <OrgAnalyticsTab client={environment.client} organizationId={organizationId} organizationName={active?.organizationId === organizationId ? active.name : "Organization"} />;
   };
 
   const TeamTab: ComponentType<TabSurfaceProps> = ({ tabRef }) => {
@@ -135,6 +145,7 @@ export function registerTeamStudioWith(host: StudioHost, environment: TeamStudio
     return <PayerSettingsSurface client={environment.client} organizationId={organizationId} />;
   };
   const disposers = [
+    registerTabSurface({ id: "builtin:__team-analytics__", kind: "builtin", path: TEAM_ANALYTICS_TAB_PATH, title: "Team analytics", icon: BarChart3, component: AnalyticsTab, flag: TEAM_STUDIO_FLAG }),
     registerTabSurface({ id: "builtin:__fleet-payer__", kind: "builtin", path: FLEET_PAYER_TAB_PATH, title: "Who pays", icon: Server, component: PayerTab, flag: "fde_fleets" }),
     registerStudioCommand({ id: "fleet.payer", title: "Who pays for this customer", group: "Team", icon: Server, keywords: ["billing", "payer", "fde", "invoice"], flag: "fde_fleets",
       run: () => openForActiveOrg(FLEET_PAYER_TAB_PATH) }),

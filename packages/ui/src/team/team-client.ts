@@ -31,6 +31,7 @@ import {
   OrganizationInviteListSchema,
   OrganizationInviteSchema,
   OrganizationPayerSchema,
+  OrgUsageSchema,
   RevokeInviteResultSchema,
   TeamRosterPageSchema,
   type AcceptInviteResult,
@@ -56,6 +57,7 @@ import {
   type OrganizationInvite,
   type OrganizationManagementRole,
   type OrganizationPayer,
+  type OrgUsage,
   type PayerChangeInput,
   type PayerDecisionInput,
   type TeamRosterPage,
@@ -197,6 +199,10 @@ export interface TeamClient {
   members: {
     list(input: { organizationId: string; cursor?: string; limit?: number }): Promise<TeamRosterPage>;
   };
+  usage: {
+    /** Members' Matrix AI spend for one month (`usage.orgRoi`, admins only); the current month when omitted. */
+    orgRoi(organizationId: string, month?: string): Promise<OrgUsage>;
+  };
   groups: {
     list(organizationId: string): Promise<OrganizationGroup[]>;
     create(organizationId: string, name: string): Promise<OrganizationGroup>;
@@ -283,6 +289,10 @@ export function createTeamClient(transport: TeamTransport): TeamClient {
         const body = await call(transport, "GET", `/api/organizations/${encodeURIComponent(organizationId)}/team${suffix}`);
         return parsed(TeamRosterPageSchema, body);
       },
+    },
+    usage: {
+      orgRoi: async (organizationId, month) => parsed(OrgUsageSchema, await call(transport, "GET",
+        `/api/organizations/${encodeURIComponent(organizationId)}/usage${month ? `?month=${encodeURIComponent(month)}` : ""}`)),
     },
     groups: {
       list: async (organizationId) => parsed(OrganizationGroupListSchema, await call(transport, "GET", `${orgPath(organizationId)}/groups`)).groups,
