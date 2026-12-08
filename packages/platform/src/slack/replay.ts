@@ -1,5 +1,5 @@
-import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
-import { sql, type Kysely } from "kysely";
+import { createCipheriv, createDecipheriv, hkdfSync, randomBytes, randomUUID } from "node:crypto";
+import { sql, type ColumnType, type Kysely } from "kysely";
 import type { SlackInboundEvent } from "./types.js";
 import type { SlackMessagingV2Database } from "./route-settings.js";
 
@@ -7,10 +7,24 @@ import type { SlackMessagingV2Database } from "./route-settings.js";
  * R-S2: a message from an unlinked Slack user is held encrypted for up to 24 h
  * (at most 3 per user, 1,000 per workspace) and replayed exactly once after the
  * link completes. It is deleted on replay, expiry or uninstall.
+ *
+ * A replay leases the encrypted row in place and deletes it only after its receipt
+ * completes, so a crash, a failed admission or a missing key never loses the message.
  */
 export const SLACK_REPLAY_TTL_MS = 24 * 3_600_000;
 export const SLACK_REPLAY_PER_USER = 3;
 export const SLACK_REPLAY_PER_WORKSPACE = 1_000;
+/** A worker that dies mid-replay gives its messages back after this long. */
+export const SLACK_REPLAY_LEASE_MS = 60_000;
+/** A message that cannot be decrypted now (key not loaded) is tried again this much later, until its expiry. */
+export const SLACK_REPLAY_UNREADABLE_RETRY_MS = 3_600_000;
+
+type Nullable<T> = ColumnType<T | null, T | null | undefined, T | null>;
+type ReplayDatabase = Omit<SlackMessagingV2Database, "slack_pending_replays"> & {
+  slack_pending_replays: SlackMessagingV2Database["slack_pending_replays"] & { lease_token: Nullable<string>; lease_until: Nullable<Date | string> };
+};
+/** A held message leased to one replay worker. */
+export interface HeldSlackMessage { event: SlackInboundEvent; leaseToken: string }
 
 export interface MessagingPayloadKey { id: string; key: Buffer }
 
@@ -40,20 +54,19 @@ function open(key: MessagingPayloadKey, sealed: string, aad: string): string {
   return Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString("utf8");
 }
 
-export type HoldOutcome = "held" | "duplicate" | "full" | "expired";
+export type HoldOutcome = "held" | "duplicate" | "full";
 
 export class SlackReplayStore {
   private readonly now: () => Date;
-  constructor(private readonly db: Kysely<SlackMessagingV2Database>, private readonly keys: MessagingPayloadKey[], options: { now?: () => Date } = {}) {
+  private readonly db: Kysely<ReplayDatabase>;
+  constructor(db: Kysely<SlackMessagingV2Database>, private readonly keys: MessagingPayloadKey[], options: { now?: () => Date } = {}) {
     if (!keys.length) throw new Error("Messaging payload key unavailable");
+    this.db = db as unknown as Kysely<ReplayDatabase>;
     this.now = options.now ?? (() => new Date());
   }
 
   async hold(event: SlackInboundEvent, reason: "unlinked" | "at_cap" = "unlinked"): Promise<HoldOutcome> {
     const now = this.now();
-    // A message put back after a failed replay keeps its original 24 h expiry; past it, it is dropped.
-    const until = this.heldUntil.get(event);
-    if (until && until <= now) return "expired";
     const key = this.keys[0]!;
     return this.db.transaction().execute(async (trx) => {
       // Caps are enforced in the insert's transaction, serialized per workspace (the workspace cap spans users).
@@ -66,39 +79,70 @@ export class SlackReplayStore {
       const inserted = await trx.insertInto("slack_pending_replays").values({ event_id: event.eventId, app_id: event.appId, team_id: event.teamId,
         slack_user_id: event.userId, channel_id: event.channelId, ts: event.ts, thread_ts: event.threadTs ?? null, kind: event.kind,
         text_cipher: seal(key, event.text, `${event.appId}:${event.teamId}:${event.eventId}`), key_id: key.id, reason,
-        expires_at: until ?? new Date(now.getTime() + SLACK_REPLAY_TTL_MS), created_at: now })
+        expires_at: new Date(now.getTime() + SLACK_REPLAY_TTL_MS), created_at: now })
         .onConflict((oc) => oc.column("event_id").doNothing()).returning("event_id").executeTakeFirst();
       return inserted ? "held" : "duplicate";
     });
   }
 
-  /** Remove and return this user's live held messages, oldest first. Each is returned to exactly one caller. */
-  /** Expiry of each message handed out by take(); weakly held, so it never outlives the message object. */
-  private readonly heldUntil = new WeakMap<SlackInboundEvent, Date>();
-
-  async take(appId: string, teamId: string, slackUserId: string): Promise<SlackInboundEvent[]> {
-    const rows = await this.db.deleteFrom("slack_pending_replays").where("app_id", "=", appId).where("team_id", "=", teamId)
-      .where("slack_user_id", "=", slackUserId).where("expires_at", ">", this.now()).returningAll().execute();
-    const events: SlackInboundEvent[] = [];
+  /**
+   * Lease this user's live held messages in place, oldest first. Each row goes to exactly one caller until that
+   * caller completes or releases it, or the lease lapses. Nothing is deleted here and the 24 h expiry never moves.
+   */
+  async claim(appId: string, teamId: string, slackUserId: string, limit = SLACK_REPLAY_PER_USER): Promise<HeldSlackMessage[]> {
+    const now = this.now();
+    const leaseToken = randomUUID();
+    // One statement: the row locks and the lease write are atomic, and racing claims skip each other's rows.
+    const rows = await this.db.updateTable("slack_pending_replays")
+      .set({ lease_token: leaseToken, lease_until: new Date(now.getTime() + SLACK_REPLAY_LEASE_MS) })
+      .where("event_id", "in", (eb) => eb.selectFrom("slack_pending_replays").select("event_id")
+        .where("app_id", "=", appId).where("team_id", "=", teamId).where("slack_user_id", "=", slackUserId).where("expires_at", ">", now)
+        .where((leased) => leased.or([leased("lease_until", "is", null), leased("lease_until", "<=", now)]))
+        .orderBy("created_at").orderBy("event_id").limit(Math.max(1, Math.min(limit, 50))).forUpdate().skipLocked())
+      .returningAll().execute();
+    const held: HeldSlackMessage[] = [];
+    const unreadable: string[] = [];
     for (const row of rows.sort((a, b) => Number(a.ts) - Number(b.ts))) {
       const key = this.keys.find((candidate) => candidate.id === row.key_id);
-      if (!key) { console.warn("[slack] held message key unavailable"); continue; }
+      if (!key) { console.warn("[slack] held message key unavailable"); unreadable.push(row.event_id); continue; }
       try {
-        const event: SlackInboundEvent = { eventId: row.event_id, appId: row.app_id, teamId: row.team_id, userId: row.slack_user_id, channelId: row.channel_id, ts: row.ts,
-          ...(row.thread_ts ? { threadTs: row.thread_ts } : {}), kind: row.kind, text: open(key, row.text_cipher, `${row.app_id}:${row.team_id}:${row.event_id}`) };
-        this.heldUntil.set(event, new Date(row.expires_at));
-        events.push(event);
+        held.push({ leaseToken, event: { eventId: row.event_id, appId: row.app_id, teamId: row.team_id, userId: row.slack_user_id, channelId: row.channel_id, ts: row.ts,
+          ...(row.thread_ts ? { threadTs: row.thread_ts } : {}), kind: row.kind, text: open(key, row.text_cipher, `${row.app_id}:${row.team_id}:${row.event_id}`) } });
       } catch (error: unknown) {
         console.warn("[slack] held message unreadable", error instanceof Error ? error.name : "UnknownError");
+        unreadable.push(row.event_id);
       }
     }
-    return events;
+    // An unreadable row is kept (its key may be loaded again) and backed off so it cannot occupy every pass.
+    if (unreadable.length) {
+      await this.db.updateTable("slack_pending_replays").set({ lease_until: new Date(now.getTime() + SLACK_REPLAY_UNREADABLE_RETRY_MS) })
+        .where("event_id", "in", unreadable).where("lease_token", "=", leaseToken).execute();
+    }
+    return held;
   }
 
-  /** People with live held messages, so a periodic pass can retry replays that failed or raced a link. */
+  /** Delete a replayed message. Call only after its receipt completed. False when this lease no longer holds the row. */
+  async complete(held: HeldSlackMessage): Promise<boolean> {
+    const removed = await this.db.deleteFrom("slack_pending_replays").where("event_id", "=", held.event.eventId)
+      .where("lease_token", "=", held.leaseToken).returning("event_id").executeTakeFirst();
+    return Boolean(removed);
+  }
+
+  /** Give a message back for the next pass, expiry unchanged. A lease that lapsed and was taken over is left alone. */
+  async release(held: HeldSlackMessage): Promise<void> {
+    await this.db.updateTable("slack_pending_replays").set({ lease_token: null, lease_until: null })
+      .where("event_id", "=", held.event.eventId).where("lease_token", "=", held.leaseToken).execute();
+  }
+
+  /** People with live, unleased held messages, so a periodic pass can retry replays that failed or raced a link. */
   async pendingUsers(limit = 20): Promise<Array<{ appId: string; teamId: string; slackUserId: string }>> {
+    const now = this.now();
     const rows = await this.db.selectFrom("slack_pending_replays").select(["app_id", "team_id", "slack_user_id"]).distinct()
-      .where("expires_at", ">", this.now()).orderBy("app_id").orderBy("team_id").orderBy("slack_user_id").limit(limit).execute();
+      .where("expires_at", ">", now).where((leased) => leased.or([leased("lease_until", "is", null), leased("lease_until", "<=", now)]))
+      // Only people who are linked now: unlinked holders (the usual case) must not crowd linked ones out of the page.
+      .where(sql<boolean>`EXISTS (SELECT 1 FROM slack_employee_links links WHERE links.app_id = slack_pending_replays.app_id
+        AND links.team_id = slack_pending_replays.team_id AND links.slack_user_id = slack_pending_replays.slack_user_id)`)
+      .orderBy("app_id").orderBy("team_id").orderBy("slack_user_id").limit(limit).execute();
     return rows.map((row) => ({ appId: row.app_id, teamId: row.team_id, slackUserId: row.slack_user_id }));
   }
 

@@ -251,4 +251,12 @@ export async function migrateMessagingV2(db: PlatformMigrationExecutor): Promise
   await sql`ALTER TABLE slack_channel_routes ADD CONSTRAINT slack_channel_routes_route_check CHECK (route IN ('org_agent', 'disabled', 'unbound'))`.execute(db);
   // Review fix: a cap returned to the org default keeps its row (cap NULL) and its revision history.
   await sql`ALTER TABLE slack_spend_caps ALTER COLUMN cap_microusd DROP NOT NULL`.execute(db);
+  // codex P0-4/P1-4/P1-11: a claimed Slack decision is durable relay work. The claim token fences its
+  // settlement; the partial index serves the recovery pass over expired claims.
+  await sql`ALTER TABLE slack_interaction_prompts ADD COLUMN IF NOT EXISTS claim_token TEXT`.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS idx_slack_prompts_deciding ON slack_interaction_prompts(lease_until) WHERE state = 'deciding'`.execute(db);
+  // codex P0-3: a replay leases a held Slack message in place (NULL = unleased) and deletes it only after its
+  // receipt completes, so a crash mid-replay leaves the row for the next worker.
+  await sql`ALTER TABLE slack_pending_replays ADD COLUMN IF NOT EXISTS lease_token TEXT`.execute(db);
+  await sql`ALTER TABLE slack_pending_replays ADD COLUMN IF NOT EXISTS lease_until TIMESTAMPTZ`.execute(db);
 }

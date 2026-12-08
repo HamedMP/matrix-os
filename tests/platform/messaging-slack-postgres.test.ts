@@ -10,6 +10,8 @@ import { migrateMessagingV2 } from "../../packages/platform/src/database/migrati
 import { SlackRouteSettingsRepository, type SlackMessagingV2Database } from "../../packages/platform/src/slack/route-settings.js";
 import { loadMessagingPayloadKeys, SlackReplayStore } from "../../packages/platform/src/slack/replay.js";
 import { SlackSpendRepository } from "../../packages/platform/src/slack/spend.js";
+import { bootstrapSlackDatabase } from "../../packages/platform/src/slack/database.js";
+import { SlackRepository } from "../../packages/platform/src/slack/repository.js";
 
 const url = process.env.MATRIX_TEST_POSTGRES_URL;
 const routes = { dm: true, bound: true, unbound: false, rabbit: false };
@@ -40,16 +42,59 @@ describe.skipIf(!url)("messaging v2 Slack races on PostgreSQL", () => {
     const base = { appId: "A1", teamId: "T1", userId: "U1", channelId: "D1", kind: "direct_message" as const, text: "hi" };
     const outcomes = await Promise.all(Array.from({ length: 12 }, (_, i) => store.hold({ ...base, eventId: `EvR${i}`, ts: `${i + 1}.0` })));
     expect(outcomes.filter((o) => o === "held")).toHaveLength(3);
-    const taken = await Promise.all([store.take("A1", "T1", "U1"), store.take("A1", "T1", "U1")]);
-    // Each held message goes to exactly one taker.
-    expect(taken.flat()).toHaveLength(3);
   });
 
-  it("admits only one of two concurrent requests at $19.50 with a $2 ceiling", async () => {
+  it("leases each held message to exactly one of eight racing replay workers and deletes nothing up front (codex P0-3)", async () => {
+    const store = new SlackReplayStore(db, loadMessagingPayloadKeys({}, Buffer.alloc(32, 7).toString("base64")));
+    const base = { appId: "A1", teamId: "T1", userId: "U1", channelId: "D1", kind: "direct_message" as const, text: "hi" };
+    for (let i = 0; i < 3; i++) await store.hold({ ...base, eventId: `EvL${i}`, ts: `${i + 1}.0` });
+    const claimed = (await Promise.all(Array.from({ length: 8 }, () => store.claim("A1", "T1", "U1")))).flat();
+    expect(claimed.map((message) => message.event.eventId).sort()).toEqual(["EvL0", "EvL1", "EvL2"]);
+    // A crash here loses nothing: every row is still stored.
+    expect(await db.selectFrom("slack_pending_replays").select("event_id").execute()).toHaveLength(3);
+    // Racing settlements: each row is deleted once; a released row goes back to exactly one next worker.
+    const [done, back, ...rest] = claimed;
+    expect((await Promise.all([store.complete(done!), store.complete(done!)])).sort()).toEqual([false, true]);
+    await store.release(back!);
+    const again = (await Promise.all(Array.from({ length: 8 }, () => store.claim("A1", "T1", "U1")))).flat();
+    expect(again.map((message) => message.event.eventId)).toEqual([back!.event.eventId]);
+    expect(rest).toHaveLength(1);
+    expect(await db.selectFrom("slack_pending_replays").select("event_id").execute()).toHaveLength(2);
+  });
+
+  // Codex P1-11. Faults: two admins at the same channel revision both writing grants, or both binding a project.
+  it("lets exactly one of two concurrent grant or binding writers win a revision", async () => {
+    await bootstrapSlackDatabase(db as never);
+    const slack = new SlackRepository(db as never);
+    await slack.saveInstallation({ appId: "A1", teamId: "T1", organizationId: "org_1", installedBy: "user_admin", botUserId: "UBOT", encryptedBotToken: "sealed" });
+    const generation = (await slack.getInstallation("A1", "T1"))!.generation;
+    const repo = new SlackRouteSettingsRepository(db);
+    const grants = await Promise.all(["hubspot", "linear", "notion", "jira"].map((grantId) =>
+      repo.setGrant("A1", "T1", "C1", grantId, "read", "user_admin", { baseRevision: 0, generation })));
+    expect(grants.map((result) => result.status).sort()).toEqual(["conflict", "conflict", "conflict", "ok"]);
+    expect((await repo.channelRoutes("A1", "T1", ["C1"])).grants.get("C1")).toHaveLength(1);
+    const mixed = await Promise.all([repo.removeGrant("A1", "T1", "C1", "hubspot", "user_admin", { baseRevision: 1, generation }),
+      repo.setGrant("A1", "T1", "C1", "github", "write", "user_admin", { baseRevision: 1, generation }),
+      repo.setChannelRoute("A1", "T1", "C1", { route: "org_agent", baseRevision: 1 }, "user_admin", generation)]);
+    expect(mixed.map((result) => typeof result === "string" ? result : result.status).sort()).toEqual(["conflict", "conflict", "ok"]);
+    expect((await repo.channelRoute("A1", "T1", "C1"))?.revision).toBe(2);
+
+    const binding = { appId: "A1", teamId: "T1", channelId: "C2", organizationId: "org_1", approvedOutput: true, configuredBy: "user_admin" };
+    const bound = await Promise.all([slack.saveChannelBinding({ ...binding, scopeId: "10000000-0000-4000-8000-000000000001" }, { baseRevision: 0 }),
+      slack.saveChannelBinding({ ...binding, scopeId: "20000000-0000-4000-8000-000000000002" }, { baseRevision: 0 })]);
+    expect(bound.map((result) => result.status).sort()).toEqual(["conflict", "ok"]);
+    const rebound = await Promise.all([slack.saveChannelBinding({ ...binding, scopeId: "30000000-0000-4000-8000-000000000003" }, { baseRevision: 1 }),
+      slack.saveChannelBinding({ ...binding, scopeId: "40000000-0000-4000-8000-000000000004" }, { baseRevision: 1 })]);
+    expect(rebound.map((result) => result.status).sort()).toEqual(["conflict", "ok"]);
+    expect((await repo.channelRoute("A1", "T1", "C2"))?.revision).toBe(2);
+  });
+
+  it("admits only one of two concurrent requests at $17 with a $2 ceiling and a $20 cap", async () => {
     const spend = new SlackSpendRepository(db as never);
     const base = { appId: "A1", teamId: "T1", orgId: "org_1", actorId: "user_theo" };
     await spend.reserve({ ...base, eventId: "EvSeed" });
-    await spend.settle({ appId: "A1", teamId: "T1", eventId: "EvSeed" }, 19_500_000);
+    // spent + reserved + ceiling must fit the cap: $17 + $2 fits once, a second $2 would reach $21.
+    await spend.settle({ appId: "A1", teamId: "T1", eventId: "EvSeed" }, 17_000_000);
     const outcomes = await Promise.all([spend.reserve({ ...base, eventId: "EvA" }), spend.reserve({ ...base, eventId: "EvB" })]);
     expect(outcomes.map((o) => o.status).sort()).toEqual(["at_cap", "reserved"]);
   });

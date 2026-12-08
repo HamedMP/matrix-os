@@ -17,6 +17,7 @@ import { SlackRouteSettingsRepository, type SlackMessagingV2Database } from "../
 import { loadMessagingPayloadKeys, SlackReplayStore } from "../../packages/platform/src/slack/replay.js";
 import { createMessagingFeatureGate } from "../../packages/platform/src/messaging-rabbit/feature-gate.js";
 import type { SlackProgressDatabase } from "../../packages/platform/src/slack/progress-routes.js";
+import { createSlackInteractionRoutes } from "../../packages/platform/src/slack/interaction-routes.js";
 import { SLACK_PROMPT_COPY } from "@matrix-os/contracts";
 
 let clock = new Date("2026-09-30T10:00:00Z");
@@ -63,17 +64,29 @@ afterEach(async () => { await app.shutdownSlack(); await db.destroy(); });
 const progress = (body: object) => app.request("/internal/slack/progress", { method: "POST", headers: { "content-type": "application/json" },
   body: JSON.stringify({ teamId: "T123", eventId: "Ev1", ...body }) });
 const items = (done: boolean) => [{ label: "Read your request", done: true }, { label: "Working on it", done }];
-function click(user: string, actionId: string) {
+function click(user: string, actionId: string, target: { request: typeof app.request } = app) {
   const body = new URLSearchParams({ payload: JSON.stringify({ type: "block_actions", api_app_id: "A123", team: { id: "T123" }, user: { id: user },
     channel: { id: "D123" }, actions: [{ action_id: actionId }] }) }).toString();
   const timestamp = String(Math.floor(clock.getTime() / 1000));
-  return app.request("/webhooks/slack/interactions", { method: "POST", body, headers: { "content-type": "application/x-www-form-urlencoded",
+  return target.request("/webhooks/slack/interactions", { method: "POST", body, headers: { "content-type": "application/x-www-form-urlencoded",
     "x-slack-request-timestamp": timestamp, "x-slack-signature": `v0=${createHmac("sha256", config.signingSecret).update(`v0:${timestamp}:${body}`).digest("hex")}` } });
 }
-async function postPrompt(): Promise<string> {
-  expect((await progress({ items: items(false), prompt })).status).toBe(200);
-  const call = api.postMessage.mock.calls.find((args) => args[0].blocks);
-  return call![0].blocks[1].elements[0].action_id as string;
+async function postPrompt(approvalId = prompt.approvalId): Promise<string> {
+  expect((await progress({ items: items(false), prompt: { ...prompt, approvalId } })).status).toBe(200);
+  const calls = api.postMessage.mock.calls.filter((args) => args[0].blocks);
+  return calls.at(-1)![0].blocks[1].elements[0].action_id as string;
+}
+/** A second platform process on the same database: what runs after a restart, or beside a busy instance. */
+function worker(extra: { relayCapacity?: number } = {}) {
+  return createSlackInteractionRoutes({ config, repository: repo, api, resolveActor: async () => null, now: () => clock,
+    resolveDestination: async () => ({ ownerId: "user_employee", runtimeId: "runtime_1" }), requireOrgAdmin: async () => false, isCurrentMember: async () => true,
+    authorizeChannelBinding: async () => true, authenticateRuntime: async () => ({ ownerId: "user_employee" }), authorizeReply: async () => true, dispatch: vi.fn(),
+    db: db as unknown as Kysely<SlackProgressDatabase>, relayDecision: relay, gate: createMessagingFeatureGate({ env: { MATRIX_FLAGS: "all" } }), ...extra });
+}
+const prompts = () => sql<{ approval_id: string; state: string; decision: string | null }>`SELECT approval_id, state, decision FROM slack_interaction_prompts ORDER BY approval_id`.execute(db).then((result) => result.rows);
+async function linkAs(actorId: string, hash: string) {
+  await repo.createChallenge({ hash: hash.repeat(64), appId: "A123", teamId: "T123", slackUserId: "U123" });
+  await repo.completeLink({ hash: hash.repeat(64), actorId, organizationId: "org_1" });
 }
 
 describe("Slack progress checklist (R-S4)", () => {
@@ -165,6 +178,116 @@ describe("Requester-only approvals (R-S5, R-X3)", () => {
     await app.shutdownSlack();
     expect(relay).toHaveBeenCalledTimes(2);
     expect(api.updateMessage).toHaveBeenLastCalledWith(expect.objectContaining({ text: SLACK_PROMPT_COPY.approved }));
+  });
+
+  // Codex P0-4. Fault: an old button authorizing an action after the requester disconnected Slack.
+  it("does not relay a click after the requester unlinked, and works again once they relink", async () => {
+    const actionId = await postPrompt();
+    await repo.removeLink("A123", "T123", "user_employee");
+    expect((await click("U123", actionId)).status).toBe(200);
+    await vi.waitFor(() => expect(api.postEphemeral).toHaveBeenCalledWith(expect.objectContaining({ userId: "U123", text: SLACK_PROMPT_COPY.denied })));
+    expect(relay).not.toHaveBeenCalled();
+    await vi.waitFor(async () => expect(await prompts()).toEqual([{ approval_id: "approval_1", state: "pending", decision: null }]));
+    await linkAs("user_employee", "e");
+    relay.mockResolvedValue("applied");
+    await click("U123", actionId);
+    await vi.waitFor(async () => expect(await prompts()).toEqual([{ approval_id: "approval_1", state: "decided", decision: "approve" }]));
+    expect(relay).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not relay when the Slack user is now linked to a different Matrix account", async () => {
+    const actionId = await postPrompt();
+    await repo.removeLink("A123", "T123", "user_employee");
+    await linkAs("user_other", "e");
+    await click("U123", actionId);
+    await vi.waitFor(() => expect(api.postEphemeral).toHaveBeenCalledWith(expect.objectContaining({ userId: "U123", text: SLACK_PROMPT_COPY.denied })));
+    expect(relay).not.toHaveBeenCalled();
+  });
+
+  // Codex P1-4. Fault: a decision acknowledged with 200 and then lost when the process restarts.
+  it("relays a claimed decision after a restart, exactly once", async () => {
+    const actionId = await postPrompt();
+    let finish!: (value: "applied") => void;
+    relay.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    expect((await click("U123", actionId)).status).toBe(200);
+    await vi.waitFor(() => expect(relay).toHaveBeenCalledTimes(1));
+    // The first process never settles. After the lease, a recovering process relays the stored decision.
+    clock = new Date(clock.getTime() + 31_000);
+    relay.mockResolvedValue("applied");
+    const restarted = worker();
+    await restarted.recoverInteractions();
+    expect(relay).toHaveBeenCalledTimes(2);
+    expect(relay.mock.calls[1]![0]).toMatchObject({ approvalId: "approval_1", decision: "approve", ownerId: "user_employee" });
+    expect(await prompts()).toEqual([{ approval_id: "approval_1", state: "decided", decision: "approve" }]);
+    expect(api.updateMessage).toHaveBeenLastCalledWith(expect.objectContaining({ text: SLACK_PROMPT_COPY.approved }));
+    await restarted.recoverInteractions();
+    expect(relay).toHaveBeenCalledTimes(2);
+    finish("applied");
+    await restarted.shutdown();
+  });
+
+  // Codex P1-4. Fault: an expired relay releasing or settling the claim a newer click now holds.
+  it("does not let an expired relay settle a newer claim", async () => {
+    const actionId = await postPrompt();
+    let failFirst!: (error: Error) => void;
+    let finishSecond!: (value: "applied") => void;
+    relay.mockImplementationOnce(() => new Promise((_, reject) => { failFirst = reject; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { finishSecond = resolve; }));
+    await click("U123", actionId);
+    await vi.waitFor(() => expect(relay).toHaveBeenCalledTimes(1));
+    clock = new Date(clock.getTime() + 31_000);
+    await click("U123", actionId.replace("mx:approve:", "mx:decline:"));
+    await vi.waitFor(() => expect(relay).toHaveBeenCalledTimes(2));
+    const edits = api.updateMessage.mock.calls.length;
+    failFirst(new Error("late failure"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(await prompts()).toEqual([{ approval_id: "approval_1", state: "deciding", decision: "decline" }]);
+    expect(api.updateMessage.mock.calls.length).toBe(edits);
+    finishSecond("applied");
+    await app.shutdownSlack();
+    expect(await prompts()).toEqual([{ approval_id: "approval_1", state: "decided", decision: "decline" }]);
+    expect(api.updateMessage).toHaveBeenLastCalledWith(expect.objectContaining({ text: SLACK_PROMPT_COPY.declined }));
+  });
+
+  // Codex P1-4. Fault: a click that is claimed and answered 200 while every in-memory relay slot is busy.
+  it("keeps a claimed decision when no relay slot is free and relays it from recovery", async () => {
+    const first = await postPrompt("approval_1");
+    const second = await postPrompt("approval_2");
+    const busy = worker({ relayCapacity: 1 });
+    let finish!: (value: "applied") => void;
+    relay.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    expect((await click("U123", first, busy)).status).toBe(200);
+    await vi.waitFor(() => expect(relay).toHaveBeenCalledTimes(1));
+    expect((await click("U123", second, busy)).status).toBe(200);
+    expect(await prompts()).toEqual([{ approval_id: "approval_1", state: "deciding", decision: "approve" }, { approval_id: "approval_2", state: "deciding", decision: "approve" }]);
+    expect(relay).toHaveBeenCalledTimes(1);
+    clock = new Date(clock.getTime() + 31_000);
+    relay.mockResolvedValue("applied");
+    await worker().recoverInteractions();
+    expect(relay.mock.calls.map((args) => args[0].approvalId).sort()).toEqual(["approval_1", "approval_1", "approval_2"]);
+    expect((await prompts()).map((row) => row.state)).toEqual(["decided", "decided"]);
+    finish("applied");
+    await busy.shutdown();
+  });
+
+  it("restores working buttons when a recovered relay fails", async () => {
+    const actionId = await postPrompt();
+    relay.mockImplementationOnce(() => new Promise(() => undefined));
+    await click("U123", actionId, worker());
+    await vi.waitFor(() => expect(relay).toHaveBeenCalledTimes(1));
+    clock = new Date(clock.getTime() + 31_000);
+    relay.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce("applied");
+    await worker().recoverInteractions();
+    expect(await prompts()).toEqual([{ approval_id: "approval_1", state: "pending", decision: null }]);
+    // Only the token's hash is stored, so the restored buttons carry a new token; the old one is dead.
+    const restored = api.updateMessage.mock.calls.at(-1)![0];
+    expect(restored.text).toBe(SLACK_PROMPT_COPY.relayFailed);
+    const fresh = restored.blocks[1].elements[0].action_id as string;
+    expect(fresh).not.toBe(actionId);
+    await click("U123", actionId);
+    await click("U123", fresh);
+    await vi.waitFor(async () => expect(await prompts()).toEqual([{ approval_id: "approval_1", state: "decided", decision: "approve" }]));
+    expect(relay).toHaveBeenCalledTimes(3);
   });
 
   it("rejects an unsigned click", async () => {
