@@ -6,7 +6,7 @@
 # Usage: scripts/formal/check-models.sh [specs/<dir> ...]   (default: all specs)
 # FORMAL_ALLOW_EMPTY=1 prints SKIP instead of failing when no model file is found at all.
 # A .tla with no <name>.cfg / <name>-*.cfg fails, unless its first line is
-# "\\* check-models: helper" (a module only EXTENDed by other models).
+# "\* check-models: helper" (a module only EXTENDed by other models; text before ---- MODULE is ignored by TLA+).
 # Needs Java 17+. Jars are downloaded once, pinned by sha256, into ~/.cache/matrix-os-tla.
 set -euo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
