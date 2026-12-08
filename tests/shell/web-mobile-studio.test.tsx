@@ -3,7 +3,7 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../shell/src/components/terminal/TerminalApp.js", () => ({
@@ -182,5 +182,91 @@ describe("Web Push opt-in (83.10, 83.11)", () => {
     render(<WebPushSettingsRow />);
     expect(screen.getByTestId("web-push-settings-row")).toHaveTextContent("Allow notifications for app.matrix-os.com");
     expect(screen.queryByRole("button", { name: "Turn on" })).toBeNull();
+  });
+});
+
+describe("Web Mobile honesty and reach (Greptile #4134)", () => {
+  beforeEach(() => {
+    mockFlag = true;
+    useMobileShellStore.setState({ tab: "studio", selection: "all", filter: "all", openSession: null, openItem: null, classic: false });
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  const twoComputers = () => json({ items: [
+    { handle: "alice", runtimeSlot: "primary", label: "Main Computer", availability: "available", kind: "customer", gatewayPath: "/vm/alice", capabilities: [] },
+    { handle: "alice", runtimeSlot: "mac", label: "This Mac", availability: "unavailable", kind: "owned", gatewayPath: "/vm/alice?runtime=mac", capabilities: [] },
+  ], hasMore: false, limit: 20, selectedSlot: "primary" });
+
+  it("never says All caught up while an unavailable computer was not checked", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(routes({
+      "/api/auth/computers": twoComputers,
+      "/api/agents/inbox": () => json({ nextCursor: null, counts: {}, items: [] }),
+    }));
+    renderSwitch();
+    await screen.findByText("fix-ci · claude");
+    fireEvent.click(screen.getByRole("tab", { name: "Inbox" }));
+    expect(await screen.findByTestId("web-inbox-cant-confirm")).toBeInTheDocument();
+    expect(screen.queryByTestId("web-inbox-caught-up")).toBeNull();
+  });
+
+  it("keeps a shared link's target by opening the classic launcher", () => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MobileShellSwitch launchAppPath="apps/notes" sharedTerminalScopeId={null} onOpenCommandPalette={() => undefined} cacheScope={undefined as never} />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId("classic-mobile-shell")).toBeInTheDocument();
+  });
+
+  it("offers the session for an inbox item that is not an approval", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(routes({
+      "/api/auth/computers": () => json({}, 500),
+      "/api/agents/inbox": () => json({ nextCursor: null, counts: {}, items: [{
+        id: "33333333-3333-4333-8333-333333333333", source: "agent", sourceRef: "x", kind: "question", state: "open", revision: 1,
+        title: "Which branch?", preview: "main or dev?", harness: "codex", computerId: null,
+        target: { kind: "tab", workspaceId: "tws_1", tabId: "tt_1" },
+        actions: [], suggestedReplies: [], readAt: null, readDevice: null, snoozedUntil: null,
+        createdAt: new Date(NOW - 60_000).toISOString(), updatedAt: new Date(NOW).toISOString(), seq: 1,
+      }] }),
+    }));
+    renderSwitch();
+    await screen.findByText("fix-ci · claude");
+    fireEvent.click(screen.getByRole("tab", { name: /^Inbox/ }));
+    const row = await screen.findByTestId(/web-inbox-row-/);
+    fireEvent.click(within(row).getAllByRole("button")[0]!);
+    fireEvent.click(await screen.findByRole("button", { name: "Open the session" }));
+    expect(await screen.findByTestId("terminal-app")).toHaveTextContent("tws_1:tt_1");
+  });
+
+  it("pages past the first 50 sessions of a computer", async () => {
+    const tabs = Array.from({ length: 60 }, (_, i) => ({ id: `t${i}`, name: `tab-${i}`, status: "idle", revision: 1 }));
+    vi.spyOn(globalThis, "fetch").mockImplementation(routes({ "/api/terminal/workspaces": () => json({ workspaces: [{ id: "tws_1", projectId: "p", tabs }] }) }));
+    renderSwitch();
+    const more = await screen.findByRole("button", { name: "Show 10 more" });
+    expect(screen.queryByText("tab-59")).toBeNull();
+    fireEvent.click(more);
+    expect(screen.getByText("tab-59")).toBeInTheDocument();
+  });
+});
+
+describe("Web Mobile stale summaries (Greptile #4134)", () => {
+  afterEach(() => cleanup());
+  it("keeps an offline computer's last rows but says it is offline and how old they are", async () => {
+    const { StudioTab } = await import("../../shell/src/components/mobile/studio/StudioTab");
+    const computer = { id: "alice:primary", handle: "alice", slot: "primary", label: "Main Computer", kind: "customer", availability: "available", baseUrl: "https://x" } as const;
+    const data = {
+      computers: [computer], thisComputerOnly: false,
+      states: { [computer.id]: { kind: "ok", summary: { computerId: computer.id, running: 1, needsYou: 0, asOf: NOW - 120_000, sessions: [{ id: "w:t", computerId: computer.id, kind: "terminal", name: "build", status: "working", revision: 1 }] } } },
+      totals: { running: 1, needsYou: 0, known: 1 },
+      inbox: { needsYou: [], earlier: [], answered: 1, unreachable: [], unsupported: [], partial: [] },
+      connection: { [computer.id]: "offline" }, updatedAt: { [computer.id]: NOW - 120_000 },
+      loading: false, failed: false, refresh: async () => undefined,
+    };
+    render(<StudioTab data={data as never} now={NOW} onOpen={() => undefined} />);
+    expect(screen.getByText("build")).toBeInTheDocument();
+    expect(screen.getByText("Offline · last updated 2m ago")).toBeInTheDocument();
   });
 });
