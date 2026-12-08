@@ -41,6 +41,7 @@ import { ProjectLanding } from "../project/ProjectLanding";
 import ProjectChatsView from "../project/ProjectChatsView";
 import ProjectsIndex from "../project/ProjectsIndex";
 import { WorkRail } from "./WorkRail";
+import { useDesktopRowFork } from "../chat/use-desktop-row-fork";
 import { WorkArchiveProvider, WorkArchiveOutlet, useWorkArchiveNavigation } from "./WorkSurfaceRuntime";
 import { WorkFilesInspector } from "./WorkFilesInspector";
 import { BotHeaderBindingContext, BotHeaderContext, useSurfaceChromeHost } from "../desktop-shell/SurfaceChrome";
@@ -699,9 +700,10 @@ function WorkTabContent({
     useTabs.getState().openTab({ kind: "work", title: "Chat", workRoute: "chat", chatId, chatView: "conversation", closable: false });
   }, [archiveNavigation, layout, showChat]);
   const navigationVisible = layout === "narrow" ? narrowPane === "rail" : navigationOpen;
+  const rowFork = useDesktopRowFork(hostedRuntime ? null : api, (record) => selectRailChat(record));
   const navigationRail = useMemo(() => (
     <WorkRail
-      client={client}
+      client={client} rowFork={rowFork}
       eventSource={eventSource ?? undefined}
       projects={projects}
       active={active}
@@ -726,7 +728,7 @@ function WorkTabContent({
       onStartAgentChat={openAgentDraft}
       onOpenBotChat={openBotChat}
     />
-  ), [active, visible, navigationVisible, applyRenamedChat, client, collapseRail, eventSource, handleRailChatDeleted, hostedChrome, initialChatId, openAgentDraft, openBotChat, openCreateProject, openGlobalDraft, openProjectDraft, projectSlug, projects, route, selectProject, selectRailChat, layout, showChat]);
+  ), [active, visible, navigationVisible, applyRenamedChat, client, collapseRail, eventSource, handleRailChatDeleted, hostedChrome, initialChatId, openAgentDraft, openBotChat, openCreateProject, openGlobalDraft, openProjectDraft, projectSlug, projects, route, rowFork, selectProject, selectRailChat, layout, showChat]);
   const chromeTitle = useMemo(() => initialChatId && initialChatId !== draftTerminalLaunch?.chatId
     ? <WorkChatTitle title={activeChatTitle} shared={Boolean(sharedScopeId)} editing={editingChatTitle}
         renaming={renamingChatTitle} onCommit={(title) => { void renameActiveChat(title); }}

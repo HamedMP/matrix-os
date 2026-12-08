@@ -159,7 +159,8 @@ export function SharedChatComposer({
   onReferenceTokensChange?: (tokens: ComposerReferenceToken[]) => void;
   onAgentMention?: (resource: CanonicalChatResourceReference, text: string, insertLegacy: () => void) => boolean;
   mentionActions?: readonly ComposerMentionAction[];
-  onSubmit: (submission: SharedChatComposerSubmission) => void;
+  /** May return the submission's promise; Plan approval waits for it before switching to Act mode. */
+  onSubmit: (submission: SharedChatComposerSubmission) => void | Promise<unknown>;
   onAbort?: () => void;
   busy: boolean;
   submitWhileBusy?: boolean;

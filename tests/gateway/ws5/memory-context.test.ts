@@ -17,10 +17,16 @@ it("puts pinned memories first, caps the items and text, and records where they 
   for (let i = 0; i < 30; i++) await memory.remember(h.owner(), { content: `Fact number ${i}`, kind: "fact", source, state: "active" });
   const pinned = await memory.remember(h.owner(), { content: "Always answer in English", kind: "instruction", source, state: "active", pinned: true });
   await sql`UPDATE memory_items SET updated_at = now() - interval '1 day' WHERE id = ${pinned.item.id}`.execute(h.fixture.db);
-  const context = await createChatMemoryContextSource(h.fixture.db as never, on).forChat(h.owner(), { chatId: "chat_ctx", shared: false });
+  await h.chats.create(h.owner(), { id: "chat_ctx", clientRequestId: "req_ctx_chat", title: "Context" });
+  const observe = { addOutboxObserver: (o: Parameters<typeof h.chats.addOutboxObserver>[0]) => h.chats.addOutboxObserver(o) };
+  const context = await createChatMemoryContextSource(h.fixture.db as never, on, observe).forChat(h.owner(), { chatId: "chat_ctx", shared: false });
   expect(context!.items[0]).toEqual({ content: "Always answer in English", kind: "instruction", pinned: true });
   expect(context!.items).toHaveLength(MEMORY_CONTEXT_MAX_ITEMS);
   expect(context!.truncated).toBe(true);
+  // Fault: a turn the server then rejects still counts as using these memories.
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(await memory.usages(h.owner(), pinned.item.id)).toEqual([]);
+  await h.chats.appendOutboxEvent(h.owner(), "chat_ctx", 1, "turn.accepted", {});
   await expect.poll(async () => (await memory.usages(h.owner(), pinned.item.id)).map((usage) => usage.consumerId)).toEqual(["chat_ctx"]);
 });
 
@@ -33,6 +39,14 @@ it("keeps private memories out of shared chats, project memories in their projec
   expect(await read({ chatId: "chat_a", projectId: "matrix-os", shared: false })).toEqual(["Deploys with fly", "Salary is private"]);
   expect(await read({ chatId: "chat_a", shared: true })).toBeUndefined();
   expect(await read({ chatId: "chat_a", shared: false }, {})).toBeUndefined();
+});
+
+// Fault: newer memories from other projects crowd every eligible memory out of the run context.
+it("filters scope before the limit", async () => {
+  await memory.remember(h.owner(), { content: "Matrix uses pnpm", kind: "fact", scope: "project", scopeRef: "matrix-os", source, state: "active" });
+  for (let i = 0; i < 110; i++) await memory.remember(h.owner(), { content: `Other ${i}`, kind: "fact", scope: "project", scopeRef: "other", source, state: "active" });
+  const context = await createChatMemoryContextSource(h.fixture.db as never, on).forChat(h.owner(), { chatId: "chat_a", projectId: "matrix-os", shared: false });
+  expect(context?.items.map((item) => item.content)).toEqual(["Matrix uses pnpm"]);
 });
 
 // Fault: memories reach the model as instructions, or not at all.

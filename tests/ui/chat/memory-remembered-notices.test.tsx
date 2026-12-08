@@ -39,3 +39,16 @@ it("renders nothing without a chat or when nothing was learned", async () => {
   await new Promise((resolve) => setTimeout(resolve, 50));
   expect(container.innerHTML).toBe("");
 });
+
+// Fault (Electron): the notices remount under each new last message and dismissed cards come back.
+it("keeps a host-held dismissal across a remount", async () => {
+  await memory.remember(h.owner(), { content: "Prefers short answers", kind: "preference", source: fromChat("chat_held"), state: "active" });
+  const held: string[] = [];
+  const first = render(<MemoryRememberedNotices client={createMemoryClient(h.request)} chatId="chat_held" refreshKey={1} dismissed={held} onDismiss={(id) => held.push(id)} />);
+  fireEvent.click(await screen.findByLabelText("Dismiss"));
+  expect(held).toHaveLength(1);
+  first.unmount();
+  const { container } = render(<MemoryRememberedNotices client={createMemoryClient(h.request)} chatId="chat_held" refreshKey={2} dismissed={[...held]} />);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(container.textContent).not.toContain("Prefers short answers");
+});

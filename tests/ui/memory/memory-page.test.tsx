@@ -379,3 +379,18 @@ it("keeps the newest draft when an older conflict lookup returns last", async ()
   await waitFor(() => expect(screen.queryByText("Changed elsewhere")).toBeNull());
   expect((await memory.get(h.owner(), item.id)).content).toBe("Works from Gothenburg");
 });
+
+// Fault: a brief failure leaves the suggestions section unavailable until the page remounts.
+it("retries suggestions after a failed load", async () => {
+  await memory.remember(h.owner(), { content: "Might prefer dark mode", kind: "preference", source, state: "suggested" });
+  const real = client();
+  let failList = true;
+  const flaky = { ...real, list: async (...args: Parameters<typeof real.list>) => {
+    if (args[0]?.state === "suggested" && failList) { failList = false; throw Object.assign(new Error("offline"), { name: "TypeError" }); }
+    return real.list(...args);
+  } };
+  render(<MemoryPage client={flaky} />);
+  fireEvent.click(await screen.findByText("Retry"));
+  expect(await screen.findByText("Might prefer dark mode")).toBeTruthy();
+  expect(screen.queryByText("Retry")).toBeNull();
+});
