@@ -7,6 +7,8 @@ import {
 import { GrowthPlatformError, type GrowthPlatformClient } from '../../../packages/gateway/src/growth/platform-client.js';
 import { createTestPGlite } from '../../helpers/pglite-test-helper.js';
 import { createRealCollaborationTestDatabase } from '../collaboration-test-support.js';
+import { createScopedPlatformDbs, freeTierPostgresUrl } from '../../platform/free-tier-postgres-helper.js';
+import { listOwnerMilestones, recordMilestone } from '../../../packages/platform/src/growth/milestone-repository.js';
 
 /**
  * Gateway milestone outbox (spec 2793 §6, §10, §11) on a real owner database.
@@ -127,6 +129,51 @@ describe('milestone outbox', () => {
     expect(rows.some((row) => row.run_ref === 'confirmed_activation')).toBe(true);
     await outbox.close();
   });
+});
+
+it.skipIf(!freeTierPostgresUrl)('delivers both UTC days for a reused active-day run reference', async () => {
+  const gateway = await createRealCollaborationTestDatabase();
+  const platformDb = await createScopedPlatformDbs('growth_outbox_days', 1);
+  const [db] = platformDb.pools;
+  const clerkUserId = 'user_multiday';
+  const before = new Date('2026-12-08T23:59:59Z');
+  const after = new Date('2026-12-09T00:00:01Z');
+  try {
+    await bootstrapGrowthMilestones(gateway.db);
+    const first = createMilestoneOutbox({ db: gateway.db, platform: undefined, now: () => before });
+    const activity = { milestone: 'active_day', runRef: 'same-turn', occurredAt: before.toISOString() } as const;
+    await first.enqueue(activity);
+    await first.close();
+    // Recreate the legacy key with an existing pending row, as on a gateway upgrade.
+    await sql`ALTER TABLE growth_milestone_outbox DROP CONSTRAINT growth_milestone_outbox_pkey,
+      DROP COLUMN dedupe_day, ADD PRIMARY KEY (milestone, run_ref)`.execute(gateway.db);
+    await bootstrapGrowthMilestones(gateway.db);
+    const next = createMilestoneOutbox({ db: gateway.db, platform: undefined, now: () => after });
+    await next.enqueue({ ...activity, occurredAt: after.toISOString() });
+    await next.enqueue({ ...activity, occurredAt: after.toISOString() });
+    expect(await next.list()).toMatchObject({ pending: 2 });
+    await next.close();
+    const observed = vi.fn(async (report: MilestoneReport) => {
+      const reportedAt = new Date(report.occurredAt);
+      const result = await recordMilestone(db!, { ...report, clerkUserId, at: reportedAt, reportedAt });
+      return { ...result, milestone: report.milestone };
+    });
+    const resumed = createMilestoneOutbox({ db: gateway.db, now: () => after, platform: {
+      reportMilestone: observed,
+    } });
+    try {
+      const delivered = await resumed.flush();
+      expect(observed.mock.calls.map(([report]) => report.occurredAt)).toEqual([before.toISOString(), after.toISOString()]);
+      expect(delivered).toBe(2);
+      expect(await resumed.list()).toMatchObject({ pending: 0 });
+      expect(await listOwnerMilestones(db!, clerkUserId)).toMatchObject([{ milestone: 'active_day', count: 2 }]);
+    } finally {
+      await resumed.close();
+    }
+  } finally {
+    await platformDb.close();
+    await gateway.destroy();
+  }
 });
 
 it.skipIf(!process.env.MATRIX_TEST_POSTGRES_URL)('evicts abandoned completions before dropping fresh activity', async () => {
