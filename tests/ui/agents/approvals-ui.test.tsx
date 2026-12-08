@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment gateway-renderer
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
