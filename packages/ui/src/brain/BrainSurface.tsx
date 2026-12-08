@@ -1,10 +1,12 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 import { BRAIN_VAULT_FOLDERS } from "@matrix-os/contracts/brain";
 import type { BrainClient } from "./brain-client.js";
 import { BrainStore, useBrainState, type BrainState } from "./brain-store.js";
 import { BrainSidebar } from "./BrainSidebar.js";
 import { EmptyVault } from "./EmptyVault.js";
 import { NoteEditor } from "./NoteEditor.js";
+import { BacklinksPane } from "./BacklinksPane.js";
+import { SearchView } from "./SearchView.js";
 import { useDelayedFlag } from "./use-delayed-flag.js";
 import "./brain.css";
 
@@ -72,19 +74,27 @@ function BrainMainPane({ store, state, nowMs, creating, onNewNote }: {
   store: BrainStore; state: BrainState; nowMs: number; creating: boolean; onNewNote(): void;
 }) {
   const showSkeleton = useDelayedFlag(state.noteLoading);
+  if (state.view === "search") {
+    return <SearchView client={store.client} nowMs={nowMs} onOpenNote={(path) => void store.openNote(path)} />;
+  }
   if (state.status?.noteCount === 0 && !state.openPath) return <EmptyVault busy={creating} onStartWriting={onNewNote} />;
   const note = state.note;
   if (note && state.openPath) {
     return (
-      <NoteEditor
-        path={note.path} draft={state.draft} updatedAt={state.savedAt ?? note.updatedAt}
-        save={state.save} saveError={state.saveError} conflict={state.conflict} nowMs={nowMs}
-        onChange={(text) => store.setDraft(text)}
-        onSaveNow={() => void store.flush()}
-        onKeepMine={() => void store.keepMine()}
-        onUseTheirs={() => store.useTheirs()}
-        onDelete={() => void store.deleteNote(note.path)}
-      />
+      <div className="mxb-main__split">
+        <NoteEditor
+          path={note.path} draft={state.draft} updatedAt={state.savedAt ?? note.updatedAt}
+          save={state.save} saveError={state.saveError} conflict={state.conflict} nowMs={nowMs}
+          onChange={(text) => store.setDraft(text)}
+          onSaveNow={() => void store.flush()}
+          onKeepMine={() => void store.keepMine()}
+          onUseTheirs={() => store.useTheirs()}
+          onDelete={() => void store.deleteNote(note.path)}
+          onRename={(name) => void store.renameNote(name)}
+        />
+        <BacklinksPane key={note.path} client={store.client} path={note.path} changeSeq={state.changeSeq}
+          onOpenNote={(path) => void store.openNote(path)} />
+      </div>
     );
   }
   if (state.noteLoading) return <div aria-busy="true" className="mxb-main__fill">{showSkeleton && <div className="mxb-skeleton" />}</div>;
@@ -103,6 +113,12 @@ function BrainToasts({ store, state }: { store: BrainStore; state: BrainState })
         <div className="mxb-toast">
           <span>Moved “{state.pendingDelete.path.replace(/\.md$/i, "")}” to Trash</span>
           <button type="button" className="mxb-toast__action" onClick={() => void store.undoDelete()}>Undo</button>
+        </div>
+      )}
+      {state.notice && (
+        <div className="mxb-toast" role="status">
+          <span>{state.notice}</span>
+          <button type="button" className="mxb-toast__action" onClick={() => store.dismissNotice()}>OK</button>
         </div>
       )}
       {state.actionError && (
@@ -131,8 +147,19 @@ export function BrainSurfaceView({ store, computerName }: { store: BrainStore; c
   if (state.statusLoading || !state.available || (state.statusError && !state.status)) {
     return <BrainGate state={state} name={name} onRetry={() => void store.start()} />;
   }
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement;
+    const typing = target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable;
+    const findShortcut = (event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === "f";
+    if (findShortcut || (event.key === "/" && !typing && !event.metaKey && !event.ctrlKey)) {
+      event.preventDefault();
+      store.showSearch();
+    } else if (event.key === "Escape" && state.view === "search") {
+      store.showNotes();
+    }
+  };
   return (
-    <div className="mxb-root">
+    <div className="mxb-root" onKeyDown={onKeyDown}>
       <header className="mxb-header">
         <span className="mxb-header__title">Brain</span>
         <span className="mxb-header__where">~/brain on {name}</span>
@@ -142,6 +169,7 @@ export function BrainSurfaceView({ store, computerName }: { store: BrainStore; c
           folders={state.folders} expanded={state.expanded} selectedPath={state.openPath}
           computerName={name} noteCount={state.status?.noteCount ?? null}
           connection={state.connection} lastSyncAt={state.lastSyncAt} nowMs={nowMs} creating={creating}
+          index={state.index} searchActive={state.view === "search"} onSearch={() => store.showSearch()}
           onNewNote={newNote}
           onToggleFolder={(path) => store.toggleFolder(path)}
           onOpenNote={(path) => void store.openNote(path)}

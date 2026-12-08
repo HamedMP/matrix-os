@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { useCommandStore } from "@/stores/commands";
+import { registerBrainStudio } from "@matrix-os/ui/brain-studio";
 import { createShellBrainClient } from "./shell-brain-client";
 
 const BRAIN_COMMAND_ID = "app:__brain__";
@@ -16,8 +17,11 @@ export function useBrainCommand(open: (path: string, name: string) => void): voi
   const unregister = useCommandStore((state) => state.unregister);
   useEffect(() => {
     let cancelled = false;
+    let removeStudio: (() => void) | null = null;
     createShellBrainClient().status().then((status) => {
       if (cancelled || !status.enabled) return;
+      // The Studio rail and ⌘K registries (WS-3); the legacy ⌘K entry below stays until the Studio shell renders them.
+      removeStudio = registerBrainStudio({ openBrain: () => open("__brain__", "Brain") });
       register([{
         id: BRAIN_COMMAND_ID, label: "Brain", group: "Apps", icon: "/icons/brain.png",
         keywords: ["brain", "notes", "vault", "second brain"],
@@ -29,6 +33,7 @@ export function useBrainCommand(open: (path: string, name: string) => void): voi
     });
     return () => {
       cancelled = true;
+      removeStudio?.();
       unregister([BRAIN_COMMAND_ID]);
     };
   }, [open, register, unregister]);
