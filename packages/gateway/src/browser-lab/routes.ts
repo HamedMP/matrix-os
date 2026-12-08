@@ -44,14 +44,24 @@ export interface BrowserLabOptions {
 }
 
 export interface BrowserLabHandle {
-  agentTabs?: BrowserAgentTabs;
+  agentTabs?: BrowserAgentTabs & {
+    ownerId: string;
+    control: SharedBrowserBroker["control"];
+    isAllowedOrigin: BrowserLabOptions["isAllowedOrigin"];
+  };
   close(): void;
 }
 
 export function registerBrowserLabRoutes(app: Hono, options: BrowserLabOptions): BrowserLabHandle {
   const computerId = BrowserAgentComputerIdSchema.safeParse(options.computerId);
-  const agentTabs = options.enabled && options.sharedBrowser && computerId.success
-    ? createBrowserAgentTabs(computerId.data) : undefined;
+  const shared = options.sharedBrowser;
+  const agentTabs = options.enabled && shared && computerId.success
+    ? {
+      ...createBrowserAgentTabs(computerId.data),
+      ownerId: shared.ownerId,
+      control: shared.broker.control,
+      isAllowedOrigin: options.isAllowedOrigin,
+    } : undefined;
   const stopObserving = agentTabs && options.sharedBrowser?.broker.observeState(agentTabs.update);
   // Fixed loopback only; never accept an upstream URL, credentials or fixture route.
   const sockets = options.enabled ? createViewerSockets(options.viewerAuthorization) : undefined;
