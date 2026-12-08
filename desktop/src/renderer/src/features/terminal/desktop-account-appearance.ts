@@ -2,9 +2,9 @@
 // Same appearance document and resolution as the Web Terminal, through the
 // desktop's authenticated ApiClient. With studio_v2_terminals off the gateway
 // answers 503: the account look stays null and the existing picker applies.
-import { useEffect, useMemo } from "react";
-import { BUILTIN_TERMINAL_THEMES, resolveTerminalTheme, xtermTheme } from "@matrix-os/terminal-themes";
-import { listTerminalThemes, useTerminalAppearance as useAccountAppearance, type AppearanceRequest } from "@matrix-os/ui/terminal-appearance";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { xtermTheme } from "@matrix-os/terminal-themes";
+import { useTerminalLooks, type AppearanceRequest, type TerminalLooks } from "@matrix-os/ui/terminal-appearance";
 import type { ApiClient } from "../../lib/api";
 import { AppError } from "../../../../shared/app-error";
 import { useAppearance } from "../../stores/appearance";
@@ -37,32 +37,38 @@ export function desktopAppearanceRequest(api: AccountApi): AppearanceRequest {
   };
 }
 
-/** Mounted once in the Terminals tab: applies the account look to every Electron terminal. */
-export function useDesktopAccountTerminalAppearance(api: AccountApi | null): void {
-  // One transport per client, so the appearance hook does not reload every render.
-  const request = useMemo(() => (api ? desktopAppearanceRequest(api) : null), [api]);
-  useDesktopAccountLook(request);
+// One controller per renderer; the header's theme button reads it.
+let current: TerminalLooks | null = null;
+const listeners = new Set<() => void>();
+function publish(next: TerminalLooks | null): void {
+  current = next;
+  for (const listener of listeners) listener();
+}
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+/** The account looks controller while studio_v2_terminals is on; null otherwise. */
+export function useDesktopTerminalLooks(): TerminalLooks | null {
+  const looks = useSyncExternalStore(subscribe, () => current, () => null);
+  return looks && looks.state.status === "ready" ? looks : null;
 }
 
 const unavailable: AppearanceRequest = async () => new Response(JSON.stringify({ error: "unavailable" }), { status: 503 });
 
-function useDesktopAccountLook(request: AppearanceRequest | null): void {
-  const { state } = useAccountAppearance(request ?? unavailable, { refreshOnFocus: true });
+/** Mounted once in the Terminals tab: applies the account look to every Electron terminal. */
+export function useDesktopAccountTerminalAppearance(api: AccountApi | null): void {
+  // One transport per client, so the appearance hook does not reload every render.
+  const request = useMemo(() => (api ? desktopAppearanceRequest(api) : unavailable), [api]);
   const mode = useAppearance((s) => s.resolvedMode);
+  const looks = useTerminalLooks(request, mode === "light" ? "light" : "dark");
   const setAccount = useTerminalAppearance((s) => s.setAccount);
+  const { look } = looks;
   useEffect(() => {
-    if (state.status !== "ready" || !request) { setAccount(null); return; }
-    let cancelled = false;
-    void listTerminalThemes(request).then((themes) => {
-      if (cancelled) return;
-      const look = resolveTerminalTheme({ appearance: state.appearance, mode: mode === "light" ? "light" : "dark", themes: themes ?? [] });
-      setAccount({ themeId: look.id, xtermTheme: xtermTheme(look) });
-    }, (error: unknown) => {
-      console.warn("[terminal-appearance] account themes unavailable:", error instanceof Error ? error.name : "UnknownError");
-      const look = resolveTerminalTheme({ appearance: state.appearance, mode: mode === "light" ? "light" : "dark", themes: BUILTIN_TERMINAL_THEMES });
-      if (!cancelled) setAccount({ themeId: look.id, xtermTheme: xtermTheme(look) });
-    });
-    return () => { cancelled = true; };
-  }, [state, mode, request, setAccount]);
+    setAccount(look ? { themeId: look.id, xtermTheme: xtermTheme(look) } : null);
+  }, [look, setAccount]);
   useEffect(() => () => setAccount(null), [setAccount]);
+  useEffect(() => { publish(looks); }, [looks]);
+  useEffect(() => () => publish(null), []);
 }
