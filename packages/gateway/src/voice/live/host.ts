@@ -3,6 +3,7 @@ import {
   type SafeVoiceErrorCode, type VoiceClientFrame, type VoiceServerEvent, type VoiceServerFrame,
 } from "@matrix-os/contracts/voice-session";
 import type { VoiceMediaAdapter, VoiceMediaAdapterSession } from "./adapter.js";
+import { isVoicedPcm16, pcm16DurationMs } from "./energy.js";
 import { createFrameRateGate } from "./limits.js";
 import { matchEndOfAnswer } from "./grammar.js";
 
@@ -49,7 +50,14 @@ export function createVoiceSessionHost(options: {
   const now = options.now ?? Date.now;
   const log = options.log ?? ((message: string, detail?: string) => console.warn(`[voice] ${message}`, detail ?? ""));
   const startedAt = now();
+  /**
+   * The last sign the owner is there: speech above the voice threshold, typed input,
+   * a control (talk key, pause, interrupt) or a turn the provider heard. An open mic's
+   * silent frames and the heartbeat are not signs, so a walked-away owner idles out.
+   */
   let lastActivity = startedAt;
+  /** When the reply audio sent so far finishes playing: the owner is being spoken to until then. */
+  let spokenUntil = startedAt;
   let seq = 0;
   let ended = false;
   let paused = false;
@@ -77,7 +85,10 @@ export function createVoiceSessionHost(options: {
       }
       return;
     }
-    if (event.type === "response.audio") backpressureNotified = false;
+    if (event.type === "response.audio") {
+      backpressureNotified = false;
+      spokenUntil = Math.max(spokenUntil, now()) + pcm16DurationMs(event.data, options.adapter.outputSampleRateHz);
+    }
     seq += 1;
     try {
       options.socket.send(JSON.stringify({ ...event, epoch: options.epoch, seq }));
@@ -137,6 +148,9 @@ export function createVoiceSessionHost(options: {
           if (event.type === "error") { send(event); end("error", WS_CLOSE_NORMAL); return; }
           // Paused: no reply audio, captions or state changes reach the owner until resume.
           if (paused && (event.type === "response.audio" || event.type === "response.segment" || event.type === "state")) return;
+          // A turn the provider heard or answered is activity; an interruption also ends the reply's playing time.
+          if (event.type === "transcript.provisional" || event.type === "transcript.final" || event.type === "response.segment" || event.type === "interrupted") lastActivity = now();
+          if (event.type === "interrupted") spokenUntil = lastActivity;
           send(event);
           // Only the adapter's transcription of the owner's input can end an answer; model output never does.
           if (event.type === "transcript.final") onOwnerFinal(event.text, "voice");
@@ -165,7 +179,8 @@ export function createVoiceSessionHost(options: {
     sessionId: options.sessionId,
     ownerId: options.ownerId,
     startedAt,
-    lastActivity: () => lastActivity,
+    /** For the idle deadline: the owner's last sign of presence, or the end of the reply still playing to them. */
+    lastActivity: () => Math.max(lastActivity, spokenUntil),
     /** Null unless paused; a repeated pause keeps the first time. */
     pausedAt: () => pausedAt,
     isEnded: () => ended,
@@ -199,7 +214,8 @@ export function createVoiceSessionHost(options: {
       if (!parsed.success) { fail("invalid_frame", false); return; }
       const frame = parsed.data;
       if (frame.type === "ping") { send({ type: "pong", t: frame.t }); return; }
-      lastActivity = now();
+      // Audio counts only when it is voiced (below); a playback report is about a reply already counted.
+      if (frame.type !== "audio" && frame.type !== "playback_ack") lastActivity = now();
       if (frame.type === "start") {
         if (started) { fail("invalid_frame", false); return; }
         void start(frame);
@@ -209,18 +225,24 @@ export function createVoiceSessionHost(options: {
       // Everything else needs a connected adapter; frames before `ready` are a client bug.
       if (!media) { fail("invalid_frame", false); return; }
       switch (frame.type) {
-        case "audio": if (!paused && capturing) media.sendAudio(frame.data); return;
+        case "audio":
+          if (paused || !capturing) return;
+          if (isVoicedPcm16(frame.data)) lastActivity = now();
+          media.sendAudio(frame.data);
+          return;
         case "capture": if (turnModeIsPushToTalk) capturing = frame.state === "started"; media.setCapture(frame.state); return;
         case "text_input":
           // Interview mode with the mic unavailable: a typed answer is the whole answer (HR-2 fallback).
           if (options.interview) { send({ type: "transcript.final", turnId: `vturn_typed${lastActivity}`, text: frame.text }); onOwnerFinal(frame.text, "typed"); return; }
           media.sendText(frame.text);
           return;
-        case "interrupt": media.interrupt(frame.responseId, frame.playedThroughMs); return;
+        // The client has stopped the playback: nothing is being spoken to the owner any more.
+        case "interrupt": spokenUntil = lastActivity; media.interrupt(frame.responseId, frame.playedThroughMs); return;
         case "playback_ack": return;
         // Confirmations are issued by the approvals bridge (B4, with WS-5); until then there is nothing to answer.
         case "confirmation.answer": log("confirmation answer without a pending card"); return;
-        case "pause": paused = true; pausedAt ??= lastActivity; media.setCapture("stopped"); send({ type: "state", state: "paused" }); return;
+        // Pause flushes the client's playback too; the resume window, not the idle one, applies from here.
+        case "pause": paused = true; pausedAt ??= lastActivity; spokenUntil = lastActivity; media.setCapture("stopped"); send({ type: "state", state: "paused" }); return;
         case "resume": paused = false; pausedAt = null; send({ type: "state", state: "listening" }); return;
         default: { const unreachable: never = frame; return unreachable; }
       }
