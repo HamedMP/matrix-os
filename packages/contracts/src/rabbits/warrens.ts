@@ -12,7 +12,7 @@ export const WarrenColumnSchema = z.enum(WARREN_COLUMNS);
 export type WarrenColumn = z.infer<typeof WarrenColumnSchema>;
 
 /** Spec caps: 32 warrens, 24 members, 200 open cards, 200 memory items per warren; memory context ≤ 4 KB. */
-export const WARREN_CAPS = { warrens: 32, members: 24, openCards: 200, memory: 200, contextBytes: 4096 } as const;
+export const WARREN_CAPS = { warrens: 32, members: 24, openCards: 200, memory: 200, doneTodayShown: 100, totalCards: 2000 } as const;
 
 export const WarrenMemberSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("rabbit"), ref: RabbitIdSchema }).strict(),
@@ -67,17 +67,3 @@ export const WarrenCardPatchRequestSchema = z.object({
 }).strict().refine((value) => value.column !== undefined || value.rank !== undefined || value.title !== undefined, { message: "An update is required" });
 export const WarrenMemoryCreateRequestSchema = z.object({ text: z.string().trim().min(1).max(500) }).strict();
 
-/** Warren memory added to a member rabbit's run context, newest first, capped at 4 KB (fenced as owner data). */
-export function warrenContext(entries: ReadonlyArray<{ warren: string; text: string }>): string {
-  const lines: string[] = [];
-  let bytes = 0;
-  const encoder = new TextEncoder();
-  for (const entry of entries) {
-    const line = `- ${entry.warren.replace(/[<>]/g, "")}: ${entry.text.replace(/[<>]/g, "").replace(/\s+/g, " ").trim()}`;
-    const size = encoder.encode(line).length + 1;
-    if (bytes + size > WARREN_CAPS.contextBytes - 64) break;
-    lines.push(line);
-    bytes += size;
-  }
-  return lines.length ? `<owner-text kind="warren-memory">\n${lines.join("\n")}\n</owner-text>` : "";
-}

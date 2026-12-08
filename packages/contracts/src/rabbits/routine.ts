@@ -17,7 +17,21 @@ export const RabbitRoutineDayQuerySchema = z.object({
     try { new Intl.DateTimeFormat("en", { timeZone: value }); return true; } catch (error: unknown) { if (error instanceof RangeError) return false; throw error; }
   }),
 }).strict();
-export const RabbitRoutineDayResponseSchema = z.object({ date: z.iso.date(), tz: z.string(), blocks: z.array(RabbitRoutineBlockSchema).max(2000) }).strict();
+/** A routine that fires more often than the day timeline draws: shown once, with its count. */
+export const RabbitRoutineSummarySchema = z.object({
+  rabbitId: RabbitIdSchema,
+  routineId: z.string().min(1).max(80),
+  name: z.string().min(1).max(120),
+  fires: z.number().int().min(0).max(100_000),
+  active: z.boolean(),
+}).strict();
+export type RabbitRoutineSummary = z.infer<typeof RabbitRoutineSummarySchema>;
+export const RabbitRoutineDayResponseSchema = z.object({
+  date: z.iso.date(), tz: z.string(),
+  blocks: z.array(RabbitRoutineBlockSchema).max(20_000),
+  /** Routines with more than the per-routine block cap today; their blocks are omitted. */
+  frequent: z.array(RabbitRoutineSummarySchema).max(64).default([]),
+}).strict();
 
 function field(spec: string, min: number, max: number): Set<number> | null {
   const values = new Set<number>();
@@ -66,22 +80,24 @@ export function cronFiresOn(expr: string, date: string, tz: string): Date[] {
   const [year, month, day] = date.split("-").map(Number) as [number, number, number];
   const fires: Date[] = [];
   const format = zonedFormatter(tz);
-  // Scan a window wide enough for any offset, one formatter call per UTC hour: zone shifts
-  // happen on hour boundaries, so the minutes inside an hour follow arithmetically.
+  // Scan a window wide enough for any offset, one formatter call per UTC quarter hour: every
+  // zone changes its offset on a quarter-hour boundary (Lord Howe shifts by 30 minutes at :30),
+  // so the minutes inside a quarter hour follow arithmetically.
+  const QUARTER = 15 * 60_000;
   const start = Date.UTC(year, month - 1, day) - 14 * 3_600_000;
-  for (let hourStart = start; hourStart < start + 52 * 3_600_000; hourStart += 3_600_000) {
-    const base = zonedParts(new Date(hourStart), format);
-    for (let offset = 0; offset < 60; offset += 1) {
+  for (let quarterStart = start; quarterStart < start + 52 * 3_600_000; quarterStart += QUARTER) {
+    const base = zonedParts(new Date(quarterStart), format);
+    if (base.year !== year || base.month !== month || Math.abs(base.day - day) > 1) continue;
+    for (let offset = 0; offset < 15; offset += 1) {
       const minuteOfDay = base.hour * 60 + base.minute + offset;
-      const rolled = minuteOfDay >= 1440;
-      const local = rolled ? zonedParts(new Date(hourStart + offset * 60_000), format)
+      const local = minuteOfDay >= 1440 ? zonedParts(new Date(quarterStart + offset * 60_000), format)
         : { ...base, hour: Math.floor(minuteOfDay / 60), minute: minuteOfDay % 60 };
       if (local.year !== year || local.month !== month || local.day !== day) continue;
       if (!cron.minute.has(local.minute) || !cron.hour.has(local.hour) || !cron.month.has(local.month)) continue;
       const domHit = cron.dom.has(local.day);
       const dowHit = cron.dow.has(local.weekday);
       const dayHit = cron.domAny && cron.dowAny ? true : cron.domAny ? dowHit : cron.dowAny ? domHit : domHit || dowHit;
-      if (dayHit) fires.push(new Date(hourStart + offset * 60_000));
+      if (dayHit) fires.push(new Date(quarterStart + offset * 60_000));
     }
   }
   return fires;
@@ -120,6 +136,9 @@ export function compileRruleSubset(rrule: string): string {
     return values.join(",");
   };
   if (!Number.isInteger(interval) || interval < 1) throw new RruleUnsupportedError();
+  // Every part must be honoured by the cron it compiles to; a part the frequency ignores is refused, never dropped.
+  if (rules.has("BYMONTHDAY") && freq !== "MONTHLY") throw new RruleUnsupportedError();
+  if (rules.has("BYDAY") && freq !== "WEEKLY") throw new RruleUnsupportedError();
   switch (freq) {
     case "MINUTELY":
       if (60 % interval !== 0 || rules.has("BYHOUR") || rules.has("BYMINUTE") || rules.has("BYDAY")) throw new RruleUnsupportedError();
@@ -146,8 +165,16 @@ export function compileRruleSubset(rrule: string): string {
   }
 }
 
+/** A reusable reader of the local calendar date (YYYY-MM-DD) in one time zone. */
+export function localDateIn(tz: string): (at: Date) => string {
+  const format = zonedFormatter(tz);
+  return (at) => {
+    const parts = zonedParts(at, format);
+    return `${parts.year}-${String(parts.month).padStart(2, "0")}-${String(parts.day).padStart(2, "0")}`;
+  };
+}
+
 /** The local calendar date (YYYY-MM-DD) of an instant in a time zone. */
 export function localDate(at: Date, tz: string): string {
-  const parts = zonedParts(at, zonedFormatter(tz));
-  return `${parts.year}-${String(parts.month).padStart(2, "0")}-${String(parts.day).padStart(2, "0")}`;
+  return localDateIn(tz)(at);
 }
