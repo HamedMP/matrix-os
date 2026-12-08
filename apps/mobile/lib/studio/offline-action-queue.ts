@@ -27,6 +27,22 @@ export const QueuedEntrySchema = z.object({
 }).strict();
 export type QueuedEntry = z.infer<typeof QueuedEntrySchema>;
 
+/** Thrown by a replay sender for an entry the computer refuses for good (e.g. a stale revision): it is dropped, the rest replay. */
+export class DropQueuedEntry extends Error {
+  constructor() {
+    super("queued entry refused");
+    this.name = "DropQueuedEntry";
+  }
+}
+
+/** Thrown by a replay sender for an entry whose computer is still away: it stays queued, in place, and the rest replay. */
+export class KeepQueuedEntry extends Error {
+  constructor() {
+    super("queued entry waits");
+    this.name = "KeepQueuedEntry";
+  }
+}
+
 export type EnqueueResult = { ok: true; entry: QueuedEntry } | { ok: false; reason: "not_queueable" | "full" };
 
 export interface OfflineQueueStorage {
@@ -72,13 +88,25 @@ export function createOfflineActionQueue(options: OfflineQueueOptions) {
   }
 
   return {
-    async enqueue(action: unknown): Promise<EnqueueResult> {
+    async enqueue(input: unknown): Promise<EnqueueResult> {
       await load();
-      const parsed = QueuedActionSchema.safeParse(action);
+      const parsed = QueuedActionSchema.safeParse(input);
       if (!parsed.success) return { ok: false, reason: "not_queueable" };
       entries = live(entries);
+      const action = parsed.data;
+      if (action.kind === "rename") {
+        // One rename per session: the latest name, against the revision the first one saw.
+        const index = entries.findIndex((entry) => entry.action.kind === "rename" && entry.action.computerId === action.computerId && entry.action.sessionId === action.sessionId);
+        const existing = index >= 0 ? entries[index] : undefined;
+        if (existing && existing.action.kind === "rename") {
+          const merged: QueuedEntry = { ...existing, action: { ...action, baseRevision: existing.action.baseRevision } };
+          entries = entries.map((entry, i) => (i === index ? merged : entry));
+          await save();
+          return { ok: true, entry: merged };
+        }
+      }
       if (entries.length >= OFFLINE_QUEUE_CAP) return { ok: false, reason: "full" };
-      const entry: QueuedEntry = { clientRequestId: options.newId(), queuedAt: now(), action: parsed.data };
+      const entry: QueuedEntry = { clientRequestId: options.newId(), queuedAt: now(), action };
       entries = [...entries, entry];
       await save();
       return { ok: true, entry };
@@ -92,23 +120,33 @@ export function createOfflineActionQueue(options: OfflineQueueOptions) {
      * Sends entries oldest first. Stops at the first failure so order holds;
      * the failed entry and everything after it stay queued.
      */
-    async replay(send: (entry: QueuedEntry) => Promise<void>): Promise<{ sent: number; remaining: number }> {
+    async replay(send: (entry: QueuedEntry) => Promise<void>): Promise<{ sent: number; remaining: number; dropped: number }> {
       await load();
       entries = live(entries);
       let sent = 0;
+      let dropped = 0;
+      const kept: QueuedEntry[] = [];
       while (entries.length > 0) {
         const head = entries[0] as QueuedEntry;
         try {
           await send(head);
+          sent += 1;
         } catch (error: unknown) {
-          console.warn("[studio] offline replay paused", error instanceof Error ? error.name : typeof error);
-          break;
+          if (error instanceof KeepQueuedEntry) {
+            kept.push(head);
+          } else if (error instanceof DropQueuedEntry) {
+            dropped += 1;
+          } else {
+            console.warn("[studio] offline replay paused", error instanceof Error ? error.name : typeof error);
+            break;
+          }
         }
         entries = entries.slice(1);
-        sent += 1;
         await save();
       }
-      return { sent, remaining: entries.length };
+      entries = [...kept, ...entries];
+      if (kept.length > 0) await save();
+      return { sent, remaining: entries.length, dropped };
     },
   };
 }
