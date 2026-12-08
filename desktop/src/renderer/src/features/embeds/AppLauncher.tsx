@@ -27,7 +27,7 @@ import {
   clampOsViewContextMenuPoint,
   osViewFixedAppAppearanceForPath,
   osViewUsesBundledArtworkForLegacyIcon,
-  otherOsViewMode,
+  OS_VIEW_MODES,
   type OsViewMode,
   type OsViewDesktopAddResult,
   type OsViewDesktopBounds,
@@ -182,7 +182,7 @@ export default function AppLauncher({
       return apps.map((app) => ({ type: "installed", key: `installed:${app.slug}`, name: app.name, app }));
     }
     const fixedNames = new Set(FIXED_DESKTOP_APPS.map((app) => app.name.toLowerCase()));
-    const destinationMode = osViewMode ? otherOsViewMode(osViewMode) : null;
+    const destinationMode = osViewMode ? OS_VIEW_MODES.find((mode) => mode !== osViewMode) ?? null : null;
     return [
       { type: "create", key: "__create-app__", name: "Create app" },
       ...(destinationMode ? [{

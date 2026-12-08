@@ -1,0 +1,141 @@
+"use client";
+
+import { useEffect, useEffectEvent, useMemo, useState } from "react";
+import { MessageSquare, Plus, Terminal } from "lucide-react";
+import { Button } from "@matrix-os/ui";
+import {
+  buildSessionTree, EmptyState, fleetHealth, FleetStatus, isTypingTarget, Rail, ShellLayout, ShortcutSheet, StatusBar,
+  StudioSidebar, studioHost, TabBar, Titlebar, ViewSwitcher, useStudioRootAttributes, type SidebarRow,
+} from "@matrix-os/ui/studio";
+import type { ClientViewMode } from "@matrix-os/contracts/studio";
+import type { ChatState } from "@/hooks/useChatState";
+import { useWindowManager } from "@/hooks/useWindowManager";
+import { useWebStudioShell } from "@/stores/studio/studio-shell";
+import { WebTabSurface } from "./WebTabSurfaces";
+import { shellFlagLookup } from "./use-shell-studio-flags";
+import { webChats, webCurrentComputer, webTabViews } from "./web-studio-model";
+
+const COMPUTER_ID = "computer:primary";
+const COMPUTER_LABEL = "Main computer";
+
+export interface WebStudioProps {
+  chat?: ChatState;
+  onOpenCommandPalette?: () => void;
+  onViewChange: (mode: ClientViewMode) => void;
+}
+
+/** Studio on Web Desktop for the current computer (spec 2781 A4). Shares the Web window manager with Desktop and Canvas. */
+export function WebStudio({ chat, onOpenCommandPalette, onViewChange }: WebStudioProps) {
+  const windows = useWindowManager((s) => s.windows);
+  const focusedWindowId = useWindowManager((s) => s.focusedWindowId);
+  const layout = useWebStudioShell((s) => s.layout);
+  const setLayout = useWebStudioShell((s) => s.setLayout);
+  const [selection, setSelection] = useState<"all" | string>("all");
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [search, setSearch] = useState("");
+  const [sheetOpen, setSheetOpen] = useState(false);
+  useStudioRootAttributes(true);
+
+  const connected = chat?.connected ?? true;
+  const computer = useMemo(() => webCurrentComputer({ id: COMPUTER_ID, label: COMPUTER_LABEL, connected, windows }), [connected, windows]);
+  const computers = useMemo(() => [computer], [computer]);
+  const chats = useMemo(() => webChats(chat?.conversations ?? []), [chat?.conversations]);
+  const rows = useMemo(() => buildSessionTree({ computers, selection, collapsed, filter: search, chats }), [computers, selection, collapsed, search, chats]);
+  const chip = { name: "Main", kind: "matrix" as const, connection: connected ? "connected" as const : "offline" as const };
+  const tabs = useMemo(() => webTabViews(windows, chip), [windows, chip.connection]); // eslint-disable-line react-hooks/exhaustive-deps
+  const activeId = focusedWindowId ?? windows.find((w) => !w.minimized)?.id ?? null;
+  const health = fleetHealth([{ id: COMPUTER_ID, label: COMPUTER_LABEL, connection: chip.connection }], true);
+
+  const open = (name: string, path: string) => useWindowManager.getState().openWindow(name, path, 0);
+  const activate = (id: string) => useWindowManager.getState().restoreAndFocusWindow(id);
+  const close = (id: string) => useWindowManager.getState().closeWindow(id);
+
+  useEffect(() => studioHost.bind({
+    openTab(ref, options) {
+      if (ref.kind === "builtin") open(options?.title ?? ref.path.replaceAll("_", "") , ref.path);
+      else if (ref.kind === "app") open(options?.title ?? ref.path, ref.path);
+      else if (ref.kind === "chat") { chat?.switchConversation(ref.chatId); open("Chat", "__chat__"); }
+      else if (ref.kind === "terminal") open("Terminal", "__terminal__");
+    },
+    openSettings() {
+      onOpenCommandPalette?.();
+    },
+  }), [chat, onOpenCommandPalette]);
+
+  const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    const mod = event.metaKey || event.ctrlKey;
+    if (event.ctrlKey && event.metaKey && /^Digit[1-3]$/.test(event.code)) {
+      event.preventDefault();
+      onViewChange((["desktop", "canvas", "studio"] as const)[Number(event.code.slice(5)) - 1]!);
+    } else if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "b") {
+      event.preventDefault();
+      setLayout({ sidebarCollapsed: !useWebStudioShell.getState().layout.sidebarCollapsed });
+    } else if (mod && !event.shiftKey && /^[1-9]$/.test(event.key)) {
+      const list = useWindowManager.getState().windows;
+      const target = event.key === "9" ? list.at(-1) : list[Number(event.key) - 1];
+      if (target) { event.preventDefault(); activate(target.id); }
+    } else if (event.key === "?" && !mod && !isTypingTarget(event.target)) {
+      event.preventDefault();
+      setSheetOpen(true);
+    }
+  });
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => onKeyDown(event);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
+
+  const openRow = (row: SidebarRow) => {
+    if (row.type === "session") activate(row.session.id);
+    else if (row.type === "chat") { chat?.switchConversation(row.chat.id); open("Chat", "__chat__"); }
+  };
+  const newChat = () => { void chat?.newChat(); open("Chat", "__chat__"); };
+  const newTerminal = () => open("Terminal", "__terminal__");
+
+  return (
+    <div className="st-studio-root" data-testid="web-studio">
+      <ShellLayout
+        sidebarWidth={layout.sidebarWidth}
+        sidebarCollapsed={layout.sidebarCollapsed}
+        onSidebarWidthChange={(sidebarWidth) => setLayout({ sidebarWidth })}
+        titlebar={<Titlebar signedIn actions={<ViewSwitcher value="studio" onChange={onViewChange} />} sidebarCollapsed={layout.sidebarCollapsed} onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })} />}
+        rail={<Rail activeId="studio" isFlagOn={shellFlagLookup} onSelect={(id) => {
+          if (id === "apps") onOpenCommandPalette?.();
+          if (id === "settings") open("Settings", "__settings__");
+        }} />}
+        sidebar={(
+          <StudioSidebar
+            computers={computers} rows={rows} selection={selection} onSelect={setSelection} signedIn search={search} onSearch={setSearch}
+            split={layout.paneSplit} onSplitChange={(paneSplit) => setLayout({ paneSplit })}
+            onOpen={openRow} onToggle={(key) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))} onNew={newTerminal}
+            selectedKey={activeId ? `s:${COMPUTER_ID}:${activeId}` : null}
+          />
+        )}
+        main={(
+          <>
+            <TabBar tabs={tabs} activeId={activeId} onActivate={activate} onClose={close} onNew={newTerminal} />
+            <div className="st-tab-panels">
+              {windows.length === 0 ? (
+                <EmptyState
+                  icon={MessageSquare}
+                  title={`Nothing open on ${COMPUTER_LABEL}`}
+                  description="Start a chat or a terminal. Both keep running when you close the tab."
+                  actions={<>
+                    <Button tone="studio" variant="primary" size="md" onClick={newChat}><Plus aria-hidden />New chat</Button>
+                    <Button tone="studio" variant="outline" size="md" onClick={newTerminal}><Terminal aria-hidden />New terminal</Button>
+                  </>}
+                />
+              ) : windows.map((win) => (
+                <div key={win.id} className="st-tab-panel" role="tabpanel" aria-labelledby={`st-tab-${win.id}`} hidden={win.id !== activeId}>
+                  <WebTabSurface win={win} chat={chat} active={win.id === activeId} />
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+        statusBar={<StatusBar isFlagOn={shellFlagLookup} left={<FleetStatus health={health} />} onOpenPalette={onOpenCommandPalette} />}
+      />
+      {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={shellFlagLookup} /> : null}
+    </div>
+  );
+}
