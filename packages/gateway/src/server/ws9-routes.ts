@@ -5,7 +5,7 @@ import { createAppsCreatedWatcher } from "../apps-created/watcher.js";
 import { createNewAppPlacer, type NewAppPlacementRepository } from "../apps-created/placement.js";
 import { FEATURE_GATE_PORT, fileTransferKilled, setWs9FeatureGateSource, ws9FlagOn } from "../os-view-state/ws9-feature-gate.js";
 import { registerFileJobRoutes } from "../file-jobs/routes.js";
-import { recoverBatchRenames } from "../file-jobs/batch-rename.js";
+import { recoverInterruptedFileMoves } from "../files/recover-file-moves.js";
 import { projectWriteAdmission, registerFileVersionRoutes, type ProjectWriteAdmit } from "../files/versions-routes.js";
 import type { BrowserLabHandle } from "../browser-lab/routes.js";
 import { registerBrowserAgentTabRoutes } from "../browser-route/agent-tab-routes.js";
@@ -130,9 +130,12 @@ export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promi
       console.error("[ws9] File tags and recents unavailable:", error instanceof Error ? error.message : String(error));
     }
   }
-  // A batch rename a crash interrupted is rolled back before anything can touch those files.
+  // A batch rename a crash interrupted is rolled back before anything can touch those files; then
+  // Brain (D55), if it is already up, reconciles moves it recorded before that crash.
   try {
-    if (await recoverBatchRenames(ctx.homePath)) console.warn("[ws9] Rolled back an interrupted batch rename");
+    const recovered = await recoverInterruptedFileMoves(ctx.homePath, ctx.ownerId, () => ctx.ports.get(BRAIN_FILE_MOVES_PORT) ?? null);
+    if (recovered.rolledBack) console.warn("[ws9] Rolled back an interrupted batch rename");
+    if (recovered.brainPending > 0) console.warn("[ws9] Brain file moves still pending after recovery:", recovered.brainPending);
   } catch (error: unknown) {
     console.error("[ws9] Batch rename recovery failed:", error instanceof Error ? error.name : "UnknownError");
   }

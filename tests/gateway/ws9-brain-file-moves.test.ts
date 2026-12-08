@@ -44,7 +44,7 @@ describe("Files moves tracked by Brain", () => {
     const finishCommit = Promise.withResolvers<void>();
     const rename = fileRoute(async (ownerId, moves) => {
       expect(ownerId).toBe("owner-a");
-      expect(moves).toEqual([{ from, to }]);
+      expect(moves).toEqual([expect.objectContaining({ from, to, identity: expect.objectContaining({ kind: "directory" }) })]);
       await expect(readFile(join(home, original), "utf8")).resolves.toBe(contents);
       return {
         kind: "tracked",
@@ -80,7 +80,7 @@ describe("Files moves tracked by Brain", () => {
     const from = "brain/People/Family";
     const to = "exports/Family";
     expect((await rename(from, to)).status).toBe(409);
-    expect(prepare).toHaveBeenCalledWith("owner-a", [{ from, to }]);
+    expect(prepare).toHaveBeenCalledWith("owner-a", [expect.objectContaining({ from, to })]);
     await expect(readFile(join(home, original), "utf8")).resolves.toBe(contents);
     await expect(access(join(home, "exports"))).rejects.toMatchObject({ code: "ENOENT" });
   });
@@ -100,7 +100,7 @@ describe("Files moves tracked by Brain", () => {
     const prepare = vi.fn(async () => ({ kind: "blocked" as const }));
     const rename = fileRoute(prepare);
     expect((await rename("alias/Family", "Family")).status).toBe(409);
-    expect(prepare).toHaveBeenCalledWith("owner-a", [{ from: "brain/People/Family", to: "Family" }]);
+    expect(prepare).toHaveBeenCalledWith("owner-a", [expect.objectContaining({ from: "brain/People/Family", to: "Family" })]);
     await expect(readFile(join(home, original), "utf8")).resolves.toBe(contents);
     await expect(access(join(home, "Family"))).rejects.toMatchObject({ code: "ENOENT" });
   });
@@ -131,7 +131,7 @@ describe("Files moves tracked by Brain", () => {
       body: JSON.stringify({ folder: "", renames: [{ from: "brain", to: "export" }] }),
     });
     expect(response.status).toBe(409);
-    expect(prepare).toHaveBeenCalledWith("owner-a", [{ from: "brain", to: "export" }]);
+    expect(prepare).toHaveBeenCalledWith("owner-a", [expect.objectContaining({ from: "brain", to: "export" })]);
     await expect(readFile(join(home, original), "utf8")).resolves.toBe(contents);
     await expect(access(join(home, "export"))).rejects.toMatchObject({ code: "ENOENT" });
   });
