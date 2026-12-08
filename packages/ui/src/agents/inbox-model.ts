@@ -166,7 +166,7 @@ export function applyNode(state: ComputerInboxState, node: AgentNode, seq: numbe
   const current = state.nodes[node.id];
   if (current && current.revision > node.revision) return { ...state, cursor };
   const nodes = { ...state.nodes };
-  if (node.state === "removed") delete nodes[node.id];
+  if (node.state === "removed" || node.archived) delete nodes[node.id];
   else nodes[node.id] = node;
   return { ...state, nodes, cursor };
 }
