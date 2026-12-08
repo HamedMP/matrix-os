@@ -7,3 +7,5 @@ export { MessageActionBar, type MessageActionBarProps } from "./MessageActionBar
 export { ChatForkProvenance, ForkProvenanceBanner } from "./ForkProvenanceBanner.js";
 export { useChatBranching, FORK_FAILED, FORK_TOO_LARGE } from "./use-chat-branching.js";
 export { useStudioV2Chat, STUDIO_V2_FLAG, STUDIO_V2_CHAT_FLAG } from "./studio-v2-chat-flag.js";
+export { RewindMarker } from "./RewindMarker.js";
+export { REWIND_FAILED, REWIND_BUSY, REWIND_CHANGED, UNDO_EXPIRED } from "./use-chat-branching.js";

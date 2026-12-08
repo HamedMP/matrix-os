@@ -1,5 +1,6 @@
 import { bootstrapProjectSetups, type ChatProjectSetupsTable } from "./project-setup-database.js";
 import { bootstrapMasterChats } from "./master-chat-database.js";
+import { bootstrapChatBranching, bootstrapChatRewoundColumn } from "./branching-database.js";
 import { bootstrapMemory } from "../memory/database.js";
 import { bootstrapCompanyDriveSharingIndexes } from "./drive-sharing-guard.js";
 import { bootstrapBrowserApprovalMetadata } from "./browser-approval-database.js";
@@ -443,6 +444,7 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
   // can run before the columns exist.
   await sql`ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS actor_id TEXT`.execute(db);
   await bootstrapMessagePurpose(db);
+  await bootstrapChatRewoundColumn(db);
   await sql`
     CREATE TABLE IF NOT EXISTS chat_attachments (
       id TEXT PRIMARY KEY,
@@ -863,6 +865,7 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
   await bootstrapCompanyDriveSharingIndexes(db);
   await bootstrapBrowserApprovalMetadata(db);
   await bootstrapMasterChats(db);
+  await bootstrapChatBranching(db);
   await bootstrapMemory(db);
 }
 
