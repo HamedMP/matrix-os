@@ -181,6 +181,31 @@ describe("WS-9 Browser app on Electron (routed)", () => {
     expect(mounts).toBe(1);
   });
 
+  it("says when a routed tab's route is lost, with Retry and Open via This Mac (Codex r2 P1)", async () => {
+    const mac: BrowserComputer = { id: "local", name: "This Mac", kind: "this_mac", status: "online", streamed: false };
+    const pages: string[] = [];
+    let route: "connected" | "reconnecting" | "lost" = "connected";
+    const view = () => (
+      <BrowserApp platform="electron" computers={[main, mac]} renderStreamed={() => null} routeState={() => route}
+        renderPage={(tab, computer, _active, reload) => { pages.push(`${tab.mode}:${computer?.name}:${reload}`); return <p>page</p>; }} />
+    );
+    const { rerender } = render(view());
+    const input = await screen.findByRole("textbox", { name: "Search or enter address" });
+    fireEvent.change(input, { target: { value: "localhost:5173" } });
+    fireEvent.submit(input.closest("form")!);
+    expect(await screen.findByText("page")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    route = "reconnecting"; rerender(view());
+    expect(screen.getByRole("alert").textContent).toContain("Reconnecting to Main computer");
+    route = "lost"; rerender(view());
+    expect(screen.getByRole("alert").textContent).toContain("The route to Main computer was lost");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(pages.at(-1)).toBe("routed:Main computer:1");
+    fireEvent.click(screen.getByRole("button", { name: "Open via This Mac" }));
+    await waitFor(() => expect(pages.at(-1)?.startsWith("this_mac:This Mac:")).toBe(true));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("disables Reload where the host shows no page (Codex r2 P2)", async () => {
     render(<BrowserApp platform="electron" computers={[main]} renderStreamed={() => null} />);
     const input = await screen.findByRole("textbox", { name: "Search or enter address" });

@@ -11,6 +11,7 @@ import BrowserTab from "./BrowserTab";
 import { useConnection } from "../../stores/connection";
 import { useRuntimeComputers } from "../../stores/runtime-computers";
 import { useBrowserNavigation } from "../../stores/browser-navigation";
+import { useBrowserRouteState, wireBrowserRouteState } from "../../stores/browser-route-state";
 
 const TABS_KEY = "matrix.ws9.browser.tabs.v1:native";
 const THIS_MAC = "local";
@@ -57,6 +58,12 @@ function Ws9NativeBrowser({ active, layoutRevision, visualScale, tabId }: { acti
   const consumeNavigation = useBrowserNavigation((state) => state.consume);
   const refresh = useRuntimeComputers((state) => state.refresh);
   useEffect(() => { void refresh(); }, [refresh]);
+  // Route loss from the main process (browser:route-state), so a routed tab can say so.
+  useEffect(() => wireBrowserRouteState(), []);
+  const routeStates = useBrowserRouteState((state) => state.states);
+  const routeState = useCallback((computer: BrowserComputer) => computer.id.startsWith("computer:")
+    ? routeStates[computer.id.slice("computer:".length)]
+    : undefined, [routeStates]);
   const computers = useMemo<BrowserComputer[]>(() => {
     const matrix = runtimeComputers.length > 0
       ? runtimeComputers.slice(0, 16).map((computer) => ({
@@ -104,6 +111,7 @@ function Ws9NativeBrowser({ active, layoutRevision, visualScale, tabId }: { acti
     <BrowserApp
       key={account ?? "signed-out"}
       platform="electron"
+      routeState={routeState}
       filesFor={filesFor}
       routedTools={routedTools}
       computers={computers}
