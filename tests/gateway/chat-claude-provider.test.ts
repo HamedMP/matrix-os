@@ -208,6 +208,8 @@ describe("Claude canonical Chat Provider adapter", () => {
         "mcp__matrix-integrations__list_services",
         "mcp__matrix-integrations__search_tools",
         "mcp__matrix-integrations__describe_tool",
+        "mcp__matrix-integrations__memory_remember",
+        "mcp__matrix-integrations__memory_recall",
       ]);
       expect(args.includes("--resume")).toBe(index === 1);
     }
@@ -253,6 +255,8 @@ describe("Claude canonical Chat Provider adapter", () => {
         "mcp__matrix-integrations__list_services",
         "mcp__matrix-integrations__search_tools",
         "mcp__matrix-integrations__describe_tool",
+        "mcp__matrix-integrations__memory_remember",
+        "mcp__matrix-integrations__memory_recall",
       ]);
       expect(settings.permissions.deny).toEqual(["Edit", "Write", "NotebookEdit"]);
       expect(registry.resolve(token, "GET", "/api/mcp-servers")).toBeNull();

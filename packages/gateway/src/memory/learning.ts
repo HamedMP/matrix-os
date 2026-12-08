@@ -1,0 +1,111 @@
+import { sql, type Kysely, type Transaction } from "kysely";
+import { MemoryKindSchema, MemoryContentSchema, MemoryScopeSchema, type MemoryItem } from "@matrix-os/contracts";
+import { z } from "zod/v4";
+import { groundedIn } from "../bots/memory-service.js";
+import { ws5GateEnabled } from "../chat/ws5-gates.js";
+import { MemoryNotStoredError } from "./errors.js";
+import { decideLearning, LEARNING_REFUSAL_TEXT, type LearningRefusal } from "./learning-policy.js";
+import { memoryContentHash, type MemoryOwner, type MemoryRepository } from "./repository.js";
+
+export const MemoryRememberToolInputSchema = z.object({
+  content: MemoryContentSchema,
+  kind: MemoryKindSchema.default("fact"),
+  scope: MemoryScopeSchema.default("everywhere"),
+}).strict();
+export type MemoryRememberToolInput = z.input<typeof MemoryRememberToolInputSchema>;
+
+export type MemoryRememberOutcome =
+  | { stored: true; created: boolean; state: "active" | "suggested"; item: MemoryItem }
+  | { stored: false; reason: LearningRefusal; text: string };
+
+/** How many of the owner's recent messages a fact is grounded against. */
+const GROUNDING_MESSAGES = 50;
+
+interface RunChat { id: string; title: string; memory_learning: "on" | "off"; collaboration: unknown; project_id: string | null }
+
+/**
+ * `memory_remember` for chat runs and the owner (spec 2783 C2). The chat row is read FOR SHARE first, so a
+ * "Remember this chat" switch flipped mid-run wins (lock order: chat, then memory). No network or AI call runs inside
+ * the transaction.
+ */
+export class MemoryLearningService {
+  constructor(
+    private readonly db: Kysely<unknown>,
+    private readonly memory: MemoryRepository,
+    private readonly env: Readonly<Record<string, string | undefined>> = process.env,
+  ) {}
+
+  async remember(owner: MemoryOwner, run: { runId: string } | null, inputValue: MemoryRememberToolInput): Promise<MemoryRememberOutcome> {
+    const input = MemoryRememberToolInputSchema.parse(inputValue);
+    return this.db.transaction().execute(async (tx) => {
+      const chat = run ? await this.runChat(tx, owner, run.runId) : null;
+      const settings = await sql<{ paused: boolean }>`SELECT paused FROM memory_settings
+        WHERE owner_type=${owner.type} AND owner_id=${owner.ownerId}`.execute(tx);
+      const suppressed = await sql`SELECT 1 FROM memory_suppressions WHERE owner_type=${owner.type} AND owner_id=${owner.ownerId}
+        AND content_hash=${memoryContentHash(input.content)}`.execute(tx);
+      const grounded = chat ? await this.grounded(tx, owner, chat.id, input.content) : false;
+      const decision = decideLearning({
+        hostEnabled: ws5GateEnabled("chat_memory_learning", this.env),
+        paused: settings.rows[0]?.paused === true,
+        chatLearning: chat ? chat.memory_learning : null,
+        sharedChat: chat ? chat.collaboration !== null : false,
+        suppressed: suppressed.rows.length > 0,
+        grounded,
+      });
+      if (!decision.store) return { stored: false as const, reason: decision.reason, text: LEARNING_REFUSAL_TEXT[decision.reason] };
+      try {
+        const result = await this.memory.remember(owner, {
+          content: input.content, kind: input.kind,
+          scope: input.scope === "project" && !chat?.project_id ? "everywhere" : input.scope,
+          ...(input.scope === "project" && chat?.project_id ? { scopeRef: chat.project_id } : {}),
+          source: chat ? { kind: "chat", ref: chat.id, label: chat.title.slice(0, 200) || "a chat" } : { kind: "app", label: "Matrix" },
+          state: decision.state,
+        }, tx);
+        return { stored: true as const, created: result.created, state: result.item.state === "active" ? "active" as const : "suggested" as const, item: result.item };
+      } catch (error: unknown) {
+        if (error instanceof MemoryNotStoredError && error.reason !== "chat_off" && error.reason !== "host_off") {
+          const reason = error.reason;
+          return { stored: false as const, reason, text: LEARNING_REFUSAL_TEXT[reason] };
+        }
+        throw error;
+      }
+    });
+  }
+
+  private async runChat(tx: Transaction<unknown>, owner: MemoryOwner, runId: string): Promise<RunChat> {
+    const row = await sql<RunChat>`SELECT c.id, c.title, c.memory_learning, c.collaboration, c.project_id FROM chats c
+      JOIN chat_runs r ON r.chat_id = c.id
+      WHERE r.id = ${runId} AND c.owner_type = ${owner.type} AND c.owner_id = ${owner.ownerId}
+      FOR SHARE OF c`.execute(tx);
+    if (!row.rows[0]) throw new MemoryNotStoredError("shared_chat");
+    return row.rows[0];
+  }
+
+  private async grounded(tx: Transaction<unknown>, owner: MemoryOwner, chatId: string, content: string): Promise<boolean> {
+    const said = await sql<{ search_text: string }>`SELECT search_text FROM chat_messages
+      WHERE chat_id = ${chatId} AND role = 'user' AND state = 'committed' AND rewound_by IS NULL
+        AND (actor_id IS NULL OR actor_id = ${owner.ownerId})
+      ORDER BY seq DESC LIMIT ${GROUNDING_MESSAGES}`.execute(tx);
+    return said.rows.some((row) => groundedIn(content, row.search_text));
+  }
+
+  /** The per-chat switch. Not revision-checked against the chat: flipping it must never fail a pending send. */
+  async setChatLearning(owner: MemoryOwner, chatId: string, learning: "on" | "off"): Promise<"on" | "off" | null> {
+    const row = await sql<{ memory_learning: "on" | "off" }>`UPDATE chats SET memory_learning = ${learning}
+      WHERE id = ${chatId} AND owner_type = ${owner.type} AND owner_id = ${owner.ownerId} RETURNING memory_learning`.execute(this.db);
+    return row.rows[0]?.memory_learning ?? null;
+  }
+
+  /** The run's chat, for recall's scope filter: shared chats and projects. */
+  async runChatInfo(owner: MemoryOwner, runId: string): Promise<{ shared: boolean; projectId: string | null } | null> {
+    const row = await sql<{ collaboration: unknown; project_id: string | null }>`SELECT c.collaboration, c.project_id FROM chats c
+      JOIN chat_runs r ON r.chat_id = c.id WHERE r.id = ${runId} AND c.owner_type = ${owner.type} AND c.owner_id = ${owner.ownerId}`.execute(this.db);
+    return row.rows[0] ? { shared: row.rows[0].collaboration !== null, projectId: row.rows[0].project_id } : { shared: true, projectId: null };
+  }
+
+  async chatLearning(owner: MemoryOwner, chatId: string): Promise<{ learning: "on" | "off"; shared: boolean } | null> {
+    const row = await sql<{ memory_learning: "on" | "off"; collaboration: unknown }>`SELECT memory_learning, collaboration FROM chats
+      WHERE id = ${chatId} AND owner_type = ${owner.type} AND owner_id = ${owner.ownerId}`.execute(this.db);
+    return row.rows[0] ? { learning: row.rows[0].memory_learning, shared: row.rows[0].collaboration !== null } : null;
+  }
+}

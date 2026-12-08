@@ -9,6 +9,9 @@ import { ChatRewindRepository } from "./rewind-repository.js";
 import { createChatBranchingRoutes } from "./branching-routes.js";
 import { MemoryRepository } from "../memory/repository.js";
 import { createMemoryRoutes } from "../memory/routes.js";
+import { MemoryLearningService } from "../memory/learning.js";
+import { createMemoryLearningRoutes } from "../memory/memory-learning-routes.js";
+import { createMemoryPort } from "../memory/port.js";
 
 export interface Ws5ChatRouteOptions {
   app: Hono;
@@ -36,8 +39,11 @@ export function registerWs5ChatRoutes(options: Ws5ChatRouteOptions): void {
     execution: orchestrator ?? undefined,
     getPrincipal, env,
   }));
-  app.route("/", createMemoryRoutes({
-    repository: chatRepository ? new MemoryRepository(chatRepository.kysely as never) : null,
+  const memory = chatRepository ? new MemoryRepository(chatRepository.kysely as never) : null;
+  app.route("/", createMemoryRoutes({ repository: memory, getPrincipal, env }));
+  app.route("/", createMemoryLearningRoutes({
+    learning: chatRepository && memory ? new MemoryLearningService(chatRepository.kysely as never, memory, env) : null,
+    port: memory ? createMemoryPort(memory) : null,
     getPrincipal, env,
   }));
 }

@@ -866,6 +866,8 @@ describe("agent-launcher", () => {
       "mcp__matrix-integrations__list_services",
       "mcp__matrix-integrations__search_tools",
       "mcp__matrix-integrations__describe_tool",
+      "mcp__matrix-integrations__memory_remember",
+      "mcp__matrix-integrations__memory_recall",
       "mcp__matrix-integrations__call_tool",
       "mcp__matrix-integrations__get_approval",
     ]);
@@ -914,6 +916,8 @@ describe("agent-launcher", () => {
         "mcp__matrix-integrations__list_services",
         "mcp__matrix-integrations__search_tools",
         "mcp__matrix-integrations__describe_tool",
+        "mcp__matrix-integrations__memory_remember",
+        "mcp__matrix-integrations__memory_recall",
       ]);
     }
     const directReadOnly = buildAgentLaunch({
@@ -933,6 +937,8 @@ describe("agent-launcher", () => {
         "mcp__matrix-integrations__list_services",
         "mcp__matrix-integrations__search_tools",
         "mcp__matrix-integrations__describe_tool",
+        "mcp__matrix-integrations__memory_remember",
+        "mcp__matrix-integrations__memory_recall",
       ]);
   });
 

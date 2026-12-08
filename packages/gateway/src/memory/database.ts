@@ -1,10 +1,12 @@
 import { sql, type Kysely } from "kysely";
+import { bootstrapChatMemoryLearning } from "./chat-learning-database.js";
 
 /**
  * Stack C expand (spec 2783 data model). Postgres only, idempotent, additive: the previous host bundle never
  * reads these tables. `content_tsv` is generated so search never parses content in the request path.
  */
 export async function bootstrapMemory<Database>(db: Kysely<Database>): Promise<void> {
+  await bootstrapChatMemoryLearning(db);
   await sql`
     CREATE TABLE IF NOT EXISTS memory_items (
       id TEXT PRIMARY KEY CHECK (id ~ '^umem_[A-Za-z0-9_-]{8,64}$'),
