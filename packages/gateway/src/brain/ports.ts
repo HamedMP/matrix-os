@@ -30,3 +30,17 @@ export const DESKTOP_PLACE_NEW_PORT = defineStudioV2Port<BrainAppPlacer>("deskto
 
 /** Consumed (D25): WS-2's featureGate, so PostHog and platform flags reach Brain. Read per request. */
 export const FEATURE_GATE_PORT = defineStudioV2Port<{ isEnabled(flag: string): Promise<boolean> }>("public-api.featureGate");
+
+/** Consumed (O-2): WS-15's onboarding free allowance, reserved before each model turn. Absent → local rules. */
+export const FREE_ONBOARDING_ALLOWANCE = "lifecycle.freeOnboardingAllowance";
+
+export interface FreeOnboardingAllowance {
+  reserve(ownerId: string, turnId: string): Promise<"ok" | "exhausted">;
+  release(ownerId: string, turnId: string): Promise<void>;
+}
+
+export interface BrainPorts {
+  [FREE_ONBOARDING_ALLOWANCE]?: FreeOnboardingAllowance;
+}
+
+export const FREE_ONBOARDING_ALLOWANCE_PORT = defineStudioV2Port<FreeOnboardingAllowance>(FREE_ONBOARDING_ALLOWANCE);

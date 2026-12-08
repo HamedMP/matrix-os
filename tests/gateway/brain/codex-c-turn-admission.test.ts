@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BrainAnswerPort } from "../../../packages/gateway/src/brain/ask/service.js";
-import { createBrainHarness } from "./brain-test-support.js";
+import { testAllowance, createBrainHarness } from "./brain-test-support.js";
 
 const json = (body: unknown) => JSON.stringify(body);
 
@@ -12,7 +12,7 @@ describe("Codex P1-13: one onboarding turn per session reaches the model at a ti
       describe: async () => ({ available: true, label: "Matrix AI", allowsGoogleData: false }),
       complete: () => { calls++; return new Promise<string>((resolve) => { release = resolve; }); },
     };
-    const h = await createBrainHarness({ answer });
+    const h = await createBrainHarness({ answer, ports: { "lifecycle.freeOnboardingAllowance": testAllowance } });
     try {
       const started = (await (await h.request("/onboarding/start", { method: "POST" })).json()).session;
       const turn = (text: string, revision = started.revision) => h.request("/onboarding/answers", { method: "POST", body: json({ sessionId: started.id, baseRevision: revision, text }) });

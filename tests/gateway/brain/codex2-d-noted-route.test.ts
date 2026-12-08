@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BrainAnswerPort, BrainAnswerRoute } from "../../../packages/gateway/src/brain/ask/service.js";
-import { createBrainHarness, type BrainHarness } from "./brain-test-support.js";
+import { testAllowance, createBrainHarness, type BrainHarness } from "./brain-test-support.js";
 
 const json = (body: unknown) => JSON.stringify(body);
 const MISO = JSON.stringify({ noted: [{ kind: "pet", label: "Miso", detail: "cat" }] });
@@ -43,7 +43,7 @@ describe("Codex r2 P1-1: Her's Noted chips name the route that actually made the
   it("completes each turn on the route it resolved for that turn, so the model is really called", async () => {
     const state = { available: true, label: "Matrix AI", reply: MISO as string | Error };
     const { port, calls, described } = routeBoundAnswer(state);
-    const h = await createBrainHarness({ answer: port });
+    const h = await createBrainHarness({ answer: port, ports: { "lifecycle.freeOnboardingAllowance": testAllowance } });
     try {
       const started = await start(h);
       const one = await turn(h, started, "We have a cat.");
@@ -61,7 +61,7 @@ describe("Codex r2 P1-1: Her's Noted chips name the route that actually made the
   it("records local rules for a turn whose route is gone or whose call fails, and sends nothing without a route", async () => {
     const state = { available: true, label: "Matrix AI", reply: MISO as string | Error };
     const { port, calls } = routeBoundAnswer(state);
-    const h = await createBrainHarness({ answer: port });
+    const h = await createBrainHarness({ answer: port, ports: { "lifecycle.freeOnboardingAllowance": testAllowance } });
     try {
       const started = await start(h);
       expect(started.notedBy).toEqual({ kind: "model", label: "Matrix AI" });
@@ -86,7 +86,7 @@ describe("Codex r2 P1-1: Her's Noted chips name the route that actually made the
   it("uses a route chosen after the session started, and names the route the owner switched to", async () => {
     const state = { available: false, label: "Matrix AI", reply: MISO as string | Error };
     const { port, calls } = routeBoundAnswer(state);
-    const h = await createBrainHarness({ answer: port });
+    const h = await createBrainHarness({ answer: port, ports: { "lifecycle.freeOnboardingAllowance": testAllowance } });
     try {
       const started = await start(h);
       expect(started.notedBy).toEqual({ kind: "local_rules", label: "On this computer" });

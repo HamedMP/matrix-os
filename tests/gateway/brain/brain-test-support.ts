@@ -7,12 +7,17 @@ import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../pac
 import type { BrainDatabase } from "../../../packages/gateway/src/brain/database.js";
 import type { BrainFeatureGate } from "../../../packages/gateway/src/brain/flags.js";
 import { startBrain, type BrainHandle } from "../../../packages/gateway/src/startup/brain.js";
+import type { BrainPorts, FreeOnboardingAllowance } from "../../../packages/gateway/src/brain/ports.js";
 import type { BrainAnswerPort } from "../../../packages/gateway/src/brain/ask/service.js";
 import type { BrainAppPlacer } from "../../../packages/gateway/src/brain/onboarding/suggestions.js";
 import type { HerVoicePorts } from "../../../packages/gateway/src/brain/onboarding/her-voice.js";
 import { createTestPGlite } from "../../helpers/pglite-test-helper.js";
 
 export const OWNER = "user_owner";
+export const testAllowance: FreeOnboardingAllowance = {
+  reserve: async () => "ok",
+  release: async () => undefined,
+};
 
 export function flagsOn(on = true): BrainFeatureGate & { set(value: boolean): void; off: Set<string> } {
   let enabled = on;
@@ -37,7 +42,7 @@ export interface BrainHarness {
 }
 
 /** A gateway-shaped app: auth middleware sets the principal, then the real Brain startup mounts its routes. */
-export async function createBrainHarness(options: { db?: "none"; principal?: string | null; answer?: BrainAnswerPort | null; appPlacer?: BrainAppPlacer | null; watchVault?: boolean; voicePorts?: () => HerVoicePorts | null; env?: Record<string, string>; installApps?: boolean; analytics?: (event: string, props: Record<string, string | number | boolean>) => void } = {}): Promise<BrainHarness> {
+export async function createBrainHarness(options: { db?: "none"; principal?: string | null; answer?: BrainAnswerPort | null; ports?: BrainPorts; appPlacer?: BrainAppPlacer | null; watchVault?: boolean; voicePorts?: () => HerVoicePorts | null; env?: Record<string, string>; installApps?: boolean; analytics?: (event: string, props: Record<string, string | number | boolean>) => void } = {}): Promise<BrainHarness> {
   const home = await mkdtemp(join(tmpdir(), "brain-home-"));
   // The five suggestable apps ship in home/apps, so a real home has them; tests can opt out.
   if (options.installApps !== false) {
@@ -56,7 +61,7 @@ export async function createBrainHarness(options: { db?: "none"; principal?: str
     await next();
   });
   const flags = flagsOn();
-  const brain = await startBrain({ app, homePath: home, db: store?.db ?? null, ownerIds: [OWNER], flags, env: { MATRIX_COMPUTER_NAME: "Test Mac", ...(options.env ?? {}) }, answer: options.answer ?? null, appPlacer: () => options.appPlacer ?? null, watchVault: options.watchVault ?? true, analytics: () => options.analytics ?? null, ...(options.voicePorts ? { voicePorts: options.voicePorts } : {}) });
+  const brain = await startBrain({ app, homePath: home, db: store?.db ?? null, ownerIds: [OWNER], flags, env: { MATRIX_COMPUTER_NAME: "Test Mac", ...(options.env ?? {}) }, answer: options.answer ?? null, ports: options.ports, appPlacer: () => options.appPlacer ?? null, watchVault: options.watchVault ?? true, analytics: () => options.analytics ?? null, ...(options.voicePorts ? { voicePorts: options.voicePorts } : {}) });
   return {
     home, app, brain, flags, db: store?.db as Kysely<BrainDatabase>,
     request(path, init = {}) {

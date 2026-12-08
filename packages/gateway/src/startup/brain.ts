@@ -7,6 +7,7 @@ import { BrainDateSchema } from "@matrix-os/contracts/brain";
 import { createKernelBrainAnswer } from "../brain/ask/kernel-answer.js";
 import type { Kysely } from "kysely";
 import type { BrainDatabase } from "../brain/database.js";
+import { FREE_ONBOARDING_ALLOWANCE, FREE_ONBOARDING_ALLOWANCE_PORT, type BrainPorts } from "../brain/ports.js";
 import { BrainEventBus } from "../brain/events.js";
 import { createBrainFeatureGate, isBrainIngestKilled, type BrainFeatureGate } from "../brain/flags.js";
 import { bootstrapBrainDatabase } from "../brain/migrations.js";
@@ -45,6 +46,7 @@ export interface StartBrainOptions {
   ownerIds: readonly string[];
   env?: Readonly<Record<string, string | undefined>>;
   flags?: BrainFeatureGate;
+  ports?: BrainPorts;
   /** The model behind Ask; null means Ask answers `no_route` and search still works. */
   answer?: BrainAnswerPort | null;
   /** WS-14's interview ports, read lazily (voice starts after Brain); absent means typed-only Her. */
@@ -148,7 +150,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
     }
     runtime = { vault, events, index: null, capture: { captures, daily: new BrainDailyService(vault, captures), vault }, settings, answer: options.answer ?? null,
       onboarding: null, entities: ownerId ? new BrainEntityRepository(db, vault, (owner, change) => events.append(owner, { type: "brain.entity.changed", payload: change })) : null };
-    const sessions = new BrainOnboardingService(db, options.answer ?? null, undefined, analytics);
+    const sessions = new BrainOnboardingService(db, options.answer ?? null, undefined, analytics, options.ports?.[FREE_ONBOARDING_ALLOWANCE]);
     runtime.onboarding = {
       sessions, suggestions: new BrainSuggestionService(db, options.appPlacer ?? (() => null), undefined, (app) => isOwnerAppInstalled(options.homePath, app)),
       voice: options.voicePorts ? new HerVoiceBridge(options.voicePorts, sessions, options.ownerIds) : null,
@@ -351,6 +353,13 @@ export async function startBrainStudio(ctx: StudioV2ModuleContext): Promise<Stud
     app: routes, homePath: ctx.homePath, db: ctx.kysely, ownerIds: ctx.ownerIds, env: ctx.env, flags,
     // Ask runs on the owner's selected app-AI route (Q-3/S-5); without app AI it answers no_route.
     answer: createKernelBrainAnswer({ appAi: () => ctx.appAiRoutes ?? null }),
+    // WS-15 starts after Brain, so the allowance port is read per turn; absent means local rules.
+    ports: {
+      [FREE_ONBOARDING_ALLOWANCE]: {
+        reserve: (ownerId, turnId) => ctx.ports.get(FREE_ONBOARDING_ALLOWANCE_PORT)?.reserve(ownerId, turnId) ?? Promise.resolve("exhausted" as const),
+        release: async (ownerId, turnId) => { await ctx.ports.get(FREE_ONBOARDING_ALLOWANCE_PORT)?.release(ownerId, turnId); },
+      },
+    },
     appPlacer: () => ctx.ports.get(DESKTOP_PLACE_NEW_PORT),
     analytics: () => {
       const port = ctx.ports.get(PRODUCT_ANALYTICS_PORT);
