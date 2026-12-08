@@ -309,3 +309,18 @@ describe("Docs keyboard shortcut sheet (X-4)", () => {
     expect(within(sheet).getByText("Ask about this (selection)")).toBeTruthy();
   });
 });
+
+describe("Docs home sources (H.1)", () => {
+  // Fault: the Drive chip pretends Drive is listed, or does nothing.
+  it("lists Matrix home and offers Connect Drive through Settings", async () => {
+    installOfficeHome(true, { rows: [row("Documents/a.docx")] });
+    const openApp = vi.fn();
+    Object.assign((window as unknown as { MatrixOS: Record<string, unknown> }).MatrixOS, { openApp });
+    renderApp();
+    const sources = await screen.findByRole("group", { name: "Sources" });
+    expect(within(sources).getByText("Matrix home")).toBeTruthy();
+    fireEvent.click(within(sources).getByRole("button", { name: /Connect Drive/ }));
+    expect(openApp).toHaveBeenCalledWith("Settings", "settings://integrations?connect=google_drive");
+    expect(within(sources).getByRole("button", { name: /This computer/ })).toBeTruthy();
+  });
+});

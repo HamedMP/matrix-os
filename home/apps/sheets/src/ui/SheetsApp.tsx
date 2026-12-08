@@ -185,6 +185,7 @@ export function SheetsApp({ bridge, sessionDeps, host: givenHost, download = dow
           onTemplate={(template) => void run({ kind: "new", template })}
           onImport={() => setImportOpen(true)}
           aiHint={aiAccess === "available" || aiAccess === "checking" ? null : aiAccessMessage(ai === null ? "unavailable" : aiAccess, "Sheets", "sheets")}
+          onOpenLocal={openFromComputer}
           onAskRabbit={(prompt) => {
             void run({ kind: "new" }).then(() => setRabbit({ prompt, session: host.session }));
           }}

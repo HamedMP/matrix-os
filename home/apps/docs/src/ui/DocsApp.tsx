@@ -211,6 +211,7 @@ function DocsHome({ handles, files, author, folderMemory, bridge }: { handles: S
           onNewBlank={commands.newBlank}
           onTemplate={(id) => void actions.newFromTemplate(id)}
           onAskRabbit={(prompt) => void actions.newBlank().then(() => setRabbitPrompt({ prompt }))}
+          onOpenLocal={commands.openFromComputer}
         />
       ) : (
         <StartScreen
