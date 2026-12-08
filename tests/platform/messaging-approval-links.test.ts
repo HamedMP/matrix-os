@@ -84,6 +84,22 @@ describe("Approval links (R-W7)", () => {
     expect(relay.mock.calls[0]![0].clientRequestId).toBe(relay.mock.calls[1]![0].clientRequestId);
   });
 
+  it("a slower, expired claim cannot settle a newer one, and a crashed claim is usable again after its lease", async () => {
+    const { links } = setup();
+    const { token } = await link(links);
+    const first = (await links.claim(token, "user_owner", "approve"))!;
+    clock = new Date(clock.getTime() + 10 * 60_000);
+    const second = (await links.claim(token, "user_owner", "decline"))!;
+    expect(second.revision).toBeGreaterThan(first.revision);
+    // The first relay finally answers: its settle must not touch the second claim.
+    await links.settle(first.token_hash, first.revision, "retry", "");
+    expect((await links.view(token, "user_owner"))).toMatchObject({ state: "submitting", decision: "decline" });
+    // The second claim crashes before settling: the sweep returns the link to pending once its lease is over.
+    clock = new Date(clock.getTime() + 10 * 60_000);
+    await links.sweep();
+    expect((await links.view(token, "user_owner"))).toMatchObject({ state: "pending", decision: null });
+  });
+
   it("only the owner, from the exact origin, can read or decide", async () => {
     const { links, app } = setup();
     const { token } = await link(links);
@@ -114,13 +130,13 @@ describe("Telegram sends an approval link for a run waiting on approval", () => 
     const repository = createTelegramRepository(db, Buffer.alloc(32, 3), () => clock.getTime());
     const started = await repository.startLink("user_owner");
     await repository.bindStart(started.code, "42", "hamed");
-    await repository.confirm("user_owner", (await repository.pending("user_owner"))!.linkId);
+    const linked = await repository.confirm("user_owner", (await repository.pending("user_owner"))!.linkId);
     const api = { sendMessage: vi.fn(async () => undefined) };
     const agent = { start: vi.fn(async () => ({ machineId: "machine_1", chatId: "chat_1", runId: "run_1" })),
       poll: vi.fn(async () => ({ state: "approval", approval: { approvalId: "approval_1", title: "Pay $310 for the flight", risk: "high", allowedDecisions: ["approve", "decline"] } })) };
     const approvalLink = vi.fn(async () => `${origin}/approve/${"t".repeat(43)}`);
     const service = createTelegramService({ config, repository, agent: agent as never, api, enabled: async () => true, publicUrl: origin, now: () => clock.getTime(), approvalLink, logError: () => undefined });
-    await repository.enqueue({ id: "tg:1", sender: "42", payload: { kind: "incoming", text: "Book the flight", username: "hamed" }, expiresAt: clock.getTime() + 60_000 });
+    await repository.enqueue({ id: "tg:1", sender: "42", payload: { kind: "incoming", text: "Book the flight", username: "hamed", connectionId: linked.id }, expiresAt: clock.getTime() + 60_000 });
     for (let i = 0; i < 4; i++) await service.tick();
     expect(approvalLink).toHaveBeenCalledWith(expect.objectContaining({ owner: "user_owner", chatId: "chat_1", runId: "run_1", approval: expect.objectContaining({ approvalId: "approval_1" }) }));
     expect(api.sendMessage).toHaveBeenLastCalledWith("42", expect.stringContaining(`${origin}/approve/`));
