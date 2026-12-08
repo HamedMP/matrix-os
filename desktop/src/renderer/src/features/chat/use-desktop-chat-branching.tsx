@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { BtwSheet, ChatForkProvenance, ChatMemorySwitch, createMemoryClient, createWs5ChatClient, MemoryRememberedNotices, MessageActionBar, RewindConfirm, RewindMarker, useBtwSideChat, useChatBranching, useChatMemoryLearning, useStudioV2Chat, type Ws5ChatRequest } from "@matrix-os/ui";
 import type { ApiClient } from "../../lib/api";
 import type { ConversationMessagePresentation, ConversationPresentationCallbacks } from "../../components/conversation/presentation";
-import { createDesktopFeatureFlagSource } from "../support/desktop-feature-flags";
+import { useDesktopStudioV2Chat } from "./use-desktop-studio-v2-chat";
 
 /** Adapts the desktop API client to the WS-5 SDK transport. */
 export function desktopWs5Request(api: ApiClient): Ws5ChatRequest {
@@ -23,8 +23,7 @@ export function desktopWs5Request(api: ApiClient): Ws5ChatRequest {
  */
 export function useDesktopChatBranching(api: ApiClient | null | undefined, chatId: string | null, onTranscriptChanged?: () => void,
   transcript?: { lastMessageId: string | undefined; messageCount: number }) {
-  const [flagSource] = useState(createDesktopFeatureFlagSource);
-  const enabled = useStudioV2Chat(flagSource);
+  const enabled = useDesktopStudioV2Chat();
   const client = useMemo(() => (api && enabled === true ? createWs5ChatClient(desktopWs5Request(api)) : null), [api, enabled]);
   const branching = useChatBranching({ client, chatId, ...(onTranscriptChanged ? { onTranscriptChanged } : {}), ...(transcript ? { transcriptKey: transcript.messageCount } : {}) });
   const memoryClient = useMemo(() => (api && enabled === true ? createMemoryClient(desktopWs5Request(api)) : null), [api, enabled]);
@@ -33,8 +32,12 @@ export function useDesktopChatBranching(api: ApiClient | null | undefined, chatI
   const dismissedIds = dismissed.chatId === chatId ? dismissed.ids : [];
   const onDismiss = (id: string) => setDismissed({ chatId, ids: [...dismissedIds.slice(-49), id] });
   const btw = useBtwSideChat(client, chatId);
+  /** A3: the message the next send replies to (cleared when sent or cancelled). */
+  const [reply, setReply] = useState<{ chatId: string; messageId: string; label: string } | null>(null);
+  const activeReply = reply && reply.chatId === chatId ? reply : null;
   /** A5: the composer's /btw handler and the side sheet shown above the composer. */
   const side = client && chatId ? {
+    reply: activeReply ? { messageId: activeReply.messageId, label: activeReply.label, clear: () => setReply(null) } : null,
     onBtw: (question: string) => { void btw.ask(question); },
     sheet: (onSendToMain: (text: string) => void) => <BtwSheet placement="composer" open={btw.open} asking={btw.asking} error={btw.error} onRetry={btw.retry}
       revision={btw.revision} chatId={chatId} client={btw.panelClient} onClose={btw.close} onSendToMain={onSendToMain} />,
@@ -56,6 +59,7 @@ export function useDesktopChatBranching(api: ApiClient | null | undefined, chatI
         <MessageActionBar
           onRewind={() => { void branching.rewindTo(message.id); }}
           onAskSide={() => { void btw.ask("", message.id); }}
+          onReply={() => { if (chatId) setReply({ chatId, messageId: message.id, label: message.copyText || "this message" }); }}
           busy={branching.busyMessageId === message.id ? "fork" : branching.rewindBusy === message.id ? "rewind" : null}
           error={branching.errorFor(message.id)}
           onFork={() => {
@@ -72,16 +76,14 @@ export function useDesktopChatBranching(api: ApiClient | null | undefined, chatI
 
 /** "Forked from <parent>" above a forked chat's transcript on Electron (R1). Hidden unless the flags are on. */
 export function DesktopForkProvenance({ api, chatId, onOpenChat }: { api: ApiClient | null | undefined; chatId: string | null; onOpenChat(chatId: string): void }) {
-  const [flagSource] = useState(createDesktopFeatureFlagSource);
-  const enabled = useStudioV2Chat(flagSource);
+  const enabled = useDesktopStudioV2Chat() === true;
   const request = useMemo(() => (api && enabled ? desktopWs5Request(api) : null), [api, enabled]);
   return request ? <ChatForkProvenance request={request} chatId={chatId} onOpenParent={onOpenChat} /> : null;
 }
 
 /** Electron Desktop "Remember this chat" switch for the composer toolbar (WS-5 C2). Null when the flags are off. */
 export function useDesktopChatMemorySwitch(api: ApiClient | null | undefined, chatId: string | null) {
-  const [flagSource] = useState(createDesktopFeatureFlagSource);
-  const enabled = useStudioV2Chat(flagSource) === true;
+  const enabled = useDesktopStudioV2Chat() === true;
   const client = useMemo(() => (api && enabled ? createWs5ChatClient(desktopWs5Request(api)) : null), [api, enabled]);
   const memory = useChatMemoryLearning(client, chatId);
   return client ? <ChatMemorySwitch learning={memory.learning} shared={memory.shared} error={memory.error} onChange={(next) => { void memory.set(next); }} /> : null;

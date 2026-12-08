@@ -192,6 +192,8 @@ export const CanonicalCreateChatTurnRequestSchema = z.object({
   permissionMode: canonicalReferenceId(80),
   executionRoot: CanonicalChatExecutionRootRefSchema.optional(),
   routineCreation: z.literal("matrix").optional(),
+  /** WS-5 A3: reply to an earlier message; the gateway resolves the quoted excerpt itself. */
+  replyTo: z.object({ messageId: CanonicalChatMessageIdSchema }).strict().optional(),
 }).strict();
 
 export const CanonicalChatQueuedTurnIdSchema = canonicalReferenceId(128)
@@ -204,11 +206,14 @@ export const CanonicalChatQueuedTurnIdSchema = canonicalReferenceId(128)
  * request key fence the write separately and are intentionally excluded.
  */
 export function canonicalChatTurnRequestIdentity(input: Pick<CanonicalCreateChatTurnRequest,
-  "parts" | "selection" | "interactionMode" | "permissionMode" | "executionRoot" | "routineCreation">): string {
+  "parts" | "selection" | "interactionMode" | "permissionMode" | "executionRoot" | "routineCreation"> & { replyTo?: { messageId: string } }): string {
+  // The reply target is part of the request: reusing a request id with another reply target is a different request.
+  // Omitted when absent, so identities stored before replies existed still match.
   return JSON.stringify({ parts: input.parts, selection: input.selection,
     interactionMode: input.interactionMode, permissionMode: input.permissionMode,
     executionRoot: input.executionRoot ?? null,
-    ...(input.routineCreation ? { routineCreation: input.routineCreation } : {}) });
+    ...(input.routineCreation ? { routineCreation: input.routineCreation } : {}),
+    ...(input.replyTo ? { replyTo: input.replyTo.messageId } : {}) });
 }
 
 export const CanonicalQueueChatTurnRequestSchema = CanonicalCreateChatTurnRequestSchema;

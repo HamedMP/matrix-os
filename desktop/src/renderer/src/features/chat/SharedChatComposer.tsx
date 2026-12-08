@@ -9,7 +9,8 @@ import type {
 } from "@matrix-os/contracts";
 import { ChatFollowUpEditor, useChatFollowUpDraft, ChatComposerAttachButton, ChatComposerOptionControls, ChatSpeechInputButton, ChatSpeechQuotaStatus, chatPermissionModeLabel, platformSpeechControlState, type ChatComposerOptionControl } from "@matrix-os/ui";
 import { useDesktopPlanMode } from "./use-desktop-plan-mode";
-import { parseBtwCommand } from "@matrix-os/ui";
+import { ChatEffortControl, findEffortOption, parseBtwCommand, ReplyChip } from "@matrix-os/ui";
+import { useDesktopStudioV2Chat } from "./use-desktop-studio-v2-chat";
 import * as Popover from "@radix-ui/react-popover";
 import { Box, SquareTerminal } from "@renderer/lib/hugeicons";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
@@ -202,7 +203,7 @@ export function SharedChatComposer({
   /** WS-5 "Remember this chat" switch, built by the host that knows the chat. */
   memorySwitch?: ReactNode;
   /** WS-5 A5: `/btw <question>` goes to the side chat instead of the main chat. */
-  btw?: { onBtw(question: string): void; sheet: ReactNode } | null;
+  btw?: { onBtw(question: string): void; sheet: ReactNode; reply?: { messageId: string; label: string; clear(): void } | null } | null;
 }) {
   const [dismissedSuggestionKey, setDismissedSuggestionKey] = useState<string | null>(null);
   const anchorRef = useRef<HTMLDivElement>(null);
@@ -210,9 +211,24 @@ export function SharedChatComposer({
   const [cursor, setCursor] = useState(value.length);
   const speechDraft = useConnectedDesktopSpeechInput(speech);
   const speechActive = speechDraft ? platformSpeechControlState(speechDraft).active : false;
+  const studioChat = useDesktopStudioV2Chat() === true;
+  const currentValue = useRef(value);
+  currentValue.current = value;
   const submitOrBtw = (submission: SharedChatComposerSubmission) => {
     const question = btw ? parseBtwCommand(submission.text) : null;
     if (btw && question !== null) { btw.onBtw(question); onChange(""); return; }
+    const reply = btw?.reply;
+    if (reply) {
+      // Keep the reply target until the send settles: a failed send restores the draft, and the reply with it.
+      const sent = onSubmit({ ...submission, replyToMessageId: reply.messageId });
+      void Promise.resolve(sent).catch((error: unknown) => {
+        console.warn("[chat] Reply send failed:", error instanceof Error ? error.name : "UnknownError");
+      }).finally(() => {
+        // A failed send restores exactly the sent text: keep the reply then. Anything else (sent, or a new draft) clears it.
+        if (currentValue.current.trim() !== submission.text.trim() || !submission.text.trim()) reply.clear();
+      });
+      return;
+    }
     onSubmit(submission);
   };
   const planControl = useDesktopPlanMode({ catalog, selection, onSelectionChange, onSubmit, canApprove: planApprovable && !busy, draftEmpty: !value.trim() });
@@ -429,8 +445,17 @@ export function SharedChatComposer({
   const composerOptions = selection
     ? instance?.options.filter((option) => option.placement === "composer") ?? []
     : [];
+  // Studio v2 (3034:335/346): effort moves from the toolbar into the model menu.
+  const effortOption = studioChat && selection ? findEffortOption(composerOptions) : undefined;
+  const effortValue = effortOption && selection ? String(selectedOptionValue(selection, effortOption.id) ?? effortOption.values?.[0]?.value ?? "") : "";
+  const effortChoices = (effortOption?.values ?? []).map((candidate) => ({ value: candidate.value, label: candidate.label }));
+  const pickerStudio = studioChat ? {
+    ...(effortValue ? { effortLabel: effortChoices.find((choice) => choice.value === effortValue)?.label ?? effortValue } : {}),
+    ...(effortOption && selection ? { menuFooter: <ChatEffortControl value={effortValue} options={effortChoices}
+      onChange={(next) => onSelectionChange(updateCanonicalComposerOption(catalog, selection, effortOption.id, next))} /> } : {}),
+  } : undefined;
   const optionControls: ChatComposerOptionControl[] = selection ? [
-    ...composerOptions.flatMap((option) => option.kind === "enum" ? [{
+    ...composerOptions.flatMap((option) => option.kind === "enum" && option.id !== effortOption?.id ? [{
       id: option.id,
       label: option.label,
       value: String(selectedOptionValue(selection, option.id) ?? option.values?.[0]?.value ?? ""),
@@ -565,8 +590,9 @@ export function SharedChatComposer({
             />
           </ChatFollowUpEditor>
         )}
-        attachments={attachments || projectSkillDraft.paths.length ? (
+        attachments={attachments || projectSkillDraft.paths.length || btw?.reply ? (
           <>
+            {btw?.reply ? <div className="pt-2"><ReplyChip label={btw.reply.label} onClear={btw.reply.clear} /></div> : null}
             {projectSkillDraft.paths.length ? <div className="px-4 pt-3">
               <ProjectSkillDraftChips paths={projectSkillDraft.paths} onRemove={projectSkillDraft.remove} />
             </div> : null}
@@ -597,6 +623,7 @@ export function SharedChatComposer({
               onNewChat={onNewChat}
               openRequest={modelPickerRequest}
               onChange={onSelectionChange}
+              {...(pickerStudio ? { studio: pickerStudio } : {})}
             />}
             <ChatComposerOptionControls controls={optionControls} openRequest={permissionModeRequest} menuSide={menuSide} />
             {planControl}

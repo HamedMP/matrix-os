@@ -225,6 +225,7 @@ export class CanonicalChatOrchestrator {
     beforeRoutineCreationAdmission?: import("./turn-admission.js").TurnAdmissionOptions["beforeRoutineCreationAdmission"];
     executionRoots?: ChatExecutionRootResolver;
     agentContext?: ChatAgentContext;
+    ephemeralContext?: Pick<import("./chat-seams.js").ChatEphemeralContextPort, "forRun">;
     modelHistory?: GoogleModelHistoryReader;
     collaborationGuard?: {
       assertPersonalExecutionAllowed(owner: ChatOwner, chatId: string): Promise<void>;
@@ -667,6 +668,8 @@ export class CanonicalChatOrchestrator {
         resolvedRoot = await this.options.executionRoots.revalidate(owner, provenance);
       }
       const parts = chatMessageContentParts(message.parts);
+      // Run-only context never joins the prompt, which harnesses keep; only a transient channel may carry it.
+      const ephemeralContext = adapter.transientContext ? await this.options.ephemeralContext?.forRun(owner, run) : undefined;
       // Owner memories are read now, for this attempt only, and never stored on the run.
       const dispatchContext = (recordUsage: boolean) => chatDispatchContext(this.options.agentContext, owner, run,
         { shared: Boolean(sharedScopeId), requestHash: () => chatContextRequestHash({ ...run, parts }), recordUsage });
@@ -693,6 +696,7 @@ export class CanonicalChatOrchestrator {
         prompt: followUpFiltering ? candidate
           : preparePrompt(typeof promptOverride === "string" ? promptOverride : promptFor(parts)),
         parts,
+        ...(ephemeralContext?.length ? { ephemeralContext } : {}),
         selection: run.selection,
         interactionMode: run.interactionMode,
         permissionMode: run.permissionMode,

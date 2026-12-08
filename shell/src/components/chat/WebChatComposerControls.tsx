@@ -1,14 +1,13 @@
 "use client";
 import type { CanonicalProviderInstanceDescriptor, CanonicalProviderSetupAction } from "@matrix-os/contracts";
 import { canonicalProviderModelRouteLabel, isChatgptPlanChatRoute, isManagedPiBotRoute, isMatrixAnthropicChatRoute } from "@matrix-os/contracts";
-import { useState } from "react";
-import { ChatComposerOptionControls, ChatMemorySwitch, ChatModelPicker, chatPermissionModeLabel, nextPlanInteractionMode, PlanModeControl, PLAN_INTERACTION_MODE, planModeSupported, useChatMemoryLearning, useStudioV2Chat, type ChatComposerOptionControl } from "@matrix-os/ui";
+import { ChatComposerOptionControls, ChatEffortControl, ChatMemorySwitch, findEffortOption, ChatModelPicker, chatPermissionModeLabel, nextPlanInteractionMode, PlanModeControl, PLAN_INTERACTION_MODE, planModeSupported, useChatMemoryLearning, type ChatComposerOptionControl } from "@matrix-os/ui";
 import { webWs5ChatClient } from "./web-ws5-chat-client";
-import { getShellFeatureFlagSource } from "@/lib/posthog-client";
 import { Cpu } from "@/lib/hugeicons";
 import { openProviderSettings } from "@/lib/canonical-provider-setup";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
 import { WebProviderDriverIcon, type useChatProviderState } from "../chat-app-provider-setup";
+import { useWebStudioV2Chat } from "@/components/chat/use-web-studio-v2-chat";
 
 type ChatProviderState = ReturnType<typeof useChatProviderState>;
 
@@ -31,13 +30,16 @@ export function WebChatComposerControls({ providerState, lockedInstanceId, permi
   chatId?: string | null;
 }) {
   const { selected, activeInstance } = providerState;
-  const [flagSource] = useState(() => getShellFeatureFlagSource());
-  const planEnabled = useStudioV2Chat(flagSource) === true;
+  const planEnabled = useWebStudioV2Chat() === true;
   const memory = useChatMemoryLearning(planEnabled ? webWs5ChatClient() : null, planEnabled && chatId?.startsWith("chat_") ? chatId : null);
   const label = canonicalProviderModelRouteLabel(activeInstance ?? undefined, providerState.displayModelLabel ?? "Choose model");
   const statusLabel = providerState.loading && providerState.selectionStatus !== "Credit reserved" ? null : providerState.selectionStatus;
+  // Studio v2 (3034:335/346): effort moves from the toolbar into the model menu; the trigger shows it muted.
+  const effort = planEnabled && selected ? findEffortOption(selected.options) : undefined;
+  const effortValue = effort && selected ? String(selected.selectedOptions.find((value) => value.id === effort.id)?.value ?? effort.values?.[0]?.value ?? "") : "";
+  const effortOptions = (effort?.values ?? []).map((value) => ({ value: value.value, label: value.label }));
   const controls: ChatComposerOptionControl[] = selected ? [
-    ...selected.options.flatMap((option) => option.kind === "enum" && option.placement === "composer" ? [{
+    ...selected.options.flatMap((option) => option.kind === "enum" && option.placement === "composer" && option.id !== effort?.id ? [{
       id: option.id,
       label: option.label,
       value: String(selected.selectedOptions.find((value) => value.id === option.id)?.value ?? option.values?.[0]?.value ?? ""),
@@ -75,6 +77,11 @@ export function WebChatComposerControls({ providerState, lockedInstanceId, permi
         onSelect={providerState.select}
         onSetupAction={onSetupAction}
         onOpenSettings={openProviderSettings}
+        {...(planEnabled && providerState.displayModelLabel ? { compactLabel: {
+          model: providerState.displayModelLabel,
+          ...(effortValue ? { effort: effortOptions.find((option) => option.value === effortValue)?.label ?? effortValue } : {}),
+        } } : {})}
+        {...(effort && selected ? { menuFooter: <ChatEffortControl value={effortValue} options={effortOptions} onChange={(value) => providerState.selectOption(effort.id, value)} /> } : {})}
       />
       <ChatComposerOptionControls controls={controls} openRequest={permissionModeRequest} menuSide="top" menuZIndex={SHELL_Z_INDEX.popover} />
       {planEnabled && selected ? (

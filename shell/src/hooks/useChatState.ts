@@ -145,6 +145,8 @@ export interface ChatSubmitOptions {
   modelOptions?: Array<{ id: string; value: string | boolean }>;
   effort?: string;
   accessSourceId?: string;
+  /** WS-5 A3: the message this turn replies to; the gateway quotes it. */
+  replyToMessageId?: string;
 }
 
 export function useChatState(): ChatState {

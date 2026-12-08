@@ -1,11 +1,11 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import {
   ACT_INTERACTION_MODE, APPROVE_PLAN_TEXT, nextPlanInteractionMode, PLAN_INTERACTION_MODE, PlanModeControl, planModeSupported,
-  useStudioV2Chat, type CanonicalComposerSelection,
+  type CanonicalComposerSelection,
 } from "@matrix-os/ui";
 import type { CanonicalProviderCatalog } from "@matrix-os/contracts";
 import { buildSharedChatComposerSubmission, type SharedChatComposerSubmission } from "./composer-reference-tokens";
-import { createDesktopFeatureFlagSource } from "../support/desktop-feature-flags";
+import { useDesktopStudioV2Chat } from "./use-desktop-studio-v2-chat";
 
 /**
  * Electron Desktop Plan mode (WS-5 A4). Approve switches the selection to Act mode and submits
@@ -20,8 +20,7 @@ export function useDesktopPlanMode(input: {
   draftEmpty: boolean;
 }): ReactNode {
   const { catalog, selection, onSelectionChange, onSubmit, canApprove, draftEmpty } = input;
-  const [flagSource] = useState(createDesktopFeatureFlagSource);
-  const enabled = useStudioV2Chat(flagSource) === true;
+  const enabled = useDesktopStudioV2Chat() === true;
   const latestSelection = useRef(selection);
   latestSelection.current = selection;
   if (!enabled || !selection) return null;
