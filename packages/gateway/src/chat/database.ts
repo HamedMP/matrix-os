@@ -44,6 +44,7 @@ export interface ChatsTable {
   archived_at: Timestamp | null;
   attention: "none" | "approval_required" | "input_required" | "failed";
   revision: ColumnType<number, number | undefined, number>;
+  last_turn_revision: Generated<number | null>;
   message_count: ColumnType<number, number | undefined, number>;
   collaboration: JsonValue | null;
   user_state: JsonValue | null;
@@ -374,6 +375,7 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
     )
   `.execute(db);
   await sql`ALTER TABLE chats ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ`.execute(db);
+  await sql`ALTER TABLE chats ADD COLUMN IF NOT EXISTS last_turn_revision BIGINT`.execute(db);
   await sql`
     CREATE TABLE IF NOT EXISTS chat_side_threads (
       id TEXT PRIMARY KEY,

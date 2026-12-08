@@ -29,6 +29,7 @@ export async function bootstrapChatBranching<Database>(db: Kysely<Database>): Pr
     )
   `.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_chat_rewinds_chat ON chat_rewinds(chat_id, created_at DESC)`.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS idx_chat_rewinds_revision ON chat_rewinds(chat_id, revision_after DESC)`.execute(db);
   // One receipt per fork request: a replay returns the same fork only for the same request digest. The receipt
   // outlives its fork: deleting the fork clears fork_chat_id, and that tombstone answers a later replay as deleted.
   await sql`
