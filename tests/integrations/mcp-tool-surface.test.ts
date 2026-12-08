@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 const customDiscovery = ["list_custom_mcp_servers", "describe_custom_mcp_server"];
 const coreDiscovery = ["list_services", "search_tools", "describe_tool"];
-// WS-5 memory tools are appended to every Core surface (spec 2783 C2).
+// WS-5 memory tools are appended to every Core surface (spec 2783 C2); discovery surfaces get recall only.
 const memory = ["memory_remember", "memory_recall"];
 const coreCall = [...coreDiscovery, "call_tool", "get_approval"];
 const fullBaseline = [
@@ -58,7 +58,7 @@ describe("Matrix MCP advertises only the selected runnable surface", () => {
 
   it("discovery clients cannot discover or invoke broker calls", async () => {
     await withClient("custom-mcp-discovery", async client => {
-      expect((await client.listTools()).tools.map(tool => tool.name)).toEqual([...customDiscovery, ...coreDiscovery, ...memory]);
+      expect((await client.listTools()).tools.map(tool => tool.name)).toEqual([...customDiscovery, ...coreDiscovery, "memory_recall"]);
       expect(client.getInstructions()).toContain("search_tools");
       const core = await client.callTool({ name: "call_tool", arguments: { service: "linear", tool: "list_issues" } });
       expect(core.isError).toBe(true);
