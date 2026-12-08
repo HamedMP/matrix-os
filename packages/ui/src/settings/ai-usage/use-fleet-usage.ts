@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { FleetComputerUsage } from "@matrix-os/contracts/ai-usage";
 import {
   createFleetUsageCache,
@@ -15,7 +15,7 @@ export function useFleetUsage(input: {
   range: UsageRange;
   timeZone: string;
 }) {
-  const cache = useRef(createFleetUsageCache());
+  const [cache] = useState(createFleetUsageCache);
   const [parts, setParts] = useState<FleetComputerUsage[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
@@ -24,19 +24,16 @@ export function useFleetUsage(input: {
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
-    loadFleetUsage({ computers, load, cache: cache.current, range, timeZone, signal: controller.signal })
+    loadFleetUsage({ computers, load, cache, range, timeZone, signal: controller.signal })
       .then((next) => { if (!controller.signal.aborted) setParts(next); })
       .catch((error: unknown) => {
         if (!controller.signal.aborted) console.warn("[ai-usage] fleet load failed", error instanceof Error ? error.name : typeof error);
       })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [computers, load, range, timeZone, revision]);
+  }, [cache, computers, load, range, timeZone, revision]);
 
-  useEffect(() => {
-    const current = cache.current;
-    return () => current.clear();
-  }, []);
+  useEffect(() => () => cache.clear(), [cache]);
 
   return { parts, loading, refresh: () => setRevision((value) => value + 1) };
 }
