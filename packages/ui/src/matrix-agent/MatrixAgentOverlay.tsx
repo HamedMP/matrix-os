@@ -162,7 +162,7 @@ export function MatrixAgentOverlay({ zIndex, ...props }: MatrixAgentBodyProps & 
     if (event.key === "Escape") { event.stopPropagation(); store.close(); }
   };
   // A non-modal <dialog>: the page behind stays usable, as in 18.4.
-  return <dialog open aria-labelledby="matrix-agent-title" className="matrix-agent-overlay" style={{ zIndex }}
+  return <dialog open aria-labelledby="matrix-agent-title" className="matrix-agent-overlay ph-no-capture" style={{ zIndex }}
     onKeyDown={onKeyDown} onPointerDown={(event) => event.stopPropagation()} onWheel={(event) => event.stopPropagation()}>
     <Header onOpenTab={openChatTab} onClose={() => store.close()} />
     <MatrixAgentBody {...props} />
@@ -174,7 +174,7 @@ export function MatrixAgentPanel(props: MatrixAgentBodyProps) {
   const visible = useMatrixAgent((snapshot) => snapshot.open && snapshot.surface === "panel");
   const openChatTab = useOpenChatTab(props.port);
   if (!visible) return null;
-  return <section aria-labelledby="matrix-agent-title" className="matrix-agent-panel">
+  return <section aria-labelledby="matrix-agent-title" className="matrix-agent-panel ph-no-capture">
     <Header onOpenTab={openChatTab} />
     <MatrixAgentBody {...props} />
   </section>;

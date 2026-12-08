@@ -26,7 +26,7 @@ export function AgentSheet({ zIndex, ...props }: MatrixAgentBodyProps & { zIndex
   };
   return createPortal(<>
     <div aria-hidden="true" className="matrix-agent-sheet-backdrop" style={{ zIndex }} onClick={() => store.close()} />
-    <dialog open ref={sheet} tabIndex={-1} aria-labelledby="matrix-agent-sheet-title" className="matrix-agent-sheet" data-testid="agent-sheet" style={{ zIndex }} onKeyDown={onKeyDown}>
+    <dialog open ref={sheet} tabIndex={-1} aria-labelledby="matrix-agent-sheet-title" className="matrix-agent-sheet ph-no-capture" data-testid="agent-sheet" style={{ zIndex }} onKeyDown={onKeyDown}>
       <span aria-hidden="true" className="matrix-agent-sheet-grip" />
       <header className="matrix-agent-header">
         <span className="matrix-agent-title"><RabbitGlyph size={15} /><span id="matrix-agent-sheet-title">Matrix</span></span>

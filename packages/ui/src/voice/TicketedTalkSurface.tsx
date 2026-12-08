@@ -57,7 +57,7 @@ export function TicketedTalkSurface({ open, onConnected, onClose, transport, sur
 
   const notes = useTalk((state) => state.notes, store);
   const stop = () => { void controller.stop(); if (!closed.current) { closed.current = true; callbacks.current.onClose("stopped"); } };
-  return <div className="matrix-talk-ticketed">
+  return <div className="matrix-talk-ticketed ph-no-capture">
     {open.question ? <p className="matrix-talk-question">{open.question}</p> : null}
     <NotedChips notes={notes} />
     <TalkBar controller={{ ...controller, stop: async () => stop() }} zIndex={0} store={store} inline showVoicePicker={false} />

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
-import { TalkBar, talkStore, useTalkHost, useTalkPreferences, useTalkShortcut, type VoiceTransport } from "@matrix-os/ui/voice";
+import { TalkBar, talkStore, useTalkHost, useTalkPreferences, type VoiceTransport } from "@matrix-os/ui/voice";
 import type { VoicePreferencesClient } from "@matrix-os/ui/voice-settings";
 import { createDesktopVoicePreferencesClient } from "./desktop-voice-preferences-client";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
@@ -29,7 +29,7 @@ export default function DesktopTalkLayer() {
 function TalkLayer({ transport, preferencesClient }: { transport: VoiceTransport; preferencesClient: VoicePreferencesClient }) {
   const saved = useTalkPreferences(preferencesClient);
   const controller = useTalkHost({ transport, surface: "electron_desktop", defaults: saved.defaults, track: trackVoiceEvent });
-  useTalkShortcut(controller);
+  // No fixed ⌘⇧Space listener here: main matches the owner's (re)bound key and announces voice.talk.
   const holdingTurn = useRef(false);
   useEffect(() => {
     // The main process takes ⌘⇧Space before the page and announces only the press; its release can land in

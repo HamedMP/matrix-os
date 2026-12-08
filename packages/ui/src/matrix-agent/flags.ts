@@ -2,6 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import { useFeatureFlag, type FeatureFlagSource } from "../feature-flags.js";
+import { createListenerSet } from "./listeners.js";
 
 // swarm-stub: STUDIO_V2_FLAGS / parseMatrixFlagsEnv / client.flags.get from WS-2
 // (`@matrix-os/contracts/public-api`). This mirrors that contract for the WS-14 flags
@@ -108,7 +109,7 @@ export function useStudioV2VoiceEnabled(source: FeatureFlagSource | undefined, d
  */
 export function createVoiceFlagStore(source: FeatureFlagSource | undefined, devFlags?: string) {
   const posthog: VoiceFlagValues = {};
-  const listeners = new Set<() => void>();
+  const listeners = createListenerSet();
   let unsubscribe: Array<() => void> = [];
   let snapshot = { voice: false, localStt: false };
   const compute = () => {
@@ -117,7 +118,7 @@ export function createVoiceFlagStore(source: FeatureFlagSource | undefined, devF
     const next = { voice: resolveVoiceFlag(STUDIO_V2_VOICE_FLAG, overrides, platform), localStt: resolveVoiceFlag(STUDIO_V2_VOICE_LOCAL_STT_FLAG, overrides, platform) };
     if (next.voice !== snapshot.voice || next.localStt !== snapshot.localStt) {
       snapshot = next;
-      for (const listener of [...listeners]) listener();
+      listeners.notify();
     }
   };
   const start = () => {
@@ -132,11 +133,11 @@ export function createVoiceFlagStore(source: FeatureFlagSource | undefined, devF
   };
   return {
     subscribe(listener: () => void): () => void {
-      if (listeners.size === 0) start();
-      listeners.add(listener);
+      if (listeners.size() === 0) start();
+      const remove = listeners.add(listener);
       return () => {
-        listeners.delete(listener);
-        if (listeners.size === 0) { for (const off of unsubscribe) off(); unsubscribe = []; }
+        remove();
+        if (listeners.size() === 0) { for (const off of unsubscribe) off(); unsubscribe = []; }
       };
     },
     getSnapshot: () => snapshot,

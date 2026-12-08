@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo } from "react";
-import { MatrixAgentOverlay, MinimizedRabbit, matrixAgentStore, useMatrixAgentInboxFeed, useMatrixAgentShortcut, type AgentInboxTarget } from "@matrix-os/ui/matrix-agent";
+import { MatrixAgentOverlay, MinimizedRabbit, matrixAgentStore, useMatrixAgentInboxFeed, type AgentInboxTarget } from "@matrix-os/ui/matrix-agent";
 import { OWNED_SHORTCUT_EVENT } from "../mission-control/shortcuts";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
 import { invoke } from "../../lib/operator";
@@ -44,7 +44,7 @@ function EnabledHost({ generation, runtimeSlot }: { generation: number; runtimeS
     return invoke("runtime:get-summary", {});
   }, [generation, runtimeSlot]);
   useMatrixAgentInboxFeed({ load, terminalTabs });
-  useMatrixAgentShortcut();
+  // No fixed ⌘J listener here: main matches the owner's (re)bound key and announces agent.toggle.
   // Owner-specific state never crosses an account or computer switch (this host is keyed to it).
   useEffect(() => () => { matrixAgentStore.reset(); talkStore.dispatch({ type: "close" }); }, []);
   // Native app and browser views paint above the renderer; hold the overlay lease while
