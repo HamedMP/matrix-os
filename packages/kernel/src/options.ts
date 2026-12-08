@@ -12,6 +12,7 @@ import type { MatrixDB } from "./db.js";
 import { createIpcServer } from "./ipc-server.js";
 import type { OsViewAgentTools } from "./ipc-server.js";
 import { TERMINAL_AGENT_IPC_TOOL_NAMES, type TerminalAgentKernelTools } from "./tools/terminal-agents.js";
+import { AGENT_ORCHESTRATION_IPC_TOOL_NAMES } from "./tools/agent-orchestration.js";
 import type { OwnerAudioTranscriber } from "./tools/transcribe-audio.js";
 import { DOCUMENT_APPROVAL_IPC_TOOL_NAMES, DOCUMENT_IPC_TOOL_NAMES, type DocumentKernelTools } from "./tools/documents.js";
 import { getCoreAgents, loadCustomAgents, loadCustomAgentMcpAllowlists } from "./agents.js";
@@ -322,6 +323,7 @@ export async function kernelOptions(config: KernelConfig) {
       ...IPC_TOOL_NAMES,
       ...(config.osViewTools ? OS_VIEW_IPC_TOOL_NAMES : []),
       ...(config.terminalTools ? TERMINAL_AGENT_IPC_TOOL_NAMES : []),
+      ...(config.terminalTools?.orchestration ? AGENT_ORCHESTRATION_IPC_TOOL_NAMES : []),
       ...(config.documentTools ? DOCUMENT_IPC_TOOL_NAMES : []),
       ...browserToolNames,
     ],
