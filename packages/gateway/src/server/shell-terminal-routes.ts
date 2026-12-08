@@ -250,6 +250,8 @@ export function registerShellTerminalRoutes(options: ShellTerminalRouteOptions) 
     verbs: terminalAgentVerbs,
     waiter: terminalWaiter,
     registry: createTerminalAgentRegistry({ homePath }),
+    workspaces: { list: () => terminalWorkspaceRuntime.listWorkspaces() },
+    status: terminalAgentServices.status,
     projectAdmission: terminalWorkspaceProjectAdmission,
     getPrincipal: (c) => requireRequestPrincipal(c),
     terminalOwnerIds: terminalRuntimeOwnerIds,

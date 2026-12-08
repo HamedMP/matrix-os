@@ -1,5 +1,6 @@
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
 import { describe, expect, it, vi } from "vitest";
+import type { RequestPrincipal } from "../../packages/gateway/src/request-principal.js";
 import { createTerminalSpawnRoutes, type TerminalSpawnDeps } from "../../packages/gateway/src/terminal/spawn-routes.js";
 import { WaitGraph } from "../../packages/gateway/src/terminal/wait-graph.js";
 import { ProjectFenceError } from "../../packages/gateway/src/collaboration/project-fence.js";
@@ -11,9 +12,36 @@ const record = (n: number, labels: Record<string, string>, parent?: number) => (
   ref: ref(n), labels, outliveParent: false, createdAt: "2026-12-08T01:00:00.000Z", ...(parent ? { parent: ref(parent) } : {}),
 });
 
-function setup(overrides: Partial<TerminalSpawnDeps> = {}, userId = "owner") {
+// A second space: a project workspace with one terminal (tab 50) and a labelled worker (tab 51).
+const OTHER = `tws_${"1".repeat(32)}`;
+const otherRef = (n: number) => ({ workspaceId: OTHER, tabId: ref(n).tabId });
+const otherKey = (n: number) => `${OTHER}:${ref(n).tabId}`;
+
+interface SetupOptions {
+  /** How the caller authenticated: an owner session (jwt) or a local agent credential (configured-container). */
+  source?: RequestPrincipal["source"];
+  use?: MiddlewareHandler;
+  getPrincipal?: TerminalSpawnDeps["getPrincipal"];
+  env?: unknown;
+}
+
+function setup(overrides: Partial<TerminalSpawnDeps> = {}, userId = "owner", options: SetupOptions = {}) {
   const graph = new WaitGraph();
+  // The terminals that exist and what each agent last reported; tests change them mid-wait.
+  const world = {
+    tabs: new Map<string, "running" | "exited">([[key(1), "running"], [key(2), "running"], [key(3), "running"], [otherKey(50), "running"], [otherKey(51), "running"]]),
+    statuses: new Map<string, string>(),
+  };
+  const tabsOf = (workspaceId: string) => [...world.tabs].filter(([tabKey]) => tabKey.startsWith(workspaceId))
+    .map(([tabKey, status]) => ({ id: tabKey.split(":")[1], workspaceId, status, accessScope: "owner" }));
   const deps: TerminalSpawnDeps = {
+    workspaces: { list: vi.fn(async () => [
+      { id: ref(1).workspaceId, scope: "main", tabs: tabsOf(ref(1).workspaceId) },
+      { id: OTHER, scope: "project", projectId: "proj-b", tabs: tabsOf(OTHER) },
+    ] as never) },
+    status: { list: vi.fn(async () => new Map([...world.statuses].map(([tabKey, status]) => [tabKey, {
+      ref: { workspaceId: tabKey.split(":")[0]!, tabId: tabKey.split(":")[1]! }, status, reportedAt: "2026-12-08T01:00:00.000Z", source: "hook",
+    }])) as never) },
     agents: {
       run: vi.fn(async (input) => ({ ref: ref(9), tab: { id: ref(9).tabId } as never, ...(input.parent ? { parent: input.parent } : {}) })),
       waitChildren: vi.fn(async () => ({ reason: "idle" as const })),
@@ -28,18 +56,20 @@ function setup(overrides: Partial<TerminalSpawnDeps> = {}, userId = "owner") {
       withProject: vi.fn(async (_owner, _project, _kind, operation) => operation()),
       withWorkspace: vi.fn(async (_owner, _workspace, _kind, operation) => operation()),
     },
-    getPrincipal: () => ({ userId, source: "jwt" }),
+    getPrincipal: options.getPrincipal ?? (() => ({ userId, source: options.source ?? "jwt" })),
     terminalOwnerIds: ["owner"],
     enabled: () => true,
     graph,
     sleep: async () => undefined,
     ...overrides,
   };
-  const app = new Hono().route("/api/terminal", createTerminalSpawnRoutes(deps));
-  const post = (path: string, body: unknown) => app.request(`/api/terminal/${path}`, {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
-  });
-  return { deps, post, graph };
+  const app = new Hono();
+  if (options.use) app.use("*", options.use);
+  app.route("/api/terminal", createTerminalSpawnRoutes(deps));
+  const post = (path: string, body: unknown, headers: Record<string, string> = {}) => app.request(`/api/terminal/${path}`, {
+    method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body),
+  }, options.env as never);
+  return { deps, post, graph, world };
 }
 
 describe("terminal spawn primitives", () => {
@@ -165,31 +195,84 @@ describe("terminal spawn primitives", () => {
       .toEqual({ kind: "target", target: ref(3), result: { reason: "stopped", status: "done" } });
   });
 
-  it("a children wait skips child changes the caller did not ask for and starts a new baseline", async () => {
-    const results = [
-      { reason: "changed" as const, child: ref(2), status: "idle" as const },
-      { reason: "changed" as const, child: ref(2), reported: true },
-      { reason: "changed" as const, child: ref(2), exited: true },
-    ];
-    const waitChildren = vi.fn(async () => results.shift()!);
-    const { post } = setup({ agents: { run: vi.fn(), waitChildren } });
-    const res = await post("wait", { waiter: ref(1), children: true, until: ["exit"], timeoutMs: 1_000 });
-    expect(await res.json()).toEqual({ kind: "children", result: { reason: "changed", child: ref(2), exited: true } });
+  it("a children wait skips child changes the caller did not ask for", async () => {
+    const waitChildren = vi.fn(async () => {
+      // The agent service wakes the wait for each change; the facts say what changed.
+      const call = waitChildren.mock.calls.length;
+      if (call === 1) { ctx.world.statuses.set(key(2), "idle"); return { reason: "changed" as const, child: ref(2), status: "idle" as const }; }
+      if (call === 2) return { reason: "changed" as const, child: ref(2), reported: true };
+      ctx.world.tabs.set(key(2), "exited");
+      return { reason: "changed" as const, child: ref(2), exited: true };
+    });
+    const ctx = setup({ agents: { run: vi.fn(), waitChildren } });
+    const res = await ctx.post("wait", { waiter: ref(1), children: true, until: ["exit"], timeoutMs: 1_000 });
+    expect(await res.json()).toEqual({ kind: "children", result: { reason: "changed", child: ref(2), exited: true }, cursor: expect.stringMatching(/^wc_[a-f0-9]{32}$/) });
     expect(waitChildren).toHaveBeenCalledTimes(3);
-    expect(waitChildren.mock.calls.every(([, input]) => !("cursor" in (input as object)))).toBe(true);
   });
 
-  it("a children wait checks in with its cursor so no change between check-ins is lost", async () => {
+  // Fault detected (Codex review of #4094, P1-6): child A's exit and child B's block in
+  // the same poll; the wait consumed A's exit, dropped its cursor and took B's block as
+  // its new baseline, so an until:["blocked"] wait never returned B.
+  it("a children wait returns a requested block though another child's exit came first in the same poll", async () => {
     let clock = 0;
-    const waitChildren = vi.fn(async (_parent, input: { timeoutMs: number; cursor?: string }) => {
+    const waitChildren = vi.fn(async (_parent: unknown, input: { timeoutMs: number }) => {
+      if (waitChildren.mock.calls.length === 1) {
+        ctx.world.tabs.set(key(2), "exited");
+        ctx.world.statuses.set(key(3), "blocked");
+        return { reason: "changed" as const, child: ref(2), exited: true };
+      }
       clock += input.timeoutMs;
-      return input.cursor === "wc_1" ? { reason: "changed" as const, child: ref(2), exited: true } : { reason: "timeout" as const, cursor: "wc_1" };
+      return { reason: "timeout" as const, cursor: "wc_service" };
     });
-    const { post } = setup({ agents: { run: vi.fn(), waitChildren }, now: () => clock });
-    const res = await post("wait", { waiter: ref(1), children: true, until: ["exit"], timeoutMs: 60_000 });
+    const ctx = setup({ now: () => clock, agents: { run: vi.fn(), waitChildren } });
+    const res = await ctx.post("wait", { waiter: ref(1), children: true, until: ["blocked"], timeoutMs: 60_000 });
+    expect(await res.json()).toMatchObject({ kind: "children", result: { reason: "changed", child: ref(3), status: "blocked" } });
+    expect(waitChildren).toHaveBeenCalledTimes(1);
+  });
+
+  it("two children that block in one poll are returned one per wait when the caller passes the cursor back", async () => {
+    const waitChildren = vi.fn(async () => {
+      ctx.world.statuses.set(key(2), "blocked");
+      ctx.world.statuses.set(key(3), "error");
+      return { reason: "changed" as const, child: ref(2), status: "blocked" as const };
+    });
+    const ctx = setup({ agents: { run: vi.fn(), waitChildren } });
+    const first = await (await ctx.post("wait", { waiter: ref(1), children: true, until: ["needs-you"], timeoutMs: 1_000 })).json() as { result: unknown; cursor: string };
+    expect(first.result).toEqual({ reason: "changed", child: ref(2), status: "blocked" });
+    const second = await (await ctx.post("wait", { waiter: ref(1), children: true, until: ["needs-you"], timeoutMs: 1_000, cursor: first.cursor })).json() as { result: unknown };
+    expect(second.result).toEqual({ reason: "changed", child: ref(3), status: "error" });
+    // The second wait found its event in the kept baseline, before asking the agent service again.
+    expect(waitChildren).toHaveBeenCalledTimes(1);
+  });
+
+  it("a child's report ends a wait for done, blocked or needs-you, never a wait for exit only", async () => {
+    let clock = 0;
+    const waitChildren = vi.fn(async (_parent: unknown, input: { timeoutMs: number }) => {
+      if (waitChildren.mock.calls.length === 1) return { reason: "changed" as const, child: ref(3), reported: true };
+      clock += input.timeoutMs;
+      return { reason: "timeout" as const };
+    });
+    const ctx = setup({ agents: { run: vi.fn(), waitChildren }, now: () => clock });
+    expect(await (await ctx.post("wait", { waiter: ref(1), children: true, until: ["done"], timeoutMs: 1_000 })).json())
+      .toMatchObject({ result: { reason: "changed", child: ref(3), reported: true } });
+    waitChildren.mockClear();
+    expect(await (await ctx.post("wait", { waiter: ref(1), children: true, until: ["exit"], timeoutMs: 1_000 })).json())
+      .toMatchObject({ result: { reason: "timeout" } });
+  });
+
+  it("a children wait checks in every 5 s or less and keeps the agent service's cursor between check-ins", async () => {
+    let clock = 0;
+    const waitChildren = vi.fn(async (_parent: unknown, input: { timeoutMs: number; cursor?: string }) => {
+      clock += input.timeoutMs;
+      if (input.cursor !== "wc_1") return { reason: "timeout" as const, cursor: "wc_1" };
+      ctx.world.tabs.delete(key(2));
+      return { reason: "changed" as const, child: ref(2), exited: true };
+    });
+    const ctx = setup({ now: () => clock, agents: { run: vi.fn(), waitChildren } });
+    const res = await ctx.post("wait", { waiter: ref(1), children: true, until: ["exit"], timeoutMs: 60_000 });
     expect((await res.json()).result).toEqual({ reason: "changed", child: ref(2), exited: true });
-    expect(waitChildren.mock.calls.map(([, input]) => (input as { cursor?: string }).cursor)).toEqual([undefined, "wc_1"]);
-    expect(Math.max(...waitChildren.mock.calls.map(([, input]) => (input as { timeoutMs: number }).timeoutMs))).toBeLessThanOrEqual(5_000);
+    expect(waitChildren.mock.calls.map(([, input]) => input.cursor)).toEqual([undefined, "wc_1"]);
+    expect(Math.max(...waitChildren.mock.calls.map(([, input]) => input.timeoutMs))).toBeLessThanOrEqual(5_000);
   });
 
   // Fault detected (review of #4093): the waiter refuses check-ins over 90 s, so every
@@ -239,7 +322,7 @@ describe("terminal spawn primitives", () => {
     });
     const { post } = setup({ agents: { run: vi.fn(), waitChildren }, now: () => clock });
     const res = await post("wait", { waiter: ref(1), children: true, timeoutMs: 3_600_000 });
-    expect(await res.json()).toEqual({ kind: "children", result: { reason: "timeout" } });
+    expect(await res.json()).toMatchObject({ kind: "children", result: { reason: "timeout" } });
     expect(waitChildren).toHaveBeenCalledTimes(1);
   });
 
