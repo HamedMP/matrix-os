@@ -45,7 +45,10 @@ fn wait_for(timeout: Duration, mut done: impl FnMut() -> Result<bool>) -> Result
 
 /// Starts the supervisor in the background, detached from this terminal.
 /// Starting one that is already running is success.
-pub fn start(paths: &NodePaths) -> Result<()> {
+///
+/// `allow_root` carries the caller's `--allow-root` to the supervisor and,
+/// through it, to the node.
+pub fn start(paths: &NodePaths, allow_root: bool) -> Result<()> {
     fsutil::ensure_private_dir(&paths.state_dir)?;
     if is_running(paths)? {
         return Ok(());
@@ -56,6 +59,9 @@ pub fn start(paths: &NodePaths) -> Result<()> {
     let binary = paths.binary();
     let mut command = Command::new(&binary);
     command.arg("supervise").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    if allow_root {
+        command.env("MATRIX_NODE_ALLOW_ROOT", "1");
+    }
     // SAFETY: setsid is async-signal-safe and touches no memory; it only
     // moves the child into its own session so closing this terminal does
     // not take the supervisor down with it.
@@ -130,6 +136,26 @@ fn open_log(paths: &NodePaths) -> Result<std::fs::File> {
         .map_err(|err| Error::io("open", &path, err))
 }
 
+/// Keeps a long-running node's log bounded. The node appends to the file,
+/// so it can be cut back under it: the tail is kept as `node.log.1` and the
+/// live file starts again from empty. A failure here only means the log
+/// grows a little longer; it is tried again on the next pass.
+fn trim_log(paths: &NodePaths) {
+    let path = paths.log_file();
+    let oversized =
+        std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file() && meta.len() > MAX_LOG_BYTES);
+    if !oversized {
+        return;
+    }
+    let previous = paths.state_dir.join("node.log.1");
+    let _ = fsutil::remove_file_if_exists(&previous);
+    if fsutil::copy_exclusive(&path, &previous, 0o600).is_ok() {
+        if let Ok(file) = OpenOptions::new().write(true).custom_flags(libc::O_NOFOLLOW).open(&path) {
+            let _ = file.set_len(0);
+        }
+    }
+}
+
 fn spawn_node(paths: &NodePaths) -> Result<Child> {
     let binary = paths.binary();
     Command::new(&binary)
@@ -170,7 +196,23 @@ pub fn run(paths: &NodePaths, stop_requested: &dyn Fn() -> bool) -> Result<()> {
     };
     let mut delay = Duration::from_secs(1);
     loop {
-        let mut child = spawn_node(paths)?;
+        // A launch that fails (no memory, no process slots, the binary
+        // mid-replacement) is retried like a crash, not fatal: the shortage
+        // may clear, and nothing else would bring the node back.
+        let mut child = match spawn_node(paths) {
+            Ok(child) => child,
+            Err(_) => {
+                let wake = Instant::now() + delay;
+                delay = (delay * 2).min(MAX_RESTART_DELAY);
+                while Instant::now() < wake {
+                    if stop_requested() || take_request(&paths.stop_request_file()) {
+                        return Ok(());
+                    }
+                    std::thread::sleep(POLL);
+                }
+                continue;
+            }
+        };
         let started = Instant::now();
         let status = loop {
             if stop_requested() || take_request(&paths.stop_request_file()) {
@@ -183,7 +225,10 @@ pub fn run(paths: &NodePaths, stop_requested: &dyn Fn() -> bool) -> Result<()> {
             }
             match child.try_wait() {
                 Ok(Some(status)) => break Some(status),
-                Ok(None) => std::thread::sleep(POLL),
+                Ok(None) => {
+                    trim_log(paths);
+                    std::thread::sleep(POLL);
+                }
                 Err(err) => return Err(Error::io("watch", &paths.binary(), err)),
             }
         };

@@ -323,6 +323,29 @@ fn a_binary_the_owner_replaced_survives_uninstall() {
 }
 
 #[test]
+fn a_state_file_that_is_not_matrix_nodes_survives_uninstall() {
+    let home = tempfile::tempdir().expect("home");
+    let _cleanup = Cleanup { home: home.path().to_path_buf() };
+    let platform = approving_platform();
+    pair(home.path(), &platform);
+    let install = svc(home.path(), &platform.url, &["install"]);
+    assert!(install.status.success(), "{}", stderr(&install));
+    wait_until("the node to write its state", || state(home.path()).is_some());
+    let stop = svc(home.path(), &platform.url, &["stop"]);
+    assert!(stop.status.success(), "{}", stderr(&stop));
+
+    // Something else of the owner's now sits under the same name.
+    let state_file = home.path().join(".local/state/matrix-node/state.json");
+    std::fs::write(&state_file, "{\"mine\": true}\n").expect("replace");
+
+    let uninstall = svc(home.path(), &platform.url, &["uninstall", "--yes", "--keep-pairing"]);
+    assert!(uninstall.status.success(), "{}", stderr(&uninstall));
+    assert_eq!(std::fs::read_to_string(&state_file).expect("state"), "{\"mine\": true}\n");
+    assert!(!home.path().join(".local/state/matrix-node/node.log").exists());
+    assert!(!home.path().join(".config/matrix-node/install.json").exists());
+}
+
+#[test]
 fn uninstall_on_a_machine_that_was_never_installed_is_harmless() {
     let home = tempfile::tempdir().expect("home");
     std::fs::write(home.path().join("notes.txt"), "mine").expect("user file");

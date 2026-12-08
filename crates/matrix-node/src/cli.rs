@@ -213,6 +213,12 @@ fn execute(
 
     let allow_root = invocation.allow_root || env("MATRIX_NODE_ALLOW_ROOT").as_deref() == Some("1");
     privilege::check_not_root(privilege::current_uid(), allow_root)?;
+    // `--allow-root` must reach the node this command starts in the
+    // background (service definition, supervisor), which never sees the
+    // flag. From here on it reads as the environment variable.
+    let with_root =
+        |name: &str| if name == "MATRIX_NODE_ALLOW_ROOT" { Some("1".to_string()) } else { env(name) };
+    let env: EnvLookup<'_> = if allow_root { &with_root } else { env };
     let paths = NodePaths::resolve(env)?;
     // Commands that change this machine's setup run one at a time. The lock
     // is taken before anything is read, so a command that waited its turn

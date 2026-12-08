@@ -314,20 +314,21 @@ pub fn stop(ctx: &Context<'_, '_>, out: &mut dyn Write) -> Result<()> {
 /// pairing is gone: a node that starts meanwhile waits behind it and then
 /// finds no pairing, instead of slipping in with credentials it read early.
 pub fn stop_before_disconnect(ctx: &Context<'_, '_>) -> Result<daemon::RunLock> {
-    if daemon::is_running(&ctx.paths)? {
-        if let Some(record) = InstallRecord::load(&ctx.paths)? {
-            stop_service(ctx, record.manager)?;
-        }
+    // Stop the service whether or not a node is up this instant: between
+    // restarts none holds the lock, and the service manager or supervisor
+    // would start another one in the middle of the disconnect.
+    if let Some(record) = InstallRecord::load(&ctx.paths)? {
+        stop_service(ctx, record.manager)?;
     }
     daemon::try_lock(&ctx.paths)?.ok_or_else(|| {
         Error::local("matrix-node is running in a terminal. Stop it there (Ctrl-C), then disconnect again.")
     })
 }
 
-/// The files the running node creates under the state directory. Uninstall
-/// removes exactly these, never the directory's other contents.
-const STATE_FILES: [&str; 6] =
-    ["state.json", "supervisor.lock", "node.log", "node.log.1", "stop.request", "restart.request"];
+/// The built-in supervisor's files under the state directory. The lock is
+/// last, so an interrupted uninstall can still tell they are ours.
+const SUPERVISOR_FILES: [&str; 5] =
+    ["node.log", "node.log.1", "stop.request", "restart.request", "supervisor.lock"];
 /// Scratch files an update or install leaves beside the binary. The
 /// `.matrix-node.` prefix is matrix-node's own.
 const SCRATCH_BINARY_FILES: [&str; 4] =
@@ -386,8 +387,16 @@ pub fn uninstall(ctx: &Context<'_, '_>, keep_pairing: bool, out: &mut dyn Write)
     for name in SCRATCH_BINARY_FILES {
         fsutil::remove_file_if_exists(&ctx.paths.bin_dir.join(name))?;
     }
-    for name in STATE_FILES {
-        fsutil::remove_file_if_exists(&ctx.paths.state_dir.join(name))?;
+    // A name alone does not make a file ours. `state.json` is removed only
+    // if it is a state file this program wrote; the supervisor's files only
+    // if its lock shows the supervisor ran in this directory.
+    if daemon::RunState::read(&ctx.paths)?.is_some() {
+        fsutil::remove_file_if_exists(&ctx.paths.state_file())?;
+    }
+    if fsutil::regular_file_exists(&ctx.paths.supervisor_lock_file())? {
+        for name in SUPERVISOR_FILES {
+            fsutil::remove_file_if_exists(&ctx.paths.state_dir.join(name))?;
+        }
     }
     // Only inside our own real staging directory: a symlink at that path
     // (to some other directory of the owner's) is never followed.

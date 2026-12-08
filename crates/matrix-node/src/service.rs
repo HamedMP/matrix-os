@@ -203,6 +203,10 @@ pub struct ServiceEnv<'a> {
     pub runner: &'a mut dyn Runner,
 }
 
+fn allows_root(env: EnvLookup<'_>) -> bool {
+    env("MATRIX_NODE_ALLOW_ROOT").as_deref() == Some("1")
+}
+
 fn tool_failed(what: &str, outcome: std::result::Result<ToolOutput, ToolError>) -> Result<()> {
     match outcome {
         Ok(output) if output.success => Ok(()),
@@ -274,7 +278,7 @@ pub fn install(service: &mut ServiceEnv<'_>, manager: Manager) -> Result<Vec<Str
             }
         }
         Manager::Builtin => {
-            crate::supervise::start(service.paths)?;
+            crate::supervise::start(service.paths, allows_root(service.env))?;
             notes.push(
                 "This system has no user service manager, so matrix-node runs under its own supervisor. \
                  After a reboot, start it again with `matrix-node start`."
@@ -306,12 +310,20 @@ pub fn start(service: &mut ServiceEnv<'_>, manager: Manager) -> Result<()> {
                 ));
             }
             let plist = plist.to_string_lossy().into_owned();
+            // An agent that exited by itself (a revoked node ends with
+            // success, so launchd leaves it alone) is still registered:
+            // bootstrap would refuse it, so start that one with kickstart.
             let started = ["gui", "user"].iter().any(|domain| {
                 let target = format!("{domain}/{}", service.uid);
+                let job = format!("{target}/{LAUNCHD_LABEL}");
                 service
                     .runner
                     .run("launchctl", &["bootstrap", &target, &plist])
                     .is_ok_and(|output| output.success)
+                    || service
+                        .runner
+                        .run("launchctl", &["kickstart", &job])
+                        .is_ok_and(|output| output.success)
             });
             if started {
                 Ok(())
@@ -319,7 +331,7 @@ pub fn start(service: &mut ServiceEnv<'_>, manager: Manager) -> Result<()> {
                 Err(Error::local("Could not start the matrix-node agent. Check `launchctl print gui/$UID`."))
             }
         }
-        Manager::Builtin => crate::supervise::start(service.paths),
+        Manager::Builtin => crate::supervise::start(service.paths, allows_root(service.env)),
     }
 }
 
@@ -607,6 +619,34 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.to_string().contains("Failed to connect to bus"), "{err}");
+    }
+
+    #[test]
+    fn launchd_start_kickstarts_an_agent_that_is_still_registered() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = paths(root.path());
+        let home = root.path().to_str().unwrap().to_string();
+        let env = env_of(&[("HOME", &home)]);
+        install(
+            &mut ServiceEnv { paths: &paths, env: &env, uid: 501, runner: &mut FakeRunner::default() },
+            Manager::Launchd,
+        )
+        .unwrap();
+        // A revoked node exited by itself: launchd still has the agent, so
+        // bootstrap refuses and only kickstart can start it again.
+        let mut runner = FakeRunner { failing: vec!["launchctl bootstrap"], ..Default::default() };
+        start(&mut ServiceEnv { paths: &paths, env: &env, uid: 501, runner: &mut runner }, Manager::Launchd)
+            .unwrap();
+        assert_eq!(runner.calls.last().unwrap(), "launchctl kickstart gui/501/com.matrixos.node");
+
+        // Neither works: the owner is told, nothing is claimed.
+        let mut dead =
+            FakeRunner { failing: vec!["launchctl bootstrap", "launchctl kickstart"], ..Default::default() };
+        assert!(start(
+            &mut ServiceEnv { paths: &paths, env: &env, uid: 501, runner: &mut dead },
+            Manager::Launchd
+        )
+        .is_err());
     }
 
     #[test]
