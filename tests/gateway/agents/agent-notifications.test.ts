@@ -25,7 +25,7 @@ describe("agent attention pushes (INB-10, D24)", () => {
     gateOn = true;
     rollbackBeforeDelivery = false;
     fixture = await createAgentsTestDb();
-    clock = Date.parse("2026-12-08T04:00:00Z");
+    clock = Date.now();
     services = await createAgentOrchestrationServices({ db: fixture.db, ownerId: OWNER, computerId: "main", now: () => new Date(clock), watchdogAutostart: false });
     db = fixture.db as unknown as Kysely<NotificationDatabase>;
     await bootstrapNotificationDatabase(db);

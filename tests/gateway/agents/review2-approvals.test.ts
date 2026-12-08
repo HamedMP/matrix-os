@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { authMiddleware } from "../../../packages/gateway/src/auth.js";
-import type { Kysely } from "kysely";
+import { sql, type Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_NOTIFICATION_PREFERENCES } from "@matrix-os/contracts";
 import { APPROVAL_HOOK_LEASE_MS } from "@matrix-os/contracts/agents-orchestration";
@@ -146,11 +146,17 @@ describe("round 2: a card answers only while its hook waits (Codex R2 P1-4)", ()
   const now = () => new Date(clock);
   const hook = (requestId: string) => ({ ...TAB_1, requestId });
   const register = (requestId: string, target: ApprovalsService = service) => target.register(OWNER, { ...TAB_1, title: "Claude Code" }, registration(requestId, { holdMs: 120_000 }));
+  async function elapseLeaseTime(approvalId: string, ms: number) {
+    clock += ms;
+    await fixture.db.updateTable("agent_approvals")
+      .set({ hook_lease_until: sql<Date>`hook_lease_until - (${ms} * interval '1 millisecond')` })
+      .where("id", "=", approvalId).execute();
+  }
 
   beforeEach(async () => {
     fixture = await createAgentsTestDb();
     await bootstrapAgentsDatabase(fixture.db);
-    clock = Date.parse("2026-12-08T09:00:00Z");
+    clock = Date.now();
     inbox = createInboxService({ db: fixture.db, now });
     service = createApprovalsService({ db: fixture.db, inbox, computerId: "main", now });
   });
@@ -163,7 +169,7 @@ describe("round 2: a card answers only while its hook waits (Codex R2 P1-4)", ()
   // while the card keeps accepting a decision nobody will apply until the two-minute hold ends.
   it("refuses a decision once the hook's lease lapsed and says to answer in the pane", async () => {
     const approval = await register("lease-1");
-    clock += APPROVAL_HOOK_LEASE_MS + 1_000;
+    await elapseLeaseTime(approval.id, APPROVAL_HOOK_LEASE_MS + 1_000);
     const refused = await service.decide(OWNER, approval.id, decision(approval, "late-1"), HUMAN).then(() => null, (error: unknown) => error);
     expect(refused).toMatchObject({ code: "stale_approval", detail: { approval: { state: "expired", decision: null } } });
     expect((await service.get(OWNER, approval.id)).state).toBe("expired");
@@ -188,7 +194,7 @@ describe("round 2: a card answers only while its hook waits (Codex R2 P1-4)", ()
     await vi.waitFor(() => expect(service.stats().heldAwaits).toBe(1));
     hungUp.abort();
     expect(await poll).toMatchObject({ state: "pending" });
-    clock += 6_000;
+    await elapseLeaseTime(approval.id, 6_000);
     await expect(service.decide(OWNER, approval.id, decision(approval, "late-3"), HUMAN)).rejects.toMatchObject({ code: "stale_approval" });
   });
 

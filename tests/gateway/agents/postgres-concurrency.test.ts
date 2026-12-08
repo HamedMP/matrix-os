@@ -117,6 +117,43 @@ postgres("agents on real PostgreSQL connections", () => {
     expect((await a.get(OWNER)).edges.filter((edge) => edge.waiter.id.startsWith("pg:"))).toHaveLength(1);
   });
 
+  it("refuses a decision when the hook lease expires while the approval row is locked", async () => {
+    const { createApprovalsService } = await import("../../../packages/gateway/src/agents/approvals-service.js");
+    const owner = "approval-locked-lease";
+    const service = createApprovalsService({ db, inbox: createInboxService({ db }), computerId: "main" });
+    const approval = await service.register(owner, { workspaceId: "w1", tabId: "t-locked", title: "Claude Code" }, {
+      caller: { sessionName: `matrix-w-${"1".repeat(32)}`, paneId: "1" }, harness: "claude",
+      requestId: "locked-hook", sessionGeneration: "gen", actionSummary: "Bash: git status", actionDigest: "a".repeat(64),
+    });
+    const lease = await db.updateTable("agent_approvals").set({ hook_lease_until: sql<Date>`clock_timestamp() + interval '1 second'` })
+      .where("id", "=", approval.id).returning("hook_lease_until").executeTakeFirstOrThrow();
+    const holder = paused(other, async (trx) => {
+      await trx.selectFrom("agent_approvals").select("id").where("id", "=", approval.id).forUpdate().executeTakeFirstOrThrow();
+    }, async () => undefined);
+    await holder.held;
+    const decision = service.decide(owner, approval.id, {
+      revision: 1, sessionGeneration: "gen", actionDigest: "a".repeat(64), decision: "allow_once",
+      clientRequestId: "locked-decision", device: "studio",
+    }, { kind: "human", via: "studio" });
+    const outcome = Promise.allSettled([decision]);
+    try {
+      await vi.waitFor(async () => {
+        const blocked = await admin.query("SELECT 1 FROM pg_stat_activity WHERE application_name = $1 AND wait_event_type = 'Lock'", [`${schema}_a`]);
+        expect(blocked.rowCount).toBe(1);
+      });
+      await vi.waitFor(async () => {
+        const elapsed = await admin.query("SELECT clock_timestamp() >= $1::timestamptz AS elapsed", [lease.hook_lease_until]);
+        expect(elapsed.rows[0]?.elapsed).toBe(true);
+      }, { timeout: 2_500 });
+    } finally {
+      holder.release();
+      await Promise.all([holder.done, outcome]);
+      service.close();
+    }
+    expect(await outcome).toMatchObject([{ status: "rejected", reason: { code: "stale_approval" } }]);
+    expect((await service.get(owner, approval.id)).state).toBe("expired");
+  });
+
   it("two concurrent dismisses on the same revision: exactly one wins", async () => {
     const service = createInboxService({ db });
     const item = (await service.upsert(OWNER, terminalItem("w9:cas")))!;

@@ -105,7 +105,7 @@ describe("approval review findings", () => {
 
   beforeEach(async () => {
     fixture = await createAgentsTestDb();
-    clock = Date.parse("2026-12-08T05:00:00Z");
+    clock = Date.now();
     incarnation = INCARNATION_1;
     analytics = [];
     services = await createAgentOrchestrationServices({

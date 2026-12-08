@@ -41,7 +41,7 @@ describe("agent approvals", () => {
 
   beforeEach(async () => {
     fixture = await createAgentsTestDb();
-    clock = Date.parse("2026-12-08T02:00:00Z");
+    clock = Date.now();
     services = await createAgentOrchestrationServices({ db: fixture.db, ownerId: OWNER, computerId: "main", now: () => new Date(clock) });
     human = true;
   });

@@ -1,6 +1,6 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { safeAnalytics, type AgentsAnalytics } from "./analytics.js";
-import { sql, type Kysely, type Selectable, type Transaction } from "kysely";
+import { sql, type Expression, type Kysely, type Selectable, type Transaction } from "kysely";
 import {
   AgentApprovalSchema, APPROVAL_AWAIT_MAX_MS, APPROVAL_HOLD_DEFAULT_MS, APPROVAL_HOOK_LEASE_MS, DEFAULT_APPROVAL_OPTIONS,
   type AgentApproval, type ApprovalActor, type AwaitApprovalResponse, type DecideApprovalRequest,
@@ -151,8 +151,7 @@ export function createApprovalsService(options: {
    * Only when the hold passed or the hook's lease lapsed, checked in the write: a hook that
    * polled again in the meantime keeps its card.
    */
-  async function expireIn(trx: Transaction<AgentsDatabase>, ownerId: string, row: Row): Promise<Row | null> {
-    const at = now();
+  async function expireIn(trx: Transaction<AgentsDatabase>, ownerId: string, row: Row, at: Date | Expression<Date> = now()): Promise<Row | null> {
     const expired = await trx.updateTable("agent_approvals").set({ state: "expired", revision: sql<number>`revision + 1` })
       .where("id", "=", row.id).where("state", "=", "pending")
       .where((eb) => eb.or([eb("hold_until", "<=", at), eb("hook_lease_until", "<=", at)]))
@@ -306,24 +305,28 @@ export function createApprovalsService(options: {
     },
 
     async decide(ownerId, approvalId, request, actor) {
-      const at = now();
       const result = await db.transaction().execute(async (trx) => {
         // APR-3: exactly one decision wins, checked in the write itself.
+        // PostgreSQL can evaluate a WHERE predicate before waiting for a row lock.
+        // Lock first, then compare with the database wall clock inside the write.
+        await trx.selectFrom("agent_approvals").select("id")
+          .where("owner_id", "=", ownerId).where("id", "=", approvalId).forUpdate().executeTakeFirst();
+        const dbNow = sql<Date>`clock_timestamp()`;
         const row = await trx.updateTable("agent_approvals").set({
           state: "decided", decision: request.decision, decided_via: actor.device ?? request.device, client_request_id: request.clientRequestId,
-          decided_at: at, revision: sql<number>`revision + 1`,
+          decided_at: dbNow, revision: sql<number>`revision + 1`,
         }).where("owner_id", "=", ownerId).where("id", "=", approvalId).where("state", "=", "pending")
           .where("revision", "=", request.revision).where("action_digest", "=", request.actionDigest)
-          .where("session_generation", "=", request.sessionGeneration).where("hold_until", ">", at)
+          .where("session_generation", "=", request.sessionGeneration).where("hold_until", ">", dbNow)
           // No hook is waiting any more (it fell back to the pane): nothing would apply this answer.
-          .where("hook_lease_until", ">", at)
+          .where("hook_lease_until", ">", dbNow)
           .returningAll().executeTakeFirst();
         if (!row) {
           const current = await load(trx, ownerId, approvalId);
           // The same request again: return what it did, never apply twice (APR-8).
           if (current.client_request_id === request.clientRequestId) return { row: current, replayed: true };
           // Still pending means the hold or the lease ran out: the card becomes "Answer in the pane" now, not at the next sweep.
-          const lapsed = current.state === "pending" ? await expireIn(trx, ownerId, current) : null;
+          const lapsed = current.state === "pending" ? await expireIn(trx, ownerId, current, dbNow) : null;
           if (lapsed) return { row: lapsed, replayed: false, lapsed: true };
           throw new AgentsError("stale_approval", { approval: approvalFromRow(current) });
         }
