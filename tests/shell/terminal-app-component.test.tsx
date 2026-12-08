@@ -38,6 +38,8 @@ vi.mock("@/hooks/useTheme", () => ({
 const terminalSettings = {
   appThemeId: "matrix-dark",
   themeId: "system",
+  account: null,
+  setAccount: () => undefined,
   fontSize: 13,
   fontFamily: "JetBrains Mono",
   ligatures: true,

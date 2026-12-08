@@ -82,6 +82,8 @@ vi.mock("../../shell/src/components/terminal/terminal-appearance.js", () => ({
 vi.mock("@/stores/terminal-settings", () => {
   const state = {
     themeId: "system",
+    account: null,
+    setAccount: () => undefined,
     fontSize: 13,
     fontFamily: "JetBrains Mono",
     ligatures: true,
