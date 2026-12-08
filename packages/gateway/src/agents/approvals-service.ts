@@ -407,14 +407,14 @@ export function createApprovalsService(options: {
         const resolved = pending.length === 0 ? [] : await trx.updateTable("agent_approvals")
           .set({ state: "resolved_elsewhere", revision: sql<number>`revision + 1` })
           .where("owner_id", "=", ownerId).where("id", "in", pending).where("state", "=", "pending").returningAll().execute();
-        for (const row of resolved) {
-          await inbox.resolveIn(trx, ownerId, SOURCE, row.id);
-          await event(trx, ownerId, row, "approval.expired");
-        }
         // A hold that already passed left "Answer in the pane" open: the answer closes that item.
         // The approval itself stays expired (no decision ever reached the hook).
-        let cleared = 0;
-        for (const row of prompts) if (row.state === "expired" && await inbox.resolveIn(trx, ownerId, SOURCE, row.id)) cleared += 1;
+        const expired = prompts.filter((row) => row.state === "expired");
+        // LIV-6 lock order: every inbox row first (one stage, deterministic order), then the events.
+        const staged = await inbox.stageIn(trx, ownerId, [...resolved, ...expired].map((row) => ({ type: "resolve" as const, source: SOURCE, sourceRef: row.id })));
+        const published = await staged.publish();
+        for (const row of resolved) await event(trx, ownerId, row, "approval.expired");
+        const cleared = published.slice(resolved.length).filter((item) => item !== null).length;
         return { resolved, cleared };
       });
       for (const row of result.resolved) {
