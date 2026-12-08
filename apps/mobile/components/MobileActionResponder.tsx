@@ -3,7 +3,7 @@ import { useRouter } from "expo-router";
 import { useEffect } from "react";
 
 import { capture } from "@/lib/analytics";
-import { answerPushAction, ensureMobileActionCategory, isActionResponse, registerMobileActionTask } from "@/lib/notifications/mobile-actions";
+import { ACTION_IDS, answerPushAction, ensureMobileActionCategory, isActionResponse, postLocalNotice, registerMobileActionTask } from "@/lib/notifications/mobile-actions";
 import { resolveWs17SubFlag } from "@/lib/ws17-flags";
 
 /**
@@ -26,8 +26,19 @@ export function MobileActionResponder() {
       if (answered === "open") router.push("/inbox" as never);
     };
 
+    // A cold start from an action button: capture its response now, before any await, so it
+    // always gets an outcome even if the flag check fails or times out.
+    const launch = Notifications.getLastNotificationResponse();
+
     void resolveWs17SubFlag("ws17_push_actions").then(async (enabled) => {
-      if (!active || !enabled) return;
+      if (!active) return;
+      if (!enabled) {
+        if (launch && isActionResponse(launch) && (launch.actionIdentifier === ACTION_IDS.approve || launch.actionIdentifier === ACTION_IDS.deny)) {
+          await postLocalNotice("Your answer wasn't sent. Open the Inbox to answer it.");
+          router.push("/inbox" as never);
+        }
+        return;
+      }
       try {
         await ensureMobileActionCategory();
         await registerMobileActionTask();
@@ -37,7 +48,6 @@ export function MobileActionResponder() {
       if (!active) return;
       subscription = Notifications.addNotificationResponseReceivedListener((response) => void handle(response));
       // A cold start from an action button delivers the response before any listener existed.
-      const launch = Notifications.getLastNotificationResponse();
       if (launch) void handle(launch);
     });
     return () => {
