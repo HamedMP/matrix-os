@@ -266,13 +266,10 @@ function SettingsFrame({
     && (Boolean(resolvedLockedSection) || onboardingMode || closeDisabled);
   const viewsPluginsEnabled = useStudioFlag("studio_v2_api");
   const flaggedSections = viewsPluginsEnabled ? visibleSections : visibleSections.filter((section) => section.id !== "views-plugins");
-  const standardFrameSections: SettingsSection[] = showBillingSection
-    ? flaggedSections
-    : flaggedSections.filter((section) => section.id !== "billing" && section.id !== "organization");
   const voiceSettingsVisible = useShellMatrixAgentEnabled();
   const standardFrameSections: SettingsSection[] = (showBillingSection
-    ? visibleSections
-    : visibleSections.filter((section) => section.id !== "billing" && section.id !== "organization"))
+    ? flaggedSections
+    : flaggedSections.filter((section) => section.id !== "billing" && section.id !== "organization"))
     .filter((section) => voiceSettingsVisible || section.id !== "voice");
   const frameVisibleSections: SettingsSection[] = onboardingMode
     ? standardFrameSections.reduce<SettingsSection[]>((result, section) => {
