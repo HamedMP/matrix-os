@@ -15,3 +15,5 @@ export { registerRabbitsStudio, RABBITS_FLAG, RABBITS_BUILTIN_PATH, type Rabbits
 export { RabbitProfileView } from "./RabbitProfileView.js";
 export { RabbitMenu } from "./RabbitMenu.js";
 export { rabbitMenuItems, type RabbitMenuActions } from "./rabbit-menu-model.js";
+export { HatchFlow } from "./hatch/HatchFlow.js";
+export { useHatchDraft } from "./use-hatch-draft.js";
