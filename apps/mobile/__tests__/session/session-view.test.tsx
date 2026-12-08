@@ -171,6 +171,28 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
     }
   });
 
+  it("never replays keys held across losing control to another device (Greptile #4132)", async () => {
+    renderView();
+    await act(async () => undefined);
+    await attach("observer");
+    fireEvent.press(screen.getByTestId("session-take-control"));
+    await act(async () => undefined);
+    await attach("writer");
+    const socket = last();
+    socket.open = false;
+    await act(async () => { socket.options.onStatus?.("closed"); });
+    fireEvent.press(screen.getByTestId("key-up"));
+    socket.open = true;
+    // The reconnect comes back as an observer: another device holds the lease now.
+    await attach("observer");
+    expect(screen.getByText("1 keystroke was not sent")).toBeTruthy();
+    fireEvent.press(screen.getByText("Resume here"));
+    await act(async () => undefined);
+    await attach("writer");
+    await act(async () => undefined);
+    expect(last().sent).toEqual([]);
+  });
+
   it("shows the exit code and Restart for an ended session", async () => {
     renderView();
     await act(async () => undefined);
