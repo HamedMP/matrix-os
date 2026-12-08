@@ -16,6 +16,7 @@ import { isHerdrTerminalRef } from "#herdr-terminals";
 import { SystemDescriptionSchema } from "#public-api/system";
 import { DOMAIN_OPERATIONS } from "#public-api/domains/index";
 import { HexColorSchema, ThemeActiveSchema, ThemeIdSchema, ThemeListSchema } from "#theme-file";
+import { ExternalActionSchema } from "#public-api/tokens";
 import { ViewIdSchema, ViewListSchema, ViewStateDocumentSchema, ViewStateSchema } from "#view-registry";
 
 /**
@@ -268,6 +269,15 @@ const coreOperations = {
       accent: HexColorSchema.nullable().optional(),
     }),
     output: ThemeActiveSchema,
+  },
+  /** External agent activity on this computer (22.3, spec 2773 K5), newest first, 50 a page. Owner only. */
+  "tokens.activity": {
+    since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "tokens.manage",
+    input: z.strictObject({
+      tokenId: z.string().regex(/^tok_[a-z0-9]{20}$/).optional(),
+      before: z.string().regex(/^[0-9]{1,19}$/).optional(),
+    }),
+    output: z.object({ items: z.array(ExternalActionSchema).max(50), nextBefore: z.string().nullable() }),
   },
   /** Version, effective Studio v2 flags and the operations this server knows (spec 2773 F2). */
   "system.describe": {

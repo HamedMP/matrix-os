@@ -114,6 +114,8 @@ import { createAppSessionRoutes } from './app-session-routes.js';
 import { createComputerRoutes } from './computer-routes.js';
 import { createPlatformPublicApiRoutes } from './public-api/routes.js';
 import { createApiTokenRoutes } from './api-tokens/routes.js';
+import { createRevocationPush } from './api-tokens/revocation-push.js';
+import { listUserRuntimeComputersByClerkId } from './computer-repository.js';
 import { createPlatformFeatureGate } from './public-api/feature-gate.js';
 import type { ServerFeatureFlags } from './feature-flags/server-flags.js';
 import { createPlatformMcpRoutes } from './mcp-registration.js';
@@ -566,7 +568,9 @@ export function createApp(deps: {
   const studioGate = createPlatformFeatureGate({ ...(deps.studioFlags ? { flags: deps.studioFlags } : {}), env: appEnv });
   app.route('/', createPlatformPublicApiRoutes({ db, clerkAuth, platformJwtSecret, platformSecret, legacyContainerRoutingEnabled,
     gate: studioGate, logRouteError: logPlatformRouteError }));
-  app.route('/', createApiTokenRoutes({ db, clerkAuth, platformJwtSecret, legacyContainerRoutingEnabled, gate: studioGate, logRouteError: logPlatformRouteError }));
+  app.route('/', createApiTokenRoutes({ db, clerkAuth, platformJwtSecret, legacyContainerRoutingEnabled, gate: studioGate, logRouteError: logPlatformRouteError,
+    pushRevocation: createRevocationPush({ platformSecret, computersOf: async (owner) => (await listUserRuntimeComputersByClerkId(db, owner, 21))
+      .map((computer) => ({ handle: computer.handle, gatewayUrl: getGatewayUrlForHandle(computer.handle) })) }) }));
   if (deps.ownedMachineRoutes) app.route('/', deps.ownedMachineRoutes);
 
   const prebilling = deps.customerVpsService

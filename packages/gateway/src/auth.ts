@@ -106,6 +106,8 @@ const ROUTE_SCOPED_BEARER_PATHS = [
   "/api/internal/upgrade",
   "/api/internal/platform-speech/config",
   "/api/internal/platform-funded-ai/config",
+  // Spec 2773 K4: the platform pushes revoked token ids; the route checks the machine token.
+  "/api/internal/api-tokens/revoked",
 ];
 const ROUTE_SCOPED_SIGNATURE_PATHS = [
   "/api/internal/terminal-acceptance/run",

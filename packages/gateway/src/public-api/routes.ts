@@ -6,6 +6,7 @@ import {
 import { isPublicApiOperationName, type ApiAccessClaims } from "@matrix-os/contracts/public-api";
 import { requiredAppOsScope, type AppOsScope } from "@matrix-os/contracts/app-os";
 import { decideTokenCall } from "./token-admission.js";
+import { mountPublicStreams } from "./streams.js";
 import type { ExternalActionLog } from "./external-action-log.js";
 import { createTokenRateLimiter } from "./rate-limit.js";
 import { API_TOKEN_CLAIMS_CONTEXT_KEY } from "./token-auth.js";
@@ -128,7 +129,10 @@ export function createPublicCallRunner(deps: Pick<PublicApiDeps, "dispatch" | "t
     if (caller.kind === "owner") return dispatch(caller, operation, parsed.data, scope);
 
     // Token: audited, scoped, per computer, rate limited (spec 2773 K3, K5).
-    const log = deps.auditLog ? await deps.auditLog().catch(() => null) : null;
+    const log = deps.auditLog ? await deps.auditLog().catch((error: unknown) => {
+      console.warn("[public-api] audit log unavailable", error instanceof Error ? error.name : "UnknownError");
+      return null;
+    }) : null;
     if (!log) return appOsFailure("unavailable");
     const entry = { tokenId: caller.claims.tid, tokenName: caller.claims.tname, operation, targetSummary: targetSummary(parsed.data), computer: runtimeSlot };
     if (!decideTokenCall({ claims: caller.claims, operation, scope, runtimeSlot }).allowed) {
@@ -170,6 +174,8 @@ export interface PublicApiHandle {
   /** Mount a first-party REST path onto an operation (spec 2773 A6). */
   defineApiRoute(app: Hono, operation: AppOsCallName, route: { method: ExtraApiRoute["method"]; path: string }): void;
   extraRoutes(): readonly ExtraApiRoute[];
+  /** Ends every open stream (gateway shutdown). */
+  closeStreams(): void;
 }
 
 /**
@@ -186,6 +192,11 @@ export function createPublicApiRoutes(deps: PublicApiDeps): PublicApiHandle {
   routes.get("/openapi.json", gate, requireCaller(deps.resolveOwner, { allowed: true, ownerIds }), (context) =>
     context.json(buildOpenApiDocument({ server: "gateway", extraRoutes: extra })));
 
+  const streams = mountPublicStreams(routes, {
+    guards: [gate, requireCaller(deps.resolveOwner, { allowed: true, ownerIds })],
+    callerOf, runtimeSlot: deps.runtimeSlot ?? "primary",
+  });
+
   routes.post("/:operation", gate, requireCaller(deps.resolveOwner, { allowed: true, ownerIds }), limitBody(PUBLIC_API_BODY_LIMIT_BYTES), async (context) => {
     const name = context.req.param("operation");
     if (!isGatewayCall(name)) return publicApiError(context, "not_found");
@@ -197,6 +208,7 @@ export function createPublicApiRoutes(deps: PublicApiDeps): PublicApiHandle {
   return {
     routes,
     extraRoutes: () => extra,
+    closeStreams: () => streams.closeAll(),
     defineApiRoute(app, operation, route) {
       if (!isGatewayCall(operation)) throw new Error(`defineApiRoute: ${operation} has no public gateway binding`);
       if (!route.path.startsWith("/api/") || route.path.startsWith(`${PUBLIC_API_PREFIX}/`)) {

@@ -76,3 +76,71 @@ check RevokedAdmitsNothing for 6
 
 -- Not vacuous: a live token can be admitted, and an admin-like token can manage tokens.
 run SomeCallAdmitted { some j: AccessJwt, s: Scope, c: Computer | admits[j, s, c] and TokensManage in j.scp } for 4
+
+
+/*
+ * WS-11 org roles, guests and FDE engagements (spec 2789 §9; ENG-767).
+ * Mirrors packages/platform/src/fde-fleet/permissions.ts (fleetPermissionsFor) and the
+ * team routes: team.admin is a human-only scope (org admins in a session, never an app,
+ * view or token); a guest on an org-owned app is view-only with a required expiry (F1);
+ * an FDE engagement grants fleet work but never member data or the payer decision.
+ */
+one sig TeamAdmin extends Scope {}
+fact TeamAdminIsHumanOnly {
+  all h: Holder | TeamAdmin not in h.grants
+  all t: Token | TeamAdmin not in t.scopes
+}
+
+sig Org {}
+abstract sig OrgRole {}
+one sig OrgAdmin, OrgMember extends OrgRole {}
+sig Membership { org: one Org, person: one Owner, role: one OrgRole }
+fact OneMembershipPerPersonAndOrg { all disj a, b: Membership | not (a.org = b.org and a.person = b.person) }
+
+abstract sig EngagementState {}
+one sig Invited, Active, ReadOnly, Ended extends EngagementState {}
+sig Engagement { eorg: one Org, fde: one Owner, state: one EngagementState }
+fact OneEngagementPerFdeAndOrg { all disj a, b: Engagement | not (a.eorg = b.eorg and a.fde = b.fde) }
+-- An FDE joins through an fde invite, always as a member.
+fact FdeIsMember { all e: Engagement | some m: Membership | m.org = e.eorg and m.person = e.fde and m.role = OrgMember }
+
+abstract sig FleetPerm {}
+one sig FleetRead, FleetProvision, FleetRollout, AppsInstall, PayerRequest, PayerDecide,
+  MemberChatsRead, MemberFilesRead, MemberBrainRead extends FleetPerm {}
+fun MemberData: set FleetPerm { MemberChatsRead + MemberFilesRead + MemberBrainRead }
+
+-- fleetPermissionsFor: an engagement decides first; otherwise the org role.
+fun perms[o: Owner, g: Org]: set FleetPerm {
+  let e = { x: Engagement | x.eorg = g and x.fde = o }, m = { x: Membership | x.org = g and x.person = o } |
+    some e implies (
+      e.state = Active implies (FleetRead + FleetProvision + FleetRollout + AppsInstall + PayerRequest)
+      else (e.state = ReadOnly implies FleetRead else none))
+    else (m.role = OrgAdmin implies (FleetRead + FleetProvision + FleetRollout + AppsInstall + PayerRequest + PayerDecide) else none)
+}
+
+abstract sig Level {}
+one sig ViewLevel, UseLevel, EditLevel, OwnLevel extends Level {}
+sig Guest { gorg: one Org, level: one Level, expires: lone Int }
+-- F1: a guest is view-only and always expires (at most 90 days).
+fact GuestBounds { all g: Guest | g.level = ViewLevel and some g.expires }
+
+assert NoMemberDataForAnyone { all o: Owner, g: Org | no perms[o, g] & MemberData }
+assert FdeNeverDecidesPayer { all e: Engagement | PayerDecide not in perms[e.fde, e.eorg] }
+assert EndedOrInvitedFdeHasNothing { all e: Engagement | e.state in Invited + Ended implies no perms[e.fde, e.eorg] }
+assert OnlyAdminsOrFdesProvision { all o: Owner, g: Org | FleetProvision in perms[o, g] implies
+  (some m: Membership | m.org = g and m.person = o and m.role = OrgAdmin) or (some e: Engagement | e.eorg = g and e.fde = o and e.state = Active) }
+assert GuestsOnlyView { all g: Guest | g.level = ViewLevel }
+assert NoTokenManagesTeam { all j: AccessJwt | TeamAdmin not in j.scp }
+
+check NoMemberDataForAnyone for 5
+check FdeNeverDecidesPayer for 5
+check EndedOrInvitedFdeHasNothing for 5
+check OnlyAdminsOrFdesProvision for 5
+check GuestsOnlyView for 5
+check NoTokenManagesTeam for 6
+
+-- Not vacuous: an active FDE can provision, and a customer admin can decide the payer.
+run FdeProvisionsAndAdminDecides {
+  some e: Engagement, m: Membership | e.state = Active and FleetProvision in perms[e.fde, e.eorg]
+    and m.role = OrgAdmin and PayerDecide in perms[m.person, m.org]
+} for 4

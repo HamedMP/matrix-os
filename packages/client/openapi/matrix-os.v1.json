@@ -1900,6 +1900,228 @@
         }
       }
     },
+    "/api/v1/tokens.activity": {
+      "post": {
+        "operationId": "tokens.activity",
+        "summary": "Show what outside agents did",
+        "tags": [
+          "tokens"
+        ],
+        "x-matrix-operation": "tokens.activity",
+        "x-matrix-stability": "beta",
+        "x-matrix-target": "gateway",
+        "x-matrix-scope": "tokens.manage",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "tokenId": {
+                    "type": "string",
+                    "pattern": "^tok_[a-z0-9]{20}$"
+                  },
+                  "before": {
+                    "type": "string",
+                    "pattern": "^[0-9]{1,19}$"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ok",
+                    "result"
+                  ],
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "result": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "maxItems": 50,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "maxLength": 32
+                              },
+                              "at": {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                              },
+                              "tokenId": {
+                                "type": "string",
+                                "pattern": "^tok_[a-z0-9]{20}$"
+                              },
+                              "tokenName": {
+                                "type": "string",
+                                "maxLength": 80
+                              },
+                              "operation": {
+                                "type": "string",
+                                "maxLength": 128
+                              },
+                              "targetSummary": {
+                                "type": "string",
+                                "maxLength": 200
+                              },
+                              "computer": {
+                                "type": "string",
+                                "maxLength": 32
+                              },
+                              "result": {
+                                "type": "string",
+                                "enum": [
+                                  "ok",
+                                  "denied",
+                                  "error",
+                                  "pending",
+                                  "unknown"
+                                ]
+                              },
+                              "errorCode": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "maxLength": 32
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "at",
+                              "tokenId",
+                              "tokenName",
+                              "operation",
+                              "targetSummary",
+                              "computer",
+                              "result",
+                              "errorCode"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "nextBefore": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "nextBefore"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Failure with a fixed message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Failure with a fixed message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Failure with a fixed message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Failure with a fixed message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Failure with a fixed message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Failure with a fixed message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Failure with a fixed message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Failure with a fixed message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/terminal.tabs.list": {
       "post": {
         "operationId": "terminal.tabs.list",

@@ -14,10 +14,10 @@ export function createTokenAuth(options: {
   token: string;
   fetch?: typeof fetch;
   now?: () => number;
-}): () => Promise<string> {
+}): (() => Promise<string>) & { grantedScopes(): string[] | null } {
   const fetcher: typeof fetch = options.fetch ?? globalThis.fetch.bind(globalThis);
   const now = options.now ?? Date.now;
-  let current: { accessToken: string; refreshAt: number; expiresAt: number } | null = null;
+  let current: { accessToken: string; refreshAt: number; expiresAt: number; scopes: string[] } | null = null;
   let inFlight: Promise<string> | null = null;
 
   async function exchange(): Promise<string> {
@@ -38,17 +38,23 @@ export function createTokenAuth(options: {
       if (current && current.expiresAt > now()) return current.accessToken;
       throw new MatrixClientError("unavailable");
     }
-    const parsed = ApiTokenExchangeResponseSchema.safeParse(await response.json().catch(() => null));
+    const body: unknown = await response.json().catch((error: unknown) => {
+      if (!(error instanceof SyntaxError)) console.warn("[matrix-client] exchange reply unreadable", error instanceof Error ? error.name : "UnknownError");
+      return null;
+    });
+    const parsed = ApiTokenExchangeResponseSchema.safeParse(body);
     if (!parsed.success) throw new MatrixClientError("unavailable");
     const issuedAt = now();
     const life = Math.max(0, parsed.data.expiresAt - issuedAt);
-    current = { accessToken: parsed.data.accessToken, expiresAt: parsed.data.expiresAt, refreshAt: issuedAt + life * 0.8 };
+    current = { accessToken: parsed.data.accessToken, expiresAt: parsed.data.expiresAt, refreshAt: issuedAt + life * 0.8, scopes: parsed.data.scopes };
     return current.accessToken;
   }
 
-  return () => {
+  const auth = () => {
     if (current && now() < current.refreshAt) return Promise.resolve(current.accessToken);
     inFlight ??= exchange().finally(() => { inFlight = null; });
     return inFlight;
   };
+  /** The scopes of the last access JWT, so tools can be listed by scope; null before the first exchange. */
+  return Object.assign(auth, { grantedScopes: () => current?.scopes ?? null });
 }
