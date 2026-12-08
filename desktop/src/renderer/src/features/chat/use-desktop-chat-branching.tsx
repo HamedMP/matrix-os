@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ChatForkProvenance, createWs5ChatClient, MessageActionBar, useChatBranching, useStudioV2Chat, type Ws5ChatRequest } from "@matrix-os/ui";
+import { ChatForkProvenance, createWs5ChatClient, MessageActionBar, RewindMarker, useChatBranching, useStudioV2Chat, type Ws5ChatRequest } from "@matrix-os/ui";
 import type { ApiClient } from "../../lib/api";
 import type { ConversationMessagePresentation, ConversationPresentationCallbacks } from "../../components/conversation/presentation";
 import { createDesktopFeatureFlagSource } from "../support/desktop-feature-flags";
@@ -21,17 +21,20 @@ export function desktopWs5Request(api: ApiClient): Ws5ChatRequest {
  * Electron Desktop wiring for the 34.12 message action bar (WS-5 A1). Returns transcript callbacks to spread into
  * the canonical transcript; empty when the flags are off, so nothing renders.
  */
-export function useDesktopChatBranching(api: ApiClient | null | undefined, chatId: string | null) {
+export function useDesktopChatBranching(api: ApiClient | null | undefined, chatId: string | null, onTranscriptChanged?: () => void) {
   const [flagSource] = useState(createDesktopFeatureFlagSource);
   const enabled = useStudioV2Chat(flagSource);
   const client = useMemo(() => (api && enabled === true ? createWs5ChatClient(desktopWs5Request(api)) : null), [api, enabled]);
-  const branching = useChatBranching({ client, chatId });
-  return (openChat: (chatId: string, title?: string) => void): Pick<ConversationPresentationCallbacks, "renderMessageActions"> => {
+  const branching = useChatBranching({ client, chatId, ...(onTranscriptChanged ? { onTranscriptChanged } : {}) });
+  return (openChat: (chatId: string, title?: string) => void): Pick<ConversationPresentationCallbacks, "renderMessageActions" | "renderMessageAfter"> => {
     if (!client) return {};
     return {
+      renderMessageAfter: (message: ConversationMessagePresentation) => branching.rewind?.throughMessageId === message.id
+        ? <RewindMarker hiddenMessages={branching.rewind.hiddenMessages} onUndo={() => { void branching.undoRewind(); }} /> : null,
       renderMessageActions: (message: ConversationMessagePresentation) => message.id.startsWith("msg_") ? (
         <MessageActionBar
-          busy={branching.busyMessageId === message.id ? "fork" : null}
+          onRewind={() => { void branching.rewindTo(message.id); }}
+          busy={branching.busyMessageId === message.id ? "fork" : branching.rewindBusy === message.id ? "rewind" : null}
           error={branching.errorFor(message.id)}
           onFork={() => {
             void branching.fork(message.id).then((result) => {
