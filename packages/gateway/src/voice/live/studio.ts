@@ -27,11 +27,17 @@ export async function startVoiceStudio(ctx: StudioV2ModuleContext): Promise<Stud
     isOwner: (principal) => !configuredOwner || principal.userId === configuredOwner,
     preferences: createVoicePreferencesStore({ homePath: ctx.homePath }),
   });
+  // Fallible steps first, routes last: Hono cannot unmount a route if a later step throws.
+  try {
+    ctx.ports.provide(VOICE_INTERVIEW_PORT, {
+      registerBrief: runtime.registerBrief, say: runtime.say, note: runtime.note,
+      onInterviewAnswer: runtime.onInterviewAnswer, openForRespondent: runtime.openForRespondent,
+    });
+  } catch (error: unknown) {
+    runtime.shutdown();
+    throw error;
+  }
   ctx.app.route("/api/voice", runtime.routes);
   registerVoiceSessionWebSocket({ app: ctx.app, upgradeWebSocket: ctx.upgradeWebSocket, runtime });
-  ctx.ports.provide(VOICE_INTERVIEW_PORT, {
-    registerBrief: runtime.registerBrief, say: runtime.say, note: runtime.note,
-    onInterviewAnswer: runtime.onInterviewAnswer, openForRespondent: runtime.openForRespondent,
-  });
   return { close: () => runtime.shutdown() };
 }
