@@ -2,6 +2,7 @@ import { useState } from "react";
 import { storeErrorCopy, type StoreOrgPolicy, type StoreOrgStore } from "@matrix-os/contracts/store";
 import { StoreRequestError, type StoreClient } from "./store-port.js";
 import { useStoreLoad } from "./use-store-data.js";
+import { Button } from "../Button.js";
 
 const POLICIES: { id: StoreOrgPolicy; label: string; detail: string }[] = [
   { id: "low_risk_instant", label: "Low-risk apps install instantly", detail: "Apps asking for mail, files, payments or admin scopes need approval." },
@@ -23,7 +24,7 @@ export function OrgStore({ client, orgId }: { client: StoreClient; orgId: string
     finally { setBusy(false); reload(); }
   };
   if (state.status === "loading") return <div className="mxs-pending" aria-busy="true" />;
-  if (state.status === "error") return <div className="mxs-error" role="alert"><p>{storeErrorCopy(state.code)}</p><button type="button" className="mxs-btn mxs-btn--soft" onClick={reload}>Try again</button></div>;
+  if (state.status === "error") return <div className="mxs-error" role="alert"><p>{storeErrorCopy(state.code)}</p><Button variant="secondary" size="sm" onClick={reload}>Try again</Button></div>;
   return <OrgStoreBody store={state.value} busy={busy} notice={notice} act={act} />;
 }
 
@@ -47,8 +48,8 @@ function OrgStoreBody({ store, busy, notice, act }: { store: StoreOrgStore; busy
                 </span>
                 {admin ? (
                   <span className="mxs-installed__actions">
-                    <button type="button" className="mxs-btn mxs-btn--primary" disabled={busy} onClick={() => act({ type: "decide", requestId: request.id, baseRevision: request.revision, decision: "approved" })}>Approve</button>
-                    <button type="button" className="mxs-btn mxs-btn--ghost" disabled={busy} onClick={() => act({ type: "decide", requestId: request.id, baseRevision: request.revision, decision: "declined" })}>Decline</button>
+                    <Button variant="primary" size="sm" disabled={busy} onClick={() => act({ type: "decide", requestId: request.id, baseRevision: request.revision, decision: "approved" })}>Approve</Button>
+                    <Button variant="ghost" size="sm" disabled={busy} onClick={() => act({ type: "decide", requestId: request.id, baseRevision: request.revision, decision: "declined" })}>Decline</Button>
                   </span>
                 ) : <span className="mxs-state-pill">Waiting</span>}
               </li>

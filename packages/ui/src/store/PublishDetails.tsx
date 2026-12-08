@@ -2,6 +2,7 @@ import { useState } from "react";
 import { STORE_CATEGORIES, StoreListingDetailsSchema, type StoreCategoryId, type StoreListingDetails, type StorePublishDraft } from "@matrix-os/contracts/store";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
 import { StoreAppIcon } from "./StoreParts.js";
+import { Button } from "../Button.js";
 
 /** 79.13 Listing details, with a live counter and the store preview tile (R-PB-2). */
 export function PublishDetails({ draft, busy, onSave }: { draft: StorePublishDraft; busy: boolean; onSave(listing: StoreListingDetails): void }) {
@@ -27,7 +28,7 @@ export function PublishDetails({ draft, busy, onSave }: { draft: StorePublishDra
         <label className="mxs-field">About <span className="mxs-muted">{listing.about.length} of 2,000</span>
           <textarea value={listing.about} maxLength={2000} rows={5} onChange={e => setListing({ ...listing, about: e.target.value })} />
         </label>
-        <div className="mxs-dialog__actions"><button type="submit" className="mxs-btn mxs-btn--primary" disabled={!valid || busy}>Continue</button></div>
+        <div className="mxs-dialog__actions"><Button type="submit" variant="primary" size="sm" disabled={!valid || busy}>Continue</Button></div>
       </form>
       <aside className="mxs-preview" aria-label="Store preview">
         <p className="mxs-muted">How people will see it</p>
@@ -67,7 +68,7 @@ export function PublishIntegrations({ draft, busy, onSave }: { draft: StorePubli
             ))}
           </ul>
         )}
-        <div className="mxs-dialog__actions"><button type="button" className="mxs-btn mxs-btn--primary" disabled={!valid || busy} onClick={() => onSave(listing)}>Continue</button></div>
+        <div className="mxs-dialog__actions"><Button variant="primary" size="sm" disabled={!valid || busy} onClick={() => onSave(listing)}>Continue</Button></div>
       </div>
       <aside className="mxs-preview" aria-labelledby="mxs-matrix-checked">
         <h3 id="mxs-matrix-checked" className="mxs-section-title">Matrix checked</h3>

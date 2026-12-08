@@ -4,6 +4,7 @@ import { StoreAppIcon, StoreIntegrationChip } from "./StoreParts.js";
 import { StoreRequestError, type StoreClient, type StorePort, type StoreUpdate } from "./store-port.js";
 import { useStoreLoad, type Loadable } from "./use-store-data.js";
 import { UpdatesPanel } from "./UpdatesPanel.js";
+import { Button } from "../Button.js";
 
 type RowState = { slug: string; kind: "confirm" } | { slug: string; kind: "removing" } | null;
 type Undo = { app: StoreInstalledApp; result: StoreUninstallResult; status: "idle" | "restoring" | "failed" };
@@ -37,13 +38,13 @@ function InstalledRow({ app, port, inventory, row, setRow, onUninstall }: {
         : mine?.kind === "confirm" ? (
           <span className="mxs-installed__confirm" role="group" aria-label={`Uninstall ${app.name}`}>
             <span className="mxs-muted">Move to Trash? Its data stays in your Matrix database.</span>
-            <button type="button" className="mxs-btn mxs-btn--soft" onClick={() => onUninstall(app)}>Move to Trash</button>
-            <button type="button" className="mxs-btn mxs-btn--ghost" onClick={() => setRow(null)}>Cancel</button>
+            <Button variant="secondary" size="sm" onClick={() => onUninstall(app)}>Move to Trash</Button>
+            <Button variant="ghost" size="sm" onClick={() => setRow(null)}>Cancel</Button>
           </span>
         ) : (
           <span className="mxs-installed__actions">
-            <button type="button" className="mxs-btn mxs-btn--soft" aria-label={`Open ${app.name}`} onClick={() => port.openApp(app.launchPath, app.name)}>Open</button>
-            <button type="button" className="mxs-btn mxs-btn--ghost" aria-label={`Uninstall ${app.name}`} onClick={() => setRow({ slug: app.slug, kind: "confirm" })}>Uninstall</button>
+            <Button variant="secondary" size="sm" aria-label={`Open ${app.name}`} onClick={() => port.openApp(app.launchPath, app.name)}>Open</Button>
+            <Button variant="ghost" size="sm" aria-label={`Uninstall ${app.name}`} onClick={() => setRow({ slug: app.slug, kind: "confirm" })}>Uninstall</Button>
           </span>
         )}
     </li>
@@ -97,7 +98,7 @@ function MyAppsBody({ state, reload, updateItems, updatesFailed, onReloadUpdates
 }) {
   if (state.status === "loading") return <div className="mxs-pending" aria-busy="true" />;
   if (state.status === "error") {
-    return <div className="mxs-error" role="alert"><p>{storeErrorCopy(state.code)}</p><button type="button" className="mxs-btn mxs-btn--soft" onClick={reload}>Try again</button></div>;
+    return <div className="mxs-error" role="alert"><p>{storeErrorCopy(state.code)}</p><Button variant="secondary" size="sm" onClick={reload}>Try again</Button></div>;
   }
   const { items, computer } = state.value;
   return (
@@ -107,12 +108,12 @@ function MyAppsBody({ state, reload, updateItems, updatesFailed, onReloadUpdates
         <div className="mxs-empty-state">
           <p><strong>No Store apps on {computer.name} yet.</strong></p>
           <p className="mxs-muted">Apps you get from the Matrix Store show up here, with what they connect to.</p>
-          <button type="button" className="mxs-btn mxs-btn--primary" onClick={onBrowse}>Browse the Store</button>
+          <Button variant="primary" size="sm" onClick={onBrowse}>Browse the Store</Button>
         </div>
       ) : (
         <>
           <p className="mxs-muted">{items.length} app{items.length === 1 ? "" : "s"} installed on {computer.name}{updateItems.length > 0 ? ` · ${updateItems.length} update${updateItems.length === 1 ? "" : "s"}` : ""}</p>
-          {updatesFailed ? <p className="mxs-inline-error" role="alert">Couldn't check for updates. <button type="button" className="mxs-btn mxs-btn--ghost" onClick={onReloadUpdates}>Try again</button></p> : null}
+          {updatesFailed ? <p className="mxs-inline-error" role="alert">Couldn't check for updates. <Button variant="ghost" size="sm" onClick={onReloadUpdates}>Try again</Button></p> : null}
           <UpdatesPanel client={client} updates={updateItems} onUpdated={onUpdated} onRefresh={onReloadUpdates} />
           <ul className="mxs-installed-list">
             {items.map(app => <InstalledRow key={app.slug} app={app} port={port} inventory={inventory} row={row} setRow={setRow} onUninstall={uninstall} />)}
@@ -123,7 +124,7 @@ function MyAppsBody({ state, reload, updateItems, updatesFailed, onReloadUpdates
       {undo ? (
         <div className="mxs-toast" role="status">
           {undo.status === "failed" ? <>Couldn't restore {undo.app.name}. It's in Trash.</> : <>{undo.app.name} moved to Trash.</>}
-          {undo.status !== "failed" ? <button type="button" className="mxs-btn mxs-btn--soft" disabled={undo.status === "restoring"} onClick={() => restore(undo)}>Undo</button> : null}
+          {undo.status !== "failed" ? <Button variant="secondary" size="sm" disabled={undo.status === "restoring"} onClick={() => restore(undo)}>Undo</Button> : null}
         </div>
       ) : null}
     </section>

@@ -5,7 +5,7 @@ import { GalleryError } from "../app-gallery/filesystem.js";
 import type { StoredPlan } from "./install-plan.js";
 import type { StoreSignedArtifact } from "@matrix-os/contracts/store";
 import { verifySignedArtifact, type StoreKeyring } from "./artifact-verify.js";
-import { installCommunityApp, writeCapabilityGrants } from "./community-installer.js";
+import { installCommunityApp, readCapabilityGrant, restoreCapabilityGrant, writeCapabilityGrants } from "./community-installer.js";
 import { withOwnerFileMutation } from "../owner-file-mutations.js";
 
 export const MAX_RUNNING_INSTALLS = 2;
@@ -70,24 +70,34 @@ export function createStoreInstallJobs(options: { gallery: AppGalleryService; ho
   async function runFirstParty(id: string, stored: StoredPlan, skipped: readonly string[]): Promise<void> {
     let job = jobs.get(id)!;
     job = transition(id, job.revision, { state: "staging", stepsDone: 1 });
+    const slug = stored.listing.slug;
+    // A skipped service must stay off: without a grant, a first-party app may use every connected
+    // service. The grant is written before the app exists, so no moment (and no failure) leaves the
+    // app visible with access the owner skipped; a failed install puts the previous entry back.
+    // With nothing skipped the gallery's first-party default stays as it is today.
+    let restoreGrant: (() => Promise<void>) | null = null;
     try {
-      // R-IN-9a: bundled listings keep the existing gallery installer (atomic: staged privately, published last).
-      job = transition(id, job.revision, { state: "tables", stepsDone: 1 });
-      const result = await options.gallery.install(stored.listing.slug);
-      if (closed) return;
-      job = transition(id, jobs.get(id)!.revision, { state: "grants", stepsDone: 3 });
-      // A skipped service must stay off: without a grant, a first-party app may use every connected
-      // service. With nothing skipped the gallery's first-party default stays as it is today.
       if (skipped.length > 0) {
         if (!options.homePath) throw new StoreError("unavailable");
         const homePath = options.homePath;
         // The same owner-file lock as community installs and the File API: no lost policy writes.
-        await withOwnerFileMutation(homePath, () => writeCapabilityGrants(homePath, result.slug, stored.listing.worksWith, skipped));
+        const previous = await withOwnerFileMutation(homePath, async () => {
+          const before = await readCapabilityGrant(homePath, slug);
+          await writeCapabilityGrants(homePath, slug, stored.listing.worksWith, skipped);
+          return before;
+        });
+        restoreGrant = () => withOwnerFileMutation(homePath, () => restoreCapabilityGrant(homePath, slug, previous));
       }
+      job = transition(id, jobs.get(id)!.revision, { state: "grants", stepsDone: 1 });
+      // R-IN-9a: bundled listings keep the existing gallery installer (atomic: staged privately, published last).
+      job = transition(id, job.revision, { state: "tables", stepsDone: 3 });
+      const result = await options.gallery.install(slug);
+      restoreGrant = null;
       if (closed) return;
       job = transition(id, jobs.get(id)!.revision, { state: "installed", stepsDone: 4, launchPath: result.path });
       options.onInstalled?.(job);
     } catch (error) {
+      if (restoreGrant) await restoreGrant().catch((restoreError: unknown) => console.warn("[store] grant rollback failed", restoreError instanceof Error ? restoreError.name : "UnknownError"));
       if (closed) return;
       console.warn("[store] first-party install failed", error instanceof Error ? error.name : "UnknownError");
       const current = jobs.get(id)!;

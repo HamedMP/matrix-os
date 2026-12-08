@@ -6,7 +6,7 @@ import type { PlatformDB } from '../../../packages/platform/src/db.js';
 import { memoryArtifacts } from '../../../packages/platform/src/store/artifact-store.js';
 import { runChecksOnce } from '../../../packages/platform/src/store/checks-worker.js';
 import { createStoreRoutes } from '../../../packages/platform/src/store/routes.js';
-import { decideStoreReview, reviewQueue, submitStoreVersion } from '../../../packages/platform/src/store/submissions.js';
+import { decideStoreReview, listPublisherListings, reviewQueue, submitStoreVersion } from '../../../packages/platform/src/store/submissions.js';
 import { createStoreSwitch, mountMatrixStore } from '../../../packages/platform/src/store/mount.js';
 import type { ServerFeatureFlags } from '../../../packages/platform/src/feature-flags/server-flags.js';
 import { eraseOwnerPlatformData } from '../../../packages/platform/src/account-deletion/cleanup-data.js';
@@ -119,5 +119,15 @@ describe('Greptile #4108 regressions', () => {
     expect(again).toEqual(first);
     const count = await db.executor.selectFrom('store_listing_versions').select('id').where('listing_id', '=', first.listingId).execute();
     expect(count).toHaveLength(1);
+  });
+
+  it('a submitted update puts its listing first in the creator\'s list (Greptile #4174)', async () => {
+    const t = (m: number) => new Date(Date.UTC(2099, 0, 1, 0, m));
+    const old = await submitStoreVersion(db, artifacts, { ownerId: 'user_many', handle: 'm', submission: submission('older', ok, { visibility: 'link' }), now: t(1) });
+    await drain(old.versionId);
+    const newer = await submitStoreVersion(db, artifacts, { ownerId: 'user_many', handle: 'm', submission: submission('newer', ok, { visibility: 'link' }), now: t(2) });
+    await drain(newer.versionId);
+    await submitStoreVersion(db, artifacts, { ownerId: 'user_many', handle: 'm', submission: submission('older', { ...ok, 'u.txt': 'v2' }, { visibility: 'link' }), now: t(3) });
+    expect((await listPublisherListings(db, 'user_many'))[0]!.slug).toBe('older');
   });
 });

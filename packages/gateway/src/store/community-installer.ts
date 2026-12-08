@@ -53,7 +53,8 @@ export async function readCapabilityGrant(homePath: string, slug: string): Promi
   }
 }
 
-async function restoreCapabilityGrant(homePath: string, slug: string, previous: { services: Record<string, string[]> } | null): Promise<void> {
+/** Puts one app's previous grant entry back (or removes it). Callers hold withOwnerFileMutation(homePath). */
+export async function restoreCapabilityGrant(homePath: string, slug: string, previous: { services: Record<string, string[]> } | null): Promise<void> {
   const path = join(homePath, "system/app-capabilities.json");
   const policy = PolicySchema.parse(JSON.parse(await readFile(path, "utf8")));
   const apps = { ...policy.apps };

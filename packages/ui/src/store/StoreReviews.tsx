@@ -4,6 +4,7 @@ import { StoreRequestError, type StoreClient } from "./store-port.js";
 import { useStoreLoad, type Loadable } from "./use-store-data.js";
 import { useMorePages } from "./use-more-pages.js";
 import { StoreShowMore } from "./StoreParts.js";
+import { Button } from "../Button.js";
 
 function Stars({ value }: { value: number }) {
   return <span className="mxs-stars" aria-label={`${value} out of 5`}>{"★".repeat(value)}<span aria-hidden="true" className="mxs-stars__off">{"★".repeat(5 - value)}</span></span>;
@@ -29,7 +30,7 @@ function ReviewList({ first, fetchPage }: { first: StoreReviewPage; fetchPage(cu
           <li key={`${item.updatedAt}:${item.review.slice(0, 16)}`}><Stars value={item.rating} /> <span>{item.review}</span></li>
         ))}
       </ul>
-      {!showAll && (page.items.length > 2 || more.hasMore) ? <button type="button" className="mxs-btn mxs-btn--ghost" onClick={() => setShowAll(true)}>See all</button> : null}
+      {!showAll && (page.items.length > 2 || more.hasMore) ? <Button variant="ghost" size="sm" onClick={() => setShowAll(true)}>See all</Button> : null}
       {showAll ? <StoreShowMore more={more} label="More reviews" /> : null}
     </>
   );
@@ -72,7 +73,7 @@ function RatingControl({ client, listing, onSaved }: { client: StoreClient; list
         <span className="mxs-muted">{review.length} of 500</span>
         {status.kind === "saved" ? <span role="status">Thanks, your rating is saved.</span> : null}
         {status.kind === "error" ? <span role="alert" className="mxs-inline-error">{status.code === "forbidden" ? "Only people who installed this app can rate it." : storeErrorCopy(status.code)}</span> : null}
-        <button type="submit" className="mxs-btn mxs-btn--soft" disabled={rating < 1 || status.kind === "saving"}>Save rating</button>
+        <Button type="submit" variant="secondary" size="sm" disabled={rating < 1 || status.kind === "saving"}>Save rating</Button>
       </div>
     </form>
   );

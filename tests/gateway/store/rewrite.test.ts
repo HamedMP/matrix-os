@@ -40,3 +40,22 @@ describe("shownFindings (Greptile #4174)", () => {
     expect(new Set(all.map(f => f.file))).toEqual(new Set(["a.js", "b.js", "c.js"]));
   });
 });
+
+describe("rewriteRemovedFindings across lines and key blocks (Greptile #4174)", () => {
+  const removeAll = (file: string, text: string) => rewriteRemovedFindings(file, text, new Set(scanDeterministicSecrets(text).map(hit => findingId(file, hit))));
+  it("removes an assignment whose value is on the next line", () => {
+    const json = '{\n  "api_key":\n    "abcdefghijklmnopqrstuvwx"\n}';
+    const out = removeAll("config.json", json);
+    expect(out.text).not.toContain("abcdefghijklmnopqrstuvwx");
+    expect((JSON.parse(out.text) as Record<string, string>).api_key).toBe("");
+  });
+  it("removes a private key's whole PEM block", () => {
+    const pem = ["-----BEGIN", "PRIVATE KEY-----"].join(" ") + "\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n" + ["-----END", "PRIVATE KEY-----"].join(" ") + "\nafter";
+    const out = removeAll("certs/server.pem", pem);
+    expect(out.text).toBe("\nafter");
+  });
+  it("blocks when a key block has no end marker", () => {
+    const pem = ["-----BEGIN", "PRIVATE KEY-----"].join(" ") + "\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC";
+    expect(() => removeAll("certs/server.pem", pem)).toThrow();
+  });
+});

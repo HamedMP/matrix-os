@@ -1,4 +1,4 @@
-import { scanDeterministicSecrets, type StoreScanHit } from "@matrix-os/contracts/store";
+import { StoreError, scanDeterministicSecrets, type StoreScanHit } from "@matrix-os/contracts/store";
 import { findingId } from "./publish-state.js";
 
 /**
@@ -14,22 +14,49 @@ export function replacementFor(hit: Pick<StoreScanHit, "ruleId" | "kind" | "matc
   return "";
 }
 
+const PEM_END = /-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g;
+
 /**
  * The deterministic rewriter (R-SC-3): every finding the creator removed (or that was removed
  * automatically) is replaced in the bytes that leave the computer. Findings are re-derived from the
- * checked text, so an id that no longer matches anything changes nothing.
+ * checked text and replaced in the full text, so a match spanning lines is covered; a private key
+ * loses its whole PEM block. A removal that cannot be applied blocks the submit (`conflict`)
+ * instead of uploading the original value. Ids of other files' findings are ignored.
  */
 export function rewriteRemovedFindings(file: string, text: string, removedIds: ReadonlySet<string>): { text: string; rewritten: number } {
   if (removedIds.size === 0) return { text, rewritten: 0 };
-  const lines = text.split("\n");
-  let rewritten = 0;
+  const lineStarts = [0];
+  for (let i = 0; i < text.length; i += 1) if (text.charCodeAt(i) === 10) lineStarts.push(i + 1);
+  const edits: { start: number; end: number; replacement: string }[] = [];
   for (const hit of scanDeterministicSecrets(text)) {
     if (!removedIds.has(findingId(file, hit))) continue;
-    const index = hit.line - 1;
-    const line = lines[index];
-    if (line === undefined || !line.includes(hit.match)) continue;
-    lines[index] = line.split(hit.match).join(replacementFor(hit));
+    const from = lineStarts[hit.line - 1];
+    const start = from === undefined ? -1 : text.indexOf(hit.match, from);
+    if (start < 0) throw new StoreError("conflict");
+    let end = start + hit.match.length;
+    let replacement = replacementFor(hit);
+    if (hit.ruleId === "secret.private-key") {
+      PEM_END.lastIndex = end;
+      const close = PEM_END.exec(text);
+      if (!close) throw new StoreError("conflict");
+      end = close.index + close[0].length;
+      replacement = "";
+    }
+    edits.push({ start, end, replacement });
+  }
+  edits.sort((x, y) => x.start - y.start);
+  let out = "";
+  let cursor = 0;
+  let rewritten = 0;
+  for (const edit of edits) {
+    if (edit.start < cursor) {
+      // Already covered by an earlier edit (e.g. inside a removed key block); a partial overlap is unsafe.
+      if (edit.end <= cursor) continue;
+      throw new StoreError("conflict");
+    }
+    out += text.slice(cursor, edit.start) + edit.replacement;
+    cursor = edit.end;
     rewritten += 1;
   }
-  return { text: lines.join("\n"), rewritten };
+  return { text: out + text.slice(cursor), rewritten };
 }
