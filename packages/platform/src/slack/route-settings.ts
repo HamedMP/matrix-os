@@ -94,12 +94,19 @@ export class SlackRouteSettingsRepository {
       await trx.deleteFrom("slack_pending_replays").where("app_id", "=", appId).where("team_id", "=", teamId).execute();
       await trx.deleteFrom("slack_route_notices").where("app_id", "=", appId).where("team_id", "=", teamId).execute();
       await trx.deleteFrom("slack_route_settings").where("app_id", "=", appId).where("team_id", "=", teamId).execute();
+      await sql`DELETE FROM slack_progress_messages WHERE app_id = ${appId} AND team_id = ${teamId}`.execute(trx);
+      await sql`DELETE FROM slack_interaction_prompts WHERE app_id = ${appId} AND team_id = ${teamId}`.execute(trx);
     };
     if (inTransaction) await purge(inTransaction);
     else await this.db.transaction().execute(purge);
   }
 
   async sweepNotices(): Promise<void> {
-    await this.db.deleteFrom("slack_route_notices").where("sent_at", "<=", new Date(this.now().getTime() - SLACK_NOTICE_WINDOW_MS)).execute();
+    const at = this.now();
+    await this.db.deleteFrom("slack_route_notices").where("sent_at", "<=", new Date(at.getTime() - SLACK_NOTICE_WINDOW_MS)).execute();
+    // Checklists and prompts are kept for 7 days (prompt clicks stop at 24 h), then removed.
+    const cutoff = new Date(at.getTime() - 7 * 86_400_000);
+    await sql`DELETE FROM slack_progress_messages WHERE created_at < ${cutoff}`.execute(this.db);
+    await sql`DELETE FROM slack_interaction_prompts WHERE created_at < ${cutoff}`.execute(this.db);
   }
 }

@@ -84,6 +84,8 @@ export function createSlackInteractionRoutes(options: SlackAppRouteOptions & { d
       return c.body(null, 200);
     }
     if ((prompt.kind === "approval") !== (decision === "approve" || decision === "decline")) return c.body(null, 200);
+    // At capacity the click is refused before anything changes, so the prompt stays answerable and Slack shows a retry.
+    if (inFlight.size >= SLACK_INTERACTION_FOLLOW_UPS) return c.json({ error: "unavailable" }, 503);
     // Exactly once: the first click (or a click after an expired relay lease) moves pending to deciding.
     const at = now();
     const claimed = await options.db.updateTable("slack_interaction_prompts").set({ state: "deciding", decision, lease_until: new Date(at.getTime() + LEASE_MS) })
