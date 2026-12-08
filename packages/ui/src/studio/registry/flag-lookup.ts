@@ -3,6 +3,8 @@ import { lookupMatrixFlag } from "@matrix-os/contracts/studio";
 import { FEATURE_FLAG_TIMEOUT_MS, type FeatureFlagSource } from "../../feature-flags.js";
 
 const MAX_TRACKED_FLAGS = 64;
+/** Mounted consumers per lookup (one listener each). */
+export const MAX_FLAG_LOOKUP_LISTENERS = 512;
 
 export interface RegistryFlagLookup {
   /** Synchronous answer for registry filtering: local override, then PostHog's value, else off (fail closed). */
@@ -58,6 +60,11 @@ export function createRegistryFlagLookup(source: FeatureFlagSource | undefined, 
       return parent && own;
     },
     subscribe(listener) {
+      // Bounded: one listener per mounted consumer, removed on unmount; extra subscribers are refused.
+      if (listeners.size >= MAX_FLAG_LOOKUP_LISTENERS && !listeners.has(listener)) {
+        console.warn(`[studio] flag lookup: listener limit (${MAX_FLAG_LOOKUP_LISTENERS}) reached; this consumer will not update`);
+        return () => undefined;
+      }
       listeners.add(listener);
       return () => listeners.delete(listener);
     },

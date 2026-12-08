@@ -17,6 +17,8 @@ import { Settings } from "@/components/Settings";
 import { useSettingsNavigation } from "@/hooks/useSettingsNavigation";
 import { useWebStudioStartup, type WebStudioStartupProps } from "./use-web-studio-startup";
 import { useWebStudioIntegration } from "./use-web-studio-integration";
+import { openWebStudioApp } from "./use-web-studio-apps";
+import { WebProjectAgentContextNavigation } from "@/components/chat/WebProjectAgentContext";
 import { useShellFlagLookup } from "./use-shell-studio-flags";
 import { webChats, webCurrentComputer, webTabViews } from "./web-studio-model";
 
@@ -51,7 +53,12 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const rows = useMemo(() => buildSessionTree({ computers, selection, collapsed, filter: search, chats }), [computers, selection, collapsed, search, chats]);
   const chip = { name: "Main", kind: "matrix" as const, connection: connected ? "connected" as const : "offline" as const };
   const tabs = useMemo(() => webTabViews(windows, chip), [windows, chip.connection]); // eslint-disable-line react-hooks/exhaustive-deps
-  const activeId = focusedWindowId ?? windows.find((w) => !w.minimized)?.id ?? null;
+  // Every window minimized (e.g. after Web Desktop's "show desktop") still shows a tab: the first one.
+  const activeId = focusedWindowId ?? windows.find((w) => !w.minimized)?.id ?? windows[0]?.id ?? null;
+  useEffect(() => {
+    if (focusedWindowId || !activeId || windows.some((w) => !w.minimized)) return;
+    useWindowManager.getState().restoreAndFocusWindow(activeId);
+  }, [activeId, focusedWindowId, windows]);
   useEffect(() => { setActiveContext({ computerId: COMPUTER_ID, projectId: null, tabId: activeId }); }, [activeId]);
   const activeWindow = windows.find((w) => w.id === activeId);
   const panelContext = useMemo<RightPanelContext>(() => ({
@@ -65,9 +72,20 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // Opening or activating a tab closes a full page over it, so the requested tab is visible.
   const open = useCallback((name: string, path: string) => { setPage(null); useWindowManager.getState().openWindow(name, path, 0); }, []);
   const activate = (id: string) => { setPage(null); useWindowManager.getState().restoreAndFocusWindow(id); };
+  // Any other focus change (palette focusing an open app, a notification, a deep link) also uncovers the tab.
+  useEffect(() => useWindowManager.subscribe((state, previous) => {
+    if (state.focusedWindowId !== previous.focusedWindowId && state.focusedWindowId) setPage(null);
+  }), []);
   const integration = useWebStudioIntegration({ openSettings, openApp: open });
   useWebStudioStartup({ ...startup, openSettings, open });
   const close = (id: string) => useWindowManager.getState().closeWindow(id);
+  // Project Chat's file, preview and MCP-settings handoffs (Web Desktop supplies the same from Desktop.tsx).
+  const projectNavigation = useMemo(() => ({
+    openFiles: () => openWebStudioApp("__file-browser__", "Files", { openSettings, open }),
+    openPreview: () => openWebStudioApp("__preview-window__", "Preview", { openSettings, open }),
+    openMcpSettings: () => openSettings("integrations"),
+    mcpSettingsOpen: settingsOpen,
+  }), [open, openSettings, settingsOpen]);
 
   useEffect(() => studioHost.bind({
     openTab(ref, options) {
@@ -121,6 +139,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const newTerminal = () => open("Terminal", "__terminal__");
 
   return (
+    <WebProjectAgentContextNavigation.Provider value={projectNavigation}>
     <div className="st-studio-root" data-testid="web-studio">
       <ShellLayout
         sidebarWidth={layout.sidebarWidth}
@@ -133,6 +152,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
           if (id === "settings") openSettings();
         }} />}
         sidebar={(
+          // Chat titles and session names can carry prompt text: keep them out of session replay.
+          <div className="ph-no-capture" style={{ display: "contents" }}>
           <StudioSidebar
             computers={computers} rows={rows} selection={selection} onSelect={setSelection} signedIn search={search} onSearch={setSearch}
             split={layout.paneSplit} onSplitChange={(paneSplit) => setLayout({ paneSplit })}
@@ -140,10 +161,11 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             onAddComputer={() => open("Computers", "__computers__")}
             selectedKey={activeId ? `s:${COMPUTER_ID}:${activeId}` : null}
           />
+          </div>
         )}
         main={(
           <>
-            {page === "apps" ? <div className="st-page-overlay"><WebAppsPage onBack={() => setPage(null)} onOpen={(app) => { open(app.name, app.path); setPage(null); }} /></div> : null}
+            {page === "apps" ? <div className="st-page-overlay"><WebAppsPage onBack={() => setPage(null)} onOpen={(app) => { openWebStudioApp(app.path, app.name, { openSettings, open }); setPage(null); }} /></div> : null}
             <div className="st-page-covered" inert={page !== null} aria-hidden={page !== null ? true : undefined}>
             <TabBar tabs={tabs} activeId={activeId} onActivate={activate} onClose={close} onNew={newTerminal} />
             <div className="st-tab-panels">
@@ -190,5 +212,6 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       />
       {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={shellFlagLookup} omitShortcuts={BROWSER_RESERVED_SHORTCUTS} /> : null}
     </div>
+    </WebProjectAgentContextNavigation.Provider>
   );
 }
