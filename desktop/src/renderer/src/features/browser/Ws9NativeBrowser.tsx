@@ -41,28 +41,43 @@ export function migrateLegacyBrowserSession(storage: Pick<Storage, "getItem" | "
   }
 }
 
-const persistence: BrowserAppPersistence = {
-  load() {
-    try {
-      const raw = window.localStorage.getItem(TABS_KEY);
-      if (raw) return JSON.parse(raw);
-      return migrateLegacyBrowserSession(window.localStorage);
-    } catch (error: unknown) {
-      console.warn("[browser] Saved tabs unreadable:", error instanceof Error ? error.name : "UnknownError");
-      return null;
-    }
-  },
-  save(state) {
-    try {
-      window.localStorage.setItem(TABS_KEY, JSON.stringify(state));
-    } catch (error: unknown) {
-      console.warn("[browser] Tabs not saved:", error instanceof Error ? error.name : "UnknownError");
-    }
-  },
-};
+type TabStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+/**
+ * Saved Browser tabs for one signed-in account: the next account on a shared Mac
+ * never sees (or loads through its own computer) another account's URLs. Signed
+ * out, tabs live only in memory. The old installation-wide tabs move into the
+ * first account that signs in, then the old key is gone.
+ */
+export function browserTabsPersistence(account: string | null, storage: TabStorage = window.localStorage): BrowserAppPersistence | undefined {
+  if (!account) return undefined;
+  const key = `${TABS_KEY}:${encodeURIComponent(account)}`;
+  return {
+    load() {
+      try {
+        const raw = storage.getItem(key);
+        if (raw) return JSON.parse(raw);
+        return migrateLegacyBrowserSession(storage);
+      } catch (error: unknown) {
+        console.warn("[browser] Saved tabs unreadable:", error instanceof Error ? error.name : "UnknownError");
+        return null;
+      }
+    },
+    save(state) {
+      try {
+        storage.setItem(key, JSON.stringify(state));
+      } catch (error: unknown) {
+        console.warn("[browser] Tabs not saved:", error instanceof Error ? error.name : "UnknownError");
+      }
+    },
+  };
+}
 
 function Ws9NativeBrowser({ active, layoutRevision, visualScale, tabId }: { active: boolean; layoutRevision?: string; visualScale?: number; tabId?: string }) {
   const activeSlot = useConnection((state) => state.runtimeSlot);
+  // Tabs belong to the signed-in account; a different account starts its own Browser.
+  const account = useConnection((state) => state.userId ?? state.handle);
+  const persistence = useMemo(() => browserTabsPersistence(account), [account]);
   const runtimeComputers = useRuntimeComputers((state) => state.computers);
   // Chat and help links ask for a page through the shared navigation store, as with today's Browser.
   const navigationRequest = useBrowserNavigation((state) => state.pending);
@@ -76,9 +91,10 @@ function Ws9NativeBrowser({ active, layoutRevision, visualScale, tabId }: { acti
         name: computer.label,
         kind: "cloud" as const,
         status: computer.availability === "available" ? "online" as const : computer.availability === "starting" ? "connecting" as const : "offline" as const,
-        streamed: true,
+        // Electron routes computer tabs; it has no streamed view to show, so Streamed is not offered.
+        streamed: false,
       }))
-      : [{ id: `computer:${activeSlot}`, name: "Main computer", kind: "cloud" as const, status: "online" as const, streamed: true }];
+      : [{ id: `computer:${activeSlot}`, name: "Main computer", kind: "cloud" as const, status: "online" as const, streamed: false }];
     // The selected computer routes new tabs by default; This Mac browses directly.
     matrix.sort((left, right) => (left.id === `computer:${activeSlot}` ? -1 : 0) - (right.id === `computer:${activeSlot}` ? -1 : 0));
     return [...matrix, { id: THIS_MAC, name: "This Mac", kind: "this_mac", status: "online", streamed: false }];
@@ -113,6 +129,7 @@ function Ws9NativeBrowser({ active, layoutRevision, visualScale, tabId }: { acti
 
   return (
     <BrowserApp
+      key={account ?? "signed-out"}
       platform="electron"
       filesFor={filesFor}
       routedTools={routedTools}

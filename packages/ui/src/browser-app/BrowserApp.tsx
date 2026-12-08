@@ -298,7 +298,7 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, pe
       {tab?.mode === "streamed" && platform === "web" ? (
         <div role="note" className="flex shrink-0 items-center gap-2 px-3 py-1.5 text-[12px]" style={{ background: "color-mix(in srgb, var(--accent, #2563eb) 8%, transparent)", color: "var(--accent, #2563eb)" }}>
           <Monitor size={13} aria-hidden="true" />
-          <span className="min-w-0 flex-1">Web Desktop · this browser is streamed from {computer?.name ?? "your computer"}. Routed tabs (via a computer) need Electron Desktop.</span>
+          <span className="min-w-0 flex-1">On the web, this browser is streamed from {computer?.name ?? "your computer"}. Routed tabs (via a computer) need Electron Desktop.</span>
           {computers.filter((entry) => entry.id !== tab.computerId && entry.streamed && entry.status !== "offline").length > 0 ? (
             <button type="button" aria-expanded={pickerOpen === tab.tabId} className="shrink-0 rounded px-1.5 font-medium underline-offset-2 hover:underline" onClick={() => setPickerOpen((open) => open === tab.tabId ? null : tab.tabId)}>
               Change computer
