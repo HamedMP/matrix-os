@@ -190,7 +190,10 @@ export function MailWorkspace({ store, entries, bridge = hostBridge(), now = def
           first={<FolderRail state={state} homeActive={homeOpen} onHome={() => setHomeOpen(true)} />}
           second={homeOpen ? (
             <section className="mail-home-pane" aria-label="Mail home">
-              <MailHome state={state} store={store} ownAddresses={ui.ownAddresses} now={now()} onOpenInbox={() => setHomeOpen(false)} />
+              <MailHome
+                state={state} store={store} ownAddresses={ui.ownAddresses} now={now()} onOpenInbox={() => setHomeOpen(false)}
+                {...(agent ? { onAskRabbit: (text: string) => { setAgentOpen(true); void agent.ask(text); } } : {})}
+              />
             </section>
           ) : (
             <SplitPane
