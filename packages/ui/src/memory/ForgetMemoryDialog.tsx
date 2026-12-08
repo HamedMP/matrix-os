@@ -20,9 +20,8 @@ export function ForgetMemoryDialog({ item, loadUsages, onCancel, onForget }: {
   const [suppress, setSuppress] = useState(false);
   const [usages, setUsages] = useState<MemoryUsage[] | null>(null);
   const group = useId();
+  // The host keys this dialog by memory id, so a different memory starts with fresh state.
   useEffect(() => {
-    setSuppress(false);
-    setUsages(null);
     if (!item) return;
     let current = true;
     loadUsages(item.id).then((value) => { if (current) setUsages(value); }).catch((cause: unknown) => {

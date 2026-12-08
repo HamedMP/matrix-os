@@ -5,3 +5,4 @@ export { ForgetMemoryDialog } from "./ForgetMemoryDialog.js";
 export { createMemoryClient, type MemoryClient } from "./memory-client.js";
 export { useMemoryView, MEMORY_SKELETON_DELAY_MS, MEMORY_UNDO_MS, type MemoryViewTab } from "./use-memory-view.js";
 export { MEMORY_COPY, memoryTabLabel, memoryUsedByLine } from "./memory-copy.js";
+export { MemorySuggestions } from "./MemorySuggestions.js";
