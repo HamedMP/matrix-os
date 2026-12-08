@@ -4,7 +4,7 @@
  * renders the shipped `StartScreen` (REF.4) instead.
  */
 import { FileText, Plus } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import type { MatrixOSOfficeHome } from "../../../_shared/matrix-os";
 import { OfficeHome, openIntegrationsSettings, type ConnectBridge, aiAccessMessage, importSlotOnce, useAiAccess, useOfficeHome, type AiAccessBridge, type SlotImportBridge, type StartTemplate } from "../../../_shared/office-ui";
 import type { RecentFile, SessionError } from "../session/index";
@@ -33,6 +33,8 @@ export interface DocsHomeScreenProps {
   /** Opens a .docx from this computer (the "This computer" source chip). */
   onOpenLocal?: () => void;
   onNewFromMarkdown?: () => void;
+  /** Bumped when a write the home shows (such as where the owner left a file) has settled: the list is read again. */
+  refreshKey?: number;
 }
 
 const RABBIT_SUGGESTIONS = ["Turn last week's notes into a memo", "Draft a one-page project brief", "Write an offer letter"] as const;
@@ -41,10 +43,13 @@ function hostAi(): AiAccessBridge | undefined {
   return typeof window === "undefined" ? undefined : (window.MatrixOS as AiAccessBridge | undefined);
 }
 
-export function DocsHomeScreen({ officeHome, slotImport, loading, error, onOpenPath, onResume, onOpenPicker, onNewBlank, onTemplate, onAskRabbit, onOpenLocal, onNewFromMarkdown }: DocsHomeScreenProps) {
+export function DocsHomeScreen({ officeHome, slotImport, loading, error, onOpenPath, onResume, onOpenPicker, onNewBlank, onTemplate, onAskRabbit, onOpenLocal, onNewFromMarkdown, refreshKey = 0 }: DocsHomeScreenProps) {
   const home = useOfficeHome(officeHome, "docs");
   const access = useAiAccess(hostAi());
   const { reload } = home;
+  // The home can be read before the anchor of the file just left is written: read again once it is.
+  const firstRefresh = useRef(refreshKey);
+  useEffect(() => { if (refreshKey !== firstRefresh.current) reload(); }, [refreshKey, reload]);
   useEffect(() => {
     let live = true;
     void importSlotOnce(slotImport, slotImport.listRecents).then((imported) => {

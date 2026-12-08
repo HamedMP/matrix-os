@@ -125,6 +125,17 @@ describe("Docs home flag (HOME-1)", () => {
     expect(screen.queryByRole("navigation", { name: "Docs home" })).toBeNull();
   });
 
+  // Fault (Codex P1): an app that was already open never rechecked, so a later kill left its home on.
+  it("rechecks the gateway when the window comes back, and turns the home off after a kill", async () => {
+    installOfficeHome(true, { rows: [row("Documents/a.docx")] });
+    renderApp();
+    expect(await screen.findByRole("navigation", { name: "Docs home" })).toBeTruthy();
+    const officeHome = (window as unknown as { MatrixOS: { officeHome: { enabled: () => Promise<unknown> } } }).MatrixOS.officeHome;
+    officeHome.enabled = async () => { throw bridgeError("unavailable"); };
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    expect(await screen.findByRole("heading", { name: "Recent documents" }, { timeout: 5000 })).toBeTruthy();
+  });
+
   // Fault: flag on keeps showing the shipped start screen.
   it("renders the H.1 home with the flag on", async () => {
     installOfficeHome(true, { rows: [row("Documents/contract.docx")] });
@@ -389,6 +400,24 @@ describe("Docs Continue (HOME-3)", () => {
     // An anchor-only touch: it must not reorder Recent (Codex P1, intent "anchor").
     await waitFor(() => expect(touched).toContainEqual(expect.objectContaining({ path: "Documents/plan.docx", intent: "anchor", anchor: expect.objectContaining({ kind: "paragraph", index: 1 }) })));
     expect(state).toBeTruthy();
+  });
+
+  // Fault (Codex P1): the caret was remembered 400 ms after it moved, so opening another file
+  // right after moving lost the latest position.
+  it("records the latest paragraph when another file opens right after the caret moved", async () => {
+    const bytes = await docxFromParagraphs(["Intro", "Body text"]);
+    const other = await docxFromParagraphs(["Other"]);
+    const touched: unknown[] = [];
+    const { bridge } = installOfficeHome(true, { rows: [row("Documents/plan.docx", { anchor: { kind: "paragraph", index: 1, label: "Paragraph 2" } })] }, { "Documents/plan.docx": bytes, "Documents/other.docx": other });
+    const officeHome = (window as unknown as { MatrixOS: { officeHome: { touch: (input: unknown) => Promise<unknown> } } }).MatrixOS.officeHome;
+    const original = officeHome.touch;
+    officeHome.touch = async (input) => { touched.push(input); return original(input); };
+    renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+    await findSurface();
+    await waitFor(() => expect(caretBlockText()).toBe("Body text"));
+    act(() => { bridge.sendOpenRequest("Documents/other.docx"); });
+    await waitFor(() => expect(touched).toContainEqual(expect.objectContaining({ path: "Documents/plan.docx", intent: "anchor", anchor: expect.objectContaining({ kind: "paragraph", index: 1 }) })));
   });
 
   // Fault: closing the app window (or opening another file) never records where the owner was.
