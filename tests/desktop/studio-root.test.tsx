@@ -13,14 +13,22 @@ vi.mock("@desktop/renderer/src/features/mission-control/TabContent", async () =>
   const { useSurfaceChromeHost } = await import("@desktop/renderer/src/features/desktop-shell/SurfaceChrome");
   const { InStudioPaneContext } = await import("@desktop/renderer/src/features/studio/studio-pane-context");
   const { useContext } = await import("react");
-  function TabPane({ tab, active }: { tab: { title: string }; active: boolean }) {
+  function TabPane({ tab, active, settingsSection }: { tab: { title: string }; active: boolean; settingsSection?: string }) {
     // WorkTab drops its standalone Chat navigation only when a chrome host exists (D38).
     const hosted = useSurfaceChromeHost() !== null;
     const inStudio = useContext(InStudioPaneContext);
-    return <div data-testid="pane" data-hosted={hosted || undefined} data-in-studio={inStudio || undefined}>{`${tab.title}:${active ? "active" : "bg"}`}<textarea aria-label={`${tab.title} input`} /></div>;
+    return <div data-testid="pane" data-hosted={hosted || undefined} data-in-studio={inStudio || undefined} data-section={settingsSection}>{`${tab.title}:${active ? "active" : "bg"}`}<textarea aria-label={`${tab.title} input`} /></div>;
   }
   return { TabPane, TabErrorBoundary: ({ children }: { children: React.ReactNode }) => children };
 });
+vi.mock("@desktop/renderer/src/features/settings/SettingsView", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  SettingsSidebar: ({ section, onSectionChange }: { section: string; onSectionChange: (id: string) => void }) => (
+    <nav aria-label="Settings sections" data-section={section}>
+      <button type="button" onClick={() => onSectionChange("appearance")}>Appearance</button>
+    </nav>
+  ),
+}));
 
 import { invoke } from "@desktop/renderer/src/lib/operator";
 import { useTabs } from "@desktop/renderer/src/stores/tabs";
@@ -59,6 +67,26 @@ describe("Electron Studio root", () => {
     expect(terminal).not.toHaveAttribute("data-hosted");
     expect(chat).toHaveAttribute("data-hosted");
     expect(screen.getByRole("group", { name: "Chat" })).toHaveTextContent("New chat");
+  });
+
+  // Item 13 / row 15 (Figma 3g.1 `3048:9886`): Settings opened a tab with its own 240 px nav beside Studio's
+  // Computers sidebar. While Settings is active, its nav takes Studio's sidebar and the tab shows only the page.
+  it("Settings takes over the Studio sidebar while its tab is active, with deep links and tab changes", async () => {
+    const { useUi } = await import("@desktop/renderer/src/stores/ui");
+    useTabs.getState().openTab({ kind: "terminal", title: "fix-ci", sessionName: "fix-ci" });
+    useTabs.getState().openTab({ kind: "settings", title: "Settings" });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    const nav = screen.getByRole("navigation", { name: "Settings sections" });
+    expect(screen.queryByRole("listbox", { name: "Computers" })).toBeNull();
+    const settingsPane = () => screen.getAllByTestId("pane").find((pane) => pane.textContent?.startsWith("Settings"))!;
+    expect(settingsPane()).toHaveAttribute("data-section", "agents-providers");
+    fireEvent.click(within(nav).getByRole("button", { name: "Appearance" }));
+    expect(settingsPane()).toHaveAttribute("data-section", "appearance");
+    act(() => { useUi.getState().requestSettingsSection("shortcuts"); });
+    expect(settingsPane()).toHaveAttribute("data-section", "shortcuts");
+    act(() => { runStudioShortcut("app.switch-1"); });
+    expect(screen.getByRole("listbox", { name: "Computers" })).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Settings sections" })).toBeNull();
   });
 
   // D42: Studio-hosted panes know they are in Studio, so its terminal follows the app Light/Dark mode.
@@ -239,8 +267,11 @@ describe("Electron Studio root", () => {
     expect(chat?.chatView).toBe("draft");
     fireEvent.keyDown(window, { key: "?" });
     fireEvent.click(screen.getByRole("button", { name: "Customize in Settings" }));
-    expect(useUi.getState().requestedSettingsSection).toBe("shortcuts");
     expect(useTabs.getState().tabs.some((t) => t.kind === "settings")).toBe(true);
+    // Studio hosts the Settings nav and consumes the request: the Settings tab opens on Shortcuts.
+    const settingsPane = screen.getAllByTestId("pane").find((pane) => pane.textContent?.startsWith("Settings"));
+    expect(settingsPane).toHaveAttribute("data-section", "shortcuts");
+    expect(useUi.getState().requestedSettingsSection).toBeNull();
   });
 
   // Fault: with the palette open over Studio, an app's native view stayed attached above it and took clicks.
