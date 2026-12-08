@@ -101,14 +101,15 @@ export class BrainOnboardingService {
   async start(ownerId: string): Promise<BrainOnboardingState> {
     const existing = await this.get(ownerId);
     if (existing) return existing;
-    const answer = this.allowance ? this.answer : null;
+    const answer = this.answer;
     const signal = AbortSignal.timeout(5_000);
     const route = answer ? await awaitBrainOperation(signal, () => answer.describe(signal)).catch((error: unknown) => {
       console.warn("[brain] onboarding route check failed:", error instanceof Error ? error.name : typeof error);
       return null;
     }) : null;
     // Before the first turn this is the route a turn would use now; every turn then records what it really used.
-    const notedBy: BrainNotedBy = route?.available ? { kind: "model", label: route.label.slice(0, 120) } : NOTED_BY_LOCAL_RULES;
+    const notedBy: BrainNotedBy = route?.available && (!route.freeOnboarding || this.allowance)
+      ? { kind: "model", label: route.label.slice(0, 120) } : NOTED_BY_LOCAL_RULES;
     const transcript = [{ role: "matrix", text: HELLO, at: this.now().toISOString() }];
     const inserted = await sql<Record<string, unknown>>`INSERT INTO brain_onboarding_sessions (owner_id, stage, noted_by, transcript, expires_at)
       VALUES (${ownerId}, 'hello', ${JSON.stringify(notedBy)}::jsonb, ${JSON.stringify(transcript)}::jsonb, ${new Date(this.now().getTime() + SESSION_TTL_MS)})
@@ -191,10 +192,11 @@ export class BrainOnboardingService {
           console.warn("[brain] onboarding allowance release failed:", error instanceof Error ? error.name : typeof error);
         }
       };
-      const { chips, by } = await extractNoted(text, allowance ? this.answer : null, signal, async () => {
+      const { chips, by } = await extractNoted(text, this.answer, signal, async () => {
+        if (!allowance) return false;
         const deadline = AbortSignal.any([signal, AbortSignal.timeout(ALLOWANCE_TIMEOUT_MS)]);
         return await awaitBrainOperation(deadline, async () => {
-          const outcome = await allowance!.reserve(ownerId, turnId);
+          const outcome = await allowance.reserve(ownerId, turnId);
           if (outcome !== "ok") return false;
           if (deadline.aborted) { await release(); return false; }
           reserved = true;
