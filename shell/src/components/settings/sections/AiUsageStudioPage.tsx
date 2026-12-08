@@ -1,7 +1,8 @@
 "use client";
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import { useUser } from "@clerk/nextjs";
-import { AiUsagePage } from "@matrix-os/ui/settings";
+import { AiUsagePage, BudgetsPanel, createBudgetsClient } from "@matrix-os/ui/settings";
+import { getGatewayUrl } from "@/lib/gateway";
 import { isSelfHostedRuntime } from "@/lib/self-host-mode";
 import { useShellUsageLoader } from "./AiUsageSection";
 
@@ -24,5 +25,14 @@ function ClerkStudioUsage() {
 function StudioUsage({ owner }: { owner: string | null }) {
   const loadOne = useShellUsageLoader(owner);
   const load = useCallback((_computer: { id: string }, signal: AbortSignal) => loadOne(signal), [loadOne]);
-  return <AiUsagePage computers={COMPUTERS} load={load} />;
+  const budgets = useMemo(() => {
+    const base = getGatewayUrl();
+    return createBudgetsClient((path, init) => fetch(`${base}${path}`, { ...init, credentials: "include", cache: "no-store" }));
+  }, []);
+  return (
+    <div className="p-4">
+      <AiUsagePage computers={COMPUTERS} load={load} />
+      <BudgetsPanel client={budgets} />
+    </div>
+  );
 }

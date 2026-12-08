@@ -5,6 +5,7 @@ import type { Kysely } from "kysely";
 import { createSignOutReadinessRoutes, homeMirrorReadinessSource } from "../account/sign-out-readiness.js";
 import { AccountPoolRepository } from "../ai-accounts/repository.js";
 import { createAccountPoolRoutes, poolCandidatesFromAccounts } from "../ai-accounts/pool-routes.js";
+import { BudgetRepository, createBudgetRoutes } from "../ai-accounts/budgets.js";
 
 /**
  * The one composer for WS-15 gateway routes (spec 2792 "Integration
@@ -39,6 +40,20 @@ export function registerStudioLifecycleRoutes(app: Hono, options: UsageSummaryRo
     runtimeOwnerId: options.runtimeOwnerId,
     getOwnerId: options.getOwnerId,
     ...(options.providerAccounts ? { candidates: async (harness) => poolCandidatesFromAccounts(await options.providerAccounts!(), harness) } : {}),
+    ...(options.env ? { env: options.env } : {}),
+  }));
+  const budgetRepository = options.ownerDb ? new BudgetRepository(options.ownerDb) : null;
+  const budgetsReady = budgetRepository
+    ? budgetRepository.bootstrap().then(() => budgetRepository, (error: unknown) => {
+      console.error("[budgets] tables unavailable", error instanceof Error ? error.name : typeof error);
+      return null;
+    })
+    : Promise.resolve(null);
+  app.route("/", createBudgetRoutes({
+    repository: () => budgetsReady,
+    readMonthDaily: usageSummary.readMonthDaily,
+    runtimeOwnerId: options.runtimeOwnerId,
+    getOwnerId: options.getOwnerId,
     ...(options.env ? { env: options.env } : {}),
   }));
   return {

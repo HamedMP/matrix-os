@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo } from "react";
-import { AiUsagePage } from "@matrix-os/ui/settings";
+import { AiUsagePage, BudgetsPanel } from "@matrix-os/ui/settings";
+import { createDesktopBudgetsClient } from "../budgets-client";
 import { loadMatrixUsage } from "../../../lib/ai-usage-history";
 import { useConnection } from "../../../stores/connection";
 import { useRuntimeComputers } from "../../../stores/runtime-computers";
@@ -28,5 +29,11 @@ export default function AiUsageStudioPage() {
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     })).snapshot;
   }, [api, owner]);
-  return <AiUsagePage computers={computers} load={load} />;
+  const budgets = useMemo(() => (api ? createDesktopBudgetsClient(api) : null), [api]);
+  return (
+    <div className="px-5 py-4">
+      <AiUsagePage computers={computers} load={load} />
+      {budgets ? <BudgetsPanel client={budgets} /> : null}
+    </div>
+  );
 }

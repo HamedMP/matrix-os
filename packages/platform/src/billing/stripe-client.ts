@@ -120,6 +120,17 @@ export interface StripeBillingClient {
     returnUrl: string;
   }): Promise<{ url: string }>;
   constructWebhookEvent(rawBody: string, signature: string, webhookSecret: string): StripeWebhookEvent;
+  /** Spec 2792 LC-9: the customer's default card and one page of invoices (bounded by the client timeout). */
+  listBillingDetails?(input: { customerId: string; limit: number; startingAfter?: string }): Promise<StripeBillingDetailsProjection>;
+}
+
+export interface StripeBillingDetailsProjection {
+  paymentMethod: { brand: string; last4: string; expMonth: number; expYear: number } | null;
+  invoices: Array<{
+    id: string; created: number; amountPaid: number; amountDue: number; currency: string;
+    status: string | null; description: string | null; firstLineDescription: string | null; pdfUrl: string | null;
+  }>;
+  hasMore: boolean;
 }
 
 export interface StripeWebhookEvent {
