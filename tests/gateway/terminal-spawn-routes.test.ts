@@ -210,6 +210,15 @@ describe("terminal spawn primitives", () => {
     expect(graph.size.waits).toBe(0);
   });
 
+  // Fault detected (review of #4093): 16 targets, the schema maximum, exceeded the 1 KiB body limit (413).
+  it("accepts a wait on the maximum 16 targets", async () => {
+    const wait = vi.fn(async () => ({ reason: "stopped", status: "done" }) as never);
+    const { post } = setup({ waiter: { wait } });
+    const targets = Array.from({ length: 16 }, (_, i) => ref(i + 2));
+    const res = await post("wait", { waiter: ref(1), targets, until: ["done", "blocked", "needs-you", "exit"], timeoutMs: 86_400_000 });
+    expect(res.status).toBe(200);
+  });
+
   it("a long wait ends at once when the waiter shuts down", async () => {
     const wait = vi.fn(async () => ({ reason: "shutdown" }) as never);
     const { post } = setup({ waiter: { wait } });
