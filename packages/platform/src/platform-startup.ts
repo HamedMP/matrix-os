@@ -647,7 +647,7 @@ async function startPlatformServerWithCleanup(
   const slack = await bootstrapPlatformSlack({
     env: process.env, db, platformSecret, platformJwtSecret,
     clerkAuth, collaboration, customerVpsProxyDispatcher,
-    startCleanup: backgroundWorkersEnabled,
+    startCleanup: backgroundWorkersEnabled, featureFlags: serverFlags,
   });
 
   let matrixProvisioner: MatrixProvisioner | undefined;

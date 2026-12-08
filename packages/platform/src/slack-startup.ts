@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import type { Kysely } from "kysely";
 import type { Agent } from "undici";
 import type { ClerkAuth } from "./clerk-auth.js";
+import type { ServerFeatureFlags } from "./feature-flags/server-flags.js";
 import { getRunningUserMachineByClerkId, getRunningUserMachineByHandle, getUserMachine, type PlatformDB } from "./db.js";
 import { createJourneyUserResolver } from "./journey-routes.js";
 import { buildPlatformVerificationToken, timingSafeTokenEquals } from "./platform-token.js";
@@ -19,7 +20,8 @@ function unavailable() {
   return {routes,async close(){}};
 }
 export async function bootstrapPlatformSlack(options:{env:NodeJS.ProcessEnv;db:PlatformDB;platformSecret:string;platformJwtSecret:string;
-  clerkAuth?:ClerkAuth;collaboration?:PlatformCollaborationComposition;customerVpsProxyDispatcher?:Agent;fetchImpl?:typeof fetch;startCleanup?:boolean}) {
+  clerkAuth?:ClerkAuth;collaboration?:PlatformCollaborationComposition;customerVpsProxyDispatcher?:Agent;fetchImpl?:typeof fetch;startCleanup?:boolean;
+  featureFlags?:ServerFeatureFlags}) {
   let config:ReturnType<typeof loadSlackAppConfig>;
   let previewHandle:string|undefined;
   try {config=loadSlackAppConfig(options.env);previewHandle=loadSlackPreviewHandle(options.env);}catch(error:unknown){console.warn("[slack] app configuration unavailable",error instanceof Error?error.name:"UnknownError");return unavailable();}
@@ -41,7 +43,7 @@ export async function bootstrapPlatformSlack(options:{env:NodeJS.ProcessEnv;db:P
   }
   return createSlackApp({db:options.db.kysely as unknown as Kysely<SlackDatabase>,config,resolveActor,
     // Slack's own API must not use the VPS pool, which does not verify public certificates.
-    fetchImpl:options.fetchImpl,startCleanup:options.startCleanup,
+    fetchImpl:options.fetchImpl,startCleanup:options.startCleanup,env:options.env,featureFlags:options.featureFlags,
     linkTransaction: (actorId, work) => withAccountDeletionAdmission(options.db, actorId,
       trx => work(trx.executor as unknown as Kysely<SlackDatabase>), options.env),
     isCurrentMember:input=>organizations.projection.isCurrentMember(input),
