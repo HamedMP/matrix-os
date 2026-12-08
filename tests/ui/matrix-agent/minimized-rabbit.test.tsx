@@ -55,6 +55,18 @@ describe("MinimizedRabbit", () => {
     expect(screen.queryByTestId("minimized-rabbit")).toBeNull();
   });
 
+  it("opens from an assistive-technology click but not from the click after a drag", () => {
+    mount();
+    const bubble = screen.getByTestId("minimized-rabbit");
+    pointer("pointerDown", bubble, 1390, 850);
+    pointer("pointerMove", bubble, 1300, 700);
+    pointer("pointerUp", bubble, 1300, 700);
+    fireEvent.click(bubble, { detail: 1 });
+    expect(store.getSnapshot().open).toBe(false);
+    fireEvent.click(bubble);
+    expect(store.getSnapshot().open).toBe(true);
+  });
+
   it("lights the snap zone mid-drag, snaps on release and remembers the spot per view", () => {
     const storage = memoryStorage();
     const first = mount(storage, "desktop");

@@ -49,7 +49,7 @@ export function TicketedTalkSurface({ open, onConnected, onClose, transport, sur
     void controller.attach({ sessionId: open.voiceSessionId, ticket: open.ticket, wsPath: open.wsPath, epoch: open.epoch });
     return () => {
       unsubscribe();
-      void controller.stop();
+      void controller.stop().finally(() => controller.dispose());
     };
   }, [controller, open.epoch, open.ticket, open.voiceSessionId, open.wsPath, store]);
 

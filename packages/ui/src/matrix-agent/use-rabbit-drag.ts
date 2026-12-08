@@ -70,6 +70,8 @@ export function useRabbitDrag({ placement, viewport, onPlace, onActivate, size =
       onPointerUp: (event: PointerEvent<HTMLElement>) => finish(event, true),
       onPointerCancel: (event: PointerEvent<HTMLElement>) => finish(event, false),
       onKeyDown,
+      // Screen readers activate with a bare click (detail 0); pointer clicks were handled on release.
+      onClick: (event: { detail: number }) => { if (event.detail === 0) onActivate(); },
       onWheel: (event: { stopPropagation(): void }) => event.stopPropagation(),
     },
   };

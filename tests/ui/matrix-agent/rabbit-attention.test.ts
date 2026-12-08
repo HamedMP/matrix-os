@@ -24,9 +24,17 @@ describe("deriveRabbitAttention", () => {
     expect(deriveRabbitAttention(model([]), NOW).state).toBe("idle");
   });
 
-  it("counts only needs items younger than 24 hours", () => {
+  it("keeps an unanswered approval or question however old it is", () => {
     const attention = deriveRabbitAttention(model([
-      item("needs", "fix-ci"), item("needs", "ux-pass", 2 * 60 * 60_000), item("needs", "stale", 25 * 60 * 60_000),
+      item("needs", "overnight", 30 * 60 * 60_000), item("needs", "asked", 40 * 60 * 60_000, { pill: "Question" }),
+    ]), NOW);
+    expect(attention.state).toBe("needs");
+    expect(attention.needsCount).toBe(2);
+  });
+
+  it("drops other needs older than 24 hours", () => {
+    const attention = deriveRabbitAttention(model([
+      item("needs", "fix-ci"), item("needs", "ux-pass", 2 * 60 * 60_000), item("needs", "stale", 25 * 60 * 60_000, { pill: "Needs you" }),
       item("running", "docs-sync"),
     ]), NOW);
     expect(attention.state).toBe("needs");

@@ -8,12 +8,11 @@ import { openTerminalSession } from "../mission-control/navigation-roots";
 import { useConnection } from "../../stores/connection";
 import { useNativeDesktopMode } from "../../stores/native-desktop-mode";
 import { useTerminalAgentEvents } from "../../stores/terminal-agent-events";
-import { useHermesChat } from "../../stores/hermes-chat";
 import { useUi } from "../../stores/ui";
 import { talkStore, useTalk } from "@matrix-os/ui/voice";
 import { useMatrixAgent } from "@matrix-os/ui/matrix-agent";
 import { openProviderSettings } from "../settings/open-provider-settings";
-import { desktopMatrixAgentPort, overlayTranscript } from "./desktop-matrix-agent-port";
+import { desktopMatrixAgentPort } from "./desktop-matrix-agent-port";
 import { useActiveTalkController } from "@matrix-os/ui/voice";
 import DesktopTalkLayer from "../voice/DesktopTalkLayer";
 import { useDesktopMatrixAgentEnabled } from "./use-desktop-matrix-agent-enabled";
@@ -66,14 +65,11 @@ function EnabledHost({ generation, runtimeSlot }: { generation: number; runtimeS
     window.addEventListener(OWNED_SHORTCUT_EVENT, onShortcut);
     return () => window.removeEventListener(OWNED_SHORTCUT_EVENT, onShortcut);
   }, []);
-  const messages = useHermesChat((state) => state.messages);
-  const working = useHermesChat((state) => state.status !== "idle");
-  const transcript = useMemo(() => overlayTranscript(messages), [messages]);
   const talk = useActiveTalkController();
   const startTalk = useMemo(() => (talk ? () => { matrixAgentStore.close(); void talk.start(); } : undefined), [talk]);
   return <>
     <MinimizedRabbit view={mode === "canvas" ? "canvas" : "desktop"} zIndex={DESKTOP_Z_INDEX.matrixAgent} onOpenTarget={openTarget} />
-    <MatrixAgentOverlay port={desktopMatrixAgentPort} zIndex={DESKTOP_Z_INDEX.matrixAgent} transcript={transcript} working={working} onChangeModel={openProviderSettings} onTalk={startTalk} />
+    <MatrixAgentOverlay port={desktopMatrixAgentPort} zIndex={DESKTOP_Z_INDEX.matrixAgent} onChangeModel={openProviderSettings} onTalk={startTalk} />
     <DesktopTalkLayer />
   </>;
 }

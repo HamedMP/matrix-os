@@ -32,6 +32,8 @@ function timeOf(at: string | undefined): number | null {
 
 function isFreshNeed(item: AgentInboxItem, now: number): boolean {
   if (item.group !== "needs") return false;
+  // An unanswered approval or question still waits on the owner, however old.
+  if (item.pill === "Approval" || item.pill === "Question") return true;
   const at = timeOf(item.at);
   // An undated need is current: dropping it would hide a real request.
   return at === null || now - at < AGENT_INBOX_NEEDS_MAX_AGE_MS;

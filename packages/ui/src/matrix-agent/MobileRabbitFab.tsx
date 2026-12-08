@@ -53,7 +53,9 @@ export function MobileRabbitFab({ zIndex, onHoldStart, onHoldEnd, bottomClearanc
       store.open({ surface: "overlay" });
     }}
     onPointerCancel={() => { clear(); if (holding.current) { holding.current = false; onHoldEnd?.(); } }}
-    onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); store.open({ surface: "overlay" }); } }}>
+    onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); store.open({ surface: "overlay" }); } }}
+    // Screen readers activate with a bare click (detail 0); pointer taps were handled on release.
+    onClick={(event) => { if (event.detail === 0) store.open({ surface: "overlay" }); }}>
     {attention.state === "working" ? <span aria-hidden="true" className="matrix-agent-ring" /> : null}
     <RabbitGlyph size={22} />
     <RabbitBadge />
