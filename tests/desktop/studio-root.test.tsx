@@ -92,6 +92,35 @@ describe("Electron Studio root", () => {
     expect(screen.getAllByRole("tab")).toHaveLength(2);
   });
 
+  it("closing the last (non-closable) tab shows Nothing open and it stays closed", () => {
+    useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    act(() => { runStudioShortcut("tabs.close"); });
+    expect(screen.getByRole("region", { name: /Nothing open on/ })).toBeInTheDocument();
+  });
+
+  it("Ctrl+Tab cycles the visible Studio tabs, including newly opened ones", () => {
+    useTabs.getState().openTab({ kind: "terminal", title: "a", sessionName: "a" });
+    useTabs.getState().openTab({ kind: "terminal", title: "b", sessionName: "b" });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    act(() => { runStudioShortcut("app.next"); });
+    expect(useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId)?.title).toBe("a");
+  });
+
+  it("dragging onto a later visible tab moves past hidden ones", async () => {
+    useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false });
+    useTabs.getState().openTab({ kind: "terminal", title: "A", sessionName: "a" });
+    useTabs.getState().openTab({ kind: "terminal", title: "B", sessionName: "b" });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    const chat = useTabs.getState().tabs.find((t) => t.kind === "work")!;
+    act(() => { useTabs.getState().focusTab(chat.id); runStudioShortcut("tabs.close"); });
+    const tabs = screen.getAllByRole("tab");
+    const [a, b] = [tabs[0]!.parentElement!, tabs[1]!.parentElement!];
+    fireEvent.dragStart(a, { dataTransfer: { effectAllowed: "" } });
+    fireEvent.drop(b);
+    expect(useTabs.getState().tabs.filter((t) => t.kind === "terminal").map((t) => t.title)).toEqual(["B", "A"]);
+  });
+
   it("? opens the shortcut sheet outside inputs only", () => {
     render(<><input aria-label="field" /><DesktopStudioRoot onViewChange={vi.fn()} /></>);
     fireEvent.keyDown(screen.getByLabelText("field"), { key: "?" });

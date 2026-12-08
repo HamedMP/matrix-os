@@ -37,6 +37,8 @@ export function closeStudioTab(id: string): void {
   if (!active || !remaining.some((t) => t.id === active)) {
     const next = remaining.at(-1);
     if (next) focusApp(next.id);
+    // The last visible tab closed: nothing is selected, so Studio shows Nothing open.
+    else if (active) useTabs.getState().clearActiveTab(active);
   }
 }
 
@@ -61,6 +63,23 @@ export function runStudioShortcut(id: ShortcutActionId): boolean {
   const switchMatch = /^app\.switch-([1-9])$/.exec(id);
   if (switchMatch) {
     activateStudioTabByNumber(Number(switchMatch[1]));
+    return true;
+  }
+  if (id === "app.next" || id === "app.previous") {
+    const tabs = visibleStudioTabs(useTabs.getState().tabs, useStudioTabsView.getState().hidden);
+    if (tabs.length === 0) return true;
+    const index = tabs.findIndex((t) => t.id === useTabs.getState().activeTabId);
+    const next = tabs[(index + (id === "app.next" ? 1 : tabs.length - 1) + tabs.length) % tabs.length];
+    if (next) activateStudioTab(next.id);
+    return true;
+  }
+  if (id === "tabs.new-context") {
+    // Desktop's handler needs a desktop surface record, which Studio-opened tabs do not have.
+    const active = useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId);
+    if (active && (active.kind === "chat" || (active.kind === "work" && active.workRoute === "chat"))) {
+      const created = useTabs.getState().openTabInstance({ kind: "chat", title: "Chat", chatView: "draft", closable: true });
+      activateStudioTab(created);
+    }
     return true;
   }
   if (id === "tabs.new") {

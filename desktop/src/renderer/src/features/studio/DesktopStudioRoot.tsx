@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useMemo, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { MessageSquare, Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import {
@@ -73,9 +73,21 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
   useStudioRootAttributes(true, "system", desktopStudioMaterial());
 
   // A tab hidden by ⌘W that comes back through ⌘⇧T, the palette or a link shows again in the strip.
+  // Native app pages paint above the renderer; the sheet takes the overlay lease so they hide while it is open.
   useEffect(() => {
-    if (activeTabId && hidden.includes(activeTabId)) useStudioTabsView.getState().show(activeTabId);
-  }, [activeTabId, hidden]);
+    if (!sheetOpen) return;
+    useUi.getState().acquireRendererOverlay();
+    return () => useUi.getState().releaseRendererOverlay();
+  }, [sheetOpen]);
+
+  const previousActive = useRef(activeTabId);
+  useEffect(() => {
+    // Only a new focus action shows a hidden tab; closing the last tab must not bring it straight back.
+    if (activeTabId !== previousActive.current && activeTabId && useStudioTabsView.getState().hidden.includes(activeTabId)) {
+      useStudioTabsView.getState().show(activeTabId);
+    }
+    previousActive.current = activeTabId;
+  }, [activeTabId]);
 
   useEffect(() => {
     useStudioTabsView.getState().setMounted(true);
@@ -140,11 +152,14 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
         onClose={closeStudioTab}
         onNew={newTerminal}
         onMove={(id, to) => useTabs.setState((state) => {
+          // `to` indexes the visible strip; hidden Chat/Files tabs keep their place in the full list.
+          const target = visibleTabs[to];
           const from = state.tabs.findIndex((t) => t.id === id);
-          if (from < 0) return state;
+          if (from < 0 || !target || target.id === id) return state;
           const next = [...state.tabs];
           const [tab] = next.splice(from, 1);
-          next.splice(Math.min(next.length, to), 0, tab!);
+          const at = next.findIndex((t) => t.id === target.id);
+          next.splice(from <= state.tabs.findIndex((t) => t.id === target.id) ? at + 1 : at, 0, tab!);
           return { tabs: next };
         })}
       />
