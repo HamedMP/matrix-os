@@ -18,3 +18,4 @@ export * from "../ai-usage/BudgetsPanel.js";
 export * from "../ai-usage/budgets-client.js";
 export * from "./system/SystemPage.js";
 export * from "./system/system-client.js";
+export * from "./SettingsSegmented.js";
