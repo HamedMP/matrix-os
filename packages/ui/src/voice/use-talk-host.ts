@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { VoiceSurfaceSchema } from "@matrix-os/contracts/voice-session";
 import type { z } from "zod/v4";
 import { createReplyPlayback, startMicCapture } from "./audio-io.js";
@@ -51,18 +51,53 @@ function isTalkKey(event: KeyboardEvent): boolean {
   return event.code === "Space" && event.shiftKey && (event.metaKey || event.ctrlKey) && !event.altKey;
 }
 
-// swarm-stub: `voice.talk` from the shortcut contract (#4083). On Electron the main
-// process announces it; on Web this listener is the binding. Hold-to-talk comes with B3.
-/** ⌘⇧Space (Ctrl+Shift+Space elsewhere) taps hands-free talk on and off. */
-export function useTalkShortcut(controller: TalkController | null, enabled = true): void {
+/** Releasing Space or any of its modifiers ends a push-to-talk hold. */
+function isTalkRelease(event: KeyboardEvent): boolean {
+  return event.code === "Space" || event.key === "Meta" || event.key === "Control" || event.key === "Shift";
+}
+
+// swarm-stub: `voice.talk` with keyUp from the shortcut contract (#4083). On Electron the
+// main process announces key-down (call `press`); key-up still reaches the page.
+/**
+ * ⌘⇧Space (Ctrl+Shift+Space elsewhere): hands-free taps start and end talk; with
+ * push-to-talk, hold to talk and release to send (TK-1). Returns `press` for hosts
+ * whose key-down arrives another way.
+ */
+export function useTalkShortcut(controller: TalkController | null, enabled = true): () => void {
   useEffect(() => {
     if (!enabled || !controller) return;
+    let down = false;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.repeat || !isTalkKey(event)) return;
+      if (event.defaultPrevented || !isTalkKey(event)) return;
       event.preventDefault();
-      void (controller.isActive() ? controller.stop() : controller.start());
+      if (event.repeat || down) return;
+      down = true;
+      void controller.press();
     };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (!down || !isTalkRelease(event)) return;
+      down = false;
+      controller.release();
+    };
+    const onBlur = () => { if (down) { down = false; controller.release(); } };
     window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
+    window.addEventListener("keyup", onKeyUp, true);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("keyup", onKeyUp, true);
+      window.removeEventListener("blur", onBlur);
+    };
   }, [controller, enabled]);
+  return useCallback(() => {
+    if (!controller) return;
+    void controller.press();
+    // The page sees the release; a one-shot listener ends the hold.
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (!isTalkRelease(event)) return;
+      window.removeEventListener("keyup", onKeyUp, true);
+      controller.release();
+    };
+    window.addEventListener("keyup", onKeyUp, true);
+  }, [controller]);
 }

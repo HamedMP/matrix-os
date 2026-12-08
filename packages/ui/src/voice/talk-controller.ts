@@ -71,6 +71,8 @@ export function createTalkController({ transport, audio, store, surface, onLevel
   let lastPong = 0;
   let seq = 0;
   let interruptBySpeaking = true;
+  /** Push-to-talk: the talk key or mic is held right now. */
+  let holding = false;
   const levels = { input: 0, output: 0 };
   const bargeIn = createBargeInDetector();
   const preRoll = { buffer: new PreRollBuffer(VOICE_SESSION_LIMITS.preRollMs * INPUT_BYTES_PER_MS) };
@@ -152,6 +154,8 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       case "ready": {
         ready = true;
         outputRate = frame.output.sampleRateHz;
+        // Push-to-talk: the key went down before the session was ready; open the turn first.
+        if (holding && store.getState().turnMode === "push_to_talk") sendFrame({ type: "capture", state: "started" });
         // Audio said before `ready` goes once, in order, so the first word is not lost.
         for (const chunk of preRoll.buffer.drain()) sendAudio(chunk);
         return;
@@ -170,7 +174,7 @@ export function createTalkController({ transport, audio, store, surface, onLevel
     }
   }
 
-  return {
+  const api = {
     /**
      * Starts talk, or an owner interview (Her onboarding) when `interview` names a
      * brief WS-7 registered: same ticket, socket and answer path as respondents.
@@ -237,7 +241,31 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       if (trimmed) sendFrame({ type: "text_input", text: trimmed });
     },
     /** Push-to-talk boundaries. */
-    capture(state: "started" | "stopped"): void { sendFrame({ type: "capture", state }); },
+    /** Push-to-talk boundaries: held is "started", released is "stopped" (release to send). */
+    capture(state: "started" | "stopped"): void {
+      holding = state === "started";
+      if (ready) sendFrame({ type: "capture", state });
+    },
+    /**
+     * The talk key or titlebar mic went down: hands-free taps start and end talk;
+     * push-to-talk starts the session if needed and opens a turn.
+     */
+    async press(): Promise<void> {
+      const state = store.getState();
+      if (state.open && state.phase !== "error" && state.phase !== "ended") {
+        if (state.turnMode === "push_to_talk") { api.capture("started"); return; }
+        await api.stop();
+        return;
+      }
+      const mode = defaults().turnMode;
+      holding = mode === "push_to_talk";
+      await api.start(mode);
+    },
+    /** The talk key or mic was released: in push-to-talk this sends the turn. */
+    release(): void {
+      if (holding && store.getState().turnMode === "push_to_talk") api.capture("stopped");
+      holding = false;
+    },
     /** The shortcut or a tap interrupts a reply even with interrupt-by-speaking off. */
     interrupt(): void {
       const responseId = store.getState().responseId;
@@ -281,5 +309,6 @@ export function createTalkController({ transport, audio, store, surface, onLevel
     },
     isActive: () => store.getState().open,
   };
+  return api;
 }
 export type TalkController = ReturnType<typeof createTalkController>;

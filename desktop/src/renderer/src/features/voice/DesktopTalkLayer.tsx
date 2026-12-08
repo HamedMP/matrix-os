@@ -21,16 +21,16 @@ export default function DesktopTalkLayer() {
 function TalkLayer({ transport, preferencesClient }: { transport: VoiceTransport; preferencesClient: VoicePreferencesClient }) {
   const saved = useTalkPreferences(preferencesClient);
   const controller = useTalkHost({ transport, surface: "electron_desktop", defaults: saved.defaults });
-  useTalkShortcut(controller);
+  const press = useTalkShortcut(controller);
   useEffect(() => {
-    // The main process takes ⌘⇧Space before the page and announces voice.talk.
+    // The main process takes ⌘⇧Space before the page and announces voice.talk; the release still reaches the page.
     const onShortcut = (event: Event) => {
       const detail = (event as CustomEvent<{ id?: unknown }>).detail;
-      if (detail?.id === "voice.talk") void (controller.isActive() ? controller.stop() : controller.start());
+      if (detail?.id === "voice.talk") press();
     };
     window.addEventListener(OWNED_SHORTCUT_EVENT, onShortcut);
     return () => window.removeEventListener(OWNED_SHORTCUT_EVENT, onShortcut);
-  }, [controller]);
+  }, [press]);
   return <TalkBar controller={controller} zIndex={DESKTOP_Z_INDEX.matrixAgent} captions={saved.preferences.voice.captions}
     interruptBySpeaking={saved.preferences.talk.interruptBySpeaking} onPersonaChange={saved.setPersona} />;
 }

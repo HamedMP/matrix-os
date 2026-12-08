@@ -15,7 +15,7 @@ export function matrixAgentStudioCommands(platform: "mac" | "other"): StudioComm
       id: "ws14.voice.talk", title: "Talk to Matrix", group: "Matrix", shortcut: mac ? "⌘⇧Space" : "Ctrl+Shift+Space", icon: Mic, keywords: ["voice", "her", "speak"], flag: STUDIO_VOICE_FLAG,
       run: () => {
         const talk = getActiveTalkController();
-        if (talk) void (talk.isActive() ? talk.stop() : talk.start());
+        if (talk) void (talk.isActive() ? talk.stop() : talk.start("hands_free"));
       },
     },
   ];

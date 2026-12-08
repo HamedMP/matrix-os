@@ -162,3 +162,33 @@ describe("owner interview (WS-7 Her onboarding)", () => {
     expect(transport.createSession).toHaveBeenCalledWith({ mode: "interview", turnMode: "hands_free", surface: "web_desktop", briefId: "her-life" }, expect.anything());
   });
 });
+
+describe("push-to-talk (TK-1)", () => {
+  const READY = { type: "ready", epoch: 4, seq: 1, sessionId: "vs_one", persona: "juniper", audioLocality: "cloud", output: { codec: "pcm_s16le", sampleRateHz: 16000 }, maxSessionMs: 1000 };
+
+  it("holds to talk and releases to send; a held key before ready opens the turn at ready", async () => {
+    const { controller, socket } = setup({ defaults: () => ({ turnMode: "push_to_talk", persona: "juniper", interruptBySpeaking: true }) });
+    await controller.press();
+    socket.open();
+    expect(socket.sent.some((frame) => frame.type === "capture")).toBe(false);
+    socket.receive(READY);
+    expect(socket.sent.filter((frame) => frame.type === "capture")).toEqual([{ type: "capture", state: "started" }]);
+    controller.release();
+    expect(socket.sent.at(-1)).toEqual({ type: "capture", state: "stopped" });
+    await controller.press();
+    expect(socket.sent.at(-1)).toEqual({ type: "capture", state: "started" });
+    controller.release();
+    expect(socket.sent.at(-1)).toEqual({ type: "capture", state: "stopped" });
+  });
+
+  it("taps hands-free talk on and off", async () => {
+    const { controller, store, socket } = setup();
+    await controller.press();
+    socket.open();
+    controller.release();
+    expect(store.getState().open).toBe(true);
+    expect(socket.sent.some((frame) => frame.type === "capture")).toBe(false);
+    await controller.press();
+    expect(store.getState().open).toBe(false);
+  });
+});
