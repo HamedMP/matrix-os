@@ -56,6 +56,30 @@ describe("RabbitProfileView (R.2)", () => {
     expect(view.update.mock.calls[0]![1]).toMatchObject({ baseRevision: 3, sliders: { careful_bold: 90 } });
   });
 
+  it("still saves an edit when the view closes inside the debounce", async () => {
+    const view = client(async (patch) => ({ ok: true, profile: profile(4, { sliders: patch.sliders! }) }));
+    const { unmount } = render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    fireEvent.change(await screen.findByRole("slider", { name: "Careful to Bold" }), { target: { value: "90" } });
+    unmount();
+    expect(view.update).toHaveBeenCalledTimes(1);
+    expect(view.update.mock.calls[0]![1]).toMatchObject({ baseRevision: 3, sliders: { careful_bold: 90 } });
+  });
+
+  it("queues Pause behind a save and retries it on the fresher revision", async () => {
+    const view = client(async (patch) => ({ ok: true, profile: profile(4, { sliders: patch.sliders! }) }));
+    const pause = vi.fn(async (_id: string, revision: number) => revision === 4
+      ? { ok: true as const, profile: profile(5, { status: { state: "paused", asOf: at }, pausedUntil: "9999-12-31T00:00:00.000Z" }) }
+      : { ok: false as const, conflict: profile(4) });
+    Object.assign(view, { pause });
+    render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    fireEvent.change(await screen.findByRole("slider", { name: "Careful to Bold" }), { target: { value: "90" } });
+    await act(async () => { vi.advanceTimersByTime(PROFILE_SAVE_DEBOUNCE_MS + 10); });
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    await act(async () => { await vi.runAllTimersAsync(); });
+    expect(pause).toHaveBeenCalledWith("bot_0123456789abcdef", 4);
+    expect(pause.mock.calls.every(([, revision]) => revision === 4)).toBe(true);
+  });
+
   it("keeps the user's value on conflict and resubmits with Use mine", async () => {
     const view = client(async (patch) => patch.baseRevision === 3
       ? { ok: false, conflict: profile(5, { sliders: { careful_bold: 10, concise_thorough: 70, asks_does: 60, formal_casual: 80 } }) }

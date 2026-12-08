@@ -24,6 +24,7 @@ export type ProfileEditAction =
   | { type: "saved"; profile: RabbitProfile }
   | { type: "conflict"; current: RabbitProfile }
   | { type: "failed"; message: string }
+  | { type: "notice"; message: string }
   | { type: "use_theirs" }
   | { type: "use_mine" };
 
@@ -61,6 +62,8 @@ export function profileEditReducer(state: ProfileEditState, action: ProfileEditA
       return { ...state, server: action.current, inFlight: null, conflict: action.current };
     case "failed":
       return { ...state, inFlight: null, error: action.message };
+    case "notice":
+      return { ...state, error: action.message };
     case "use_theirs":
       return { ...state, local: {}, conflict: null };
     case "use_mine":
