@@ -9,6 +9,8 @@ export interface SharedBrowserDriver {
   execute(input: SharedBrowserAction, signal: AbortSignal): Promise<SharedBrowserDriverResult>;
   invalidateObservation(): void;
   detach(): Promise<void>;
+  agentTabIds?(): readonly string[];
+  subscribeAgentTabs?(listener: () => void): () => void;
 }
 export class SharedBrowserError extends Error {
   constructor(readonly code: "run_unavailable" | "browser_busy" | "browser_changed" | "observe_again" | "browser_unavailable" | "approval_unavailable" | "invalid_action" | "tab_limit", readonly dispatched = false) {
@@ -25,6 +27,7 @@ class SharedBrowserInterruptedError extends SharedBrowserError {
     readonly receipt?:Pick<SharedBrowserActionResult,"artifact"|"collectionManifest">,
     readonly relatedTarget?: { targetId: string | undefined; exhausted: boolean }) { super("browser_changed"); }
 }
+type BrowserStateObserver = (state: SharedBrowserState, tabIds: readonly string[], result?: SharedBrowserActionResult) => void;
 type BrowserRunPolicy = SharedBrowserSupervisedPolicy | { mode: "supervised"; authorizeAction: null };
 interface Registered { policy?:BrowserRunPolicy; publicDriver?:SharedBrowserDriver; binding: SharedBrowserBinding; signal: AbortSignal; controller: AbortController; expiresAt: number; expiryTimer?: ReturnType<typeof setTimeout>; hash: Buffer; onAbort(): void; closing?:Promise<void>; collectionId:string; artifacts:NonNullable<SharedBrowserActionResult["artifact"]>[]; relatedTargetHandoffs: Set<string | undefined> }
 const digest = (value: string) => createHash("sha256").update(value).digest();
@@ -52,7 +55,25 @@ export function createSharedBrowserBroker(options: {
   const report=(error:unknown)=>console.warn("[shared-browser] Operation unavailable",error instanceof SharedBrowserError?error.code:"operation_failed");
   const status=():SharedBrowserState=>({phase,revision,needsObservation,run:active?{chatId:active.binding.chatId,runId:active.binding.runId,harness:active.binding.harness}:null,...(handoff?{handoff}:{})});
   const currentDriver=()=>active?.publicDriver ?? options.driver;
-  const changed=(next:SharedBrowserState["phase"])=>{phase=next;if(["idle","agent","unavailable"].includes(next))handoff=undefined;revision++;needsObservation=true;currentDriver().invalidateObservation();};
+  let stateObserver: BrowserStateObserver | undefined;
+  function publish(result?: SharedBrowserActionResult) {
+    try {
+      stateObserver?.(status(), active ? currentDriver().agentTabIds?.() ?? [] : [], result);
+    } catch (error) {
+      report(error);
+    }
+  }
+  function observeState(observer: BrowserStateObserver) {
+    stateObserver = observer;
+    publish();
+    return () => { if (stateObserver === observer) stateObserver = undefined; };
+  }
+  const subscribeTabs = (driver: SharedBrowserDriver | undefined) => driver?.subscribeAgentTabs?.(() => {
+    if (active && currentDriver() === driver) publish();
+  });
+  const unsubscribeTabs = subscribeTabs(options.driver);
+  const unsubscribePublicTabs = options.publicDriver === options.driver ? undefined : subscribeTabs(options.publicDriver);
+  const changed=(next:SharedBrowserState["phase"])=>{phase=next;if(["idle","agent","unavailable"].includes(next))handoff=undefined;revision++;needsObservation=true;currentDriver().invalidateObservation();publish();};
   const unavailable=()=>{changed("unavailable");return new SharedBrowserError("browser_unavailable");};
   function registered(binding:SharedBrowserBinding,caller?:AbortSignal):Registered {
     const row=runs.get(binding.runId);
@@ -158,7 +179,8 @@ export function createSharedBrowserBroker(options: {
     if(queued>=16)throw new SharedBrowserError("browser_busy");
     let admittedRevision=revision;
     if(active && active!==row)throw new SharedBrowserError("browser_busy");
-    if(active && ["human","paused"].includes(phase)){
+    if(active && phase==="human")throw new SharedBrowserError("browser_changed");
+    if(active && phase==="paused"){
       await awaitResume(row,signal);registered(binding,signal);
       await controlTail;
       if(parsed.data.action!=="snapshot")throw new SharedBrowserError("observe_again");
@@ -205,6 +227,7 @@ export function createSharedBrowserBroker(options: {
         }
         // Physical cleanup may finish a download after Pause was requested.
         // Persist its receipt before interruption so Resume cannot lose or replay it.
+        if(active===row)publish(value);
         if(actionControl.controller.signal.aborted){
           const content=!value.success&&(value.handoffRequested||value.artifact)?value.content:undefined;
           if(content)handoff={content};
@@ -285,11 +308,18 @@ export function createSharedBrowserBroker(options: {
     if(relatedTargetHandoff || !value.content)return resumed;
     return{...resumed,content:[value.content,resumed.content].filter((content):content is string=>Boolean(content)).join("\n\n").slice(0,32_000)};
   }
-  async function control(ownerId:string,raw:SharedBrowserControl):Promise<SharedBrowserState> {
+  async function control(ownerId:string,raw:SharedBrowserControl,tabId?:string):Promise<SharedBrowserState> {
     if(closed || ownerId!==options.ownerId)throw new SharedBrowserError("run_unavailable");
     const parsed=SharedBrowserControlSchema.safeParse(raw);if(!parsed.success)throw new SharedBrowserError("invalid_action");
     if(controls>=4)throw new SharedBrowserError("browser_busy");
     const {action}=parsed.data;
+    if(tabId !== undefined) {
+      const allowed = action === "takeover" ? phase === "agent" || phase === "paused"
+        : action === "resume" && (phase === "human" || phase === "paused");
+      if (!active || controls > 0 || !allowed || !currentDriver().agentTabIds?.().includes(tabId)) {
+        throw new SharedBrowserError("browser_changed");
+      }
+    }
     if(action==="pause" && !active)throw new SharedBrowserError("run_unavailable");
     // Invalidate queued work immediately, before waiting for the current action.
     if(action!=="resume")pauseRunning(action);
@@ -316,10 +346,11 @@ export function createSharedBrowserBroker(options: {
   }
   async function close() {
     if(closed)return;closed=true;clearInterval(timer);
+    unsubscribeTabs?.();unsubscribePublicTabs?.();
     for(const row of runs.values())erase(row);
     pauseRunning("stop");
     try{await enqueueControl(async()=>{await drain();await detach();await gate(true);active=undefined;runs.clear();changed("idle");},true);}catch(error){report(error);}
   }
-  return{openRun,execute,closeRun,resolveCapability,status,control,ownerOperation,close,allowsSupervisedRun,authorizeAction:options.authorizeAction};
+  return{openRun,execute,closeRun,resolveCapability,status,observeState,control,ownerOperation,close,allowsSupervisedRun,authorizeAction:options.authorizeAction};
 }
 export type SharedBrowserBroker=ReturnType<typeof createSharedBrowserBroker>;
