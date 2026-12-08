@@ -144,6 +144,11 @@ export interface CanonicalProviderRunInput<State = unknown> {
   context?: import("@matrix-os/contracts").ChatRunContext;
   prompt: string;
   parts: CanonicalChatMessagePart[];
+  /**
+   * Run-only context (spec 2783 D3), present only for an adapter that declares `transientContext`. Give it to the
+   * model for this run; never write it to a transcript, thread store, resume state, log or activity.
+   */
+  ephemeralContext?: readonly { source: string; text: string }[];
   selection: CanonicalChatModelSelection;
   interactionMode: string;
   permissionMode: string;
@@ -181,6 +186,11 @@ export interface CanonicalChatProviderAdapter<State = unknown> {
   readonly stateSchemaVersion: number;
   /** Native execution survives a gateway restart; detach only after identity is durable. */
   readonly detachOnShutdown?: boolean;
+  /**
+   * The adapter has a model input channel that is written to no transcript or resume history, and uses it for
+   * `ephemeralContext`. Without it the Chat neither reads nor sends run-only context. No shipped harness has one yet.
+   */
+  readonly transientContext?: boolean;
   parseState(value: unknown): State;
   serializeState(value: State): unknown;
   /** Some checkpoints can continue only on a live, owned provider process. */
