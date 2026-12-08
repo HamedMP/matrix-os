@@ -1,6 +1,17 @@
 import { sql, type Kysely } from "kysely";
 import { RabbitActionOverridesSchema, resolveActionRule, type RabbitActionOverrides, type RabbitActionRule, type RabbitAutonomy } from "@matrix-os/contracts/rabbits";
 
+export interface RabbitActionInput { ownerId: string; botId: string; action: string; amountMicroUsd?: number }
+
+export interface RabbitActionDecision {
+  rule: RabbitActionRule;
+  /**
+   * Whether the bot has a live rabbit profile. Without one the rule is only the ask_all fallback, not something the
+   * owner chose, so a caller that refuses on `ask` must not refuse a bot that is not a rabbit.
+   */
+  profiled: boolean;
+}
+
 /**
  * FR-16 effect boundary: the bot runtime asks this before an effect runs.
  * `ask` means create a bot_approvals interaction and wait; `deny` refuses.
@@ -8,7 +19,10 @@ import { RabbitActionOverridesSchema, resolveActionRule, type RabbitActionOverri
  * strictest sensible default (ask_all), never to allow.
  */
 export interface RabbitActionPolicy {
-  check(input: { ownerId: string; botId: string; action: string; amountMicroUsd?: number }): Promise<RabbitActionRule>;
+  /** The effective rule, and whether a rabbit profile set it. */
+  decide(input: RabbitActionInput): Promise<RabbitActionDecision>;
+  /** The effective rule alone. */
+  check(input: RabbitActionInput): Promise<RabbitActionRule>;
 }
 
 const RULE_RANK = { allow: 0, ask: 1, deny: 2 } as const;
@@ -48,22 +62,22 @@ export function createRabbitActionPolicy<Database>(db: Kysely<Database>, options
   /** Org policy denies (WS-11). */
   orgDenies?: (ownerId: string) => Promise<readonly string[]>;
 } = {}): RabbitActionPolicy {
-  return {
-    async check({ ownerId, botId, action, amountMicroUsd }) {
-      const result = await sql<{ autonomy: RabbitAutonomy; action_overrides: unknown }>`
-        SELECT autonomy, action_overrides FROM rabbit_profiles WHERE owner_id = ${ownerId} AND rabbit_id = ${botId} AND archived_at IS NULL`.execute(db);
-      const row = result.rows[0];
-      const overrides = RabbitActionOverridesSchema.safeParse(row?.action_overrides);
-      return resolveActionRule({
-        level: row?.autonomy ?? "ask_all",
-        action,
-        ...(amountMicroUsd !== undefined ? { amountMicroUsd } : {}),
-        overrides: pathOverride(overrides.success ? overrides.data : {}, action),
-        ownerRules: (await options.ownerRules?.(ownerId)) ?? {},
-        orgDenies: (await options.orgDenies?.(ownerId)) ?? [],
-      });
-    },
-  };
+  async function decide({ ownerId, botId, action, amountMicroUsd }: RabbitActionInput): Promise<RabbitActionDecision> {
+    const result = await sql<{ autonomy: RabbitAutonomy; action_overrides: unknown }>`
+      SELECT autonomy, action_overrides FROM rabbit_profiles WHERE owner_id = ${ownerId} AND rabbit_id = ${botId} AND archived_at IS NULL`.execute(db);
+    const row = result.rows[0];
+    const overrides = RabbitActionOverridesSchema.safeParse(row?.action_overrides);
+    const rule = resolveActionRule({
+      level: row?.autonomy ?? "ask_all",
+      action,
+      ...(amountMicroUsd !== undefined ? { amountMicroUsd } : {}),
+      overrides: pathOverride(overrides.success ? overrides.data : {}, action),
+      ownerRules: (await options.ownerRules?.(ownerId)) ?? {},
+      orgDenies: (await options.orgDenies?.(ownerId)) ?? [],
+    });
+    return { rule, profiled: row !== undefined };
+  }
+  return { decide, check: async (input) => (await decide(input)).rule };
 }
 
 /** Whether a live rabbit is paused at this moment (FR-35). */

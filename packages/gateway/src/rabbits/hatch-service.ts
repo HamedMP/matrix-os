@@ -75,6 +75,9 @@ export class RabbitHatchService {
     if (created.agentId === MATRIX_RABBIT_ID) throw new RabbitError("unavailable");
     await this.options.rabbits.reconcile(ownerId, true);
 
+    // Only the owner's own session chooses how far the rabbit may act and spend; any other caller gets the defaults.
+    const autonomy = caller.ownerSession ? payload.autonomy ?? "ask_risky" : "ask_risky";
+    const dailyBudgetMicroUsd = caller.ownerSession && payload.dailyBudgetMicroUsd !== undefined ? payload.dailyBudgetMicroUsd : RABBIT_DEFAULT_BUDGET_MICRO_USD;
     const won = await this.options.db.transaction().execute(async (trx) => {
       await this.options.lockOwner(trx, ownerId);
       if (!await this.options.drafts.markHatched(trx, ownerId, draftId, request.baseRevision, created.agentId, request.clientRequestId)) return false;
@@ -83,7 +86,7 @@ export class RabbitHatchService {
           aspirations = ${JSON.stringify(payload.aspirations ?? [])}::jsonb, trait_chips = ${payload.traitChips ?? []}::text[],
           sliders = ${JSON.stringify(payload.sliders ?? DEFAULT_RABBIT_SLIDERS)}::jsonb,
           look = ${JSON.stringify(payload.look ?? lookFromSeed(created.agentId))}::jsonb,
-          autonomy = ${caller.ownerSession ? payload.autonomy ?? "ask_risky" : "ask_risky"}, daily_budget_micro_usd = ${payload.dailyBudgetMicroUsd === undefined ? RABBIT_DEFAULT_BUDGET_MICRO_USD : payload.dailyBudgetMicroUsd},
+          autonomy = ${autonomy}, daily_budget_micro_usd = ${dailyBudgetMicroUsd},
           home_computer_id = ${payload.homeComputerId ?? null}, voice_id = ${payload.voiceId ?? null},
           skill_areas = ${payload.skillAreas ?? []}::text[],
           template_ref = ${JSON.stringify({ draftId, source: draft.source })}::jsonb,
