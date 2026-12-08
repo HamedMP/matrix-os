@@ -3,8 +3,11 @@ import { BrowserApp, newBrowserTabId, type BrowserAppPersistence, type BrowserCo
 import { useWs9Flags } from "@matrix-os/ui/desktop";
 import { normalizeBrowserUrl, type BrowserTabsState } from "@matrix-os/contracts";
 import EmbedHost from "../embeds/EmbedHost";
+import { invoke } from "../../lib/operator";
 import { releaseParkedEmbed } from "../embeds/embed-parking";
 import { tabEmbedPersistence } from "../embeds/tab-embed-persistence";
+import { nativeFilesProvider } from "../files/Ws9NativeFiles";
+import type { FilesProvider } from "@matrix-os/ui/files-explorer";
 import BrowserTab from "./BrowserTab";
 import { useConnection } from "../../stores/connection";
 import { useRuntimeComputers } from "../../stores/runtime-computers";
@@ -81,9 +84,31 @@ function Ws9NativeBrowser({ active, layoutRevision, visualScale, tabId }: { acti
     return [...matrix, { id: THIS_MAC, name: "This Mac", kind: "this_mac", status: "online", streamed: false }];
   }, [activeSlot, runtimeComputers]);
 
+  // C3 file:// on a Matrix computer reads its Files API; one provider per computer, stable across renders.
+  const api = useConnection((state) => state.api);
+  const fileProviders = useMemo(() => {
+    const providers = new Map<string, FilesProvider>();
+    if (!api) return providers;
+    for (const entry of computers) {
+      if (entry.kind === "cloud") providers.set(entry.id, nativeFilesProvider(api.forRuntime(entry.id.slice("computer:".length))));
+    }
+    return providers;
+  }, [api, computers]);
+  const filesFor = useCallback((entry: BrowserComputer) => fileProviders.get(entry.id) ?? null, [fileProviders]);
+  const routedTools = useMemo(() => ({
+    networkLog: async (entry: BrowserComputer) => (await invoke("browser:network-log", { slot: entry.id.slice("computer:".length) })).entries,
+    openDevTools: (entry: BrowserComputer, url: string) => {
+      void invoke("browser:open-devtools", { slot: entry.id.slice("computer:".length), url }).catch((error: unknown) => {
+        console.warn("[browser] DevTools didn't open:", error instanceof Error ? error.name : "UnknownError");
+      });
+    },
+  }), []);
+
   return (
     <BrowserApp
       platform="electron"
+      filesFor={filesFor}
+      routedTools={routedTools}
       computers={computers}
       persistence={persistence}
       navigationRequest={navigationRequest}

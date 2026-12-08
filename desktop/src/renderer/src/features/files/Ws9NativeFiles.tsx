@@ -71,7 +71,7 @@ async function nativeJob(api: ApiClient, path: string, body: unknown): Promise<F
   }
 }
 
-function nativeFilesProvider(api: ApiClient): FilesProvider {
+export function nativeFilesProvider(api: ApiClient): FilesProvider {
   return {
     async read(path, maxBytes, signal) {
       try {
