@@ -1,4 +1,5 @@
 export * from "#studio/view-list";
+export * from "#studio/view-launch";
 export * from "#studio/flags";
 export * from "#studio/computer-id";
 export * from "#studio/tab-ref";
