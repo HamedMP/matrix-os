@@ -18,7 +18,7 @@ export function createKernelMemoryPort(chats: ChatRepository | null, ownerId: st
   if (!chats || !ownerId || !/^[A-Za-z0-9_-]{1,256}$/.test(ownerId)) return undefined;
   const owner = { type: "personal" as const, ownerId };
   const repository = new MemoryRepository(chats.kysely as never);
-  const learning = new MemoryLearningService(chats.kysely as never, repository);
+  const learning = new MemoryLearningService(chats, repository);
   const view = (item: { id: string; content: string; kind: string; pinned: boolean }) => ({ id: item.id, content: item.content, kind: item.kind, pinned: item.pinned });
   let imported = false;
   return {
