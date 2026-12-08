@@ -12,6 +12,7 @@ import { readBoundedAppFile } from "../../app-files/read-ops.js";
 import { OfficeDeadline } from "../deadline.js";
 import { sharedOfficeEngine, type OfficeEngine } from "../engine-pool.js";
 import { OfficeHomeError } from "./errors.js";
+import { withinOfficeHomeDeadline } from "./request-deadline.js";
 
 export const OFFICE_THUMBNAIL_CACHE_MAX = 256;
 export const OFFICE_THUMBNAIL_TTL_MS = 60 * 60_000;
@@ -61,20 +62,6 @@ export interface OfficeThumbnailerOptions {
 
 export type OfficeThumbnailer = (path: string, deadline?: OfficeDeadline) => Promise<OfficeThumbnail>;
 
-export async function withinThumbnailDeadline<T>(deadline: OfficeDeadline, work: () => Promise<T>): Promise<T> {
-  const remaining = deadline.remainingMs();
-  if (remaining <= 0) throw new OfficeHomeError("unavailable");
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const expired = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new OfficeHomeError("unavailable")), Math.ceil(remaining));
-    });
-    return await Promise.race([work(), expired]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 export function createOfficeThumbnailer(options: OfficeThumbnailerOptions): OfficeThumbnailer & { cache: OfficeThumbnailCache } {
   const cache = options.cache ?? new OfficeThumbnailCache();
   const engine = () => options.engine ?? sharedOfficeEngine();
@@ -106,7 +93,7 @@ export function createOfficeThumbnailer(options: OfficeThumbnailerOptions): Offi
     try {
       // Filesystem calls already in progress may settle later. They still close their descriptor,
       // and the deadline checks prevent a late read from reaching the engine or cache.
-      return await withinThumbnailDeadline(deadline, build);
+      return await withinOfficeHomeDeadline(deadline, build);
     } catch (error: unknown) {
       if (error instanceof OfficeHomeError) throw error;
       if (error instanceof AppFileError) {
