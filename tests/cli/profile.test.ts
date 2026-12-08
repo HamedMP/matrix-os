@@ -7,6 +7,7 @@ import { profileCommand } from "../../packages/sync-client/src/cli/commands/prof
 
 const roots: string[] = [];
 const originalHome = process.env.HOME;
+const CLI_PROCESS_TIMEOUT_MS = 10_000;
 
 async function tempHome() {
   const root = await mkdtemp(join(tmpdir(), "matrix-profile-cli-"));
@@ -65,7 +66,7 @@ function runMatrixCli(args: string[]) {
       MATRIX_HOME: join(process.env.HOME ?? "", "matrix-home"),
     },
     encoding: "utf-8",
-    timeout: 10_000,
+    timeout: CLI_PROCESS_TIMEOUT_MS,
   });
 }
 
@@ -124,27 +125,28 @@ describe("profile CLI command", () => {
     });
   });
 
-  it("emits clean process-level JSON for profile subcommands", () => {
-    const commands = [
-      ["profile", "ls", "--json"],
-      ["profile", "show", "--json"],
-      [
-        "profile",
-        "set",
-        "staging",
-        "--platform",
-        "https://platform.example",
-        "--gateway",
-        "https://gateway.example",
-        "--json",
-      ],
-      ["profile", "show", "staging", "--json"],
-      ["profile", "use", "staging", "--json"],
-    ];
+  const profileJsonCommands = [
+    ["profile", "ls", "--json"],
+    ["profile", "show", "--json"],
+    [
+      "profile",
+      "set",
+      "staging",
+      "--platform",
+      "https://platform.example",
+      "--gateway",
+      "https://gateway.example",
+      "--json",
+    ],
+    ["profile", "show", "staging", "--json"],
+    ["profile", "use", "staging", "--json"],
+  ];
 
-    const outputs = commands.map((args) => {
+  it("emits clean process-level JSON for profile subcommands", () => {
+    const outputs = profileJsonCommands.map((args) => {
       const result = runMatrixCli(args);
-      expect(result.status).toBe(0);
+      expect(result.error, args.join(" ")).toBeUndefined();
+      expect(result.status, args.join(" ")).toBe(0);
       expect(result.stderr).toBe("");
       return expectJsonStdout(result.stdout);
     });
@@ -164,7 +166,7 @@ describe("profile CLI command", () => {
       }),
       { v: 1, ok: true, data: { active: "staging" } },
     ]);
-  });
+  }, profileJsonCommands.length * CLI_PROCESS_TIMEOUT_MS + 5_000);
 
   it("sets and shows a named profile", async () => {
     const logs = captureLogs();
