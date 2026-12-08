@@ -32,7 +32,7 @@ export function useDesktopPlanMode(input: {
   const instance = catalog?.instances.find((candidate) => candidate.id === selection.instanceId);
   return (
     <PlanModeControl
-      supported={planModeSupported(instance?.supports.interactionModes)}
+      supported={planModeSupported(instance?.supports.interactionModes, instance?.driverKind)}
       on={selection.interactionMode === PLAN_INTERACTION_MODE}
       onToggle={() => onSelectionChange({ ...selection, interactionMode: nextPlanInteractionMode(selection.interactionMode) })}
       canApprove={canApprove && !pendingApprove}
