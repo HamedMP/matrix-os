@@ -298,12 +298,17 @@ it("refreshes only the stale row after a pin conflict, keeping loaded rows and o
 it("ignores an older save's late response on the same row", async () => {
   await memory.remember(h.owner(), fact("Works from Stockholm"));
   const real = client();
-  let releaseFirst!: () => void;
-  const firstHeld = new Promise<void>((resolve) => { releaseFirst = resolve; });
+  const firstCommitted = Promise.withResolvers<void>();
+  const releaseFirst = Promise.withResolvers<void>();
   let calls = 0;
   const slowFirst = { ...real, update: async (...args: Parameters<typeof real.update>) => {
     calls += 1;
-    if (calls === 1) { const saved = await real.update(...args); await firstHeld; return saved; }
+    if (calls === 1) {
+      const saved = await real.update(...args);
+      firstCommitted.resolve();
+      await releaseFirst.promise;
+      return saved;
+    }
     return real.update(...args);
   } };
   render(<MemoryPage client={slowFirst} />);
@@ -311,11 +316,52 @@ it("ignores an older save's late response on the same row", async () => {
   fireEvent.click(screen.getByLabelText("Edit"));
   fireEvent.change(screen.getByLabelText("Edit memory"), { target: { value: "Works from Oslo" } });
   fireEvent.click(screen.getByText("Save"));
-  await waitFor(() => expect(calls).toBe(1));
-  fireEvent.click(screen.getByLabelText("Edit"));
-  fireEvent.change(screen.getByLabelText("Edit memory"), { target: { value: "Works from Bergen" } });
-  fireEvent.click(screen.getByText("Save"));
-  await screen.findByText("Changed elsewhere");
-  await act(async () => { releaseFirst(); await new Promise((resolve) => setTimeout(resolve, 50)); });
+  await firstCommitted.promise;
+  try {
+    fireEvent.click(screen.getByLabelText("Edit"));
+    fireEvent.change(screen.getByLabelText("Edit memory"), { target: { value: "Works from Bergen" } });
+    fireEvent.click(screen.getByText("Save"));
+    await screen.findByText("Changed elsewhere");
+  } finally {
+    await act(async () => { releaseFirst.resolve(); });
+  }
   expect(screen.getByText("Changed elsewhere")).toBeTruthy();
+});
+
+// Fault: an older 409 lookup finishes late and replaces the newer conflict's draft.
+it("keeps the newest draft when an older conflict lookup returns last", async () => {
+  const { item } = await memory.remember(h.owner(), fact("Works from Stockholm"));
+  const real = client();
+  const firstLookupStarted = Promise.withResolvers<void>();
+  const releaseFirstLookup = Promise.withResolvers<void>();
+  let reads = 0;
+  const delayed = { ...real, get: async (id: string) => {
+    if (++reads === 1) {
+      const serverItem = await real.get(id);
+      firstLookupStarted.resolve();
+      await releaseFirstLookup.promise;
+      return serverItem;
+    }
+    return real.get(id);
+  } };
+  const save = (content: string) => {
+    fireEvent.click(screen.getByLabelText("Edit"));
+    fireEvent.change(screen.getByLabelText("Edit memory"), { target: { value: content } });
+    fireEvent.click(screen.getByText("Save"));
+  };
+  render(<MemoryPage client={delayed} />);
+  await screen.findByText("Works from Stockholm");
+  await memory.update(h.owner(), item.id, { baseRevision: item.revision, content: "Works from Oslo" });
+  save("Works from Bergen");
+  await firstLookupStarted.promise;
+  try {
+    save("Works from Gothenburg");
+    await screen.findByText("Changed elsewhere");
+  } finally {
+    await act(async () => { releaseFirstLookup.resolve(); });
+  }
+  expect(screen.getByText("Works from Gothenburg")).toBeTruthy();
+  fireEvent.click(screen.getByText("Keep mine"));
+  await waitFor(() => expect(screen.queryByText("Changed elsewhere")).toBeNull());
+  expect((await memory.get(h.owner(), item.id)).content).toBe("Works from Gothenburg");
 });

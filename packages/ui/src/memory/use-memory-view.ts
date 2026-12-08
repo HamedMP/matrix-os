@@ -61,7 +61,7 @@ export function useMemoryView(client: MemoryClient) {
   /** A Forget keeps its request id until its outcome is known, so a retry after a lost response is recognized. */
   const forgetIds = useRef(new Map<string, string>());
   /** The latest save per row: an older save's late response never overwrites a newer save or its conflict. */
-  const saveSeq = useRef(new Map<string, number>());
+  const pendingSaves = useRef(new Map<string, symbol>());
 
   useEffect(() => {
     const current = ++generation.current;
@@ -139,12 +139,12 @@ export function useMemoryView(client: MemoryClient) {
 
   const edit = useCallback(async (item: MemoryItem, content: string) => {
     setActionError(null);
-    const seqs = saveSeq.current;
-    const seq = (seqs.get(item.id) ?? 0) + 1;
-    seqs.delete(item.id);
-    seqs.set(item.id, seq);
-    if (seqs.size > MAX_PENDING_ROWS) seqs.delete(seqs.keys().next().value!);
-    const latest = () => saveSeq.current.get(item.id) === seq;
+    const saves = pendingSaves.current;
+    const token = Symbol();
+    saves.delete(item.id);
+    saves.set(item.id, token);
+    if (saves.size > MAX_PENDING_ROWS) saves.delete(saves.keys().next().value!);
+    const latest = () => saves.get(item.id) === token;
     // Only this row's pending state: another row's failed draft or open conflict stays as it is.
     setFailedEdits((rows) => withoutRow(rows, item.id));
     replaceItem({ ...item, content });
@@ -160,12 +160,15 @@ export function useMemoryView(client: MemoryClient) {
           console.warn("[memory] Conflict reload failed:", reason instanceof Error ? reason.name : "UnknownError");
           return null;
         });
+        if (!latest()) return;
         if (theirs) { setConflicts((rows) => withRow(rows, item.id, { id: item.id, mine: content, theirs })); return; }
       }
       // Show the saved row again and reopen the owner's text, so the same text can be saved again.
       replaceItem(item);
       setFailedEdits((rows) => withRow(rows, item.id, { id: item.id, content, attempt: (rows[item.id]?.attempt ?? 0) + 1 }));
       setActionError(memoryErrorCode(cause) === "duplicate" ? MEMORY_COPY.duplicate : MEMORY_COPY.saveFailed);
+    } finally {
+      if (latest()) saves.delete(item.id);
     }
   }, [client, fetchTheirs, replaceItem]);
 
