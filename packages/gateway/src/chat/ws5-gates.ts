@@ -16,8 +16,8 @@ const PARENT: Record<KnownFlag, KnownFlag | null> = {
   chat_memory_learning: "studio_v2_chat",
   chat_file_restore: "studio_v2_chat",
 };
+/** Host kill switches scoped to a flag and its children. `MATRIX_CHAT_BRANCHING` is route-scoped: see `chatBranchingEnabled`. */
 const KILL_ENV: Partial<Record<KnownFlag, string>> = {
-  studio_v2_chat: "MATRIX_CHAT_BRANCHING",
   chat_memory_learning: "MATRIX_MEMORY_LEARNING",
 };
 const MAX_MATRIX_FLAGS_ENV_CHARS = 4096;
@@ -47,4 +47,13 @@ export function ws5GateEnabled(flag: Ws5Flag, env: Readonly<Record<string, strin
     if (!own(current)) return false;
   }
   return true;
+}
+
+/**
+ * Fork, rewind and from-terminal (spec 2783 "Kill switches"): on with `studio_v2_chat`, and `MATRIX_CHAT_BRANCHING=off`
+ * turns off only these routes. Memory, recall, learning and master chats keep the shared Studio flag.
+ */
+export function chatBranchingEnabled(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+  if (env.MATRIX_CHAT_BRANCHING?.trim().toLowerCase() === "off") return false;
+  return ws5GateEnabled("studio_v2_chat", env);
 }

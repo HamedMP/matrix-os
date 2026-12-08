@@ -6,7 +6,7 @@ import {
 } from "@matrix-os/contracts";
 import type { RequestPrincipal } from "../request-principal.js";
 import { ChatForkGoogleContextError, ChatForkRequestMismatchError, ChatForkTargetError, ChatForkTooLargeError, type ChatForkRepository } from "./fork-repository.js";
-import { ws5GateEnabled } from "./ws5-gates.js";
+import { chatBranchingEnabled } from "./ws5-gates.js";
 import { ChatRewindUnavailableError, type ChatRewindRepository, type ChatRewindResult } from "./rewind-repository.js";
 import { rewindAfterStoppingRun, type RewindExecution } from "./rewind-cancel.js";
 import { Ws5UnavailableError, ws5RouteFailure, ws5SafeError } from "./ws5-route-errors.js";
@@ -60,7 +60,7 @@ export function createChatBranchingRoutes(options: ChatBranchingRouteOptions): H
   const routes = new Hono();
   const owner = (context: Context) => ({ type: "personal" as const, ownerId: options.getPrincipal(context).userId });
   const gate = () => {
-    if (!ws5GateEnabled("studio_v2_chat", options.env)) throw new Ws5UnavailableError("studio_v2_chat is off");
+    if (!chatBranchingEnabled(options.env)) throw new Ws5UnavailableError("chat branching is off");
   };
   routes.post("/api/chats/:chatId/fork", bodyLimit({ maxSize: 8 * 1024 }), async (context) => {
     try {
