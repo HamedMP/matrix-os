@@ -134,9 +134,9 @@ const PAGES: SettingsPage[] = [
   {
     id: "system", group: "advanced", order: 0, label: "System", icon: MonitorIcon, keywords: ["version", "update", "channel"],
     load: async () => {
-      const { SystemSection } = await import("./sections/SystemSection");
+      const { SystemStudioPage } = await import("./sections/SystemStudioPage");
       return function SystemPage({ context }) {
-        return <SystemSection billingActive={ctx(context).billingActive !== false} />;
+        return <SystemStudioPage billingActive={ctx(context).billingActive !== false} />;
       };
     },
   },

@@ -88,7 +88,7 @@ const PAGES: SettingsPage[] = [
   { id: "billing", group: "account", order: 1, label: "Billing", icon: icon(CreditCard), keywords: ["plan", "invoice", "payment"], load: async () => (await import("./sections/BillingStudioPage")).default },
   { id: "organization", group: "account", order: 2, label: "Organization", icon: icon(UsersIcon), load: async () => (await import("../organization/OrganizationSection")).default },
   { id: "identity-personality", group: "account", order: 3, label: "Identity & personality", icon: icon(Sparkles), load: async () => (await import("./sections/IdentityPersonalitySection")).default },
-  { id: "system", group: "advanced", order: 0, label: "System", icon: icon(Cpu), load: async () => (await import("./sections/SystemSection")).default },
+  { id: "system", group: "advanced", order: 0, label: "System", icon: icon(Cpu), keywords: ["version", "update", "channel"], load: async () => (await import("./sections/SystemStudioPage")).default },
 ];
 
 let registered = false;
