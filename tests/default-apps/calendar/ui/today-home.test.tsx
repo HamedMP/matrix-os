@@ -87,7 +87,31 @@ describe("Calendar Today home", () => {
   });
 });
 
+describe("Calendar Today home Upcoming", () => {
+  // Fault: with the grid left in Day view, Upcoming sees only today and says nothing else is on.
+  it("lists the next days even when the grid was left in Day view", async () => {
+    await setup({ officeBridge: on, preferences: { view: "day" } });
+    await settle();
+    const upcomingSection = screen.getByRole("heading", { name: "Upcoming" }).closest("section")!;
+    await waitFor(() => expect(within(upcomingSection).getByText(/^Dinner/)).toBeTruthy());
+    expect(within(upcomingSection).queryByText("Nothing else this week.")).toBeNull();
+  });
+});
+
 describe("Calendar Ask a rabbit", () => {
+  // Fault: React StrictMode's double effect cancels the home's request, so it never runs.
+  it("runs the home's request once under StrictMode", async () => {
+    const prompts: string[] = [];
+    (window as unknown as { MatrixOS: unknown }).MatrixOS = { ai: { generate: async ({ prompt }: { prompt: string }) => { prompts.push(prompt); return { text: "{}" }; } } };
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await setup({ officeBridge: on, strict: true });
+    const box = screen.getByRole("region", { name: "Ask a rabbit" });
+    fireEvent.change(within(box).getByRole("textbox"), { target: { value: "Find an hour with Ana" } });
+    fireEvent.click(within(box).getByRole("button", { name: /Draft it/ }));
+    await waitFor(() => expect(prompts.filter((prompt) => prompt.includes("Find an hour with Ana"))).toHaveLength(1));
+    delete (window as unknown as { MatrixOS?: unknown }).MatrixOS;
+  });
+
   // Fault: the request is dropped, or the home stays over the grid.
   it("opens the Agent beside the week with the request", async () => {
     const prompts: string[] = [];

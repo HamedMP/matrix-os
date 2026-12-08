@@ -7,7 +7,7 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } fro
 import { CalendarDays } from "lucide-react";
 import { AppFrame, ShortcutSheet, openIntegrationsSettings, useOfficeHomeFlag, useShortcutSheet, type ConnectBridge, type OfficeHomeBridge } from "../../../_shared/office-ui";
 import { CalendarHome } from "./home/CalendarHome";
-import { instantToMs, type EventResponse } from "../../../_shared/office-accounts/types/calendar";
+import { instantToMs, type EventResponse, type IsoInstant } from "../../../_shared/office-accounts/types/calendar";
 import { dayKeyAt, defaultCalendar, type CalendarStore } from "../model";
 import { AgentSlot } from "./AgentSlot";
 import type { AgentHighlight, AgentSlotPanelProps } from "./agentSlotTypes";
@@ -87,6 +87,7 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
   }
 
   /** The marker belongs to the agent's answers, so it goes with the panel (and hides behind the composer, like the panel). */
+  const readUpcoming = useCallback((start: IsoInstant, end: IsoInstant) => store.readEvents(start, end), [store]);
   // The panel ran the home's request; a reopened panel must not run it again.
   const takeRabbitRequest = useCallback(() => setRabbitRequest(null), []);
 
@@ -192,6 +193,7 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
           state={state}
           now={currentTime}
           canCreate={defaultCalendar(state.calendars) !== null}
+          readEvents={readUpcoming}
           onView={(view) => {
             setHomeOpen(false);
             store.goToToday();

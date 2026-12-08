@@ -114,12 +114,17 @@ export function CalendarAgentPanel({ store, generate, getFreeBusy, onHighlight, 
     }
   }, [generate, getFreeBusy, now, store]);
 
+  // The home's request starts on the next tick, so React StrictMode's mount, cleanup and
+  // mount again starts it once (the first timer is cleared) instead of cancelling it.
   const ranRequest = useRef<{ text: string } | null>(null);
   useEffect(() => {
-    if (initialRequest === null || ranRequest.current === initialRequest) return;
-    ranRequest.current = initialRequest;
-    void submit(initialRequest.text);
-    onRequestTaken?.();
+    if (initialRequest === null || ranRequest.current === initialRequest) return undefined;
+    const timer = setTimeout(() => {
+      ranRequest.current = initialRequest;
+      void submit(initialRequest.text);
+      onRequestTaken?.();
+    }, 0);
+    return () => clearTimeout(timer);
   }, [initialRequest, submit, onRequestTaken]);
 
   const cancel = useCallback(() => {
