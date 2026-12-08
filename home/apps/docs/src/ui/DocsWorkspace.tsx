@@ -9,7 +9,7 @@ import { type CSSProperties, type KeyboardEvent, useCallback, useEffect, useRef,
 import { AppFrame, DocumentTitleBar, Ribbon, useToast } from "../../../_shared/office-ui";
 import { DocumentEditor, type DocumentEditorController, type ViewMode, useEditorSnapshot } from "../editor/index";
 import type { DocumentSession, SessionState } from "../session/index";
-import type { AssistantStore } from "./agent/assistant-store";
+import { AssistantStore } from "./agent/assistant-store";
 import { ConflictBanner, SaveErrorBanner, StatusBar, TitleBarActions } from "./DocumentChrome";
 import { DocumentSlot } from "./document-slot";
 import { type ExportFormat, buildExport, downloadFile } from "./exports";
@@ -18,6 +18,8 @@ import { useDocVersion } from "./hooks";
 import { OutlinePane } from "./OutlinePane";
 import { COMPACT_QUERY, NARROW_QUERY, mediaMatches, outlineVisible, useMediaQuery } from "./pane-layout";
 import type { AssistantRequest, AssistantRequestId, DocsPanelId } from "./panel-types";
+import { anchorBlockId, type ResumeRequest } from "./home-anchor";
+import { DocsAskAbout } from "./agent/DocsAskAbout";
 import { ReferenceLayer } from "./ReferenceLayer";
 import { useReviewController } from "./review/index";
 import { ReviewDocumentLayer } from "./ReviewIntegration";
@@ -56,9 +58,17 @@ export interface DocsWorkspaceProps {
   state: SessionState;
   file: WorkspaceFileCommands;
   pickDocument: (options?: { title?: string }) => Promise<string | null>;
+  /** Opened from the home's Continue card: go to the anchor, and open the Assistant when asked (spec 2788 HOME-3). */
+  resume?: ResumeRequest | null;
+  /** Called with the block the caret is in when the owner leaves for the home, so it can record where they left off. */
+  onLeave?: (caretBlockId: string | null) => void;
+  /** "Ask about this" on a selection (spec 2788 ASK-1), on with `studio_v2_office`. */
+  askAbout?: boolean;
+  /** Ask a rabbit from the home (HOME-7): run this edit once in the Assistant; it arrives as tracked changes. */
+  assistantStart?: { prompt: string } | null;
 }
 
-export function DocsWorkspace({ session, state, file, pickDocument }: DocsWorkspaceProps) {
+export function DocsWorkspace({ session, state, file, pickDocument, resume, onLeave, askAbout = false, assistantStart = null }: DocsWorkspaceProps) {
   const toast = useToast();
   const [editor, setEditor] = useState<DocumentEditorController | null>(null);
   const snapshot = useEditorSnapshot(editor);
@@ -187,7 +197,7 @@ export function DocsWorkspace({ session, state, file, pickDocument }: DocsWorksp
     saveCopy: () => void saveCopy(),
     downloadCopy: () => void downloadCopy(),
     exportAs,
-    close: file.home,
+    close: () => { onLeave?.(editor?.getSnapshot().selection?.focus.blockId ?? null); file.home(); },
   };
   const tabs = useDocsRibbon({ session, state, editor, snapshot, review, contentVersion, derivedVersion, controls, file: fileControls });
 
@@ -205,6 +215,29 @@ export function DocsWorkspace({ session, state, file, pickDocument }: DocsWorksp
 
   const readOnly = snapshot.readOnly && editor !== null;
   const caretBlockId = snapshot.selection?.focus.blockId ?? null;
+  const started = useRef<{ prompt: string } | null>(null);
+  useEffect(() => {
+    if (assistantStart === null || started.current === assistantStart || editor === null) return;
+    started.current = assistantStart;
+    setPanel("assistant");
+    const ai = typeof window === "undefined" ? undefined : window.MatrixOS?.ai;
+    if (!ai || typeof ai.generate !== "function") return;
+    const store = assistantSlot.get(session.getState().documentKey, () => new AssistantStore({
+      session, generate: (input) => ai.generate(input), getSelection: () => null, log: (message, error) => console.warn(message, error instanceof Error ? error.name : error),
+    }));
+    void store.edit(assistantStart.prompt);
+  }, [assistantStart, editor, session, assistantSlot]);
+  const resumed = useRef<ResumeRequest | null>(null);
+  useEffect(() => {
+    if (!resume || resumed.current === resume || editor === null || session.document === null) return;
+    resumed.current = resume;
+    const blockId = resume.paragraph === null ? null : anchorBlockId(session.document, resume.paragraph);
+    if (blockId !== null) {
+      editor.setSelection({ blockId, offset: 0 }, { focus: !resume.assistant });
+      editor.scrollTo(blockId, { block: "start" });
+    }
+    if (resume.assistant) setPanel("assistant");
+  }, [resume, editor, session]);
   const showBanner = state.conflict !== null || state.saveStatus === "error" || findOpen;
   const banner = (
     <>
@@ -233,7 +266,7 @@ export function DocsWorkspace({ session, state, file, pickDocument }: DocsWorksp
     <div className="docs-workspace" onKeyDown={onKeyDown}>
       <AppFrame
         titleBar={
-          <DocumentTitleBar appName="Docs" onHome={file.home} name={state.name} leading={<FileText size={16} />} actions={<TitleBarActions state={state} onSave={() => void save()} />} />
+          <DocumentTitleBar appName="Docs" onHome={fileControls.close} name={state.name} leading={<FileText size={16} />} actions={<TitleBarActions state={state} onSave={() => void save()} />} />
         }
         toolbar={
           <Ribbon
@@ -279,6 +312,7 @@ export function DocsWorkspace({ session, state, file, pickDocument }: DocsWorksp
             ariaLabel="Document"
             onClipboardRefused={(kind) => toast.show({ ...clipboardRefusedNotice(kind), tone: "warning" })}
           />
+          {askAbout && <DocsAskAbout session={session} editor={editor} assistantSlot={assistantSlot} onOpenAssistant={() => setPanel("assistant")} />}
           <ReferenceLayer key={state.documentKey} session={session} editor={editor} docVersion={derivedVersion} container={pane} />
           <ReviewDocumentLayer controller={review} container={pane} readOnly={readOnly} onRequestComment={controls.requestComment} />
         </div>

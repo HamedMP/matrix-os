@@ -40,6 +40,12 @@ export interface RecentFilesOptions {
   limit?: number;
   now?: () => Date;
   log?: (message: string, error: unknown) => void;
+  /**
+   * The office home (spec 2788 §5 expand phase): every touch is also sent
+   * there, so the new home and this slot stay in step until the slot is
+   * retired. A mirror failure is logged and never fails the touch.
+   */
+  mirror?: (path: string) => Promise<unknown>;
 }
 
 interface StoredList {
@@ -80,6 +86,7 @@ export class RecentFilesStore {
   private readonly limit: number;
   private readonly now: () => Date;
   private readonly log: (message: string, error: unknown) => void;
+  private readonly mirror: ((path: string) => Promise<unknown>) | undefined;
   /** Changes from this window run one after another, so they do not race each other. */
   private queue: Promise<void> = Promise.resolve();
 
@@ -88,6 +95,7 @@ export class RecentFilesStore {
     this.limit = Math.min(MAX_RECENT_LIMIT, Math.max(1, Math.floor(options.limit ?? DEFAULT_RECENT_LIMIT)));
     this.now = options.now ?? (() => new Date());
     this.log = options.log ?? ((message, error) => console.warn(message, error));
+    this.mirror = options.mirror;
   }
 
   /** Newest first, one entry per path. Empty when the store cannot be read. */
@@ -105,6 +113,9 @@ export class RecentFilesStore {
   touch(file: { path: string; name: string }): Promise<void> {
     if (!isBridgePath(file.path)) return Promise.resolve();
     const name = file.name.slice(0, MAX_NAME_LENGTH) || file.path;
+    if (this.mirror) {
+      void this.mirror(file.path).catch((error: unknown) => this.log("docs: could not update the office home", error));
+    }
     return this.enqueue(
       () =>
         this.change((entries) => {

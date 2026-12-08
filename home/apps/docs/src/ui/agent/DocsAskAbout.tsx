@@ -1,0 +1,168 @@
+/**
+ * "Ask about this" in Docs (spec 2788 ASK-1, ASK-4; Figma 38.6 `3173:2`,
+ * O.3): a chip floats over a selection (or Mod+Shift+A / Mod+Shift+K), and
+ * opens an inline card that answers with paragraph citations through the
+ * existing `askDocument`. "Continue in Assistant" moves the exchange into the
+ * panel with the selection pinned as a context chip. Nothing here edits the
+ * document.
+ */
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import {
+  ASK_ABOUT_DEADLINE_MS, ASK_ABOUT_HISTORY_MAX, AskAboutCard, AskAboutChip, askCardTitle, askContextLabel, isAskAboutShortcut,
+  type AskCardStatus,
+} from "../../../../_shared/office-ui";
+import type { TextRange } from "../../../../_shared/office-engine/index";
+import { askDocument, type AgentGenerate, type AnswerResult } from "../../agent/index";
+import type { DocumentEditorController } from "../../editor/index";
+import type { DocumentSession } from "../../session/index";
+import type { DocumentSlot } from "../document-slot";
+import { AnswerBody, type JumpTarget } from "./AgentCards";
+import { ASK_CONTEXT_SUGGESTIONS, AssistantStore } from "./assistant-store";
+
+export interface DocsAskAboutProps {
+  session: DocumentSession;
+  editor: DocumentEditorController | null;
+  assistantSlot: DocumentSlot<AssistantStore>;
+  /** Opens the side panel on the Assistant tab. */
+  onOpenAssistant: () => void;
+  /** The model call. Default `window.MatrixOS.ai.generate`. */
+  generate?: AgentGenerate;
+}
+
+interface CardState {
+  selection: TextRange;
+  quote: string;
+  label: string;
+  at: { top: number; left: number };
+  status: AskCardStatus;
+  question: string;
+  result: Extract<AnswerResult, { status: "answered" }> | null;
+  failure: string | null;
+}
+
+const noSubscription = () => () => undefined;
+const CHIP_GAP = 8;
+/** Pointer overshoot the chip tolerates before it hides (spec 2788 §4 Coyote time). */
+const CHIP_GRACE_MS = 120;
+
+function bridgeGenerate(): AgentGenerate | null {
+  const ai = typeof window === "undefined" ? undefined : window.MatrixOS?.ai;
+  return ai && typeof ai.generate === "function" ? (input) => ai.generate(input) : null;
+}
+
+function logAsk(message: string, error: unknown): void {
+  console.warn(message, error instanceof Error ? error.name : error);
+}
+
+function shortcutLabel(): string {
+  const mac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+  return mac ? "⌘⇧A" : "Ctrl+Shift+A";
+}
+
+export function DocsAskAbout({ session, editor, assistantSlot, onOpenAssistant, generate }: DocsAskAboutProps) {
+  const selection = useSyncExternalStore(editor?.subscribe ?? noSubscription, () => editor?.getSnapshot().selection ?? null);
+  const [chipShown, setChipShown] = useState<TextRange | null>(null);
+  const [card, setCard] = useState<CardState | null>(null);
+  const controller = useRef<AbortController | null>(null);
+  const history = useRef<Array<{ question: string; answer: string }>>([]);
+
+  // The chip follows the selection, with a short grace so a brief overshoot does not flicker it away.
+  useEffect(() => {
+    if (selection !== null && !selection.collapsed) { setChipShown({ start: selection.start, end: selection.end }); return undefined; }
+    const timer = setTimeout(() => setChipShown(null), CHIP_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, [selection]);
+
+  const anchorOf = useCallback((target: TextRange): { top: number; left: number } | null => {
+    const rects = editor?.getRangeRects(target) ?? [];
+    // Without line boxes (a collapsed layout), the paragraph itself anchors the chip.
+    const last = rects[rects.length - 1] ?? editor?.getBlockElement(target.end.blockId)?.getBoundingClientRect();
+    if (!last) return null;
+    return { top: last.bottom + CHIP_GAP, left: Math.max(8, last.left) };
+  }, [editor]);
+
+  const open = useCallback(() => {
+    const live = editor?.getSnapshot().selection ?? null;
+    const target = live !== null && !live.collapsed ? { start: live.start, end: live.end } : chipShown;
+    if (!editor || !target) return;
+    const quote = editor.getSelectedText().replace(/\s+/g, " ").trim().slice(0, 4_000);
+    const at = anchorOf(target);
+    if (!at || quote === "") return;
+    setCard({ selection: target, quote, label: askContextLabel({ kind: "text", text: quote, anchor: { label: "", ref: "" } }), at, status: "idle", question: "", result: null, failure: null });
+  }, [chipShown, editor, anchorOf]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!isAskAboutShortcut(event)) return;
+      event.preventDefault();
+      open();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
+
+  useEffect(() => () => controller.current?.abort(), []);
+
+  const ask = (question: string) => {
+    if (!card) return;
+    const model = generate ?? bridgeGenerate();
+    if (!model) {
+      setCard({ ...card, status: "failed", question, failure: "The assistant isn't available here" });
+      return;
+    }
+    controller.current?.abort();
+    const abort = new AbortController();
+    controller.current = abort;
+    const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(ASK_ABOUT_DEADLINE_MS)]);
+    setCard({ ...card, status: "asking", question, result: null, failure: null });
+    void askDocument({ session, generate: model, log: logAsk }, { question, selection: card.selection, signal }).then((result) => {
+      if (abort.signal.aborted && !signal.aborted) return;
+      if (result.status === "answered") {
+        history.current = [...history.current, { question, answer: result.text }].slice(-ASK_ABOUT_HISTORY_MAX);
+        setCard((current) => current && { ...current, status: "answered", result, failure: null });
+      } else {
+        const failure = result.status === "failed" ? result.message : "No answer";
+        setCard((current) => current && { ...current, status: "failed", failure: signal.aborted ? "No answer" : failure });
+      }
+    });
+  };
+
+  const jump = (target: JumpTarget) => {
+    if (!editor) return;
+    if (target.range !== null && editor.setSelection(target.range, { scroll: true })) return;
+    editor.scrollTo(target.blockId);
+  };
+
+  const continueInAssistant = () => {
+    if (!card?.result) return;
+    const model = generate ?? bridgeGenerate();
+    const documentKey = session.getState().documentKey;
+    const store = assistantSlot.get(documentKey, () => new AssistantStore({ session, generate: model ?? (() => Promise.reject(new Error("unavailable"))), getSelection: () => null, log: logAsk }));
+    store.adoptAnswer(card.question, { label: card.label, selection: card.selection }, card.result);
+    setCard(null);
+    onOpenAssistant();
+  };
+
+  const chipAt = !card && chipShown ? anchorOf(chipShown) : null;
+  const fixed = (at: { top: number; left: number }): CSSProperties => ({ position: "fixed", top: at.top, left: at.left });
+  return (
+    <>
+      {chipAt && <AskAboutChip style={fixed(chipAt)} onAsk={open} shortcut={shortcutLabel()} />}
+      {card && (
+        <AskAboutCard
+          style={fixed(card.at)}
+          title={askCardTitle("text")}
+          quote={card.quote}
+          status={card.status}
+          answer={card.result && <AnswerBody segments={card.result.segments} onJump={jump} />}
+          failure={card.failure}
+          suggestions={ASK_CONTEXT_SUGGESTIONS}
+          onAsk={ask}
+          onCancel={() => { controller.current?.abort(); setCard((current) => current && { ...current, status: "failed", failure: "Stopped" }); }}
+          onContinue={continueInAssistant}
+          onClose={() => { controller.current?.abort(); setCard(null); }}
+        />
+      )}
+    </>
+  );
+}

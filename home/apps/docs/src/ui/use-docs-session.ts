@@ -29,7 +29,11 @@ export function useDocsSession(bridge: MatrixOSBridge | undefined, author: strin
   useEffect(() => {
     const files = bridge?.files;
     if (files === undefined) return undefined;
-    const recents = bridge?.db === undefined ? null : new RecentFilesStore({ db: bridge.db });
+    const officeHome = bridge?.officeHome;
+    const recents = bridge?.db === undefined ? null : new RecentFilesStore({
+      db: bridge.db,
+      ...(officeHome ? { mirror: (path: string) => officeHome.touch({ path, edited: false }) } : {}),
+    });
     const session = new DocumentSession({ files, author, recents, autosave });
     setHandles({ session, recents });
     // The shell may remove the window at any moment: save as soon as it loses focus or is hidden.
