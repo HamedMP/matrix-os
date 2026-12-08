@@ -23,6 +23,7 @@ import type { createSlackOwnerClient } from "./slack-owner-client.js";
 import { SlackEphemeralContext } from "../slack/ephemeral-context.js";
 import { runSlackStorageScrub } from "../slack/storage-scrub.js";
 import { SlackProgressReporter } from "../slack/progress-reporter.js";
+import { readSlackRunCost } from "../slack/run-cost.js";
 import { resolveMessagingPlatformOrigin } from "@matrix-os/contracts";
 
 export function createCompanyBotSetup(options:{homePath:string;ownerId:string;repository:ChatRepository;collaboration:GatewayCollaborationRuntime;
@@ -118,6 +119,7 @@ export async function startSlackCompany(options:{ownerId:string;repository:ChatR
   // R-S6: teleport links point at the platform app origin; an invalid override disables them.
   const teleportOrigin=resolveMessagingPlatformOrigin(process.env.MATRIX_APP_ORIGIN)??undefined;
   const service=new SlackCompanyService({db:slackDb,ownerId:options.ownerId,authority:collaboration.authority,execution,resolveThread,...readers,
-    brain,ephemeral,progress,...(teleportOrigin?{teleportOrigin}:{}),readThread:options.client.readThread,sendReply:options.client.sendReply,onAdmitted:options.client.react});
+    brain,ephemeral,progress,...(teleportOrigin?{teleportOrigin}:{}),settleSpend:options.client.settleSpend,
+    readRunCost:runId=>readSlackRunCost(repository.kysely as unknown as Kysely<unknown>,runId),readThread:options.client.readThread,sendReply:options.client.sendReply,onAdmitted:options.client.react});
   return{service,brain,routes,async close(){await stopScrub();await service.close();progress.close();}};
 }
