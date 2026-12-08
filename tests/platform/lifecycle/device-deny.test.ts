@@ -224,3 +224,13 @@ describe('coarse IP prefix and CLI metadata', () => {
     fetchMock.mockRestore();
   });
 });
+
+describe('device request time', () => {
+  // Greptile on #4098: the production driver returns BIGINT as a string, and
+  // new Date('1700000000000') is invalid, which hid the details and Deny.
+  it('reads created_at as a number or as the driver string', async () => {
+    const { requestedAtIso } = await import('../../../packages/platform/src/device-flow.js');
+    expect(requestedAtIso('1700000000000')).toBe('2023-11-14T22:13:20.000Z');
+    expect(requestedAtIso(1700000000000)).toBe('2023-11-14T22:13:20.000Z');
+  });
+});

@@ -134,6 +134,14 @@ function generateDeviceCode(random: (bytes: number) => Buffer): string {
   return random(DEVICE_CODE_BYTES).toString('base64url');
 }
 
+/**
+ * `device_codes.created_at` is BIGINT epoch ms; the production Postgres driver
+ * returns it as a string ("1700000000000"), PGlite as a number.
+ */
+export function requestedAtIso(value: number | string | bigint): string {
+  return new Date(Number(value)).toISOString();
+}
+
 export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
   const expiresInSec = config.expiresInSec ?? 900;
   const intervalSec = config.intervalSec ?? 5;
@@ -385,7 +393,7 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
         clientKind: kind === 'cli' || kind === 'electron_desktop' || kind === 'native_mobile' ? kind : null,
         clientLabel: row.client_label ?? null,
         hostLabel: row.client_host_label ?? null,
-        requestedAt: new Date(row.created_at).toISOString(),
+        requestedAt: requestedAtIso(row.created_at),
         ipPrefix: row.request_ip_prefix ?? null,
       };
     },
