@@ -86,7 +86,7 @@ export function createApprovalsService(options: {
   const { db, inbox } = options;
   const now = options.now ?? (() => new Date());
   const waiters = new Map<string, Set<() => void>>();
-  let heldCount = 0;
+  const heldApprovals = new Set<string>();
   let closed = false;
 
   const changed = (ownerId: string) => {
@@ -237,10 +237,9 @@ export function createApprovalsService(options: {
         return respond(await expire(ownerId, row) ?? await load(db, ownerId, approvalId), true);
       }
       if (closed) throw new AgentsError("unavailable");
-      if (heldCount >= MAX_HELD_AWAITS) throw new AgentsError("rate_limited");
-      // The waiter cap is per process. Reserve synchronously before writing the lease so
-      // a burst cannot queue more writes than there are slots for their resulting polls.
-      heldCount += 1;
+      if (heldApprovals.has(approvalId) || heldApprovals.size >= MAX_HELD_AWAITS) throw new AgentsError("rate_limited");
+      // The bridge retries 429. Keep one reservation per prompt from the lease write through abort cleanup.
+      heldApprovals.add(approvalId);
       const wait = Math.max(0, Math.min(timeoutMs, APPROVAL_AWAIT_MAX_MS, holdLeft));
       // The poll is the hook's proof that it waits: the card answers for the poll and a little after.
       // No revision change: the card a person is looking at stays the one they can answer.
@@ -284,24 +283,24 @@ export function createApprovalsService(options: {
         });
         if (settled) finish();
         await held;
-      } finally {
-        heldCount -= 1;
-      }
-      const after = await load(db, ownerId, approvalId);
-      if (after.state !== "pending") return respond(after, false);
-      if ((after.hold_until as Date).getTime() <= now().getTime()) {
-        return respond(await expire(ownerId, after) ?? await load(db, ownerId, approvalId), true);
-      }
-      if (signal?.aborted) {
-        // The hook hung up. If it does not poll again shortly, it is gone and the pane has the prompt.
-        await db.updateTable("agent_approvals")
-          .set({
-            hook_lease_until: sql<Date>`LEAST(hook_lease_until, ${new Date(now().getTime() + ABANDONED_POLL_LEASE_MS)}::timestamptz)`,
-            hook_lease_poll_id: null,
-          }).where("owner_id", "=", ownerId).where("id", "=", approvalId).where("state", "=", "pending")
+        const after = await load(db, ownerId, approvalId);
+        if (after.state !== "pending") return respond(after, false);
+        if ((after.hold_until as Date).getTime() <= now().getTime()) {
+          return respond(await expire(ownerId, after) ?? await load(db, ownerId, approvalId), true);
+        }
+        if (signal?.aborted) {
+          // A disconnected hook gets a short grace period to retry before fallback to the pane.
+          await db.updateTable("agent_approvals")
+            .set({
+              hook_lease_until: sql<Date>`LEAST(hook_lease_until, ${new Date(now().getTime() + ABANDONED_POLL_LEASE_MS)}::timestamptz)`,
+              hook_lease_poll_id: null,
+            }).where("owner_id", "=", ownerId).where("id", "=", approvalId).where("state", "=", "pending")
             .where("hook_lease_poll_id", "=", pollId).execute();
+        }
+        return respond(after, false);
+      } finally {
+        heldApprovals.delete(approvalId);
       }
-      return respond(after, false);
     },
 
     async decide(ownerId, approvalId, request, actor) {
@@ -433,10 +432,15 @@ export function createApprovalsService(options: {
       const named = new Set(requests);
       const result = await db.transaction().execute(async (trx) => {
         // This pane's prompts of this agent session, newest first; only the ones the hook names are touched.
-        const prompts = (await trx.selectFrom("agent_approvals").select(["id", "request_id", "state"])
+        const matchingIds = (await trx.selectFrom("agent_approvals").select(["id", "request_id"])
           .where("owner_id", "=", ownerId).where("node_id", "=", nodeId).where("session_generation", "=", sessionGeneration)
           .where("state", "in", ["pending", "expired"]).orderBy("created_at", "desc").limit(MAX_PENDING_APPROVALS).execute())
-          .filter((row) => named.has(publicRequestId(row.request_id)));
+          .filter((row) => named.has(publicRequestId(row.request_id))).map((row) => row.id);
+        if (matchingIds.length === 0) return { resolved: [], cleared: 0 };
+        // Expiry can change a pending prompt while the pane answer waits. Classify it under its row lock.
+        const prompts = await trx.selectFrom("agent_approvals").select(["id", "state"])
+          .where("owner_id", "=", ownerId).where("id", "in", matchingIds).where("state", "in", ["pending", "expired"])
+          .orderBy("id").forUpdate().execute();
         const pending = prompts.filter((row) => row.state === "pending").map((row) => row.id);
         const resolved = pending.length === 0 ? [] : await trx.updateTable("agent_approvals")
           .set({ state: "resolved_elsewhere", revision: sql<number>`revision + 1` })
@@ -481,7 +485,7 @@ export function createApprovalsService(options: {
     },
 
     stats() {
-      return { heldAwaits: heldCount, waiterEntries: waiters.size };
+      return { heldAwaits: heldApprovals.size, waiterEntries: waiters.size };
     },
 
     close() {

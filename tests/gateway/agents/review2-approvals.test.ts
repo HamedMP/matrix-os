@@ -198,18 +198,20 @@ describe("round 2: a card answers only while its hook waits (Codex R2 P1-4)", ()
     await expect(service.decide(OWNER, approval.id, decision(approval, "late-3"), HUMAN)).rejects.toMatchObject({ code: "stale_approval" });
   });
 
-  it.each([0, 1_000])("keeps a replacement poll answerable after the old poll disconnects (%i ms later)", async (delay) => {
+  it("rejects an overlapping poll and lets the retry renew the lease after the original disconnects", async () => {
     const approval = await register("overlapping-polls");
     const old = new AbortController();
     const replacement = new AbortController();
     const first = service.await(OWNER, approval.id, hook("overlapping-polls"), 30_000, old.signal);
-    await vi.waitFor(() => expect(service.stats().heldAwaits).toBe(1));
-    clock += delay;
-    const second = service.await(OWNER, approval.id, hook("overlapping-polls"), 30_000, replacement.signal);
+    let second: typeof first | undefined;
     try {
-      await vi.waitFor(() => expect(service.stats().heldAwaits).toBe(2));
+      await vi.waitFor(() => expect(service.stats().waiterEntries).toBe(1));
+      await expect(service.await(OWNER, approval.id, hook("overlapping-polls"), 0)).rejects.toMatchObject({ code: "rate_limited" });
+      expect(service.stats().heldAwaits).toBe(1);
       old.abort();
       await first;
+      second = service.await(OWNER, approval.id, hook("overlapping-polls"), 30_000, replacement.signal);
+      await vi.waitFor(() => expect(service.stats().waiterEntries).toBe(1));
       clock += 6_000;
       await expect(service.decide(OWNER, approval.id, decision(approval, "replacement-answer"), HUMAN))
         .resolves.toMatchObject({ approval: { state: "decided" } });
@@ -217,7 +219,7 @@ describe("round 2: a card answers only while its hook waits (Codex R2 P1-4)", ()
     } finally {
       old.abort();
       replacement.abort();
-      await Promise.allSettled([first, second]);
+      await Promise.allSettled(second ? [first, second] : [first]);
     }
   });
 

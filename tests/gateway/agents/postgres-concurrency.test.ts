@@ -54,6 +54,10 @@ postgres("agents on real PostgreSQL connections", () => {
   });
 
   it("seq order equals commit order: a later writer waits for an open event transaction", async () => {
+    const cursor = await db.transaction().execute((trx) => appendAgentEvent(trx, {
+      ownerId: "order", type: "inbox.read", subjectKind: "owner", subjectId: "order", revision: 0,
+      payload: { itemIds: [], readAt: new Date().toISOString(), device: "checkpoint" },
+    }));
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
     let firstAppended!: () => void;
@@ -70,16 +74,19 @@ postgres("agents on real PostgreSQL connections", () => {
       .then((seq) => { secondDone = true; return seq; });
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(secondDone).toBe(false);
-    const visible = await sql<{ n: string }>`SELECT count(*) AS n FROM agent_events WHERE owner_id='order'`.execute(other);
+    const visible = await sql<{ n: string }>`SELECT count(*) AS n FROM agent_events WHERE owner_id='order' AND seq > ${cursor}`.execute(other);
     expect(Number(visible.rows[0]!.n)).toBe(0);
     release();
     const [seqA, seqB] = await Promise.all([first, second]);
     expect(seqB).toBeGreaterThan(seqA);
     const hub = createAgentsStreamHub({ db: other });
     const frames: number[] = [];
-    await hub.subscribe("order", 0, { send: (frame) => { if (frame.type === "event") frames.push(frame.seq); }, close() {} });
-    expect(frames).toEqual([seqA, seqB]);
-    hub.shutdown();
+    try {
+      await hub.subscribe("order", cursor, { send: (frame) => { if (frame.type === "event") frames.push(frame.seq); }, close() {} });
+      expect(frames).toEqual([seqA, seqB]);
+    } finally {
+      hub.shutdown();
+    }
   });
 
   it("two concurrent approval decisions on two connections: one applies, the other is stale", async () => {
@@ -223,6 +230,51 @@ postgres("agents on real PostgreSQL connections", () => {
       b.close();
     }
     expect(await outcomes).toMatchObject([{ status: "fulfilled" }, { status: "rejected", reason: { code: "rate_limited" } }]);
+  });
+
+  it("clears the fallback card when a pane answer arrives during approval expiry", async () => {
+    const { createApprovalsService } = await import("../../../packages/gateway/src/agents/approvals-service.js");
+    const owner = "pane-answer-during-expiry";
+    const tab = { workspaceId: "w1", tabId: "t-pane-expiry", title: "Claude Code" };
+    let clock = Date.now();
+    const inbox = createInboxService({ db });
+    const expiringInbox = createInboxService({ db: other });
+    const approvalService = createApprovalsService({ db, inbox, computerId: "main", now: () => new Date(clock) });
+    const expiryService = createApprovalsService({ db: other, inbox: expiringInbox, computerId: "main", now: () => new Date(clock) });
+    const approval = await approvalService.register(owner, tab, {
+      caller: { sessionName: `matrix-w-${"1".repeat(32)}`, paneId: "1" }, harness: "claude",
+      requestId: "pane-expiry-race", sessionGeneration: "gen", actionSummary: "Bash: git status",
+      actionDigest: "a".repeat(64), holdMs: 1_000,
+    });
+    clock += 5_000;
+
+    // Pause the real expiry transaction after it updates the approval and before
+    // it publishes the fallback card. The pane answer then waits on the same row.
+    const updated = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const upsert = expiringInbox.upsertIn.bind(expiringInbox);
+    vi.spyOn(expiringInbox, "upsertIn").mockImplementationOnce(async (...args) => {
+      updated.resolve();
+      await release.promise;
+      return upsert(...args);
+    });
+    const swept = expiryService.sweep(owner);
+    await updated.promise;
+    const resolved = approvalService.paneResolved(owner, tab, "gen", [approval.requestId]);
+    const results = Promise.all([swept, resolved]);
+    try {
+      await vi.waitFor(async () => {
+        const blocked = await admin.query("SELECT 1 FROM pg_stat_activity WHERE application_name = $1 AND wait_event_type = 'Lock'", [`${schema}_a`]);
+        expect(blocked.rowCount).toBe(1);
+      });
+    } finally {
+      release.resolve();
+      await results;
+      approvalService.close();
+      expiryService.close();
+    }
+    expect(await results).toEqual([1, 1]);
+    expect((await inbox.list(owner, { filter: "all", limit: 10 })).items).toEqual([]);
   });
 
   // Round-2 P1-7. Fault: the upsert appended its event (taking the sequence lock) and only then
