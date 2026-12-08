@@ -17,6 +17,8 @@ import { HatchDraftRepository } from "../rabbits/drafts.js";
 import { RabbitHatchService, type RabbitHatcher } from "../rabbits/hatch-service.js";
 import { RabbitError } from "../rabbits/errors.js";
 import { BotInstantiationError } from "../bots/instantiation.js";
+import { RabbitWarrenService } from "../rabbits/warrens.js";
+import { RabbitRelationshipService } from "../rabbits/relationships.js";
 
 export interface RabbitsRuntime {
   routes: Hono;
@@ -131,6 +133,9 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
     service,
     profiles,
     hatching,
+    db,
+    warrens: new RabbitWarrenService(db, lockOwner),
+    relationships: new RabbitRelationshipService(db, lockOwner),
     gate: requestGate,
     getPrincipal: options.getPrincipal,
   });
