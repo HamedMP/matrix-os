@@ -518,31 +518,33 @@ export class DocumentSession {
   private lastSavedReport: { path: string; at: number } | null = null;
 
   /** A save inside the throttle window, sent when the window ends or the document is left. */
-  private pendingSavedReport: string | null = null;
+  private pendingSavedReport: { path: string; writtenAt: string } | null = null;
   private savedReportTimer: ReturnType<typeof setTimeout> | null = null;
 
   private recordSaved(path: string): void {
     if (this.recents === null) return;
     const now = Date.now();
+    // The write's own time travels with the report, so a late report never outdates a newer edit.
+    const writtenAt = new Date(now).toISOString();
     if (this.lastSavedReport?.path === path && now - this.lastSavedReport.at < SAVED_REPORT_INTERVAL_MS) {
       // Coalesced, not dropped: the latest save still reaches the home.
-      this.pendingSavedReport = path;
+      this.pendingSavedReport = { path, writtenAt };
       this.savedReportTimer ??= setTimeout(() => this.flushSavedReport(), SAVED_REPORT_INTERVAL_MS - (now - this.lastSavedReport.at));
       return;
     }
     this.lastSavedReport = { path, at: now };
-    this.recents.saved(path);
+    this.recents.saved(path, writtenAt);
   }
 
   /** Sends a coalesced save now (another document opens, the document closes, the session ends). */
   private flushSavedReport(): void {
     if (this.savedReportTimer !== null) clearTimeout(this.savedReportTimer);
     this.savedReportTimer = null;
-    const path = this.pendingSavedReport;
+    const pending = this.pendingSavedReport;
     this.pendingSavedReport = null;
-    if (path === null || this.recents === null) return;
-    this.lastSavedReport = { path, at: Date.now() };
-    this.recents.saved(path);
+    if (pending === null || this.recents === null) return;
+    this.lastSavedReport = { path: pending.path, at: Date.now() };
+    this.recents.saved(pending.path, pending.writtenAt);
   }
 
   private touchRecent(path: string, edited = false): void {

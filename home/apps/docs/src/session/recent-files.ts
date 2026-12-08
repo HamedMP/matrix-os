@@ -46,7 +46,7 @@ export interface RecentFilesOptions {
    * retired. A mirror failure is logged and never fails the touch. `kind`: an
    * open, a Save as (the owner saved it under this path), or a save in place.
    */
-  mirror?: (path: string, kind: RecentMirrorKind) => Promise<unknown>;
+  mirror?: (path: string, kind: RecentMirrorKind, editedAt?: string) => Promise<unknown>;
 }
 
 /** What reached the office home: an open, a Save as to this path, or a save in place. */
@@ -90,7 +90,7 @@ export class RecentFilesStore {
   private readonly limit: number;
   private readonly now: () => Date;
   private readonly log: (message: string, error: unknown) => void;
-  private readonly mirror: ((path: string, kind: RecentMirrorKind) => Promise<unknown>) | undefined;
+  private readonly mirror: ((path: string, kind: RecentMirrorKind, editedAt?: string) => Promise<unknown>) | undefined;
   /** Changes from this window run one after another, so they do not race each other. */
   private queue: Promise<void> = Promise.resolve();
 
@@ -123,9 +123,9 @@ export class RecentFilesStore {
    * The owner saved the document in place: the office home records the edit
    * (time and who) without reordering; this slot is unchanged.
    */
-  saved(path: string): void {
+  saved(path: string, editedAt?: string): void {
     if (!this.mirror || !isBridgePath(path)) return;
-    void this.mirror(path, "saved").catch((error: unknown) => this.log("docs: could not update the office home", error));
+    void this.mirror(path, "saved", editedAt).catch((error: unknown) => this.log("docs: could not update the office home", error));
   }
 
   /** Puts a document at the top of the list; `edited` when the owner just saved it under this path. */
