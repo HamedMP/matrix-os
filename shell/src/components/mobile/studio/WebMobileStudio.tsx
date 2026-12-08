@@ -71,11 +71,11 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background text-foreground" data-testid="web-mobile-studio">
-      {tab === "studio" ? <StudioTab data={data} onOpen={open} /> : null}
+      {tab === "studio" ? <StudioTab data={data} now={now} onOpen={open} /> : null}
       {tab === "studio" ? (
         <WebPushPrePrompt agentStarted={allSessions(data.states).some((session) => Boolean(session.agent))} needsYouNow={needsYouCount(data.inbox) > 0} />
       ) : null}
-      {tab === "inbox" ? <InboxTab data={data} decisions={decisions} now={now} /> : null}
+      {tab === "inbox" ? <InboxTab data={data} decisions={decisions} now={now} onOpenSession={(computerId, sessionRef) => open({ id: sessionRef, computerId } as StudioSession)} /> : null}
       {tab === "rabbits" || tab === "brain" ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 px-8 text-center">
           <p className="font-semibold">{tab === "rabbits" ? "Rabbits" : "Brain"} on your phone is on the way</p>
