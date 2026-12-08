@@ -3,7 +3,8 @@ import type { AppOsOperation } from "#app-os/operations";
 import type { AppOsScopeDefinition } from "#app-os/scopes";
 import type { PublicApiBinding } from "#public-api/bindings";
 import {
-  AskDecisionRequestSchema, ChooseDecisionRequestSchema, DecideApprovalRequestSchema, DecideApprovalResponseSchema,
+  AddReviewCommentsRequestSchema, AskDecisionRequestSchema, BroadcastRequestSchema, BroadcastResponseSchema, ChooseDecisionRequestSchema,
+  CreateReviewBatchRequestSchema, ReviewBatchResponseSchema, SendReviewBatchRequestSchema, DecideApprovalRequestSchema, DecideApprovalResponseSchema,
   DecisionResponseSchema, InboxActRequestSchema, InboxActResponseSchema, InboxCountsSchema, InboxListResponseSchema,
   NodeChildrenResponseSchema, NodeIdSchema, NodesListResponseSchema, NotesResponseSchema, PickRaceRequestSchema,
   RaceResponseSchema, RacesListResponseSchema, SpaceNoteSchema, SpawnRequestSchema, SpawnResponseSchema, WaitGraphSchema,
@@ -88,6 +89,19 @@ export const OPERATIONS = {
     input: z.strictObject({ decisionId: Uuid, choice: ChooseDecisionRequestSchema }),
     output: DecisionResponseSchema,
   },
+  "agents.broadcast": { since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "agents.write", input: BroadcastRequestSchema, output: BroadcastResponseSchema },
+  "agents.reviewBatches.create": { since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "agents.write", input: CreateReviewBatchRequestSchema, output: ReviewBatchResponseSchema },
+  "agents.reviewBatches.get": { since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "agents.read", input: z.strictObject({ batchId: Uuid }), output: ReviewBatchResponseSchema },
+  "agents.reviewBatches.add": {
+    since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "agents.write",
+    input: z.strictObject({ batchId: Uuid, comments: AddReviewCommentsRequestSchema.shape.comments }),
+    output: ReviewBatchResponseSchema,
+  },
+  "agents.reviewBatches.send": {
+    since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "agents.write",
+    input: z.strictObject({ batchId: Uuid, nodeIds: SendReviewBatchRequestSchema.shape.nodeIds }),
+    output: ReviewBatchResponseSchema,
+  },
   "agents.approvals.decide": {
     since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "agents.approve",
     input: z.strictObject({ approvalId: Uuid, decision: DecideApprovalRequestSchema }),
@@ -114,5 +128,10 @@ export const BINDINGS = {
   "agents.decisions.ask": { title: "Ask the person to pick an option", stability: "beta", grantableTo: ["token"], http: true, cli: { group: "agents", verb: "ask" }, mcp: { server: "agents", name: "ask" } },
   "agents.decisions.get": { title: "Read a decision", stability: "beta", grantableTo: read, http: true },
   "agents.decisions.choose": { title: "Answer a decision", stability: "beta", grantableTo: [], http: true },
+  "agents.broadcast": { title: "Send one note to several agents", stability: "beta", grantableTo: ["token"], http: true, cli: { group: "agents", verb: "broadcast" }, mcp: { server: "agents", name: "broadcast" } },
+  "agents.reviewBatches.create": { title: "Start a review batch", stability: "beta", grantableTo: ["token"], http: true },
+  "agents.reviewBatches.get": { title: "Show a review batch", stability: "beta", grantableTo: read, http: true, cli: { group: "review", verb: "show" } },
+  "agents.reviewBatches.add": { title: "Add comments to a review batch", stability: "beta", grantableTo: ["token"], http: true },
+  "agents.reviewBatches.send": { title: "Send a review batch to agents", stability: "beta", grantableTo: ["token"], http: true, cli: { group: "review", verb: "send" } },
   "agents.approvals.decide": { title: "Answer an approval", stability: "beta", grantableTo: [], http: true },
 } as const satisfies Record<string, PublicApiBinding>;

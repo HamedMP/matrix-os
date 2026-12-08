@@ -1,5 +1,5 @@
 import { appOsFailure, type AppOsCallReply } from "@matrix-os/contracts/app-os";
-import { InboxActRequestSchema, InboxListQuerySchema, SpawnRequestSchema, PickRaceRequestSchema, type AgentsErrorCode } from "@matrix-os/contracts/agents-orchestration";
+import { AddReviewCommentsRequestSchema, InboxActRequestSchema, InboxListQuerySchema, SpawnRequestSchema, PickRaceRequestSchema, type AgentsErrorCode } from "@matrix-os/contracts/agents-orchestration";
 import { registerOperationHandler, type OperationContext } from "../public-api/operation-handlers.js";
 import type { RequestPrincipal } from "../request-principal.js";
 import { AgentsError } from "./errors.js";
@@ -70,5 +70,10 @@ export function registerAgentOperations(deps: {
   }));
   registerOperationHandler("agents.decisions.get", (p, input, ctx) => run(p, ctx, false, async (s) => ({ decision: await s.decisions.get(s.ownerId, input.decisionId) })));
   registerOperationHandler("agents.decisions.choose", (p, input, ctx) => run(p, ctx, true, (s) => s.decisions.choose(s.ownerId, input.decisionId, input.choice)));
+  registerOperationHandler("agents.broadcast", (p, input, ctx) => run(p, ctx, false, async (s) => ({ broadcast: await s.broadcasts.send(s.ownerId, input) })));
+  registerOperationHandler("agents.reviewBatches.create", (p, input, ctx) => run(p, ctx, false, async (s) => ({ batch: await s.reviewBatches.create(s.ownerId, input) })));
+  registerOperationHandler("agents.reviewBatches.get", (p, input, ctx) => run(p, ctx, false, async (s) => ({ batch: await s.reviewBatches.get(s.ownerId, input.batchId) })));
+  registerOperationHandler("agents.reviewBatches.add", (p, input, ctx) => run(p, ctx, false, async (s) => ({ batch: await s.reviewBatches.add(s.ownerId, input.batchId, AddReviewCommentsRequestSchema.parse({ comments: input.comments }).comments) })));
+  registerOperationHandler("agents.reviewBatches.send", (p, input, ctx) => run(p, ctx, false, async (s) => ({ batch: await s.reviewBatches.send(s.ownerId, input.batchId, input.nodeIds) })));
   registerOperationHandler("agents.approvals.decide", (p, input, ctx) => run(p, ctx, true, (s) => s.approvals.decide(s.ownerId, input.approvalId, input.decision, { kind: "human", via: "studio" })));
 }
