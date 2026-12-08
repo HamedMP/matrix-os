@@ -23,9 +23,15 @@ interface GitResult {
   stdout: Buffer;
 }
 
+/**
+ * Every git call here runs with `--literal-pathspecs`: a path after `--` names
+ * exactly that file. Without it a file called `*.md` or `:(glob)**` is a pattern,
+ * and `log` would answer with other files' commits, `add` and `commit` would
+ * stage and commit them.
+ */
 function runGit(homePath: string, args: string[], maxBuffer: number): Promise<GitResult> {
   return new Promise((resolvePromise, reject) => {
-    execFile("git", args, {
+    execFile("git", ["--literal-pathspecs", ...args], {
       cwd: homePath,
       env: { ...process.env, ...GIT_ENV, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" },
       timeout: GIT_TIMEOUT_MS,
