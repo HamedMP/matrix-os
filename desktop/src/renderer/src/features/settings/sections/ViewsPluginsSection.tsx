@@ -14,20 +14,26 @@ export default function ViewsPluginsSection() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
 
-  const load = useCallback((): Promise<void> => {
+  /** `isActive` stops a reply that arrives after unmount from setting state. */
+  const load = useCallback((isActive: () => boolean = () => true): Promise<void> => {
     if (!api) return Promise.resolve();
     setLoading(true);
     return matrixClientFor(api).views.list().then(
-      (list) => { setViews(list); setError(false); setLoading(false); },
+      (list) => { if (!isActive()) return; setViews(list); setError(false); setLoading(false); },
       (err: unknown) => {
         console.warn("[views-plugins] list failed", isMatrixClientError(err) ? err.code : "unknown");
+        if (!isActive()) return;
         setError(true);
         setLoading(false);
       },
     );
   }, [api]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    let active = true;
+    void load(() => active);
+    return () => { active = false; };
+  }, [load]);
 
   const onToggle = useCallback((view: string, enabled: boolean): Promise<void> => {
     if (!api) return Promise.reject(new Error(clientErrorMessage("offline")));
