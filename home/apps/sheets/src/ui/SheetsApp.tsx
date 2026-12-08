@@ -41,7 +41,8 @@ const SHEETS_SHORTCUTS: readonly ShortcutRow[] = [
   { label: "Undo / redo", keys: [[MOD_KEY, "Z"], [MOD_KEY, "Shift", "Z"]] },
   { label: "Edit the cell", keys: [["Enter"], ["F2"]] },
   { label: "Move between cells", keys: [["Tab"], ["Shift", "Tab"]] },
-  { label: "Ask about this (cell)", keys: [[MOD_KEY, "Shift", "A"], [MOD_KEY, "Shift", "K"]] },
+  // Mod+Shift+K works on every host (Mod+Shift+A is also accepted, but the browser takes it on Web).
+  { label: "Ask about this (cell)", keys: [[MOD_KEY, "Shift", "K"]] },
 ];
 
 /** `openRequest()` hands a request out once, so every mount of the app shares one call per bridge. */

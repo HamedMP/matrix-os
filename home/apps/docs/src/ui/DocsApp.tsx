@@ -75,7 +75,8 @@ const DOCS_SHORTCUTS: readonly ShortcutRow[] = [
   { label: "Find", keys: [[MOD_KEY, "F"]] },
   { label: "Find and replace", keys: [[MOD_KEY, "H"]] },
   { label: "Undo / redo", keys: [[MOD_KEY, "Z"], [MOD_KEY, "Shift", "Z"]] },
-  { label: "Ask about this (selection)", keys: [[MOD_KEY, "Shift", "A"], [MOD_KEY, "Shift", "K"]] },
+  // Mod+Shift+K works on every host (Mod+Shift+A is also accepted, but the browser takes it on Web).
+  { label: "Ask about this (selection)", keys: [[MOD_KEY, "Shift", "K"]] },
   { label: "Next / previous change", keys: [["Alt", "Shift", "N"], ["Alt", "Shift", "P"]] },
   { label: "Accept / reject change", keys: [["Alt", "Shift", "A"], ["Alt", "Shift", "R"]] },
   { label: "Comment", keys: [["Alt", "Shift", "M"]] },
