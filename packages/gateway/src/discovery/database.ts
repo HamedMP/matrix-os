@@ -1,6 +1,7 @@
 import { sql, type ColumnType, type Generated, type Kysely, type Transaction } from "kysely";
 import { migrateDiscoveryCoreV1 } from "./migrations/v1-core.js";
 import { migrateDiscoveryInterviewsV2 } from "./migrations/v2-interviews.js";
+import { migrateDiscoveryReminderClaimsV4 } from "./migrations/v4-reminder-claims.js";
 
 type Timestamp = ColumnType<Date, Date | string, Date | string>;
 type Json<T> = ColumnType<T, string, string>;
@@ -94,6 +95,8 @@ export interface DiscoveryInvitationsTable {
   remind_count: ColumnType<number, number | undefined, number>;
   last_reminded_at: Timestamp | null;
   reminder_claim_id: string | null;
+  reminder_claim_scope: string | null;
+  reminder_claimed_at: Timestamp | null;
   invited_at: Timestamp;
   due_at: ColumnType<Date | string | null, string | null, string | null>;
   updated_at: Timestamp;
@@ -128,6 +131,7 @@ export interface DiscoveryMigration {
 export const DISCOVERY_MIGRATIONS: readonly DiscoveryMigration[] = [
   { version: 1, up: migrateDiscoveryCoreV1 },
   { version: 2, up: migrateDiscoveryInterviewsV2 },
+  { version: 4, up: migrateDiscoveryReminderClaimsV4 },
 ];
 
 /**
