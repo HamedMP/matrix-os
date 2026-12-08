@@ -76,7 +76,6 @@ import {
 import { closeCanonicalChatEventLifecycle } from "./chat/routes.js";
 import { createGatewayChatProviderCatalog } from "./chat/runtime-provider-catalog.js";
 import { createCanonicalChatRuntime } from "./chat/runtime.js";
-import { createChatSeams } from "./chat/chat-seams.js";
 import { createBackgroundChatProjection, restoreBackgroundChatThread } from "./coding-agents/background-chat-recovery.js";
 import {
   createChatIdleReaper,
@@ -125,7 +124,6 @@ import { createCronChannelTrigger } from "./cron/channel-trigger.js";
 import { createCronService, type CronService } from "./cron/service.js";
 import { createCronStore } from "./cron/store.js";
 import { createDispatcher, type Dispatcher } from "./dispatcher.js";
-import { createKernelMemoryPort, scheduleLegacyKernelMemoryImport } from "./memory/kernel-port.js";
 import { createFundedAiServices } from "./server/funded-ai-services.js";
 import { createFundedAiRouteReadinessClient } from "./funded-ai-route-readiness-client.js";
 import { createFundedAiReadinessReader } from "./funded-ai-readiness.js";
@@ -135,6 +133,7 @@ import { createProductionJevInboxRuntime } from "./jev/inbox-production.js";
 import { createJevService } from "./jev/service.js";
 import { createHeartbeatRunner, readHeartbeatConfig, type HeartbeatRunner } from "./heartbeat/runner.js";
 import { createInteractionLogger, type InteractionLogger } from "./logger.js";
+import { extractMemoriesLocal } from "./memory-extractor.js";
 import type { ReadinessResponse } from "./onboarding/activation-contracts.js";
 import { createCodingAgentFilePreviewWiring } from "./coding-agents/file-preview-wiring.js";
 import { createAdminControlRoutes } from "./onboarding/admin-control-routes.js";
@@ -828,7 +827,6 @@ export async function createGateway(config: GatewayConfig) {
   canvasCleanupTimer = ownerDatabaseServices?.canvasCleanupTimer ?? null;
   chatRepository = ownerDatabaseServices?.chatRepository ?? null;
   if (chatRepository) gmailChat.bindContexts(createChatGmailContextInspector(chatRepository.kysely));
-  const chatSeams = chatRepository ? createChatSeams({ db: chatRepository.kysely as never, addOutboxObserver: chatRepository.addOutboxObserver.bind(chatRepository) }) : null; // WS-5 D3 seams (run settled, turn boundary, ephemeral context)
   if (googlePilot.enabled && (!chatRepository || !ownerDatabaseServices?.googleCopies)) throw new Error('Google pilot unavailable');
   canonicalChatEventStream = ownerDatabaseServices?.chatEventStream ?? null;
   canonicalChatExecutionRoots = ownerDatabaseServices?.chatExecutionRoots ?? null;
@@ -872,9 +870,8 @@ export async function createGateway(config: GatewayConfig) {
     osViewTools,
     ownerAudioTranscriber: speechRuntime.ownerAudioTranscriber,
     terminalTools: terminalAgents.kernelTools,
-    documentTools: officeDocuments.routes, memoryPort: createKernelMemoryPort(chatRepository, terminalRuntimeOwnerId),
+    documentTools: officeDocuments.routes,
   });
-  scheduleLegacyKernelMemoryImport(chatRepository, terminalRuntimeOwnerId, () => createMemoryStore(dispatcher.db).listAll({ limit: 5_000 }));
 
   const { syncR2, syncPeerRegistry, syncDeps } = await initializeSyncInfrastructure(kyselyInstance);
   if (gatewayCollaboration && syncR2) {
@@ -1015,8 +1012,19 @@ export async function createGateway(config: GatewayConfig) {
             content: message.content,
           }));
         const summary = summarizeConversation({ id: conv.id, messages: summaryMessages });
-        // Spec 2783 L12.2: nothing is learned silently; facts are saved only through memory_remember.
         if (summary) saveSummary(homePath, sid, summary);
+
+        const candidates = extractMemoriesLocal(summaryMessages);
+        if (candidates.length > 0) {
+          try {
+            const memStore = createMemoryStore(dispatcher.db);
+            for (const c of candidates) {
+              memStore.remember(c.content, { source: sid, category: c.category });
+            }
+          } catch (err: unknown) {
+            logBestEffortFailure("Memory extraction failed", err);
+          }
+        }
       }
     } catch (err: unknown) {
       logBestEffortFailure(`Summary finalization failed for session ${sid}`, err);
@@ -1580,7 +1588,7 @@ export async function createGateway(config: GatewayConfig) {
     canonicalChatRuntime = await createCanonicalChatRuntime({
       homePath, browserApprovals: supervisedBrowserRuntime?.control, routineActions: botServices?.routineCli,
       beforeRoutineCreationAdmission: botServices?.beforeRoutineCreationAdmission,
-      executionAdmissionFence, ...(chatSeams ? { ephemeralContext: chatSeams.ephemeralContext } : {}),
+      executionAdmissionFence,
       ...(chatDriveContext.service ? {drives:chatDriveContext.service} : {}),
       assertChatReferenceAllowed: chatDriveContext.assertChatReferenceAllowed,
       repository: chatRepository,
@@ -1894,7 +1902,6 @@ export async function createGateway(config: GatewayConfig) {
       slackRuntime = undefined;
       await canonicalChatOrchestrator?.close();
       canonicalChatOrchestrator = null;
-      chatSeams?.close();
       const [nativeClose, officeClose] = await Promise.allSettled([Promise.resolve().then(() => nativeClaudeChatRuntime?.close()), officeDocuments.close()]);
       if (officeClose.status === "rejected") logBestEffortFailure("Office documents shutdown failed", officeClose.reason);
       nativeClaudeChatRuntime = null;
