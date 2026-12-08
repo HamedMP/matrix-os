@@ -308,6 +308,7 @@ async function insertOutbox(
   revision: number,
   eventType: ChatOutboxEventType,
   payload: Record<string, unknown> = {},
+  revisionRunId = typeof payload.runId === "string" ? payload.runId : null,
 ): Promise<ChatOutboxEvent> {
   const row = await executor.insertInto("chat_outbox").values({
     owner_type: owner.type,
@@ -315,6 +316,7 @@ async function insertOutbox(
     chat_id: chatId,
     revision,
     event_type: eventType,
+    revision_run_id: revisionRunId,
     payload: jsonb(payload),
   }).returningAll().executeTakeFirstOrThrow();
   return toOutbox(row);
@@ -735,7 +737,9 @@ export class ChatRepository {
       }
     }
     if (metadataOnly) {
-      const event = await insertOutbox(executor, owner, chatId, revision, eventType, {});
+      // Keep the internal revision attribution while stripping the public payload.
+      const event = await insertOutbox(executor, owner, chatId, revision, eventType, {},
+        typeof payload.runId === "string" ? payload.runId : null);
       this.outboxDelivery.capture(executor, { owner, event });
       return;
     }

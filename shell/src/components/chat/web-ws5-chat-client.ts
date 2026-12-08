@@ -1,21 +1,29 @@
+import { CanonicalChatRunIdSchema } from "@matrix-os/contracts";
 import { createWs5ChatClient, type Ws5ChatClient, type Ws5ChatRequest } from "@matrix-os/ui";
 import { getGatewayUrl } from "@/lib/gateway";
 
 const WS5_REQUEST_TIMEOUT_MS = 15_000;
-
-export class Ws5WebRequestError extends Error {
-  constructor(readonly status: number, readonly code?: string) { super("Chat request failed"); this.name = "Ws5WebRequestError"; }
+const REWIND_REQUEST_TIMEOUT_MS = 30_000;
+function timeoutFor(path: string) {
+  return path.endsWith("/rewind") ? REWIND_REQUEST_TIMEOUT_MS : WS5_REQUEST_TIMEOUT_MS;
 }
 
-/** Only a short machine code is kept from an error body; messages and details are dropped. */
-async function errorCode(response: Response): Promise<string | undefined> {
+export class Ws5WebRequestError extends Error {
+  constructor(readonly status: number, readonly code?: string, readonly activeRunId?: string) { super("Chat request failed"); this.name = "Ws5WebRequestError"; }
+}
+
+/** Keep only the safe code and the rewind confirmation identity. */
+async function requestError(response: Response): Promise<Ws5WebRequestError> {
   try {
-    const body = await response.json() as { error?: { code?: unknown } };
-    const code = body.error?.code;
-    return typeof code === "string" && /^[a-z_]{1,40}$/.test(code) ? code : undefined;
+    const body = await response.json() as { error?: { code?: unknown }; activeRunId?: unknown };
+    const value = body.error?.code;
+    const code = typeof value === "string" && /^[a-z_]{1,40}$/.test(value) ? value : undefined;
+    const run = CanonicalChatRunIdSchema.safeParse(body.activeRunId);
+    return new Ws5WebRequestError(response.status, code,
+      response.status === 409 && code === "chat_busy" && run.success ? run.data : undefined);
   } catch (error: unknown) {
     console.warn("[chat] Error body unreadable:", error instanceof Error ? error.name : "UnknownError");
-    return undefined;
+    return new Ws5WebRequestError(response.status);
   }
 }
 
@@ -25,9 +33,9 @@ export function webWs5Request(fetchFn: typeof fetch = fetch, gatewayUrl = getGat
     const response = await fetchFn(`${gatewayUrl}${path}`, {
       method,
       ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(WS5_REQUEST_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutFor(path)),
     });
-    if (!response.ok) throw new Ws5WebRequestError(response.status, await errorCode(response));
+    if (!response.ok) throw await requestError(response);
     return response.json();
   };
 }

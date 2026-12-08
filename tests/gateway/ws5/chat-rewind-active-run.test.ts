@@ -25,8 +25,10 @@ const post = (app: Hono, body: unknown) => app.request(`/api/chats/${chatId}/rew
 
 // Fault (Codex P1-6): rewinding during a run can only fail, or a confirmed rewind hides messages under a live run,
 // or a replayed rewind stops a newer run.
-it("refuses a running chat, then on the explicit opt-in cancels the run and rewinds; a replay cancels nothing", async () => {
+it.each(["confirmed", "metadata-only", "replaced", "intervening completion"] as const)(
+  "binds Stop and rewind to the original run and revision (%s)", async (scenario) => {
   let starts = 0;
+  let afterCancel: (() => Promise<void>) | undefined;
   // The first reply completes; every later one stays running until its run is cancelled.
   const provider = adapter(async function* (input) {
     starts += 1;
@@ -38,9 +40,16 @@ it("refuses a running chat, then on the explicit opt-in cancels the run and rewi
     });
   });
   const app = await createWs5TestApp("user_ws5_owner", {
+    metadataOnly: scenario === "metadata-only",
     orchestrator: (chats) => {
       orchestrator = new CanonicalChatOrchestrator({ repository: chats, catalog: { getCatalog: async () => catalog() }, adapters: new CanonicalChatProviderRegistry([provider]) });
-      return orchestrator;
+      return {
+        async cancelRun(owner, chat, run) {
+          const result = await orchestrator!.cancelRun(owner, chat, run);
+          await afterCancel?.();
+          return result;
+        },
+      };
     },
   });
   h = app;
@@ -62,11 +71,44 @@ it("refuses a running chat, then on the explicit opt-in cancels the run and rewi
 
   const busy = await post(app.app, { clientRequestId: "req_rw_plain", baseRevision: staleRevision, throughMessageId: target });
   expect(busy.status).toBe(409);
-  expect((await busy.json()).error.code).toBe("chat_busy");
+  const busyBody = await busy.json();
+  expect(busyBody.error.code).toBe("chat_busy");
   expect(await runStatus(second.run.id)).toBe("running");
   expect((await messages()).every((message) => message.rewound_by === null)).toBe(true);
 
-  const confirmed = await post(app.app, { clientRequestId: "req_rw_confirmed", baseRevision: staleRevision, throughMessageId: target, cancelActiveRun: true });
+  const confirmation = { clientRequestId: "req_rw_plain", baseRevision: staleRevision, throughMessageId: target,
+    ...(busyBody.activeRunId ? { cancelRunId: busyBody.activeRunId } : { cancelActiveRun: true }) };
+  if (scenario === "replaced") {
+    await orchestrator!.cancelRun(owner, chatId, second.run.id);
+    const replacement = await send("req_turn_replacement", "new work");
+    await vi.waitFor(async () => expect(await runStatus(replacement.run.id)).toBe("running"));
+    expect((await post(app.app, confirmation)).status).toBe(409);
+    expect(await runStatus(replacement.run.id)).toBe("running");
+    expect((await messages()).every((message) => message.rewound_by === null)).toBe(true);
+    await orchestrator!.cancelRun(owner, chatId, replacement.run.id);
+    return;
+  }
+  if (scenario === "intervening completion") {
+    let interveningRunId: string | undefined;
+    afterCancel = async () => {
+      const replacement = await send("req_turn_replacement", "new work during cancellation");
+      await vi.waitFor(async () => expect(await runStatus(replacement.run.id)).toBe("running"));
+      await orchestrator!.cancelRun(owner, chatId, replacement.run.id);
+      interveningRunId = replacement.run.id;
+    };
+    expect((await post(app.app, confirmation)).status).toBe(409);
+    expect(await runStatus(second.run.id)).toBe("aborted");
+    expect(interveningRunId).toBeDefined();
+    expect(await runStatus(interveningRunId!)).toBe("aborted");
+    expect((await messages()).every((message) => message.rewound_by === null)).toBe(true);
+    return;
+  }
+
+  expect(busyBody.activeRunId).toBe(second.run.id);
+  if (scenario === "metadata-only") {
+    afterCancel = async () => { await app.chats.updateUserState(owner, chatId, { pinned: true }); };
+  }
+  const confirmed = await post(app.app, confirmation);
   expect(confirmed.status).toBe(200);
   const applied = CanonicalRewindChatResponseSchema.parse(await confirmed.json());
   expect(applied.rewind).toMatchObject({ throughMessageId: target, hiddenMessages: 2, status: "applied" });
@@ -75,7 +117,7 @@ it("refuses a running chat, then on the explicit opt-in cancels the run and rewi
 
   const third = await send("req_turn_three", "third question");
   await vi.waitFor(async () => expect(await runStatus(third.run.id)).toBe("running"));
-  const replay = await post(app.app, { clientRequestId: "req_rw_confirmed", baseRevision: staleRevision, throughMessageId: target, cancelActiveRun: true });
+  const replay = await post(app.app, confirmation);
   expect(replay.status).toBe(200);
   expect((await replay.json()).rewind.id).toBe(applied.rewind.id);
   expect(await runStatus(third.run.id)).toBe("running");
@@ -104,7 +146,7 @@ it("answers 409 and hides nothing when the run does not stop in time", async () 
     fork: null, rewind: new ChatRewindRepository(app.chats), cancelRun, cancelTimeoutMs: 40,
     getPrincipal: () => principal, env: WS5_TEST_ENV,
   }));
-  const response = await post(routes, { clientRequestId: "req_rw_stuck", baseRevision: Number(revision), throughMessageId: ids[1], cancelActiveRun: true });
+  const response = await post(routes, { clientRequestId: "req_rw_stuck", baseRevision: Number(revision), throughMessageId: ids[1], cancelRunId: "run_stuck_x" });
   expect(response.status).toBe(409);
   expect((await response.json()).error.code).toBe("chat_busy");
   expect(cancelRun).toHaveBeenCalledExactlyOnceWith(app.owner(), chatId, "run_stuck_x");
@@ -116,7 +158,7 @@ it("answers 409 and hides nothing when the run does not stop in time", async () 
 // Fault: a gateway without orchestration reports a missing chat, or another owner stops this owner's run.
 it("answers 503 without a run canceller and never cancels for another owner", async () => {
   const { app, ids, revision } = await seededRunningChat();
-  const body = { clientRequestId: "req_rw_nocancel", baseRevision: Number(revision), throughMessageId: ids[1], cancelActiveRun: true };
+  const body = { clientRequestId: "req_rw_nocancel", baseRevision: Number(revision), throughMessageId: ids[1], cancelRunId: "run_stuck_x" };
   expect((await post(app.app, body)).status).toBe(503);
   const cancelRun = vi.fn(async () => undefined);
   const routes = new Hono().route("/", createChatBranchingRoutes({
@@ -125,5 +167,22 @@ it("answers 503 without a run canceller and never cancels for another owner", as
   }));
   expect((await post(routes, body)).status).toBe(404);
   expect(cancelRun).not.toHaveBeenCalled();
-  expect((await post(app.app, { ...body, cancelActiveRun: "yes" })).status).toBe(400);
+  expect((await post(app.app, { ...body, cancelActiveRun: true })).status).toBe(400);
+});
+
+it("leaves the transcript untouched when cancellation fails after the run becomes terminal", async () => {
+  const { app, ids, revision } = await seededRunningChat();
+  const routes = new Hono().route("/", createChatBranchingRoutes({
+    fork: null, rewind: new ChatRewindRepository(app.chats),
+    cancelRun: async () => {
+      await sql`UPDATE chat_runs SET status='completed' WHERE id='run_stuck_x'`.execute(app.fixture.db);
+      throw new Error("cancel failed");
+    },
+    getPrincipal: () => principal, env: WS5_TEST_ENV,
+  }));
+  const response = await post(routes, {
+    clientRequestId: "req_rw_failed", baseRevision: Number(revision), throughMessageId: ids[1], cancelRunId: "run_stuck_x",
+  });
+  expect(response.status).toBe(409);
+  expect(await app.fixture.db.selectFrom("chat_rewinds").select("id").execute()).toEqual([]);
 });
