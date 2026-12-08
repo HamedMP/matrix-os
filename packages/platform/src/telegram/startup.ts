@@ -20,11 +20,12 @@ function payloadKey(env: NodeJS.ProcessEnv, secret: string): Buffer {
 /** Spec 2795 C2. Unconfigured: the owner routes answer 503 `misconfigured`; no webhook, no worker. */
 export function createConfiguredTelegramRuntime(deps: {
   db: PlatformDB; env: NodeJS.ProcessEnv; gate: MessagingFeatureGate; publicOrigin: string; resolveOwner(c: Context): Promise<string | null>;
+  isDeletionPending?(owner: string): Promise<boolean>;
 }) {
   const config = readTelegramConfig(deps.env);
   const secret = deps.env.PLATFORM_JWT_SECRET ?? '';
   if (!config || secret.length < 32) {
-    return { routes: new Hono().route('/', createTelegramLinkRoutes({ resolveOwner: deps.resolveOwner, gate: deps.gate, publicOrigin: deps.publicOrigin })),
+    return { routes: new Hono().route('/', createTelegramLinkRoutes({ resolveOwner: deps.resolveOwner, gate: deps.gate, publicOrigin: deps.publicOrigin, ...(deps.isDeletionPending ? { isDeletionPending: deps.isDeletionPending } : {}) })),
       start: () => undefined, shutdown: async () => undefined, eraseOwner: async () => undefined };
   }
   const repository = createTelegramRepository(deps.db, payloadKey(deps.env, secret));
@@ -32,7 +33,7 @@ export function createConfiguredTelegramRuntime(deps: {
   const service = createTelegramService({ config, repository, agent, api: createTelegramBotApi(config.botToken), publicUrl: deps.publicOrigin,
     enabled: () => deps.gate.isEnabled('messaging_telegram_rabbit', 'platform:telegram') });
   const routes = new Hono().route('/', service.webhook())
-    .route('/', createTelegramLinkRoutes({ resolveOwner: deps.resolveOwner, gate: deps.gate, publicOrigin: deps.publicOrigin,
+    .route('/', createTelegramLinkRoutes({ resolveOwner: deps.resolveOwner, gate: deps.gate, publicOrigin: deps.publicOrigin, ...(deps.isDeletionPending ? { isDeletionPending: deps.isDeletionPending } : {}),
       telegram: { repository, botUsername: config.botUsername } }));
   return { routes, start: service.start, shutdown: service.shutdown, eraseOwner: repository.eraseOwner };
 }
