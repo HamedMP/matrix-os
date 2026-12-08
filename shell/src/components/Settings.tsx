@@ -68,8 +68,6 @@ import { useStudioLifecycleEnabled } from "@/lib/billing";
 // Studio v2 (spec 2792 LC-11): pages for the shared frame; listed only when the flags are on.
 ensureShellSettingsPages();
 ensureShellUsageSegment();
-import { ShellVoiceSettings } from "./voice/ShellVoiceSettings";
-import { useShellMatrixAgentEnabled } from "./matrix-agent/use-shell-matrix-agent-enabled";
 
 
 const sections = [

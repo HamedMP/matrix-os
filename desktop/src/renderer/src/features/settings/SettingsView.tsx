@@ -47,7 +47,6 @@ import NotificationsSection from "./sections/NotificationsSection";
 import { SettingsFrame as StudioSettingsFrame, SettingsPageArea, SettingsRegistryNav, resolveSettingsSectionId as resolveStudioSectionId, settingsPages } from "@matrix-os/ui/settings";
 import { studioLifecycleEnabledNow, useStudioLifecycleEnabled } from "./studio-lifecycle-flag";
 import DesktopVoiceSettings, { VoiceSettingsIcon, useVoiceSettingsVisible } from "../voice/DesktopVoiceSettings";
-import { SettingsFrame as StudioSettingsFrame, resolveSettingsSectionId as resolveStudioSectionId } from "@matrix-os/ui/settings";
 import { lifecycleFlagsOn } from "@matrix-os/ui/billing";
 import "@matrix-os/ui/settings.css";
 import { ensureDesktopSettingsPages, INSTALLED_APPS_FLAG } from "./studio-settings-pages";
@@ -57,7 +56,6 @@ import { ensureDesktopSettingsCommands } from "./studio-commands";
 // Studio v2 (spec 2792 LC-11): pages for the shared frame; shown only when the flags are on.
 ensureDesktopSettingsPages();
 ensureDesktopUsageSegment();
-import DesktopVoiceSettings, { VoiceSettingsIcon, useVoiceSettingsVisible } from "../voice/DesktopVoiceSettings";
 ensureDesktopSettingsCommands();
 
 export type SettingsSectionId =
@@ -178,7 +176,6 @@ export function SettingsSidebar({
             {group}
           </span>
           {SECTIONS_BY_GROUP[group]?.filter((s) => (installsAvailable || s.id !== "installed-apps") && (viewsPluginsEnabled || (s.id !== "views-plugins" && s.id !== "connect-agent")) && (voiceVisible || s.id !== "voice")).map((s) => {
-            const active = s.id === section;
             const active = s.id === current;
             return (
               <button
