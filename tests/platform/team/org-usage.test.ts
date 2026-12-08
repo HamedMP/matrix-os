@@ -104,6 +104,19 @@ describe("org usage (spec 2789 A4, usage.orgRoi)", () => {
     expect(usage).toMatchObject({ month: "2026-12", totalCents: 0, requests: 0, activePeople: 0, people: [] });
   });
 
+  it("excludes quarantined members and their settled spend from org usage", async () => {
+    await use(theo, 1_250_000, "2026-12-02T10:00:00.000Z");
+    await use(ava, 300_000, "2026-12-03T10:00:00.000Z");
+    const call = await app();
+    await new PlatformOrganizationRepository(kysely).setMembershipQuarantine({ organizationId: org, actorId: theo, quarantined: true });
+
+    const response = await call(`/api/organizations/${org}/usage`);
+    expect(response.status).toBe(200);
+    const usage = OrgUsageSchema.parse(await response.json());
+    expect(usage).toMatchObject({ totalCents: 30, requests: 1, activePeople: 1, memberCount: 2 });
+    expect(usage.people).toEqual([{ actorId: ava, name: "Ava", spendCents: 30, requests: 1 }]);
+  });
+
   it("is for admins only, and validates the month", async () => {
     const call = await app();
     actor = theo;

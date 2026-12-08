@@ -21,12 +21,14 @@ export async function fleetPermissionSet(db: Kysely<FdeFleetDatabase>, input: {
   const [membership, engagement] = await Promise.all([
     db.selectFrom("organization_memberships").select("role")
       .where("organization_id", "=", input.organizationId).where("actor_id", "=", input.actorId).where("state", "=", "active")
+      .where("quarantined", "=", false)
       .executeTakeFirst(),
     db.selectFrom("organization_fde_engagements").select(["state", "readonly_until"])
       .where("organization_id", "=", input.organizationId).where("fde_actor_id", "=", input.actorId)
       .executeTakeFirst(),
   ]);
-  const role = membership?.role === "org:admin" ? "org:admin" : membership ? "org:member" : null;
+  if (!membership) throw new TeamOrgError("not_found", "Organization not found");
+  const role = membership.role === "org:admin" ? "org:admin" : "org:member";
   // Read-only access ends at readonly_until (spec R-47), whether or not the sweep has run yet.
   const lapsed = engagement?.state === "readonly" && engagement.readonly_until !== null
     && engagement.readonly_until.getTime() <= (input.now ?? new Date()).getTime();

@@ -15,6 +15,7 @@ export class FdeEngagements {
   static async recordJoin(trx: Kysely<FdeFleetDatabase> | Transaction<FdeFleetDatabase>, input: { organizationId: string; fdeActorId: string }): Promise<void> {
     const home = await trx.selectFrom("organization_memberships").select("organization_id")
       .where("actor_id", "=", input.fdeActorId).where("state", "=", "active").where("organization_id", "!=", input.organizationId)
+      .where("quarantined", "=", false)
       .orderBy(sql`CASE WHEN role = 'org:admin' THEN 0 ELSE 1 END`).orderBy("organization_id")
       .limit(1).executeTakeFirst();
     await trx.insertInto("organization_fde_engagements")
@@ -30,6 +31,11 @@ export class FdeEngagements {
       .leftJoin("organizations as h", "h.organization_id", "e.home_organization_id")
       .select(["e.organization_id", "e.state", "o.name", "h.name as home_name", "e.home_organization_id"])
       .where("e.fde_actor_id", "=", fdeActorId).where("e.state", "in", ["invited", "active", "readonly"]).where("o.lifecycle", "=", "active")
+      .where(({ not, exists, selectFrom }) => not(exists(
+        selectFrom("organization_memberships as m").select("m.actor_id")
+          .whereRef("m.organization_id", "=", "e.organization_id").whereRef("m.actor_id", "=", "e.fde_actor_id")
+          .where("m.quarantined", "=", true),
+      )))
       .orderBy("o.name").limit(100)
       .execute();
     // Org computers arrive with the org host and batch layers (B3, D3); until then the count is the true 0.

@@ -229,6 +229,18 @@ describe("per-customer payer (spec 2789 D5)", () => {
     expect((await read(call, fdeOnly)).pending).toBeNull();
   });
 
+  it("refuses a payer request when the only customer admin is quarantined", async () => {
+    const call = await app();
+    const { revision } = await read(call);
+    await new PlatformOrganizationRepository(db).setMembershipQuarantine({ organizationId: customer, actorId: rosa, quarantined: true });
+
+    const response = await call("POST", `/api/organizations/${customer}/payer`, { kind: "fde_org", revision });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "Invite a customer admin first" });
+    expect((await read(call)).pending).toBeNull();
+    expect(billing.setOrganizationPayer).not.toHaveBeenCalled();
+  });
+
   it("keeps the request decidable when billing fails, and answers unavailable when billing is not wired", async () => {
     billing.setOrganizationPayer.mockRejectedValueOnce(new Error("stripe 500"));
     const call = await app();

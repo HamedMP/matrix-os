@@ -257,13 +257,14 @@ const CLEARED_PENDING = {
 } as const;
 
 /**
- * A customer admin: an active `org:admin` who has never had an FDE engagement on the org (any state,
+ * A customer admin: an active, unquarantined `org:admin` who has never had an FDE engagement on the org (any state,
  * ended included), matching `fleetPermissionsFor`, which never lets a past or present FDE decide.
  */
 export async function hasCustomerAdmin(db: Kysely<FdeFleetDatabase>, organizationId: string): Promise<boolean> {
   const row = await db.selectFrom("organization_memberships as m")
     .select("m.actor_id")
     .where("m.organization_id", "=", organizationId).where("m.state", "=", "active").where("m.role", "=", "org:admin")
+    .where("m.quarantined", "=", false)
     .where(({ not, exists, selectFrom }) => not(exists(
       selectFrom("organization_fde_engagements as e").select("e.fde_actor_id")
         .whereRef("e.organization_id", "=", "m.organization_id").whereRef("e.fde_actor_id", "=", "m.actor_id"),

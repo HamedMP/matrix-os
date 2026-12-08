@@ -610,7 +610,7 @@ export class TeamJoin {
   }
 }
 
-/** An FDE invite starts the engagement in the same transaction as the join (spec 2789 D1). Safe to repeat. */
+/** Starts an FDE engagement inside the admitted join transaction, under the membership projection lock. */
 async function startFdeEngagement(trx: Kysely<TeamOrgDatabase>, invite: InviteRow, actorId: string) {
   if (invite.kind !== "fde") return;
   await FdeEngagements.recordJoin(trx as unknown as Kysely<FdeFleetDatabase>, { organizationId: invite.organization_id, fdeActorId: actorId });

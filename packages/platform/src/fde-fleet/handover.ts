@@ -290,10 +290,11 @@ export class FdeHandovers {
   }
 }
 
-/** Customer admins: active `org:admin` members who were never FDEs on the org (sorted, capped), as in `hasCustomerAdmin`. */
+/** Customer admins: active, unquarantined `org:admin` members who were never FDEs here, as in `hasCustomerAdmin`. */
 async function customerAdmins(db: Kysely<FdeFleetDatabase>, organizationId: string): Promise<string[]> {
   const rows = await db.selectFrom("organization_memberships as m").select("m.actor_id")
     .where("m.organization_id", "=", organizationId).where("m.state", "=", "active").where("m.role", "=", "org:admin")
+    .where("m.quarantined", "=", false)
     .where(({ not, exists, selectFrom }) => not(exists(
       selectFrom("organization_fde_engagements as e").select("e.fde_actor_id")
         .whereRef("e.organization_id", "=", "m.organization_id").whereRef("e.fde_actor_id", "=", "m.actor_id"),

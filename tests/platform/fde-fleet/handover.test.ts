@@ -175,6 +175,19 @@ describe("FDE handover (spec 2789 D6)", () => {
     expect((await engagementState()).state).toBe("active");
   });
 
+  it("omits a quarantined customer admin from handover candidates and rejects the transfer", async () => {
+    const { call } = await app();
+    await seedFleet();
+    await new PlatformOrganizationRepository(db).setMembershipQuarantine({ organizationId: customer, actorId: rosa, quarantined: true });
+
+    const preview = HandoverPreviewSchema.parse(await (await call("GET", `/api/organizations/${customer}/handover`)).json());
+    expect(preview).toMatchObject({ candidates: [], blockedReason: "Invite a customer admin first" });
+    const response = await call("POST", `/api/organizations/${customer}/handover`, input());
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({ error: "The new owner must be an admin of this organization" });
+    expect((await engagementState()).state).toBe("active");
+  });
+
   it("needs a fresh sign-in and the typed organization name", async () => {
     const { call } = await app();
     await seedFleet();

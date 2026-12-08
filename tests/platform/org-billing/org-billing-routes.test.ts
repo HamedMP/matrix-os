@@ -126,6 +126,16 @@ describe("org billing routes and webhook (WS-11 D7)", () => {
     expect(await composition.orgBillingWebhook!.match(unknownInvoice)).toBeNull();
   });
 
+  it("denies billing reads and Stripe setup to a quarantined org admin", async () => {
+    const { call } = await app();
+    await new PlatformOrganizationRepository(db).setMembershipQuarantine({ organizationId: customer, actorId: rosa, quarantined: true });
+
+    expect((await call("GET", `/api/organizations/${customer}/billing/account`)).status).toBe(404);
+    expect((await call("POST", `/api/organizations/${customer}/billing/setup`, {})).status).toBe(404);
+    expect(stripe.createOrganizationCustomer).not.toHaveBeenCalled();
+    expect(stripe.createOrganizationSetupSession).not.toHaveBeenCalled();
+  });
+
   it("refuses the payer approval until the paying org has a card, then applies it", async () => {
     const { call, completeSetup } = await app();
     actor = hamed;

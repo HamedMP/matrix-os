@@ -130,6 +130,41 @@ describe("FDE engagement (spec 2789 D1)", () => {
     expect(customers.customers).toEqual([{ organizationId: customer, organizationName: "Acme Studio", state: "active", homeOrganizationName: "finna.ai", homeOrganizationId: home, computerCount: 0 }]);
   });
 
+  it("uses only unquarantined memberships for FDE home and customer listings", async () => {
+    const call = await app();
+    const repository = new PlatformOrganizationRepository(db);
+    await repository.setMembershipQuarantine({ organizationId: home, actorId: hamed, quarantined: true });
+    expect((await call("POST", `/api/organizations/${customer}/invites`, { emailAddresses: ["hamed@finna.test"], role: "org:member", kind: "fde" })).status).toBe(201);
+    const code = sent.at(-1)!.split("/").pop()!;
+    actor = hamed;
+    expect((await (await call("POST", "/api/join/accept", { code })).json()).status).toBe("joined");
+    const list = async () => FdeCustomerListSchema.parse(await (await call("GET", "/api/fde/customers")).json()).customers;
+    expect(await list()).toEqual([{ organizationId: customer, organizationName: "Acme Studio", state: "active", computerCount: 0 }]);
+
+    await repository.setMembershipQuarantine({ organizationId: customer, actorId: hamed, quarantined: true });
+    expect(await list()).toEqual([]);
+  });
+
+  it("leaves an FDE invite pending when Clerk reports a quarantined membership", async () => {
+    const call = await app();
+    expect((await call("POST", `/api/organizations/${customer}/invites`, { emailAddresses: ["hamed@finna.test"], role: "org:member", kind: "fde" })).status).toBe(201);
+    const repository = new PlatformOrganizationRepository(db);
+    members[customer]!.push(hamed);
+    await projection.reconcile(customer);
+    await repository.setMembershipQuarantine({ organizationId: customer, actorId: hamed, quarantined: true });
+
+    await applyClerkOrganizationEvent(repository, {
+      eventId: "evt_quarantined_fde_join", type: "organizationMembership.created", occurredAt: new Date(2_000),
+      organization: { organizationId: customer, name: "Acme Studio", slug: "acme", aiSubmission: "members", sourceUpdatedAt: new Date(1_000) },
+      membership: { membershipId: membershipId(customer, hamed), actorId: hamed, role: "org:member", sourceUpdatedAt: new Date(2_000) },
+    }, { hook: teamOrg.membershipHook! });
+
+    expect(await db.selectFrom("organization_invites").select(["state", "use_count"]).execute()).toEqual([{ state: "pending", use_count: 0 }]);
+    expect(await db.selectFrom("organization_invite_redemptions").select("actor_id").execute()).toEqual([]);
+    actor = hamed;
+    expect((await (await call("POST", "/api/join/accept", { code: sent.at(-1)!.split("/").pop()! })).json()).status).toBe("pending");
+  });
+
   it("answers 503 for FDE invites and the customer list while fde_fleets is off", async () => {
     env = { MATRIX_FLAGS: "all,-fde_fleets" };
     const call = await app();

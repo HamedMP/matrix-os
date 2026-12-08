@@ -27,6 +27,7 @@ export async function readOrgUsage(db: Kysely<TeamOrgDatabase>, input: {
 }): Promise<OrgUsage> {
   const members = await db.selectFrom("organization_memberships").select("actor_id")
     .where("organization_id", "=", input.organizationId).where("state", "=", "active")
+    .where("quarantined", "=", false)
     .orderBy("actor_id").limit(MAX_MEMBERS).execute();
   const ids = members.map((row) => row.actor_id);
   const { start, end } = monthBounds(input.month);
