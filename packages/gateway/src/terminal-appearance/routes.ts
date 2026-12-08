@@ -55,8 +55,18 @@ export interface TerminalAppearanceRouteDeps {
   terminalOwnerIds: readonly string[];
   enabled?: () => boolean;
   rateLimiter?: RateLimiter;
-  /** Told after a write succeeds, so other clients refetch (spec T3). */
-  onChanged?(revision: number): void;
+  /**
+   * Tells the owner's connected clients that a write landed, so they refetch
+   * (spec T3). Required so production wiring cannot leave it out.
+   */
+  notifyOwner(ownerId: string, event: TerminalAppearanceChangedEvent): void;
+}
+
+/** Generic change event: the new revision and timestamp only, never the document. */
+export interface TerminalAppearanceChangedEvent {
+  type: "terminal-appearance:changed";
+  revision: number;
+  updatedAt: string;
 }
 
 export function createTerminalAppearanceRoutes(deps: TerminalAppearanceRouteDeps): Hono {
@@ -113,7 +123,13 @@ export function createTerminalAppearanceRoutes(deps: TerminalAppearanceRouteDeps
       // The row exists after a GET; a PATCH first creates it with the defaults.
       await deps.repository.get(principal.userId, deps.legacy);
       const document = await deps.repository.patch(principal.userId, request.data);
-      deps.onChanged?.(document.revision);
+      try {
+        deps.notifyOwner(principal.userId, {
+          type: "terminal-appearance:changed", revision: document.revision, updatedAt: document.updatedAt,
+        });
+      } catch (error: unknown) {
+        console.warn("[terminal-appearance] change notification failed:", error instanceof Error ? error.name : "UnknownError");
+      }
       return c.json(TerminalAppearanceDocumentSchema.parse(document));
     } catch (error: unknown) {
       if (error instanceof TerminalAppearanceConflictError) {

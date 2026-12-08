@@ -1671,6 +1671,7 @@ export async function createGateway(config: GatewayConfig) {
     app, homePath, terminalWorkspaceRuntime, terminalRuntimeOwnerIds, managedLaunch: terminalLaunchRuntime.admission, terminalAgentServices: terminalAgents,
     terminalWindowLayoutStore, shellPreferencesStore, chatRepository,
     canonicalChatExecutionRoots, gatewayCollaboration, herdrSessions, ownerKysely: kyselyInstance,
+    notifyOwner: broadcastToOwner,
   });
 
   herdrViewers = registerTerminalSockets({
