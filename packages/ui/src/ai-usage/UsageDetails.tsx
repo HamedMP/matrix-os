@@ -262,7 +262,7 @@ export function UsageModels({ summary }: { summary: UsageSummary }) {
                 <td>{number(row.input)}</td>
                 <td>{number(row.output)}</td>
                 <td>
-                  {number(row.cachedInput)} / {number(row.cacheWrite)}
+                  {number(row.cachedInput)} / {row.cacheWrite === undefined ? "Unavailable" : number(row.cacheWrite)}
                 </td>
                 <td>
                   {money(row.estimatedUsd)}
@@ -365,7 +365,9 @@ export function UsageSummaryCards({
           <em> / {days}</em>
         </strong>
         <small>
-          {number(summary.cachedInput + summary.cacheWrite)} cache tokens
+          {summary.cacheWrite === undefined
+            ? `${number(summary.cachedInput)} cache reads · writes unavailable`
+            : `${number(summary.cachedInput + summary.cacheWrite)} cache tokens`}
         </small>
       </article>
     </div>

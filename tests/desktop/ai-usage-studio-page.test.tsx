@@ -44,6 +44,22 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("Electron Studio AI usage", () => {
+  it("shows the shared cache-write total from a Claude history report", async () => {
+    const live = indexedUsage(false);
+    const reports = createHistoryReports(now.toISOString(), live.history.timeZone, now);
+    reports.push({
+      id: "claude-run", session: "claude", agent: "claude", model: "claude-opus-5", timestamp: now.toISOString(),
+      input: 2_000, cachedInput: 3_000, cacheWrite: 4_000, output: 1_000,
+    });
+    get.mockImplementation(async (path) => path.startsWith("/api/ai-usage")
+      ? { ...live, history: { ...live.history, reports: reports.finish() } }
+      : { version: 1, ownerId: "user_a", report: indexedUsage(false) });
+    const { default: AiUsageStudioPage } = await import("../../desktop/src/renderer/src/features/settings/sections/AiUsageStudioPage");
+    render(<AiUsageStudioPage />);
+    expect((await screen.findByText("Cache writes")).nextElementSibling?.textContent).toBe("4,000");
+    expect(screen.getByText("Processed tokens").nextElementSibling?.textContent).toBe("10,000");
+  });
+
   it("shows computer usage during a pending Mac sync and rereads the synced export", async () => {
     const transfer = Promise.withResolvers<typeof synced>();
     invoke.mockReturnValueOnce(transfer.promise);

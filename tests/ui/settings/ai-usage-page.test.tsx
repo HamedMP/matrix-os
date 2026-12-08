@@ -21,6 +21,18 @@ const snapshot = (events: ReturnType<typeof event>[]) => ({ version: 1 as const,
 const computers = [{ id: "primary", label: "This computer" }, { id: "build", label: "Build server" }];
 
 describe("AiUsagePage", () => {
+  it("shows cache writes as a separate category that reconciles to processed tokens", async () => {
+    const claude = { ...event("cache", "claude-opus-5", 2_000), cachedInput: 3_000, cacheWrite: 4_000 };
+    render(<AiUsagePage computers={[computers[0]!]} load={async () => snapshot([claude])} timeZone="UTC" />);
+    const cacheWrite = await screen.findByText("Cache writes");
+    const totals = cacheWrite.closest("dl");
+    const values = Array.from(totals?.querySelectorAll("dd") ?? [], (cell) => Number(cell.textContent?.replace(/\D/g, "")));
+    expect(cacheWrite.nextElementSibling?.textContent).toBe("4,000");
+    expect(values).toHaveLength(5);
+    expect(values[0]).toBe(10_000);
+    expect(values.slice(1).reduce((sum, value) => sum + value, 0)).toBe(values[0]);
+  });
+
   it("shows the empty card, never $0.00, before any run", async () => {
     render(<AiUsagePage computers={computers} load={async () => snapshot([])} timeZone="UTC" />);
     expect(await screen.findByText("No AI usage yet")).toBeTruthy();
@@ -118,6 +130,25 @@ describe("indexed history: today, sessions and partial spend", () => {
     summary: { ...days.reduce((sum, d) => ({ ...sum, tokens: sum.tokens + d.tokens, requests: sum.requests + d.requests, unpriced: sum.unpriced + d.unpriced }), { ...day("", 0) }), sessions: 3, activeDays: days.length, daily: days, models: [] },
   });
   const indexed = (days: ReturnType<typeof day>[]) => ({ version: 1 as const, events: [], issues: 0, history: { timeZone: "UTC", reports: [week(days)], coverage } });
+
+  it("marks the fleet cache-write total unavailable when a report omits it", async () => {
+    const report = week([day("2026-12-08", 4)]);
+    const { cacheWrite: _missing, ...summary } = report.summary;
+    const legacy = { ...indexed([]), history: {
+      ...indexed([]).history, reports: [{ ...report, id: "30", days: 30, summary }],
+    } };
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-08T12:00:00Z") });
+    try {
+      render(<AiUsagePage computers={computers} timeZone="UTC" load={async (computer) =>
+        computer.id === "primary" ? legacy as never : snapshot([{
+          ...event("known", "claude-opus-5", 1_000), timestamp: "2026-12-08T12:00:00Z", cacheWrite: 2_000,
+        }])} />);
+      expect((await screen.findByText("Cache writes")).nextElementSibling?.textContent).toBe("Unavailable");
+      expect(screen.getByText("Processed tokens").nextElementSibling?.textContent).toBe("8,000");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it.each(["1", "7", "30", "90"] as const)("marks an older indexed report stale and excludes it from range %s", async (range) => {
     const report = { ...week([day("2026-12-08", 4)]), id: range === "1" ? "7" : range, days: range === "1" ? 7 : Number(range) };

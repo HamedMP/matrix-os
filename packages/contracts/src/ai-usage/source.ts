@@ -26,7 +26,7 @@ const totalsSchema = z.object({
   tokens: sum,
   input: sum,
   cachedInput: sum,
-  cacheWrite: sum,
+  cacheWrite: sum.optional(),
   output: sum,
   requests: sum,
   estimatedUsd: sum.nullable(),
