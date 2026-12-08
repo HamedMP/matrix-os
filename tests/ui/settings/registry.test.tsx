@@ -83,6 +83,21 @@ describe("Settings registry", () => {
     expect(resolveSettingsSectionId("18.1")).toBe("voice");
     expect(resolveSettingsSectionId("billing")).toBe("billing");
   });
+
+  // Fault caught: the browser first-use prompt (Figma 84.8) and the rabbit
+  // profile link (84.10) landing on Browser without opening Agent access.
+  it("opens a deep link on its page and hands the page the tab it names", async () => {
+    expect(resolveSettingsSectionId("browser-agent-access")).toBe("browser");
+    registerSettingsPage(page("browser", {
+      label: "Browser",
+      load: async () => ({ tab }: { tab?: string }) => <p>browser tab {tab ?? "none"}</p>,
+    }));
+    const { unmount } = render(<SettingsFrame activeId="browser-agent-access" onNavigate={() => undefined} context={{}} />);
+    expect(await screen.findByText("browser tab agent-access")).toBeTruthy();
+    unmount();
+    render(<SettingsFrame activeId="browser" onNavigate={() => undefined} context={{}} />);
+    expect(await screen.findByText("browser tab none")).toBeTruthy();
+  });
 });
 
 describe("SettingsFrame", () => {
