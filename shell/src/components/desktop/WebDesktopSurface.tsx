@@ -49,7 +49,9 @@ import {
   type DesktopFolderAppRenderer,
   RenameDialog,
   buildAppMenuItems,
+  moveAppReferencesPatch,
   openContextMenuFromKeyboard,
+  renamedAppPath,
   type DesktopItemInfo,
   type DesktopMenuItem,
 } from "@matrix-os/ui/desktop";
@@ -75,8 +77,8 @@ interface WebDesktopSurfaceProps {
   desktopIcons?: DesktopIconPlacement[];
   onMoveDesktopIcon?: (path: string, x: number, y: number) => void;
   onRemoveDesktopIcon?: (path: string) => void;
-  /** Renames a user app on the gateway; resolves true once the server confirmed. */
-  onRenameDesktopApp?: (app: AppEntry, name: string) => Promise<boolean>;
+  /** Renames a user app; resolves with its (possibly new) slug once the server confirmed, else null. */
+  onRenameDesktopApp?: (app: AppEntry, name: string) => Promise<{ newSlug: string } | null>;
   /** D-10 New app: opens the agent with a "build me an app" prompt. */
   onCreateApp?: () => void;
 }
@@ -515,7 +517,15 @@ export function WebDesktopSurface({
         open={renaming !== null}
         currentName={renaming?.name ?? ""}
         onClose={() => setRenaming(null)}
-        onRename={(name) => renaming && onRenameDesktopApp ? onRenameDesktopApp(renaming, name) : Promise.resolve(false)}
+        onRename={async (name) => {
+          if (!renaming || !onRenameDesktopApp) return false;
+          const renamed = await onRenameDesktopApp(renaming, name);
+          if (!renamed) return false;
+          // The app's folder moved: its icon, pin and icon record follow, or the icon would vanish.
+          const to = renamedAppPath(renaming.path, renamed.newSlug);
+          if (to && to !== renaming.path) await extras.update((latest) => moveAppReferencesPatch(latest, renaming.path, to));
+          return true;
+        }}
       />
 
       {children ? <div className="pointer-events-auto absolute inset-0">{children}</div> : null}
