@@ -110,6 +110,25 @@ describe("HatchFlow (R.3–R.5c)", () => {
     await act(async () => { finish(); });
   });
 
+  it("saves typed input when Hatch closes inside the autosave debounce", async () => {
+    const server = draftServer();
+    const { unmount } = render(<HatchFlow client={server.client} onHatched={vi.fn()} onCancel={() => undefined} />);
+    await screen.findByRole("button", { name: "Next" });
+    await act(async () => { await Promise.resolve(); });
+    fireEvent.change(screen.getByLabelText("What is your rabbit for?"), { target: { value: "Watch the deploys" } });
+    unmount();
+    await act(async () => { await vi.runOnlyPendingTimersAsync(); });
+    expect(server.current().payload.purpose).toBe("Watch the deploys");
+  });
+
+  it("hatches the look the preview showed when none was chosen", async () => {
+    const { server } = await open();
+    fireEvent.change(screen.getByLabelText("What is your rabbit for?"), { target: { value: "Keep CI green" } });
+    for (let step = 0; step < 4; step += 1) fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Hatch" })); await vi.runOnlyPendingTimersAsync(); });
+    expect(server.current().payload.look).toBeTruthy();
+  });
+
   it("hatches, plays the egg, and Esc skips it", async () => {
     const { server, onHatched } = await open();
     fireEvent.change(screen.getByLabelText("What is your rabbit for?"), { target: { value: "Keep CI green" } });

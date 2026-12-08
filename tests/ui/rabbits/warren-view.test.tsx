@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WarrenSchema, type Warren } from "../../../packages/contracts/src/rabbits/index.js";
 import { WarrenView } from "../../../packages/ui/src/rabbits/warren/WarrenView.js";
@@ -59,5 +59,24 @@ describe("WarrenView (R.6)", () => {
     expect(addCard).toHaveBeenCalled();
     expect((screen.getByRole("textbox", { name: "Add a card" }) as HTMLInputElement).value).toBe("Ship the notes");
     expect(screen.getByText("The card didn't save.")).toBeTruthy();
+  });
+
+  it("sends a card once even when submitted twice, and puts a failed move back", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    let finish: () => void = () => undefined;
+    const addCard = vi.fn(() => new Promise((resolve) => { finish = () => resolve({}); }));
+    const moveCard = vi.fn(async () => { throw new Error("offline"); });
+    const get = vi.fn(async () => warren());
+    const client = { warrens: { get, addCard, moveCard } } as unknown as RabbitsClient;
+    render(<WarrenView client={client} warrenId="wrn_0123456789abcdef" rabbits={[]} onBack={() => undefined} />);
+    const input = await screen.findByRole("textbox", { name: "Add a card" });
+    fireEvent.change(input, { target: { value: "Ship the notes" } });
+    await act(async () => { fireEvent.submit(input.closest("form")!); fireEvent.submit(input.closest("form")!); });
+    expect(addCard).toHaveBeenCalledTimes(1);
+    await act(async () => { finish(); });
+    get.mockRejectedValue(new Error("offline"));
+    await chooseOption("Move Draft notes for 0.1.33", "Doing");
+    await act(async () => { await Promise.resolve(); });
+    expect(within(screen.getByRole("region", { name: "Up next" })).getByText("Draft notes for 0.1.33")).toBeTruthy();
   });
 });
