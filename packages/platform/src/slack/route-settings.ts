@@ -10,7 +10,7 @@ export interface SlackMessagingV2Database {
     kind: "mention" | "direct_message"; text_cipher: string; key_id: string; reason: "unlinked" | "at_cap"; expires_at: Date | string; created_at: Date | string };
   slack_installations: { app_id: string; team_id: string; organization_id: string; installed_by: string; state: "active" | "revoked"; updated_at: Date | string };
   slack_employee_links: { app_id: string; team_id: string; slack_user_id: string; actor_id: string; organization_id: string; created_at: Date | string };
-  slack_channel_routes: { app_id: string; team_id: string; channel_id: string; route: "org_agent" | "disabled"; who_can_ask: "members" | "group"; group_id: string | null;
+  slack_channel_routes: { app_id: string; team_id: string; channel_id: string; route: "org_agent" | "disabled" | "unbound"; who_can_ask: "members" | "group"; group_id: string | null;
     revision: number; updated_by: string; updated_at: Date | string };
   slack_channel_grants: { app_id: string; team_id: string; channel_id: string; grant_id: string; access: "read" | "write"; granted_by: string; created_at: Date | string };
   slack_channel_bindings: { app_id: string; team_id: string; channel_id: string; scope_id: string; approved_output: boolean };
@@ -97,15 +97,10 @@ export class SlackRouteSettingsRepository {
     return this.db.selectFrom("slack_channel_routes").selectAll().where("app_id", "=", appId).where("team_id", "=", teamId).where("channel_id", "=", channelId).executeTakeFirst() ?? null;
   }
 
-  /** R-X2: revision-checked in the write. `unbound` removes the row (only at its current revision). */
+  /** R-X2: revision-checked in the write. Every state, "unbound" included, is a row, so revisions never restart. */
   async setChannelRoute(appId: string, teamId: string, channelId: string, input: { route: "org_agent" | "disabled" | "unbound"; baseRevision: number }, actorId: string):
     Promise<"ok" | "conflict"> {
     const at = this.now();
-    if (input.route === "unbound") {
-      const removed = await this.db.deleteFrom("slack_channel_routes").where("app_id", "=", appId).where("team_id", "=", teamId).where("channel_id", "=", channelId)
-        .where("revision", "=", input.baseRevision).returning("channel_id").executeTakeFirst();
-      return removed || input.baseRevision === 0 ? "ok" : "conflict";
-    }
     const written = input.baseRevision === 0
       ? await this.db.insertInto("slack_channel_routes").values({ app_id: appId, team_id: teamId, channel_id: channelId, route: input.route, who_can_ask: "members",
         group_id: null, revision: 1, updated_by: actorId, updated_at: at }).onConflict((oc) => oc.columns(["app_id", "team_id", "channel_id"]).doNothing()).returning("revision").executeTakeFirst()
@@ -138,10 +133,23 @@ export class SlackRouteSettingsRepository {
       await trx.deleteFrom("slack_route_settings").where("app_id", "=", appId).where("team_id", "=", teamId).execute();
       await trx.deleteFrom("slack_channel_routes").where("app_id", "=", appId).where("team_id", "=", teamId).execute();
       await trx.deleteFrom("slack_channel_grants").where("app_id", "=", appId).where("team_id", "=", teamId).execute();
+      await sql`DELETE FROM slack_progress_messages WHERE app_id = ${appId} AND team_id = ${teamId}`.execute(trx);
+      await sql`DELETE FROM slack_interaction_prompts WHERE app_id = ${appId} AND team_id = ${teamId}`.execute(trx);
     });
   }
 
   async sweepNotices(): Promise<void> {
-    await this.db.deleteFrom("slack_route_notices").where("sent_at", "<=", new Date(this.now().getTime() - SLACK_NOTICE_WINDOW_MS)).execute();
+    const at = this.now();
+    await this.db.deleteFrom("slack_route_notices").where("sent_at", "<=", new Date(at.getTime() - SLACK_NOTICE_WINDOW_MS)).execute();
+    // Checklists and prompts are kept for 7 days (prompt clicks stop at 24 h), then removed.
+    const cutoff = new Date(at.getTime() - 7 * 86_400_000);
+    await sql`DELETE FROM slack_progress_messages WHERE created_at < ${cutoff}`.execute(this.db);
+    await sql`DELETE FROM slack_interaction_prompts WHERE created_at < ${cutoff}`.execute(this.db);
+  }
+
+  /** One workspace, looked up directly (never cut off by a global page). */
+  async activeInstallation(appId: string, teamId: string) {
+    return await this.db.selectFrom("slack_installations").select(["team_id", "organization_id", "installed_by", "state", "updated_at"])
+      .where("app_id", "=", appId).where("team_id", "=", teamId).where("state", "=", "active").executeTakeFirst() ?? null;
   }
 }

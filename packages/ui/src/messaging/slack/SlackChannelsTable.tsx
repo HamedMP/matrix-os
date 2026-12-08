@@ -15,8 +15,18 @@ const chip: CSSProperties = { display: "inline-flex", gap: 4, alignItems: "cente
 
 type Load = { state: "loading" } | { state: "error" } | { state: "ready"; rows: SlackChannelRouteRow[]; nextCursor: string | null; canEdit: boolean };
 
-function RouteCell({ row, canEdit, onChange }: { row: SlackChannelRouteRow; canEdit: boolean; onChange: (route: "org_agent" | "disabled" | "unbound") => void }) {
-  if (!canEdit || row.route === "project") return <span>{RUNS_ON[row.route]}</span>;
+function RouteCell({ row, canEdit, bound, onChange }: { row: SlackChannelRouteRow; canEdit: boolean; bound: boolean; onChange: (route: "org_agent" | "disabled" | "unbound") => void }) {
+  if (!canEdit) return <span>{RUNS_ON[row.route]}</span>;
+  // A project-bound channel can be turned off (and back on) without removing its project binding.
+  if (bound) {
+    return (
+      <select aria-label={`Runs on for #${row.name ?? row.channelId}`} value={row.route === "disabled" ? "disabled" : "unbound"}
+        onChange={(event) => onChange(event.target.value as "disabled" | "unbound")}>
+        <option value="unbound">{RUNS_ON.project}</option>
+        <option value="disabled">{RUNS_ON.disabled}</option>
+      </select>
+    );
+  }
   return (
     <select aria-label={`Runs on for #${row.name ?? row.channelId}`} value={row.route} onChange={(event) => onChange(event.target.value as "org_agent" | "disabled" | "unbound")}>
       <option value="org_agent">{RUNS_ON.org_agent}</option>
@@ -51,10 +61,13 @@ export function SlackChannelsTable({ client, teamId }: { client: MessagingClient
   const [load, setLoad] = useState<Load>({ state: "loading" });
   const [conflict, setConflict] = useState<{ channelId: string; route: "org_agent" | "disabled" | "unbound" } | null>(null);
   const [failed, setFailed] = useState(false);
+  // Channels the server reported as project-bound keep that binding while disabled.
+  const [projectBound, setProjectBound] = useState<ReadonlySet<string>>(new Set());
 
   const refresh = useCallback(async () => {
     try {
       const page = await client.slack.channels.list(teamId);
+      setProjectBound(new Set(page.channels.filter((row) => row.route === "project").map((row) => row.channelId)));
       setLoad({ state: "ready", rows: page.channels, nextCursor: page.nextCursor, canEdit: page.canEdit });
     } catch (error: unknown) {
       console.warn("[messaging] Slack channels unavailable", error instanceof Error ? error.name : "UnknownError");
@@ -67,6 +80,7 @@ export function SlackChannelsTable({ client, teamId }: { client: MessagingClient
     if (load.state !== "ready" || !load.nextCursor) return;
     try {
       const page = await client.slack.channels.list(teamId, load.nextCursor);
+      setProjectBound((current) => new Set([...current, ...page.channels.filter((row) => row.route === "project").map((row) => row.channelId)]));
       setLoad({ ...load, rows: [...load.rows, ...page.channels], nextCursor: page.nextCursor });
     } catch (error: unknown) {
       console.warn("[messaging] more Slack channels unavailable", error instanceof Error ? error.name : "UnknownError");
@@ -83,7 +97,7 @@ export function SlackChannelsTable({ client, teamId }: { client: MessagingClient
       const result = await client.slack.channels.setRoute(teamId, row.channelId, { route, baseRevision });
       if (result === "conflict") { setConflict({ channelId: row.channelId, route }); return; }
       setConflict(null);
-      patchRow(row.channelId, { revision: route === "unbound" ? 0 : baseRevision + 1 });
+      patchRow(row.channelId, { revision: baseRevision + 1, ...(route === "unbound" && projectBound.has(row.channelId) ? { route: "project" as const } : {}) });
     } catch (error: unknown) {
       console.warn("[messaging] Slack channel route save failed", error instanceof Error ? error.name : "UnknownError");
       setFailed(true);
@@ -91,9 +105,17 @@ export function SlackChannelsTable({ client, teamId }: { client: MessagingClient
   };
   const keepMine = async () => {
     if (!conflict) return;
-    const latest = await client.slack.channels.list(teamId);
-    const row = latest.channels.find((candidate) => candidate.channelId === conflict.channelId);
-    if (row) await changeRoute(row, conflict.route, row.revision);
+    // Follow pages (bounded) until the conflicted channel's latest revision is found.
+    let cursor: string | null = null;
+    for (let page = 0; page < 20; page++) {
+      const latest = await client.slack.channels.list(teamId, cursor);
+      const row = latest.channels.find((candidate) => candidate.channelId === conflict.channelId);
+      if (row) { await changeRoute(row, conflict.route, row.revision); return; }
+      if (!latest.nextCursor) break;
+      cursor = latest.nextCursor;
+    }
+    setConflict(null);
+    setFailed(true);
   };
   const grant = async (row: SlackChannelRouteRow, grantId: string, add: boolean) => {
     setFailed(false);
@@ -118,7 +140,8 @@ export function SlackChannelsTable({ client, teamId }: { client: MessagingClient
     );
   }
   // An empty table is its own state, never "All channels bound".
-  if (!load.rows.length) return <p style={{ fontSize: 13 }}>{SLACK_CHANNELS_EMPTY}</p>;
+  // Slack Connect channels are filtered per page, so an empty page can still have later pages.
+  if (!load.rows.length && !load.nextCursor) return <p style={{ fontSize: 13 }}>{SLACK_CHANNELS_EMPTY}</p>;
   return (
     <section aria-label="Slack channels">
       <p style={{ fontSize: 12, color: "var(--matrix-muted-fg, var(--muted-foreground))", margin: "0 0 12px" }}>
@@ -138,7 +161,7 @@ export function SlackChannelsTable({ client, teamId }: { client: MessagingClient
           {load.rows.map((row) => (
             <tr key={row.channelId} style={{ borderTop: "1px solid var(--matrix-border, var(--border))" }}>
               <td style={{ ...cell, fontWeight: 500 }}>{`# ${row.name ?? row.channelId}`}</td>
-              <td style={cell}><RouteCell row={row} canEdit={load.canEdit} onChange={(route) => void changeRoute(row, route)} /></td>
+              <td style={cell}><RouteCell row={row} canEdit={load.canEdit} bound={projectBound.has(row.channelId)} onChange={(route) => void changeRoute(row, route)} /></td>
               <td style={cell}><GrantsCell row={row} canEdit={load.canEdit} onAdd={(id) => void grant(row, id, true)} onRemove={(id) => void grant(row, id, false)} /></td>
               <td style={cell}>{row.route === "disabled" ? "—" : row.whoCanAsk === "group" ? "One group" : "Channel members"}</td>
             </tr>

@@ -51,10 +51,9 @@ export function createSlackSpendRoutes(options: SlackAppRouteOptions & { spend: 
     const months = spendMonths(now());
     if (!query.success || (query.data.month && !months.includes(query.data.month))) return fail(c, "invalid", 422);
     const month = query.data.month ?? spendMonth(now());
-    const page = await options.spend.list(found.orgId, month, query.data.cursor);
+    const page = await options.spend.list(found.orgId, month, query.data.cursor, 50, found.admin ? undefined : found.actorId);
     c.header("Cache-Control", "no-store");
-    return c.json({ month, months, rows: found.admin ? page.rows : page.rows.filter((row) => row.actorId === found.actorId),
-      nextCursor: found.admin ? page.nextCursor : null, policy: await options.spend.policy(found.orgId), canEdit: found.admin, checkedAt: now().toISOString() });
+    return c.json({ month, months, rows: page.rows, nextCursor: page.nextCursor, policy: await options.spend.policy(found.orgId), canEdit: found.admin, checkedAt: now().toISOString() });
   });
 
   app.put("/api/slack/workspaces/:teamId/spend/caps/:actorId", limit, async (c) => {

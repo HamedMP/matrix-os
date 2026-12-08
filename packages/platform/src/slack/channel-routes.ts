@@ -66,7 +66,7 @@ export function createSlackChannelRoutes(options: SlackAppRouteOptions & { route
       names.remember(found.teamId, channel.id, channel.name);
       const route = stored.routes.get(channel.id);
       return { channelId: channel.id, name: channel.name, isPrivate: channel.isPrivate,
-        route: route?.route === "disabled" ? "disabled" : stored.bound.has(channel.id) ? "project" : route?.route ?? "unbound",
+        route: route?.route === "disabled" ? "disabled" : stored.bound.has(channel.id) ? "project" : route?.route === "org_agent" ? "org_agent" : "unbound",
         whoCanAsk: route?.who_can_ask ?? "members", grants: stored.grants.get(channel.id) ?? [], revision: route?.revision ?? 0 };
     });
     c.header("Cache-Control", "no-store");

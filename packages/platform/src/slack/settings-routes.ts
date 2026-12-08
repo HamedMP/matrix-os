@@ -33,7 +33,7 @@ export function createSlackSettingsRoutes(options: SlackSettingsRouteOptions): H
   async function workspace(c: Context, actorId: string) {
     const params = SlackTeamParamSchema.safeParse(c.req.param());
     if (!params.success) return { error: fail(c, "invalid", 422) } as const;
-    const installation = (await options.routeSettings.activeInstallations(options.appId)).find((row) => row.team_id === params.data.teamId);
+    const installation = await options.routeSettings.activeInstallation(options.appId, params.data.teamId);
     // A workspace the caller cannot see is indistinguishable from one that is not installed.
     if (!installation || !await options.isCurrentMember({ actorId, organizationId: installation.organization_id })) return { error: fail(c, "forbidden", 403) } as const;
     // Slack messaging rolls out per organization: the same subject message routing uses. Off is 503, never 404.
