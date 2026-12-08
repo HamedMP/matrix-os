@@ -11,6 +11,8 @@ export interface BrainSettingsTable {
   owner_id: string;
   paused_at: Nullable<Date>;
   ask_route: Nullable<unknown>;
+  /** The highest event seq retention removed for this owner: older cursors must resync. */
+  events_swept_seq: Nullable<string>;
   revision: Generated<number>;
   updated_at: Generated<Date>;
 }
@@ -41,6 +43,8 @@ export interface BrainItemsTable {
   kind: string;
   title: string;
   body: string;
+  /** The full note text when it is longer than `body`; search reads `coalesce(search_text, body)`. */
+  search_text: Nullable<string>;
   path: Nullable<string>;
   permalink: Nullable<string>;
   computer_id: Nullable<string>;
