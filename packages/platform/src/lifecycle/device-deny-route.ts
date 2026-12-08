@@ -64,7 +64,9 @@ export function registerDeviceDenyRoute(app: Hono, deps: DeviceDenyRouteDeps): v
     if (!token) return c.json({ error: 'unauthorized' }, 401);
     const verified = await deps.clerkAuth.verify(token);
     if (!verified.authenticated || !verified.userId) return c.json({ error: 'unauthorized' }, 401);
-    if (!await lifecycleSwitchOpen(deps, verified.userId)) return c.json({ error: 'unavailable' }, 503);
+    // Same switch identity as the page that rendered Deny (it renders before
+    // sign-in), so a targeted rollout cannot show Deny and then refuse it.
+    if (!await lifecycleSwitchOpen(deps)) return c.json({ error: 'unavailable' }, 503);
 
     let form: Record<string, unknown>;
     try {
