@@ -87,7 +87,7 @@ export function createTeamInviteRoutes(options: OrgAccessDeps & {
     if (!groupId.success || !input) return teamJson(c, "Invalid request", 422);
     try {
       await requireOrgAdmin(options, context);
-      await options.groups.rename({ organizationId: context.organizationId, groupId: groupId.data, ...input });
+      await options.groups.rename({ organizationId: context.organizationId, groupId: groupId.data, ...input, actorId: context.actorId });
       return ok(c);
     } catch (error: unknown) {
       return mapTeamError(c, "group rename", error);
@@ -101,7 +101,7 @@ export function createTeamInviteRoutes(options: OrgAccessDeps & {
     if (!groupId.success) return teamJson(c, "Invalid request", 422);
     try {
       await requireOrgAdmin(options, context);
-      await options.groups.remove({ organizationId: context.organizationId, groupId: groupId.data });
+      await options.groups.remove({ organizationId: context.organizationId, groupId: groupId.data, actorId: context.actorId });
       return ok(c);
     } catch (error: unknown) {
       return mapTeamError(c, "group deletion", error);
@@ -131,7 +131,7 @@ export function createTeamInviteRoutes(options: OrgAccessDeps & {
     if (!groupId.success || !memberActorId.success) return teamJson(c, "Invalid request", 422);
     try {
       await requireOrgAdmin(options, context);
-      await options.groups.removeMember({ organizationId: context.organizationId, groupId: groupId.data, memberActorId: memberActorId.data });
+      await options.groups.removeMember({ organizationId: context.organizationId, groupId: groupId.data, memberActorId: memberActorId.data, actorId: context.actorId });
       return ok(c);
     } catch (error: unknown) {
       return mapTeamError(c, "group member removal", error);
@@ -189,7 +189,7 @@ export function createTeamInviteRoutes(options: OrgAccessDeps & {
     if (!inviteId.success) return teamJson(c, "Invalid request", 422);
     try {
       await requireOrgAdmin(options, context);
-      const result = await options.invites.revoke({ organizationId: context.organizationId, inviteId: inviteId.data });
+      const result = await options.invites.revoke({ organizationId: context.organizationId, inviteId: inviteId.data, actorId: context.actorId });
       noStore(c);
       return c.json({ ok: true, revision: result.revision });
     } catch (error: unknown) {
@@ -205,7 +205,7 @@ export function createTeamInviteRoutes(options: OrgAccessDeps & {
     if (!inviteId.success || !input) return teamJson(c, "Invalid request", 422);
     try {
       const access = await requireOrgAdmin(options, context);
-      const invite = await options.invites.undoRevoke({ organizationId: context.organizationId, organizationSlug: access.organizationSlug, inviteId: inviteId.data, revision: input.revision });
+      const invite = await options.invites.undoRevoke({ organizationId: context.organizationId, organizationSlug: access.organizationSlug, inviteId: inviteId.data, revision: input.revision, actorId: context.actorId });
       noStore(c);
       return c.json(OrganizationInviteSchema.parse(invite));
     } catch (error: unknown) {
