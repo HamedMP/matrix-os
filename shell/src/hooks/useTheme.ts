@@ -1,5 +1,6 @@
 "use client";
 
+import { toast } from "sonner";
 import { legacyThemeMode } from "@matrix-os/brand/themes/customization";
 import { RETIRED_THEME_IDS, deriveThemeVariant, getThemeVariant, isDataThemeId } from "@matrix-os/brand/themes";
 import { ThemeFileSchema, type ThemeFile } from "@matrix-os/contracts/theme-file";
@@ -24,6 +25,23 @@ export interface Theme {
   radius: string;
   /** The applied `file:`/`app:` theme's data, written by `themes.apply` (spec 2773 T4). */
   dataTheme?: ThemeFile;
+  /** Written by the gateway when the applied theme file disappeared and Matrix fell back (spec 2773 E7). */
+  notice?: { kind: "theme_missing"; at: string };
+}
+
+/** A fallback notice is news for 10 minutes; older ones are history, not a toast. */
+const THEME_NOTICE_FRESH_MS = 10 * 60 * 1000;
+const shownThemeNotices = new Set<string>();
+
+/** The toast text for a fresh, not yet shown fallback notice, or null. Marks it shown. */
+export function takeThemeNotice(theme: Theme, now: number = Date.now()): string | null {
+  const notice = theme.notice;
+  if (!notice || shownThemeNotices.has(notice.at)) return null;
+  const at = Date.parse(notice.at);
+  if (!Number.isFinite(at) || now - at > THEME_NOTICE_FRESH_MS || at - now > 60_000) return null;
+  if (shownThemeNotices.size >= 32) shownThemeNotices.clear();
+  shownThemeNotices.add(notice.at);
+  return "Your theme file is gone, so Matrix is showing.";
 }
 
 export const DEFAULT_THEME: Theme = buildWebTheme();
@@ -56,6 +74,8 @@ export function normalizeTheme(value: unknown, fallbackTheme: Theme = DEFAULT_TH
   return {
     ...(isRecord(value.appearance) ? { appearance: normalizeAppearance(value.appearance) } : {}),
     ...(() => { const parsed = ThemeFileSchema.safeParse(value.dataTheme); return parsed.success ? { dataTheme: parsed.data } : {}; })(),
+    ...(isRecord(value.notice) && value.notice.kind === "theme_missing" && typeof value.notice.at === "string" && value.notice.at.length <= 40
+      ? { notice: { kind: "theme_missing" as const, at: value.notice.at } } : {}),
     name: typeof value.name === "string" && value.name.trim() ? value.name : fallbackTheme.name,
     ...(value.mode === "light" || value.mode === "dark" ? { mode: value.mode } : {}),
     ...(value.style === "flat" ||
@@ -210,6 +230,11 @@ export function useThemeState(options: ShellCacheHookOptions = {}) {
 
     return () => controller.abort();
   }, [fallbackTheme, cacheKey, cacheScope, gatewayUrl]);
+
+  useEffect(() => {
+    const message = takeThemeNotice(theme);
+    if (message) toast(message);
+  }, [theme]);
 
   useEffect(() => {
     rememberTheme(gatewayUrl, theme);
