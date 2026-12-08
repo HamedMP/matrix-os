@@ -101,7 +101,7 @@ WS-9 owns the trusted Electron subscription transport change in `desktop/src/mai
 
 ### WS-11 Team, org, sharing (2789)
 
-`packages/contracts/src/{team-org,org-apps,fleet,organization-management}.ts` (`organization-billing.ts` deleted); `packages/platform/src/{organizations,team,org-apps,fde-fleet}/**`; `packages/gateway/src/collaboration/collaborative-app-*.ts`, `packages/gateway/src/{org-apps,connectors}/**`; `packages/client/src/{team,org-apps,fleet}/**`; `packages/ui/src/{team,org-apps,fleet,share,organization-management}/**`; `shell/src/app/join/[code]/page.tsx`, `shell/src/app/a/[appRef]/page.tsx`, `shell/src/components/organization/**` (deleted), `desktop/src/renderer/src/features/organization/**` (deleted); tests in 2789 plan. Also shepherds the ENG-623 fleet-admin stack (#3900–#3903, #3936) unchanged.
+`packages/contracts/src/{team-org,org-apps,fleet,organization-management}.ts` (`organization-billing.ts` deleted); `packages/platform/src/{organizations,team,org-apps,fde-fleet}/**`; `packages/gateway/src/collaboration/collaborative-app-*.ts`, `packages/gateway/src/{org-apps,connectors}/**`; `packages/client/src/{team,org-apps,fleet}/**`; `packages/ui/src/{team,org-apps,fleet,share,organization-management}/**`; `shell/src/app/join/[code]/page.tsx`, `shell/src/app/a/[appRef]/page.tsx`, `shell/src/components/organization/**` (deleted), `desktop/src/renderer/src/features/organization/**` (deleted); tests in 2789 plan. Also shepherds the ENG-623 fleet-admin stack (#3900–#3903, #3936) unchanged. WS-11 also owns the launcher copy in `packages/ui/src/collaboration/SharedAppDirectoryNotice.tsx` and its text expectations (D64).
 
 ### WS-12 Discover (2790)
 
