@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import { MessageSquare, Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import {
-  buildCurrentComputer, buildSessionTree, EmptyState, fleetHealth, FleetStatus, isTypingTarget, MatrixAgentButton, Rail, RightPanelHost, setActiveContext, ShellLayout,
+  buildCurrentComputer, buildSessionTree, computersToTree, useStudioComputers, EmptyState, fleetHealth, FleetStatus, isTypingTarget, MatrixAgentButton, Rail, RightPanelHost, setActiveContext, ShellLayout,
   ShortcutSheet, StatusBar, StudioSidebar, TabBar, Titlebar, ViewSwitcher, useStudioRootAttributes,
   type SidebarRow,
 } from "@matrix-os/ui/studio";
@@ -14,12 +14,30 @@ import { useRuntimeComputers } from "../../stores/runtime-computers";
 import { useShellSessions } from "../../stores/shell-sessions";
 import { useUi } from "../../stores/ui";
 import { useStudioShell } from "../../stores/studio/studio-shell";
+import { desktopComputersStore } from "../../stores/studio/computers";
 import { TabErrorBoundary, TabPane } from "../mission-control/TabContent";
 import { desktopTabViews } from "./desktop-tab-views";
 import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
 import { desktopStudioMaterial, useDesktopFlagLookup } from "./use-desktop-studio-flags";
 
 const REFRESH_MS = 30_000;
+
+/** R22: the list refreshes on mount, window focus and every 30 s while visible; refresh never flashes loading over shown data. */
+function useFleetRefresh() {
+  const authGeneration = useConnection((s) => s.authGeneration);
+  useEffect(() => {
+    desktopComputersStore.signOut();
+    const refresh = () => { void desktopComputersStore.refresh(); };
+    refresh();
+    const timer = setInterval(() => { if (document.visibilityState === "visible") refresh(); }, REFRESH_MS);
+    window.addEventListener("focus", refresh);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [authGeneration]);
+  return useStudioComputers(desktopComputersStore);
+}
 
 function useCurrentComputerData() {
   const api = useConnection((s) => s.api);
@@ -64,6 +82,7 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
   const hidden = useStudioTabsView((s) => s.hidden);
   const status = useConnection((s) => s.status);
   const data = useCurrentComputerData();
+  const fleet = useFleetRefresh();
   const [selection, setSelection] = useState<"all" | string>("all");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [search, setSearch] = useState("");
@@ -80,13 +99,13 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
   const computer = useMemo(() => buildCurrentComputer({
     id: computerId, label: data.label, kind: data.kind, connection, projects: data.projects, sessions: data.sessions, now: Date.now(),
   }), [computerId, data.label, data.kind, connection, data.projects, data.sessions]);
-  const computers = useMemo(() => [computer], [computer]);
+  const computers = useMemo(() => [computer, ...computersToTree(fleet, Date.now(), new Set([computerId]))], [computer, fleet, computerId]);
   const rows = useMemo(() => buildSessionTree({ computers, selection: selection === "all" ? "all" : selection, collapsed, filter: search }), [computers, selection, collapsed, search]);
   const visibleTabs = useMemo(() => visibleStudioTabs(tabs, hidden), [tabs, hidden]);
   const tabViews = useMemo(() => desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection }), [visibleTabs, data.label, data.kind, connection]);
   const activeProject = tabs.find((t) => t.id === activeTabId)?.projectSlug ?? null;
   useEffect(() => { setActiveContext({ computerId, projectId: activeProject, tabId: activeTabId }); }, [computerId, activeProject, activeTabId]);
-  const health = fleetHealth([{ id: computerId, label: data.label, connection }], status === "signed-in");
+  const health = fleetHealth(computers.map((c) => ({ id: c.id, label: c.label, connection: c.connection })), status === "signed-in");
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     {
