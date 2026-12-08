@@ -1,4 +1,6 @@
 import {
+  CreditStateSchema,
+  type CreditState,
   RuntimeGrowthStateSchema,
   type RuntimeGrowthState,
   MilestoneReportResponseSchema,
@@ -15,6 +17,8 @@ export interface GrowthPlatformClient {
   reportMilestone(report: MilestoneReport): Promise<MilestoneReportResponse>;
   /** The owner's plan and activation (81.4 eligibility). Optional for older fakes. */
   runtimeState?(): Promise<RuntimeGrowthState>;
+  /** 81.8 credit state. Optional for older fakes. */
+  creditState?(): Promise<CreditState>;
 }
 
 export class GrowthPlatformError extends Error {
@@ -55,7 +59,29 @@ export function createGrowthPlatformClient(input: { base: string; token: string;
       throw new GrowthPlatformError('invalid_response');
     }
   }
+  async function getJson(path: string): Promise<unknown> {
+    let response: Response;
+    try {
+      response = await doFetch(new URL(path, input.base), {
+        headers: { authorization: `Bearer ${input.token}`, accept: 'application/json' },
+        signal: AbortSignal.timeout(GROWTH_PLATFORM_TIMEOUT_MS),
+      });
+    } catch (error: unknown) {
+      void error;
+      throw new GrowthPlatformError('unavailable');
+    }
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new GrowthPlatformError(response.status >= 500 || response.status === 429 ? 'unavailable' : 'refused', response.status);
+    }
+    return readJson(response);
+  }
   return {
+    async creditState() {
+      const parsed = CreditStateSchema.safeParse(await getJson('credit'));
+      if (!parsed.success) throw new GrowthPlatformError('invalid_response');
+      return parsed.data;
+    },
     async runtimeState() {
       let response: Response;
       try {

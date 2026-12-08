@@ -95,6 +95,20 @@ export async function registerGrowth(options: RegisterGrowthOptions): Promise<Ga
     onError: (c) => c.json({ error: GROWTH_ERROR_MESSAGES.invalid_request, code: 'invalid_request' }, 400) });
   const ownerId = (c: Parameters<typeof requireRequestPrincipal>[0]) => requireRequestPrincipal(c).userId;
 
+  // 81.8 credit state (R-CR-5, R-CR-6): proxied from the platform, cached 5 s.
+  let credit: { at: number; body: unknown } | undefined;
+  options.app.get('/api/growth/credit-state', async (c) => {
+    if (!owner(c)) return c.json({ error: GROWTH_ERROR_MESSAGES.unauthorized, code: 'unauthorized' }, 401);
+    if (!platform?.creditState) return c.json(unavailable(), 503);
+    try {
+      if (!credit || Date.now() - credit.at > 5_000) credit = { at: Date.now(), body: await platform.creditState() };
+      return c.json(credit.body);
+    } catch (error: unknown) {
+      log(`[growth] credit state failed: ${error instanceof Error ? error.name : 'unknown'}`);
+      return c.json(unavailable(), 503);
+    }
+  });
+
   // 81.4 first-run card (R-FR-1..5).
   options.app.get('/api/growth/first-run', async (c) => {
     if (!owner(c)) return c.json({ error: GROWTH_ERROR_MESSAGES.unauthorized, code: 'unauthorized' }, 401);

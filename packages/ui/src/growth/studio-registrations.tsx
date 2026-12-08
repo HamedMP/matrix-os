@@ -4,6 +4,7 @@ import { useSyncExternalStore } from "react";
 import { registerShellBanner, registerStudioCommand } from "../studio/registry/index.js";
 import { ActivationCelebration } from "./ActivationCelebration.js";
 import { FirstAgentCard } from "./FirstAgentCard.js";
+import { CreditNotices } from "./CreditNotices.js";
 import { createGatewayGrowthClient } from "./growth-client.js";
 
 /**
@@ -34,6 +35,12 @@ function GrowthCelebrationBanner() {
   return <ActivationCelebration client={gatewayGrowth} />;
 }
 
+function GrowthCreditBanner() {
+  // Checkout, provider settings and Starter upgrade belong to WS-15; until their
+  // hosts pass actions, those rows are disabled with copy (81.8 error state).
+  return <CreditNotices client={gatewayGrowth} />;
+}
+
 function GrowthFirstAgentBanner() {
   const refreshKey = useSyncExternalStore(subscribeRefresh, () => firstRunRefresh, () => 0);
   return <FirstAgentCard client={gatewayGrowth} refreshKey={refreshKey} />;
@@ -48,6 +55,10 @@ export function registerGrowthStudioSurfaces(): () => void {
     registerShellBanner({
       id: "growth-first-agent", priority: 5, flag: "studio_v2_growth",
       useVisible: () => true, component: GrowthFirstAgentBanner,
+    }),
+    registerShellBanner({
+      id: "growth-credit", priority: 8, flag: "studio_v2_growth",
+      useVisible: () => true, component: GrowthCreditBanner,
     }),
     registerStudioCommand({
       id: "growth-start-agent", title: "Start an agent", group: "Agents", flag: "studio_v2_growth",

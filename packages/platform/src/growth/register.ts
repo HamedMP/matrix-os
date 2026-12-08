@@ -12,6 +12,7 @@ import { createCampaignOperatorRoutes } from './campaign-operator-routes.js';
 import { seedFigmaFreeAiPolicy } from './campaign-seed.js';
 import { createMilestoneRuntimeRoutes } from './milestone-runtime-routes.js';
 import { createRuntimeStateRoutes } from './runtime-state-routes.js';
+import { createCreditStateRoutes } from './credit-state.js';
 import { releaseExpiredHolds } from './holds-repository.js';
 import { paceInvites } from './invite-pacer.js';
 import { sendDueInvites } from './outbox-sender.js';
@@ -61,6 +62,7 @@ export function registerGrowthRoutes(app: Hono<any>, deps: RegisterGrowthDeps): 
       ...(deps.capture ? { capture: (event, distinctId, properties) => deps.capture!(event, properties, { distinctId }) } : {}),
     }));
     app.route('/', createRuntimeStateRoutes({ db: deps.db, platformSecret: deps.env.PLATFORM_SECRET, gates }));
+    app.route('/', createCreditStateRoutes({ db: deps.db, platformSecret: deps.env.PLATFORM_SECRET, gates }));
     app.route('/internal/ai-funded', createCampaignOperatorRoutes({ db: deps.db, operatorSecret: deps.env.PLATFORM_SECRET, gates }));
   }
   void gates.enabled('starterCampaigns', 'matrix-platform').then(async (on) => {

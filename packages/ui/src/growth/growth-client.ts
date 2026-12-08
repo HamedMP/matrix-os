@@ -6,6 +6,7 @@ import {
   MilestoneListSchema,
   FirstRunStateSchema,
   FirstRunStartResponseSchema,
+  CreditStateSchema,
   HoldViewSchema,
   MyWaitlistSchema,
   WaitlistEntrySchema,
@@ -19,6 +20,7 @@ import {
   type FirstRunHarness,
   type FirstRunStartResponse,
   type FirstRunState,
+  type CreditState,
   type MyWaitlist,
   type WaitlistEntry,
   type WaitlistJoinRequest,
@@ -56,6 +58,7 @@ export interface GatewayGrowthClient {
   dismissFirstRun(): Promise<void>;
   reopenFirstRun(): Promise<void>;
   startFirstRun(input: { harness: FirstRunHarness }): Promise<FirstRunStartResponse>;
+  getCreditState(): Promise<CreditState>;
 }
 
 export interface GrowthClientOptions {
@@ -85,7 +88,7 @@ export function createGatewayGrowthClient(options: GrowthClientOptions = {}): Ga
   return {
     getCelebration: client.getCelebration, acknowledgeCelebration: client.acknowledgeCelebration, listMilestones: client.listMilestones,
     getFirstRun: client.getFirstRun, dismissFirstRun: client.dismissFirstRun, reopenFirstRun: client.reopenFirstRun,
-    startFirstRun: client.startFirstRun,
+    startFirstRun: client.startFirstRun, getCreditState: client.getCreditState,
   };
 }
 
@@ -151,6 +154,9 @@ export function createGrowthClient(options: GrowthClientOptions = {}): GrowthCli
     },
     async listMilestones() {
       return parsed(await request("/api/growth/milestones"), MilestoneListSchema);
+    },
+    async getCreditState() {
+      return parsed(await request("/api/growth/credit-state"), CreditStateSchema);
     },
     async getFirstRun() {
       return parsed(await request("/api/growth/first-run"), FirstRunStateSchema);
