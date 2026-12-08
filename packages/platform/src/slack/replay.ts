@@ -29,7 +29,8 @@ export interface HeldSlackMessage { event: SlackInboundEvent; leaseToken: string
 export interface MessagingPayloadKey { id: string; key: Buffer }
 
 const MAX_PREVIOUS_KEYS = 4;
-const KEY_ID_PREFIX = "slack-k-";
+// A colon keeps generated IDs distinct from every valid legacy operator-assigned ID.
+const KEY_ID_PREFIX = "slack-k:";
 const replayKeyId = (key: Buffer) => KEY_ID_PREFIX + createHash("sha256").update("matrix-slack-replay-key-id\0").update(key).digest("hex").slice(0, 20);
 
 function decodeKey(value: string | undefined): Buffer | null {

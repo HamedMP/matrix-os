@@ -48,7 +48,7 @@ describe.skipIf(!url)("messaging v2 Slack races on PostgreSQL", () => {
     const fallback = Buffer.alloc(32, 7).toString("base64");
     const previous = Buffer.alloc(32, 8).toString("base64");
     const current = Buffer.alloc(32, 9).toString("base64");
-    const before = new SlackReplayStore(db, [{ id: "old-custom", key: Buffer.from(previous, "base64") }]);
+    const before = new SlackReplayStore(db, [{ id: "slack-k-" + "0".repeat(20), key: Buffer.from(previous, "base64") }]);
     const event = { appId: "A1", teamId: "T1", userId: "U1", channelId: "D1", kind: "direct_message" as const, text: "held before rotation", eventId: "EvOld", ts: "1.0" };
     await before.hold(event);
     const after = new SlackReplayStore(db, loadMessagingPayloadKeys({ MESSAGING_PAYLOAD_KEY: current, MESSAGING_PAYLOAD_KEY_PREVIOUS: previous }, fallback));
