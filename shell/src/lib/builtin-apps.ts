@@ -11,6 +11,7 @@ const BUILT_IN_APP_VALUES = [
   "__activity-monitor__",
   "__browser__",
   "__cloud-desktop__",
+  "__discover__",
 ] as const;
 
 const RETIRED_BUILT_IN_APP_PATHS = new Set(["__workspace__"]);
@@ -51,6 +52,7 @@ const BUILT_IN_APP_TITLES = new Map<string, string>([
   ["__file-browser__", "Files"],
   ["__chat__", "Chat"],
   ["__activity-monitor__", "Activity Monitor"],
+  ["__discover__", "Discover"],
 ]);
 
 export function normalizeBuiltInAppPath(path: string): string {
