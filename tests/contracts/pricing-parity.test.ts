@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { PLAN_PRESENTATIONS, FREE_PLAN_PRESENTATION } from "@matrix-os/contracts/lifecycle";
-import { MATRIX_HOSTED_BILLING_PLANS, MATRIX_STUDIO_V2_MACHINE_PROFILES, resolveMatrixMachineProfile } from "@matrix-os/contracts";
+import { MATRIX_HOSTED_BILLING_PLANS, MATRIX_LARGE_SHAPE_CONTACT, MATRIX_SOLD_PLAN_SLUGS, MATRIX_STUDIO_V2_MACHINE_PROFILES, resolveMatrixMachineProfile } from "@matrix-os/contracts";
 
 // Spec 2792 LC-3: in-app plan cards and the public pricing page must agree.
 // Fault caught: changing a price, RAM or agents estimate in one place only.
@@ -10,12 +10,17 @@ const site = JSON.parse(
   readFileSync(new URL("./fixtures/site-pricing.json", import.meta.url), "utf8"),
 ) as {
   plans: Array<{ slug: string; label: string; monthlyUsd: number; memoryGb: number; agents: string; alwaysOn: boolean }>;
+  largeShape: { memoryGb: number; contactOnly: boolean; headline: string };
   free: { monthlyUsd: number; sleepsAfterHours: number; hosting: string };
 };
 
 describe("pricing parity with the site", () => {
-  it("matches every paid plan's price, RAM, agents estimate and always-on promise", () => {
-    expect(site.plans.length).toBe(MATRIX_HOSTED_BILLING_PLANS.length);
+  it("sells the same plans as the site, and 64 GB only as contact us", () => {
+    expect(site.plans.map((plan) => plan.slug)).toEqual([...MATRIX_SOLD_PLAN_SLUGS]);
+    expect(site.largeShape).toEqual({ memoryGb: 64, contactOnly: true, headline: MATRIX_LARGE_SHAPE_CONTACT.headline });
+  });
+
+  it("matches every sold plan's price, RAM, agents estimate and always-on promise", () => {
     for (const sitePlan of site.plans) {
       const plan = MATRIX_HOSTED_BILLING_PLANS.find((candidate) => candidate.slug === sitePlan.slug);
       const presentation = PLAN_PRESENTATIONS[sitePlan.slug as keyof typeof PLAN_PRESENTATIONS];

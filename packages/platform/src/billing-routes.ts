@@ -221,6 +221,10 @@ export function createBillingRoutes(options: {
     attempt: NonNullable<Awaited<ReturnType<typeof getActiveCheckoutAttempt>>>,
     retryFailed = false,
   ) {
+    // An unpaid Max session from before 64 GB stopped being sold is never handed out again.
+    if (attempt.planSlug && LARGE_PLAN_SLUGS.has(attempt.planSlug) && !await largePlanSalesOpen(options.flags, clerkUserId)) {
+      return c.json({ error: 'plan_unavailable' }, 409);
+    }
     if (attempt.runtimeSlot !== 'primary') {
       if (!attempt.checkoutUrl) throw new Error('checkout_url_missing');
       return c.json({ url: attempt.checkoutUrl }, 200);
@@ -278,6 +282,9 @@ export function createBillingRoutes(options: {
       ? resolveServerType(loadRuntimeCatalog(env), selectedPlan.defaultCatalogSku, parsed.data.regionSlug)
         ?? undefined
       : undefined;
+    // A bare-metal plan (Studio v2 Builder) is never provisioned on Hetzner. Until the paid metal
+    // provisioner and its capacity check are wired here, nobody can pay for one: the buyer waits in line.
+    if (serverType === 'metal') return c.json({ error: 'builder_waitlist' }, 409);
     const developerToolsWereOmitted = typeof body === 'object'
       && body !== null
       && !Object.hasOwn(body, 'developerTools');
