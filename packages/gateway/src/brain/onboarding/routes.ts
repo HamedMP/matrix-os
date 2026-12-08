@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
 import {
-  BrainOnboardingAdvanceSchema, BrainOnboardingAnswerSchema, BrainOnboardingCompleteSchema, BrainOnboardingNotedUpdateSchema,
+  BrainOnboardingAdvanceSchema, BrainOnboardingAnswerSchema, BrainOnboardingCompleteSchema, BrainOnboardingLearnedConfirmSchema, BrainOnboardingNotedUpdateSchema,
   BrainSuggestionDecisionSchema,
 } from "@matrix-os/contracts/brain";
 import { BrainError, brainErrorResponse } from "../errors.js";
@@ -22,6 +22,8 @@ export interface BrainOnboardingRuntime {
 }
 
 const LIMIT = 16 * 1024;
+/** Up to 2,000 reviewed `{id, revision}` entries (about 70 bytes each). */
+const LEARNED_CONFIRM_LIMIT = 256 * 1024;
 const tooLarge = (c: Context) => c.json(brainErrorResponse("too_large").body, 413);
 
 /** Her onboarding (C1–C8), behind `brain_her`. Mounted inside the personal Brain router. */
@@ -54,24 +56,27 @@ export function createBrainOnboardingRoutes(runtime: () => BrainOnboardingRuntim
     return c.json({ session: await service().advance(owner(c), input.sessionId, input.baseRevision, input.stage) });
   });
   // C5 "Looks right": nothing is written before this; then the learned entities and the move to suggestions, then person notes.
-  app.post("/onboarding/learned/confirm", bodyLimit({ maxSize: 1024, onError: tooLarge }), async (c) => {
-    const input = BrainOnboardingCompleteSchema.parse(await c.req.json());
+  app.post("/onboarding/learned/confirm", bodyLimit({ maxSize: LEARNED_CONFIRM_LIMIT, onError: tooLarge }), async (c) => {
+    const input = BrainOnboardingLearnedConfirmSchema.parse(await c.req.json());
+    // One entry per id: the owner reviewed each candidate once.
+    const reviewed = [...new Map(input.reviewed.map((entry) => [entry.id, entry])).values()];
     // Learned entities belong to personal apps: with that flag off they stay candidates.
     const repository = runtime().entities;
     const learn = repository && (await flags.isEnabled("brain_personal_apps")) ? repository : null;
     // One transaction: the session move is claimed first (revision, stage `learned`, not expired),
-    // then every learned entity (with its app row) is confirmed; a stale, wrong-stage or failed
-    // attempt changes nothing and answers 409 or the failure, so it can simply be retried.
+    // then only the reviewed candidates, at the revisions the owner saw, are confirmed (each with
+    // its app row). A stale, wrong-stage or failed attempt changes nothing, so it can be retried.
     const { session, confirmed } = learn
       ? await learn.transaction(async (trx) => {
         const moved = await service().confirmLearned(owner(c), input.sessionId, input.baseRevision, trx);
-        return { session: moved, confirmed: await learn.confirmAllIn(trx, owner(c)) };
+        return { session: moved, confirmed: await learn.confirmReviewedIn(trx, owner(c), reviewed) };
       })
       : { session: await service().confirmLearned(owner(c), input.sessionId, input.baseRevision), confirmed: null };
     // After the commit: notes are files (not transactional) and create-only, so a retry never overwrites.
     const people = await writePersonNotes(runtime().vault, session.noted);
     if (learn && confirmed) await learn.afterConfirmed(owner(c), confirmed);
-    return c.json({ session, people, entities: confirmed?.counts ?? null });
+    // `unconfirmed`: reviewed entries left as they were (changed since, already decided, or gone).
+    return c.json({ session, people, entities: confirmed?.counts ?? null, unconfirmed: reviewed.length - (confirmed?.confirmed.length ?? 0) });
   });
   app.post("/onboarding/complete", bodyLimit({ maxSize: 1024, onError: tooLarge }), async (c) => {
     const input = BrainOnboardingCompleteSchema.parse(await c.req.json());

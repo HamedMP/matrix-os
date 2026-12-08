@@ -78,8 +78,15 @@ export type BrainEntity = z.infer<typeof BrainEntitySchema>;
 export const BrainEntityListQuerySchema = z.object({
   kind: BrainEntityKindSchema.optional(),
   status: BrainEntityStatusSchema.optional(),
+  /** Page size; the next page starts at `nextCursor` of the previous answer. */
+  limit: z.coerce.number().int().min(1).max(500).default(500),
+  cursor: z.string().min(1).max(600).optional(),
 });
-export const BrainEntityListSchema = z.object({ entities: z.array(BrainEntitySchema).max(500) });
+export const BrainEntityListSchema = z.object({
+  entities: z.array(BrainEntitySchema).max(500),
+  /** Opaque; null on the last page. */
+  nextCursor: z.string().max(600).nullable(),
+});
 
 export const BrainEntityDecisionSchema = z.object({ baseRevision: z.number().int().positive() });
 
