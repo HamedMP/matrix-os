@@ -1,0 +1,152 @@
+import { createHash } from 'node:crypto';
+import { sql } from 'kysely';
+import type { PlatformDB } from '../db.js';
+import { withAccountDeletionOwnerLock } from '../account-deletion/admission.js';
+
+/**
+ * Campaign claims (spec 2793 R-CR-1, R-CR-2; ENG-275), in the caller's
+ * transaction and in the program lock order (account-deletion owner lock →
+ * funded owner lock → campaign row):
+ *   1. both owner locks (re-entrant; the ledger grant takes them again),
+ *   2. an existing claim for (campaign, owner, reason) answers `already_claimed`,
+ *   3. the guarded counter update reserves the place: `state = 'active'`,
+ *      inside the window, under the claim cap and the budget. Zero rows means
+ *      refused and nothing was written,
+ *   4. the ledger grant,
+ *   5. the claim row; a concurrent winner makes it conflict, and the counter
+ *      reservation is given back in the same transaction.
+ * Nothing throws to signal a refusal, so it is safe inside an outer funding
+ * transaction without savepoints. The table CHECKs refuse over-granting even
+ * if a caller skips step 3.
+ *
+ * Ledger entry ids use the env campaign's scheme (`promotion:` +
+ * sha256(campaign \0 owner)), so the seeded env campaign row is idempotent with
+ * grants made before campaigns existed, and the owner-wide promotion handoff
+ * between runtimes keeps working.
+ */
+export interface CampaignGrantInput {
+  entryId: string;
+  identity: { ownerId: string; machineId: string; runtimeSlot: string };
+  kind: 'promotional_grant';
+  amountMicrousd: number;
+  sourceReference: string;
+  expiresAt: string | null;
+}
+
+/** `grantCreditInTransaction` from the funded metering repository. */
+export type CampaignLedgerGrant = (trx: PlatformDB, input: CampaignGrantInput, createdAt: string) => Promise<unknown>;
+
+export type CampaignClaimResult =
+  | { kind: 'claimed'; amountMicrousd: number; ledgerEntryId: string }
+  | { kind: 'already_claimed'; ledgerEntryId: string }
+  | { kind: 'exhausted' }
+  | { kind: 'inactive' }
+  | { kind: 'not_found' };
+
+export function campaignLedgerEntryId(campaignId: string, ownerId: string, reasonKey = ''): string {
+  const material = reasonKey ? `${campaignId}\0${ownerId}\0${reasonKey}` : `${campaignId}\0${ownerId}`;
+  return `promotion:${createHash('sha256').update(material).digest('hex')}`;
+}
+
+function creditExpiry(at: Date, ttlDays: number | null): string | null {
+  return ttlDays === null ? null : new Date(at.getTime() + ttlDays * 86_400_000).toISOString();
+}
+
+export async function claimCampaignInTransaction(
+  trx: PlatformDB,
+  input: {
+    campaignId: string;
+    identity: CampaignGrantInput['identity'];
+    reasonKey?: string;
+    at: Date;
+    grant: CampaignLedgerGrant;
+  },
+): Promise<CampaignClaimResult> {
+  const reasonKey = input.reasonKey ?? '';
+  const ownerId = input.identity.ownerId;
+  const ledgerEntryId = campaignLedgerEntryId(input.campaignId, ownerId, reasonKey);
+  const atIso = input.at.toISOString();
+  await withAccountDeletionOwnerLock(trx, ownerId, async () => undefined);
+  await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`funded-ai-owner:${ownerId}`}, 0))`.execute(trx.executor);
+  const existing = await trx.executor.selectFrom('ai_funded_promotion_claims').select('ledger_entry_id')
+    .where('campaign_id', '=', input.campaignId).where('clerk_user_id', '=', ownerId)
+    .where('reason_key', '=', reasonKey).executeTakeFirst();
+  if (existing) return { kind: 'already_claimed', ledgerEntryId: existing.ledger_entry_id };
+  const reserved = await trx.executor.updateTable('ai_funded_promotion_campaigns').set({
+    claimed_count: sql<number>`claimed_count + 1`,
+    claimed_microusd: sql<number>`claimed_microusd + amount_microusd`,
+  }).where('campaign_id', '=', input.campaignId)
+    .where('state', '=', 'active')
+    .where(sql<boolean>`valid_from <= ${atIso}::timestamptz`)
+    .where(sql<boolean>`(valid_until IS NULL OR valid_until > ${atIso}::timestamptz)`)
+    .where(sql<boolean>`claimed_count < max_claims`)
+    .where(sql<boolean>`claimed_microusd + amount_microusd <= budget_microusd`)
+    .returning(['amount_microusd', 'credit_ttl_days']).executeTakeFirst();
+  if (!reserved) {
+    const campaign = await trx.executor.selectFrom('ai_funded_promotion_campaigns').select(['state', 'valid_from', 'valid_until'])
+      .where('campaign_id', '=', input.campaignId).executeTakeFirst();
+    if (!campaign) return { kind: 'not_found' };
+    const open = campaign.state === 'active' && Date.parse(campaign.valid_from) <= input.at.getTime()
+      && (campaign.valid_until === null || Date.parse(campaign.valid_until) > input.at.getTime());
+    return { kind: open ? 'exhausted' : 'inactive' };
+  }
+  const amountMicrousd = Number(reserved.amount_microusd);
+  await input.grant(trx, {
+    entryId: ledgerEntryId, identity: input.identity, kind: 'promotional_grant', amountMicrousd,
+    sourceReference: input.campaignId, expiresAt: creditExpiry(input.at, reserved.credit_ttl_days),
+  }, atIso);
+  const inserted = await trx.executor.insertInto('ai_funded_promotion_claims').values({
+    campaign_id: input.campaignId, clerk_user_id: ownerId, reason_key: reasonKey, ledger_entry_id: ledgerEntryId,
+    amount_microusd: amountMicrousd, claimed_at: atIso,
+  }).onConflict((oc) => oc.doNothing())
+    .returning('ledger_entry_id').executeTakeFirst();
+  if (!inserted) {
+    // A concurrent claim won; the ledger grant above was an idempotent replay.
+    await trx.executor.updateTable('ai_funded_promotion_campaigns').set({
+      claimed_count: sql<number>`claimed_count - 1`,
+      claimed_microusd: sql<number>`claimed_microusd - ${amountMicrousd}`,
+    }).where('campaign_id', '=', input.campaignId).execute();
+    return { kind: 'already_claimed', ledgerEntryId };
+  }
+  return { kind: 'claimed', amountMicrousd, ledgerEntryId };
+}
+
+/** Standalone claim in its own transaction. */
+export async function claimCampaign(
+  db: PlatformDB,
+  input: Parameters<typeof claimCampaignInTransaction>[1],
+): Promise<CampaignClaimResult> {
+  return db.transaction((trx) => claimCampaignInTransaction(trx, input));
+}
+
+/**
+ * R-CR-3 backfill: counts grants the env campaign already made, read from the
+ * `promotion:` ledger entries whose source is that campaign, and records them
+ * as claims so the counters start true. Idempotent. Never grants anything.
+ */
+export async function backfillCampaignFromLedger(db: PlatformDB, campaignId: string): Promise<number> {
+  return db.transaction(async (trx) => {
+    const added = await sql<{ amount_microusd: string }>`
+      INSERT INTO ai_funded_promotion_claims (campaign_id, clerk_user_id, reason_key, ledger_entry_id, amount_microusd, claimed_at)
+      SELECT ${campaignId}, l.owner_id, '', l.entry_id, l.amount_microusd, l.created_at::timestamptz
+      FROM ai_funded_credit_ledger l
+      WHERE l.kind = 'promotional_grant' AND l.source_reference = ${campaignId} AND l.entry_id LIKE 'promotion:%'
+        AND l.owner_id ~ '^user_[A-Za-z0-9_-]{1,150}$'
+      ON CONFLICT DO NOTHING
+      RETURNING amount_microusd
+    `.execute(trx.executor);
+    if (added.rows.length === 0) return 0;
+    const total = added.rows.reduce((sum, row) => sum + Number(row.amount_microusd), 0);
+    // Budget and cap are raised to fit history, never refused: these grants already happened.
+    await sql`
+      UPDATE ai_funded_promotion_campaigns SET
+        claimed_count = claimed_count + ${added.rows.length},
+        claimed_microusd = claimed_microusd + ${total},
+        max_claims = GREATEST(max_claims, claimed_count + ${added.rows.length}),
+        budget_microusd = GREATEST(budget_microusd, claimed_microusd + ${total}),
+        revision = revision + 1
+      WHERE campaign_id = ${campaignId}
+    `.execute(trx.executor);
+    return added.rows.length;
+  });
+}

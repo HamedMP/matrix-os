@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { sql } from 'kysely';
 import type { PlatformDB } from '../db.js';
 import { AiFundedPolicyError } from '../ai-funded-policy-errors.js';
+import { claimFreeStarterIfConfigured } from '../growth/free-ai-policy.js';
 
 /**
  * Funded AI for free metal runtimes (spec 2691 D2, ENG-520 Task P7; ported
@@ -37,7 +38,7 @@ type Executor = PlatformDB['executor'];
 type Identity = { ownerId: string; machineId: string; runtimeSlot: string };
 export type FreeAllowanceGrant = (trx: PlatformDB, input: {
   entryId: string; identity: Identity; kind: 'promotional_grant'; amountMicrousd: number;
-  sourceReference: string; expiresAt: string;
+  sourceReference: string; expiresAt: string | null;
 }, createdAt: string) => Promise<unknown>;
 
 const ownerHash = (ownerId: string) => createHash('sha256').update(ownerId).digest('hex');
@@ -162,6 +163,10 @@ export async function grantFreeDailyAllowance(
   await replayStrandedAllowance(trx, identity, legacyMonthlyEntryId(identity.ownerId, at), at, grant);
   const entryId = freeAllowanceEntryId(identity.ownerId, at);
   if (await replayStrandedAllowance(trx, identity, entryId, at, grant)) return;
+  // Spec 2793 R-CR-4 (Q1, Figma): with a starter campaign configured, free
+  // owners get the one-time starter credit (capped per UTC day in admission)
+  // instead of a new daily allowance. Without one, today's allowance stands.
+  if (await claimFreeStarterIfConfigured(trx, { identity, at, grant })) return;
   const amountMicrousd = Math.min(FREE_DAILY_ALLOWANCE_MICROUSD,
     FREE_MONTHLY_ALLOWANCE_CAP_MICROUSD - await readMonthAllowanceUsage(trx.executor, identity.ownerId, at));
   if (amountMicrousd <= 0) return;
