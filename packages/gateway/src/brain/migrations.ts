@@ -185,6 +185,35 @@ export const BRAIN_MIGRATIONS: readonly BrainMigration[] = [
       )`.execute(trx);
     },
   },
+  {
+    id: "0008_full_text_search",
+    async up(trx) {
+      // Notes up to 1 MiB are accepted, so search covers all of it: `body` stays the 64 KiB preview,
+      // `search_text` holds the full text of longer notes, and the vector is rebuilt over either.
+      // One statement, keyed on the new column, so a repeated run never drops the rebuilt vector.
+      await sql`DO $$ BEGIN
+        IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+            WHERE table_schema = current_schema() AND table_name = 'brain_items' AND column_name = 'search_text') THEN
+          ALTER TABLE brain_items ADD COLUMN search_text text CHECK (octet_length(search_text) <= 1048576);
+          DROP INDEX IF EXISTS brain_items_search;
+          ALTER TABLE brain_items DROP COLUMN IF EXISTS search;
+          ALTER TABLE brain_items ADD COLUMN search tsvector GENERATED ALWAYS AS (
+            setweight(to_tsvector('english', coalesce(title, '')), 'A') ||
+            setweight(to_tsvector('english', coalesce(search_text, body, '')), 'B')
+          ) STORED;
+          CREATE INDEX brain_items_search ON brain_items USING gin (search) WHERE deleted_at IS NULL;
+        END IF;
+      END $$`.execute(trx);
+    },
+  },
+  {
+    id: "0009_events_swept_seq",
+    async up(trx) {
+      // The highest event seq retention removed for the owner. A cursor below it must resync, even
+      // when no event row is left to show the gap.
+      await sql`ALTER TABLE brain_settings ADD COLUMN IF NOT EXISTS events_swept_seq bigint CHECK (events_swept_seq >= 0)`.execute(trx);
+    },
+  },
 ];
 
 /**

@@ -1,14 +1,28 @@
 import { sql, type Kysely } from "kysely";
+import { BRAIN_NOTE_MAX_BYTES } from "@matrix-os/contracts/brain";
 import type { BrainDatabase } from "../database.js";
 import { BRAIN_INDEX_BODY_MAX_BYTES, noteNameFromPath, parseNote, truncateUtf8 } from "./markdown.js";
 
 const LINK_INSERT_CHUNK = 500;
+/** The most notes the index holds; the same number as the vault scan cap. */
+export const BRAIN_INDEX_MAX_NOTES = 50_000;
+
+/** Postgres `program_limit_exceeded`: the text has more distinct words than one tsvector holds. */
+function isSearchVectorTooLong(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "54000";
+}
 
 /** The `brain_items`/`brain_links` mirror of the vault. Files stay the source of truth; this is rebuildable. */
 export class VaultIndex {
   private sourceIdPromise: Promise<string> | null = null;
+  /** Live note count as last read, adjusted on admitted inserts; null means read it again. */
+  private knownCount: number | null = null;
+  private overLimit = false;
 
-  constructor(private readonly db: Kysely<BrainDatabase>, readonly ownerId: string, private readonly computerId: string | null = null) {}
+  constructor(
+    private readonly db: Kysely<BrainDatabase>, readonly ownerId: string, private readonly computerId: string | null = null,
+    private readonly maxNotes = BRAIN_INDEX_MAX_NOTES,
+  ) {}
 
   /** The owner's personal vault source row, created idempotently. */
   sourceId(): Promise<string> {
@@ -25,19 +39,70 @@ export class VaultIndex {
     return this.sourceIdPromise;
   }
 
+  /** True once a note was refused because the index is full; cleared when a full scan starts. */
+  get limitReached(): boolean {
+    return this.overLimit;
+  }
+
+  resetLimit(): void {
+    this.overLimit = false;
+  }
+
+  /**
+   * The admission-checked upsert every indexing path uses (save hooks, watcher, full scan). A note
+   * already in the index is always updated; a new one is refused once the index holds the cap, and
+   * the refusal is reported through `limitReached`.
+   */
+  async indexNote(path: string, content: string, contentHash: string, occurredAt: Date): Promise<"indexed" | "unchanged" | "over_limit"> {
+    const sourceId = await this.sourceId();
+    const live = await this.db.selectFrom("brain_items").select("id")
+      .where("source_id", "=", sourceId).where("external_id", "=", path).where("deleted_at", "is", null).executeTakeFirst();
+    if (!live) {
+      // The count is re-read only when unknown or at the cap, so a full scan does not count per file.
+      if (this.knownCount === null || this.knownCount >= this.maxNotes) this.knownCount = await this.liveCount();
+      if (this.knownCount >= this.maxNotes) {
+        this.overLimit = true;
+        return "over_limit";
+      }
+    }
+    const changed = await this.upsertNote(path, content, contentHash, occurredAt);
+    if (!live && changed && this.knownCount !== null) this.knownCount += 1;
+    return changed ? "indexed" : "unchanged";
+  }
+
   /** Upserts one note and replaces its outgoing links in one transaction. Returns false when nothing changed. */
   async upsertNote(path: string, content: string, contentHash: string, occurredAt: Date): Promise<boolean> {
     const sourceId = await this.sourceId();
     const parsed = parseNote(path, content);
+    const body = truncateUtf8(content, BRAIN_INDEX_BODY_MAX_BYTES);
+    // Search covers the whole note (up to the 1 MiB note cap). A note whose distinct words overflow
+    // one Postgres search vector is retried with half the text, down to the 64 KiB preview.
+    let budget = BRAIN_NOTE_MAX_BYTES;
+    for (;;) {
+      const searchText = body.length < content.length && budget > BRAIN_INDEX_BODY_MAX_BYTES ? truncateUtf8(content, budget) : null;
+      try {
+        return await this.writeNote(sourceId, path, parsed, body, searchText, contentHash, occurredAt);
+      } catch (error: unknown) {
+        if (searchText === null || !isSearchVectorTooLong(error)) throw error;
+        budget = Math.floor(budget / 2);
+      }
+    }
+  }
+
+  private writeNote(
+    sourceId: string, path: string, parsed: ReturnType<typeof parseNote>, body: string, searchText: string | null,
+    contentHash: string, occurredAt: Date,
+  ): Promise<boolean> {
     return this.db.transaction().execute(async (trx) => {
       const row = await trx.insertInto("brain_items")
         .values({
           source_id: sourceId, scope_id: this.ownerId, external_id: path, kind: "note", title: parsed.title,
-          body: truncateUtf8(content, BRAIN_INDEX_BODY_MAX_BYTES), path, permalink: null, computer_id: this.computerId,
+          body, search_text: searchText, path, permalink: null, computer_id: this.computerId,
           occurred_at: occurredAt, content_hash: contentHash,
         })
         .onConflict((oc) => oc.columns(["source_id", "external_id"]).doUpdateSet({
           title: (eb) => eb.ref("excluded.title"), body: (eb) => eb.ref("excluded.body"),
+          search_text: (eb) => eb.ref("excluded.search_text"),
           occurred_at: (eb) => eb.ref("excluded.occurred_at"), content_hash: (eb) => eb.ref("excluded.content_hash"),
           deleted_at: null, updated_at: sql`now()`,
         }).where(sql<boolean>`brain_items.content_hash IS DISTINCT FROM excluded.content_hash OR brain_items.deleted_at IS NOT NULL`))
@@ -55,14 +120,18 @@ export class VaultIndex {
     });
   }
 
-  async removeNote(path: string): Promise<void> {
+  /** Soft-deletes one note. Returns whether a live row was removed. */
+  async removeNote(path: string): Promise<boolean> {
     const sourceId = await this.sourceId();
-    await this.db.transaction().execute(async (trx) => {
+    const removed = await this.db.transaction().execute(async (trx) => {
       const row = await trx.updateTable("brain_items").set({ deleted_at: sql`now()` })
         .where("source_id", "=", sourceId).where("external_id", "=", path).where("deleted_at", "is", null)
         .returning("id").executeTakeFirst();
       if (row) await trx.deleteFrom("brain_links").where("from_item_id", "=", row.id).execute();
+      return Boolean(row);
     });
+    if (removed) this.knownCount = null;
+    return removed;
   }
 
   /** Soft-deletes many notes in batches of 1,000 per transaction (reconcile after files vanished). */
@@ -81,6 +150,7 @@ export class VaultIndex {
         return rows.length;
       });
     }
+    if (removed > 0) this.knownCount = null;
     return removed;
   }
 

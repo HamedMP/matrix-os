@@ -114,7 +114,13 @@ export class BrainGraphService {
     candidates.sort((a, b) => (a.id === focusId ? -1 : b.id === focusId ? 1 : b.linkCount - a.linkCount || a.path.localeCompare(b.path)));
     const nodes = candidates.slice(0, BRAIN_GRAPH_MAX_NODES);
     const included = new Set(nodes.map((node) => node.id));
-    const edges = allEdges.filter((edge) => included.has(edge.source) && included.has(edge.target)).slice(0, BRAIN_GRAPH_MAX_EDGES);
-    return { nodes, edges, hiddenCount: candidates.length - nodes.length, typeCounts, focus: query.focus ?? null, linksTruncated: linksTruncated || expansionTruncated };
+    // Counted before the response cap, so edges it drops are reported instead of silently missing.
+    const visible = allEdges.filter((edge) => included.has(edge.source) && included.has(edge.target));
+    const edges = visible.slice(0, BRAIN_GRAPH_MAX_EDGES);
+    const hiddenEdgeCount = visible.length - edges.length;
+    return {
+      nodes, edges, hiddenCount: candidates.length - nodes.length, typeCounts, focus: query.focus ?? null,
+      linksTruncated: linksTruncated || expansionTruncated || hiddenEdgeCount > 0, hiddenEdgeCount,
+    };
   }
 }
