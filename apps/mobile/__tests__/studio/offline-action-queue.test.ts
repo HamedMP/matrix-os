@@ -1,0 +1,63 @@
+import { OFFLINE_QUEUE_CAP, OFFLINE_QUEUE_TTL_MS, createOfflineActionQueue } from "../../lib/studio/offline-action-queue";
+
+function memoryStorage() {
+  const map = new Map<string, string>();
+  return { map, getItem: async (k: string) => map.get(k) ?? null, setItem: async (k: string, v: string) => { map.set(k, v); } };
+}
+
+let counter = 0;
+const newId = () => `00000000-0000-4000-8000-${String(++counter).padStart(12, "0")}`;
+
+describe("offline action queue (MB-S7)", () => {
+  it("refuses approvals, permissions, race picks and terminal input", async () => {
+    const queue = createOfflineActionQueue({ storage: memoryStorage(), ownerId: "u", newId });
+    for (const kind of ["approve", "deny", "allow", "race_pick", "terminal_send"]) {
+      await expect(queue.enqueue({ kind, computerId: "a:primary", sessionId: "s" })).resolves.toEqual({ ok: false, reason: "not_queueable" });
+    }
+    await expect(queue.list()).resolves.toEqual([]);
+  });
+
+  it("keeps at most 50 items", async () => {
+    const queue = createOfflineActionQueue({ storage: memoryStorage(), ownerId: "u", newId });
+    for (let i = 0; i < OFFLINE_QUEUE_CAP; i += 1) {
+      expect((await queue.enqueue({ kind: "archive", computerId: "a:primary", sessionId: `s${i}` })).ok).toBe(true);
+    }
+    await expect(queue.enqueue({ kind: "archive", computerId: "a:primary", sessionId: "over" })).resolves.toEqual({ ok: false, reason: "full" });
+  });
+
+  it("drops items older than 24 h", async () => {
+    let now = 0;
+    const storage = memoryStorage();
+    const queue = createOfflineActionQueue({ storage, ownerId: "u", newId, now: () => now });
+    await queue.enqueue({ kind: "pin", computerId: "a:primary", sessionId: "s", pinned: true });
+    now = OFFLINE_QUEUE_TTL_MS + 1;
+    await expect(queue.list()).resolves.toEqual([]);
+  });
+
+  it("replays in order with the original clientRequestId and stops at the first failure", async () => {
+    const storage = memoryStorage();
+    const queue = createOfflineActionQueue({ storage, ownerId: "u", newId });
+    const a = await queue.enqueue({ kind: "pin", computerId: "a:primary", sessionId: "1", pinned: true });
+    const b = await queue.enqueue({ kind: "rename", computerId: "a:primary", sessionId: "2", name: "new", baseRevision: 3 });
+    const c = await queue.enqueue({ kind: "archive", computerId: "a:primary", sessionId: "3" });
+    const seen: string[] = [];
+    const result = await queue.replay(async (entry) => {
+      seen.push(entry.clientRequestId);
+      if (entry.action.kind === "rename") throw new Error("network");
+    });
+    expect(result).toEqual({ sent: 1, remaining: 2 });
+    expect(seen).toEqual([a.ok && a.entry.clientRequestId, b.ok && b.entry.clientRequestId]);
+    // A new queue over the same storage resumes where replay stopped, with the same ids.
+    const resumed = createOfflineActionQueue({ storage, ownerId: "u", newId });
+    const replayed: string[] = [];
+    await resumed.replay(async (entry) => { replayed.push(entry.clientRequestId); });
+    expect(replayed).toEqual([b.ok && b.entry.clientRequestId, c.ok && c.entry.clientRequestId]);
+  });
+
+  it("starts empty from corrupt storage", async () => {
+    const storage = memoryStorage();
+    storage.map.set("matrix.studio.offline-queue.u", "{not json");
+    const queue = createOfflineActionQueue({ storage, ownerId: "u", newId });
+    await expect(queue.list()).resolves.toEqual([]);
+  });
+});

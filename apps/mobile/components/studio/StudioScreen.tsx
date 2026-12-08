@@ -1,19 +1,29 @@
 import { useAuth } from "@clerk/clerk-expo";
-import { useEffect, useState } from "react";
+import { useRouter } from "expo-router";
+import { useEffect, useMemo, useState } from "react";
 import { ScrollView, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 
 import { MBanner } from "@/components/m/Banner";
 import { MEmptyState } from "@/components/m/EmptyState";
+import { AddIcon } from "@/components/m/icons";
 import { MNavBar } from "@/components/m/NavBar";
+import { MToast } from "@/components/m/Toast";
 import { ComputerStrip } from "@/components/studio/ComputerStrip";
-import { ItemRowSkeletons } from "@/components/ui";
+import { NewSessionSheet, type NewSessionKind } from "@/components/studio/NewSessionSheet";
+import { Chip, ConfirmDialog, ItemRowSkeletons } from "@/components/ui";
+import { useMobileClient } from "@/lib/client";
 import { mTokens } from "@/lib/m-tokens";
-import { studioSubtitle } from "@/lib/studio/model";
+import { studioSubtitle, type StudioComputer, type StudioSession } from "@/lib/studio/model";
 import { useStudioSelection } from "@/lib/studio/selection";
+import { allSessions, filterCounts, filterLabel, groupSessions, type SessionFilter } from "@/lib/studio/sessions";
+import { sessionHref } from "@/lib/studio/session-routes";
+import { useSessionActions } from "@/lib/studio/use-session-actions";
 import type { StudioComputersState } from "@/lib/studio/use-studio-computers";
+import { twoWordShellSessionName } from "@/lib/shell-session-names";
+import { SessionList } from "@/components/studio/SessionList";
 
-/** Ticks once a minute so "as of" labels age without new data. */
+/** Ticks so "as of" labels age without new data. */
 function useMinuteClock(): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -34,77 +44,161 @@ function useDelayedFlag(on: boolean, delayMs: number): boolean {
   return on && shown;
 }
 
+const FILTERS: SessionFilter[] = ["all", "needs_you", "working", "done"];
+
 export interface StudioScreenProps {
   data: StudioComputersState;
 }
 
-/** M2 Studio (`3215:294`): the computer strip and, per computer, its state. */
+/** M2 Studio (`3215:294`, `3215:576`): computer strip, filters, and the sessions of every computer. */
 export function StudioScreen({ data }: StudioScreenProps) {
   const { userId } = useAuth();
+  const router = useRouter();
+  const client = useMobileClient();
   const [selection, select] = useStudioSelection(userId);
+  const [filter, setFilter] = useState<SessionFilter>("all");
+  const [pages, setPages] = useState<Record<string, number>>({});
+  const [refreshing, setRefreshing] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [startError, setStartError] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<{ session: StudioSession; value: string } | null>(null);
+  const actions = useSessionActions(userId);
   const now = useMinuteClock();
   const showSkeleton = useDelayedFlag(data.loading, mTokens.skeletonDelayMs);
-  const visible = selection === "all" ? data.computers : data.computers.filter((computer) => computer.id === selection);
+
+  const effectiveSelection = selection === "all" || data.computers.some((c) => c.id === selection) ? selection : "all";
+  const computersById = useMemo(() => Object.fromEntries(data.computers.map((c) => [c.id, c])) as Record<string, StudioComputer>, [data.computers]);
+  const counts = filterCounts(allSessions(data.states).filter((s) => effectiveSelection === "all" || s.computerId === effectiveSelection));
+  const sections = groupSessions({ computers: data.computers, states: data.states, selection: effectiveSelection, filter, prefs: actions.prefs, pages, connection: data.connection });
+
+  const refresh = async () => {
+    setRefreshing(true);
+    try {
+      await data.refresh();
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const start = async (kind: NewSessionKind, computerId: string) => {
+    if (kind === "chat") {
+      setSheetOpen(false);
+      router.push("/(drawer)" as never);
+      return;
+    }
+    if (kind === "agent") {
+      // swarm-stub: agents.spawn({ target: "tab" }) from WS-4; today's agent flow until it lands.
+      setSheetOpen(false);
+      router.push("/agents/new" as never);
+      return;
+    }
+    setStarting(true);
+    setStartError(null);
+    try {
+      const sessionId = await client.computer(computerId).terminals.create(twoWordShellSessionName());
+      setSheetOpen(false);
+      await data.refresh();
+      router.push(sessionHref(computerId, sessionId) as never);
+    } catch (error: unknown) {
+      console.warn("[studio] new terminal failed", error instanceof Error ? error.name : typeof error);
+      setStartError("Couldn't start a terminal. Try again.");
+    } finally {
+      setStarting(false);
+    }
+  };
+
+  const header = (
+    <View>
+      <MNavBar
+        title="Studio"
+        subtitle={data.loading ? undefined : studioSubtitle(data.totals)}
+        actions={[{ icon: AddIcon, label: "New session", onPress: () => setSheetOpen(true) }]}
+      />
+      {data.failed ? (
+        <View style={styles.inset}>
+          <MBanner testID="studio-error" tone="error" message="Couldn't load your computers." actionLabel="Retry" onAction={() => void data.refresh()} />
+        </View>
+      ) : null}
+      {data.computers.length > 0 ? (
+        <>
+          <ComputerStrip computers={data.computers} states={data.states} connection={data.connection} totals={data.totals} selection={effectiveSelection} onSelect={select} now={now} />
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters}>
+            {FILTERS.map((entry) => (
+              <Chip key={entry} testID={`studio-filter-${entry}`} label={filterLabel(entry, counts)} selected={filter === entry} onPress={() => setFilter(entry)} />
+            ))}
+          </ScrollView>
+        </>
+      ) : null}
+      {showSkeleton ? <View testID="studio-skeleton"><ItemRowSkeletons count={3} leadingSize={20} leadingShape="round" /></View> : null}
+    </View>
+  );
+
+  const empty = !data.loading && data.computers.length === 0 && !data.failed ? (
+    <MEmptyState
+      testID="studio-empty"
+      title="Add a computer"
+      description="Pair a Mac or start your free Matrix computer to run agents here."
+    />
+  ) : null;
 
   return (
     <View style={styles.screen}>
-      <ScrollView contentContainerStyle={styles.content}>
-        <MNavBar title="Studio" subtitle={data.loading ? undefined : studioSubtitle(data.totals)} />
-        {data.failed ? (
-          <View style={styles.inset}>
-            <MBanner
-              testID="studio-error"
-              tone="error"
-              message="Couldn't load your computers."
-              actionLabel="Retry"
-              onAction={() => void data.refresh()}
-            />
-          </View>
-        ) : null}
-        {data.loading ? (
-          showSkeleton ? <View testID="studio-skeleton"><ItemRowSkeletons count={3} leadingSize={20} leadingShape="round" /></View> : null
-        ) : data.computers.length === 0 && !data.failed ? (
-          <MEmptyState
-            testID="studio-empty"
-            title="Add a computer"
-            description="Pair a Mac or start your free Matrix computer to run agents here."
-          />
-        ) : (
-          <ComputerStrip
-            computers={data.computers}
-            states={data.states}
-            totals={data.totals}
-            selection={visible.length > 0 ? selection : "all"}
-            onSelect={select}
-            now={now}
-          />
-        )}
-        {visible.map((computer) => (data.states[computer.id]?.kind === "error" ? (
-          <View key={computer.id} style={styles.inset}>
-            <MBanner
-              testID={`studio-computer-error-${computer.id}`}
-              tone="error"
-              message={`Can't reach ${computer.label}.`}
-              actionLabel="Retry"
-              onAction={() => void data.refresh()}
-            />
-          </View>
-        ) : null))}
-      </ScrollView>
+      <SessionList
+        header={header}
+        sections={sections}
+        computersById={computersById}
+        prefs={actions.prefs}
+        renames={actions.renames}
+        showComputerInDetail={false}
+        refreshing={refreshing}
+        onRefresh={() => void refresh()}
+        onOpen={(session) => router.push(sessionHref(session.computerId, session.id) as never)}
+        onLongPress={(session) => setRenaming({ session, value: session.name })}
+        onPin={actions.togglePin}
+        onArchive={actions.archive}
+        onRename={(session) => setRenaming({ session, value: session.name })}
+        onRetry={() => void data.refresh()}
+        onShowMore={(key) => setPages((current) => ({ ...current, [key]: (current[key] ?? 1) + 1 }))}
+        onOpenComputer={(computerId) => select(computerId)}
+        empty={empty}
+      />
+      {actions.toast ? (
+        <MToast testID="studio-toast" message={actions.toast.message} tone={actions.toast.tone} onUndo={actions.toast.undo} />
+      ) : null}
+      <NewSessionSheet
+        visible={sheetOpen}
+        computers={data.computers}
+        defaultComputerId={effectiveSelection === "all" ? null : effectiveSelection}
+        busy={starting}
+        error={startError}
+        onClose={() => setSheetOpen(false)}
+        onStart={(kind, computerId) => void start(kind, computerId)}
+      />
+      <ConfirmDialog
+        visible={renaming !== null}
+        title="Rename"
+        message="Give this session a name you'll recognize."
+        confirmLabel="Rename"
+        dismissAccessibilityLabel="Cancel rename"
+        field={renaming ? {
+          accessibilityLabel: "Session name",
+          value: renaming.value,
+          maxLength: 120,
+          onChangeText: (value) => setRenaming((current) => (current ? { ...current, value } : current)),
+        } : undefined}
+        onCancel={() => setRenaming(null)}
+        onConfirm={() => {
+          if (renaming) void actions.rename(renaming.session, renaming.value);
+          setRenaming(null);
+        }}
+      />
     </View>
   );
 }
 
 const styles = StyleSheet.create((theme) => ({
-  screen: {
-    flex: 1,
-    backgroundColor: theme.v2.colors.background,
-  },
-  content: {
-    paddingBottom: theme.v2.space[24],
-  },
-  inset: {
-    paddingHorizontal: mTokens.margin,
-    paddingVertical: theme.v2.space[4],
-  },
+  screen: { flex: 1, backgroundColor: theme.v2.colors.background },
+  inset: { paddingHorizontal: mTokens.margin, paddingVertical: theme.v2.space[4] },
+  filters: { gap: theme.v2.space[8], paddingHorizontal: mTokens.margin, paddingBottom: theme.v2.space[8] },
 }));

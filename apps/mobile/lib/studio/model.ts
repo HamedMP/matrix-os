@@ -62,9 +62,14 @@ export function formatBadgeCount(count: number): string {
   return count > 99 ? "99+" : String(Math.floor(count));
 }
 
-export function computerCardStatus(computer: Pick<StudioComputer, "availability">, state: SummaryState): ComputerStatus {
-  if (computer.availability === "unavailable") return "offline";
-  if (computer.availability === "starting") return "reconnecting";
+export function computerCardStatus(
+  computer: Pick<StudioComputer, "availability">,
+  state: SummaryState,
+  view: "connected" | "reconnecting" | "offline" | "asleep" = "connected",
+): ComputerStatus {
+  if (view === "asleep") return "sleeping";
+  if (computer.availability === "unavailable" || view === "offline") return "offline";
+  if (computer.availability === "starting" || view === "reconnecting") return "reconnecting";
   if (state.kind === "error") return "reconnecting";
   if (state.kind === "ok" && state.summary.running > 0) return "working";
   return "online";
