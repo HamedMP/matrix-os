@@ -25,6 +25,8 @@ export const NON_GATEWAY_PATHS: Readonly<Record<string, string>> = Object.fromEn
   ]),
   ...group("Platform: computers, provisioning and previews", [
     "/api/auth/computers",
+    "/api/auth/owned-computers",
+    "/api/auth/owned-computers/:p",
     "/api/auth/provision-runtime",
     "/api/auth/runtime-selection",
     "/api/journey",
