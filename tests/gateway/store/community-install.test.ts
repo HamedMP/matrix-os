@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StoreError, StoreInstallJobSchema, StoreInstallPlanSchema, StoreInstalledPageSchema, storeSignaturePayload, type StoreInstallJob, type StoreListing, type StoreSignedArtifact } from "../../../packages/contracts/src/store/index.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import { createStorePlatformClient } from "../../../packages/gateway/src/store/platform-client.js";
@@ -12,7 +12,7 @@ import { AppManifestSchema } from "../../../packages/gateway/src/app-runtime/man
 import { registerStoreRoutes, type StoreRuntime } from "../../../packages/gateway/src/store/routes.js";
 import { verifySignedArtifact } from "../../../packages/gateway/src/store/artifact-verify.js";
 import { installCommunityApp, replaceWithTrash } from "../../../packages/gateway/src/store/community-installer.js";
-import { trashEmpty } from "../../../packages/gateway/src/trash.js";
+import { trashEmpty, trashList } from "../../../packages/gateway/src/trash.js";
 import { registerAppRuntimeRoutes } from "../../../packages/gateway/src/server/app-runtime-routes.js";
 import { isTrustedFirstPartyApp, readAppCapabilityAccess } from "../../../packages/gateway/src/app-capabilities/policy.js";
 
@@ -347,6 +347,38 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>Garden</html>");
     expect((await post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: true, version: "1.1.0" })).status).toBe(200);
     expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>v2</html>");
+  });
+
+  it("two updates of the same app in the same millisecond publish it once, with every file; the second is busy", async () => {
+    let live = signed(GOOD);
+    const app = build(() => live);
+    expect((await install(app)).state).toBe("installed");
+    live = { ...signed({ ...GOOD, "index.html": "<html>v2</html>", "dist/index.html": "<html>built v2</html>" }, {}, privateKey, "12121212-2222-4333-8444-555555555555"), version: "1.1.0" };
+    currentListing = { ...listing, version: "1.1.0" };
+    // The clock does not move: nothing that tells the two attempts apart may come from it.
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-08T12:00:00.000Z"));
+    let responses: Response[];
+    try { responses = await Promise.all([1, 2].map(() => post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: false }))); }
+    finally { clock.mockRestore(); }
+    const outcomes = await Promise.all(responses.map(async res => ({ status: res.status, body: await res.json() as unknown })));
+    expect(outcomes.sort((a, b) => a.status - b.status)).toEqual([{ status: 200, body: { version: "1.1.0" } }, { status: 429, body: { error: "busy" } }]);
+    // The published folder is the whole new version, and it matches its install record.
+    const garden = join(homePath, "apps/garden");
+    expect((await readdir(garden, { recursive: true })).sort()).toEqual(["dist", "dist/index.html", "index.html", "matrix.json"]);
+    expect(await readFile(join(garden, "index.html"), "utf8")).toBe("<html>v2</html>");
+    expect(await readFile(join(garden, "dist/index.html"), "utf8")).toBe("<html>built v2</html>");
+    expect(JSON.parse(await readFile(join(garden, "matrix.json"), "utf8")).version).toBe("1.1.0");
+    const record = JSON.parse(await readFile(join(homePath, "data/store-installs/garden.json"), "utf8")) as { version: string; files: Record<string, string> };
+    expect(record.version).toBe("1.1.0");
+    for (const [path, sha] of Object.entries(record.files)) expect(createHash("sha256").update(await readFile(join(garden, path))).digest("hex"), path).toBe(sha);
+    // One replacement happened: the previous version is in Trash once, and no staging is left.
+    expect((await trashList(homePath)).entries.filter(entry => entry.originalPath === "apps/garden")).toHaveLength(1);
+    expect(await readdir(join(homePath, "data/store-staging/installs"))).toEqual([]);
+    // The app is not stuck: the next release updates it.
+    live = { ...signed({ ...GOOD, "index.html": "<html>v3</html>" }, {}, privateKey, "13131313-2222-4333-8444-555555555555"), version: "1.2.0" };
+    currentListing = { ...listing, version: "1.2.0" };
+    expect((await post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: false })).status).toBe(200);
+    expect(await readFile(join(garden, "index.html"), "utf8")).toBe("<html>v3</html>");
   });
 
   it("installs a manifest the app runtime accepts, and refuses one it would skip (Greptile #4109)", async () => {
