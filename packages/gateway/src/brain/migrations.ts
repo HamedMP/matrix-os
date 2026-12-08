@@ -262,6 +262,21 @@ export const BRAIN_MIGRATIONS: readonly BrainMigration[] = [
     },
   },
   {
+    id: "0012_personal_source_forget",
+    async up(trx) {
+      await sql`ALTER TABLE brain_sources ADD COLUMN forget_previous_status text, ADD COLUMN forget_lease_until timestamptz`.execute(trx);
+      await sql`CREATE TABLE brain_source_artifacts (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        source_id uuid NOT NULL REFERENCES brain_sources(id) ON DELETE CASCADE,
+        kind text NOT NULL CHECK (kind IN ('app', 'note', 'reminder')),
+        ref text NOT NULL CHECK (length(ref) BETWEEN 1 AND 1024),
+        app text CHECK (app IN ('brain-people', 'brain-subscriptions')),
+        CHECK ((kind = 'app') = (app IS NOT NULL)),
+        UNIQUE NULLS NOT DISTINCT (source_id, kind, ref, app)
+      )`.execute(trx);
+    },
+  },
+  {
     id: "0012_positional_passages",
     async up(trx) {
       // Rebuild passages for notes that may have exceeded the vector's position budget.

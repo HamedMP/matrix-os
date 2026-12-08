@@ -35,3 +35,15 @@ export const BrainSourcesProgressSchema = z.strictObject({
   partial: z.boolean(),
 });
 export type BrainSourcesProgress = z.infer<typeof BrainSourcesProgressSchema>;
+
+const count = z.number().int().nonnegative();
+export const BrainForgetCountsSchema = z.strictObject({
+  items: count, people: count, subscriptions: count, dates: count, appRows: count, reminders: count, accessGrant: z.union([z.literal(0), z.literal(1)]),
+});
+export type BrainForgetCounts = z.infer<typeof BrainForgetCountsSchema>;
+export const BrainForgetPreviewSchema = z.strictObject({
+  revision: z.number().int().positive(), counts: BrainForgetCountsSchema, nothingLearned: z.boolean(),
+});
+export const BrainForgetPendingSchema = z.strictObject({
+  revision: z.number().int().positive(), undoUntil: z.iso.datetime(),
+});

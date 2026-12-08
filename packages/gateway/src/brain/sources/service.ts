@@ -7,10 +7,12 @@ import type { BrainDatabase, BrainSourcesTable } from "../database.js";
 import { BrainError } from "../errors.js";
 import type { BrainEventBus } from "../events.js";
 import type { BrainFeatureGate } from "../flags.js";
+import type { VaultService } from "../vault-service.js";
 import type { BrainSettingsService } from "../settings-service.js";
 import { BRAIN_GOOGLE_PURPOSE, googleCall, type BrainGoogleSourcesPort } from "./google.js";
 import { claimSourceJob, releaseSourceJob, SOURCE_PHASE_MS } from "./job-leases.js";
 import { runSource } from "./worker.js";
+import { BrainForgetWorker, forgetCounts } from "./forget.js";
 
 const POLL_MS = 500;
 const JOB_STATES = ["queued", "running"];
@@ -24,6 +26,7 @@ export interface BrainSourcesOptions {
   settings: BrainSettingsService;
   ingestKilled(): boolean;
   events: BrainEventBus;
+  vault: VaultService;
   now?: () => Date;
 }
 
@@ -33,6 +36,7 @@ export class BrainSourcesService {
   private reschedule = false;
   private closed = false;
   private readonly now: () => Date;
+  private readonly forget: BrainForgetWorker;
   private readonly lifetime = new AbortController();
   // One bounded slot per supported source kind. Cleared when the worker settles or on shutdown.
   private readonly workers = new Map<BrainSourceKind, { abort: AbortController; work: Promise<void> }>();
@@ -40,6 +44,8 @@ export class BrainSourcesService {
 
   constructor(readonly options: BrainSourcesOptions) {
     this.now = options.now ?? (() => new Date());
+    this.forget = new BrainForgetWorker({ ...options, now: this.now, publish: (kind) =>
+      this.publish(options.ownerId, BrainSourceKindSchema.parse(kind)) });
     this.unsubscribe = options.settings.onChange(async ({ paused }) => {
       if (paused) {
         this.interrupt();
@@ -59,7 +65,9 @@ export class BrainSourcesService {
   }
 
   start(): void {
-    if (this.closed || this.timer || !this.options.google) return;
+    if (this.closed) return;
+    this.forget.start();
+    if (this.timer || !this.options.google) return;
     this.timer = setInterval(() => this.wake(), POLL_MS);
     this.timer.unref();
     this.wake();
@@ -91,7 +99,7 @@ export class BrainSourcesService {
     clearInterval(this.timer);
     this.unsubscribe();
     this.interrupt();
-    await this.idle();
+    await Promise.all([this.idle(), this.forget.close()]);
   }
 
   private async schedule(): Promise<void> {
@@ -187,6 +195,34 @@ export class BrainSourcesService {
     }
     await this.publish(ownerId, kind);
     return this.status(ownerId, kind);
+  }
+
+  private async requireSource(ownerId: string, ref: BrainSourceRef): Promise<SourceRow> {
+    const row = await this.row(ownerId, ref);
+    if (!row) throw new BrainError("not_found");
+    return row;
+  }
+
+  async forgetPreview(ownerId: string, ref: BrainSourceRef) {
+    const row = await this.requireSource(ownerId, ref);
+    const counts = await forgetCounts(this.options.db, row);
+    const nothingLearned = counts.items + counts.people + counts.subscriptions + counts.dates + counts.appRows + counts.reminders === 0;
+    return { revision: row.revision, counts, nothingLearned };
+  }
+
+  async beginForget(ownerId: string, ref: BrainSourceRef, revision: number) {
+    const row = await this.requireSource(ownerId, ref);
+    const pending = await this.forget.begin(row, revision);
+    this.workers.get(BrainSourceKindSchema.parse(row.kind))?.abort.abort();
+    this.forget.wake();
+    return pending;
+  }
+
+  async undoForget(ownerId: string, ref: BrainSourceRef, revision: number): Promise<BrainSource> {
+    const row = await this.requireSource(ownerId, ref);
+    await this.forget.undo(row, revision);
+    this.wake();
+    return this.status(ownerId, ref);
   }
 
   async updateConsent(ownerId: string, ref: BrainSourceRef, revision: number, scopes: BrainSourceScopes, signal: AbortSignal): Promise<BrainSource> {
