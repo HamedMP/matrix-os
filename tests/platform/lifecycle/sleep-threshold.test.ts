@@ -81,11 +81,17 @@ describe('free computer idle threshold', () => {
     expect((await getUserMachine(db, idle))?.status).toBe('suspended');
   });
 
-  it('follows an explicit MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES', async () => {
+  it('follows an explicit MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES where the lifecycle capability is installed', async () => {
     const idle = await seedIdle(31 * MINUTE);
-    const { sleeper } = sleeperWith({ MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES: '30' });
+    const { sleeper } = sleeperWith({ MATRIX_FLAGS: 'studio_v2,studio_v2_lifecycle', MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES: '30' });
     await sleeper.sleepTick(NOW);
     expect((await getUserMachine(db, idle))?.status).toBe('suspended');
+  });
+
+  it("keeps today's 60 minutes, as today's Free screens promise, while the capability is off", () => {
+    expect(loadFreeTierIdleSleepMinutes({ MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES: '360' })).toBe(60);
+    expect(loadFreeTierIdleSleepMinutes({ MATRIX_FLAGS: 'all,-studio_v2_lifecycle', MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES: '360' })).toBe(60);
+    expect(loadFreeTierIdleSleepMinutes({ MATRIX_FLAGS: 'studio_v2,studio_v2_lifecycle', MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES: '360' })).toBe(360);
   });
 
   it('rejects a threshold outside 15-1440 minutes at startup', () => {
@@ -93,7 +99,7 @@ describe('free computer idle threshold', () => {
       expect(() => loadFreeTierIdleSleepMinutes({ MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES: bad })).toThrow(/15 to 1440/);
       expect(() => sleeperWith({ MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES: bad })).toThrow(/15 to 1440/);
     }
-    expect(loadFreeTierIdleSleepMinutes({ MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES: '15' })).toBe(15);
+    expect(loadFreeTierIdleSleepMinutes({ MATRIX_FLAGS: 'all', MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES: '15' })).toBe(15);
     expect(loadFreeTierIdleSleepMinutes(STUDIO)).toBe(360);
     expect(loadFreeTierIdleSleepMinutes({ MATRIX_FLAGS: 'all' })).toBe(60);
     expect(loadFreeTierIdleSleepMinutes({})).toBe(60);
