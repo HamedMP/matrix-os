@@ -1,6 +1,7 @@
 import { claimSlackCompanyPrompt } from "./slack-company-queue-support.js";
 import { CanonicalChatQueuedTurnSchema } from "@matrix-os/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import fc from "fast-check";
 import { createHash } from "node:crypto";
 import { CompanyBrainService } from "../../packages/gateway/src/company-brain/service.js";
 import { bootstrapCompanyBrainDatabase, type CompanyBrainDatabase } from "../../packages/gateway/src/company-brain/database.js";
@@ -575,6 +576,49 @@ describe("durable Slack company requests use canonical shared Chat admission", (
       expect(original.excerpt.startsWith(citation.excerpt)).toBe(true); expect(citation.excerpt.isWellFormed()).toBe(true);
     }
     expect((await db.selectFrom("slack_company_inbox").select("state").executeTakeFirstOrThrow()).state).toBe("accepted");
+  });
+
+
+  // Formal-verification counterpart (quality bar 9, spec 2795 models/slack-storage.als): over arbitrary
+  // mentions, threads, context failures and Brain approval, nothing fetched from the thread is persisted.
+  it("never persists fetched thread text on any ingest path (property)", async () => {
+    let run = 0;
+    await fc.assert(fc.asyncProperty(
+      fc.string({ minLength: 1, maxLength: 200 }).filter((text) => !text.includes("THREADTOKEN") && text.trim().length > 0),
+      fc.array(fc.string({ maxLength: 300 }), { minLength: 0, maxLength: 25 }),
+      fc.boolean(), fc.boolean(), fc.constantFrom("ok", "null", "throws") as fc.Arbitrary<"ok" | "null" | "throws">, fc.boolean(),
+      async (mention, threadTexts, approved, withPort, threadMode, partial) => {
+        run += 1;
+        const eventId = `EvProp${run}`;
+        const messages = threadTexts.map((text, index) => ({ ts: `1790765000.${String(index).padStart(6, "0")}`, text: `THREADTOKEN${run}x${index} ${text}`, user: "U999" }));
+        readThread.mockReset();
+        if (threadMode === "ok") readThread.mockResolvedValue({ messages, partial });
+        else if (threadMode === "null") readThread.mockResolvedValue(null);
+        else readThread.mockRejectedValue(new Error("thread unavailable"));
+        submit.mockClear(); brain.captureSlackMention.mockClear();
+        const local = new SlackEphemeralContext({ port: withPort ? { registerSource: () => () => undefined } : undefined, now: () => currentTime });
+        const propertyService = new SlackCompanyService({ ...options, ephemeral: local });
+        await propertyService.receive({ ...envelope, ...(approved ? { companyPublicationApproved: true as const } : {}),
+          event: { ...envelope.event, eventId, text: mention } });
+        await propertyService.drain();
+        const stored = await db.selectFrom("slack_company_inbox").select(["id", "request_text"]).where("payload_hash", "is not", null)
+          .execute();
+        const persisted = [
+          ...stored.map((row) => row.request_text ?? ""),
+          ...submit.mock.calls.map((call) => call[1].text as string),
+          ...brain.captureSlackMention.mock.calls.map((call) => call[3].text as string),
+        ].join("\n");
+        expect(persisted).not.toContain("THREADTOKEN");
+        expect(submit.mock.calls.length).toBe(1);
+        expect(submit.mock.calls[0][1].text.startsWith(mention.slice(0, 8000))).toBe(true);
+        if (approved) expect(brain.captureSlackMention.mock.calls[0]?.[3].text).toBe(mention);
+        // Non-vacuous: with the port and a readable thread, the run did get the thread in memory.
+        const row = stored.find((candidate) => candidate.request_text?.startsWith(mention.slice(0, 8000)));
+        const transient = row ? local.read(row.id) : null;
+        if (withPort && threadMode === "ok" && messages.length > 0) expect(transient).toContain(`THREADTOKEN${run}x0`);
+        if (!withPort) expect(transient).toBeNull();
+        await propertyService.close();
+      }), { numRuns: 30, seed: 2795 });
   });
 
 });
