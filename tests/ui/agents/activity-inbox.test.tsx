@@ -2,65 +2,14 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createAgentsClient, type AgentsSocket, type AgentsTransport } from "../../../packages/ui/src/agents/agents-client";
+import { createAgentsClient, type AgentsTransport } from "../../../packages/ui/src/agents/agents-client";
 import { createAgentsInboxStore, type AgentsInboxStore } from "../../../packages/ui/src/agents/inbox-store";
 import { ActivityInbox } from "../../../packages/ui/src/agents/ActivityInbox";
 import { AgentsPage } from "../../../packages/ui/src/agents/AgentsPage";
 import { createAgentOrchestrationServices, type AgentOrchestrationServices } from "../../../packages/gateway/src/agents/services";
-import { createAgentsRouteContext } from "../../../packages/gateway/src/agents/routes/context";
-import { createAgentsInboxRoutes } from "../../../packages/gateway/src/agents/routes/inbox";
 import { createAgentsTestDb, OWNER, terminalItem } from "../../gateway/agents/support";
-
-type Listener = (event: { data?: unknown }) => void;
-function fakeSocket(onClose: () => void = () => undefined) {
-  const listeners = new Map<string, Listener[]>();
-  const socket = {
-    readyState: 0,
-    send() {},
-    close() { socket.readyState = 3; onClose(); },
-    addEventListener(type: string, listener: Listener) { listeners.set(type, [...(listeners.get(type) ?? []), listener]); },
-    emit(type: string, event: { data?: unknown } = {}) { for (const listener of listeners.get(type) ?? []) listener(event); },
-  };
-  return socket;
-}
-
-/** A socket bridged to the real stream hub, in-process. */
-function hubSocket(services: AgentOrchestrationServices, url: string): AgentsSocket {
-  const cursorText = new URL(url).searchParams.get("after");
-  const socket = fakeSocket(() => { void handle.then((h) => h.close()); });
-  const handle = services.stream.subscribe(OWNER, cursorText === null ? null : Number(cursorText), {
-    send: (frame) => queueMicrotask(() => socket.emit("message", { data: JSON.stringify(frame) })),
-    close: () => socket.emit("close"),
-  });
-  queueMicrotask(() => { socket.readyState = 1; socket.emit("open"); });
-  return socket;
-}
-
-function gatewayTransport(services: AgentOrchestrationServices): AgentsTransport {
-  const app = new Hono();
-  app.route("/api/agents", createAgentsInboxRoutes(createAgentsRouteContext({
-    enabled: true, services: async () => services, getPrincipal: () => ({ userId: OWNER, source: "jwt" }), ownerIds: [OWNER],
-  })));
-  return {
-    request: (path, init) => Promise.resolve(app.request(path, init)),
-    socketUrl: (path) => `ws://gateway.test${path}`,
-    createSocket: (url) => hubSocket(services, url),
-  };
-}
-
-function downTransport(code: "network" | "teapot"): AgentsTransport {
-  return {
-    request: () => (code === "network" ? Promise.reject(new TypeError("fetch failed")) : Promise.resolve(new Response(JSON.stringify({ error: "kaboom: /home/matrix/secret" }), { status: 500 }))),
-    socketUrl: (path) => `ws://down.test${path}`,
-    createSocket: () => {
-      const socket = fakeSocket();
-      queueMicrotask(() => socket.emit("close"));
-      return socket;
-    },
-  };
-}
+import { downTransport, gatewayTransport } from "./support";
 
 describe("Activity inbox (real component, store, client and gateway routes)", () => {
   let fixture: Awaited<ReturnType<typeof createAgentsTestDb>>;

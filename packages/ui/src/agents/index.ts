@@ -1,9 +1,13 @@
 export { createAgentsClient, AgentsClientError, type AgentsClient, type AgentsTransport, type AgentsSocket } from "./agents-client.js";
 export { createAgentsInboxStore, type AgentsInboxStore, type AgentsInboxComputer, RECONNECTING_AFTER_MS, OFFLINE_AFTER_MS } from "./inbox-store.js";
 export * from "./inbox-model.js";
-export { ActivityInbox, type InboxOpenHandler } from "./ActivityInbox.js";
+export { ActivityInbox } from "./ActivityInbox.js";
+export { approvalFor, type InboxOpenHandler } from "./inbox-actions.js";
 export { AgentsPage } from "./AgentsPage.js";
 export { InboxEmpty } from "./InboxEmpty.js";
 export { InboxRow, InboxCard } from "./InboxRow.js";
 export { useAgentsInbox } from "./use-agents-inbox.js";
 export { createSharedAgentsInbox, useAgentsNeedsYou, type SharedAgentsInbox } from "./shared-inbox.js";
+export { ApprovalCard } from "./ApprovalCard.js";
+export { AgentToastCard } from "./AgentToastCard.js";
+export { useAgentToasts, AGENT_TOAST_AUTO_DISMISS_MS, type AgentToasts } from "./agent-toasts.js";

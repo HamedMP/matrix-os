@@ -69,6 +69,7 @@ import {
 } from "@/lib/terminal-launch";
 import { enqueueExistingProviderTerminal } from "@/lib/provider-terminal-session";
 import { TerminalAttentionNotifier } from "./terminal/TerminalAttentionNotifier";
+import { AgentNotificationHost } from "./agents/AgentNotificationHost";
 import { useOpenTerminalSession } from "./terminal/useOpenTerminalSession";
 import {
   OPEN_PROVIDER_SETTINGS_EVENT,
@@ -1349,6 +1350,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
           {desktopMode === "canvas" && <CanvasRenderer apps={apps} />}
 
           <TerminalAttentionNotifier />
+          <AgentNotificationHost />
 
           {vocalMounted && (
             <VocalPanel

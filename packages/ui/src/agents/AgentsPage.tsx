@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { inboxPill, isNeedsYou } from "@matrix-os/contracts/agents-orchestration";
 import { inboxRows, summarizeInbox, type InboxRowModel } from "./inbox-model.js";
 import type { AgentsInboxStore } from "./inbox-store.js";
 import { InboxEmpty } from "./InboxEmpty.js";
 import { InboxRow } from "./InboxRow.js";
 import { PILL_LABEL, PILL_STYLE, rowSubtitle } from "./inbox-presentation.js";
-import { UndoBar, useInboxActions, type InboxOpenHandler } from "./ActivityInbox.js";
+import { UndoBar } from "./ActivityInbox.js";
+import { approvalFor, useInboxActions, type InboxOpenHandler } from "./inbox-actions.js";
 import { useAgentsInbox, useNow } from "./use-agents-inbox.js";
 
 const muted: CSSProperties = { color: "var(--text-tertiary, var(--muted-foreground))" };
@@ -79,14 +80,14 @@ export function AgentsPage({ store, onOpen, device, computerCount = 1 }: {
           ? <p className="px-3 py-2 text-xs" style={muted}>{summary.unreachable.join(", ")} unreachable</p> : null}
       </div>
       <div className="min-h-0 overflow-y-auto p-4">
-        {selected ? <ItemPreview row={selected} onAction={(type) => { void actions.run(selected, type); }} /> : null}
+        {selected ? <ItemPreview key={selected.item.id} row={selected} approval={approvalFor(store, selected, device, true)} onAction={(type) => { void actions.run(selected, type); }} /> : null}
       </div>
     </div>
     <UndoBar pending={actions.pending} notice={actions.notice} onUndo={() => { void actions.undo(); }} />
   </section>;
 }
 
-function ItemPreview({ row, onAction }: { row: InboxRowModel; onAction(type: "open" | "dismiss" | "snooze"): void }) {
+function ItemPreview({ row, onAction, approval }: { row: InboxRowModel; onAction(type: "open" | "dismiss" | "snooze"): void; approval?: ReactNode }) {
   const pill = inboxPill(row.item.kind);
   const waiting = pill === "needs_you" || pill === "stalled";
   return <article aria-label={row.item.title} className="flex flex-col gap-3 rounded-xl border p-4" style={{ ...border, ...(waiting ? { borderColor: "#EA580C" } : {}) }}>
@@ -94,7 +95,8 @@ function ItemPreview({ row, onAction }: { row: InboxRowModel; onAction(type: "op
       <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{rowSubtitle(row.item, row.computerName)}</h2>
       <span className="rounded px-1.5 py-0.5 text-[11px] font-medium" style={PILL_STYLE[pill]}>{PILL_LABEL[pill]}</span>
     </div>
-    {row.item.preview ? <p className="whitespace-pre-wrap rounded-lg p-3 font-mono text-xs"
+    {approval ?? null}
+    {!approval && row.item.preview ? <p className="whitespace-pre-wrap rounded-lg p-3 font-mono text-xs"
       style={waiting ? { background: "rgba(234, 88, 12, 0.08)" } : { background: "var(--bg-sunken, var(--muted))" }}>{row.item.preview}</p> : null}
     <div className="flex flex-wrap gap-1.5">
       <button type="button" className="rounded-md px-2.5 py-1 text-xs font-medium" onClick={() => onAction("open")}

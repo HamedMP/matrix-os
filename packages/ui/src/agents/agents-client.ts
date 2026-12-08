@@ -5,10 +5,10 @@
  * parsed with the contract schemas, so a drifting gateway fails closed here.
  */
 import {
-  AgentsErrorCodeSchema, InboxActResponseSchema, InboxCountsSchema, InboxListResponseSchema,
+  AgentApprovalSchema, AgentsErrorCodeSchema, DecideApprovalResponseSchema, InboxActResponseSchema, InboxCountsSchema, InboxListResponseSchema,
   parseAgentsServerFrame,
   type ActivityInboxItem, type AgentsErrorCode, type AgentsServerFrame, type InboxActRequest, type InboxCounts,
-  type InboxFilter, type InboxListResponse,
+  type InboxFilter, type InboxListResponse, type AgentApproval, type DecideApprovalRequest, type DecideApprovalResponse,
 } from "@matrix-os/contracts/agents-orchestration";
 
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -30,7 +30,7 @@ export interface AgentsSocket {
 }
 
 export class AgentsClientError extends Error {
-  constructor(readonly code: AgentsErrorCode | "network" | "unknown", readonly status?: number) {
+  constructor(readonly code: AgentsErrorCode | "network" | "unknown", readonly status?: number, readonly approval?: AgentApproval) {
     super(code);
     this.name = "AgentsClientError";
   }
@@ -43,6 +43,10 @@ export interface AgentsClient {
     act(itemId: string, request: InboxActRequest): Promise<ActivityInboxItem>;
     markRead(input: { itemIds?: string[]; upToSeq?: number; device: string }): Promise<{ itemIds: string[] }>;
   };
+  approvals: {
+    get(approvalId: string): Promise<AgentApproval>;
+    decide(approvalId: string, request: DecideApprovalRequest): Promise<DecideApprovalResponse>;
+  };
   stream: {
     /** Opens `/ws/agents/stream`; returns a socket the caller owns. Frames are parsed and bounded. */
     open(input: { cursor: number | null; onFrame(frame: AgentsServerFrame): void; onOpen?(): void; onClose(): void }): { send(frame: { type: "ping" } | { type: "resume"; cursor: number }): void; close(): void };
@@ -51,9 +55,11 @@ export interface AgentsClient {
 
 async function errorFrom(response: Response): Promise<AgentsClientError> {
   try {
-    const body = (await response.json()) as { error?: unknown };
+    const body = (await response.json()) as { error?: unknown; approval?: unknown };
     const code = AgentsErrorCodeSchema.safeParse(body.error);
-    return new AgentsClientError(code.success ? code.data : "unknown", response.status);
+    // A stale approval carries the approval as it is now ("Already answered on …").
+    const approval = code.success && code.data === "stale_approval" ? AgentApprovalSchema.safeParse(body.approval) : null;
+    return new AgentsClientError(code.success ? code.data : "unknown", response.status, approval?.success ? approval.data : undefined);
   } catch (error: unknown) {
     if (error instanceof SyntaxError) return new AgentsClientError("unknown", response.status);
     throw error;
@@ -98,6 +104,16 @@ export function createAgentsClient(transport: AgentsTransport): AgentsClient {
       markRead(body) {
         return request("/api/agents/inbox/read", { method: "POST", body: JSON.stringify(body) },
           (value) => value as { itemIds: string[] });
+      },
+    },
+    approvals: {
+      get(approvalId) {
+        return request(`/api/agents/approvals/${encodeURIComponent(approvalId)}`, { method: "GET" },
+          (value) => AgentApprovalSchema.parse((value as { approval?: unknown }).approval));
+      },
+      decide(approvalId, body) {
+        return request(`/api/agents/approvals/${encodeURIComponent(approvalId)}/decision`, { method: "POST", body: JSON.stringify(body) },
+          (value) => DecideApprovalResponseSchema.parse(value));
       },
     },
     stream: {
