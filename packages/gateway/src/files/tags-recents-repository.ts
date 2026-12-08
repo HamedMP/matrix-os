@@ -8,6 +8,8 @@ import { FILE_RECENTS_LIMIT, FILE_TAGS_PER_OWNER, type FileTag, type FilesRecent
  * the caps hold under concurrent writers.
  */
 const TAG_PAGE = 500;
+/** Rows per INSERT when moved tags are written back (an owner has at most 10k). */
+const MOVE_INSERT_CHUNK = 500;
 
 export class FileTagsLimitError extends Error {
   constructor() {
@@ -21,6 +23,48 @@ function lockOwner(trx: Kysely<any>, table: string, ownerId: string) {
 }
 
 export function createFileTagsRecentsRepository(db: Kysely<any>) {
+  /**
+   * Tags and Recent files follow a set of renames that happened together (one
+   * rename, or a whole batch), in one transaction. The rows leave their old
+   * paths before any arrives at a new one, so a batch that swaps two names
+   * swaps their tags instead of merging them. Rows already at a destination
+   * belong to a file that is no longer there and give way.
+   */
+  async function movePaths(ownerId: string, moves: ReadonlyArray<{ from: string; to: string }>): Promise<void> {
+    if (moves.length === 0) return;
+    const sources = moves.map((move) => move.from);
+    const targets = moves.map((move) => move.to);
+    const moved = (path: string): string => {
+      const move = moves.find(({ from }) => path === from || path.startsWith(`${from}/`));
+      return move ? move.to + path.slice(move.from.length) : path;
+    };
+    /** `path` is one of `paths` or lies under one of them. */
+    const at = (paths: string[]) => sql`(path = ANY(${paths}::text[]) OR EXISTS (
+      SELECT 1 FROM unnest(${paths}::text[]) AS folder(prefix) WHERE left(path, length(folder.prefix) + 1) = folder.prefix || '/'))`;
+    await db.transaction().execute(async (trx) => {
+      await lockOwner(trx, "file_tags", ownerId);
+      await lockOwner(trx, "file_recents", ownerId);
+      const tags = await sql<{ path: string; tag: FileTag; created_at: Date | string }>`
+        DELETE FROM file_tags WHERE owner_id = ${ownerId} AND ${at(sources)} RETURNING path, tag, created_at`.execute(trx);
+      await sql`DELETE FROM file_tags WHERE owner_id = ${ownerId} AND ${at(targets)}`.execute(trx);
+      for (let start = 0; start < tags.rows.length; start += MOVE_INSERT_CHUNK) {
+        await trx.insertInto("file_tags")
+          .values(tags.rows.slice(start, start + MOVE_INSERT_CHUNK).map((row) => ({ owner_id: ownerId, path: moved(row.path), tag: row.tag, created_at: row.created_at })))
+          .onConflict((conflict) => conflict.doNothing())
+          .execute();
+      }
+      const recents = await sql<{ path: string; opened_at: Date | string }>`
+        DELETE FROM file_recents WHERE owner_id = ${ownerId} AND ${at(sources)} RETURNING path, opened_at`.execute(trx);
+      await sql`DELETE FROM file_recents WHERE owner_id = ${ownerId} AND ${at(targets)}`.execute(trx);
+      if (recents.rows.length > 0) {
+        await trx.insertInto("file_recents")
+          .values(recents.rows.map((row) => ({ owner_id: ownerId, path: moved(row.path), opened_at: row.opened_at })))
+          .onConflict((conflict) => conflict.doNothing())
+          .execute();
+      }
+    });
+  }
+
   return {
     async bootstrap(): Promise<void> {
       await sql`CREATE TABLE IF NOT EXISTS file_tags (
@@ -74,20 +118,9 @@ export function createFileTagsRecentsRepository(db: Kysely<any>) {
       return { tags: rows.rows.slice(0, TAG_PAGE), truncated: rows.rows.length > TAG_PAGE };
     },
 
-    /** Tags follow a rename or move: the path and everything under it. */
-    async moveTags(ownerId: string, from: string, to: string): Promise<void> {
-      await db.transaction().execute(async (trx) => {
-        await lockOwner(trx, "file_tags", ownerId);
-        await sql`UPDATE file_tags SET path = ${to} || substr(path, ${from.length + 1})
-          WHERE owner_id = ${ownerId} AND (path = ${from} OR left(path, ${from.length + 1}) = ${`${from}/`})`.execute(trx);
-        // Recent files follow the rename too (a stale row at the new path gives way first).
-        await lockOwner(trx, "file_recents", ownerId);
-        await sql`DELETE FROM file_recents WHERE owner_id = ${ownerId}
-          AND (path = ${to} OR left(path, ${to.length + 1}) = ${`${to}/`})`.execute(trx);
-        await sql`UPDATE file_recents SET path = ${to} || substr(path, ${from.length + 1})
-          WHERE owner_id = ${ownerId} AND (path = ${from} OR left(path, ${from.length + 1}) = ${`${from}/`})`.execute(trx);
-      });
-    },
+    /** Tags and Recent files follow a rename or move: the path and everything under it. */
+    moveTags: (ownerId: string, from: string, to: string): Promise<void> => movePaths(ownerId, [{ from, to }]),
+    movePaths,
 
     async recordOpen(ownerId: string, path: string): Promise<void> {
       await db.transaction().execute(async (trx) => {

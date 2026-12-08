@@ -58,6 +58,7 @@ import { ChatExecutionRootError, type ChatExecutionRootResolver } from "../chat/
 import { withProjectLock } from "../state-ops.js";
 import { isFsError, pinDirectory } from "../app-gallery/pinned-directory.js";
 import { createProjectAgentConfigFile } from "../project-agent-context.js";
+import { homeRelativePath, type FilesMovedListener } from "../files/files-moved.js";
 
 const ProjectConfigTouchSchema = z.strictObject({
   path: z.string().min(1).max(4096),
@@ -84,6 +85,11 @@ export interface FileRouteDeps {
   filePreviewService?: FilePreviewService;
   projectPathAdmission?: LegacyProjectPathAdmission;
   projectExecutionRoots?: ChatExecutionRootResolver | null;
+  /**
+   * Told after a rename committed on disk (home-relative paths), so tags and Recent
+   * files follow it. It must not throw; the rename has happened either way.
+   */
+  onMoved?: FilesMovedListener;
 }
 
 export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
@@ -147,6 +153,19 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
       }
       console.error("[file-routes] Project admission failed:", err instanceof Error ? err.name : "UnknownError");
       return c.json({ error: "File service unavailable" }, 503);
+    }
+  }
+
+  /** After a rename committed: path-keyed metadata follows. A failure here is logged and never fails the rename. */
+  async function reportMoved(c: Context, from: string, to: string): Promise<void> {
+    if (!deps.onMoved) return;
+    try {
+      const ownerId = deps.getPrincipal ? deps.getPrincipal(c).userId : deps.getOwnerId?.(c);
+      const move = { from: homeRelativePath(homePath, from), to: homeRelativePath(homePath, to) };
+      if (!ownerId || move.from === null || move.to === null) return;
+      await deps.onMoved(ownerId, [{ from: move.from, to: move.to }]);
+    } catch (error: unknown) {
+      console.warn("[file-routes] Tags and recents didn't follow a rename:", error instanceof Error ? error.name : "UnknownError");
     }
   }
 
@@ -310,6 +329,7 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
     const body = parsed.data;
     return withProjectFileAdmission(c, [body.from, body.to], async () => {
       const result = await fileRename(homePath, body.from, body.to);
+      if (result.ok) await reportMoved(c, body.from, body.to);
       return c.json(result, { status: toStatusCode(result.ok ? 200 : (result.status ?? 400)) });
     });
   });

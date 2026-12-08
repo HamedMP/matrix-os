@@ -29,7 +29,7 @@ describe("WS-9 B3 tags and recents in Files", () => {
     const repository = createFileTagsRecentsRepository(db);
     await repository.bootstrap();
     const app = new Hono();
-    registerFileRoutes(app, { homePath });
+    registerFileRoutes(app, { homePath, getOwnerId: () => "owner-1", onMoved: (ownerId, moves) => repository.movePaths(ownerId, moves) });
     registerFileTagsRecentsRoutes(app, { homePath, repository, ownerOf: () => "owner-1", enabled: () => true });
     computer = {
       id: "computer:main", name: "Main computer", kind: "cloud", status: "online",
@@ -69,8 +69,9 @@ describe("WS-9 B3 tags and recents in Files", () => {
   it("keeps a renamed file's tag dot once the folder reloads", async () => {
     await createFileTagsRecentsRepository(db).setTag("owner-1", "docs/plan.md", "red", true);
     const tags = computer.provider!.tags!;
-    // A slow tag move: the reload must wait for it, or the renamed row shows no dot.
-    computer = { ...computer, provider: { ...computer.provider!, tags: { ...tags, move: async (from, to) => { await new Promise((resolve) => setTimeout(resolve, 50)); return tags.move(from, to); } } } };
+    // The computer moves the tag as part of the rename: the window sends no second request that could fail on its own.
+    let clientMoves = 0;
+    computer = { ...computer, provider: { ...computer.provider!, tags: { ...tags, move: async () => { clientMoves += 1; throw new Error("the window must not move tags itself"); } } } };
     render(<FilesExplorer computers={[computer]} initialLocation={{ computerId: computer.id, path: "docs" }} />);
     await waitFor(() => expect(document.querySelector("[data-file-row='plan.md'] [data-file-tags='red']")).toBeTruthy());
     fireEvent.click(document.querySelector("[data-file-row='plan.md']")!);
@@ -80,6 +81,7 @@ describe("WS-9 B3 tags and recents in Files", () => {
     fireEvent.change(input, { target: { value: "roadmap.md" } });
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(document.querySelector("[data-file-row='roadmap.md'] [data-file-tags='red']")).toBeTruthy());
+    expect(clientMoves).toBe(0);
   });
 
   it("records opened files under Recent", async () => {

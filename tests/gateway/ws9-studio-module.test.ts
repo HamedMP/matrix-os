@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { Hono } from "hono";
 import { Kysely, PostgresAdapter, PostgresIntrospector, PostgresQueryCompiler } from "kysely";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { KyselyPGlite } from "kysely-pglite";
 import { startDesktopFilesStudio } from "../../packages/gateway/src/server/ws9-routes.js";
+import { createFileTagsRecentsRepository } from "../../packages/gateway/src/files/tags-recents-repository.js";
+import { notifyFilesMoved } from "../../packages/gateway/src/files/files-moved.js";
 
 // Detects: WS-9's Studio v2 module mounting routes before a fallible step, so a
 // storage failure would throw with live routes left behind (Hono cannot unmount).
@@ -42,6 +48,47 @@ describe("WS-9 Studio v2 module start order", () => {
     expect((await app.request("/api/ws9/flags")).status).toBe(200);
     expect((await app.request("/api/files/tags?tag=red")).status).toBe(404);
     await handle?.close();
+  });
+});
+
+// Detects: tags and Recent entries staying at the old path when a file is renamed
+// by anything other than the Files window (the rename API, a batch rename).
+describe("WS-9 tags and recents follow every gateway rename", () => {
+  it("listens for moves while the module runs, and a batch rename reports them", async () => {
+    const homePath = mkdtempSync(join(tmpdir(), "ws9-module-"));
+    const pglite = await KyselyPGlite.create();
+    const kysely = new Kysely<any>({ dialect: pglite.dialect });
+    try {
+      writeFileSync(join(homePath, "a.md"), "a");
+      const app = new Hono();
+      const handle = await startDesktopFilesStudio({
+        app,
+        upgradeWebSocket: () => async () => undefined,
+        requirePrincipal: () => ({ userId: "owner-1" }),
+        env: { MATRIX_FLAGS: "all" },
+        homePath,
+        kysely,
+        ownerId: undefined,
+        watcher: undefined,
+        osViewState: null,
+        broadcastToOwner: () => undefined,
+        ports: { provide: () => undefined, get: () => null, clear: () => undefined },
+      } as never);
+      const repository = createFileTagsRecentsRepository(kysely);
+      await repository.setTag("owner-1", "a.md", "red", true);
+      const renamed = await app.request("/api/files/jobs/batch-rename", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ folder: "", renames: [{ from: "a.md", to: "b.md" }] }) });
+      expect(renamed.status).toBe(200);
+      expect((await repository.filesWithTag("owner-1", "red")).tags.map((entry) => entry.path)).toEqual(["b.md"]);
+      // The file routes (mounted outside this module) reach the same listener.
+      await notifyFilesMoved("owner-1", [{ from: "b.md", to: "c.md" }]);
+      expect((await repository.filesWithTag("owner-1", "red")).tags.map((entry) => entry.path)).toEqual(["c.md"]);
+      await handle?.close();
+      await notifyFilesMoved("owner-1", [{ from: "c.md", to: "d.md" }]);
+      expect((await repository.filesWithTag("owner-1", "red")).tags.map((entry) => entry.path)).toEqual(["c.md"]);
+    } finally {
+      await kysely.destroy();
+      rmSync(homePath, { recursive: true, force: true });
+    }
   });
 });
 

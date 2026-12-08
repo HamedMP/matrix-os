@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Hono } from "hono";
@@ -8,6 +8,8 @@ import { KyselyPGlite } from "kysely-pglite";
 import { FilesRecentsResponseSchema, FilesTagsResponseSchema } from "@matrix-os/contracts";
 import { createFileTagsRecentsRepository, FileTagsLimitError } from "../../packages/gateway/src/files/tags-recents-repository.js";
 import { registerFileTagsRecentsRoutes } from "../../packages/gateway/src/files/tags-recents-routes.js";
+import { notifyFilesMoved, setFilesMovedListener } from "../../packages/gateway/src/files/files-moved.js";
+import { registerFileRoutes } from "../../packages/gateway/src/server/file-routes.js";
 
 describe("WS-9 B3 file tags and recents", () => {
   let pglite: InstanceType<typeof KyselyPGlite>;
@@ -76,6 +78,59 @@ describe("WS-9 B3 file tags and recents", () => {
     await repository.moveTags("owner-1", "notes", "archive");
     const paths = (await repository.recents("owner-1")).recents.map((entry) => entry.path).sort();
     expect(paths).toEqual(["archive/a.md", "archive/sub/b.md"]);
+  });
+
+  it("moves tags and Recent entries for a whole batch at once, swaps included", async () => {
+    await repository.setTag("owner-1", "shots/a.png", "red", true);
+    await repository.setTag("owner-1", "shots/b.png", "blue", true);
+    await repository.setTag("owner-1", "shots/b.png", "red", true);
+    await repository.setTag("owner-1", "shots/c.png", "green", true);
+    // A tag left behind by a file that used to have the target's name gives way.
+    await repository.setTag("owner-1", "shots/d.png", "gray", true);
+    await repository.setTag("owner-1", "shots/untouched.png", "purple", true);
+    await repository.recordOpen("owner-1", "shots/a.png");
+    await repository.movePaths("owner-1", [
+      { from: "shots/a.png", to: "shots/b.png" },
+      { from: "shots/b.png", to: "shots/a.png" },
+      { from: "shots/c.png", to: "shots/d.png" },
+    ]);
+    expect((await repository.tagsInDir("owner-1", "shots")).tags).toEqual([
+      { path: "shots/a.png", tag: "blue" },
+      { path: "shots/a.png", tag: "red" },
+      { path: "shots/b.png", tag: "red" },
+      { path: "shots/d.png", tag: "green" },
+      { path: "shots/untouched.png", tag: "purple" },
+    ]);
+    expect((await repository.recents("owner-1")).recents.map((entry) => entry.path)).toEqual(["shots/b.png"]);
+  });
+
+  it("a rename through the file routes takes the file's tags and Recent entry along", async () => {
+    writeFileSync(join(homePath, "plan.md"), "# Plan");
+    await repository.setTag("owner-1", "plan.md", "red", true);
+    await repository.recordOpen("owner-1", "plan.md");
+    const files = new Hono();
+    registerFileRoutes(files, { homePath, getOwnerId: () => "owner-1", onMoved: notifyFilesMoved });
+    const rename = (from: string, to: string) => files.request("/api/files/rename", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ from, to }) });
+    const release = setFilesMovedListener((ownerId, moves) => repository.movePaths(ownerId, moves));
+    try {
+      // Any caller of the rename API, not only the Files window; the path is stored home-relative however it was written.
+      expect((await rename("./plan.md", "roadmap.md")).status).toBe(200);
+      expect((await repository.filesWithTag("owner-1", "red")).tags.map((entry) => entry.path)).toEqual(["roadmap.md"]);
+      expect((await repository.recents("owner-1")).recents.map((entry) => entry.path)).toEqual(["roadmap.md"]);
+      // A rename that did not happen moves nothing.
+      expect((await rename("missing.md", "other.md")).status).toBe(404);
+      expect((await repository.filesWithTag("owner-1", "red")).tags.map((entry) => entry.path)).toEqual(["roadmap.md"]);
+    } finally {
+      release();
+    }
+    // Storage that fails is logged; the rename itself stands.
+    const releaseFailing = setFilesMovedListener(async () => { throw new Error("database down"); });
+    try {
+      expect((await rename("roadmap.md", "final.md")).status).toBe(200);
+      expect(existsSync(join(homePath, "final.md"))).toBe(true);
+    } finally {
+      releaseFailing();
+    }
   });
 
   it("keeps the 200 most recent opens, newest first, even with concurrent writers", async () => {
