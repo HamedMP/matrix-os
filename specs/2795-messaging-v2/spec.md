@@ -174,7 +174,7 @@ Every frame in section 61 (`3142:108007`) and section 62 (`3142:108011`) is list
   Matrix never sends the first WhatsApp message during linking. The 41.1 greeting is sent only as the reply to a first inbound message that is not a valid code.
 
   The spec 546 URL-first flow stays for senders who message first.
-- **R-W4 STOP.** `STOP` (case-insensitive, either channel) unlinks immediately, revokes pending jobs and confirms the unlink once.
+- **R-W4 STOP.** `STOP` (case-insensitive, either channel) unlinks immediately and revokes pending jobs, including while paused. The channel confirms the unlink once when it is enabled.
 - **R-W5 Voice notes.**
   - **Incoming:** stored as an owner file and transcribed on the owner computer. The transcript is the Chat turn, with the audio attached.
   - **Replies:** a reply is a voice note when the preference is on and the inbound message was voice, capped at 600 characters. Anything longer is sent as text.

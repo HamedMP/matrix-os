@@ -29,6 +29,7 @@ let sends: { to: string; text: string }[];
 let reactions: { to: string; messageId: string; emoji: string }[];
 let api: ReturnType<typeof createWhatsAppAgentApiFixture>;
 let agent: ReturnType<typeof createWhatsAppAgentClient>;
+let enabled: boolean;
 beforeEach(async () => {
   db = (await createTestPlatformDb()).db;
   now = Date.UTC(2026, 9, 2, 12);
@@ -38,8 +39,9 @@ beforeEach(async () => {
   agent = createWhatsAppAgentClient(api.resolveTarget, api.fetchImpl);
   vi.spyOn(agent, 'start');
   fullAccess = true;
+  enabled = true;
   service = createWhatsAppService({ react: async (to, messageId, emoji) => { reactions.push({ to, messageId, emoji }); }, config, repository: repo, agent, now: () => now,
-    send: async (to, text) => { sends.push({ to, text }); return 'wamid.reply'; }, allowFullAccess: async () => fullAccess,
+    send: async (to, text) => { sends.push({ to, text }); return 'wamid.reply'; }, allowFullAccess: async () => fullAccess, enabled: async () => enabled,
   });
   routes = createWhatsAppRoutes({ config, repository: repo, service,
     authenticate: async (token) => token === 'owner-token' ? owner : null,
@@ -67,6 +69,34 @@ function call(path: string, payload: unknown, token = 'owner-token', requestOrig
 
 let fullAccess = true;
 describe('WhatsApp account linking and delivery', () => {
+  it('honors a signed STOP while paused and sends no confirmation after resuming', async () => {
+    const { token } = await repo.startLink(sender, 'pause-link');
+    await repo.claim(token, owner);
+    const proof = await repo.lease();
+    const code = String(proof!.payload.text).match(/\b\d{6}\b/)![0];
+    await repo.finish(proof!.id, proof!.fence, 'complete');
+    await repo.confirm(token, owner, code, 'whatsapp-general-agent-v1');
+    await service.tick();
+    sends = [];
+    expect((await webhook('wamid.before-pause', 'Queued work')).status).toBe(200);
+    const queued = await repo.lease();
+    expect(queued?.id).toBe('wamid.before-pause');
+
+    enabled = false;
+    expect((await webhook('wamid.paused-stop', 'STOP')).status).toBe(200);
+    expect(await repo.getConnection(owner)).toBeNull();
+    expect(await repo.finish(queued!.id, queued!.fence, 'complete')).toBe(false);
+    expect((await webhook('wamid.paused-message', 'Ignore while paused')).status).toBe(200);
+
+    enabled = true;
+    await service.tick();
+    expect((await webhook('wamid.paused-stop', 'STOP')).status).toBe(200);
+    await service.tick();
+    expect(await repo.lease()).toBeNull();
+    expect(agent.start).not.toHaveBeenCalled();
+    expect(sends).toEqual([]);
+  });
+
   it.each(['SE.rollback', sender].flatMap((account) => [false, true].flatMap((revoked) =>
     [false, true].map((afterRollback) => ({ account, revoked, afterRollback })))))(
     'preserves verified access after enrollment rollback: $account, revoked=$revoked, new=$afterRollback', async ({ account, revoked, afterRollback }) => {

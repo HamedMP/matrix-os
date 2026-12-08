@@ -30,6 +30,11 @@ const payloadSchema = z.discriminatedUnion('kind', [inputSchema, runSchema, repl
 type Repository = ReturnType<typeof createWhatsAppRepository>;
 type Job = NonNullable<Awaited<ReturnType<Repository['lease']>>>;
 
+function isStop(text?: string): boolean {
+  const command = text?.trim().toLowerCase();
+  return command === 'stop' || command === '/disconnect';
+}
+
 class WhatsAppCheckpointOutcomeUnknown extends Error {
   constructor(cause: unknown) {
     super('WhatsApp checkpoint outcome is unknown', { cause });
@@ -43,7 +48,7 @@ export function createWhatsAppService(deps: {
   now?: () => number; send?: (sender: string, text: string) => Promise<string>;
   react?: (sender: string, messageId: string, emoji: WhatsAppProcessingReaction) => Promise<void>;
   logError?: (error: unknown) => void;
-  /** R-W1 kill switch (`messaging_whatsapp_rabbit`, fail closed). Off: nothing is admitted, processed or sent. */
+  /** R-W1 kill switch. Paused intake honors STOP without sending a confirmation. */
   enabled?: () => Promise<boolean>;
   /** R-W3 Matrix-code linking. */
   codes?: WhatsAppMatrixCodeLinks;
@@ -68,10 +73,11 @@ export function createWhatsAppService(deps: {
 
   const enabled = deps.enabled ?? (async () => true);
   async function ingest(messages: WhatsAppMessage[]): Promise<void> {
-    // Q14 (2026-12-08): with the kill switch off, send nothing at all.
-    if (!await enabled()) return;
+    const on = await enabled();
     for (const message of messages) {
       if (message.type === 'reaction') continue;
+      const stop = isStop(message.text);
+      if (!on && !stop) continue;
       const connection = await repo.getConnectionBySender(message.sender);
       const admitted = canAdmitWhatsAppMessage(config, message, now()) || (connection?.consentVersion === 'whatsapp-general-agent-v1'
         && isWhatsAppSenderEligible(message.sender) && isWhatsAppReplyWindowOpen(message.timestamp, now()));
@@ -79,8 +85,8 @@ export function createWhatsAppService(deps: {
       // Only signed phone/account pairs admitted by the configured policy may route replies.
       const phone = message.phone && isWhatsAppSenderAllowed(config, message.phone) ? message.phone : undefined;
       const expiresAt = Math.min(now() + 86_400_000, message.timestamp * 1000 + 86_400_000);
-      if (message.text?.trim().toUpperCase() === 'STOP' || message.text?.trim().toLowerCase() === '/disconnect') {
-        await repo.stop(message.sender, message.id, expiresAt, message.timestamp * 1000, ...(phone ? [phone] : []));
+      if (stop) {
+        await repo.stop(message.sender, message.id, expiresAt, message.timestamp * 1000, phone, on);
         continue;
       }
       // Snapshot association at admission: linking later must not execute an old greeting.
@@ -199,7 +205,7 @@ export function createWhatsAppService(deps: {
       await reply(job, deliveryText, payload.owner, payload.connectionId, result.state === 'complete' ? '✅' : '❌');
       return;
     }
-    if (payload.text?.trim().toUpperCase() === 'STOP' || payload.text?.trim().toLowerCase() === '/disconnect') {
+    if (isStop(payload.text)) {
       await repo.stop(job.sender, job.id, job.expiresAt, payload.timestamp * 1000, ...(payload.phone ? [payload.phone] : []));
       return;
     }

@@ -156,7 +156,7 @@ export function createWhatsAppRepository(platform: PlatformDB, configuredKey: Bu
       }
     });
   }
-  async function stop(sender: string, messageId: string, expiresAt: number, messageTimestampMs: number, phone?: string): Promise<boolean> {
+  async function stop(sender: string, messageId: string, expiresAt: number, messageTimestampMs: number, phone?: string, confirm = true): Promise<boolean> {
     if (phone !== undefined && !WhatsAppPhoneSchema.safeParse(phone).success) throw new WhatsAppRepositoryError('invalid_input');
     validateSender(sender); validateId(messageId);
     return transaction(async (trx) => {
@@ -183,20 +183,22 @@ export function createWhatsAppRepository(platform: PlatformDB, configuredKey: Bu
         await trx.updateTable('whatsapp_jobs').set({ state: 'revoked', payload: null, fence: null, lease_expires_at: null, finished_at: time })
           .where('sender', '=', sender).where('state', 'in', ACTIVE).execute();
       }
-      try {
-        await insertJob(trx, { id: ackId, sender, expiresAt,
-          payload: { kind: 'reply', ...(phone ? { phone } : {}), text: 'WhatsApp disconnected. Your Matrix Chat is still available in Matrix.' } }, time);
-      } catch (error) {
-        // Queue admission raises this typed capacity error before attempting
-        // its INSERT. A full delivery queue must not undo STOP revocation.
-        // Database failures still abort the transaction and remain retryable.
-        if (!(error instanceof WhatsAppRepositoryError && error.code === 'capacity')) throw error;
-        await trx.insertInto('whatsapp_jobs').values({
-          id: ackId, sender, payload: null, state: 'complete', attempts: 0,
-          fence: null, lease_expires_at: null, available_at: time,
-          expires_at: expiresAt, created_at: time, finished_at: time,
-        }).onConflict((oc) => oc.column('id').doNothing()).execute();
+      if (confirm) {
+        try {
+          await insertJob(trx, { id: ackId, sender, expiresAt,
+            payload: { kind: 'reply', ...(phone ? { phone } : {}), text: 'WhatsApp disconnected. Your Matrix Chat is still available in Matrix.' } }, time);
+          return true;
+        } catch (error) {
+          // A full delivery queue must still commit STOP. Database failures remain retryable.
+          if (!(error instanceof WhatsAppRepositoryError && error.code === 'capacity')) throw error;
+        }
       }
+      // Keep the receipt even when policy or capacity prevents a confirmation.
+      await trx.insertInto('whatsapp_jobs').values({
+        id: ackId, sender, payload: null, state: 'complete', attempts: 0,
+        fence: null, lease_expires_at: null, available_at: time,
+        expires_at: expiresAt, created_at: time, finished_at: time,
+      }).onConflict((oc) => oc.column('id').doNothing()).execute();
       return true;
     });
   }
