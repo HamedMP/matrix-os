@@ -100,7 +100,7 @@ export function createDiscoveryClient(options: DiscoveryClientOptions) {
       get: (programmeId: string, signal?: AbortSignal) => call(ProgrammeDetailSchema, `/programmes/${encodeURIComponent(programmeId)}`, { signal }),
       update: (programmeId: string, body: UpdateProgrammeRequest) => call(ProgrammeDetailSchema, `/programmes/${encodeURIComponent(programmeId)}`, { method: "PATCH", body }),
       overview: (programmeId: string, signal?: AbortSignal) => call(ProgrammeOverviewSchema, `/programmes/${encodeURIComponent(programmeId)}/overview`, { signal }),
-      events: (programmeId: string, after: number, signal?: AbortSignal) => call(DiscoveryEventPageSchema, `/programmes/${encodeURIComponent(programmeId)}/events?after=${after}`, { signal }),
+      events: (programmeId: string, after: number | "latest", signal?: AbortSignal) => call(DiscoveryEventPageSchema, `/programmes/${encodeURIComponent(programmeId)}/events?after=${after}`, { signal }),
       personas: (signal?: AbortSignal) => call(PersonaListSchema, "/voice/personas", { signal }),
       retryHatch: (programmeId: string, role: ProgrammeRabbitRole) => call(ProgrammeDetailSchema, `/programmes/${encodeURIComponent(programmeId)}/rabbits/${role}/retry-hatch`, { method: "POST", body: {} }),
     },

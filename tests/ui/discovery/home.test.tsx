@@ -17,6 +17,8 @@ describe("DiscoverApp against the real gateway routes", () => {
   let failing: string[] = [];
   /** When set, programme creation waits on it (a slow network). */
   let createGate: Promise<void> | null = null;
+  let overviewGate: Promise<void> | null = null;
+  let programmeReads: URL[];
 
   function client() {
     const app = new Hono().route("/api/discovery", runtime.routes);
@@ -25,7 +27,10 @@ describe("DiscoverApp against the real gateway routes", () => {
       headers: () => ({ "x-test-actor": actor }),
       fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
         const request = new Request(input, init);
-        const path = new URL(request.url).pathname;
+        const url = new URL(request.url);
+        const path = url.pathname;
+        if (request.method === "GET" && path.includes("/programmes")) programmeReads.push(url);
+        if (path.endsWith("/overview") && overviewGate) await overviewGate;
         if (request.method === "POST" && path.endsWith("/programmes") && createGate) await createGate;
         if (failing.some((suffix) => path.endsWith(suffix))) return new Response(JSON.stringify({ error: "server_error" }), { status: 500, headers: { "content-type": "application/json" } });
         return app.request(request);
@@ -38,6 +43,8 @@ describe("DiscoverApp against the real gateway routes", () => {
     HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) { this.removeAttribute("open"); };
     actor = "admin";
     failing = [];
+    overviewGate = null;
+    programmeReads = [];
     handle = await createTestDb();
     gate = staticGate("all");
     runtime = await startDiscovery({ kysely: handle.db, ownerId: "owner_1", hostLabel: "Hamed's computer", gate, resolveActor: headerActor });
@@ -82,9 +89,11 @@ describe("DiscoverApp against the real gateway routes", () => {
 
   it("does not offer programme creation to a member", async () => {
     actor = "member";
+    await runtime.programmes!.create("owner_1", { title: "Private planning", teams: ["Ops"], weeks: 4 });
     render(<DiscoverApp client={client()} pollMs={60_000} />);
     expect(await screen.findByText("No discovery programmes yet")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Plan interviews" })).toBeNull();
+    expect(programmeReads).toEqual([]);
   });
 
   it("is absent behind the flags: the window says Discover is off", async () => {
@@ -100,6 +109,25 @@ describe("DiscoverApp against the real gateway routes", () => {
     expect(await screen.findByRole("heading", { name: "Before" })).toBeTruthy();
     await runtime.programmes!.update(programme.id, { baseRevision: 1, title: "After" });
     await waitFor(() => expect(screen.getByRole("heading", { name: "After" })).toBeTruthy(), { timeout: 6000 });
+  });
+
+  it("opens Home from one latest-cursor read and waits for the overview before polling", async () => {
+    const { programme } = await runtime.programmes!.create("owner_1", { title: "Ops", teams: ["Ops"], weeks: 4 });
+    const overview = Promise.withResolvers<void>();
+    overviewGate = overview.promise;
+    const eventOffsets = () => programmeReads.filter((url) => url.pathname.endsWith("/events")).map((url) => url.searchParams.get("after"));
+    try {
+      render(<DiscoverApp client={client()} pollMs={30} />);
+      await waitFor(() => expect(programmeReads.some((url) => url.pathname.endsWith("/overview"))).toBe(true));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(eventOffsets()).toEqual(["latest"]);
+      await runtime.programmes!.update(programme.id, { baseRevision: 1, title: "Updated during open" });
+      overview.resolve();
+      expect(await screen.findByRole("heading", { name: "Updated during open" })).toBeTruthy();
+      await waitFor(() => expect(eventOffsets().slice(0, 3)).toEqual(["latest", "1", "2"]));
+    } finally {
+      overview.resolve();
+    }
   });
 
   it("keeps the workspace mounted when background reads fail, then recovers home without new events", async () => {
