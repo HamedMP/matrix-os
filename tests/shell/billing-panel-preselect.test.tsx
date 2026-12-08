@@ -53,6 +53,16 @@ describe("BillingPanel preselect from publicMetadata", () => {
       .toBe("mailto:support@matrix-os.com?subject=64%20GB%20Matrix%20computer");
   });
 
+  it("renders the 64 GB contact tile with shell theme color tokens", async () => {
+    const { BillingSection } = await loadBillingSection();
+    render(<BillingSection />);
+    const contact = await screen.findByRole("link", { name: /Contact us/ });
+    expect([...contact.classList]).toEqual(expect.arrayContaining(["border-border", "bg-card", "hover:border-success"]));
+    const labels = [...contact.querySelectorAll(".text-card-foreground")];
+    expect(labels.map((label) => label.textContent)).toEqual(["Need 64 GB?", "Contact us"]);
+    expect(contact.querySelector(".text-muted-foreground")?.textContent).toBeTruthy();
+  });
+
   it("defaults to Builder profile when publicMetadata has no selectedPlan", async () => {
     const { BillingSection } = await loadBillingSection();
 
