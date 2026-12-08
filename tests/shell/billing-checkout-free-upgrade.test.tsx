@@ -2,7 +2,7 @@
 
 import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockBrowserTimeZone } from "../helpers/browser-timezone.js";
 
 /**
@@ -54,6 +54,48 @@ describe("BillingCheckoutPanel free plan refusal", () => {
     vi.restoreAllMocks();
     mockBrowserTimeZone("Europe/Berlin");
     window.history.replaceState({}, "", "/");
+  });
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("clears the unavailable Builder selection and prevents payment after a region change", async () => {
+    vi.stubEnv("NEXT_PUBLIC_MATRIX_FLAGS", "all");
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
+      new Response(JSON.stringify(input === "/billing/offers" ? {
+        free: { state: "open", region: "eu" },
+        catalog: "studio-v2",
+        observedAt: "2026-12-08T10:00:00Z",
+        machines: [
+          { planSlug: "matrix_builder", regionSlug: "region_fsn1", memoryGb: 32 },
+          { planSlug: "matrix_starter", regionSlug: "region_ash", memoryGb: 8 },
+        ],
+      } : { access: { runtimeProxyAllowed: false } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    const { BillingSection } = await loadBillingSection();
+    const onCheckoutIntent = vi.fn(() => false);
+    render(<BillingSection mode="provisioning" onCheckoutIntent={onCheckoutIntent} />);
+    const builder = await screen.findByRole("button", { name: /Builder.*32 GB/ });
+    fireEvent.click(builder);
+    const pay = screen.getByRole<HTMLButtonElement>("button", { name: "Continue to pay" });
+    expect(pay.disabled).toBe(false);
+
+    fireEvent.click(screen.getByRole("radio", { name: /Ashburn/ }));
+    const unavailableBuilder = screen.getByRole<HTMLButtonElement>("button", { name: /Builder.*Not offered/ });
+    expect(unavailableBuilder.disabled).toBe(true);
+    expect(pay.disabled).toBe(true);
+    expect(unavailableBuilder.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(pay);
+    expect(onCheckoutIntent).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls.some(([input]) => input === "/billing/checkout")).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: /Starter/ }));
+    fireEvent.click(pay);
+    expect(onCheckoutIntent).toHaveBeenCalledWith(expect.objectContaining({
+      planSlug: "matrix_starter", regionSlug: "region_ash",
+    }));
   });
 
   it("shows the coming-soon message and does not navigate", async () => {

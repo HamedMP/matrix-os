@@ -36,7 +36,7 @@ function makeApi(statusResponse: unknown) {
   return {
     baseUrl: "https://app.matrix-os.com",
     forRuntime(_runtimeSlot: string) { return this; },
-    get: vi.fn(async () => statusResponse),
+    get: vi.fn(async (_path?: string) => statusResponse),
     getText: vi.fn(),
     post: vi.fn(async (path: string) => ({
       url: path === "/billing/portal" ? "https://billing.stripe.test/session" : "https://checkout.stripe.test/session",
@@ -99,6 +99,33 @@ describe("desktop billing settings", () => {
     expect(screen.getByText("2 of 2")).not.toBeNull();
     expect(screen.queryByText("Default machine")).toBeNull();
     expect(screen.queryByText(/cpx\d+/i)).toBeNull();
+  });
+
+  it("blocks resuming a saved checkout whose pair is missing from desktop offers", async () => {
+    const status = {
+      access: { runtimeProxyAllowed: false, reason: "no_entitlement" },
+      entitlement: null,
+      trialOffer: { eligible: false, durationDays: 3 },
+      activeCheckout: {
+        status: "open", planSlug: "matrix_max", interval: "monthly",
+        regionSlug: "region_fsn1", developerTools: [],
+      },
+    };
+    const api = makeApi(status);
+    api.get.mockImplementation(async (path) => path === "/billing/offers" ? {
+      free: { state: "open", region: "eu" },
+      catalog: "studio-v2",
+      observedAt: "2026-12-08T10:00:00Z",
+      machines: [{ planSlug: "matrix_starter", regionSlug: "region_fsn1", memoryGb: 8 }],
+    } : status);
+    useConnection.setState({ api: api as never });
+    render(<BillingSection />);
+    await screen.findByText("Billing required");
+    const resume = screen.getByRole<HTMLButtonElement>("button", { name: "Resume checkout" });
+    expect(resume.disabled).toBe(true);
+    fireEvent.click(resume);
+    expect(api.post).not.toHaveBeenCalled();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Choose different options" }).disabled).toBe(false);
   });
 
   it("opens the billing portal through the platform billing route", async () => {
@@ -224,6 +251,48 @@ describe("desktop billing settings", () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith("/billing/checkout", {
       planSlug: "matrix_starter", interval: "monthly", regionSlug: "region_fsn1",
     }));
+  });
+
+  it("clears an unavailable plan after a region change and submits only an offered pair", async () => {
+    const status = {
+      access: { runtimeProxyAllowed: false, reason: "no_entitlement" },
+      entitlement: null,
+      trialOffer: { eligible: false, durationDays: 3 },
+    };
+    const api = makeApi(status);
+    api.get.mockImplementation(async (path?: string) => path === "/billing/offers" ? {
+      free: { state: "open", region: "eu" },
+      catalog: "studio-v2",
+      observedAt: "2026-12-08T10:00:00Z",
+      machines: [
+        { planSlug: "matrix_builder", regionSlug: "region_fsn1", memoryGb: 32 },
+        { planSlug: "matrix_starter", regionSlug: "region_ash", memoryGb: 8 },
+      ],
+    } : status);
+    useConnection.setState({ api: api as never });
+    render(<BillingSection />);
+    await screen.findByText("Billing required");
+    const plan = screen.getByRole<HTMLSelectElement>("combobox", { name: "Plan" });
+    fireEvent.change(plan, { target: { value: "matrix_builder" } });
+    const pay = screen.getByRole<HTMLButtonElement>("button", { name: "Continue to checkout" });
+    expect(pay.disabled).toBe(false);
+
+    fireEvent.click(screen.getByText(/Server location ·/));
+    fireEvent.change(screen.getByRole("combobox", { name: "Change server location" }), {
+      target: { value: "region_ash" },
+    });
+    expect(pay.disabled).toBe(true);
+    expect(plan.value).toBe("");
+    expect(screen.getByRole<HTMLOptionElement>("option", { name: /Builder/ }).disabled).toBe(true);
+    fireEvent.click(pay);
+    expect(api.post).not.toHaveBeenCalled();
+
+    fireEvent.change(plan, { target: { value: "matrix_starter" } });
+    fireEvent.click(pay);
+    await waitFor(() => expect(api.post).toHaveBeenCalledOnce());
+    expect(api.post).toHaveBeenCalledWith("/billing/checkout", {
+      planSlug: "matrix_starter", interval: "monthly", regionSlug: "region_ash",
+    });
   });
 
   it("selects Starter when billing status defaults past the waitlisted Builder", async () => {
@@ -359,19 +428,20 @@ describe("desktop billing settings", () => {
         developerTools: ["codex"],
       },
     };
+    const readStatus = vi.fn().mockResolvedValueOnce(noBilling).mockResolvedValue(openCheckout);
     const api = makeApi(noBilling);
-    api.get.mockResolvedValueOnce(noBilling).mockResolvedValue(openCheckout);
+    api.get.mockImplementation(async (path) => path?.startsWith("/billing/status") ? readStatus() : null);
     useConnection.setState({ api: api as never });
 
     render(<BillingSection />);
     await screen.findByText("Billing required");
     fireEvent.click(screen.getByRole("button", { name: "Start 3-day trial" }));
 
-    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
-    expect(screen.getByRole("button", { name: /Resume checkout/i })).not.toBeNull();
+    expect(await screen.findByRole("button", { name: /Resume checkout/i })).not.toBeNull();
+    expect(readStatus).toHaveBeenCalledTimes(2);
 
     fireEvent.focus(window);
-    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(readStatus).toHaveBeenCalledTimes(3));
   });
 
   it("ignores an older focus refresh after abandonment returns newer state", async () => {
@@ -389,23 +459,24 @@ describe("desktop billing settings", () => {
     };
     const releasedCheckout = { ...openCheckout, activeCheckout: null };
     let resolveOlderRead!: (value: unknown) => void;
-    const api = makeApi(openCheckout);
-    api.get
+    const readStatus = vi.fn()
       .mockResolvedValueOnce(openCheckout)
       .mockImplementationOnce(() => new Promise((resolve) => { resolveOlderRead = resolve; }))
       .mockResolvedValueOnce(releasedCheckout);
+    const api = makeApi(openCheckout);
+    api.get.mockImplementation(async (path) => path?.startsWith("/billing/status") ? readStatus() : null);
     api.post.mockResolvedValueOnce({ abandoned: true });
     useConnection.setState({ api: api as never });
 
     render(<BillingSection />);
     await screen.findByRole("button", { name: /Resume checkout/i });
     fireEvent.focus(window);
-    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(readStatus).toHaveBeenCalledTimes(2));
     fireEvent.click(screen.getByRole("button", { name: /Choose different options/i }));
 
     await screen.findByRole("button", { name: "Start 3-day trial" });
     resolveOlderRead(openCheckout);
-    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(readStatus).toHaveBeenCalledTimes(3));
     expect(screen.queryByRole("button", { name: /Resume checkout/i })).toBeNull();
   });
 
