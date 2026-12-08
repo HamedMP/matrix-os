@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import React from "react";
+import { readFileSync } from "node:fs";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { CanonicalChatDetailResponse } from "@matrix-os/contracts";
 import WorkTab from "@desktop/renderer/src/features/work/WorkTab";
@@ -155,6 +156,37 @@ describe("Work Files inspector composition", () => {
     expect(await screen.findByTestId("files-listing")).toBeTruthy();
     expect(screen.getByText("Matrix Home")).toBeTruthy();
     await waitFor(() => expect(useConnection.getState().api!.get).toHaveBeenCalledWith("/api/files/list?path="));
+  });
+
+  it("uses the Studio palette for the Files inspector in light and dark", async () => {
+    const chatDetail = detail();
+    connect(chatDetail);
+    const root = document.documentElement;
+    const styles = document.createElement("style");
+    styles.textContent = readFileSync("packages/ui/src/styles.css", "utf8").replace(/^@source[^\n]*\n/gm, "");
+    document.head.append(styles);
+
+    try {
+      render(<WorkTab route="chat" active initialChatId={chatDetail.record.chat.id} initialChatView="conversation" />);
+      fireEvent.click(await screen.findByRole("button", { name: "Show inspector" }));
+      const inspector = await screen.findByRole("complementary", { name: "Chat inspector" });
+      const files = await screen.findByTestId("files-listing");
+
+      expect(getComputedStyle(inspector).getPropertyValue("--bg-surface")).toBe("");
+      root.setAttribute("data-studio-v2", "");
+      for (const theme of ["light", "dark"]) {
+        root.setAttribute("data-studio-theme", theme);
+        const palette = getComputedStyle(inspector);
+        expect(palette.getPropertyValue("--bg-surface")).toBe("var(--studio-surface-base)");
+        expect(palette.getPropertyValue("--text-primary")).toBe("var(--studio-text-primary)");
+        expect(palette.getPropertyValue("--border-subtle")).toBe("var(--studio-border-default)");
+        expect(screen.getByTestId("files-listing")).toBe(files);
+      }
+    } finally {
+      styles.remove();
+      root.removeAttribute("data-studio-v2");
+      root.removeAttribute("data-studio-theme");
+    }
   });
 
   it("forwards the selected Project Chat detail and worktree through the actual Work composition", async () => {
