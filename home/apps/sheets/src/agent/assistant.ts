@@ -149,6 +149,17 @@ export class SheetsAssistant {
     return this.run(question, ["Reading the cell and what it depends on", "Asking the assistant"], async (ctx) => this.onAnswer(await askAboutCell(ctx, selection, question), "Answer"));
   }
 
+  /**
+   * Adds an exchange answered outside the panel (the inline Ask card, ASK-4)
+   * to the conversation, so it stays in the history and Continue in Assistant
+   * picks it up.
+   */
+  recordAnswer(question: string, outcome: ExplainOutcome): void {
+    if (this.disposed) return;
+    this.set({ messages: this.withMessage("user", oneLine(question, 500)) });
+    this.onAnswer(outcome, "Answer");
+  }
+
   trace(selection: SheetSelection, text = "Trace where this value comes from"): Promise<void> {
     return this.run(text, ["Following the formulas to their inputs", "Asking the assistant to narrate"], async (ctx) => this.onAnswer(await narrateTrace(ctx, selection.sheet, selection.range.start), "Trace"));
   }

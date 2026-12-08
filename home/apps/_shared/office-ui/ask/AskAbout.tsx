@@ -38,13 +38,15 @@ export interface AskAboutCardProps {
   /** Why there is no answer, when `status` is `failed`. */
   failure?: string | null;
   suggestions?: readonly string[];
+  /** What the card says while it waits for the answer. */
+  pendingLabel?: string;
   onAsk: (question: string) => void;
   onCancel: () => void;
   onContinue: () => void;
   onClose: () => void;
 }
 
-export function AskAboutCard({ style, title, quote, status, answer, failure, suggestions = [], onAsk, onCancel, onContinue, onClose }: AskAboutCardProps) {
+export function AskAboutCard({ style, title, quote, status, answer, failure, suggestions = [], pendingLabel = "Reading the document…", onAsk, onCancel, onContinue, onClose }: AskAboutCardProps) {
   const [question, setQuestion] = useState("");
   const [lastQuestion, setLastQuestion] = useState("");
   const card = useRef<HTMLDivElement>(null);
@@ -93,7 +95,7 @@ export function AskAboutCard({ style, title, quote, status, answer, failure, sug
         </div>
       )}
       <div className="oui-ask-card__answer" aria-live="polite">
-        {status === "asking" && <p className="oui-ask-card__muted">Reading the document…</p>}
+        {status === "asking" && <p className="oui-ask-card__muted">{pendingLabel}</p>}
         {status === "answered" && answer}
         {status === "failed" && (
           <p className="oui-ask-card__muted">
