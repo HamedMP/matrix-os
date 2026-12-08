@@ -10,7 +10,8 @@ const mocks = vi.hoisted(() => ({ machine: vi.fn(), entitlement: vi.fn(), reposi
 vi.mock('../../packages/platform/src/db.js', () => ({ getRunningUserMachineByClerkId: mocks.machine }));
 vi.mock('../../packages/platform/src/runtime-entitlement.js', () => ({ getRuntimeEntitlementDecisionForUser: mocks.entitlement }));
 vi.mock('../../packages/platform/src/whatsapp/repository.js', () => ({ createWhatsAppRepository: mocks.repository }));
-vi.mock('../../packages/platform/src/whatsapp/agent-client.js', () => ({ createWhatsAppAgentClient: mocks.agent }));
+vi.mock('../../packages/platform/src/whatsapp/agent-client.js', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../packages/platform/src/whatsapp/agent-client.js')>(), createWhatsAppAgentClient: mocks.agent }));
 vi.mock('../../packages/platform/src/whatsapp/service.js', () => ({ createWhatsAppService: mocks.service }));
 vi.mock('../../packages/platform/src/whatsapp/routes.js', () => ({ createWhatsAppRoutes: mocks.routes }));
 import { createConfiguredWhatsAppRuntime } from '../../packages/platform/src/whatsapp/startup.js';

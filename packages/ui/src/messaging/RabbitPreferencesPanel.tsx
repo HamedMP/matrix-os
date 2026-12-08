@@ -3,6 +3,7 @@ import type { RabbitPreferences } from "@matrix-os/contracts";
 import type { MessagingClient } from "./messaging-client.js";
 import { Switch } from "./slack/MessagingSwitch.js";
 import { panelBox, panelDivider, panelMuted, panelRow } from "./RabbitChannelPanel.js";
+import { MessagingSelect } from "./MessagingSelect.js";
 
 /**
  * Spec 2795 R-U2 (Figma 41.1 rows 3140:86634, 3140:86640) and R-U1 ("Ask before acting on messages"):
@@ -14,6 +15,8 @@ function browserTimezone(): string {
   try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; }
   catch (error: unknown) { if (error instanceof RangeError) return "UTC"; throw error; }
 }
+
+const HOUR_OPTIONS = HOURS.map((hour) => ({ value: hour, label: hour }));
 
 export function RabbitPreferencesPanel({ client }: { client: MessagingClient }) {
   const [prefs, setPrefs] = useState<RabbitPreferences | null>(null);
@@ -60,13 +63,9 @@ export function RabbitPreferencesPanel({ client }: { client: MessagingClient }) 
         <div style={panelDivider}>
           <div><p style={{ margin: 0, fontSize: 13, fontWeight: 500 }}>Quiet hours</p><p style={panelMuted}>{`Messages wait until quiet hours end (${prefs.timezone}).`}</p></div>
           <span style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 13 }}>
-            <select aria-label="Quiet hours start" value={prefs.quietStart} onChange={(event) => void change({ quietStart: event.target.value })}>
-              {HOURS.map((hour) => <option key={hour} value={hour}>{hour}</option>)}
-            </select>
+            <MessagingSelect label="Quiet hours start" value={prefs.quietStart} options={HOUR_OPTIONS} onChange={(quietStart) => void change({ quietStart })} />
             to
-            <select aria-label="Quiet hours end" value={prefs.quietEnd} onChange={(event) => void change({ quietEnd: event.target.value })}>
-              {HOURS.map((hour) => <option key={hour} value={hour}>{hour}</option>)}
-            </select>
+            <MessagingSelect label="Quiet hours end" value={prefs.quietEnd} options={HOUR_OPTIONS} onChange={(quietEnd) => void change({ quietEnd })} />
           </span>
         </div>
       ) : null}

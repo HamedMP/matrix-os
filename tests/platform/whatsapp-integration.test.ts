@@ -37,8 +37,9 @@ beforeEach(async () => {
   api = createWhatsAppAgentApiFixture(owner);
   agent = createWhatsAppAgentClient(api.resolveTarget, api.fetchImpl);
   vi.spyOn(agent, 'start');
+  fullAccess = true;
   service = createWhatsAppService({ react: async (to, messageId, emoji) => { reactions.push({ to, messageId, emoji }); }, config, repository: repo, agent, now: () => now,
-    send: async (to, text) => { sends.push({ to, text }); return 'wamid.reply'; },
+    send: async (to, text) => { sends.push({ to, text }); return 'wamid.reply'; }, allowFullAccess: async () => fullAccess,
   });
   routes = createWhatsAppRoutes({ config, repository: repo, service,
     authenticate: async (token) => token === 'owner-token' ? owner : null,
@@ -64,6 +65,7 @@ function call(path: string, payload: unknown, token = 'owner-token', requestOrig
   } });
 }
 
+let fullAccess = true;
 describe('WhatsApp account linking and delivery', () => {
   it.each(['SE.rollback', sender].flatMap((account) => [false, true].flatMap((revoked) =>
     [false, true].map((afterRollback) => ({ account, revoked, afterRollback })))))(
@@ -244,7 +246,7 @@ describe('WhatsApp account linking and delivery', () => {
       const production = { ...config, admissionMode, allowedSenders: ['46709999999'] };
       service = createWhatsAppService({ config: production, repository: repo, agent, now: () => now,
         react: async (to, messageId, emoji) => { reactions.push({ to, messageId, emoji }); },
-        send: async (to, text) => { sends.push({ to, text }); return 'wamid.reply'; },
+        send: async (to, text) => { sends.push({ to, text }); return 'wamid.reply'; }, allowFullAccess: async () => fullAccess,
       });
       routes = createWhatsAppRoutes({ config: production, repository: repo, service,
         authenticate: async (token) => token === 'owner-token' ? owner : null,
@@ -285,6 +287,10 @@ describe('WhatsApp account linking and delivery', () => {
       { to: sender, messageId: 'wamid.question', emoji: '👀' },
       { to: sender, messageId: 'wamid.question', emoji: '✅' },
     ]);
+    // R-U1 "Ask before acting" on: the next turn is submitted without full access (Greptile #4145).
+    fullAccess = false;
+    await webhook('wamid.second', 'Book it'); await service.tick(); await service.tick();
+    expect(agent.start).toHaveBeenLastCalledWith(expect.objectContaining({ text: 'Book it', allowFullAccess: false }), expect.any(Function), expect.any(Function));
   });
   it('rejects forged events, unauthenticated owners, foreign origins and oversized bodies', async () => {
     expect((await routes.request('/whatsapp/webhook', { method: 'POST', body: event('wamid.bad', 'hi') })).status).toBe(401);

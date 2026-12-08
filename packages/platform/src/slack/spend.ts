@@ -6,7 +6,7 @@ export interface SlackSpendDatabase {
   slack_spend_policy: { org_id: string; default_cap_microusd: number | string; request_ceiling_microusd: number | string; at_cap_action: "refuse" | "ask_admin";
     revision: number; updated_by: string; updated_at: Date | string };
   slack_requester_spend: { org_id: string; actor_id: string; month: string; requests: number; spend_microusd: number | string; reserved_microusd: number | string; revision: number };
-  slack_spend_caps: { org_id: string; actor_id: string; cap_microusd: number | string; revision: number; updated_by: string };
+  slack_spend_caps: { org_id: string; actor_id: string; cap_microusd: number | string | null; revision: number; updated_by: string };
   slack_spend_events: { app_id: string; team_id: string; event_id: string; org_id: string; actor_id: string; month: string; reserved_microusd: number | string;
     microusd: number | string | null; state: "reserved" | "settled" | "released" | "refused"; created_at: Date | string; settled_at: Date | string | null };
 }
@@ -50,16 +50,11 @@ export class SlackSpendRepository {
 
   async capFor(orgId: string, actorId: string): Promise<number> {
     const custom = await this.db.selectFrom("slack_spend_caps").select("cap_microusd").where("org_id", "=", orgId).where("actor_id", "=", actorId).executeTakeFirst();
-    return custom ? n(custom.cap_microusd) : (await this.policy(orgId)).defaultCapMicrousd;
+    return custom && custom.cap_microusd !== null ? n(custom.cap_microusd) : (await this.policy(orgId)).defaultCapMicrousd;
   }
 
-  /** `null` returns the person to the org default (only at the current revision). */
+  /** Revision-checked. "Default" keeps the row (cap null), so a stale page can never match a recreated cap. */
   async setCap(orgId: string, actorId: string, input: { capMicrousd: number | null; baseRevision: number }, by: string): Promise<"ok" | "conflict"> {
-    if (input.capMicrousd === null) {
-      const removed = await this.db.deleteFrom("slack_spend_caps").where("org_id", "=", orgId).where("actor_id", "=", actorId).where("revision", "=", input.baseRevision)
-        .returning("actor_id").executeTakeFirst();
-      return removed || input.baseRevision === 0 ? "ok" : "conflict";
-    }
     const written = input.baseRevision === 0
       ? await this.db.insertInto("slack_spend_caps").values({ org_id: orgId, actor_id: actorId, cap_microusd: input.capMicrousd, revision: 1, updated_by: by })
         .onConflict((oc) => oc.columns(["org_id", "actor_id"]).doNothing()).returning("actor_id").executeTakeFirst()
