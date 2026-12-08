@@ -21,6 +21,7 @@ interface FakeOfficeHome {
   touches: string[];
   /** When set, the next pin answers `conflict`. */
   conflictNext: boolean;
+  removedRows: OfficeHomeItem[];
 }
 
 let uuid = 0;
@@ -40,7 +41,7 @@ function bridgeError(code: string): Error {
 
 function installOfficeHome(flag: boolean | null | "absent", fake: Partial<FakeOfficeHome> = {}, files: Record<string, Uint8Array> = {}, pending?: string) {
   const bridge = installBridge(files, pending === undefined ? {} : { pending });
-  const state: FakeOfficeHome = { rows: [], counts: {}, imports: [], touches: [], conflictNext: false, ...fake };
+  const state: FakeOfficeHome = { rows: [], counts: {}, imports: [], touches: [], conflictNext: false, removedRows: [], ...fake };
   const kv = new Map<string, string>();
   const featureListeners = new Set<() => void>();
   const features: { office_v2?: boolean | null } = {};
@@ -62,7 +63,20 @@ function installOfficeHome(flag: boolean | null | "absent", fake: Partial<FakeOf
       Object.assign(target, { pinnedAt: pinned ? new Date().toISOString() : null, revision: target.revision + 1 });
       return { item: { ...target } };
     },
-    async remove() { return { removed: true, revision: 2 }; },
+    async remove({ id }: { id: string }) {
+      const target = state.rows.find((r) => r.id === id);
+      if (!target) throw bridgeError("not_found");
+      state.rows = state.rows.filter((r) => r !== target);
+      state.removedRows.push(target);
+      return { removed: true, revision: target.revision + 1 };
+    },
+    async restore({ id }: { id: string }) {
+      const target = state.removedRows.find((r) => r.id === id);
+      if (!target) throw bridgeError("not_found");
+      state.rows.push(target);
+      state.removedRows = state.removedRows.filter((r) => r !== target);
+      return { item: target };
+    },
     async import(entries: Array<{ path: string; openedAt: string }>) {
       state.imports.push(entries);
       for (const entry of entries) if (!state.rows.some((r) => r.path === entry.path)) state.rows.push(row(entry.path));
@@ -173,6 +187,18 @@ describe("Docs home content (HOME-2)", () => {
     fireEvent.click(screen.getByRole("button", { name: "keep mine" }));
     await waitFor(() => expect(state.rows[0]?.pinnedAt).not.toBeNull());
     await waitFor(() => expect(screen.queryByText(/Changed elsewhere/)).toBeNull());
+  });
+
+  // Fault: removing from Recent has no undo, or Undo does not bring the file back.
+  it("removes from Recent at once and offers Undo", async () => {
+    const { state } = installOfficeHome(true, { rows: [row("Documents/a.docx"), row("Documents/b.docx")] });
+    renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: "Remove a.docx from Recent" }));
+    expect(screen.queryByRole("button", { name: "Open a.docx" })).toBeNull();
+    expect(await screen.findByText("Removed a.docx from Recent")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(await screen.findByRole("button", { name: "Open a.docx" })).toBeTruthy();
+    expect(state.rows.map((r) => r.path)).toContain("Documents/a.docx");
   });
 
   // Fault: opening a document does not reach the office home (no dual-write).

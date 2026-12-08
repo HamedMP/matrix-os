@@ -176,6 +176,8 @@ export interface MatrixOSOfficeHome {
   touch(options: { path: string; source?: OfficeHomeSource; anchor?: OfficeHomeAnchor; edited: boolean }): Promise<{ item: OfficeHomeItem }>;
   pin(options: { id: string; pinned: boolean; baseRevision: number }): Promise<{ item: OfficeHomeItem }>;
   remove(options: { id: string; baseRevision: number }): Promise<{ removed: true; revision: number }>;
+  /** Undoes a remove at the revision `remove` answered; the row returns with its pin and place. */
+  restore(options: { id: string; baseRevision: number }): Promise<{ item: OfficeHomeItem }>;
   import(entries: Array<{ path: string; openedAt: string; source?: OfficeHomeSource }>): Promise<{ imported: number }>;
   thumbnail(path: string): Promise<{ thumbnail: OfficeHomeThumbnail }>;
 }

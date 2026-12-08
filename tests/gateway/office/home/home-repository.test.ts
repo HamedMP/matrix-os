@@ -80,6 +80,28 @@ describe("OfficeHomeRepository", () => {
     expect(back.pinnedAt).toBeNull();
   });
 
+  // Fault: undo after a remove loses the pin or the place, or a touch in the undo window deletes the removed row.
+  it("restores a removed pinned row with its pin and place, even after another touch", async () => {
+    const row = await touch("docs/a.docx");
+    const pinned = await repo.pin(OWNER, "docs", row.id, true, row.revision);
+    const revision = await repo.remove(OWNER, "docs", row.id, pinned.revision);
+    await touch("docs/b.docx");
+    await expect(repo.restore(OWNER, "docs", row.id, revision - 1)).rejects.toMatchObject({ code: "conflict" });
+    const restored = await repo.restore(OWNER, "docs", row.id, revision);
+    expect(restored.pinnedAt).toBe(pinned.pinnedAt);
+    expect(restored.lastOpenedAt).toBe(row.lastOpenedAt);
+    expect((await repo.page(OWNER, "docs", "pinned", { limit: 10 })).records.map((r) => r.id)).toEqual([row.id]);
+  });
+
+  // Fault: removed rows are kept forever.
+  it("deletes a removed row older than 30 s on the next touch", async () => {
+    const row = await touch("docs/a.docx");
+    await repo.remove(OWNER, "docs", row.id, row.revision);
+    await repo.touch({ ownerId: OWNER, app: "docs", path: "docs/b.docx", source: "matrix_home", edited: false, at: new Date(Date.UTC(2026, 11, 8, 0, 5)) });
+    const ids = (await db.selectFrom("office_home_items").select("id").execute()).map((r) => r.id);
+    expect(ids).not.toContain(row.id);
+  });
+
   // Fault: unbounded growth, or eviction of pinned rows.
   it("evicts the oldest unpinned row past 500 and keeps pinned rows", async () => {
     const oldest = await touch("docs/old-0.docx");

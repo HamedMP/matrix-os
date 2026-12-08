@@ -91,6 +91,12 @@ export class OfficeHomeService {
     return { removed: true, revision };
   }
 
+  async restore(ownerId: string, input: { app: OfficeApp; id: string; baseRevision: number }): Promise<OfficeHomeItem> {
+    const record = await this.options.repository.restore(ownerId, input.app, input.id, input.baseRevision);
+    this.changed(input.app, record.revision);
+    return withState(record, "ok");
+  }
+
   async import(ownerId: string, input: { app: OfficeApp; entries: readonly { path: string; openedAt: string; source?: OfficeSource | undefined }[] }): Promise<{ imported: number }> {
     // Old slots may name files that are gone, so only the name is checked
     // here; `list` marks a gone file `missing`.

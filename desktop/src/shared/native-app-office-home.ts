@@ -36,6 +36,7 @@ export function createNativeAppOfficeHomeBridge(invoke: (input: OfficeBridgeInpu
     touch: (request: Parameters<typeof client.touch>[0]) => settle(() => client.touch(request)),
     pin: (request: Parameters<typeof client.pin>[0]) => settle(() => client.pin(request)),
     remove: (request: Parameters<typeof client.remove>[0]) => settle(() => client.remove(request)),
+    restore: (request: Parameters<typeof client.restore>[0]) => settle(() => client.restore(request)),
     import: (entries: Parameters<typeof client.import>[0]) => settle(() => client.import(entries)),
     thumbnail: (path: string) => settle(() => client.thumbnail(path)),
   });

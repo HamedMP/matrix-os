@@ -95,6 +95,7 @@ export function createOfficeHomeRoutes(options: OfficeHomeRouteOptions): Hono {
   post(R.touch, small, OfficeHomeTouchRequestSchema, async (s, owner, input) => ({ item: await s.touch(owner, input) }));
   post(R.pin, small, OfficeHomePinRequestSchema, async (s, owner, input) => ({ item: await s.pin(owner, input) }));
   post(R.remove, small, OfficeHomeRemoveRequestSchema, (s, owner, input) => s.remove(owner, input));
+  post(R.restore, small, OfficeHomeRemoveRequestSchema, async (s, owner, input) => ({ item: await s.restore(owner, input) }));
   post(R.import, large, OfficeHomeImportRequestSchema, (s, owner, input) => s.import(owner, input));
   post(R.thumbnail, small, OfficeThumbnailRequestSchema, (s, _owner, input) => s.thumbnail(input.path));
   return routes;
@@ -106,6 +107,7 @@ async function runBridge(service: OfficeHomeService, owner: string, app: OfficeA
     case "home.touch": return { item: await service.touch(owner, { app, path: input.path, source: input.source ?? "matrix_home", anchor: input.anchor, edited: input.edited }) };
     case "home.pin": return { item: await service.pin(owner, { app, id: input.id, pinned: input.pinned, baseRevision: input.baseRevision }) };
     case "home.remove": return service.remove(owner, { app, id: input.id, baseRevision: input.baseRevision });
+    case "home.restore": return { item: await service.restore(owner, { app, id: input.id, baseRevision: input.baseRevision }) };
     case "home.import": return service.import(owner, { app, entries: input.entries });
     case "thumbnail": return service.thumbnail(input.path);
     default: {

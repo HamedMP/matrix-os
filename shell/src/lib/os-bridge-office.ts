@@ -63,6 +63,7 @@ export function buildOfficeHomeBridgeSource(): string {
         touch: function(options) { return request(withKind("home.touch", options)); },
         pin: function(options) { return request(withKind("home.pin", options)); },
         remove: function(options) { return request(withKind("home.remove", options)); },
+        restore: function(options) { return request(withKind("home.restore", options)); },
         import: function(entries) { return request({ kind: "home.import", entries: entries }); },
         thumbnail: function(path) { return request({ kind: "thumbnail", path: path }); }
       });

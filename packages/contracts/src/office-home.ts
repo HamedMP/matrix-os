@@ -16,6 +16,7 @@ export const OFFICE_HOME_ROUTES = {
   touch: "/touch",
   pin: "/pin",
   remove: "/remove",
+  restore: "/restore",
   import: "/import",
   thumbnail: "/thumbnail",
 } as const;
@@ -217,6 +218,7 @@ export const OfficeBridgeInputSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("home.touch"), path: AppFilePathSchema, source: OfficeSourceSchema.optional(), anchor: OfficeAnchorSchema.optional(), edited: z.boolean() }),
   z.strictObject({ kind: z.literal("home.pin"), id: z.uuid(), pinned: z.boolean(), baseRevision: z.int().min(1) }),
   z.strictObject({ kind: z.literal("home.remove"), id: z.uuid(), baseRevision: z.int().min(1) }),
+  z.strictObject({ kind: z.literal("home.restore"), id: z.uuid(), baseRevision: z.int().min(1) }),
   z.strictObject({ kind: z.literal("home.import"), entries: z.array(OfficeHomeImportEntrySchema).max(OFFICE_HOME_IMPORT_MAX) }),
   z.strictObject({ kind: z.literal("thumbnail"), path: AppFilePathSchema }),
 ]);
@@ -231,6 +233,7 @@ export const OFFICE_BRIDGE_REPLY_SCHEMAS = {
   "home.touch": OfficeHomeItemReplySchema,
   "home.pin": OfficeHomeItemReplySchema,
   "home.remove": OfficeHomeRemoveReplySchema,
+  "home.restore": OfficeHomeItemReplySchema,
   "home.import": OfficeHomeImportReplySchema,
   thumbnail: OfficeThumbnailReplySchema,
 } as const satisfies Record<OfficeBridgeKind, z.ZodType>;
@@ -281,6 +284,7 @@ export function createOfficeHomeClient(invoke: (input: OfficeBridgeInput) => Pro
       call<"home.touch">({ kind: "home.touch", ...request }),
     pin: (request: { id: string; pinned: boolean; baseRevision: number }) => call<"home.pin">({ kind: "home.pin", ...request }),
     remove: (request: { id: string; baseRevision: number }) => call<"home.remove">({ kind: "home.remove", ...request }),
+    restore: (request: { id: string; baseRevision: number }) => call<"home.restore">({ kind: "home.restore", ...request }),
     import: (entries: z.infer<typeof OfficeHomeImportEntrySchema>[]) => call<"home.import">({ kind: "home.import", entries }),
     thumbnail: (path: string) => call<"thumbnail">({ kind: "thumbnail", path }),
   });
