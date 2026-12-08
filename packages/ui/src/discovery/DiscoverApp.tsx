@@ -90,8 +90,10 @@ function useDestination(initialView: DiscoveryView) {
   const scrollRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!homeAction) return;
-    // The destination opens at the top of the pane; never let focus scroll it sideways.
-    scrollRef.current?.querySelector<HTMLElement>(HOME_ACTION_FOCUS[homeAction])?.focus({ preventScroll: true });
+    // The destination reuses Home's scroller: open it at the top, then focus without scrolling sideways.
+    const pane = scrollRef.current;
+    if (pane) { pane.scrollTop = 0; pane.scrollLeft = 0; }
+    pane?.querySelector<HTMLElement>(HOME_ACTION_FOCUS[homeAction])?.focus({ preventScroll: true });
     setDestination(current => current === destination ? { view } : current);
   }, [destination, homeAction, view]);
   const go = useCallback((next: DiscoveryView) => setDestination({ view: next }), []);

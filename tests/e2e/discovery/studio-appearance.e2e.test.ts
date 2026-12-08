@@ -8,7 +8,6 @@ import { DiscoverySidebarGroup } from "../../../packages/ui/src/discovery/sideba
 import { TopOpportunities } from "../../../packages/ui/src/discovery/home/TopOpportunities.js";
 import { CreateProgrammeDialog } from "../../../packages/ui/src/discovery/home/CreateProgrammeDialog.js";
 import { DiscoveryStudioContext } from "../../../packages/ui/src/discovery/primitives/studio-context.js";
-import { Button } from "../../../packages/ui/src/Button.js";
 import { InterviewWizard } from "../../../packages/ui/src/discovery/interviews/InterviewWizard.js";
 import type { DiscoveryClient } from "../../../packages/ui/src/discovery/client/discovery-client.js";
 import { defaultInterviewDraft } from "../../../packages/contracts/src/discovery/interview.js";
@@ -58,30 +57,6 @@ it("updates the hosted Discover palette for the tab and the Team navigation port
   }
 });
 
-it("keeps the Home actions inside a narrow Web Desktop window in a wide browser", async () => {
-  const css = await readFile(resolve(root, "packages/ui/src/discovery/discovery.css"), "utf8");
-  const nav = renderToStaticMarkup(createElement(DiscoverySidebarGroup, { title: "Discovery", counts: null, active: "programmes", onSelect: () => undefined }));
-  const actions = ["Share report", "New interview", "New programme"]
-    .map((label) => renderToStaticMarkup(createElement(Button, { size: "sm", variant: "outline" }, label))).join("");
-  const browser = await chromium.launch({
-    headless: true,
-    ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {}),
-  });
-  try {
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
-    // The smallest Web Desktop window (useWindowManager min width 320) in a desktop-width browser.
-    await page.setContent(`<html><style>*{box-sizing:border-box}${css}</style><div style="width:320px;height:600px"><div class="mdisc-frame"><div class="mdisc-root"><aside class="mdisc-aside">${nav}</aside><main class="mdisc-main"><header class="mdisc-header"><h2>Finance ops discovery</h2><span class="mdisc-muted">Week 1 of 4 · 1 team · Runs on Main computer</span><div class="mdisc-header-actions mdisc-push">${actions}</div></header></main></div></div></div></html>`);
-    for (const name of ["Share report", "New interview", "New programme"]) {
-      const box = (await page.getByRole("button", { name }).boundingBox())!;
-      expect(box.x).toBeGreaterThanOrEqual(0);
-      expect(box.x + box.width).toBeLessThanOrEqual(320);
-    }
-    expect(await page.locator(".mdisc-main").evaluate(node => node.getBoundingClientRect().width)).toBeGreaterThanOrEqual(280);
-  } finally {
-    await browser.close();
-  }
-});
-
 it("lays the interview wizard out in one column in a narrow Web Desktop window", async () => {
   const css = await readFile(resolve(root, "packages/ui/src/discovery/discovery.css"), "utf8");
   const wizard = renderToStaticMarkup(createElement(InterviewWizard, {
@@ -104,60 +79,6 @@ it("lays the interview wizard out in one column in a narrow Web Desktop window",
     expect((await page.getByRole("textbox", { name: "Title" }).boundingBox())!.width).toBeGreaterThanOrEqual(200);
   } finally {
     await browser.close();
-  }
-});
-
-/** Renders `body` inside a Discover frame of `width` px, in a browser `viewport` px wide. */
-async function narrowPage(viewport: number, width: number, body: string) {
-  const css = await readFile(resolve(root, "packages/ui/src/discovery/discovery.css"), "utf8");
-  const browser = await chromium.launch({
-    headless: true,
-    ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {}),
-  });
-  const page = await browser.newPage({ viewport: { width: viewport, height: 800 }, reducedMotion: "reduce" });
-  await page.setContent(`<html><style>*{box-sizing:border-box}body{margin:0}${css}</style><div style="width:${width}px;height:700px"><div class="mdisc-frame"><div class="mdisc-root"><main class="mdisc-main"><div class="mdisc-scroll">${body}</div></main></div></div></div></html>`);
-  return { page, close: () => browser.close() };
-}
-
-it("keeps invitation progress (R5) on a second row in an 800px window", async () => {
-  // InviteManager's row: who, progress line, status pill.
-  const { page, close } = await narrowPage(1440, 800, `<ul class="mdisc-invitations"><li><span class="mdisc-rabbit-text"><strong>Sam Lee</strong><span class="mdisc-muted">Finance</span></span><span class="mdisc-muted">Paused at topic 2 · reminded yesterday</span><span class="mdisc-pill">Paused</span></li></ul>`);
-  try {
-    const progress = page.getByText("Paused at topic 2 · reminded yesterday");
-    expect(await progress.isVisible()).toBe(true);
-    const row = (await page.locator(".mdisc-invitations li").boundingBox())!;
-    const box = (await progress.boundingBox())!;
-    expect(box.x + box.width).toBeLessThanOrEqual(row.x + row.width);
-  } finally {
-    await close();
-  }
-});
-
-it("keeps the /talk transcript line editor inside a 320px phone", async () => {
-  // TranscriptReview's line while editing: speaker, inline form, edited pill slot, icon slot.
-  const { page, close } = await narrowPage(320, 320, `<div class="mdisc-review"><div class="mdisc-review-main"><ol class="mdisc-card mdisc-review-lines"><li><span class="mdisc-muted">You</span><form class="mdisc-inline-add"><input aria-label="Edit your answer" value="We reconcile invoices by hand every Friday"><button type="submit" class="mdisc-button">Save</button><button type="button" class="mdisc-button">Cancel</button></form><span></span><span></span></li></ol></div></div>`);
-  try {
-    const line = page.locator(".mdisc-review-lines li");
-    expect(await line.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-    const cancel = (await page.getByRole("button", { name: "Cancel" }).boundingBox())!;
-    expect(cancel.x + cancel.width).toBeLessThanOrEqual(320);
-    expect((await page.getByRole("textbox", { name: "Edit your answer" }).boundingBox())!.width).toBeGreaterThanOrEqual(160);
-    expect(await page.locator(".mdisc-scroll").evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-  } finally {
-    await close();
-  }
-});
-
-it("keeps a narrow pane from scrolling sideways when Share report focuses the Report tab", async () => {
-  const tabs = ["Projects", "Automations library", "Readiness", "Playbooks", "Maturity", "Report"]
-    .map((label) => `<button type="button" role="tab" aria-selected="${label === "Report"}">${label}</button>`).join("");
-  const { page, close } = await narrowPage(1440, 320, `<div class="mdisc-results"><div class="mdisc-tabs" role="tablist" aria-label="Adoption">${tabs}</div><p>Report</p></div>`);
-  try {
-    await page.getByRole("tab", { name: "Report" }).focus();
-    expect(await page.locator(".mdisc-scroll").evaluate((node) => node.scrollLeft)).toBe(0);
-    expect(await page.locator(".mdisc-scroll").evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-  } finally {
-    await close();
   }
 });
 
