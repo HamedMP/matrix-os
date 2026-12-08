@@ -83,11 +83,19 @@ export function loadGrowthPlatformClient(env: NodeJS.ProcessEnv, fetchImpl: type
     return undefined;
   }
   if (base.protocol !== 'https:' && base.protocol !== 'http:') return undefined;
-  return createGrowthPlatformClient({ base: base.toString(), token, fetchImpl });
+  const slot = env.MATRIX_RUNTIME_SLOT;
+  const runtimeSlot = slot && /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/.test(slot) ? slot : undefined;
+  return createGrowthPlatformClient({ base: base.toString(), token, fetchImpl, ...(runtimeSlot ? { runtimeSlot } : {}) });
 }
 
-export function createGrowthPlatformClient(input: { base: string; token: string; fetchImpl?: typeof fetch }): GrowthPlatformClient {
+export function createGrowthPlatformClient(input: { base: string; token: string; fetchImpl?: typeof fetch; runtimeSlot?: string }): GrowthPlatformClient {
   const doFetch = input.fetchImpl ?? fetch;
+  /** Every runtime route names this computer's slot, so a second runtime is checked against its own token. */
+  const url = (path: string): URL => {
+    const target = new URL(path, input.base);
+    if (input.runtimeSlot) target.searchParams.set('runtimeSlot', input.runtimeSlot);
+    return target;
+  };
   async function readJson(response: Response): Promise<unknown> {
     const text = await readBoundedText(response);
     try { return JSON.parse(text); } catch (error: unknown) {
@@ -98,7 +106,7 @@ export function createGrowthPlatformClient(input: { base: string; token: string;
   async function getJson(path: string): Promise<unknown> {
     let response: Response;
     try {
-      response = await doFetch(new URL(path, input.base), {
+      response = await doFetch(url(path), {
         headers: { authorization: `Bearer ${input.token}`, accept: 'application/json' },
         signal: AbortSignal.timeout(GROWTH_PLATFORM_TIMEOUT_MS),
       });
@@ -114,7 +122,7 @@ export function createGrowthPlatformClient(input: { base: string; token: string;
   }
   async function send(method: 'POST' | 'DELETE', path: string, body?: unknown): Promise<Response> {
     try {
-      return await doFetch(new URL(path, input.base), {
+      return await doFetch(url(path), {
         method,
         headers: { authorization: `Bearer ${input.token}`, accept: 'application/json', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -151,7 +159,7 @@ export function createGrowthPlatformClient(input: { base: string; token: string;
     async runtimeState() {
       let response: Response;
       try {
-        response = await doFetch(new URL('state', input.base), {
+        response = await doFetch(url('state'), {
           headers: { authorization: `Bearer ${input.token}`, accept: 'application/json' },
           signal: AbortSignal.timeout(GROWTH_PLATFORM_TIMEOUT_MS),
         });
@@ -170,7 +178,7 @@ export function createGrowthPlatformClient(input: { base: string; token: string;
     async reportMilestone(report) {
       let response: Response;
       try {
-        response = await doFetch(new URL('milestones', input.base), {
+        response = await doFetch(url('milestones'), {
           method: 'POST',
           headers: { authorization: `Bearer ${input.token}`, 'content-type': 'application/json', accept: 'application/json' },
           body: JSON.stringify(report),

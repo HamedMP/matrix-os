@@ -153,7 +153,11 @@ export function registerGrowthWorkers(input: {
       }
     }) },
     { name: 'milestone-receipts-prune', intervalMs: 60 * 60_000, run: async (db, at) => { await pruneMilestoneReceipts(db, at); } },
-    { name: 'invite-pacer', intervalMs: 5 * 60_000, run: gated(async (db, at) => {
+    // Not single-flight: each invitation takes the owner's deletion lock, then the capacity lock, in its
+    // own transaction. A pass-wide transaction would hold the capacity lock while taking the next
+    // owner's lock and could deadlock with a free admission. Concurrent passes stay exact because room
+    // is re-read under the capacity lock for every hold and entries are taken with SKIP LOCKED.
+    { name: 'invite-pacer', intervalMs: 5 * 60_000, singleFlight: false, run: gated(async (db, at) => {
       await paceInvites(db, { at, ...(maxProvisionAttempts ? { maxProvisionAttempts } : {}) });
     }) },
   ];

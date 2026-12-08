@@ -95,6 +95,19 @@ describe('milestone runtime route', () => {
     expect(capture.mock.calls.filter(([event]) => event === 'matrix_week2_return')).toEqual([['matrix_week2_return', OWNER, { days_after_signup: 9 }]]);
   });
 
+  it('checks a second runtime slot against its own machine when the gateway names the slot', async () => {
+    await insertUserMachine(db, { machineId: 'm-ava-2', clerkUserId: OWNER, handle: 'ava', status: 'running', imageVersion: 'b1',
+      runtimeSlot: 'second', provisionedAt: T0.toISOString(), activationState: 'authorized' });
+    const secondToken = buildPlatformRuntimeVerificationToken({ handle: 'ava', machineId: 'm-ava-2', runtimeSlot: 'second' }, SECRET, 1);
+    const send = (query: string, bearer: string) => app().request(`/internal/growth/runtimes/ava/milestones${query}`, {
+      method: 'POST', body: JSON.stringify(report), headers: { 'content-type': 'application/json', authorization: `Bearer ${bearer}` },
+    });
+    expect((await send('?runtimeSlot=second', secondToken)).status).toBe(200);
+    // Without the slot the primary runtime is meant, so the second runtime's token does not match.
+    expect((await send('', secondToken)).status).toBe(401);
+    expect((await send('?runtimeSlot=Bad_Slot', secondToken)).status).toBe(401);
+  });
+
   it('refuses a missing or other-machine bearer with 401', async () => {
     expect((await post('ava', undefined)).status).toBe(401);
     expect((await post('ava', token('bob', 'm-bob'))).status).toBe(401);
