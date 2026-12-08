@@ -832,13 +832,12 @@ export function approvalPage(
       text-overflow: ellipsis;
       white-space: nowrap;
     }
-    .device-details { display: grid; gap: 6px; margin: 14px 0 4px; padding: 12px 14px; border: 1px solid rgba(14,52,34,.16); border-radius: 14px; }
+    .device-details { display: grid; gap: 6px; margin: 14px 0 4px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--forest) 16%, transparent); border-radius: 14px; }
     .device-detail { display: flex; justify-content: space-between; gap: 12px; font-size: 0.86rem; }
     .device-detail dt { color: var(--forest); font-weight: 700; }
     .device-detail dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
     .device-details-note { margin: 0 0 10px; font-size: 0.8rem; opacity: .75; }
-    .deny-button { margin-top: 8px; width: 100%; min-height: 44px; border-radius: 14px; border: 1px solid rgba(14,52,34,.28); background: transparent; color: var(--forest); font: inherit; font-weight: 700; cursor: pointer; }
-    .deny-button:focus-visible { outline: 3px solid var(--gold, #f1c379); outline-offset: 3px; }
+    .deny-button { margin-top: 8px; width: 100%; min-height: 44px; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--forest) 28%, transparent); background: transparent; color: var(--forest); font: inherit; font-weight: 700; cursor: pointer; }
     .computer-field { display: grid; gap: 7px; margin: 14px 0; }
     .computer-field label { color: var(--forest); font-size: 0.82rem; font-weight: 700; }
     .computer-field select {
