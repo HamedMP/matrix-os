@@ -271,3 +271,29 @@ Decisions made while the swarm runs. Each names the request, the contract, and w
 - **D3 · Formal model CI (request `ws13-alloy-ci`).** One runner, `scripts/formal/check-models.sh`, and one workflow, `Formal Models`, on `hamed/sv2-formal-ci` (commit `70b1ebac1d`, PR #4081). TLA+ models are `specs/<ws>/models/<Name>.tla` with `<Name>.cfg` or `<Name>-<variant>.cfg`; Alloy models are `*.als`, where every `check` must be UNSAT and every `run` SAT. The jars are pinned by sha256. Workstreams merge that commit and do not ship their own runners. Told: all workstreams and the integrator.
 - **D4 · vitest thread cap.** vitest 4.1 rejects `--poolOptions.forks.maxForks`; use `--pool=forks --maxWorkers=2`.
 - **D5 · Stubs while ENG-635 is unmerged.** WS-2 builds on the ENG-635 stack, which is not on `main` yet. Workstream branches keep their `// swarm-stub` and match WS-2's contract: flag names from `STUDIO_V2_FLAGS`, a flag is on only when its parents are on, `MATRIX_FLAGS` is a comma list where `all` turns every flag on and `-name` turns one off, and an off flag returns 503, never 404. Workstream branches do not merge WS-2's branch. Only `hamed/studio-v2-dev` merges it. Stubs are swapped for the real contract once ENG-635 is on `main`.
+- **D6 · Waitlist slot and capacity port (request `ws16-waitlist-mount`).** WS-15 owns `FreeOfferSlot` and `provision-free-runtime.ts` and does not import WS-16 code. It exposes two seams, typed structurally in its own files:
+  - `FreeOfferSlot` takes `waitlist?: () => ReactNode`.
+  - Admission takes an optional `capacity?: { admit(trx, { clerkUserId, at }): Promise<'ok' | 'busy'> }`. It is called right after `takeCapacityLock(trx)` in both `admit` and `claimFreeSlot`, and `busy` returns `{ kind: 'busy' }`. Without `capacity`, behaviour is unchanged.
+
+  WS-16 exports `WaitlistCard`, `createGrowthClient` and `createFreeCapacityPort`. The composition line that passes them in lives at the mount site: the integrator adds it in `hamed/studio-v2-dev`, and on `main` it goes in whichever of the two PRs lands second. `FreeOfferState` derives from `GET /api/growth/free-capacity` (`open|full|closed`).
+- **D7 · Temporary mounts before the registries land (request `ws6-rabbits-mounts`).** WS-3's Studio registries (`registerRailItem`, `registerSidebarPane`, `registerStudioCommand`, `registerCreateAction`, `registerTabSurface`) and WS-9's `registerBuiltinSurface` are the only mount paths, and their contracts are already fixed.
+  - Until a registry lands, a consumer (WS-6, WS-7 `__brain__`, WS-12 `__discover__`, WS-8, and others) may add one-line mounts in WS-3 or WS-9 files on its own branch, each marked `// swarm-stub: mount via <registry> from WS-<n>`.
+  - The integrator keeps both sides of these lines in `hamed/studio-v2-dev`.
+  - When the registry lands, the consumer replaces its one-line mounts with registry calls in its own files. Such a mount never reaches a PR to `main`.
+  - WS-3 ships `packages/ui/src/studio/registry/` and WS-9 ships `ws9-builtins.tsx` as early as their plans allow, because many consumers depend on them.
+- **D8 · WS-3 registries are available (refines D7).** The registries landed at `d6df0ca7b0` on `hamed/ws3-studio-shell`: 2.5k lines including WS-3 A1, based on `main`, with no ENG-635. Import them from `@matrix-os/ui/studio`: `registerRailItem`, `registerSidebarPane`, `registerTabSurface`, `registerRightPanelTab`, `registerStatusSegment`, `registerStudioCommand`, `registerCreateAction`, `registerSidebarRowMenu`, `registerPaneMenuItem`, `registerShellBanner`, `registerFirstRunStep` and `registerComputersColumn`. Each takes an optional `{ flag }`. The rail ids are `studio, agents, team, rabbits, brain, schedules, apps, more, settings`.
+  - Consumers that mount into Studio merge exactly `d6df0ca7b0` (`git merge --no-edit d6df0ca7b0`) and register from their own files, replacing their D7 one-liners in WS-3 files.
+  - Their PRs then depend on WS-3's first PR and stay draft until it is on `main` (waves.md rule).
+  - The same rule applies to WS-9's `registerBuiltinSurface` once WS-9 posts its commit.
+- **D9 · Shortcut contract PR #2 (request `ws14-shortcut-contract`, per Q41).** The bindings:
+  - `agent.toggle` is ⌘J / Ctrl+J, and opens the overlay everywhere.
+  - `chat.new-thread` moves to ⌘⇧J.
+  - `agent.side-panel` is ⌘⌥J / Ctrl+Alt+J, not ⌘⇧K, which is "Ask about this" on Web.
+  - `voice.talk` is ⌘⇧Space with `keyUp: true`. `voice.dictate` is ⌘E on Mac and Ctrl+Alt+E elsewhere, with `keyUp: true`. Both are in the group `voice`.
+  - Brain quick capture is ⌘⇧C.
+  - Action definitions get `keyUp?: true`, and `desktop/src/main/shortcuts/input-matcher.ts` passes key-up only for those actions.
+
+  Conflicts this resolves: WS-3 R41's right-panel toggle moves off ⌘J to ⌘⌥B / Ctrl+Alt+B. WS-4 INB-8/INB-10 "⌘J jumps to the session" becomes ↩ on a focused inbox item or ping, plus click.
+
+  WS-14 writes this one contract commit on its own branch `hamed/sv2-shortcuts-contract` from `origin/main`. It touches only `packages/contracts/src/keyboard-shortcuts.ts`, `input-matcher.ts` and their tests, TDD. WS-3, WS-4, WS-7 and WS-14 merge that exact commit, which goes up as its own PR with ENG-756.
+- **D10 · Schema revision generations (bug `ws8-ws16-schema-generation-42-clash`).** `packages/platform/src/database/migration-revision.ts`, and any gateway equivalent, holds one global counter, so it is serialized. Each branch bumps to `main`'s generation + 1. Whichever PR lands on `main` second rebases, takes the next number and recomputes the fingerprint. That is a rebase step, not a bug. In `hamed/studio-v2-dev` the integrator renumbers in merge order. Workstreams never pre-claim numbers ahead of `main`.
