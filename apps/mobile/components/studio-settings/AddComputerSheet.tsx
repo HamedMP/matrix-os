@@ -22,10 +22,12 @@ export interface AddComputerSheetProps {
   onClose: () => void;
   /** Connects this phone to a Matrix computer by its address (the existing sign-in screen). */
   onConnectMatrixComputer: () => void;
+  /** M19: pair a laptop, server or Pi by the code or QR from `matrix join`. */
+  onPairWithCode: () => void;
 }
 
 /** M12.4 Add: Mac, SSH server or Matrix computer. */
-export function AddComputerSheet({ visible, onClose, onConnectMatrixComputer }: AddComputerSheetProps) {
+export function AddComputerSheet({ visible, onClose, onConnectMatrixComputer, onPairWithCode }: AddComputerSheetProps) {
   const { theme } = useUnistyles();
   const [howTo, setHowTo] = useState<Option | null>(null);
   const close = () => {
@@ -47,7 +49,17 @@ export function AddComputerSheet({ visible, onClose, onConnectMatrixComputer }: 
           />
         </View>
         <SettingsCard>
-          <SettingsLinkRow label="Mac" icon={LaptopComputerIcon} detail="Pair from Matrix on your Mac" accessibilityLabel="Mac" onPress={() => setHowTo("mac")} />
+          <SettingsLinkRow
+            label="Pair with a code"
+            icon={ServerComputerIcon}
+            detail="A laptop, server or Pi running matrix join"
+            accessibilityLabel="Pair with a code"
+            onPress={() => {
+              close();
+              onPairWithCode();
+            }}
+          />
+          <SettingsLinkRow label="Mac"icon={LaptopComputerIcon} detail="Pair from Matrix on your Mac" accessibilityLabel="Mac" onPress={() => setHowTo("mac")} />
           <SettingsLinkRow label="SSH server" icon={ServerComputerIcon} detail="A server you reach over SSH" accessibilityLabel="SSH server" onPress={() => setHowTo("ssh")} />
           <SettingsLinkRow
             label="Matrix computer"

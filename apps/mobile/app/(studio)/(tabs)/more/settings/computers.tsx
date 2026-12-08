@@ -77,6 +77,7 @@ export default function ComputersSettingsScreen() {
         visible={adding}
         onClose={() => setAdding(false)}
         onConnectMatrixComputer={() => router.push("/sign-in-computer" as never)}
+        onPairWithCode={() => router.push("/(studio)/(tabs)/more/settings/pair" as never)}
       />
     </StudioSettingsScreen>
   );
