@@ -88,10 +88,10 @@ Every layer is a vertical slice (contract, server, client, UI, tests) behind its
     - A duplicate pending email in the same org is refused by the index.
     - Only the code hash is stored, and the code never appears in captured logs.
     - A batch that would pass 2,000 members plus pending invites is refused.
-    - A membership webhook for an invited email marks the invite Joined and inserts its groups in one transaction; a replayed webhook changes nothing.
+    - A membership webhook for an invited email marks the invite Joined and inserts its groups in one transaction. A replay or an older Clerk event changes nothing. A Clerk-confirmed join after revoke projects the membership and displays the admin's Clerk-backed Remove action.
   - `tests/platform/team/groups-postgres.test.ts`: concurrent creates of "Finance" produce one row (`ON CONFLICT`); the 200-group cap holds; a deleted group is absent from reads and a second delete is a no-op.
   - `tests/platform/team/invite-routes.test.ts`: a non-admin gets 403; an oversize body gets 413, including on DELETE; a Clerk failure gets a generic 503 with no provider text; an unknown `decision` value gets 422.
-  - `tests/ui/team/invite-dialog.test.tsx`: optimistic Pending row; on a 409 the user's entry stays with "Changed elsewhere · Review"; revoke with 5 s Undo; ⌘K "Invite people" opens the dialog with focus in the email field.
+  - `tests/ui/team/invite-dialog.test.tsx`: optimistic Pending row; on a 409 the user's entry stays with "Changed elsewhere · Review"; unused Matrix link revoke offers 5 s Undo; ⌘K "Invite people" opens the dialog with focus in the email field.
 - **Acceptance:** E2E-01 passes.
 - **Dependencies:** A1.
 
@@ -167,7 +167,7 @@ Every layer is a vertical slice (contract, server, client, UI, tests) behind its
 
 ### B2 · Viewer card, request access, approve and remove, access removed (Wave 2)
 
-Scope: creator-hosted apps only (R-24). Approve turns on the org audience and remove turns it or the link off; no `organization_app_grants` writes. Per-person grants, levels and grant-based remove for org-owned apps move to F1.
+Scope: creator-hosted apps (R-24). With explicit confirmation the owner starts approval, enables the org audience from their session, then settles the approval. Remove turns the org audience or link off. This flow writes no `organization_app_grants` rows. Per-person grants, levels and grant-based remove for org-owned apps move to F1.
 
 
 - **Frames:** L9.2 (3186:135519), L9.3 (3186:135671), L9.4 (3186:136510), A.2 (3145:92450)
@@ -177,8 +177,8 @@ Scope: creator-hosted apps only (R-24). Approve turns on the org audience and re
   - `packages/ui/src/share/ViewerFirstOpen.tsx`, `RequestAccessCard.tsx`, `AccessRemoved.tsx`, `RequestsBanner.tsx`
   - `packages/client/src/org-apps/index.ts`
 - **Failing tests first:**
-  - `tests/platform/team/access-requests-postgres.test.ts` (independent connections): a duplicate pending request is deduplicated by the index; a concurrent approve and deny produces one winner; approving a creator-hosted request turns on the org audience in the same revision-checked transaction as the decision and writes no grant row; the request expires at 14 days; with the owning group empty the request routes to org admins.
-  - `tests/platform/team/access-request-routes.test.ts`: a non-owner decider gets 403; a non-member resolving `/a/<appRef>` gets the same generic body for an existing and a missing app.
+  - `tests/platform/team/access-requests-postgres.test.ts` (independent connections): a duplicate pending request is deduplicated by the index; a concurrent approve and deny produces one winner; the owner starts `approving` under a revision check and settlement writes the `approved` state and audit row together once the org audience is active; no grant row is written; a pending request expires at 14 days.
+  - `tests/platform/team/access-request-routes.test.ts`: a non-owner, including an org admin, gets 403 on list and decide; approval without `confirmOrgWide: true` is refused; a non-member resolving `/a/<appRef>` gets the same generic body for an existing and a missing app.
   - `tests/e2e/sharing/request-remove.spec.ts`: E2E-06, including L9.4 within 60 s for an open session.
 - **Acceptance:** requests appear in the WS-4 inbox and at the top of the dialog.
 - **Dependencies:** WS-4 `InboxSource`.
