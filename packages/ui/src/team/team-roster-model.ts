@@ -27,7 +27,7 @@ export type TeamPageView =
   | { kind: "loading"; showSkeleton: boolean }
   | { kind: "unavailable" }
   | { kind: "error" }
-  | { kind: "empty"; organizationName: string; canInvite: boolean }
+  | { kind: "empty"; organizationName: string; canInvite: boolean; stale: { observedAt: string } | null }
   | {
     kind: "roster";
     organizationName: string;
@@ -47,8 +47,20 @@ export function initialTeamRosterState(now: number): TeamRosterState {
   return { status: "loading", startedAt: now };
 }
 
-/** Appends a page, dropping duplicates and holding the cache at its cap. */
+/**
+ * True when an appended page comes from another membership epoch than the roster it would extend:
+ * someone joined or left between pages, so paging must restart from the first page.
+ */
+export function pageChangesEpoch(state: TeamRosterState, page: TeamRosterPage): boolean {
+  return state.status === "ready" && page.organization.membershipEpoch !== state.organization.membershipEpoch;
+}
+
+/**
+ * Appends a page, dropping duplicates and holding the cache at its cap. A page from another epoch is
+ * never merged: the roster stays as it was (keeping its own epoch, so a later event still refreshes it).
+ */
 export function applyRosterPage(state: TeamRosterState, page: TeamRosterPage, mode: "replace" | "append"): TeamRosterState {
+  if (mode === "append" && pageChangesEpoch(state, page)) return state;
   const previous = mode === "append" && state.status === "ready" ? state.members : [];
   const seen = new Set(previous.map((member) => member.actorId));
   const members = [...previous, ...page.members.filter((member) => !seen.has(member.actorId))].slice(0, TEAM_CLIENT_ROSTER_CAP);
@@ -76,8 +88,9 @@ export function deriveTeamPageView(state: TeamRosterState, now: number): TeamPag
   if (state.status === "loading") return { kind: "loading", showSkeleton: now - state.startedAt >= TEAM_SKELETON_DELAY_MS };
   if (state.status === "failed") return state.error === "unavailable" ? { kind: "unavailable" } : { kind: "error" };
   const canInvite = state.viewerRole === "org:admin";
+  const stale = isRosterStale(state.observedAt, now) ? { observedAt: state.observedAt } : null;
   // One member is the viewer alone: the L6.2 empty state, never a success roster of one.
-  if (state.organization.memberCount <= 1) return { kind: "empty", organizationName: state.organization.name, canInvite };
+  if (state.organization.memberCount <= 1) return { kind: "empty", organizationName: state.organization.name, canInvite, stale };
   return {
     kind: "roster",
     organizationName: state.organization.name,
@@ -86,7 +99,7 @@ export function deriveTeamPageView(state: TeamRosterState, now: number): TeamPag
     rabbits: null,
     canInvite,
     hasMore: Boolean(state.nextCursor),
-    stale: isRosterStale(state.observedAt, now) ? { observedAt: state.observedAt } : null,
+    stale,
   };
 }
 

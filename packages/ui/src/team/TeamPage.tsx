@@ -34,15 +34,25 @@ function TeamHeader({ title, subtitle, actions }: { title: string; subtitle?: st
   );
 }
 
-export function TeamEmptyState({ organizationName, canInvite, onInvite, onCopyInviteLink }: {
+function StaleLine({ observedAt }: { observedAt: string }) {
+  return (
+    <div role="status" style={{ ...muted, padding: "8px 24px", borderBottom: "1px solid var(--matrix-border)" }}>
+      Last updated {formatObservedAt(observedAt)} · may be out of date
+    </div>
+  );
+}
+
+export function TeamEmptyState({ organizationName, canInvite, stale = null, onInvite, onCopyInviteLink }: {
   organizationName: string;
   canInvite: boolean;
+  stale?: { observedAt: string } | null;
   onInvite?: () => void;
   onCopyInviteLink?: () => void;
 }) {
   return (
     <div style={page} data-testid="team-empty">
       <TeamHeader title="Team" subtitle={organizationName} />
+      {stale ? <StaleLine observedAt={stale.observedAt} /> : null}
       <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 8, padding: 24, textAlign: "center" }}>
         <span aria-hidden style={{ ...avatar, background: "var(--matrix-muted)", color: "var(--matrix-muted-fg)" }}>⌂</span>
         <h2 style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>Invite your team</h2>
@@ -88,11 +98,7 @@ function TeamRoster({ view, onInvite, onLoadMore, onMessage, aside }: Omit<TeamP
   return (
     <div style={page} data-testid="team-roster">
       <TeamHeader title="Team" subtitle={view.subtitle} actions={inviteAction} />
-      {view.stale ? (
-        <div role="status" style={{ ...muted, padding: "8px 24px", borderBottom: "1px solid var(--matrix-border)" }}>
-          Last updated {formatObservedAt(view.stale.observedAt)} · may be out of date
-        </div>
-      ) : null}
+      {view.stale ? <StaleLine observedAt={view.stale.observedAt} /> : null}
       <div style={{ flex: 1, minHeight: 0, overflow: "auto", padding: 24, display: "grid", gap: 24, gridTemplateColumns: aside ? "1fr 1fr" : "1fr" }}>
         <section aria-labelledby="team-people-heading">
           <h2 id="team-people-heading" style={{ margin: "0 0 12px", fontSize: 14, fontWeight: 500 }}>People</h2>
@@ -137,7 +143,7 @@ export function TeamPage({ view, onInvite, onCopyInviteLink, onRetry, onLoadMore
     case "error":
       return <TeamStatus view={view} onRetry={onRetry} />;
     case "empty":
-      return <TeamEmptyState organizationName={view.organizationName} canInvite={view.canInvite} {...(onInvite ? { onInvite } : {})} {...(onCopyInviteLink ? { onCopyInviteLink } : {})} />;
+      return <TeamEmptyState organizationName={view.organizationName} canInvite={view.canInvite} stale={view.stale} {...(onInvite ? { onInvite } : {})} {...(onCopyInviteLink ? { onCopyInviteLink } : {})} />;
     case "roster":
       return <TeamRoster view={view} {...(onInvite ? { onInvite } : {})} {...(onLoadMore ? { onLoadMore } : {})} {...(onMessage ? { onMessage } : {})} aside={aside} />;
     default: {

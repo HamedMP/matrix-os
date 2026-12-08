@@ -94,6 +94,31 @@ describe("Team page (spec 2789 A1, frames 15.1 and L6.2)", () => {
     expect(view.kind === "roster" && view.rabbits).toBeNull();
   });
 
+  it("restarts paging when the membership changed between pages, never mixing two epochs (Codex #4128 r2 P1-8)", async () => {
+    const first = rosterPage(["Rosa", "Leo"], { nextCursor: "page2", organization: { organizationId: org, name: "Northwind", memberCount: 3, membershipEpoch: 7 } });
+    const second = rosterPage(["Mia"], { organization: { organizationId: org, name: "Northwind", memberCount: 2, membershipEpoch: 8 } });
+    const fresh = rosterPage(["Rosa", "Mia"], { organization: { organizationId: org, name: "Northwind", memberCount: 2, membershipEpoch: 8 } });
+    // Model: an appended page from another epoch is not merged, and the roster keeps its own epoch.
+    const ready = applyRosterPage(initialTeamRosterState(NOW), first, "replace");
+    const merged = applyRosterPage(ready, second, "append");
+    expect(merged).toBe(ready);
+    // Hook: Show more people sees the new epoch and reloads from the first page instead.
+    const { transport, calls } = transportReturning([first, second, fresh]);
+    render(<TeamView client={createTeamClient(transport)} organizationId={org} />);
+    fireEvent.click(await screen.findByText("Show more people"));
+    await waitFor(() => expect(calls).toHaveLength(3));
+    await waitFor(() => expect(screen.queryByText("Leo")).toBeNull());
+    expect(screen.getAllByTestId("team-member").map((node) => node.textContent)).toEqual([expect.stringContaining("Rosa"), expect.stringContaining("Mia")]);
+    expect(calls[2]).not.toContain("cursor=");
+  });
+
+  it("shows when a one-person team's data is out of date (Codex #4128 r2 P2)", async () => {
+    const { transport } = transportReturning([rosterPage(["Rosa"], { observedAt: new Date(Date.now() - 3 * 60_000).toISOString() })]);
+    render(<TeamView client={createTeamClient(transport)} organizationId={org} />);
+    expect(await screen.findByText("Invite your team")).toBeTruthy();
+    expect(screen.getByText(/may be out of date/)).toBeTruthy();
+  });
+
   it("marks a roster observed more than 2 minutes ago as stale", async () => {
     const { transport } = transportReturning([rosterPage(["Rosa", "Leo"], { observedAt: new Date(Date.now() - 3 * 60_000).toISOString() })]);
     render(<TeamView client={createTeamClient(transport)} organizationId={org} />);
