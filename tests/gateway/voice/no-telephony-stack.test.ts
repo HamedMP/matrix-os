@@ -16,14 +16,34 @@ async function sourceFiles(dir: string): Promise<string[]> {
 
 // Spec 2791 C5: the unmounted Twilio telephony and TTS stack is gone; live voice
 // runs through voice/live and transcription through speech/.
+const REMOVED_IMPORT = new RegExp(
+  "from\\s+[\"'][^\"']*(?:" +
+    "voice/(?:tts|providers|tunnel|audio|stt)/[^\"']+" +
+    "|voice/(?:tts|providers|tunnel|audio|call-manager|call-store|response-generator|webhook|usage|voice-ws|routes|index|types)(?:\\.js)?" +
+    "|/voice(?:\\.js)?" +
+  ")[\"']",
+);
+
 describe("gateway voice import graph", () => {
+  it("matches imports of the removed modules, files inside removed folders included", () => {
+    for (const line of [
+      'import { x } from "../voice/tts/fallback.js";',
+      'import { x } from "../voice/providers/twilio.js";',
+      'import { x } from "./voice/call-manager.js";',
+      'import type { SttProvider } from "../voice/stt/base.js";',
+      'import { createVoiceService } from "./voice.js";',
+    ]) expect(REMOVED_IMPORT.test(line), line).toBe(true);
+    for (const line of [
+      'import { handleVoiceNote } from "../voice/channel-voice.js";',
+      'import { createVoiceRuntime } from "./voice/live/runtime.js";',
+      'import type { SttProvider } from "./stt-provider.js";',
+    ]) expect(REMOVED_IMPORT.test(line), line).toBe(false);
+  });
+
   it("has no module importing the removed telephony, TTS or tunnel code", async () => {
     const offenders: string[] = [];
     for (const file of await sourceFiles(GATEWAY_SRC)) {
-      const text = await readFile(file, "utf8");
-      if (/from\s+["'][^"']*voice\/(tts|providers|tunnel|audio|call-manager|call-store|response-generator|webhook|usage|voice-ws|routes|index)(\.js)?["']/.test(text)
-        || /from\s+["'][^"']*\/voice\.js["']/.test(text)
-        || /from\s+["'][^"']*voice\/stt\//.test(text)) offenders.push(relative(GATEWAY_SRC, file));
+      if (REMOVED_IMPORT.test(await readFile(file, "utf8"))) offenders.push(relative(GATEWAY_SRC, file));
     }
     expect(offenders).toEqual([]);
   });
