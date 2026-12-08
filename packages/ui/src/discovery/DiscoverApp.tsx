@@ -10,6 +10,7 @@ import { FirstDiscovery } from "./home/FirstDiscovery.js";
 import { DiscoverySidebarGroup } from "./sidebar/DiscoverySidebarGroup.js";
 import { InterviewsView } from "./interviews/InterviewsView.js";
 import { PrivacySettings } from "./settings/PrivacySettings.js";
+import { QuestionnairesView } from "./questionnaires/QuestionnairesView.js";
 import { PeopleAndRoles } from "./settings/PeopleAndRoles.js";
 import type { FirstDiscoveryPath } from "./home/FirstDiscovery.js";
 import { useDelayedFlag, useDiscovery } from "./use-discovery.js";
@@ -111,6 +112,7 @@ function ViewContent({ view, state, client, programme, isAdmin, captureAvailable
     return state.overviewError ? <EmptyState title="Home could not load" body={state.overviewError} /> : null;
   }
   if (view === "interviews") return <InterviewsView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} now={now} />;
+  if (view === "questionnaires") return <QuestionnairesView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} desktopCapable={captureAvailable} />;
   if (view === "settings") {
     if (!isAdmin) return <EmptyState title="Discovery settings" body="Only programme admins change these." />;
     return <div className="mdisc-settings-stack"><PrivacySettings client={client} /><PeopleAndRoles key={programme.id} client={client} programmeId={programme.id} /></div>;

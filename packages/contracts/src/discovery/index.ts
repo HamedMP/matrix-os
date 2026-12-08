@@ -9,3 +9,4 @@ export * from "./interview.js";
 export * from "./session.js";
 export * from "./analysis.js";
 export * from "./privacy.js";
+export * from "./questionnaire.js";

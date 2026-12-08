@@ -8,6 +8,13 @@ import {
   SharedTranscriptListSchema,
   InterviewListSchema,
   InterviewResultsSchema,
+  MyQuestionnaireSchema,
+  QuestionnaireListSchema,
+  QuestionnaireResponsesSchema,
+  QuestionnaireSchema,
+  QuestionnaireTemplateSchema,
+  type AnswerValue,
+  type QuestionnaireDraft,
   MyNameRequestListSchema,
   ParticipantListSchema,
   ParticipantRowSchema,
@@ -134,6 +141,19 @@ export function createDiscoveryClient(options: DiscoveryClientOptions) {
         call(InvitationBatchResultSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/invitations`, { method: "POST", body: batch }),
       remind: (programmeId: string, interviewId: string, invitationIds: string[]) =>
         call(RemindResultSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/invitations/remind`, { method: "POST", body: { invitationIds } }),
+    },
+    questionnaires: {
+      templates: (signal?: AbortSignal) => call(zod.strictObject({ items: zod.array(QuestionnaireTemplateSchema).max(20) }), "/questionnaire-templates", { signal }),
+      list: (programmeId: string, signal?: AbortSignal) => call(QuestionnaireListSchema, `/programmes/${enc(programmeId)}/questionnaires`, { signal }),
+      create: (programmeId: string, input: { templateId: string } | { draft: QuestionnaireDraft }) => call(QuestionnaireSchema, `/programmes/${enc(programmeId)}/questionnaires`, { method: "POST", body: input }),
+      update: (programmeId: string, id: string, baseRevision: number, draft: QuestionnaireDraft, status?: "published" | "closed") =>
+        call(QuestionnaireSchema, `/programmes/${enc(programmeId)}/questionnaires/${enc(id)}`, { method: "PUT", body: { baseRevision, draft, ...(status ? { status } : {}) } }),
+      responses: (programmeId: string, id: string, signal?: AbortSignal) => call(QuestionnaireResponsesSchema, `/programmes/${enc(programmeId)}/questionnaires/${enc(id)}/responses`, { signal }),
+      csvUrl: (programmeId: string, id: string) => resolveUrl(`/api/discovery/programmes/${enc(programmeId)}/questionnaires/${enc(id)}/responses.csv`),
+      mine: (programmeId: string, id: string, signal?: AbortSignal) => call(MyQuestionnaireSchema, `/programmes/${enc(programmeId)}/questionnaires/${enc(id)}/mine`, { signal }),
+      saveAnswer: (programmeId: string, id: string, questionId: string, answer: AnswerValue | null) =>
+        call(OkSchema, `/programmes/${enc(programmeId)}/questionnaires/${enc(id)}/answers`, { method: "PUT", body: { questionId, answer } }),
+      submit: (programmeId: string, id: string) => call(OkSchema, `/programmes/${enc(programmeId)}/questionnaires/${enc(id)}/submit`, { method: "POST", body: {} }),
     },
     privacy: {
       get: (signal?: AbortSignal) => call(PrivacyOverviewSchema, "/privacy", { signal }),

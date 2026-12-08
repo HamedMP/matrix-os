@@ -14,10 +14,16 @@ export function PublicInterview({ slug, baseUrl = "", now = Date.now }: { slug: 
 
   useEffect(() => {
     const controller = new AbortController();
+    // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- one bounded probe of the link state when the page opens; this public page has no data-fetching layer
     fetch(root, { credentials: "include", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]) })
-      .then((response) => response.json() as Promise<LinkState>)
-      .then((body) => {
-        if (!controller.signal.aborted) setLink(body.state ? body : { state: "expired", verified: false });
+      .then(async (response): Promise<LinkState> => {
+        if (response.status === 404) return { state: "expired", verified: false };
+        if (!response.ok) throw new Error(`link status ${response.status}`);
+        const body = (await response.json()) as Partial<LinkState>;
+        return body.state ? { state: body.state, verified: Boolean(body.verified) } : { state: "expired", verified: false };
+      })
+      .then((next) => {
+        if (!controller.signal.aborted) setLink(next);
       })
       .catch((cause: unknown) => {
         if (!controller.signal.aborted) {

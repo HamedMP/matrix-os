@@ -116,6 +116,7 @@ export class PrivacyService {
     await trx.deleteFrom("discovery_interview_sessions").where("participant_id", "=", participantId).where("programme_id", "=", programmeId).execute();
     await trx.deleteFrom("discovery_name_reveals").where("participant_id", "=", participantId).where("programme_id", "=", programmeId).execute();
     await trx.deleteFrom("discovery_invitations").where("participant_id", "=", participantId).where("programme_id", "=", programmeId).execute();
+    await trx.deleteFrom("discovery_questionnaire_responses").where("participant_id", "=", participantId).where("programme_id", "=", programmeId).execute();
     for (const interviewId of interviews) await this.options.analysis.recount(trx, programmeId, interviewId);
     await appendDiscoveryEvent(trx, programmeId, "finding.upserted", { participantId, erased: interviews.length }, at);
     return interviews;
