@@ -27,6 +27,7 @@ export interface BillingOffersRouteDeps {
 
 export function createBillingOffersRoutes(deps: BillingOffersRouteDeps): Hono {
   const app = new Hono();
+  const runtimeCatalog = loadRuntimeCatalog(deps.env);
   const now = deps.now ?? (() => new Date());
   const resolveIdleSleepMinutes = createFreeTierIdleSleepMinutesResolver(deps);
   const logError = deps.logError ?? ((message: string, error: unknown) => {
@@ -53,7 +54,7 @@ export function createBillingOffersRoutes(deps: BillingOffersRouteDeps): Hono {
       builder: { availability },
       catalog: selectedMachineCatalog(deps.env),
       // From the catalog checkout reads, so a custom catalog's memory is the one shown.
-      machines: offeredMachines(loadRuntimeCatalog(deps.env)),
+      machines: offeredMachines(runtimeCatalog),
       observedAt: now().toISOString(),
     });
     c.header('Cache-Control', 'private, no-store');

@@ -246,20 +246,28 @@ export function selectedMachineCatalog(env: NodeJS.ProcessEnv): 'current' | 'stu
 }
 
 export function loadRuntimeCatalog(env: NodeJS.ProcessEnv): RuntimeCatalog {
+  const studio = env.MATRIX_RUNTIME_CATALOG?.trim() === 'studio-v2';
   const raw = env.MATRIX_RUNTIME_CATALOG_JSON;
-  if (!raw) return env.MATRIX_RUNTIME_CATALOG?.trim() === 'studio-v2' ? STUDIO_V2_RUNTIME_CATALOG : DEFAULT_RUNTIME_CATALOG;
+  if (raw === undefined) return studio ? STUDIO_V2_RUNTIME_CATALOG : DEFAULT_RUNTIME_CATALOG;
+
+  const invalidConfig = 'Invalid MATRIX_RUNTIME_CATALOG_JSON for studio-v2: expected JSON with at least one valid profile';
+  let parsed: unknown;
   try {
-    const parsed = JSON.parse(raw) as Partial<RuntimeCatalog>;
-    if (!Array.isArray(parsed.profiles)) return DEFAULT_RUNTIME_CATALOG;
+    parsed = JSON.parse(raw);
+  } catch (err: unknown) {
+    if (!(err instanceof SyntaxError)) throw err;
+    if (studio) throw new Error(invalidConfig);
+    return DEFAULT_RUNTIME_CATALOG;
+  }
+  if (parsed && typeof parsed === 'object' && 'profiles' in parsed && Array.isArray(parsed.profiles)) {
     const profiles = parsed.profiles.filter(isRuntimeCatalogProfile).map((profile) => ({
       ...profile,
       regionSlug: profile.regionSlug ?? null,
     }));
-    return profiles.length > 0 ? { profiles } : DEFAULT_RUNTIME_CATALOG;
-  } catch (err: unknown) {
-    if (err instanceof SyntaxError) return DEFAULT_RUNTIME_CATALOG;
-    throw err;
+    if (profiles.length > 0) return { profiles };
   }
+  if (studio) throw new Error(invalidConfig);
+  return DEFAULT_RUNTIME_CATALOG;
 }
 
 function isRuntimeCatalogProfile(
