@@ -169,4 +169,18 @@ describe("WS-9 desktop.icons.placeNew port (D20)", () => {
     await repository.destroy();
     rmSync(homePath, { recursive: true, force: true });
   });
+
+  it("retries a temporary placement failure instead of losing the icon", async () => {
+    const watcher = fakeWatcher();
+    const results: Array<"failed" | "added"> = ["failed", "added"];
+    const calls: string[] = [];
+    const appsCreated = createAppsCreatedWatcher({
+      watcher, homePath: "/nonexistent", settleMs: 1, retryMs: 5,
+      placeNew: async (slug) => { calls.push(slug); return results.shift() ?? "already-present"; },
+    });
+    watcher.emit("apps/demo/matrix.json");
+    for (let attempt = 0; attempt < 50 && calls.length < 2; attempt += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(calls).toEqual(["demo", "demo"]);
+    appsCreated.close();
+  });
 });
