@@ -56,3 +56,18 @@ describe("provision wizard flow", () => {
     expect((screen.getByText("Next") as HTMLButtonElement).disabled).toBe(true);
   });
 });
+
+describe("provision wizard without templates", () => {
+  it("offers a starter template instead of a dead end, then selects it", async () => {
+    let created = false;
+    const transport: TeamTransport = async (method, path) => {
+      if (path.endsWith("/fleet/templates") && method === "GET") return { status: 200, body: { templates: [] } };
+      if (path.endsWith("/fleet/templates") && method === "POST") { created = true; return { status: 201, body: { ...template, name: "Starter template" } }; }
+      return { status: 404, body: {} };
+    };
+    render(<ProvisionWizard client={createTeamClient(transport)} organizationId={org} organizationName="Acme Studio" templateOwnerOrganizationId={template.ownerOrganizationId} />);
+    fireEvent.click(await screen.findByText("Create a starter template"));
+    await waitFor(() => expect(created).toBe(true));
+    await waitFor(() => expect((screen.getByText("Next") as HTMLButtonElement).disabled).toBe(false));
+  });
+});

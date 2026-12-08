@@ -5,7 +5,7 @@ import { randomUUID } from "../random-uuid.js";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
 import type { TeamClient } from "../team/team-client.js";
 import {
-  canAdvance, clampCount, etaCopy, INITIAL_WIZARD, nextStep, previousStep, quoteMatches, templateSummary, usd, WIZARD_STEPS, type WizardState,
+  canAdvance, clampCount, etaCopy, INITIAL_WIZARD, nextStep, previousStep, quoteMatches, STARTER_TEMPLATE, templateSummary, usd, WIZARD_STEPS, type WizardState,
 } from "./provision-wizard-model.js";
 
 /** Frames 23.3 Bulk provisioning · template (3123:70486) and 23.4 Count, region, plan and cost (3123:71039). */
@@ -40,9 +40,16 @@ function Steps({ step }: { step: WizardState["step"] }) {
   );
 }
 
-function TemplateStep({ templates, state, setState }: { templates: FleetTemplate[] | null; state: WizardState; setState(next: WizardState): void }) {
+function TemplateStep({ templates, state, setState, onCreateStarter }: { templates: FleetTemplate[] | null; state: WizardState; setState(next: WizardState): void; onCreateStarter(): void }) {
   if (templates === null) return <p role="status" style={muted}>Loading templates…</p>;
-  if (templates.length === 0) return <p style={{ ...muted, fontSize: 13 }}>No templates yet. Create one with the apps, agents and policies each computer should start with.</p>;
+  if (templates.length === 0) {
+    return (
+      <div style={{ ...panel, marginTop: 12 }}>
+        <p style={{ ...muted, fontSize: 13 }}>No templates yet. A template sets the apps, agents and policies each computer starts with.</p>
+        <div style={{ marginTop: 10 }}><Button size="sm" onClick={onCreateStarter}>Create a starter template</Button></div>
+      </div>
+    );
+  }
   const selected = templates.find((template) => template.templateId === state.templateId) ?? null;
   return (
     <div>
@@ -139,6 +146,18 @@ export function ProvisionWizard({ client, organizationId, organizationName, temp
     return () => { active = false; clearTimeout(timer); };
   }, [assignees, client, organizationId, quoteTick, state.count, state.plan, state.region, state.step, state.templateId]);
 
+  const createStarter = () => {
+    setError(null);
+    client.fleet.templates.create(templateOwnerOrganizationId, { name: "Starter template", body: STARTER_TEMPLATE })
+      .then((template) => {
+        setTemplates((current) => [...(current ?? []), template]);
+        setState((current) => ({ ...current, templateId: template.templateId }));
+      }, (failure: unknown) => {
+        console.warn("[fleet] template creation failed", failure instanceof Error ? failure.name : "UnknownError");
+        setError("Couldn't create the template. Only admins of your organization can.");
+      });
+  };
+
   const provision = () => {
     if (!quote) return;
     setBusy(true);
@@ -162,7 +181,7 @@ export function ProvisionWizard({ client, organizationId, organizationName, temp
         {batch ? <BatchResult batch={batch} organizationName={organizationName} /> : (
           <>
             <Steps step={state.step} />
-            {state.step === "template" ? <TemplateStep templates={templates} state={state} setState={setState} /> : null}
+            {state.step === "template" ? <TemplateStep templates={templates} state={state} setState={setState} onCreateStarter={createStarter} /> : null}
             {state.step === "computers" ? (
               <div>
                 <label style={{ ...row, flexDirection: "column", alignItems: "stretch" }}>

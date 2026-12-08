@@ -72,3 +72,10 @@ export function templateSummary(template: FleetTemplate): Array<{ label: string;
 export function etaCopy(minutes: number, count: number): string {
   return `About ${minutes} minute${minutes === 1 ? "" : "s"} to create ${count} computer${count === 1 ? "" : "s"}`;
 }
+
+/** A sensible first template: email and files, Claude, ask before commands, $40 AI budget per person. */
+export const STARTER_TEMPLATE: FleetTemplate["body"] = {
+  apps: ["mail", "files"], agents: ["claude"], skills: [], integrations: [],
+  policies: { askBeforeCommands: true, noExternalSharing: true, aiBudgetPerPersonUsd: 40 },
+};
+
