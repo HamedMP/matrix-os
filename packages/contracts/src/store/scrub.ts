@@ -27,6 +27,8 @@ export interface StoreScanHit {
   kind: StoreFindingKind;
   ruleId: string;
   line: number;
+  /** UTF-16 offset in the scanned text. File-level notices have no text span. */
+  start?: number;
   match: string;
   confidence: "high" | "medium";
   after: string;
@@ -92,8 +94,8 @@ export function maskSecret(value: string): string {
 }
 
 /** Scans one text chunk. `lineOffset` is the line number of the chunk's first line, minus one. */
-export function scanDeterministicSecrets(text: string, lineOffset = 0): StoreScanHit[] {
-  const hits: StoreScanHit[] = [];
+export function scanDeterministicSecrets(text: string, lineOffset = 0): (StoreScanHit & { start: number })[] {
+  const hits: (StoreScanHit & { start: number })[] = [];
   const lineStarts = [0];
   for (let i = 0; i < text.length; i += 1) if (text.charCodeAt(i) === 10) lineStarts.push(i + 1);
   const lineOf = (index: number) => {
@@ -112,7 +114,7 @@ export function scanDeterministicSecrets(text: string, lineOffset = 0): StoreSca
       if (rule.accepts && !rule.accepts(match)) continue;
       if (rule.id === "personal.email" && EXAMPLE_EMAIL.test(match[0])) continue;
       covered.push([start, end]);
-      hits.push({ kind: rule.kind, ruleId: rule.id, line: lineOf(start), match: match[0], confidence: rule.confidence, after: rule.after, why: rule.why });
+      hits.push({ kind: rule.kind, ruleId: rule.id, line: lineOf(start), start, match: match[0], confidence: rule.confidence, after: rule.after, why: rule.why });
       if (hits.length >= 500) return hits;
     }
   }
