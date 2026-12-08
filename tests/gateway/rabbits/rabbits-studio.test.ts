@@ -1,0 +1,57 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Hono } from "hono";
+import { afterEach, describe, expect, it } from "vitest";
+import { ChatAgentStore } from "../../../packages/gateway/src/chat/agent-store.js";
+import { MissingRequestPrincipalError } from "../../../packages/gateway/src/request-principal.js";
+import type { StudioV2StartupContext } from "../../../packages/gateway/src/server/studio-v2-startup.js";
+import { STUDIO_V2_MODULES, runStudioV2Modules } from "../../../packages/gateway/src/server/studio-v2-startup.js";
+import { createBotStateDatabase } from "../bots/bot-state-support.js";
+import { OWNER } from "./support.js";
+
+const cleanups: Array<() => Promise<void>> = [];
+afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(); });
+
+function context(app: Hono, overrides: Partial<StudioV2StartupContext>): StudioV2StartupContext {
+  return {
+    app, env: { MATRIX_FLAGS: "studio_v2,studio_v2_rabbits" }, homePath: "/nonexistent", kysely: null, chatKysely: null, ownerKysely: null,
+    ownerId: OWNER, ownerIds: [OWNER], handle: undefined, botServices: undefined,
+    requirePrincipal: ((c: { req: { header(name: string): string | undefined } }) => {
+      const userId = c.req.header("x-test-user");
+      if (!userId) throw new MissingRequestPrincipalError();
+      return { userId, source: "jwt" };
+    }) as never,
+    ...overrides,
+  } as StudioV2StartupContext;
+}
+
+describe("ws6-rabbits Studio v2 module", () => {
+  it("is registered once in the composer", () => {
+    expect(STUDIO_V2_MODULES.filter((module) => module.id === "ws6-rabbits")).toHaveLength(1);
+  });
+
+  it("mounts the rabbit routes on the gateway app and closes cleanly", async () => {
+    const database = await createBotStateDatabase();
+    const home = await mkdtemp(join(tmpdir(), "matrix-rabbits-studio-"));
+    await new ChatAgentStore({ homePath: home, db: database.db as never }).bootstrap();
+    cleanups.push(async () => { await database.destroy(); await rm(home, { recursive: true, force: true }); });
+    const app = new Hono();
+    const module = STUDIO_V2_MODULES.find((entry) => entry.id === "ws6-rabbits")!;
+    const started = await runStudioV2Modules(context(app, { chatKysely: database.db as never, homePath: home }), [module], { log: () => undefined });
+    expect(started).toMatchObject({ started: ["ws6-rabbits"], failed: [] });
+    const response = await app.request("/api/rabbits", { headers: { "x-test-user": OWNER } });
+    expect(response.status).toBe(200);
+    expect((await response.json() as { rabbits: Array<{ name: string }> }).rabbits.map((rabbit) => rabbit.name)).toEqual(["The rabbit"]);
+    await started.close();
+  });
+
+  it("answers 503 unavailable, never 404, when there is no owner database", async () => {
+    const app = new Hono();
+    const module = STUDIO_V2_MODULES.find((entry) => entry.id === "ws6-rabbits")!;
+    await runStudioV2Modules(context(app, {}), [module], { log: () => undefined });
+    for (const path of ["/api/rabbits", "/api/rabbits/bot_0123456789abcdef", "/api/rabbits/drafts"]) {
+      expect((await app.request(path)).status, path).toBe(503);
+    }
+  });
+});
