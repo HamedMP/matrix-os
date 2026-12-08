@@ -45,6 +45,15 @@ export class BrainOnboardingService {
     return row ? toState(row as unknown as Record<string, unknown>) : null;
   }
 
+  /** The active session, else the most recent completed one (for the C8 summary after completion). */
+  async latest(ownerId: string): Promise<BrainOnboardingState | null> {
+    const active = await this.get(ownerId);
+    if (active) return active;
+    const row = await this.db.selectFrom("brain_onboarding_sessions").selectAll()
+      .where("owner_id", "=", ownerId).where("status", "=", "completed").orderBy("started_at", "desc").limit(1).executeTakeFirst();
+    return row ? toState(row as unknown as Record<string, unknown>) : null;
+  }
+
   /** Idempotent: returns the active session or starts one (concurrent starts land on the same row). */
   async start(ownerId: string): Promise<BrainOnboardingState> {
     const existing = await this.get(ownerId);
