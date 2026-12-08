@@ -10,8 +10,20 @@ export interface AddressLinkBuffer {
 export interface AddressLinkBufferLine {
   /** True when this row continues the row above (the text wrapped at the right edge). */
   isWrapped?: boolean;
+  /** Cells in the row; with `getCell`, text offsets map to cells by their widths. */
+  length?: number;
+  getCell?(x: number): AddressLinkBufferCell | undefined;
   translateToString(trimRight?: boolean): string;
 }
+
+/** One buffer cell: width 2 for wide characters, 0 for the cell a wide character covers. */
+export interface AddressLinkBufferCell {
+  getWidth(): number;
+  getChars(): string;
+}
+
+/** Where one text offset sits: its buffer row index in the wrapped line, column (0-based) and width. */
+interface CellSpan { row: number; x: number; width: number }
 
 export interface AddressLinkRange {
   start: { x: number; y: number };
@@ -38,8 +50,35 @@ export interface AddressLinkOptions<T> {
 /** Rows one wrapped line may span; longer lines are scanned in pieces. */
 const MAX_WRAPPED_ROWS = 32;
 
-/** The wrapped line around a buffer row (0-based): its text and each row's start offset. */
-function wrappedLine(terminal: AddressLinkBuffer, row: number): { text: string; firstRow: number; rowStarts: number[] } | null {
+/** A row's text, with the cell each UTF-16 offset belongs to. */
+function rowText(line: AddressLinkBufferLine, row: number, trimRight: boolean): { text: string; cells: CellSpan[] } {
+  if (!line.getCell || line.length === undefined) {
+    // Without cell access, each string offset is one column.
+    const text = line.translateToString(trimRight);
+    return { text, cells: Array.from(text, (_, x) => ({ row, x, width: 1 })) };
+  }
+  let text = "";
+  const cells: CellSpan[] = [];
+  for (let x = 0; x < line.length; x += 1) {
+    const cell = line.getCell(x);
+    if (!cell) break;
+    const width = cell.getWidth();
+    // The right half of a wide character holds no text of its own.
+    if (width === 0) continue;
+    // A cell may hold several code units (surrogate pairs, combining marks); all map to it.
+    const chars = cell.getChars() || " ";
+    for (let unit = 0; unit < chars.length; unit += 1) cells.push({ row, x, width });
+    text += chars;
+  }
+  if (trimRight) {
+    const trimmed = text.trimEnd();
+    return { text: trimmed, cells: cells.slice(0, trimmed.length) };
+  }
+  return { text, cells };
+}
+
+/** The wrapped line around a buffer row (0-based): its text and the cell of each text offset. */
+function wrappedLine(terminal: AddressLinkBuffer, row: number): { text: string; firstRow: number; cells: CellSpan[] } | null {
   const buffer = terminal.buffer.active;
   if (!buffer.getLine(row)) return null;
   let firstRow = row;
@@ -51,21 +90,20 @@ function wrappedLine(terminal: AddressLinkBuffer, row: number): { text: string; 
     rows.push(line);
   }
   let text = "";
-  const rowStarts: number[] = [];
+  const cells: CellSpan[] = [];
   rows.forEach((line, index) => {
-    const next = rows[index + 1];
-    rowStarts.push(text.length);
-    // A row that wraps keeps its full width so offsets map back to columns.
-    text += line.translateToString(!next);
+    // A row that wraps keeps its full width so the text continues across the edge.
+    const part = rowText(line, index, index === rows.length - 1);
+    text += part.text;
+    cells.push(...part.cells);
   });
-  return { text, firstRow, rowStarts };
+  return { text, firstRow, cells };
 }
 
-/** A text offset as a 1-based buffer cell. */
-function cellAt(rowStarts: number[], firstRow: number, offset: number): { x: number; y: number } {
-  let index = rowStarts.length - 1;
-  while (index > 0 && rowStarts[index]! > offset) index -= 1;
-  return { x: offset - rowStarts[index]! + 1, y: firstRow + index + 1 };
+/** The 1-based buffer cell where a text offset starts, or (with `end`) where its character ends. */
+function cellAt(cells: CellSpan[], firstRow: number, offset: number, end = false): { x: number; y: number } {
+  const span = cells[offset]!;
+  return { x: span.x + 1 + (end ? span.width - 1 : 0), y: firstRow + span.row + 1 };
 }
 
 export function createTerminalAddressLinkProvider<T>(terminal: AddressLinkBuffer, options: AddressLinkOptions<T>) {
@@ -75,7 +113,7 @@ export function createTerminalAddressLinkProvider<T>(terminal: AddressLinkBuffer
       if (!line || !line.text.trim()) { callback(undefined); return; }
       const links: AddressLink[] = [];
       for (const hit of findTerminalAddresses(line.text)) {
-        const range = { start: cellAt(line.rowStarts, line.firstRow, hit.start), end: cellAt(line.rowStarts, line.firstRow, hit.end - 1) };
+        const range = { start: cellAt(line.cells, line.firstRow, hit.start), end: cellAt(line.cells, line.firstRow, hit.end - 1, true) };
         // An address on another row of this wrapped line is that row's link.
         if (range.start.y > bufferLineNumber || range.end.y < bufferLineNumber) continue;
         const target = options.resolve(hit.address);
