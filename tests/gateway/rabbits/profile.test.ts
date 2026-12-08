@@ -7,10 +7,11 @@ import {
 } from "../../../packages/contracts/src/rabbits/index.js";
 import { lockChatAgentOwner } from "../../../packages/gateway/src/chat/agent-owner-lock.js";
 import { RabbitProfileRepository } from "../../../packages/gateway/src/rabbits/profile-repository.js";
-import { RabbitProfileService } from "../../../packages/gateway/src/rabbits/profile-service.js";
+import { createRabbitInstructionAdmission, RabbitProfileService } from "../../../packages/gateway/src/rabbits/profile-service.js";
 import { RabbitRepository } from "../../../packages/gateway/src/rabbits/repository.js";
 import { RabbitService } from "../../../packages/gateway/src/rabbits/service.js";
 import { startRabbits } from "../../../packages/gateway/src/startup/rabbits.js";
+import { createBotStateDatabase } from "../bots/bot-state-support.js";
 import { createRabbitHarness, FLAGS_ON, OTHER, OWNER } from "./support.js";
 
 type Harness = Awaited<ReturnType<typeof createRabbitHarness>>;
@@ -220,7 +221,9 @@ describe("profile edits (FR-4)", () => {
       baseRevision: theRabbit.revision, look: { ...theRabbit.look, colour: "sky" },
     });
     expect(response.status).toBe(400);
-    const ok = await send(harness, "PATCH", `/api/rabbits/${MATRIX_RABBIT_ID}`, { baseRevision: theRabbit.revision, traitChips: ["Warm"] });
+    // Its personality is built in (Codex P1): character edits are refused, pronouns still save.
+    expect((await send(harness, "PATCH", `/api/rabbits/${MATRIX_RABBIT_ID}`, { baseRevision: theRabbit.revision, traitChips: ["Warm"] })).status).toBe(403);
+    const ok = await send(harness, "PATCH", `/api/rabbits/${MATRIX_RABBIT_ID}`, { baseRevision: theRabbit.revision, pronouns: "they/them" });
     expect(ok.status).toBe(200);
   });
 
@@ -243,8 +246,8 @@ describe("instructions sync is recorded and retried", () => {
     SELECT trait_chips FROM rabbit_profiles WHERE owner_id = ${OWNER} AND rabbit_id = ${id}`.execute(h.db)).rows[0]!.trait_chips;
   const instructions = async (h: Harness, id: string) => (await h.agents.get(owner, id))!.instructions;
   /** A character edit whose agent write fails: the profile is saved, the instructions are not. */
-  async function failedEdit() {
-    const { h, id, profile } = await withPixel();
+  async function failedEdit(pixel: ReturnType<typeof withPixel> = withPixel()) {
+    const { h, id, profile } = await pixel;
     const before = await instructions(h, id);
     const update = vi.spyOn(h.agents, "update").mockRejectedValue(new Error("disk full"));
     const response = await send(h, "PATCH", `/api/rabbits/${id}`, { baseRevision: profile.revision, traitChips: ["Meticulous"] });
@@ -398,6 +401,100 @@ describe("instructions sync is recorded and retried", () => {
     await vi.waitFor(async () => expect(await pendingRevision(h, id)).toBeNull(), { timeout: 10_000 });
     expect(characterBlock(await instructions(h, id))).toContain("Bold");
     expect(await instructions(h, id)).not.toContain("Meticulous");
+  });
+
+  describe("at run admission", () => {
+    /** The check bot services build at registration, before the rabbits module exists. */
+    const admissionOf = (h: Harness, options: { rabbitsOn?: boolean; timeoutMs?: number } = {}) => createRabbitInstructionAdmission({
+      enabled: async () => options.rabbitsOn ?? true, repository: new RabbitProfileRepository(h.db as never),
+      ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+    });
+    /**
+     * A rabbits module connected to that check the way the gateway connects it. Started before the edit fails, so its
+     * startup retry finds nothing pending and only the admission can settle the sync.
+     */
+    async function connected() {
+      const pixel = await withPixel();
+      const admission = admissionOf(pixel.h);
+      const module = await startRabbits({ ownerDb: pixel.h.db as never, agents: pixel.h.agents, env: FLAGS_ON, bots: { rabbitInstructions: admission },
+        getPrincipal: () => { throw new Error("no requests in this test"); } });
+      return { pixel, admission, module };
+    }
+
+    it("finishes a pending sync before the run reads the instructions", async () => {
+      const { pixel, admission, module } = await connected();
+      try {
+        const { h, id } = await failedEdit(Promise.resolve(pixel));
+        await admission.beforeRun({ ownerId: OWNER, botId: id });
+        // Read at once, with no waiting: the agent the run loads next already holds the saved character.
+        expect(characterBlock(await instructions(h, id))).toContain("Meticulous");
+        expect(await pendingRevision(h, id)).toBeNull();
+      } finally {
+        await module.close();
+      }
+    });
+
+    it("refuses the run when the sync cannot finish, leaving it pending", async () => {
+      const { pixel, admission, module } = await connected();
+      try {
+        const { h, id, before } = await failedEdit(Promise.resolve(pixel));
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        vi.spyOn(h.agents, "update").mockRejectedValue(new Error("disk full"));
+        await expect(admission.beforeRun({ ownerId: OWNER, botId: id })).rejects.toMatchObject({ code: "unavailable" });
+        expect(await instructions(h, id)).toBe(before);
+        expect(await pendingRevision(h, id)).not.toBeNull();
+      } finally {
+        await module.close();
+      }
+    });
+
+    it("refuses the run while a sync is pending and no rabbits module can finish it, before it starts and after it closes", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const { pixel, admission, module } = await connected();
+      const { h, id, before } = await failedEdit(Promise.resolve(pixel));
+      await expect(admissionOf(h).beforeRun({ ownerId: OWNER, botId: id })).rejects.toMatchObject({ code: "unavailable" });
+      await module.close();
+      await expect(admission.beforeRun({ ownerId: OWNER, botId: id })).rejects.toMatchObject({ code: "unavailable" });
+      expect(await instructions(h, id)).toBe(before);
+    });
+
+    it("stops waiting for a sync that does not finish in time", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const { h, id } = await failedEdit();
+      const admission = admissionOf(h, { timeoutMs: 20 });
+      admission.connect(() => new Promise<void>(() => undefined));
+      await expect(admission.beforeRun({ ownerId: OWNER, botId: id })).rejects.toMatchObject({ code: "unavailable" });
+    });
+
+    it("lets the run start, with nothing to settle, when no sync is pending", async () => {
+      const { h, id } = await withPixel();
+      const settle = vi.fn(async () => undefined);
+      const admission = admissionOf(h);
+      admission.connect(settle);
+      await admission.beforeRun({ ownerId: OWNER, botId: id });
+      // A bot with no rabbit profile row.
+      await admission.beforeRun({ ownerId: OTHER, botId: "bot_0123456789abcdef" });
+      expect(settle).not.toHaveBeenCalled();
+    });
+
+    it("checks nothing while rabbits are off, and nothing on an owner database where rabbits never migrated", async () => {
+      const { h, id } = await failedEdit();
+      const settle = vi.fn(async () => undefined);
+      const off = admissionOf(h, { rabbitsOn: false });
+      off.connect(settle);
+      await off.beforeRun({ ownerId: OWNER, botId: id });
+      expect(await pendingRevision(h, id)).not.toBeNull();
+
+      const plain = await createBotStateDatabase();
+      try {
+        const admission = createRabbitInstructionAdmission({ enabled: async () => true, repository: new RabbitProfileRepository(plain.db as never) });
+        admission.connect(settle);
+        await admission.beforeRun({ ownerId: OWNER, botId: id });
+      } finally {
+        await plain.destroy();
+      }
+      expect(settle).not.toHaveBeenCalled();
+    });
   });
 });
 

@@ -20,6 +20,7 @@ describe("compileRruleSubset (FR-21)", () => {
     // Malformed or out-of-range parts are refused, never coerced (Codex P1).
     "FREQ=MONTHLY;BYMONTHDAY=0", "FREQ=DAILY;BYMINUTE=5,", "FREQ=DAILY;BYHOUR=,9", "FREQ=WEEKLY;BYDAY=MO,", "FREQ=DAILY;BYMINUTE=1.5",
     "FREQ=DAILY;BYHOUR=8=9", "FREQ=DAILY;WKST=INVALID", "FREQ=DAILY;BYHOUR=",
+    "FREQ=HOURLY;INTERVAL=0x2", "FREQ=HOURLY;INTERVAL=2e0", "FREQ=DAILY;;BYHOUR=9",
   ])("refuses %s with the user-facing message", (rrule) => {
     expect(() => compileRruleSubset(rrule)).toThrow(RruleUnsupportedError);
     expect(() => compileRruleSubset(rrule)).toThrow("This schedule can't repeat that way yet");
@@ -44,6 +45,15 @@ describe("cronFiresOn", () => {
     expect(fires).toHaveLength(1);
     const local = new Intl.DateTimeFormat("en-GB", { timeZone: "Australia/Lord_Howe", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(fires[0]!);
     expect(local).toBe("02:30");
+  });
+
+  it("reads month and weekday names like the scheduler (node-cron)", () => {
+    // 2026-12-07 is a Monday.
+    expect(cronFiresOn("0 9 * * MON", "2026-12-07", "UTC")).toHaveLength(1);
+    expect(cronFiresOn("0 9 * * mon-fri", "2026-12-12", "UTC")).toEqual([]);
+    expect(cronFiresOn("0 9 * DEC *", "2026-12-07", "UTC")).toHaveLength(1);
+    expect(cronFiresOn("0 9 * JAN *", "2026-12-07", "UTC")).toEqual([]);
+    expect(cronFiresOn("0 9 * * NOPE", "2026-12-07", "UTC")).toEqual([]);
   });
 
   it("matches day-of-month AND day-of-week like the scheduler (node-cron)", () => {

@@ -6,7 +6,7 @@ import {
   type RabbitInstructionInput, type RabbitMemoryItem, type RabbitPatchRequest, type RabbitProfile,
 } from "@matrix-os/contracts/rabbits";
 import { RabbitError } from "./errors.js";
-import type { RabbitCharacterEdit, RabbitMemoryRow, RabbitProfileFields, RabbitProfileRepository, WriteOutcome } from "./profile-repository.js";
+import type { RabbitCharacterEdit, RabbitInstructionSync, RabbitMemoryRow, RabbitProfileFields, RabbitProfileRepository, WriteOutcome } from "./profile-repository.js";
 import type { RabbitService } from "./service.js";
 
 /** The agent file is the source of truth for whether a rabbit is live; retire archives it there first. */
@@ -259,10 +259,29 @@ export class RabbitProfileService {
     if (failed) this.retryNotBefore = this.now().getTime() + RETRY_BACKOFF_MS;
   }
 
-  /** Shutdown: starts no new background retry and waits for the one running, before the database goes away. */
+  /**
+   * Run admission: brings one rabbit's instructions in step with its saved character before a run reads them.
+   * Resolves when nothing is pending or the sync finished; rejects when it could not finish, so the caller refuses the
+   * run instead of starting it on instructions known to be behind. Shares the one sync per rabbit with owner edits and
+   * the background retry. The retry's backoff does not apply: it spaces out unattended passes, and here a run waits.
+   */
+  async settlePendingInstructions(ownerId: string, rabbitId: string): Promise<void> {
+    if (this.closed) throw new RabbitError("unavailable");
+    const sync = await this.options.repository.instructionSync(ownerId, rabbitId);
+    if (!sync || sync.pendingRevision === null) return;
+    const failure = await this.syncInstructions(ownerId, rabbitId);
+    if (failure) throw failure;
+  }
+
+  /**
+   * Shutdown: starts no new background retry or admission sync and waits for the ones running, before the database
+   * goes away. A run admission may have stopped waiting for a sync that is still writing.
+   */
   async close(): Promise<void> {
     this.closed = true;
     await this.retrying;
+    // A caller queued behind a running sync starts its own when that one ends, so wait until none is left.
+    while (this.syncing.size > 0) await Promise.all(this.syncing.values());
   }
 
   /** FR-16 human-only: the route rejects every token before this runs. */
@@ -327,3 +346,65 @@ export class RabbitProfileService {
     throw new RabbitError(outcome.kind);
   }
 }
+
+/** How long a run waits for its rabbit's pending instruction sync before it is refused. */
+const RUN_SETTLE_TIMEOUT_MS = 10_000;
+
+/** The rabbit ledger, or the pending mark in it, is not on this owner database: no sync can be pending. */
+function isLedgerMissing(error: unknown): boolean {
+  const code = typeof error === "object" && error !== null && "code" in error ? (error as { code?: unknown }).code : undefined;
+  return code === "42P01" || code === "42703";
+}
+
+/**
+ * Run admission's side of the instruction sync: a run must not start on instructions a saved character edit has not
+ * reached yet. Bot services are built before the rabbits module, so this is built with them from the profile
+ * repository alone, and the module connects `settlePendingInstructions` when it starts.
+ *
+ * `beforeRun` resolves when the bot's instructions are in step: rabbits are off, the bot has no rabbit profile, or
+ * nothing is pending (one row read), or the pending sync finished in time. It rejects in every other case (the sync
+ * failed or timed out, the pending mark could not be read, or no module is connected to finish it), and the caller
+ * refuses the run as retryable. A sync it stopped waiting for keeps running, so the retried run finds it finished.
+ */
+export function createRabbitInstructionAdmission(options: {
+  enabled(): Promise<boolean>;
+  repository: Pick<RabbitProfileRepository, "instructionSync">;
+  /** Test hook; 10 seconds, and never longer. */
+  timeoutMs?: number;
+}) {
+  type Settle = (ownerId: string, rabbitId: string) => Promise<void>;
+  const timeoutMs = Math.max(1, Math.min(Math.trunc(options.timeoutMs ?? RUN_SETTLE_TIMEOUT_MS), RUN_SETTLE_TIMEOUT_MS));
+  let settle: Settle | undefined;
+  return {
+    /** Called by the rabbits module at start; the returned function disconnects it at shutdown. */
+    connect(next: Settle): () => void {
+      settle = next;
+      return () => { if (settle === next) settle = undefined; };
+    },
+    async beforeRun(bot: { ownerId: string; botId: string }): Promise<void> {
+      if (!(await options.enabled())) return;
+      let sync: RabbitInstructionSync | null;
+      try {
+        sync = await options.repository.instructionSync(bot.ownerId, bot.botId);
+      } catch (error: unknown) {
+        if (isLedgerMissing(error)) return;
+        throw error;
+      }
+      if (!sync || sync.pendingRevision === null) return;
+      if (!settle) {
+        console.warn("[rabbits] instructions pending with no rabbits module to settle them");
+        throw new RabbitError("unavailable");
+      }
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([settle(bot.ownerId, bot.botId), new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new RabbitError("unavailable")), timeoutMs);
+          timer.unref();
+        })]);
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+  };
+}
+export type RabbitInstructionAdmission = ReturnType<typeof createRabbitInstructionAdmission>;
