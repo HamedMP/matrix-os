@@ -84,6 +84,78 @@ describe("Telegram review fixes", () => {
   });
 });
 
+describe("Telegram STOP and checkpoints (codex P1-8, P1-9)", () => {
+  async function link(repository: ReturnType<typeof runtime>["repository"]) {
+    const started = await repository.startLink(owner);
+    await repository.bindStart(started.code, "42", "hamed");
+    return repository.confirm(owner, (await repository.pending(owner))!.linkId);
+  }
+
+  it("honours STOP while the kill switch is off: unlinks, revokes queued work, runs and sends nothing", async () => {
+    const { routes, service, repository } = runtime();
+    await link(repository);
+    await hook(routes, update(42, "queued before the pause"));
+    on = false;
+    expect((await hook(routes, update(42, "STOP"))).status).toBe(200);
+    expect(await repository.getConnection(owner)).toBeNull();
+    const live = await sql<{ count: string }>`SELECT count(*)::text AS count FROM telegram_jobs WHERE state IN ('ready','leased','sending')`.execute(db.kysely);
+    expect(live.rows[0]?.count).toBe("0");
+    on = true;
+    await drain(service);
+    expect(agent.start).not.toHaveBeenCalled();
+    expect(api.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("unlinks on a STOP sent in the same second as the link (Telegram dates have second precision)", async () => {
+    const { routes, service, repository } = runtime();
+    now += 400;
+    await link(repository);
+    now += 300;
+    // The message date floors to the start of the second, which is before the link's millisecond time.
+    await hook(routes, update(42, "STOP"));
+    expect(await repository.getConnection(owner)).toBeNull();
+    await drain(service);
+    expect(api.sendMessage).toHaveBeenLastCalledWith("42", TELEGRAM_TEXT.stopped);
+  });
+
+  it("commits the unlink, the STOP receipt and its confirmation together, so a retry reports the unlink", async () => {
+    const { routes, service, repository } = runtime();
+    await link(repository);
+    await sql`CREATE FUNCTION telegram_jobs_fault() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'injected'; END $$ LANGUAGE plpgsql`.execute(db.kysely);
+    await sql`CREATE TRIGGER telegram_jobs_fault BEFORE INSERT ON telegram_jobs FOR EACH ROW EXECUTE FUNCTION telegram_jobs_fault()`.execute(db.kysely);
+    const stop = update(42, "STOP");
+    expect((await hook(routes, stop)).status).toBe(503);
+    // Nothing was half-done: the link is still there for the retry to remove.
+    expect(await repository.getConnection(owner)).not.toBeNull();
+    await sql`DROP TRIGGER telegram_jobs_fault ON telegram_jobs`.execute(db.kysely);
+    expect((await hook(routes, stop)).status).toBe(200);
+    expect(await repository.getConnection(owner)).toBeNull();
+    // A second redelivery changes nothing and confirms nothing more.
+    expect((await hook(routes, stop)).status).toBe(200);
+    await drain(service);
+    expect(api.sendMessage.mock.calls).toEqual([["42", TELEGRAM_TEXT.stopped]]);
+  });
+
+  it("keeps the saved admission when the owner computer fails after it was persisted, and retries with it", async () => {
+    const { routes, service, repository } = runtime();
+    await link(repository);
+    const prepared = { machineId: "machine_1", chatId: "chat_0123456789abcdef", request: { clientRequestId: `req_${"a".repeat(64)}`, baseRevision: 3,
+      parts: [{ type: "text", text: "Book dinner" }], selection: { instanceId: "matrix_pi", model: "model_1" }, permissionMode: "supervised", interactionMode: "default" } };
+    agent.start.mockImplementationOnce(async (_input: unknown, _authorize: unknown, persist: (value: unknown) => Promise<boolean>) => {
+      expect(await persist(prepared)).toBe(true);
+      throw new Error("owner computer unavailable");
+    });
+    await hook(routes, update(42, "Book dinner"));
+    await service.tick();
+    expect(agent.start).toHaveBeenCalledTimes(1);
+    now += 5_000;
+    await drain(service);
+    expect(agent.start).toHaveBeenCalledTimes(2);
+    expect(agent.start.mock.calls[1]![0]).toMatchObject({ text: "Book dinner", preparedAdmission: prepared });
+    expect(api.sendMessage).toHaveBeenLastCalledWith("42", "Booked for 7pm.");
+  });
+});
+
 describe("Telegram rabbit (C2)", () => {
   it("rejects a wrong secret token or path secret", async () => {
     const { routes } = runtime();

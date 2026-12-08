@@ -1,14 +1,14 @@
 import { createAccountDeletionMutationGuard } from '../account-deletion/integration-admission.js';
 import type { PlatformDB } from '../db.js';
 import type { ClerkAuth } from '../clerk-auth.js';
-import { readWhatsAppConfig } from './config.js';
+import { isWhatsAppSenderAllowed, readWhatsAppConfig } from './config.js';
 import { createWhatsAppRepository } from './repository.js';
-import { createWhatsAppAgentClient, type WhatsAppAgentApproval } from './agent-client.js';
+import { createWhatsAppAgentClient } from './agent-client.js';
 import type { Kysely } from 'kysely';
-import { MESSAGING_APPROVAL_PATH, matrixChatHandoffUrl } from '@matrix-os/contracts';
-import { createApprovalLinks, type ApprovalLinkDatabase } from '../messaging-rabbit/approval-links.js';
+import { matrixChatHandoffUrl } from '@matrix-os/contracts';
+import { createApprovalLinkIssuer, createApprovalLinks, type ApprovalLinkDatabase } from '../messaging-rabbit/approval-links.js';
 import { createApprovalRoutes } from '../messaging-rabbit/approval-routes.js';
-import { createRabbitOutbox, type DeliveryOutcome, type OutboxItem, type RabbitOutboxDatabase } from '../messaging-rabbit/outbox.js';
+import { createRabbitOutbox, OUTBOX_PREVIOUS_KEYS, type DeliveryOutcome, type OutboxItem, type RabbitOutboxDatabase } from '../messaging-rabbit/outbox.js';
 import { createMessagingAnalytics } from '../messaging-rabbit/analytics.js';
 import { createNotifyRoutes, createRabbitNotifier } from '../messaging-rabbit/notify-routes.js';
 import { TelegramSendError } from '../telegram/bot-api.js';
@@ -58,18 +58,17 @@ export function createConfiguredWhatsAppRuntime(deps: {
   let relayAgent: ReturnType<typeof createWhatsAppAgentClient> | null = null;
   const relayClient = () => relayAgent ??= jwtSecret.length >= 32
     ? createWhatsAppAgentClient(createPrimaryAgentTargetResolver({ db: deps.db, env: deps.env, secret: jwtSecret, publicUrl: publicOrigin })) : null;
-  const approvalRoutes = createApprovalRoutes({ links, resolveOwner, publicOrigin, analytics,
+  // R-W7: approval links take the owner's Clerk session only. A platform sync JWT (CLI, native token paste)
+  // is not a signed-in owner in a browser and never reads or decides a link.
+  const resolveClerkOwner = createJourneyUserResolver({ clerkAuth: deps.clerkAuth });
+  const approvalRoutes = createApprovalRoutes({ links, resolveOwner: resolveClerkOwner, publicOrigin, analytics,
     publishableKey: deps.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY ?? deps.env.CLERK_PUBLISHABLE_KEY, relay: async (input) => {
     const client = relayClient();
     if (!client) throw new Error('Approval relay unavailable');
     return client.decide(input.owner, input);
   } });
-  const approvalLink = (channel: 'whatsapp' | 'telegram') => async (input: { owner: string; machineId: string; chatId: string; runId: string; approval: WhatsAppAgentApproval }) => {
-    const { token } = await links.create({ owner: input.owner, machineId: input.machineId, chatId: input.chatId, runId: input.runId, channel,
-      approvalId: input.approval.approvalId, title: input.approval.title, risk: input.approval.risk,
-      ...(input.approval.actionDigest ? { actionDigest: input.approval.actionDigest } : {}) });
-    return `${publicOrigin}${MESSAGING_APPROVAL_PATH}/${token}`;
-  };
+  // A high-risk approval without its canonical action digest gets no link (null): the channel points to Matrix.
+  const approvalLink = createApprovalLinkIssuer(links, publicOrigin);
   const sweep = setInterval(() => { void links.sweep().catch((error: unknown) => console.warn('[messaging] approval link sweep failed', error instanceof Error ? error.name : 'UnknownError')); }, 60_000);
   sweep.unref();
   // Spec 2795 C2: the rabbit channels share this runtime, so platform startup keeps one mount.
@@ -125,7 +124,8 @@ export function createConfiguredWhatsAppRuntime(deps: {
     await sendWhatsAppText({ ...config, allowedSenders: [...config.allowedSenders, connection.sender] }, connection.sender, text);
     return true;
   };
-  const codes = createWhatsAppMatrixCodeLinks(deps.db, config.encryptionKey);
+  // Codes follow the webhook's enrollment policy, so a number the allowlist would drop never gets one.
+  const codes = createWhatsAppMatrixCodeLinks(deps.db, config.encryptionKey, Date.now, (phone) => isWhatsAppSenderAllowed(config, phone));
   // "Ask before acting" (default on) keeps WhatsApp turns supervised; full access only when the owner turned it off.
   const allowFullAccess = async (owner: string): Promise<boolean> => {
     try {
@@ -149,12 +149,19 @@ export function createConfiguredWhatsAppRuntime(deps: {
     .route('/', routes), start: service.start, shutdown: service.shutdown });
 }
 
-/** Outbox payload key: MESSAGING_PAYLOAD_KEY (base64, 32 bytes) when set, else derived from the platform JWT secret. */
-function payloadKeyFor(env: NodeJS.ProcessEnv, secret: string): Buffer | null {
-  const explicit = env.MESSAGING_PAYLOAD_KEY ? Buffer.from(env.MESSAGING_PAYLOAD_KEY, 'base64') : null;
-  if (explicit?.length === 32) return explicit;
-  if (secret.length < 32) return null;
-  return Buffer.from(hkdfSync('sha256', Buffer.from(secret), Buffer.alloc(0), 'matrix-rabbit-outbox-v1', 32));
+/**
+ * Outbox payload keys: MESSAGING_PAYLOAD_KEY (base64, 32 bytes) when set, else derived from the platform JWT
+ * secret. Rows live 24 h, so a rotation keeps the replaced keys readable: MESSAGING_PAYLOAD_KEY_PREVIOUS
+ * (comma-separated base64 keys) and the derived key that an explicit key takes over from.
+ */
+export function payloadKeyFor(env: NodeJS.ProcessEnv, secret: string): { current: Buffer; previous: Buffer[] } | null {
+  const decode = (value: string | undefined) => { const key = value ? Buffer.from(value.trim(), 'base64') : null; return key?.length === 32 ? key : null; };
+  const explicit = decode(env.MESSAGING_PAYLOAD_KEY);
+  const derived = secret.length >= 32 ? Buffer.from(hkdfSync('sha256', Buffer.from(secret), Buffer.alloc(0), 'matrix-rabbit-outbox-v1', 32)) : null;
+  const current = explicit ?? derived;
+  if (!current) return null;
+  const listed = (env.MESSAGING_PAYLOAD_KEY_PREVIOUS ?? '').split(',').slice(0, OUTBOX_PREVIOUS_KEYS).flatMap((value) => decode(value) ?? []);
+  return { current, previous: [...listed, ...(derived ? [derived] : [])].filter((key) => !key.equals(current)).slice(0, OUTBOX_PREVIOUS_KEYS) };
 }
 
 /** R-W6: WhatsApp allows free-form messages for 24 h after the user's last message; treated as closed at 23 h 50 min. */

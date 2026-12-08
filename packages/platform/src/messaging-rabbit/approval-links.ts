@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { sql, type Kysely } from 'kysely';
+import { MESSAGING_APPROVAL_PATH } from '@matrix-os/contracts';
 
 /** Spec 2795 C5 (R-W7, R-X3). */
 export interface ApprovalLinkDatabase {
@@ -62,14 +63,17 @@ export function createApprovalLinks(db: Kysely<ApprovalLinkDatabase>, now: () =>
       .returningAll().executeTakeFirst() ?? null;
   }
 
-  /** Only the claim that owns `revision` may settle: a slower, expired claim cannot clear or complete a newer one. */
-  async function settle(tokenHash: string, revision: number, outcome: 'decided' | 'retry', surface: string): Promise<void> {
+  /**
+   * Only the claim that owns `revision` may settle: a slower, expired claim cannot clear or complete a newer one.
+   * `decision` is the canonical outcome when another surface decided first (R-X3); without it the claim's own stands.
+   */
+  async function settle(tokenHash: string, revision: number, outcome: 'decided' | 'retry', surface: string, decision?: 'approve' | 'decline'): Promise<void> {
     if (outcome === 'retry') {
       await db.updateTable('messaging_approval_links').set({ state: 'pending', decision: null, lease_until: null }).where('token_hash', '=', tokenHash)
         .where('state', '=', 'submitting').where('revision', '=', revision).execute();
       return;
     }
-    await db.updateTable('messaging_approval_links').set({ state: 'decided', lease_until: null, decided_surface: surface, decided_at: now() })
+    await db.updateTable('messaging_approval_links').set({ state: 'decided', lease_until: null, decided_surface: surface, decided_at: now(), ...(decision ? { decision } : {}) })
       .where('token_hash', '=', tokenHash).where('state', '=', 'submitting').where('revision', '=', revision).execute();
   }
 
@@ -86,3 +90,22 @@ export function createApprovalLinks(db: Kysely<ApprovalLinkDatabase>, now: () =>
   return { create, view, claim, settle, sweep };
 }
 export type ApprovalLinks = ReturnType<typeof createApprovalLinks>;
+
+export interface ApprovalLinkRequest { owner: string; machineId: string; chatId: string; runId: string;
+  approval: { approvalId: string; actionDigest?: string; title: string; risk: 'low' | 'medium' | 'high' } }
+
+/**
+ * R-W7: a high-risk approval (the class spending falls in) gets a link only when the canonical approval
+ * carries its action digest, so the decision is pinned to exactly that action. Without it the channel
+ * points the owner to Matrix instead (null). The canonical approval has no amount, vendor, payment
+ * method or requester fields yet, so the page cannot show them; those land with the WS-6 spending class.
+ */
+export function createApprovalLinkIssuer(links: Pick<ApprovalLinks, 'create'>, publicOrigin: string) {
+  return (channel: 'whatsapp' | 'telegram') => async (input: ApprovalLinkRequest): Promise<string | null> => {
+    if (input.approval.risk === 'high' && !input.approval.actionDigest) return null;
+    const { token } = await links.create({ owner: input.owner, machineId: input.machineId, chatId: input.chatId, runId: input.runId, channel,
+      approvalId: input.approval.approvalId, title: input.approval.title, risk: input.approval.risk,
+      ...(input.approval.actionDigest ? { actionDigest: input.approval.actionDigest } : {}) });
+    return `${publicOrigin}${MESSAGING_APPROVAL_PATH}/${token}`;
+  };
+}
