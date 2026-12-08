@@ -111,3 +111,13 @@ Also, everywhere:
 - Exhaustive discriminated unions with a `never` check.
 - Type-level state machines (no impossible states).
 - An invariant check behind the debug flag in the dev build. This is the runtime counterpart of the models: it asserts the model's invariants on live state and reports violations to PostHog.
+
+## 10. Copy: less text (Hamed, 2026-12-08)
+Keep every screen minimal and scannable; put explanations on demand instead of on the canvas.
+
+- **Titles:** 1–4 words. **Buttons:** 1–2 words, a verb. **Labels:** a noun, no sentence.
+- **Supporting text:** at most one short line per section or card (≤ 8 words). Cut everything else, or move it behind an `(i)` icon tooltip, a hover card, "Learn more", or progressive disclosure (expand on click).
+- **Empty states:** icon + headline + one line + one button.
+- **Cut:** explanations of how the product works on the screen itself, repeated text, and marketing tone inside the app. Prefer numbers and status over sentences.
+- **Keep (shortened, meaning intact):** legally or security-required copy (consent, what is stored, destructive confirmations) and error messages that say how to fix the problem.
+
