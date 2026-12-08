@@ -18,7 +18,7 @@ export interface TeamPageProps {
   onRetry: () => void;
   onLoadMore?: () => void;
   onMessage?: (member: TeamMember) => void;
-  /** Slot for later layers (Tickets tab, AI employees column). */
+  /** Slot for later layers (Tickets tab, rabbits column with the "Employee" badge). */
   aside?: ReactNode;
 }
 
@@ -47,7 +47,7 @@ export function TeamEmptyState({ organizationName, canInvite, onInvite, onCopyIn
         <span aria-hidden style={{ ...avatar, background: "var(--matrix-muted)", color: "var(--matrix-muted-fg)" }}>⌂</span>
         <h2 style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>Invite your team</h2>
         <p style={{ ...muted, margin: 0, maxWidth: 320 }}>
-          People and AI employees share boards, rabbits and computers. You choose what each person can see.
+          People and rabbits share boards and computers. You choose what each person can see.
         </p>
         {canInvite ? (
           <div style={{ display: "flex", gap: 8, marginTop: 8 }}>

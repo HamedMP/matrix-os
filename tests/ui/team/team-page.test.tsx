@@ -63,12 +63,15 @@ describe("Team page across an organization switch (Codex #4128 P1-7)", () => {
 });
 
 describe("Team page (spec 2789 A1, frames 15.1 and L6.2)", () => {
-  it("shows the L6.2 invite empty state for a one-person org, never a roster or '0 AI employees'", async () => {
+  it("shows the L6.2 invite empty state for a one-person org, never a roster or '0 rabbits'", async () => {
     const { transport } = transportReturning([rosterPage(["Rosa"])]);
     const onInvite = vi.fn();
     render(<TeamView client={createTeamClient(transport)} organizationId={org} onInvite={onInvite} />);
     expect(await screen.findByText("Invite your team")).toBeTruthy();
-    expect(screen.queryByText(/0 AI employees/)).toBeNull();
+    expect(screen.queryByText(/0 rabbits/)).toBeNull();
+    // Rabbits and AI employees are one concept (Hamed, 2026-12-08): user copy says "rabbits".
+    expect(document.body.textContent).not.toMatch(/AI employee/i);
+    expect(screen.getByText(/People and rabbits share boards and computers/)).toBeTruthy();
     expect(screen.queryByTestId("team-member")).toBeNull();
     fireEvent.click(screen.getByText("Invite people"));
     expect(onInvite).toHaveBeenCalledOnce();
@@ -86,9 +89,9 @@ describe("Team page (spec 2789 A1, frames 15.1 and L6.2)", () => {
     expect(calls).toHaveLength(2);
   });
 
-  it("hides the AI employees column while WS-6 is absent instead of showing zero", () => {
+  it("hides the rabbits column while WS-6 is absent instead of showing zero", () => {
     const view = deriveTeamPageView(applyRosterPage(initialTeamRosterState(NOW), rosterPage(["Rosa", "Leo"]), "replace"), NOW);
-    expect(view.kind === "roster" && view.aiEmployees).toBeNull();
+    expect(view.kind === "roster" && view.rabbits).toBeNull();
   });
 
   it("marks a roster observed more than 2 minutes ago as stale", async () => {
