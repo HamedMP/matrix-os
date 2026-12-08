@@ -60,6 +60,7 @@ let reportAttempts: string[];
 let reportsOffline: boolean;
 
 beforeEach(async () => {
+  lookupListing = undefined;
   installReports = [];
   reportAttempts = [];
   reportsOffline = false;
@@ -73,6 +74,7 @@ beforeEach(async () => {
 afterEach(async () => { orgGate = null; await runtime?.close(); await rm(root, { recursive: true, force: true }); });
 
 let currentListing: InstallableListing;
+let lookupListing: ((path: string, signal?: AbortSignal | null) => Promise<Response>) | undefined;
 /** The Store of the last build(): one gateway process. */
 let runtime: StoreRuntime;
 let orgGate: { decision: "instant" | "approval_required"; risk: "low" | "broad"; reasons: string[] } | null = null;
@@ -89,6 +91,7 @@ function build(
     fetchImpl: async (url, init) => {
       const path = decodeURIComponent(new URL(String(url)).pathname);
       if (path.endsWith("/artifact")) return Response.json(typeof artifact === "function" ? await artifact(init?.signal) : artifact);
+      if (path.startsWith("/api/store/v2/listings/") && lookupListing) return lookupListing(path, init?.signal);
       if (path === `/api/store/v2/listings/${currentListing.id}`) return Response.json(currentListing);
       if (path.endsWith("/store/installs") || (init?.method === "DELETE" && path.endsWith("/install"))) {
         const report = init?.method === "DELETE"
@@ -130,6 +133,52 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
       expect(await install(app, ["gmail"])).toMatchObject({ state: "failed", errorCode: "stalled", failedStep: 0 });
       expect(cancelled).toHaveBeenCalledOnce();
     } finally { download.resolve(signed(GOOD)); }
+  });
+
+  it("returns unavailable when a listing lookup fails during an update check", async () => {
+    const app = build(signed(GOOD));
+    expect((await install(app)).state).toBe("installed");
+    lookupListing = async () => new Response(null, { status: 503 });
+    const check = await app.request("/api/store/updates");
+    expect(check.status).toBe(503);
+    expect(await check.json()).toEqual({ error: "unavailable" });
+  });
+
+  it("checks updates with a bounded worker pool and aborts outstanding lookups at the shared deadline", async () => {
+    let artifact = signed(GOOD);
+    const app = build(() => artifact);
+    for (let i = 0; i < 5; i += 1) {
+      const slug = `garden-${i}`;
+      const id = `abc123:${slug}`;
+      artifact = signed(GOOD, { slug }, privateKey, undefined, id);
+      currentListing = { ...listing, id, slug };
+      expect((await install(app, [], id)).state).toBe("installed");
+    }
+    const release = Promise.withResolvers<void>();
+    const started = vi.fn();
+    const aborted = vi.fn();
+    lookupListing = async (_, signal) => {
+      started();
+      return new Promise<Response>((resolve, reject) => {
+        signal?.addEventListener("abort", () => { aborted(); reject(signal.reason); }, { once: true });
+        void release.promise.then(() => resolve(new Response(null, { status: 404 })));
+      });
+    };
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const check = app.request("/api/store/updates");
+    try {
+      await vi.waitFor(() => expect(started).toHaveBeenCalledTimes(4));
+      await vi.advanceTimersByTimeAsync(10_000);
+      const response = await check;
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({ error: "unavailable" });
+      expect(aborted).toHaveBeenCalledTimes(4);
+      expect(started).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+      release.resolve();
+      await check;
+    }
   });
 
   it("requires the listing's minimum Matrix version before starting an install", async () => {

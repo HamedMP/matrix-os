@@ -15,7 +15,7 @@ export type InstallableListing = z.infer<typeof InstallableListingSchema>;
 
 export interface StorePlatformClient {
   catalog(query: StoreCatalogQuery): Promise<StoreCatalogPage>;
-  listing(id: string): Promise<InstallableListing | null>;
+  listing(id: string, signal?: AbortSignal): Promise<InstallableListing | null>;
   search?(query: StoreSearchQuery): Promise<StoreSearchPage>;
   reviews?(id: string, cursor?: string): Promise<StoreReviewPage>;
   /** Machine-bound calls: need the computer's runtime credential; absent credentials are `unavailable`. */
@@ -70,7 +70,7 @@ export function createStorePlatformClient(options: StorePlatformClientOptions): 
   const doFetch = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? STORE_PLATFORM_TIMEOUT_MS;
 
-  async function get(path: string, params: Record<string, string | undefined>, missingIsNull: boolean, init?: { method: "PUT" | "POST" | "GET" | "DELETE"; body?: unknown; timeoutMs?: number; maxBytes?: number; signal?: AbortSignal }): Promise<unknown | null> {
+  async function get(path: string, params: Record<string, string | undefined>, missingIsNull: boolean, init?: { method: "PUT" | "POST" | "GET" | "DELETE"; body?: unknown; timeoutMs?: number; maxBytes?: number }, callerSignal?: AbortSignal): Promise<unknown | null> {
     const target = new URL(path, base);
     for (const [key, value] of Object.entries(params)) if (value !== undefined) target.searchParams.set(key, value);
     try {
@@ -81,7 +81,7 @@ export function createStorePlatformClient(options: StorePlatformClientOptions): 
         headers["content-type"] = "application/json";
       }
       const timeout = AbortSignal.timeout(init?.timeoutMs ?? timeoutMs);
-      const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+      const signal = callerSignal ? AbortSignal.any([callerSignal, timeout]) : timeout;
       const response = await doFetch(target, { method: init?.method ?? "GET", headers, ...(init?.body !== undefined ? { body: JSON.stringify(init.body) } : {}), signal, redirect: "error" });
       if (response.status === 409 && init) { await response.body?.cancel(); throw new StoreError("conflict"); }
       if (response.status === 403 && init) { await response.body?.cancel(); throw new StoreError("forbidden"); }
@@ -136,7 +136,7 @@ export function createStorePlatformClient(options: StorePlatformClientOptions): 
     async artifact(listingId, signal) {
       const machine = options.machine;
       if (!machine) throw new StoreError("unavailable");
-      const body = await get(`/internal/containers/${encodeURIComponent(machine.handle)}/store/listings/${encodeURIComponent(listingId)}/artifact`, { runtimeSlot: machine.runtimeSlot }, false, { method: "GET", timeoutMs: 30_000, maxBytes: MAX_ARTIFACT_RESPONSE_BYTES, signal });
+      const body = await get(`/internal/containers/${encodeURIComponent(machine.handle)}/store/listings/${encodeURIComponent(listingId)}/artifact`, { runtimeSlot: machine.runtimeSlot }, false, { method: "GET", timeoutMs: 30_000, maxBytes: MAX_ARTIFACT_RESPONSE_BYTES }, signal);
       const parsed = StoreSignedArtifactSchema.safeParse(body);
       if (!parsed.success) throw new StoreError("unavailable", parsed.error);
       return parsed.data;
@@ -198,8 +198,8 @@ export function createStorePlatformClient(options: StorePlatformClientOptions): 
       if (!machine) throw new StoreError("unavailable");
       await get(`/internal/containers/${encodeURIComponent(machine.handle)}/store/listings/${encodeURIComponent(listingId)}/install`, { runtimeSlot: machine.runtimeSlot }, false, { method: "DELETE" });
     },
-    async listing(id) {
-      const body = await get(`/api/store/v2/listings/${encodeURIComponent(id)}`, {}, true);
+    async listing(id, signal) {
+      const body = await get(`/api/store/v2/listings/${encodeURIComponent(id)}`, {}, true, undefined, signal);
       if (body === null) return null;
       const parsed = InstallableListingSchema.safeParse(body);
       if (!parsed.success) throw new StoreError("unavailable", parsed.error);
