@@ -50,7 +50,7 @@ describe.each([["Web", registerDiscoveryWebStudio, useShellFlagLookup], ["Electr
     });
     const openTab = vi.fn<(ref: StudioTabRef) => void>();
     const host = { openTab, openSettings: vi.fn() };
-    const activeOrg = () => state.org ? { organizationId: state.org, name: "Acme" } : null;
+    const activeOrg = () => state.org ? { organizationId: state.org, name: state.org === "org_second123" ? "Second Org" : "Acme Studio" } : null;
     const team = createTeamClient(async (_method, path) => ({ status: 200, body: path.includes("/groups") ? { groups: [] } : {
       organization: { ...activeOrg(), memberCount: 0, membershipEpoch: 1 }, viewerRole: "org:admin", members: [], observedAt: new Date().toISOString(),
     } }));
@@ -66,6 +66,8 @@ describe.each([["Web", registerDiscoveryWebStudio, useShellFlagLookup], ["Electr
       const tree = (ref?: StudioTabRef) => <><Team />{ref && <Tab active tabId="discover" tabRef={ref} />}</>;
       const { rerender } = render(tree());
       const teamNav = screen.getByRole("navigation", { name: "Team" });
+      const title = () => screen.getByRole("navigation", { name: "Discovery" }).querySelector(".mdisc-nav-title")?.textContent;
+      expect(title()).toBe("Discover · Acme Studio");
       expect(within(teamNav).getByRole("button", { name: /Overview/ })).toBeTruthy();
       fireEvent.click(within(teamNav).getByRole("button", { name: "Interviews" }));
       const ref = openTab.mock.calls[0]![0];
@@ -74,6 +76,7 @@ describe.each([["Web", registerDiscoveryWebStudio, useShellFlagLookup], ["Electr
       await screen.findByText("No interviews yet");
       const nav = () => screen.getByRole("navigation", { name: "Discovery" });
       expect(teamNav.contains(nav())).toBe(true);
+      expect(title()).toBe("Discover · Acme Studio");
       fireEvent.click(within(nav()).getByRole("button", { name: /^Programs/ }));
       fireEvent.click(await screen.findByRole("button", { name: /^Interviews: 0/ }));
       await screen.findByRole("region", { name: "Filtered invitations" });
@@ -83,6 +86,7 @@ describe.each([["Web", registerDiscoveryWebStudio, useShellFlagLookup], ["Electr
       state.collapsed = true;
       rerender(tree(ref));
       expect(nav().closest(".mdisc-aside")).toBeTruthy();
+      expect(title()).toBe("Discover · Acme Studio");
       state.collapsed = false;
       rerender(tree(ref));
       expect(teamNav.contains(nav())).toBe(true);
@@ -94,6 +98,7 @@ describe.each([["Web", registerDiscoveryWebStudio, useShellFlagLookup], ["Electr
       rerender(tree(ref));
       expect(screen.getByText("Switch to this organization to open Discover.")).toBeTruthy();
       const switchedTeam = screen.getByRole("navigation", { name: "Team" });
+      expect(within(switchedTeam).getByRole("navigation", { name: "Discovery" }).querySelector(".mdisc-nav-title")?.textContent).toBe("Discover · Second Org");
       fireEvent.click(within(switchedTeam).getByRole("button", { name: "Programs" }));
       expect(openTab.mock.calls.at(-1)?.[0]).toMatchObject({ instance: state.org });
       state.org = null;
