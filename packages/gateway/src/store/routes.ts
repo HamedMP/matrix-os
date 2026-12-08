@@ -1,7 +1,7 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod/v4";
 import { bodyLimit } from "hono/body-limit";
-import { StoreCatalogQuerySchema, StoreError, StoreInstallPlanRequestSchema, StoreInstallStartSchema, StoreListingIdSchema, StoreRatingSetSchema, StoreSearchQuerySchema, storeErrorStatus } from "@matrix-os/contracts/store";
+import { StoreCatalogQuerySchema, StoreError, StoreInstallPlanRequestSchema, StoreInstallStartSchema, StoreListingIdSchema, StoreRatingSetSchema, StoreRestoreSchema, StoreSlugSchema, StoreUninstallSchema, StoreSearchQuerySchema, storeErrorStatus } from "@matrix-os/contracts/store";
 import { isRequestPrincipalError, mapRequestPrincipalError, requireRequestPrincipal } from "../request-principal.js";
 import type { AppGalleryService } from "../app-gallery/service.js";
 import { GalleryError } from "../app-gallery/filesystem.js";
@@ -9,6 +9,7 @@ import { createStoreCatalogService, type StoreCatalogService } from "./catalog-s
 import { createStorePlatformClient, type StorePlatformClient } from "./platform-client.js";
 import { isStoreEnabled, isStoreFlagEnabled } from "./feature-gate.js";
 import { createStoreInstallPlans } from "./install-plan.js";
+import { createStoreInstalled } from "./installed.js";
 import { createStoreInstallJobs, type StoreInstallJobs } from "./install-jobs.js";
 
 export interface StoreRouteOptions {
@@ -171,6 +172,34 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
       if (!body.success) throw new StoreError("invalid_request");
       const stored = plans.take(body.data.planId, body.data.planRevision);
       return c.json(jobs.start(stored, body.data.skipped), 202);
+    } catch (error) { return mapStoreError(c, error); }
+  });
+
+  const installed = createStoreInstalled({ homePath: options.homePath, gallery });
+  const computerName = () => (options.computer?.() ?? { name: env.MATRIX_HANDLE || "This computer" }).name;
+
+  app.get("/api/store/installed", async c => {
+    try { return c.json({ items: (await installed.list()).slice(0, 100), nextCursor: null, computer: { name: computerName() } }); }
+    catch (error) { return mapStoreError(c, error); }
+  });
+
+  app.delete("/api/store/installed/:slug", smallBody, async c => {
+    try {
+      requireInstallSwitch();
+      const slug = StoreSlugSchema.safeParse(c.req.param("slug"));
+      const body = StoreUninstallSchema.safeParse(await readBody(c));
+      if (!slug.success || !body.success) throw new StoreError("invalid_request");
+      return c.json(await installed.uninstall(slug.data));
+    } catch (error) { return mapStoreError(c, error); }
+  });
+
+  app.post("/api/store/installed/:slug/restore", smallBody, async c => {
+    try {
+      const slug = StoreSlugSchema.safeParse(c.req.param("slug"));
+      const body = StoreRestoreSchema.safeParse(await readBody(c));
+      if (!slug.success || !body.success) throw new StoreError("invalid_request");
+      await installed.restore(slug.data, body.data.trashPath, body.data.entryId);
+      return c.json({ slug: slug.data, restored: true });
     } catch (error) { return mapStoreError(c, error); }
   });
 

@@ -2,6 +2,10 @@ import { z } from "zod/v4";
 import {
   StoreInstallJobSchema,
   StoreSearchPageSchema,
+  StoreInstalledPageSchema,
+  StoreUninstallResultSchema,
+  type StoreInstalledPage,
+  type StoreUninstallResult,
   StoreReviewPageSchema,
   StoreRatingSummarySchema,
   type StoreReviewPage,
@@ -36,6 +40,9 @@ export interface StorePort {
   catalog(query: StoreCatalogQuery, signal: AbortSignal): Promise<unknown>;
   search(query: StoreSearchQuery, signal: AbortSignal): Promise<unknown>;
   reviews(listingId: string, cursor: string | undefined, signal: AbortSignal): Promise<unknown>;
+  installed(signal: AbortSignal): Promise<unknown>;
+  uninstall(slug: string): Promise<unknown>;
+  restore(slug: string, undo: { trashPath: string; entryId: string }): Promise<unknown>;
   setRating(listingId: string, body: StoreRatingSet): Promise<unknown>;
   /** R-BR-9: hands `appGalleryBuildPrompt(q)` to New app (Chat) on this computer. */
   buildWithMatrix(prompt: string): void;
@@ -79,6 +86,9 @@ export interface StoreClient {
   listing(id: string, signal: AbortSignal): Promise<StoreListingView>;
   search(query: StoreSearchQuery, signal: AbortSignal): Promise<StoreSearchPage>;
   reviews(listingId: string, cursor: string | undefined, signal: AbortSignal): Promise<StoreReviewPage>;
+  installed(signal: AbortSignal): Promise<StoreInstalledPage>;
+  uninstall(slug: string): Promise<StoreUninstallResult>;
+  restore(slug: string, undo: { trashPath: string; entryId: string }): Promise<void>;
   setRating(listingId: string, body: StoreRatingSet): Promise<{ average: number; count: number }>;
   /** null when the inventory could not be read: callers hide Made for you instead of showing it empty. */
   connections(signal: AbortSignal): Promise<StoreConnection[] | null>;
@@ -118,6 +128,9 @@ export function createStoreClient(port: StorePort): StoreClient {
       }
     },
     catalog: async (query, signal) => parse(CatalogViewPageSchema, await port.catalog(query, signal)),
+    installed: async signal => parse(StoreInstalledPageSchema, await port.installed(signal)),
+    uninstall: async slug => parse(StoreUninstallResultSchema, await port.uninstall(slug)),
+    restore: async (slug, undo) => { await port.restore(slug, undo); },
     reviews: async (id, cursor, signal) => parse(StoreReviewPageSchema, await port.reviews(id, cursor, signal)),
     setRating: async (id, body) => parse(StoreRatingSummarySchema, await port.setRating(id, body)),
     search: async (query, signal) => parse(StoreSearchPageSchema, await port.search(query, signal)),

@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { StoreInstallJobSchema, StoreInstallPlanSchema, type StoreInstallJob } from "../../../packages/contracts/src/store/index.js";
+import { StoreInstallJobSchema, StoreInstallPlanSchema, StoreInstalledPageSchema, StoreUninstallResultSchema, type StoreInstallJob } from "../../../packages/contracts/src/store/index.js";
+import { mkdir as mkdirP } from "node:fs/promises";
 import { createAppGalleryService, type AppGalleryService } from "../../../packages/gateway/src/app-gallery/service.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import { registerStoreRoutes } from "../../../packages/gateway/src/store/routes.js";
@@ -107,5 +108,33 @@ describe.skipIf(process.platform !== "linux")("gateway store install (first-part
     expect((await post(app, "/api/store/installs", { type: "start", planId: "x", planRevision: 1, skipped: [] })).status).toBe(400);
     expect((await post(app, "/api/store/installs/plan", { listingId: "../../etc" })).status).toBe(400);
     expect((await post(app, "/api/store/installs/plan", { listingId: "matrix:nope" })).status).toBe(404);
+  });
+
+  it("My apps lists Store installs from their manifests; uninstall moves the folder to Trash and Undo restores it", async () => {
+    const app = build();
+    const plan = StoreInstallPlanSchema.parse(await (await post(app, "/api/store/installs/plan", { listingId: "matrix:notes" })).json());
+    await waitForTerminal(app, StoreInstallJobSchema.parse(await (await post(app, "/api/store/installs", { type: "start", planId: plan.planId, planRevision: 1, skipped: [] })).json()).id);
+    const listed = StoreInstalledPageSchema.parse(await (await app.request("/api/store/installed")).json());
+    expect(listed.items.map(i => i.slug)).toEqual(["notes"]);
+    expect(listed.computer.name).toBe("Maya's Matrix");
+    const del = (body: unknown) => app.request("/api/store/installed/notes", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    expect((await del({ type: "uninstall", data: "delete" })).status).toBe(400);
+    const removed = StoreUninstallResultSchema.parse(await (await del({ type: "uninstall", data: "keep" })).json());
+    expect(await readdir(join(homePath, "apps"))).toEqual([]);
+    expect(StoreInstalledPageSchema.parse(await (await app.request("/api/store/installed")).json()).items).toEqual([]);
+    const wrongEntry = await post(app, "/api/store/installed/notes/restore", { type: "restore", trashPath: removed.undo.trashPath, entryId: crypto.randomUUID() });
+    expect(wrongEntry.status).toBe(409);
+    expect((await post(app, "/api/store/installed/notes/restore", { type: "restore", ...removed.undo })).status).toBe(400);
+    const undo = await post(app, "/api/store/installed/notes/restore", { type: "restore", trashPath: removed.undo.trashPath, entryId: removed.undo.entryId });
+    expect(undo.status).toBe(200);
+    expect(JSON.parse(await readFile(join(homePath, "apps/notes/matrix.json"), "utf8")).slug).toBe("notes");
+  });
+
+  it("uninstall never touches an app the Store did not install", async () => {
+    await mkdirP(join(homePath, "apps/my-own-app"), { recursive: true });
+    await writeFile(join(homePath, "apps/my-own-app/matrix.json"), JSON.stringify({ name: "Mine", slug: "my-own-app" }));
+    const res = await build().request("/api/store/installed/my-own-app", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "uninstall", data: "keep" }) });
+    expect(res.status).toBe(404);
+    expect(await readdir(join(homePath, "apps"))).toEqual(["my-own-app"]);
   });
 });

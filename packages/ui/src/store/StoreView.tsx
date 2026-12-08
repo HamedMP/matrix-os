@@ -4,11 +4,13 @@ import {
   storeCategoryLabel,
   storeErrorCopy,
   type StoreCategoryId,
+  type StoreHome,
   type StoreListingView,
 } from "@matrix-os/contracts/store";
 import { StoreDiscover } from "./StoreDiscover.js";
 import { InstallDialog } from "./InstallDialog.js";
 import { StoreReviews } from "./StoreReviews.js";
+import { MyApps } from "./MyApps.js";
 import { StoreSearchPageView } from "./StoreSearch.js";
 import { useStoreSearch, type StoreSearchFilters } from "./use-store-search.js";
 import { StoreAppIcon, StoreAppRow, StoreGetButton, StoreIntegrationChip, StoreMeta, StoreCreatorAvatar } from "./StoreParts.js";
@@ -19,6 +21,7 @@ type Route =
   | { kind: "discover" }
   | { kind: "category"; category: StoreCategoryId }
   | { kind: "search"; q: string }
+  | { kind: "my-apps" }
   | { kind: "listing"; id: string; from: Route };
 
 export interface StoreViewProps {
@@ -144,6 +147,32 @@ function SearchRoute({ client, q, inventory, iconUrl, onBuild, actions }: {
   return <StoreSearchPageView q={q} state={state} retry={retry} filters={filters} setFilters={setFilters} inventory={inventory} iconUrl={iconUrl} onBuild={onBuild} actions={actions} />;
 }
 
+type Actions = { onSelect(l: StoreListingView): void; onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void };
+
+function RouteBody({ route, setRoute, client, port, home, retryHome, inventory, iconUrl, actions, listingRevision }: {
+  route: Route; setRoute(route: Route): void; client: StoreClient; port: StorePort; home: Loadable<StoreHome & { offline?: boolean }>;
+  retryHome(): void; inventory: StoreInventory | undefined; iconUrl(l: StoreListingView): string; actions: Actions; listingRevision: number;
+}) {
+  switch (route.kind) {
+    case "discover":
+      return render(home, retryHome, value => (
+        <StoreDiscover home={value} onRetry={retryHome} inventory={inventory} iconUrl={iconUrl} onCategory={category => setRoute({ kind: "category", category })} {...actions} />
+      ));
+    case "my-apps":
+      return <MyApps client={client} port={port} inventory={inventory} onBrowse={() => setRoute({ kind: "discover" })} onChanged={retryHome} />;
+    case "search":
+      return <SearchRoute client={client} q={route.q} inventory={inventory} iconUrl={iconUrl} onBuild={prompt => port.buildWithMatrix(prompt)} actions={actions} />;
+    case "category":
+      return <CategoryPage client={client} category={route.category} iconUrl={iconUrl} actions={actions} />;
+    case "listing":
+      return <ListingPage key={listingRevision} client={client} id={route.id} inventory={inventory} iconUrl={iconUrl} actions={actions} />;
+    default: {
+      const exhaustive: never = route;
+      return exhaustive;
+    }
+  }
+}
+
 export function StoreView({ port }: StoreViewProps) {
   const client = useMemo(() => createStoreClient(port), [port]);
   const [route, setRoute] = useState<Route>({ kind: "discover" });
@@ -186,7 +215,8 @@ export function StoreView({ port }: StoreViewProps) {
       <header className="mxs-header">
         <h1 className="mxs-header__title">Matrix Store</h1>
         <nav className="mxs-tabs" aria-label="Matrix Store">
-          <button type="button" className="mxs-tab" aria-current={route.kind !== "listing" || route.from.kind === "discover" ? "page" : undefined} onClick={() => setRoute({ kind: "discover" })}>Discover</button>
+          <button type="button" className="mxs-tab" aria-current={route.kind !== "my-apps" && (route.kind !== "listing" || route.from.kind !== "my-apps") ? "page" : undefined} onClick={() => setRoute({ kind: "discover" })}>Discover</button>
+          <button type="button" className="mxs-tab" aria-current={route.kind === "my-apps" ? "page" : undefined} onClick={() => setRoute({ kind: "my-apps" })}>My apps</button>
         </nav>
       </header>
       <div className="mxs-toolbar">
@@ -201,15 +231,8 @@ export function StoreView({ port }: StoreViewProps) {
         <span className="mxs-muted mxs-toolbar__note">Apps run on your Matrix computer</span>
       </div>
       <main className="mxs-body">
-        {route.kind === "discover" ? render(home, retryHome, value => (
-          <StoreDiscover home={value} onRetry={retryHome} inventory={inventoryValue} iconUrl={iconUrl} onCategory={category => setRoute({ kind: "category", category })} {...actions} />
-        )) : route.kind === "search" ? (
-          <SearchRoute client={client} q={route.q} inventory={inventoryValue} iconUrl={iconUrl} onBuild={prompt => port.buildWithMatrix(prompt)} actions={actions} />
-        ) : route.kind === "category" ? (
-          <CategoryPage client={client} category={route.category} iconUrl={iconUrl} actions={actions} />
-        ) : (
-          <ListingPage key={listingRevision} client={client} id={route.id} inventory={inventoryValue} iconUrl={iconUrl} actions={actions} />
-        )}
+        <RouteBody route={route} setRoute={setRoute} client={client} port={port} home={home} retryHome={retryHome} inventory={inventoryValue}
+          iconUrl={iconUrl} actions={actions} listingRevision={listingRevision} />
       </main>
       {installing ? (
         <InstallDialog

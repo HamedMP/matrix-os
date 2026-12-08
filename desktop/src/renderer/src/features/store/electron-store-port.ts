@@ -47,6 +47,12 @@ export function createElectronStorePort(api: ApiClient, runtimeSlot: string, pla
       return post("/api/store/installs/plan", { listingId });
     },
     installStart: (body: StoreInstallStart) => post("/api/store/installs", body),
+    installed: signal => get("/api/store/installed", signal),
+    uninstall: async slug => {
+      runtime ??= api.forRuntime(runtimeSlot);
+      return runtime.delete<unknown>(`/api/store/installed/${encodeURIComponent(slug)}`, { type: "uninstall", data: "keep" }, { timeoutMs: REQUEST_TIMEOUT_MS }).catch(toStoreError);
+    },
+    restore: (slug, undo) => post(`/api/store/installed/${encodeURIComponent(slug)}/restore`, { type: "restore", ...undo }),
     reviews: (id, cursor, signal) => get(`/api/store/listings/${encodeURIComponent(id)}/reviews${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`, signal),
     setRating: async (id, body: StoreRatingSet) => {
       runtime ??= api.forRuntime(runtimeSlot);

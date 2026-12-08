@@ -177,3 +177,14 @@
 .mxs-rate textarea { min-height: 64px; border: 1px solid var(--mxs-border); border-radius: 8px; padding: 8px; font: inherit; color: inherit; background: var(--mxs-surface); }
 .mxs-rate__foot { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
 .mxs-rate__foot .mxs-muted { margin-right: auto; }
+
+/* My apps (79.11) */
+.mxs-installed-list { display: flex; flex-direction: column; border-top: 1px solid var(--mxs-border); margin-top: 8px !important; }
+.mxs-installed { display: grid; grid-template-columns: 36px minmax(140px, 1fr) minmax(0, 2fr) auto; gap: 12px; align-items: center; padding: 10px 4px; border-bottom: 1px solid var(--mxs-border); }
+.mxs-installed__name { display: flex; flex-direction: column; min-width: 0; }
+.mxs-installed__chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.mxs-installed__actions, .mxs-installed__confirm { display: flex; gap: 6px; align-items: center; justify-content: flex-end; flex-wrap: wrap; }
+.mxs-limited { font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 4px; background: color-mix(in srgb, var(--mxs-warning) 16%, var(--mxs-surface)); color: var(--mxs-warning); }
+.mxs-toast { position: sticky; bottom: 12px; margin-top: 16px; display: inline-flex; gap: 12px; align-items: center; padding: 8px 12px; border-radius: 10px; background: var(--mxs-text); color: var(--mxs-surface); }
+.mxs-toast .mxs-btn--soft { background: color-mix(in srgb, var(--mxs-surface) 20%, transparent); color: inherit; }
+@media (max-width: 640px) { .mxs-installed { grid-template-columns: 36px 1fr; } .mxs-installed__chips, .mxs-installed__actions, .mxs-installed__confirm { grid-column: 1 / -1; justify-content: flex-start; } }
