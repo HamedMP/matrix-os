@@ -52,6 +52,8 @@
     "./random-uuid": "./src/random-uuid.ts",
     "./project-board": "./src/project-board/index.ts",
     "./date-picker": "./src/date-picker/index.ts",
+    "./studio": "./src/studio/index.ts",
+    "./studio.css": "./src/studio/studio.css",
     "./brain": "./src/brain/index.ts"
   },
   "dependencies": {
