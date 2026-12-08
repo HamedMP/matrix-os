@@ -198,7 +198,7 @@ describe("native Gmail through the app capability route", () => {
     const methods = method === "POST" ? ["GET", "POST"] : ["GET"];
     expect(f.fetchGmail.mock.calls.map(([, init]) => init?.method)).toEqual(methods);
     // Discard moves the exact version the owner saw to Trash; nothing is deleted for good.
-    if (method === "POST") expect(String(f.fetchGmail.mock.calls[1]![0])).toMatch(/\/messages\/message2\/trash$/);
+    if (method === "POST") expect(f.fetchGmail.mock.calls[1]).toEqual([expect.stringMatching(/\/messages\/message2\/trash$/), expect.objectContaining({ body: undefined })]);
     expect(f.revalidate).toHaveBeenCalledTimes(methods.length + 2);
     expect(f.revalidate.mock.calls[0]?.[0]).toMatchObject({ ownerId, googleAccountId: f.account.id, dataKinds: textKinds });
     f.fetchGmail.mock.invocationCallOrder.forEach((providerSend, index) => {

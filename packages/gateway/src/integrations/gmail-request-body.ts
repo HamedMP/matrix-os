@@ -33,12 +33,13 @@ const nativeCreateLabel = z.union([createLabel, createVisibleLabel]);
 export function encodeGmailRequestBody(target: URL, method: string, body: unknown, native = false): string | undefined {
   if (method === "GET" || method === "DELETE") return z.undefined().parse(body);
   const path = target.pathname;
+  // messages.trash takes no body: the action's empty object is checked and nothing is sent.
+  if (path.endsWith("/trash")) return void z.strictObject({}).parse(body);
   const schema = method === "PUT" || path.endsWith("/drafts") ? draft
     : path.endsWith("/messages/send") ? sendMessage
       : path.endsWith("/drafts/send") ? sendDraft
         : path.endsWith("/messages/batchModify") ? batchModify
           : path.endsWith("/modify") ? modify
-            : path.endsWith("/trash") ? z.strictObject({})
             : native ? nativeCreateLabel : createLabel;
   return requestBytes.parse(JSON.stringify(schema.parse(body)));
 }
