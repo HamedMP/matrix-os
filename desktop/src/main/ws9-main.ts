@@ -4,6 +4,7 @@ import type { NetworkLogEntry } from "./browser-router/network-log";
 export interface RoutedBrowserTools {
   networkLog(slot: string): NetworkLogEntry[];
   openDevTools(slot: string, url: string): boolean;
+  routeStates(): BrowserRouteStateEvent[];
 }
 
 const ws9Tools = new WeakMap<BrowserRouter, RoutedBrowserTools>();
@@ -78,7 +79,7 @@ export function registerWs9Main(deps: {
     page.openDevTools({ mode: "detach" });
     return true;
   };
-  ws9Tools.set(router, { networkLog: (slot) => router.networkLog(slot), openDevTools });
+  ws9Tools.set(router, { networkLog: (slot) => router.networkLog(slot), openDevTools, routeStates: () => router.routeStates() });
 
   app.on("before-quit", () => {
     void router.close().catch((error: unknown) => {

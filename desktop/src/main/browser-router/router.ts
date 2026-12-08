@@ -66,6 +66,8 @@ interface Route {
   holders: number;
   /** Set once the route was taken out of service; its leases then release nothing. */
   closed: boolean;
+  /** The last state reported for this route; null until it first connects or fails. */
+  told: BrowserRouteStateEvent["state"] | null;
 }
 
 /**
@@ -124,6 +126,7 @@ export function createBrowserRouter(deps: BrowserRouterDeps) {
     const tell = (state: BrowserRouteStateEvent["state"]) => {
       if (told === state) return;
       told = state;
+      if (built) built.told = state;
       deps.onRouteState?.({ computerId: slot, state });
     };
     const client = createClient({
@@ -154,7 +157,7 @@ export function createBrowserRouter(deps: BrowserRouterDeps) {
       client.close();
       throw error;
     }
-    built = { slot, partition, client, proxy, network, lastUsed: 0, holders: 0, closed: false };
+    built = { slot, partition, client, proxy, network, lastUsed: 0, holders: 0, closed: false, told };
     return built;
   }
 
@@ -241,6 +244,13 @@ export function createBrowserRouter(deps: BrowserRouterDeps) {
     /** The partition currently routed for a computer, if any (DevTools looks up its pages). */
     routedPartition(slot: string): string | null {
       return [...routes.values()].find((route) => route.slot === slot)?.partition ?? null;
+    },
+    /**
+     * What every live route last reported, in the `browser:route-state` shape: a Browser
+     * that mounts (or comes back from being parked) after an event reads this instead.
+     */
+    routeStates(): BrowserRouteStateEvent[] {
+      return [...routes.values()].flatMap((route) => route.told ? [{ computerId: route.slot, state: route.told }] : []);
     },
     state(slot: string): RouteState {
       return [...routes.values()].find((route) => route.slot === slot)?.client.state() ?? "idle";

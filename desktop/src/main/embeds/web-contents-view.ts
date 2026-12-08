@@ -353,6 +353,8 @@ export function createWebContentsView(options: {
       if (product) await product.loadUrl(url);
       else await contents.loadURL(url);
     },
+    // A browser product drives its own page; only a plain page's URL is the one to reload.
+    currentUrl: () => product || contents.isDestroyed() ? null : contents.getURL() || null,
     captureSnapshot,
     attach() {
       if (attached) return;
