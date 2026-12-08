@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ExternalLink, Plus } from "lucide-react";
 import { DISCOVERY_VIEW_LABELS, programmeWeek, type CreateProgrammeRequest, type DiscoveryLink, type DiscoveryView, type InvitationFilter, InvitationFilterSchema, type Programme } from "@matrix-os/contracts/discovery";
 import { Button } from "../Button.js";
@@ -22,6 +22,7 @@ import type { FirstDiscoveryPath } from "./home/FirstDiscovery.js";
 import { useDelayedFlag, useDiscovery } from "./use-discovery.js";
 import { DiscoverScopeContext } from "./use-shortcut.js";
 import { DiscoveryStudioContext } from "./primitives/studio-context.js";
+import { usePublishDiscoverView } from "./active-view.js";
 
 const VIEW_EMPTY: Partial<Record<DiscoveryView, EmptyTileKind>> = {
   interviews: "interviews",
@@ -78,17 +79,34 @@ export function DiscoverApp({ baseUrl = "", client: injected, captureAvailable =
   );
 }
 
-function DiscoverWorkspace({ state, client, captureAvailable, hideNav, studio, surfaceClass, now, initialView }: { state: DiscoveryState; client: DiscoveryClient; captureAvailable: boolean; hideNav: boolean; studio: boolean; surfaceClass: string; now: () => number; initialView: DiscoveryView }) {
+/**
+ * The view on screen plus a one-shot Home shortcut. The destination reads the shortcut on mount,
+ * so it is consumed after one commit: a later programme switch opens the ordinary list, even if
+ * the previous wizard was closed. The launching header button unmounts, so focus moves into the
+ * destination. Studio tabs publish their view for the Team rail.
+ */
+function useDestination(initialView: DiscoveryView, studio: boolean) {
   const [destination, setDestination] = useState<{ view: DiscoveryView; homeAction?: HomeAction }>({ view: initialView });
   const { view, homeAction = null } = destination;
-  // The destination reads its initial mode on mount. A later programme switch
-  // should open its ordinary list, even if the previous wizard was closed.
+  const scrollRef = useRef<HTMLDivElement>(null);
+  usePublishDiscoverView(view, studio);
   useEffect(() => {
-    if (homeAction) setDestination(current => current === destination ? { view } : current);
+    if (!homeAction) return;
+    scrollRef.current?.querySelector<HTMLElement>(HOME_ACTION_FOCUS[homeAction])?.focus();
+    setDestination(current => current === destination ? { view } : current);
   }, [destination, homeAction, view]);
+  const go = useCallback((next: DiscoveryView) => setDestination({ view: next }), []);
+  const openHomeAction = useCallback((action: HomeAction) => {
+    setDestination({ view: action === "new-interview" ? "interviews" : "adoption", homeAction: action });
+  }, []);
+  return { view, homeAction, go, openHomeAction, scrollRef };
+}
+
+function DiscoverWorkspace({ state, client, captureAvailable, hideNav, studio, surfaceClass, now, initialView }: { state: DiscoveryState; client: DiscoveryClient; captureAvailable: boolean; hideNav: boolean; studio: boolean; surfaceClass: string; now: () => number; initialView: DiscoveryView }) {
+  const { view, homeAction, go, openHomeAction: goHomeAction, scrollRef } = useDestination(initialView, studio);
   /** A home count's filter (#4210); any other navigation clears it. */
   const [filter, setFilter] = useState<InvitationFilter | null>(null);
-  const setView = (next: DiscoveryView) => { setFilter(null); setDestination({ view: next }); };
+  const setView = (next: DiscoveryView) => { setFilter(null); go(next); };
   const [creating, setCreating] = useState(false);
   const afterCreate = useRef<DiscoveryView>("programmes");
   const rootRef = useRef<HTMLDivElement>(null);
@@ -101,17 +119,7 @@ function DiscoverWorkspace({ state, client, captureAvailable, hideNav, studio, s
     const parsed = InvitationFilterSchema.safeParse(link.filter ?? {});
     setFilter(link.view === "interviews" && parsed.success && (parsed.data.status || parsed.data.team) ? parsed.data : null);
   };
-  const openHomeAction = (action: HomeAction) => {
-    setFilter(null);
-    setDestination({ view: action === "new-interview" ? "interviews" : "adoption", homeAction: action });
-  };
-  // The header button that launched a Home shortcut unmounts; hand focus to the destination.
-  const scrollRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!homeAction) return;
-    const target = scrollRef.current?.querySelector<HTMLElement>(HOME_ACTION_FOCUS[homeAction]);
-    target?.focus();
-  }, [homeAction]);
+  const openHomeAction = (action: HomeAction) => { setFilter(null); goHomeAction(action); };
 
   return (
     <DiscoverScopeContext value={rootRef}>

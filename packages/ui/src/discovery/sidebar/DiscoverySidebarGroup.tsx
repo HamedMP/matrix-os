@@ -9,7 +9,8 @@ const ICONS: Record<DiscoveryView, typeof Mic> = {
 export function DiscoverySidebarGroup({ title, counts, active, onSelect, rail = false }: {
   title: string;
   counts: DiscoveryCounts | null;
-  active: DiscoveryView;
+  /** The view on screen; null when no Discover tab is open, so no row is current. */
+  active: DiscoveryView | null;
   onSelect: (view: DiscoveryView) => void;
   rail?: boolean;
 }) {

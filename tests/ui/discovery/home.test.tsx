@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DiscoverApp } from "../../../packages/ui/src/discovery/DiscoverApp.js";
+import { DiscoverySidebarPane } from "../../../packages/ui/src/discovery/DiscoverySidebarPane.js";
 import { createDiscoveryClient } from "../../../packages/ui/src/discovery/client/discovery-client.js";
 import { startDiscovery, type DiscoveryRuntime } from "../../../packages/gateway/src/startup/discovery.js";
 import { createTestDb, headerActor, staticGate } from "../../gateway/discovery/helpers.js";
@@ -128,6 +129,24 @@ describe("DiscoverApp against the real gateway routes", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Draft title" } });
     fireEvent.click(screen.getByRole("button", { name: /^Interviews/ }));
     expect((screen.getByRole("textbox", { name: "Title" }) as HTMLInputElement).value).toBe("Draft title");
+  });
+
+  it("marks the Team rail row for the view the Studio Discover tab shows", async () => {
+    await runtime.programmes!.create("owner_1", { title: "Finance ops discovery", teams: ["Finance"], weeks: 4 });
+    const discoveryClient = client();
+    render(<>
+      <DiscoverySidebarPane client={discoveryClient} onOpen={() => undefined} />
+      <DiscoverApp client={discoveryClient} studio hideNav pollMs={60_000} />
+    </>);
+    const rail = screen.getByRole("navigation", { name: "Discovery" });
+    const header = (await screen.findByRole("heading", { name: "Finance ops discovery" })).closest("header")!;
+    expect(within(rail).getByRole("button", { name: /^Programmes/ }).getAttribute("aria-current")).toBe("page");
+    fireEvent.click(within(header).getByRole("button", { name: "Share report" }));
+    await waitFor(() => expect(within(rail).getByRole("button", { name: /^Adoption/ }).getAttribute("aria-current")).toBe("page"));
+    expect(within(rail).getByRole("button", { name: /^Programmes/ }).getAttribute("aria-current")).toBeNull();
+    cleanup();
+    render(<DiscoverySidebarPane client={discoveryClient} onOpen={() => undefined} />);
+    expect(within(screen.getByRole("navigation", { name: "Discovery" })).queryAllByRole("button").some((row) => row.getAttribute("aria-current"))).toBe(false);
   });
 
   it("does not offer programme creation to a member", async () => {

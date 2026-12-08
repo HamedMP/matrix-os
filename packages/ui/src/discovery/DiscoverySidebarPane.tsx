@@ -2,13 +2,14 @@ import { useEffect, useMemo, useState } from "react";
 import type { DiscoveryCounts, DiscoveryView } from "@matrix-os/contracts/discovery";
 import type { DiscoveryClient } from "./client/discovery-client.js";
 import { DiscoverySidebarGroup } from "./sidebar/DiscoverySidebarGroup.js";
+import { useDiscoverActiveView } from "./active-view.js";
 
 export const SIDEBAR_COUNTS_POLL_MS = 30_000;
 
 /** The Team rail's Discovery group with live counts; selecting a view opens (or focuses) the Discover tab there. */
 export function DiscoverySidebarPane({ client, onOpen }: { client: DiscoveryClient; onOpen: (view: DiscoveryView) => void }) {
   const [counts, setCounts] = useState<DiscoveryCounts | null>(null);
-  const [active, setActive] = useState<DiscoveryView>("programmes");
+  const active = useDiscoverActiveView();
   const stable = useMemo(() => client, [client]);
   useEffect(() => {
     const controller = new AbortController();
@@ -19,5 +20,5 @@ export function DiscoverySidebarPane({ client, onOpen }: { client: DiscoveryClie
     const timer = setInterval(() => void load(), SIDEBAR_COUNTS_POLL_MS);
     return () => { controller.abort(); clearInterval(timer); };
   }, [stable]);
-  return <DiscoverySidebarGroup rail title="Discovery" counts={counts} active={active} onSelect={(view) => { setActive(view); onOpen(view); }} />;
+  return <DiscoverySidebarGroup rail title="Discovery" counts={counts} active={active} onSelect={onOpen} />;
 }
