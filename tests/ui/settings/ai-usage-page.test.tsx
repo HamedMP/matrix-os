@@ -106,6 +106,34 @@ describe("indexed history: today, sessions and partial spend", () => {
   });
   const indexed = (days: ReturnType<typeof day>[]) => ({ version: 1 as const, events: [], issues: 0, history: { timeZone: "UTC", reports: [week(days)], coverage } });
 
+  it("never shows all-time totals for 30d: derives them from daily rows, or says the range is unavailable (Codex P1)", async () => {
+    const { rangeUsage } = await import("../../../packages/ui/src/ai-usage/fleet-usage.js");
+    const at = new Date("2026-12-08T12:00:00.000Z");
+    const all = { ...week([day("2026-10-01", 50), day("2026-12-01", 3), day("2026-12-08", 4)]), id: "all", label: "All", days: 365 };
+    const fromAll = rangeUsage({ version: 1, events: [], issues: 0, history: { timeZone: "UTC", reports: [all], coverage } } as never, "30", "UTC", at);
+    expect(fromAll.summary.requests).toBe(7);
+    expect(fromAll.rangeUnavailable).toBeUndefined();
+    const short = rangeUsage({ version: 1, events: [], issues: 0, history: { timeZone: "UTC", reports: [week([day("2026-12-08", 4)])], coverage } } as never, "90", "UTC", at);
+    expect(short.rangeUnavailable).toBe(true);
+    expect(short.summary.requests).toBe(0);
+  });
+
+  it("shows loading, not the previous range's totals, while a new range loads", async () => {
+    let resolveSecond: (value: unknown) => void = () => undefined;
+    let calls = 0;
+    const load = vi.fn(() => {
+      calls += 1;
+      return calls <= 1 ? Promise.resolve(snapshot([event("a", "claude-opus-5", 1_000_000)])) : new Promise((resolve) => { resolveSecond = resolve; });
+    });
+    render(<AiUsagePage computers={[computers[0]!]} load={load as never} timeZone="UTC" />);
+    expect(await screen.findByText(/sessions · API estimate/)).toBeTruthy();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "7d" }), { button: 0 });
+    expect(await screen.findByLabelText("Loading AI usage")).toBeTruthy();
+    expect(screen.queryByText(/sessions · API estimate/)).toBeNull();
+    resolveSecond(snapshot([event("b", "claude-opus-5", 2_000_000)]));
+    expect(await screen.findByText(/sessions · API estimate/)).toBeTruthy();
+  });
+
   it("takes today from the report's own zone and says which zone that is", async () => {
     const { rangeUsage } = await import("../../../packages/ui/src/ai-usage/fleet-usage.js");
     // 01:00 UTC on Dec 8 is still Dec 7 in Los Angeles; the report's days are UTC.

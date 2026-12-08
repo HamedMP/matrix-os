@@ -102,7 +102,7 @@ export function AiUsagePage({ computers, load, timeZone = Intl.DateTimeFormat().
   );
 
   if (!usage) return loading ? <div className="mx-settings-skeleton" aria-busy="true" aria-label="Loading AI usage" /> : null;
-  const { sessionsUnknown, dayZoneNote } = usageNotes(parts ?? [], computer === ALL ? null : computer, timeZone);
+  const { sessionsUnknown, dayZoneNote, rangeNote } = usageNotes(parts ?? [], computer === ALL ? null : computer, timeZone);
   const stale = usage.computers.filter((row) => row.stale);
   const noneAnswered = usage.computers.length > 0 && usage.computers.every((row) => !row.answered);
   return (
@@ -138,6 +138,7 @@ export function AiUsagePage({ computers, load, timeZone = Intl.DateTimeFormat().
         <>
           <UsageHead usage={usage} view={view} sessionsUnknown={sessionsUnknown} dayZoneNote={dayZoneNote} />
           {usage.incomplete ? <p className="mx-usage-stale" role="status">Some history is still being read, so totals may be incomplete.</p> : null}
+          {rangeNote ? <p className="mx-usage-stale" role="status">{rangeNote}</p> : null}
           <h3 className="mx-settings-card__title">Totals</h3>
           <Totals usage={usage} />
           {computers.length > 1 ? (
