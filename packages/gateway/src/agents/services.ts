@@ -108,7 +108,7 @@ export async function createAgentOrchestrationServices(options: {
   const sessions = createSessionsService({ db, nodes, ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner) });
   const sources: GatewayInboxSource[] = [];
   if (options.terminalEvents) {
-    sources.push(createTerminalStatusInboxSource({ hub: options.terminalEvents, inbox, ownerId, computerId: options.computerId, nodes }));
+    sources.push(createTerminalStatusInboxSource({ hub: options.terminalEvents, inbox, ownerId, computerId: options.computerId, nodes, hasOpenApproval: (ref) => approvals.hasOpenItemForTab(ownerId, ref) }));
   }
   for (const factory of options.inboxSources ?? []) sources.push(factory({ inbox, ownerId }));
   for (const source of sources) source.start();
