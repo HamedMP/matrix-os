@@ -4,8 +4,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { bootstrapNotificationDatabase, type NotificationDatabase } from "../../../packages/gateway/src/notifications/schema.js";
 import { createActionTokenStore } from "../../../packages/gateway/src/mobile/action-tokens.js";
+import { sha256Hex } from "../../../packages/gateway/src/mobile/device-proof.js";
 import { bootstrapMobileDatabase, type MobileDatabase } from "../../../packages/gateway/src/mobile/schema.js";
 import { createTestPGlite } from "../../helpers/pglite-test-helper.js";
+
+const DEVICE_PUSH = "ExponentPushToken[model]";
 
 /** The claim/consume rules of specs/2794-mobile/models/MobileActionTokens.tla, as a tiny reference model. */
 type Decision = "approve" | "deny";
@@ -27,6 +30,8 @@ describe("action token store follows the TLA+ model (model-based property)", () 
     db = new Kysely<MobileDatabase>({ dialect: pglite.dialect });
     await bootstrapNotificationDatabase(db as unknown as Kysely<NotificationDatabase>);
     await bootstrapMobileDatabase(db);
+    // The model's device stays registered: removal is outside the claim/consume model.
+    await db.insertInto("notification_push_tokens").values({ token: DEVICE_PUSH, owner_id: "u", platform: "ios", created_at: new Date(1_000), last_seen_at: new Date(1_000) }).execute();
   });
   afterAll(async () => { await db.destroy(); });
 
@@ -40,7 +45,7 @@ describe("action token store follows the TLA+ model (model-based property)", () 
     await fc.assert(fc.asyncProperty(fc.array(command, { maxLength: 12 }), async (commands) => {
       let clock = 1_000_000;
       const store = createActionTokenStore({ db, now: () => clock });
-      const { tokenHash } = await store.mint({ ownerId: "u", deviceTokenHash: "e".repeat(64), approval: { approvalId: "a", revision: 1, actionDigest: "d".repeat(64), sessionGeneration: "1" }, allowed: ["approve", "deny"], expiresAt: clock + 1_000 });
+      const { tokenHash } = await store.mint({ ownerId: "u", deviceTokenHash: sha256Hex(DEVICE_PUSH), approval: { approvalId: "a", revision: 1, actionDigest: "d".repeat(64), sessionGeneration: "1" }, allowed: ["approve", "deny"], expiresAt: clock + 1_000 });
       const model: Model = { claimed: null, outcome: null, expired: false };
       for (const c of commands) {
         if (c.op === "expire") {

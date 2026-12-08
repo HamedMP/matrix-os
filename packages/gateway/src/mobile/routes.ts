@@ -105,8 +105,9 @@ export function registerMobileRoutes(app: Hono, deps: MobileRouteDeps): void {
       const row = await deps.tokens.lookup(tokenHash);
       if (!row) return fail(c, 401, "unauthorized");
       if (!deps.perOwner.hit(row.ownerId)) return fail(c, 429, "rate_limited");
-      // A removed push device answers nothing, although its capability row lasts until the hourly sweep.
-      if (!await deps.devices.isRegistered({ ownerId: row.ownerId, tokenHash: row.deviceTokenHash })) {
+      // A token answers only for the registration it was minted for; the capability row outlives that
+      // until the hourly sweep. This read refuses early, and the claim checks again in its own statement.
+      if (!row.deviceRegistered) {
         await deps.tokens.revokeUnregisteredDevice({ ownerId: row.ownerId, deviceTokenHash: row.deviceTokenHash });
         return fail(c, 401, "unauthorized");
       }
@@ -119,7 +120,8 @@ export function registerMobileRoutes(app: Hono, deps: MobileRouteDeps): void {
       if (!port) return fail(c, 503, "unavailable");
 
       const claim = await deps.tokens.claim(tokenHash, request.decision);
-      if (claim.kind === "not_found") return fail(c, 401, "unauthorized");
+      // "unregistered": the device was removed after the read above.
+      if (claim.kind === "not_found" || claim.kind === "unregistered") return fail(c, 401, "unauthorized");
       if (claim.kind === "not_allowed") return fail(c, 400, "invalid_request");
       if (claim.kind === "expired") return c.json({ result: "expired" } satisfies MobileActionResult);
       if (claim.kind === "settled") return c.json(claim.result satisfies MobileActionResult);

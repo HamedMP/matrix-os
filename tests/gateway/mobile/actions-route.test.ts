@@ -209,6 +209,24 @@ describe("POST /api/mobile/actions (spec 2794 §6)", () => {
     expect(fake.applies).toEqual([]);
   });
 
+  it("a push token removed and registered again cannot use its earlier notifications; a new one works (Codex run 2 P0-3)", async () => {
+    await setup();
+    await registerDevice();
+    const old = (await pushToken()).mobileAction!.actionToken;
+    const decide = vi.spyOn(fake.port, "decide");
+    // Sign out and sign in again before any request could notice the gap.
+    const push = createPushTokenStore(db);
+    await push.unregister({ identity: PUSH_TOKEN, ownerId: "owner_a" });
+    await push.register({ token: PUSH_TOKEN, platform: "ios", ownerId: "owner_a", seenAt: new Date(clock + 5_000), maxPerOwner: 8 });
+    const refused = await act(old, "approve");
+    expect(refused.status).toBe(401);
+    expect(await refused.json()).toEqual({ error: "unauthorized" });
+    expect(decide).not.toHaveBeenCalled();
+    const fresh = (await pushToken()).mobileAction!.actionToken;
+    expect(await (await act(fresh, "approve")).json()).toEqual({ result: "applied" });
+    expect(fake.applies).toEqual(["allow_once"]);
+  });
+
   it("does not count another owner's registration of the same push token (Codex P0-2)", async () => {
     await setup();
     await registerDevice();
