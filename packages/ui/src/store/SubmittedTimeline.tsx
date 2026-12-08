@@ -36,15 +36,15 @@ export function SubmittedTimeline({ client, draft, busy, onNewVersion }: { clien
   const steps = timelineSteps(draft, listing);
   const live = steps[3]?.state === "done";
   return (
-    <section aria-labelledby="mxs-submitted" className="mxs-form">
-      <h3 id="mxs-submitted" className="mxs-section-title">{live ? <span className="mxs-settle">Live in the Matrix Store</span> : "Submitted"}</h3>
-      {unavailable ? <p className="mxs-muted" role="status">Matrix can't reach the Store right now. Your submission is safe; status shows here when it's back.</p> : null}
-      <ol className="mxs-timeline">
-        {steps.map(step => <li key={step.label} data-state={step.state}><strong>{step.label}</strong>{step.detail ? <span className="mxs-muted"> · {step.detail}</span> : null}</li>)}
+    <section aria-labelledby="mxst-submitted" className="mxst-form">
+      <h3 id="mxst-submitted" className="mxst-section-title">{live ? <span className="mxst-settle">Live in the Matrix Store</span> : "Submitted"}</h3>
+      {unavailable ? <p className="mxst-muted" role="status">Matrix can't reach the Store right now. Your submission is safe; status shows here when it's back.</p> : null}
+      <ol className="mxst-timeline">
+        {steps.map(step => <li key={step.label} data-state={step.state}><strong>{step.label}</strong>{step.detail ? <span className="mxst-muted"> · {step.detail}</span> : null}</li>)}
       </ol>
       {/* A new version is offered once this one is settled (live or rejected); live users keep it until the next passes. */}
       {onNewVersion && (live || steps[3]?.state === "failed") ? (
-        <div className="mxs-dialog__actions"><Button variant="secondary" size="sm" disabled={busy} onClick={onNewVersion}>Publish a new version</Button></div>
+        <div className="mxst-dialog__actions"><Button variant="secondary" size="sm" disabled={busy} onClick={onNewVersion}>Publish a new version</Button></div>
       ) : null}
     </section>
   );

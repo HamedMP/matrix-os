@@ -22,20 +22,20 @@ function codeOf(error: unknown): string { return error instanceof StoreRequestEr
 function PickApp({ client, onPick, busy }: { client: StoreClient; onPick(slug: string): void; busy: boolean }) {
   const [apps, retry] = useStoreLoad("publish-apps", signal => client.publishApps(signal));
   return (
-    <section className="mxs-publish-grid" aria-labelledby="mxs-pick">
+    <section className="mxst-publish-grid" aria-labelledby="mxst-pick">
       <div>
-        <h3 id="mxs-pick" className="mxs-section-title">Pick the app <span className="mxs-badge">Free to publish</span></h3>
-        {apps.status === "loading" ? <div className="mxs-pending" aria-busy="true" />
-          : apps.status === "error" ? <div className="mxs-error" role="alert"><p>{storeErrorCopy(apps.code)}</p><Button variant="secondary" size="sm" onClick={retry}>Try again</Button></div>
-          : apps.value.length === 0 ? <p className="mxs-muted">No apps you built yet. Ask Matrix to build one, then publish it here.</p>
+        <h3 id="mxst-pick" className="mxst-section-title">Pick the app <span className="mxst-badge">Free to publish</span></h3>
+        {apps.status === "loading" ? <div className="mxst-pending" aria-busy="true" />
+          : apps.status === "error" ? <div className="mxst-error" role="alert"><p>{storeErrorCopy(apps.code)}</p><Button variant="secondary" size="sm" onClick={retry}>Try again</Button></div>
+          : apps.value.length === 0 ? <p className="mxst-muted">No apps you built yet. Ask Matrix to build one, then publish it here.</p>
           : (
-            <ul className="mxs-rows">
+            <ul className="mxst-rows">
               {apps.value.map(app => (
-                <li key={app.slug} className="mxs-row">
-                  <span className="mxs-row__text">
+                <li key={app.slug} className="mxst-row">
+                  <span className="mxst-row__text">
                     <strong>{app.name}</strong>
-                    <span className="mxs-meta">{app.tables} table{app.tables === 1 ? "" : "s"}{app.updatedAt ? ` · updated ${new Date(app.updatedAt).toLocaleDateString()}` : ""}{app.draftId ? " · Draft" : ""}</span>
-                    {app.blockedReason === "needs_server" ? <span className="mxs-inline-error">This app needs a server and can't be published yet.</span> : null}
+                    <span className="mxst-meta">{app.tables} table{app.tables === 1 ? "" : "s"}{app.updatedAt ? ` · updated ${new Date(app.updatedAt).toLocaleDateString()}` : ""}{app.draftId ? " · Draft" : ""}</span>
+                    {app.blockedReason === "needs_server" ? <span className="mxst-inline-error">This app needs a server and can't be published yet.</span> : null}
                   </span>
                   <Button variant="secondary" size="sm" disabled={busy || app.blockedReason !== null} onClick={() => onPick(app.slug)}>{app.draftId ? "Continue" : "Publish"}</Button>
                 </li>
@@ -43,9 +43,9 @@ function PickApp({ client, onPick, busy }: { client: StoreClient; onPick(slug: s
             </ul>
           )}
       </div>
-      <aside className="mxs-preview" aria-label="How publishing works">
-        <h3 className="mxs-section-title">How publishing works</h3>
-        <ol className="mxs-highlights">
+      <aside className="mxst-preview" aria-label="How publishing works">
+        <h3 className="mxst-section-title">How publishing works</h3>
+        <ol className="mxst-highlights">
           <li>Describe your app and what it connects to.</li>
           <li>Matrix checks a clean copy on this computer for personal data, keys and private files.</li>
           <li>You approve every removal. Your app and its data stay here.</li>
@@ -65,16 +65,16 @@ function Visibility({ draft, busy, onSave }: { draft: StorePublishDraft; busy: b
     { id: "link", label: "Anyone with the link", detail: "Not listed; people need the link." },
   ];
   return (
-    <section aria-labelledby="mxs-visibility" className="mxs-form">
-      <h3 id="mxs-visibility" className="mxs-section-title">Who can get it</h3>
-      <div role="radiogroup" aria-labelledby="mxs-visibility" className="mxs-radio-list">
+    <section aria-labelledby="mxst-visibility" className="mxst-form">
+      <h3 id="mxst-visibility" className="mxst-section-title">Who can get it</h3>
+      <div role="radiogroup" aria-labelledby="mxst-visibility" className="mxst-radio-list">
         {options.map(option => (
-          <label key={option.id} className="mxs-radio"><input type="radio" name="visibility" checked={visibility === option.id} onChange={() => setVisibility(option.id)} /> <strong>{option.label}</strong> <span className="mxs-muted">{option.detail}</span></label>
+          <label key={option.id} className="mxst-radio"><input type="radio" name="visibility" checked={visibility === option.id} onChange={() => setVisibility(option.id)} /> <strong>{option.label}</strong> <span className="mxst-muted">{option.detail}</span></label>
         ))}
       </div>
-      <label className="mxs-inline-check"><input type="checkbox" checked={autoUpdate} onChange={e => setAutoUpdate(e.target.checked)} /> Send updates automatically</label>
-      <p className="mxs-muted">Every listing gets automated checks. Public apps also get a human review on first publish.</p>
-      <div className="mxs-dialog__actions"><Button variant="primary" size="sm" disabled={busy} onClick={() => onSave(visibility, autoUpdate)}>Continue</Button></div>
+      <label className="mxst-inline-check"><input type="checkbox" checked={autoUpdate} onChange={e => setAutoUpdate(e.target.checked)} /> Send updates automatically</label>
+      <p className="mxst-muted">Every listing gets automated checks. Public apps also get a human review on first publish.</p>
+      <div className="mxst-dialog__actions"><Button variant="primary" size="sm" disabled={busy} onClick={() => onSave(visibility, autoUpdate)}>Continue</Button></div>
     </section>
   );
 }
@@ -137,17 +137,17 @@ export function Publishing({ client }: { client: StoreClient }) {
       <>
         <YourListings client={client} />
         <PickApp client={client} busy={busy} onPick={slug => run(() => client.draftCreate(slug)).then(() => setStep(null))} />
-        {notice ? <p className="mxs-inline-error" role="alert">{notice}</p> : null}
+        {notice ? <p className="mxst-inline-error" role="alert">{notice}</p> : null}
       </>
     );
   }
   const current: Step = draft.submission ? "submitted" : step === "submitted" ? draft.step : step ?? (draft.scrub.status === "running" ? "privacy" : draft.step === "privacy" && draft.scrub.status === "done" ? "review" : draft.step);
   const index = STEPS.findIndex(s => s.id === current);
   return (
-    <section className="mxs-publishing" aria-labelledby="mxs-publishing-title">
+    <section className="mxst-publishing" aria-labelledby="mxst-publishing-title">
       <PublishHeader name={draft.listing.name} index={index} busy={busy} submitted={Boolean(draft.submission)} onBack={leave} onDiscard={discard}
         onStep={!draft.submission && draft.scrub.status !== "running" && !busy ? (s => setStep(s)) : undefined} />
-      {notice ? <p className="mxs-banner" role="alert">{notice}</p> : null}
+      {notice ? <p className="mxst-banner" role="alert">{notice}</p> : null}
       <PublishStep current={current} draft={draft} busy={busy} client={client} run={run} patch={patch} setStep={setStep} onSaved={setDraft} />
     </section>
   );
@@ -158,12 +158,12 @@ function PublishHeader({ name, index, busy, submitted, onBack, onDiscard, onStep
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   return (
     <>
-      <header className="mxs-publishing__head">
-        <h2 id="mxs-publishing-title" className="mxs-page-title">Publish {name}</h2>
-        <span className="mxs-publishing__head-actions">
+      <header className="mxst-publishing__head">
+        <h2 id="mxst-publishing-title" className="mxst-page-title">Publish {name}</h2>
+        <span className="mxst-publishing__head-actions">
           {confirmDiscard ? (
             <>
-              <span className="mxs-muted">{submitted ? "Close this draft? The listing stays in Your listings." : "Discard this draft? The app itself is not changed."}</span>
+              <span className="mxst-muted">{submitted ? "Close this draft? The listing stays in Your listings." : "Discard this draft? The app itself is not changed."}</span>
               <Button variant="secondary" size="sm" disabled={busy} onClick={onDiscard}>{submitted ? "Close draft" : "Discard"}</Button>
               <Button variant="ghost" size="sm" onClick={() => setConfirmDiscard(false)}>Cancel</Button>
             </>
@@ -171,12 +171,12 @@ function PublishHeader({ name, index, busy, submitted, onBack, onDiscard, onStep
           <Button variant="ghost" size="sm" disabled={busy} onClick={onBack}>All apps</Button>
         </span>
       </header>
-      <ol className="mxs-stepper" aria-label="Publish steps">
+      <ol className="mxst-stepper" aria-label="Publish steps">
         {STEPS.map((s, i) => {
-          const dot = <span className="mxs-stepper__dot" aria-hidden="true">{i < index ? "✓" : i + 1}</span>;
+          const dot = <span className="mxst-stepper__dot" aria-hidden="true">{i < index ? "✓" : i + 1}</span>;
           return (
             <li key={s.id} data-state={i < index ? "done" : i === index ? "current" : "todo"} aria-current={i === index ? "step" : undefined}>
-              {i < index && onStep && s.id !== "submitted" ? <button type="button" className="mxs-stepper__back" onClick={() => onStep(s.id)}>{dot}{s.label}</button> : <>{dot}{s.label}</>}
+              {i < index && onStep && s.id !== "submitted" ? <button type="button" className="mxst-stepper__back" onClick={() => onStep(s.id)}>{dot}{s.label}</button> : <>{dot}{s.label}</>}
             </li>
           );
         })}
@@ -205,7 +205,7 @@ function PublishStep({ current, draft, busy, client, run, patch, setStep, onSave
       return (
         <>
           <PrivacyProgress draft={draft} />
-          {draft.scrub.status !== "running" ? <div className="mxs-dialog__actions"><Button variant="primary" size="sm" disabled={busy} onClick={() => run(() => client.draftAction(draft.id, "scrub"))}>{draft.scrub.status === "paused" || draft.scrub.status === "failed" ? "Resume the check" : "Run the privacy check"}</Button></div> : null}
+          {draft.scrub.status !== "running" ? <div className="mxst-dialog__actions"><Button variant="primary" size="sm" disabled={busy} onClick={() => run(() => client.draftAction(draft.id, "scrub"))}>{draft.scrub.status === "paused" || draft.scrub.status === "failed" ? "Resume the check" : "Run the privacy check"}</Button></div> : null}
         </>
       );
     case "review":
@@ -234,15 +234,15 @@ function ReadyToSubmit({ draft, busy, onSubmit }: { draft: StorePublishDraft; bu
   const removed = draft.findings.filter(f => f.state === "removed").length;
   const kept = draft.findings.filter(f => f.state === "kept").length;
   return (
-    <section aria-labelledby="mxs-ready" className="mxs-form">
-      <h3 id="mxs-ready" className="mxs-section-title">Ready to submit</h3>
-      <ul className="mxs-highlights">
+    <section aria-labelledby="mxst-ready" className="mxst-form">
+      <h3 id="mxst-ready" className="mxst-section-title">Ready to submit</h3>
+      <ul className="mxst-highlights">
         <li>Visibility: {draft.visibility === "public" ? "Public" : draft.visibility === "org" ? "Your org only" : "Anyone with the link"}</li>
         <li>Integrations: {draft.listing.integrations.length === 0 ? "none" : draft.listing.integrations.map(i => `${i.service} (${i.required ? "required" : "optional"})`).join(", ")}</li>
         <li>Privacy check: {removed} removed · {kept} kept · {draft.scrub.filesChecked} files checked</li>
       </ul>
-      <p className="mxs-muted">Matrix uploads the checked copy only. Every listing gets automated checks{draft.visibility === "public" ? ", and a public app gets a human review on first publish" : ""}.</p>
-      <div className="mxs-dialog__actions"><Button variant="primary" size="sm" disabled={busy || !draft.canSubmit.ok} onClick={onSubmit}>Submit for review</Button></div>
+      <p className="mxst-muted">Matrix uploads the checked copy only. Every listing gets automated checks{draft.visibility === "public" ? ", and a public app gets a human review on first publish" : ""}.</p>
+      <div className="mxst-dialog__actions"><Button variant="primary" size="sm" disabled={busy || !draft.canSubmit.ok} onClick={onSubmit}>Submit for review</Button></div>
     </section>
   );
 }

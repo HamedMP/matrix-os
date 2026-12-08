@@ -31,19 +31,19 @@ export function UpdatesPanel({ client, updates, onUpdated, onRefresh }: { client
   };
   const refreshing = confirming !== null && confirming.staleList === updates;
   return (
-    <section aria-labelledby="mxs-updates" className="mxs-updates">
-      <h3 id="mxs-updates" className="mxs-section-title">Updates available</h3>
-      <ul className="mxs-rows">
+    <section aria-labelledby="mxst-updates" className="mxst-updates">
+      <h3 id="mxst-updates" className="mxst-section-title">Updates available</h3>
+      <ul className="mxst-rows">
         {updates.map(update => (
-          <li key={update.slug} className="mxs-row">
-            <span className="mxs-row__text">
+          <li key={update.slug} className="mxst-row">
+            <span className="mxst-row__text">
               <strong>{update.name}</strong>
-              <span className="mxs-meta">v{update.fromVersion} → v{update.toVersion}</span>
-              {update.newAccess.length > 0 ? <span className="mxs-muted">Adds access to {update.newAccess.map(readable).join(", ")}</span> : null}
-              {update.edited ? <span className="mxs-muted">Edited on this computer · Update manually</span> : null}
+              <span className="mxst-meta">v{update.fromVersion} → v{update.toVersion}</span>
+              {update.newAccess.length > 0 ? <span className="mxst-muted">Adds access to {update.newAccess.map(readable).join(", ")}</span> : null}
+              {update.edited ? <span className="mxst-muted">Edited on this computer · Update manually</span> : null}
             </span>
             {update.edited ? null : confirming?.slug === update.slug ? (
-              <span className="mxs-installed__confirm">
+              <span className="mxst-installed__confirm">
                 <Button variant="primary" size="sm" disabled={busy !== null || refreshing} aria-busy={refreshing || undefined} onClick={() => run(update, true)}>{refreshing ? "Checking the latest version…" : "Allow and update"}</Button>
                 <Button variant="ghost" size="sm" onClick={() => setConfirming(null)}>Not now</Button>
               </span>
@@ -54,7 +54,7 @@ export function UpdatesPanel({ client, updates, onUpdated, onRefresh }: { client
           </li>
         ))}
       </ul>
-      {error ? <p className="mxs-inline-error" role="alert">{error}</p> : null}
+      {error ? <p className="mxst-inline-error" role="alert">{error}</p> : null}
     </section>
   );
 }
