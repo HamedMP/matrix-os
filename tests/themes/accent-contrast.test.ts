@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -18,6 +18,20 @@ describe("accent contrast on the server", () => {
     const themes = await store();
     await expect(themes.apply({ baseRevision: 0, accent: "#777777" })).rejects.toBeInstanceOf(ThemeAccentRejectedError);
     await expect(readFile(join(home, "system", "theme.json"), "utf8")).rejects.toThrow();
+  });
+
+  it("rejects an unreadable override even when the file defines readable primary tokens", async () => {
+    const themes = await store();
+    await mkdir(join(home, "system", "themes"));
+    await writeFile(join(home, "system", "themes", "custom.json"), JSON.stringify({
+      schemaVersion: 1, id: "custom", name: "Custom", base: "light",
+      tokens: { primary: "#111111", primaryForeground: "#ffffff" },
+    }));
+    await themes.apply({ baseRevision: 0, themeId: "file:custom" });
+    await expect(themes.apply({ baseRevision: 1, accent: "#777777" })).rejects.toMatchObject({
+      name: "ThemeAccentRejectedError", pair: "chrome.primaryForeground/primary", ratio: 4.47,
+    });
+    expect(await themes.active()).toMatchObject({ revision: 1, accent: null });
   });
 
   it("accepts a readable accent", async () => {

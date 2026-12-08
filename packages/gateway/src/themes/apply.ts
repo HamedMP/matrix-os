@@ -2,8 +2,10 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import {
-  BUILTIN_THEMES, THEME_ID_PATTERN, deriveThemeFilePalette, themeSourceOf, validateThemeContrast, type ThemeActive, type ThemeFile,
+  BUILTIN_THEMES, THEME_ID_PATTERN, themeSourceOf, validateThemeContrast, type ThemeActive, type ThemeFile,
 } from "@matrix-os/contracts/theme-file";
+import { normalizeAppearance } from "@matrix-os/brand/themes/preferences";
+import { deriveEffectiveThemeVariant } from "@matrix-os/brand/themes/web-theme";
 import { readAppTheme, readThemeFile, summarizeThemeFile } from "./catalog.js";
 import { capturePublicApiEvent } from "../public-api/analytics.js";
 
@@ -28,15 +30,12 @@ export class ThemeAccentRejectedError extends Error {
   }
 }
 
-/**
- * Checks the palette the renderers derive from this accent (the same derivation, deriveThemeFilePalette)
- * on the data theme's base, or on the fixed mode's base, or on both for "system".
- */
-export function assertReadableAccent(accent: string, dataTheme: ThemeFile | null, mode: unknown): void {
-  const bases: ("light" | "dark")[] = dataTheme ? [dataTheme.base] : mode === "light" || mode === "dark" ? [mode] : ["light", "dark"];
+/** Check the effective palette on every mode the owner can see. */
+export function assertReadableAccent(accent: string, dataTheme: ThemeFile | null, mode: unknown, savedAppearance?: unknown): void {
+  const bases: ("light" | "dark")[] = mode === "light" || mode === "dark" ? [mode] : ["light", "dark"];
+  const appearance = { ...normalizeAppearance(savedAppearance), accent };
   for (const base of bases) {
-    const palette = deriveThemeFilePalette({ base, accent, ...(dataTheme?.canvas ? { canvas: dataTheme.canvas } : {}),
-      ...(dataTheme?.tokens ? { tokens: dataTheme.tokens } : {}), ...(dataTheme?.terminal ? { terminal: dataTheme.terminal } : {}) });
+    const palette = deriveEffectiveThemeVariant(appearance, base, dataTheme);
     const result = validateThemeContrast(palette);
     if (!result.ok) throw new ThemeAccentRejectedError(result.pair, result.ratio);
   }
@@ -167,7 +166,7 @@ export function createThemeStore(homePath: string) {
       // Codex P1: the effective palette must stay readable with the accent, on every base the owner sees.
       const effectiveData = dataTheme !== undefined ? dataTheme : (json.dataTheme ?? null);
       if (typeof appearance.accent === "string" && (patch.accent !== undefined || patch.themeId !== undefined || patch.mode !== undefined)) {
-        assertReadableAccent(appearance.accent, effectiveData, appearance.mode);
+        assertReadableAccent(appearance.accent, effectiveData, appearance.mode, appearance);
       }
       const next: ThemeJson = { ...json, appearance, revision: revision + 1, ...(dataTheme !== undefined ? { dataTheme } : {}) };
       if (patch.mode === "light" || patch.mode === "dark") next.mode = patch.mode;
