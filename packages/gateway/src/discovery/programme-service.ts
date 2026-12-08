@@ -271,6 +271,11 @@ export class ProgrammeService {
     return this.get(programmeId);
   }
 
+  async activeIds(): Promise<string[]> {
+    const rows = await this.options.db.selectFrom("discovery_programmes").select("id").where("owner_id", "=", this.options.ownerId).where("status", "=", "active").limit(1000).execute();
+    return rows.map((row) => row.id);
+  }
+
   async count(): Promise<number> {
     const row = await this.options.db
       .selectFrom("discovery_programmes")

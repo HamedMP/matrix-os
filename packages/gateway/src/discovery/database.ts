@@ -1,5 +1,6 @@
 import { sql, type ColumnType, type Generated, type Kysely, type Transaction } from "kysely";
 import { migrateDiscoveryCoreV1 } from "./migrations/v1-core.js";
+import { migrateDiscoveryInterviewsV2 } from "./migrations/v2-interviews.js";
 
 type Timestamp = ColumnType<Date, Date | string, Date | string>;
 type Json<T> = ColumnType<T, string, string>;
@@ -70,6 +71,33 @@ export interface DiscoverySettingsTable {
   updated_at: Timestamp;
 }
 
+export interface DiscoveryInterviewsTable {
+  id: string;
+  programme_id: string;
+  status: "draft" | "published" | "archived";
+  revision: ColumnType<string | number, number, number>;
+  draft: Json<Record<string, unknown>>;
+  created_by: string;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+  published_at: Timestamp | null;
+}
+
+export interface DiscoveryInvitationsTable {
+  id: string;
+  programme_id: string;
+  interview_id: string;
+  participant_id: string;
+  status: "invited" | "in_progress" | "done" | "declined" | "abandoned" | "expired";
+  progress: string | null;
+  message: string;
+  remind_count: ColumnType<number, number | undefined, number>;
+  last_reminded_at: Timestamp | null;
+  invited_at: Timestamp;
+  due_at: ColumnType<Date | string | null, string | null, string | null>;
+  updated_at: Timestamp;
+}
+
 export interface DiscoverySchemaMigrationsTable {
   version: number;
   applied_at: Timestamp;
@@ -83,6 +111,8 @@ export interface DiscoveryDatabase {
   discovery_events: DiscoveryEventsTable;
   discovery_event_watermarks: DiscoveryEventWatermarksTable;
   discovery_settings: DiscoverySettingsTable;
+  discovery_interviews: DiscoveryInterviewsTable;
+  discovery_invitations: DiscoveryInvitationsTable;
 }
 
 export type DiscoveryDb = Kysely<DiscoveryDatabase>;
@@ -94,7 +124,10 @@ export interface DiscoveryMigration {
 }
 
 /** Ordered, append-only. A new version is a new entry; shipped versions never change. */
-export const DISCOVERY_MIGRATIONS: readonly DiscoveryMigration[] = [{ version: 1, up: migrateDiscoveryCoreV1 }];
+export const DISCOVERY_MIGRATIONS: readonly DiscoveryMigration[] = [
+  { version: 1, up: migrateDiscoveryCoreV1 },
+  { version: 2, up: migrateDiscoveryInterviewsV2 },
+];
 
 /**
  * Runs each pending version in its own transaction and records it. A

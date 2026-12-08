@@ -15,6 +15,8 @@ import type { OverviewService } from "../overview-service.js";
 import { requireAdmin, type DiscoveryPrincipalResolver } from "../principal.js";
 import type { DiscoveryHost, ProgrammeService } from "../programme-service.js";
 import type { DiscoveryDb } from "../database.js";
+import type { InterviewService } from "../interview-service.js";
+import { registerInterviewRoutes, type VoicePersonasPort } from "./interviews.js";
 
 export const DISCOVERY_JSON_BODY_LIMIT = 64 * 1024;
 
@@ -26,6 +28,8 @@ export interface DiscoveryRouteDeps {
   overview: OverviewService;
   host: DiscoveryHost;
   rabbitsAvailable: boolean;
+  interviews?: InterviewService;
+  personas?: VoicePersonasPort;
   warn?: (event: string, error: unknown) => void;
 }
 
@@ -81,9 +85,9 @@ export function createDiscoveryRoutes(deps: DiscoveryRouteDeps): Hono {
     const degraded: DiscoveryStatus["degraded"] = [];
     if (!deps.rabbitsAvailable) degraded.push("rabbits_off");
     const [voice, capture, links] = await Promise.all([
-      deps.gate.enabled(DISCOVERY_FLAGS.voice),
-      deps.gate.enabled(DISCOVERY_FLAGS.capture),
-      deps.gate.enabled(DISCOVERY_FLAGS.publicLinks),
+      deps.gate.isEnabled(DISCOVERY_FLAGS.voice),
+      deps.gate.isEnabled(DISCOVERY_FLAGS.capture),
+      deps.gate.isEnabled(DISCOVERY_FLAGS.publicLinks),
     ]);
     if (!voice) degraded.push("voice_off");
     if (!capture) degraded.push("capture_off");
@@ -140,6 +144,10 @@ export function createDiscoveryRoutes(deps: DiscoveryRouteDeps): Hono {
     await deps.programmes.getRow(pid);
     return c.json(await listDiscoveryEvents(deps.db, pid, query.after, query.limit));
   });
+
+  if (deps.interviews) {
+    registerInterviewRoutes(app, { interviews: deps.interviews, programmes: deps.programmes, resolveActor: deps.resolveActor, jsonLimit, ...(deps.personas ? { personas: deps.personas } : {}) });
+  }
 
   return app;
 }
