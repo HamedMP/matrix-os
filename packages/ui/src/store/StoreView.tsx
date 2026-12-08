@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   deriveStoreIntegrationStates,
   storeCategoryLabel,
@@ -8,6 +8,8 @@ import {
 } from "@matrix-os/contracts/store";
 import { StoreDiscover } from "./StoreDiscover.js";
 import { InstallDialog } from "./InstallDialog.js";
+import { StoreSearchPageView } from "./StoreSearch.js";
+import { useStoreSearch, type StoreSearchFilters } from "./use-store-search.js";
 import { StoreAppIcon, StoreAppRow, StoreGetButton, StoreIntegrationChip, StoreMeta, StoreCreatorAvatar } from "./StoreParts.js";
 import { createStoreClient, type StoreClient, type StorePort } from "./store-port.js";
 import { useDelayedTrue, useStoreLoad, type Loadable, type StoreInventory } from "./use-store-data.js";
@@ -15,6 +17,7 @@ import { useDelayedTrue, useStoreLoad, type Loadable, type StoreInventory } from
 type Route =
   | { kind: "discover" }
   | { kind: "category"; category: StoreCategoryId }
+  | { kind: "search"; q: string }
   | { kind: "listing"; id: string; from: Route };
 
 export interface StoreViewProps {
@@ -110,6 +113,15 @@ function ListingPage({ client, id, inventory, iconUrl, actions }: {
   });
 }
 
+function SearchRoute({ client, q, inventory, iconUrl, onBuild, actions }: {
+  client: StoreClient; q: string; inventory: StoreInventory | undefined; iconUrl(l: StoreListingView): string; onBuild(prompt: string): void;
+  actions: { onSelect(l: StoreListingView): void; onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void };
+}) {
+  const [filters, setFilters] = useState<StoreSearchFilters>({ category: null, worksWith: [], readyFirst: false });
+  const [state, retry] = useStoreSearch(client, q, filters);
+  return <StoreSearchPageView q={q} state={state} retry={retry} filters={filters} setFilters={setFilters} inventory={inventory} iconUrl={iconUrl} onBuild={onBuild} actions={actions} />;
+}
+
 export function StoreView({ port }: StoreViewProps) {
   const client = useMemo(() => createStoreClient(port), [port]);
   const [route, setRoute] = useState<Route>({ kind: "discover" });
@@ -117,6 +129,27 @@ export function StoreView({ port }: StoreViewProps) {
   const [inventory, refreshInventory] = useStoreLoad("inventory", signal => client.connections(signal));
   const [installing, setInstalling] = useState<StoreListingView | null>(null);
   const [listingRevision, setListingRevision] = useState(0);
+  const [query, setQuery] = useState("");
+  const onInstalled = useCallback(() => { retryHome(); setListingRevision(n => n + 1); }, [retryHome]);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  // R-UI-3: "/" focuses Store search unless the user is typing somewhere.
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (event.key !== "/" || event.metaKey || event.ctrlKey || target?.closest("input, textarea, select, [contenteditable='true']")) return;
+      event.preventDefault();
+      searchRef.current?.focus();
+    };
+    root.addEventListener("keydown", onKey);
+    return () => root.removeEventListener("keydown", onKey);
+  }, []);
+  const submitSearch = (value: string) => {
+    const q = value.trim().slice(0, 100);
+    setRoute(q ? { kind: "search", q } : { kind: "discover" });
+  };
   const inventoryValue = inventory.status === "ready" ? inventory.value : inventory.status === "error" ? null : undefined;
   const iconUrl = (listing: StoreListingView) => port.iconUrl(listing.icon);
   const select = (listing: StoreListingView) => setRoute(current => ({ kind: "listing", id: listing.id, from: current.kind === "listing" ? current.from : current }));
@@ -127,7 +160,7 @@ export function StoreView({ port }: StoreViewProps) {
   };
 
   return (
-    <div className="matrix-store">
+    <div className="matrix-store" ref={rootRef}>
       <header className="mxs-header">
         <h1 className="mxs-header__title">Matrix Store</h1>
         <nav className="mxs-tabs" aria-label="Matrix Store">
@@ -138,12 +171,19 @@ export function StoreView({ port }: StoreViewProps) {
         {route.kind !== "discover" ? (
           <button type="button" className="mxs-btn mxs-btn--ghost" onClick={() => setRoute(route.kind === "listing" ? route.from : { kind: "discover" })}>← Back</button>
         ) : <span />}
-        <span className="mxs-muted">Apps run on your Matrix computer</span>
+        <form className="mxs-searchbox" role="search" onSubmit={event => { event.preventDefault(); submitSearch(query); }}>
+          <input ref={searchRef} type="search" value={query} maxLength={100} placeholder="Search apps" aria-label="Search the Matrix Store"
+            onChange={event => { setQuery(event.target.value); if (route.kind === "search" || event.target.value.trim()) submitSearch(event.target.value); }} />
+          <kbd aria-hidden="true">/</kbd>
+        </form>
+        <span className="mxs-muted mxs-toolbar__note">Apps run on your Matrix computer</span>
       </div>
       <main className="mxs-body">
         {route.kind === "discover" ? render(home, retryHome, value => (
           <StoreDiscover home={value} inventory={inventoryValue} iconUrl={iconUrl} onCategory={category => setRoute({ kind: "category", category })} {...actions} />
-        )) : route.kind === "category" ? (
+        )) : route.kind === "search" ? (
+          <SearchRoute client={client} q={route.q} inventory={inventoryValue} iconUrl={iconUrl} onBuild={prompt => port.buildWithMatrix(prompt)} actions={actions} />
+        ) : route.kind === "category" ? (
           <CategoryPage client={client} category={route.category} iconUrl={iconUrl} actions={actions} />
         ) : (
           <ListingPage key={listingRevision} client={client} id={route.id} inventory={inventoryValue} iconUrl={iconUrl} actions={actions} />
@@ -156,7 +196,7 @@ export function StoreView({ port }: StoreViewProps) {
           port={port}
           inventory={inventoryValue}
           refreshInventory={refreshInventory}
-          onInstalled={() => { retryHome(); setListingRevision(n => n + 1); }}
+          onInstalled={onInstalled}
           onOpen={(path, name) => port.openApp(path, name)}
           onClose={() => setInstalling(null)}
         />

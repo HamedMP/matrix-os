@@ -1,4 +1,4 @@
-import type { StoreCatalogQuery, StoreConnectFailure, StoreIcon, StoreInstallStart } from "@matrix-os/contracts/store";
+import type { StoreCatalogQuery, StoreConnectFailure, StoreIcon, StoreInstallStart, StoreSearchQuery } from "@matrix-os/contracts/store";
 import { activeConnectionIds, hasNewActiveConnection, startConnectPoll, type ConnectPollConnection } from "@matrix-os/ui";
 import { storeRequestErrorFromBody, StoreRequestError, type StorePort } from "@matrix-os/ui/store";
 import { gatewayAssetUrl, getGatewayUrl } from "@/lib/gateway";
@@ -25,7 +25,7 @@ async function getJson(path: string, signal: AbortSignal, init: RequestInit = {}
   return body;
 }
 
-function query(params: StoreCatalogQuery): string {
+function query(params: StoreCatalogQuery | Record<string, string | undefined>): string {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) if (typeof value === "string") search.set(key, value);
   const text = search.toString();
@@ -33,11 +33,13 @@ function query(params: StoreCatalogQuery): string {
 }
 
 /** Web Desktop / Web Canvas transport for the Store, on the current computer's gateway. */
-export function createWebStorePort(openApp: (path: string, name: string) => void): StorePort {
+export function createWebStorePort(openApp: (path: string, name: string) => void, buildWithMatrix: (prompt: string) => void = () => undefined): StorePort {
   return {
     flags: signal => getJson("/api/store/flags", signal),
     home: signal => getJson("/api/store/catalog/home", signal),
     catalog: (params, signal) => getJson(`/api/store/catalog${query(params)}`, signal),
+    search: (params: StoreSearchQuery, signal) => getJson(`/api/store/search${query({ ...params, worksWith: params.worksWith?.join(",") })}`, signal),
+    buildWithMatrix,
     listing: (id, signal) => getJson(`/api/store/listings/${encodeURIComponent(id)}`, signal),
     connections: signal => getJson("/api/integrations", signal),
     installPlan: (listingId, signal) => getJson("/api/store/installs/plan", signal, { method: "POST", body: JSON.stringify({ listingId }) }),

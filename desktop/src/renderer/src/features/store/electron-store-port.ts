@@ -1,4 +1,6 @@
-import type { StoreCatalogQuery, StoreConnectFailure, StoreIcon, StoreInstallStart } from "@matrix-os/contracts/store";
+import type { StoreCatalogQuery, StoreConnectFailure, StoreIcon, StoreInstallStart, StoreSearchQuery } from "@matrix-os/contracts/store";
+import { useCreateAppRequest } from "../../stores/create-app-request";
+import { openChatIndex } from "../mission-control/navigation-roots";
 import { activeConnectionIds, hasNewActiveConnection, startConnectPoll } from "@matrix-os/ui";
 import { invoke } from "../../lib/operator";
 import { useIntegrations } from "../integrations/integrations-store";
@@ -20,7 +22,7 @@ function toStoreError(error: unknown): never {
   throw error;
 }
 
-function query(params: StoreCatalogQuery): string {
+function query(params: StoreCatalogQuery | Record<string, string | undefined>): string {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) if (typeof value === "string") search.set(key, value);
   const text = search.toString();
@@ -50,6 +52,12 @@ export function createElectronStorePort(api: ApiClient, runtimeSlot: string, pla
     flags: signal => get("/api/store/flags", signal),
     home: signal => get("/api/store/catalog/home", signal),
     catalog: (params, signal) => get(`/api/store/catalog${query(params)}`, signal),
+    search: (params: StoreSearchQuery, signal) => get(`/api/store/search${query({ ...params, worksWith: params.worksWith?.join(",") })}`, signal),
+    buildWithMatrix: prompt => {
+      // R-BR-9: prefill New app's composer with the gallery build request; the user sends it.
+      useCreateAppRequest.setState({ request: { id: Date.now(), prompt } });
+      openChatIndex();
+    },
     listing: (id, signal) => get(`/api/store/listings/${encodeURIComponent(id)}`, signal),
     connections: signal => get("/api/integrations", signal),
     iconUrl: (icon: StoreIcon) => icon.type === "system" ? appIconUrl(platformHost, icon.slug, runtimeSlot) ?? "" : "",

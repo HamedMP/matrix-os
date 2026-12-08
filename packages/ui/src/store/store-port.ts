@@ -1,6 +1,9 @@
 import { z } from "zod/v4";
 import {
   StoreInstallJobSchema,
+  StoreSearchPageSchema,
+  type StoreSearchPage,
+  type StoreSearchQuery,
   StoreInstallPlanSchema,
   type StoreConnectFailure,
   type StoreInstallJob,
@@ -27,6 +30,9 @@ export interface StorePort {
   flags(signal: AbortSignal): Promise<unknown>;
   home(signal: AbortSignal): Promise<unknown>;
   catalog(query: StoreCatalogQuery, signal: AbortSignal): Promise<unknown>;
+  search(query: StoreSearchQuery, signal: AbortSignal): Promise<unknown>;
+  /** R-BR-9: hands `appGalleryBuildPrompt(q)` to New app (Chat) on this computer. */
+  buildWithMatrix(prompt: string): void;
   listing(id: string, signal: AbortSignal): Promise<unknown>;
   /** The live integration inventory (`GET /api/integrations`). */
   connections(signal: AbortSignal): Promise<unknown>;
@@ -65,6 +71,7 @@ export interface StoreClient {
   home(signal: AbortSignal): Promise<StoreHome>;
   catalog(query: StoreCatalogQuery, signal: AbortSignal): Promise<{ items: StoreListingView[]; nextCursor: string | null; asOf: string; stale: boolean }>;
   listing(id: string, signal: AbortSignal): Promise<StoreListingView>;
+  search(query: StoreSearchQuery, signal: AbortSignal): Promise<StoreSearchPage>;
   /** null when the inventory could not be read: callers hide Made for you instead of showing it empty. */
   connections(signal: AbortSignal): Promise<StoreConnection[] | null>;
   installPlan(listingId: string, signal: AbortSignal): Promise<StoreInstallPlan>;
@@ -91,6 +98,7 @@ export function createStoreClient(port: StorePort): StoreClient {
     },
     home: async signal => parse(StoreHomeSchema, await port.home(signal)),
     catalog: async (query, signal) => parse(CatalogViewPageSchema, await port.catalog(query, signal)),
+    search: async (query, signal) => parse(StoreSearchPageSchema, await port.search(query, signal)),
     listing: async (id, signal) => parse(StoreListingViewSchema, await port.listing(id, signal)),
     installPlan: async (listingId, signal) => parse(StoreInstallPlanSchema, await port.installPlan(listingId, signal)),
     installStart: async body => parse(StoreInstallJobSchema, await port.installStart(body)),

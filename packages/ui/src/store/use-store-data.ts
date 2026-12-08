@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { StoreConnection } from "@matrix-os/contracts/store";
 import { StoreRequestError } from "./store-port.js";
 
@@ -43,7 +43,8 @@ export function useStoreLoad<T>(key: string, load: (signal: AbortSignal) => Prom
   }, [key, attempt]);
   const current: Loadable<T> = state.key !== key ? { status: "loading" }
     : state.attempt === attempt || state.value.status === "ready" ? state.value : { status: "loading" };
-  return [current, () => setAttempt(n => n + 1)];
+  const retry = useCallback(() => setAttempt(n => n + 1), []);
+  return [current, retry];
 }
 
 export type StoreInventory = StoreConnection[] | null;
