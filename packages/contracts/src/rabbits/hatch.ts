@@ -4,6 +4,7 @@ import { canonicalSafeLabel } from "#canonical-chat-primitives";
 import { RabbitIdSchema } from "#rabbits/ids";
 import { RabbitLookSchema } from "#rabbits/look";
 import { RabbitAspirationSchema, RabbitPurposeSchema } from "#rabbits/patch";
+import { RabbitTemplateIdSchema } from "#rabbits/templates";
 import { RabbitSlidersSchema, RabbitTraitChipsSchema } from "#rabbits/traits";
 
 /** FR-6: Purpose → Personality → Skills → Environment → Hatch. */
@@ -54,6 +55,8 @@ export const HatchDraftSchema = z.object({
   hatchedRabbitId: RabbitIdSchema.nullable(),
   /** The owner's own hatch request holding this draft; a reloaded client reuses it to finish the same rabbit. */
   hatchRequestId: CanonicalChatRequestIdSchema.nullable().optional(),
+  /** The server-owned template the draft started from; null for any other draft. Set at creation only. */
+  templateId: RabbitTemplateIdSchema.nullable().optional(),
 }).strict();
 export type HatchDraft = z.infer<typeof HatchDraftSchema>;
 
@@ -62,7 +65,7 @@ export const HatchDraftCreateRequestSchema = z.object({
   source: HatchDraftSourceSchema.default("blank"),
   payload: HatchDraftPayloadSchema.optional(),
   /** Start from a server-owned template (FR-24); the server fills the payload, never the client. */
-  templateId: z.string().regex(/^[a-z0-9][a-z0-9-]{1,47}$/).optional(),
+  templateId: RabbitTemplateIdSchema.optional(),
 }).strict().refine((value) => value.templateId === undefined || (value.source === "template" && value.payload === undefined), {
   message: "A template draft takes its content from the server",
 });
@@ -77,6 +80,8 @@ export const HatchDraftDiscardRequestSchema = z.object({ baseRevision: Revision 
 export const HatchCommitRequestSchema = z.object({ baseRevision: Revision, clientRequestId: CanonicalChatRequestIdSchema }).strict();
 export const HatchDraftResponseSchema = z.object({ draft: HatchDraftSchema }).strict();
 export const HatchDraftListResponseSchema = z.object({ drafts: z.array(HatchDraftSchema).max(10) }).strict();
+/** `GET /api/rabbits/drafts?templateId=…`: only the unfinished drafts started from that template. */
+export const HatchDraftListQuerySchema = z.object({ templateId: RabbitTemplateIdSchema.optional() });
 export const HatchCommitResponseSchema = z.object({
   rabbitId: RabbitIdSchema,
   draftId: HatchDraftIdSchema,

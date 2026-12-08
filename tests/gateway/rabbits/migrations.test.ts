@@ -1,6 +1,6 @@
 import { sql } from "kysely";
 import { afterEach, describe, expect, it } from "vitest";
-import { RabbitListResponseSchema } from "../../../packages/contracts/src/rabbits/index.js";
+import { HatchDraftListResponseSchema, RabbitListResponseSchema } from "../../../packages/contracts/src/rabbits/index.js";
 import { BOT_MIGRATIONS } from "../../../packages/gateway/src/bots/database-migrations.js";
 import { bootstrapBotDatabase } from "../../../packages/gateway/src/bots/database.js";
 import { RABBIT_MIGRATIONS, runRabbitMigrations } from "../../../packages/gateway/src/rabbits/migrations.js";
@@ -38,7 +38,7 @@ describe("rabbit schema ledger", () => {
     harness = await createRabbitHarness({ migrate: (db) => runRabbitMigrations(db, RABBIT_MIGRATIONS.slice(0, 6)) });
     const pixel = await harness.createAgent(OWNER, "Pixel", 1);
     await gallery(harness);
-    expect(await runRabbitMigrations(harness.db as never)).toEqual({ applied: [7], mode: "current" });
+    expect(await runRabbitMigrations(harness.db as never, RABBIT_MIGRATIONS.slice(0, 7))).toEqual({ applied: [7], mode: "current" });
     const rows = await sql<{ rabbit_id: string; character_block_hashes: string[] | null; instructions_pending_revision: string | null }>`
       SELECT rabbit_id, character_block_hashes, instructions_pending_revision FROM rabbit_profiles WHERE owner_id = ${OWNER}`.execute(harness.db);
     expect(rows.rows.map((row) => row.rabbit_id)).toContain(pixel.id);
@@ -47,6 +47,20 @@ describe("rabbit schema ledger", () => {
     const tooMany = Array.from({ length: 9 }, (_, index) => `hash_${index}`);
     await expect(sql`UPDATE rabbit_profiles SET character_block_hashes = ${tooMany}::text[] WHERE owner_id = ${OWNER}`.execute(harness.db)).rejects.toThrow();
     await expect(sql`UPDATE rabbit_profiles SET instructions_pending_revision = 0 WHERE owner_id = ${OWNER}`.execute(harness.db)).rejects.toThrow();
+  });
+
+  it("adds the template id to existing hatch drafts as an empty, checked column", async () => {
+    // A database from before drafts recorded their template, with a draft already in it.
+    harness = await createRabbitHarness({ migrate: (db) => runRabbitMigrations(db, RABBIT_MIGRATIONS.slice(0, 7)) });
+    await sql`INSERT INTO rabbit_hatch_drafts (owner_id, draft_id, client_request_id, step, source, payload, created_at, updated_at, expires_at)
+      VALUES (${OWNER}, 'hdr_0123456789abcdef', 'req_before_template', 'purpose', 'template', '{"purpose":"Review every PR"}'::jsonb, now(), now(), now() + interval '30 days')`.execute(harness.db);
+    expect(await runRabbitMigrations(harness.db as never, RABBIT_MIGRATIONS.slice(0, 8))).toEqual({ applied: [8], mode: "current" });
+    // The older draft has no template and still reads through the API.
+    const drafts = HatchDraftListResponseSchema.parse(await (await harness.request("/api/rabbits/drafts")).json()).drafts;
+    expect(drafts.map((draft) => [draft.draftId, draft.templateId, draft.payload.purpose])).toEqual([["hdr_0123456789abcdef", null, "Review every PR"]]);
+    await sql`UPDATE rabbit_hatch_drafts SET template_id = 'pr-reviewer' WHERE owner_id = ${OWNER}`.execute(harness.db);
+    await expect(sql`UPDATE rabbit_hatch_drafts SET template_id = 'Not A Template' WHERE owner_id = ${OWNER}`.execute(harness.db)).rejects.toThrow();
+    await expect(sql`UPDATE rabbit_hatch_drafts SET template_id = ${"a".repeat(49)} WHERE owner_id = ${OWNER}`.execute(harness.db)).rejects.toThrow();
   });
 
   it("lets the bot runner boot after rabbit tables exist (host-bundle rollback)", async () => {

@@ -212,6 +212,17 @@ export const RABBIT_MIGRATIONS: readonly RabbitMigration[] = [
         WHERE instructions_pending_revision IS NOT NULL`.execute(trx);
     },
   },
+  {
+    version: 8,
+    name: "rabbit_hatch_draft_template",
+    // Additive and nullable: older bundles ignore the column, and drafts from before it have no template.
+    async up(trx) {
+      // The server-owned template a draft started from, so a client can find its unfinished draft again.
+      // No index: an owner's drafts are few (10 unfinished, hatched ones kept 30 days), read through the primary key's owner prefix.
+      await sql`ALTER TABLE rabbit_hatch_drafts ADD COLUMN IF NOT EXISTS template_id TEXT
+        CHECK (template_id IS NULL OR template_id ~ '^[a-z0-9][a-z0-9-]{1,47}$')`.execute(trx);
+    },
+  },
 ];
 
 export type RabbitSchemaMode = "current" | "read_compatible";

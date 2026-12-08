@@ -1,6 +1,6 @@
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import {
-  HatchCommitRequestSchema, HatchDraftCreateRequestSchema, HatchDraftDiscardRequestSchema, HatchDraftIdSchema, HatchDraftPatchRequestSchema,
+  HatchCommitRequestSchema, HatchDraftCreateRequestSchema, HatchDraftDiscardRequestSchema, HatchDraftIdSchema, HatchDraftListQuerySchema, HatchDraftPatchRequestSchema,
 } from "@matrix-os/contracts/rabbits";
 import type { z } from "zod/v4";
 import { RabbitError } from "./errors.js";
@@ -43,15 +43,22 @@ export function registerRabbitHatchRoutes(routes: Hono, options: {
     const request = await body(context, HatchDraftCreateRequestSchema);
     const fromTemplate = request.templateId ? templatePayload(request.templateId) : null;
     if (request.templateId && !fromTemplate) throw new RabbitError("not_found");
-    const result = await options.drafts.create(userId, { clientRequestId: request.clientRequestId, source: request.source, payload: fromTemplate ?? request.payload ?? {} });
+    const result = await options.drafts.create(userId, { clientRequestId: request.clientRequestId, source: request.source, payload: fromTemplate ?? request.payload ?? {},
+      templateId: request.templateId ?? null });
     return json(context, { draft: publicDraft(result.draft) }, result.created ? 201 : 200);
   });
   routes.get("/api/rabbits/templates", (context) => {
     principal(context, "rabbits.read");
     return json(context, { templates: templateSummaries() });
   });
-  routes.get("/api/rabbits/drafts", async (context) =>
-    json(context, { drafts: (await options.drafts.listLive(principal(context, "rabbits.read").userId)).map(publicDraft) }));
+  routes.get("/api/rabbits/drafts", async (context) => {
+    const { userId } = principal(context, "rabbits.read");
+    // `?templateId=` narrows to the unfinished drafts of one template, so a client resumes that draft instead of starting another.
+    const query = HatchDraftListQuerySchema.safeParse(context.req.query());
+    if (!query.success) throw new RabbitError("invalid_request");
+    const filter = query.data.templateId === undefined ? {} : { templateId: query.data.templateId };
+    return json(context, { drafts: (await options.drafts.listLive(userId, filter)).map(publicDraft) });
+  });
   routes.get("/api/rabbits/drafts/:draftId", async (context) => {
     const draft = await options.drafts.get(principal(context, "rabbits.read").userId, draftId(context));
     if (!draft) throw new RabbitError("not_found");

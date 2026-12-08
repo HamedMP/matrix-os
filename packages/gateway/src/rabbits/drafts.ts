@@ -8,24 +8,30 @@ import { RabbitError } from "./errors.js";
 
 interface DraftRow {
   draft_id: string; step: HatchStep; source: HatchDraft["source"]; payload: unknown; revision: number | string;
-  hatched_rabbit_id: string | null; hatch_request_id: string | null;
+  hatched_rabbit_id: string | null; hatch_request_id: string | null; template_id: string | null;
   created_at: Date | string; updated_at: Date | string; expires_at: Date | string;
 }
 
-const COLUMNS = sql`draft_id, step, source, payload, revision, hatched_rabbit_id, hatch_request_id, created_at, updated_at, expires_at`;
+const COLUMNS = sql`draft_id, step, source, payload, revision, hatched_rabbit_id, hatch_request_id, template_id, created_at, updated_at, expires_at`;
 const iso = (value: Date | string) => new Date(value).toISOString();
 
-function toDraft(row: DraftRow): HatchDraft & { hatchRequestId: string | null } {
+type StoredDraft = HatchDraft & { hatchRequestId: string | null; templateId: string | null };
+
+function toDraft(row: DraftRow): StoredDraft {
   const payload = HatchDraftPayloadSchema.safeParse(row.payload);
   return {
     draftId: row.draft_id, step: row.step, source: row.source, payload: payload.success ? payload.data : {},
     revision: Number(row.revision), hatchedRabbitId: row.hatched_rabbit_id, hatchRequestId: row.hatch_request_id,
+    templateId: row.template_id,
     createdAt: iso(row.created_at), updatedAt: iso(row.updated_at), expiresAt: iso(row.expires_at),
   };
 }
 
-/** The owner's draft as the API returns it, including the claim id of an interrupted hatch (their own request). */
-export const publicDraft = (draft: HatchDraft & { hatchRequestId: string | null }): HatchDraft => draft;
+/**
+ * The owner's draft as the API returns it, including the claim id of an interrupted hatch (their own request) and
+ * the template it started from.
+ */
+export const publicDraft = (draft: StoredDraft): HatchDraft => draft;
 
 /**
  * Hatch drafts (FR-6): one server draft per hatch, shared by Hatch, chat-led
@@ -35,8 +41,11 @@ export class HatchDraftRepository {
   constructor(private readonly db: Kysely<unknown>, private readonly lockOwner: (trx: Transaction<unknown>, ownerId: string) => Promise<void>,
     private readonly now: () => Date = () => new Date()) {}
 
-  /** Idempotent on clientRequestId; the cap counts every source. Cap check and insert share the owner lock. */
-  async create(ownerId: string, input: { clientRequestId: string; source: HatchDraft["source"]; payload: HatchDraftPayload }) {
+  /**
+   * Idempotent on clientRequestId; the cap counts every source. Cap check and insert share the owner lock.
+   * `templateId` is recorded once, here: no later save changes it.
+   */
+  async create(ownerId: string, input: { clientRequestId: string; source: HatchDraft["source"]; payload: HatchDraftPayload; templateId?: string | null }) {
     return this.db.transaction().execute(async (trx) => {
       await this.lockOwner(trx, ownerId);
       const existing = await sql<DraftRow>`SELECT ${COLUMNS} FROM rabbit_hatch_drafts WHERE owner_id = ${ownerId} AND client_request_id = ${input.clientRequestId}`.execute(trx);
@@ -47,8 +56,8 @@ export class HatchDraftRepository {
       if (Number(live.rows[0]?.count ?? 0) >= RABBIT_DRAFT_CAP) throw new RabbitError("capacity");
       const draftId = `hdr_${randomBytes(12).toString("hex")}`;
       const inserted = await sql<DraftRow>`
-        INSERT INTO rabbit_hatch_drafts (owner_id, draft_id, client_request_id, step, source, payload, created_at, updated_at, expires_at)
-        VALUES (${ownerId}, ${draftId}, ${input.clientRequestId}, 'purpose', ${input.source}, ${JSON.stringify(input.payload)}::jsonb,
+        INSERT INTO rabbit_hatch_drafts (owner_id, draft_id, client_request_id, step, source, payload, template_id, created_at, updated_at, expires_at)
+        VALUES (${ownerId}, ${draftId}, ${input.clientRequestId}, 'purpose', ${input.source}, ${JSON.stringify(input.payload)}::jsonb, ${input.templateId ?? null},
           ${at.toISOString()}, ${at.toISOString()}, ${new Date(at.getTime() + RABBIT_DRAFT_TTL_MS).toISOString()})
         RETURNING ${COLUMNS}`.execute(trx);
       return { draft: toDraft(inserted.rows[0]!), created: true };
@@ -60,9 +69,11 @@ export class HatchDraftRepository {
     return result.rows[0] ? toDraft(result.rows[0]) : null;
   }
 
-  async listLive(ownerId: string) {
+  /** Unfinished drafts, newest first, including one held by an interrupted hatch; optionally only those from one template. */
+  async listLive(ownerId: string, filter: { templateId?: string } = {}) {
     const result = await sql<DraftRow>`SELECT ${COLUMNS} FROM rabbit_hatch_drafts
       WHERE owner_id = ${ownerId} AND hatched_rabbit_id IS NULL AND expires_at > ${this.now().toISOString()}
+        ${filter.templateId === undefined ? sql`` : sql`AND template_id = ${filter.templateId}`}
       ORDER BY updated_at DESC LIMIT ${RABBIT_DRAFT_CAP}`.execute(this.db);
     return result.rows.map(toDraft);
   }

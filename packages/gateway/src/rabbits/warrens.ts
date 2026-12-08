@@ -30,6 +30,10 @@ function toCard(row: CardRow): WarrenCard | null {
  * Warrens (FR-20): a team of rabbits and people with a board and shared memory.
  * Lock order: owner lock → warren row. Caps are checked under the warren row
  * lock, in the same transaction as the write.
+ *
+ * The warren revision is the revision of the whole board: every change to a member, card or note locks the warren
+ * row and advances it in the same transaction. Deleting the warren checks that revision in its UPDATE, so a delete
+ * based on an older board is refused.
  */
 export class RabbitWarrenService {
   constructor(private readonly db: Kysely<unknown>, private readonly lockOwner: (trx: Transaction<unknown>, ownerId: string) => Promise<void>,
@@ -126,9 +130,17 @@ export class RabbitWarrenService {
     };
   }
 
-  async remove(ownerId: string, warrenId: string): Promise<void> {
-    const result = await sql`UPDATE rabbit_warrens SET deleted_at = ${this.now().toISOString()} WHERE owner_id = ${ownerId} AND warren_id = ${warrenId} AND deleted_at IS NULL RETURNING warren_id`.execute(this.db);
-    if (result.rows.length === 0) throw new RabbitError("not_found");
+  /**
+   * Revision-checked in the UPDATE itself: a stale board never deletes a warren changed since. A change in flight
+   * holds the warren row lock, so this statement waits for it and then sees the advanced revision.
+   */
+  async remove(ownerId: string, warrenId: string, baseRevision: number): Promise<void> {
+    const live = sql`owner_id = ${ownerId} AND warren_id = ${warrenId} AND deleted_at IS NULL`;
+    const result = await sql`UPDATE rabbit_warrens SET deleted_at = ${this.now().toISOString()}
+      WHERE ${live} AND revision = ${baseRevision} RETURNING warren_id`.execute(this.db);
+    if (result.rows.length > 0) return;
+    const exists = await sql`SELECT 1 FROM rabbit_warrens WHERE ${live}`.execute(this.db);
+    throw new RabbitError(exists.rows.length ? "conflict" : "not_found");
   }
 
   async addMember(ownerId: string, warrenId: string, baseRevision: number, member: WarrenMember, isLiveRabbit: (rabbitId: string) => boolean): Promise<Warren> {
@@ -177,50 +189,59 @@ export class RabbitWarrenService {
     });
   }
 
-  /** Moves or renames a card in one statement, revision-checked on the card: no lost update between two movers. */
+  /**
+   * Moves or renames a card, revision-checked on the card in the UPDATE itself: no lost update between two movers.
+   * The warren revision advances in the same transaction, so a whole-warren delete based on the older board is refused.
+   */
   async patchCard(ownerId: string, warrenId: string, cardId: string, input: { baseRevision: number; column?: WarrenColumn; rank?: number; title?: string }): Promise<WarrenCard> {
-    if (input.column && input.column !== "done_today") {
-      // Reopening a done card counts against the open-card cap, under the same warren lock as inserts.
-      return this.db.transaction().execute(async (trx) => {
-        await this.lockWarren(trx, ownerId, warrenId);
+    return this.db.transaction().execute(async (trx) => {
+      // A deleted warren's cards are gone to the owner: not found, whatever the revision.
+      await this.lockWarren(trx, ownerId, warrenId);
+      if (input.column && input.column !== "done_today") {
+        // Reopening a done card counts against the open-card cap, under the same warren lock as inserts.
         const current = await sql<{ col: string }>`SELECT col FROM rabbit_warren_cards WHERE owner_id = ${ownerId} AND warren_id = ${warrenId} AND card_id = ${cardId}`.execute(trx);
         if (current.rows[0]?.col === "done_today") {
           const count = await sql<{ count: string | number }>`SELECT count(*) AS count FROM rabbit_warren_cards WHERE owner_id = ${ownerId} AND warren_id = ${warrenId} AND col <> 'done_today'`.execute(trx);
           if (Number(count.rows[0]?.count ?? 0) >= WARREN_CAPS.openCards) throw new RabbitError("capacity");
         }
-        return this.updateCard(trx, ownerId, warrenId, cardId, input);
-      });
-    }
-    return this.updateCard(this.db, ownerId, warrenId, cardId, input);
+      }
+      const at = this.now().toISOString();
+      const card = sql`owner_id = ${ownerId} AND warren_id = ${warrenId} AND card_id = ${cardId}`;
+      const result = await sql<CardRow>`
+        UPDATE rabbit_warren_cards SET
+          col = COALESCE(${input.column ?? null}, col),
+          rank = COALESCE(${input.rank ?? null}::double precision, rank),
+          title = COALESCE(${input.title ?? null}, title),
+          done_at = CASE WHEN COALESCE(${input.column ?? null}, col) = 'done_today' THEN COALESCE(done_at, ${at}::timestamptz) ELSE NULL END,
+          revision = revision + 1, updated_at = ${at}
+        WHERE ${card} AND revision = ${input.baseRevision}
+        RETURNING card_id, title, col, rank, assignee_kind, assignee_ref, revision, updated_at, done_at`.execute(trx);
+      if (!result.rows[0]) {
+        // Throwing rolls the transaction back: a refused change leaves the warren revision alone.
+        const exists = await sql`SELECT 1 FROM rabbit_warren_cards WHERE ${card}`.execute(trx);
+        throw new RabbitError(exists.rows.length ? "conflict" : "not_found");
+      }
+      await this.bump(trx, ownerId, warrenId);
+      return toCard(result.rows[0])!;
+    });
   }
 
-  private async updateCard(db: Kysely<unknown> | Transaction<unknown>, ownerId: string, warrenId: string, cardId: string,
-    input: { baseRevision: number; column?: WarrenColumn; rank?: number; title?: string }): Promise<WarrenCard> {
-    const at = this.now().toISOString();
-    const result = await sql<CardRow>`
-      UPDATE rabbit_warren_cards SET
-        col = COALESCE(${input.column ?? null}, col),
-        rank = COALESCE(${input.rank ?? null}::double precision, rank),
-        title = COALESCE(${input.title ?? null}, title),
-        done_at = CASE WHEN COALESCE(${input.column ?? null}, col) = 'done_today' THEN COALESCE(done_at, ${at}::timestamptz) ELSE NULL END,
-        revision = revision + 1, updated_at = ${at}
-      WHERE owner_id = ${ownerId} AND warren_id = ${warrenId} AND card_id = ${cardId} AND revision = ${input.baseRevision}
-        AND EXISTS (SELECT 1 FROM rabbit_warrens w WHERE w.owner_id = ${ownerId} AND w.warren_id = ${warrenId} AND w.deleted_at IS NULL)
-      RETURNING card_id, title, col, rank, assignee_kind, assignee_ref, revision, updated_at, done_at`.execute(db);
-    if (result.rows[0]) return toCard(result.rows[0])!;
-    const exists = await sql`SELECT 1 FROM rabbit_warren_cards WHERE owner_id = ${ownerId} AND warren_id = ${warrenId} AND card_id = ${cardId}`.execute(db);
-    throw new RabbitError(exists.rows.length ? "conflict" : "not_found");
-  }
-
-  /** Revision-checked in the DELETE itself, like a move: a stale board never erases a card changed since. */
+  /**
+   * Revision-checked in the DELETE itself, like a move: a stale board never erases a card changed since.
+   * The warren revision advances in the same transaction.
+   */
   async removeCard(ownerId: string, warrenId: string, cardId: string, baseRevision: number): Promise<void> {
-    // A deleted warren's cards are gone to the owner: not found, whatever the revision.
-    const inLiveWarren = sql`owner_id = ${ownerId} AND warren_id = ${warrenId} AND card_id = ${cardId}
-      AND EXISTS (SELECT 1 FROM rabbit_warrens w WHERE w.owner_id = ${ownerId} AND w.warren_id = ${warrenId} AND w.deleted_at IS NULL)`;
-    const result = await sql`DELETE FROM rabbit_warren_cards WHERE ${inLiveWarren} AND revision = ${baseRevision} RETURNING card_id`.execute(this.db);
-    if (result.rows.length > 0) return;
-    const exists = await sql`SELECT 1 FROM rabbit_warren_cards WHERE ${inLiveWarren}`.execute(this.db);
-    throw new RabbitError(exists.rows.length ? "conflict" : "not_found");
+    await this.db.transaction().execute(async (trx) => {
+      // A deleted warren's cards are gone to the owner: not found, whatever the revision.
+      await this.lockWarren(trx, ownerId, warrenId);
+      const card = sql`owner_id = ${ownerId} AND warren_id = ${warrenId} AND card_id = ${cardId}`;
+      const result = await sql`DELETE FROM rabbit_warren_cards WHERE ${card} AND revision = ${baseRevision} RETURNING card_id`.execute(trx);
+      if (result.rows.length === 0) {
+        const exists = await sql`SELECT 1 FROM rabbit_warren_cards WHERE ${card}`.execute(trx);
+        throw new RabbitError(exists.rows.length ? "conflict" : "not_found");
+      }
+      await this.bump(trx, ownerId, warrenId);
+    });
   }
 
   async addMemory(ownerId: string, warrenId: string, text: string): Promise<void> {
@@ -233,8 +254,13 @@ export class RabbitWarrenService {
     });
   }
 
+  /** Removes a note and advances the warren revision in one transaction; a deleted warren's notes are not found. */
   async removeMemory(ownerId: string, warrenId: string, itemId: string): Promise<void> {
-    const result = await sql`DELETE FROM rabbit_warren_memory WHERE owner_id = ${ownerId} AND warren_id = ${warrenId} AND item_id = ${itemId} RETURNING item_id`.execute(this.db);
-    if (result.rows.length === 0) throw new RabbitError("not_found");
+    await this.db.transaction().execute(async (trx) => {
+      await this.lockWarren(trx, ownerId, warrenId);
+      const result = await sql`DELETE FROM rabbit_warren_memory WHERE owner_id = ${ownerId} AND warren_id = ${warrenId} AND item_id = ${itemId} RETURNING item_id`.execute(trx);
+      if (result.rows.length === 0) throw new RabbitError("not_found");
+      await this.bump(trx, ownerId, warrenId);
+    });
   }
 }
