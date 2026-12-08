@@ -1,15 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { z } from "zod/v4";
 import {
-  CreateVoiceSessionRequestSchema, CreateVoiceSessionResponseSchema, VOICE_SESSION_LIMITS, VoiceBriefIdSchema, VoiceSessionIdSchema,
+  CreateVoiceSessionRequestSchema, CreateVoiceSessionResponseSchema, VOICE_SESSION_LIMITS, VoiceBriefIdSchema, VoicePersonaIdSchema, VoiceSessionIdSchema,
+  type VoicePersonaId,
 } from "@matrix-os/contracts/voice-session";
 import { isRequestPrincipalError, mapRequestPrincipalError, type RequestPrincipal } from "../../request-principal.js";
 import type { VoiceMediaAdapter } from "./adapter.js";
 import { createMockVoiceAdapter } from "./adapters/mock.js";
 import { createGeminiVoiceAdapter } from "./adapters/gemini-live.js";
 import { voiceCapabilities, type TalkUnavailableReason } from "./capabilities.js";
-import { isVoiceFlagEnabled } from "./flags.js";
+import { isVoiceFlagEnabled, isVoiceHostEnabled, VOICE_ADMISSION_FLAGS } from "./flags.js";
 import { createVoiceSessionHost, WS_CLOSE_POLICY, type InterviewAnswer, type VoiceSessionHost, type VoiceSocket } from "./host.js";
 import { createOwnerRateLimiter } from "./limits.js";
 import { createVoiceSessionRegistry } from "./registry.js";
@@ -21,6 +23,14 @@ export const VOICE_SESSION_WS_PATH = "/ws/voice/session" as const;
 const CREATE_BODY_BYTES = 4 * 1024;
 const DELETE_BODY_BYTES = 1024;
 const PREFERENCES_BODY_BYTES = 8 * 1024;
+
+/** A session shorter than this could not reach `ready` and say anything. */
+export const MIN_RESPONDENT_SESSION_MS = 1_000;
+/** What `openForRespondent`'s caller may choose besides the brief and language (validated by the session request schema). */
+const RespondentChoicesSchema = z.object({
+  persona: VoicePersonaIdSchema.optional(),
+  maxSessionMs: z.number().int().min(MIN_RESPONDENT_SESSION_MS).max(Number.MAX_SAFE_INTEGER).optional(),
+}).strict();
 
 function newSessionId(): string {
   return `vs_${randomUUID().replaceAll("-", "")}`;
@@ -79,14 +89,32 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
   const ticketSweep = setInterval(() => tickets.sweep(), VOICE_SESSION_LIMITS.ticketTtlMs);
   ticketSweep.unref?.();
   const enabled = async (): Promise<boolean> => {
+    // The host switch first, and on its own: a flag source can never turn a switched-off host back on.
+    if (!isVoiceHostEnabled(options.env)) return false;
     const gate = options.featureGate?.() ?? null;
     if (!gate) return isVoiceFlagEnabled("studio_v2_voice", options.env);
     try {
-      return await gate.isEnabled("studio_v2_voice");
+      // Admission needs the Studio v2 flag and the voice flag; the gate is not trusted to imply the parent.
+      for (const flag of VOICE_ADMISSION_FLAGS) if (!(await gate.isEnabled(flag))) return false;
+      return true;
     } catch (error: unknown) {
       // An unreadable gate is off, never on.
       console.warn("[voice] feature gate failed:", error instanceof Error ? error.name : typeof error);
       return false;
+    }
+  };
+  /**
+   * The owner's saved "Interrupt by speaking" choice (TK-5) for a new session, for a
+   * client whose start frame names none. Undefined when it cannot be read: talk still
+   * starts, with the default.
+   */
+  const savedInterruptBySpeaking = async (): Promise<boolean | undefined> => {
+    if (!options.preferences) return undefined;
+    try {
+      return (await options.preferences.load()).talk.interruptBySpeaking;
+    } catch (error: unknown) {
+      console.warn("[voice] interrupt preference unreadable:", error instanceof Error ? error.name : typeof error);
+      return undefined;
     }
   };
   /** Brief ids WS-7/WS-12 registered; an interview session needs one. Bounded. */
@@ -176,10 +204,11 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
     if (parsed.data.mode === "interview" && !briefs.has(parsed.data.briefId ?? "")) return c.json({ error: "invalid_request" }, 400);
     // Supersede churn must not run up platform reservations: 10 creates a minute per owner.
     if (!limiter.take(result.principal.userId)) return c.json({ error: "session_limit_reached" }, 429);
+    const interruptBySpeaking = await savedInterruptBySpeaking();
     const sessionId = newSessionId();
     const epoch = 1;
     // Issuing a ticket reserves nothing: the platform reservation starts with the first `start` frame.
-    const ticket = tickets.issue({ ownerId: result.principal.userId, sessionId, epoch, request: parsed.data });
+    const ticket = tickets.issue({ ownerId: result.principal.userId, sessionId, epoch, request: parsed.data, ...(interruptBySpeaking === undefined ? {} : { interruptBySpeaking }) });
     return c.json(CreateVoiceSessionResponseSchema.parse({
       sessionId, ticket, wsPath: VOICE_SESSION_WS_PATH, epoch,
       limits: {
@@ -243,6 +272,10 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
         const admitted = registry.admit(() => createVoiceSessionHost({
           sessionId: grant.sessionId, epoch: grant.epoch, ownerId: grant.ownerId, socket, adapter, now,
           ...(briefId ? { interview: { briefId, onAnswer: emitAnswer } } : {}),
+          ...(grant.interruptBySpeaking === undefined ? {} : { interruptBySpeaking: grant.interruptBySpeaking }),
+          // A respondent grant's own choices hold for the session, whatever the start frame asks for.
+          ...(grant.maxSessionMs === undefined ? {} : { maxSessionMs: grant.maxSessionMs }),
+          ...(grant.respondent ? { fixed: { ...(grant.persona ? { persona: grant.persona } : {}), ...(grant.request.locale ? { locale: grant.request.locale } : {}) } } : {}),
           onEnded: (sessionId) => registry.remove(sessionId),
         }), grant.ownerId);
         if (typeof admitted === "string") {
@@ -292,11 +325,23 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
      * the ticket is a respondent grant: the socket admits exactly that principal, owner
      * of this computer or not, once, within the ticket's 60 s, for this brief only.
      */
-    openForRespondent(input: { principalId: string; briefId: string; turnMode?: "hands_free" | "push_to_talk"; locale?: string }) {
+    openForRespondent(input: {
+      principalId: string; briefId: string; turnMode?: "hands_free" | "push_to_talk";
+      /** The interview's language, voice and length. Each is the caller's choice for the session: the respondent's client cannot change it. */
+      locale?: string; persona?: VoicePersonaId; maxSessionMs?: number;
+    }) {
       if (!briefs.has(input.briefId)) throw new Error("Unknown interview brief");
-      const request = CreateVoiceSessionRequestSchema.parse({ mode: "interview", turnMode: input.turnMode ?? "hands_free", surface: "web_desktop", briefId: input.briefId, ...(input.locale ? { locale: input.locale } : {}) });
+      const request = CreateVoiceSessionRequestSchema.parse({ mode: "interview", turnMode: input.turnMode ?? "hands_free", surface: "web_desktop", briefId: input.briefId, ...(input.locale === undefined ? {} : { locale: input.locale }) });
+      const choices = RespondentChoicesSchema.parse({
+        ...(input.persona === undefined ? {} : { persona: input.persona }), ...(input.maxSessionMs === undefined ? {} : { maxSessionMs: input.maxSessionMs }),
+      });
       const sessionId = newSessionId();
-      const ticket = tickets.issue({ ownerId: input.principalId, sessionId, epoch: 1, request, respondent: true });
+      const ticket = tickets.issue({
+        ownerId: input.principalId, sessionId, epoch: 1, request, respondent: true,
+        ...(choices.persona ? { persona: choices.persona } : {}),
+        // A longer interview than the general limit gets the general limit.
+        ...(choices.maxSessionMs === undefined ? {} : { maxSessionMs: Math.min(choices.maxSessionMs, VOICE_SESSION_LIMITS.maxSessionMs) }),
+      });
       return { sessionId, ticket, wsPath: VOICE_SESSION_WS_PATH, epoch: 1 };
     },
     registry,

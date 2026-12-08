@@ -105,6 +105,11 @@ export interface GeminiSetupOverrides {
   languageCode?: string;
   /** Push-to-talk: the client marks each turn with activityStart/activityEnd; Gemini never ends one itself. */
   manualActivity?: boolean;
+  /**
+   * What the start of user activity does to a reply in progress. Omitted, the
+   * provider's default applies (it interrupts); live talk always names one.
+   */
+  activityHandling?: "START_OF_ACTIVITY_INTERRUPTS" | "NO_INTERRUPTION";
   /** Keep `transcript` (onboarding reads it at the end). Live talk sessions bound their own copies and turn it off. */
   recordTranscript?: boolean;
 }
@@ -139,14 +144,15 @@ export function buildSetupMessage(model: string, overrides?: GeminiSetupOverride
         parts: [{ text: overrides?.systemInstruction ?? GEMINI_SYSTEM_INSTRUCTION }],
       },
       tools: overrides?.tools ?? DEFAULT_ONBOARDING_TOOLS,
-      realtimeInputConfig: overrides?.manualActivity ? { automaticActivityDetection: { disabled: true } } : {
-        automaticActivityDetection: {
+      realtimeInputConfig: {
+        automaticActivityDetection: overrides?.manualActivity ? { disabled: true } : {
           disabled: false,
           startOfSpeechSensitivity: "START_SENSITIVITY_HIGH",
           endOfSpeechSensitivity: "END_SENSITIVITY_HIGH",
           prefixPaddingMs: 200,
           silenceDurationMs: 1200,
         },
+        ...(overrides?.activityHandling ? { activityHandling: overrides.activityHandling } : {}),
       },
       outputAudioTranscription: {},
       inputAudioTranscription: {},

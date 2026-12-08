@@ -1,10 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { VoiceMediaAdapter, VoiceMediaAdapterSession, VoiceAdapterEmit } from "../adapter.js";
+import { pcm16Rms, VOICED_RMS } from "../energy.js";
 
 const SAMPLE_RATE = 16_000;
 const BYTES_PER_MS = (SAMPLE_RATE * 2) / 1000;
-/** RMS on a 0..32767 scale above which a 20 ms frame counts as voiced. */
-const VOICED_RMS = 900;
 const MIN_UTTERANCE_MS = 240;
 const END_SILENCE_MS = 600;
 const MAX_ECHO_MS = 8_000;
@@ -15,17 +14,6 @@ const CHUNK_BYTES = 3_200; // 100 ms
 
 export function assertMockAdapterAllowed(env: NodeJS.ProcessEnv): void {
   if (env.NODE_ENV === "production") throw new Error("The mock voice adapter is test-only");
-}
-
-function rms(pcm: Buffer): number {
-  const samples = Math.floor(pcm.length / 2);
-  if (samples === 0) return 0;
-  let sum = 0;
-  for (let index = 0; index < samples; index += 1) {
-    const value = pcm.readInt16LE(index * 2);
-    sum += value * value;
-  }
-  return Math.sqrt(sum / samples);
 }
 
 function tone(ms: number, hz = 440): Buffer {
@@ -114,7 +102,7 @@ function createMockSession(turnMode: "hands_free" | "push_to_talk", emit: VoiceA
       if (closed || !capturing) return;
       const pcm = Buffer.from(data, "base64");
       const ms = pcm.length / BYTES_PER_MS;
-      const voiced = rms(pcm) >= VOICED_RMS;
+      const voiced = pcm16Rms(pcm) >= VOICED_RMS;
       if (voiced) {
         voicedMs += ms;
         silenceMs = 0;

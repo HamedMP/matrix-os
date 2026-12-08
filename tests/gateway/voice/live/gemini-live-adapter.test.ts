@@ -26,12 +26,12 @@ function fakeClient() {
   return client;
 }
 
-async function connect(turnMode: "hands_free" | "push_to_talk" = "hands_free", { locale, model }: { locale?: string; model?: string } = {}) {
+async function connect(turnMode: "hands_free" | "push_to_talk" = "hands_free", { locale, model, interruptBySpeaking = true }: { locale?: string; model?: string; interruptBySpeaking?: boolean } = {}) {
   const client = fakeClient();
   const events: VoiceServerEvent[] = [];
   const createClient = vi.fn((_connection: GeminiLiveConnection, _model: string, _overrides?: GeminiSetupOverrides) => client);
   const adapter = createGeminiVoiceAdapter({ connection: "owner-key", createClient, ...(model ? { model } : {}) });
-  const session = await adapter.connect({ persona: "atlas", turnMode, emit: (event) => events.push(event), signal: new AbortController().signal, ...(locale ? { locale } : {}) });
+  const session = await adapter.connect({ persona: "atlas", turnMode, interruptBySpeaking, emit: (event) => events.push(event), signal: new AbortController().signal, ...(locale ? { locale } : {}) });
   // Every event must be a valid server frame once the host stamps it.
   const frames = () => events.map((event, index) => VoiceServerFrameSchema.parse({ ...event, epoch: 1, seq: index + 1 }));
   return { client, events, session, createClient, frames };
@@ -51,7 +51,8 @@ describe("Gemini Live voice adapter", () => {
     client.emit("output_transcript", { type: "output_transcript", text: "Sure." });
     client.emit("turn_complete", { type: "turn_complete" });
     const types = frames().map((frame) => frame.type);
-    expect(types).toEqual(["state", "transcript.provisional", "transcript.provisional", "transcript.final", "state", "response.audio", "response.audio", "response.audio", "response.segment", "response.segment", "state"]);
+    // The owner's turn is final at the provider's turn boundary, not at the first reply audio.
+    expect(types).toEqual(["state", "transcript.provisional", "transcript.provisional", "state", "response.audio", "response.audio", "response.audio", "response.segment", "transcript.final", "response.segment", "state"]);
     expect(frames().find((frame) => frame.type === "transcript.final")).toMatchObject({ text: "Plan my week" });
     expect(frames().at(-1)).toMatchObject({ type: "state", state: "listening" });
   });
@@ -123,6 +124,106 @@ describe("Gemini adapter review fixes", () => {
     const { client, session } = await connect();
     session.close();
     expect(() => client.emit("error", new Error("socket closed early"))).not.toThrow();
+  });
+});
+
+describe("the owner's turn is final at the provider's turn boundary", () => {
+  const finals = (events: VoiceServerEvent[]) => events.filter((event) => event.type === "transcript.final").map((event) => event.text);
+  const heard = (client: ReturnType<typeof fakeClient>, text: string) => client.emit("input_transcript", { type: "input_transcript", text });
+
+  it("keeps transcription that arrives after the reply began in the same turn", async () => {
+    const { client, events } = await connect();
+    heard(client, "I always forget birthdays, that's");
+    // The reply starts before the provider has delivered the rest of what the owner said.
+    client.emit("audio", { type: "audio", data: "AAAA" });
+    expect(finals(events)).toEqual([]);
+    heard(client, " it.");
+    client.emit("output_transcript", { type: "output_transcript", text: "Got it." });
+    expect(finals(events)).toEqual([]);
+    client.emit("turn_complete", { type: "turn_complete" });
+    expect(finals(events)).toEqual(["I always forget birthdays, that's it."]);
+    // One turn, one id: the provisional captions and the final are the same caption.
+    const turnIds = new Set(events.filter((event) => event.type === "transcript.provisional" || event.type === "transcript.final").map((event) => event.turnId));
+    expect(turnIds.size).toBe(1);
+  });
+
+  it("does not treat a push-to-talk release as the end of the transcription", async () => {
+    const { client, events, session } = await connect("push_to_talk");
+    session.setCapture("started");
+    heard(client, "I live with");
+    session.setCapture("stopped");
+    expect(finals(events)).toEqual([]);
+    heard(client, " Sam, that's it");
+    client.emit("audio", { type: "audio", data: "AAAA" });
+    client.emit("turn_complete", { type: "turn_complete" });
+    expect(finals(events)).toEqual(["I live with Sam, that's it"]);
+  });
+
+  it("ends the turn when the owner speaks again: a provider interruption, or the next hold", async () => {
+    const { client, events } = await connect();
+    heard(client, "Tell me a story");
+    client.emit("audio", { type: "audio", data: "AAAA" });
+    client.emit("interrupted", { type: "interrupted" });
+    expect(finals(events)).toEqual(["Tell me a story"]);
+    // The interrupted reply's own end must not cut the new speech in two.
+    heard(client, "wait,");
+    client.emit("turn_complete", { type: "turn_complete" });
+    heard(client, " stop");
+    expect(finals(events)).toEqual(["Tell me a story"]);
+    client.emit("audio", { type: "audio", data: "BBBB" });
+    client.emit("turn_complete", { type: "turn_complete" });
+    expect(finals(events)).toEqual(["Tell me a story", "wait, stop"]);
+
+    const ptt = await connect("push_to_talk");
+    ptt.session.setCapture("started");
+    heard(ptt.client, "one");
+    ptt.session.setCapture("stopped");
+    ptt.session.setCapture("started");
+    expect(finals(ptt.events)).toEqual(["one"]);
+  });
+
+  it("keeps a long turn within the transcript limit", async () => {
+    const { client, events } = await connect();
+    for (let index = 0; index < 5; index += 1) heard(client, "x".repeat(2_000));
+    client.emit("turn_complete", { type: "turn_complete" });
+    expect(finals(events)).toHaveLength(1);
+    expect(finals(events)[0]!.length).toBeLessThanOrEqual(8_000);
+  });
+});
+
+describe("Interrupt by speaking (TK-5) on the provider", () => {
+  const setup = (connection: Awaited<ReturnType<typeof connect>>) => buildSetupMessage("m", connection.createClient.mock.calls[0]![2]!).setup.realtimeInputConfig;
+
+  it("tells the provider not to interrupt a reply for speech when the owner turned it off", async () => {
+    const off = await connect("hands_free", { interruptBySpeaking: false });
+    expect(setup(off)).toMatchObject({ activityHandling: "NO_INTERRUPTION", automaticActivityDetection: { disabled: false } });
+    const on = await connect("hands_free", { interruptBySpeaking: true });
+    expect(setup(on)).toMatchObject({ activityHandling: "START_OF_ACTIVITY_INTERRUPTS", automaticActivityDetection: { disabled: false } });
+  });
+
+  it("keeps a push-to-talk hold an interrupt either way: the hold is the owner's explicit act", async () => {
+    for (const interruptBySpeaking of [true, false]) {
+      const ptt = await connect("push_to_talk", { interruptBySpeaking });
+      expect(setup(ptt)).toEqual({ automaticActivityDetection: { disabled: true }, activityHandling: "START_OF_ACTIVITY_INTERRUPTS" });
+    }
+  });
+
+  it("still stops the reply on a tap or shortcut interrupt with speech interrupts off", async () => {
+    const { client, events, session } = await connect("hands_free", { interruptBySpeaking: false });
+    client.emit("audio", { type: "audio", data: "AAAA" });
+    const responseId = events.find((event) => event.type === "response.audio")!.responseId;
+    session.interrupt(responseId, 10);
+    expect(events.filter((event) => event.type === "interrupted")).toEqual([{ type: "interrupted", responseId }]);
+    // The provider was told not to stop, so it keeps sending this reply: none of it reaches the owner.
+    client.emit("audio", { type: "audio", data: "BBBB" });
+    client.emit("output_transcript", { type: "output_transcript", text: "still talking" });
+    expect(events.filter((event) => event.type === "response.audio")).toHaveLength(1);
+    expect(events.some((event) => event.type === "response.segment" && event.text === "still talking")).toBe(false);
+  });
+
+  it("leaves the onboarding setup message as it was", () => {
+    expect(buildSetupMessage("m").setup.realtimeInputConfig).not.toHaveProperty("activityHandling");
+    expect(buildSetupMessage("m", { manualActivity: true }).setup.realtimeInputConfig).toEqual({ automaticActivityDetection: { disabled: true } });
   });
 });
 
