@@ -256,8 +256,9 @@ export function createDiscoveryClient(options: DiscoveryClientOptions) {
       /** `cardHash` is the consent card the person saw (from `mine`); a changed card answers 409. */
       start: (programmeId: string, interviewId: string, cardHash: string) =>
         call(RespondentSessionSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/sessions`, { method: "POST", body: { mode: "text", consent: { decision: "agreed", policyVersion: CONSENT_POLICY_VERSION, cardHash } } }),
-      decline: (programmeId: string, interviewId: string, followUp: "none" | "remind_friday" | "talk_to_person" = "none") =>
-        call(OkSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/decline`, { method: "POST", body: { policyVersion: CONSENT_POLICY_VERSION, followUp } }),
+      /** `cardHash`: the consent card the person was shown; a changed card answers 409. */
+      decline: (programmeId: string, interviewId: string, cardHash: string) =>
+        call(OkSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/decline`, { method: "POST", body: { policyVersion: CONSENT_POLICY_VERSION, cardHash, followUp: "none" } }),
       get: (sessionId: string, signal?: AbortSignal) => call(RespondentSessionSchema, `/sessions/${enc(sessionId)}`, { signal }),
       answer: (sessionId: string, baseRevision: number, text: string) => call(RespondentSessionSchema, `/sessions/${enc(sessionId)}/answers`, { method: "POST", body: { baseRevision, text } }),
       control: (sessionId: string, baseRevision: number, action: "pause" | "resume" | "end") => call(RespondentSessionSchema, `/sessions/${enc(sessionId)}/${action}`, { method: "POST", body: { baseRevision } }),

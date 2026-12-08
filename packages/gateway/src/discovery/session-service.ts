@@ -14,6 +14,7 @@ import {
   type RespondentSession,
   type SessionState,
   type SharedTranscript,
+  type SharedTranscriptList,
   type TranscriptSegment, INTERVIEW_LIMITS, SHARED_TRANSCRIPTS_PAGE, TranscriptCursorSchema, InterviewDraftSchema
 } from "@matrix-os/contracts/discovery";
 import type { DiscoveryDb, DiscoverySessionsTable, DiscoveryTrx } from "./database.js";
@@ -150,7 +151,6 @@ export class SessionService {
    */
   async start(programmeId: string, interviewId: string, actor: SessionActor, consent: { cardHash: string }, options: { allowCreate?: boolean } = {}): Promise<RespondentSession> {
     await this.options.interviews.get(programmeId, interviewId);
-    const at = this.now();
     const sessionId = await this.options.db.transaction().execute(async (trx) => {
       await lockDiscoveryProgramme(trx, programmeId);
       // Status and questions are read under the interview lock: an archive or an edit that
@@ -161,6 +161,7 @@ export class SessionService {
       const draft = InterviewDraftSchema.parse(typeof lockedRow.draft === "string" ? JSON.parse(lockedRow.draft) : lockedRow.draft);
       const script = interviewScript(draft);
       if (!script.length) throw new DiscoveryError("invalid_request");
+      const at = this.now();
       const { participantId, invitationId } = await this.invitationFor(trx, programmeId, interviewId, actor, at, options.allowCreate === true);
       // One live session per invitation: a repeated start returns it; consent was recorded when it began.
       const live = await trx.selectFrom("discovery_interview_sessions").select("id").where("invitation_id", "=", invitationId).where("state", "<>", "deleted").executeTakeFirst();
@@ -170,7 +171,7 @@ export class SessionService {
       if (consent.cardHash !== card.cardHash) throw new DiscoveryError("revision_conflict", { current: card });
       const inserted = await trx.insertInto("discovery_interview_sessions").values({
         id: newDiscoveryId("session"), programme_id: programmeId, interview_id: interviewId, invitation_id: invitationId, participant_id: participantId,
-        state: "active", mode: "text", question_index: 0, revision: 1, show_name: false, keep_audio: false,
+        state: "active", mode: "text", max_minutes: draft.interviewer.maxMinutes, question_index: 0, revision: 1, show_name: false, keep_audio: false,
         started_at: at, last_active_at: at, ended_at: null, shared_at: null, resume_expires_at: null, created_at: at, updated_at: at,
       }).onConflict((oc) => oc.column("invitation_id").where("state", "<>", "deleted").doNothing()).returning("id").executeTakeFirst();
       if (!inserted) {
@@ -184,7 +185,7 @@ export class SessionService {
         { session_id: id, seq: 2, speaker: "interviewer", text: script[0]!.text, topic_id: script[0]!.topicId, edited: false, at },
       ]).execute();
       await trx.updateTable("discovery_invitations").set({ status: "in_progress", progress: PROGRESS.started, updated_at: at }).where("id", "=", invitationId).where("status", "in", ["invited", "in_progress", "abandoned", "declined", "expired"]).execute();
-      await appendDiscoveryEvent(trx, programmeId, "session.state", { sessionId: id, interviewId, state: "active", revision: 1 }, at);
+      await appendDiscoveryEvent(trx, programmeId, "session.state", { interviewId }, at);
       return id;
     });
     return this.get(sessionId, actor.actorId);
@@ -240,7 +241,7 @@ export class SessionService {
   }
 
   /** "Not now" (R7): one consent row, the invitation shows `declined`, and no session content exists. */
-  async decline(programmeId: string, interviewId: string, actor: SessionActor): Promise<void> {
+  async decline(programmeId: string, interviewId: string, actor: SessionActor, cardHash: string): Promise<void> {
     await this.options.interviews.get(programmeId, interviewId);
     const at = this.now();
     await this.options.db.transaction().execute(async (trx) => {
@@ -251,9 +252,11 @@ export class SessionService {
       const draft = InterviewDraftSchema.parse(typeof locked.rows[0].draft === "string" ? JSON.parse(locked.rows[0].draft) : locked.rows[0].draft);
       // Only an invitation can be declined: nobody enrols just to say no.
       const { participantId, invitationId } = await this.invitationFor(trx, programmeId, interviewId, actor, at, false);
+      const card = this.card(draft);
+      if (cardHash !== card.cardHash) throw new DiscoveryError("revision_conflict", { current: card });
       const live = await trx.selectFrom("discovery_interview_sessions").select("id").where("invitation_id", "=", invitationId).where("state", "not in", ["deleted", "declined"]).executeTakeFirst();
       if (live) throw new DiscoveryError("invalid_request");
-      await trx.insertInto("discovery_consents").values({ programme_id: programmeId, participant_id: participantId, subject: interviewId, decision: "declined", policy_version: CONSENT_POLICY_VERSION, text_sha256: this.card(draft).cardHash, channel: "matrix", at }).execute();
+      await trx.insertInto("discovery_consents").values({ programme_id: programmeId, participant_id: participantId, subject: interviewId, decision: "declined", policy_version: CONSENT_POLICY_VERSION, text_sha256: cardHash, channel: "matrix", at }).execute();
       await trx.updateTable("discovery_invitations").set({ status: "declined", progress: null, updated_at: at }).where("id", "=", invitationId).execute();
       await appendDiscoveryEvent(trx, programmeId, "invitation.changed", { interviewId, status: "declined" }, at);
     });
@@ -303,7 +306,7 @@ export class SessionService {
         state: topic.id === currentTopic ? "current" : unanswered.has(topic.id) ? "pending" : "done",
       })),
       segments: segments.map((s): TranscriptSegment => ({ seq: s.seq, speaker: s.speaker, text: s.text, topicId: s.topic_id, edited: s.edited, at: iso(s.at) })),
-      maxMinutes: interview.draft.interviewer.maxMinutes,
+      maxMinutes: row.max_minutes,
       startedAt: isoOrNull(row.started_at),
       endedAt: isoOrNull(row.ended_at),
       hiddenNameLabel: attributionFor({ roleLabel: participant.role_label, teamLabel: participant.team_label, displayName: participant.display_name, showName: false }, population).label,
@@ -336,7 +339,7 @@ export class SessionService {
       .returningAll()
       .executeTakeFirst();
     if (!updated) throw new DiscoveryError("revision_conflict");
-    if (to && to !== row.state) await appendDiscoveryEvent(trx, row.programme_id, "session.state", { sessionId: row.id, interviewId: row.interview_id, state: to, revision: Number(updated.revision) }, at);
+    if (to && to !== row.state) await appendDiscoveryEvent(trx, row.programme_id, "session.state", { interviewId: row.interview_id }, at);
     return updated;
   }
 
@@ -358,7 +361,7 @@ export class SessionService {
     const interview = await this.options.interviews.get(row.programme_id, row.interview_id);
     const script = interviewScript(interview.draft);
     const at = this.now();
-    const limitMs = (interview.draft.interviewer.maxMinutes + SESSION_LIMITS.graceMinutes) * 60_000;
+    const limitMs = (row.max_minutes + SESSION_LIMITS.graceMinutes) * 60_000;
     const overTime = row.started_at ? at.getTime() - new Date(row.started_at).getTime() > limitMs : false;
     await this.options.db.transaction().execute(async (trx) => {
       if (overTime) {
@@ -417,9 +420,9 @@ export class SessionService {
     const row = await this.row(sessionId, actorId);
     const at = this.now();
     await this.options.db.transaction().execute(async (trx) => {
-      const updated = await this.write(trx, row, baseRevision, "shared", { shared_at: at, show_name: choices.showName, keep_audio: choices.keepAudio });
+      await this.write(trx, row, baseRevision, "shared", { shared_at: at, show_name: choices.showName, keep_audio: choices.keepAudio });
       await trx.updateTable("discovery_invitations").set({ status: "done", progress: PROGRESS.done, updated_at: at }).where("id", "=", row.invitation_id).execute();
-      await appendDiscoveryEvent(trx, row.programme_id, "session.shared", { sessionId, interviewId: row.interview_id, revision: Number(updated.revision) }, at);
+      await appendDiscoveryEvent(trx, row.programme_id, "session.shared", { interviewId: row.interview_id }, at);
       await enqueueSessionAnalysis(trx, row.programme_id, sessionId, at);
     });
     return this.get(sessionId, actorId);
@@ -443,11 +446,10 @@ export class SessionService {
       if (!updated) throw new DiscoveryError("revision_conflict");
       await trx.deleteFrom("discovery_transcript_segments").where("session_id", "=", sessionId).execute();
       await trx.updateTable("discovery_invitations").set({ status: "invited", progress: null, updated_at: at }).where("id", "=", row.invitation_id).execute();
-      await appendDiscoveryEvent(trx, row.programme_id, "session.state", { sessionId, interviewId: row.interview_id, state: "deleted", revision: Number(updated.revision) }, at);
+      await appendDiscoveryEvent(trx, row.programme_id, "session.state", { interviewId: row.interview_id }, at);
     });
   }
 
-  /** What the programme can read: shared sessions only, labelled by R12 attribution. */
   /**
    * Expiry (R9/R39): an unshared session idle for SESSION_LIMITS.unsharedIdleDays, or an
    * abandoned one past its resume window, loses its content. The state moves along the
@@ -484,7 +486,7 @@ export class SessionService {
         if (!updated) return false;
         await trx.deleteFrom("discovery_transcript_segments").where("session_id", "=", row.id).execute();
         await trx.updateTable("discovery_invitations").set({ status: "expired", progress: null, updated_at: now }).where("id", "=", row.invitation_id).where("status", "<>", "done").execute();
-        await appendDiscoveryEvent(trx, row.programme_id, "session.state", { sessionId: row.id, interviewId: row.interview_id, state: "deleted", revision: Number(updated.revision) }, now);
+        await appendDiscoveryEvent(trx, row.programme_id, "session.state", { interviewId: row.interview_id }, now);
         return true;
       });
       if (done) expired += 1;
@@ -492,32 +494,30 @@ export class SessionService {
     return expired;
   }
 
-  /**
-   * Newest first, one page at a time. The cursor is the id of the last session returned (its
-   * share time is looked up here, so the exact time never leaves the server).
-   */
-  async sharedTranscripts(programmeId: string, interviewId: string, cursor: string | null = null, pageSize: number = SHARED_TRANSCRIPTS_PAGE): Promise<{ items: SharedTranscript[]; nextCursor: string | null }> {
-    let after: { at: Date; id: string } | null = null;
-    if (cursor) {
-      const id = TranscriptCursorSchema.parse(cursor);
-      const last = await this.options.db.selectFrom("discovery_interview_sessions").select("shared_at")
-        .where("id", "=", id).where("interview_id", "=", interviewId).where("programme_id", "=", programmeId).where("state", "=", "shared").executeTakeFirst();
-      if (!last?.shared_at) throw new DiscoveryError("invalid_request");
-      after = { at: new Date(last.shared_at), id };
-    }
-    let query = this.options.db
+  /** Release transcripts after the interview has enough shares. Page by the random session ID. */
+  async sharedTranscripts(programmeId: string, interviewId: string, cursor: string | null = null, pageSize: number = SHARED_TRANSCRIPTS_PAGE): Promise<SharedTranscriptList> {
+    const sharedSessions = this.options.db
       .selectFrom("discovery_interview_sessions as s")
-      .innerJoin("discovery_participants as p", "p.id", "s.participant_id")
-      .select(["s.id", "s.shared_at", "s.show_name", "p.display_name", "p.role_label", "p.team_label"])
       .where("s.interview_id", "=", interviewId)
       .where("s.programme_id", "=", programmeId)
       .where("s.state", "=", "shared");
-    if (after) query = query.where((eb) => eb.or([eb("s.shared_at", "<", after.at), eb.and([eb("s.shared_at", "=", after.at), eb("s.id", "<", after.id)])]));
-    const page = await query.orderBy("s.shared_at", "desc").orderBy("s.id", "desc").limit(pageSize + 1).execute();
+    const cohort = await sharedSessions.select("s.id").limit(ATTRIBUTION_K).execute();
+    const waitingFor = ATTRIBUTION_K - cohort.length;
+    if (waitingFor > 0) return { items: [], nextCursor: null, waitingFor };
+
+    let query = sharedSessions.innerJoin("discovery_participants as p", "p.id", "s.participant_id")
+      .select(["s.id", "s.shared_at", "s.show_name", "p.display_name", "p.role_label", "p.team_label"]);
+    if (cursor) {
+      const id = TranscriptCursorSchema.parse(cursor);
+      const last = await sharedSessions.select("s.id").where("s.id", "=", id).executeTakeFirst();
+      if (!last) throw new DiscoveryError("invalid_request");
+      query = query.where("s.id", ">", id);
+    }
+    const page = await query.orderBy("s.id", "asc").limit(pageSize + 1).execute();
     const rows = page.slice(0, pageSize);
     const last = rows.at(-1);
     const nextCursor = page.length > pageSize && last ? last.id : null;
-    if (!rows.length) return { items: [], nextCursor: null };
+    if (!rows.length) return { items: [], nextCursor: null, waitingFor: 0 };
     const [segments, shared] = await Promise.all([
       this.options.db.selectFrom("discovery_transcript_segments").selectAll().where("session_id", "in", rows.map((r) => r.id)).orderBy("seq", "asc").execute(),
       this.sharedParticipants(programmeId),
@@ -534,7 +534,7 @@ export class SessionService {
         segments: (bySession.get(row.id) ?? []).map((s) => ({ seq: s.seq, speaker: s.speaker, text: s.text, topicId: s.topic_id })),
       });
     }
-    return { items: out, nextCursor };
+    return { items: out, nextCursor, waitingFor: 0 };
   }
 }
 

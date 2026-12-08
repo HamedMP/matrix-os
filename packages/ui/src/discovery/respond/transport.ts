@@ -7,7 +7,7 @@ export interface RespondentTransport {
   mine(signal?: AbortSignal): Promise<MyInterview>;
   /** `cardHash`: the consent card the person read (from `mine`). */
   start(cardHash: string): Promise<RespondentSession>;
-  decline(): Promise<void>;
+  decline(cardHash: string): Promise<void>;
   get(sessionId: string): Promise<RespondentSession>;
   answer(sessionId: string, baseRevision: number, text: string): Promise<RespondentSession>;
   control(sessionId: string, baseRevision: number, action: "pause" | "resume" | "end"): Promise<RespondentSession>;
@@ -26,7 +26,7 @@ export function memberTransport(client: DiscoveryClient, programmeId: string, in
   return {
     mine: (signal) => client.sessions.mine(programmeId, interviewId, signal),
     start: (cardHash) => client.sessions.start(programmeId, interviewId, cardHash),
-    decline: async () => { await client.sessions.decline(programmeId, interviewId); },
+    decline: async (cardHash) => { await client.sessions.decline(programmeId, interviewId, cardHash); },
     get: (id) => client.sessions.get(id),
     answer: (id, rev, text) => client.sessions.answer(id, rev, text),
     control: (id, rev, action) => client.sessions.control(id, rev, action),
@@ -73,7 +73,7 @@ export function publicLinkTransport(options: { baseUrl: string; slug: string; fe
   return {
     mine: (signal) => rpc(MyInterviewSchema, { action: "mine" }, signal),
     start: (cardHash) => rpc(RespondentSessionSchema, { action: "start", cardHash }),
-    decline: () => rpc(null, { action: "decline" }),
+    decline: (cardHash) => rpc(null, { action: "decline", cardHash }),
     get: (sessionId) => rpc(RespondentSessionSchema, { action: "get", sessionId }),
     answer: (sessionId, baseRevision, text) => rpc(RespondentSessionSchema, { action: "answer", sessionId, baseRevision, text }),
     control: (sessionId, baseRevision, control) => rpc(RespondentSessionSchema, { action: "control", sessionId, baseRevision, control }),

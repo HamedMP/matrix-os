@@ -78,12 +78,16 @@ export function RespondentFlow({ transport, interviewer, title, voiceAvailable, 
     }
   };
   const decline = async () => {
+    if (!mine) return;
     setBusy(true);
     try {
-      await transport.decline();
+      await transport.decline(mine.consentCard.cardHash);
       setDeclined(true);
     } catch (cause: unknown) {
-      setError(notInvited(cause) ?? messageOf(cause));
+      if (cause instanceof DiscoveryClientError && cause.code === "revision_conflict") {
+        setMine(await transport.mine());
+        setError("The consent card changed while you were reading. Please read it again.");
+      } else setError(notInvited(cause) ?? messageOf(cause));
     } finally {
       setBusy(false);
     }

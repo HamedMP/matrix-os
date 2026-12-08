@@ -278,6 +278,47 @@ describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: interview and sessi
     expect(await db.selectFrom("discovery_interview_sessions").selectAll().execute()).toEqual([]);
   });
 
+  it("enforces the accepted duration when an organiser edit waits behind start", async () => {
+    const interview = await runtime.interviews!.get(pid, iid);
+    const short = await runtime.interviews!.update(pid, iid, interview.revision, { ...interview.draft, interviewer: { ...interview.draft.interviewer, maxMinutes: 5 } });
+    const actor = "member:deadline";
+    const agreed = await agree(actor);
+    const locked = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const respondent = pg.connect(1, async (connection) => {
+      const execute = connection.executeQuery.bind(connection);
+      connection.executeQuery = async (query) => {
+        const result = await execute(query);
+        if (query.sql.includes("SELECT status, draft FROM discovery_interviews")) {
+          locked.resolve();
+          await release.promise;
+        }
+        return result;
+      };
+    });
+    let clock = new Date();
+    const sessions = new SessionService({ db: respondent as never, interviews: runtime.interviews!, now: () => clock });
+    const started = sessions.start(pid, iid, { actorId: "deadline", displayName: "Member" }, agreed.consent);
+    try {
+      let edited: Promise<unknown>;
+      try {
+        await Promise.race([locked.promise, started.then(() => { throw new Error("expected the start lock"); })]);
+        edited = runtime.interviews!.update(pid, iid, short.revision, { ...short.draft, interviewer: { ...short.draft.interviewer, maxMinutes: 30 } });
+      } finally {
+        release.resolve();
+      }
+      const [session] = await Promise.all([started, edited]);
+      clock = new Date(Date.parse(session.startedAt!) + 8 * 60_000);
+      const late = await sessions.answer(session.id, "deadline", session.revision, "After the agreed deadline");
+      expect(late.state).toBe("ended");
+      expect(late.maxMinutes).toBe(5);
+      expect(late.segments.filter((segment) => segment.speaker === "respondent")).toEqual([]);
+    } finally {
+      await Promise.allSettled([started]);
+      await respondent.destroy();
+    }
+  });
+
   it("returns the saved due date east of UTC (pg reads DATE as local midnight)", async () => {
     const tz = process.env.TZ;
     process.env.TZ = "Asia/Tokyo";
@@ -351,10 +392,11 @@ describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: interview and sessi
       const body = await agree(actor);
       const [started, declined] = await Promise.all([
         call(`/interviews/${iid}/sessions`, { method: "POST", actor, body }),
-        call(`/interviews/${iid}/decline`, { method: "POST", actor, body: { policyVersion: CONSENT_POLICY_VERSION } }),
+        call(`/interviews/${iid}/decline`, { method: "POST", actor, body: { policyVersion: CONSENT_POLICY_VERSION, cardHash: body.consent.cardHash } }),
       ]);
       // Decline then start is allowed ("Answer in writing instead"); neither may fail with a server error.
-      expect([started.status, declined.status].every((s) => s < 500)).toBe(true);
+      expect(started.status).toBe(201);
+      expect([200, 400]).toContain(declined.status);
     }));
     const rows = await sql<{ status: string; live: string }>`SELECT i.status, count(s.id) AS live FROM discovery_invitations i LEFT JOIN discovery_interview_sessions s ON s.invitation_id = i.id AND s.state <> 'deleted' GROUP BY i.id, i.status`.execute(db);
     for (const row of rows.rows) expect(row.status === "declined" && Number(row.live) > 0).toBe(false);

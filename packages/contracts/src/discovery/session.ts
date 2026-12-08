@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import { ATTRIBUTION_K } from "./attribution.js";
 import { InterviewIdSchema, SessionIdSchema } from "./ids.js";
 
 export const SESSION_LIMITS = {
@@ -92,6 +93,7 @@ export type StartSessionRequest = z.infer<typeof StartSessionRequestSchema>;
 
 export const DeclineRequestSchema = z.strictObject({
   policyVersion: z.literal(CONSENT_POLICY_VERSION),
+  cardHash: ConsentCardHashSchema,
   /** Follow-up choices ("remind me Friday", "talk to a person") are refused until they are delivered. */
   followUp: z.enum(["none"]).default("none"),
 });
@@ -151,9 +153,8 @@ export const MyInterviewSchema = z.strictObject({
 export type MyInterview = z.infer<typeof MyInterviewSchema>;
 
 /**
- * Shared transcripts as the programme sees them: attribution label, never identity, only after Share.
- * Timing is coarse on purpose: the day it was shared, and no duration or per-line times, so it
- * cannot be matched against the named invitation list (which shows status, never times either).
+ * Shared transcripts as the programme sees them after the interview reaches its share threshold.
+ * The timestamp is reduced to the day of sharing and segments carry no per-line times.
  */
 export const SharedTranscriptSchema = z.strictObject({
   sessionId: SessionIdSchema,
@@ -161,11 +162,17 @@ export const SharedTranscriptSchema = z.strictObject({
   sharedOn: z.iso.date(),
   segments: z.array(TranscriptSegmentSchema.omit({ edited: true, at: true })).max(SESSION_LIMITS.segmentsMax),
 });
-/** Shared transcripts newest first, 100 per page; `nextCursor` (the last session id) reads the next (older) page. */
+/** Shared transcripts in session ID order, 100 per page. */
 export const SHARED_TRANSCRIPTS_PAGE = 100;
 export const TranscriptCursorSchema = z.string().regex(/^[A-Za-z0-9_-]{1,200}$/);
-export const SharedTranscriptListSchema = z.strictObject({ items: z.array(SharedTranscriptSchema).max(SHARED_TRANSCRIPTS_PAGE), nextCursor: TranscriptCursorSchema.nullable() });
+export const SharedTranscriptListSchema = z.strictObject({
+  items: z.array(SharedTranscriptSchema).max(SHARED_TRANSCRIPTS_PAGE),
+  nextCursor: TranscriptCursorSchema.nullable(),
+  /** Shares still needed before the interview's transcripts can be read. */
+  waitingFor: z.number().int().min(0).max(ATTRIBUTION_K),
+});
 export type SharedTranscript = z.infer<typeof SharedTranscriptSchema>;
+export type SharedTranscriptList = z.infer<typeof SharedTranscriptListSchema>;
 
 /** A voice turn for a member's own interview session (A4). The ticket is single-use and short-lived; the socket path belongs to the voice module. */
 export const VoiceOpenSchema = z.strictObject({

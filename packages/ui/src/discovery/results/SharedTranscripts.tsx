@@ -9,6 +9,8 @@ const messageOf = (cause: unknown) => (cause instanceof DiscoveryClientError ? c
 export function SharedTranscripts({ client, programmeId, interviewId }: { client: DiscoveryClient; programmeId: string; interviewId: string }) {
   const [items, setItems] = useState<SharedTranscript[] | null>(null);
   const [next, setNext] = useState<string | null>(null);
+  /** Transcripts are released once 3 people have shared (k=3), so nobody can be singled out. */
+  const [waitingFor, setWaitingFor] = useState(0);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -18,6 +20,7 @@ export function SharedTranscripts({ client, programmeId, interviewId }: { client
       if (signal.aborted) return;
       setItems(page.items);
       setNext(page.nextCursor);
+      setWaitingFor(page.waitingFor);
     } catch (cause: unknown) {
       if (!signal.aborted) setError(messageOf(cause));
     }
@@ -44,6 +47,7 @@ export function SharedTranscripts({ client, programmeId, interviewId }: { client
   };
   if (error) return <p className="mdisc-error" role="alert">{error}</p>;
   if (!items) return null;
+  if (!items.length && waitingFor > 0) return <div className="mdisc-empty-state"><strong>Transcripts appear once 3 people have shared</strong><p className="mdisc-muted">{waitingFor} more {waitingFor === 1 ? "person needs" : "people need"} to share, so nobody can be singled out.</p></div>;
   if (!items.length) return <div className="mdisc-tile-wrap"><EmptyTile kind="responses" /></div>;
   return (
     <>
