@@ -414,7 +414,7 @@ Figma state on 2026-12-07 (read twice during review; the page is being drawn liv
 - **APNs keys** live only on the platform, under the same rule as Pipedream. A VPS never holds them.
 - **Push payloads** carry no session text unless `content.showPreview` is on (default off, `packages/contracts/src/notifications.ts:54`). The widget snapshot and Live Activity follow the same rule. App Group storage and the Keychain device secret are wiped at sign-out.
 - **Deep links** (`app/+native-intent.ts`, universal links) parse with `MobileDeepLinkSchema`. Anything unknown lands on Studio. There are no raw paths. Tokens in links are redacted from PostHog `$current_url`.
-- **Errors** return the codes `action_expired`, `already_decided`, `feature_disabled`, `rate_limited`, `invalid_request` and `unavailable`. APNs, Expo, Postgres and Zod details stay in server logs. The app maps codes through an allowlist to copy and falls back to a generic message for anything else.
+- **Errors** return the codes `action_expired`, `already_decided`, `rate_limited`, `invalid_request` and `unavailable` (also the answer of a disabled `featureGate`). APNs, Expo, Postgres and Zod details stay in server logs. The app maps codes through an allowlist to copy and falls back to a generic message for anything else.
 - **Network:** every gateway→platform and platform→APNs fetch uses `AbortSignal.timeout(10_000)`. No mobile route fetches a user-supplied URL server-side, so SSRF checks do not apply; integration OAuth runs in `expo-web-browser` on the device.
 - **Third-party data flow:** push tokens and payloads go to Expo, APNs and FCM; Live Activity payloads go to APNs through the platform. None carry session text unless previews are on.
 

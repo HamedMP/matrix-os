@@ -200,7 +200,7 @@ B1 lands as an approved prefix in Wave 1 (`gh stack merge <B1 PR>`); B2–B6 fol
   - `apps/mobile/components/PushRegistrationSync.tsx`.
 - **Failing tests first:**
   - `tests/gateway/mobile/action-tokens.test.ts` (real Postgres, two independent connections): single use; expiry; wrong device, approval or digest; Approve and Deny racing on one token → one winner; crash between claim and consume → same-decision retry applies once; rate limit; 1 KiB body.
-  - `tests/gateway/mobile/actions-route.test.ts`: `applied`, `already_decided`, `expired`; missing or wrong proof → 401 with a generic body; stale `issuedAt` rejected; a CAS race against an in-app decision applies exactly once; kill switch → 503 `feature_disabled`.
+  - `tests/gateway/mobile/actions-route.test.ts`: `applied`, `already_decided`, `expired`; missing or wrong proof → 401 with a generic body; stale `issuedAt` rejected; a CAS race against an in-app decision applies exactly once; kill switch or flag off → 503 `unavailable` through `featureGate`.
   - `tests/gateway/mobile/decorate-push.test.ts`: the token is minted only with `actions_v1` and ≤ 200 diff lines; no preview text when previews are off; the real `decoratePush` output parses with the app's real payload parser.
   - `tests/gateway/mobile/shutdown.test.ts`: `close()` clears timers and maps, and later requests get 503.
   - `apps/mobile/__tests__/mobile-action-task.test.ts`: proof computed with the stored secret; failure posts the local notice.
