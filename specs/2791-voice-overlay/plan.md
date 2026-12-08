@@ -172,7 +172,7 @@ There are four native stacks: A (overlay), B (talk), C (dictation) and D (voice 
 - **Failing tests first:**
   - reserve, the `active` transition and settle each run in one transaction;
   - the reservation is created on the first `start` frame, not when the ticket is issued;
-  - with two independent PostgreSQL connections, two concurrent talk starts leave exactly one `active` row and the older one `settling`/`superseded`; two concurrent dictation sessions for one owner both succeed and a third is refused (the partial unique index covers `talk` only);
+  - with two independent PostgreSQL connections, two concurrent talk starts leave exactly one `active` row and the older one `settling`/`superseded`; two talk starts for one owner on two different runtimes (two `machine_id`s) also leave one `active` row, the platform closes the first runtime's relay with `superseded` and that runtime ends its client session; with the close dropped, its next heartbeat gets 409 `superseded` instead; billing stops at the supersede time; two concurrent dictation sessions for one owner both succeed and a third is refused (the partial unique index covers `talk` only);
   - the relay closes at the reserve limit;
   - a stale heartbeat (> 60 s) leads to `uncertain` and a conservative settle;
   - the provider key never appears in responses or logs;
@@ -427,3 +427,12 @@ Every UI layer carries:
 - the PostHog events named in the layer, with no audio, transcript or Chat content;
 - Greptile 5/5;
 - Hamed's approval before merge.
+
+## Public docs deliverable
+
+Required by the constitution (documentation-driven development) and the 2780 quality bar §7.
+
+- **What:** a separate PR in `FinnaAI/matrix-os-site` under `content/docs/` covering talk and dictation, voice personas, shortcuts, and using your own voice provider key on a self-hosted computer. Copy follows the shipped UI; no provider names or internal paths.
+- **Owner:** the WS-14 builder (ENG-770), reviewed by Hamed. ENG-702 (website) does not cover it.
+- **When:** drafted with the last user-visible layer of each stack, merged before `studio_v2_voice` passes internal rollout.
+- **Done when:** the pages are live on matrix-os.com/docs and the site PR is linked from ENG-770 and from that last layer's PR body.
