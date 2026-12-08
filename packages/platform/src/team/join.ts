@@ -14,6 +14,7 @@ import { randomUUID } from "node:crypto";
 import type { AcceptInviteResult, InviteLanding } from "@matrix-os/contracts";
 import { sql, type Kysely, type Selectable } from "kysely";
 import type { OrganizationInvitesTable, TeamOrgDatabase, TeamRedemptionState } from "./database.js";
+import { recordOrgAudit } from "./audit.js";
 import { TeamOrgError } from "./http.js";
 import { hashInviteCode } from "./invite-codes.js";
 import { FdeEngagements } from "../fde-fleet/engagements.js";
@@ -236,6 +237,13 @@ export class TeamJoin {
         .returning("state")
         .executeTakeFirst();
       if (row && input.decision === "deny") await returnSeat(trx, input.inviteId, reopen);
+      if (row) {
+        await recordOrgAudit(trx, {
+          organizationId: input.organizationId, actorId: input.decidedBy,
+          action: input.decision === "approve" ? "team.join.approved" : "team.join.denied",
+          subjectRef: input.inviteId, detail: { applicant: input.actorId },
+        });
+      }
       return row;
     });
     if (!decided) throw new TeamOrgError("conflict", "Changed elsewhere");
