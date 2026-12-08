@@ -52,7 +52,13 @@
     "./herdr-terminals": "./src/herdr-terminals.ts",
     "./onboarding-guardian": "./src/onboarding-guardian.ts",
     "./brain": "./src/brain/index.ts",
-    "./studio": "./src/studio/index.ts"
+    "./studio": "./src/studio/index.ts",
+    "./files-api": "./src/files-api.ts",
+    "./file-jobs": "./src/file-jobs.ts",
+    "./settings-deep-link": "./src/settings-deep-link.ts",
+    "./browser-agent-tabs": "./src/browser-agent-tabs.ts",
+    "./routed-browser": "./src/routed-browser.ts",
+    "./desktop-events": "./src/desktop-events.ts"
   },
   "imports": {
     "#notifications": "./src/notifications.ts",
@@ -184,6 +190,7 @@
     "#app-files": "./src/app-files.ts",
     "#app-data": "./src/app-data.ts",
     "#remote-browser": "./src/remote-browser.ts",
+    "#browser-agent-tabs": "./src/browser-agent-tabs.ts",
     "#shared-browser": "./src/shared-browser.ts",
     "#canonical-chat-execution-controls": "./src/canonical-chat-execution-controls.ts",
     "#browser-chat-approval": "./src/browser-chat-approval.ts",
@@ -199,7 +206,12 @@
     "#runtime-substrate": "./src/runtime-substrate.ts",
     "#hostd-api": "./src/hostd-api.ts",
     "#owned-machine": "./src/owned-machine.ts",
-    "#studio/*": "./src/studio/*.ts"
+    "#studio/*": "./src/studio/*.ts",
+    "#files-api": "./src/files-api.ts",
+    "#file-jobs": "./src/file-jobs.ts",
+    "#settings-deep-link": "./src/settings-deep-link.ts",
+    "#routed-browser": "./src/routed-browser.ts",
+    "#desktop-events": "./src/desktop-events.ts"
   },
   "main": "src/index.ts",
   "types": "src/index.ts",

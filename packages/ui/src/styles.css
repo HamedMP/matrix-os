@@ -36,6 +36,26 @@
   box-sizing: border-box;
 }
 
+/* Files reuses the native inspector and explorer controls in Studio. */
+[data-studio-v2] :is([data-work-files-inspector], [data-work-files-inspector-menu], [data-files-explorer="panel"]) {
+  --bg-surface: var(--studio-surface-base);
+  --bg-raised: var(--studio-surface-raised);
+  --bg-overlay: var(--studio-surface-raised);
+  --bg-sunken: var(--studio-surface-sunken);
+  --bg-hover: var(--studio-surface-hover);
+  --bg-active: var(--studio-sidebar-selected);
+  --bg-selected: var(--studio-sidebar-selected);
+  --border-subtle: var(--studio-border-default);
+  --border-default: var(--studio-border-default);
+  --border-strong: var(--studio-border-strong);
+  --text-primary: var(--studio-text-primary);
+  --text-secondary: var(--studio-text-muted);
+  --text-tertiary: var(--studio-text-muted);
+  --danger-text: var(--studio-tint-text-failed);
+  --ring: var(--studio-ring);
+  color: var(--text-primary);
+}
+
 /* Native <dialog> backdrop for the Dialog component (showModal). */
 .matrix-dialog-overlay::backdrop {
   background: rgba(0, 0, 0, 0.4);

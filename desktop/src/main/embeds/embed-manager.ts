@@ -19,6 +19,8 @@ export interface EmbedViewLike {
   setBounds(bounds: Bounds): void;
   setScale(factor: number): void;
   loadUrl(url: string): Promise<void>;
+  /** The URL the page is showing now (after links and redirects); null when it has none. */
+  currentUrl?(): string | null;
   captureSnapshot?(): Promise<string | null>;
   attach(): void;
   detach(): void;
@@ -40,6 +42,7 @@ export type EmbedManagerOptions = {
     allowedOrigins: string[];
     resolveNavigation?: (url: string) => RuntimeBrowserNavigationDecision;
     allowPublicNavigation?: boolean;
+    routedNavigation?: boolean;
     sharedAppTarget?: CollaborativeAppDirectoryItem;
     ownerAppParticipant?: import("@matrix-os/contracts").CollaborativeAppParticipant | null;
     onState: (state: "loading" | "ready" | "failed") => void;
@@ -74,6 +77,11 @@ interface EmbedRecord {
   onState: (state: "loading" | "ready" | "failed") => void;
   onDispose?: () => void;
   retainOnFailure: boolean;
+  /**
+   * Browser tabs: Reload and Retry load the page being shown, not the URL the tab
+   * was opened with. Every other embed reloads its launch URL, which carries its session.
+   */
+  reloadsCurrentPage: boolean;
 }
 
 function isAbortedLoadError(err: unknown): boolean {
@@ -121,9 +129,12 @@ export class EmbedManager {
       allowedOrigins?: string[];
       resolveNavigation?: (url: string) => RuntimeBrowserNavigationDecision;
       allowPublicNavigation?: boolean;
+      routedNavigation?: boolean;
       sharedAppTarget?: CollaborativeAppDirectoryItem;
       ownerAppParticipant?: import("@matrix-os/contracts").CollaborativeAppParticipant | null;
       retainOnFailure?: boolean;
+      /** Browser only: a routed computer partition (WS-9); otherwise `persist:browser`. */
+      partition?: string;
       onState?: (state: "loading" | "ready" | "failed") => void;
       onDispose?: () => void;
     },
@@ -140,7 +151,7 @@ export class EmbedManager {
         : kind === "code-editor"
           ? "persist:code-editor"
         : kind === "browser"
-          ? "persist:browser"
+          ? options?.partition ?? "persist:browser"
           : kind === "shared-app"
             ? this.sharedAppPartition(slug, id)
           : this.appPartition(options?.routeSlug ?? slug);
@@ -169,6 +180,7 @@ export class EmbedManager {
       allowedOrigins,
       resolveNavigation: options?.resolveNavigation,
       allowPublicNavigation: options?.allowPublicNavigation,
+      routedNavigation: options?.routedNavigation,
       sharedAppTarget: options?.sharedAppTarget,
       ownerAppParticipant: options?.ownerAppParticipant,
       onState: emitState,
@@ -186,6 +198,7 @@ export class EmbedManager {
       onState: emitState,
       onDispose: options?.onDispose,
       retainOnFailure: options?.retainOnFailure ?? false,
+      reloadsCurrentPage: kind === "browser",
     };
     if (active) view.attach();
     view.setBounds(bounds);
@@ -292,7 +305,7 @@ export class EmbedManager {
     }
     if (record.loadFailed) {
       record.loadFailed = false;
-      this.loadInto(record);
+      this.loadInto(record, this.pageUrl(record));
     }
     this.enforceMaxLive();
     return true;
@@ -308,9 +321,20 @@ export class EmbedManager {
     }
     record.loadFailed = false;
     record.onState("loading");
-    this.loadInto(record);
+    this.loadInto(record, this.pageUrl(record));
     this.enforceMaxLive();
     return true;
+  }
+
+  /**
+   * What a reload loads: for a Browser tab the web page it is showing (it got there
+   * through the tab's own navigation rules, in the tab's partition), else the URL
+   * the embed was opened with. An error page or a blank one has no page to reload.
+   */
+  private pageUrl(record: EmbedRecord): string {
+    if (!record.reloadsCurrentPage) return record.url;
+    const current = record.view.currentUrl?.() ?? null;
+    return current && /^https?:\/\//i.test(current) ? current : record.url;
   }
 
   close(embedId: string): boolean {
@@ -347,9 +371,9 @@ export class EmbedManager {
     return `shared-app-${embedId}`;
   }
 
-  private loadInto(record: EmbedRecord): void {
+  private loadInto(record: EmbedRecord, url = record.url): void {
     const generation = ++record.loadGeneration;
-    void record.view.loadUrl(record.url).catch((err: unknown) => {
+    void record.view.loadUrl(url).catch((err: unknown) => {
       if (this.records.get(record.id) !== record || record.loadGeneration !== generation) return;
       if (isAbortedLoadError(err)) return;
       console.warn(

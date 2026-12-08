@@ -1,0 +1,80 @@
+"use client";
+
+import { useCallback, useMemo } from "react";
+import { BrowserApp, createBrowserAgentTabsClient, type BrowserAppPersistence, type BrowserComputer } from "@matrix-os/ui/browser-app";
+import { useWs9Flags } from "@matrix-os/ui/desktop";
+import { REMOTE_BROWSER_PATHS } from "@matrix-os/contracts";
+import { getGatewayUrl } from "@/lib/gateway";
+import { useSocket } from "@/hooks/useSocket";
+import { useWindowManager } from "@/hooks/useWindowManager";
+import { RemoteBrowserView } from "../RemoteBrowserView";
+import type { BuiltinSurfaceProps } from "../desktop/ws9-builtins";
+
+const STORAGE_PREFIX = "matrix.ws9.browser.tabs.v1:";
+
+function storageFor(gatewayUrl: string): BrowserAppPersistence {
+  const key = `${STORAGE_PREFIX}${gatewayUrl}`;
+  return {
+    load() {
+      try {
+        const raw = window.localStorage.getItem(key);
+        return raw ? JSON.parse(raw) : null;
+      } catch (error: unknown) {
+        console.warn("[browser] Saved tabs unreadable:", error instanceof Error ? error.name : "UnknownError");
+        return null;
+      }
+    },
+    save(state) {
+      try {
+        window.localStorage.setItem(key, JSON.stringify(state));
+      } catch (error: unknown) {
+        console.warn("[browser] Tabs not saved:", error instanceof Error ? error.name : "UnknownError");
+      }
+    },
+  };
+}
+
+/**
+ * `__browser__` on Web Desktop and Web Canvas (spec 2787 C1). With
+ * `studio_v2_ws9` on it is the WS-9 Browser app (streamed tabs, PE-1);
+ * otherwise today's streamed browser view.
+ */
+// swarm-stub: useStudioComputers() from WS-3 — Web lists this computer only.
+export function WebBrowserApp(props: BuiltinSurfaceProps) {
+  const gatewayUrl = getGatewayUrl();
+  const { connected } = useSocket();
+  const loadFlags = useCallback(async () => {
+    const response = await fetch(`${gatewayUrl}/api/ws9/flags`, { cache: "no-store", signal: AbortSignal.timeout(5_000) });
+    if (!response.ok) throw new Error(`ws9 flags ${response.status}`);
+    return response.json() as Promise<unknown>;
+  }, [gatewayUrl]);
+  const flags = useWs9Flags(gatewayUrl, loadFlags);
+  const computers = useMemo<BrowserComputer[]>(() => [{
+    id: "computer:main",
+    name: "Main computer",
+    kind: "cloud",
+    status: connected ? "online" : "offline",
+    streamed: true,
+  }], [connected]);
+  const persistence = useMemo(() => storageFor(gatewayUrl), [gatewayUrl]);
+  // C4: the computer's agent tabs (its Chrome is what the streamed view shows).
+  const agentTabsClient = useMemo(() => createBrowserAgentTabsClient(gatewayUrl), [gatewayUrl]);
+  const agentTabsFor = useCallback(() => agentTabsClient, [agentTabsClient]);
+  const openCloudDesktop = () => useWindowManager.getState().openWindow("Cloud desktop", REMOTE_BROWSER_PATHS.desktop, 0);
+
+  if (!flags?.studio_v2_ws9) {
+    return <RemoteBrowserView key={`${gatewayUrl}:browser`} surface="browser" active={props.active} onOpenCloudDesktop={openCloudDesktop} />;
+  }
+  return (
+    <BrowserApp
+      platform="web"
+      computers={computers}
+      persistence={persistence}
+      agentTabsFor={agentTabsFor}
+      active={props.active}
+      renderStreamed={(_computer, active) => (
+        <RemoteBrowserView key={`${gatewayUrl}:browser`} surface="browser" active={active} onOpenCloudDesktop={openCloudDesktop} />
+      )}
+    />
+  );
+}

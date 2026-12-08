@@ -50,6 +50,14 @@ interface OsViewStateDatabase {
   os_view_states: OsViewStatesTable;
 }
 
+/** A desktop-extras patch that would exceed a cap once merged (e.g. 512 icon records). */
+export class DesktopExtrasLimitError extends Error {
+  constructor() {
+    super("Desktop extras limit reached");
+    this.name = "DesktopExtrasLimitError";
+  }
+}
+
 export class OsViewStateConflictError extends Error {
   constructor(readonly latestRevision: number) {
     super("OS-view state conflict");

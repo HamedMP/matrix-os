@@ -1507,6 +1507,7 @@ export * from "#chat-navigation";
 
 export * from "#remote-browser";
 export * from "#shared-browser";
+export * from "#browser-agent-tabs";
 export { createBrowserGrantUndoTracker, reconcileBrowserGrantObservation, browserPermissionChoices, browserPermissionRequest, browserPermissionOutcome, browserPermissionErrorKind, type BrowserPermissionChoice } from "#browser-permission-presentation";
 export * from "#funded-host-activation";
 export * from "#routine-action";
@@ -1532,3 +1533,9 @@ export * from "#native-mobile-target";
 
 export * from "#matrix-openai-connection";
 export * from "#owned-machine";
+
+export * from "#files-api";
+export * from "#file-jobs";
+export * from "#settings-deep-link";
+export * from "#routed-browser";
+export * from "#desktop-events";

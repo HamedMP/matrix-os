@@ -4,6 +4,8 @@ import { invoke, onEvent } from "../../lib/operator";
 import { useConnection } from "../../stores/connection";
 import { useUi } from "../../stores/ui";
 import { readNativeEmbedBounds } from "./embed-bounds";
+import { clipToNativeViewport, registerNativeHost } from "./native-viewport";
+import { parkEmbed, takeParkedEmbed } from "./embed-parking";
 import { nativeBrowserProduct } from "../../../../shared/browser-products";
 import { DesktopAppSiteButton } from "../app-sites/DesktopAppSiteButton";
 import { useSurfaceChromeHost } from "../desktop-shell/SurfaceChrome";
@@ -21,6 +23,14 @@ interface EmbedHostCommonProps {
   refreshRequest?: number;
   layoutRevision?: string;
   visualScale?: number;
+  /**
+   * The tab this view belongs to. With it, an unmount while the tab is still
+   * open (a Desktop ↔ Studio switch) parks the view instead of closing it, and
+   * the next mount re-attaches it (#4137).
+   */
+  persistKey?: string;
+  /** Whether the `persistKey` tab is still open; a closed tab's view closes at once. */
+  isOpen?: () => boolean;
 }
 
 type EmbedHostProps = EmbedHostCommonProps & (
@@ -28,7 +38,7 @@ type EmbedHostProps = EmbedHostCommonProps & (
   | { kind: "code-editor" }
   | { kind: "app"; slug: string; appIdentity?: string }
   | { kind: "shared-app"; target: CollaborativeAppDirectoryItem }
-  | { kind: "browser"; url: string }
+  | { kind: "browser"; url: string; /** WS-9 routed tab: the runtime slot that routes it. */ route?: string }
 );
 
 // react-doctor-disable-next-line react-doctor/no-high-complexity-react-function -- Native embed lifecycle, fallback states, and window chrome share one host and must stay synchronized.
@@ -51,6 +61,7 @@ export default function EmbedHost({
   const appIdentity = props.kind === "app" ? props.appIdentity : undefined;
   const sharedAppTarget = props.kind === "shared-app" ? props.target : undefined;
   const url = props.kind === "browser" ? props.url : undefined;
+  const route = props.kind === "browser" ? props.route : undefined;
   const runtimeSlot = useConnection((connection) => connection.runtimeSlot);
   const product = nativeBrowserProduct(appIdentity ?? "", slug ?? "");
   const authGeneration = useConnection((connection) => product ? connection.authGeneration : 0);
@@ -59,12 +70,19 @@ export default function EmbedHost({
   const hostRef = useRef<HTMLDivElement>(null);
   const embedIdRef = useRef<string | null>(null);
   const activeRef = useRef(active);
+  const persistKey = props.persistKey;
+  const isOpenRef = useRef(props.isOpen);
+  useLayoutEffect(() => { isOpenRef.current = props.isOpen; }, [props.isOpen]);
+  const stateRef = useRef<string>("loading");
   const lastRefreshRequestRef = useRef(refreshRequest);
   useLayoutEffect(() => { activeRef.current = active; }, [active]);
+  const intendedActiveRef = useRef(requestedActive);
+  useLayoutEffect(() => { intendedActiveRef.current = requestedActive; }, [requestedActive]);
   const [openedEmbedRevision, setOpenedEmbedRevision] = useState(0);
   const [retryRevision, setRetryRevision] = useState(0);
   const [state, setState] = useState<"loading" | "ready" | "auth-required" | "host-offline" | "access-ended" | "needs-recheck" | "failed">("loading");
   const [snapshotDataUrl, setSnapshotDataUrl] = useState<string | null>(null);
+  useLayoutEffect(() => { stateRef.current = state; }, [state]);
   // Default apps keep the Share host: the button shows only while one is still shared.
   const publishingChrome = useMemo(() => slug && visible && !product ? ({
     rightActions: (
@@ -86,15 +104,24 @@ export default function EmbedHost({
     return () => surfaceChromeHost.setChrome(null);
   }, [publishingChrome, surfaceChromeHost]);
 
-  const reportBounds = useCallback((): void => {
+  // D53: an intended-active view gets clipped bounds even while an overlay lease detaches it,
+  // so reattaching never shows it over a reserved Talk footer. Resolves whether main accepted.
+  const reportBounds = useCallback(async (): Promise<boolean> => {
     const id = embedIdRef.current;
     const host = hostRef.current;
-    if (!id || !host || !activeRef.current) return;
-    void invoke("embed:set-bounds", {
+    if (!id || !host || !intendedActiveRef.current) return true;
+    const result = await invoke("embed:set-bounds", {
       embedId: id,
-      bounds: readNativeEmbedBounds(host, visualScale),
+      bounds: clipToNativeViewport(readNativeEmbedBounds(host, visualScale)),
     });
+    return result.ok;
   }, [visualScale]);
+
+  useEffect(() => {
+    if (!requestedActive) return;
+    // Before the view exists, embed:open itself carries the clipped bounds.
+    return registerNativeHost(() => reportBounds());
+  }, [reportBounds, requestedActive]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -115,12 +142,12 @@ export default function EmbedHost({
       pendingStates.set(payload.embedId, payload.state);
     });
 
-    const bounds = readNativeEmbedBounds(host, visualScale);
+    const bounds = clipToNativeViewport(readNativeEmbedBounds(host, visualScale));
 
     const openRequest = kind === "hosted-shell" || kind === "code-editor"
       ? { kind, bounds, active: activeRef.current }
       : kind === "browser"
-        ? { kind, url: url!, bounds, active: activeRef.current }
+        ? { kind, url: url!, ...(route ? { route } : {}), bounds, active: activeRef.current }
         : kind === "shared-app"
           ? { kind, target: sharedAppTarget!, bounds, active: activeRef.current }
         : {
@@ -131,19 +158,26 @@ export default function EmbedHost({
             active: activeRef.current,
           };
 
-    void invoke("embed:open", openRequest)
+    const openKey = JSON.stringify({ openRequest: { ...openRequest, bounds: null, active: null }, runtimeSlot, authGeneration, retryRevision });
+    const reused = persistKey ? takeParkedEmbed(persistKey, openKey) : null;
+    const attach = ({ embedId, state: initialState }: { embedId: string; state: typeof state }) => {
+      embedIdRef.current = embedId;
+      setOpenedEmbedRevision((revision) => revision + 1);
+      setState(pendingStates.get(embedId) ?? initialState);
+      pendingStates.delete(embedId);
+      // Bounds first, then the current active state (handles a tab switch mid-open), so a
+      // view is never attached at stale bounds.
+      void reportBounds();
+      void invoke("embed:set-active", { embedId, active: activeRef.current });
+    };
+    if (reused) attach(reused);
+    else void invoke("embed:open", openRequest)
       .then(({ embedId, state: initialState }) => {
         if (disposed) {
           void invoke("embed:close", { embedId });
           return;
         }
-        embedIdRef.current = embedId;
-        setOpenedEmbedRevision((revision) => revision + 1);
-        setState(pendingStates.get(embedId) ?? initialState);
-        pendingStates.delete(embedId);
-        // Apply the current active state (handles a tab switch mid-open).
-        void invoke("embed:set-active", { embedId, active: activeRef.current });
-        if (activeRef.current) reportBounds();
+        attach({ embedId, state: initialState });
       })
       .catch(() => {
         if (!disposed) setState("failed");
@@ -163,10 +197,17 @@ export default function EmbedHost({
       offState?.();
       const id = embedIdRef.current;
       embedIdRef.current = null;
-      if (id) void invoke("embed:close", { embedId: id });
+      if (!id) return;
+      const keep = persistKey && stateRef.current === "ready" && (isOpenRef.current?.() ?? false);
+      if (keep) {
+        void invoke("embed:set-active", { embedId: id, active: false });
+        parkEmbed(persistKey, id, openKey, "ready");
+      } else {
+        void invoke("embed:close", { embedId: id });
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [appIdentity, kind, retryRevision, runtimeSlot, sharedAppTarget, slug, url, authGeneration]);
+  }, [appIdentity, kind, persistKey, retryRevision, route, runtimeSlot, sharedAppTarget, slug, url, authGeneration]);
 
   // Native views always paint above renderer windows. Keep a bounded local
   // frame under the detached view so obscured Matrix windows do not go blank.
@@ -177,8 +218,8 @@ export default function EmbedHost({
     if (!id) return;
     if (active) {
       setSnapshotDataUrl(null);
+      void reportBounds();
       void invoke("embed:set-active", { embedId: id, active: true });
-      reportBounds();
       return;
     }
     void invoke("embed:deactivate", { embedId: id }).then((result) => {
@@ -241,7 +282,12 @@ export default function EmbedHost({
 
   return (
     <div ref={setPortalContainer} data-testid="created-app-surface" className="relative isolate flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div ref={hostRef} className="ph-no-capture relative min-h-0 flex-1" style={{ background: "var(--bg-app)" }}>
+      <div
+        ref={hostRef}
+        data-native-embed-host={active ? "active" : requestedActive ? "detached" : "inactive"}
+        className="ph-no-capture relative min-h-0 flex-1"
+        style={{ background: "var(--bg-app)" }}
+      >
         {snapshotDataUrl ? (
           <img
             data-testid="embed-retained-frame"

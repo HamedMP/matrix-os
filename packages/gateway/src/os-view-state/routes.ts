@@ -56,6 +56,9 @@ export function createOsViewStateRoutes(deps: {
       if (mapped.log) console.error("[os-view-state] Request principal misconfigured:", error.name);
       return context.json(mapped.body, mapped.status);
     }
+    if (error instanceof DesktopExtrasLimitError) {
+      return context.json({ error: "Too many desktop items" }, 400);
+    }
     if (error instanceof OsViewStateConflictError) {
       return context.json({ error: "os_view_state_conflict", latestRevision: error.latestRevision }, 409);
     }

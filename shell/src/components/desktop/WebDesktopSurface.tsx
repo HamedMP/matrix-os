@@ -11,6 +11,7 @@ import { buildWebDesktopIconApps, webGalleryLauncherIconUrl } from "@/lib/web-de
 import {
   DEFAULT_OS_VIEW_DESKTOP_APP_PATHS,
   createDefaultOsViewDesktopIcons,
+  desktopIconsOutsideFolders,
   fitOsViewDesktopIconsToViewport,
   snapOsViewDesktopIcon,
   normalizeOsViewDesktopAppPath,
@@ -190,6 +191,7 @@ function DesktopDestination({
           const move = (moveEvent: PointerEvent) => {
             target.style.left = `${Math.max(0, placement.x + moveEvent.clientX - startX)}px`;
             target.style.top = `${38 + Math.max(0, placement.y + moveEvent.clientY - startY)}px`;
+            onDragAt?.({ x: placement.x + moveEvent.clientX - startX, y: placement.y + moveEvent.clientY - startY });
           };
           const end = () => {
             target.removeEventListener("pointermove", move);
@@ -198,6 +200,7 @@ function DesktopDestination({
             // React writes the new position; a drop that changes nothing must not leave the dragged one.
             target.style.left = `${placement.x}px`;
             target.style.top = `${placement.y + 38}px`;
+            onDragAt?.(null);
           };
           const up = (upEvent: PointerEvent) => {
             end();
@@ -221,6 +224,7 @@ function DesktopDestination({
         className="relative rounded-[14px] transition-transform duration-150 group-hover:-translate-y-0.5"
         style={{ width: tilePx, height: tilePx }}
       />
+      {badge ? <NewAppBadge /> : null}
       <span
         className="max-w-full truncate text-[12px] font-medium text-white"
         style={{ textShadow: "0 1px 2px rgba(0,0,0,.95), 0 0 3px rgba(0,0,0,.8)" }}
@@ -319,22 +323,29 @@ export function WebDesktopSurface({
     return () => window.removeEventListener("resize", updateViewport);
   }, []);
   const canonicalPlacements = desktopIcons ?? defaultPlacements;
-  const placedApps = useMemo(() => {
+  const folders = useDesktopFolders(extras);
+  const arrivals = useNewAppArrivals(extras);
+  const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null);
+  const appForPath = useMemo(() => {
     const resolvePath = createCatalogAppPathResolver(apps);
-    const appFor = (placement: DesktopIconPlacement) => {
-      const path = normalizeOsViewDesktopAppPath(resolvePath(placement.path));
+    return (storedPath: string): AppEntry | null => {
+      const path = normalizeOsViewDesktopAppPath(resolvePath(storedPath));
       const app = desktopApps.find((candidate) => (
         normalizeOsViewDesktopAppPath(candidate.path) === path
       )) ?? apps.find((candidate) => normalizeOsViewDesktopAppPath(candidate.path) === path);
       return app ? { ...app, path } : null;
     };
-    // An icon whose app is missing is not drawn, so it takes no slot from a visible one.
-    const known = canonicalPlacements.filter((placement) => appFor(placement) !== null);
+  }, [apps, desktopApps]);
+  const placedApps = useMemo(() => {
+    // An icon whose app is missing is not drawn, so it takes no slot from a visible one;
+    // an app inside a folder is drawn once, in the folder.
+    const known = desktopIconsOutsideFolders(canonicalPlacements, folders.folders)
+      .filter((placement) => appForPath(placement.path) !== null);
     return fitOsViewDesktopIconsToViewport(known, viewport).flatMap((placement) => {
-      const app = appFor(placement);
+      const app = appForPath(placement.path);
       return app ? [{ app, placement }] : [];
     });
-  }, [apps, canonicalPlacements, desktopApps, viewport]);
+  }, [appForPath, canonicalPlacements, folders.folders, viewport]);
   const placements = useMemo(() => placedApps.map(({ placement }) => placement), [placedApps]);
   const sortEntries = useMemo(
     () => placedApps.map(({ app, placement }) => ({ path: placement.path, name: app.name, kind: appKind(app) })),
@@ -361,7 +372,13 @@ export function WebDesktopSurface({
   const { tidy, notice: tidyNotice } = useWebDesktopTidy(viewport, placements);
   // A full desktop has no free slot: the icon stays where it was dropped.
   const dropIcon = (path: string, x: number, y: number) => {
-    const slot = snapOsViewDesktopIcon(placements, path, { x, y }, viewport) ?? { x, y };
+    const folder = folders.folderAt(iconCenter({ x, y }));
+    if (folder) {
+      void folders.moveIntoFolder(folder.folderId, path);
+      return;
+    }
+    const folderSlots = folders.folders.map((entry) => ({ path: entry.folderId, x: entry.x, y: entry.y }));
+    const slot = snapOsViewDesktopIcon([...placements, ...folderSlots], path, { x, y }, viewport) ?? { x, y };
     const now = placements.find((icon) => icon.path === path);
     if (now && now.x === slot.x && now.y === slot.y) return;
     onMoveDesktopIcon?.(path, slot.x, slot.y);

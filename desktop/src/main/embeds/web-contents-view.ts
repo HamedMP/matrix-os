@@ -96,6 +96,8 @@ export function createWebContentsView(options: {
   allowedOrigins: string[];
   resolveNavigation?: (url: string) => RuntimeBrowserNavigationDecision;
   allowPublicNavigation?: boolean;
+  /** WS-9 routed tab: every http(s) destination goes through the computer's route, so all stay in the tab. */
+  routedNavigation?: boolean;
   onState: (state: "loading" | "ready" | "failed") => void;
   denyPermissions?: boolean;
   /** Installed app windows run beside Matrix; they must not keep the machine awake. */
@@ -214,6 +216,15 @@ export function createWebContentsView(options: {
   };
   const isAllowedNavigation = (url: string): boolean => {
     if (isNavigationAllowed(url, options.allowedOrigins)) return true;
+    if (options.routedNavigation) {
+      try {
+        const protocol = new URL(url).protocol;
+        return protocol === "http:" || protocol === "https:";
+      } catch (error: unknown) {
+        if (error instanceof TypeError) return false;
+        throw error;
+      }
+    }
     if (!options.allowPublicNavigation) return false;
     try {
       return publicOrigins.has(new URL(url).origin);
@@ -342,6 +353,8 @@ export function createWebContentsView(options: {
       if (product) await product.loadUrl(url);
       else await contents.loadURL(url);
     },
+    // A browser product drives its own page; only a plain page's URL is the one to reload.
+    currentUrl: () => product || contents.isDestroyed() ? null : contents.getURL() || null,
     captureSnapshot,
     attach() {
       if (attached) return;

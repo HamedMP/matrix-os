@@ -12,6 +12,10 @@ import { FIXED_DESKTOP_APPS, type DesktopAppId } from "./desktop-apps";
 import { bundledDesktopIconForPath, desktopTabsWithLiveAppArtwork } from "./bundled-app-icons";
 import DesktopSurfaceFrame from "./DesktopSurfaceFrame";
 import DesktopTaskbar from "./DesktopTaskbar";
+import StudioDock from "./StudioDock";
+import { studioDockPinsFrom } from "./studio-dock-pins";
+import { useNativeWs9Flags } from "./use-native-ws9-flags";
+import { useActiveComputerLabel } from "./use-active-computer-label";
 import { NATIVE_DESKTOP_LAYOUT } from "../../design/layering";
 import DesktopBackground from "./DesktopBackground";
 import DesktopLaunchpad from "./DesktopLaunchpad";
@@ -313,11 +317,32 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
     });
     return [...fixed, ...generated];
   }, [installedApps, openRoot, openTab, platformHost, runtimeSlot]);
+  const ws9Flags = useNativeWs9Flags();
+  const computerLabel = useActiveComputerLabel();
+  const studioChrome = useMemo(
+    () => (ws9Flags?.studio_v2_ws9 ? { subtitle: computerLabel } : undefined),
+    [computerLabel, ws9Flags?.studio_v2_ws9],
+  );
+  const studioDockPins = useMemo(
+    () => (ws9Flags?.studio_v2_ws9 ? studioDockPinsFrom(destinations) : null),
+    [destinations, ws9Flags?.studio_v2_ws9],
+  );
   // An icon whose app is missing is not drawn, so it takes no slot from a visible one.
+  const extras = useNativeDesktopExtras(api, { runtimeSlot, authGeneration });
+  const folders = useDesktopFolders(extras);
+  const arrivals = useNewAppArrivals(extras);
+  // Every launch path (tile, menu Open, folder) clears the New badge.
+  const { markOpened } = arrivals;
+  // Every open records openedAt (Sort by Date opened, Get info) and clears a New badge.
+  const clearBadgeOnOpen = useCallback((path: string) => markOpened(path), [markOpened]);
+  const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null);
+  // An app in a folder is drawn once, in the folder (D-5). Canvas draws no folders yet, so there every app keeps its icon.
+  const foldersShown = desktopMode === "desktop";
   const effectiveDesktopIcons = useMemo(() => {
     const paths = new Set(destinations.map((destination) => destination.path));
-    return fitOsViewDesktopIconsToViewport(canonicalDesktopIcons.filter((icon) => paths.has(icon.path)), viewport);
-  }, [canonicalDesktopIcons, destinations, viewport]);
+    const outside = foldersShown ? desktopIconsOutsideFolders(canonicalDesktopIcons, folders.folders) : canonicalDesktopIcons;
+    return fitOsViewDesktopIconsToViewport(outside.filter((icon) => paths.has(icon.path)), viewport);
+  }, [canonicalDesktopIcons, destinations, folders.folders, foldersShown, viewport]);
 
   useNativeChatStartup({
     entryKey, loadSettled, surfacesRestored, modeHydrated: desktopModeHydrated, catalogSettled: !appsLoading,
@@ -337,7 +362,55 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
     setLauncherOpen(false);
   }, [destinations, setLauncherOpen]);
 
-  const { moveIcon, tidyIcons } = useDesktopIconActions({ api, viewport, shown: effectiveDesktopIcons });
+  const folderSlots = useMemo(
+    () => folders.folders.map((folder) => ({ path: folder.folderId, x: folder.x, y: folder.y })),
+    [folders.folders],
+  );
+  const iconsAndFolders = useMemo(() => [...effectiveDesktopIcons, ...folderSlots], [effectiveDesktopIcons, folderSlots]);
+  const { moveIcon: moveIconOnGrid, tidyIcons } = useDesktopIconActions({ api, viewport, shown: iconsAndFolders });
+  const moveIcon = useCallback((path: string, x: number, y: number) => {
+    const folder = folders.folderAt({ x: x + 32, y: y + 32 });
+    if (folder) {
+      void folders.moveIntoFolder(folder.folderId, path);
+      return;
+    }
+    moveIconOnGrid(path, x, y);
+  }, [folders, moveIconOnGrid]);
+  const trackIconDrag = useCallback((point: { x: number; y: number } | null) => {
+    setDragOverFolderId(point ? folders.folderAt({ x: point.x + 32, y: point.y + 32 })?.folderId ?? null : null);
+  }, [folders]);
+
+  const extrasState = extras.status === "ready" ? extras.state : null;
+  const [info, setInfo] = useState<DesktopItemInfo | null>(null);
+  const [renaming, setRenaming] = useState<{ slug: string; name: string; path: string } | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [folderOverlay, setFolderOverlay] = useState(false);
+  useRendererOverlayLease(menuOpen || folderOverlay || info !== null || renaming !== null);
+  const sortEntries = useMemo(() => effectiveDesktopIcons.flatMap((icon) => {
+    const destination = destinations.find((candidate) => candidate.path === icon.path);
+    return destination ? [{ path: icon.path, name: destination.name, kind: destination.id.startsWith("installed:") ? "App" : "Built-in app" }] : [];
+  }), [destinations, effectiveDesktopIcons]);
+  const openSettingsSection = useCallback((section: string) => {
+    openRoot(() => {
+      useUi.getState().requestSettingsSection(section);
+      openTab({ kind: "settings", title: "Settings" });
+    });
+  }, [openRoot, openTab]);
+  const renameInstalledApp = useCallback(async (slug: string, name: string, path: string): Promise<boolean> => {
+    if (!api) return false;
+    try {
+      const reply = await api.put<{ newSlug?: unknown }>(`/api/apps/${encodeURIComponent(slug)}/rename`, { name });
+      const newSlug = typeof reply?.newSlug === "string" ? reply.newSlug : slug;
+      // The app's folder moved: its icon, pin and icon record follow, or the icon would vanish.
+      const to = renamedAppPath(path, newSlug);
+      if (to && to !== path) await extras.update((latest) => moveAppReferencesPatch(latest, path, to));
+      await refetchInstalledApps();
+      return true;
+    } catch (error: unknown) {
+      console.warn("[desktop] App rename failed:", error instanceof Error ? error.name : "UnknownError");
+      return false;
+    }
+  }, [api, extras, refetchInstalledApps]);
 
   const extras = useNativeDesktopExtras(api);
   const extrasState = extras.status === "ready" ? extras.state : null;
@@ -468,6 +541,7 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
               onMinimize={() => minimizeApp(tab.id)}
               onMaximize={() => maximizeApp(tab.id)}
               onBoundsChange={(bounds) => moveAppWindow(tab.id, bounds)}
+              studioChrome={studioChrome}
             />
           );
           })}
@@ -485,7 +559,18 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
           onSwitchOsView={setDesktopMode}
         />
       ) : null}
-      {!tabWorkspaceActive ? (
+      {!tabWorkspaceActive && studioDockPins ? (
+        <StudioDock
+          tabs={displayTabs}
+          surfaces={surfaces}
+          activeTabId={activeTabId}
+          leading={studioDockPins.leading}
+          trailing={studioDockPins.trailing}
+          launcherOpen={launcherOpen}
+          onOpenApps={toggleAppLauncher}
+          onActivate={focusApp}
+        />
+      ) : !tabWorkspaceActive ? (
         <DesktopTaskbar
           tabs={displayTabs}
           surfaces={surfaces}

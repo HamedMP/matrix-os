@@ -48,6 +48,7 @@ export interface StudioV2StartupContext {
   ownerKysely: Kysely<any> | null;
   ownerId: string | undefined;
   ownerIds: readonly string[];
+  browserAgentTabs?: import("../browser-lab/routes.js").BrowserLabHandle["agentTabs"];
   handle: string | undefined;
   requirePrincipal: typeof requireRequestPrincipal;
   optionalPrincipal: typeof getOptionalRequestPrincipal;

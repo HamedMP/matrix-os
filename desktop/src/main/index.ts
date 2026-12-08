@@ -41,6 +41,7 @@ import {
   createNativeAppGatewayRequester,
 } from "./embeds/native-app-bridge";
 import { createNativeAppOwnerRequesters } from "./embeds/native-app-owner-requesters";
+import { activeComputerOnly, registerWs9Main, resetRoutedBrowser, routedBrowserTools } from "./ws9-main";
 import {
   abortCodingAgentThread,
   createCodingAgentSourcePullRequest,
@@ -403,6 +404,7 @@ if (!gotLock) {
       let cancelChatMacTerminal: (() => Promise<void>) | undefined;
       let refreshMacActivity: (() => void) | undefined;
       let notifications: Awaited<ReturnType<typeof createDesktopNotificationRuntime>> | undefined;
+      let ws9Router: ReturnType<typeof registerWs9Main> | undefined;
       const auth = new AuthService({
         ...(previewContext ? { previewContext } : {}),
         authRedirectUri: channelIdentity.authRedirectUri,
@@ -414,6 +416,7 @@ if (!gotLock) {
         clearProfile: () => store.delete("profile"),
         onAuthChanged: (status) => {
           installedApps?.authChanged(status);
+          resetRoutedBrowser(ws9Router);
           notificationLinks.authChanged();
           notifications?.refreshConnection();
           void cancelChatElectronPreview?.();
@@ -549,6 +552,10 @@ if (!gotLock) {
           if (!mainWindow || mainWindow.isDestroyed()) throw new Error("App launch is unavailable");
           sendEvent("app:open", { ...app, ...authority });
         },
+        openSettings: async (link, isCurrent) => {
+          const authority = await mainWindowActions.ensure("Settings navigation is unavailable", isCurrent);
+          sendEvent("app:open-settings", { ...link, ...authority });
+        },
         openChat: async (request, signal, isCurrent) => {
           const authority = await mainWindowActions.ensure("Chat navigation is unavailable", isCurrent);
           if (!mainWindow || mainWindow.isDestroyed() || !nativeAppChatNavigation) {
@@ -598,6 +605,7 @@ if (!gotLock) {
           getToken: () => auth.getToken(),
           getAuthGeneration: () => auth.getStatus().authGeneration,
         },
+        routedBrowser: activeComputerOnly((ws9Router = registerWs9Main({ getGatewayOrigin: () => auth.getGatewayOrigin(), getToken: () => auth.getToken(), getAccount: () => { const status = auth.getStatus(); return status.signedIn ? status.handle : null; }, onRouteState: (event) => sendEvent("browser:route-state", event) })), () => { const status = auth.getStatus(); return status.signedIn ? status.runtimeSlot : null; }),
         renewBrowserProductSession: () => createNativeAppGatewayRequester({
           getGatewayOrigin: () => auth.getGatewayOrigin(), getToken: () => auth.getToken(),
           getAuthGeneration: () => auth.getStatus().authGeneration,
@@ -857,7 +865,7 @@ if (!gotLock) {
         take: notificationLinks.take,
       });
       registerIpcHandlers(ipcMain, {
-        authorizeSender,
+        authorizeSender, routedBrowserTools: routedBrowserTools(ws9Router),
         // Windows is out of scope for the Terminal window (spec 651).
         openTerminalWindow: () => process.platform === "win32"
           ? Promise.reject(new Error("invalid request"))

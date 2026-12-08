@@ -45,6 +45,12 @@ interface EmbedServiceDeps {
   browserLabViewerAuth?: BrowserLabViewerAuth;
   renewBrowserProductSession?: () => Promise<unknown>;
   startPortForward?: (options: StartPortForwardOptions) => Promise<PortForwardHandle>;
+  /** WS-9 routed browser: the partition whose traffic goes through a computer (spec 2787 C2). */
+  routedBrowser?: {
+    partitionFor(runtimeSlot: string): Promise<string>;
+    /** Holds the computer's route for one tab; released when the tab's embed is disposed. */
+    acquire?(runtimeSlot: string): Promise<{ partition: string; release(): void }>;
+  };
 }
 
 interface OpenRequest {
@@ -53,6 +59,8 @@ interface OpenRequest {
   appIdentity?: string;
   target?: CollaborativeAppDirectoryItem;
   url?: string;
+  /** Browser only: the runtime slot of the computer that routes this tab. */
+  route?: string;
   bounds: Bounds;
   active?: boolean;
 }
@@ -170,6 +178,9 @@ export class EmbedService {
     }
     if (request.kind === "code-editor") {
       return this.openCodeEditor(gatewayOrigin, request.bounds, request.active ?? true);
+    }
+    if (request.kind === "browser" && request.route) {
+      return this.openRoutedBrowser(request.route, request.url ?? "", request.bounds, request.active ?? true);
     }
     if (request.kind === "browser") {
       return this.openBrowser(
@@ -475,6 +486,44 @@ export class EmbedService {
       || this.pendingCodeEditors.has(embedId)
       || this.pendingApps.has(embedId)
       || this.pendingBrowsers.has(embedId);
+  }
+
+  /** A routed tab: every request goes through the computer's route; it can fail, never go direct. */
+  private async openRoutedBrowser(route: string, rawUrl: string, bounds: Bounds, active: boolean): Promise<OpenResult> {
+    const embedId = randomUUID();
+    let url: URL;
+    try {
+      url = new URL(rawUrl);
+    } catch (err: unknown) {
+      if (!(err instanceof TypeError)) throw err;
+      return { embedId, state: "failed" };
+    }
+    if ((url.protocol !== "http:" && url.protocol !== "https:") || !this.deps.routedBrowser) return { embedId, state: "failed" };
+    const generation = this.browserGeneration;
+    // The tab holds its computer's route while its embed exists, shown or parked; the last one to go closes the route.
+    let lease: { partition: string; release(): void } | null = null;
+    try {
+      const routed = this.deps.routedBrowser;
+      lease = routed.acquire ? await routed.acquire(route) : { partition: await routed.partitionFor(route), release: () => {} };
+      // Every embed was closed (sign-out, window gone) while the route was being set up.
+      if (generation !== this.browserGeneration) throw new Error("Routed browser closed");
+      const held = lease;
+      this.manager.open("browser", null, bounds, url.toString(), {
+        id: embedId,
+        active,
+        partition: held.partition,
+        allowedOrigins: [url.origin],
+        allowPublicNavigation: true,
+        routedNavigation: true,
+        onState: (state) => this.deps.emitState(embedId, state),
+        onDispose: () => held.release(),
+      });
+      return { embedId, state: "loading" };
+    } catch (err: unknown) {
+      lease?.release();
+      console.warn("[embed-service] routed browser open failed:", err instanceof Error ? err.name : "UnknownError");
+      return { embedId, state: "failed" };
+    }
   }
 
   private async openBrowser(

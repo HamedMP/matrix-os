@@ -1,7 +1,7 @@
 "use client";
 
 import { RemoteBrowserView } from "./RemoteBrowserView";
-import { remoteBrowserSurfaceForPath } from "@matrix-os/contracts";
+import { isSettingsDeepLink, parseSettingsConnectLink, remoteBrowserSurfaceForPath } from "@matrix-os/contracts";
 import { BrowserLabView } from "./BrowserLabView";
 import { resolveAppBridgeLaunch } from "@/lib/app-bridge-launch";
 import { prepareBridgeFetchRequest, resolveBridgeFetchUrl } from "./app-viewer-bridge-request";
@@ -22,7 +22,6 @@ import { useSocket } from "@/hooks/useSocket";
 import {
   handleBridgeMessage,
   buildBridgeScript,
-  getThemeVariables,
   type BridgeHandler,
   type ThemeVars,
 } from "@/lib/os-bridge";
@@ -33,6 +32,7 @@ import { createCoalescedBridgeDataHandler, type BridgeDataRequest } from "@/lib/
 import { MATRIX_TELEMETRY_EVENTS } from "@matrix-os/observability/events";
 import { MAX_APP_KV_REQUEST_BYTES, type CollaborativeAppDirectoryItem, type CollaborativeAppParticipant } from "@matrix-os/contracts";
 import { useBrowserOrigin } from "@/hooks/useBrowserOrigin";
+import { APP_VIEWER_THEME_ATTRIBUTES, readAppViewerTheme } from "./desktop/app-viewer-studio-theme";
 import { createShellCollaborationApi, releaseShellCollaborationApi } from "@/lib/collaboration";
 import {
   createOwnerCollaborativeAppTransport,
@@ -71,10 +71,27 @@ interface AppViewerProps {
   visible?: boolean;
 }
 
+// D41/D47: the Appearance palette, or Studio tokens while a Studio view is active.
+// swarm-stub: buildBridgeScript's 7th `studio` argument from WS-2 (6bdcc04801); until it lands the
+// marker reaches the app through the os:theme-update posted on load and on every change.
 function readCurrentTheme(): ThemeVars {
   if (typeof document === "undefined") return {};
-  const style = getComputedStyle(document.documentElement);
-  return getThemeVariables(style);
+  return readAppViewerTheme(document.documentElement).vars;
+}
+
+function postThemeUpdate(iframe: HTMLIFrameElement): void {
+  try {
+    const { vars, studio } = readAppViewerTheme(document.documentElement);
+    iframe.contentWindow?.postMessage(
+      { type: "os:theme-update", payload: vars, design: readCurrentDesign(), studio },
+      "*",
+    );
+  } catch (err) {
+    // Cross-origin postMessage can reject when the iframe is unloading.
+    if (!(err instanceof DOMException)) {
+      console.warn("[app-viewer] theme update failed:", err instanceof Error ? err.message : String(err));
+    }
+  }
 }
 
 function readCurrentDesign(): string {
@@ -307,27 +324,19 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
     const iframe = iframeRef.current;
     if (!iframe) return;
 
-    const observer = new MutationObserver(() => {
-      try {
-        const themeVars = readCurrentTheme();
-        iframe.contentWindow?.postMessage(
-          { type: "os:theme-update", payload: themeVars, design: readCurrentDesign() },
-          "*",
-        );
-      } catch (err) {
-        // Cross-origin postMessage can reject when the iframe is unloading.
-        if (!(err instanceof DOMException)) {
-          console.warn("[app-viewer] theme update failed:", err instanceof Error ? err.message : String(err));
-        }
-      }
-    });
-
+    const observer = new MutationObserver(() => postThemeUpdate(iframe));
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["style", "class", "data-theme-style"],
+      attributeFilter: [...APP_VIEWER_THEME_ATTRIBUTES],
     });
+    // The bridge script carries the palette; this load-time update also delivers the Studio marker.
+    const onLoad = () => postThemeUpdate(iframe);
+    iframe.addEventListener("load", onLoad);
 
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      iframe.removeEventListener("load", onLoad);
+    };
   }, [refreshKey]);
 
   // Handle bridge messages from iframe
@@ -341,6 +350,11 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
       fetchData: bridgeDataHandler,
       openApp(name, requestedPath) {
         if (!onOpenApp || launches.size >= 8) return;
+        // D29: a Settings link isn't an app; only the exact Connect Apps link goes to the launch router.
+        if (isSettingsDeepLink(requestedPath)) {
+          if (parseSettingsConnectLink(requestedPath)) onOpenApp(name, requestedPath);
+          return;
+        }
         const controller = new AbortController();
         launches.add(controller);
         void resolveAppBridgeLaunch(name, requestedPath, controller.signal)

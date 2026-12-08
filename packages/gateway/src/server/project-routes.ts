@@ -18,6 +18,9 @@ import { registerProjectAgentContextRoute } from "../project-agent-context-route
 import type { createProjectManager } from "../project-manager.js";
 import { requireRequestPrincipal } from "../request-principal.js";
 import { registerFileRoutes } from "./file-routes.js";
+import { notifyFilesMoved } from "../files/files-moved.js";
+import { brainFileMovesFor } from "../files/brain-file-moves.js";
+import { fileTransferKilled } from "../os-view-state/ws9-feature-gate.js";
 import { registerOfficeDocumentRoutes } from "../office/routes.js";
 
 type ProjectManager = ReturnType<typeof createProjectManager>;
@@ -108,6 +111,10 @@ export function registerGatewayProjectFileRoutes(app: Hono, options: ProjectFile
     filePreviewService,
     projectExecutionRoots: executionRoots,
     getPrincipal: requireRequestPrincipal,
+    // The WS-9 module attaches its listener when it starts; until then this does nothing.
+    onMoved: notifyFilesMoved,
+    brainFileMoves: () => brainFileMovesFor(app),
+    transfersEnabled: async () => !(await fileTransferKilled()),
     ...(projectPathAdmission ? {
       getOwnerId: c => requireRequestPrincipal(c).userId,
       projectPathAdmission,

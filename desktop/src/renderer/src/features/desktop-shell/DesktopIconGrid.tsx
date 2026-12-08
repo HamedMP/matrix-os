@@ -81,6 +81,7 @@ export default function DesktopIconGrid({
               const move = (moveEvent: PointerEvent) => {
                 target.style.left = `${Math.max(0, placement.x + moveEvent.clientX - startX)}px`;
                 target.style.top = `${Math.max(0, placement.y + moveEvent.clientY - startY)}px`;
+                onDragAt?.({ x: placement.x + moveEvent.clientX - startX, y: placement.y + moveEvent.clientY - startY });
               };
               const up = (upEvent: PointerEvent) => {
                 target.removeEventListener("pointermove", move);
@@ -90,6 +91,7 @@ export default function DesktopIconGrid({
                 // React writes the new position; a drop that changes nothing must not leave the dragged one.
                 target.style.left = `${placement.x}px`;
                 target.style.top = `${placement.y}px`;
+                onDragAt?.(null);
                 if (Math.abs(dx) + Math.abs(dy) > 3) {
                   onMove(placement.path, Math.max(0, placement.x + dx), Math.max(0, placement.y + dy));
                 }
@@ -101,6 +103,7 @@ export default function DesktopIconGrid({
               if (openContextMenuFromKeyboard(event)) return;
               if (event.key === "Enter") {
                 event.preventDefault();
+                onOpened?.(placement.path);
                 destination.open();
               } else if (event.key === "Escape") {
                 setSelectedId(null);
@@ -135,6 +138,7 @@ export default function DesktopIconGrid({
             >
               {destination.name}
             </span>
+            {badgeFor?.(placement.path) ? <NewAppBadge /> : null}
           </button>
           </DesktopContextMenu>
         );
