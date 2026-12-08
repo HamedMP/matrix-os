@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import type { TerminalTab } from "@matrix-os/contracts";
 import { TerminalRuntimeSocketClient } from "@matrix-os/terminal-runtime";
 import { Hono } from "hono";
@@ -101,6 +102,21 @@ describe("terminal-bound gateway credentials", () => {
       expect(await (await call(second.token, { path })).json()).toEqual({ ...expected, ref: FORGED });
       expect(await (await call(SHARED_TOKEN, { path })).json()).toEqual({ ...expected, ref: null });
     }
+  });
+
+  // D30: owner sessions are unchanged. They carry no verified agent terminal, so WS-1's routes keep
+  // treating them as the owner in person, with a terminal credential in the registry or not.
+  it("leaves owner sessions unchanged: no verified agent terminal for a platform-verified owner or the owner bearer", async () => {
+    const credentials = createTerminalTabCredentials();
+    await launch(credentials);
+    const call = gateway(credentials);
+    const proof = createHmac("sha256", AUTH_TOKEN).update("user_owner").digest("hex");
+    const owner = await call(AUTH_TOKEN, { headers: { "x-platform-user-id": "user_owner", "x-platform-verified": proof } });
+    expect(owner.status).toBe(200);
+    expect(await owner.json()).toMatchObject({ ref: null, ownerSession: true });
+    const bearer = await call(AUTH_TOKEN);
+    expect(bearer.status).toBe(200);
+    expect(await bearer.json()).toMatchObject({ ref: null });
   });
 
   it("ignores forged identity in headers, query and body, including with the shared bearer", async () => {
