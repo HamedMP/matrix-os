@@ -34,8 +34,13 @@ export function PushRegistrationSync() {
         if (!active || !current || isNotificationSignOutInProgress()) return;
         const result = await syncPushRegistration(current, () => active && !isNotificationSignOutInProgress());
         if (active && result === "registered" && await resolveWs17SubFlag("ws17_push_actions")) {
-          // Spec 2794 MB-I7: tell this computer the phone can act on approval pushes.
-          await registerMobileCapabilities({ gatewayUrl: current.gatewayUrl, clerkToken: current.clerkToken });
+          // Spec 2794 MB-I7: tell this computer the phone can act on approval pushes. Rechecked
+          // inside, so a call that outlives sign-out never writes the device secret back.
+          await registerMobileCapabilities({
+            gatewayUrl: current.gatewayUrl,
+            clerkToken: current.clerkToken,
+            isCurrent: () => active && !isNotificationSignOutInProgress(),
+          });
         }
         if (active && result === "confirmation-required" && AppState.currentState === "active"
           && recoveryScope.current !== computer.key) {

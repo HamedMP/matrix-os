@@ -138,3 +138,82 @@ describe("push actions only where the unlock check holds (Codex P0)", () => {
     }
   });
 });
+
+describe("the device secret never outlives sign-out (Greptile #4133)", () => {
+  beforeEach(() => {
+    mockStore.clear();
+    const secureStore = jest.requireMock("expo-secure-store");
+    secureStore.getItemAsync.mockImplementation(async (key: string) => mockStore.get(key) ?? null);
+    secureStore.setItemAsync.mockImplementation(async (key: string, value: string) => { mockStore.set(key, value); });
+    mockStore.set("matrix_os_expo_push_token", "ExponentPushToken[x]");
+  });
+
+  it("creates no secret when no Clerk token is left", async () => {
+    const { registerMobileCapabilities } = require("../../lib/notifications/mobile-actions");
+    const fetchImpl = jest.fn();
+    await expect(registerMobileCapabilities({ gatewayUrl: "https://app.matrix-os.com/vm/alice", clerkToken: async () => null, fetchImpl })).resolves.toBe(false);
+    expect(mockStore.has(DEVICE_SECRET_KEY)).toBe(false);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("creates no secret when sign-out started while the token was read", async () => {
+    const { registerMobileCapabilities } = require("../../lib/notifications/mobile-actions");
+    let current = true;
+    const fetchImpl = jest.fn();
+    const clerkToken = async () => { current = false; return "clerk"; };
+    await expect(registerMobileCapabilities({ gatewayUrl: "https://app.matrix-os.com/vm/alice", clerkToken, fetchImpl, isCurrent: () => current })).resolves.toBe(false);
+    expect(mockStore.has(DEVICE_SECRET_KEY)).toBe(false);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
+describe("a registration racing sign-out (Greptile #4133)", () => {
+  beforeEach(() => {
+    mockStore.clear();
+    const secureStore = jest.requireMock("expo-secure-store");
+    secureStore.getItemAsync.mockImplementation(async (key: string) => mockStore.get(key) ?? null);
+    secureStore.setItemAsync.mockImplementation(async (key: string, value: string) => { mockStore.set(key, value); });
+    secureStore.deleteItemAsync.mockImplementation(async (key: string) => { mockStore.delete(key); });
+    mockStore.set("matrix_os_expo_push_token", "ExponentPushToken[x]");
+  });
+
+  it("never writes the secret back when sign-out clears it while the registration is in flight", async () => {
+    const { clearDeviceSecret, registerMobileCapabilities } = require("../../lib/notifications/mobile-actions");
+    const fetchImpl = jest.fn(async () => new Response("{}", { status: 200 }));
+    // Sign-out clears the secret while the Clerk token is read; the caller's own check has not noticed yet.
+    const clerkToken = async () => { await clearDeviceSecret(); return "clerk"; };
+    await expect(registerMobileCapabilities({ gatewayUrl: "https://app.matrix-os.com/vm/alice", clerkToken, fetchImpl })).resolves.toBe(false);
+    expect(mockStore.has(DEVICE_SECRET_KEY)).toBe(false);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("removes a secret it wrote when sign-out cleared it during the write", async () => {
+    const { clearDeviceSecret, ensureDeviceSecret } = require("../../lib/notifications/mobile-actions");
+    const secureStore = jest.requireMock("expo-secure-store");
+    secureStore.setItemAsync.mockImplementationOnce(async (key: string, value: string) => { await clearDeviceSecret(); mockStore.set(key, value); });
+    await expect(ensureDeviceSecret()).resolves.toBeNull();
+    expect(mockStore.has(DEVICE_SECRET_KEY)).toBe(false);
+  });
+});
+
+describe("a push button that failed can be pressed again (Greptile #4133)", () => {
+  beforeEach(() => {
+    mockStore.clear();
+    const secureStore = jest.requireMock("expo-secure-store");
+    secureStore.getItemAsync.mockImplementation(async (key: string) => mockStore.get(key) ?? null);
+    mockStore.set(DEVICE_SECRET_KEY, SECRET.toString("base64url"));
+  });
+
+  it("sends again after an offline or 503 failure, but not after a delivered answer", async () => {
+    const { answerPushAction } = require("../../lib/notifications/mobile-actions");
+    const action = { v: 1 as const, approvalId: "apr_r", revision: 2, actionToken: TOKEN, diffLines: 3 };
+    const response = { actionIdentifier: "approve", notification: { request: { identifier: "n-retry", content: { data: { v: 1, notificationId: "n", handle: "alice", runtimeSlot: "primary", mobileAction: action } } } } };
+    const fetchImpl = jest.fn(async () => new Response("{}", { status: 503 }));
+    await answerPushAction(response, { fetchImpl, os: "ios" });
+    fetchImpl.mockImplementation(async () => new Response(JSON.stringify({ result: "applied" }), { status: 200 }));
+    await expect(answerPushAction(response, { fetchImpl, os: "ios" })).resolves.toBe("submitted");
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    await expect(answerPushAction(response, { fetchImpl, os: "ios" })).resolves.toBe("skipped");
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+});

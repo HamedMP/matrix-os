@@ -62,16 +62,27 @@ export function deviceProof(secretBase64Url: string, token: string, decision: Mo
   return toBase64Url(hmac(sha256, fromBase64Url(secretBase64Url), utf8ToBytes(message)));
 }
 
-export async function ensureDeviceSecret(): Promise<string> {
+// Bumped by every clear: a registration that started before sign-out never writes a secret back.
+let secretGeneration = 0;
+
+/** The secret, created when missing; null when sign-out cleared it since `generation` was read. */
+export async function ensureDeviceSecret(generation: number = secretGeneration): Promise<string | null> {
   const existing = await SecureStore.getItemAsync(DEVICE_SECRET_KEY);
+  if (generation !== secretGeneration) return null;
   if (existing && /^[A-Za-z0-9_-]{43}$/.test(existing)) return existing;
   const secret = toBase64Url(getRandomValues(new Uint8Array(32)));
   await SecureStore.setItemAsync(DEVICE_SECRET_KEY, secret);
+  if (generation !== secretGeneration) {
+    // Sign-out cleared it while this write was in flight: remove what this call wrote.
+    await SecureStore.deleteItemAsync(DEVICE_SECRET_KEY);
+    return null;
+  }
   return secret;
 }
 
 /** Sign-out wipes the secret (spec 2794 §6); the next sign-in registers a new one. */
 export async function clearDeviceSecret(): Promise<void> {
+  secretGeneration += 1;
   await SecureStore.deleteItemAsync(DEVICE_SECRET_KEY);
 }
 
@@ -92,13 +103,23 @@ export async function ensureMobileActionCategory(): Promise<void> {
  * Tells a computer what this phone can do and hands it the device secret.
  * Returns false when the computer has no mobile API yet (older bundle: plain pushes).
  */
-export async function registerMobileCapabilities(input: { gatewayUrl: string; clerkToken: string | (() => Promise<string | null>); fetchImpl?: typeof fetch }): Promise<boolean> {
+export async function registerMobileCapabilities(input: {
+  gatewayUrl: string;
+  clerkToken: string | (() => Promise<string | null>);
+  fetchImpl?: typeof fetch;
+  /** False once sign-out started or the screen left: nothing is created or sent after that. */
+  isCurrent?: () => boolean;
+}): Promise<boolean> {
+  const isCurrent = input.isCurrent ?? (() => true);
+  const generation = secretGeneration;
   const pushToken = await SecureStore.getItemAsync(PUSH_DELIVERY_TOKEN_KEY);
   if (!pushToken) return false;
-  const secret = await ensureDeviceSecret();
+  // The session first: a late call after sign-out must not create a secret that sign-out removed.
   const bearer = typeof input.clerkToken === "string" ? input.clerkToken : await input.clerkToken();
   const authorization = formatAuthorizationHeader(bearer ?? undefined);
-  if (!authorization) return false;
+  if (!authorization || !isCurrent()) return false;
+  const secret = await ensureDeviceSecret(generation);
+  if (!secret || !isCurrent()) return false;
   const url = gatewayPath(input.gatewayUrl, "/api/mobile/devices/capabilities");
   const timeout = createRequestTimeout(MOBILE_ACTION_TIMEOUT_MS);
   try {
@@ -208,6 +229,11 @@ function firstHandling(key: string): boolean {
   return true;
 }
 
+function releaseHandling(key: string): void {
+  const index = handledActions.indexOf(key);
+  if (index >= 0) handledActions.splice(index, 1);
+}
+
 interface ActionResponse {
   actionIdentifier: string;
   notification: { request: { identifier: string; content: { data: unknown } } };
@@ -235,6 +261,8 @@ export async function answerPushAction(
   const data = parsePushAction(response.notification.request.content.data);
   if (id === ACTION_IDS.open || !data) return "open";
   const outcome = await submitPushAction(data, id === ACTION_IDS.approve ? "approve" : "deny", { fetchImpl: options.fetchImpl });
+  // Not delivered (offline, 503): the same button may be pressed again. The gateway applies a token once.
+  if (outcome.result === "failed") releaseHandling(`${response.notification.request.identifier}:${id}`);
   options.onOutcome?.(outcome);
   const notice = outcomeNotice(outcome);
   if (notice) await postLocalNotice(notice);
