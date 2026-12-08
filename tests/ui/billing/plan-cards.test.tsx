@@ -56,8 +56,9 @@ describe("PlanCards", () => {
     const builder = screen.getByText("Builder").closest("button")!.textContent ?? "";
     expect(builder).toContain("24 GB · always on");
     expect(builder).not.toContain("32 GB");
-    // A plan the server named no shape for falls back to today's shapes, never the larger promise.
-    expect(screen.getByText("Max").closest("button")!.textContent).not.toContain("64 GB");
+    // A plan the server named no shape for falls back to today's shapes; Max is never offered.
+    expect(screen.getByText("Starter").closest("button")!.textContent).toContain("4 GB");
+    expect(screen.queryByText("Max")).toBeNull();
   });
 
   it("says the Free computer sleeps after the threshold the server reports", () => {

@@ -114,7 +114,9 @@ describe('Starter-only trial checkout', () => {
     expect((await app().request('/billing/status?trialOfferVersion=3')).status).toBe(400);
   });
   it.each(['matrix_builder', 'matrix_max'])('keeps the three-day trial on %s', async (plan) => {
-    expect((await checkout(app(), plan)).status).toBe(200);
+    // Max is sold only behind large-plan-sales (Hamed, 2026-12-08); the trial rules still apply when it is.
+    const largePlans = { configured: true, evaluate: vi.fn(async (flag: string) => flag === 'large-plan-sales'), onFlagChange: () => () => undefined, shutdown: async () => undefined };
+    expect((await checkout(app({}, largePlans as never), plan)).status).toBe(200);
     expect(stripe.createCheckoutSession).toHaveBeenCalledWith(expect.objectContaining({ trialPeriodDays: 3, paymentMethodMode: 'card_required' }));
   });
   it('supports a configured Starter duration without changing the other plans', async () => {
