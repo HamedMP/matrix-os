@@ -66,6 +66,13 @@ export function createMilestoneRuntimeRoutes(deps: MilestoneRouteDeps): Hono {
           ...(report.data.harness ? { harness: report.data.harness } : {}),
           ...(report.data.durationSeconds === undefined ? {} : { durationSeconds: report.data.durationSeconds }),
         });
+        // A retried report replays its saved answer; analytics already counted it once.
+        if (result.replayed) {
+          const replay: MilestoneReportResponse = {
+            milestone: report.data.milestone, firstTime: result.firstTime, activated: result.activated, count: result.count,
+          };
+          return c.json(replay);
+        }
         const props = {
           harness: report.data.harness ?? 'other', first_time: result.firstTime, count: result.count,
           ...(report.data.durationSeconds === undefined ? {} : { duration_seconds: report.data.durationSeconds }),
