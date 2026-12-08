@@ -713,3 +713,26 @@ describe("Web Mobile Inbox before the computer list answers (Codex run 4 P1-8)",
     expect(await screen.findByText("Approve 3 file changes")).toBeInTheDocument();
   });
 });
+
+describe("Web Mobile Inbox segments match M4.1 (Figma 3219:4018)", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("shows Needs you · N, Activity and Done, with the Needs you section oldest first", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(routes());
+    useMobileShellStore.setState({ tab: "inbox", selection: "all", filter: "all", openSession: null, openItem: null, classic: false });
+    renderSwitch();
+    await screen.findByText("Approve 3 file changes");
+    const segments = screen.getByRole("group", { name: "Inbox view" });
+    expect(within(segments).getAllByRole("button").map((b) => b.textContent)).toEqual(["Needs you · 1", "Activity", "Done"]);
+    expect(screen.getByRole("heading", { name: "Needs you · 1" })).toBeInTheDocument();
+    expect(screen.getByText("Oldest first")).toBeInTheDocument();
+    fireEvent.click(within(segments).getByRole("button", { name: "Activity" }));
+    expect(screen.getByText("Approve 3 file changes")).toBeInTheDocument();
+    fireEvent.click(within(segments).getByRole("button", { name: "Done" }));
+    expect(screen.queryByText("Approve 3 file changes")).toBeNull();
+    expect(screen.getByText("Nothing finished yet.")).toBeInTheDocument();
+  });
+});

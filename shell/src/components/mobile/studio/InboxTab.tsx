@@ -3,11 +3,13 @@ import {
   ageLabel,
   elsewhereMessage,
   inboxEmptyMessage,
+  inboxSegmentSections,
   needsYouCount,
   optionLabel,
   primaryAction,
   type ApprovalOption,
   type DecisionView,
+  type InboxSegment,
   type MergedInboxItem,
 } from "@matrix-os/contracts/mobile";
 
@@ -69,11 +71,11 @@ function InboxComputersPending({ loading, onRetry }: { loading: boolean; onRetry
 export function InboxTab({ data, decisions, now, onOpenSession }: { data: WebMobileData; decisions: ReturnType<typeof useWebDecide>; now: number; onOpenSession: (computerId: string, sessionRef: string) => void }) {
   const openItem = useMobileShellStore((state) => state.openItem);
   const openInboxItem = useMobileShellStore((state) => state.openInboxItem);
-  const [segment, setSegment] = useState<"needs_you" | "earlier">("needs_you");
+  const [segment, setSegment] = useState<InboxSegment>("needs_you");
   const { inbox } = data;
   const count = needsYouCount(inbox);
   const empty = inboxEmptyMessage(inbox);
-  const items = segment === "needs_you" ? inbox.needsYou : inbox.earlier;
+  const sections = inboxSegmentSections(inbox, segment, now);
   // After a decision the refresh may drop the row; keep it while Undo is possible.
   const open = openItem ? [...inbox.needsYou, ...inbox.earlier].find((item) => `${item.computerId}/${item.id}` === openItem) ?? decisions.decidedItem(openItem) : undefined;
 
@@ -88,23 +90,29 @@ export function InboxTab({ data, decisions, now, onOpenSession }: { data: WebMob
         <h1 className="text-[30px] font-semibold leading-[41px]">Inbox</h1>
         <p className="text-sm text-muted-foreground">{inboxSubtitle(count, data.computers.length)}</p>
       </header>
-      <div className="flex gap-2 px-4 pb-2">
-        <Pill selected={segment === "needs_you"} onClick={() => setSegment("needs_you")}>{count > 0 ? `Needs you · ${count}` : "Needs you"}</Pill>
-        <Pill selected={segment === "earlier"} onClick={() => setSegment("earlier")}>Earlier</Pill>
-      </div>
+      <InboxSegments segment={segment} count={count} onSegment={setSegment} />
       {inbox.unsupported.length > 0 ? <p className="mx-4 rounded-md bg-secondary px-3 py-2 text-sm">{`Update Matrix on ${inbox.unsupported.join(", ")} to see its agents here.`}</p> : null}
-      {items.length === 0 && segment === "needs_you" && empty ? <InboxEmpty empty={empty} onRetry={() => void data.refresh()} /> : null}
-      {items.map((item) => (
-        <WebInboxRow
-          key={`${item.computerId}/${item.id}`}
-          testId={`web-inbox-row-${item.computerId}/${item.id}`}
-          title={item.title}
-          detail={[item.actor.name, item.actor.harness, item.computerLabel].filter(Boolean).join(" · ")}
-          age={ageLabel(item.createdAt, now)}
-          actionLabel={primaryAction(item)}
-          outcome={outcome(decisions.viewOf(item))}
-          onAction={() => openInboxItem(`${item.computerId}/${item.id}`)}
-        />
+      {sections.length === 0 && segment === "needs_you" && empty ? <InboxEmpty empty={empty} onRetry={() => void data.refresh()} /> : null}
+      {sections.length === 0 && segment !== "needs_you" ? <p className="px-4 py-6 text-sm text-muted-foreground">{segment === "done" ? "Nothing finished yet." : "No activity yet."}</p> : null}
+      {sections.map((section) => (
+        <section key={section.title} aria-label={section.title}>
+          <div className="flex items-center justify-between px-4 pb-1 pt-4">
+            <h2 className="text-xs font-medium text-muted-foreground">{section.title}</h2>
+            {section.trailing ? <span className="text-xs font-medium">{section.trailing}</span> : null}
+          </div>
+          {section.items.map((item) => (
+            <WebInboxRow
+              key={`${item.computerId}/${item.id}`}
+              testId={`web-inbox-row-${item.computerId}/${item.id}`}
+              title={item.title}
+              detail={[item.actor.name, item.actor.harness, item.computerLabel].filter(Boolean).join(" · ")}
+              age={ageLabel(item.createdAt, now)}
+              actionLabel={primaryAction(item)}
+              outcome={outcome(decisions.viewOf(item))}
+              onAction={() => openInboxItem(`${item.computerId}/${item.id}`)}
+            />
+          ))}
+        </section>
       ))}
     </div>
   );
@@ -183,10 +191,26 @@ function WebApprovalCard({ item, busy, offline, now, onDecide }: { item: MergedI
   );
 }
 
-function Pill({ selected, onClick, children }: { selected: boolean; onClick: () => void; children: React.ReactNode }) {
+/** M/Segmented control (M4.1): Needs you · N, Activity, Done. */
+function InboxSegments({ segment, count, onSegment }: { segment: InboxSegment; count: number; onSegment: (segment: InboxSegment) => void }) {
+  const options: { id: InboxSegment; label: string }[] = [
+    { id: "needs_you", label: count > 0 ? `Needs you · ${count}` : "Needs you" },
+    { id: "activity", label: "Activity" },
+    { id: "done", label: "Done" },
+  ];
   return (
-    <button type="button" aria-pressed={selected} onClick={onClick} className={`min-h-9 rounded-full border px-4 text-sm ${selected ? "border-foreground bg-foreground text-background" : "border-border"}`}>
-      {children}
-    </button>
+    <div role="group" aria-label="Inbox view" className="mx-4 mb-1 flex rounded-[10px] bg-secondary p-0.5">
+      {options.map((option) => (
+        <button
+          key={option.id}
+          type="button"
+          aria-pressed={segment === option.id}
+          onClick={() => onSegment(option.id)}
+          className={`min-h-9 flex-1 rounded-[8px] text-sm ${segment === option.id ? "bg-background font-medium shadow-sm" : "text-muted-foreground"}`}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
   );
 }

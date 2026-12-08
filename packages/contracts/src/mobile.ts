@@ -11,6 +11,7 @@ import { computerDisplayName } from "./mobile-rows.js";
 export * from "./mobile-rows.js";
 export * from "./mobile-pairing.js";
 export * from "./mobile-rabbits-view.js";
+export * from "./mobile-inbox-segments.js";
 
 const BASE64URL_32_BYTES = /^[A-Za-z0-9_-]{43}$/;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
