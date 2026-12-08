@@ -20,6 +20,7 @@ function payloadKey(env: NodeJS.ProcessEnv, secret: string): Buffer {
 /** Spec 2795 C2. Unconfigured: the owner routes answer 503 `misconfigured`; no webhook, no worker. */
 export function createConfiguredTelegramRuntime(deps: {
   db: PlatformDB; env: NodeJS.ProcessEnv; gate: MessagingFeatureGate; publicOrigin: string; resolveOwner(c: Context): Promise<string | null>;
+  approvalLink?: Parameters<typeof createTelegramService>[0]['approvalLink'];
 }) {
   const config = readTelegramConfig(deps.env);
   const secret = deps.env.PLATFORM_JWT_SECRET ?? '';
@@ -30,7 +31,7 @@ export function createConfiguredTelegramRuntime(deps: {
   const repository = createTelegramRepository(deps.db, payloadKey(deps.env, secret));
   const agent = createWhatsAppAgentClient(createPrimaryAgentTargetResolver({ db: deps.db, env: deps.env, secret, publicUrl: deps.publicOrigin }), fetch, 'telegram');
   const service = createTelegramService({ config, repository, agent, api: createTelegramBotApi(config.botToken), publicUrl: deps.publicOrigin,
-    enabled: () => deps.gate.isEnabled('messaging_telegram_rabbit', 'platform:telegram') });
+    enabled: () => deps.gate.isEnabled('messaging_telegram_rabbit', 'platform:telegram'), ...(deps.approvalLink ? { approvalLink: deps.approvalLink } : {}) });
   const routes = new Hono().route('/', service.webhook())
     .route('/', createTelegramLinkRoutes({ resolveOwner: deps.resolveOwner, gate: deps.gate, publicOrigin: deps.publicOrigin,
       telegram: { repository, botUsername: config.botUsername } }));
