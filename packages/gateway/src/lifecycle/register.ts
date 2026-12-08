@@ -10,10 +10,14 @@ import { createCapacityRoutes, type SessionCapacitySource } from "../system/capa
 import { BudgetRepository, createBudgetRoutes } from "../ai-accounts/budgets.js";
 import { SwitchEventRepository, createAccountSwitcher, createSwitchRoutes, type AccountSwitchPort } from "../ai-accounts/switch-events.js";
 import type { StudioV2ModuleContext, StudioV2Port } from "../server/studio-v2-startup.js";
+import type { LifecycleFlag } from "@matrix-os/contracts/lifecycle";
+import { lifecycleFlagOn, type FlagReader } from "./gate.js";
 
 /** WS-4 calls this at the next turn boundary after a limit (spec 2792 LC-19, decision D20). */
 export const ACCOUNT_SWITCH_PORT: StudioV2Port<AccountSwitchPort> = { id: "ws15.account-switch" };
 /** WS-4 provides session counts and idle sessions for the computer-full dialog (spec 2792 LC-24). */
+/** WS-2 provides it (decision D25); same id and shape as its token. */
+export const FEATURE_GATE_PORT: StudioV2Port<{ isEnabled(flag: string): Promise<boolean> }> = { id: "public-api.featureGate" };
 export const SESSION_CAPACITY_PORT: StudioV2Port<SessionCapacitySource> = { id: "ws4.session-capacity" };
 
 /**
@@ -26,6 +30,8 @@ export function registerStudioLifecycleRoutes(app: Hono, options: UsageSummaryRo
   homeMirrorStatus?: () => { state: string };
   /** The owner's Postgres (account pool tables); absent means the pool answers 503. */
   ownerDb?: Kysely<any>;
+  /** WS-2's feature gate (D25), read at request time; absent means the MATRIX_FLAGS stub. */
+  flagOn?: FlagReader;
   /** WS-4's session source, read lazily per request. */
   sessionCapacity?: () => SessionCapacitySource | null;
   /** Provider V3 accounts, for the pool's "Add an account" list. */
@@ -38,6 +44,7 @@ export function registerStudioLifecycleRoutes(app: Hono, options: UsageSummaryRo
     getOwnerId: options.getOwnerId,
     sources: options.homeMirrorStatus ? [homeMirrorReadinessSource(options.homeMirrorStatus)] : [],
     ...(options.env ? { env: options.env } : {}),
+    ...(options.flagOn ? { flagOn: options.flagOn } : {}),
   }));
   const poolRepository = options.ownerDb ? new AccountPoolRepository(options.ownerDb) : null;
   const poolReady = poolRepository
@@ -53,6 +60,7 @@ export function registerStudioLifecycleRoutes(app: Hono, options: UsageSummaryRo
     getOwnerId: options.getOwnerId,
     ...(options.providerAccounts ? { candidates: async (harness) => poolCandidatesFromAccounts(await options.providerAccounts!(), harness) } : {}),
     ...(options.env ? { env: options.env } : {}),
+    ...(options.flagOn ? { flagOn: options.flagOn } : {}),
   }));
   const budgetRepository = options.ownerDb ? new BudgetRepository(options.ownerDb) : null;
   const budgetsReady = budgetRepository
@@ -67,11 +75,13 @@ export function registerStudioLifecycleRoutes(app: Hono, options: UsageSummaryRo
     runtimeOwnerId: options.runtimeOwnerId,
     getOwnerId: options.getOwnerId,
     ...(options.env ? { env: options.env } : {}),
+    ...(options.flagOn ? { flagOn: options.flagOn } : {}),
   }));
   app.route("/", createCapacityRoutes({
     runtimeOwnerId: options.runtimeOwnerId, getOwnerId: options.getOwnerId,
     ...(options.sessionCapacity ? { sessions: options.sessionCapacity } : {}),
     ...(options.env ? { env: options.env } : {}),
+    ...(options.flagOn ? { flagOn: options.flagOn } : {}),
   }));
   const switchEvents = options.ownerDb ? new SwitchEventRepository(options.ownerDb) : null;
   const switchesReady = switchEvents
@@ -83,8 +93,12 @@ export function registerStudioLifecycleRoutes(app: Hono, options: UsageSummaryRo
   app.route("/", createSwitchRoutes({
     events: () => switchesReady, runtimeOwnerId: options.runtimeOwnerId, getOwnerId: options.getOwnerId,
     ...(options.env ? { env: options.env } : {}),
+    ...(options.flagOn ? { flagOn: options.flagOn } : {}),
   }));
-  const switcher = createAccountSwitcher({ homePath: options.homePath, pool: () => poolReady, events: () => switchesReady, env: options.env ?? process.env });
+  const switcher = createAccountSwitcher({
+    homePath: options.homePath, pool: () => poolReady, events: () => switchesReady, env: options.env ?? process.env,
+    ...(options.flagOn ? { flagOn: options.flagOn } : {}),
+  });
   const sweep = setInterval(() => {
     void switchesReady.then((events) => events?.sweep(new Date())).catch((error: unknown) => {
       console.warn("[ai-accounts] switch event sweep failed", error instanceof Error ? error.name : typeof error);
@@ -106,7 +120,14 @@ export function registerStudioLifecycleRoutes(app: Hono, options: UsageSummaryRo
  */
 export async function startLifecycleStudio(ctx: StudioV2ModuleContext): Promise<StudioV2ModuleHandle> {
   const getOwnerId = (c: Context) => ctx.optionalPrincipal(c)?.userId ?? null;
+  const env = ctx.env as NodeJS.ProcessEnv;
+  // Read lazily per request: the port may be provided by a module that starts later.
+  const flagOn: FlagReader = async (flag) => {
+    const gate = ctx.ports.get(FEATURE_GATE_PORT);
+    return gate ? gate.isEnabled(flag) : lifecycleFlagOn(undefined, env, flag as LifecycleFlag);
+  };
   const registered = registerStudioLifecycleRoutes(ctx.app, {
+    flagOn,
     homePath: ctx.homePath,
     runtimeOwnerId: ctx.ownerId,
     getOwnerId,

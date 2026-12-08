@@ -2,6 +2,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { sql, type Kysely } from "kysely";
 import { z } from "zod/v4";
+import { lifecycleFlagOn, type FlagReader } from "../lifecycle/gate.js";
 import {
   BudgetsSchema,
   BudgetsUpdateSchema,
@@ -11,7 +12,6 @@ import {
   type Budgets,
   type BudgetsUpdate,
 } from "@matrix-os/contracts/ai-accounts";
-import { lifecycleFlagEnabled } from "@matrix-os/contracts/lifecycle";
 
 /**
  * Budgets (spec 2792 LC-20): caps in the owner's Postgres with one revision
@@ -102,6 +102,8 @@ export function createBudgetRoutes(options: {
   getOwnerId(c: Context): string | null;
   /** Called once per threshold per period (WS-2 event `budget.threshold`). */
   onThreshold?: (event: { scope: string; scopeId: string; period: string; threshold: 80 | 100 }) => void;
+  /** WS-2 feature gate (D25); falls back to MATRIX_FLAGS when absent. */
+  flagOn?: FlagReader;
   env?: NodeJS.ProcessEnv;
   now?: () => Date;
 }) {
@@ -109,7 +111,7 @@ export function createBudgetRoutes(options: {
   const routes = new Hono();
   routes.use("/api/ai/budgets", async (c, next) => {
     c.header("Cache-Control", "no-store");
-    if (!lifecycleFlagEnabled("studio_v2_lifecycle", (options.env ?? process.env).MATRIX_FLAGS)) return c.json({ error: "unavailable" }, 503);
+    if (!await lifecycleFlagOn(options.flagOn, options.env, "studio_v2_lifecycle")) return c.json({ error: "unavailable" }, 503);
     const owner = options.getOwnerId(c);
     if (!owner) return c.json({ error: "unauthorized" }, 401);
     if (!options.runtimeOwnerId) return c.json({ error: "unavailable" }, 503);

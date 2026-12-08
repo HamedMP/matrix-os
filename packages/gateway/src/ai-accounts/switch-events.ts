@@ -10,8 +10,8 @@ import {
   type AccountSwitchEvent,
   type HarnessLimitSignal,
 } from "@matrix-os/contracts/ai-accounts";
-import { lifecycleFlagEnabled } from "@matrix-os/contracts/lifecycle";
 import type { AccountPoolRepository } from "./repository.js";
+import { lifecycleFlagOn, type FlagReader } from "../lifecycle/gate.js";
 import { resolveHarnessAccountEnv } from "./profile-dirs.js";
 
 /**
@@ -107,6 +107,7 @@ export function createAccountSwitcher(deps: {
   pool: () => Promise<AccountPoolRepository | null>;
   events: () => Promise<SwitchEventRepository | null>;
   env: NodeJS.ProcessEnv;
+  flagOn?: FlagReader;
   now?: () => Date;
   unavailable?: () => ReadonlySet<string>;
 }): AccountSwitchPort {
@@ -119,7 +120,7 @@ export function createAccountSwitcher(deps: {
       const current = await pool.get(signal.harness);
       const decision = decideSwitch({
         pool: current, signal,
-        autoSwitchEnabled: lifecycleFlagEnabled("account_pool_autoswitch", deps.env.MATRIX_FLAGS),
+        autoSwitchEnabled: await lifecycleFlagOn(deps.flagOn, deps.env, "account_pool_autoswitch"),
         ...(deps.unavailable ? { unavailable: deps.unavailable() } : {}),
       });
       return events.record({
@@ -146,6 +147,8 @@ export function createSwitchRoutes(options: {
   events: () => Promise<SwitchEventRepository | null>;
   runtimeOwnerId?: string;
   getOwnerId(c: Context): string | null;
+  /** WS-2 feature gate (D25); falls back to MATRIX_FLAGS when absent. */
+  flagOn?: FlagReader;
   env?: NodeJS.ProcessEnv;
   now?: () => Date;
 }) {
@@ -153,7 +156,7 @@ export function createSwitchRoutes(options: {
   const routes = new Hono();
   routes.use("/api/ai/accounts/switches*", async (c, next) => {
     c.header("Cache-Control", "no-store");
-    if (!lifecycleFlagEnabled("studio_v2_lifecycle", (options.env ?? process.env).MATRIX_FLAGS)) return c.json({ error: "unavailable" }, 503);
+    if (!await lifecycleFlagOn(options.flagOn, options.env, "studio_v2_lifecycle")) return c.json({ error: "unavailable" }, 503);
     const owner = options.getOwnerId(c);
     if (!owner) return c.json({ error: "unauthorized" }, 401);
     if (!options.runtimeOwnerId || owner !== options.runtimeOwnerId) return c.json({ error: "forbidden" }, 403);

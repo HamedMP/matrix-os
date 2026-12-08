@@ -35,6 +35,14 @@ describe("GET /api/system/capacity", () => {
     expect(SystemCapacitySchema.parse(await (await app().request("/api/system/capacity")).json()).source).toBe("host");
   });
 
+  it("reads the flag through WS-2's feature gate when provided (D25), and fails closed when it throws", async () => {
+    await writeFile(join(cgroup, "memory.current"), "1000");
+    await writeFile(join(cgroup, "memory.max"), "max");
+    expect((await app({ env: { MATRIX_FLAGS: "all" }, flagOn: async () => false }).request("/api/system/capacity")).status).toBe(503);
+    expect((await app({ env: {}, flagOn: async (flag) => flag === "studio_v2_lifecycle" }).request("/api/system/capacity")).status).toBe(200);
+    expect((await app({ env: { MATRIX_FLAGS: "all" }, flagOn: async () => { throw new Error("gate down"); } }).request("/api/system/capacity")).status).toBe(503);
+  });
+
   it("includes WS-4 sessions when provided, and is owner only", async () => {
     const res = await app({ sessions: () => ({ read: async () => ({ sessions: 7, idleSessions: [{ ref: "t1", label: "dev server", idleSince: "2026-12-08T02:00:00.000Z" }] }) }) }).request("/api/system/capacity");
     expect(await res.json()).toMatchObject({ sessions: 7, idleSessions: [{ label: "dev server" }] });
