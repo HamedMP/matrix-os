@@ -2,6 +2,7 @@
 
 import { useAuth } from "@clerk/nextjs";
 import {
+  MATRIX_BILLING_DEFAULT_PLAN_HEADER,
   MatrixBillingActiveCheckoutSchema,
   MatrixBillingPublicEntitlementSchema,
   MatrixBillingTrialOfferSchema,
@@ -430,7 +431,7 @@ function readRemoteBillingStatus(
   const promise = fetch(statusPath, {
     method: "GET",
     credentials: "include",
-    headers: { accept: "application/json" },
+    headers: { accept: "application/json", [MATRIX_BILLING_DEFAULT_PLAN_HEADER]: "1" },
     cache: "no-store",
     signal: controller.signal,
   })

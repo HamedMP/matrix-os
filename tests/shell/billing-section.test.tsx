@@ -604,7 +604,11 @@ describe("BillingSection", () => {
     render(<ScopedBillingProbe />);
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledWith(
       "/billing/status?runtimeSlot=studio&trialOfferVersion=2",
-      expect.objectContaining({ method: "GET", credentials: "include" }),
+      expect.objectContaining({
+        method: "GET",
+        credentials: "include",
+        headers: expect.objectContaining({ "x-matrix-billing-default-plan": "1" }),
+      }),
     ));
   });
 
