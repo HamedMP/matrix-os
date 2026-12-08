@@ -12,8 +12,8 @@ import { webWs5ChatClient, webWs5Request } from "./web-ws5-chat-client";
 export function WebMessageActions({ chatId, messageId, onOpenChat }: { chatId: string; messageId: string; onOpenChat(chatId: string): void }) {
   const [flagSource] = useState(() => getShellFeatureFlagSource());
   const enabled = useStudioV2Chat(flagSource);
-  const branching = useChatBranching({ client: enabled ? webWs5ChatClient() : null, chatId });
-  if (!enabled || !messageId.startsWith("msg_") || !chatId.startsWith("chat_")) return null;
+  const branching = useChatBranching({ client: enabled === true ? webWs5ChatClient() : null, chatId });
+  if (enabled !== true || !messageId.startsWith("msg_") || !chatId.startsWith("chat_")) return null;
   return (
     <div className="mt-1 opacity-0 transition-opacity duration-150 group-hover/ws5msg:opacity-100 focus-within:opacity-100 motion-reduce:transition-none">
       <MessageActionBar
