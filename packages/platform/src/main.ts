@@ -326,6 +326,7 @@ export function createApp(deps: {
   /** Spec 2707: owned machine enrollment, machine and owner routes. */
   ownedMachineRoutes?: Hono;
   growthFlags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
+  growthLegacyPromotion?: import('./ai-funded-policy-routes.js').AiFundedPromotionalGrantConfig;
   env?: NodeJS.ProcessEnv;
 }) {
   const { db, docker, orchestrator, matrixProvisioner } = deps;
@@ -740,7 +741,8 @@ export function createApp(deps: {
     app.route('/api/operator/ai/funded', deps.internalFundedAiOperatorRoutes);
   }
   registerFreeTierOperatorRoutes(app, { db, platformSecret, config: deps.freeTier?.config });
-  registerGrowthRoutes(app, { db, env: appEnv, resolveUserId: resolveJourneyUser, capture: capturePlatformEvent, flags: deps.growthFlags });
+  registerGrowthRoutes(app, { db, env: appEnv, resolveUserId: resolveJourneyUser, capture: capturePlatformEvent,
+    flags: deps.growthFlags, legacyPromotion: deps.growthLegacyPromotion });
 
   registerSiteRoutesIfConfigured(app, { db, platformSecret, storage: deps.sitesObjectStore,
     edgeSecret: appEnv.SITES_EDGE_SECRET, edgePreviousSecret: appEnv.SITES_EDGE_SECRET_PREVIOUS,

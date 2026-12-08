@@ -37,7 +37,9 @@ export async function listCampaigns(db: PlatformDB): Promise<Campaign[]> {
 }
 
 /** Creates a campaign once; an existing id is left untouched and returned. */
-export async function createCampaign(db: PlatformDB, input: CampaignCreate & { updatedBy: string; at: Date }): Promise<Campaign> {
+export async function createCampaign(db: PlatformDB, input: CampaignCreate & {
+  updatedBy: string; at: Date; creditExpiresAt?: string;
+}): Promise<Campaign> {
   const at = input.at.toISOString();
   return db.transaction(async (trx) => {
     await lockCampaignFundingPolicy(trx);
@@ -45,6 +47,7 @@ export async function createCampaign(db: PlatformDB, input: CampaignCreate & { u
       campaign_id: input.campaignId, audience: input.audience, amount_microusd: input.amountMicrousd,
       budget_microusd: input.budgetMicrousd, max_claims: input.maxClaims, valid_from: input.validFrom ?? at,
       valid_until: input.validUntil ?? null, credit_ttl_days: input.creditTtlDays ?? null,
+      credit_expires_at: input.creditExpiresAt ?? null,
       updated_by: input.updatedBy, created_at: at, updated_at: at,
     }).onConflict((oc) => oc.column('campaign_id').doNothing()).execute();
     const stored = await trx.executor.selectFrom('ai_funded_promotion_campaigns').selectAll()

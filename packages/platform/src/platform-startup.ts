@@ -331,6 +331,7 @@ type CreatePlatformApp = (deps: {
   ownerPlanSync?: Pick<import('./owner-plan-identity.js').OwnerPlanSync, 'schedule'>;
   ownedMachineRoutes?: Hono;
   growthFlags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
+  growthLegacyPromotion?: import('./ai-funded-policy-routes.js').AiFundedPromotionalGrantConfig;
   env?: NodeJS.ProcessEnv;
 }) => PlatformApp;
 
@@ -1423,6 +1424,7 @@ async function startPlatformServerWithCleanup(
     ownerPlanSync: ownerTelemetry.planSync,
     ownedMachineRoutes: ownedMachines?.routes,
     growthFlags: serverFlags,
+    growthLegacyPromotion: fundedAiConfig.enabled ? fundedAiConfig.promotionalGrant : undefined,
     env: appEnv,
   });
   const growthWorkers = registerGrowthWorkers({

@@ -4,7 +4,8 @@ import { z } from "zod/v4";
  * Promotion campaigns and the free AI policy (spec 2793 R-CR-1..4, ENG-275).
  * Money is integer micro-USD. Every patch carries the revision it was based on.
  */
-export const CAMPAIGN_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+// Includes ids issued by the legacy environment-configured promotions.
+export const CAMPAIGN_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,79}$/;
 export const CampaignIdSchema = z.string().regex(CAMPAIGN_ID_PATTERN);
 const MicrousdSchema = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 
@@ -14,7 +15,7 @@ export const CampaignStateSchema = z.enum(["active", "paused", "ended"]);
 export const CampaignSchema = z.strictObject({
   campaignId: CampaignIdSchema,
   audience: CampaignAudienceSchema,
-  amountMicrousd: z.number().int().min(1).max(1_000_000_000),
+  amountMicrousd: MicrousdSchema.min(1),
   budgetMicrousd: MicrousdSchema,
   maxClaims: z.number().int().min(0).max(10_000_000),
   claimedCount: z.number().int().min(0),
