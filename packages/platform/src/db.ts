@@ -1765,7 +1765,7 @@ export async function listActivePlatformUsersByNormalizedHandle(
   return rows.map(mapPlatformUser);
 }
 
-export { getOnboardingFirstRun, upsertOnboardingFirstRun, insertOnboardingFirstRunIfAbsent, listRunningMachinesMissingFirstRun, getLatestJourneyEvent, appendJourneyEvent } from './database/onboarding.js';
+export { getOnboardingFirstRun, upsertOnboardingFirstRun, insertOnboardingFirstRunIfAbsent, listRunningMachinesMissingFirstRun, getLatestJourneyEvent, appendJourneyEvent, appendJourneyTransition } from './database/onboarding.js';
 export {
   ensureGuardianState, getGuardianState, recordGuardianMilestone, setGuardianMuted, reserveGuardianMessage,
   insertGuardianIncident, listGuardianIncidentsAfter, listActiveGuardianUsers, getActivePreVpsMessage,
