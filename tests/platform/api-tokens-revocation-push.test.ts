@@ -1,12 +1,40 @@
 import { describe, expect, it, vi } from "vitest";
+import { Hono } from "hono";
 import { createRevocationPush } from "../../packages/platform/src/api-tokens/revocation-push.js";
-import { buildPlatformVerificationToken } from "../../packages/platform/src/platform-token.js";
+import { buildOwnedMachineVerificationToken, buildPlatformVerificationToken } from "../../packages/platform/src/platform-token.js";
+import { createRevocationRoutes, REVOCATION_PATH } from "../../packages/gateway/src/public-api/revocation.js";
 
 function computer(handle: string, publicIPv4: string) {
   return { handle, publicIPv4, substrate: "vps" as const, status: "running" };
 }
 
 describe("revocation push", () => {
+  it("delivers to the owned gateway with its current machine epoch", async () => {
+    const platformSecret = "p".repeat(32);
+    const owned = {
+      handle: "alice", publicIPv4: null, substrate: "owned" as const, status: "running",
+      machineId: "owner-computer", runtimeSlot: "owned-computer", runtimeTokenEpoch: 3,
+    };
+    const bearer = buildOwnedMachineVerificationToken(owned, platformSecret, 3);
+    const onRevoked = vi.fn();
+    const gateway = new Hono().route(REVOCATION_PATH, createRevocationRoutes({ machineToken: () => bearer, onRevoked }));
+    const fetchImpl = vi.fn<typeof fetch>(async (url, init) => gateway.fetch(new Request(url, init)));
+    const push = createRevocationPush({
+      platformSecret, fetchImpl, computersOf: async () => [owned], sleep: async () => undefined,
+      substrates: { resolveUpstream: (_machine, { path }) => ({ kind: "upstream", upstream: {
+        url: `https://owned.example${path}`, hostHeader: "owned.example",
+      } }) },
+    });
+
+    expect(await push("user_a", "tok_bbbbbbbbbbbbbbbbbbbb")).toEqual({ pushed: 1, missed: 0 });
+    expect(onRevoked).toHaveBeenCalledWith(["tok_bbbbbbbbbbbbbbbbbbbb"]);
+    for (const [, init] of fetchImpl.mock.calls) {
+      const authorization = new Headers(init?.headers).get("authorization");
+      expect(authorization).toBe(`Bearer ${bearer}`);
+      expect(authorization).not.toBe(`Bearer ${buildPlatformVerificationToken(owned.handle, platformSecret)}`);
+    }
+  });
+
   it("tells every computer with its own machine token and a timeout", async () => {
     const fetch = vi.fn(async () => new Response("{}", { status: 200 }));
     const push = createRevocationPush({ platformSecret: "p".repeat(32), fetchImpl: fetch as never, sleep: async () => undefined,
