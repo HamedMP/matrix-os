@@ -205,6 +205,7 @@ describe("Rabbit profile work fields", () => {
     render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
     const slack = await screen.findByLabelText("Slack");
     expect(screen.getByText("Own computer")).toBeTruthy();
+    expect(screen.getByText("Work setup complete")).toBeTruthy();
     expect(screen.queryByRole("switch")).toBeNull();
     expect(screen.queryByText("Employee")).toBeNull();
     fireEvent.change(slack, { target: { value: "pixel" } });
@@ -215,13 +216,35 @@ describe("Rabbit profile work fields", () => {
     fireEvent.change(screen.getByLabelText("Role"), { target: { value: "" } });
     await act(async () => { await vi.advanceTimersByTimeAsync(PROFILE_SAVE_DEBOUNCE_MS + 10); });
     expect(view.update).toHaveBeenCalledExactlyOnceWith("bot_0123456789abcdef", { baseRevision: 3, role: null, workIdentity: null });
+    expect(screen.queryByText("Work setup complete")).toBeNull();
   });
 
-  it("reports a shared computer when an older profile has a dedicated marker without a computer ID", async () => {
+  const ownComputer = { computerId: "matrix-pixel", label: "Pixel’s computer", kind: "matrix", dedicated: true } as const;
+  it.each([
+    { scenario: "the role is missing", role: null, employee: false },
+    { scenario: "the work identity is missing", workIdentity: null, employee: false },
+    { scenario: "the assigned computer is shared", home: { ...ownComputer, dedicated: false }, employee: true },
+    { scenario: "the dedicated marker has no computer ID", home: { ...ownComputer, computerId: null }, employee: true },
+  ])("leaves work setup incomplete when $scenario", async ({ scenario: _scenario, ...fields }) => {
     const view = client(async () => ({ ok: true, profile: profile(4) }));
-    view.profile = async () => profile(3, { home: { computerId: null, label: "Main", kind: "matrix", dedicated: true } });
+    vi.mocked(view.profile).mockResolvedValue(profile(3, {
+      home: ownComputer, role: "Support lead", workIdentity: { email: "pixel@example.com" }, ...fields,
+    }));
     render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
-    expect(await screen.findByText("Shared computer")).toBeTruthy();
+    const work = within(await screen.findByRole("region", { name: "Work" }));
+    expect(work.queryByText("Work setup complete")).toBeNull();
+    expect(work.getByText(fields.home ? "Shared computer" : "Own computer")).toBeTruthy();
+  });
+
+  it("marks an existing work setup with email complete when the producer confirms it", async () => {
+    const view = client(async () => ({ ok: true, profile: profile(4) }));
+    vi.mocked(view.profile).mockResolvedValue(profile(3, {
+      home: ownComputer, role: "Support lead", workIdentity: { email: "pixel@example.com" }, employee: true,
+    }));
+    render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    const work = within(await screen.findByRole("region", { name: "Work" }));
+    expect(work.getByText("Work setup complete")).toBeTruthy();
+    expect(screen.queryByText("Employee")).toBeNull();
   });
 });
 

@@ -164,6 +164,9 @@ function SaveNotice({ state }: { state: ProfileState }) {
 }
 
 function FullProfile({ profile, state, client, rabbitId }: { profile: RabbitProfile; state: ProfileState; client: RabbitsClient; rabbitId: string }) {
+  const hasOwnComputer = profile.home.dedicated && profile.home.computerId !== null;
+  // Older gateways could mark a rabbit as eligible while it still shared a computer.
+  const workSetupComplete = profile.employee && hasOwnComputer;
   return (
     <div className="matrix-rabbit-profile-columns">
       <div>
@@ -182,7 +185,8 @@ function FullProfile({ profile, state, client, rabbitId }: { profile: RabbitProf
       <div>
         {profile.isMatrixRabbit ? null : (
           <RabbitWorkSection work={state.work}>
-            <p className="matrix-rabbit-caption">{profile.home.dedicated && profile.home.computerId ? "Own computer" : "Shared computer"}</p>
+            <p className="matrix-rabbit-caption">{hasOwnComputer ? "Own computer" : "Shared computer"}</p>
+            {workSetupComplete ? <p className="matrix-rabbit-caption" role="status">Work setup complete</p> : null}
           </RabbitWorkSection>
         )}
         <section className="matrix-rabbit-section" aria-labelledby="rabbit-skills">
