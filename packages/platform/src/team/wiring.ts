@@ -33,6 +33,8 @@ import { FleetQuotesAndBatches } from "../fde-fleet/quotes-batches.js";
 import { FleetTemplates } from "../fde-fleet/templates.js";
 import { OrganizationPayers, type OrganizationPayerBilling } from "../fde-fleet/payer.js";
 import { createPayerRoutes } from "../fde-fleet/payer-routes.js";
+import { FdeHandovers, type HandoverIntegrations, type HandoverMachines } from "../fde-fleet/handover.js";
+import { createHandoverRoutes, type StepUpResolver } from "../fde-fleet/handover-routes.js";
 import type { TeamMemberProfile } from "./roster-read.js";
 
 export const INVITE_SWEEP_INTERVAL_MS = 10 * 60_000;
@@ -47,6 +49,7 @@ export interface TeamOrgComposition {
   groups: TeamGroups | null;
   join: TeamJoin | null;
   appAccess: TeamAppAccess | null;
+  handovers: FdeHandovers | null;
   shutdown(): Promise<void>;
 }
 
@@ -72,6 +75,10 @@ export async function createTeamOrg(options: {
   joinUpstream?: JoinUpstream;
   /** WS-15 `billing.setOrganizationPayer`; until it is wired, payer requests wait and approval answers 503. */
   payerBilling?: OrganizationPayerBilling;
+  /** Fresh sign-in (≤ 10 min) for handover; absent means every handover is refused. */
+  resolveStepUp?: StepUpResolver;
+  handoverIntegrations?: HandoverIntegrations;
+  handoverMachines?: HandoverMachines;
   startTimers?: boolean;
   now?: () => Date;
 }): Promise<TeamOrgComposition> {
@@ -84,6 +91,7 @@ export async function createTeamOrg(options: {
   };
   let engagements: FdeEngagements | null = null;
   let orders: FleetQuotesAndBatches | null = null;
+  let handovers: FdeHandovers | null = null;
   routes.route("/", createTeamRosterRoutes({
     gate,
     resolveActor: options.resolveActor,
@@ -120,6 +128,19 @@ export async function createTeamOrg(options: {
         .flatMap(([actorId, profile]) => (profile.displayName ? [[actorId, profile.displayName] as const] : []))) } : {}),
     });
     routes.route("/", createPayerRoutes({ gate, resolveActor: options.resolveActor, db: fleetDb, payers, projection: access.projection }));
+    handovers = new FdeHandovers({
+      db: fleetDb,
+      ...(options.handoverIntegrations ? { integrations: options.handoverIntegrations } : {}),
+      ...(options.handoverMachines ? { machines: options.handoverMachines } : {}),
+      ...(options.now ? { now: options.now } : {}),
+      ...(resolveProfiles ? { resolveNames: async (actorIds: readonly string[]) => new Map([...(await resolveProfiles(actorIds)).entries()]
+        .flatMap(([actorId, profile]) => (profile.displayName ? [[actorId, profile.displayName] as const] : []))) } : {}),
+    });
+    routes.route("/", createHandoverRoutes({
+      gate, resolveActor: options.resolveActor, db: fleetDb, handovers, projection: access.projection,
+      ...(options.resolveStepUp ? { resolveStepUp: options.resolveStepUp } : {}),
+      ...(options.now ? { now: options.now } : {}),
+    }));
     routes.route("/", createShareLinkRoutes({ gate, resolveActor: options.resolveActor, db: options.db }));
     const now = options.now ?? (() => new Date());
     groups = new TeamGroups(options.db, now);
@@ -169,7 +190,10 @@ export async function createTeamOrg(options: {
     const requests = appAccess;
     sweepTimer = setInterval(() => {
       if (sweeping) return;
-      sweeping = Promise.all([sweeper.expireDue(), joiner.retryAwaitingUpstream(), requests.expireDue(), orders?.expireQuotes() ?? Promise.resolve(0)])
+      sweeping = Promise.all([
+        sweeper.expireDue(), joiner.retryAwaitingUpstream(), requests.expireDue(), orders?.expireQuotes() ?? Promise.resolve(0),
+        handovers?.resumeStalled() ?? Promise.resolve(0), handovers?.endExpiredReadonly() ?? Promise.resolve(0),
+      ])
         .catch((error: unknown) => console.warn("[team] invite expiry sweep failed", error instanceof Error ? error.name : "UnknownError"))
         .finally(() => { sweeping = undefined; });
     }, INVITE_SWEEP_INTERVAL_MS);
@@ -184,6 +208,7 @@ export async function createTeamOrg(options: {
     groups,
     join,
     appAccess,
+    handovers,
     async shutdown() {
       if (sweepTimer) clearInterval(sweepTimer);
       sweepTimer = undefined;
