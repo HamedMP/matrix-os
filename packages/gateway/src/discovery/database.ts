@@ -3,6 +3,7 @@ import { migrateDiscoveryCoreV1 } from "./migrations/v1-core.js";
 import { migrateDiscoveryInterviewsV2 } from "./migrations/v2-interviews.js";
 import { migrateDiscoverySessionsV3 } from "./migrations/v3-sessions.js";
 import { migrateDiscoveryReminderClaimsV4 } from "./migrations/v4-reminder-claims.js";
+import { migrateDiscoveryCohortReleaseV5 } from "./migrations/v5-cohort-release.js";
 
 type Timestamp = ColumnType<Date, Date | string, Date | string>;
 type Json<T> = ColumnType<T, string, string>;
@@ -185,6 +186,7 @@ export const DISCOVERY_MIGRATIONS: readonly DiscoveryMigration[] = [
   { version: 2, up: migrateDiscoveryInterviewsV2 },
   { version: 3, up: migrateDiscoverySessionsV3 },
   { version: 4, up: migrateDiscoveryReminderClaimsV4 },
+  { version: 5, up: migrateDiscoveryCohortReleaseV5 },
 ];
 
 /**

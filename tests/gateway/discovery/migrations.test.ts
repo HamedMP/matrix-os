@@ -15,6 +15,14 @@ describe("discovery migrations (owner Postgres)", () => {
     expect(rows.map((row) => row.version)).toEqual(DISCOVERY_MIGRATIONS.map((m) => m.version));
   });
 
+  it("adds release fields to a database which already recorded the session migration", async () => {
+    await runDiscoveryMigrations(handle.db, DISCOVERY_MIGRATIONS.filter(({ version }) => version <= 3));
+    await expect(sql`SELECT released_at FROM discovery_interview_sessions`.execute(handle.db)).rejects.toThrow();
+    expect(await runDiscoveryMigrations(handle.db)).toContain(5);
+    await expect(sql`SELECT released_at, released_attribution FROM discovery_interview_sessions`.execute(handle.db)).resolves.toMatchObject({ rows: [] });
+    await expect(sql`SELECT show_name, keep_audio FROM discovery_consents`.execute(handle.db)).resolves.toMatchObject({ rows: [] });
+  });
+
   it("rolls a failing version back without recording it", async () => {
     const failing = [{ version: 1, up: async (trx: any) => { await sql`CREATE TABLE discovery_half (id int)`.execute(trx); throw new Error("boom"); } }];
     await expect(runDiscoveryMigrations(handle.db, failing)).rejects.toThrow("boom");

@@ -21,20 +21,15 @@ export async function migrateDiscoverySessionsV3(trx: DiscoveryTrx): Promise<voi
       last_active_at TIMESTAMPTZ,
       ended_at TIMESTAMPTZ,
       shared_at TIMESTAMPTZ,
-      released_at TIMESTAMPTZ,
-      released_attribution TEXT CHECK (char_length(released_attribution) BETWEEN 1 AND 160),
       resume_expires_at TIMESTAMPTZ,
       created_at TIMESTAMPTZ NOT NULL,
       updated_at TIMESTAMPTZ NOT NULL,
-      CHECK ((state = 'shared') = (shared_at IS NOT NULL)),
-      CHECK ((released_at IS NULL) = (released_attribution IS NULL)),
-      CHECK (released_at IS NULL OR state = 'shared')
+      CHECK ((state = 'shared') = (shared_at IS NOT NULL))
     )
   `).execute(trx);
   // One live session per invitation; deleted sessions do not block starting over.
   await sql`CREATE UNIQUE INDEX idx_discovery_sessions_live ON discovery_interview_sessions(invitation_id) WHERE state <> 'deleted'`.execute(trx);
   await sql`CREATE INDEX idx_discovery_sessions_interview ON discovery_interview_sessions(interview_id, state, id)`.execute(trx);
-  await sql`CREATE INDEX idx_discovery_sessions_pending_release ON discovery_interview_sessions(interview_id, show_name, id) WHERE state = 'shared' AND released_at IS NULL`.execute(trx);
 
   await sql.raw(`
     CREATE TABLE discovery_transcript_segments (
@@ -55,15 +50,11 @@ export async function migrateDiscoverySessionsV3(trx: DiscoveryTrx): Promise<voi
       programme_id TEXT NOT NULL REFERENCES discovery_programmes(id) ON DELETE CASCADE,
       participant_id TEXT NOT NULL REFERENCES discovery_participants(id) ON DELETE CASCADE,
       subject TEXT NOT NULL CHECK (subject ~ '^[a-z]{2,5}_[a-z2-7]{26}$'),
-      decision TEXT NOT NULL CHECK (decision IN ('agreed', 'declined', 'withdrawn', 'shared')),
+      decision TEXT NOT NULL CHECK (decision IN ('agreed', 'declined', 'withdrawn')),
       policy_version TEXT NOT NULL CHECK (char_length(policy_version) BETWEEN 1 AND 32),
       text_sha256 TEXT NOT NULL CHECK (text_sha256 ~ '^[a-f0-9]{64}$'),
       channel TEXT NOT NULL CHECK (channel IN ('matrix', 'public_link', 'email')),
-      at TIMESTAMPTZ NOT NULL,
-      show_name BOOLEAN,
-      keep_audio BOOLEAN,
-      CHECK ((decision = 'shared') = (show_name IS NOT NULL)),
-      CHECK ((decision = 'shared') = (keep_audio IS NOT NULL))
+      at TIMESTAMPTZ NOT NULL
     )
   `).execute(trx);
   await sql`CREATE INDEX idx_discovery_consents_participant ON discovery_consents(participant_id, at)`.execute(trx);
