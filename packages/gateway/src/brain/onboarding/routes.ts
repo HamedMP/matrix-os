@@ -107,7 +107,8 @@ export function createBrainOnboardingRoutes(runtime: () => BrainOnboardingRuntim
     const session = await service().latest(owner(c));
     if (!session) throw new BrainError("not_found");
     if (!BRAIN_ONBOARDING_NOTES_FROM.includes(session.stage)) throw new BrainOnboardingConflict(session);
-    const notes = await writePersonNotes(runtime().vault, session.noted);
+    const people = await service().confirmedPeople(owner(c), session);
+    const notes = await writePersonNotes(runtime().vault, people);
     return c.json({ people: notes.created, notesFailed: notes.failed, notesPending: notes.failed > 0 });
   });
   app.post("/onboarding/complete", bodyLimit({ maxSize: 1024, onError: tooLarge }), async (c) => {

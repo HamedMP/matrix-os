@@ -241,6 +241,13 @@ export const BRAIN_MIGRATIONS: readonly BrainMigration[] = [
     },
   },
   {
+    id: "0011_confirmed_people",
+    async up(trx) {
+      // Older sessions have no trustworthy snapshot of what the owner reviewed.
+      await sql`ALTER TABLE brain_onboarding_sessions ADD COLUMN IF NOT EXISTS confirmed_people jsonb`.execute(trx);
+    },
+  },
+  {
     id: "0011_personal_source_jobs",
     async up(trx) {
       await sql`ALTER TABLE brain_items ADD COLUMN source_doc jsonb`.execute(trx);

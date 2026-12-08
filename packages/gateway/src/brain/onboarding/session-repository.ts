@@ -12,6 +12,7 @@ import type { FreeOnboardingAllowance } from "../ports.js";
 import type { BrainAnswerPort } from "../ask/service.js";
 import { extractNoted, nextQuestion, NOTED_BY_LOCAL_RULES, type BrainNotedBy } from "./noted-extractor.js";
 
+const EDITABLE_STAGES: readonly BrainOnboardingStage[] = ["hello", "life", "sources", "analysing", "learned"];
 const SESSION_TTL_MS = 14 * 24 * 60 * 60_000;
 const TRANSCRIPT_MAX = 40;
 const MODEL_TURN_TIMEOUT_MS = 15_000;
@@ -117,7 +118,7 @@ export class BrainOnboardingService {
    */
   private async write(
     ownerId: string, sessionId: string, baseRevision: number,
-    patch: { stage?: BrainOnboardingStage; noted?: BrainNotedChip[]; transcript?: unknown[]; status?: "completed"; notedBy?: BrainNotedBy },
+    patch: { stage?: BrainOnboardingStage; noted?: BrainNotedChip[]; transcript?: unknown[]; status?: "completed"; notedBy?: BrainNotedBy; snapshotPeople?: boolean },
     db: Kysely<BrainDatabase> = this.db, fromStages?: readonly BrainOnboardingStage[],
   ): Promise<BrainOnboardingState> {
     if (fromStages && fromStages.length === 0) throw new BrainOnboardingConflict(await this.get(ownerId));
@@ -128,6 +129,7 @@ export class BrainOnboardingService {
         ...(patch.notedBy ? { noted_by: JSON.stringify(patch.notedBy) } : {}),
         ...(patch.transcript ? { transcript: JSON.stringify(patch.transcript) } : {}),
         ...(patch.status ? { status: patch.status } : {}),
+        ...(patch.snapshotPeople ? { confirmed_people: sql`jsonb_path_query_array(noted, '$[*] ? (@.kind == "person")')` } : {}),
         revision: sql`revision + 1`,
       })
       // Expiry is enforced in the write itself, so a tab left open past the limit cannot save or finish.
@@ -150,21 +152,25 @@ export class BrainOnboardingService {
    * lets the caller commit this move together with the confirmations it stands for.
    */
   async confirmLearned(ownerId: string, sessionId: string, baseRevision: number, db: Kysely<BrainDatabase> = this.db): Promise<BrainOnboardingState> {
-    const session = await this.write(ownerId, sessionId, baseRevision, { stage: "suggestions" }, db, ["learned"]);
+    const session = await this.write(ownerId, sessionId, baseRevision, { stage: "suggestions", snapshotPeople: true }, db, ["learned"]);
     this.analytics("brain_onboarding_stage", { stage: "suggestions", noted: session.noted.length });
     return session;
   }
 
-  private async active(ownerId: string): Promise<BrainOnboardingState> {
-    const state = await this.get(ownerId);
-    if (!state) throw new BrainError("not_found");
-    return state;
+  async confirmedPeople(ownerId: string, session: BrainOnboardingState): Promise<BrainNotedChip[]> {
+    const row = await this.db.selectFrom("brain_onboarding_sessions").select("confirmed_people")
+      .where("owner_id", "=", ownerId).where("id", "=", session.id).where("revision", "=", session.revision).executeTakeFirst();
+    if (!row?.confirmed_people) throw new BrainOnboardingConflict(await this.latest(ownerId));
+    return z.array(BrainNotedChipSchema).parse(row.confirmed_people);
   }
 
   /** One typed or transcribed turn: Noted chips from it, then Matrix's next question. */
   async answerTurn(ownerId: string, sessionId: string, baseRevision: number, text: string): Promise<BrainOnboardingState> {
-    const state = await this.active(ownerId);
-    if (state.id !== sessionId || state.revision !== baseRevision) throw new BrainOnboardingConflict(state);
+    const state = await this.latest(ownerId);
+    if (!state) throw new BrainError("not_found");
+    if (state.id !== sessionId || state.revision !== baseRevision || !EDITABLE_STAGES.includes(state.stage)) {
+      throw new BrainOnboardingConflict(state);
+    }
     // Admitted before the model is called: a concurrent turn for this session answers 409 here.
     if (!this.admitTurn(sessionId)) throw new BrainOnboardingConflict(state);
     const admittedAt = this.turns.get(sessionId);
@@ -196,7 +202,7 @@ export class BrainOnboardingService {
       const at = this.now().toISOString();
       const transcript = [...state.transcript, { role: "person", text, at }, { role: "matrix", text: nextQuestion(noted), at }].slice(-TRANSCRIPT_MAX);
       // `notedBy` is what made this turn's chips (the model route, or the rules on this computer).
-      return await this.write(ownerId, sessionId, baseRevision, { noted, transcript, notedBy: by, ...(state.stage === "hello" ? { stage: "life" as const } : {}) });
+      return await this.write(ownerId, sessionId, baseRevision, { noted, transcript, notedBy: by, ...(state.stage === "hello" ? { stage: "life" as const } : {}) }, this.db, EDITABLE_STAGES);
     } finally {
       // Only this turn's own slot: a slot re-claimed after going stale belongs to a newer turn.
       if (this.turns.get(sessionId) === admittedAt) this.turns.delete(sessionId);
@@ -204,7 +210,7 @@ export class BrainOnboardingService {
   }
 
   async updateNoted(ownerId: string, sessionId: string, baseRevision: number, noted: BrainNotedChip[]): Promise<BrainOnboardingState> {
-    return this.write(ownerId, sessionId, baseRevision, { noted });
+    return this.write(ownerId, sessionId, baseRevision, { noted }, this.db, EDITABLE_STAGES);
   }
 
   /**
