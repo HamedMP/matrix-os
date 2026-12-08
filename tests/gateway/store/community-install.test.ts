@@ -20,6 +20,11 @@ import { fileDelete, trashEmpty, trashList } from "../../../packages/gateway/src
 import { registerAppRuntimeRoutes } from "../../../packages/gateway/src/server/app-runtime-routes.js";
 import { isTrustedFirstPartyApp, readAppCapabilityAccess } from "../../../packages/gateway/src/app-capabilities/policy.js";
 
+vi.mock("node:fs/promises", async importOriginal => {
+  const fs = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...fs, rename: vi.fn(fs.rename) };
+});
+
 const { privateKey, publicKey } = generateKeyPairSync("ed25519");
 const PEM = publicKey.export({ type: "spki", format: "pem" }).toString();
 const LISTING_ID = "abc123:garden";
@@ -357,7 +362,7 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     expect(await readdir(homePath)).not.toContain("apps");
   });
 
-  it("updates ask before granting a service skipped at install, treat added files as edits, and roll back on failure (Greptile #4109)", async () => {
+  it("updates ask before granting a service skipped at install and treat added files as edits (Greptile #4109)", async () => {
     let live = signed(GOOD);
     const app = build(() => live);
     expect((await install(app, ["gmail"])).state).toBe("installed");
@@ -366,12 +371,6 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     const [update] = (await (await app.request("/api/store/updates")).json()).items;
     expect(update.newAccess).toEqual(["gmail.send_email"]);
     expect((await post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: false })).status).toBe(423);
-    // A broken capability policy makes the grant write fail after the old app moved aside: it comes back.
-    await writeFile(join(homePath, "system/app-capabilities.json"), "{ not json");
-    const failed = await post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: true });
-    expect(failed.status).toBe(503);
-    expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>Garden</html>");
-    await writeFile(join(homePath, "system/app-capabilities.json"), JSON.stringify({ apps: {} }));
     // An added file is an edit; the update is refused.
     await writeFile(join(homePath, "apps/garden/notes.txt"), "mine");
     expect((await (await app.request("/api/store/updates")).json()).items[0].edited).toBe(true);
@@ -380,6 +379,51 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
 
   const gardenGrant = async () => (JSON.parse(await readFile(join(homePath, "system/app-capabilities.json"), "utf8")) as { apps: Record<string, unknown> }).apps.garden;
   const setGardenGrant = (services: Record<string, string[]>) => writeFile(join(homePath, "system/app-capabilities.json"), JSON.stringify({ apps: { garden: { services } } }));
+
+  it("restores the previous files, grant and install record when the final update write fails", async () => {
+    let live = signed(GOOD);
+    const app = build(() => live);
+    expect((await install(app, ["gmail"])).state).toBe("installed");
+    const target = join(homePath, "apps/garden");
+    const record = join(homePath, "data/store-installs/garden.json");
+    const trackedFiles = ["matrix.json", "index.html", "dist/index.html"];
+    const previousFiles = await Promise.all(trackedFiles.map(path => readFile(join(target, path))));
+    const previousRecord = await readFile(record, "utf8");
+    const previousGrant = await gardenGrant();
+
+    live = signed({ ...GOOD, "index.html": "<html>v2</html>", "dist/index.html": "<html>built v2</html>" },
+      { version: "1.1.0" }, privateKey, "55555555-2222-4333-8444-555555555555");
+    const renameMock = vi.mocked(rename);
+    const realRename = renameMock.getMockImplementation()!;
+    const failPublish = vi.fn(async () => ({
+      oldAppMoved: !(await readdir(join(homePath, "apps"))).includes("garden"),
+      version: JSON.parse(await readFile(record, "utf8")).version,
+      grant: await gardenGrant(),
+    }));
+    let atFailure: Awaited<ReturnType<typeof failPublish>> | undefined;
+    renameMock.mockImplementation(async (source, destination) => {
+      if (destination !== target || !String(source).startsWith(join(homePath, "data/store-staging/installs/update-garden-"))) {
+        return realRename(source, destination);
+      }
+      atFailure = await failPublish();
+      throw Object.assign(new Error("Injected final update rename failure"), { code: "EIO" });
+    });
+    try {
+      const response = await post(app, "/api/store/installed/garden/update", {
+        type: "update", allowNewAccess: true, newAccess: ["gmail.send_email"],
+      });
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({ error: "unavailable" });
+      expect(failPublish).toHaveBeenCalledOnce();
+      expect(atFailure).toEqual({
+        oldAppMoved: true, version: "1.1.0",
+        grant: { services: { google_calendar: ["list_events"], gmail: ["send_email"] } },
+      });
+      expect(await Promise.all(trackedFiles.map(path => readFile(join(target, path))))).toEqual(previousFiles);
+      expect(await gardenGrant()).toEqual(previousGrant);
+      expect(await readFile(record, "utf8")).toBe(previousRecord);
+    } finally { renameMock.mockImplementation(realRename); }
+  });
 
   it("an update never restores access the owner revoked: it asks, and grants only the access the owner was shown (Codex P0)", async () => {
     let live = signed(GOOD);
