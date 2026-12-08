@@ -177,6 +177,9 @@ export function TerminalPane({
   const terminalCursorStyle = useTerminalSettings((s) => s.account?.cursorStyle ?? s.cursorStyle);
   const terminalSmoothScroll = useTerminalSettings((s) => s.smoothScroll);
   const cursorBlink = useTerminalSettings((s) => s.account?.cursorBlink ?? s.cursorBlink);
+  const accountLineHeight = useTerminalSettings((s) => s.account?.lineHeight);
+  const accountScrollback = useTerminalSettings((s) => s.account?.scrollback);
+  const accountOptionAsMeta = useTerminalSettings((s) => s.account?.optionAsMeta);
   const terminalSurfaceTheme = buildXtermTheme(theme, terminalThemeId, accountXtermTheme);
   const terminalSurfaceBackground = terminalSurfaceTheme.background;
   // Visual-viewport state drives keyboard-aware re-fitting on mobile: when the
@@ -1729,12 +1732,18 @@ export function TerminalPane({
           smoothScrollDuration: terminalSmoothScroll ? 125 : 0,
           ligatures: terminalLigatures,
           fit: !Boolean(sessionIdRef.current && isCanonicalShellSessionId(sessionIdRef.current)),
+          ...(accountLineHeight !== undefined ? { lineHeight: accountLineHeight } : {}),
+          ...(accountScrollback !== undefined ? { scrollback: accountScrollback } : {}),
+          ...(accountOptionAsMeta !== undefined ? { macOptionIsMeta: accountOptionAsMeta } : {}),
         },
       );
       softGridLayoutRef.current?.();
       viewportMeasureRef.current?.();
     }
   }, [
+    accountLineHeight,
+    accountOptionAsMeta,
+    accountScrollback,
     accountXtermTheme,
     cursorBlink,
     terminalCursorStyle,

@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactE
 import type { TerminalAppearancePatch } from "@matrix-os/contracts/terminal-appearance";
 import { BUILTIN_TERMINAL_THEMES, resolveTerminalTheme, xtermTheme } from "@matrix-os/terminal-themes";
 import {
+  FontCursorBehavior,
   selectThemePatch,
   TerminalThemeGallery,
   ThemeSourceGroup,
@@ -66,6 +67,9 @@ export function TerminalAccountAppearanceSync(): null {
       ligatures: state.appearance.font.ligatures,
       cursorStyle: state.appearance.cursor.style,
       cursorBlink: state.appearance.cursor.blink,
+      lineHeight: state.appearance.font.lineHeight,
+      scrollback: state.appearance.scrollbackLines,
+      optionAsMeta: state.appearance.optionAsMeta,
     });
   }, [state, mode, setAccount]);
 
@@ -148,6 +152,7 @@ export function TerminalThemeFooterControl({ fallback }: { fallback: ReactNode }
               if (theme) controller.update(selectThemePatch(state.appearance, theme));
             }}
           />
+          <FontCursorBehavior appearance={state.appearance} onChange={controller.update} />
         </div>
       ) : null}
     </div>
