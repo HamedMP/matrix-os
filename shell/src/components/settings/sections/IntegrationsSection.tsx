@@ -23,9 +23,12 @@ import { ShellExternalMcpApprovalsSection } from "@/components/ShellExternalMcpA
 const GATEWAY = getGatewayUrl();
 
 // react-doctor-disable-next-line react-doctor/prefer-useReducer -- the available/connected lists, load/error flags, and the many independent per-action progress flags (connecting, disconnecting, checkingStatus, renaming, etc.) are distinct UI concerns, not a single cohesive state machine; a reducer would not simplify them.
-export function IntegrationsSection({ active = true, onOpenGithubDisconnectTerminal }: {
+export function IntegrationsSection({ active = true, onOpenGithubDisconnectTerminal, preselectService = null, onPreselectShown }: {
   active?: boolean;
   onOpenGithubDisconnectTerminal?: (sessionId: string) => void;
+  /** D29: the service an app sent the owner here for (settings://integrations?connect=…). */
+  preselectService?: string | null;
+  onPreselectShown?: (service: string) => void;
 } = {}) {
   const [available, setAvailable] = useState<IntegrationCatalogItem[]>([]);
   const [connected, setConnected] = useState<ConnectedService[]>([]);
@@ -474,6 +477,7 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
 
               {!loading ? <ConnectedIntegrationAccounts {...{ connected, available, renamingId, renameDraft, savingRename, checkingStatus, confirmDisconnect, disconnecting, setRenameDraft, setRenamingId, setConfirmDisconnect, handleRename, handleCheckStatus, handleDisconnect }} /> : null}
               <IntegrationMarketplace services={services} connectedIds={connectedIds} connectingId={connecting}
+                preselectId={preselectService} {...(onPreselectShown ? { onPreselectShown } : {})}
                 rowPresentation={service => service.id === GITHUB_DEVELOPER_SERVICE_ID ? developer : undefined}
                 onConnect={id => { if (id === "gmail") gmailChoice.request(method => void handleConnect(id, undefined, method)); else if (id !== GITHUB_DEVELOPER_SERVICE_ID) void handleConnect(id); }} />
               {!loading ? <CustomMcpServersPanel connectedApps={connected} appNames={Object.fromEntries(available.map(service => [service.id, service.name]))} /> : null}

@@ -57,9 +57,12 @@ export interface IntegrationsSettingsSectionProps {
   // Test-only hook: override the connect poll backoff schedule.
   pollIntervals?: number[];
   active?: boolean;
+  /** D29: the service an app sent the owner here for (settings://integrations?connect=…). */
+  preselectService?: string | null;
+  onPreselectShown?: (service: string) => void;
 }
 
-export function IntegrationsSettingsSection({ pollIntervals, active = true }: IntegrationsSettingsSectionProps = {}) {
+export function IntegrationsSettingsSection({ pollIntervals, active = true, preselectService = null, onPreselectShown }: IntegrationsSettingsSectionProps = {}) {
   const api = useConnection((s) => s.api);
   const loadGmailOptions = useCallback(() => fetchGmailConnectionOptions(api), [api]);
   const gmailChoice = useGmailConnectionChoice(loadGmailOptions);
@@ -286,6 +289,7 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true }: In
 
     return (
       <IntegrationMarketplace services={entries} connectedIds={connectedIds} connectingId={connectingService}
+        preselectId={preselectService} {...(onPreselectShown ? { onPreselectShown } : {})}
         onConnect={id => { if (id !== GITHUB_DEVELOPER_SERVICE_ID) requestConnect(id); }}
         renderService={service => {
           const isDeveloper = service.id === GITHUB_DEVELOPER_SERVICE_ID;
