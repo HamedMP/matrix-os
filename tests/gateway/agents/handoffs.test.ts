@@ -1,6 +1,8 @@
 import { Hono } from "hono";
+import { sql } from "kysely";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HandoffResponseSchema } from "@matrix-os/contracts/agents-orchestration";
+import { createHandoffsService } from "../../../packages/gateway/src/agents/handoffs-service.js";
 import { createAgentOrchestrationServices, type AgentOrchestrationServices } from "../../../packages/gateway/src/agents/services.js";
 import { createAgentsRouteContext } from "../../../packages/gateway/src/agents/routes/context.js";
 import { createAgentsHandoffRoutes } from "../../../packages/gateway/src/agents/routes/handoffs.js";
@@ -115,6 +117,43 @@ describe("handoffs (ORC-2)", () => {
     expect(sent).toHaveLength(1);
     const items = (await services.inbox.list(OWNER, { filter: "all", limit: 10 })).items;
     expect(items).toMatchObject([{ source: "handoff", preview: request.note }]);
+    const events = await fixture.db.selectFrom("agent_events").select("seq").where("type", "=", "handoff").execute();
+    expect(events).toHaveLength(1);
+  });
+
+  it("recovers the accepted delivery when the terminal receipt writes failed", async () => {
+    await spawn("fix-ci");
+    const to = await spawn("ux-pass");
+    const request = { toNodeId: to.id, note: "Continue with the verified results", clientRequestId: "failed-delivery-receipt" };
+    const from = { workspaceId: "w1", tabId: "t-fix-ci" };
+    await sql`CREATE FUNCTION refuse_handoff_delivery() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'delivery receipt write failed'; END $$`.execute(fixture.db);
+    await sql`CREATE TRIGGER refuse_handoff_delivery BEFORE UPDATE OF delivered ON agent_handoffs
+      FOR EACH ROW EXECUTE FUNCTION refuse_handoff_delivery()`.execute(fixture.db);
+    await expect(services.handoffs.handoff(OWNER, from, request)).rejects.toThrow("delivery receipt write failed");
+    expect(sent).toHaveLength(1);
+    const pending = await fixture.db.selectFrom("agent_handoffs").select(["id", "delivered"]).executeTakeFirstOrThrow();
+    expect(pending.delivered).toBeNull();
+    expect((await services.inbox.list(OWNER, { filter: "all", limit: 10 })).items).toHaveLength(0);
+
+    await sql`DROP TRIGGER refuse_handoff_delivery ON agent_handoffs`.execute(fixture.db);
+    const coldService = createHandoffsService({
+      db: fixture.db, inbox: services.inbox, nodes: services.nodes, spawn: services.spawn, computerId: "main",
+    });
+    // A new service only has the durable claim. It cannot infer an outcome or send again.
+    await expect(coldService.handoff(OWNER, from, request)).resolves.toMatchObject(pending);
+    expect(sent).toHaveLength(1);
+
+    const outcomes = await Promise.all([
+      services.handoffs.handoff(OWNER, from, { ...request, note: "Retry text" }),
+      services.handoffs.handoff(OWNER, from, request),
+    ]);
+    expect(outcomes[0]).toMatchObject({ id: pending.id, delivered: true });
+    expect(outcomes[1]).toEqual(outcomes[0]);
+    await expect(coldService.handoff(OWNER, from, request)).resolves.toEqual(outcomes[0]);
+    expect(sent).toHaveLength(1);
+    const items = (await services.inbox.list(OWNER, { filter: "all", limit: 10 })).items;
+    expect(items).toMatchObject([{ source: "handoff", sourceRef: pending.id, preview: request.note }]);
     const events = await fixture.db.selectFrom("agent_events").select("seq").where("type", "=", "handoff").execute();
     expect(events).toHaveLength(1);
   });

@@ -10,6 +10,8 @@ import type { SpawnService, TabRef } from "./spawn-service.js";
 
 type Row = Selectable<AgentHandoffsTable>;
 
+const MAX_UNRECORDED_DELIVERIES = 1_024;
+
 export interface HandoffsService {
   /** ORC-2: the agent in `fromTab` hands its work to `toNodeId`. Idempotent on clientRequestId. */
   handoff(ownerId: string, fromTab: TabRef, input: { toNodeId: string; note: string; clientRequestId: string }): Promise<Handoff>;
@@ -34,9 +36,36 @@ export function createHandoffsService(options: {
 }): HandoffsService {
   const { db } = options;
   const now = options.now ?? (() => new Date());
+  // Keep the terminal outcome through transient receipt write failures. After process loss
+  // or eviction, the durable claim still prevents a resend and the outcome stays pending.
+  const unrecordedDeliveries = new Map<string, boolean>();
+
+  function rememberDelivery(id: string, delivered: boolean): void {
+    unrecordedDeliveries.delete(id);
+    unrecordedDeliveries.set(id, delivered);
+    if (unrecordedDeliveries.size > MAX_UNRECORDED_DELIVERIES) {
+      const oldest = unrecordedDeliveries.keys().next();
+      if (!oldest.done) unrecordedDeliveries.delete(oldest.value);
+    }
+  }
+
+  async function recordDelivery(row: Row, delivered: boolean): Promise<Row> {
+    return await db.updateTable("agent_handoffs").set({ delivered })
+      .where("owner_id", "=", row.owner_id).where("id", "=", row.id).where("delivered", "is", null)
+      .returningAll().executeTakeFirst() ?? await db.selectFrom("agent_handoffs").selectAll()
+      .where("owner_id", "=", row.owner_id).where("id", "=", row.id).where("delivered", "is not", null)
+      .executeTakeFirstOrThrow();
+  }
 
   async function acknowledge(row: Row): Promise<Handoff> {
-    if (row.delivered === null || row.receipt_preview === null) return fromRow(row);
+    if (row.delivered === null) {
+      const knownDelivery = unrecordedDeliveries.get(row.id);
+      if (knownDelivery === undefined) return fromRow(row);
+      rememberDelivery(row.id, knownDelivery);
+      row = await recordDelivery(row, knownDelivery);
+    }
+    unrecordedDeliveries.delete(row.id);
+    if (row.receipt_preview === null) return fromRow(row);
     const preview = row.delivered ? row.receipt_preview : `Not delivered: ${row.to_name} is not running`;
     const fresh = await db.transaction().execute(async (trx) => {
       const claimed = await trx.updateTable("agent_handoffs").set({ receipt_preview: null })
@@ -73,7 +102,7 @@ export function createHandoffsService(options: {
         id, owner_id: ownerId, client_request_id: input.clientRequestId, from_node_id: from.id, from_name: from.name.slice(0, 64),
         to_node_id: to.id, to_name: to.name.slice(0, 64), computer_id: options.computerId, delivered: null,
         receipt_preview: input.note.slice(0, 180), created_at: at,
-      }).onConflict((conflict) => conflict.columns(["owner_id", "client_request_id"]).doNothing()).returning("id").executeTakeFirst();
+      }).onConflict((conflict) => conflict.columns(["owner_id", "client_request_id"]).doNothing()).returningAll().executeTakeFirst();
       if (!claimed) return acknowledge(await receipt.executeTakeFirstOrThrow());
 
       let delivered = false;
@@ -84,12 +113,10 @@ export function createHandoffsService(options: {
         if (!(error instanceof AgentsError)) console.warn("[agents] handoff delivery failed:", error instanceof Error ? error.name : "unknown_error");
       }
       // Save delivery ahead of the inbox acknowledgement, which can be retried independently.
-      const recordDelivery = async () => await db.updateTable("agent_handoffs").set({ delivered })
-        .where("owner_id", "=", ownerId).where("id", "=", id).where("delivered", "is", null)
-        .returningAll().executeTakeFirst() ?? await receipt.executeTakeFirstOrThrow();
-      const row = await recordDelivery().catch((error: unknown) => {
+      const row = await recordDelivery(claimed, delivered).catch((error: unknown) => {
+        rememberDelivery(claimed.id, delivered);
         console.warn("[agents] retrying handoff delivery receipt:", error instanceof Error ? error.name : "unknown_error");
-        return recordDelivery();
+        return recordDelivery(claimed, delivered);
       });
       return acknowledge(row);
     },
