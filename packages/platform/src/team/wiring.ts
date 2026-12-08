@@ -131,6 +131,7 @@ export async function createTeamOrg(options: {
       db: options.db,
       now,
       isCurrentMember: (input) => access.projection.isCurrentMember(input),
+      ...(organizations ? { reconcileOrganization: async (organizationId: string) => { await organizations.projection.reconcile(organizationId); } } : {}),
       ...(resolveProfiles ? { resolveNames: async (actorIds: readonly string[]) => new Map([...(await resolveProfiles(actorIds)).entries()]
         .flatMap(([actorId, profile]) => (profile.displayName ? [[actorId, profile.displayName] as const] : []))) } : {}),
     });
