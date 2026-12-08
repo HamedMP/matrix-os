@@ -74,6 +74,21 @@ describe("ClaimHoldCard (81.2)", () => {
   });
 });
 
+describe("ClaimHoldCard connectivity", () => {
+  it("disables Claim as soon as the device goes offline and enables it again when back online", () => {
+    render(<ClaimHoldCard client={client()} hold={HOLD} claim={{ region: "eu-de" }} onClaimed={vi.fn()} now={() => NOW} />);
+    expect(screen.getByRole("button", { name: "Claim my computer" })).toBeEnabled();
+    const setOnline = (value: boolean) => {
+      Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => value });
+      act(() => { window.dispatchEvent(new Event(value ? "online" : "offline")); });
+    };
+    setOnline(false);
+    expect(screen.getByRole("button", { name: "Reconnect to claim" })).toBeDisabled();
+    setOnline(true);
+    expect(screen.getByRole("button", { name: "Claim my computer" })).toBeEnabled();
+  });
+});
+
 describe("ClaimHoldCard server clock", () => {
   it("counts down from the server's clock, so a device clock that runs ahead does not end the hold early", () => {
     const expiresAt = new Date(NOW + 10 * 60_000).toISOString();
