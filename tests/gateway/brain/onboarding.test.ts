@@ -257,3 +257,20 @@ describe("Suggestions only for installed apps (Greptile #4167)", () => {
     }
   });
 });
+
+describe("Session expiry is enforced in the write (Greptile #4167)", () => {
+  it("refuses to save or complete a session past its expiry, even without a read first", async () => {
+    const { createBrainHarness: make } = await import("./brain-test-support.js");
+    const h = await make({ answer: null });
+    try {
+      const started = BrainOnboardingStateSchema.parse((await (await h.request("/onboarding/start", { method: "POST" })).json()).session);
+      await h.db.updateTable("brain_onboarding_sessions").set({ expires_at: new Date(Date.now() - 60_000) }).where("id", "=", started.id).execute();
+      const res = await h.request("/onboarding/complete", { method: "POST", body: json({ sessionId: started.id, baseRevision: started.revision }) });
+      expect(res.status).toBe(409);
+      const row = await h.db.selectFrom("brain_onboarding_sessions").select("status").where("id", "=", started.id).executeTakeFirstOrThrow();
+      expect(row.status).not.toBe("completed");
+    } finally {
+      await h.close();
+    }
+  });
+});

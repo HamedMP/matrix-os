@@ -33,6 +33,15 @@ describe("Brain graph", () => {
     expect(people.nodes.map((node) => node.path)).toEqual(["People/Sara Kim.md"]);
   });
 
+  it("links to every note sharing a name, like backlinks, so none looks orphaned", async () => {
+    await put("Work/Plan.md", "# Plan");
+    await put("Home/Plan.md", "# Plan");
+    await put("Inbox/Index.md", "# Index\nsee [[Plan]]");
+    const result = await graph("?orphans=false");
+    expect(result.nodes.map((node) => node.path).sort()).toEqual(["Home/Plan.md", "Inbox/Index.md", "Work/Plan.md"]);
+    expect(result.edges).toHaveLength(2);
+  });
+
   it("limits depth around a focus note and validates the query", async () => {
     await put("A.md", "[[B]]");
     await put("B.md", "[[C]]");
