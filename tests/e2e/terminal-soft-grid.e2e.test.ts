@@ -206,7 +206,7 @@ describe("real terminal renderer soft-grid resizing", () => {
 
   it.each([
     { surface: "web", zoom: 1 }, { surface: "web", zoom: 0.75 }, { surface: "electron", zoom: 1 },
-  ].filter((entry) => !nativeElectron || entry.surface === "electron"))("wires native history polling and drag in $surface at $zoom", async ({ surface, zoom }) => {
+  ].filter((entry) => !nativeElectron || entry.surface === "electron"))("refreshes native history on wheel navigation and supports rail drag in $surface at $zoom", async ({ surface, zoom }) => {
     const page = await fixturePage({ viewport: { width: 1450, height: 1050 } });
     try {
       if (electron) await page.locator("#terminal-window").waitFor();
@@ -214,7 +214,9 @@ describe("real terminal renderer soft-grid resizing", () => {
       const rail = page.locator('[data-terminal-scrollbar="content"]');
       await expect.poll(() => rail.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
       const bottom = await rail.evaluate((element) => element.scrollTop);
-      await page.evaluate(() => (window as any).fixtureNativeWheel());
+      await page.evaluate(() => (window as unknown as { fixtureSetNativeScrollOffset: () => void }).fixtureSetNativeScrollOffset());
+      await page.locator("[data-terminal-viewport]").hover();
+      await page.mouse.wheel(0, -180);
       await expect.poll(() => rail.evaluate((element) => element.scrollTop)).toBeLessThan(bottom / 2);
       await rail.evaluate((element) => { element.scrollTop = 0; element.dispatchEvent(new Event("scroll")); });
       await expect.poll(() => page.evaluate(() => (window as any).fixtureScrollFrames.some((f: any) => f.type === "scroll-to" && f.line === 0))).toBe(true);

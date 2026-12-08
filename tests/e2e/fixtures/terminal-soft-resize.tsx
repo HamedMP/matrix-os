@@ -78,7 +78,7 @@ class FixtureSocket extends ValidatedTerminalFixtureSocket {
 }
 Object.defineProperty(window, "WebSocket", { value: FixtureSocket });
 Object.defineProperty(window, "fixtureScrollFrames", { value: scrollFrames });
-Object.defineProperty(window, "fixtureNativeWheel", { value: () => { nativeState = { above: 20, below: 80, rows: 36 }; } });
+Object.defineProperty(window, "fixtureSetNativeScrollOffset", { value: () => { nativeState = { above: 20, below: 80, rows: 36 }; } });
 Object.defineProperty(window, "fixtureProposals", { value: proposals });
 Object.defineProperty(window, "fixtureGrid", { value: canonicalSize });
 Object.defineProperty(window, "fixtureInputs", { value: inputs });
