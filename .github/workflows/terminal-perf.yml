@@ -6,6 +6,11 @@ name: Terminal Perf
 on:
   pull_request:
     paths:
+      - "distro/customer-vps/host-bin/matrix-sync-agent*"
+      - "distro/customer-vps/host-bin/matrix-terminal-runtime"
+      - "tests/deploy/customer-vps/matrix-update-engine-rollback.test.ts"
+      - "tests/deploy/customer-vps/terminal-downgrade-target.test.ts"
+      - "tests/deploy/customer-vps/helpers/**"
       - "desktop/src/renderer/src/lib/shell-socket.ts"
       - "packages/gateway/src/server/terminal-ws-routes.ts"
       - "packages/terminal-runtime/**"
@@ -19,6 +24,11 @@ on:
   push:
     branches: [main]
     paths:
+      - "distro/customer-vps/host-bin/matrix-sync-agent*"
+      - "distro/customer-vps/host-bin/matrix-terminal-runtime"
+      - "tests/deploy/customer-vps/matrix-update-engine-rollback.test.ts"
+      - "tests/deploy/customer-vps/terminal-downgrade-target.test.ts"
+      - "tests/deploy/customer-vps/helpers/**"
       - "desktop/src/renderer/src/lib/shell-socket.ts"
       - "packages/gateway/src/server/terminal-ws-routes.ts"
       - "packages/terminal-runtime/**"
@@ -74,6 +84,7 @@ jobs:
             echo "No herdr suites found" >&2
             exit 1
           fi
+          suites+=(tests/deploy/customer-vps/matrix-update-engine-rollback.test.ts tests/deploy/customer-vps/terminal-downgrade-target.test.ts)
           report="$RUNNER_TEMP/herdr-vitest.json"
           pnpm exec vitest run "${suites[@]}" --pool=forks --maxWorkers=2 \
             --reporter=default --reporter=json --outputFile.json="$report"
@@ -81,10 +92,11 @@ jobs:
           node -e '
             const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
             const skipped = r.numPendingTests + r.numTodoTests;
-            const cutover = r.testResults.find(s => s.name.endsWith("/tests/terminal-runtime/herdr-engine-cutover.integration.test.ts"));
-            const passedCutover = cutover?.assertionResults.some(a => a.status === "passed");
-            if (!passedCutover || r.numTotalTests === 0 || skipped > 0) {
-              console.error(`herdr lane ran ${r.numTotalTests} tests with ${skipped} skipped, two-engine cutover passed: ${Boolean(passedCutover)}`);
+            const required = ["herdr-engine-cutover.integration.test.ts", "matrix-update-engine-rollback.test.ts", "terminal-downgrade-target.test.ts"];
+            const missing = required.filter(name => !r.testResults.some(s =>
+              s.name.endsWith("/" + name) && s.assertionResults.some(a => a.status === "passed")));
+            if (missing.length || r.numTotalTests === 0 || skipped > 0) {
+              console.error(`herdr lane ran ${r.numTotalTests} tests with ${skipped} skipped, missing: ${missing.join(", ")}`);
               process.exit(1);
             }
           ' "$report"
