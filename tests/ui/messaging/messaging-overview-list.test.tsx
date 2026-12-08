@@ -12,20 +12,22 @@ import type { RabbitConnectionStatus } from "@matrix-os/contracts";
 import { MessagingOverviewList, whatsAppRowDetail, STALE_AFTER_MS } from "../../../packages/ui/src/messaging/MessagingOverviewList";
 import { RabbitChannelPanel, remainingLabel, UNLINK_UNDO_MS } from "../../../packages/ui/src/messaging/RabbitChannelPanel";
 import { createMessagingClient, MessagingRequestError, type MessagingTransport } from "../../../packages/ui/src/messaging/messaging-client";
+import { TelegramChannelPanel } from "../../../packages/ui/src/messaging/TelegramChannelPanel";
 
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 const at = "2026-12-08T02:00:00.000Z";
 const status = (overrides: Partial<RabbitConnectionStatus> = {}): RabbitConnectionStatus =>
   ({ channel: "whatsapp", state: "not_linked", maskedHandle: null, expiresAt: null, region: "eea_only", checkedAt: at, ...overrides });
-function transport(handlers: Partial<Record<"whatsapp" | "workspaces", () => unknown>>, post?: (body: unknown) => unknown, del?: () => void): MessagingTransport {
+function transport(handlers: Partial<Record<"whatsapp" | "workspaces" | "telegram", () => unknown>>, post?: (body: unknown, path: string) => unknown, del?: () => void): MessagingTransport {
   return {
     get: vi.fn(async (path: string) => {
-      const handler = path === "/api/messaging/rabbit/whatsapp" ? handlers.whatsapp : path === "/api/slack/workspaces" ? handlers.workspaces : undefined;
+      const handler = path === "/api/messaging/rabbit/whatsapp" ? handlers.whatsapp : path === "/api/slack/workspaces" ? handlers.workspaces
+        : path === "/api/messaging/rabbit/telegram" ? handlers.telegram ?? (() => ({ ...status(), channel: "telegram", region: "everywhere" })) : undefined;
       if (!handler) throw new MessagingRequestError(404);
       return handler();
     }),
     put: vi.fn(),
-    post: vi.fn(async (_path: string, body: unknown) => post?.(body)),
+    post: vi.fn(async (path: string, body: unknown) => post?.(body, path)),
     delete: vi.fn(async () => { del?.(); }),
   };
 }
@@ -113,5 +115,41 @@ describe("RabbitChannelPanel (41.1)", () => {
     expect(removed).not.toHaveBeenCalled();
     await act(async () => { vi.advanceTimersByTime(200); });
     expect(removed).toHaveBeenCalledTimes(1);
+  });
+
+  it("still unlinks when the panel closes during the undo window (Greptile #4145)", async () => {
+    const removed = vi.fn();
+    const t = transport({ whatsapp: () => status({ state: "linked", maskedHandle: "+49 •••• 2210" }) }, undefined, removed);
+    const view = render(<RabbitChannelPanel client={createMessagingClient(t)} />);
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Unlink" }));
+    view.unmount();
+    await vi.waitFor(() => expect(removed).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe("TelegramChannelPanel (41.4)", () => {
+  it("links only after the owner confirms the account that pressed Start", async () => {
+    let current: RabbitConnectionStatus = { ...status(), channel: "telegram", region: "everywhere" };
+    const expiresAt = new Date(Date.now() + 600_000).toISOString();
+    const t = transport({ telegram: () => current }, (_body, path) => {
+      if (path.endsWith("/link")) { current = { ...current, state: "linking", expiresAt }; return { channel: "telegram", code: "abcdefgh2345", expiresAt, deepLink: "https://t.me/matrix_os_bot?start=abcdefgh2345" }; }
+      current = { ...current, state: "linked", maskedHandle: "@hamed", pendingLinkId: null };
+      return { linked: true };
+    });
+    render(<TelegramChannelPanel client={createMessagingClient(t)} />);
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Get link" }));
+    await flush();
+    expect(screen.getByRole("link", { name: "Open Telegram" }).getAttribute("href")).toBe("https://t.me/matrix_os_bot?start=abcdefgh2345");
+    current = { ...current, state: "confirm", maskedHandle: "@hamed", pendingLinkId: "6f1c2a52-6a7e-4b67-9c1f-0f3a7b0d8e11" };
+    cleanup();
+    render(<TelegramChannelPanel client={createMessagingClient(t)} />);
+    await flush();
+    expect(screen.getByText("Link @hamed?")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Link" }));
+    await flush();
+    expect(t.post).toHaveBeenLastCalledWith("/api/messaging/rabbit/telegram/link/6f1c2a52-6a7e-4b67-9c1f-0f3a7b0d8e11/confirm", {});
+    expect(screen.getByText("@hamed")).toBeTruthy();
   });
 });

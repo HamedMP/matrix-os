@@ -61,4 +61,42 @@ export async function migrateMessagingV2(db: PlatformMigrationExecutor): Promise
     revision INTEGER NOT NULL CHECK (revision > 0),
     updated_at TIMESTAMPTZ NOT NULL
   )`.execute(db);
+  // C2 (R-T1, R-T2): the Telegram rabbit. Mirrors the whatsapp_* shapes; sender = Telegram user id.
+  await sql`CREATE TABLE IF NOT EXISTS telegram_connections (
+    id TEXT NOT NULL UNIQUE,
+    owner TEXT PRIMARY KEY,
+    telegram_user_id TEXT NOT NULL UNIQUE,
+    username TEXT,
+    chat_id TEXT,
+    machine_id TEXT,
+    created_at DOUBLE PRECISION NOT NULL,
+    CHECK ((chat_id IS NULL) = (machine_id IS NULL))
+  )`.execute(db);
+  await sql`CREATE TABLE IF NOT EXISTS telegram_link_challenges (
+    link_id TEXT PRIMARY KEY,
+    owner TEXT NOT NULL,
+    code_hash TEXT NOT NULL UNIQUE,
+    telegram_user_id TEXT,
+    username TEXT,
+    state TEXT NOT NULL CHECK (state IN ('open', 'bound', 'consumed', 'blocked')),
+    expires_at DOUBLE PRECISION NOT NULL,
+    created_at DOUBLE PRECISION NOT NULL
+  )`.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS idx_telegram_links_owner ON telegram_link_challenges(owner, state)`.execute(db);
+  await sql`CREATE TABLE IF NOT EXISTS telegram_jobs (
+    id TEXT PRIMARY KEY,
+    sequence BIGSERIAL NOT NULL UNIQUE,
+    sender TEXT NOT NULL,
+    payload TEXT,
+    state TEXT NOT NULL CHECK (state IN ('ready','leased','sending','complete','failed','unknown','expired','revoked')),
+    attempts INTEGER NOT NULL DEFAULT 0,
+    fence TEXT,
+    lease_expires_at DOUBLE PRECISION,
+    available_at DOUBLE PRECISION NOT NULL,
+    expires_at DOUBLE PRECISION NOT NULL,
+    created_at DOUBLE PRECISION NOT NULL,
+    finished_at DOUBLE PRECISION
+  )`.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS idx_telegram_jobs_claim ON telegram_jobs(state, available_at, sequence)`.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS idx_telegram_jobs_sender ON telegram_jobs(sender, sequence)`.execute(db);
 }
