@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useMemo, useState } from "react";
-import { FilesExplorer, createGatewayFilesProvider, type FilesComputer } from "@matrix-os/ui/files-explorer";
+import { FilesExplorer, createFilesViewPreferences, createGatewayFilesProvider, type FilesComputer } from "@matrix-os/ui/files-explorer";
 import { canOpenWithDefaultApp } from "@matrix-os/contracts/office-open-with";
 import { usePreviewWindow } from "@/hooks/usePreviewWindow";
 import { useWindowManager } from "@/hooks/useWindowManager";
@@ -15,6 +15,26 @@ import { ShellNotificationCard } from "../ShellNotificationCard";
  * F-1), shown when `studio_v2_ws9` is on. Until WS-3's computers store lands
  * this computer is the only one listed; its status follows the gateway socket.
  */
+const VIEW_PREFERENCES_KEY = "matrix.ws9.files.views.v1";
+const viewPreferences = createFilesViewPreferences({
+  load() {
+    try {
+      const raw = typeof window === "undefined" ? null : window.localStorage.getItem(VIEW_PREFERENCES_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (error: unknown) {
+      console.warn("[files] Saved views unreadable:", error instanceof Error ? error.name : "UnknownError");
+      return null;
+    }
+  },
+  save(entries) {
+    try {
+      window.localStorage.setItem(VIEW_PREFERENCES_KEY, JSON.stringify(entries));
+    } catch (error: unknown) {
+      console.warn("[files] Views not saved:", error instanceof Error ? error.name : "UnknownError");
+    }
+  },
+});
+
 // swarm-stub: useStudioComputers() + clientFor(computerId) from WS-3.
 export function Ws9FilesExplorer({ gatewayUrl, identity, mobile }: { gatewayUrl: string; identity: string; mobile: boolean }) {
   const { connected } = useSocket();
@@ -50,7 +70,7 @@ export function Ws9FilesExplorer({ gatewayUrl, identity, mobile }: { gatewayUrl:
 
   return (
     <div className="ph-no-capture h-full w-full" data-ws9-files>
-      <FilesExplorer computers={computers} onOpenFile={openFile} />
+      <FilesExplorer computers={computers} onOpenFile={openFile} viewPreferences={viewPreferences} />
       {notice ? (
         <ShellNotificationPortal>
           <ShellNotificationCard className="flex items-center gap-3 rounded-lg border border-destructive/20 bg-destructive/10 px-4 py-2 text-xs text-destructive shadow-lg backdrop-blur-md">

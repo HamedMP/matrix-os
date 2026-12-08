@@ -1,0 +1,97 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { Hono } from "hono";
+import { FileVersionsResponseSchema, FilesVersionRestoreResponseSchema } from "@matrix-os/contracts";
+import { registerFileRoutes } from "../../packages/gateway/src/server/file-routes.js";
+import { registerWs9Routes } from "../../packages/gateway/src/server/ws9-routes.js";
+
+const git = (cwd: string, ...args: string[]) => execFileSync("git", args, {
+  cwd, encoding: "utf8",
+  env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" },
+}).trim();
+
+describe("WS-9 B2 file versions", () => {
+  let homePath: string;
+  let app: Hono;
+
+  function mount(flags = "all") {
+    app = new Hono();
+    registerFileRoutes(app, { homePath });
+    registerWs9Routes(app, { homePath, env: { MATRIX_FLAGS: flags } });
+  }
+
+  beforeEach(() => {
+    homePath = mkdtempSync(join(tmpdir(), "ws9-versions-"));
+    mount();
+  });
+
+  afterEach(() => {
+    rmSync(homePath, { recursive: true, force: true });
+  });
+
+  function initRepo() {
+    git(homePath, "init", "-q");
+    writeFileSync(join(homePath, "notes.md"), "first\n");
+    git(homePath, "add", "notes.md");
+    git(homePath, "commit", "-q", "-m", "first");
+    writeFileSync(join(homePath, "notes.md"), "second\n");
+    git(homePath, "commit", "-q", "-am", "second");
+  }
+
+  it("says No versions yet for a home without history instead of an empty success", async () => {
+    writeFileSync(join(homePath, "notes.md"), "x");
+    const body = FileVersionsResponseSchema.parse(await (await app.request("/api/files/versions?path=notes.md")).json());
+    expect(body).toEqual({ status: "no_history", path: "notes.md" });
+  });
+
+  it("lists versions newest first", async () => {
+    initRepo();
+    const body = FileVersionsResponseSchema.parse(await (await app.request("/api/files/versions?path=notes.md")).json());
+    expect(body.status).toBe("ok");
+    expect(body.status === "ok" ? body.versions.map((version) => version.message) : []).toEqual(["second", "first"]);
+  });
+
+  it("reads a version's exact bytes", async () => {
+    initRepo();
+    const first = git(homePath, "rev-list", "--max-parents=0", "HEAD");
+    const response = await app.request(`/api/files/versions/${first}?path=notes.md`);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe("first\n");
+  });
+
+  it("refuses a non-hex commit and a path outside home", async () => {
+    initRepo();
+    expect((await app.request("/api/files/versions/HEAD~1?path=notes.md")).status).toBe(400);
+    const restore = await app.request("/api/files/versions/restore", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ path: "notes.md", commit: "--output=/tmp/x" }),
+    });
+    expect(restore.status).toBe(400);
+    expect((await app.request("/api/files/versions?path=../etc/passwd")).status).toBe(400);
+  });
+
+  it("restores by writing the old bytes as a new version, so the restore can be undone", async () => {
+    initRepo();
+    const first = git(homePath, "rev-list", "--max-parents=0", "HEAD");
+    const before = git(homePath, "rev-parse", "HEAD");
+    const response = await app.request("/api/files/versions/restore", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ path: "notes.md", commit: first }),
+    });
+    expect(response.status).toBe(200);
+    const { commit } = FilesVersionRestoreResponseSchema.parse(await response.json());
+    expect(commit).not.toBe(before);
+    expect(readFileSync(join(homePath, "notes.md"), "utf8")).toBe("first\n");
+    const listed = FileVersionsResponseSchema.parse(await (await app.request("/api/files/versions?path=notes.md")).json());
+    expect(listed.status === "ok" ? listed.versions.length : 0).toBe(3);
+  });
+
+  it("answers 503 unavailable when the flag is off", async () => {
+    initRepo();
+    mount("studio_v2");
+    expect((await app.request("/api/files/versions?path=notes.md")).status).toBe(503);
+  });
+});

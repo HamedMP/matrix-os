@@ -91,3 +91,38 @@ export function decodeFilesListCursor(cursor: string, path: string): number | nu
   if (!parsed.success || parsed.data.path !== path) return null;
   return parsed.data.offset;
 }
+
+/** F-6 versions (`files.versions.list|read|restore`, consumed by WS-10 Compare). */
+export const FileVersionCommitSchema = z.string().regex(/^[0-9a-f]{7,40}$/);
+
+export const FileVersionSchema = z.object({
+  commit: z.string().regex(/^[0-9a-f]{40}$/),
+  message: z.string().max(512),
+  date: z.string(),
+  author: z.string().max(256),
+}).strict();
+
+/** `no_history` means the home has no version history at all, never an empty success. */
+export const FileVersionsResponseSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("ok"), path: z.string(), versions: z.array(FileVersionSchema).max(100) }).strict(),
+  z.object({ status: z.literal("no_history"), path: z.string() }).strict(),
+]);
+
+export const FilesVersionsQuerySchema = z.object({
+  path: RequiredPathSchema,
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+}).strict();
+
+export const FilesVersionRestoreRequestSchema = z.object({
+  path: RequiredPathSchema,
+  commit: FileVersionCommitSchema,
+}).strict();
+
+export const FilesVersionRestoreResponseSchema = z.object({
+  ok: z.literal(true),
+  /** The new commit the restore created, so a restore is itself undoable. */
+  commit: z.string().regex(/^[0-9a-f]{40}$/),
+}).strict();
+
+export type FileVersion = z.infer<typeof FileVersionSchema>;
+export type FileVersionsResponse = z.infer<typeof FileVersionsResponseSchema>;

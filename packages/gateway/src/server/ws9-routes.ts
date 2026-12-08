@@ -4,6 +4,7 @@ import { listApps } from "../apps.js";
 import { createAppsCreatedWatcher } from "../apps-created/watcher.js";
 import { createNewAppPlacer, type NewAppPlacementRepository } from "../apps-created/placement.js";
 import { ws9FlagEnabled } from "../os-view-state/ws9-feature-gate.js";
+import { registerFileVersionRoutes } from "../files/versions-routes.js";
 import type { FileChangeEvent } from "../watcher.js";
 
 /**
@@ -42,6 +43,7 @@ export function registerWs9Routes(app: Hono, deps: Ws9RouteDeps = {}): Ws9Routes
   });
 
   const { homePath, ownerId, watcher, osViewState } = deps;
+  if (homePath) registerFileVersionRoutes(app, { homePath, enabled: () => ws9FlagEnabled(WS9_FLAGS.workstream, env) });
   if (!homePath || !ownerId || !watcher || !osViewState || !ws9FlagEnabled(WS9_FLAGS.workstream, env)) {
     return { close() {} };
   }
