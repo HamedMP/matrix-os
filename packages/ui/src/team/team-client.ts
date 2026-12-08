@@ -86,6 +86,33 @@ export class TeamClientError extends Error {
 }
 
 export const TEAM_REQUEST_TIMEOUT_MS = 10_000;
+/** Largest team response a client reads (a 100-member page is far below this). */
+export const TEAM_RESPONSE_MAX_BYTES = 1024 * 1024;
+
+/** Reads at most `maxBytes`, cancelling the body beyond it (repo rule: every response buffer is capped). */
+async function readBoundedText(response: Response, maxBytes: number): Promise<string> {
+  const reader = response.body?.getReader();
+  if (!reader) return "";
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel();
+      throw new TeamClientError("failed");
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
 
 export function teamErrorKindForStatus(status: number): TeamClientErrorKind {
   if (status === 401) return "unauthenticated";
@@ -116,7 +143,7 @@ export function createFetchTeamTransport(options: {
       signal: AbortSignal.timeout(TEAM_REQUEST_TIMEOUT_MS),
     });
     let parsed: unknown = null;
-    const text = await response.text();
+    const text = await readBoundedText(response, TEAM_RESPONSE_MAX_BYTES);
     if (text) {
       try {
         parsed = JSON.parse(text) as unknown;
