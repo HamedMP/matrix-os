@@ -6,6 +6,9 @@
  */
 import { registerChatMemoryStudio } from "./memory/register-chat-memory-studio";
 import { registerStudioBuiltins, studioHost } from "@matrix-os/ui/studio";
+import { registerStudioCommand } from "@matrix-os/ui/studio";
+import { registerApiStudioCommands } from "@matrix-os/ui/studio-commands"; // WS-2 ⌘K commands
+import { createDesktopApiCommandHost } from "../lib/api-command-host"; // WS-2
 import { registerDiscoveryVoiceSurface } from "@matrix-os/ui/discovery"; // WS-12 registry (D23)
 import DesktopDiscoveryVoiceSurface from "./voice/DesktopDiscoveryVoiceSurface"; // WS-14
 import { registerNativeTabPathAdapter } from "./desktop-shell/native-os-view-persistence"; // WS-9 b6a9a3c3c0
@@ -52,3 +55,4 @@ registerTerminalSettings(registerSettingsPage, { // WS-1
 });
 registerNativeTabPathAdapter(studioNativeTabPathAdapter); // WS-9 registry + WS-3 adapter (#4137)
 registerDiscoveryVoiceSurface(DesktopDiscoveryVoiceSurface); // D23: WS-14 voice surface into WS-12 Discover
+registerApiStudioCommands(registerStudioCommand, createDesktopApiCommandHost(studioHost.host)); // WS-2 ⌘K commands (94b4e79958)

@@ -6,6 +6,9 @@
  */
 import { registerChatMemoryStudio } from "@/components/memory/register-chat-memory-studio";
 import { registerStudioBuiltins, studioHost } from "@matrix-os/ui/studio";
+import { registerStudioCommand } from "@matrix-os/ui/studio";
+import { registerApiStudioCommands } from "@matrix-os/ui/studio-commands"; // WS-2 ⌘K commands
+import { createShellApiCommandHost } from "@/lib/api-command-host"; // WS-2
 import { registerDiscoveryVoiceSurface } from "@matrix-os/ui/discovery"; // WS-12 registry (D23)
 import { ShellDiscoveryVoiceSurface } from "@/components/voice/ShellDiscoveryVoiceSurface"; // WS-14
 import { registerSettingsPage } from "@matrix-os/ui/settings";
@@ -40,3 +43,4 @@ registerTerminalSettings(registerSettingsPage, { // WS-1
   mode: () => (typeof document !== "undefined" && document.documentElement.classList.contains("dark") ? "dark" : "light"),
 });
 registerDiscoveryVoiceSurface(ShellDiscoveryVoiceSurface); // D23: WS-14 voice surface into WS-12 Discover
+registerApiStudioCommands(registerStudioCommand, createShellApiCommandHost(studioHost.host)); // WS-2 ⌘K commands (94b4e79958)
