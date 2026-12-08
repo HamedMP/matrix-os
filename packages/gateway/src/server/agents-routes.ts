@@ -20,12 +20,10 @@ import { createAgentsSessionRoutes } from "../agents/routes/sessions.js";
 import type { RaceWorktrees } from "../agents/race/service.js";
 import { createWorktreeManager } from "../worktree-manager.js";
 import type { SpawnRunner, TabRef } from "../agents/spawn-service.js";
-import { defineStudioV2Port, type StudioV2ModuleContext, type StudioV2ModuleHandle } from "./studio-v2-startup.js";
+import { defineStudioV2Port, PRODUCT_ANALYTICS_PORT, type StudioV2ModuleContext, type StudioV2ModuleHandle } from "./studio-v2-startup.js";
 
 /** WS-2 provides featureGate on this port (D25); same id and shape as its token. */
 const FEATURE_GATE_PORT = defineStudioV2Port<{ isEnabled(flag: string): Promise<boolean> }>("public-api.featureGate");
-/** Product analytics (PostHog through the gateway's tracker); none until someone provides it. */
-const PRODUCT_ANALYTICS_PORT = defineStudioV2Port<{ capture(event: string, properties: Record<string, string | number | boolean>): void }>("gateway.productAnalytics");
 import { AGENT_APPROVALS_PORT, createAgentApprovalsPort } from "../agents/approvals/push-port.js";
 import { createWaitObserver } from "../agents/wait-observer.js";
 import { createAgentOrchestrationKernelTools } from "../agents/kernel-tools.js";
