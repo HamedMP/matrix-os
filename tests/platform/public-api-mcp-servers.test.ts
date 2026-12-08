@@ -53,7 +53,8 @@ describe("mcp.servers.list / retry (A5, M6)", () => {
   });
 
   it("retries an unreachable server three times with backoff, then reports it unavailable", async () => {
-    const discover = vi.fn().mockRejectedValue(new CustomMcpBrokerError("upstream", "ECONNREFUSED 10.0.0.5:443"));
+    // What the real client lets through the broker: a node network error with a code.
+    const discover = vi.fn().mockRejectedValue(Object.assign(new Error("connect ECONNREFUSED 10.0.0.5:443"), { code: "ECONNREFUSED" }));
     const sleeps = serve({ list: async () => [server({ status: "degraded" })], discover });
     const response = await call("mcp.servers.retry", { serverId: "srv_1" });
     const text = await response.text();
@@ -64,10 +65,19 @@ describe("mcp.servers.list / retry (A5, M6)", () => {
   });
 
   it("returns the discovered server when a later try succeeds", async () => {
-    const discover = vi.fn().mockRejectedValueOnce(new CustomMcpBrokerError("upstream")).mockResolvedValue(server({ tools: [{}, {}, {}] }));
+    const discover = vi.fn().mockRejectedValueOnce(new Error("Custom MCP request timed out")).mockResolvedValue(server({ tools: [{}, {}, {}] }));
     serve({ list: async () => [server()], discover });
     const body = await (await call("mcp.servers.retry", { serverId: "srv_1" })).json() as { result: { attempts: number; server: { toolCount: number } } };
     expect(body.result).toMatchObject({ attempts: 2, server: { status: "ready", toolCount: 3 } });
+  });
+
+  it("does not retry the tool limit, and counts the attempts it made", async () => {
+    const discover = vi.fn().mockRejectedValueOnce(new Error("Custom MCP server request failed")).mockRejectedValue(new CustomMcpBrokerError("upstream"));
+    const sleeps = serve({ list: async () => [server()], discover });
+    const body = await (await call("mcp.servers.retry", { serverId: "srv_1" })).json() as { result: { attempts: number; server: { reason: string } } };
+    expect(discover).toHaveBeenCalledTimes(2);
+    expect(sleeps).toEqual([500]);
+    expect(body.result).toMatchObject({ attempts: 2, server: { status: "unavailable", reason: "too_many_tools" } });
   });
 
   it("does not retry a non-transient failure, and an unknown server is not_found", async () => {
