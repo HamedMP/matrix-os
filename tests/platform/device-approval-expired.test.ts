@@ -1,3 +1,4 @@
+import { desktopPalette } from '@matrix-os/brand';
 import { describe, expect, it } from 'vitest';
 import { approvalPage, deviceApprovalFailureMessage } from '../../packages/platform/src/device-approval-page.js';
 
@@ -26,6 +27,19 @@ describe('device approval failure messages', () => {
     expect(deviceApprovalFailureMessage(404, 'computer_unavailable')).toMatch(/offline/);
     expect(deviceApprovalFailureMessage(500, 'server_error')).toBe('Could not authorize this device. Refresh and try again.');
     expect(deviceApprovalFailureMessage(404, { injected: true })).toBe('Could not authorize this device. Refresh and try again.');
+  });
+
+  it('renders approval details, Deny and keyboard focus with desktop brand colors', () => {
+    const html = approvalPage('BCDF-GHJK', 'csrf', 'pk_test_x', 'nonce', null, null, true);
+    const css = html.match(/<style\b[^>]*>([\s\S]*?)<\/style>/)?.[1] ?? '';
+    expect(css).toContain(`--forest: ${desktopPalette.forest}`);
+    expect(css).toContain(`--gold: ${desktopPalette.gold}`);
+    expect(css.match(/\.device-details\s*{[^}]*}/)?.[0])
+      .toContain('border: 1px solid color-mix(in srgb, var(--forest) 16%, transparent)');
+    expect(css.match(/\.deny-button\s*{[^}]*}/)?.[0])
+      .toContain('border: 1px solid color-mix(in srgb, var(--forest) 28%, transparent)');
+    expect(css).toMatch(/button:focus-visible, select:focus-visible\s*{[^}]*outline: 3px solid var\(--gold\)/);
+    expect(css).not.toContain('.deny-button:focus-visible');
   });
 
   it('runs the same function in the page for a failed approval', () => {
