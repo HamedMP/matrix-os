@@ -2,6 +2,7 @@ import { sql, type Kysely } from "kysely";
 import type { ChatRunContext } from "@matrix-os/contracts";
 import type { ChatOutboxEvent, ChatOwner } from "../chat/records.js";
 import { ws5GateEnabled } from "../chat/ws5-gates.js";
+import { chatSharedThroughScope } from "./chat-sharing.js";
 import { MemoryRepository, type MemoryOwner } from "./repository.js";
 
 export const MEMORY_CONTEXT_MAX_ITEMS = 24;
@@ -15,6 +16,11 @@ const PENDING_USAGE_TTL_MS = 2 * 60_000;
 export type ChatMemoryContext = NonNullable<ChatRunContext["memory"]>;
 
 export interface ChatMemoryContextSource {
+  /**
+   * Memories for a run of this chat, with the chat's project and sharing read now. Sharing is effective sharing:
+   * the chat's own binding or its published project.
+   */
+  forRun(owner: MemoryOwner, chatId: string): Promise<ChatMemoryContext | undefined>;
   forChat(owner: MemoryOwner, chat: { chatId: string; projectId?: string; shared: boolean }): Promise<ChatMemoryContext | undefined>;
 }
 
@@ -38,6 +44,15 @@ export function createChatMemoryContextSource(db: Kysely<unknown>, env: Readonly
     });
   });
   return {
+    async forRun(owner, chatId) {
+      if (!ws5GateEnabled("studio_v2_chat", env)) return undefined;
+      const row = await sql<{ collaboration: unknown; project_id: string | null }>`SELECT collaboration, project_id FROM chats
+        WHERE id = ${chatId} AND owner_type = ${owner.type} AND owner_id = ${owner.ownerId}`.execute(db);
+      const chat = row.rows[0];
+      if (!chat) return undefined;
+      const shared = chat.collaboration !== null || await chatSharedThroughScope(db, owner, chatId);
+      return this.forChat(owner, { chatId, ...(chat.project_id ? { projectId: chat.project_id } : {}), shared });
+    },
     async forChat(owner, chat) {
       if (!ws5GateEnabled("studio_v2_chat", env)) return undefined;
       // Scope is filtered in SQL before the limit, so other projects' memories never crowd out eligible ones.
