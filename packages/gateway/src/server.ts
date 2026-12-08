@@ -172,6 +172,7 @@ import type { ScopeRuntimeHost } from "./scope-runtime-host/index.js";
 import { startScopeRuntimeHost } from "./startup/scope-runtime-host.js";
 import { startBots, type BotServices } from "./startup/bots.js";
 import { startRabbits } from "./startup/rabbits.js";
+import { startDiscovery } from "./startup/discovery.js";
 import { createCompanyBotSetup } from "./startup/slack-company.js";
 import { startOwnerSlack } from "./startup/slack-owner.js";
 import { startBrain } from "./startup/brain.js";
@@ -1208,6 +1209,7 @@ export async function createGateway(config: GatewayConfig) {
   });
   notificationPresence.registerRoutes(app, upgradeWebSocket);
   app.route("/api/desktop-pairing", await createRuntimeDesktopPairingRoutes({ ownerDatabase: kyselyInstance }));
+  const discovery = await startDiscovery({ kysely: kyselyInstance, ownerId: terminalRuntimeOwnerId ?? "default", ownerIds: terminalRuntimeOwnerIds, hostLabel: internalHandle ?? "this computer", homePath }); app.route("/api/discovery", discovery.routes);
   app.route("/api/system/private-network", privateNetwork.routes);
   app.route("/api/speech", speechRuntime.routes);
   const isManagedFeatureRestartIdle = () => dispatcher.activeCount === 0 && dispatcher.queueLength === 0
@@ -1910,6 +1912,7 @@ export async function createGateway(config: GatewayConfig) {
       await terminalLaunchRuntime.close();
       await botServices?.close();
       botServices = undefined;
+      await discovery.close();
       await sharedBrowserRuntime?.close();
       await supervisedBrowserRuntime?.close();
       companyBotSetup?.close();

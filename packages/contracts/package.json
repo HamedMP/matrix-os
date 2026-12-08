@@ -18,6 +18,7 @@
     "./local-chat-import": "./src/local-chat-import/index.ts",
     "./bots": "./src/bots/index.ts",
     "./rabbits": "./src/rabbits/index.ts",
+    "./discovery": "./src/discovery/index.ts",
     "./mac-verification-terminal": "./src/mac-verification-terminal.ts",
     "./routine-cli": "./src/routine-cli.ts",
     "./app-gallery": "./src/app-gallery.ts",
