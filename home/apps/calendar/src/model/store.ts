@@ -374,11 +374,12 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
       || ids.some((id) => serving.get(id) !== assignments.get(id))
       || state.unreadAccounts.some((id) => !unreadAtStart.includes(id))) throw new ProviderError("failed");
     // A calendar counts only with a current, complete entry for this range: a failed read, or one that
-    // could not keep every event, would hide meetings.
-    const coveredIds = ids.filter((id) => freshEntry(cache, cacheKey(id, start, end), at) !== null);
+    // could not keep every event, would hide meetings. Its whole account is then left out.
     const uncovered = new Set(unreadAtStart);
-    for (const calendar of visible) if (!coveredIds.includes(calendar.id)) uncovered.add(calendar.accountId);
-    const covered = coveredIds.filter((id) => !uncovered.has(visible.find((calendar) => calendar.id === id)!.accountId));
+    for (const calendar of visible) {
+      if (freshEntry(cache, cacheKey(calendar.id, start, end), at) === null) uncovered.add(calendar.accountId);
+    }
+    const covered = visible.filter((calendar) => !uncovered.has(calendar.accountId)).map((calendar) => calendar.id);
     const coveredKeys = covered.map((id) => cacheKey(id, start, end));
     const fetchedAt = coveredKeys.length > 0 ? Math.min(...coveredKeys.map((entry) => cache.entries[entry].fetchedAt)) : null;
     return { key, events: eventsInRange(cache, covered, start, end, timeZone), fetchedAt, uncovered: [...uncovered] };
