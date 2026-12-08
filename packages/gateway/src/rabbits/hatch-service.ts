@@ -47,7 +47,7 @@ export class RabbitHatchService {
       const live = await this.options.rabbits.liveAgents(ownerId);
       const taken = new Set([...live.values()].map((agent) => agent.name));
       for (const name of await this.options.drafts.claimedNames(trx, ownerId, draftId)) taken.add(name);
-      const picked = draft.hatchRequestId === request.clientRequestId && payload.name ? payload.name : pickRabbitName(payload.name, taken);
+      const picked = draft.hatchRequestId === request.clientRequestId && payload.name ? payload.name : pickRabbitName(payload.name ?? undefined, taken);
       return this.options.drafts.claim(ownerId, draftId, request.baseRevision, request.clientRequestId, picked, trx);
     });
     if (claim.kind !== "claimed") throw new RabbitError("conflict");
