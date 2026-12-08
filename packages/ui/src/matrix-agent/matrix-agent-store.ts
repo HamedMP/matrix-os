@@ -23,6 +23,10 @@ export interface MatrixAgentSnapshot {
   dismissedContext: string[];
   /** Bumped on every open so hosts can move focus into the composer. */
   openGeneration: number;
+  /** The attention peek: which item it shows and until when; survives remounts. */
+  peek: { key: string; until: number } | null;
+  /** Items whose peek was dismissed or timed out; never peek twice (newest 32). */
+  peekedKeys: string[];
 }
 
 export interface OpenMatrixAgentOptions {
@@ -49,12 +53,21 @@ export interface MatrixAgentStore {
   dismissContext(key: string): void;
   /** After a send: the draft clears and dismissed chips come back for the next message. */
   consumeTurn(): void;
+  /** After a send while the owner kept typing: chips come back, the new draft stays. */
+  restoreContext(): void;
+  /** Starts the peek for a new item (once per item). */
+  beginPeek(key: string, until: number): void;
+  /** Ends the peek; the item never peeks again. */
+  endPeek(key: string): void;
+  /** Clears everything owner-specific (sign-out, computer switch). */
+  reset(): void;
 }
 
 export function createMatrixAgentStore({ now = Date.now }: { now?: () => number } = {}): MatrixAgentStore {
   const listeners = new Set<() => void>();
   let snapshot: MatrixAgentSnapshot = {
     inbox: null, attention: IDLE_RABBIT_ATTENTION, open: false, surface: "overlay", draft: "", context: [], dismissedContext: [], openGeneration: 0,
+    peek: null, peekedKeys: [],
   };
   const emit = (next: MatrixAgentSnapshot) => {
     if (next === snapshot) return;
@@ -111,6 +124,18 @@ export function createMatrixAgentStore({ now = Date.now }: { now?: () => number 
       emit({ ...snapshot, dismissedContext: [...snapshot.dismissedContext, key] });
     },
     consumeTurn() { emit({ ...snapshot, draft: "", dismissedContext: [] }); },
+    restoreContext() { if (snapshot.dismissedContext.length > 0) emit({ ...snapshot, dismissedContext: [] }); },
+    beginPeek(key, until) {
+      if (snapshot.peekedKeys.includes(key) || snapshot.peek?.key === key) return;
+      emit({ ...snapshot, peek: { key, until } });
+    },
+    endPeek(key) {
+      if (snapshot.peek?.key !== key && snapshot.peekedKeys.includes(key)) return;
+      emit({ ...snapshot, peek: snapshot.peek?.key === key ? null : snapshot.peek, peekedKeys: [...snapshot.peekedKeys.filter((entry) => entry !== key), key].slice(-32) });
+    },
+    reset() {
+      emit({ inbox: null, attention: IDLE_RABBIT_ATTENTION, open: false, surface: "overlay", draft: "", context: [], dismissedContext: [], openGeneration: snapshot.openGeneration + 1, peek: null, peekedKeys: [] });
+    },
   };
   return store;
 }

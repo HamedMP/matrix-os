@@ -213,6 +213,8 @@ export interface GeminiLiveClient {
   connect(): Promise<void>;
   sendAudio(base64Pcm: string): void;
   sendText(text: string): void;
+  /** Tells Gemini the mic paused (push-to-talk release), so it ends the turn now. */
+  sendAudioStreamEnd?(): void;
   sendToolResponse(callId: string, result: Record<string, unknown>): void;
   close(): void;
   on(event: string, handler: (...args: unknown[]) => void): void;
@@ -325,6 +327,11 @@ export function createGeminiLiveClient(
     }));
   }
 
+  function sendAudioStreamEnd() {
+    if (ws?.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({ realtimeInput: { audioStreamEnd: true } }));
+  }
+
   function sendToolResponse(callId: string, result: Record<string, unknown>) {
     if (ws?.readyState !== WebSocket.OPEN) return;
     ws.send(JSON.stringify({
@@ -343,6 +350,7 @@ export function createGeminiLiveClient(
     connect,
     sendAudio,
     sendText,
+    sendAudioStreamEnd,
     sendToolResponse,
     close,
     on: emitter.on.bind(emitter),

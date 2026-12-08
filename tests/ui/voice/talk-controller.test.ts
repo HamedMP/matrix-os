@@ -145,6 +145,7 @@ describe("pause (HR-5)", () => {
     const { controller, socket, mic, audio, transport } = setup();
     await controller.start("hands_free");
     socket.open();
+    socket.receive({ type: "ready", epoch: 4, seq: 1, sessionId: "vs_one", persona: "juniper", audioLocality: "cloud", output: { codec: "pcm_s16le", sampleRateHz: 16000 }, maxSessionMs: 1000 });
     await controller.pause();
     expect(mic.stop).toHaveBeenCalledTimes(1);
     expect(socket.sent.at(-1)).toEqual({ type: "pause" });
@@ -252,5 +253,65 @@ describe("talk liveness (TK-9)", () => {
       delete (nav as { onLine?: boolean }).onLine;
       if (original) void original;
     }
+  });
+});
+
+describe("voice client review fixes", () => {
+  const READY = { type: "ready", epoch: 4, seq: 1, sessionId: "vs_one", persona: "juniper", audioLocality: "cloud", output: { codec: "pcm_s16le", sampleRateHz: 16000 }, maxSessionMs: 1000 };
+  const PTT = () => ({ turnMode: "push_to_talk" as const, persona: "juniper" as const, interruptBySpeaking: true });
+
+  it("never buffers or sends audio outside a push-to-talk hold", async () => {
+    const { controller, socket, say } = setup({ defaults: PTT });
+    await controller.start();
+    say(new Uint8Array([9, 9]));
+    socket.open();
+    socket.receive(READY);
+    say(new Uint8Array([8, 8]));
+    expect(socket.sent.filter((frame) => frame.type === "audio")).toEqual([]);
+  });
+
+  it("replays a hold that ended before ready as start, audio, stop", async () => {
+    const { controller, socket, say } = setup({ defaults: PTT });
+    await controller.press();
+    say(new Uint8Array([1, 1]));
+    controller.release();
+    socket.open();
+    socket.receive(READY);
+    expect(socket.sent.slice(1).map((frame) => frame.type === "capture" ? `capture:${frame.state}` : frame.type)).toEqual(["capture:started", "audio", "capture:stopped"]);
+  });
+
+  it("keeps the mic closed when paused while permission was pending", async () => {
+    let grant: (value: { isLive(): boolean; stop(): Promise<void> }) => void = () => undefined;
+    const { controller, audio, socket } = setup();
+    const stop = vi.fn(async () => undefined);
+    (audio.startMic as ReturnType<typeof vi.fn>).mockImplementationOnce(() => new Promise((resolve) => { grant = resolve; }));
+    const starting = controller.start("hands_free");
+    await vi.waitFor(() => expect(audio.startMic).toHaveBeenCalled());
+    await controller.pause();
+    grant({ isLive: () => true, stop });
+    await starting;
+    expect(stop).toHaveBeenCalled();
+    socket.open();
+    socket.receive(READY);
+    expect(socket.sent.at(-1)).toEqual({ type: "pause" });
+  });
+
+  it("times out when the socket never reaches ready", async () => {
+    vi.useFakeTimers();
+    const { controller, store } = setup();
+    await controller.start("hands_free");
+    await vi.advanceTimersByTimeAsync(8_100);
+    expect(store.getState().error?.code).toBe("timeout");
+  });
+
+  it("drops late audio from a reply the owner cut off", async () => {
+    const { controller, socket, playback } = setup();
+    await controller.start("hands_free");
+    socket.open();
+    socket.receive(READY);
+    socket.receive({ type: "response.audio", epoch: 4, seq: 2, responseId: "vresp_cut", data: btoa("\u0000\u0001") });
+    controller.interrupt();
+    socket.receive({ type: "response.audio", epoch: 4, seq: 3, responseId: "vresp_cut", data: btoa("\u0000\u0001") });
+    expect(playback.enqueue).toHaveBeenCalledTimes(1);
   });
 });

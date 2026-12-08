@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
+import { useMatrixAgent, useMatrixAgentStore } from "./matrix-agent-store.js";
 import type { AgentInboxTarget } from "../agent-inbox-model.js";
 import type { RabbitNeed } from "./rabbit-attention.js";
 import { placePeek, type Rect, type Size } from "./placement.js";
@@ -25,22 +26,26 @@ export function AttentionPeek({ need, rabbit, viewport, onOpen, zIndex }: {
   need: RabbitNeed | null; rabbit: Rect; viewport: Size; zIndex: number;
   onOpen?: (target: AgentInboxTarget | undefined) => void;
 }) {
-  const [shownKey, setShownKey] = useState<string | null>(null);
-  const [hidden, setHidden] = useState<string | null>(null);
+  const store = useMatrixAgentStore();
+  const peek = useMatrixAgent((snapshot) => snapshot.peek);
   const key = need?.key ?? null;
-  // A new item starts a fresh peek; the same item never peeks twice.
-  if (key && key !== shownKey) { setShownKey(key); setHidden(null); }
+  // The peek's state lives in the store, so hover cards, drags and the overlay
+  // replacing this component never restart it or bring a dismissed one back.
   useEffect(() => {
-    if (!key) return;
-    const timer = setTimeout(() => setHidden(key), PEEK_VISIBLE_MS);
+    if (key) store.beginPeek(key, Date.now() + PEEK_VISIBLE_MS);
+  }, [key, store]);
+  const showing = peek && key && peek.key === key ? peek : null;
+  useEffect(() => {
+    if (!showing) return;
+    const timer = setTimeout(() => store.endPeek(showing.key), Math.max(0, showing.until - Date.now()));
     return () => clearTimeout(timer);
-  }, [key]);
-  if (!need || hidden === need.key) return null;
+  }, [showing, store]);
+  if (!need || !showing) return null;
   const point = placePeek(rabbit, PEEK_SIZE, viewport, composerRects());
   if (!point) return null;
   return <div role="status" aria-live="polite" className="matrix-agent-peek" data-testid="rabbit-peek"
     style={{ left: point.left, top: point.top, width: PEEK_SIZE.width, zIndex }}>
     <span className="min-w-0 flex-1 truncate">{peekText(need)}</span>
-    <button type="button" className="matrix-agent-peek-open" onClick={() => { setHidden(need.key); onOpen?.(need.target); }}>Open</button>
+    <button type="button" className="matrix-agent-peek-open" onClick={() => { store.endPeek(need.key); onOpen?.(need.target); }}>Open</button>
   </div>;
 }

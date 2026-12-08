@@ -106,6 +106,21 @@ describe("voice session host", () => {
     expect(s.frames.some((frame) => frame.type === "response.segment")).toBe(true);
   });
 
+  it("keeps a paused session quiet and refuses 24 kHz input", async () => {
+    vi.useFakeTimers();
+    const { s, send } = host();
+    send(START);
+    await vi.waitFor(() => expect(s.frames.some((frame) => frame.type === "ready")).toBe(true));
+    send({ type: "text_input", text: "hello" });
+    send({ type: "pause" });
+    await vi.advanceTimersByTimeAsync(400);
+    expect(s.frames.some((frame) => frame.type === "response.audio")).toBe(false);
+    expect(s.frames.filter((frame) => frame.type === "state").at(-1)).toMatchObject({ state: "paused" });
+    const other = host();
+    other.send({ ...START, input: { codec: "pcm_s16le", sampleRateHz: 24000 } });
+    expect(other.s.frames.find((frame) => frame.type === "error")).toMatchObject({ code: "invalid_frame" });
+  });
+
   it("refuses the mock adapter in production", () => {
     expect(() => createMockVoiceAdapter({ NODE_ENV: "production" })).toThrow(/test-only/);
   });

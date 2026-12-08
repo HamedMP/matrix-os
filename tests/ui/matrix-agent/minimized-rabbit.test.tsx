@@ -137,4 +137,34 @@ describe("MinimizedRabbit", () => {
     expect(card).toHaveTextContent("the rabbit · working");
     expect(card).toHaveTextContent("Click to open Chat · drag to move");
   });
+
+  it("does not bring a peek back after a hover card replaced it", () => {
+    vi.useFakeTimers();
+    mount();
+    act(() => store.setInbox(needsInbox()));
+    expect(screen.getByTestId("rabbit-peek")).toBeInTheDocument();
+    act(() => { vi.advanceTimersByTime(PEEK_VISIBLE_MS + 10); });
+    expect(screen.queryByTestId("rabbit-peek")).toBeNull();
+    fireEvent.pointerEnter(screen.getByTestId("minimized-rabbit"));
+    act(() => { vi.advanceTimersByTime(400); });
+    fireEvent.pointerLeave(screen.getByTestId("minimized-rabbit"));
+    act(() => { vi.advanceTimersByTime(10); });
+    expect(screen.queryByTestId("rabbit-peek")).toBeNull();
+  });
+
+  it("keeps the peek off the real Chat composers (data-slot markers)", () => {
+    for (const slot of ["chat-composer", "shared-chat-composer"]) {
+      const composer = document.createElement("div");
+      composer.setAttribute("data-slot", slot);
+      composer.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1440, height: 900, right: 1440, bottom: 900, x: 0, y: 0, toJSON: () => ({}) });
+      document.body.appendChild(composer);
+      try {
+        store = createMatrixAgentStore({ now: () => NOW });
+        const view = mount();
+        act(() => store.setInbox(needsInbox(`k-${slot}`)));
+        expect(screen.queryByTestId("rabbit-peek")).toBeNull();
+        view.unmount();
+      } finally { composer.remove(); }
+    }
+  });
 });

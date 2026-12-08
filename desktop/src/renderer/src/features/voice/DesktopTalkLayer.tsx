@@ -1,5 +1,5 @@
-import { useEffect, useMemo } from "react";
-import { TalkBar, useTalkHost, useTalkPreferences, useTalkShortcut, type VoiceTransport } from "@matrix-os/ui/voice";
+import { useEffect, useMemo, useRef } from "react";
+import { TalkBar, talkStore, useTalkHost, useTalkPreferences, useTalkShortcut, type VoiceTransport } from "@matrix-os/ui/voice";
 import type { VoicePreferencesClient } from "@matrix-os/ui/voice-settings";
 import { createDesktopVoicePreferencesClient } from "./desktop-voice-preferences-client";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
@@ -21,16 +21,23 @@ export default function DesktopTalkLayer() {
 function TalkLayer({ transport, preferencesClient }: { transport: VoiceTransport; preferencesClient: VoicePreferencesClient }) {
   const saved = useTalkPreferences(preferencesClient);
   const controller = useTalkHost({ transport, surface: "electron_desktop", defaults: saved.defaults });
-  const press = useTalkShortcut(controller);
+  useTalkShortcut(controller);
+  const holdingTurn = useRef(false);
   useEffect(() => {
-    // The main process takes ⌘⇧Space before the page and announces voice.talk; the release still reaches the page.
+    // The main process takes ⌘⇧Space before the page and announces only the press; its release can land in
+    // an embedded app. So on Electron the announced shortcut toggles a push-to-talk turn: press opens it,
+    // the next press sends it. Hands-free taps behave as everywhere else.
     const onShortcut = (event: Event) => {
       const detail = (event as CustomEvent<{ id?: unknown }>).detail;
-      if (detail?.id === "voice.talk") press();
+      if (detail?.id !== "voice.talk") return;
+      const state = talkStore.getState();
+      if (state.open && state.turnMode === "push_to_talk" && holdingTurn.current) { holdingTurn.current = false; controller.release(); return; }
+      holdingTurn.current = true;
+      void controller.press();
     };
     window.addEventListener(OWNED_SHORTCUT_EVENT, onShortcut);
     return () => window.removeEventListener(OWNED_SHORTCUT_EVENT, onShortcut);
-  }, [press]);
+  }, [controller]);
   return <TalkBar controller={controller} zIndex={DESKTOP_Z_INDEX.matrixAgent} captions={saved.preferences.voice.captions}
-    interruptBySpeaking={saved.preferences.talk.interruptBySpeaking} onPersonaChange={saved.setPersona} />;
+    interruptBySpeaking={saved.preferences.talk.interruptBySpeaking} onPersonaChange={saved.setPersona} voiceNotice={saved.voiceNotice} />;
 }

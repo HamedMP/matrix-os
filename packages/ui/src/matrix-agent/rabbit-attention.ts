@@ -55,8 +55,12 @@ export function deriveRabbitAttention(model: AgentInboxModel | null, now: number
     const at = timeOf(item.at) ?? Number.POSITIVE_INFINITY;
     if (at > topAt) { topAt = at; topNeed = item; }
   }
-  // The display list is bounded; the model's own counts cover rows it left out.
-  if (model.truncated) runningCount = Math.max(runningCount, model.counts.running);
+  // The display list is bounded (30 per group); the model's counts cover rows it left out.
+  if (model.truncated) {
+    runningCount = Math.max(runningCount, model.counts.running);
+    const listedNeeds = model.items.filter((item) => item.group === "needs").length;
+    needsCount += Math.max(0, model.counts.needs - listedNeeds);
+  }
   if (needsCount > 0 && topNeed) {
     return {
       state: "needs", needsCount, runningCount,

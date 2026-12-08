@@ -81,12 +81,18 @@ export function applyVoicePreferencesPatch(current: VoicePreferences, patch: Voi
 }
 
 /**
- * Reads a stored document leniently: unknown future fields and sections are kept
- * aside (forward compatibility); known sections fall back to defaults when invalid.
+ * Reads a stored document leniently: unknown future fields are kept aside, both
+ * top-level sections and keys inside known sections (forward compatibility); known
+ * fields that are invalid fall back to their defaults one by one.
  */
-export function readStoredVoicePreferences(raw: unknown): { preferences: VoicePreferences; unknown: Record<string, unknown> } {
+export function readStoredVoicePreferences(raw: unknown): {
+  preferences: VoicePreferences;
+  unknown: Record<string, unknown>;
+  unknownInSections: Partial<Record<(typeof SECTIONS)[number], Record<string, unknown>>>;
+} {
   const record = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
   const unknown: Record<string, unknown> = {};
+  const unknownInSections: Partial<Record<(typeof SECTIONS)[number], Record<string, unknown>>> = {};
   for (const [key, value] of Object.entries(record)) {
     if (!["version", "revision", ...SECTIONS].includes(key)) unknown[key] = value;
   }
@@ -94,20 +100,17 @@ export function readStoredVoicePreferences(raw: unknown): { preferences: VoicePr
   const preferences = { ...DEFAULT_VOICE_PREFERENCES, revision: revision.success ? revision.data : 0 } as Record<string, unknown>;
   for (const section of SECTIONS) {
     const value = record[section];
-    if (!value || typeof value !== "object") continue;
-    const merged = { ...DEFAULT_VOICE_PREFERENCES[section], ...(value as object) };
-    const valid = VoicePreferencesSchema.shape[section].safeParse(merged);
-    if (valid.success) preferences[section] = valid.data;
-    else {
-      // Keep the known keys that are valid one by one; drop the rest.
-      const shape = VoicePreferencesSchema.shape[section].shape as Record<string, z.ZodType>;
-      const kept: Record<string, unknown> = { ...DEFAULT_VOICE_PREFERENCES[section] };
-      for (const [key, schema] of Object.entries(shape)) {
-        const field = (value as Record<string, unknown>)[key];
-        if (field !== undefined && schema.safeParse(field).success) kept[key] = field;
-      }
-      preferences[section] = kept;
+    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+    const shape = VoicePreferencesSchema.shape[section].shape as Record<string, z.ZodType>;
+    const kept: Record<string, unknown> = { ...DEFAULT_VOICE_PREFERENCES[section] };
+    const extra: Record<string, unknown> = {};
+    for (const [key, field] of Object.entries(value as Record<string, unknown>)) {
+      const schema = shape[key];
+      if (!schema) extra[key] = field;
+      else if (schema.safeParse(field).success) kept[key] = field;
     }
+    preferences[section] = kept;
+    if (Object.keys(extra).length > 0) unknownInSections[section] = extra;
   }
-  return { preferences: VoicePreferencesSchema.parse(preferences), unknown };
+  return { preferences: VoicePreferencesSchema.parse(preferences), unknown, unknownInSections };
 }

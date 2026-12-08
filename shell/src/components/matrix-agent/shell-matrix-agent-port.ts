@@ -3,15 +3,14 @@ import type { ChatState } from "@/hooks/useChatState";
 import type { ChatMessage } from "@/lib/chat";
 
 // swarm-stub: chatAdmission.submitTurn / openChatTab / resolveDefaultMatrixChat from WS-5.
-// Until they land the Web agent sends through the shell's Chat state and hands drafts to
-// the Chat window's composer.
+// Until they land the Web agent hands its message to the Chat window's composer: the
+// canonical Chat send needs a model and execution choice the overlay does not own.
 export function createShellMatrixAgentPort(chat: ChatState, openChatWindow: () => void): MatrixAgentChatPort {
   const withContext = (text: string, context: Parameters<typeof formatContextPreamble>[0]) => {
     const preamble = formatContextPreamble(context);
     return preamble ? `${preamble}\n\n${text}` : text;
   };
   return {
-    submit: async ({ text, context }) => (await chat.submitMessage(withContext(text, context))) !== false,
     openChatTab: ({ draft, context }) => {
       if (draft.trim()) chat.requestComposerDraft(withContext(draft, context), { merge: true });
       openChatWindow();

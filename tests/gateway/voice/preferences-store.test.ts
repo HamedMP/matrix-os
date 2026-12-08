@@ -64,14 +64,15 @@ describe("voice preferences store", () => {
     expect((reason as VoicePreferencesConflictError).current.revision).toBe(1);
   });
 
-  it("keeps fields a newer client wrote", async () => {
+  it("keeps fields a newer client wrote, top-level and inside a section", async () => {
     await mkdir(join(home, "system"), { recursive: true });
-    await writeFile(join(home, "system", VOICE_PREFERENCES_FILE), JSON.stringify({ ...DEFAULT_VOICE_PREFERENCES, revision: 2, wakeWord: { phrase: "hey" } }));
+    await writeFile(join(home, "system", VOICE_PREFERENCES_FILE), JSON.stringify({ ...DEFAULT_VOICE_PREFERENCES, revision: 2, wakeWord: { phrase: "hey" }, voice: { ...DEFAULT_VOICE_PREFERENCES.voice, pitch: 1.1 } }));
     const store = createVoicePreferencesStore({ homePath: home });
     await store.update({ voice: { captions: false } }, 2);
     const onDisk = JSON.parse(await readFile(join(home, "system", VOICE_PREFERENCES_FILE), "utf8"));
     expect(onDisk.wakeWord).toEqual({ phrase: "hey" });
     expect(onDisk.voice.captions).toBe(false);
+    expect(onDisk.voice.pitch).toBe(1.1);
   });
 });
 

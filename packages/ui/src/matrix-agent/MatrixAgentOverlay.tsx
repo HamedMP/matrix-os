@@ -52,6 +52,7 @@ function Composer({ port, onTalk, focusKey }: { port: MatrixAgentChatPort; onTal
       if (!accepted) { setSend({ status: "failed", message: "Couldn't send. Your message is still here." }); return; }
       // Clear only after the server accepted the turn, and only if the owner did not keep typing.
       if (store.getSnapshot().draft === snapshot.draft) store.consumeTurn();
+      else store.restoreContext();
       setSend({ status: "idle" });
     } catch (error: unknown) {
       console.warn("[matrix-agent] send failed:", error instanceof Error ? error.name : typeof error);
