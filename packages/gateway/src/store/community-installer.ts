@@ -131,8 +131,25 @@ export function installRecordPath(homePath: string, slug: string): string {
   return join(homePath, "data/store-installs", `${slug}.json`);
 }
 
-/** `capabilities` holds only what was granted (skipped services excluded); `files` includes matrix.json. */
-export interface InstallRecord { listingId: string; versionId: string; version: string; capabilities: StoreSignedArtifact["capabilities"]; files: Record<string, string> }
+/** An install record lists up to 2000 file hashes; anything larger is not one of ours. */
+export const MAX_INSTALL_RECORD_BYTES = 2 * 1024 * 1024;
+const RecordCapabilitiesSchema = z.array(z.object({ id: z.string(), name: z.string(), optional: z.boolean(), actions: z.array(z.string()) }));
+const InstallRecordSchema = z.object({
+  listingId: z.string(), versionId: z.string(), version: z.string(),
+  /** What was granted at install (skipped services excluded). The live grant is the capability policy. */
+  capabilities: RecordCapabilitiesSchema,
+  /** Everything the installed version declared, granted or not (what My apps shows). Absent in older records. */
+  declared: RecordCapabilitiesSchema.optional(),
+  /** Per-file hashes, matrix.json included; empty for a Made by Matrix app (the gallery owns its files). */
+  files: z.record(z.string(), z.string()),
+});
+export type InstallRecord = z.infer<typeof InstallRecordSchema>;
+
+/** The app's install record, or null when there is none or it cannot be read as one. */
+export async function readInstallRecord(homePath: string, slug: string): Promise<InstallRecord | null> {
+  const file = await readBoundedJsonFileWithIdentity(installRecordPath(homePath, slug), MAX_INSTALL_RECORD_BYTES);
+  return InstallRecordSchema.safeParse(file?.value).data ?? null;
+}
 
 async function readRecordFile(path: string): Promise<string | null> {
   try { return await readFile(path, "utf8"); }
@@ -272,7 +289,7 @@ export async function installCommunityApp(options: { homePath: string; signed: S
         await writeFile(join(stage, "matrix.json"), manifestText, { flag: "wx", mode: 0o600 });
         const hashes: Record<string, string> = { "matrix.json": createHash("sha256").update(manifestText).digest("hex") };
         for (const file of options.files) if (file.path !== "matrix.json") hashes[file.path] = createHash("sha256").update(file.bytes).digest("hex");
-        await writeInstallRecord(homePath, slug, { listingId: signed.listingId, versionId: signed.versionId, version: signed.version, capabilities: granted, files: hashes });
+        await writeInstallRecord(homePath, slug, { listingId: signed.listingId, versionId: signed.versionId, version: signed.version, capabilities: granted, declared: signed.capabilities, files: hashes });
         await mkdir(join(homePath, "apps"), { recursive: true });
         await rename(stage, target);
         settled = true;

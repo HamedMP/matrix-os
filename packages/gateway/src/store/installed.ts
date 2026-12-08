@@ -1,4 +1,6 @@
-import { firstPartyListingFromGalleryApp, StoreError, STORE_UNDO_MS, type StoreInstalledApp, type StoreUninstallResult } from "@matrix-os/contracts/store";
+import { z } from "zod/v4";
+import { firstPartyListingFromGalleryApp, StoreError, StoreWorksWithSchema, STORE_UNDO_MS, type StoreInstalledApp, type StoreUninstallResult, type StoreWorksWith } from "@matrix-os/contracts/store";
+import { readInstallRecord } from "./community-installer.js";
 import type { AppGalleryService } from "../app-gallery/service.js";
 import { fileDelete, trashList, trashRestore } from "../trash.js";
 import { FIRST_PARTY_PUBLISHED_AT } from "./catalog-service.js";
@@ -23,6 +25,21 @@ async function isGalleryInstall(homePath: string, id: string, launchPath: string
   }
 }
 
+const WorksWithListSchema = z.array(StoreWorksWithSchema).max(8);
+
+/**
+ * The integrations a community app's installed version declared, from its install record: all of
+ * them, whether granted, skipped or revoked since, so My apps can show each one's state and the
+ * Limited badge. A record written before declared access was kept falls back to what was granted.
+ * A record for another listing or version, an unreadable one, or one whose entries are not valid
+ * integrations gives none: nothing is shown that the record does not vouch for.
+ */
+async function declaredIntegrations(homePath: string, app: { slug: string; listingId: string; versionId: string }): Promise<StoreWorksWith[]> {
+  const record = await readInstallRecord(homePath, app.slug);
+  if (!record || record.listingId !== app.listingId || record.versionId !== app.versionId) return [];
+  return WorksWithListSchema.safeParse(record.declared ?? record.capabilities).data ?? [];
+}
+
 /**
  * My apps (R-MY-1..4). The computer's manifests are the source of truth (R-MY-3): the list is the
  * gallery's live install state, never a stored copy. Uninstall moves only a Store-installed app's
@@ -37,10 +54,13 @@ export function createStoreInstalled(options: {
   const now = options.now ?? Date.now;
   async function list(): Promise<StoreInstalledApp[]> {
     const apps = await options.gallery.list();
-    const community: StoreInstalledApp[] = (await listCommunityInstalls(options.homePath)).map(app => ({
-      slug: app.slug, listingId: app.listingId, name: app.name, version: app.version, creator: { kind: "person", name: "Community" },
-      icon: { type: "system", slug: "app" }, worksWith: [], launchPath: app.path, firstParty: false,
-    }));
+    const community: StoreInstalledApp[] = [];
+    for (const app of await listCommunityInstalls(options.homePath)) {
+      community.push({
+        slug: app.slug, listingId: app.listingId, name: app.name, version: app.version, creator: { kind: "person", name: "Community" },
+        icon: { type: "system", slug: "app" }, worksWith: await declaredIntegrations(options.homePath, app), launchPath: app.path, firstParty: false,
+      });
+    }
     const verified: typeof apps = [];
     for (const app of apps) if (app.installed && await isGalleryInstall(options.homePath, app.id, app.launchPath)) verified.push(app);
     const killed = await quarantinedListings(options.homePath);

@@ -393,14 +393,16 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     const finished = (job: StoreInstallJob) => job.state === "installed" || job.state === "failed";
 
     it("creates the declared tables before publication, and reports the tables step only once they exist", async () => {
-      let release!: () => void;
+      let release!: () => void, entered!: () => void;
       const gate = new Promise<void>(r => { release = r; });
+      const creating = new Promise<void>(r => { entered = r; });
       let visibleWhenCreating: boolean | null = null;
-      appRegistry = { register: async app => { visibleWhenCreating = (await readdir(homePath)).includes("apps"); await gate; registered.push({ slug: app.slug, tables: app.tables }); } };
+      appRegistry = { register: async app => { visibleWhenCreating = (await readdir(homePath)).includes("apps"); entered(); await gate; registered.push({ slug: app.slug, tables: app.tables }); } };
       const app = build(signed(WITH_TABLES));
       const { id } = await start(app);
+      await creating;
       // While the tables are being created, only "downloaded" and "verified" are reported done.
-      expect(await waitFor(app, id, job => job.state === "tables" || finished(job))).toMatchObject({ state: "tables", stepsDone: 2 });
+      expect(await waitFor(app, id, () => true)).toMatchObject({ state: "tables", stepsDone: 2 });
       expect(visibleWhenCreating).toBe(false);
       release();
       expect(await waitFor(app, id, finished)).toMatchObject({ state: "installed", stepsDone: 5 });
@@ -451,6 +453,33 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
       expect((await post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: false })).status).toBe(503);
       expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>v2</html>");
     });
+  });
+
+  it("My apps shows a community app's declared integrations, skipped ones included (Codex P1)", async () => {
+    let live = signed(GOOD);
+    const app = build(() => live);
+    expect((await install(app, ["gmail"])).state).toBe("installed");
+    const mine = async () => StoreInstalledPageSchema.parse(await (await app.request("/api/store/installed")).json()).items[0]!;
+    // Everything the signed artifact declared, so the chips and the Limited badge have something
+    // to work with; what was granted (the calendar only) is in the capability policy.
+    expect((await mine()).worksWith).toEqual([
+      { id: "google_calendar", name: "Google Calendar", optional: false, actions: ["list_events"] },
+      { id: "gmail", name: "Gmail", optional: true, actions: ["send_email"] },
+    ]);
+    expect(await gardenGrant()).toEqual({ services: { google_calendar: ["list_events"] } });
+    // An update shows what the new version declares.
+    live = { ...signed({ ...GOOD, "index.html": "<html>v2</html>" }, { capabilities: [{ id: "google_calendar", name: "Google Calendar", optional: false, actions: ["list_events"] }] }, privateKey, "abababab-2222-4333-8444-555555555555"), version: "1.1.0" };
+    currentListing = { ...listing, version: "1.1.0", worksWith: live.capabilities };
+    expect((await post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: false })).status).toBe(200);
+    expect((await mine()).worksWith).toEqual(live.capabilities);
+    // An install recorded before declared access was kept shows what it was granted.
+    const recordPath = join(homePath, "data/store-installs/garden.json");
+    const { declared: _declared, ...older } = JSON.parse(await readFile(recordPath, "utf8")) as Record<string, unknown>;
+    await writeFile(recordPath, JSON.stringify(older));
+    expect((await mine()).worksWith).toEqual(live.capabilities);
+    // No readable record: the app is still listed, with no integrations to show.
+    await writeFile(recordPath, "{ not json");
+    expect(await mine()).toMatchObject({ slug: "garden", worksWith: [] });
   });
 
   it("tells the platform when an app is uninstalled and when an Undo brings it back, in order (Codex P1)", async () => {

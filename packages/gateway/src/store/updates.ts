@@ -1,25 +1,13 @@
 import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { z } from "zod/v4";
 import { StoreError } from "@matrix-os/contracts/store";
 import { verifySignedArtifact, type StoreKeyring } from "./artifact-verify.js";
-import { installCommunityApp, installRecordPath, readCapabilityGrant, replaceWithTrash, type CapabilityGrant, type InstallRecord, type StoreAppRegistry } from "./community-installer.js";
+import { installCommunityApp, readCapabilityGrant, readInstallRecord as readRecord, replaceWithTrash, type CapabilityGrant, type InstallRecord, type StoreAppRegistry } from "./community-installer.js";
 import { listCommunityInstalls } from "./community-installs.js";
 import type { StorePlatformClient } from "./platform-client.js";
 
-const RecordSchema = z.object({ listingId: z.string(), versionId: z.string(), version: z.string(), capabilities: z.array(z.object({ id: z.string(), name: z.string(), optional: z.boolean(), actions: z.array(z.string()) })), files: z.record(z.string(), z.string()) });
-
 export interface StoreUpdateInfo { slug: string; name: string; fromVersion: string; toVersion: string; edited: boolean; newAccess: string[] }
-
-async function readRecord(homePath: string, slug: string): Promise<InstallRecord | null> {
-  try { return RecordSchema.parse(JSON.parse(await readFile(installRecordPath(homePath, slug), "utf8"))); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    console.warn("[store] install record unreadable", error instanceof Error ? error.name : "UnknownError");
-    return null;
-  }
-}
 
 async function listFiles(dir: string, prefix = "", depth = 0, out: string[] = []): Promise<string[]> {
   if (depth > 16 || out.length > 2000) return out;
