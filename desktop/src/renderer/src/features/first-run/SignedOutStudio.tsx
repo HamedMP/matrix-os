@@ -30,7 +30,7 @@ function LocalPane({ id, active }: { id: string; active: boolean }) {
     return () => created.dispose();
   }, []);
   if (!manager) return null;
-  return <TerminalView sessionName={localSessionName(id)} snapshotKey={id} attachManager={manager} active={active} focused={active} />;
+  return <TerminalView sessionName={localSessionName(id)} snapshotKey={id} attachManager={manager} active={active} focused={active} followAppTheme />;
 }
 
 export interface SignedOutStudioProps { onSignIn: () => void; onAddSsh: () => void }

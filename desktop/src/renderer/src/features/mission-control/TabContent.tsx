@@ -1,5 +1,5 @@
 import { Sparkles } from "@renderer/lib/hugeicons";
-import { Component, type ErrorInfo, type ReactNode } from "react";
+import { Component, useContext, type ErrorInfo, type ReactNode } from "react";
 import { Button, EmptyState } from "../../design/primitives";
 import type { Tab } from "../../stores/tabs";
 import TaskWorkspace from "../workspace/TaskWorkspace";
@@ -18,6 +18,7 @@ import NotesWorkspace from "../notes/NotesWorkspace";
 import DesktopChatCollaboration from "../chat/DesktopChatCollaboration";
 import { DesktopSharedTerminal } from "../terminal/DesktopSharedTerminal";
 import { StudioSurfacePane } from "../studio/StudioSurfacePane";
+import { InStudioPaneContext } from "../studio/studio-pane-context";
 
 export class TabErrorBoundary extends Component<{
   children: ReactNode;
@@ -66,6 +67,8 @@ export function TabPane({
   settingsSection?: SettingsSectionId;
   onSettingsSectionChange?: (section: SettingsSectionId) => void;
 }) {
+  // D42: a terminal hosted in Studio follows the app Light/Dark mode; Desktop and Canvas keep their look.
+  const inStudio = useContext(InStudioPaneContext);
   switch (tab.kind) {
     case "home":
       return <HomeTab active={active} layoutRevision={layoutRevision} visualScale={visualScale} />;
@@ -113,7 +116,7 @@ export function TabPane({
       return tab.sharedScopeId
         ? <DesktopSharedTerminal scopeId={tab.sharedScopeId} />
         : tab.sessionName
-        ? <TerminalView sessionName={tab.sessionName} active={active} visualScale={visualScale} />
+        ? <TerminalView sessionName={tab.sessionName} active={active} visualScale={visualScale} followAppTheme={inStudio} />
         : null;
     case "settings":
       return <SettingsView automaticCreditRefreshEnabled={visible} active={active && visible} section={settingsSection} onSectionChange={onSettingsSectionChange} />;

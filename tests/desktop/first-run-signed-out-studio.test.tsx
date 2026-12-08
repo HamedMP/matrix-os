@@ -15,7 +15,7 @@ const local = vi.hoisted(() => ({
   status: "ready" as "ready" | "unavailable",
 }));
 vi.mock("@desktop/renderer/src/lib/operator", () => ({ invoke: vi.fn(async () => ({ value: null })), onEvent: vi.fn(() => () => {}) }));
-vi.mock("@desktop/renderer/src/features/terminal/TerminalView", () => ({ default: ({ sessionName }: { sessionName: string }) => <div>{`terminal ${sessionName}`}</div> }));
+vi.mock("@desktop/renderer/src/features/terminal/TerminalView", () => ({ default: ({ sessionName, followAppTheme }: { sessionName: string; followAppTheme?: boolean }) => <div data-follow-app={followAppTheme ? "true" : undefined}>{`terminal ${sessionName}`}</div> }));
 vi.mock("@desktop/renderer/src/features/terminal/terminal-runtime", () => ({ createPaneAttachManager: () => ({ dispose: vi.fn() }) }));
 vi.mock("@desktop/renderer/src/features/terminal-window/use-local-terminals", () => ({
   localSessionName: (id: string) => `local:${id}`,
@@ -119,6 +119,8 @@ describe("signed-out Studio", () => {
     expect(local.create).toHaveBeenCalled();
     expect(screen.getByRole("tab", { name: /zsh/ })).toBeInTheDocument();
     expect(screen.getByText("terminal local:t9")).toBeInTheDocument();
+    // D42: the signed-out terminal follows the app Light/Dark mode (WS-1 followAppTheme).
+    expect(screen.getByText("terminal local:t9")).toHaveAttribute("data-follow-app", "true");
     expect(useFirstRun.getState().state.facts).toEqual(expect.arrayContaining(["computer-connected", "terminal-opened"]));
   });
 });
