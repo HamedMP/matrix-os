@@ -45,7 +45,7 @@ const NO_CHATS: readonly { id: string; title: string }[] = [];
 export function WindowedView({ loadTerminals, layoutStore, chats = NO_CHATS, renderItem, onSwitchView, onSettings, label, background, Frame, Taskbar }: WindowedViewProps & {
   label: string; background: string; Frame: ComponentType<WindowFrameProps>; Taskbar: ComponentType<TaskbarProps>;
 }) {
-  const { layout, update } = useXpLayout(layoutStore);
+  const { layout, update, conflict, keepMine, takeTheirs } = useXpLayout(layoutStore);
   const [terminals, setTerminals] = useState<WindowedTerminalList | null>(null);
   const [clock, setClock] = useState(() => formatClock(new Date()));
 
@@ -84,6 +84,15 @@ export function WindowedView({ loadTerminals, layoutStore, chats = NO_CHATS, ren
           {renderItem(window.ref)}
         </Frame>
       ))}
+      {conflict ? (
+        // Overlays the desktop (no layout shift); the local layout stays until the user picks.
+        <div role="status" aria-label="Layout changed on another device" style={{ position: "absolute", top: 8, left: "50%", transform: "translateX(-50%)", zIndex: 10_002,
+          display: "flex", alignItems: "center", gap: 8, padding: "6px 10px", borderRadius: 6, background: "rgba(20,20,20,0.88)", color: "#fff", font: "12px system-ui, sans-serif" }}>
+          <span>Layout changed on another device</span>
+          <button type="button" onClick={() => void keepMine()}>Keep mine</button>
+          <button type="button" onClick={() => void takeTheirs()}>Use theirs</button>
+        </div>
+      ) : null}
       <Taskbar
         tasks={taskbarItems(layout).map((task) => ({ key: task.key, title: titleOf(task.key, task.ref), active: task.active, minimized: task.minimized }))}
         entries={entries}

@@ -73,17 +73,78 @@ describe("view state sync", () => {
     expect(state.document).toEqual({ a: 1, c: 3 });
   });
 
-  // Fault: an edit made on this device is silently replaced by another device's save.
-  it("keeps the local value where both devices changed the same thing, and reports it", async () => {
-    const { state, api, remote } = server({ pane: "left" });
+  // Codex re-review P0: on an overlap the SDK reported the conflict and then saved the local value anyway,
+  // overwriting the other device's edit before the user chose anything.
+  it("keeps an overlapping edit pending: the other device's value stays saved, the rest of this device's edits save", async () => {
+    const { state, api, remote } = server({ pane: "left", zoom: 1 });
     const onConflict = vi.fn();
-    const sync = createViewStateSync({ api, view: "studio", initial: { revision: 0, document: { pane: "left" } }, onConflict });
+    const sync = createViewStateSync({ api, view: "studio", initial: { revision: 0, document: { pane: "left", zoom: 1 } }, onConflict });
+    remote({ pane: "center", zoom: 1 });
+    sync.set({ pane: "right", zoom: 2 });
+    await sync.flush();
+    expect(state.document).toEqual({ pane: "center", zoom: 2 });
+    expect(sync.current()).toEqual({ pane: "right", zoom: 2 });
+    expect(sync.conflicts()).toEqual(["pane"]);
+    expect(onConflict).toHaveBeenCalledWith({ pane: "center", zoom: 1 }, ["pane"]);
+  });
+
+  it("does not save a pending overlap with later edits", async () => {
+    const { state, api, remote } = server({ pane: "left", zoom: 1 });
+    const sync = createViewStateSync({ api, view: "studio", initial: { revision: 0, document: { pane: "left", zoom: 1 } } });
+    remote({ pane: "center", zoom: 1 });
+    sync.set({ pane: "right", zoom: 1 });
+    await sync.flush();
+    sync.set({ pane: "right", zoom: 3 });
+    await sync.flush();
+    expect(state.document).toEqual({ pane: "center", zoom: 3 });
+    expect(sync.conflicts()).toEqual(["pane"]);
+  });
+
+  // Fault: keys that only make sense together (a layout's windows and its taskbar order) were merged one
+  // by one, saving this device's windows with the other device's taskbar.
+  it("treats linked keys as one unit in merges and conflicts", async () => {
+    const { state, api, remote } = server({ windows: ["a"], opened: ["a"], note: "x" });
+    const sync = createViewStateSync({ api, view: "studio", linkedKeys: ["windows", "opened"], initial: { revision: 0, document: { windows: ["a"], opened: ["a"], note: "x" } } });
+    remote({ windows: ["b"], opened: ["b"], note: "x" });
+    sync.set({ windows: ["a", "c"], opened: ["a"], note: "y" });
+    await sync.flush();
+    expect(sync.conflicts().sort()).toEqual(["opened", "windows"]);
+    expect(state.document).toEqual({ windows: ["b"], opened: ["b"], note: "y" });
+    await sync.keepMine();
+    expect(state.document).toEqual({ windows: ["a", "c"], opened: ["a"], note: "y" });
+  });
+
+  it("takes all of the other device's linked keys when this device changed none of them", async () => {
+    const { state, api, remote } = server({ windows: ["a"], opened: ["a"], note: "x" });
+    const sync = createViewStateSync({ api, view: "studio", linkedKeys: ["windows", "opened"], initial: { revision: 0, document: { windows: ["a"], opened: ["a"], note: "x" } } });
+    remote({ windows: ["b"], opened: ["b"], note: "x" });
+    sync.set({ windows: ["a"], opened: ["a"], note: "y" });
+    await sync.flush();
+    expect(sync.conflicts()).toEqual([]);
+    expect(state.document).toEqual({ windows: ["b"], opened: ["b"], note: "y" });
+  });
+
+  it("'Keep mine' saves the pending value over theirs", async () => {
+    const { state, api, remote } = server({ pane: "left" });
+    const sync = createViewStateSync({ api, view: "studio", initial: { revision: 0, document: { pane: "left" } } });
     remote({ pane: "center" });
     sync.set({ pane: "right" });
     await sync.flush();
+    await sync.keepMine();
     expect(state.document).toEqual({ pane: "right" });
-    expect(onConflict).toHaveBeenCalledWith({ pane: "center" }, ["pane"]);
+    expect(sync.conflicts()).toEqual([]);
+  });
+
+  it("'Use theirs' takes the other device's value and keeps this device's other edits", async () => {
+    const { state, api, remote } = server({ pane: "left", zoom: 1 });
+    const sync = createViewStateSync({ api, view: "studio", initial: { revision: 0, document: { pane: "left", zoom: 1 } } });
+    remote({ pane: "center", zoom: 1 });
+    sync.set({ pane: "right", zoom: 2 });
+    await sync.flush();
     await sync.useTheirs();
-    expect(sync.current()).toEqual({ pane: "right" });
+    await sync.flush();
+    expect(sync.current()).toEqual({ pane: "center", zoom: 2 });
+    expect(state.document).toEqual({ pane: "center", zoom: 2 });
+    expect(sync.conflicts()).toEqual([]);
   });
 });

@@ -32,7 +32,9 @@ function fakeGateway(initial: { revision: number; document: unknown } = { revisi
     },
   };
   const client = createMatrixClient({ platformUrl: "", auth: { kind: "session" }, gatewayTransport: transport } as never);
-  return { client, patches, slot: () => slot, conflictNext: () => { conflictOnce = true; } };
+  /** Another device's save. */
+  const remote = (document: unknown) => { slot = { revision: slot.revision + 1, document }; };
+  return { client, patches, slot: () => slot, remote, conflictNext: () => { conflictOnce = true; } };
 }
 
 function renderView(gateway: ReturnType<typeof fakeGateway>) {
@@ -93,6 +95,54 @@ describe("XP Classic view (B3, E6)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  // Codex re-review P0: when both devices changed the windows, the hook re-read the revision and saved
+  // the whole local layout over the other device's, with no choice for the user.
+  describe("when another device changed the same windows", () => {
+    const otherDevice = { version: 1, windows: [{ key: `terminal:${TAB}`, ref: { kind: "terminal", id: TAB, workspaceId: WS }, x: 10, y: 10, w: 700, h: 400, minimized: false }], opened: [`terminal:${TAB}`], focused: `terminal:${TAB}` };
+
+    async function conflictAfterLocalMove(gateway: ReturnType<typeof fakeGateway>) {
+      renderView(gateway);
+      fireEvent.click(screen.getByRole("button", { name: "start" }));
+      await waitFor(() => screen.getByRole("button", { name: "Plan the launch" }));
+      fireEvent.click(screen.getByRole("button", { name: "Plan the launch" }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+      await waitFor(() => expect(gateway.patches).toHaveLength(1));
+      gateway.remote(otherDevice);
+      fireEvent.click(screen.getByRole("button", { name: "Minimize Plan the launch" }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+      await waitFor(() => expect(screen.getByRole("status", { name: "Layout changed on another device" })).toBeTruthy());
+    }
+
+    it("keeps their layout saved until the user chooses, then 'Use theirs' shows it", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const gateway = fakeGateway();
+        await conflictAfterLocalMove(gateway);
+        expect(gateway.slot().document).toEqual(otherDevice);
+        fireEvent.click(screen.getByRole("button", { name: "Use theirs" }));
+        await waitFor(() => expect(screen.getByRole("region", { name: "zsh" })).toBeTruthy());
+        expect(screen.queryByRole("status", { name: "Layout changed on another device" })).toBeNull();
+        expect(gateway.slot().document).toEqual(otherDevice);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("'Keep mine' saves this device's layout", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const gateway = fakeGateway();
+        await conflictAfterLocalMove(gateway);
+        fireEvent.click(screen.getByRole("button", { name: "Keep mine" }));
+        await waitFor(() => expect(JSON.stringify(gateway.slot().document)).toContain("chat_1"));
+        expect(JSON.stringify(gateway.slot().document)).not.toContain(TAB);
+        expect(screen.queryByRole("status", { name: "Layout changed on another device" })).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   it("minimizes from the title bar and restores from the taskbar", async () => {
