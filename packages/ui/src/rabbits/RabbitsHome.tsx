@@ -4,6 +4,7 @@ import { RabbitGallery } from "./RabbitGallery.js";
 import { HatchFlow } from "./hatch/HatchFlow.js";
 import { TemplateGallery } from "./templates/TemplateGallery.js";
 import { WarrenView } from "./warren/WarrenView.js";
+import { RelationshipsGraph } from "./relationships/RelationshipsGraph.js";
 import { useWarrens } from "./use-warrens.js";
 import { RabbitProfileView } from "./RabbitProfileView.js";
 import { RabbitSidebar } from "./RabbitSidebar.js";
@@ -39,73 +40,117 @@ function Toasts({ undo, error, onDismiss }: { undo: { label: string; run: () => 
  * The Rabbits surface: sidebar pane plus gallery or profile. Until WS-3's
  * sidebar pane renders, the pane shows inside the tab.
  */
+type HomeView =
+  | { kind: "gallery" }
+  | { kind: "creating" }
+  | { kind: "profile"; computerId: string; rabbitId: string }
+  | { kind: "warren"; warrenId: string }
+  | { kind: "relationships" };
+
+/** Rabbit actions shared by the gallery menu and the profile: pause/resume and retire with Undo. */
+function useRabbitActions(computers: readonly RabbitComputerSource[], refresh: () => void) {
+  const [actionError, setActionError] = useState<string | null>(null);
+  const retire = useRetireUndo(refresh);
+  const clientFor = useCallback((computerId: string) => computers.find((computer) => computer.id === computerId)?.client, [computers]);
+  const computerOf = (rabbit: RabbitSummary) => (rabbit as RabbitSummary & { computerId?: string }).computerId ?? computers[0]?.id ?? "";
+  const onRetire = (rabbit: RabbitSummary) => {
+    const computerId = computerOf(rabbit);
+    const client = clientFor(computerId);
+    if (client) retire.retire(`${computerId}:${rabbit.rabbitId}`, rabbit.name, () => client.archive(rabbit.rabbitId, rabbit.revision));
+  };
+  const onPauseToggle = (rabbit: RabbitSummary) => {
+    const client = clientFor(computerOf(rabbit));
+    if (!client) return;
+    const paused = rabbit.status.state === "paused";
+    (paused ? client.resume(rabbit.rabbitId, rabbit.revision) : client.pause(rabbit.rabbitId, rabbit.revision)).then((result) => {
+      if (!result.ok) setActionError(`${rabbit.name} changed somewhere else. Showing the latest.`);
+      refresh();
+    }, (error: unknown) => {
+      console.warn("[rabbits] pause failed", error instanceof RabbitsClientError ? error.code : "UnknownError");
+      setActionError(`${rabbit.name} couldn't be ${paused ? "resumed" : "paused"}.`);
+    });
+  };
+  return {
+    retire, clientFor, computerOf, onRetire, onPauseToggle,
+    error: retire.error ?? actionError,
+    dismiss: () => { retire.dismissError(); setActionError(null); },
+  };
+}
+
+function HomeMain({ view, setView, recordComputer, visible, slices, refresh, onOpen, onRetire, onNewRabbit, onOpenChat, actions, warrens }: {
+  view: HomeView;
+  setView: (view: HomeView) => void;
+  recordComputer: RabbitComputerSource | undefined;
+  visible: ReturnType<typeof useRabbits>["rabbits"];
+  slices: ReturnType<typeof useRabbits>["slices"];
+  refresh: () => void;
+  onOpen: (rabbit: RabbitSummary) => void;
+  onRetire: (rabbit: RabbitSummary) => void;
+  onNewRabbit?: () => void;
+  onOpenChat?: (chatId: string) => void;
+  actions: ReturnType<typeof useRabbitActions>;
+  warrens: ReturnType<typeof useWarrens>;
+}) {
+  const back = () => { setView({ kind: "gallery" }); refresh(); };
+  const client = recordComputer?.client;
+  switch (view.kind) {
+    case "creating":
+      if (!recordComputer) break;
+      return <NewRabbitFlow computer={recordComputer} onClose={back}
+        onHatched={(rabbitId) => { setView({ kind: "profile", computerId: recordComputer.id, rabbitId }); refresh(); }} />;
+    case "relationships":
+      if (!client) break;
+      return <RelationshipsGraph client={client} rabbits={visible} onBack={back} />;
+    case "warren":
+      if (!client) break;
+      return <WarrenView key={view.warrenId} client={client} warrenId={view.warrenId} rabbits={visible} onBack={() => { back(); warrens.refresh(); }} />;
+    case "profile": {
+      const profileClient = actions.clientFor(view.computerId);
+      if (!profileClient) break;
+      return <RabbitProfileView key={`${view.computerId}:${view.rabbitId}`} client={profileClient} rabbitId={view.rabbitId}
+        onBack={back} onRetire={onRetire} onOpenChat={onOpenChat} />;
+    }
+    case "gallery":
+      break;
+    default: {
+      const unreachable: never = view;
+      return unreachable;
+    }
+  }
+  return <RabbitGallery slices={slices} rabbits={visible} onRetry={refresh} onOpen={onOpen} onNewRabbit={onNewRabbit}
+    menu={{ onOpen, onPauseToggle: actions.onPauseToggle, onRetire }}
+    {...(client ? { onRelationships: () => setView({ kind: "relationships" }) } : {})} />;
+}
+
 export function RabbitsHome({ computers, initialView = "gallery", onOpenChat }: {
   /** Memoized by the host; one entry per signed-in Matrix computer. The first is the record computer for new rabbits. */
   computers: readonly RabbitComputerSource[];
-  /** "hatch" opens straight into Hatch (the New rabbit command and New… menu). */
+  /** "hatch" opens straight into New rabbit (the command and the New… menu). */
   initialView?: "gallery" | "hatch";
   /** Opens a rabbit's chat (Needs you fixes); hosts without chat tabs omit it. */
   onOpenChat?: (chatId: string) => void;
 }) {
   const { slices, rabbits, refresh } = useRabbits(computers);
-  const [selected, setSelected] = useState<{ computerId: string; rabbitId: string } | null>(null);
-  const [creating, setCreating] = useState(initialView === "hatch");
   const recordComputer = computers[0];
   const warrens = useWarrens(recordComputer?.client);
-  const [warrenId, setWarrenId] = useState<string | null>(null);
-  const onNewRabbit = recordComputer ? () => { setSelected(null); setWarrenId(null); setCreating(true); } : undefined;
-  const [actionError, setActionError] = useState<string | null>(null);
-  const retire = useRetireUndo(refresh);
-  const clientFor = useCallback((computerId: string) => computers.find((computer) => computer.id === computerId)?.client, [computers]);
-  const visible = useMemo(() => rabbits.filter((rabbit) => !retire.hidden.includes(`${rabbit.computerId}:${rabbit.rabbitId}`)), [rabbits, retire.hidden]);
-  const computerOf = (rabbit: RabbitSummary) => (rabbit as RabbitSummary & { computerId?: string }).computerId ?? computers[0]?.id ?? "";
-
-  const onOpen = (rabbit: RabbitSummary) => { setWarrenId(null); setCreating(false); setSelected({ computerId: computerOf(rabbit), rabbitId: rabbit.rabbitId }); };
-  const onRetire = (rabbit: RabbitSummary) => {
-    const computerId = computerOf(rabbit);
-    const client = clientFor(computerId);
-    if (!client) return;
-    setSelected(null);
-    retire.retire(`${computerId}:${rabbit.rabbitId}`, rabbit.name, () => client.archive(rabbit.rabbitId, rabbit.revision));
-  };
-  const onPauseToggle = (rabbit: RabbitSummary) => {
-    const client = clientFor(computerOf(rabbit));
-    if (!client) return;
-    const run = rabbit.status.state === "paused" ? client.resume(rabbit.rabbitId, rabbit.revision) : client.pause(rabbit.rabbitId, rabbit.revision);
-    run.then((result) => {
-      if (!result.ok) setActionError(`${rabbit.name} changed somewhere else. Showing the latest.`);
-      refresh();
-    }, (error: unknown) => {
-      console.warn("[rabbits] pause failed", error instanceof RabbitsClientError ? error.code : "UnknownError");
-      setActionError(`${rabbit.name} couldn't be ${rabbit.status.state === "paused" ? "resumed" : "paused"}.`);
-    });
-  };
-  const menu = { onOpen, onPauseToggle, onRetire };
-  const selectedClient = selected ? clientFor(selected.computerId) : undefined;
+  const [view, setView] = useState<HomeView>(initialView === "hatch" && recordComputer ? { kind: "creating" } : { kind: "gallery" });
+  const actions = useRabbitActions(computers, refresh);
+  const visible = useMemo(() => rabbits.filter((rabbit) => !actions.retire.hidden.includes(`${rabbit.computerId}:${rabbit.rabbitId}`)), [rabbits, actions.retire.hidden]);
+  const onOpen = (rabbit: RabbitSummary) => setView({ kind: "profile", computerId: actions.computerOf(rabbit), rabbitId: rabbit.rabbitId });
+  const onRetire = (rabbit: RabbitSummary) => { setView({ kind: "gallery" }); actions.onRetire(rabbit); };
+  const onNewRabbit = recordComputer ? () => setView({ kind: "creating" }) : undefined;
 
   return (
     <div className="matrix-rabbits-host">
       <div className="matrix-rabbits-home">
-        <RabbitSidebar rabbits={visible} currentId={selected?.rabbitId} onOpen={onOpen} onNewRabbit={onNewRabbit}
-          warrens={warrens.list} onOpenWarren={(id) => { setSelected(null); setCreating(false); setWarrenId(id); }}
-          onNewWarren={recordComputer ? (name) => void warrens.create(name).then((created) => { if (created) setWarrenId(created); }) : undefined} />
+        <RabbitSidebar rabbits={visible} currentId={view.kind === "profile" ? view.rabbitId : undefined} onOpen={onOpen} onNewRabbit={onNewRabbit}
+          warrens={warrens.list} onOpenWarren={(warrenId) => setView({ kind: "warren", warrenId })}
+          onNewWarren={recordComputer ? (name) => void warrens.create(name).then((created) => { if (created) setView({ kind: "warren", warrenId: created }); }) : undefined} />
         <div className="matrix-rabbits-main">
-          {creating && recordComputer ? (
-            <NewRabbitFlow computer={recordComputer} onClose={() => setCreating(false)} onHatched={(rabbitId) => {
-              setCreating(false);
-              setSelected({ computerId: recordComputer.id, rabbitId });
-              refresh();
-            }} />
-          ) : warrenId && recordComputer ? (
-            <WarrenView key={warrenId} client={recordComputer.client} warrenId={warrenId} rabbits={visible} onBack={() => { setWarrenId(null); warrens.refresh(); }} />
-          ) : selected && selectedClient ? (
-            <RabbitProfileView key={`${selected.computerId}:${selected.rabbitId}`} client={selectedClient} rabbitId={selected.rabbitId}
-              onBack={() => { setSelected(null); refresh(); }} onRetire={onRetire} onOpenChat={onOpenChat} />
-          ) : (
-            <RabbitGallery slices={slices} rabbits={visible} onRetry={refresh} onOpen={onOpen} onNewRabbit={onNewRabbit} menu={menu} />
-          )}
-          <Toasts undo={retire.toast ? { label: retire.toast.label, run: () => retire.undo(retire.toast!.key) } : null}
-            error={retire.error ?? actionError} onDismiss={() => { retire.dismissError(); setActionError(null); }} />
+          <HomeMain view={view} setView={setView} recordComputer={recordComputer} visible={visible} slices={slices} refresh={refresh}
+            onOpen={onOpen} onRetire={onRetire} onNewRabbit={onNewRabbit} onOpenChat={onOpenChat} actions={actions} warrens={warrens} />
+          <Toasts undo={actions.retire.toast ? { label: actions.retire.toast.label, run: () => actions.retire.undo(actions.retire.toast!.key) } : null}
+            error={actions.error} onDismiss={actions.dismiss} />
         </div>
       </div>
     </div>

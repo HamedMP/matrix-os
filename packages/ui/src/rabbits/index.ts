@@ -24,3 +24,4 @@ export { SimpleProfileView } from "./SimpleProfileView.js";
 export { NeedsYouCard } from "./NeedsYouCard.js";
 export { TemplateGallery } from "./templates/TemplateGallery.js";
 export { WarrenView } from "./warren/WarrenView.js";
+export { RelationshipsGraph } from "./relationships/RelationshipsGraph.js";

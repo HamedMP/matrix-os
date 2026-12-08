@@ -176,6 +176,26 @@ export const RABBIT_MIGRATIONS: readonly RabbitMigration[] = [
       `.execute(trx);
     },
   },
+  {
+    version: 6,
+    name: "rabbit_relationships",
+    async up(trx) {
+      await sql`
+        CREATE TABLE rabbit_relationships (
+          owner_id TEXT NOT NULL CHECK (char_length(owner_id) BETWEEN 1 AND 160),
+          relationship_id TEXT NOT NULL CHECK (relationship_id ~ '^rel_[a-z0-9]{16,40}$'),
+          from_kind TEXT NOT NULL CHECK (from_kind IN ('rabbit', 'person')),
+          from_ref TEXT NOT NULL CHECK (char_length(from_ref) BETWEEN 1 AND 80),
+          to_kind TEXT NOT NULL CHECK (to_kind IN ('rabbit', 'person')),
+          to_ref TEXT NOT NULL CHECK (char_length(to_ref) BETWEEN 1 AND 80),
+          kind TEXT NOT NULL CHECK (kind IN ('works_with', 'hands_off_to', 'reviews', 'reports_to')),
+          created_at TIMESTAMPTZ NOT NULL,
+          PRIMARY KEY (owner_id, relationship_id),
+          UNIQUE (owner_id, from_kind, from_ref, to_kind, to_ref, kind)
+        )
+      `.execute(trx);
+    },
+  },
 ];
 
 export type RabbitSchemaMode = "current" | "read_compatible";
