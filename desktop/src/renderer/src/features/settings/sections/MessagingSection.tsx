@@ -1,4 +1,6 @@
-import { WhatsAppSettingsPanel } from "@matrix-os/ui";
+import { useState } from "react";
+import { SlackStorageNotice, useMessagingV2, WhatsAppSettingsPanel } from "@matrix-os/ui";
+import { createDesktopFeatureFlagSource } from "../../support/desktop-feature-flags";
 import { WHATSAPP_SETTINGS_PATH } from "@matrix-os/contracts";
 import { useConnection } from "../../../stores/connection";
 import { invoke } from "../../../lib/operator";
@@ -9,6 +11,8 @@ export default function MessagingSection() {
   const platformOrigin = useConnection((s) => s.platformHost) || null;
   const scope = JSON.stringify([userId, generation, platformOrigin]);
   const allowDevelopmentOrigin = import.meta.env.DEV;
+  const [flagSource] = useState(createDesktopFeatureFlagSource);
+  const messagingV2 = useMessagingV2(flagSource);
   const open = async (url: string) => {
     await invoke("shell:open-external", { url });
   };
@@ -29,6 +33,7 @@ export default function MessagingSection() {
         }}
         onOpen={open}
       />
+      {messagingV2 ? <SlackStorageNotice /> : null}
     </>
   );
 }
