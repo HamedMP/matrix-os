@@ -6,6 +6,7 @@ import {
   type CollaborationScopeExport,
 } from "@matrix-os/contracts";
 import { sql, type Kysely, type Selectable, type Transaction } from "kysely";
+import { visibleChatMessagePredicate, visibleChatMessageRef } from "../chat/records.js";
 import type { ChatRepository } from "../chat/repository.js";
 import type { OwnerCollaborationDatabase } from "./database.js";
 import {
@@ -324,6 +325,8 @@ async function buildChatScopeExport(
       sql<string>`COALESCE(SUM(octet_length(parts::text)), 0)::text`.as("parts_bytes"),
     ])
     .where("chat_id", "=", chat.id)
+    // A scope export is a normal read: rewound messages and what hangs off them stay out (Undo keeps the rows).
+    .where(visibleChatMessagePredicate())
     .executeTakeFirstOrThrow();
   if (BigInt(messageAggregate.count) > BigInt(MAX_EXPORT_MESSAGES)
     || BigInt(messageAggregate.parts_bytes) > BigInt(maxExportBytes)) {
@@ -334,9 +337,10 @@ async function buildChatScopeExport(
       .orderBy("updated_at", "asc").limit(MAX_SCOPE_PARTICIPANTS + 1).execute(),
     trx.selectFrom("collaboration_audit").selectAll().where("scope_id", "=", scope.id)
       .orderBy("created_at", "asc").orderBy("id", "asc").limit(MAX_EXPORT_AUDIT_RECORDS + 1).execute(),
-    trx.selectFrom("chat_messages").selectAll().where("chat_id", "=", chat.id)
+    trx.selectFrom("chat_messages").selectAll().where("chat_id", "=", chat.id).where(visibleChatMessagePredicate())
       .orderBy("seq", "asc").limit(MAX_EXPORT_MESSAGES + 1).execute(),
     trx.selectFrom("chat_attachments").selectAll().where("chat_id", "=", chat.id)
+      .where(visibleChatMessageRef("chat_attachments.message_id"))
       .orderBy("created_at", "asc").orderBy("id", "asc").limit(MAX_EXPORT_ATTACHMENTS + 1).execute(),
   ]);
   if (members.length > MAX_SCOPE_PARTICIPANTS || audit.length > MAX_EXPORT_AUDIT_RECORDS
