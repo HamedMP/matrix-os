@@ -224,7 +224,7 @@ Before F1, test that current members can run the published release and only curr
   - `packages/ui/src/org-apps/ReleasesPanel.tsx`, `PublishButton.tsx`
   - `packages/contracts/src/org-apps.ts`
 - **Failing tests first:**
-  - `tests/gateway/org-apps/releases-postgres.test.ts`: two concurrent publishes yield one pointer update (`WHERE revision`); rollback never deletes the published or previous snapshot; a member's launch resolves only the published release; the author cannot approve their own release; with no other `own` holder an org admin can; enabling `releaseApproval` with no possible approver is refused.
+  - `tests/gateway/org-apps/releases-postgres.test.ts`: two concurrent publishes yield one pointer update (`WHERE revision`); rollback never deletes the published or previous snapshot; a member's launch resolves only the published release; the author cannot approve their own release; another current org admin can approve before F1; enabling `releaseApproval` with no possible approver is refused.
   - `tests/ui/org-apps/publish.test.tsx`: the hitstop pulse runs on Publish and is skipped under reduced motion.
   - `tests/e2e/sharing/releases.spec.ts`: E2E-08.
 - **Acceptance:** members never see draft edits.
