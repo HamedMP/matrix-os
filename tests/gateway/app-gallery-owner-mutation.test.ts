@@ -44,6 +44,9 @@ async function fixture(window: "mkdir-open" | "manifest" | "cleanup", fail = fal
     }
     async ensureChild(name: string): Promise<Directory> { try { return await this.createChild(name); } catch (error) { if (!filesystem.isFsError(error, "EEXIST")) throw error; return this.child(name); } }
     async entries() { return opendir(this.path); }
+    // The gallery's starter record is written through the same capabilities.
+    async isPrivate() { return true; }
+    async openFile(name: string, flags: number) { return open(join(this.path, name), flags | constants.O_NOFOLLOW, 0o600); }
     async readFile(name: string, maxBytes: number) {
       const directory = { openFile: async (_name: string, flags: number) => open(join(this.path, name), flags | constants.O_NOFOLLOW) };
       return PinnedDirectory.prototype.readFile.call(directory as PinnedDirectory, name, maxBytes);

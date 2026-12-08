@@ -1,5 +1,5 @@
 import { type Kysely, sql } from "kysely";
-import type { AppDb } from "./app-db.js";
+import { createAppSchemaOn, createAppTableOn, type AppDb } from "./app-db.js";
 import { parseAppSlug, type AppSlug, type TableDef } from "./app-db-types.js";
 
 export type { TableDef };
@@ -28,7 +28,13 @@ export interface AppRecord {
 }
 
 export interface AppRegistry {
-  register(opts: RegisterOpts): Promise<void>;
+  /**
+   * Creates or migrates the app's schema and writes its registry row in one transaction.
+   * `beforeCommit` runs after both, still inside the transaction: when it throws, nothing is
+   * committed. The caller uses it to publish what depends on the new schema. A failed commit
+   * rejects after `beforeCommit` succeeded, so the caller must then take its own step back.
+   */
+  register(opts: RegisterOpts, beforeCommit?: () => Promise<void>): Promise<void>;
   unregister(slug: string): Promise<void>;
   get(slug: string): Promise<AppRecord | null>;
   listApps(): Promise<AppRecord[]>;
@@ -37,14 +43,15 @@ export interface AppRegistry {
 
 export function createAppRegistry(db: AppDb, kysely: Kysely<any>): AppRegistry {
   return {
-    async register(opts: RegisterOpts): Promise<void> {
+    async register(opts: RegisterOpts, beforeCommit?: () => Promise<void>): Promise<void> {
       const slug: AppSlug = parseAppSlug(opts.slug);
 
       await kysely.transaction().execute(async (trx) => {
-        // Create schema and tables via AppDb (outside trx -- DDL is auto-committed in PG)
-        await db.createAppSchema(slug);
+        // PostgreSQL DDL is transactional. Every statement runs on this transaction's connection,
+        // so a migration that fails part way leaves the schema and the registry row as they were.
+        await createAppSchemaOn(trx, slug);
         for (const [tableName, tableDef] of Object.entries(opts.tables)) {
-          await db.createTable(slug, tableName, tableDef.columns, tableDef.indexes, tableDef.uniqueIndexes);
+          await createAppTableOn(trx, slug, tableName, tableDef.columns, tableDef.indexes, tableDef.uniqueIndexes, { strict: true });
         }
 
         // Upsert registry row inside transaction
@@ -65,6 +72,7 @@ export function createAppRegistry(db: AppDb, kysely: Kysely<any>): AppRegistry {
             tables = EXCLUDED.tables,
             updated_at = now()
         `.execute(trx);
+        await beforeCommit?.();
       });
     },
 

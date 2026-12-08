@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { sql, type Kysely } from "kysely";
 import { z } from "zod/v4";
 import { StoreError, StoreSlugSchema, validateStoreStorage, type StoreSignedArtifact } from "@matrix-os/contracts/store";
+import { isReservedAppBridgeIdentity } from "@matrix-os/contracts/app-gallery-bridge-policy";
 import { withOwnerFileMutation } from "../owner-file-mutations.js";
 import { AppManifestSchema } from "../app-runtime/manifest-schema.js";
 import type { AppRegistry } from "../app-db-registry.js";
@@ -78,7 +79,26 @@ export function createStoreNamespaceLookup(databaseUrl: string): StoreNamespaceL
   };
 }
 
-async function assertNoAppStorageAlias(homePath: string, slug: string): Promise<void> {
+/**
+ * For a slug no install record or reservation of this listing holds yet. The owner database keeps
+ * an app's schema, registry row and key-value data after its folder is gone (moved to Trash in
+ * Files, say), so a namespace that exists there is some other app's data: `conflict`, before
+ * anything is created next to it. A free one is reserved for this listing when its tables are
+ * about to be created, so its own retry may reuse what a failed attempt left. Returns whether the
+ * namespace is now this listing's. Callers hold withOwnerFileMutation(homePath).
+ */
+export async function claimFreeStoreNamespace(homePath: string, slug: string, listingId: string, options: { namespaceExists?: StoreNamespaceLookup; reserve: boolean; signal?: AbortSignal }): Promise<boolean> {
+  if (await options.namespaceExists?.(normalizeAppStorageSlug(slug))) throw new StoreError("conflict");
+  options.signal?.throwIfAborted();
+  if (!options.reserve) return false;
+  const reservation = namespaceReservationPath(homePath, slug);
+  await mkdir(dirname(reservation), { recursive: true, mode: 0o700 });
+  await writeAtomic(reservation, JSON.stringify(listingId));
+  return true;
+}
+
+/** No other app on the computer (nested and legacy ones included) stores its data under `slug`. */
+export async function assertNoAppStorageAlias(homePath: string, slug: string): Promise<void> {
   if (!await pathExists(resolveWithinHome(homePath, "apps")!)) return;
   const apps = await listApps(homePath, { includeInactiveDesigns: true });
   for (const app of apps) {
@@ -95,14 +115,38 @@ async function assertNoAppStorageAlias(homePath: string, slug: string): Promise<
  * One that does is not installed on a computer without an owner database (`unavailable`): its
  * tables could never exist there. Callers first check that the slug is not another listing's.
  */
-export async function provisionStoreAppTables(registry: StoreAppRegistry | null | undefined, app: { slug: string; name: string; version: string; manifest: Record<string, unknown> }): Promise<boolean> {
+export async function provisionStoreAppTables(
+  registry: StoreAppRegistry | null | undefined,
+  app: { slug: string; name: string; version: string; manifest: Record<string, unknown> },
+  /**
+   * The publication that depends on the tables. It runs inside the registry's transaction, after
+   * the tables exist and before they are committed: when it fails, the owner database is exactly
+   * as it was. It is not run at all for an app without tables (false is returned). When this
+   * rejects after the publication succeeded, the commit failed and the caller takes it back.
+   */
+  publish?: () => Promise<void>,
+): Promise<boolean> {
   const parsed = validateStoreStorage(app.manifest.storage);
   if (!parsed.success) throw new StoreError("incompatible", parsed.error);
   const tables = parsed.data?.tables ?? {};
   if (Object.keys(tables).length === 0) return false;
   if (!registry) throw new StoreError("unavailable");
-  try { await registry.register({ slug: normalizeAppStorageSlug(app.slug), name: app.name, version: app.version, tables }); }
-  catch (error) { throw new StoreError("unavailable", error); }
+  let ran = false;
+  let publication: { error: unknown } | null = null;
+  try {
+    await registry.register({ slug: normalizeAppStorageSlug(app.slug), name: app.name, version: app.version, tables }, publish && (async () => {
+      ran = true;
+      try { await publish(); }
+      catch (error) { publication = { error }; throw error; }
+    }));
+  } catch (error) {
+    // The publication's own failure keeps its meaning (a conflict, an abort); the rest is the database's.
+    const failed = publication as { error: unknown } | null;
+    if (failed) throw failed.error;
+    throw new StoreError("unavailable", error);
+  }
+  // A registry that returned without running the publication gave no transaction to publish in.
+  if (publish && !ran) throw new StoreError("unavailable");
   return true;
 }
 
@@ -152,20 +196,18 @@ function grantKey(grant: { services: Record<string, string[]> } | null): string 
  * after that write, is newer than `previous`, and stays; false is returned and nothing is written.
  * Callers hold withOwnerFileMutation(homePath): the comparison and the write are one critical section.
  */
-export async function restoreCapabilityGrantIfUnchanged(homePath: string, slug: string, written: { services: Record<string, string[]> }, previous: { services: Record<string, string[]> } | null): Promise<boolean> {
+export async function restoreCapabilityGrantIfUnchanged(homePath: string, slug: string, written: { services: Record<string, string[]> } | null, previous: { services: Record<string, string[]> } | null): Promise<boolean> {
   if (grantKey(await readCapabilityGrant(homePath, slug)) !== grantKey(written)) return false;
   await restoreCapabilityGrant(homePath, slug, previous);
   return true;
 }
 
-/**
- * Returns the entry it wrote. Callers hold withOwnerFileMutation(homePath): the read and the
- * replace are one critical section.
- */
-export async function writeCapabilityGrants(homePath: string, slug: string, capabilities: StoreSignedArtifact["capabilities"], skipped: readonly string[]): Promise<{ services: Record<string, string[]> }> {
+/** The policy holds at most this many apps; its reader rejects a larger file. */
+const MAX_POLICY_APPS = 100;
+
+/** Writes one app's entry, keeping every other. `busy` when the policy has no room for it. */
+async function putCapabilityGrant(homePath: string, slug: string, grant: CapabilityGrant): Promise<void> {
   const path = join(homePath, "system/app-capabilities.json");
-  const skip = new Set(skipped);
-  const services = Object.fromEntries(capabilities.filter(c => !skip.has(c.id) && c.actions.length > 0).map(c => [c.id, [...c.actions]]));
   let policy: z.infer<typeof PolicySchema> = { apps: {} };
   try {
     const raw = await readFile(path, "utf8");
@@ -174,11 +216,31 @@ export async function writeCapabilityGrants(homePath: string, slug: string, capa
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error instanceof StoreError ? error : new StoreError("unavailable", error);
   }
-  const apps = { ...policy.apps, [slug]: { services } };
-  if (Object.keys(apps).length > 100) throw new StoreError("busy");
+  const apps = { ...policy.apps, [slug]: grant };
+  if (Object.keys(apps).length > MAX_POLICY_APPS) throw new StoreError("busy");
   const text = serializePolicy({ ...policy, apps });
   await mkdir(dirname(path), { recursive: true });
   await writeAtomic(path, text);
+}
+
+/**
+ * Writes the app's grant and returns it. Callers hold withOwnerFileMutation(homePath): the read
+ * and the replace are one critical section.
+ *
+ * A grant with no action is written as an explicit empty entry only for `empty: "explicit"`, the
+ * Made by Matrix install: without an entry a first-party app would fall back to every connected
+ * service. A community app has no such fallback, so with `empty: "none"` it takes no entry at all
+ * (one an earlier install left is removed) and null is returned: an entry is capacity, and only
+ * apps that were granted something use it.
+ */
+export async function writeCapabilityGrants(homePath: string, slug: string, capabilities: StoreSignedArtifact["capabilities"], skipped: readonly string[], empty: "explicit" | "none" = "explicit"): Promise<CapabilityGrant | null> {
+  const skip = new Set(skipped);
+  const services = Object.fromEntries(capabilities.filter(c => !skip.has(c.id) && c.actions.length > 0).map(c => [c.id, [...c.actions]]));
+  if (empty === "none" && Object.keys(services).length === 0) {
+    await restoreCapabilityGrant(homePath, slug, null);
+    return null;
+  }
+  await putCapabilityGrant(homePath, slug, { services });
   return { services };
 }
 
@@ -200,6 +262,66 @@ const InstallRecordSchema = z.object({
   files: z.record(z.string(), z.string()),
 });
 export type InstallRecord = z.infer<typeof InstallRecordSchema>;
+
+/**
+ * What an uninstall took out of the capability policy, kept in the install record for its Undo:
+ * the grant entry as it was (null: the app had none), the Trash entry the app went to, and whether
+ * the uninstall itself wrote this record (an app from before the Store kept records).
+ */
+const RetiredGrantSchema = z.strictObject({
+  entryId: z.uuid(),
+  grant: z.object({ services: z.record(z.string(), z.array(z.string())) }).nullable(),
+  createdRecord: z.boolean(),
+});
+
+async function readRecordObject(homePath: string, slug: string): Promise<Record<string, unknown> | null> {
+  const file = await readBoundedJsonFileWithIdentity(installRecordPath(homePath, slug), MAX_INSTALL_RECORD_BYTES);
+  const value: unknown = file?.value;
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+/**
+ * Uninstall: the app is in Trash, so its grant entry no longer belongs in the policy, where it
+ * would count against the 100 apps the policy holds for as long as the owner keeps the computer.
+ * The entry moves into the install record, bound to the Trash entry: the record still holds the
+ * slug and its kept data for this listing, and the Store's Undo puts exactly this grant back.
+ * False when there is no readable record to keep it in; the entry then stays where it is.
+ * Callers hold withOwnerFileMutation(homePath).
+ */
+export async function retireCapabilityGrant(homePath: string, slug: string, undo: { entryId: string; createdRecord: boolean }): Promise<boolean> {
+  const record = await readRecordObject(homePath, slug);
+  if (!record) return false;
+  const grant = await readCapabilityGrant(homePath, slug);
+  const retired = RetiredGrantSchema.parse({ entryId: undo.entryId, grant, createdRecord: undo.createdRecord });
+  // The record first: a stop between the two writes leaves the entry in the policy, never lost.
+  await writeAtomic(installRecordPath(homePath, slug), JSON.stringify({ ...record, retired }));
+  if (grant) await restoreCapabilityGrant(homePath, slug, null);
+  return true;
+}
+
+/**
+ * Undo, before the app is put back: the grant that uninstall retired returns to the policy, so
+ * the app is never visible without it (`busy` when the policy has no room: the app stays in
+ * Trash). Only for the Trash entry it was retired with; null for any other, and nothing changes.
+ * `settle` is for after the app is back, `revert` for when it could not be put back.
+ * Callers hold withOwnerFileMutation(homePath).
+ */
+export async function reviveCapabilityGrant(homePath: string, slug: string, entryId: string): Promise<{ settle(): Promise<void>; revert(): Promise<void> } | null> {
+  const record = await readRecordObject(homePath, slug);
+  const retired = RetiredGrantSchema.safeParse(record?.retired).data;
+  if (!record || !retired || retired.entryId !== entryId) return null;
+  // An entry that is there now was set since the uninstall and is newer: it stays.
+  const revived = retired.grant !== null && await readCapabilityGrant(homePath, slug) === null;
+  if (revived) await putCapabilityGrant(homePath, slug, retired.grant!);
+  return {
+    async settle() {
+      if (retired.createdRecord) { await rm(installRecordPath(homePath, slug), { force: true }); return; }
+      const { retired: _retired, ...rest } = record;
+      await writeAtomic(installRecordPath(homePath, slug), JSON.stringify(rest));
+    },
+    async revert() { if (revived) await restoreCapabilityGrant(homePath, slug, null); },
+  };
+}
 
 /** The app's install record, or null when there is none or it cannot be read as one. */
 export async function readInstallRecord(homePath: string, slug: string): Promise<InstallRecord | null> {
@@ -301,6 +423,9 @@ export async function installCommunityApp(options: { homePath: string; signed: S
   // PostgreSQL reserves pg_* names and ships these shared schemas. The app bridge uses the
   // same storage identity even when a manifest omits tables.
   if (slug === "public" || slug === "information_schema" || slug.startsWith("pg_")) throw new StoreError("conflict");
+  // A bundled starter's or a system app's name is never a community app's, free here or not: the
+  // app bridges and the starter's kept data are bound to that name.
+  if (isReservedAppBridgeIdentity(slug)) throw new StoreError("conflict");
   const namespace = normalizeAppStorageSlug(slug);
   const stagingRoot = join(homePath, "data/store-staging/installs");
   const stage = join(stagingRoot, options.jobId);
@@ -343,21 +468,12 @@ export async function installCommunityApp(options: { homePath: string; signed: S
       await options.checkReplacement?.();
       options.decideGrant?.(await readCapabilityGrant(homePath, slug));
       if (owned) return true;
-      if (await options.namespaceExists?.(namespace)) throw new StoreError("conflict");
-      signal?.throwIfAborted();
-      if (!options.tables || !hasTables) return false;
-      // The registry can leave a namespace behind even if provisioning or publication fails.
-      const reservation = namespaceReservationPath(homePath, slug);
-      await mkdir(dirname(reservation), { recursive: true, mode: 0o700 });
-      await writeAtomic(reservation, JSON.stringify(signed.listingId));
-      return true;
+      return claimFreeStoreNamespace(homePath, slug, signed.listingId, { namespaceExists: options.namespaceExists, reserve: Boolean(options.tables) && hasTables, signal });
     });
     signal?.throwIfAborted();
-    // Provision outside the owner-file lock. A retry of this listing can reuse its namespace.
-    const provisioned = await provisionStoreAppTables(options.tables, { slug, name: signed.name, version: signed.version, manifest });
-    if (!owned && !provisioned && await options.namespaceExists?.(namespace)) throw new StoreError("conflict");
-    await options.onProgress?.("tables");
-    await withOwnerFileMutation(homePath, async () => {
+    // Set once the app is published: how to take that back if the tables then fail to commit.
+    let takeBack: (() => Promise<void>) | null = null;
+    const publish = () => withOwnerFileMutation(homePath, async () => {
       signal?.throwIfAborted();
       const recordPath = installRecordPath(homePath, slug);
       const previousGrant = await readCapabilityGrant(homePath, slug);
@@ -386,7 +502,8 @@ export async function installCommunityApp(options: { homePath: string; signed: S
           restoreOld = replaced.restore;
           await writeInstallCheckpoint(homePath, { ...checkpoint, trash: replaced.trash });
         }
-        await writeCapabilityGrants(homePath, slug, granted, []);
+        // A community app that is granted nothing takes no entry (and has no access without one).
+        const written = await writeCapabilityGrants(homePath, slug, granted, [], "none");
         await options.onProgress?.("grants");
         // matrix.json is written last inside the staged folder; the record is committed before the
         // folder is published at once, so a visible app always has its record.
@@ -399,6 +516,21 @@ export async function installCommunityApp(options: { homePath: string; signed: S
         signal?.throwIfAborted();
         await rename(stage, target);
         settled = true;
+        const restorePrevious = restoreOld;
+        // Runs under a later hold of the lock. What the owner changed in between is theirs: the
+        // new version is moved back to private staging only while it is still the folder published
+        // here, and the grant is put back only while it is still the one written here.
+        takeBack = async () => {
+          const manifestNow = await readBoundedJsonFileWithIdentity(join(target, "matrix.json"), MAX_APP_MANIFEST_BYTES);
+          const versionNow = z.object({ installed_from: z.object({ store: VersionRefSchema }) }).safeParse(manifestNow?.value).data?.installed_from.store.versionId;
+          if (versionNow !== signed.versionId) throw new StoreError("conflict");
+          await writeInstallCheckpoint(homePath, checkpoint);
+          await rename(target, stage);
+          if (!await restoreCapabilityGrantIfUnchanged(homePath, slug, written, previousGrant)) console.warn("[store] grant changed during the install; the owner's grant is kept");
+          await writeRecordText(homePath, slug, previousRecord);
+          if (restorePrevious && !await restorePrevious()) throw new StoreError("unavailable");
+          await removeInstallCheckpoint(homePath, slug);
+        };
       } catch (error) {
         // Nothing was published. Put everything back: the grant entry, the previous record, and
         // the previous app.
@@ -417,6 +549,27 @@ export async function installCommunityApp(options: { homePath: string; signed: S
         if (settled) await removeInstallCheckpoint(homePath, slug).catch((cleanupError: unknown) => console.warn("[store] install checkpoint not removed", cleanupError instanceof Error ? cleanupError.name : "UnknownError"));
       }
     });
+    // The tables are created or migrated, the app is published, and only then are the tables
+    // committed: one transaction (provisionStoreAppTables). A migration or a publication that fails
+    // leaves the owner database as it was, so the installed version keeps the schema it runs on.
+    // The publication takes the owner-file lock itself; the migration runs outside it.
+    try {
+      const provisioned = await provisionStoreAppTables(options.tables, { slug, name: signed.name, version: signed.version, manifest }, async () => {
+        await options.onProgress?.("tables");
+        await publish();
+      });
+      if (!provisioned) {
+        if (!owned && await options.namespaceExists?.(namespace)) throw new StoreError("conflict");
+        await options.onProgress?.("tables");
+        await publish();
+      }
+    } catch (error) {
+      // Published, and then the tables did not commit: the previous state comes back. If that
+      // cannot finish, its checkpoint stays and the next start finishes it.
+      const undo = takeBack as (() => Promise<void>) | null;
+      if (undo) await withOwnerFileMutation(homePath, undo).catch((undoError: unknown) => console.warn("[store] publication could not be taken back", undoError instanceof Error ? undoError.name : "UnknownError"));
+      throw error;
+    }
     await options.onProgress?.("published");
     return { path: `apps/${slug}`, slug };
   } catch (error) {

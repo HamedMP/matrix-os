@@ -20,9 +20,49 @@ export const APP_GALLERY_STARTER_IDENTITIES = [
 export function isAppGalleryIdentity(identity: string, routeSlug = identity): boolean {
   return identity === "app-gallery" && routeSlug === "app-gallery";
 }
+export function isAppGalleryStarterIdentity(identity: string, routeSlug = identity): boolean {
+  return identity === routeSlug && APP_GALLERY_STARTER_IDENTITIES.some((id) => id === identity);
+}
+/**
+ * The identities that are offered the owner's integration inventory. A name is not proof: the
+ * request itself is authorized by isVerifiedAppGalleryInventoryIdentity.
+ */
 export function isAppGalleryInventoryIdentity(identity: string, routeSlug = identity): boolean {
-  return identity === routeSlug && (isAppGalleryIdentity(identity, routeSlug)
-    || APP_GALLERY_STARTER_IDENTITIES.some((id) => id === identity));
+  return isAppGalleryIdentity(identity, routeSlug) || isAppGalleryStarterIdentity(identity, routeSlug);
+}
+
+/** What the gateway said about the app folder behind a starter identity. */
+export interface AppBridgeProvenance { verifiedStarter?: boolean }
+
+/**
+ * Authorizes the inventory read. A starter identity passes only with `verifiedStarter: true`,
+ * which the caller read from the gateway (starterProvenancePath) for this app. An app that only
+ * uses a starter's slug fails closed.
+ */
+export function isVerifiedAppGalleryInventoryIdentity(identity: string, routeSlug = identity, provenance: AppBridgeProvenance = {}): boolean {
+  if (isAppGalleryIdentity(identity, routeSlug)) return true;
+  return isAppGalleryStarterIdentity(identity, routeSlug) && provenance.verifiedStarter === true;
+}
+
+/** The gateway route that says whether apps/<id> is the starter the gallery itself installed. */
+export function starterProvenancePath(id: string): string {
+  if (!APP_GALLERY_STARTER_IDENTITIES.some((starter) => starter === id)) throw new Error("Not a starter identity");
+  return `/api/app-gallery/${id}/provenance`;
+}
+
+/** Only the exact answer `{ starter: true }` verifies. */
+export function isVerifiedStarterProvenance(value: unknown): boolean {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    && Object.keys(value).length === 1 && (value as { starter?: unknown }).starter === true;
+}
+
+const SYSTEM_BRIDGE_IDENTITIES = ["app-gallery", "resource-manager", "browser-lab", "matrix-browser", "matrix-cloud-desktop"] as const;
+/**
+ * Names the app bridges give more than an ordinary app gets: the system apps above and every
+ * bundled starter. The Store never installs a community app under one, free on the computer or not.
+ */
+export function isReservedAppBridgeIdentity(slug: string): boolean {
+  return SYSTEM_BRIDGE_IDENTITIES.some((id) => id === slug) || APP_GALLERY_STARTER_IDENTITIES.some((id) => id === slug);
 }
 
 /** Runtime catalog roots may be longer than persisted OS-view references. */

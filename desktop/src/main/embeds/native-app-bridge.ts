@@ -26,9 +26,13 @@ import {
   NATIVE_APP_GATEWAY_CHANNEL,
   NativeAppGatewayRequestSchema,
   isAllowedNativeAppGatewayRequest,
+  nativeAppGatewayStarterIdentity,
   nativeAppGatewayTimeout,
   type NativeAppGatewayRequest,
 } from "../../shared/native-app-gateway";
+import { isVerifiedStarterProvenance, starterProvenancePath } from "@matrix-os/contracts/app-gallery-bridge-policy";
+
+const STARTER_PROVENANCE_TIMEOUT_MS = 5_000;
 
 const SAFE_APP_IDENTITY = /^[a-z0-9][a-z0-9_-]*(?:\/[a-z0-9][a-z0-9_-]*)*$/;
 const MAX_APP_IDENTITY_LENGTH = 256;
@@ -260,7 +264,8 @@ export function createNativeAppGatewayRequester(
   const fetchFn = options.fetchFn ?? fetch;
   return async (slug, rawRequest, routeSlug = slug) => {
     const request = NativeAppGatewayRequestSchema.parse(rawRequest);
-    if (!isAllowedNativeAppGatewayRequest(slug, routeSlug, request)) throw new Error("not authorized");
+    const starter = nativeAppGatewayStarterIdentity(slug, routeSlug, request);
+    if (!starter && !isAllowedNativeAppGatewayRequest(slug, routeSlug, request)) throw new Error("not authorized");
     const token = options.getToken();
     if (!token) throw new Error("desktop authentication required");
     const generation = options.getAuthGeneration?.();
@@ -270,6 +275,16 @@ export function createNativeAppGatewayRequester(
     }
     const isCurrent = () => options.getToken() === token && new URL(options.getGatewayOrigin()).toString() === origin.toString()
       && options.getAuthGeneration?.() === generation;
+    if (starter) {
+      // The owner inventory is for the bundled starter, not for whatever app holds its slug: the
+      // gateway says which one this folder is. No answer, or any other answer, is a refusal.
+      const provenance = await fetchFn(new URL(starterProvenancePath(starter), origin).toString(), {
+        method: "GET", redirect: "error", headers: { authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(STARTER_PROVENANCE_TIMEOUT_MS),
+      });
+      const verifiedStarter = provenance.ok && isVerifiedStarterProvenance(await readBoundedJson(provenance));
+      if (!isCurrent() || !isAllowedNativeAppGatewayRequest(slug, routeSlug, request, { verifiedStarter })) throw new Error("not authorized");
+    }
     if (nativeBrowserProduct(slug, routeSlug) && request.url === "/api/apps/browser-lab/session") {
       if (!options.installBrowserSessionCookie) throw new Error("browser session unavailable");
       return renewBrowserProductSession({ origin: origin.toString(), token, isCurrent, fetchFn,
@@ -436,7 +451,9 @@ export class NativeAppBridge {
       || !isSenderAtApp(sender, this.options.gatewayOrigin(), identity.routeSlug)
     ) throw new Error("not authorized");
     const parsed = NativeAppGatewayRequestSchema.safeParse(rawRequest);
-    if (!parsed.success || !isAllowedNativeAppGatewayRequest(identity.appIdentity, identity.routeSlug, parsed.data)) throw new Error("invalid request");
+    // A starter's inventory read is authorized by the requester, once the gateway vouched for it.
+    if (!parsed.success || (!nativeAppGatewayStarterIdentity(identity.appIdentity, identity.routeSlug, parsed.data)
+      && !isAllowedNativeAppGatewayRequest(identity.appIdentity, identity.routeSlug, parsed.data))) throw new Error("invalid request");
     return nativeBrowserProduct(identity.appIdentity, identity.routeSlug)
       ? this.options.gatewayRequest(identity.appIdentity, parsed.data, identity.routeSlug)
       : this.options.gatewayRequest(identity.appIdentity, parsed.data);

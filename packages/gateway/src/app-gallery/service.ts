@@ -6,10 +6,15 @@ import { AppGalleryCatalogSchema, type GalleryApp, type GalleryAppListing, type 
 // The Matrix Store creates these tables before it installs a starter, so both read one definition.
 import { GALLERY_APP_TABLES } from "@matrix-os/contracts/app-gallery";
 import { AppManifestSchema } from "../app-runtime/manifest-schema.js";
-import { createPrivateStage, DEFAULT_LIMITS, GalleryError, isFsError, pinDirectory, readLimited, readTemplate, type GalleryLimits } from "./filesystem.js";
+import { rmdir } from "node:fs/promises";
+import { createPrivateStage, DEFAULT_LIMITS, GalleryError, isFsError, pinDirectory, readLimited, readTemplate, sweepAbandonedStages, type GalleryLimits } from "./filesystem.js";
+import { fileDelete } from "../trash.js";
 import type { PinnedDirectory } from "./pinned-directory.js";
 import { indexOwnerApps, isOwnerFileUnavailable, readOwnerManifest } from "./owner-index.js";
 import { withOwnerFileMutation } from "../owner-file-mutations.js";
+import { GalleryFileError } from "./pinned-directory.js";
+import { readGalleryInstallRecord, removeGalleryInstallRecord, writeGalleryInstallRecord } from "./install-record.js";
+import { isGalleryManifest } from "../store/gallery-provenance.js";
 
 const IdSchema = z.string().regex(/^[a-z][a-z0-9-]{0,47}$/);
 const PLACEHOLDER = "__MATRIX_APP_DEFINITION__";
@@ -24,6 +29,20 @@ export interface AppGalleryOptions {
 export interface AppGalleryService {
   list(): Promise<GalleryAppListing[]>;
   install(id: string): Promise<GalleryInstallResult>;
+  /**
+   * Moves this starter's unfinished copy (one that stopped before its manifest) out of apps/<id>,
+   * to Trash. True when it did; false when the folder is absent, finished, or not the gallery's.
+   * It takes the owner-file lock itself. `install` does the same before it copies.
+   */
+  recoverIncomplete?(id: string): Promise<boolean>;
+}
+export interface AppGalleryProvenance {
+  /**
+   * True only when apps/<id> is the bundled starter this gallery installed: its own install record
+   * says so, and the folder still carries the gallery's manifest. The app bridges give a starter
+   * the owner's integration inventory on this answer, never on the slug.
+   */
+  isVerifiedStarter(id: string): Promise<boolean>;
 }
 
 function manifestFor(definition: GalleryApp) {
@@ -50,7 +69,7 @@ function injectedFiles(files: Map<string, Buffer>, definition: GalleryApp, icon:
   return files;
 }
 
-export function createAppGalleryService(options: AppGalleryOptions): AppGalleryService {
+export function createAppGalleryService(options: AppGalleryOptions): AppGalleryService & AppGalleryProvenance {
   const home = resolve(options.homePath);
   const catalogPath = options.catalogPath ?? join(BUNDLED_HOME, "system/app-gallery.json");
   const templatePath = options.templatePath ?? join(BUNDLED_HOME, "app-templates/connected-starter");
@@ -72,6 +91,39 @@ export function createAppGalleryService(options: AppGalleryOptions): AppGalleryS
       throw error;
     } finally { await directory?.close(); }
   }
+  /**
+   * Takes the gallery's own unfinished copy out of apps/<id>, and nothing else. The folder is that
+   * copy only when the record says a copy was under way, the folder is the one that copy created
+   * (same device and inode; or still empty, when the copy stopped before it could note them), and
+   * it has no manifest (the gallery publishes it last, so a folder with one was finished or is the
+   * owner's). It goes to Trash with whatever the owner added to it; an empty one is removed.
+   * Callers hold withOwnerFileMutation(home).
+   */
+  async function recoverIncompleteCopy(owner: PinnedDirectory, apps: PinnedDirectory, id: string): Promise<boolean> {
+    const record = await readGalleryInstallRecord(owner, id);
+    if (record?.state !== "copying") return false;
+    let folder: PinnedDirectory;
+    try { folder = await apps.child(id); }
+    catch (error) {
+      if (["ENOENT", "ENOTDIR", "ELOOP"].some(code => isFsError(error, code))) return false;
+      throw error;
+    }
+    let entries = 0;
+    try {
+      for await (const entry of await folder.entries()) {
+        if (entry.name === "matrix.json" || ++entries > 4096) return false;
+      }
+      const identity = await folder.identity();
+      const created = record.dev === undefined || record.ino === undefined
+        ? entries === 0
+        : record.dev === identity.dev && record.ino === identity.ino;
+      if (!created) return false;
+    } finally { await folder.close(); }
+    if (entries === 0) await rmdir(`${apps.path}/${id}`);
+    else if (!(await fileDelete(home, `apps/${id}`)).ok) throw new GalleryError(409, "An incomplete app could not be moved to Trash");
+    await removeGalleryInstallRecord(owner, id);
+    return true;
+  }
   async function installDefinition(definition: GalleryApp): Promise<GalleryInstallResult> {
     const owner = await pinDirectory(home);
     let apps: PinnedDirectory | undefined;
@@ -87,6 +139,8 @@ export function createAppGalleryService(options: AppGalleryOptions): AppGalleryS
       }
       const installed = apps ? await existing(apps, definition.id) : null;
       if (installed) return installed;
+      // A copy of this starter that stopped before its manifest goes to Trash; this one starts clean.
+      if (apps) await recoverIncompleteCopy(owner, apps, definition.id);
       // Validate and prepare everything privately before creating any discoverable app folder.
       const icon = await readLimited(join(BUNDLED_HOME, "apps/app-gallery/src/assets/icons", `${definition.id}.png`), limits.maxFileBytes);
       const files = injectedFiles(await readTemplate(templatePath, limits), definition, icon);
@@ -96,6 +150,7 @@ export function createAppGalleryService(options: AppGalleryOptions): AppGalleryS
         bytesTotal += bytes.length;
         if (bytes.length > limits.maxFileBytes || bytesTotal > limits.maxTotalBytes) throw new GalleryError(503, "Injected template size limit");
       }
+      await sweepAbandonedStages(owner).catch((error: unknown) => console.warn("[app-gallery] abandoned staging not cleared", error instanceof Error ? error.name : "UnknownError"));
       const stage = await createPrivateStage(owner);
       const directories: PinnedDirectory[] = [];
       try {
@@ -103,15 +158,26 @@ export function createAppGalleryService(options: AppGalleryOptions): AppGalleryS
         for (const [path, bytes] of files) prepared.push({ path, name: await stage.write(bytes) });
         const manifestName = await stage.write(manifest);
         apps ??= await owner.ensureChild("apps");
+        // The record says a copy is under way before its folder exists, and names that folder as
+        // soon as it does. A copy that stops anywhere before its manifest is then recognisably
+        // the gallery's own (recoverIncompleteCopy), not a name conflict for every later install.
+        const recordBefore = await readGalleryInstallRecord(owner, definition.id);
+        const copying = { id: definition.id, state: "copying" as const, at: new Date().toISOString() };
+        await writeGalleryInstallRecord(owner, copying);
         let destination: PinnedDirectory;
         try { destination = await apps.createChild(definition.id); }
         catch (error) {
+          // No folder was created here: the record says again what it said before.
+          await (recordBefore ? writeGalleryInstallRecord(owner, recordBefore) : removeGalleryInstallRecord(owner, definition.id))
+            .catch((cleanupError: unknown) => console.warn("[app-gallery] starter record not restored", cleanupError instanceof Error ? cleanupError.name : "UnknownError"));
           if (!isFsError(error, "EEXIST")) throw error;
           const concurrent = await existing(apps, definition.id);
           if (concurrent) return concurrent;
           throw new GalleryError(409, "An incomplete app already occupies this folder");
         }
         directories.push(destination);
+        const unfinished = { ...copying, ...await destination.identity() };
+        await writeGalleryInstallRecord(owner, unfinished);
         // Request-scoped directory capabilities, bounded by template entry/depth limits.
         const parents = new Map<string, PinnedDirectory>([["", destination]]);
         for (const file of prepared) {
@@ -153,7 +219,14 @@ export function createAppGalleryService(options: AppGalleryOptions): AppGalleryS
         }
         const finalIndex = await indexOwnerApps(apps, await resolveActiveDesignId(home));
         if (finalIndex.unavailable || finalIndex.entries.has(definition.id)) throw new GalleryError(409, "Owner app changed before publication");
-        await stage.publish(manifestName, destination, "matrix.json");
+        // Recorded before the app is visible, so a published starter always has its record.
+        await writeGalleryInstallRecord(owner, { id: definition.id, state: "installed", at: new Date().toISOString() });
+        try { await stage.publish(manifestName, destination, "matrix.json"); }
+        catch (error) {
+          // Not published: it is an unfinished copy again, never a verified starter.
+          await writeGalleryInstallRecord(owner, unfinished).catch((cleanupError: unknown) => console.warn("[app-gallery] starter record not reset", cleanupError instanceof Error ? cleanupError.name : "UnknownError"));
+          throw error;
+        }
         return { status: "installed", slug: definition.id, name: definition.name, path: `apps/${definition.id}` };
       } finally {
         const closed = await Promise.allSettled(directories.reverse().map(directory => directory.close()));
@@ -162,7 +235,39 @@ export function createAppGalleryService(options: AppGalleryOptions): AppGalleryS
       }
     } finally { try { await apps?.close(); } finally { await owner.close(); } }
   }
+  async function isVerifiedStarter(id: string): Promise<boolean> {
+    if (!IdSchema.safeParse(id).success || !(await catalog()).apps.some(app => app.id === id)) return false;
+    const absent = (error: unknown) => ["ENOENT", "ENOTDIR", "ELOOP"].some(code => isFsError(error, code));
+    let owner: PinnedDirectory;
+    try { owner = await pinDirectory(home); }
+    catch (error) { if (absent(error)) return false; throw error; }
+    try {
+      if ((await readGalleryInstallRecord(owner, id))?.state !== "installed") return false;
+      const directories: PinnedDirectory[] = [];
+      try {
+        directories.push(await owner.child("apps"));
+        directories.push(await directories[0]!.child(id));
+        return isGalleryManifest(id, JSON.parse((await directories[1]!.readFile("matrix.json", 32_768)).toString("utf8")));
+      } catch (error) {
+        if (absent(error) || isOwnerFileUnavailable(error) || error instanceof GalleryFileError || error instanceof SyntaxError) return false;
+        throw error;
+      } finally { for (const directory of directories.reverse()) await directory.close(); }
+    } finally { await owner.close(); }
+  }
   return {
+    isVerifiedStarter,
+    async recoverIncomplete(id) {
+      if (!IdSchema.safeParse(id).success || !(await catalog()).apps.some(app => app.id === id)) return false;
+      return withOwnerFileMutation(home, async () => {
+        const owner = await pinDirectory(home);
+        let apps: PinnedDirectory | undefined;
+        try {
+          try { apps = await owner.child("apps"); }
+          catch (error) { if (isFsError(error, "ENOENT")) return false; throw error; }
+          return await recoverIncompleteCopy(owner, apps, id);
+        } finally { try { await apps?.close(); } finally { await owner.close(); } }
+      });
+    },
     async list() {
       const definitions = (await catalog()).apps;
       const owner = await pinDirectory(home);

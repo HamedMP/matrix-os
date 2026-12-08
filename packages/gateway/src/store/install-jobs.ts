@@ -6,7 +6,7 @@ import { GalleryError } from "../app-gallery/filesystem.js";
 import type { StoredPlan } from "./install-plan.js";
 import type { StoreSignedArtifact } from "@matrix-os/contracts/store";
 import { verifySignedArtifact, type StoreKeyring } from "./artifact-verify.js";
-import { assertSlugNotHeldByAnotherListing, installCommunityApp, installRecordPath, pathExists, provisionStoreAppTables, readCapabilityGrant, readInstallRecord, readRecordFile, restoreCapabilityGrant, restoreCapabilityGrantIfUnchanged, writeCapabilityGrants, writeFirstPartyInstallRecord, type StoreAppRegistry, type StoreNamespaceLookup } from "./community-installer.js";
+import { assertNoAppStorageAlias, assertSlugNotHeldByAnotherListing, claimFreeStoreNamespace, installCommunityApp, installRecordPath, pathExists, provisionStoreAppTables, readCapabilityGrant, readInstallRecord, readRecordFile, restoreCapabilityGrant, restoreCapabilityGrantIfUnchanged, writeCapabilityGrants, writeFirstPartyInstallRecord, type StoreAppRegistry, type StoreNamespaceLookup } from "./community-installer.js";
 import { isGalleryInstall } from "./installed.js";
 import { resolveWithinHome } from "../path-security.js";
 import { withOwnerFileMutation } from "../owner-file-mutations.js";
@@ -15,10 +15,13 @@ import { createStoreStateFile, removeInstallCheckpoint, writeInstallCheckpoint }
 import { readBoundedJsonFileWithIdentity } from "../bounded-json-file.js";
 import { MAX_APP_MANIFEST_BYTES } from "../app-runtime/app-index.js";
 import { GALLERY_APP_TABLES } from "@matrix-os/contracts/app-gallery";
+import { normalizeAppStorageSlug } from "../app-db-types.js";
 
 export const MAX_RUNNING_INSTALLS = 2;
 export const MAX_QUEUED_INSTALLS = 8;
 const MAX_RETAINED_JOBS = 64;
+/** A job a stop keeps interrupting is given up after this many resumes, not retried at every start. */
+const MAX_RESUMES = 2;
 
 const JOB_RETENTION_MS = 24 * 60 * 60_000;
 const JOB_SWEEP_MS = 60 * 60_000;
@@ -36,6 +39,8 @@ const JobEntrySchema = z.strictObject({
     integrations: z.array(StoreWorksWithSchema).max(8),
   }).optional(),
   artifactVersionId: z.string().max(120).optional(),
+  /** How often this job was put back in the queue after a stop interrupted it while it ran. */
+  resumes: z.number().int().min(0).max(MAX_RESUMES).optional(),
 });
 type JobEntry = z.infer<typeof JobEntrySchema>;
 const terminal = (job: StoreInstallJob) => job.state === "installed" || job.state === "failed";
@@ -45,6 +50,7 @@ type PublishedInstall = Pick<StoreInstallJob, "stepsDone"> & { launchPath: strin
 type JobListing = Pick<StoreListingView, "id" | "slug" | "name" | "version" | "firstParty" | "worksWith">;
 interface JobRequest { id: string; listing: JobListing; skipped: readonly string[] }
 
+/** What a queued job runs with: the listing and choices its plan was started with. */
 function queuedRequest(entry: JobEntry): JobRequest | undefined {
   const { job, slug, inputs } = entry;
   if (job.state !== "planned" || !inputs) return;
@@ -81,9 +87,12 @@ export interface CommunityInstallDeps {
  * `homePath` is where first-party grants are written; without it a first-party install fails.
  * `tables` is the owner database's app registry: an app's tables are created through it before
  * the app is published, and the "tables" progress line is reported only after that succeeded.
+ * `namespaceExists` asks the owner database whether data is already kept under a slug: a
+ * first-party install checks it like a community install does.
  */
 export function createStoreInstallJobs(options: {
   gallery: AppGalleryService; homePath?: string; community?: CommunityInstallDeps; tables?: StoreAppRegistry | null;
+  namespaceExists?: StoreNamespaceLookup;
   now?: () => number; timing?: StoreInstallJobTiming; recovered?: Promise<void>; canResumeQueued?: () => boolean;
   mutateApp?: <T>(slug: string, operation: () => Promise<T>) => Promise<T>;
   onChange?: (job: StoreInstallJob) => void; onInstalled?: (job: StoreInstallJob) => void | Promise<void>;
@@ -158,6 +167,51 @@ export function createStoreInstallJobs(options: {
     state: "failed" as const, errorCode: "stalled" as const, failedStep: Math.min(job.stepsDone, job.firstParty ? 3 : 4),
   });
 
+  /**
+   * The app is published, so the job is installed: saved before anything else can fail or time
+   * out. A watchdog may have recorded `stalled` while the publication was finishing (the copy
+   * cannot be aborted); what is on the computer wins over that. Any other terminal result stays.
+   */
+  async function settleInstalled(id: string, result: PublishedInstall): Promise<StoreInstallJob | undefined> {
+    const next = await save(entries => {
+      const entry = entries.get(id);
+      if (!entry || (terminal(entry.job) && entry.job.errorCode !== "stalled")) return undefined;
+      const job: StoreInstallJob = { ...entry.job, ...result, state: "installed", errorCode: null, failedStep: null, revision: entry.job.revision + 1, updatedAt: new Date(now()).toISOString() };
+      entries.set(id, { ...entry, job });
+      return job;
+    });
+    if (next) options.onChange?.(next);
+    return next;
+  }
+
+  /** After the result is saved. A report that fails is logged: the install itself succeeded. */
+  async function reportInstalled(job: StoreInstallJob): Promise<void> {
+    try { await options.onInstalled?.(job); }
+    catch (error) { console.warn("[store] install could not be reported", error instanceof Error ? error.name : "UnknownError"); }
+  }
+
+  /**
+   * A stop interrupted this job while it ran. Its inputs are saved and its half-done changes are
+   * put back by the checkpoint reconcile, so it goes back in the queue and runs again from the
+   * start, at most MAX_RESUMES times. A job without inputs, or out of resumes, is `stalled`.
+   */
+  async function interrupted(id: string): Promise<StoreInstallJob | undefined> {
+    const next = await save(entries => {
+      const entry = entries.get(id);
+      if (!entry || terminal(entry.job)) return undefined;
+      if (entry.job.state === "planned" && entry.inputs) return entry.job;
+      const resumes = (entry.resumes ?? 0) + 1;
+      const patch = entry.inputs && resumes <= MAX_RESUMES
+        ? { state: "planned" as const, stepsDone: 0, errorCode: null, failedStep: null, launchPath: null }
+        : stalled(entry.job);
+      const job: StoreInstallJob = { ...entry.job, ...patch, revision: entry.job.revision + 1, updatedAt: new Date(now()).toISOString() };
+      entries.set(id, { ...entry, job, ...(patch.state === "planned" ? { resumes } : {}) });
+      return job;
+    });
+    if (next) options.onChange?.(next);
+    return next;
+  }
+
   async function recover(): Promise<void> {
     await options.recovered;
     if (closed) return;
@@ -168,22 +222,24 @@ export function createStoreInstallJobs(options: {
       await save(entries => {
         for (const [id, entry] of entries) if (now() - Date.parse(entry.job.updatedAt) >= JOB_RETENTION_MS) entries.delete(id);
       });
-      for (const entry of jobs.values()) {
+      for (const entry of [...jobs.values()]) {
         if (terminal(entry.job)) continue;
-        const request = queuedRequest(entry);
-        if (request && queue.length < MAX_RUNNING_INSTALLS + MAX_QUEUED_INSTALLS && options.canResumeQueued?.() !== false) {
-          queue.push(request);
-          continue;
-        }
+        // Published before the stop, with only the result unsaved: installed, nothing to run again.
         const installed = await committed(entry).catch((error: unknown) => {
           console.warn("[store] could not verify recovered install", error instanceof Error ? error.name : "UnknownError");
           return false;
         });
         if (installed) {
-          const result = { state: "installed" as const, stepsDone: entry.job.firstParty ? 4 : 5, launchPath: `apps/${entry.slug}` };
-          await options.onInstalled?.({ ...entry.job, ...result });
-          await transition(entry.job.id, result);
-        } else await transition(entry.job.id, stalled(entry.job));
+          const job = await settleInstalled(entry.job.id, { stepsDone: entry.job.firstParty ? 4 : 5, launchPath: `apps/${entry.slug}` });
+          if (job) await reportInstalled(job);
+          continue;
+        }
+        // Queued, or interrupted while it ran: `options.recovered` has put its half-done changes
+        // back, so it runs again from its saved inputs. Not while installs are paused.
+        const resumable = options.canResumeQueued?.() !== false && queue.length < MAX_RUNNING_INSTALLS + MAX_QUEUED_INSTALLS;
+        const job = resumable ? await interrupted(entry.job.id) : await transition(entry.job.id, stalled(entry.job));
+        const request = job?.state === "planned" ? queuedRequest(jobs.get(job.id)!) : undefined;
+        if (request) queue.push(request);
       }
       pump();
     } catch (error) {
@@ -222,19 +278,32 @@ export function createStoreInstallJobs(options: {
       const launchPath = `apps/${slug}`;
       const target = resolveWithinHome(homePath, launchPath);
       if (!target) throw new StoreError("invalid_request");
-      const alreadyInstalled = async () => {
+      const alreadyInstalled = async (claimNamespace = false) => {
         signal.throwIfAborted();
-        await assertSlugNotHeldByAnotherListing(homePath, slug, listing.id);
+        const owned = await assertSlugNotHeldByAnotherListing(homePath, slug, listing.id);
         if (!await pathExists(target)) {
           // The gallery index can reserve the same slug from a nested owner app.
           const listed = (await options.gallery.list()).find(app => app.id === slug);
           if (listed?.installed) throw new StoreError("conflict");
+          if (claimNamespace) {
+            // The same rule as a community install, before the owner database is touched: data
+            // kept under this name is reused only when this starter's own record or reservation
+            // holds it. Any other app's schema or key-value data there is a conflict.
+            await assertNoAppStorageAlias(homePath, normalizeAppStorageSlug(slug));
+            if (!owned) await claimFreeStoreNamespace(homePath, slug, listing.id, { namespaceExists: options.namespaceExists, reserve: Boolean(options.tables), signal });
+          }
           return false;
         }
         if (!await isGalleryInstall(homePath, slug, launchPath)) throw new StoreError("conflict");
         return true;
       };
-      if (await withOwnerFileMutation(homePath, alreadyInstalled)) return { launchPath, stepsDone: 4 };
+      // A copy of this starter that stopped part way is the gallery's to clear (to Trash), before
+      // the folder it left is read as someone else's app. Whatever is still there after this is
+      // judged below as before.
+      await options.gallery.recoverIncomplete?.(slug).catch((error: unknown) => {
+        console.warn("[store] unfinished starter copy not cleared", error instanceof Error ? error.name : "UnknownError");
+      });
+      if (await withOwnerFileMutation(homePath, () => alreadyInstalled(true))) return { launchPath, stepsDone: 4 };
       await transition(id, { state: "tables", stepsDone: 1 });
       signal.throwIfAborted();
       try { await provisionStoreAppTables(options.tables, { slug, name: listing.name, version: listing.version, manifest: { storage: { tables: GALLERY_APP_TABLES } } }); }
@@ -348,15 +417,21 @@ export function createStoreInstallJobs(options: {
       const { id, listing, skipped } = next;
       const controller = new AbortController();
       const run = listing.firstParty ? runFirstParty : runCommunity;
+      let published = false;
+      let reporting: Promise<void> | undefined;
       const apply = async () => {
         controller.signal.throwIfAborted();
         const result = await run(id, listing, skipped, controller.signal);
-        const entry = jobs.get(id);
-        if (result && entry) {
-          // Queue the platform report while still holding the slug. An uninstall cannot overtake it.
-          await options.onInstalled?.({ ...entry.job, ...result, state: "installed" });
-        }
-        return result;
+        if (!result) return;
+        // The app is on the computer. From here no deadline and no failure may say otherwise.
+        published = true;
+        clearTimeout(work.deadline);
+        clearTimeout(work.noProgress);
+        const job = await settleInstalled(id, result);
+        // Started while this install still holds the slug, so what the report queues is ordered
+        // before a later uninstall's. Awaited by the task, not here: the slug is free as soon as
+        // the job says installed.
+        if (job) reporting = reportInstalled(job);
       };
       const task = options.mutateApp ? options.mutateApp(listing.slug, apply) : apply();
       const onTimeout = () => {
@@ -369,11 +444,10 @@ export function createStoreInstallJobs(options: {
         id, controller,
         deadline: setTimeout(onTimeout, options.timing?.deadlineMs ?? DEADLINE_MS).unref(),
         noProgress: setTimeout(onTimeout, options.timing?.noProgressMs ?? NO_PROGRESS_MS).unref(),
-        task: task.then(async result => {
-          if (result) await transition(id, { ...result, state: "installed" });
-        }).catch(async (error: unknown) => {
+        task: task.then(() => reporting).catch(async (error: unknown) => {
           console.warn("[store] install worker failed", error instanceof Error ? error.name : "UnknownError");
-          if (!controller.signal.aborted) {
+          // A published app is never recorded as a failed install (its result could not be saved).
+          if (!published && !controller.signal.aborted) {
             await transition(id, { state: "failed", errorCode: failureCode(error), failedStep: 0 });
           }
         }).catch((error: unknown) => {
@@ -405,7 +479,8 @@ export function createStoreInstallJobs(options: {
       clearTimeout(work.noProgress);
       work.controller.abort();
     }
-    await Promise.all([...unsettled].map(work => expire(work.id)));
+    // Still running at shutdown: back in the queue for the next start, not failed.
+    await Promise.all([...unsettled].map(work => interrupted(work.id)));
     await writes;
   }
 

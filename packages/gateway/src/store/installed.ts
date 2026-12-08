@@ -1,6 +1,6 @@
 import { z } from "zod/v4";
 import { firstPartyListingFromGalleryApp, StoreError, StoreWorksWithSchema, STORE_UNDO_MS, type StoreInstalledApp, type StoreUninstallResult, type StoreWorksWith } from "@matrix-os/contracts/store";
-import { hasInstallRecord, readInstallRecord, writeFirstPartyInstallRecord } from "./community-installer.js";
+import { hasInstallRecord, readInstallRecord, retireCapabilityGrant, reviveCapabilityGrant, writeFirstPartyInstallRecord } from "./community-installer.js";
 import { withOwnerFileMutation } from "../owner-file-mutations.js";
 import type { AppGalleryService } from "../app-gallery/service.js";
 import { fileDelete, trashList, trashRestore } from "../trash.js";
@@ -79,12 +79,21 @@ export function createStoreInstalled(options: {
         if (!app) throw new StoreError("not_found");
         // Keep the app's data and install record so no other listing can reuse this slug.
         // For older Made by Matrix installs, write the missing record before the move.
-        if (app.firstParty && !await hasInstallRecord(options.homePath, slug)) {
+        const createdRecord = app.firstParty && !await hasInstallRecord(options.homePath, slug);
+        if (createdRecord) {
           await writeFirstPartyInstallRecord(options.homePath, slug, { id: app.listingId, version: app.version, worksWith: app.worksWith }, []);
         }
         const moved = await fileDelete(options.homePath, `apps/${slug}`, { withUndo: true });
         if (!moved.ok || !moved.trashPath || !moved.entryId) {
           throw new StoreError(moved.status === 404 ? "not_found" : moved.status === 409 ? "conflict" : "unavailable");
+        }
+        // The app is gone from the computer: its grant entry leaves the policy with it and waits
+        // in the install record for the Undo. The uninstall has happened either way; an entry
+        // that could not be retired stays in the policy, as it was.
+        try {
+          if (!await retireCapabilityGrant(options.homePath, slug, { entryId: moved.entryId, createdRecord })) console.warn("[store] grant not retired: no install record");
+        } catch (error) {
+          console.warn("[store] grant not retired", error instanceof StoreError ? error.code : error instanceof Error ? error.name : "UnknownError");
         }
         return { app, trashPath: moved.trashPath, entryId: moved.entryId };
       });
@@ -98,9 +107,20 @@ export function createStoreInstalled(options: {
       if (!entry) throw new StoreError("not_found");
       if (entry.entryId !== entryId) throw new StoreError("conflict");
       if (entry.originalPath.replace(/^\/+/, "").replace(/\/+$/, "") !== `apps/${slug}`) throw new StoreError("conflict");
-      const restored = await trashRestore(options.homePath, trashPath, entryId);
-      if (!restored.ok) throw new StoreError(restored.status === 404 ? "not_found" : restored.status === 409 ? "conflict" : restored.status === 403 ? "forbidden" : "unavailable");
-      if (restored.restoredTo !== `apps/${slug}`) throw new StoreError("conflict");
+      // The same lock as installs and the File API: the grant and the app come back together.
+      await withOwnerFileMutation(options.homePath, async () => {
+        // The grant this uninstall retired is in the policy before the app is visible again. A
+        // Made by Matrix app is never back without its entry, and when the policy has no room for
+        // it the Undo is refused (`busy`) with the app still in Trash.
+        const grant = await reviveCapabilityGrant(options.homePath, slug, entryId);
+        const restored = await trashRestore(options.homePath, trashPath, entryId);
+        if (!restored.ok) {
+          await grant?.revert().catch((error: unknown) => console.warn("[store] revived grant not retired again", error instanceof Error ? error.name : "UnknownError"));
+          throw new StoreError(restored.status === 404 ? "not_found" : restored.status === 409 ? "conflict" : restored.status === 403 ? "forbidden" : "unavailable");
+        }
+        if (restored.restoredTo !== `apps/${slug}`) throw new StoreError("conflict");
+        await grant?.settle().catch((error: unknown) => console.warn("[store] install record not settled after Undo", error instanceof Error ? error.name : "UnknownError"));
+      });
       // The app is back whatever happens next; telling the platform is best effort.
       try {
         const app = (await list()).find(item => item.slug === slug);

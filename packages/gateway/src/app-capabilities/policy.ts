@@ -104,7 +104,21 @@ export async function readAppCapabilityAccess(homePath: string, app: string): Pr
   const grants = aliases.flatMap(alias => policy?.apps[alias] ? [policy.apps[alias]] : []);
   if (grants.length > 0) return { kind: "policy", grant: intersectGrants(grants) };
   if (!isTrustedFirstParty(resolved)) return null;
+  // A Matrix Store install has exactly the access its grant entry gives. Its entry is retired when
+  // it is uninstalled; put back from Trash outside the Store it has none, never the default below.
+  if (await hasStoreInstallRecord(homePath, resolved.manifest.slug)) return null;
   return { kind: "trusted-default" };
+}
+
+/** The Store's install record for this slug (data/store-installs), readable or not. */
+async function hasStoreInstallRecord(homePath: string, slug: string): Promise<boolean> {
+  try {
+    await lstat(join(homePath, "data/store-installs", `${slug}.json`));
+    return true;
+  } catch (error: unknown) {
+    if (error instanceof Error && (error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
 }
 
 export function appCapabilityServiceAllowed(access: AppCapabilityAccess | null, service: string): boolean {
