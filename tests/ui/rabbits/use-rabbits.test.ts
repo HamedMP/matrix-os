@@ -20,6 +20,16 @@ const hangingFetch: typeof fetch = ((_input: RequestInfo | URL, init?: RequestIn
 })) as typeof fetch;
 
 describe("rabbit gallery fan-out across computers", () => {
+  it("follows the cursor so a computer's later rabbits appear", async () => {
+    harness = await createRabbitHarness();
+    for (let index = 0; index < 3; index += 1) await harness.createAgent(OWNER, `Rabbit ${index}`, index + 1);
+    const live = createRabbitsClient({ fetch: gatewayFetch(harness) });
+    // Pages of two, to cross page boundaries with a small fixture.
+    const paged = { ...live, list: (query: { cursor?: string } = {}, signal?: AbortSignal) => live.list({ ...query, limit: 2 }, signal) };
+    const [slice] = await fetchRabbitSlices([{ id: "main", label: "Main", client: paged }], new Map());
+    expect(slice!.rabbits).toHaveLength(4);
+  });
+
   it("parses real gateway output and marks only the unreachable computer", async () => {
     harness = await createRabbitHarness();
     await harness.createAgent(OWNER, "Pixel", 1);

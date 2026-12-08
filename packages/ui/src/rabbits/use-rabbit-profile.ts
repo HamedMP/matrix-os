@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import type { RabbitLifeEvent, RabbitMemoryItem } from "@matrix-os/contracts/rabbits";
 import { RabbitsClientError, type RabbitMutation, type RabbitsClient } from "./rabbits-client.js";
 import { initialProfileEdit, pendingPatch, profileEditReducer, visibleProfile, type RabbitProfileFields } from "./profile-edit.js";
@@ -15,6 +15,11 @@ export function useRabbitProfile(client: RabbitsClient, rabbitId: string) {
   const [events, setEvents] = useState<RabbitLifeEvent[] | null>(null);
   const [generation, setGeneration] = useState(0);
   const reload = useCallback(() => setGeneration((value) => value + 1), []);
+  // Saves and actions run one at a time, each on the newest revision the server returned.
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const revision = useRef<number | null>(null);
+  // The edit waiting for its debounce, sent at once if the view closes first.
+  const waiting = useRef<{ rabbitId: string; patch: NonNullable<ReturnType<typeof pendingPatch>> } | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -22,7 +27,9 @@ export function useRabbitProfile(client: RabbitsClient, rabbitId: string) {
     setLoadError(null);
     Promise.all([
       client.profile(rabbitId, controller.signal).then((profile) => {
-        if (!cancelled) dispatch({ type: "loaded", profile });
+        if (cancelled) return;
+        revision.current = profile.revision;
+        dispatch({ type: "loaded", profile });
       }),
       client.memory.list(rabbitId, controller.signal).then((items) => {
         if (!cancelled) setMemories(items);
@@ -43,30 +50,54 @@ export function useRabbitProfile(client: RabbitsClient, rabbitId: string) {
   useEffect(() => {
     if (!patchKey) return;
     const patch = JSON.parse(patchKey) as NonNullable<typeof pending>;
+    waiting.current = { rabbitId, patch };
     const timer = setTimeout(() => {
+      waiting.current = null;
       dispatch({ type: "sent" });
-      client.update(rabbitId, patch).then(
-        (result) => dispatch(result.ok ? { type: "saved", profile: result.profile } : { type: "conflict", current: result.conflict }),
+      queue.current = queue.current.then(() => client.update(rabbitId, patch).then(
+        (result) => {
+          revision.current = result.ok ? result.profile.revision : result.conflict.revision;
+          dispatch(result.ok ? { type: "saved", profile: result.profile } : { type: "conflict", current: result.conflict });
+        },
         (error: unknown) => {
           console.warn("[rabbits] profile save failed", error instanceof RabbitsClientError ? error.code : "UnknownError");
           dispatch({ type: "failed", message: SAFE_ERROR });
         },
-      );
+      ));
     }, PROFILE_SAVE_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [client, rabbitId, patchKey]);
 
+  // Leaving the profile (Back, sidebar) inside the debounce still saves the last edit.
+  useEffect(() => () => {
+    const last = waiting.current;
+    if (!last) return;
+    waiting.current = null;
+    void client.update(last.rabbitId, last.patch).catch((error: unknown) => {
+      console.warn("[rabbits] profile save on leave failed", error instanceof RabbitsClientError ? error.code : "UnknownError");
+    });
+  }, [client]);
+
   const edit = useCallback((fields: RabbitProfileFields) => dispatch({ type: "edit", fields }), []);
-  const apply = useCallback(async (run: (revision: number) => Promise<RabbitMutation>) => {
-    if (!state.server) return;
-    try {
-      const result = await run(state.server.revision);
-      dispatch({ type: "loaded", profile: result.ok ? result.profile : result.conflict });
-    } catch (error: unknown) {
-      console.warn("[rabbits] profile action failed", error instanceof RabbitsClientError ? error.code : "UnknownError");
-      dispatch({ type: "failed", message: "That didn't work. Try again." });
-    }
-  }, [state.server]);
+  /** Pause, resume and autonomy: queued after any save, retried once on a fresher revision, never silently dropped. */
+  const apply = useCallback((run: (revision: number) => Promise<RabbitMutation>) => {
+    const step = queue.current.then(async () => {
+      if (revision.current === null) return;
+      try {
+        let result = await run(revision.current);
+        if (!result.ok) result = await run(result.conflict.revision);
+        const profile = result.ok ? result.profile : result.conflict;
+        revision.current = profile.revision;
+        dispatch({ type: "loaded", profile });
+        if (!result.ok) dispatch({ type: "notice", message: "That changed somewhere else first. Check it and try again." });
+      } catch (error: unknown) {
+        console.warn("[rabbits] profile action failed", error instanceof RabbitsClientError ? error.code : "UnknownError");
+        dispatch({ type: "notice", message: "That didn't work. Try again." });
+      }
+    });
+    queue.current = step;
+    return step;
+  }, []);
 
   const updateMemory = useCallback(async (run: () => Promise<RabbitMemoryItem>) => {
     try {
