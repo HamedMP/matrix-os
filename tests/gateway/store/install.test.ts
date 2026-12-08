@@ -246,8 +246,23 @@ describe.skipIf(process.platform !== "linux")("gateway store install (first-part
     expect((await installStarter(app, "folio")).state).toBe("installed");
     const revoked = { apps: { folio: { services: {} } } };
     await writeFile(join(homePath, "system/app-capabilities.json"), JSON.stringify(revoked));
-    expect(await installStarter(app, "folio")).toMatchObject({ state: "installed", launchPath: "apps/folio" });
-    expect(JSON.parse(await readFile(join(homePath, "system/app-capabilities.json"), "utf8"))).toEqual(revoked);
+    const real = createAppGalleryService({ homePath, catalogPath, templatePath });
+    const policyPath = join(homePath, "system/app-capabilities.json");
+    const before = await readFile(policyPath, "utf8");
+    const release = Promise.withResolvers<void>();
+    const entered = Promise.withResolvers<void>();
+    const held = build({ gallery: { list: () => real.list(), install: async id => {
+      entered.resolve();
+      await release.promise;
+      return real.install(id);
+    } } });
+    const install = installStarter(held, "folio");
+    try {
+      await Promise.race([install, entered.promise]);
+      expect(await readFile(policyPath, "utf8")).toBe(before);
+    } finally { release.resolve(); await install; }
+    expect(await install).toMatchObject({ state: "installed", launchPath: "apps/folio" });
+    expect(await readFile(policyPath, "utf8")).toBe(before);
   });
 
   // The owner-file lock is released while the gallery copies the app in. A grant the owner sets in
@@ -258,7 +273,6 @@ describe.skipIf(process.platform !== "linux")("gateway store install (first-part
       const policy = async () => JSON.parse(await readFile(policyPath, "utf8")) as { apps: Record<string, unknown> };
       const other = { services: { slack: ["post_message"] } };
       const real = createAppGalleryService({ homePath, catalogPath, templatePath });
-      if (outcome === "finds the app already there") await real.install("folio");
       // What the install snapshots: the owner had allowed folio a second Gmail action by hand.
       await mkdirP(join(homePath, "system"), { recursive: true });
       await writeFile(policyPath, JSON.stringify({ apps: { other, folio: { services: { gmail: ["list_messages", "send_email"] } } } }));
@@ -269,6 +283,7 @@ describe.skipIf(process.platform !== "linux")("gateway store install (first-part
         entered();
         await gate;
         if (outcome === "fails") throw new Error("disk full");
+        await real.install(id);
         return real.install(id);
       } };
       const app = build({ gallery: held });

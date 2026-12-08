@@ -14,7 +14,7 @@ import { join } from "node:path";
  * The gallery's installed flag only says a manifest with that slug exists. A Store install is the
  * gallery's own manifest in exactly apps/<id>: icon gallery-<id>, first-party, not imported.
  */
-async function isGalleryInstall(homePath: string, id: string, launchPath: string | undefined): Promise<boolean> {
+export async function isGalleryInstall(homePath: string, id: string, launchPath: string | undefined): Promise<boolean> {
   if (launchPath !== `apps/${id}`) return false;
   try {
     const manifest = JSON.parse(await readFile(join(homePath, "apps", id, "matrix.json"), "utf8")) as Record<string, unknown>;

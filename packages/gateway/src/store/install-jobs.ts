@@ -6,10 +6,11 @@ import type { StoredPlan } from "./install-plan.js";
 import type { StoreSignedArtifact } from "@matrix-os/contracts/store";
 import { verifySignedArtifact, type StoreKeyring } from "./artifact-verify.js";
 import { assertSlugNotHeldByAnotherListing, installCommunityApp, pathExists, provisionStoreAppTables, readCapabilityGrant, restoreCapabilityGrant, restoreCapabilityGrantIfUnchanged, writeCapabilityGrants, writeFirstPartyInstallRecord, type StoreAppRegistry } from "./community-installer.js";
+import { isGalleryInstall } from "./installed.js";
+import { resolveWithinHome } from "../path-security.js";
 import { withOwnerFileMutation } from "../owner-file-mutations.js";
 // From the contracts, not the gallery service: that module resolves bundled files when it loads.
 import { GALLERY_APP_TABLES } from "@matrix-os/contracts/app-gallery";
-import { join } from "node:path";
 
 export const MAX_RUNNING_INSTALLS = 2;
 export const MAX_QUEUED_INSTALLS = 8;
@@ -95,23 +96,28 @@ export function createStoreInstallJobs(options: { gallery: AppGalleryService; ho
     try {
       if (!options.homePath) throw new StoreError("unavailable");
       const homePath = options.homePath;
-      // Tables are never created under a slug another listing's data holds, nor for an app that
-      // is already there (nothing will be installed, and that folder may be the owner's own app).
-      const fresh = await withOwnerFileMutation(homePath, async () => {
+      const launchPath = `apps/${slug}`;
+      const target = resolveWithinHome(homePath, launchPath);
+      if (!target) throw new StoreError("invalid_request");
+      const alreadyInstalled = async () => {
         await assertSlugNotHeldByAnotherListing(homePath, slug, stored.listing.id);
-        return !(await pathExists(join(homePath, "apps", slug)));
-      });
+        if (!await pathExists(target)) return false;
+        if (!await isGalleryInstall(homePath, slug, launchPath)) throw new StoreError("conflict");
+        return true;
+      };
+      const finish = (path: string) => {
+        if (closed) return;
+        const done = transition(id, jobs.get(id)!.revision, { state: "installed", stepsDone: 4, launchPath: path });
+        options.onInstalled?.(done);
+      };
+      if (await withOwnerFileMutation(homePath, alreadyInstalled)) { finish(launchPath); return; }
       job = transition(id, jobs.get(id)!.revision, { state: "tables", stepsDone: 1 });
-      if (fresh) {
-        // Before the app is copied in; the line is reported done only after the tables exist.
-        try { await provisionStoreAppTables(options.tables, { slug, name: stored.listing.name, version: stored.listing.version, manifest: { storage: { tables: GALLERY_APP_TABLES } } }); }
-        catch (error) { tablesFailed = true; throw error; }
-      }
+      try { await provisionStoreAppTables(options.tables, { slug, name: stored.listing.name, version: stored.listing.version, manifest: { storage: { tables: GALLERY_APP_TABLES } } }); }
+      catch (error) { tablesFailed = true; throw error; }
       job = transition(id, jobs.get(id)!.revision, { state: "grants", stepsDone: 2 });
       // The same owner-file lock as community installs and the File API: no lost policy writes.
       const undo = await withOwnerFileMutation(homePath, async () => {
-        // A community app that was uninstalled with its data kept still holds this slug.
-        await assertSlugNotHeldByAnotherListing(homePath, slug, stored.listing.id);
+        if (await alreadyInstalled()) return null;
         const before = await readCapabilityGrant(homePath, slug);
         const written = await writeCapabilityGrants(homePath, slug, stored.listing.worksWith, skipped);
         // The install record, like a community install's: from now on this slug (and the data
@@ -131,6 +137,7 @@ export function createStoreInstallJobs(options: { gallery: AppGalleryService; ho
           } finally { await restoreRecord(); }
         };
       });
+      if (!undo) { finish(launchPath); return; }
       // Named for the grant; it puts the install record back as well.
       restoreGrant = () => withOwnerFileMutation(homePath, undo);
       // R-IN-9a: bundled listings keep the existing gallery installer (atomic: staged privately, published last).
@@ -140,9 +147,7 @@ export function createStoreInstallJobs(options: { gallery: AppGalleryService; ho
       // revocation included) and its install record stay exactly as they were.
       if (result.status === "already_installed") await restoreGrant();
       restoreGrant = null;
-      if (closed) return;
-      job = transition(id, jobs.get(id)!.revision, { state: "installed", stepsDone: 4, launchPath: result.path });
-      options.onInstalled?.(job);
+      finish(result.path);
     } catch (error) {
       if (restoreGrant) await restoreGrant().catch((restoreError: unknown) => console.warn("[store] grant rollback failed", restoreError instanceof Error ? restoreError.name : "UnknownError"));
       if (closed) return;
