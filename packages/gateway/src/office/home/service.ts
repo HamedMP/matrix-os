@@ -21,7 +21,8 @@ import { isLexicallyDeniedFileApiPath, resolveWithinHome } from "../../path-secu
 import { decodeOfficeHomeCursor, encodeOfficeHomeCursor } from "./cursor.js";
 import { OfficeHomeError } from "./errors.js";
 import type { OfficeHomeRecord, OfficeHomeRepository } from "./repository.js";
-import type { OfficeDeadline } from "../deadline.js";
+import { OfficeDeadline } from "../deadline.js";
+import { withinOfficeHomeDeadline } from "./request-deadline.js";
 import type { OfficeThumbnailer } from "./thumbnail.js";
 
 const STAT_CONCURRENCY = 8;
@@ -87,21 +88,24 @@ export class OfficeHomeService {
     this.listTimeoutMs = options.listTimeoutMs ?? OFFICE_HOME_LIST_TIMEOUT_MS;
   }
 
-  async list(ownerId: string, input: OfficeHomeListInput): Promise<OfficeHomeListResponse> {
+  listDeadline(): OfficeDeadline {
+    return OfficeDeadline.after(this.listTimeoutMs);
+  }
+
+  async list(ownerId: string, input: OfficeHomeListInput, deadline = this.listDeadline()): Promise<OfficeHomeListResponse> {
     // Shared with me, Org and Trash come from WS-11 and WS-9 (plan layer O4).
     // Until those sources exist the views are unavailable and their counts
     // unknown, never an empty success.
     if (input.view !== "recent" && input.view !== "pinned") throw new OfficeHomeError("unavailable");
     const after = input.cursor ? decodeOfficeHomeCursor(input.cursor) : undefined;
-    const deadline = AbortSignal.timeout(this.listTimeoutMs);
-    const work = (async () => {
+    return withinOfficeHomeDeadline(deadline, async () => {
       const [page, pinned] = await Promise.all([
         this.options.repository.page(ownerId, input.app, input.view as "recent" | "pinned", { limit: input.limit, ...(after ? { after } : {}), ...(input.source ? { source: input.source } : {}) }),
         this.options.repository.countPinned(ownerId, input.app),
         this.requireHome(),
       ]);
       const checked = await mapLimited(page.records, STAT_CONCURRENCY, async (record) => {
-        if (deadline.aborted) throw new OfficeHomeError("unavailable");
+        if (deadline.remainingMs() <= 0) throw new OfficeHomeError("unavailable");
         return { record, file: await this.fileState(record.path) };
       });
       // A home that went away while its files were checked makes each of them look gone.
@@ -111,8 +115,7 @@ export class OfficeHomeService {
       const items = checked.map(({ record, file }) => withState(record, LISTED_STATE[file.state]));
       const counts: OfficeHomeCounts = { pinned, shared: null, org: null, trash: null };
       return { items, nextCursor: page.last ? encodeOfficeHomeCursor(page.last) : null, counts, asOf: this.clock().toISOString() };
-    })();
-    return raceDeadline(work, deadline);
+    });
   }
 
   /**
@@ -221,15 +224,4 @@ export class OfficeHomeService {
 function withState(record: OfficeHomeRecord, state: "ok" | "missing"): OfficeHomeItem {
   // Revision counts and the track-changes chip come from the engine with the thumbnails (plan layer O2).
   return { ...record, revisionCount: null, trackChanges: null, state };
-}
-
-async function raceDeadline<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) throw new OfficeHomeError("unavailable");
-  let onAbort: (() => void) | undefined;
-  const expired = new Promise<never>((_, reject) => {
-    onAbort = () => reject(new OfficeHomeError("unavailable"));
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
-  try { return await Promise.race([work, expired]); }
-  finally { if (onAbort) signal.removeEventListener("abort", onAbort); }
 }

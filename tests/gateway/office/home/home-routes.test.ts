@@ -224,7 +224,10 @@ describe("/api/bridge/office", () => {
     expect((await bridge({ app: "docs", input: { kind: "home.list", view: "recent" } })).status).toBe(200);
   });
 
-  it("releases thumbnail slots when manifest admission outlives the deadline", async () => {
+  it.each([
+    [{ kind: "thumbnail", path: "docs/plan.docx" }, 5_000],
+    [{ kind: "home.list", view: "recent" }, 10_000],
+  ])("releases bridge slots for %j when manifest admission outlives the deadline", async (input, budget) => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     const manifest = Promise.withResolvers<boolean>();
     const entered = Promise.withResolvers<void>();
@@ -235,11 +238,11 @@ describe("/api/bridge/office", () => {
     });
     await build({ appAllowed });
     const statuses: number[] = [];
-    const held = Array.from({ length: 4 }, () => bridge({ app: "docs", input: { kind: "thumbnail", path: "docs/plan.docx" } })
+    const held = Array.from({ length: 4 }, () => bridge({ app: "docs", input })
       .then((response) => statuses.push(response.status)));
     try {
       await entered.promise;
-      await vi.advanceTimersByTimeAsync(5_001);
+      await vi.advanceTimersByTimeAsync(budget + 1);
       expect(statuses).toEqual([503, 503, 503, 503]);
       appAllowed.mockResolvedValueOnce(true);
       expect((await bridge({ app: "docs", input: { kind: "home.list", view: "recent" } })).status).toBe(200);
@@ -247,6 +250,41 @@ describe("/api/bridge/office", () => {
       manifest.resolve(true);
       await Promise.all(held);
       vi.useRealTimers();
+    }
+  });
+
+  it("charges manifest admission against the list query's budget", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const manifest = Promise.withResolvers<boolean>();
+    const admitted = Promise.withResolvers<void>();
+    const queried = Promise.withResolvers<void>();
+    const query = Promise.withResolvers<void>();
+    const repository = new OfficeHomeRepository(db);
+    vi.spyOn(repository, "countPinned").mockResolvedValue(0);
+    vi.spyOn(repository, "page").mockImplementation(async () => {
+      queried.resolve();
+      await query.promise;
+      return { records: [], last: null, hasMore: false };
+    });
+    await build({
+      service: new OfficeHomeService({ homePath: home, repository }),
+      appAllowed: () => { admitted.resolve(); return manifest.promise; },
+    });
+    let status: number | undefined;
+    const response = bridge({ app: "docs", input: { kind: "home.list", view: "recent" } })
+      .then((reply) => { status = reply.status; });
+    try {
+      await admitted.promise;
+      await vi.advanceTimersByTimeAsync(8_000);
+      manifest.resolve(true);
+      await queried.promise;
+      await vi.advanceTimersByTimeAsync(2_001);
+      expect(status).toBe(503);
+    } finally {
+      manifest.resolve(true);
+      query.resolve();
+      vi.useRealTimers();
+      await response;
     }
   });
 
