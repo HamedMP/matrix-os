@@ -74,6 +74,22 @@ describe("ClaimHoldCard (81.2)", () => {
   });
 });
 
+describe("ClaimHoldCard server clock", () => {
+  it("counts down from the server's clock, so a device clock that runs ahead does not end the hold early", () => {
+    const expiresAt = new Date(NOW + 10 * 60_000).toISOString();
+    // The device clock reads an hour later than the server.
+    render(<ClaimHoldCard client={client()} hold={{ ...HOLD, expiresAt, serverNow: new Date(NOW).toISOString() }} claim={{ region: "eu-de" }} onClaimed={vi.fn()} now={() => NOW + 3_600_000} />);
+    expect(screen.getByRole("button", { name: "Claim my computer" })).toBeInTheDocument();
+    expect(screen.queryByText("This invite has expired")).not.toBeInTheDocument();
+  });
+
+  it("uses the device clock when the response has no server time", () => {
+    const expiresAt = new Date(NOW + 10 * 60_000).toISOString();
+    render(<ClaimHoldCard client={client()} hold={{ ...HOLD, expiresAt }} claim={{ region: "eu-de" }} onClaimed={vi.fn()} now={() => NOW + 3_600_000} />);
+    expect(screen.getByText("This invite has expired")).toBeInTheDocument();
+  });
+});
+
 describe("ClaimHoldCard edge cases", () => {
   it("shows Continue setup for a claimed hold even after its deadline", () => {
     render(<ClaimHoldCard client={client()} hold={{ ...HOLD, state: "claimed" }} claim={{ region: "eu-de" }} onClaimed={vi.fn()} now={() => NOW + 72 * 3_600_000} />);
