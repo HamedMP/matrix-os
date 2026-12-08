@@ -70,7 +70,7 @@ export function TalkBar({ controller, zIndex, interruptBySpeaking = true, captio
           {VOICE_PERSONAS.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
         </select>
       </label>
-      {failed ? null : <button type="button" className="matrix-talk-icon" aria-label={paused ? "Resume" : "Pause"} onClick={() => (paused ? controller.resume() : controller.pause())}>
+      {failed ? null : <button type="button" className="matrix-talk-icon" aria-label={paused ? "Resume" : "Pause"} onClick={() => { void (paused ? controller.resume() : controller.pause()); }}>
         {paused ? <Play size={14} aria-hidden="true" /> : <Pause size={14} aria-hidden="true" />}
       </button>}
       <button type="button" className="matrix-talk-icon" aria-label="End talk" onClick={() => { void controller.stop(); }}><X size={14} aria-hidden="true" /></button>

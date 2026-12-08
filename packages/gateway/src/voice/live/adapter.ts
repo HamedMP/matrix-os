@@ -11,6 +11,8 @@ export interface VoiceMediaAdapterSession {
   setCapture(state: "started" | "stopped"): void;
   sendText(text: string): void;
   interrupt(responseId: string, playedThroughMs: number): void;
+  /** Speaks a server-side line (HR-3 `say`); never reachable from a client frame. */
+  say(text: string): void;
   close(): void;
 }
 

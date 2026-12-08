@@ -378,3 +378,29 @@
 @media (prefers-reduced-motion: reduce) {
   .matrix-talk-wave > span { transition: none; }
 }
+
+/* Voice kit for Her onboarding (C1, C2, C12). */
+.matrix-voice-wave { display: inline-flex; align-items: center; gap: 3px; }
+.matrix-voice-wave > span { width: 3px; min-height: 4px; border-radius: 2px; transition: height 90ms linear; }
+.matrix-voice-hello { display: flex; flex-direction: column; align-items: center; gap: 20px; text-align: center; color: var(--text-primary, #1f2d1d); }
+.matrix-voice-hello[data-theme="dark"] { color: #f1f2e8; }
+.matrix-voice-hello-bubble { display: flex; width: 124px; height: 124px; align-items: center; justify-content: center; border-radius: 999px; background: #fff; box-shadow: 0 12px 32px rgba(13, 12, 12, 0.12); color: #434e3f; }
+.matrix-voice-hello[data-theme="dark"] .matrix-voice-hello-bubble { background: #1c1f1a; color: #e0e1ca; }
+.matrix-voice-hello h1 { font-size: 24px; font-weight: 600; }
+.matrix-voice-hello-body { max-width: 360px; color: var(--text-secondary, #5c5a4f); font-size: 13px; line-height: 1.5; }
+.matrix-voice-hello[data-theme="dark"] .matrix-voice-hello-body { color: #b9bbab; }
+.matrix-voice-hello-actions { display: flex; gap: 8px; }
+.matrix-voice-hello-primary { border-radius: 8px; padding: 6px 12px; background: #0d0c0c; color: #fff; font-size: 13px; font-weight: 500; }
+.matrix-voice-hello[data-theme="dark"] .matrix-voice-hello-primary { background: #f1f2e8; color: #0d0c0c; }
+.matrix-voice-hello-secondary { border-radius: 8px; border: 1px solid var(--border-subtle, #dcd9cc); padding: 6px 12px; background: #fff; font-size: 13px; }
+.matrix-voice-hello-primary:focus-visible, .matrix-voice-hello-secondary:focus-visible { outline: 2px solid #3ba55d; outline-offset: 2px; }
+.matrix-voice-hello-privacy { color: var(--text-tertiary, #7a7768); font-size: 11px; }
+.matrix-voice-noted { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; font-size: 12px; }
+.matrix-voice-noted-label { color: var(--text-tertiary, #7a7768); }
+.matrix-voice-noted ul { display: contents; list-style: none; }
+.matrix-voice-noted li { display: inline-flex; align-items: center; gap: 5px; border-radius: 999px; border: 1px solid var(--border-subtle, #dcd9cc); background: #fff; padding: 3px 10px; }
+.matrix-voice-noted li span { color: var(--text-tertiary, #7a7768); }
+.matrix-voice-noted li button { display: inline-flex; border-radius: 999px; padding: 1px; color: var(--text-tertiary, #7a7768); }
+@media (prefers-reduced-motion: reduce) {
+  .matrix-voice-wave > span { transition: none; }
+}

@@ -4,6 +4,13 @@ import {
 } from "@matrix-os/contracts/voice-session";
 import type { VoiceMediaAdapter, VoiceMediaAdapterSession } from "./adapter.js";
 import { createFrameRateGate } from "./limits.js";
+import { matchEndOfAnswer } from "./grammar.js";
+
+export const MAX_SAY_CHARS = 500;
+export const MAX_NOTED_PER_SESSION = 64;
+
+/** An interview answer, from the owner's own final transcripts or typed input only. */
+export interface InterviewAnswer { sessionId: string; ownerId: string; briefId: string; answer: string; source: "voice" | "typed" }
 
 /** The socket as the host needs it; the real one is a Hono/ws WSContext. */
 export interface VoiceSocket {
@@ -31,6 +38,8 @@ export function createVoiceSessionHost(options: {
   socket: VoiceSocket;
   adapter: VoiceMediaAdapter;
   maxSessionMs?: number;
+  /** Interview mode (HR-2) with WS-7's opaque brief id; talk mode otherwise. */
+  interview?: { briefId: string; onAnswer(answer: InterviewAnswer): void };
   now?: () => number;
   onEnded(sessionId: string, reason: VoiceEndReason): void;
   log?: (message: string, detail?: string) => void;
@@ -45,6 +54,9 @@ export function createVoiceSessionHost(options: {
   let started = false;
   let backpressureNotified = false;
   let media: VoiceMediaAdapterSession | null = null;
+  // The answer so far: final input transcripts since the last "that's it".
+  let answerParts: string[] = [];
+  let noted = 0;
   const connectAbort = new AbortController();
   const inboundGate = createFrameRateGate({ perSecond: VOICE_SESSION_LIMITS.maxInboundFramesPerSecond, now });
 
@@ -83,6 +95,22 @@ export function createVoiceSessionHost(options: {
     options.onEnded(options.sessionId, reason);
   }
 
+  function onOwnerFinal(text: string, source: "voice" | "typed"): void {
+    const interview = options.interview;
+    if (!interview) return;
+    const { ended: answered, answer } = source === "typed" ? { ended: true, answer: text.trim() } : matchEndOfAnswer(text);
+    if (answer) answerParts.push(answer);
+    if (!answered) return;
+    const full = answerParts.join(" ").slice(0, VOICE_SESSION_LIMITS.maxTranscriptChars);
+    answerParts = [];
+    send({ type: "state", state: "thinking" });
+    try {
+      interview.onAnswer({ sessionId: options.sessionId, ownerId: options.ownerId, briefId: interview.briefId, answer: full, source });
+    } catch (error: unknown) {
+      log("interview listener failed", error instanceof Error ? error.name : typeof error);
+    }
+  }
+
   async function start(frame: { turnMode: "hands_free" | "push_to_talk"; persona?: "juniper" | "sage" | "ember" | "atlas"; locale?: string }) {
     started = true;
     const persona = frame.persona ?? DEFAULT_VOICE_PERSONA;
@@ -92,7 +120,12 @@ export function createVoiceSessionHost(options: {
     const signal = AbortSignal.any([connectAbort.signal, timeout.signal]);
     try {
       const session = await options.adapter.connect({
-        persona, turnMode: frame.turnMode, signal, emit: (event) => { if (!ended) send(event); },
+        persona, turnMode: frame.turnMode, signal, emit: (event) => {
+          if (ended) return;
+          send(event);
+          // Only the adapter's transcription of the owner's input can end an answer; model output never does.
+          if (event.type === "transcript.final") onOwnerFinal(event.text, "voice");
+        },
         ...(frame.locale ? { locale: frame.locale } : {}),
       });
       if (ended) { session.close(); return; }
@@ -120,6 +153,20 @@ export function createVoiceSessionHost(options: {
     lastActivity: () => lastActivity,
     isEnded: () => ended,
     end,
+    /** HR-3: a server-side caller speaks a line; bounded, never reachable from a client frame. */
+    say(text: string): boolean {
+      const line = text.trim();
+      if (ended || !media || !line || line.length > MAX_SAY_CHARS) return false;
+      media.say(line);
+      return true;
+    },
+    /** HR-2: a "Noted" chip; bounded per session. */
+    note(note: { noteId: string; text: string; detail?: string }): boolean {
+      if (ended || noted >= MAX_NOTED_PER_SESSION) return false;
+      noted += 1;
+      send({ type: "noted", noteId: note.noteId, text: note.text.slice(0, 280), ...(note.detail ? { detail: note.detail.slice(0, 80) } : {}) });
+      return true;
+    },
     receive(raw: string | ArrayBuffer | Uint8Array): void {
       if (ended) return;
       if (typeof raw !== "string") { fail("invalid_frame", false); return; }
@@ -147,7 +194,11 @@ export function createVoiceSessionHost(options: {
       switch (frame.type) {
         case "audio": if (!paused) media.sendAudio(frame.data); return;
         case "capture": media.setCapture(frame.state); return;
-        case "text_input": media.sendText(frame.text); return;
+        case "text_input":
+          // Interview mode with the mic unavailable: a typed answer is the whole answer (HR-2 fallback).
+          if (options.interview) { send({ type: "transcript.final", turnId: `vturn_typed${lastActivity}`, text: frame.text }); onOwnerFinal(frame.text, "typed"); return; }
+          media.sendText(frame.text);
+          return;
         case "interrupt": media.interrupt(frame.responseId, frame.playedThroughMs); return;
         case "playback_ack": return;
         case "pause": paused = true; media.setCapture("stopped"); send({ type: "state", state: "paused" }); return;

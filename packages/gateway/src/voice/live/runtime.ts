@@ -9,7 +9,7 @@ import type { VoiceMediaAdapter } from "./adapter.js";
 import { createMockVoiceAdapter } from "./adapters/mock.js";
 import { voiceCapabilities, type TalkUnavailableReason } from "./capabilities.js";
 import { isVoiceFlagEnabled } from "./flags.js";
-import { createVoiceSessionHost, WS_CLOSE_POLICY, type VoiceSessionHost, type VoiceSocket } from "./host.js";
+import { createVoiceSessionHost, WS_CLOSE_POLICY, type InterviewAnswer, type VoiceSessionHost, type VoiceSocket } from "./host.js";
 import { createOwnerRateLimiter } from "./limits.js";
 import { createVoiceSessionRegistry } from "./registry.js";
 import { createVoiceTicketStore } from "./tickets.js";
@@ -60,6 +60,13 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
   const ticketSweep = setInterval(() => tickets.sweep(), VOICE_SESSION_LIMITS.ticketTtlMs);
   ticketSweep.unref?.();
   const enabled = () => isVoiceFlagEnabled("studio_v2_voice", options.env);
+  /** WS-7's onboarding service (and WS-12) listen for interview answers; at most 8 listeners. */
+  const answerListeners = new Set<(answer: InterviewAnswer) => void>();
+  const emitAnswer = (answer: InterviewAnswer) => {
+    for (const listener of [...answerListeners]) {
+      try { listener(answer); } catch (error: unknown) { console.warn("[voice] answer listener failed:", error instanceof Error ? error.name : typeof error); }
+    }
+  };
 
   type Guarded = { principal: RequestPrincipal } | { response: Response };
   const guard = (c: Context): Guarded => {
@@ -192,8 +199,10 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
           return;
         }
         const adapter = selected.adapter;
+        const briefId = grant.request.mode === "interview" ? grant.request.briefId : undefined;
         const admitted = registry.admit(() => createVoiceSessionHost({
           sessionId: grant.sessionId, epoch: grant.epoch, ownerId: grant.ownerId, socket, adapter, now,
+          ...(briefId ? { interview: { briefId, onAnswer: emitAnswer } } : {}),
           onEnded: (sessionId) => registry.remove(sessionId),
         }), grant.ownerId);
         if (typeof admitted === "string") {
@@ -215,6 +224,29 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
   return {
     routes,
     openSocket,
+    /**
+     * Gateway-internal ports (HR-2, HR-3). None of them is reachable from HTTP, a WS
+     * frame or `@matrix-os/client`; callers are server-side services such as WS-7's
+     * onboarding.
+     */
+    say: (sessionId: string, text: string): boolean => registry.get(sessionId)?.say(text) ?? false,
+    note: (sessionId: string, note: { noteId: string; text: string; detail?: string }): boolean => registry.get(sessionId)?.note(note) ?? false,
+    onInterviewAnswer(listener: (answer: InterviewAnswer) => void): () => void {
+      if (answerListeners.size >= 8) throw new Error("Too many interview listeners");
+      answerListeners.add(listener);
+      return () => { answerListeners.delete(listener); };
+    },
+    /**
+     * Host-internal `voice.sessions.openForRespondent` (D1): a ticket for an interview
+     * session bound to `principalId`, with an opaque brief id. Who may be a respondent
+     * is the caller's decision (WS-12 public links, WS-7 onboarding for the owner).
+     */
+    openForRespondent(input: { principalId: string; briefId: string; turnMode?: "hands_free" | "push_to_talk"; locale?: string }) {
+      const request = CreateVoiceSessionRequestSchema.parse({ mode: "interview", turnMode: input.turnMode ?? "hands_free", surface: "web_desktop", briefId: input.briefId, ...(input.locale ? { locale: input.locale } : {}) });
+      const sessionId = newSessionId();
+      const ticket = tickets.issue({ ownerId: input.principalId, sessionId, epoch: 1, request });
+      return { sessionId, ticket, wsPath: VOICE_SESSION_WS_PATH, epoch: 1 };
+    },
     registry,
     tickets,
     /** Stop admitting, end every session with server_shutdown, then clear timers. */

@@ -126,6 +126,14 @@ export function createTalkController({ transport, audio, store, surface, onLevel
     }
   }
 
+  function openMic(mine: number): Promise<MicCapture> {
+    return audio.startMic({
+      onChunk: (pcm) => onChunk(pcm, mine),
+      onLevel: (level) => { levels.input = level; onLevels?.(levels); },
+      onEnded: () => { if (mine === generation) fail(talkError("microphone_lost")); },
+    });
+  }
+
   function onMessage(raw: unknown, mine: number) {
     if (mine !== generation || typeof raw !== "string" || raw.length > VOICE_SESSION_LIMITS.maxFrameBytes * 2) return;
     let json: unknown;
@@ -175,11 +183,7 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       abort = new AbortController();
       const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(VOICE_SESSION_LIMITS.connectTimeoutMs)]);
       try {
-        mic = await audio.startMic({
-          onChunk: (pcm) => onChunk(pcm, mine),
-          onLevel: (level) => { levels.input = level; onLevels?.(levels); },
-          onEnded: () => { if (mine === generation) fail(talkError("microphone_lost")); },
-        });
+        mic = await openMic(mine);
       } catch (error: unknown) {
         if (mine !== generation) return;
         console.warn("[voice] microphone unavailable:", error instanceof Error ? error.name : typeof error);
@@ -236,8 +240,30 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       store.dispatch({ type: "barge-in" });
       sendFrame({ type: "interrupt", responseId, playedThroughMs });
     },
-    pause(): void { sendFrame({ type: "pause" }); },
-    resume(): void { sendFrame({ type: "resume" }); },
+    /** HR-5: the mic is released at once (the light goes off); the session stays resumable. */
+    async pause(): Promise<void> {
+      sendFrame({ type: "pause" });
+      playback?.flush();
+      const open = mic;
+      mic = null;
+      levels.input = 0;
+      onLevels?.(levels);
+      await open?.stop();
+    },
+    async resume(): Promise<void> {
+      const mine = generation;
+      if (mic) return;
+      try {
+        const reopened = await openMic(mine);
+        if (mine !== generation) { await reopened.stop(); return; }
+        mic = reopened;
+        sendFrame({ type: "resume" });
+      } catch (error: unknown) {
+        if (mine !== generation) return;
+        console.warn("[voice] microphone unavailable on resume:", error instanceof Error ? error.name : typeof error);
+        fail(talkError("microphone_denied", false));
+      }
+    },
     setPersona(persona: VoicePersonaId): void { store.dispatch({ type: "persona", persona }); },
     async stop(): Promise<void> {
       const sessionId = store.getState().sessionId;

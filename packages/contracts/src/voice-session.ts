@@ -150,7 +150,8 @@ export const VoiceServerFrameSchema = z.discriminatedUnion("type", [
     type: z.literal("confirmation.resolved"), ...stamp, confirmationId: VoiceConfirmationIdSchema,
     outcome: z.enum(["approved", "cancelled", "expired", "already_answered", "needs_tap"]), source: z.enum(["voice", "tap", "timeout"]),
   }).strict(),
-  z.object({ type: z.literal("noted"), ...stamp, noteId: z.string().regex(SAFE_ID_BODY), text: z.string().min(1).max(280) }).strict(),
+  /** Interview mode: "Noted: Sam · housemate" chips the owner can correct (HR-2). */
+  z.object({ type: z.literal("noted"), ...stamp, noteId: z.string().regex(SAFE_ID_BODY), text: z.string().min(1).max(280), detail: z.string().max(80).optional() }).strict(),
   z.object({ type: z.literal("backpressure"), ...stamp, droppedAudioMs: VoiceDurationMsSchema }).strict(),
   z.object({ type: z.literal("error"), ...stamp, code: SafeVoiceErrorCodeSchema, retryable: z.boolean() }).strict(),
   z.object({ type: z.literal("ended"), ...stamp, reason: VoiceEndReasonSchema }).strict(),

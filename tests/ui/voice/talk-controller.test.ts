@@ -139,3 +139,18 @@ describe("talk controller", () => {
     expect(socket.sent.find((sent) => sent.type === "interrupt")).toMatchObject({ responseId: "vresp_r1" });
   });
 });
+
+describe("pause (HR-5)", () => {
+  it("releases the mic at once and reopens it on resume, in the same session", async () => {
+    const { controller, socket, mic, audio, transport } = setup();
+    await controller.start("hands_free");
+    socket.open();
+    await controller.pause();
+    expect(mic.stop).toHaveBeenCalledTimes(1);
+    expect(socket.sent.at(-1)).toEqual({ type: "pause" });
+    await controller.resume();
+    expect(audio.startMic).toHaveBeenCalledTimes(2);
+    expect(socket.sent.at(-1)).toEqual({ type: "resume" });
+    expect(transport.createSession).toHaveBeenCalledTimes(1);
+  });
+});

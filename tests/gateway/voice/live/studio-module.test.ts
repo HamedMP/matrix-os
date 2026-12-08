@@ -6,6 +6,7 @@ import { Hono } from "hono";
 import { createNodeWebSocket } from "@hono/node-ws";
 import { authMiddleware } from "../../../../packages/gateway/src/auth.js";
 import { getOptionalRequestPrincipal, requireRequestPrincipal } from "../../../../packages/gateway/src/request-principal.js";
+import { getVoiceInterviewPorts } from "../../../../packages/gateway/src/voice/live/studio.js";
 import { runStudioV2Modules, STUDIO_V2_MODULES, type StudioV2StartupContext } from "../../../../packages/gateway/src/server/studio-v2-startup.js";
 
 const savedEnv = { ...process.env };
@@ -27,7 +28,9 @@ describe("WS-14 Studio v2 module", () => {
       expect(started.started).toEqual(["ws14-voice"]);
       const response = await app.request("/api/voice/capabilities", { headers: { Authorization: `Bearer ${token}` } });
       expect(response.status).toBe(200);
+      expect(getVoiceInterviewPorts()).not.toBeNull();
       await started.close();
+      expect(getVoiceInterviewPorts()).toBeNull();
     } finally {
       await rm(home, { recursive: true, force: true });
     }

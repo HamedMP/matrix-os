@@ -9,3 +9,7 @@ export { createBargeInDetector, BARGE_IN_MIN_VOICED_MS } from "./barge-in.js";
 export { PreRollBuffer, floatToPcm16, pcm16ToFloat, rmsLevel } from "./pcm.js";
 export { useTalkHost, useTalkShortcut, useActiveTalkController } from "./use-talk-host.js";
 export { useTalkPreferences } from "./use-talk-preferences.js";
+export { VoiceHello } from "./VoiceHello.js";
+export { VoiceWaveform } from "./VoiceWaveform.js";
+export { NotedChips, type VoiceNote } from "./NotedChips.js";
+export { voicePrivacyLine, voiceProcessingBadge } from "./privacy-line.js";

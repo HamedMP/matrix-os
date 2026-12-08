@@ -143,6 +143,10 @@ function createMockSession(turnMode: "hands_free" | "push_to_talk", emit: VoiceA
       replying = null;
       emit({ type: "state", state: "listening" });
     },
+    say(text) {
+      if (closed) return;
+      reply(text, tone(400, 523));
+    },
     close() { closed = true; cancelPending(); },
   };
 }
