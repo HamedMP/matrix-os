@@ -5,9 +5,17 @@ import { readWhatsAppConfig } from './config.js';
 import { createWhatsAppRepository } from './repository.js';
 import { createWhatsAppAgentClient, type WhatsAppAgentApproval } from './agent-client.js';
 import type { Kysely } from 'kysely';
-import { MESSAGING_APPROVAL_PATH } from '@matrix-os/contracts';
+import { MESSAGING_APPROVAL_PATH, matrixChatHandoffUrl } from '@matrix-os/contracts';
 import { createApprovalLinks, type ApprovalLinkDatabase } from '../messaging-rabbit/approval-links.js';
 import { createApprovalRoutes } from '../messaging-rabbit/approval-routes.js';
+import { createRabbitOutbox, type RabbitOutboxDatabase } from '../messaging-rabbit/outbox.js';
+import { createNotifyRoutes, createRabbitNotifier } from '../messaging-rabbit/notify-routes.js';
+import { TelegramSendError } from '../telegram/bot-api.js';
+import { sendWhatsAppText } from './cloud-api.js';
+import { getRunningUserMachineByHandle } from '../db.js';
+import { buildPlatformVerificationToken, timingSafeTokenEquals } from '../platform-token.js';
+import { hkdfSync } from 'node:crypto';
+import { sql } from 'kysely';
 import { createPrimaryAgentTargetResolver } from './primary-target.js';
 import { createWhatsAppService } from './service.js';
 import { createWhatsAppRoutes } from './routes.js';
@@ -66,10 +74,28 @@ export function createConfiguredWhatsAppRuntime(deps: {
   sweep.unref();
   // Spec 2795 C2: the rabbit channels share this runtime, so platform startup keeps one mount.
   const telegram = createConfiguredTelegramRuntime({ db: deps.db, env: deps.env, gate, publicOrigin, resolveOwner, isDeletionPending, approvalLink: approvalLink('telegram') });
+  // Spec 2795 C4 (R-W6): pings the rabbit sends first, WhatsApp inside its 24 h window, else Telegram.
+  const outboxKey = payloadKeyFor(deps.env, jwtSecret);
+  const outbox = outboxKey ? createRabbitOutbox(deps.db.kysely as unknown as Kysely<RabbitOutboxDatabase>, outboxKey) : null;
+  let whatsappPing: ((owner: string, text: string) => Promise<boolean>) | null = null;
+  const notifier = outbox && createRabbitNotifier({ outbox, deliver: async (item) => {
+    const text = item.kind === 'needs_you' && item.chatId ? `${item.text}\n${matrixChatHandoffUrl(publicOrigin, item.chatId)}` : item.text;
+    if (whatsappPing && await whatsappPing(item.owner, text)) return { status: 'sent', channel: 'whatsapp' };
+    try { return await telegram.sendToOwner(item.owner, text) ? { status: 'sent', channel: 'telegram' } : { status: 'no_channel' }; }
+    catch (error: unknown) { return error instanceof TelegramSendError && !error.ambiguous ? { status: 'failed' } : { status: 'unknown', channel: 'telegram' }; }
+  } });
+  const notifyRoutes = !outbox ? misconfiguredNotifyRoutes() : createNotifyRoutes({ outbox, gate, publicOrigin, resolveOwner, authenticateMachine: async (c) => {
+    const handle = c.req.header('x-matrix-handle');
+    const platformSecret = deps.env.PLATFORM_SECRET ?? '';
+    if (!handle || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(handle) || platformSecret.length < 32) return null;
+    const machine = await getRunningUserMachineByHandle(deps.db, handle);
+    const bearer = c.req.header('authorization')?.replace(/^Bearer /, '');
+    return machine && timingSafeTokenEquals(bearer, buildPlatformVerificationToken(machine.handle, platformSecret)) ? { ownerId: machine.clerkUserId } : null;
+  } });
   const withTelegram = <T extends { routes: Hono; start: () => void; shutdown: () => Promise<void> }>(runtime: T) => ({
-    routes: runtime.routes.route('/', telegram.routes).route('/', approvalRoutes),
-    start: () => { runtime.start(); telegram.start(); },
-    shutdown: async () => { clearInterval(sweep); await Promise.all([runtime.shutdown(), telegram.shutdown()]); },
+    routes: runtime.routes.route('/', telegram.routes).route('/', approvalRoutes).route('/', notifyRoutes),
+    start: () => { runtime.start(); telegram.start(); notifier?.start(); },
+    shutdown: async () => { clearInterval(sweep); await Promise.all([runtime.shutdown(), telegram.shutdown(), notifier?.shutdown()]); },
   });
   if (!config) return withTelegram({ routes: readRoutes(), start: () => undefined, shutdown: async () => undefined });
   const secret = deps.env.PLATFORM_JWT_SECRET ?? '';
@@ -79,6 +105,14 @@ export function createConfiguredWhatsAppRuntime(deps: {
   const repository = createWhatsAppRepository(deps.db, config.encryptionKey);
   const agent = createWhatsAppAgentClient(createPrimaryAgentTargetResolver({ db: deps.db, env: deps.env, secret, publicUrl: config.publicUrl }));
   relayAgent = agent;
+  whatsappPing = async (owner, text) => {
+    if (!await enabled()) return false;
+    const connection = await repository.getConnection(owner);
+    if (!connection || !await whatsappWindowOpen(deps.db, connection.sender)) return false;
+    // Inside the window a free-form message is allowed; outside it needs an approved template (not yet available).
+    await sendWhatsAppText(config, connection.sender, text);
+    return true;
+  };
   const codes = createWhatsAppMatrixCodeLinks(deps.db, config.encryptionKey);
   const service = createWhatsAppService({ config, repository, agent, enabled, codes, approvalLink: approvalLink('whatsapp') });
   const routes = createWhatsAppRoutes({ config, repository, service, publishableKey,
@@ -91,4 +125,27 @@ export function createConfiguredWhatsAppRuntime(deps: {
   });
   return withTelegram({ routes: readRoutes(repository.getConnection, { codes, getConnection: repository.getConnection, disconnect: repository.disconnect, businessNumber })
     .route('/', routes), start: service.start, shutdown: service.shutdown });
+}
+
+/** Outbox payload key: MESSAGING_PAYLOAD_KEY (base64, 32 bytes) when set, else derived from the platform JWT secret. */
+function payloadKeyFor(env: NodeJS.ProcessEnv, secret: string): Buffer | null {
+  const explicit = env.MESSAGING_PAYLOAD_KEY ? Buffer.from(env.MESSAGING_PAYLOAD_KEY, 'base64') : null;
+  if (explicit?.length === 32) return explicit;
+  if (secret.length < 32) return null;
+  return Buffer.from(hkdfSync('sha256', Buffer.from(secret), Buffer.alloc(0), 'matrix-rabbit-outbox-v1', 32));
+}
+
+/** R-W6: WhatsApp allows free-form messages for 24 h after the user's last message; treated as closed at 23 h 50 min. */
+export async function whatsappWindowOpen(db: PlatformDB, sender: string, now: number = Date.now()): Promise<boolean> {
+  // Inbound job ids are Meta message ids; internal jobs (verification:, connected:, stop) carry a colon.
+  const row = await sql<{ last: number | null }>`SELECT max(created_at) AS last FROM whatsapp_jobs WHERE sender = ${sender} AND position(':' in id) = 0`.execute(db.kysely);
+  const last = row.rows[0]?.last;
+  return typeof last === 'number' && now - last < (23 * 60 + 50) * 60_000;
+}
+
+/** Without a payload key the outbox stays off; the routes say so instead of looking missing. */
+function misconfiguredNotifyRoutes(): Hono {
+  const app = new Hono();
+  for (const path of ['/internal/messaging/notify', '/api/messaging/rabbit/preferences']) app.all(path, (c) => c.json({ error: 'misconfigured' }, 503));
+  return app;
 }
