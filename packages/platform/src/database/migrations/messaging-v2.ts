@@ -246,4 +246,7 @@ export async function migrateMessagingV2(db: PlatformMigrationExecutor): Promise
   )`.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_messaging_outbox_due ON messaging_rabbit_outbox(state, available_at)`.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_messaging_outbox_owner_sent ON messaging_rabbit_outbox(owner, sent_at)`.execute(db);
+  // Review fix: "unbound" is a stored row too, so every write is revision-checked (no history reset on delete).
+  await sql`ALTER TABLE slack_channel_routes DROP CONSTRAINT IF EXISTS slack_channel_routes_route_check`.execute(db);
+  await sql`ALTER TABLE slack_channel_routes ADD CONSTRAINT slack_channel_routes_route_check CHECK (route IN ('org_agent', 'disabled', 'unbound'))`.execute(db);
 }
