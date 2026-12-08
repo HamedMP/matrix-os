@@ -16,6 +16,7 @@ import {
 } from "@matrix-os/contracts/store";
 import type { AppGalleryService } from "../app-gallery/service.js";
 import { StoreCatalogCache } from "./catalog-cache.js";
+import { isGalleryInstall } from "./gallery-provenance.js";
 import { listCommunityInstalls } from "./community-installs.js";
 import type { InstallableListing, StorePlatformClient } from "./platform-client.js";
 
@@ -70,7 +71,7 @@ interface CommunityResult { page: StoreCatalogPage | null; failed: boolean }
 export function createStoreCatalogService(options: {
   gallery: AppGalleryService;
   platform: StorePlatformClient | null;
-  /** When set, community installs are read from manifests so Get becomes Open. */
+  /** When set, Store installs are verified from the local manifests. */
   homePath?: string;
   cache?: StoreCatalogCache<StoreCatalogPage>;
   now?: () => number;
@@ -80,12 +81,17 @@ export function createStoreCatalogService(options: {
 
   async function firstParty(): Promise<StoreListingView[]> {
     await refreshCommunity();
-    const apps = await options.gallery.list();
-    return apps.map(app => ({
-      ...firstPartyListingFromGalleryApp(app, FIRST_PARTY_PUBLISHED_AT),
-      installed: app.installed,
-      ...(app.installed && app.launchPath ? { launchPath: app.launchPath } : {}),
-    }));
+    const listings: StoreListingView[] = [];
+    for (const app of await options.gallery.list()) {
+      const installed = Boolean(app.installed && options.homePath
+        && await isGalleryInstall(options.homePath, app.id, app.launchPath));
+      listings.push({
+        ...firstPartyListingFromGalleryApp(app, FIRST_PARTY_PUBLISHED_AT),
+        installed,
+        ...(installed ? { launchPath: app.launchPath } : {}),
+      });
+    }
+    return listings;
   }
 
   /** Fresh cache, then the platform, then stale cache. A platform outage never blanks the Store. */

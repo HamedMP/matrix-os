@@ -1,5 +1,8 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it } from "vitest";
 import catalogJson from "../../../home/system/app-gallery.json" with { type: "json" };
@@ -31,11 +34,11 @@ function community(id: string, overrides: Partial<StoreListing> = {}): StoreList
 }
 const page = (items: StoreListing[]): StoreCatalogPage => ({ items, nextCursor: null, asOf: "2026-12-08T00:00:00.000Z", stale: false });
 
-function build(options: { userId?: string | null; env?: NodeJS.ProcessEnv; fetchImpl?: typeof fetch; platform?: null } = {}) {
+function build(options: { userId?: string | null; env?: NodeJS.ProcessEnv; fetchImpl?: typeof fetch; platform?: null; homePath?: string } = {}) {
   const app = new Hono();
   app.use("*", async (c, next) => { markAuthContextReady(c); if (options.userId !== null) setPlatformVerifiedPrincipal(c, options.userId ?? "owner"); await next(); });
   const platform = options.platform === null ? null : createStorePlatformClient({ url: "http://platform.test", fetchImpl: options.fetchImpl ?? (async () => Response.json(page([]))) });
-  registerStoreRoutes(app, { homePath: "/nonexistent", ownerIds: ["owner"], env: options.env ?? ENV, gallery: fakeGallery(["folio"]), platform });
+  registerStoreRoutes(app, { homePath: options.homePath ?? "/nonexistent", ownerIds: ["owner"], env: options.env ?? ENV, gallery: fakeGallery(["folio"]), platform });
   return app;
 }
 
@@ -73,7 +76,11 @@ describe("gateway store catalog: auth and flags", () => {
 
 describe("gateway store catalog: home", () => {
   it("shows the 31 bundled starters as Made by Matrix with local install state, even without a platform", async () => {
-    const res = await build({ platform: null }).request("/api/store/catalog/home");
+    const homePath = await mkdtemp(join(tmpdir(), "matrix-store-catalog-"));
+    await mkdir(join(homePath, "apps/folio"), { recursive: true });
+    await writeFile(join(homePath, "apps/folio/matrix.json"), JSON.stringify({ icon: "gallery-folio", listingTrust: "first_party" }));
+    const res = await build({ platform: null, homePath }).request("/api/store/catalog/home")
+      .finally(() => rm(homePath, { recursive: true, force: true }));
     expect(res.status).toBe(200);
     const home = StoreHomeSchema.parse(await res.json());
     expect(home.sections.madeByMatrix.status).toBe("ok");

@@ -1,21 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { createStoreStateFile } from "./staging.js";
 import { z } from "zod/v4";
-import { STORE_ARTIFACT_HTTP_MAX_BYTES, StoreCatalogPageSchema, StoreError, StoreListingSchema, StoreListingIdSchema, StoreSearchPageSchema, StoreReviewPageSchema, StorePublisherListingSchema, StoreSignedArtifactSchema, StoreKeyringSchema, type StoreSignedArtifact, type StorePublisherListing, type StoreSubmission, StoreRatingSummarySchema, type StoreReviewPage, type StoreRatingSet, type StoreCatalogPage, type StoreCatalogQuery, type StoreSearchPage, type StoreSearchQuery } from "@matrix-os/contracts/store";
+import { STORE_ARTIFACT_HTTP_MAX_BYTES, StoreCatalogPageSchema, StoreError, StoreListingDetailSchema, StoreListingIdSchema, StoreSearchPageSchema, StoreReviewPageSchema, StorePublisherListingSchema, StoreSignedArtifactSchema, StoreKeyringSchema, type StoreSignedArtifact, type StorePublisherListing, type StoreSubmission, StoreRatingSummarySchema, type StoreReviewPage, type StoreRatingSet, type StoreCatalogPage, type StoreCatalogQuery, type StoreSearchPage, type StoreSearchQuery, type StoreListingDetail } from "@matrix-os/contracts/store";
 
 export const STORE_PLATFORM_TIMEOUT_MS = 5_000;
 const MAX_RESPONSE_BYTES = 512 * 1024;
 const MAX_ARTIFACT_RESPONSE_BYTES = STORE_ARTIFACT_HTTP_MAX_BYTES;
 
-// Older platform versions omit this field. The minimum applies to the live listing version.
-const InstallableListingSchema = StoreListingSchema.extend({
-  minMatrixVersion: z.string().regex(/^\d{1,4}\.\d{1,4}\.\d{1,4}$/).nullish(),
-});
-export type InstallableListing = z.infer<typeof InstallableListingSchema>;
+export type InstallableListing = StoreListingDetail;
 
 export interface StorePlatformClient {
   catalog(query: StoreCatalogQuery): Promise<StoreCatalogPage>;
-  listing(id: string): Promise<InstallableListing | null>;
+  listing(id: string, signal?: AbortSignal): Promise<InstallableListing | null>;
   search?(query: StoreSearchQuery): Promise<StoreSearchPage>;
   reviews?(id: string, cursor?: string): Promise<StoreReviewPage>;
   /** Machine-bound calls: need the computer's runtime credential; absent credentials are `unavailable`. */
@@ -25,7 +21,7 @@ export interface StorePlatformClient {
   recordUninstall?(listingId: string): Promise<void>;
   submit?(submission: StoreSubmission): Promise<{ listingId: string; versionId: string; version: string; reviewRequired: boolean }>;
   publisherListings?(): Promise<StorePublisherListing[]>;
-  artifact?(listingId: string): Promise<StoreSignedArtifact>;
+  artifact?(listingId: string, signal?: AbortSignal): Promise<StoreSignedArtifact>;
   keys?(): Promise<{ id: string; publicKeyPem: string }[]>;
 }
 
@@ -64,7 +60,7 @@ export function createStorePlatformClient(options: StorePlatformClientOptions): 
   const doFetch = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? STORE_PLATFORM_TIMEOUT_MS;
 
-  async function get(path: string, params: Record<string, string | undefined>, missingIsNull: boolean, init?: { method: "PUT" | "POST" | "GET" | "DELETE"; body?: unknown; timeoutMs?: number; maxBytes?: number }): Promise<unknown | null> {
+  async function get(path: string, params: Record<string, string | undefined>, missingIsNull: boolean, init?: { method: "PUT" | "POST" | "GET" | "DELETE"; body?: unknown; timeoutMs?: number; maxBytes?: number }, callerSignal?: AbortSignal): Promise<unknown | null> {
     const target = new URL(path, base);
     for (const [key, value] of Object.entries(params)) if (value !== undefined) target.searchParams.set(key, value);
     try {
@@ -74,7 +70,9 @@ export function createStorePlatformClient(options: StorePlatformClientOptions): 
         headers.authorization = `Bearer ${options.machine.token}`;
         headers["content-type"] = "application/json";
       }
-      const response = await doFetch(target, { method: init?.method ?? "GET", headers, ...(init?.body !== undefined ? { body: JSON.stringify(init.body) } : {}), signal: AbortSignal.timeout(init?.timeoutMs ?? timeoutMs), redirect: "error" });
+      const timeout = AbortSignal.timeout(init?.timeoutMs ?? timeoutMs);
+      const signal = callerSignal ? AbortSignal.any([callerSignal, timeout]) : timeout;
+      const response = await doFetch(target, { method: init?.method ?? "GET", headers, ...(init?.body !== undefined ? { body: JSON.stringify(init.body) } : {}), signal, redirect: "error" });
       if (response.status === 409 && init) { await response.body?.cancel(); throw new StoreError("conflict"); }
       if (response.status === 403 && init) { await response.body?.cancel(); throw new StoreError("forbidden"); }
       if (response.status === 404 && missingIsNull) { await response.body?.cancel(); return null; }
@@ -125,10 +123,10 @@ export function createStorePlatformClient(options: StorePlatformClientOptions): 
       if (!parsed.success) throw new StoreError("unavailable", parsed.error);
       return parsed.data;
     },
-    async artifact(listingId) {
+    async artifact(listingId, signal) {
       const machine = options.machine;
       if (!machine) throw new StoreError("unavailable");
-      const body = await get(`/internal/containers/${encodeURIComponent(machine.handle)}/store/listings/${encodeURIComponent(listingId)}/artifact`, { runtimeSlot: machine.runtimeSlot }, false, { method: "GET", timeoutMs: 30_000, maxBytes: MAX_ARTIFACT_RESPONSE_BYTES });
+      const body = await get(`/internal/containers/${encodeURIComponent(machine.handle)}/store/listings/${encodeURIComponent(listingId)}/artifact`, { runtimeSlot: machine.runtimeSlot }, false, { method: "GET", timeoutMs: 30_000, maxBytes: MAX_ARTIFACT_RESPONSE_BYTES }, signal);
       const parsed = StoreSignedArtifactSchema.safeParse(body);
       if (!parsed.success) throw new StoreError("unavailable", parsed.error);
       return parsed.data;
@@ -156,10 +154,10 @@ export function createStorePlatformClient(options: StorePlatformClientOptions): 
       if (!machine) throw new StoreError("unavailable");
       await get(`/internal/containers/${encodeURIComponent(machine.handle)}/store/listings/${encodeURIComponent(listingId)}/install`, { runtimeSlot: machine.runtimeSlot }, false, { method: "DELETE" });
     },
-    async listing(id) {
-      const body = await get(`/api/store/v2/listings/${encodeURIComponent(id)}`, {}, true);
+    async listing(id, signal) {
+      const body = await get(`/api/store/v2/listings/${encodeURIComponent(id)}`, {}, true, undefined, signal);
       if (body === null) return null;
-      const parsed = InstallableListingSchema.safeParse(body);
+      const parsed = StoreListingDetailSchema.safeParse(body);
       if (!parsed.success) throw new StoreError("unavailable", parsed.error);
       return parsed.data;
     },

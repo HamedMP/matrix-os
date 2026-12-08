@@ -7,6 +7,7 @@ import { StoreInstallJobSchema, StoreInstallPlanSchema, StoreInstalledPageSchema
 import { mkdir as mkdirP } from "node:fs/promises";
 import { createAppGalleryService, type AppGalleryService } from "../../../packages/gateway/src/app-gallery/service.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
+import type { StoreInstallJobTiming } from "../../../packages/gateway/src/store/install-jobs.js";
 import { registerStoreRoutes } from "../../../packages/gateway/src/store/routes.js";
 import { installCommunityApp } from "../../../packages/gateway/src/store/community-installer.js";
 import { appCapabilityActionAllowed, appCapabilityIntegrationsAvailable, appCapabilityServiceAllowed, readAppCapabilityAccess } from "../../../packages/gateway/src/app-capabilities/policy.js";
@@ -35,14 +36,14 @@ const anyTables: AppTables = { register: async () => undefined };
 
 type BuildOptions = {
   gallery?: AppGalleryService; flags?: string; version?: string; appRegistry?: AppTables | null;
-  installJobTiming?: { deadlineMs?: number; shutdownMs?: number };
+  installJobTiming?: StoreInstallJobTiming;
 };
 
 function buildRuntime(options: BuildOptions = {}) {
   const app = new Hono();
   app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
   const gallery = options.gallery ?? createAppGalleryService({ homePath, catalogPath, templatePath });
-  const runtime = registerStoreRoutes(app, { installJobTiming: options.installJobTiming, homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: options.flags ?? "all" } as NodeJS.ProcessEnv, platform: null, gallery, appRegistry: options.appRegistry === undefined ? anyTables : options.appRegistry, computer: () => ({ name: "Maya's Matrix", version: options.version ?? "2026.12.1" }) });
+  const runtime = registerStoreRoutes(app, { installJobTiming: options.installJobTiming, homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: options.flags ?? "all" } as NodeJS.ProcessEnv, platform: null, gallery, appRegistry: options.appRegistry === undefined ? anyTables : options.appRegistry, computer: { name: "Maya's Matrix", version: options.version ?? "2026.12.1" } });
   return { app, runtime };
 }
 const build = (options?: BuildOptions) => buildRuntime(options).app;
@@ -126,6 +127,40 @@ describe.skipIf(process.platform !== "linux")("gateway store install (first-part
       expect(await result.json()).toEqual(completed);
       expect(await (await readJob(interrupted.id)).json()).toMatchObject({ state: "failed", errorCode: "stalled" });
     } finally { blocked.resolve(); await first.runtime.close(); await restarted.runtime.close(); }
+  });
+
+  it("resumes a queued install after shutdown using its saved plan and skipped integrations", async () => {
+    const blocked = Promise.withResolvers<void>();
+    const entered = Promise.withResolvers<void>();
+    let running = 0;
+    const first = buildRuntime({
+      installJobTiming: { shutdownMs: 25 },
+      appRegistry: { async register() { if (++running === 2) entered.resolve(); await blocked.promise; } },
+    });
+    try {
+      const active = await startJob(first.app, "notes");
+      await startJob(first.app, "focus");
+      await entered.promise;
+      const plan = StoreInstallPlanSchema.parse(await (await post(first.app, "/api/store/installs/plan", { listingId: "matrix:folio" })).json());
+      const job = StoreInstallJobSchema.parse(await (await post(first.app, "/api/store/installs", {
+        type: "start", planId: plan.planId, planRevision: plan.planRevision, skipped: ["gmail"],
+      })).json());
+      expect(job.state).toBe("planned");
+
+      await first.runtime.close();
+      const checkpoint = JSON.parse(await readFile(join(homePath, "data/store-staging/jobs/state.json"), "utf8"));
+      expect(checkpoint).toContainEqual(expect.objectContaining({
+        job: expect.objectContaining({ id: job.id, listingId: plan.listingId, version: plan.version, state: "planned", stepsDone: 0 }),
+        inputs: expect.objectContaining({ planId: plan.planId, skipped: ["gmail"] }),
+      }));
+      const restarted = buildRuntime();
+      try {
+        expect(await waitForTerminal(restarted.app, active.id)).toMatchObject({ state: "failed", errorCode: "stalled" });
+        expect(await waitForTerminal(restarted.app, job.id)).toMatchObject({ state: "installed", limitedBy: ["gmail"] });
+        const policy = JSON.parse(await readFile(join(homePath, "system/app-capabilities.json"), "utf8"));
+        expect(policy.apps.folio).toEqual({ services: {} });
+      } finally { await restarted.runtime.close(); }
+    } finally { blocked.resolve(); await first.runtime.close(); }
   });
 
   it("recovers a publishing job as installed if the app and its record already committed", async () => {
@@ -250,6 +285,24 @@ describe.skipIf(process.platform !== "linux")("gateway store install (first-part
     const res = await app.request("/api/store/installed/folio", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "uninstall", data: "keep" }) });
     expect(res.status).toBe(404);
     expect(JSON.parse(await readFile(join(homePath, "apps/folio/matrix.json"), "utf8")).name).toBe("My Folio");
+  });
+
+  it.each(["apps/folio", "apps/projects/folio"])("shows Get and refuses the install when an owner app at %s takes the slug", async path => {
+    const ownerDir = join(homePath, path);
+    await mkdirP(ownerDir, { recursive: true });
+    const ownerManifest = { name: "My Folio", slug: "folio", runtime: "static", runtimeVersion: "^1.0.0", version: "1.0.0", listingTrust: "first_party" };
+    await writeFile(join(ownerDir, "matrix.json"), JSON.stringify(ownerManifest));
+    await writeFile(join(ownerDir, "index.html"), "<html>Owner app</html>");
+    const app = build();
+    const listing = await (await app.request("/api/store/listings/matrix:folio")).json();
+    expect(listing).toMatchObject({ installed: false });
+    expect(listing).not.toHaveProperty("launchPath");
+    const home = await (await app.request("/api/store/catalog/home")).json();
+    expect(home.sections.madeByMatrix.items).toContainEqual(expect.objectContaining({ id: "matrix:folio", installed: false }));
+    const plan = StoreInstallPlanSchema.parse(await (await post(app, "/api/store/installs/plan", { listingId: "matrix:folio" })).json());
+    expect(plan.alreadyInstalled).toBe(false);
+    expect(await waitForTerminal(app, (await startJob(app, "folio")).id)).toMatchObject({ state: "failed", errorCode: "conflict" });
+    expect(JSON.parse(await readFile(join(ownerDir, "matrix.json"), "utf8"))).toEqual(ownerManifest);
   });
 
   it("an Undo token for another app restores nothing (Greptile #4109)", async () => {
