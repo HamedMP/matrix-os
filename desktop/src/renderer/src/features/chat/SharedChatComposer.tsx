@@ -9,7 +9,7 @@ import type {
 } from "@matrix-os/contracts";
 import { ChatFollowUpEditor, useChatFollowUpDraft, ChatComposerAttachButton, ChatComposerOptionControls, ChatSpeechInputButton, ChatSpeechQuotaStatus, chatPermissionModeLabel, platformSpeechControlState, type ChatComposerOptionControl } from "@matrix-os/ui";
 import { useDesktopPlanMode } from "./use-desktop-plan-mode";
-import { parseBtwCommand } from "@matrix-os/ui";
+import { parseBtwCommand, ReplyChip } from "@matrix-os/ui";
 import * as Popover from "@radix-ui/react-popover";
 import { Box, SquareTerminal } from "@renderer/lib/hugeicons";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
@@ -201,7 +201,7 @@ export function SharedChatComposer({
   /** WS-5 "Remember this chat" switch, built by the host that knows the chat. */
   memorySwitch?: ReactNode;
   /** WS-5 A5: `/btw <question>` goes to the side chat instead of the main chat. */
-  btw?: { onBtw(question: string): void; sheet: ReactNode } | null;
+  btw?: { onBtw(question: string): void; sheet: ReactNode; reply?: { messageId: string; label: string; clear(): void } | null } | null;
 }) {
   const [dismissedSuggestionKey, setDismissedSuggestionKey] = useState<string | null>(null);
   const anchorRef = useRef<HTMLDivElement>(null);
@@ -212,6 +212,8 @@ export function SharedChatComposer({
   const submitOrBtw = (submission: SharedChatComposerSubmission) => {
     const question = btw ? parseBtwCommand(submission.text) : null;
     if (btw && question !== null) { btw.onBtw(question); onChange(""); return; }
+    const reply = btw?.reply;
+    if (reply) { reply.clear(); onSubmit({ ...submission, replyToMessageId: reply.messageId }); return; }
     onSubmit(submission);
   };
   const planControl = useDesktopPlanMode({ catalog, selection, onSelectionChange, onSubmit, canApprove: planApprovable && !busy, draftEmpty: !value.trim() });
@@ -564,8 +566,9 @@ export function SharedChatComposer({
             />
           </ChatFollowUpEditor>
         )}
-        attachments={attachments || projectSkillDraft.paths.length ? (
+        attachments={attachments || projectSkillDraft.paths.length || btw?.reply ? (
           <>
+            {btw?.reply ? <div className="pt-2"><ReplyChip label={btw.reply.label} onClear={btw.reply.clear} /></div> : null}
             {projectSkillDraft.paths.length ? <div className="px-4 pt-3">
               <ProjectSkillDraftChips paths={projectSkillDraft.paths} onRemove={projectSkillDraft.remove} />
             </div> : null}

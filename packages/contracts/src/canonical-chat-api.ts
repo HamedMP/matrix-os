@@ -188,6 +188,8 @@ export const CanonicalCreateChatTurnRequestSchema = z.object({
   permissionMode: canonicalReferenceId(80),
   executionRoot: CanonicalChatExecutionRootRefSchema.optional(),
   routineCreation: z.literal("matrix").optional(),
+  /** WS-5 A3: reply to an earlier message; the gateway resolves the quoted excerpt itself. */
+  replyTo: z.object({ messageId: CanonicalChatMessageIdSchema }).strict().optional(),
 }).strict();
 
 export const CanonicalChatQueuedTurnIdSchema = canonicalReferenceId(128)

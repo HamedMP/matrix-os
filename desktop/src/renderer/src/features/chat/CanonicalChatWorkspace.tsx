@@ -741,7 +741,7 @@ function CanonicalChatWorkspaceContent({
           ...(selection.options.length > 0 ? { options: selection.options } : {}),
         },
         interactionMode: submission.interactionMode ?? selection.interactionMode,
-        permissionMode: mentionPermission.permissionMode,
+        permissionMode: mentionPermission.permissionMode, ...(submission.replyToMessageId ? { replyTo: { messageId: submission.replyToMessageId } } : {}),
       };
       const draftKey = JSON.stringify([verificationDraftScope, chatInput]);
       const ordinaryReply = !directBotId && !verification && !submission.projectSkill
@@ -913,7 +913,7 @@ function CanonicalChatWorkspaceContent({
       const input = {
         parts: directBotId ? botSubmissionParts(updatedParts, botExecution.consentResources) : updatedParts,
         selection: { instanceId: selection.instanceId, model: selection.model, ...(selection.options.length ? { options: selection.options } : {}) },
-        interactionMode: submission.interactionMode ?? selection.interactionMode, permissionMode: mentionPermission.permissionMode,
+        interactionMode: submission.interactionMode ?? selection.interactionMode, permissionMode: mentionPermission.permissionMode, ...(submission.replyToMessageId ? { replyTo: { messageId: submission.replyToMessageId } } : {}),
         ...(submission.projectSkill ? { executionRoot: { kind: "project" as const, projectId: submission.projectSkill.projectId } } : {}),
       };
       const requestScope = routedComposerChatId ?? `new:${projectId ?? "global"}`;
@@ -1104,7 +1104,7 @@ function CanonicalChatWorkspaceContent({
           void (editingQueuedTurn || activeRun ? submitQueueAction(submission) : submit(submission, verification));
         }}
         onAbort={activeRun ? () => void controller.cancelActiveRun() : undefined}
-        busy={Boolean(activeRun) || uploadingAttachments} planApprovable={!activeRun && controller.detail?.messages.at(-1)?.role === "assistant"} memorySwitch={memorySwitch} btw={branchingActions.side ? { onBtw: branchingActions.side.onBtw, sheet: branchingActions.side.sheet((text) => setDraft(text)) } : null}
+        busy={Boolean(activeRun) || uploadingAttachments} planApprovable={!activeRun && controller.detail?.messages.at(-1)?.role === "assistant"} memorySwitch={memorySwitch} btw={branchingActions.side ? { onBtw: branchingActions.side.onBtw, sheet: branchingActions.side.sheet((text) => setDraft(text)), reply: branchingActions.side.reply } : null}
         submitWhileBusy={Boolean(activeRun)}
         disabled={controller.status === "loading" || uploadingAttachments || projectSetup.introductionVisible}
         canSubmit={projectSetup.active ? Boolean(draft.trim() && projectSetup.canAnswer) : Boolean(selectionAvailable && !uploadingAttachments && !matrixAttachments.pending && composerHasInput)}

@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { BtwSheet, createMemoryClient, MemoryRememberedNotices, useBtwSideChat, useChatBranching } from "@matrix-os/ui";
+import { BtwSheet, createMemoryClient, MemoryRememberedNotices, ReplyChip, useBtwSideChat, useChatBranching } from "@matrix-os/ui";
+import { setWebReplyTarget, useWebReplyTarget } from "./web-reply-target";
 import { listenForBtw } from "./web-btw-requests";
 import { getGatewayUrl } from "@/lib/gateway";
 import { webWs5ChatClient, webWs5Request } from "./web-ws5-chat-client";
@@ -20,6 +21,7 @@ export function WebChatBranchingScope({ chatId, refreshKey = 0, chatTitle, onSen
   const [memoryClient] = useState(() => createMemoryClient(webWs5Request()));
   const btw = useBtwSideChat(enabled ? webWs5ChatClient() : null, enabled ? chatId! : null);
   const askBtw = btw.ask;
+  const replyTarget = useWebReplyTarget(enabled ? chatId : null);
   // Subscribing to the composer's /btw requests for this chat is an external-store subscription.
   useEffect(() => (enabled && chatId ? listenForBtw(chatId, (question) => { void askBtw(question); }) : undefined), [askBtw, chatId, enabled]);
   return (
@@ -28,6 +30,7 @@ export function WebChatBranchingScope({ chatId, refreshKey = 0, chatTitle, onSen
         {children}
         <MemoryRememberedNotices client={enabled ? memoryClient : null} chatId={enabled ? chatId! : null} refreshKey={refreshKey}
           onOpenMemory={() => { window.open(`${getGatewayUrl()}/memory`, "_blank", "noopener"); }} />
+        {enabled && replyTarget ? <ReplyChip label={replyTarget.label} onClear={() => setWebReplyTarget(chatId!, null)} /> : null}
         {enabled ? <BtwSheet open={btw.open} asking={btw.asking} error={btw.error} revision={btw.revision} chatId={chatId!}
           {...(chatTitle ? { chatTitle } : {})} client={btw.panelClient} onClose={btw.close} onSendToMain={(text) => onSendToMain?.(text)} /> : null}
       </div>
