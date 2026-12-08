@@ -199,7 +199,6 @@ import {
 import { createWorktreeManager } from "./worktree-manager.js";
 
 import { type Kysely } from "kysely";
-import { createMobileServices } from "./mobile/services.js";
 import { createLazyProviderSnapshotReader } from "./collaboration/lazy-provider-snapshot-reader.js";
 import {
   createHermesDashboardClient,
@@ -1363,9 +1362,6 @@ export async function createGateway(config: GatewayConfig) {
     channelManager, interactionLogger, broadcast, logBestEffortFailure, appRemoval: appGrants.removing,
   });
 
-  const mobileServices = createMobileServices({ ownerDb: ownerDatabaseServices?.kyselyInstance ?? null, handle: process.env.MATRIX_HANDLE, runtimeSlot: process.env.MATRIX_RUNTIME_SLOT, ownerIds: [process.env.MATRIX_USER_ID, process.env.MATRIX_CLERK_USER_ID].filter((id): id is string => Boolean(id)) });
-  pushAdapter.setDecorator(mobileServices.decorateAttention);
-  mobileServices.register(app);
   registerSystemOperatorRoutes({
     app, homePath, model: config.model, runningVersion, interactionLogger, pushAdapter,
     posthogErrorTracker, ownerTelemetryDistinctId, upgradeBodyLimit, logBestEffortFailure,
@@ -1869,7 +1865,6 @@ export async function createGateway(config: GatewayConfig) {
     pluginRegistry,
     hookRunner,
     async close() {
-      await mobileServices.close();
       nativeClaudeRecovery = undefined;
       nativeClaudeChatRuntime?.beginShutdown();
       // Voice first: every live session gets ended{server_shutdown} while its dependencies still exist.

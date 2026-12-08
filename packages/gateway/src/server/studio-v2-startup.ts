@@ -78,6 +78,7 @@ export const STUDIO_V2_MODULES: readonly StudioV2Module[] = [
   { id: "ws12-discover", start: startDiscoveryStudio },
   { id: "ws16-growth", start: startGrowthStudio },
   { id: "ws6-rabbits", start: startRabbitsStudio },
+  { id: "ws17-mobile", start: (ctx) => import("../mobile/studio.js").then((m) => m.startMobileStudio(ctx)) },
 ];
 
 export interface StudioV2Started {
