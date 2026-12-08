@@ -1,7 +1,6 @@
 import { ArrowUp, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  deriveStoreIntegrationStates,
   storeCategoryLabel,
   storeErrorCopy,
   type StoreCategoryId,
@@ -17,9 +16,9 @@ import { Publishing } from "./Publishing.js";
 import { OrgStore } from "./OrgStore.js";
 import { StoreSearchPageView } from "./StoreSearch.js";
 import { useStoreSearch, type StoreSearchFilters } from "./use-store-search.js";
-import { StoreAppIcon, StoreAppRow, StoreGetButton, StoreIntegrationChip, StoreMeta, StoreCreatorAvatar, StoreShowMore } from "./StoreParts.js";
+import { StoreAppRow, StoreShowMore } from "./StoreParts.js";
 import { useMorePages } from "./use-more-pages.js";
-import { restoreAccessCopy } from "./install-model.js";
+import { StoreListingDetail } from "./StoreListingDetail.js";
 import { useBackgroundInstalls } from "./use-background-installs.js";
 import { createStoreClient, type StoreClient, type StorePort } from "./store-port.js";
 import { useDelayedTrue, useStoreLoad, type Loadable, type StoreInventory } from "./use-store-data.js";
@@ -124,53 +123,10 @@ function ListingPage({ client, id, inventory, iconUrl, actions }: {
   actions: { onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void };
 }) {
   const [state, retry] = useStoreLoad(`listing:${id}`, signal => client.listing(id, signal));
-  return render(state, retry, listing => {
-    const states = deriveStoreIntegrationStates(listing.worksWith, inventory ?? null);
-    const connected = states.filter(s => s.state === "connected").length;
-    return (
-      <article className="mxst-detail" aria-labelledby="mxst-detail-title">
-        <header className="mxst-detail__head">
-          <StoreAppIcon src={iconUrl(listing)} name={listing.name} size={72} />
-          <div className="mxst-detail__title">
-            <h2 id="mxst-detail-title">{listing.name}</h2>
-            <p className="mxst-muted">{listing.tagline}</p>
-            <p className="mxst-detail__by"><StoreCreatorAvatar creator={listing.creator} /> <StoreMeta listing={listing} withCategory /> <span className="mxst-muted">· v{listing.version}</span></p>
-          </div>
-          <div className="mxst-detail__actions">
-            <ShareButton listing={listing} />
-            <StoreGetButton listing={listing} {...actions} />
-          </div>
-        </header>
-        {/* R-DT-3: "N of M connected" only when M > 0 and the inventory is known. */}
-        {listing.worksWith.length > 0 ? (
-          <section aria-labelledby="mxst-works-with">
-            <h3 id="mxst-works-with" className="mxst-section-title">Works with{inventory ? ` · ${connected} of ${listing.worksWith.length} connected` : ""}</h3>
-            <ul className="mxst-works">
-              {listing.worksWith.map((service, index) => (
-                <li key={service.id}><StoreIntegrationChip service={service} state={states[index]?.state ?? "unknown"} /></li>
-              ))}
-            </ul>
-            {/* Codex r4 P1-2: connecting later doesn't widen an installed app's grant (re-consent is unbuilt). */}
-            <p className="mxst-muted">Missing one? You can still install it with limited access. {restoreAccessCopy(["it"])}</p>
-          </section>
-        ) : null}
-        <StoreReviews client={client} listing={listing} />
-        <section aria-labelledby="mxst-about">
-          <h3 id="mxst-about" className="mxst-section-title">About</h3>
-          <p>{listing.description}</p>
-          {listing.highlights.length > 0 ? <ul className="mxst-highlights">{listing.highlights.map(h => <li key={h}>{h}</li>)}</ul> : null}
-        </section>
-        <section aria-labelledby="mxst-versions">
-          <h3 id="mxst-versions" className="mxst-section-title">Version</h3>
-          <p className="mxst-muted">Version {listing.version} · updated {new Date(listing.updatedAt).toLocaleDateString()}</p>
-        </section>
-        <section aria-labelledby="mxst-where">
-          <h3 id="mxst-where" className="mxst-section-title">Where it runs</h3>
-          <p className="mxst-muted">On your Matrix computer, in the sandboxed app runtime. Its data lives in your Matrix database, not the creator's.</p>
-        </section>
-      </article>
-    );
-  });
+  return render(state, retry, listing => (
+    <StoreListingDetail listing={listing} inventory={inventory} iconUrl={iconUrl} onGet={actions.onGet} onOpen={actions.onOpen}
+      share={<ShareButton listing={listing} />} reviews={<StoreReviews client={client} listing={listing} />} />
+  ));
 }
 
 function SearchRoute({ client, q, refresh, inventory, iconUrl, onBuild, actions }: {
