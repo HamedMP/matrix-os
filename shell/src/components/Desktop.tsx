@@ -869,13 +869,10 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
 
   const storeEnabled = useWebStoreEnabled();
   useWebStoreCommands(storeEnabled, openAppOrFocus);
-  const launcherApps = useMemo(
-    () => withMatrixStoreEntry(buildWebDesktopLauncherApps(installedApps, desktopMode), storeEnabled),
-    [installedApps, desktopMode, storeEnabled],
   const studioLauncherAvailable = useWebStudioShell((s) => s.available);
   const launcherApps = useMemo(
-    () => buildWebDesktopLauncherApps(installedApps, desktopMode, studioLauncherAvailable),
-    [installedApps, desktopMode, studioLauncherAvailable],
+    () => withMatrixStoreEntry(buildWebDesktopLauncherApps(installedApps, desktopMode, studioLauncherAvailable), storeEnabled),
+    [installedApps, desktopMode, studioLauncherAvailable, storeEnabled],
   );
 
   const openLauncherDestination = useCallback((name: string, path: string) => {
