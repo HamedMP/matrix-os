@@ -126,8 +126,10 @@ export class OfficeHomeRepository {
   /**
    * Records an open or a save of (owner, app, path); an `anchor` touch goes to
    * {@link moveAnchor}. Upserts the row, bumps its revision and clears a
-   * removal, so reopening (or saving) a removed file brings it back. Only an
-   * `open` moves the row in Recent: a `save` keeps `last_opened_at` and records
+   * removal, so reopening (or saving) a removed file brings it back. An edit
+   * report whose `editedAt` is not after the removal describes a write from
+   * before it and is refused (`not_found`), leaving the tombstone and its
+   * revision for the Undo. Only an `open` moves the row in Recent: a `save` keeps `last_opened_at` and records
    * the edit and who made it. In the same transaction, rows beyond
    * {@link OFFICE_HOME_MAX_ROWS} are evicted, oldest unpinned first. The
    * touched row is never evicted.
@@ -141,6 +143,10 @@ export class OfficeHomeRepository {
     const editedAt = input.editedAt && input.editedAt.getTime() < at.getTime() ? input.editedAt : at;
     // Edit metadata moves only forward in time: a late report of an older write keeps the newer one.
     const newerEdit = sql<boolean>`(office_home_items.last_edited_at IS NULL OR office_home_items.last_edited_at <= ${editedAt})`;
+    // Only a dated edit report can be stale; a plain open happens now and always brings the row back.
+    const afterRemoval = by && input.editedAt
+      ? sql<boolean>`(office_home_items.removed_at IS NULL OR office_home_items.removed_at < ${editedAt})`
+      : sql<boolean>`true`;
     return this.db.transaction().execute(async (trx) => {
       await lockOwnerApp(trx, input.ownerId, input.app);
       const row = await trx.insertInto("office_home_items").values({
@@ -162,7 +168,8 @@ export class OfficeHomeRepository {
         removed_at: null,
         revision: sql`office_home_items.revision + 1`,
         updated_at: at,
-      }))).returningAll().executeTakeFirstOrThrow();
+      })).where(afterRemoval)).returningAll().executeTakeFirst();
+      if (!row) throw new OfficeHomeError("not_found");
       await makeRoom(trx, input.ownerId, input.app, row.id);
       await purgeRemoved(trx, input.ownerId, input.app, at);
       return toRecord(row);

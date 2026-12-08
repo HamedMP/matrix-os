@@ -116,6 +116,30 @@ describe.runIf(Boolean(url))("office home on real Postgres", () => {
     for (let i = 0; i < 6; i++) expect(live.map((entry) => entry.path)).toContain(`docs/undo-race-${i}.docx`);
   });
 
+  // Fault (Codex r8 P1 #5): a save committed at t1, reported after a removal at t2, clears the tombstone and its revision, so Undo conflicts.
+  it("keeps a removal and its Undo against a late report of an earlier save; a later save brings the row back", async () => {
+    await bootstrapOfficeHomeDatabase(a);
+    let tick = 0;
+    const clock = () => new Date(Date.UTC(2026, 11, 8, 0, 0, tick++));
+    const window = new OfficeHomeRepository(a, clock);
+    const reporter = new OfficeHomeRepository(b, clock);
+    const save = (editedAt: Date) => reporter.touch({ ownerId: OWNER, app: "docs", path: "docs/late.docx", source: "matrix_home", intent: "save", editedAt });
+    const row = await window.touch({ ownerId: OWNER, app: "docs", path: "docs/late.docx", source: "matrix_home", edited: false });
+    const pinned = await window.pin(OWNER, "docs", row.id, true, row.revision);
+    const t1 = clock();
+    const revision = await window.remove(OWNER, "docs", row.id, pinned.revision);
+    await expect(save(t1)).rejects.toMatchObject({ code: "not_found" });
+    const tombstone = await a.selectFrom("office_home_items").select(["removed_at", "revision"]).where("id", "=", row.id).executeTakeFirstOrThrow();
+    expect(tombstone.removed_at).not.toBeNull();
+    expect(Number(tombstone.revision)).toBe(revision);
+    const restored = await window.restore(OWNER, "docs", row.id, revision);
+    expect(restored.pinnedAt).toBe(pinned.pinnedAt);
+    await window.remove(OWNER, "docs", row.id, restored.revision);
+    const back = await save(clock());
+    expect(back.id).toBe(row.id);
+    expect((await window.page(OWNER, "docs", "recent", { limit: 5 })).records.map((record) => record.id)).toEqual([row.id]);
+  });
+
   // Fault: concurrent touches of a new path create two rows or lose a revision bump.
   it("concurrent touches of one path keep one row and count every touch", async () => {
     await bootstrapOfficeHomeDatabase(a);

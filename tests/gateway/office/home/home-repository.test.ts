@@ -165,6 +165,22 @@ describe("OfficeHomeRepository", () => {
     expect((await repo.page(OWNER, "docs", "pinned", { limit: 10 })).records.map((r) => r.id)).toEqual([row.id]);
   });
 
+  // Fault (Codex r8 P1 #5): a save written before Remove from Recent and reported after it brings the row back unpinned, so Undo conflicts.
+  it("ignores a save report written before the removal and keeps its Undo; a later save brings the row back", async () => {
+    const row = await touch("docs/a.docx");
+    const pinned = await repo.pin(OWNER, "docs", row.id, true, row.revision);
+    const savedAt = clock();
+    const revision = await repo.remove(OWNER, "docs", row.id, pinned.revision);
+    await expect(touch("docs/a.docx", { intent: "save", editedAt: savedAt })).rejects.toMatchObject({ code: "not_found" });
+    expect(await livePaths()).toEqual([]);
+    const restored = await repo.restore(OWNER, "docs", row.id, revision);
+    expect(restored.pinnedAt).toBe(pinned.pinnedAt);
+    await repo.remove(OWNER, "docs", row.id, restored.revision);
+    const back = await touch("docs/a.docx", { intent: "save", editedAt: clock() });
+    expect(back.id).toBe(row.id);
+    expect(await livePaths()).toEqual(["docs/a.docx"]);
+  });
+
   // Fault: imported microsecond timestamps make the next page skip rows.
   it("pages through imported rows that share a sub-millisecond timestamp", async () => {
     const entries = Array.from({ length: 5 }, (_, i) => ({ path: `docs/same-${i}.docx`, openedAt: "2026-12-01T00:00:00.123456Z" }));
