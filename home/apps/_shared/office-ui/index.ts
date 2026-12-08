@@ -145,3 +145,4 @@ export {
   ASK_ABOUT_DEADLINE_MS, ASK_ABOUT_HISTORY_MAX, ASK_ABOUT_MAX_SURROUNDING, ASK_ABOUT_MAX_TEXT, askCardTitle, askContextLabel, boundAskContext,
   isAskAboutShortcut, wrapAskContext, type AskAboutContext, type AskAboutKind,
 } from "./ask/ask-context";
+export { ASK_RABBIT_MAX_CHARS, AskRabbitBox, type AskRabbitBoxProps } from "./home/AskRabbitBox";

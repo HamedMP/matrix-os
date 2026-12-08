@@ -126,3 +126,18 @@
   display: inline-flex; align-items: center; gap: 12px; padding: 6px 8px 6px 14px; border: 1px solid var(--oui-line); border-radius: 10px;
   background: var(--app-card); box-shadow: var(--oui-shadow); font-size: 13px;
 }
+
+/* Ask a rabbit (HOME-7). */
+.oui-rabbit-box { display: flex; flex-direction: column; gap: 10px; padding: 16px; border: 1px solid var(--oui-line); border-radius: 14px; background: var(--app-card); }
+.oui-rabbit-box--off { flex-direction: row; align-items: center; gap: 12px; color: var(--app-muted-fg); }
+.oui-rabbit-box__row { display: flex; align-items: center; gap: 12px; }
+.oui-rabbit-box__avatar { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: color-mix(in srgb, var(--oui-accent) 16%, var(--app-card)); color: var(--oui-accent-ink); flex: none; }
+.oui-rabbit-box__input { flex: 1 1 auto; min-width: 0; min-height: 34px; padding: 0 4px; border: 0; background: none; color: var(--app-fg); font: inherit; font-size: 14px; }
+.oui-rabbit-box__input:focus-visible { outline: none; box-shadow: var(--oui-focus); border-radius: 6px; }
+.oui-rabbit-box__chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.oui-rabbit-box__chip {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px; border: 1px solid var(--oui-line); border-radius: 999px;
+  background: none; color: var(--app-fg); font: inherit; font-size: 12px; cursor: pointer;
+}
+.oui-rabbit-box__chip:hover:not(:disabled) { background: var(--oui-hover); }
+.oui-rabbit-box__chip:focus-visible { outline: none; box-shadow: var(--oui-focus); }

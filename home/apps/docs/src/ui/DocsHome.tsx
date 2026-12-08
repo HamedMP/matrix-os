@@ -6,7 +6,7 @@
 import { FileText, Plus } from "lucide-react";
 import { useEffect } from "react";
 import type { MatrixOSOfficeHome } from "../../../_shared/matrix-os";
-import { OfficeHome, importSlotOnce, useOfficeHome, type SlotImportBridge, type StartTemplate } from "../../../_shared/office-ui";
+import { OfficeHome, aiAccessMessage, importSlotOnce, useAiAccess, useOfficeHome, type AiAccessBridge, type SlotImportBridge, type StartTemplate } from "../../../_shared/office-ui";
 import type { RecentFile, SessionError } from "../session/index";
 import type { ResumeRequest } from "./home-anchor";
 import { templateArt } from "./template-art";
@@ -28,10 +28,19 @@ export interface DocsHomeScreenProps {
   onOpenPicker: () => void;
   onNewBlank: () => void;
   onTemplate: (id: DocsTemplateId) => void;
+  /** Ask a rabbit (HOME-7): a new unsaved document drafted by the Assistant as tracked changes. */
+  onAskRabbit: (prompt: string) => void;
 }
 
-export function DocsHomeScreen({ officeHome, slotImport, loading, error, onOpenPath, onResume, onOpenPicker, onNewBlank, onTemplate }: DocsHomeScreenProps) {
+const RABBIT_SUGGESTIONS = ["Turn last week's notes into a memo", "Draft a one-page project brief", "Write an offer letter"] as const;
+
+function hostAi(): AiAccessBridge | undefined {
+  return typeof window === "undefined" ? undefined : (window.MatrixOS as AiAccessBridge | undefined);
+}
+
+export function DocsHomeScreen({ officeHome, slotImport, loading, error, onOpenPath, onResume, onOpenPicker, onNewBlank, onTemplate, onAskRabbit }: DocsHomeScreenProps) {
   const home = useOfficeHome(officeHome, "docs");
+  const access = useAiAccess(hostAi());
   const { reload } = home;
   useEffect(() => {
     let live = true;
@@ -49,6 +58,14 @@ export function DocsHomeScreen({ officeHome, slotImport, loading, error, onOpenP
       noun="documents"
       home={home}
       templates={TEMPLATES}
+      askRabbit={{
+        example: "Draft an NDA for Northwind from our template",
+        suggestions: RABBIT_SUGGESTIONS,
+        onSubmit: onAskRabbit,
+        busy: loading,
+        lead: "Ask a rabbit to start one",
+        unavailable: access === "available" ? null : access === "checking" ? null : aiAccessMessage(access, "Docs", "docs"),
+      }}
       empty={{
         icon: <FileText size={24} />,
         headline: "No documents yet",
