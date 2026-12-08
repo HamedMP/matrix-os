@@ -21,9 +21,9 @@ export const ACCOUNT_SWITCH_PORT: StudioV2Port<AccountSwitchPort> = { id: "ws15.
 export const FEATURE_GATE_PORT: StudioV2Port<{ isEnabled(flag: string): Promise<boolean> }> = { id: "public-api.featureGate" };
 export const SESSION_CAPACITY_PORT: StudioV2Port<SessionCapacitySource> = { id: "ws4.session-capacity" };
 /** WS-4 continues a paused session after 5.6b (interface gap, D20). */
-export const SESSION_CONTROL_PORT: StudioV2Port<SessionControlPort> = { id: "ws4.session-control" };
+export const SESSION_CONTROL_PORT: StudioV2Port<SessionControlPort> = { id: "agents.sessionControl" };
 /** WS-16's Matrix AI credit state; credit is offered on 5.6b only when it reports a balance. */
-export const CREDIT_STATE_PORT: StudioV2Port<{ balanceUsd(): Promise<number | null> }> = { id: "ws16.credit-state" };
+export const CREDIT_STATE_PORT: StudioV2Port<{ balanceUsd(): Promise<number | null> }> = { id: "growth.creditState" };
 /** The composer's built-in product analytics; same id and shape as its PRODUCT_ANALYTICS_PORT. */
 export const PRODUCT_ANALYTICS_PORT: StudioV2Port<{ capture(event: string, properties: Record<string, string | number | boolean>): void }> = { id: "gateway.productAnalytics" };
 
