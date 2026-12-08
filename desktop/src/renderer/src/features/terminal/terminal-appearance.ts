@@ -1,3 +1,4 @@
+import type { XtermThemeOptions } from "@matrix-os/terminal-themes";
 import { getTerminalThemePreset } from "../../lib/terminal/terminal-themes";
 import type { TerminalThemeId } from "../../lib/terminal/terminal-settings-types";
 
@@ -40,6 +41,7 @@ export function getTerminalAppearanceTokens(
   return TERMINAL_APPEARANCE_TOKENS[mode];
 }
 
-export function getDesktopTerminalXtermTheme(themeId: TerminalThemeId) {
-  return getTerminalThemePreset(themeId);
+export function getDesktopTerminalXtermTheme(themeId: TerminalThemeId, account?: XtermThemeOptions | null): XtermThemeOptions | ReturnType<typeof getTerminalThemePreset> {
+  // The account look (studio_v2_terminals) wins over the local picker (spec 2772 B1).
+  return account ?? getTerminalThemePreset(themeId);
 }
