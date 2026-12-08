@@ -67,8 +67,8 @@ export function createClaimRoutes(deps: ClaimRouteDeps): Hono {
       if (!hold) return growthError(c, 404, 'not_found');
       if (hold.clerkUserId !== userId) return growthError(c, 403, 'forbidden');
       const region = await getFreeRegion(deps.db, hold.regionId);
-      const view = projectHoldView({
-        hold, at, sleepAfterMinutes: deps.sleepAfterMinutes,
+      const view = await projectHoldView({
+        db: deps.db, gates: deps.gates, clerkUserId: userId, hold, at, sleepAfterMinutes: deps.sleepAfterMinutes,
         region: { id: hold.regionId, label: region?.label ?? hold.regionId },
       });
       return c.json(view);

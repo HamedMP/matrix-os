@@ -13,6 +13,7 @@ import {
   FundedAiPolicyCheckResponseSchema,
   FUNDED_AI_PINNED_BEDROCK_VERSION,
   FundedAiSafeErrorSchema,
+  FUNDED_AI_DAILY_LIMIT_MESSAGE,
   FundedAiReleaseRequestSchema,
   FundedAiRuntimeFundingSummaryResponseSchema,
   FundedAiRuntimeChatFundingSummaryResponseSchema,
@@ -193,7 +194,7 @@ async function authenticatedRuntimeMachine(
   return timingSafeTokenEquals(token, expected) ? machine : undefined;
 }
 
-function safeError(code: Exclude<FundedAiSafeError["error"]["code"], "busy">): FundedAiSafeError {
+function safeError(code: Exclude<FundedAiSafeError["error"]["code"], "busy" | "daily_limit">): FundedAiSafeError {
   const message = {
     unauthorized: "Unauthorized",
     access_disabled: "Matrix-funded AI is unavailable",
@@ -220,6 +221,13 @@ function policyErrorResponse(c: Context, error: unknown) {
     if (error.code === "not_found") return c.json(safeError("not_found"), 404);
     if (error.code === "rate_limited") {
       return c.json(error.reason ? { error: { ...safeError("rate_limited").error, reason: error.reason } } : safeError("rate_limited"), 429);
+    }
+    if (error.code === "daily_limit") {
+      if (!error.retry) return c.json(safeError("unavailable"), 503);
+      c.header("Retry-After", String(error.retry.afterSeconds));
+      return c.json(FundedAiSafeErrorSchema.parse({
+        error: { code: "daily_limit", message: FUNDED_AI_DAILY_LIMIT_MESSAGE, resetAt: error.retry.at },
+      }), 429);
     }
     if (error.code === "busy" && error.retry) {
       c.header("Retry-After", String(error.retry.afterSeconds));

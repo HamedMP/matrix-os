@@ -43,6 +43,18 @@ export class FundedControlPlaneError extends Error {
   }
 }
 
+export class FundedDailyLimitError extends FundedControlPlaneError {
+  constructor(
+    readonly detail: Extract<FundedAiSafeError["error"], { code: "daily_limit" }>,
+    readonly retryAfterSeconds: number,
+  ) { super(429); }
+
+  toResponse(): Response {
+    return Response.json({ type: "error", error: { type: "rate_limit_error", ...this.detail } },
+      { status: 429, headers: { "retry-after": String(this.retryAfterSeconds) } });
+  }
+}
+
 /** The relay's answer to a platform busy refusal: the validated retry time, as a header and in the body. */
 export function fundedBusyResponse(busy: FundedBusyRetry): Response {
   return Response.json({
@@ -52,9 +64,9 @@ export function fundedBusyResponse(busy: FundedBusyRetry): Response {
 
 const MAX_RETRY_AFTER_SECONDS = 2 * 24 * 60 * 60;
 
-/** Only a 503 with a bounded integer Retry-After counts as busy (ENG-520 P7, from PR #3437). */
-function busyRetryAfter(status: number, retryAfter: string | null): number | undefined {
-  if (status !== 503 || retryAfter === null || !/^[0-9]{1,6}$/.test(retryAfter)) return undefined;
+/** Forward retry times only with bounded integer Retry-After headers. */
+function boundedRetryAfter(retryAfter: string | null): number | undefined {
+  if (retryAfter === null || !/^[0-9]{1,6}$/.test(retryAfter)) return undefined;
   const seconds = Number(retryAfter);
   return seconds > MAX_RETRY_AFTER_SECONDS ? undefined : seconds;
 }
@@ -85,9 +97,14 @@ function controlErrorFrom(status: number, text: string, retryAfter: string | nul
       return new FundedControlPlaneError(status, undefined, undefined, status === 403);
     case "busy": {
       // A busy refusal passes through only with a contract-valid body and a bounded Retry-After.
-      const retryAfterSeconds = busyRetryAfter(status, retryAfter);
+      const retryAfterSeconds = status === 503 ? boundedRetryAfter(retryAfter) : undefined;
       return retryAfterSeconds === undefined ? new FundedControlPlaneError(status)
         : new FundedControlPlaneError(status, undefined, undefined, false, { retryAfterSeconds, retryAt: detail.retryAt });
+    }
+    case "daily_limit": {
+      const retryAfterSeconds = status === 429 ? boundedRetryAfter(retryAfter) : undefined;
+      return retryAfterSeconds === undefined ? new FundedControlPlaneError(status)
+        : new FundedDailyLimitError(detail, retryAfterSeconds);
     }
     case "invalid_request":
       return new FundedControlPlaneError(status, undefined, undefined, false, undefined, detail.code);

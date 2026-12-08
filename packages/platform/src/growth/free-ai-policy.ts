@@ -111,7 +111,7 @@ export async function enforceFreeOwnerDailyCap(executor: Executor, input: {
   if (cap === null) return;
   const spent = await readOwnerPromotionalSpendToday(executor, input.ownerId, input.at);
   if (spent + input.promotionalMicrousd > cap) {
-    throw new AiFundedPolicyError('busy', undefined, nextUtcMidnight(input.at));
+    throw new AiFundedPolicyError('daily_limit', undefined, nextUtcMidnight(input.at));
   }
 }
 
