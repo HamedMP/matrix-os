@@ -7,3 +7,4 @@ export * from "./settings.js";
 export * from "./attribution.js";
 export * from "./interview.js";
 export * from "./session.js";
+export * from "./analysis.js";

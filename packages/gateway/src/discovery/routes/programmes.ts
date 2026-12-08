@@ -19,6 +19,7 @@ import type { InterviewService } from "../interview-service.js";
 import { registerInterviewRoutes, type VoicePersonasPort } from "./interviews.js";
 import { registerSessionRoutes } from "./sessions.js";
 import type { SessionService } from "../session-service.js";
+import type { AnalysisService } from "../analysis-service.js";
 
 export const DISCOVERY_JSON_BODY_LIMIT = 64 * 1024;
 
@@ -32,6 +33,7 @@ export interface DiscoveryRouteDeps {
   rabbitsAvailable: boolean;
   interviews?: InterviewService;
   sessions?: SessionService;
+  analysis?: AnalysisService;
   personas?: VoicePersonasPort;
   warn?: (event: string, error: unknown) => void;
 }
@@ -149,7 +151,7 @@ export function createDiscoveryRoutes(deps: DiscoveryRouteDeps): Hono {
     registerInterviewRoutes(app, { interviews: deps.interviews, programmes: deps.programmes, resolveActor: deps.resolveActor, jsonLimit, ...(deps.personas ? { personas: deps.personas } : {}) });
   }
 
-  if (deps.sessions) registerSessionRoutes(app, { sessions: deps.sessions, programmes: deps.programmes, resolveActor: deps.resolveActor, jsonLimit });
+  if (deps.sessions) registerSessionRoutes(app, { sessions: deps.sessions, programmes: deps.programmes, resolveActor: deps.resolveActor, jsonLimit, ...(deps.analysis ? { analysis: deps.analysis } : {}) });
 
   return app;
 }
