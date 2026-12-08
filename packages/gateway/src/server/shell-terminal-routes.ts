@@ -27,6 +27,9 @@ import { createTerminalAgentOrchestrationRoutes } from "../terminal-agent/agent-
 import { createTerminalEngineRoutes, terminalEngineRuntimeFromSocket } from "../terminal/engine-routes.js";
 import { createTerminalDirectoryRoutes } from "../terminal-search/directory-routes.js";
 import { createTerminalSearchRoutes } from "../terminal-search/search-routes.js";
+import { TerminalAppearanceRepository } from "../terminal-appearance/repository.js";
+import { createTerminalAppearanceRoutes, legacyTerminalAppearance } from "../terminal-appearance/routes.js";
+import type { Kysely } from "kysely";
 
 export interface ShellTerminalRouteOptions {
   app: Hono;
@@ -42,6 +45,8 @@ export interface ShellTerminalRouteOptions {
   terminalAgentServices: TerminalAgentServices;
   /** The owner's Herdr terminals (spec 2701), so pasted files reach Herdr panes too; null when off. */
   herdrSessions?: HerdrAdapter | null;
+  /** The owner database (spec 2772 B1): the terminal appearance document lives there. */
+  ownerKysely?: Kysely<unknown> | null;
 }
 
 export function registerShellTerminalRoutes(options: ShellTerminalRouteOptions) {
@@ -181,6 +186,12 @@ export function registerShellTerminalRoutes(options: ShellTerminalRouteOptions) 
   }));
   app.route("/api/terminal/directory", createTerminalDirectoryRoutes({
     runtime: terminalWorkspaceRuntime,
+    getPrincipal: (c) => requireRequestPrincipal(c),
+    terminalOwnerIds: terminalRuntimeOwnerIds,
+  }));
+  app.route("/api/terminal/appearance", createTerminalAppearanceRoutes({
+    repository: options.ownerKysely ? new TerminalAppearanceRepository(options.ownerKysely) : null,
+    legacy: legacyTerminalAppearance(homePath, () => shellPreferencesStore.loadGlobal()),
     getPrincipal: (c) => requireRequestPrincipal(c),
     terminalOwnerIds: terminalRuntimeOwnerIds,
   }));
