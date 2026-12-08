@@ -23,7 +23,7 @@ describe("WS-9 Browser tab store", () => {
   it("caps tabs at 50 and keeps the active one when the oldest gives way", () => {
     let state = EMPTY_BROWSER_TABS;
     for (let index = 0; index < 60; index += 1) {
-      state = reduceBrowserTabs(state, { kind: "open", tabId: id(index), computerId: "computer:main", mode: "streamed", url: "" });
+      state = reduceBrowserTabs(state, { kind: "open", tabId: id(index), computerId: "computer:main", mode: "routed", url: "" });
     }
     expect(state.tabs).toHaveLength(BROWSER_TABS_MAX);
     expect(state.activeTabId).toBe(id(59));
@@ -43,6 +43,32 @@ describe("WS-9 Browser tab store", () => {
     state = reduceBrowserTabs(state, { kind: "activate", tabId: id(2) });
     state = reduceBrowserTabs(state, { kind: "close", tabId: id(2) });
     expect(state.activeTabId).toBe(id(3));
+  });
+
+  // Codex r2 P1: a computer has one streamed browser, so a second streamed tab on it was
+  // another label for the same view. Until the broker gives each tab its own page, one
+  // streamed tab per computer: opening or moving to it selects the one that exists.
+  it("keeps one streamed tab per computer: a new one selects the existing tab", () => {
+    let state = reduceBrowserTabs(EMPTY_BROWSER_TABS, { kind: "open", tabId: id(1), computerId: "computer:main", mode: "streamed", url: "" });
+    state = reduceBrowserTabs(state, { kind: "open", tabId: id(2), computerId: "computer:other", mode: "streamed", url: "" });
+    state = reduceBrowserTabs(state, { kind: "open", tabId: id(3), computerId: "computer:main", mode: "streamed", url: "" });
+    expect(state.tabs.map((tab) => tab.tabId)).toEqual([id(1), id(2)]);
+    expect(state.activeTabId).toBe(id(1));
+    expect(state.lastComputerId).toBe("computer:main");
+  });
+
+  it("moving a tab to a computer that already streams merges it into that tab", () => {
+    let state = reduceBrowserTabs(EMPTY_BROWSER_TABS, { kind: "open", tabId: id(1), computerId: "computer:main", mode: "streamed", url: "" });
+    state = reduceBrowserTabs(state, { kind: "open", tabId: id(2), computerId: "computer:other", mode: "streamed", url: "" });
+    state = reduceBrowserTabs(state, { kind: "move", tabId: id(2), computerId: "computer:main", mode: "streamed" });
+    expect(state.tabs.map((tab) => tab.tabId)).toEqual([id(1)]);
+    expect(state.activeTabId).toBe(id(1));
+  });
+
+  it("still opens several routed tabs on one computer", () => {
+    let state = EMPTY_BROWSER_TABS;
+    for (const seed of [1, 2]) state = reduceBrowserTabs(state, { kind: "open", tabId: id(seed), computerId: "computer:main", mode: "routed", url: "" });
+    expect(state.tabs).toHaveLength(2);
   });
 
   it("accepts only http(s) addresses", () => {
@@ -77,7 +103,7 @@ describe("WS-9 Browser app on the web (streamed only)", () => {
     expect(screen.queryByText("stream")).toBeNull();
   });
 
-  it("keeps one stream per computer mounted across tabs, and ⌘T / close manage tabs", async () => {
+  it("keeps one stream per computer mounted, and ⌘T on a streaming computer selects its tab", async () => {
     let mounts = 0;
     function Stream() {
       React.useEffect(() => { mounts += 1; }, []);
@@ -86,11 +112,11 @@ describe("WS-9 Browser app on the web (streamed only)", () => {
     render(<BrowserApp platform="web" computers={[main]} renderStreamed={() => <Stream />} />);
     await screen.findByText("stream");
     fireEvent.keyDown(screen.getByRole("region", { name: "Browser" }), { key: "t", metaKey: true });
-    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(2));
-    fireEvent.click(screen.getAllByRole("tab")[0]!);
-    expect(mounts).toBe(1);
-    fireEvent.click(screen.getAllByRole("button", { name: /^Close / })[0]!);
+    // The computer has one streamed browser: no second label for the same page.
     expect(screen.getAllByRole("tab")).toHaveLength(1);
+    expect(mounts).toBe(1);
+    fireEvent.click(screen.getByRole("button", { name: /^Close / }));
+    expect(screen.queryAllByRole("tab")).toHaveLength(0);
   });
 
   it("opens each link another surface asks for once, in a new tab, and tells the host", async () => {
@@ -134,6 +160,70 @@ describe("WS-9 Browser app on Electron (routed)", () => {
   afterEach(cleanup);
   const main: BrowserComputer = { id: "computer:main", name: "Main computer", kind: "cloud", status: "online", streamed: true };
   const mac: BrowserComputer = { id: "local", name: "This Mac", kind: "this_mac", status: "online", streamed: false };
+
+  it("reloads the shown page with Reload, without remounting it (Codex r2 P2)", async () => {
+    const reloads: number[] = [];
+    let mounts = 0;
+    function Page({ reload }: { reload: number }) {
+      React.useEffect(() => { mounts += 1; }, []);
+      reloads.push(reload);
+      return <p>page</p>;
+    }
+    render(<BrowserApp platform="electron" computers={[main]} renderStreamed={() => null}
+      renderPage={(_tab, _computer, _active, reload) => <Page reload={reload} />} />);
+    const input = await screen.findByRole("textbox", { name: "Search or enter address" });
+    fireEvent.change(input, { target: { value: "localhost:5173" } });
+    fireEvent.submit(input.closest("form")!);
+    expect(await screen.findByText("page")).toBeTruthy();
+    expect(reloads.at(-1)).toBe(0);
+    fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+    expect(reloads.at(-1)).toBe(1);
+    expect(mounts).toBe(1);
+  });
+
+  it("says when a routed tab's route is lost, with Retry and Open via This Mac (Codex r2 P1)", async () => {
+    const mac: BrowserComputer = { id: "local", name: "This Mac", kind: "this_mac", status: "online", streamed: false };
+    const pages: string[] = [];
+    let route: "connected" | "reconnecting" | "lost" = "connected";
+    const view = () => (
+      <BrowserApp platform="electron" computers={[main, mac]} renderStreamed={() => null} routeState={() => route}
+        renderPage={(tab, computer, _active, reload) => { pages.push(`${tab.mode}:${computer?.name}:${reload}`); return <p>page</p>; }} />
+    );
+    const { rerender } = render(view());
+    const input = await screen.findByRole("textbox", { name: "Search or enter address" });
+    fireEvent.change(input, { target: { value: "localhost:5173" } });
+    fireEvent.submit(input.closest("form")!);
+    expect(await screen.findByText("page")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    route = "reconnecting"; rerender(view());
+    expect(screen.getByRole("alert").textContent).toContain("Reconnecting to Main computer");
+    route = "lost"; rerender(view());
+    expect(screen.getByRole("alert").textContent).toContain("The route to Main computer was lost");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(pages.at(-1)).toBe("routed:Main computer:1");
+    fireEvent.click(screen.getByRole("button", { name: "Open via This Mac" }));
+    await waitFor(() => expect(pages.at(-1)?.startsWith("this_mac:This Mac:")).toBe(true));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("tells the host about a tab the 50-tab cap pushed out, so its page and route are released (Codex r3 P1)", async () => {
+    const tabs = Array.from({ length: BROWSER_TABS_MAX }, (_, index) => ({ tabId: id(index + 1), computerId: "computer:main", mode: "routed" as const, url: `https://example.com/${index}` }));
+    const persisted: BrowserTabsState = { version: 1, tabs, activeTabId: id(BROWSER_TABS_MAX), lastComputerId: "computer:main" };
+    const closed: string[] = [];
+    render(<BrowserApp platform="electron" computers={[main]} persistence={{ load: () => persisted, save: () => {} }}
+      renderStreamed={() => null} renderPage={() => <p>page</p>} onTabClosed={(tabId) => closed.push(tabId)} />);
+    await screen.findAllByRole("tab");
+    fireEvent.click(screen.getByRole("button", { name: "New tab" }));
+    await waitFor(() => expect(closed).toEqual([id(1)]));
+  });
+
+  it("disables Reload where the host shows no page (Codex r2 P2)", async () => {
+    render(<BrowserApp platform="electron" computers={[main]} renderStreamed={() => null} />);
+    const input = await screen.findByRole("textbox", { name: "Search or enter address" });
+    fireEvent.change(input, { target: { value: "localhost:5173" } });
+    fireEvent.submit(input.closest("form")!);
+    await waitFor(() => expect((screen.getByRole("button", { name: "Reload" }) as HTMLButtonElement).disabled).toBe(true));
+  });
 
   it("opens a new tab on the routing computer, then routes the typed address through it", async () => {
     const pages: string[] = [];

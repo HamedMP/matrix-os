@@ -4,6 +4,7 @@ import type { NetworkLogEntry } from "./browser-router/network-log";
 export interface RoutedBrowserTools {
   networkLog(slot: string): NetworkLogEntry[];
   openDevTools(slot: string, url: string): boolean;
+  routeStates(): BrowserRouteStateEvent[];
 }
 
 const ws9Tools = new WeakMap<BrowserRouter, RoutedBrowserTools>();
@@ -21,7 +22,7 @@ function sameOrigin(left: string, right: string): boolean {
     throw error;
   }
 }
-import { createBrowserRouter, type BrowserRouter } from "./browser-router/router";
+import { createBrowserRouter, type BrowserRouteStateEvent, type BrowserRouter } from "./browser-router/router";
 export { activeComputerOnly } from "./browser-router/active-computer";
 
 /**
@@ -30,12 +31,19 @@ export { activeComputerOnly } from "./browser-router/active-computer";
  * listeners), and the WebRTC policy that keeps routed pages from leaking UDP
  * around the route.
  */
-export function registerWs9Main(deps: { getGatewayOrigin: () => string; getToken: () => string | null; getAccount: () => string | null }): BrowserRouter {
+export function registerWs9Main(deps: {
+  getGatewayOrigin: () => string;
+  getToken: () => string | null;
+  getAccount: () => string | null;
+  /** Sends the `browser:route-state` event to the renderer (the main process's `sendEvent`). */
+  onRouteState?: (event: BrowserRouteStateEvent) => void;
+}): BrowserRouter {
   const routedSessions = new WeakSet<Session>();
   const router = createBrowserRouter({
     getGatewayOrigin: deps.getGatewayOrigin,
     getToken: deps.getToken,
     getAccount: deps.getAccount,
+    onRouteState: deps.onRouteState,
     sessionFor: (partition) => {
       const routed = session.fromPartition(partition);
       routedSessions.add(routed);
@@ -71,7 +79,7 @@ export function registerWs9Main(deps: { getGatewayOrigin: () => string; getToken
     page.openDevTools({ mode: "detach" });
     return true;
   };
-  ws9Tools.set(router, { networkLog: (slot) => router.networkLog(slot), openDevTools });
+  ws9Tools.set(router, { networkLog: (slot) => router.networkLog(slot), openDevTools, routeStates: () => router.routeStates() });
 
   app.on("before-quit", () => {
     void router.close().catch((error: unknown) => {

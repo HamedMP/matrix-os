@@ -6,6 +6,9 @@ import { fileBrowserPath, fileBrowserUrl, normalizeBrowserUrl, type BrowserTab, 
 import type { FilesProvider } from "../files/files-provider";
 import { FileDirectoryView } from "./FileDirectoryView";
 import { NetworkPanel, type BrowserNetworkEntry } from "./NetworkPanel";
+import { AgentTabBanner } from "./AgentTabBanner";
+import type { BrowserAgentTabsClient } from "./agent-tabs-client";
+import { useAgentTabs } from "./use-agent-tabs";
 import { browserTabTitle, EMPTY_BROWSER_TABS, newBrowserTabId, parseBrowserTabs, reduceBrowserTabs } from "./tab-store";
 import { Input } from "../Input";
 
@@ -30,8 +33,15 @@ export interface BrowserAppProps {
   platform: "web" | "electron";
   /** The streamed browser of one computer. One remote Chrome per computer, shared by its tabs. */
   renderStreamed: (computer: BrowserComputer, active: boolean) => ReactNode;
-  /** Electron: a routed or This Mac page (a native view in that computer's partition). */
-  renderPage?: (tab: BrowserTab, computer: BrowserComputer | undefined, active: boolean) => ReactNode;
+  /**
+   * Electron: a routed or This Mac page (a native view in that computer's partition).
+   * `reload` counts this tab's Reload clicks: a new value asks the page to reload in place.
+   */
+  renderPage?: (tab: BrowserTab, computer: BrowserComputer | undefined, active: boolean, reload: number) => ReactNode;
+  /** C4: a computer's agent-tabs client (stable per computer), so its streamed view shows the Agent banner; null when none. */
+  agentTabsFor?: (computer: BrowserComputer) => BrowserAgentTabsClient | null;
+  /** Electron: the state of a computer's route, so a routed tab can say it lost its route. */
+  routeState?: (computer: BrowserComputer) => "connected" | "reconnecting" | "lost" | undefined;
   persistence?: BrowserAppPersistence;
   /** An address another surface asked to open (chat or help links); each new id opens one tab. */
   navigationRequest?: { id: number; url: string } | null;
@@ -44,7 +54,7 @@ export interface BrowserAppProps {
   };
   /** C3: the Files API of a computer, for `file://` addresses on it; null or absent when it has none. */
   filesFor?: (computer: BrowserComputer) => FilesProvider | null;
-  /** A tab was closed (Electron closes its parked page view at once). */
+  /** A tab left the set: closed, pushed out by the tab cap, or merged (Electron closes its parked page view at once). */
   onTabClosed?: (tabId: string) => void;
   /** Opens a URL straight away (e.g. a preview port). */
   initialUrl?: string;
@@ -156,6 +166,41 @@ const iconButton = "rounded p-1 hover:bg-[var(--bg-hover,rgba(0,0,0,.06))] disab
  * Desktop: a tab strip mixing computers with via chips, a URL bar and the
  * new-tab page. On the web every tab is streamed (PE-1).
  */
+/** C4: the computer's agent tabs above its streamed view (the broker's phase is shared by its tabs). */
+function StreamedAgentBanner({ computer, client }: { computer: BrowserComputer; client: BrowserAgentTabsClient | null }) {
+  const agentTabs = useAgentTabs(client);
+  const first = agentTabs.tabs[0];
+  if (!first) return null;
+  return (
+    <AgentTabBanner
+      phase={first.phase}
+      computerName={computer.name}
+      busy={agentTabs.busy}
+      onTakeControl={() => agentTabs.takeControl(first.tabId)}
+      onHandBack={() => agentTabs.handBack(first.tabId)}
+    />
+  );
+}
+
+/** A routed tab whose route dropped: it never falls back to another network on its own; the user chooses. */
+function RouteLostBar({ computer, state, thisMac, onRetry, onOpenOn }: {
+  computer: BrowserComputer;
+  state: "reconnecting" | "lost";
+  thisMac: BrowserComputer | undefined;
+  onRetry: () => void;
+  onOpenOn: (mac: BrowserComputer) => void;
+}) {
+  return (
+    <div role="alert" className="flex shrink-0 items-center gap-2 border-b px-3 py-1.5 text-[12px]" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))", background: "var(--bg-hover, rgba(0,0,0,.04))" }}>
+      <span className="min-w-0 flex-1 truncate">
+        {state === "lost" ? `The route to ${computer.name} was lost.` : `Reconnecting to ${computer.name}…`}
+      </span>
+      {state === "lost" ? <button type="button" className="rounded border px-2 py-0.5" onClick={onRetry}>Retry</button> : null}
+      {thisMac ? <button type="button" className="rounded border px-2 py-0.5" onClick={() => onOpenOn(thisMac)}>Open via This Mac</button> : null}
+    </div>
+  );
+}
+
 function modeFor(computer: BrowserComputer, platform: BrowserAppProps["platform"]): BrowserTabMode {
   if (platform === "web") return "streamed";
   return computer.kind === "this_mac" ? "this_mac" : "routed";
@@ -187,8 +232,10 @@ function AddressBar({ tab, onNavigate }: { tab: BrowserTab; onNavigate: (url: st
   );
 }
 
-export function BrowserApp({ computers, platform, renderStreamed, renderPage, persistence, filesFor, routedTools, onTabClosed, navigationRequest, onNavigationHandled, initialUrl, active = true }: BrowserAppProps) {
+export function BrowserApp({ computers, platform, renderStreamed, renderPage, routeState, agentTabsFor, persistence, filesFor, routedTools, onTabClosed, navigationRequest, onNavigationHandled, initialUrl, active = true }: BrowserAppProps) {
   const [state, dispatch] = useReducer(reduceBrowserTabs, undefined, () => persistence ? parseBrowserTabs(persistence.load()) : EMPTY_BROWSER_TABS);
+  /** Reload clicks per tab id (bounded by the tab cap; closed tabs' entries are harmless and few). */
+  const [reloads, setReloads] = useState<Record<string, number>>({});
   const opened = useRef(false);
   const defaultComputer = computers.find((computer) => computer.id === state.lastComputerId && computer.status !== "offline")
     ?? computers.find((computer) => computer.status !== "offline" && (platform !== "web" || computer.streamed))
@@ -229,15 +276,22 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, pe
     () => toolsFor && routedTools ? routedTools.networkLog(toolsFor) : Promise.resolve([]),
     [routedTools, toolsFor],
   );
-  const closeTab = (tabId: string) => {
-    dispatch({ kind: "close", tabId });
-    onTabClosed?.(tabId);
-  };
+  const closeTab = (tabId: string) => dispatch({ kind: "close", tabId });
+  // Every tab that leaves the set (closed, pushed out by the tab cap, merged into a streamed tab)
+  // is reported once, so the host releases its parked page and the route it holds.
+  const knownTabs = useRef<Set<string>>(new Set(state.tabs.map((candidate) => candidate.tabId)));
+  useEffect(() => {
+    const current = new Set(state.tabs.map((candidate) => candidate.tabId));
+    for (const tabId of knownTabs.current) if (!current.has(tabId)) onTabClosed?.(tabId);
+    knownTabs.current = current;
+  }, [onTabClosed, state.tabs]);
   const openTab = () => {
     if (!defaultComputer) return;
     dispatch({ kind: "open", tabId: newBrowserTabId(), computerId: defaultComputer.id, mode: modeFor(defaultComputer, platform), url: "" });
   };
   const streamedComputers = new Set(state.tabs.filter((candidate) => candidate.mode === "streamed").map((candidate) => candidate.computerId));
+  const shownRoute = computer && routeState ? routeState(computer) : undefined;
+  const droppedRoute = shownRoute === "reconnecting" || shownRoute === "lost" ? shownRoute : null;
 
   return (
     <section
@@ -279,7 +333,13 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, pe
         <div className="flex h-9 shrink-0 items-center gap-1 border-b px-2" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
           <button type="button" aria-label="Back" className={iconButton} disabled><ArrowLeft size={14} /></button>
           <button type="button" aria-label="Forward" className={iconButton} disabled><ArrowRight size={14} /></button>
-          <button type="button" aria-label="Reload" className={iconButton} disabled={tab.mode === "streamed"}><RotateCw size={14} /></button>
+          <button
+            type="button"
+            aria-label="Reload"
+            className={iconButton}
+            disabled={tab.mode === "streamed" || !renderPage || !tab.url}
+            onClick={() => setReloads((current) => ({ ...current, [tab.tabId]: (current[tab.tabId] ?? 0) + 1 }))}
+          ><RotateCw size={14} /></button>
           <div className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2" style={{ background: "var(--bg-hover, rgba(0,0,0,.04))" }}>
             {tab.mode === "streamed" ? (
               <span className="min-w-0 flex-1 truncate opacity-70" data-browser-url>
@@ -310,6 +370,19 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, pe
         <div className="shrink-0 border-b px-3 py-2" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
           <OpenOnPicker computers={computers} platform={platform} selectedId={tab.computerId} onPick={(next, mode) => { setPickerOpen(null); dispatch({ kind: "move", tabId: tab.tabId, computerId: next.id, mode }); }} />
         </div>
+      ) : null}
+      {/* In the layout flow, not over the page: Electron's native page view would cover an overlay. */}
+      {tab?.mode === "routed" && computer && droppedRoute ? (
+        <RouteLostBar
+          computer={computer}
+          state={droppedRoute}
+          thisMac={computers.find((candidate) => candidate.kind === "this_mac" && candidate.status !== "offline")}
+          onRetry={() => setReloads((current) => ({ ...current, [tab.tabId]: (current[tab.tabId] ?? 0) + 1 }))}
+          onOpenOn={(mac) => dispatch({ kind: "move", tabId: tab.tabId, computerId: mac.id, mode: "this_mac" })}
+        />
+      ) : null}
+      {tab?.mode === "streamed" && computer?.streamed && agentTabsFor ? (
+        <StreamedAgentBanner key={computer.id} computer={computer} client={agentTabsFor(computer)} />
       ) : null}
       <div className="relative min-h-0 flex-1">
         {tab === null ? (
@@ -344,7 +417,7 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, pe
         ) : null}
         {tab && tab.url && !showsFile && tab.mode !== "streamed" && computer && computer.status !== "offline" && renderPage ? (
           <div key={`${tab.tabId}:${tab.computerId}:${tab.url}`} className="absolute inset-0" data-routed-page={tab.mode}>
-            {renderPage(tab, computer, active)}
+            {renderPage(tab, computer, active, reloads[tab.tabId] ?? 0)}
           </div>
         ) : null}
         {tab && tab.url && tab.mode !== "streamed" && (!computer || computer.status === "offline") ? (

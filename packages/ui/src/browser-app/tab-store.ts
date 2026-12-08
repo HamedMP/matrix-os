@@ -22,9 +22,16 @@ export type BrowserTabsAction =
   | { kind: "navigate"; tabId: string; url: string; title?: string }
   | { kind: "move"; tabId: string; computerId: string; mode: BrowserTabMode };
 
+function streamedTabOn(state: BrowserTabsState, computerId: string): BrowserTab | undefined {
+  return state.tabs.find((tab) => tab.mode === "streamed" && tab.computerId === computerId);
+}
+
 export function reduceBrowserTabs(state: BrowserTabsState, action: BrowserTabsAction): BrowserTabsState {
   switch (action.kind) {
     case "open": {
+      // One streamed browser per computer, so one streamed tab: a second would show the same page.
+      const streaming = action.mode === "streamed" ? streamedTabOn(state, action.computerId) : undefined;
+      if (streaming) return { ...state, activeTabId: streaming.tabId, lastComputerId: action.computerId };
       const tab: BrowserTab = { tabId: action.tabId, computerId: action.computerId, mode: action.mode, url: action.url };
       // At the cap the oldest inactive tab gives way, so opening never fails.
       let kept = state.tabs;
@@ -50,12 +57,18 @@ export function reduceBrowserTabs(state: BrowserTabsState, action: BrowserTabsAc
         ...state,
         tabs: state.tabs.map((tab) => tab.tabId === action.tabId ? { ...tab, url: action.url, ...(action.title ? { title: action.title } : {}) } : tab),
       };
-    case "move":
+    case "move": {
+      const streaming = action.mode === "streamed" ? streamedTabOn(state, action.computerId) : undefined;
+      if (streaming && streaming.tabId !== action.tabId) {
+        // That computer already streams in another tab: this one joins it.
+        return { ...state, lastComputerId: action.computerId, tabs: state.tabs.filter((tab) => tab.tabId !== action.tabId), activeTabId: streaming.tabId };
+      }
       return {
         ...state,
         lastComputerId: action.computerId,
         tabs: state.tabs.map((tab) => tab.tabId === action.tabId ? { ...tab, computerId: action.computerId, mode: action.mode } : tab),
       };
+    }
     default: {
       const exhaustive: never = action;
       return exhaustive;

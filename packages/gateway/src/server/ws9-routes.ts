@@ -7,10 +7,15 @@ import { FEATURE_GATE_PORT, fileTransferKilled, setWs9FeatureGateSource, ws9Flag
 import { registerFileJobRoutes } from "../file-jobs/routes.js";
 import { recoverBatchRenames } from "../file-jobs/batch-rename.js";
 import { projectWriteAdmission, registerFileVersionRoutes, type ProjectWriteAdmit } from "../files/versions-routes.js";
+import type { BrowserLabHandle } from "../browser-lab/routes.js";
+import { registerBrowserAgentTabRoutes } from "../browser-route/agent-tab-routes.js";
+import { getOptionalRequestPrincipal, readPrincipalRuntimeConfig } from "../request-principal.js";
 import { registerBrowserRouteRoutes } from "../browser-route/routes.js";
+import { reservedSelfPorts } from "../browser-route/egress-policy.js";
 import { createFileTagsRecentsRepository } from "../files/tags-recents-repository.js";
 import { registerFileTagsRecentsRoutes } from "../files/tags-recents-routes.js";
 import { notifyFilesMoved, setFilesMovedListener } from "../files/files-moved.js";
+import { createMovesFollower } from "../files/moves-follower.js";
 import type { FileChangeEvent } from "../watcher.js";
 // Type-only: importing the composer's values would pull the whole gateway graph into
 // modules (and jsdom tests) that only need WS-9's routes.
@@ -42,6 +47,8 @@ export interface Ws9RouteDeps {
   env?: Readonly<Record<string, string | undefined>>;
   homePath?: string;
   ownerId?: string;
+  browserAgentTabs?: BrowserLabHandle["agentTabs"];
+  optionalPrincipal?: typeof getOptionalRequestPrincipal;
   watcher?: { on(listener: (event: FileChangeEvent) => void): void };
   osViewState?: NewAppPlacementRepository | null;
   onOsViewChanged?: (ownerId: string, state: OsViewStateResponse) => void;
@@ -76,9 +83,15 @@ export function registerWs9Routes(app: Hono, deps: Ws9RouteDeps = {}): Ws9Routes
   });
 
   const { homePath, ownerId, watcher, osViewState } = deps;
+  const agentTabs = registerBrowserAgentTabRoutes(app, {
+    agentTabs: deps.browserAgentTabs,
+    enabled: workstreamOn,
+    ownerId,
+    optionalPrincipal: deps.optionalPrincipal ?? ((c) => getOptionalRequestPrincipal(c, readPrincipalRuntimeConfig(env))),
+  });
   if (homePath) registerFileVersionRoutes(app, { homePath, enabled: workstreamOn, ...(deps.admitWrite ? { admitWrite: deps.admitWrite } : {}) });
   if (!homePath || !ownerId || !watcher || !osViewState) {
-    return { close() {}, placer: null };
+    return { close: agentTabs.close, placer: null };
   }
   const placer = createNewAppPlacer({
     repository: osViewState,
@@ -90,7 +103,7 @@ export function registerWs9Routes(app: Hono, deps: Ws9RouteDeps = {}): Ws9Routes
   const placeNew: typeof placer.placeNew = async (...args) => (await workstreamOn()) ? placer.placeNew(...args) : "disabled";
   const appsCreated = createAppsCreatedWatcher({ watcher, homePath, placeNew });
   void appsCreated.reconcileRecent();
-  return { close: () => appsCreated.close(), placer: { placeNew } };
+  return { close: () => { agentTabs.close(); appsCreated.close(); }, placer: { placeNew } };
 }
 
 /** WS-9 entry in the Studio v2 startup composer (D18). */
@@ -138,14 +151,15 @@ export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promi
     requirePrincipal: ctx.requirePrincipal,
     enabled: () => routedBrowserEnabled(ctx.env),
     onRouteState: (state) => track("ws9_route_state", { state }),
-    // The gateway, the shell and code-server where they are configured away from their defaults.
-    selfPorts: [ctx.env.PORT ?? 4000, ctx.env.MATRIX_SHELL_PORT ?? 3000, ctx.env.MATRIX_CODE_SERVER_PORT ?? 8787, ctx.env.MATRIX_CODE_SERVER_UPSTREAM_PORT ?? 8788]
-      .map(Number).filter((port) => Number.isInteger(port) && port > 0),
+    // The gateway, the shell and code-server on the ports their launchers are configured with.
+    selfPorts: reservedSelfPorts(ctx.env),
   });
   const routes = registerWs9Routes(ctx.app, {
     env: ctx.env,
     homePath: ctx.homePath,
     ownerId: ctx.ownerId,
+    browserAgentTabs: ctx.browserAgentTabs,
+    optionalPrincipal: ctx.optionalPrincipal,
     watcher: ctx.watcher,
     osViewState: ctx.osViewState,
     admitWrite: projectWriteAdmission(ctx.officeDocuments?.projectPathAdmission, (c) => ctx.requirePrincipal(c).userId),
@@ -162,7 +176,14 @@ export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promi
   });
   // Tags and Recent files follow every rename the gateway commits: the rename route
   // (mounted before this module) and the batch rename above both report here.
-  const stopFollowingMoves = tagsRecents ? setFilesMovedListener((ownerId, moves) => tagsRecents.movePaths(ownerId, moves)) : () => {};
+  // A database failure is retried, then recorded in the home and replayed here on the next start.
+  const follower = tagsRecents ? createMovesFollower({ homePath: ctx.homePath, apply: (ownerId, moves, moveId, late) => tagsRecents.movePaths(ownerId, moves, moveId, { merge: late }) }) : null;
+  void follower?.replay().then((applied) => {
+    if (applied > 0) console.warn("[ws9] Tags and recents caught up with earlier renames:", applied);
+  }, (error: unknown) => {
+    console.error("[ws9] Waiting renames could not be replayed:", error instanceof Error ? error.name : "UnknownError");
+  });
+  const stopFollowingMoves = follower ? setFilesMovedListener(follower.follow) : () => {};
   if (tagsRecents) {
     registerFileTagsRecentsRoutes(ctx.app, {
       homePath: ctx.homePath,

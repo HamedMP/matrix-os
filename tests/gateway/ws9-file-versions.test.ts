@@ -158,6 +158,32 @@ describe("WS-9 B2 file versions", () => {
     }
   });
 
+  // Detects: a sync or app save landing between "save the current version" and the replace, and being overwritten.
+  it("holds the file's publish lock from saving the current version through the restore commit", async () => {
+    initRepo();
+    const first = git(homePath, "rev-list", "--max-parents=0", "HEAD");
+    const seen = join(homePath, "locks-seen.txt");
+    // Both of the restore's commits run this hook: it records the lock files that exist at that moment.
+    writeFileSync(join(homePath, ".git/hooks/pre-commit"), `#!/bin/sh\nls "${homePath}/.cache/matrix-file-locks" 2>/dev/null | grep -c '\\.lock$' >> "${seen}"\nexit 0\n`, { mode: 0o755 });
+    writeFileSync(join(homePath, "notes.md"), "unsaved draft\n");
+    expect((await restore("notes.md", first)).status).toBe(200);
+    expect(readFileSync(seen, "utf8").trim().split("\n")).toEqual(["1", "1"]);
+    // Released afterwards: another writer gets it at once.
+    const { withOwnerFilePublishLock } = await import("../../packages/gateway/src/owner-file-mutations.js");
+    await expect(withOwnerFilePublishLock(homePath, join(homePath, "notes.md"), async () => "free", { timeoutMs: 500 })).resolves.toBe("free");
+  });
+
+  it("answers 503 and changes nothing while another writer holds the file's publish lock", async () => {
+    initRepo();
+    const first = git(homePath, "rev-list", "--max-parents=0", "HEAD");
+    const head = git(homePath, "rev-parse", "HEAD");
+    const { withOwnerFilePublishLock } = await import("../../packages/gateway/src/owner-file-mutations.js");
+    const status = await withOwnerFilePublishLock(homePath, join(homePath, "notes.md"), async () => (await restore("notes.md", first)).status);
+    expect(status).toBe(503);
+    expect(readFileSync(join(homePath, "notes.md"), "utf8")).toBe("second\n");
+    expect(git(homePath, "rev-parse", "HEAD")).toBe(head);
+  }, 20_000);
+
   it("restores a file in a subfolder and leaves no temp file behind", async () => {
     git(homePath, "init", "-q");
     mkdirSync(join(homePath, "docs"));

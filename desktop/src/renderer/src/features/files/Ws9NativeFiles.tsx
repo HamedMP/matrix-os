@@ -13,6 +13,7 @@ import {
   type MatrixComputer,
 } from "@matrix-os/contracts";
 import {
+  FILE_TRANSFER_HEADER,
   FilesExplorer,
   FilesListingChangedError,
   FilesProviderError,
@@ -120,11 +121,39 @@ export function nativeFilesProvider(api: ApiClient): FilesProvider {
       batchRename: (folder, renames) => nativeJob(api, "/api/files/jobs/batch-rename", { folder, renames }).then((result) => result.renamed ?? 0),
     },
     mutate: {
-      async mkdir(path) { try { await api.post("/api/files/mkdir", { path }); } catch (error: unknown) { throw asFilesError(error); } },
+      async mkdir(path, options = {}) {
+        try {
+          // Relay writes are marked, so a computer with transfers switched off refuses them.
+          await api.post("/api/files/mkdir", { path }, { signal: options.signal, ...(options.transfer ? { headers: { [FILE_TRANSFER_HEADER]: "1" } } : {}) });
+        } catch (error: unknown) {
+          if (options.signal?.aborted) throw error;
+          throw asFilesError(error);
+        }
+      },
+      /** New folder: created only if the name is free; `identity` lets Escape remove exactly that empty folder. */
+      async mkdirNew(path) {
+        try {
+          const body = await api.post<{ identity?: unknown }>("/api/files/mkdir-exclusive", { path });
+          if (typeof body.identity !== "string") throw new FilesProviderError("unavailable");
+          return { identity: body.identity };
+        } catch (error: unknown) {
+          if (error instanceof AppError && error.httpStatus === 409) return "exists";
+          throw asFilesError(error);
+        }
+      },
+      async removeNewFolder(path, identity) {
+        try {
+          const body = await api.post<{ removed?: unknown }>("/api/files/rmdir-if-new", { path, identity });
+          return body.removed === true;
+        } catch (error: unknown) {
+          throw asFilesError(error);
+        }
+      },
       async write(path, data, options) {
         try {
           const params = new URLSearchParams({ path, ...(options.replace ? { force: "true" } : {}) });
-          await api.putBytes(`/api/files/blob?${params}`, data, { "content-type": "application/octet-stream" }, { signal: options.signal, timeoutMs: 60_000 });
+          const headers = { "content-type": "application/octet-stream", ...(options.transfer ? { [FILE_TRANSFER_HEADER]: "1" } : {}) };
+          await api.putBytes(`/api/files/blob?${params}`, data, headers, { signal: options.signal, timeoutMs: 60_000 });
           return "written";
         } catch (error: unknown) {
           if (error instanceof AppError && error.httpStatus === 409) return "exists";
@@ -143,6 +172,22 @@ export function nativeFilesProvider(api: ApiClient): FilesProvider {
         }
       },
       async restore(receipt) { try { await api.post("/api/files/trash/restore", receipt); } catch (error: unknown) { throw asFilesError(error); } },
+      /** A move's source goes to Trash only while it still holds the bytes that were copied. */
+      async trashIfUnchanged(path, expect, signal, repeat) {
+        try {
+          // A key makes a repeat return the committed receipt; recover-only never trashes.
+          const keyed = repeat?.key ? { key: repeat.key, ...(repeat.recoverOnly ? { recoverOnly: true } : {}) } : {};
+          const body = await api.post<{ trashPath?: unknown; entryId?: unknown }>("/api/files/delete-if-unchanged", { path, expect, ...keyed }, { signal, timeoutMs: 30_000 });
+          if (typeof body.trashPath !== "string") throw new FilesProviderError("unavailable");
+          return { trashPath: body.trashPath, ...(typeof body.entryId === "string" ? { entryId: body.entryId } : {}) };
+        } catch (error: unknown) {
+          if (signal?.aborted) throw error;
+          if (error instanceof AppError && error.httpStatus === 409) return "changed";
+          // 404 to a recover-only repeat: the first request never committed, so nothing was trashed.
+          if (error instanceof AppError && error.httpStatus === 404 && repeat?.recoverOnly) return "changed";
+          throw asFilesError(error);
+        }
+      },
     },
     versions: {
       async list(path) {
@@ -188,7 +233,7 @@ function computerId(computer: MatrixComputer): string {
  * never switches the app's active computer.
  */
 // swarm-stub: useStudioComputers() + clientFor(computerId) from WS-3; `This Mac` (local provider) lands in B2.
-export function Ws9NativeFiles({ transfersDisabled = false }: { transfersDisabled?: boolean } = {}) {
+export function Ws9NativeFiles({ transfersDisabled = false, onOpenOrganizationDrives }: { transfersDisabled?: boolean; onOpenOrganizationDrives?: () => void } = {}) {
   const api = useConnection((state) => state.api);
   const activeSlot = useConnection((state) => state.runtimeSlot);
   const runtimeComputers = useRuntimeComputers((state) => state.computers);
@@ -203,8 +248,10 @@ export function Ws9NativeFiles({ transfersDisabled = false }: { transfersDisable
     const listed = runtimeComputers.length > 0
       ? runtimeComputers.slice(0, MAX_COMPUTERS)
       : null;
+    // Requests carry this computer and sign-in; the main process cancels any that outlive them.
+    const bound = nativeFilesProvider(api.forRuntime(activeSlot).forSession({ runtimeSlot: activeSlot, authGeneration }));
     if (!listed) {
-      return [{ id: `computer:${activeSlot}`, name: "Main computer", kind: "cloud", status: "online", provider: nativeFilesProvider(api.forRuntime(activeSlot)) }];
+      return [{ id: `computer:${activeSlot}`, name: "Main computer", kind: "cloud", status: "online", provider: bound }];
     }
     return listed.map((computer) => ({
       id: computerId(computer),
@@ -213,9 +260,9 @@ export function Ws9NativeFiles({ transfersDisabled = false }: { transfersDisable
       status: computer.availability === "available" ? "online" as const : computer.availability === "starting" ? "connecting" as const : "offline" as const,
       // The platform routes by the sign-in's computer before the requested one, so only the active
       // computer is read: a request "for" another would be answered by this one. WS-3 #4193.
-      provider: computer.runtimeSlot === activeSlot ? nativeFilesProvider(api.forRuntime(computer.runtimeSlot)) : null,
+      provider: computer.runtimeSlot === activeSlot ? bound : null,
     }));
-  }, [activeSlot, api, runtimeComputers]);
+  }, [activeSlot, api, authGeneration, runtimeComputers]);
 
   const openFile = useCallback((computer: FilesComputer, path: string) => {
     const connection = useConnection.getState();
@@ -248,16 +295,15 @@ export function Ws9NativeFiles({ transfersDisabled = false }: { transfersDisable
     return { location: { computerId: `computer:${activeSlot}`, path } };
   }, [activeSlot, current, navigation]);
   useEffect(() => {
-    if (!navigation) return;
+    // Drive links are left for today's Files, which FilesWorkspace shows for them.
+    if (!navigation || navigation.driveScopeId) return;
     useFilesNavigation.getState().consume(navigation);
-    // Organization drives stay in today's Files until the shared explorer lists them.
-    if (navigation.driveScopeId) toast("Organization drives are not in this Files view yet.");
   }, [navigation]);
 
   const initial = computers.find((computer) => computer.id === `computer:${activeSlot}`);
   return (
     <div className="h-full w-full" data-ws9-files>
-      <FilesExplorer computers={computers} initialLocation={initial ? { computerId: initial.id, path: "" } : undefined} request={request} transfersDisabled={transfersDisabled} onOpenFile={openFile} viewPreferences={viewPreferences} />
+      <FilesExplorer computers={computers} initialLocation={initial ? { computerId: initial.id, path: "" } : undefined} request={request} transfersDisabled={transfersDisabled} onOpenFile={openFile} viewPreferences={viewPreferences} onOpenOrganizationDrives={onOpenOrganizationDrives} />
     </div>
   );
 }

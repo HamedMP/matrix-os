@@ -1,13 +1,16 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, open, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, open, realpath, rename, rm, writeFile, type FileHandle } from "node:fs/promises";
 import { basename, dirname, join, relative, sep } from "node:path";
 import type { FileVersion, FileVersionsResponse } from "@matrix-os/contracts";
 import { GIT_ENV } from "../git-env.js";
+import { OwnerFileLockBusyError, withOwnerFilePublishLock } from "../owner-file-mutations.js";
 import { isDeniedFileApiMutationPath, isDeniedFileApiPath, resolveWithinHome } from "../path-security.js";
 
 const GIT_TIMEOUT_MS = 5_000;
+/** Linux lets a path name an entry of an open directory; that is this file's stand-in for `openat`. */
+const DESCRIPTOR_RELATIVE = process.platform === "linux";
 const LOG_MAX_BUFFER = 256 * 1024;
 export const VERSION_READ_MAX_BYTES = 10 * 1024 * 1024;
 const FIELD = "\u001f";
@@ -167,46 +170,58 @@ export function createFileVersions(homePath: string, options: FileVersionsOption
   }
 
   /**
-   * Walks from the real home down to the target's parent with `lstat`, so no
-   * component is followed: each must be a real directory. Returns the parent's
-   * path and identity.
+   * Opens the target's parent directory by walking down from the real home, one
+   * component at a time, never following a symlink (`O_NOFOLLOW | O_DIRECTORY`).
+   *
+   * On Linux each component is opened relative to the directory opened before it
+   * (`/proc/self/fd/<n>/<name>`, the closest Node has to `openat`), so no step
+   * resolves a pathname another process could have swapped. Elsewhere there is no
+   * such handle-relative open: each component is opened by its pathname so far,
+   * which refuses a symlink at that component but re-resolves the ones above it.
    */
-  async function walkToParent(full: string): Promise<{ path: string; dev: number; ino: number }> {
+  async function openParent(full: string): Promise<{ handle: FileHandle; path: string }> {
+    const flags = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
+    let handle: FileHandle | null = null;
     try {
-      let current = await realpath(homePath);
-      let info = await lstat(current);
+      let path = await realpath(homePath);
+      handle = await open(path, flags);
       for (const part of relative(homePath, dirname(full)).split(sep).filter(Boolean)) {
-        current = join(current, part);
-        info = await lstat(current);
-        if (!info.isDirectory()) throw new FileVersionsError("invalid_path");
+        path = join(path, part);
+        const next = await open(DESCRIPTOR_RELATIVE ? `/proc/self/fd/${handle.fd}/${part}` : path, flags);
+        await handle.close();
+        handle = next;
       }
-      return { path: current, dev: info.dev, ino: info.ino };
+      return { handle, path };
     } catch (error: unknown) {
+      await handle?.close();
       if (["ENOENT", "ENOTDIR", "ELOOP"].includes((error as NodeJS.ErrnoException).code ?? "")) throw new FileVersionsError("invalid_path");
       throw error;
     }
   }
 
   /**
-   * Pins the restore target's parent directory. The parent is found without
-   * following any symlink and held open, so its inode cannot be reused while the
-   * restore runs. On Linux every later read, write and rename goes through that
-   * open directory (`/proc/self/fd/<n>/<name>`), so replacing a folder on the way
-   * cannot redirect them. Node has no `openat`, so elsewhere they use the path,
-   * and `verify()` re-walks it and compares the device and inode right before
-   * each one; it runs on Linux too, and a restore whose parent changed is refused.
+   * Pins the restore target's parent directory: found without following any
+   * symlink and held open, so its inode cannot be reused while the restore runs.
+   * On Linux every later read, write and rename goes through that open directory
+   * (`/proc/self/fd/<n>/<name>`), so replacing a folder on the way cannot
+   * redirect them. Elsewhere Node offers no descriptor-relative file operation:
+   * they use the pathname, and `verify()` walks it again and compares the device
+   * and inode right before each one, which leaves the instant between that check
+   * and the system call. `verify()` runs on Linux too, and a restore whose parent
+   * is no longer where it was is refused.
    */
   async function pinParent(full: string) {
-    const walked = await walkToParent(full);
-    const handle = await open(walked.path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW).catch((error: unknown) => {
-      if (["ENOENT", "ENOTDIR", "ELOOP"].includes((error as NodeJS.ErrnoException).code ?? "")) throw new FileVersionsError("invalid_path");
-      throw error;
-    });
+    const { handle, path } = await openParent(full);
     const verify = async () => {
-      const [held, now] = await Promise.all([handle.stat(), walkToParent(full)]);
-      if (held.dev !== now.dev || held.ino !== now.ino || held.dev !== walked.dev || held.ino !== walked.ino) throw new FileVersionsError("invalid_path");
+      const now = await openParent(full);
+      try {
+        const [held, walked] = await Promise.all([handle.stat(), now.handle.stat()]);
+        if (held.dev !== walked.dev || held.ino !== walked.ino) throw new FileVersionsError("invalid_path");
+      } finally {
+        await now.handle.close();
+      }
     };
-    const base = process.platform === "linux" ? `/proc/self/fd/${handle.fd}` : walked.path;
+    const base = DESCRIPTOR_RELATIVE ? `/proc/self/fd/${handle.fd}` : path;
     const target = `${base}/${basename(full)}`;
     return {
       verify,
@@ -264,27 +279,42 @@ export function createFileVersions(homePath: string, options: FileVersionsOption
     try {
       await parent.verify();
       await parent.checkTarget();
-      // 1. Keep what is there now as a version (uncommitted edits are never lost).
-      try {
-        await saveCurrent(safe);
-      } catch (error: unknown) {
-        console.warn("[file-versions] Saving the current version failed:", error instanceof Error ? error.name : "UnknownError");
-        throw new FileVersionsError("unavailable");
-      }
-      const previous = await parent.read();
-      // 2. Write the old bytes and commit them; a failed commit puts the current bytes back.
-      await parent.write(content);
-      try {
-        await runGit(homePath, ["add", "--", safe], 1024);
-        await runGit(homePath, ["commit", "--allow-empty", "-m", `Restored ${safe} from ${commit.slice(0, 7)}`, "--", safe], 64 * 1024);
-        const head = (await runGit(homePath, ["rev-parse", "HEAD"], 1024)).stdout.toString("utf8").trim();
-        return { commit: head };
-      } catch (error: unknown) {
-        console.warn("[file-versions] Restore commit failed:", error instanceof Error ? error.name : "UnknownError");
-        // The rollback goes through the same pinned parent, and is refused like the write if it changed.
-        if (previous !== null) await parent.write(previous);
-        throw new FileVersionsError("unavailable");
-      }
+      // The file's publish lock (the one sync and app saves take before replacing a file) is held
+      // from the snapshot of the current version until the restore is committed or rolled back:
+      // a save cannot land after the snapshot and be overwritten without ever reaching history.
+      // The section runs a few local git commands, each bounded by GIT_TIMEOUT_MS; a writer that
+      // waits longer than its own lock timeout gets a retryable busy answer.
+      return await withOwnerFilePublishLock(homePath, full, async (lock) => {
+        // 1. Keep what is there now as a version (uncommitted edits are never lost).
+        try {
+          await saveCurrent(safe);
+        } catch (error: unknown) {
+          console.warn("[file-versions] Saving the current version failed:", error instanceof Error ? error.name : "UnknownError");
+          throw new FileVersionsError("unavailable");
+        }
+        const previous = await parent.read();
+        // 2. Write the old bytes and commit them; a failed commit puts the current bytes back.
+        await lock.assertHeld();
+        await parent.write(content);
+        try {
+          await runGit(homePath, ["add", "--", safe], 1024);
+          await runGit(homePath, ["commit", "--allow-empty", "-m", `Restored ${safe} from ${commit.slice(0, 7)}`, "--", safe], 64 * 1024);
+          const head = (await runGit(homePath, ["rev-parse", "HEAD"], 1024)).stdout.toString("utf8").trim();
+          return { commit: head };
+        } catch (error: unknown) {
+          console.warn("[file-versions] Restore commit failed:", error instanceof Error ? error.name : "UnknownError");
+          // The rollback goes through the same pinned parent, and is refused like the write if it changed
+          // or if the lock was lost (another writer may have published since).
+          if (previous !== null) {
+            await lock.assertHeld();
+            await parent.write(previous);
+          }
+          throw new FileVersionsError("unavailable");
+        }
+      });
+    } catch (error: unknown) {
+      if (error instanceof OwnerFileLockBusyError) throw new FileVersionsError("unavailable");
+      throw error;
     } finally {
       await parent.close();
     }

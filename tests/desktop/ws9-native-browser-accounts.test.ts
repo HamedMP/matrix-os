@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { browserTabsPersistence } from "../../desktop/src/renderer/src/features/browser/Ws9NativeBrowser";
+import { browserFileProviders, browserTabsPersistence } from "../../desktop/src/renderer/src/features/browser/Ws9NativeBrowser";
 
 vi.mock("electron", () => ({ net: { request: vi.fn() }, session: { fromPartition: vi.fn() } }));
 
@@ -31,6 +31,24 @@ describe("WS-9 Electron Browser tabs per account", () => {
     browserTabsPersistence("user_bob", storage)!.save(tabs("https://bob.example/"));
     expect(JSON.stringify(browserTabsPersistence("user_alice", storage)!.load())).toContain("alice.example");
     expect(JSON.stringify(browserTabsPersistence("user_bob", storage)!.load())).not.toContain("alice.example");
+  });
+
+  it("reads file:// only on the active computer, bound to its sign-in (Codex r3 P0)", async () => {
+    const seen: Array<{ slot: string; session: unknown }> = [];
+    const make = (slot: string, session: unknown = null): unknown => ({
+      forRuntime: (next: string) => make(next, session),
+      forSession: (next: unknown) => make(slot, next),
+      get: async () => { seen.push({ slot, session }); return { path: "", entries: [], nextCursor: null }; },
+    });
+    const computers = [
+      { id: "computer:primary", name: "Main", kind: "cloud" as const, status: "online" as const, streamed: true },
+      { id: "computer:build", name: "Build", kind: "cloud" as const, status: "online" as const, streamed: true },
+      { id: "local", name: "This Mac", kind: "this_mac" as const, status: "online" as const, streamed: false },
+    ];
+    const providers = browserFileProviders(make("primary") as never, computers, "primary", 4);
+    expect([...providers.keys()]).toEqual(["computer:primary"]);
+    await providers.get("computer:primary")!.list("");
+    expect(seen).toEqual([{ slot: "primary", session: { runtimeSlot: "primary", authGeneration: 4 } }]);
   });
 
   it("saves nothing while signed out", () => {

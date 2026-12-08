@@ -220,6 +220,34 @@ describe("WS-9 B5 conditional trash (delete-if-unchanged)", () => {
     expect(readdirSync(homePath).sort()).toEqual(["a.txt", "dir"]);
   });
 
+  // Detects: a conditional trash that committed but whose answer was lost, leaving a trashed file with no receipt to undo it.
+  it("answers a repeat with the same key with the committed receipt, without trashing anything again", async () => {
+    const key = "0b0e6f0e-6a55-4c1c-9d57-0c9f4a8f1a11";
+    const body = { path: "a.txt", expect: { size: 4, sha256: sha256("aaaa") }, key };
+    const first = await post("/api/files/delete-if-unchanged", body);
+    expect(first.status).toBe(200);
+    const receipt = await first.json() as { trashPath: string; entryId: string };
+    // The file is gone now; without the key this would be a 404.
+    const again = await post("/api/files/delete-if-unchanged", body);
+    expect(again.status).toBe(200);
+    expect(await again.json()).toMatchObject({ trashPath: receipt.trashPath, entryId: receipt.entryId });
+    expect(await (await post("/api/files/delete-if-unchanged", { ...body, recoverOnly: true })).json()).toMatchObject({ trashPath: receipt.trashPath });
+    expect((await (await app.request("/api/files/trash")).json() as { entries: unknown[] }).entries).toHaveLength(1);
+    // The key belongs to that request: another path with it is refused, and a new file at the path is not trashed by a repeat.
+    writeFileSync(join(homePath, "b.txt"), "aaaa");
+    expect((await post("/api/files/delete-if-unchanged", { ...body, path: "b.txt" })).status).toBe(409);
+    writeFileSync(join(homePath, "a.txt"), "aaaa");
+    expect((await post("/api/files/delete-if-unchanged", body)).status).toBe(200);
+    expect(readdirSync(homePath).filter((name) => !name.startsWith(".")).sort()).toEqual(["a.txt", "b.txt"]);
+  });
+
+  it("a recover-only repeat trashes nothing when the first request never committed", async () => {
+    const body = { path: "a.txt", expect: { size: 4, sha256: sha256("aaaa") }, key: "7a1f1c56-1d0b-4d0e-8a43-3d7f5d0f2b22", recoverOnly: true };
+    expect((await post("/api/files/delete-if-unchanged", body)).status).toBe(404);
+    expect(readFileSync(join(homePath, "a.txt"), "utf8")).toBe("aaaa");
+    expect((await post("/api/files/delete-if-unchanged", { ...body, key: "not-a-key" })).status).toBe(400);
+  });
+
   // Detects: the transfer kill switch stopping the UI while a move's removal step still runs.
   it("answers 503 and trashes nothing while relay transfers are switched off", async () => {
     let enabled = false;
@@ -230,6 +258,113 @@ describe("WS-9 B5 conditional trash (delete-if-unchanged)", () => {
     expect(readFileSync(join(homePath, "a.txt"), "utf8")).toBe("aaaa");
     enabled = true;
     expect((await request()).status).toBe(200);
+  });
+});
+
+// Detects: the transfer kill switch stopping the source trash while a relay still writes to the destination.
+describe("WS-9 B5 relay writes behind the transfer kill switch", () => {
+  let homePath: string;
+  let app: Hono;
+  let enabled: boolean;
+  const marked = { "x-matrix-file-transfer": "1" };
+  const put = (path: string, headers: Record<string, string> = {}) => app.request(`/api/files/blob?${new URLSearchParams({ path })}`, { method: "PUT", headers: { "content-type": "application/octet-stream", ...headers }, body: "bytes" });
+  const mkdir = (path: string, headers: Record<string, string> = {}) => app.request("/api/files/mkdir", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ path }) });
+
+  beforeEach(() => {
+    homePath = mkdtempSync(join(tmpdir(), "ws9-relay-switch-"));
+    enabled = false;
+    app = new Hono();
+    registerFileRoutes(app, { homePath, transfersEnabled: async () => enabled });
+  });
+  afterEach(() => rmSync(homePath, { recursive: true, force: true }));
+
+  /** The home's own entries, without the owner-file publish lock directory (`.cache`). */
+  const homeEntries = () => readdirSync(homePath).filter((name) => name !== ".cache").sort();
+
+  it("refuses a relay's file and folder with 503 while transfers are off, and leaves nothing behind", async () => {
+    expect((await put("in.txt", marked)).status).toBe(503);
+    expect((await mkdir("dir", marked)).status).toBe(503);
+    expect(homeEntries()).toEqual([]);
+    enabled = true;
+    expect((await put("in.txt", marked)).status).toBe(200);
+    expect((await mkdir("dir", marked)).status).toBe(200);
+    expect(homeEntries()).toEqual(["dir", "in.txt"]);
+  });
+
+  it("checks again right before the file is published", async () => {
+    // On: the request is admitted. Off by the time the bytes are staged: nothing is published.
+    let checks = 0;
+    const flipping = new Hono();
+    registerFileRoutes(flipping, { homePath, transfersEnabled: async () => { checks += 1; return checks === 1; } });
+    const response = await flipping.request(`/api/files/blob?${new URLSearchParams({ path: "late.txt" })}`, { method: "PUT", headers: { "content-type": "application/octet-stream", ...marked }, body: "bytes" });
+    expect(response.status).toBe(503);
+    expect(checks).toBe(2);
+    expect(homeEntries()).toEqual([]);
+  });
+
+  it("leaves ordinary saves and new folders alone", async () => {
+    expect((await put("mine.txt")).status).toBe(200);
+    expect((await mkdir("mine")).status).toBe(200);
+  });
+});
+
+// Detects: New folder adopting an existing folder, and its cancel removing a folder that is not the one it made or holds anything.
+describe("WS-9 D-20 new folder: exclusive create and identity-checked removal", () => {
+  let homePath: string;
+  let app: Hono;
+  const post = (path: string, body: unknown) => app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const create = async (path: string) => {
+    const response = await post("/api/files/mkdir-exclusive", { path });
+    return { status: response.status, body: await response.json() as { identity?: string } };
+  };
+  const remove = async (path: string, identity: string) => {
+    const response = await post("/api/files/rmdir-if-new", { path, identity });
+    return { status: response.status, body: await response.json() as { removed?: boolean } };
+  };
+
+  beforeEach(() => {
+    homePath = mkdtempSync(join(tmpdir(), "ws9-newfolder-"));
+    app = new Hono();
+    registerFileRoutes(app, { homePath });
+  });
+  afterEach(() => rmSync(homePath, { recursive: true, force: true }));
+
+  it("creates a folder once, answers 409 for a name that exists, and never creates parents", async () => {
+    const made = await create("untitled folder");
+    expect(made.status).toBe(200);
+    expect(made.body.identity).toMatch(/^\d+:\d+:\d+$/);
+    expect((await create("untitled folder")).status).toBe(409);
+    writeFileSync(join(homePath, "a.txt"), "a");
+    expect((await create("a.txt")).status).toBe(409);
+    expect((await create("missing/child")).status).toBe(404);
+    expect((await create("../outside")).status).toBe(400);
+    expect(readdirSync(homePath).sort()).toEqual(["a.txt", "untitled folder"]);
+  });
+
+  it("removes the folder it made while it is empty", async () => {
+    const made = await create("untitled folder");
+    expect(await remove("untitled folder", made.body.identity!)).toEqual({ status: 200, body: { ok: true, removed: true } });
+    expect(readdirSync(homePath)).toEqual([]);
+  });
+
+  it("keeps a folder that holds anything, hidden files and symlinks included, without an error", async () => {
+    const made = await create("untitled folder");
+    writeFileSync(join(homePath, "untitled folder", ".env"), "SECRET=1");
+    expect(await remove("untitled folder", made.body.identity!)).toEqual({ status: 200, body: { ok: true, removed: false } });
+    expect(readFileSync(join(homePath, "untitled folder", ".env"), "utf8")).toBe("SECRET=1");
+  });
+
+  it("keeps a different folder at the same name, a file, and answers for one that is gone", async () => {
+    const made = await create("untitled folder");
+    rmSync(join(homePath, "untitled folder"), { recursive: true });
+    expect((await remove("untitled folder", made.body.identity!)).body.removed).toBe(false);
+    // Kept alive so the new folder cannot reuse the old one's inode number.
+    mkdirSync(join(homePath, "spacer"));
+    mkdirSync(join(homePath, "untitled folder"));
+    expect((await remove("untitled folder", "1:1:1")).body.removed).toBe(false);
+    expect(readdirSync(homePath).sort()).toEqual(["spacer", "untitled folder"]);
+    expect((await post("/api/files/rmdir-if-new", { path: "untitled folder", identity: "nope" })).status).toBe(400);
+    expect((await post("/api/files/rmdir-if-new", { path: "untitled folder" })).status).toBe(400);
   });
 });
 
