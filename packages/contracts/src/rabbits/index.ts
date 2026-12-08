@@ -10,3 +10,5 @@ export * from "./hatch.js";
 export * from "./instructions.js";
 export * from "./needs.js";
 export * from "./autonomy.js";
+export * from "./activity.js";
+export * from "./skills.js";

@@ -4,7 +4,8 @@ import { z } from "zod/v4";
 import {
   RabbitConflictBodySchema, RabbitErrorBodySchema, RabbitGetResponseSchema, RabbitLifeEventSchema, RabbitListResponseSchema,
   RabbitMemoryItemResponseSchema, RabbitMemoryListResponseSchema, RabbitProfileResponseSchema,
-  HatchCommitResponseSchema, HatchDraftResponseSchema,
+  HatchCommitResponseSchema, HatchDraftResponseSchema, RabbitActivityResponseSchema, RabbitSkillsResponseSchema,
+  type RabbitRun, type RabbitSkill,
   type HatchCommitResponse, type HatchDraft, type HatchDraftPayload, type HatchStep,
   type RabbitErrorCode, type RabbitLifeEvent, type RabbitListResponse, type RabbitMemoryItem, type RabbitPatchRequest,
   type RabbitProfile, type RabbitSummary,
@@ -34,6 +35,8 @@ export interface RabbitsClient {
   archive(rabbitId: string, baseRevision: number): Promise<void>;
   unarchive(rabbitId: string): Promise<RabbitProfile>;
   lifeEvents(rabbitId: string, signal?: AbortSignal): Promise<RabbitLifeEvent[]>;
+  skills(rabbitId: string, signal?: AbortSignal): Promise<RabbitSkill[]>;
+  activity(rabbitId: string, cursor?: string, signal?: AbortSignal): Promise<{ runs: RabbitRun[]; nextCursor: string | null }>;
   drafts: {
     create(input: { clientRequestId: string; source?: HatchDraft["source"]; payload?: HatchDraftPayload }): Promise<HatchDraft>;
     update(draftId: string, input: { baseRevision: number; step?: HatchStep; payload?: HatchDraftPayload }): Promise<HatchDraft>;
@@ -158,6 +161,12 @@ export function createRabbitsClient(options: {
     },
     async unarchive(rabbitId) {
       return parse(RabbitProfileResponseSchema, await send("POST", `/api/rabbits/${id(rabbitId)}/unarchive`, {})).profile;
+    },
+    async skills(rabbitId, signal) {
+      return parse(RabbitSkillsResponseSchema, await request(`/api/rabbits/${id(rabbitId)}/skills`, signal)).skills;
+    },
+    async activity(rabbitId, cursor, signal) {
+      return parse(RabbitActivityResponseSchema, await request(`/api/rabbits/${id(rabbitId)}/activity${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`, signal));
     },
     async lifeEvents(rabbitId, signal) {
       return parse(LifeEventsSchema, await request(`/api/rabbits/${id(rabbitId)}/life-events`, signal)).events;

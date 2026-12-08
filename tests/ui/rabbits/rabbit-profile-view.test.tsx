@@ -21,6 +21,8 @@ function client(update: (patch: RabbitPatchRequest) => Promise<RabbitMutation>) 
   return {
     profile: vi.fn(async () => profile(3)),
     lifeEvents: vi.fn(async () => [{ kind: "hatched" as const, at, label: "Hatched" }]),
+    skills: vi.fn(async () => [{ area: "Frontend", level: 1, progress: 0, points: 0, caption: null }]),
+    activity: vi.fn(async () => ({ runs: [{ taskId: "task_run000001", startedAt: at, tookMs: 65_000, trigger: "schedule" as const, status: "completed" as const, pendingApproval: false }], nextCursor: null })),
     update: vi.fn(call),
     memory: { list: vi.fn(async () => []) },
   } as unknown as RabbitsClient & { update: ReturnType<typeof vi.fn> };
@@ -35,7 +37,7 @@ describe("RabbitProfileView (R.2)", () => {
     expect(await screen.findByRole("heading", { name: /Pixel/ })).toBeTruthy();
     expect(screen.getByText("Career · Frontend engineer")).toBeTruthy();
     expect(screen.getByText("Autonomy · Act and report")).toBeTruthy();
-    expect(screen.getByText("Level 1 · No measured results yet")).toBeTruthy();
+    expect(await screen.findByText("Level 1 · No measured results yet")).toBeTruthy();
     expect(screen.getByText("Not measured yet.")).toBeTruthy();
     expect(screen.getByRole("slider", { name: "Careful to Bold" }).getAttribute("aria-valuetext")).toBe("Mostly careful");
     expect(await screen.findByText(/^Hatched ·/)).toBeTruthy();
@@ -80,5 +82,26 @@ describe("AutonomyControl (R.11)", () => {
     await act(async () => { await Promise.resolve(); });
     expect(setAutonomy).toHaveBeenCalledWith("bot_0123456789abcdef", { baseRevision: 3, autonomy: "act_report", overrides: { merge_pr: { rule: "ask" } } });
     expect(await screen.findByText(/Act and report/, { selector: "[role=radio][aria-checked=true]" })).toBeTruthy();
+  });
+});
+
+describe("Simple mode and Activity (R.12, 3d.3)", () => {
+  it("shows two behaviour sliders, the needs and, behind Advanced, the compiled instructions", async () => {
+    render(<RabbitProfileView client={client(async () => ({ ok: true, profile: profile(4) }))} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    fireEvent.click(await screen.findByRole("tab", { name: "Simple" }));
+    expect(screen.getAllByRole("slider").map((slider) => slider.getAttribute("aria-label"))).toEqual(["Careful to Bold", "Asks first to Just does it"]);
+    expect(screen.queryByLabelText("Compiled instructions")).toBeNull();
+    const details = screen.getByText("Advanced").closest("details")!;
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+    expect((await screen.findByLabelText("Compiled instructions")).textContent).toContain("You are Pixel");
+  });
+
+  it("lists runs with how long they took and their trigger", async () => {
+    render(<RabbitProfileView client={client(async () => ({ ok: true, profile: profile(4) }))} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    fireEvent.click(await screen.findByRole("tab", { name: "Activity" }));
+    const row = await screen.findByRole("row", { name: /Schedule/ });
+    expect(row.textContent).toContain("1 min");
+    expect(row.textContent).toContain("Done");
   });
 });

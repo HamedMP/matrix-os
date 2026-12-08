@@ -85,6 +85,42 @@ export const RABBIT_MIGRATIONS: readonly RabbitMigration[] = [
       await sql`CREATE INDEX rabbit_hatch_drafts_expiry ON rabbit_hatch_drafts(expires_at)`.execute(trx);
     },
   },
+  {
+    version: 4,
+    name: "rabbit_skills",
+    async up(trx) {
+      await sql`ALTER TABLE rabbit_profiles ADD COLUMN IF NOT EXISTS skill_areas TEXT[] NOT NULL DEFAULT '{}' CHECK (cardinality(skill_areas) <= 8)`.execute(trx);
+      await sql`
+        CREATE TABLE rabbit_skill_evidence (
+          owner_id TEXT NOT NULL CHECK (char_length(owner_id) BETWEEN 1 AND 160),
+          evidence_id TEXT NOT NULL CHECK (evidence_id ~ '^ev_[a-z0-9]{16,40}$'),
+          rabbit_id TEXT NOT NULL CHECK (rabbit_id ~ '^bot_[a-z0-9]{8,64}$'),
+          area TEXT NOT NULL CHECK (char_length(area) BETWEEN 1 AND 40),
+          kind TEXT NOT NULL CHECK (kind IN ('pr_merged_clean', 'review_accepted', 'review_reverted', 'tests_passed', 'docs_pr_approved', 'task_accepted', 'eval_score')),
+          points INTEGER NOT NULL CHECK (points BETWEEN -10 AND 10),
+          source_ref JSONB NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(source_ref) = 'object' AND octet_length(source_ref::text) <= 2048),
+          caption TEXT CHECK (caption IS NULL OR char_length(caption) <= 160),
+          dedupe_key TEXT NOT NULL CHECK (char_length(dedupe_key) BETWEEN 1 AND 200),
+          observed_at TIMESTAMPTZ NOT NULL,
+          PRIMARY KEY (owner_id, evidence_id),
+          UNIQUE (owner_id, dedupe_key, area)
+        )
+      `.execute(trx);
+      await sql`CREATE INDEX rabbit_skill_evidence_prune ON rabbit_skill_evidence(observed_at)`.execute(trx);
+      await sql`
+        CREATE TABLE rabbit_skill_levels (
+          owner_id TEXT NOT NULL,
+          rabbit_id TEXT NOT NULL,
+          area TEXT NOT NULL CHECK (char_length(area) BETWEEN 1 AND 40),
+          points INTEGER NOT NULL DEFAULT 0,
+          level INTEGER NOT NULL DEFAULT 1 CHECK (level BETWEEN 1 AND 10),
+          last_caption TEXT,
+          updated_at TIMESTAMPTZ NOT NULL,
+          PRIMARY KEY (owner_id, rabbit_id, area)
+        )
+      `.execute(trx);
+    },
+  },
 ];
 
 export type RabbitSchemaMode = "current" | "read_compatible";
