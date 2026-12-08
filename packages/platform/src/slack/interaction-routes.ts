@@ -12,6 +12,7 @@ import { SLACK_ROUTES_FLAG, type MessagingFeatureGate } from "../messaging-rabbi
 import { hashSlackActionToken, promptBlocks, type SlackProgressDatabase } from "./progress-routes.js";
 
 export class SlackDecisionAuthorityRevoked extends Error {}
+class SlackDecisionRelayPaused extends Error {}
 
 export type SlackDecision = "approve" | "decline" | "opt_in" | "skip";
 export interface SlackDecisionRelay {
@@ -109,6 +110,10 @@ export function createSlackInteractionRoutes(options: SlackAppRouteOptions & { d
       if (!live || live.destination.slackUserId !== prompt.requester_slack_user) outcome = "denied";
       else {
         const { destination } = live;
+        const checkGate = async () => {
+          if (options.gate && !await options.gate.isEnabled(SLACK_ROUTES_FLAG, destination.organizationId)) throw new SlackDecisionRelayPaused();
+        };
+        await checkGate();
         const linkGeneration = await getLinkGeneration(destination);
         if (!linkGeneration) throw new SlackDecisionAuthorityRevoked();
         if (token) {
@@ -116,6 +121,7 @@ export function createSlackInteractionRoutes(options: SlackAppRouteOptions & { d
           edited = true;
         }
         const verifyAuthority = async () => {
+          await checkGate();
           if (!await options.isCurrentMember({ actorId: destination.actorId, organizationId: destination.organizationId })) return false;
           // Name the same claim, link incarnation, receipt, installation and binding in one live read.
           const at = now();
@@ -143,6 +149,7 @@ export function createSlackInteractionRoutes(options: SlackAppRouteOptions & { d
           approvalId: prompt.approval_id, decision, signal: AbortSignal.timeout(RELAY_TIMEOUT_MS), verifyAuthority });
       }
     } catch (error: unknown) {
+      if (error instanceof SlackDecisionRelayPaused) return;
       outcome = error instanceof SlackDecisionAuthorityRevoked ? "denied" : "failed";
       if (outcome === "failed") console.warn("[slack] decision relay failed", error instanceof Error ? error.name : "UnknownError");
     }
@@ -178,6 +185,13 @@ export function createSlackInteractionRoutes(options: SlackAppRouteOptions & { d
       for (const prompt of due) {
         if (closed) return;
         if (!prompt.decision) continue;
+        const installed = await options.repository.getInstallation(prompt.app_id, prompt.team_id);
+        if (installed?.state === "active" && options.gate && !await options.gate.isEnabled(SLACK_ROUTES_FLAG, installed.organizationId)) {
+          // Pause this claim without dropping it or letting a page of paused claims block other workspaces.
+          await options.db.updateTable("slack_interaction_prompts").set({ lease_until: new Date(at.getTime() + LEASE_MS) })
+            .where("token_hash", "=", prompt.token_hash).where("state", "=", "deciding").where("lease_until", "<", at).execute();
+          continue;
+        }
         const claimToken = randomUUID();
         const taken = await options.db.updateTable("slack_interaction_prompts").set({ claim_token: claimToken, lease_until: new Date(now().getTime() + LEASE_MS) })
           .where("token_hash", "=", prompt.token_hash).where("state", "=", "deciding").where("lease_until", "<", at).returning("token_hash").executeTakeFirst();

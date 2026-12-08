@@ -16,7 +16,8 @@ import { migrateMessagingV2 } from "../../packages/platform/src/database/migrati
 import { SlackRouteSettingsRepository, type SlackMessagingV2Database } from "../../packages/platform/src/slack/route-settings.js";
 import { loadMessagingPayloadKeys, SlackReplayStore } from "../../packages/platform/src/slack/replay.js";
 import { createMessagingFeatureGate } from "../../packages/platform/src/messaging-rabbit/feature-gate.js";
-import { SLACK_ROUTE_DISABLED_NOTICE } from "@matrix-os/contracts";
+import { SLACK_AT_CAP_NOTICE, SLACK_ROUTE_DISABLED_NOTICE } from "@matrix-os/contracts";
+import { SlackSpendRepository } from "../../packages/platform/src/slack/spend.js";
 import { createRealCollaborationTestDatabase } from "../gateway/collaboration-test-support.js";
 
 let clock = new Date("2026-09-30T10:00:00Z");
@@ -46,12 +47,12 @@ const event = (payload: object, id: string) => app.request("/webhooks/slack/even
 const put = (body: unknown) => app.request("/api/slack/workspaces/T123/routes", { method: "PUT", headers: { "content-type": "application/json", origin: config.publicBaseUrl }, body: JSON.stringify(body) });
 const routesOn = (overrides: object = {}) => ({ routes: { dm: true, bound: true, unbound: false, rabbit: false, ...overrides }, connectDm: true });
 
-function makeApp() {
+function makeApp(spend?: SlackSpendRepository) {
   return createSlackAppRoutes({ config, repository: repo, api, resolveActor: async () => actor,
     resolveDestination: async ({ event: inbound }) => ({ ownerId: inbound.kind === "direct_message" ? "user_employee" : "user_admin", runtimeId: "runtime_1" }),
     requireOrgAdmin: async () => admin, isCurrentMember: async () => true, authorizeChannelBinding: async () => true,
     authenticateRuntime: async () => ({ ownerId: actor! }), authorizeReply: async () => true, dispatch, now: () => clock,
-    messaging: { gate: createMessagingFeatureGate({ env: { MATRIX_FLAGS: flags } }), routeSettings, replay } });
+    messaging: { gate: createMessagingFeatureGate({ env: { MATRIX_FLAGS: flags } }), routeSettings, replay, spend } });
 }
 
 beforeEach(async () => {
@@ -137,6 +138,22 @@ describe("Slack route switches (R-S1, R-X2)", () => {
     await event(dm("hello"), "Ev1");
     expect(dispatch).toHaveBeenCalledTimes(1);
     expect(api.postMessage).not.toHaveBeenCalled();
+  });
+
+  it("enforces saved workspace switches and requester caps when the Slack child flag is off", async () => {
+    await link();
+    await routeSettings.update("A123", "T123", { ...routesOn({ dm: false }), baseRevision: 0 }, "user_admin");
+    await repo.saveChannelBinding({ appId: "A123", teamId: "T123", organizationId: org, channelId: "C123",
+      scopeId: "11111111-1111-4111-8111-111111111111", approvedOutput: true, configuredBy: "user_admin" }, { baseRevision: 0 });
+    const spend = new SlackSpendRepository(db as never, { now: () => clock });
+    await spend.setCap(org, "user_employee", { capMicrousd: 0, baseRevision: 0 }, "user_admin");
+    flags = "all,-messaging_slack_routes";
+    app = makeApp(spend);
+    expect((await event(dm("disabled route"), "EvDm")).status).toBe(200);
+    expect((await event(mention(), "EvCap")).status).toBe(200);
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(api.postMessage).toHaveBeenCalledWith(expect.objectContaining({ text: SLACK_ROUTE_DISABLED_NOTICE.dm }));
+    expect(api.postMessage).toHaveBeenCalledWith(expect.objectContaining({ text: SLACK_AT_CAP_NOTICE }));
   });
 
   // codex P1-3: the Slack routes kill switch alone turns v2 off, exactly like studio_v2_messaging off.

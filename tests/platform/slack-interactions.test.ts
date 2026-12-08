@@ -77,7 +77,7 @@ async function postPrompt(approvalId = prompt.approvalId): Promise<string> {
   return calls.at(-1)![0].blocks[1].elements[0].action_id as string;
 }
 /** A second platform process on the same database: what runs after a restart, or beside a busy instance. */
-function worker(extra: { relayCapacity?: number } = {}) {
+function worker(extra: { relayCapacity?: number; gate?: ReturnType<typeof createMessagingFeatureGate> } = {}) {
   return createSlackInteractionRoutes({ config, repository: repo, api, resolveActor: async () => null, now: () => clock,
     resolveDestination: async () => ({ ownerId: "user_employee", runtimeId: "runtime_1" }), requireOrgAdmin: async () => false, isCurrentMember: async () => true,
     authorizeChannelBinding: async () => true, authenticateRuntime: async () => ({ ownerId: "user_employee" }), authorizeReply: async () => true, dispatch: vi.fn(),
@@ -214,6 +214,19 @@ describe("Requester-only approvals (R-S5, R-X3)", () => {
     await click("U123", actionId);
     await vi.waitFor(() => expect(api.postEphemeral).toHaveBeenCalledWith(expect.objectContaining({ userId: "U123", text: SLACK_PROMPT_COPY.denied })));
     expect(relay).not.toHaveBeenCalled();
+  });
+
+  it("leaves an expired decision queued when the Slack child flag is off", async () => {
+    const actionId = await postPrompt();
+    const paused = worker({ relayCapacity: 0 });
+    await click("U123", actionId, paused);
+    clock = new Date(clock.getTime() + 31_000);
+    const disabled = worker({ gate: createMessagingFeatureGate({ env: { MATRIX_FLAGS: "all,-messaging_slack_routes" } }) });
+    relay.mockResolvedValue("applied");
+    await disabled.recoverInteractions();
+    expect(relay).not.toHaveBeenCalled();
+    expect(await prompts()).toEqual([{ approval_id: "approval_1", state: "deciding", decision: "approve" }]);
+    await Promise.all([paused.shutdown(), disabled.shutdown()]);
   });
 
   // Codex P1-4. Fault: a decision acknowledged with 200 and then lost when the process restarts.

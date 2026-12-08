@@ -161,14 +161,19 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
   });
 
   type ActiveInstallation = NonNullable<Awaited<ReturnType<SlackRepository["getInstallation"]>>>;
+  type RouteAuthorization = { actorId: string; scopeId: string | null };
+  type RouteOutcome = { status: "route"; authority: RouteAuthorization }
+    | { status: "held" | "disabled_route" | "at_cap" | "connect_off" | "unavailable" };
+
   /** Linked-sender admission: membership, binding, destination pinning, then the home RPC. */
   async function admit(activeInstallation: ActiveInstallation, inbound: SlackInboundEvent, key: { appId: string; teamId: string; eventId: string },
-    leaseToken: string, signal: AbortSignal): Promise<"admitted" | "unavailable"> {
+    leaseToken: string, signal: AbortSignal, authority?: RouteAuthorization): Promise<"admitted" | "unavailable"> {
     const { appId, teamId } = key;
     const link = await options.repository.getLink(appId, teamId, inbound.userId);
     if (!link || link.organizationId !== activeInstallation.organizationId || !await options.isCurrentMember({ actorId: link.actorId, organizationId: activeInstallation.organizationId })) return "unavailable";
     const binding = inbound.kind === "mention" ? await options.repository.getChannelBinding(appId, teamId, inbound.channelId) : null;
     if (inbound.kind === "mention" && (!binding || !binding.approvedOutput || binding.organizationId !== activeInstallation.organizationId)) return "unavailable";
+    if (authority && (authority.actorId !== link.actorId || authority.scopeId !== (binding?.scopeId ?? null))) return "unavailable";
     signal.throwIfAborted();
     const pinned = await options.repository.getEventDestination(key);
     if (pinned && (!pinned.runtimeId || pinned.actorId !== link.actorId || pinned.organizationId !== activeInstallation.organizationId
@@ -203,7 +208,7 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
   }
 
   /** Spec 2795 R-S1/R-S2. Report whether policy permits admission or disposed of the event. */
-  async function routeV2(activeInstallation: ActiveInstallation, inbound: SlackInboundEvent, signal: AbortSignal, replayed = false): Promise<"route" | "held" | "disabled_route" | "at_cap" | "connect_off"> {
+  async function routeV2(activeInstallation: ActiveInstallation, inbound: SlackInboundEvent, signal: AbortSignal, enabled: boolean, replayed = false): Promise<RouteOutcome> {
     const messaging = options.messaging!;
     // Ids and states only (spec 2795): the subject is the organization, never a Slack id.
     const track = (event: MessagingEvent) => messaging.analytics?.capture(activeInstallation.organizationId, event);
@@ -211,13 +216,14 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     const token = () => decryptSlackToken(activeInstallation.encryptedBotToken, options.config.tokenEncryptionKey, `${appId}:${teamId}`);
     const settings = await messaging.routeSettings.get(appId, teamId);
     const link = await options.repository.getLink(appId, teamId, inbound.userId);
-    const linked = Boolean(link && link.organizationId === activeInstallation.organizationId
-      && await options.isCurrentMember({ actorId: link.actorId, organizationId: activeInstallation.organizationId }));
-    if (!linked) {
+    const useSavedSwitches = enabled || settings.revision > 0;
+    if (!link || link.organizationId !== activeInstallation.organizationId
+      || !await options.isCurrentMember({ actorId: link.actorId, organizationId: activeInstallation.organizationId })) {
       // A replay is already held under its original id and expiry: fail it so that row stays, never hold a second copy.
       if (replayed) throw new Error("Slack replay requester unlinked");
+      if (!enabled) return { status: "unavailable" };
       track({ event: "messaging_slack_route_refused", reason: settings.connectDm ? "unlinked" : "connect_off" });
-      if (!settings.connectDm) return "connect_off";
+      if (!settings.connectDm) return { status: "connect_off" };
       await messaging.replay.hold(inbound);
       // A link may have completed while this message was being held; the periodic replay pass picks it up.
       const sent = await sendNotice(appId, teamId, `connect:${inbound.userId}`, async () => {
@@ -229,30 +235,40 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
           text: `${SLACK_CONNECT_DM_TEXT} ${url.toString()}`, signal });
       });
       if (sent) track({ event: "messaging_slack_connect_sent" });
-      return "held";
+      return { status: "held" };
     }
     const binding = inbound.kind === "mention" ? await options.repository.getChannelBinding(appId, teamId, inbound.channelId) : null;
     // R-S10: an admin-disabled channel never runs, even with a project binding.
     const channelRoute = inbound.kind === "mention" ? await messaging.routeSettings.channelRoute(appId, teamId, inbound.channelId) : null;
+    const blockedChannel = channelRoute?.route === "disabled" || channelRoute?.route === "org_agent";
     const route: SlackRoute = inbound.kind === "direct_message" ? "dm"
-      : channelRoute?.route !== "disabled" && binding?.approvedOutput && binding.organizationId === activeInstallation.organizationId ? "bound" : "unbound";
-    // Routes 3 and 4 have no runtime yet (B4/B5): they answer with the fixed notice even when switched on.
-    if (route === "dm" && settings.routes.dm) { track({ event: "messaging_slack_route_admitted", route: "dm" }); return "route"; }
-    if (route === "bound" && settings.routes.bound) {
-      // R-S11: routes 2-4 bill the computer owner, attributed to the requester, under a monthly cap.
+      : !blockedChannel && binding?.approvedOutput && binding.organizationId === activeInstallation.organizationId ? "bound" : "unbound";
+    const authority = { actorId: link.actorId, scopeId: binding?.scopeId ?? null };
+    // Without saved workspace switches, retain the two legacy routes. Channel denials and
+    // spend settings are independently configurable and still apply with the child flag off.
+    if (route === "dm" && (!useSavedSwitches || settings.routes.dm)) {
+      track({ event: "messaging_slack_route_admitted", route: "dm" });
+      return { status: "route", authority };
+    }
+    if (route === "bound" && (!useSavedSwitches || settings.routes.bound)) {
+      const orgId = activeInstallation.organizationId;
       const reserved = messaging.spend
-        ? await messaging.spend.reserve({ appId, teamId, eventId: inbound.eventId, orgId: activeInstallation.organizationId, actorId: link!.actorId })
+        ? await messaging.spend.reserve({ appId, teamId, eventId: inbound.eventId, orgId, actorId: link.actorId }, { onlyWithSavedControls: !useSavedSwitches })
         : { status: "reserved" as const };
-      if (reserved.status === "reserved") { track({ event: "messaging_slack_route_admitted", route: "bound" }); return "route"; }
+      if (reserved.status !== "at_cap") {
+        track({ event: "messaging_slack_route_admitted", route: "bound" });
+        return { status: "route", authority };
+      }
       track({ event: "messaging_slack_at_cap" });
       await sendNotice(appId, teamId, `cap:${inbound.userId}`, () => options.api.postMessage({ token: token(), channelId: inbound.userId, text: SLACK_AT_CAP_NOTICE, signal }));
-      return "at_cap";
+      return { status: "at_cap" };
     }
+    if (!useSavedSwitches && !blockedChannel) return { status: "unavailable" };
     // Only a request that is actually refused counts as a disabled-route refusal.
     track({ event: "messaging_slack_route_refused", reason: "disabled_route" });
     await sendNotice(appId, teamId, `route:${route}:${inbound.channelId}`, () => options.api.postMessage({ token: token(), channelId: inbound.channelId,
       text: SLACK_ROUTE_DISABLED_NOTICE[route], ...(inbound.kind === "mention" ? { threadTs: inbound.threadTs ?? inbound.ts } : {}), signal }));
-    return "disabled_route";
+    return { status: "disabled_route" };
   }
 
   /** R-S2: replay a newly linked person's held messages once, each under its own receipt. */
@@ -273,8 +289,9 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
         if (claim.outcome !== "claimed") continue;
         try {
           const outcome = await deadline(async (signal) => {
-            const route = await routeV2(installation, replayed, signal, true);
-            return route === "route" ? admit(installation, replayed, key, claim.leaseToken, signal) : route;
+            if (!await messaging.gate.isEnabled(SLACK_ROUTES_FLAG, installation.organizationId)) return "unavailable";
+            const route = await routeV2(installation, replayed, signal, true, true);
+            return route.status === "route" ? admit(installation, replayed, key, claim.leaseToken, signal, route.authority) : route.status;
           });
           // Terminal refusals already recorded their denial notice or spend decision.
           const terminal = outcome === "disabled_route" || outcome === "at_cap";
@@ -376,9 +393,13 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
             channelId: inbound.channelId, text: `Connect your Matrix account privately: ${url.toString()}`, signal });
           return;
         }
-        // The Slack routes kill switch off (or any parent off) is the pre-v2 dispatch below.
-        if (options.messaging && await options.messaging.gate.isEnabled(SLACK_ROUTES_FLAG, activeInstallation.organizationId)
-          && await routeV2(activeInstallation, inbound, signal) !== "route") return;
+        if (options.messaging) {
+          const enabled = await options.messaging.gate.isEnabled(SLACK_ROUTES_FLAG, activeInstallation.organizationId);
+          const route = await routeV2(activeInstallation, inbound, signal, enabled);
+          if (route.status !== "route") return;
+          await admit(activeInstallation, inbound, key, claim.leaseToken, signal, route.authority);
+          return;
+        }
         await admit(activeInstallation, inbound, key, claim.leaseToken, signal);
       })();
       await options.repository.settleEvent(key, claim.leaseToken, true);
