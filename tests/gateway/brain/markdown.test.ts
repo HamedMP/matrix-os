@@ -10,13 +10,14 @@ describe("Brain Markdown facts", () => {
     ].join("\n"));
     expect(note.title).toBe("Launch plan");
     expect(note.aliases).toEqual(["Go live", "launch plan"]);
-    expect(note.links).toEqual(["sara kim", "pricing"]);
+    expect(note.links).toEqual(["people/sara kim", "pricing"]);
     expect(note.tags.sort()).toEqual(["q4", "work"]);
   });
 
   it("falls back to the file name for the title", () => {
     expect(parseNote("Inbox/Idea.md", "no heading").title).toBe("Idea");
-    expect(normalizeTarget("Folder/Note.md|alias")).toBe("note");
+    expect(normalizeTarget("Folder/Note.md|alias")).toBe("folder/note");
+    expect(normalizeTarget("Note.md|alias")).toBe("note");
   });
 
   it("finds only unlinked, whole-word mentions and links them all in one pass", () => {

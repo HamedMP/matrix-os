@@ -5,7 +5,7 @@ import {
 } from "@matrix-os/contracts/brain";
 import type { BrainDatabase } from "./database.js";
 import { BrainError } from "./errors.js";
-import { noteNameFromPath } from "./indexer/markdown.js";
+import { linkTargetsFor } from "./indexer/markdown.js";
 import type { VaultIndex } from "./indexer/vault-index.js";
 
 const MAX_ITEMS = 50_000;
@@ -28,8 +28,8 @@ export interface GraphQuery {
 }
 
 /**
- * The note graph from the index: nodes are live notes, edges are resolved `[[links]]` (by file name
- * or title). Capped at 2,000 nodes and 8,000 edges, best-connected first, with an honest hidden count.
+ * The note graph from the index: nodes are live notes, edges are resolved `[[links]]` (by path when
+ * qualified, else by file name or title). Capped at 2,000 nodes and 8,000 edges, best-connected first, with an honest hidden count.
  */
 export class BrainGraphService {
   constructor(private readonly db: Kysely<BrainDatabase>, private readonly index: VaultIndex, private readonly maxExpandedEdges = MAX_EXPANDED_EDGES) {}
@@ -47,17 +47,16 @@ export class BrainGraphService {
     const linksTruncated = links.length > MAX_LINK_ROWS;
     if (linksTruncated) links.length = MAX_LINK_ROWS;
 
-    // A link resolves to every note with that file name or title, the same rule backlinks use, so two
-    // notes sharing a name both show the link (neither looks orphaned).
+    // The shared resolver (`linkTargetsFor`), the same rule backlinks use: a qualified link names one
+    // path; a bare link resolves to every note with that file name or title, so two notes sharing a
+    // name both show the link (neither looks orphaned).
     const byName = new Map<string, string[]>();
-    const addName = (name: string, id: string) => {
-      const ids = byName.get(name);
-      if (!ids) byName.set(name, [id]);
-      else if (!ids.includes(id)) ids.push(id);
-    };
     for (const item of items) {
-      addName(noteNameFromPath(item.path!).toLowerCase(), item.id);
-      addName(item.title.toLowerCase(), item.id);
+      for (const target of linkTargetsFor(item.path!, item.title)) {
+        const ids = byName.get(target);
+        if (!ids) byName.set(target, [item.id]);
+        else ids.push(item.id);
+      }
     }
     const adjacency = new Map<string, Set<string>>();
     const edgeKeys = new Set<string>();
