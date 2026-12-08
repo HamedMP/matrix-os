@@ -148,7 +148,13 @@ export class MemoryRepository {
       if ((await this.settingsWithin(tx, owner)).paused) throw new MemoryNotStoredError("paused");
       const suppressed = await sql`SELECT 1 FROM memory_suppressions WHERE ${this.where(owner)} AND content_hash = ${hash}`.execute(tx);
       if (suppressed.rows.length) throw new MemoryNotStoredError("suppressed");
-      if (value.pinned) await this.assertPinnedRoom(tx, owner);
+      if (value.pinned) {
+        // A retried pinned remember of a stored text returns it rather than failing on the pin cap.
+        const stored = await sql<MemoryRow>`SELECT ${COLUMNS} FROM memory_items
+          WHERE ${this.where(owner)} AND content_hash = ${hash} AND state <> 'forgotten'`.execute(tx);
+        if (stored.rows[0]) return { item: toItem(stored.rows[0]), created: false };
+        await this.assertPinnedRoom(tx, owner);
+      }
       const inserted = await sql<MemoryRow>`INSERT INTO memory_items
           (id, owner_type, owner_id, kind, content, content_hash, scope, scope_ref, source, state, pinned)
         VALUES (${`umem_${randomUUID().replaceAll("-", "")}`}, ${owner.type}, ${owner.ownerId}, ${value.kind}, ${value.content}, ${hash},
@@ -214,6 +220,8 @@ export class MemoryRepository {
     const id = MemoryIdSchema.parse(idInput);
     const request = MemoryForgetSchema.parse(input);
     return this.db.transaction().execute(async (tx) => {
+      // Same owner lock as remember: a suppressing Forget and a concurrent remember of the same text serialize.
+      await this.lockOwner(tx, owner);
       const claim = await sql`INSERT INTO memory_forget_requests (owner_type, owner_id, client_request_id, memory_id)
         VALUES (${owner.type}, ${owner.ownerId}, ${request.clientRequestId}, ${id}) ON CONFLICT DO NOTHING RETURNING memory_id`.execute(tx);
       if (!claim.rows.length) {
