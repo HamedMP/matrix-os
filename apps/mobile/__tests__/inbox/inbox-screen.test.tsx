@@ -43,11 +43,29 @@ describe("Inbox (M4.1, M4.3)", () => {
     }));
     await act(async () => undefined);
     expect(screen.getByText("3 need you · across 2 computers")).toBeTruthy();
-    expect(screen.getByText("Needs you · 3")).toBeTruthy();
+    // M4.1: the segment and the section header both read "Needs you · 3".
+    expect(screen.getAllByText("Needs you · 3")).toHaveLength(2);
+    expect(screen.getByText("Oldest first")).toBeTruthy();
     const actions = screen.getAllByRole("button").filter((b) => String(b.props.testID ?? "").endsWith("-action")).map((b) => b.props.accessibilityLabel ?? b.props.testID);
     expect(actions).toHaveLength(3);
     fireEvent.press(screen.getByTestId("inbox-row-a:primary/Approve 3 file changes-action"));
     expect(mockPush).toHaveBeenCalledWith("/inbox-item/a%3Aprimary/Approve%203%20file%20changes");
+  });
+
+  it("switches between Needs you, Activity and Done like M4.1 (Figma 3219:4018)", async () => {
+    renderInbox(inbox({
+      "a:primary": { kind: "ok", asOf: NOW, items: [item("Approve 3 file changes"), item("e2e finished", { kind: "info", state: "done", createdAt: NOW - 60_000 })] },
+      "a:mac": { kind: "ok", asOf: NOW, items: [] },
+    }));
+    await act(async () => undefined);
+    const segments = screen.getAllByRole("radio").map((radio) => radio.props.accessibilityLabel);
+    expect(segments).toEqual(["Needs you · 1", "Activity", "Done"]);
+    expect(screen.getByText("Earlier today")).toBeTruthy();
+    fireEvent.press(screen.getByRole("radio", { name: "Done" }));
+    expect(screen.queryByText("Approve 3 file changes")).toBeNull();
+    expect(screen.getByText("e2e finished")).toBeTruthy();
+    fireEvent.press(screen.getByRole("radio", { name: "Activity" }));
+    expect(screen.getByText("Approve 3 file changes")).toBeTruthy();
   });
 
   it("says All caught up only when every computer answered", async () => {

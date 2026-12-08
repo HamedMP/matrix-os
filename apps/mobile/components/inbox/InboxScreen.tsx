@@ -7,10 +7,10 @@ import { MBanner } from "@/components/m/Banner";
 import { MEmptyState } from "@/components/m/EmptyState";
 import { MInboxRow } from "@/components/m/InboxRow";
 import { MNavBar } from "@/components/m/NavBar";
-import { Chip } from "@/components/ui";
+import { MSegmentedControl } from "@/components/m/SegmentedControl";
 import { withRefreshTap } from "@/lib/haptics";
 import { elsewhereMessage, optionLabel, type DecisionView } from "@/lib/inbox/decide";
-import { ageLabel, inboxEmptyMessage, needsYouCount, primaryAction, type MergedInboxItem } from "@/lib/inbox/model";
+import { ageLabel, inboxEmptyMessage, inboxSegmentSections, needsYouCount, primaryAction, type InboxSegment, type MergedInboxItem } from "@/lib/inbox/model";
 import type { InboxState } from "@/lib/inbox/use-inbox";
 import { mTokens } from "@/lib/m-tokens";
 import { inboxItemHref } from "@/lib/inbox/routes";
@@ -42,7 +42,7 @@ export interface InboxScreenProps {
   viewOf: (item: MergedInboxItem) => DecisionView | undefined;
 }
 
-type Segment = "needs_you" | "earlier";
+type Segment = InboxSegment;
 
 function inboxSubtitle(count: number, computers: number): string {
   return `${count} need${count === 1 ? "s" : ""} you · across ${computers} ${computers === 1 ? "computer" : "computers"}`;
@@ -61,8 +61,16 @@ function InboxHeader({ subtitle, count, segment, onSegment, blockedRow, onOpenNo
     <View>
       <MNavBar title="Inbox" subtitle={subtitle} />
       <View style={styles.segments}>
-        <Chip testID="inbox-segment-needs-you" label={count > 0 ? `Needs you · ${count}` : "Needs you"} selected={segment === "needs_you"} onPress={() => onSegment("needs_you")} />
-        <Chip testID="inbox-segment-earlier" label="Earlier" selected={segment === "earlier"} onPress={() => onSegment("earlier")} />
+        <MSegmentedControl
+          accessibilityLabel="Inbox view"
+          selected={segment}
+          onSelect={onSegment}
+          options={[
+            { id: "needs_you", label: count > 0 ? `Needs you · ${count}` : "Needs you", testID: "inbox-segment-needs-you" },
+            { id: "activity", label: "Activity", testID: "inbox-segment-activity" },
+            { id: "done", label: "Done", testID: "inbox-segment-done" },
+          ]}
+        />
       </View>
       {blockedRow ? (
         <View style={styles.inset}>
@@ -79,8 +87,8 @@ function InboxHeader({ subtitle, count, segment, onSegment, blockedRow, onOpenNo
 }
 
 /** Caught up only when every computer answered; otherwise what could not be checked, with Retry (M4.3). */
-function InboxListEmpty({ empty, onRetry }: { empty: { title: string; detail: string; caughtUp: boolean } | null; onRetry: () => void }) {
-  if (!empty) return <Text style={styles.note}>Nothing earlier today.</Text>;
+function InboxListEmpty({ empty, segment, onRetry }: { empty: { title: string; detail: string; caughtUp: boolean } | null; segment: Segment; onRetry: () => void }) {
+  if (!empty) return <Text style={styles.note}>{segment === "done" ? "Nothing finished yet." : "No activity yet."}</Text>;
   return (
     <MEmptyState
       testID={empty.caughtUp ? "inbox-caught-up" : "inbox-cant-confirm"}
@@ -103,7 +111,7 @@ export function InboxScreen({ inbox, computerCount, viewOf, blockedRow, onOpenNo
   const empty = inbox.inventoryFailed
     ? { title: "Couldn't load your computers", detail: "Try again to check their inboxes.", caughtUp: false }
     : inboxEmptyMessage(merged);
-  const data = segment === "needs_you" ? merged.needsYou : merged.earlier;
+  const sections = inboxSegmentSections(merged, segment, now).map((section) => ({ ...section, key: section.title, data: section.items }));
 
   const open = (item: MergedInboxItem) => {
     if (item.approval) router.push(inboxItemHref(item.computerId, item.id) as never);
@@ -127,9 +135,15 @@ export function InboxScreen({ inbox, computerCount, viewOf, blockedRow, onOpenNo
     <View style={styles.screen}>
       <SectionList
         testID="inbox-list"
-        sections={data.length > 0 ? [{ key: segment, data }] : []}
+        sections={sections}
         keyExtractor={(item) => `${item.computerId}/${item.id}`}
         ListHeaderComponent={header}
+        renderSectionHeader={({ section }) => (
+          <View style={styles.sectionHeader}>
+            <Text accessibilityRole="header" style={styles.sectionTitle}>{section.title}</Text>
+            {section.trailing ? <Text style={styles.sectionTrailing}>{section.trailing}</Text> : null}
+          </View>
+        )}
         stickySectionHeadersEnabled={false}
         initialNumToRender={12}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={withRefreshTap(() => {
@@ -137,7 +151,7 @@ export function InboxScreen({ inbox, computerCount, viewOf, blockedRow, onOpenNo
           void inbox.refresh().finally(() => setRefreshing(false));
         })} />}
         ListEmptyComponent={inbox.loading ? undefined : (
-          <InboxListEmpty empty={(segment === "needs_you" || inbox.inventoryFailed) ? empty : null} onRetry={() => void inbox.refresh()} />
+          <InboxListEmpty empty={(segment === "needs_you" || inbox.inventoryFailed) ? empty : null} segment={segment} onRetry={() => void inbox.refresh()} />
         )}
         renderItem={({ item }) => {
           const view = viewOf(item);
@@ -163,7 +177,10 @@ export function InboxScreen({ inbox, computerCount, viewOf, blockedRow, onOpenNo
 
 const styles = StyleSheet.create((theme) => ({
   screen: { flex: 1, backgroundColor: theme.v2.colors.background },
-  segments: { flexDirection: "row", gap: theme.v2.space[8], paddingHorizontal: mTokens.margin, paddingBottom: theme.v2.space[8] },
+  segments: { paddingHorizontal: mTokens.margin, paddingBottom: theme.v2.space[8] },
+  sectionHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: mTokens.margin, paddingTop: theme.v2.space[12], paddingBottom: theme.v2.space[4] },
+  sectionTitle: { ...theme.v2.text.footnoteMedium, color: theme.v2.colors.textSubtle },
+  sectionTrailing: { ...theme.v2.text.footnoteMedium, color: theme.v2.colors.textDefault },
   inset: { paddingHorizontal: mTokens.margin, paddingVertical: theme.v2.space[4] },
   note: { ...theme.v2.text.label, color: theme.v2.colors.textSubtle, paddingHorizontal: mTokens.margin, paddingVertical: theme.v2.space[16] },
 }));

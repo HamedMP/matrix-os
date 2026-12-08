@@ -1,9 +1,9 @@
-import { Alert, Platform, Text, useWindowDimensions, View } from "react-native";
+import { Alert, Platform, useWindowDimensions, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { SettingsCard, SettingsLinkRow, SettingsSectionTitle, StudioSettingsScreen } from "@/components/studio-settings/SettingsChrome";
-import { PressableScale } from "@/components/ui";
+import { MSegmentedControl } from "@/components/m/SegmentedControl";
 import { useMobileClient } from "@/lib/client";
 import type { ThemeChoice } from "@/lib/settings-client";
 import { settingsQueryKeys, THEME_LABELS, useAppearanceSettings, useSettingsOwner } from "@/lib/studio/settings-queries";
@@ -49,24 +49,12 @@ export default function AppearanceSettingsScreen() {
     <StudioSettingsScreen backLabel="Settings" title="Appearance">
       <View style={styles.section}>
         <SettingsSectionTitle>Theme</SettingsSectionTitle>
-        <View accessibilityRole="radiogroup" style={styles.segments}>
-          {THEMES.map((theme) => {
-            const selected = current === theme;
-            return (
-              <PressableScale
-                key={theme}
-                accessibilityRole="radio"
-                accessibilityLabel={THEME_LABELS[theme]}
-                accessibilityState={{ selected, disabled: setTheme.isPending }}
-                disabled={setTheme.isPending || current === undefined}
-                onPress={() => { if (!selected) setTheme.mutate(theme); }}
-                style={[styles.segment, selected && styles.segmentSelected]}
-              >
-                <Text style={[styles.segmentLabel, selected && styles.segmentLabelSelected]}>{THEME_LABELS[theme]}</Text>
-              </PressableScale>
-            );
-          })}
-        </View>
+        <MSegmentedControl
+          options={THEMES.map((theme) => ({ id: theme, label: THEME_LABELS[theme] }))}
+          selected={current}
+          disabled={setTheme.isPending || current === undefined}
+          onSelect={(theme) => setTheme.mutate(theme)}
+        />
       </View>
       <View style={styles.section}>
         <SettingsSectionTitle>Motion and text</SettingsSectionTitle>
@@ -89,20 +77,4 @@ export default function AppearanceSettingsScreen() {
 
 const styles = StyleSheet.create((theme) => ({
   section: { gap: theme.v2.space[12] },
-  segments: {
-    flexDirection: "row",
-    padding: theme.v2.space[2],
-    borderRadius: theme.v2.radius.control,
-    backgroundColor: theme.v2.colors.card,
-  },
-  segment: {
-    flex: 1,
-    minHeight: 36,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: theme.v2.radius.badge,
-  },
-  segmentSelected: { backgroundColor: theme.v2.colors.background },
-  segmentLabel: { ...theme.v2.text.label, color: theme.v2.colors.textSubtle },
-  segmentLabelSelected: { ...theme.v2.text.labelMedium, color: theme.v2.colors.textDefault },
 }));
