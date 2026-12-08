@@ -293,6 +293,7 @@ describe.skipIf(!process.env.MATRIX_TEST_POSTGRES_URL)("team groups and invites 
     await Promise.all(Array.from({ length: 8 }, (_, index) => join.requestNew(code, `asker${index}@race.test`)));
     const rows = await db.selectFrom("organization_access_requests").select("request_id").where("kind", "=", "new_invite").execute();
     expect(rows).toHaveLength(3);
+  });
 
   it("access requests: concurrent duplicates collapse to one, and approve vs deny has one winner", async () => {
     await bootstrapPlatformCollaborationDatabase(db as never);
@@ -315,6 +316,5 @@ describe.skipIf(!process.env.MATRIX_TEST_POSTGRES_URL)("team groups and invites 
     const row = await db.selectFrom("organization_access_requests").select(["state", "revision"]).where("request_id", "=", request.requestId).executeTakeFirstOrThrow();
     expect(["approved", "denied"]).toContain(row.state);
     expect(row.revision).toBe(request.revision + 1);
-});
   });
 });
