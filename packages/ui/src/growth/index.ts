@@ -11,5 +11,6 @@ export { FirstAgentCard, type FirstAgentCardProps } from "./FirstAgentCard.js";
 export { CreditNotices, type CreditNoticesProps } from "./CreditNotices.js";
 export { deriveCreditBanner, describeReset, formatUsd, isDailyLimitReached, lowCreditThreshold } from "./credit.js";
 export { RunShareDialog, type RunShareDialogProps } from "./RunShareDialog.js";
-export { ReferralRow, attachReferralFromFirstTouch, type ReferralRowProps } from "./ReferralRow.js";
+export { ReferralRow, type ReferralRowProps } from "./ReferralRow.js";
+export { attachReferralFromFirstTouch } from "./referral-attach.js";
 export { useGrowthEnabled } from "./use-growth-enabled.js";

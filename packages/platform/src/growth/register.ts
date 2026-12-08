@@ -1,7 +1,7 @@
 import type { Context, Hono } from 'hono';
 import type { MatrixTelemetryEvent } from '@matrix-os/observability/events';
 import type { PlatformDB } from '../db.js';
-import type { ServerFeatureFlags } from '../feature-flags/server-flags.js';
+import { PLATFORM_FEATURE_FLAGS, type ServerFeatureFlags } from '../feature-flags/server-flags.js';
 import { createClerkVerifiedEmailReader } from './clerk-email.js';
 import { loadGrowthConfig } from './config.js';
 import { createGrowthGates } from './flags.js';
@@ -98,11 +98,17 @@ export function registerGrowthRoutes(app: Hono<any>, deps: RegisterGrowthDeps): 
   }
   // The saved free AI policy applies only while its switch is on (checked live on every use).
   setFreeAiPolicyGate(() => gates.enabled('starterCampaigns', 'matrix-platform'));
-  void gates.enabled('starterCampaigns', 'matrix-platform').then(async (on) => {
-    if (on) await seedFigmaFreeAiPolicy(deps.db, new Date());
-  }).catch((error: unknown) => {
-    log(`[growth] campaign seed failed: ${error instanceof Error ? error.name : 'unknown'}`);
-  });
+  // Idempotent setup now and whenever the switch's definitions change (including
+  // their first load), so enabling growth-starter-campaigns later still sets up the policy.
+  const seedIfOn = () => {
+    void gates.enabled('starterCampaigns', 'matrix-platform').then(async (on) => {
+      if (on) await seedFigmaFreeAiPolicy(deps.db, new Date());
+    }).catch((error: unknown) => {
+      log(`[growth] campaign seed failed: ${error instanceof Error ? error.name : 'unknown'}`);
+    });
+  };
+  seedIfOn();
+  deps.flags?.onFlagChange(PLATFORM_FEATURE_FLAGS.growthStarterCampaigns, seedIfOn);
   app.route('/', createClaimRoutes({
     db: deps.db, gates, resolveUserId: deps.resolveUserId,
     ...(telemetry ? { telemetry } : {}),

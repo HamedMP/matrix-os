@@ -62,6 +62,18 @@ describe('gateway growth routes', () => {
     expect((await hono.request('/api/growth/celebration')).status).toBe(200);
   });
 
+  it('answers 503, not 404, when growth is on but its database is missing or bootstrap fails', async () => {
+    const missing = new Hono();
+    growth = await registerGrowth({ app: missing, db: null, env: { MATRIX_FLAGS: 'all' }, platform, log: () => {} });
+    expect((await missing.request('/api/growth/milestones')).status).toBe(503);
+    const broken = new Hono();
+    const failing = { schema: { createTable: () => { throw new Error('db down'); } } } as never;
+    growth = await registerGrowth({ app: broken, db: failing, env: { MATRIX_FLAGS: 'all' }, platform, log: () => {} });
+    const response = await broken.request('/api/growth/celebration');
+    expect(response.status).toBe(503);
+    expect(JSON.stringify(await response.json())).not.toContain('db down');
+  });
+
   it('falls back to MATRIX_FLAGS only when no port is provided', async () => {
     const hono = new Hono();
     growth = await registerGrowth({ app: hono, db, env: { MATRIX_FLAGS: 'studio_v2' }, platform, log: () => {}, featureGate: () => null });

@@ -34,7 +34,7 @@ const styles = {
   remove: { marginLeft: "auto", background: "none", border: "none", cursor: "pointer", color: "inherit", opacity: 0.6, font: "inherit" },
   row: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginTop: 14, fontSize: "0.8125rem" },
   link: { fontFamily: "var(--matrix-font-mono, monospace)", fontSize: "0.8125rem", wordBreak: "break-all" },
-  error: { margin: "8px 0 0", fontSize: "0.8125rem", color: "var(--matrix-destructive, #b42318)" },
+  error: { margin: "8px 0 0", fontSize: "0.8125rem", color: "var(--matrix-destructive)" },
 } satisfies Record<string, CSSProperties>;
 
 /** Stable keys for a fixed preview: the text plus its occurrence number among equal steps. */

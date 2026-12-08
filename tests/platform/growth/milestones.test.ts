@@ -77,6 +77,8 @@ describe('milestone runtime route', () => {
     const retry = await (await post('ava', token('ava', 'm-ava'))).json();
     expect(first).toEqual({ milestone: 'agent_task_completed', firstTime: true, activated: true, count: 1 });
     expect(retry).toEqual(first);
+    // The replay is not counted again in analytics either.
+    expect(capture.mock.calls.filter(([event]) => event === 'matrix_activated')).toHaveLength(1);
     expect((await listOwnerMilestones(db, OWNER)).find((row) => row.milestone === 'agent_task_completed')?.count).toBe(1);
   });
 

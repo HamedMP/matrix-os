@@ -121,6 +121,17 @@ describe('waitlist holds', () => {
     expect(await listActiveEntries(db, 'user_a', T0)).toHaveLength(0);
   });
 
+  it('skips an owner whose account deletion is pending and invites the next one', async () => {
+    const secret = 'growth-deletion-secret-with-32-bytes-min';
+    const { AccountDeletionRepository } = await import('../../../packages/platform/src/account-deletion/repository.js');
+    await join(db, 'user_deleting');
+    await join(db, 'user_next');
+    await new AccountDeletionRepository(db.kysely, { secret, now: () => T0 }).accept({ clerkUserId: 'user_deleting', appleTokens: [] }, false);
+    const result = await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops', env: { ACCOUNT_DELETION_SECRET: secret } });
+    expect(result.kind === 'invited' ? result.holds.map((hold) => hold.clerkUserId) : []).toEqual(['user_next']);
+    expect(await getFreeTierInvite(db, 'user_deleting')).toBeUndefined();
+  });
+
   it('puts an owner who joins again after expiry back at their old place', async () => {
     await join(db, 'user_a');
     await join(db, 'user_b');

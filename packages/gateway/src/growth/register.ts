@@ -46,14 +46,25 @@ export async function registerGrowth(options: RegisterGrowthOptions): Promise<Ga
   const log = options.log ?? ((message: string) => console.warn(message));
   // Without the WS-2 port, an env umbrella that is off keeps today's behaviour: nothing mounted.
   // With the port, routes mount and every request asks the gate (off answers 503).
-  if (!options.db || (!options.featureGate && !growthUmbrellaOn(env))) return { async close() {} };
+  if (!options.featureGate && !growthUmbrellaOn(env)) return { async close() {} };
+  // Growth is (or may be) on but its storage is missing or failed: answer 503, never 404.
+  const mountUnavailable = (): GatewayGrowth => {
+    for (const path of ['/api/growth/*', '/api/agent-runs/*', '/api/run-shares/*']) {
+      options.app.all(path, (c) => c.json(unavailable(), 503));
+    }
+    return { async close() {} };
+  };
+  if (!options.db) {
+    log('[growth] no database; growth routes answer 503');
+    return mountUnavailable();
+  }
   const growthEnabled = createGrowthGate({ env, ...(options.featureGate ? { port: options.featureGate } : {}), log });
   try {
     await bootstrapGrowthMilestones(options.db);
     await bootstrapFirstRun(options.db);
   } catch (error: unknown) {
     log(`[growth] milestone outbox bootstrap failed: ${error instanceof Error ? error.name : 'unknown'}`);
-    return { async close() {} };
+    return mountUnavailable();
   }
   const platform = options.platform ?? loadGrowthPlatformClient(env);
   const milestones = createMilestoneOutbox({ db: options.db, platform, log });

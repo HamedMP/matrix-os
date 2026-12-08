@@ -20,6 +20,9 @@ export interface ClaimHoldCardProps {
   /** Starts the existing free provisioning and hands over to L4.3. */
   onClaimed: (result: HoldClaimResponse) => void;
   onJoinAgain?: () => void;
+  /** "Join again" in flight, and its failure (from the host's join). */
+  joiningAgain?: boolean;
+  joinAgainError?: string | null;
   /** Tests inject a clock. */
   now?: () => number;
 }
@@ -37,11 +40,11 @@ const styles = {
   lead: { margin: 0, fontSize: "0.875rem", lineHeight: 1.45, opacity: 0.8 },
   timer: {
     width: "100%", boxSizing: "border-box", display: "flex", justifyContent: "space-between", alignItems: "center",
-    padding: "10px 12px", borderRadius: "var(--matrix-radius-md)", background: "var(--matrix-muted, #f4f4f5)",
+    padding: "10px 12px", borderRadius: "var(--matrix-radius-md)", background: "var(--matrix-muted)",
     fontSize: "0.8125rem",
   },
   fine: { margin: 0, fontSize: "0.75rem", opacity: 0.6 },
-  error: { margin: 0, fontSize: "0.8125rem", color: "var(--matrix-destructive, #b42318)" },
+  error: { margin: 0, fontSize: "0.8125rem", color: "var(--matrix-destructive)" },
 } satisfies Record<string, CSSProperties>;
 
 function useNow(now: () => number): number {
@@ -61,7 +64,29 @@ function creditCopy(microusd: number | undefined): string {
 
 const defaultNow = () => Date.now();
 
-export function ClaimHoldCard({ client, hold, claim, onClaimed, onJoinAgain, now = defaultNow }: ClaimHoldCardProps) {
+function ExpiredHold({ onJoinAgain, joiningAgain, joinAgainError }: { onJoinAgain: (() => void) | undefined; joiningAgain: boolean; joinAgainError: string | null }) {
+  return (
+    <section style={styles.card} data-testid="growth-claim-card">
+      <RecipeRabbit id="matrix-claim" name="Matrix" category="productivity" size="medium" />
+      <h2 style={styles.title}>This invite has expired</h2>
+      <p style={styles.lead}>Your free computer went to the next person. Join again and you keep your old place in line.</p>
+      {joinAgainError ? <p role="alert" style={styles.error}>{joinAgainError}</p> : null}
+      {onJoinAgain ? <Button onClick={onJoinAgain} disabled={joiningAgain} aria-busy={joiningAgain} style={{ width: "100%" }}>{joiningAgain ? "Joining…" : "Join again"}</Button> : null}
+    </section>
+  );
+}
+
+function ClaimedHold({ onContinue }: { onContinue: () => void }) {
+  return (
+    <section style={styles.card} data-testid="growth-claim-card">
+      <h2 style={styles.title}>You've claimed your free computer</h2>
+      <p style={styles.lead}>We're setting it up now.</p>
+      <Button onClick={onContinue} style={{ width: "100%" }}>Continue setup</Button>
+    </section>
+  );
+}
+
+export function ClaimHoldCard({ client, hold, claim, onClaimed, onJoinAgain, joiningAgain = false, joinAgainError = null, now = defaultNow }: ClaimHoldCardProps) {
   const current = useNow(now);
   const [pending, setPending] = useState(false);
   const [refused, setRefused] = useState<"expired" | "error" | null>(null);
@@ -90,28 +115,9 @@ export function ClaimHoldCard({ client, hold, claim, onClaimed, onJoinAgain, now
     }
   }
 
-  if (expired) {
-    return (
-      <section style={styles.card} data-testid="growth-claim-card">
-        <RecipeRabbit id="matrix-claim" name="Matrix" category="productivity" size="medium" />
-        <h2 style={styles.title}>This invite has expired</h2>
-        <p style={styles.lead}>Your free computer went to the next person. Join again and you keep your old place in line.</p>
-        {onJoinAgain ? <Button onClick={onJoinAgain} style={{ width: "100%" }}>Join again</Button> : null}
-      </section>
-    );
-  }
+  if (expired) return <ExpiredHold onJoinAgain={onJoinAgain} joiningAgain={joiningAgain} joinAgainError={joinAgainError} />;
 
-  if (hold.state === "claimed") {
-    return (
-      <section style={styles.card} data-testid="growth-claim-card">
-        <h2 style={styles.title}>You've claimed your free computer</h2>
-        <p style={styles.lead}>We're setting it up now.</p>
-        <Button onClick={() => onClaimed({ state: "claimed", region: hold.region.id, next: "provision_free" })} style={{ width: "100%" }}>
-          Continue setup
-        </Button>
-      </section>
-    );
-  }
+  if (hold.state === "claimed") return <ClaimedHold onContinue={() => onClaimed({ state: "claimed", region: hold.region.id, next: "provision_free" })} />;
 
   return (
     <section style={styles.card} data-testid="growth-claim-card">
