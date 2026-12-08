@@ -1,6 +1,7 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { FolderTree, Search, type LucideIcon } from "lucide-react";
+import type { ComponentType } from "react";
 import { FilesExplorer, type FilesExplorerProps } from "./FilesExplorer";
 import type { FilesComputer } from "./files-provider";
 import { ProjectSearchPanel } from "./ProjectSearchPanel";
@@ -14,36 +15,51 @@ export function FilesPanelTab({ computer, projectPath, onOpenFile }: {
   return <FilesExplorer variant="panel" computers={[computer]} initialLocation={{ computerId: computer.id, path: projectPath }} onOpenFile={onOpenFile} />;
 }
 
-export interface Ws9RightPanelContext {
-  /** The active project's computer and folder (home-relative). */
-  computer: FilesComputer;
-  projectPath: string;
-  openFile: (computer: FilesComputer, path: string) => void;
-  /** WS-3 `studio.openTab` for a file at a line (F-16 Enter on a match). */
-  openFileAt: (computer: FilesComputer, path: string, line: number) => void;
+// swarm-stub: WS-3 `RightPanelTab` context prop (D22). Same fields WS-3 passes to `component`.
+export interface StudioRightPanelContext {
+  computerId: string | null;
+  /** The active project's folder, home-relative. */
+  projectPath: string | null;
+  openFile: (path: string, options?: { line?: number }) => void;
 }
 
+export interface Ws9RightPanelDeps {
+  /** The Files provider of a Studio computer id (WS-3 `clientFor(computerId)`), or null. */
+  computerFor: (computerId: string) => FilesComputer | null;
+}
+
+/** WS-3 `RightPanelTab` shape: `{ id, label, icon, component({ context }), order?, flag? }`. */
 export interface Ws9RightPanelTab {
   id: "files" | "search";
   label: string;
-  render: (context: Ws9RightPanelContext) => ReactNode;
+  icon: LucideIcon;
+  component: ComponentType<{ context: StudioRightPanelContext }>;
+  order?: number;
+  flag?: string;
 }
 
-// swarm-stub: `registerRightPanelTab` from WS-3 (packages/ui/src/studio/registries). Each host adds
-// one line: `for (const tab of WS9_RIGHT_PANEL_TABS) registerRightPanelTab(tab)` once WS-3 lands.
-export const WS9_RIGHT_PANEL_TABS: readonly Ws9RightPanelTab[] = [
-  {
-    id: "files",
-    label: "Files",
-    render: (context) => (
-      <FilesPanelTab computer={context.computer} projectPath={context.projectPath} onOpenFile={(computer, path) => context.openFile(computer, path)} />
-    ),
-  },
-  {
-    id: "search",
-    label: "Search",
-    render: (context) => (
-      <ProjectSearchPanel computer={context.computer} root={context.projectPath} onOpenAt={(path, line) => context.openFileAt(context.computer, path, line)} />
-    ),
-  },
-];
+function NothingFocused({ what }: { what: string }) {
+  return <p role="status" className="p-4 text-[12px] opacity-60">Open a project to see its {what}.</p>;
+}
+
+/**
+ * F-15 / F-16: the Files and Search tabs for WS-3's right panel. Each host
+ * registers them with one line:
+ * `for (const tab of createWs9RightPanelTabs({ computerFor })) registerRightPanelTab(tab)`.
+ */
+export function createWs9RightPanelTabs(deps: Ws9RightPanelDeps): readonly Ws9RightPanelTab[] {
+  function FilesTab({ context }: { context: StudioRightPanelContext }) {
+    const computer = context.computerId ? deps.computerFor(context.computerId) : null;
+    if (!computer || context.projectPath === null) return <NothingFocused what="files" />;
+    return <FilesPanelTab computer={computer} projectPath={context.projectPath} onOpenFile={(_target, path) => context.openFile(path)} />;
+  }
+  function SearchTab({ context }: { context: StudioRightPanelContext }) {
+    const computer = context.computerId ? deps.computerFor(context.computerId) : null;
+    if (!computer || context.projectPath === null) return <NothingFocused what="search" />;
+    return <ProjectSearchPanel computer={computer} root={context.projectPath} onOpenAt={(path, line) => context.openFile(path, { line })} />;
+  }
+  return [
+    { id: "files", label: "Files", icon: FolderTree, component: FilesTab, order: 20, flag: "studio_v2_ws9" },
+    { id: "search", label: "Search", icon: Search, component: SearchTab, order: 30, flag: "studio_v2_ws9" },
+  ];
+}

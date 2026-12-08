@@ -487,6 +487,25 @@ describe("createWebContentsView", () => {
     expect(electronMock.shell.openExternal).not.toHaveBeenCalled();
   });
 
+  it("keeps any http(s) navigation inside a routed tab, and still refuses file:", () => {
+    createWebContentsView({
+      window: { contentView: { addChildView: vi.fn(), removeChildView: vi.fn() } } as never,
+      partition: "persist:computer-build",
+      allowedOrigins: ["http://localhost:5173"],
+      allowPublicNavigation: true,
+      routedNavigation: true,
+      onState: vi.fn(),
+    });
+    const navigate = electronMock.handlers.get("will-navigate");
+    const preventLocal = vi.fn();
+    navigate?.({ preventDefault: preventLocal }, "http://10.0.0.5:3000/admin");
+    expect(preventLocal).not.toHaveBeenCalled();
+    const preventFile = vi.fn();
+    navigate?.({ preventDefault: preventFile }, "file:///etc/passwd");
+    expect(preventFile).toHaveBeenCalledOnce();
+    expect(electronMock.webContents.loadURL).not.toHaveBeenCalledWith("file:///etc/passwd");
+  });
+
   it("opens HTTPS links requested by the hosted Shell in the system browser", () => {
     createWebContentsView({
       window: {

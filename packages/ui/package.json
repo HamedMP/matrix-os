@@ -91,6 +91,7 @@
     "./settings.css": "./src/settings/settings.css",
     "./files-explorer": "./src/files/index.ts",
     "./brain-studio": "./src/brain/studio-registration.ts",
+    "./files/right-panel-tabs": "./src/files/right-panel-tabs.tsx",
     "./browser-app": "./src/browser-app/index.ts"
   },
   "dependencies": {
