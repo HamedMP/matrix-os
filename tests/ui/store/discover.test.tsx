@@ -2,7 +2,7 @@
 import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Hono } from "hono";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import catalogJson from "../../../home/system/app-gallery.json" with { type: "json" };
 import { AppGalleryCatalogSchema, type GalleryAppListing } from "../../../packages/contracts/src/app-gallery.js";
 import type { StoreCatalogPage } from "../../../packages/contracts/src/store/index.js";
@@ -158,6 +158,43 @@ describe("StoreView Discover (79.1)", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Folio details" }));
     const heading = await screen.findByRole("heading", { name: /^Works with/ });
     expect(heading.textContent).toBe("Works with");
+  });
+});
+
+/** Opens a shared (Radix) Select by keyboard and picks an option: jsdom has no pointer capture. */
+async function choose(trigger: HTMLElement, option: string | RegExp) {
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("option", { name: option }));
+}
+
+describe("StoreView Discover filter chips (79.1)", () => {
+  beforeAll(() => {
+    Element.prototype.scrollIntoView ??= () => undefined;
+    Element.prototype.hasPointerCapture ??= () => false;
+    Element.prototype.releasePointerCapture ??= () => undefined;
+  });
+
+  it("Category opens that category's page", async () => {
+    const { port } = gatewayPort();
+    render(<StoreView port={port} />);
+    await choose(await screen.findByRole("combobox", { name: "Category" }), "Money");
+    await screen.findByRole("heading", { name: "Money" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Folio details" })).toBeTruthy());
+  });
+
+  it("Works with lists the connected integrations and searches for apps that use the chosen one", async () => {
+    const { port } = gatewayPort({ connections: [{ service: "gmail", status: "active" }] });
+    render(<StoreView port={port} />);
+    await choose(await screen.findByRole("combobox", { name: "Works with" }), "Gmail");
+    expect(await screen.findByRole("button", { name: "Works with gmail", pressed: true })).toBeTruthy();
+    expect((screen.getByRole("searchbox", { name: "Search the Matrix Store" }) as HTMLInputElement).value).toBe("Gmail");
+  });
+
+  it("Works with is unavailable until an integration is connected, and Org only shows only for org members", async () => {
+    const { port } = gatewayPort({ connections: [] });
+    render(<StoreView port={port} />);
+    expect((await screen.findByRole("combobox", { name: "Works with" })).hasAttribute("disabled") || (await screen.findByRole("combobox", { name: "Works with" })).getAttribute("data-disabled") !== null).toBe(true);
+    expect(screen.queryByRole("button", { name: "Org only" })).toBeNull();
   });
 });
 
