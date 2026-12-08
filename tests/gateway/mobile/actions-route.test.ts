@@ -236,6 +236,20 @@ describe("POST /api/mobile/actions (spec 2794 §6)", () => {
 import { STUDIO_V2_MODULES } from "../../../packages/gateway/src/server/studio-v2-startup.js";
 import { startMobileStudio } from "../../../packages/gateway/src/mobile/studio.js";
 
+describe("mobile routes without an owner database (Greptile #4133)", () => {
+  it("answer 503 unavailable instead of looking missing", async () => {
+    const services = createMobileServices({ ownerDb: null, approvals: () => null, ownerIds: ["owner_a"], handle: "alice", gate: createMobileFeatureGate({ MATRIX_FLAGS: "studio_v2,studio_v2_mobile,ws17_push_actions" }) });
+    const app = new Hono();
+    services.register(app);
+    const action = await app.request("/api/mobile/actions", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    expect(action.status).toBe(503);
+    expect(await action.json()).toEqual({ error: "unavailable" });
+    const capabilities = await app.request("/api/mobile/devices/capabilities", { method: "PUT", headers: { "Content-Type": "application/json" }, body: "{}" });
+    expect(capabilities.status).toBe(503);
+    await services.close();
+  });
+});
+
 describe("WS-17 Studio v2 gateway module (D18)", () => {
   it("is listed once and mounts its routes, then closes them and the push decorator", async () => {
     expect(STUDIO_V2_MODULES.filter((module) => module.id === "ws17-mobile")).toHaveLength(1);
