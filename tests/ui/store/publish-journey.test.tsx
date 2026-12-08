@@ -1,0 +1,91 @@
+// @vitest-environment jsdom
+import React from "react";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { Hono } from "hono";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
+import { registerStoreRoutes } from "../../../packages/gateway/src/store/routes.js";
+import { Publishing } from "../../../packages/ui/src/store/Publishing.js";
+import { createStoreClient, storeRequestErrorFromBody, type StorePort } from "../../../packages/ui/src/store/store-port.js";
+
+/** A fake key in the Stripe live-key shape, assembled at runtime so no key-shaped literal is committed. */
+const FAKE_STRIPE = ["sk", "live", "51HxyzABCDEFGHIJKLMNOPQRS"].join("_");
+let root: string, homePath: string;
+
+beforeAll(() => {
+  // jsdom lacks pointer capture and scrollIntoView, which the shared Select uses.
+  Element.prototype.hasPointerCapture ??= () => false;
+  Element.prototype.scrollIntoView ??= () => undefined;
+});
+beforeEach(async () => {
+  root = await mkdtemp(join(await realpath(tmpdir()), "matrix-store-publish-ui-"));
+  homePath = join(root, "home");
+  const app = join(homePath, "apps/garden");
+  await mkdir(join(app, "src"), { recursive: true });
+  await mkdir(join(app, "dist/assets"), { recursive: true });
+  await writeFile(join(app, "matrix.json"), JSON.stringify({ name: "Garden Planner", slug: "garden", runtime: "vite" }));
+  await writeFile(join(app, "index.html"), "<html>Garden</html>");
+  await writeFile(join(app, "src/app.ts"), "MatrixOS.integrations.google_calendar.list_events({});\nconst owner = 'sam@gardens.example.org.uk';");
+  await writeFile(join(app, "dist/assets/index.js"), `var s='${FAKE_STRIPE}';`);
+});
+afterEach(async () => { cleanup(); await rm(root, { recursive: true, force: true }); });
+
+function client() {
+  const app = new Hono();
+  app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
+  registerStoreRoutes(app, { homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: "all" } as NodeJS.ProcessEnv, platform: null, gallery: { list: async () => [], install: async () => { throw new Error("unused"); } } });
+  const call = async (path: string, init?: RequestInit) => {
+    const res = await app.request(path, init);
+    const body = await res.json();
+    if (!res.ok) throw storeRequestErrorFromBody(res.status, body);
+    return body;
+  };
+  const json = (method: string, body: unknown) => ({ method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const port = {
+    publishApps: () => call("/api/store/publish/apps"),
+    draftCreate: (appSlug: string) => call("/api/store/drafts", json("POST", { type: "create", appSlug })),
+    draftGet: (id: string) => call(`/api/store/drafts/${id}`),
+    draftPatch: (id: string, patch: unknown) => call(`/api/store/drafts/${id}`, json("PATCH", patch)),
+    draftAction: (id: string, action: string) => action === "discard" ? call(`/api/store/drafts/${id}`, json("DELETE", { type: "discard" })) : call(`/api/store/drafts/${id}/${action}`, json("POST", { type: action === "scrub" ? "start" : "refresh" })),
+  } as unknown as StorePort;
+  return createStoreClient(port);
+}
+
+describe.skipIf(process.platform !== "linux")("Publishing journey (79.12 → 79.17, 79.23)", () => {
+  it("Sam publishes Garden Planner: details, integrations, privacy check, review with a blocked key, visibility", async () => {
+    render(<Publishing client={client()} />);
+    expect(await screen.findByText("Free to publish")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Publish" }));
+    const name = await screen.findByRole("textbox", { name: /Name/ });
+    expect((name as HTMLInputElement).value).toBe("Garden Planner");
+    fireEvent.change(screen.getByRole("textbox", { name: /Short description/ }), { target: { value: "Plan what to plant, water and pick" } });
+    expect(screen.getByText("34 of 80")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByText("google calendar")).toBeTruthy();
+    expect(screen.getByText(/Read \d+ files?\./)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    const review = await screen.findByRole("heading", { name: "Review what the check found" }, { timeout: 5000 });
+    expect(review).toBeTruthy();
+    const banner = screen.getByRole("alert");
+    expect(banner.textContent).toContain("Blocks publish");
+    const continueButton = screen.getByRole("button", { name: "Looks good · continue" }) as HTMLButtonElement;
+    expect(continueButton.disabled).toBe(true);
+    fireEvent.click(within(banner).getByRole("button", { name: "Leave the file out" }));
+    await waitFor(() => expect(screen.queryByText("Blocks publish.")).toBeNull());
+    const personal = screen.getByRole("region", { name: "Personal data" });
+    fireEvent.click(within(personal).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(within(personal).getByRole("button", { name: "Restore" })).toBeTruthy());
+    fireEvent.click(within(personal).getByRole("button", { name: "Mark reviewed" }));
+    await waitFor(() => expect((screen.getByRole("button", { name: "Looks good · continue" }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "Looks good · continue" }));
+    fireEvent.click(await screen.findByRole("radio", { name: /Anyone with the link/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByRole("heading", { name: "Ready to submit" })).toBeTruthy();
+    expect(screen.getByText("Visibility: Anyone with the link")).toBeTruthy();
+    expect(screen.getByText(/Privacy check: 1 removed · 0 kept · \d+ files checked/)).toBeTruthy();
+    expect(screen.queryByText(/Submitted|In review|Live/)).toBeNull();
+  }, 20_000);
+});

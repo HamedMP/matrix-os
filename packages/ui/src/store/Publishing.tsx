@@ -1,0 +1,192 @@
+import { useEffect, useState } from "react";
+import { storeErrorCopy, type StoreDraftPatch, type StorePublishDraft } from "@matrix-os/contracts/store";
+import { PrivacyProgress, PrivacyReview } from "./PublishPrivacy.js";
+import { PublishDetails, PublishIntegrations } from "./PublishDetails.js";
+import { StoreRequestError, type StoreClient } from "./store-port.js";
+import { useStoreLoad } from "./use-store-data.js";
+
+type Step = "details" | "integrations" | "privacy" | "review" | "visibility" | "ready";
+const STEPS: { id: Step; label: string }[] = [
+  { id: "details", label: "Details" }, { id: "integrations", label: "Integrations" }, { id: "privacy", label: "Privacy check" },
+  { id: "review", label: "Review" }, { id: "visibility", label: "Visibility" }, { id: "ready", label: "Submit" },
+];
+
+/** A patch without its base revision, kept as a union so each variant keeps its own fields. */
+type DraftPatchBody = StoreDraftPatch extends infer P ? (P extends unknown ? Omit<P, "baseRevision"> : never) : never;
+
+function codeOf(error: unknown): string { return error instanceof StoreRequestError ? error.code : "unknown"; }
+
+function PickApp({ client, onPick, busy }: { client: StoreClient; onPick(slug: string): void; busy: boolean }) {
+  const [apps, retry] = useStoreLoad("publish-apps", signal => client.publishApps(signal));
+  return (
+    <section className="mxs-publish-grid" aria-labelledby="mxs-pick">
+      <div>
+        <h3 id="mxs-pick" className="mxs-section-title">Pick the app <span className="mxs-badge">Free to publish</span></h3>
+        {apps.status === "loading" ? <div className="mxs-pending" aria-busy="true" />
+          : apps.status === "error" ? <div className="mxs-error" role="alert"><p>{storeErrorCopy(apps.code)}</p><button type="button" className="mxs-btn mxs-btn--soft" onClick={retry}>Try again</button></div>
+          : apps.value.length === 0 ? <p className="mxs-muted">No apps you built yet. Ask Matrix to build one, then publish it here.</p>
+          : (
+            <ul className="mxs-rows">
+              {apps.value.map(app => (
+                <li key={app.slug} className="mxs-row">
+                  <span className="mxs-row__text">
+                    <strong>{app.name}</strong>
+                    <span className="mxs-meta">{app.tables} table{app.tables === 1 ? "" : "s"}{app.updatedAt ? ` · updated ${new Date(app.updatedAt).toLocaleDateString()}` : ""}{app.draftId ? " · Draft" : ""}</span>
+                    {app.blockedReason === "needs_server" ? <span className="mxs-inline-error">This app needs a server and can't be published yet.</span> : null}
+                  </span>
+                  <button type="button" className="mxs-btn mxs-btn--soft" disabled={busy || app.blockedReason !== null} onClick={() => onPick(app.slug)}>{app.draftId ? "Continue" : "Publish"}</button>
+                </li>
+              ))}
+            </ul>
+          )}
+      </div>
+      <aside className="mxs-preview" aria-label="How publishing works">
+        <h3 className="mxs-section-title">How publishing works</h3>
+        <ol className="mxs-highlights">
+          <li>Describe your app and what it connects to.</li>
+          <li>Matrix checks a clean copy on this computer for personal data, keys and private files.</li>
+          <li>You approve every removal. Your app and its data stay here.</li>
+          <li>Every listing gets automated checks. Public apps also get a human review on first publish.</li>
+        </ol>
+      </aside>
+    </section>
+  );
+}
+
+function Visibility({ draft, busy, onSave }: { draft: StorePublishDraft; busy: boolean; onSave(visibility: StorePublishDraft["visibility"], autoUpdate: boolean): void }) {
+  const [visibility, setVisibility] = useState(draft.visibility);
+  const [autoUpdate, setAutoUpdate] = useState(draft.autoUpdate);
+  const options: { id: StorePublishDraft["visibility"]; label: string; detail: string }[] = [
+    { id: "public", label: "Public", detail: "Anyone can find it in the Matrix Store." },
+    { id: "org", label: "Your org only", detail: "Only people in your org can see and install it." },
+    { id: "link", label: "Anyone with the link", detail: "Not listed; people need the link." },
+  ];
+  return (
+    <section aria-labelledby="mxs-visibility" className="mxs-form">
+      <h3 id="mxs-visibility" className="mxs-section-title">Who can get it</h3>
+      <div role="radiogroup" aria-labelledby="mxs-visibility" className="mxs-radio-list">
+        {options.map(option => (
+          <label key={option.id} className="mxs-radio"><input type="radio" name="visibility" checked={visibility === option.id} onChange={() => setVisibility(option.id)} /> <strong>{option.label}</strong> <span className="mxs-muted">{option.detail}</span></label>
+        ))}
+      </div>
+      <label className="mxs-inline-check"><input type="checkbox" checked={autoUpdate} onChange={e => setAutoUpdate(e.target.checked)} /> Send updates automatically</label>
+      <p className="mxs-muted">Every listing gets automated checks. Public apps also get a human review on first publish.</p>
+      <div className="mxs-dialog__actions"><button type="button" className="mxs-btn mxs-btn--primary" disabled={busy} onClick={() => onSave(visibility, autoUpdate)}>Continue</button></div>
+    </section>
+  );
+}
+
+/** The Publishing tab (79.12-79.17). Desktop surfaces only (spec 2786 Q6 parity exception for drafting). */
+export function Publishing({ client }: { client: StoreClient }) {
+  const [draft, setDraft] = useState<StorePublishDraft | null>(null);
+  const [step, setStep] = useState<Step | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // The check keeps running if this view closes; while it is open, progress is polled.
+  useEffect(() => {
+    if (draft?.scrub.status !== "running") return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      client.draftGet(draft.id, controller.signal).then(
+        next => { if (controller.signal.aborted) return; setDraft(next); if (next.scrub.status === "done") setStep("review"); },
+        (error: unknown) => { if (!controller.signal.aborted) setNotice(storeErrorCopy(codeOf(error))); },
+      );
+    }, 500);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [client, draft]);
+
+  const run = async (action: () => Promise<StorePublishDraft>, nextStep?: Step) => {
+    setBusy(true); setNotice(null);
+    try { const next = await action(); setDraft(next); if (nextStep) setStep(nextStep); }
+    catch (error) {
+      const code = codeOf(error);
+      // On a conflict the user's view is refreshed from the server and told why; nothing silently reverts.
+      if (code === "conflict" && draft) {
+        setNotice("Changed elsewhere · Review");
+        try { setDraft(await client.draftGet(draft.id, new AbortController().signal)); }
+        catch (reloadError) { console.warn("[store] draft reload failed", codeOf(reloadError)); }
+      } else setNotice(storeErrorCopy(code));
+    } finally { setBusy(false); }
+  };
+  const patch = (body: DraftPatchBody, nextStep?: Step) => draft && run(() => client.draftPatch(draft.id, { ...body, baseRevision: draft.revision } as StoreDraftPatch), nextStep);
+
+  if (!draft) {
+    return (
+      <>
+        <PickApp client={client} busy={busy} onPick={slug => run(() => client.draftCreate(slug)).then(() => setStep(null))} />
+        {notice ? <p className="mxs-inline-error" role="alert">{notice}</p> : null}
+      </>
+    );
+  }
+  const current: Step = step ?? (draft.scrub.status === "running" ? "privacy" : draft.step === "privacy" && draft.scrub.status === "done" ? "review" : draft.step);
+  const index = STEPS.findIndex(s => s.id === current);
+  return (
+    <section className="mxs-publishing" aria-labelledby="mxs-publishing-title">
+      <header className="mxs-publishing__head">
+        <h2 id="mxs-publishing-title" className="mxs-page-title">Publish {draft.listing.name}</h2>
+        <button type="button" className="mxs-btn mxs-btn--ghost" onClick={() => { setDraft(null); setStep(null); }}>All apps</button>
+      </header>
+      <ol className="mxs-stepper" aria-label="Publish steps">
+        {STEPS.map((s, i) => <li key={s.id} data-state={i < index ? "done" : i === index ? "current" : "todo"} aria-current={i === index ? "step" : undefined}><span className="mxs-stepper__dot" aria-hidden="true">{i < index ? "✓" : i + 1}</span>{s.label}</li>)}
+      </ol>
+      {notice ? <p className="mxs-banner" role="alert">{notice}</p> : null}
+      <PublishStep current={current} draft={draft} busy={busy} client={client} run={run} patch={patch} setStep={setStep} />
+    </section>
+  );
+}
+
+function PublishStep({ current, draft, busy, client, run, patch, setStep }: {
+  current: Step; draft: StorePublishDraft; busy: boolean; client: StoreClient;
+  run(action: () => Promise<StorePublishDraft>, nextStep?: Step): Promise<void>;
+  patch(body: DraftPatchBody, nextStep?: Step): Promise<void> | null;
+  setStep(step: Step): void;
+}) {
+  switch (current) {
+    case "details":
+      return <PublishDetails key={draft.id} draft={draft} busy={busy} onSave={listing => patch({ type: "details", listing }, "integrations")} />;
+    case "integrations":
+      return <PublishIntegrations key={draft.id} draft={draft} busy={busy} onSave={listing => run(async () => { const saved = await client.draftPatch(draft.id, { type: "details", baseRevision: draft.revision, listing }); return client.draftAction(saved.id, "scrub"); }, "privacy")} />;
+    case "privacy":
+      return (
+        <>
+          <PrivacyProgress draft={draft} />
+          {draft.scrub.status !== "running" ? <div className="mxs-dialog__actions"><button type="button" className="mxs-btn mxs-btn--primary" disabled={busy} onClick={() => run(() => client.draftAction(draft.id, "scrub"))}>{draft.scrub.status === "paused" || draft.scrub.status === "failed" ? "Resume the check" : "Run the privacy check"}</button></div> : null}
+        </>
+      );
+    case "review":
+      return (
+        <PrivacyReview draft={draft} busy={busy}
+          onDecide={(finding, decision) => patch({ type: "decide", findingId: finding.id, decision })}
+          onSeen={group => patch({ type: "seen", group })}
+          onLeaveOut={file => patch({ type: "leave_out", file })}
+          onCheckAgain={() => run(async () => { await client.draftAction(draft.id, "refresh"); return client.draftAction(draft.id, "scrub"); }, "privacy")}
+          onContinue={() => setStep("visibility")} />
+      );
+    case "visibility":
+      return <Visibility draft={draft} busy={busy} onSave={(visibility, autoUpdate) => patch({ type: "visibility", visibility, autoUpdate }, "ready")} />;
+    case "ready":
+      return <ReadyToSubmit draft={draft} />;
+    default: {
+      const exhaustive: never = current;
+      return exhaustive;
+    }
+  }
+}
+
+function ReadyToSubmit({ draft }: { draft: StorePublishDraft }) {
+  const removed = draft.findings.filter(f => f.state === "removed").length;
+  const kept = draft.findings.filter(f => f.state === "kept").length;
+  return (
+    <section aria-labelledby="mxs-ready" className="mxs-form">
+      <h3 id="mxs-ready" className="mxs-section-title">Ready to submit</h3>
+      <ul className="mxs-highlights">
+        <li>Visibility: {draft.visibility === "public" ? "Public" : draft.visibility === "org" ? "Your org only" : "Anyone with the link"}</li>
+        <li>Integrations: {draft.listing.integrations.length === 0 ? "none" : draft.listing.integrations.map(i => `${i.service} (${i.required ? "required" : "optional"})`).join(", ")}</li>
+        <li>Privacy check: {removed} removed · {kept} kept · {draft.scrub.filesChecked} files checked</li>
+      </ul>
+      {/* Submission to review (S-B4) lands next; until then the draft is kept here, never reported as submitted. */}
+      <p className="mxs-muted">Submitting to the Matrix Store review opens in the next update. Your draft and its check are saved on this computer.</p>
+    </section>
+  );
+}

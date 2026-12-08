@@ -2,6 +2,11 @@ import { z } from "zod/v4";
 import {
   StoreInstallJobSchema,
   StoreSearchPageSchema,
+  StorePublishDraftSchema,
+  StorePublishableAppSchema,
+  type StoreDraftPatch,
+  type StorePublishDraft,
+  type StorePublishableApp,
   StoreInstalledPageSchema,
   StoreUninstallResultSchema,
   type StoreInstalledPage,
@@ -41,6 +46,11 @@ export interface StorePort {
   search(query: StoreSearchQuery, signal: AbortSignal): Promise<unknown>;
   reviews(listingId: string, cursor: string | undefined, signal: AbortSignal): Promise<unknown>;
   installed(signal: AbortSignal): Promise<unknown>;
+  publishApps(signal: AbortSignal): Promise<unknown>;
+  draftCreate(appSlug: string): Promise<unknown>;
+  draftGet(id: string, signal: AbortSignal): Promise<unknown>;
+  draftPatch(id: string, patch: StoreDraftPatch): Promise<unknown>;
+  draftAction(id: string, action: "scrub" | "refresh" | "discard"): Promise<unknown>;
   uninstall(slug: string): Promise<unknown>;
   restore(slug: string, undo: { trashPath: string; entryId: string }): Promise<unknown>;
   setRating(listingId: string, body: StoreRatingSet): Promise<unknown>;
@@ -87,6 +97,12 @@ export interface StoreClient {
   search(query: StoreSearchQuery, signal: AbortSignal): Promise<StoreSearchPage>;
   reviews(listingId: string, cursor: string | undefined, signal: AbortSignal): Promise<StoreReviewPage>;
   installed(signal: AbortSignal): Promise<StoreInstalledPage>;
+  publishApps(signal: AbortSignal): Promise<StorePublishableApp[]>;
+  draftCreate(appSlug: string): Promise<StorePublishDraft>;
+  draftGet(id: string, signal: AbortSignal): Promise<StorePublishDraft>;
+  draftPatch(id: string, patch: StoreDraftPatch): Promise<StorePublishDraft>;
+  draftAction(id: string, action: "scrub" | "refresh"): Promise<StorePublishDraft>;
+  draftDiscard(id: string): Promise<void>;
   uninstall(slug: string): Promise<StoreUninstallResult>;
   restore(slug: string, undo: { trashPath: string; entryId: string }): Promise<void>;
   setRating(listingId: string, body: StoreRatingSet): Promise<{ average: number; count: number }>;
@@ -128,6 +144,12 @@ export function createStoreClient(port: StorePort): StoreClient {
       }
     },
     catalog: async (query, signal) => parse(CatalogViewPageSchema, await port.catalog(query, signal)),
+    publishApps: async signal => parse(z.object({ items: z.array(StorePublishableAppSchema).max(200) }), await port.publishApps(signal)).items,
+    draftCreate: async slug => parse(StorePublishDraftSchema, await port.draftCreate(slug)),
+    draftGet: async (id, signal) => parse(StorePublishDraftSchema, await port.draftGet(id, signal)),
+    draftPatch: async (id, patch) => parse(StorePublishDraftSchema, await port.draftPatch(id, patch)),
+    draftAction: async (id, action) => parse(StorePublishDraftSchema, await port.draftAction(id, action)),
+    draftDiscard: async id => { await port.draftAction(id, "discard"); },
     installed: async signal => parse(StoreInstalledPageSchema, await port.installed(signal)),
     uninstall: async slug => parse(StoreUninstallResultSchema, await port.uninstall(slug)),
     restore: async (slug, undo) => { await port.restore(slug, undo); },

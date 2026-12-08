@@ -1,4 +1,4 @@
-import type { StoreCatalogQuery, StoreConnectFailure, StoreIcon, StoreInstallStart, StoreRatingSet, StoreSearchQuery } from "@matrix-os/contracts/store";
+import type { StoreCatalogQuery, StoreConnectFailure, StoreIcon, StoreDraftPatch, StoreInstallStart, StoreRatingSet, StoreSearchQuery } from "@matrix-os/contracts/store";
 import { useCreateAppRequest } from "../../stores/create-app-request";
 import { openChatIndex } from "../mission-control/navigation-roots";
 import { activeConnectionIds, hasNewActiveConnection, startConnectPoll } from "@matrix-os/ui";
@@ -48,6 +48,20 @@ export function createElectronStorePort(api: ApiClient, runtimeSlot: string, pla
     },
     installStart: (body: StoreInstallStart) => post("/api/store/installs", body),
     installed: signal => get("/api/store/installed", signal),
+    publishApps: signal => get("/api/store/publish/apps", signal),
+    draftCreate: appSlug => post("/api/store/drafts", { type: "create", appSlug }),
+    draftGet: (id, signal) => get(`/api/store/drafts/${encodeURIComponent(id)}`, signal),
+    draftPatch: async (id, patch: StoreDraftPatch) => {
+      runtime ??= api.forRuntime(runtimeSlot);
+      return runtime.patch<unknown>(`/api/store/drafts/${encodeURIComponent(id)}`, patch, { timeoutMs: REQUEST_TIMEOUT_MS }).catch(toStoreError);
+    },
+    draftAction: async (id, action) => {
+      if (action === "discard") {
+        runtime ??= api.forRuntime(runtimeSlot);
+        return runtime.delete<unknown>(`/api/store/drafts/${encodeURIComponent(id)}`, { type: "discard" }, { timeoutMs: REQUEST_TIMEOUT_MS }).catch(toStoreError);
+      }
+      return post(`/api/store/drafts/${encodeURIComponent(id)}/${action}`, { type: action === "scrub" ? "start" : "refresh" });
+    },
     uninstall: async slug => {
       runtime ??= api.forRuntime(runtimeSlot);
       return runtime.delete<unknown>(`/api/store/installed/${encodeURIComponent(slug)}`, { type: "uninstall", data: "keep" }, { timeoutMs: REQUEST_TIMEOUT_MS }).catch(toStoreError);
