@@ -22,6 +22,7 @@ export function createConfiguredTelegramRuntime(deps: {
   db: PlatformDB; env: NodeJS.ProcessEnv; gate: MessagingFeatureGate; publicOrigin: string; resolveOwner(c: Context): Promise<string | null>;
   approvalLink?: Parameters<typeof createTelegramService>[0]['approvalLink'];
   analytics?: import('../messaging-rabbit/analytics.js').MessagingAnalytics;
+  isDeletionPending?(owner: string): Promise<boolean>;
 }) {
   const config = readTelegramConfig(deps.env);
   const secret = deps.env.PLATFORM_JWT_SECRET ?? '';
@@ -35,10 +36,13 @@ export function createConfiguredTelegramRuntime(deps: {
     enabled: () => deps.gate.isEnabled('messaging_telegram_rabbit', 'platform:telegram'), ...(deps.approvalLink ? { approvalLink: deps.approvalLink } : {}) });
   const routes = new Hono().route('/', service.webhook())
     .route('/', createTelegramLinkRoutes({ resolveOwner: deps.resolveOwner, gate: deps.gate, publicOrigin: deps.publicOrigin,
-      telegram: { repository, botUsername: config.botUsername }, ...(deps.analytics ? { analytics: deps.analytics } : {}) }));
+      telegram: { repository, botUsername: config.botUsername }, ...(deps.analytics ? { analytics: deps.analytics } : {}),
+      ...(deps.isDeletionPending ? { isDeletionPending: deps.isDeletionPending } : {}) }));
   const api = createTelegramBotApi(config.botToken);
   /** C4: a ping to the owner's linked Telegram account; false when none is linked. Throws TelegramSendError. */
   const sendToOwner = async (owner: string, text: string): Promise<boolean> => {
+    // The kill switch (and its parents) fail closed for pings too.
+    if (!await deps.gate.isEnabled('messaging_telegram_rabbit', 'platform:telegram')) return false;
     const connection = await repository.getConnection(owner);
     if (!connection) return false;
     await api.sendMessage(connection.telegramUserId, text);

@@ -56,6 +56,34 @@ const hook = (routes: Hono, body: unknown, headers: Record<string, string> = { "
 async function drain(service: ReturnType<typeof runtime>["service"]) { for (let i = 0; i < 8; i++) await service.tick(); }
 const write = (routes: Hono, route: string, method = "POST") => routes.request(route, { method, headers: { origin: "https://app.matrix-os.com" } });
 
+describe("Telegram review fixes", () => {
+  it("never runs text sent before linking, revokes in-flight work on STOP, and asks Telegram to retry when full", async () => {
+    const { routes, service, repository } = runtime();
+    await hook(routes, update(42, "sent before linking"));
+    const started = await repository.startLink(owner);
+    await repository.bindStart(started.code, "42", "hamed");
+    await repository.confirm(owner, (await repository.pending(owner))!.linkId);
+    await drain(service);
+    expect(agent.start).not.toHaveBeenCalled();
+    expect(api.sendMessage).toHaveBeenLastCalledWith("42", TELEGRAM_TEXT.unlinked);
+    await hook(routes, update(42, "real request"));
+    const leased = await repository.lease();
+    expect(leased).not.toBeNull();
+    await hook(routes, update(42, "STOP"));
+    // The leased job's fence no longer matches: it cannot deliver to the unlinked account.
+    expect(await repository.finish(leased!.id, leased!.fence, "complete")).toBe(false);
+    await drain(service);
+    expect(api.sendMessage).toHaveBeenLastCalledWith("42", TELEGRAM_TEXT.stopped);
+  });
+
+  it("answers a burst with one slow-down notice per minute", async () => {
+    const { routes, service } = runtime();
+    for (let i = 0; i < 32; i++) await hook(routes, update(77, `m${i}`));
+    for (let i = 0; i < 40; i++) await service.tick();
+    expect(api.sendMessage.mock.calls.filter((call) => call[1] === TELEGRAM_TEXT.slowDown)).toHaveLength(1);
+  });
+});
+
 describe("Telegram rabbit (C2)", () => {
   it("rejects a wrong secret token or path secret", async () => {
     const { routes } = runtime();

@@ -211,6 +211,7 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
       track({ event: "messaging_slack_route_refused", reason: settings.connectDm ? "unlinked" : "connect_off" });
       if (!settings.connectDm) return true;
       await messaging.replay.hold(inbound);
+      // A link may have completed while this message was being held; the periodic replay pass picks it up.
       if (await messaging.routeSettings.claimNotice(appId, teamId, `connect:${inbound.userId}`)) {
         track({ event: "messaging_slack_connect_sent" });
         const linkToken = createHmac("sha256", options.config.signingSecret).update(`matrix-slack-link-v1:${appId}:${teamId}:${inbound.eventId}:${inbound.userId}`).digest("base64url");
@@ -379,9 +380,9 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
   if (options.messaging) app.route("/", createSlackSettingsRoutes({ appId: options.config.appId, routeSettings: options.messaging.routeSettings,
     gate: options.messaging.gate, resolveActor: options.resolveActor, requireOrgAdmin: options.requireOrgAdmin, isCurrentMember: options.isCurrentMember, now }));
   const progressDb = options.messaging?.db;
-  if (progressDb) app.route("/", createSlackProgressRoutes({ ...options, db: progressDb }));
+  if (progressDb) app.route("/", createSlackProgressRoutes({ ...options, db: progressDb, gate: options.messaging!.gate }));
   const interactions = progressDb && options.messaging?.relayDecision
-    ? createSlackInteractionRoutes({ ...options, db: progressDb, relayDecision: options.messaging.relayDecision }) : null;
+    ? createSlackInteractionRoutes({ ...options, db: progressDb, relayDecision: options.messaging.relayDecision, gate: options.messaging.gate }) : null;
   if (interactions) app.route("/", interactions);
   return Object.assign(app, { replayPending, async shutdownSlack() { closed = true; await Promise.allSettled([...activeEvents, interactions?.shutdown()]); } });
 }

@@ -5,6 +5,7 @@ import { RabbitChannelPanel } from "./RabbitChannelPanel.js";
 import { TelegramChannelPanel } from "./TelegramChannelPanel.js";
 import { RabbitPreferencesPanel } from "./RabbitPreferencesPanel.js";
 import { SlackWorkspacePanel } from "./slack/SlackWorkspacePanel.js";
+import { Button } from "../Button.js";
 
 /**
  * Spec 2795 R-U1, Figma 3g.3 (3048:11353, updated 2026-12-08): one row per channel with a state
@@ -96,10 +97,10 @@ export function MessagingOverviewList({ client, computerName, onOpen }: { client
     setOpen(next);
   };
   const action = (kind: "connect" | "manage" | "retry" | null, target: Exclude<Open, null>, retry: () => void, label: string) => {
-    if (kind === "retry") return <button type="button" onClick={retry}>Retry</button>;
+    if (kind === "retry") return <Button size="sm" variant="secondary" type="button" onClick={retry}>Retry</Button>;
     if (!kind) return null;
-    return <button type="button" aria-expanded={open === target} aria-label={`${kind === "connect" ? "Connect" : "Manage"} ${label}`}
-      onClick={() => toggle(target)}>{kind === "connect" ? "Connect" : "Manage"}</button>;
+    return <Button size="sm" variant="secondary" type="button" aria-expanded={open === target} aria-label={`${kind === "connect" ? "Connect" : "Manage"} ${label}`}
+      onClick={() => toggle(target)}>{kind === "connect" ? "Connect" : "Manage"}</Button>;
   };
   const tg = telegramRowDetail(telegram);
   const wa = whatsAppRowDetail(whatsapp);
