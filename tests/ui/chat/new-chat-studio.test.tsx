@@ -36,3 +36,16 @@ it("keeps the shipped screen without Studio, and a generic question without a pr
   const { container } = render(<ComposerContextRow />);
   expect(container.innerHTML).toBe("");
 });
+
+// Fault: a pending transcript replaces the Studio hero and remounts the composer, clearing its local state.
+it("keeps the composer mounted when a pending transcript replaces the Studio hero", () => {
+  function Composer() {
+    const [count, setCount] = React.useState(0);
+    return <button type="button" onClick={() => setCount((value) => value + 1)}>Typed {count}</button>;
+  }
+  const props = { logo: null, layout: "wide" as const, composer: <Composer />, onSelect: () => {}, studio: {} };
+  const view = render(<ChatNewChatContent {...props} />);
+  fireEvent.click(screen.getByText("Typed 0"));
+  view.rerender(<ChatNewChatContent {...props} body={<p>Pending reply</p>} />);
+  expect(screen.getByText("Typed 1")).toBeTruthy();
+});

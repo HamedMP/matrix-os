@@ -94,7 +94,8 @@ export function ChatNewChatContent({ logo, layout, composer, inProject = false, 
             ) : null}
           </div>,
         )}
-        <ChatComposerColumn layout={layout}>{composer}{studio.contextRow}</ChatComposerColumn>
+        {/* Same key in both layouts: a pending transcript replacing the hero never remounts the composer. */}
+        <ChatComposerColumn key="composer" layout={layout}>{composer}{studio.contextRow}</ChatComposerColumn>
         <StudioStarterChips onSelect={onSelect} />
       </div>
     );
@@ -123,7 +124,7 @@ export function ChatNewChatContent({ logo, layout, composer, inProject = false, 
           </>)}
         </div>
       </div>}
-      <ChatComposerColumn layout={layout}>{composer}</ChatComposerColumn>
+      <ChatComposerColumn key="composer" layout={layout}>{composer}</ChatComposerColumn>
     </div>
   );
 }

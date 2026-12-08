@@ -42,3 +42,15 @@ it("refuses a message from another chat, a rewound message, or a pending one", a
   const plain = await resolver().prepare(h.owner(), chatId, turn(undefined));
   expect(plain.context?.reply).toBeUndefined();
 });
+
+// Fault: a retried request id with a different reply target is accepted as the earlier turn.
+it("makes the reply target part of the turn request identity, without changing it for ordinary turns", async () => {
+  const { canonicalChatTurnRequestIdentity } = await import("@matrix-os/contracts");
+  const base = { parts: [{ type: "text" as const, text: "Make it 3 retries" }], selection: { instanceId: "inst", model: "m" },
+    interactionMode: "default" as const, permissionMode: "supervised" as const };
+  const plain = canonicalChatTurnRequestIdentity(base);
+  expect(plain).not.toContain("replyTo");
+  const toA = canonicalChatTurnRequestIdentity({ ...base, replyTo: { messageId: "msg_a" } });
+  const toB = canonicalChatTurnRequestIdentity({ ...base, replyTo: { messageId: "msg_b" } });
+  expect(new Set([plain, toA, toB]).size).toBe(3);
+});
