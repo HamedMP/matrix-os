@@ -44,6 +44,19 @@ it.each([
       }, width);
       const tiles = await cardBounds(page.getByRole("button", { name: /^Theme:/ }));
       const modes = await cardBounds(page.getByRole("radio"));
+      if (width === 720) {
+        const previews = page.getByRole("radio").locator('[aria-hidden="true"]').filter({ has: page.locator("span") });
+        const previewBoxes = await cardBounds(previews);
+        expect(previewBoxes).toHaveLength(3);
+        for (const box of previewBoxes) expect(box.bottom - box.top).toBe(120);
+        const backgrounds = () => previews.evaluateAll(nodes => nodes.map(node => getComputedStyle(node).backgroundColor));
+        for (const colorScheme of ["light", "dark"] as const) {
+          await page.emulateMedia({ colorScheme });
+          const [light, dark, system] = await backgrounds();
+          expect(light).not.toBe(dark);
+          expect(system).toBe(colorScheme === "dark" ? dark : light);
+        }
+      }
       const firstRow = tiles.filter(tile => tile.top === tiles[0].top);
       expect(firstRow).toHaveLength(columns);
       for (const tile of tiles) expect(tile.width).toBeCloseTo((width - 10 * (columns - 1)) / columns, 1);
