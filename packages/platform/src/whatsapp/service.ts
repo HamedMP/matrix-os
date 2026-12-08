@@ -49,7 +49,8 @@ export function createWhatsAppService(deps: {
   codes?: WhatsAppMatrixCodeLinks;
   /** R-W7: a run waiting on an approval gets a single-use approval link instead of a bare Chat link. */
   analytics?: import('../messaging-rabbit/analytics.js').MessagingAnalytics;
-  approvalLink?: (input: { owner: string; machineId: string; chatId: string; runId: string; approval: import('./agent-client.js').WhatsAppAgentApproval }) => Promise<string>;
+  /** Null: no link may be issued for this approval (high risk without its action digest); the owner is pointed to Matrix. */
+  approvalLink?: (input: { owner: string; machineId: string; chatId: string; runId: string; approval: import('./agent-client.js').WhatsAppAgentApproval }) => Promise<string | null>;
 }) {
   const { config, repository: repo, agent } = deps;
   const now = deps.now ?? Date.now;
@@ -178,11 +179,13 @@ export function createWhatsAppService(deps: {
           return;
         }
         const url = await deps.approvalLink({ owner: payload.owner, ...payload.checkpoint, approval: result.approval });
-        // A continuation keeps polling after the link goes out, so the owner still gets the result.
-        await repo.enqueue({ id: `${job.id}:after:${result.approval.approvalId}`.slice(0, 512), sender: job.sender, expiresAt: job.expiresAt,
-          payload: { ...payload, notified: [...(payload.notified ?? []), result.approval.approvalId].slice(-20) } });
-        await reply(job, approvalText(result.approval.title, url), payload.owner, payload.connectionId);
-        return;
+        if (url) {
+          // A continuation keeps polling after the link goes out, so the owner still gets the result.
+          await repo.enqueue({ id: `${job.id}:after:${result.approval.approvalId}`.slice(0, 512), sender: job.sender, expiresAt: job.expiresAt,
+            payload: { ...payload, notified: [...(payload.notified ?? []), result.approval.approvalId].slice(-20) } });
+          await reply(job, approvalText(result.approval.title, url), payload.owner, payload.connectionId);
+          return;
+        }
       }
       const chatUrl = matrixChatHandoffUrl(config.publicUrl, payload.checkpoint.chatId);
       const text = result.state === 'attention' || result.state === 'approval'

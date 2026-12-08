@@ -45,7 +45,9 @@ export type MatrixCodeRedeem =
   | { status: 'rejected' }
   | { status: 'linked'; owner: string; connectionId: string };
 
-export function createWhatsAppMatrixCodeLinks(platform: PlatformDB, configuredKey: Buffer | string, now: () => number = Date.now) {
+export function createWhatsAppMatrixCodeLinks(platform: PlatformDB, configuredKey: Buffer | string, now: () => number = Date.now,
+  /** The webhook's enrollment policy (allowlist or eea_selfserve): a code is issued only for a number whose message it will admit. */
+  admitted: (phone: string) => boolean = isWhatsAppSenderEligible) {
   const key = whatsappEncryptionKey(configuredKey);
   async function transaction<T>(work: (trx: DB) => Promise<T>): Promise<T> {
     await platform.ready;
@@ -60,7 +62,8 @@ export function createWhatsAppMatrixCodeLinks(platform: PlatformDB, configuredKe
   /** Settings: start (or restart) linking for this owner's declared number. */
   async function start(owner: string, phone: string): Promise<{ code: string; expiresAt: number }> {
     if (!/^[\w-]{1,128}$/.test(owner) || !WhatsAppPhoneSchema.safeParse(phone).success) throw new MatrixCodeLinkError('invalid');
-    if (!isWhatsAppSenderEligible(phone)) throw new MatrixCodeLinkError('not_eligible');
+    // Outside the EEA, or outside the allowlist while enrollment is allowlist-only: the webhook would drop the code.
+    if (!isWhatsAppSenderEligible(phone) || !admitted(phone)) throw new MatrixCodeLinkError('not_eligible');
     return transaction(async (trx) => {
       const time = now();
       const existing = await trx.selectFrom('whatsapp_connections').select(['owner', 'sender'])
@@ -99,13 +102,19 @@ export function createWhatsAppMatrixCodeLinks(platform: PlatformDB, configuredKe
     if (!code) return { status: 'not_code' };
     return transaction(async (trx) => {
       const time = now();
-      const challenge = await trx.selectFrom('whatsapp_link_challenges').selectAll().where('direction', '=', 'matrix_code')
-        .where('code_hash', '=', hashWhatsAppCode(code, key)).where('state', '=', 'claimed').forUpdate().executeTakeFirst();
-      if (!challenge || challenge.expires_at <= time || challenge.attempts >= MATRIX_CODE_ATTEMPTS || !challenge.owner) return { status: 'rejected' };
-      if (challenge.declared_sender !== sender && challenge.declared_sender !== phone) {
-        await trx.updateTable('whatsapp_link_challenges').set({ attempts: sql<number>`attempts + 1`,
+      const codeHash = hashWhatsAppCode(code, key);
+      const senders = phone && phone !== sender ? [sender, phone] : [sender];
+      // Start from the verified sender's own live challenges, so a wrong guess from the declared number
+      // is counted even though no stored code matches it. A code sent from another number is found by
+      // its hash and counts against that challenge.
+      const live = await trx.selectFrom('whatsapp_link_challenges').selectAll().where('direction', '=', 'matrix_code').where('state', '=', 'claimed')
+        .where('expires_at', '>', time).where((eb) => eb.or([eb('declared_sender', 'in', senders), eb('code_hash', '=', codeHash)]))
+        .orderBy('token_hash').forUpdate().execute();
+      const challenge = live.find((row) => row.code_hash === codeHash && row.declared_sender !== null && senders.includes(row.declared_sender));
+      if (!challenge || challenge.attempts >= MATRIX_CODE_ATTEMPTS || !challenge.owner) {
+        if (live.length) await trx.updateTable('whatsapp_link_challenges').set({ attempts: sql<number>`attempts + 1`,
           state: sql<string>`CASE WHEN attempts + 1 >= ${MATRIX_CODE_ATTEMPTS} THEN 'blocked' ELSE 'claimed' END` })
-          .where('token_hash', '=', challenge.token_hash).where('state', '=', 'claimed').execute();
+          .where('token_hash', 'in', live.map((row) => row.token_hash)).where('state', '=', 'claimed').execute();
         return { status: 'rejected' };
       }
       const conflicting = await trx.selectFrom('whatsapp_connections').select('owner')

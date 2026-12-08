@@ -259,4 +259,7 @@ export async function migrateMessagingV2(db: PlatformMigrationExecutor): Promise
   // receipt completes, so a crash mid-replay leaves the row for the next worker.
   await sql`ALTER TABLE slack_pending_replays ADD COLUMN IF NOT EXISTS lease_token TEXT`.execute(db);
   await sql`ALTER TABLE slack_pending_replays ADD COLUMN IF NOT EXISTS lease_until TIMESTAMPTZ`.execute(db);
+  // codex P1 rabbit: each outbox row records which payload key sealed it (NULL = written before key ids),
+  // so a rotated key is picked directly and a row no key can open is quarantined instead of retried.
+  await sql`ALTER TABLE messaging_rabbit_outbox ADD COLUMN IF NOT EXISTS key_id TEXT`.execute(db);
 }

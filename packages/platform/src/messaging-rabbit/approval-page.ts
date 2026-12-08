@@ -41,7 +41,7 @@ export function approvalPage(publishableKey: string, nonce: string): string {
   async function decide(decision){if(busy)return;busy=true;el('approve').disabled=true;el('decline').disabled=true;status('Sending…');
     try{const r=await request('POST',{decision});
       if(r.status===200){el('actions').hidden=true;if(decision==='approve'){await new Promise(res=>setTimeout(res,70));el('card').classList.add('pulse')}
-        status(r.body.decided==='already_decided'?'Already decided in another place.':decision==='approve'?'Approved':'Declined');return}
+        status(r.body.decided==='already_decided'?(r.body.decision==='approve'?'Already approved in another place.':'Already declined in another place.'):decision==='approve'?'Approved':'Declined');return}
       if(r.status===409&&r.body.view){render(r.body.view);return}
       status(r.status===503?"Couldn't reach your computer. Try again.":'This link is not available.')}
     catch(error){status("Couldn't reach your computer. Try again.")}

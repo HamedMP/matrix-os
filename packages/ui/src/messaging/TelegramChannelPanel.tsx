@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { TELEGRAM_BOT_DISPLAY, type RabbitConnectionStatus, type RabbitLinkStart } from "@matrix-os/contracts";
+import type { RabbitConnectionStatus, RabbitLinkStart } from "@matrix-os/contracts";
 import type { MessagingClient } from "./messaging-client.js";
 import { LinkedRow, panelBox, panelDivider, panelMuted, panelRow, remainingLabel } from "./RabbitChannelPanel.js";
 import { Button } from "../Button.js";
@@ -95,7 +95,7 @@ function LinkView({ link, remaining, busy, error, onOpen, onGetLink }: {
       <div style={panelRow}>
         <div>
           <p style={{ margin: 0, fontSize: 13, fontWeight: 500 }}>Telegram</p>
-          <p style={panelMuted}>{`Talk to Matrix through ${TELEGRAM_BOT_DISPLAY}, from anywhere.`}</p>
+          <p style={panelMuted}>{"Talk to Matrix on Telegram, from anywhere. Get link opens this deployment's Matrix bot."}</p>
         </div>
         <Button size="sm" variant="secondary" type="button" disabled={busy} onClick={onGetLink}>{link ? "New link" : "Get link"}</Button>
       </div>
