@@ -82,7 +82,7 @@ import {
   toOutbox,
   toRun,
   toTurn,
-  visibleChatMessagePredicate,
+  notRewoundChatMessage, notRewoundRunRef, visibleChatMessagePredicate, visibleChatMessageRef,
   withChatFollowUpSuggestion,
   type ChatExport,
   type ChatLegacyImportRecord,
@@ -1403,6 +1403,9 @@ export class ChatRepository {
       const turnRow = await trx.selectFrom("chat_turns").selectAll()
         .where("id", "=", turnId).where("chat_id", "=", chatId).forUpdate().executeTakeFirst();
       if (!turnRow) throw new ChatNotFoundError(chatId);
+      // A rewound Turn cannot run again: its input stays hidden until Undo. Rewind takes this same Chat lock.
+      if (!await trx.selectFrom("chat_messages").select("id").where("id", "=", turnRow.input_message_id)
+        .where(notRewoundChatMessage()).executeTakeFirst()) throw new ChatConflictError(chatId, Number(current.revision));
       const latestTurn = await trx.selectFrom("chat_turns").select(["id"])
         .where("chat_id", "=", chatId)
         .orderBy("base_message_seq", "desc")
@@ -1514,12 +1517,13 @@ export class ChatRepository {
     if (!turnRow) return null;
     const [messageRow, userMessageRows, runRow] = await Promise.all([
       this.kysely.selectFrom("chat_messages").selectAll()
-        .where("id", "=", turnRow.input_message_id).where("chat_id", "=", parsedChatId).executeTakeFirst(),
+        .where("id", "=", turnRow.input_message_id).where("chat_id", "=", parsedChatId)
+        .where(notRewoundChatMessage()).executeTakeFirst(),
       this.kysely.selectFrom("chat_messages").selectAll()
         .where("chat_id", "=", parsedChatId)
         .where("turn_id", "=", parsedTurnId)
         .where("role", "=", "user")
-        .where("state", "=", "committed")
+        .where("state", "=", "committed").where(notRewoundChatMessage())
         .orderBy("seq")
         .execute(),
       this.kysely.selectFrom("chat_runs").selectAll()
@@ -1744,13 +1748,14 @@ export class ChatRepository {
     const owner = validateOwner(ownerInput);
     const chat = await hydrateRecord(this.kysely, owner, CanonicalChatIdSchema.parse(chatId));
     if (!chat) return null;
+    // A normal export: rewound messages and the records that hang off them stay out. Undo is their recovery path.
     const [messages, turns, runs, activities, attachments] = await Promise.all([
-      this.kysely.selectFrom("chat_messages").selectAll().where("chat_id", "=", chatId).orderBy("seq").execute(),
-      this.kysely.selectFrom("chat_turns").selectAll().where("chat_id", "=", chatId).orderBy("created_at").execute(),
-      this.kysely.selectFrom("chat_runs").selectAll().where("chat_id", "=", chatId).orderBy("created_at").execute(),
-      this.kysely.selectFrom("chat_run_events").selectAll().where("chat_id", "=", chatId)
+      this.kysely.selectFrom("chat_messages").selectAll().where("chat_id", "=", chatId).where(visibleChatMessagePredicate()).orderBy("seq").execute(),
+      this.kysely.selectFrom("chat_turns").selectAll().where("chat_id", "=", chatId).where(visibleChatMessageRef("chat_turns.input_message_id")).orderBy("created_at").execute(),
+      this.kysely.selectFrom("chat_runs").selectAll().where("chat_id", "=", chatId).where(notRewoundRunRef(chatId, "chat_runs.id")).orderBy("created_at").execute(),
+      this.kysely.selectFrom("chat_run_events").selectAll().where("chat_id", "=", chatId).where(notRewoundRunRef(chatId, "chat_run_events.run_id"))
         .orderBy("occurred_at").orderBy("run_id").orderBy("run_seq").orderBy("id").execute(),
-      this.kysely.selectFrom("chat_attachments").selectAll().where("chat_id", "=", chatId).orderBy("created_at").execute(),
+      this.kysely.selectFrom("chat_attachments").selectAll().where("chat_id", "=", chatId).where(visibleChatMessageRef("chat_attachments.message_id")).orderBy("created_at").execute(),
     ]);
     const content = { record: chat, messages: messages.map(toMessage), activities: toActivities(activities) };
     const projected = chat.chat.collaboration?.mode === "shared"
