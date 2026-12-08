@@ -3,7 +3,7 @@ import { CanonicalChatIdSchema, CanonicalChatRunActivitySchema, CanonicalOwnerSc
 import { sql } from "kysely";
 import { assertInputClaim, getChatInputState, pendingInputTransition } from "./input-submission.js";
 import { ChatConflictError, ChatNotFoundError, ChatRunNotActiveError } from "./errors.js";
-import { jsonb, type ChatOwner } from "./records.js";
+import { currentRunActivitySeq, jsonb, type ChatOwner } from "./records.js";
 import type { AssistantDeltaDependencies, AssistantDeltaExecutor as Executor } from "./assistant-delta-repository.js";
 import type { ChatActivityWriteHook } from "./activity-write-hook.js";
 export interface ActivityWriteDependencies extends Omit<AssistantDeltaDependencies, 'hook'> { hook?: ChatActivityWriteHook }
@@ -104,6 +104,9 @@ export async function appendRunActivities(deps: ActivityWriteDependencies,
       const existingIds = new Set(existing.map((row) => row.id));
       const existingById = new Map(existing.map((row) => [row.id, row]));
       let nextSequence = Number(latestSequence?.sequence ?? 0);
+      // Inserts and rewrites both take the next write position, so a rewind cut can tell which came after a reply.
+      const latestWrite = await sql<{ position: string }>`SELECT ${currentRunActivitySeq(runId)}::text AS position`.execute(trx);
+      let nextWrite = Number(latestWrite.rows[0]?.position ?? 0);
       let changed = 0;
       let railTransition: ReturnType<typeof railTransitionForActivity>;
       for (const activity of activities) {
@@ -129,7 +132,8 @@ export async function appendRunActivities(deps: ActivityWriteDependencies,
             occurredAt: persisted.occurredAt,
           });
           if (JSON.stringify(updated) === JSON.stringify(persisted)) continue;
-          await trx.updateTable("chat_run_events").set({ event: jsonb(updated) })
+          nextWrite += 1;
+          await trx.updateTable("chat_run_events").set({ event: jsonb(updated), write_seq: nextWrite })
             .where("id", "=", activity.id)
             .where("chat_id", "=", chatId)
             .where("run_id", "=", runId)
@@ -139,6 +143,7 @@ export async function appendRunActivities(deps: ActivityWriteDependencies,
         }
         await assertInputClaim(trx, owner, activity);
         nextSequence += 1;
+        nextWrite += 1;
         const sequenced = CanonicalChatRunActivitySchema.parse({
           ...activity,
           sequence: nextSequence,
@@ -148,6 +153,7 @@ export async function appendRunActivities(deps: ActivityWriteDependencies,
           chat_id: chatId,
           run_id: runId,
           run_seq: nextSequence,
+          write_seq: nextWrite,
           event: jsonb(sequenced),
           occurred_at: sequenced.occurredAt,
         }).onConflict((oc) => oc.column("id").doNothing()).returning("id").executeTakeFirst();
