@@ -285,3 +285,15 @@
 .mdisc-return dt { font-size: 11px; color: var(--mdisc-muted); text-transform: uppercase; letter-spacing: 0.06em; }
 .mdisc-return dd { margin: 4px 0 0; font-weight: 600; }
 .mdisc-risks { margin: 0; padding-left: 18px; }
+.mdisc-weeks { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; height: 160px; align-items: end; }
+.mdisc-weeks li { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; height: 100%; }
+.mdisc-week-bar { width: 100%; max-width: 36px; min-height: 2px; border-radius: 4px 4px 0 0; background: var(--mdisc-success); }
+
+/* D2: projects board (78.22) and automations library (78.23) */
+.mdisc-board { display: grid; grid-template-columns: repeat(5, minmax(180px, 1fr)); gap: 12px; overflow-x: auto; }
+.mdisc-board-column { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: var(--mdisc-radius); background: var(--mdisc-soft); min-height: 200px; }
+.mdisc-board-column > header { display: flex; justify-content: space-between; }
+.mdisc-board-card { display: flex; flex-direction: column; gap: 4px; padding: 10px; border: 1px solid var(--mdisc-border); border-radius: 8px; background: var(--mdisc-card); }
+.mdisc-interview-row[aria-current="true"] { border-color: var(--mdisc-fg); }
+.mdisc-idea h4 { margin: 8px 0 4px; font-size: 13px; }
+.mdisc-idea ol, .mdisc-idea ul { margin: 0; padding-left: 18px; }
