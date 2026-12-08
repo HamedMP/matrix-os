@@ -335,13 +335,21 @@ export function approvalPage(
       return await window.Clerk.session.getToken();
     }
 
+    function setDenyVisible(visible) {
+      var area = document.getElementById('deny-area');
+      if (area) area.hidden = !visible;
+    }
+
     async function continueDeviceOnboarding() {
       try {
         var token = await clerkTokenOrNull();
         if (!token) {
+          setDenyVisible(false);
           showAuth();
           return;
         }
+        // Signed in: what is asking, and Deny, show before any computer setup (spec 2792 LC-2).
+        setDenyVisible(true);
         showLoadingState('Checking your Matrix computer...');
         var computerState = await loadComputers(token);
         if (computerState === 'auth') {
@@ -373,6 +381,11 @@ export function approvalPage(
         }
         if (res.status === 402 || res.status === 404) {
           // New and unprovisioned clients continue through browser billing and return here afterward.
+          // With the request details on screen, the owner can deny first instead of being sent away.
+          if (document.getElementById('deny-area')) {
+            renderActionState('Approve after setup', 'Set up your Matrix computer, then come back here to approve. Or deny this sign-in now.', 'Continue setup', redirectToBillingSetup);
+            return;
+          }
           redirectToBillingSetup();
           return;
         }
@@ -470,6 +483,9 @@ export function approvalPage(
         if (res.ok) {
           var form = document.getElementById('confirm-area');
           if (form) form.style.display = 'none';
+          setDenyVisible(false);
+          var signinArea = document.getElementById('signin-area');
+          if (signinArea) signinArea.style.display = 'none';
           setStatus('Sign-in denied. Nothing was connected.');
           return;
         }
@@ -792,6 +808,7 @@ export function approvalPage(
         <h2>Approve ${productLabel}</h2>
         <p>Allow this device to open your Matrix OS cloud computer.</p>
       </div>
+      ${details ? `<div id="deny-area" hidden>${deviceDetailsHtml(details, escapedCode)}<button id="deny-button" class="deny-button" type="button">Deny</button></div>` : ''}
       <div id="signin-area" style="display:none"></div>
       <form id="confirm-area" method="POST" action="/auth/device/approve" style="display:none">
         <input type="hidden" name="userCode" value="${escapedCode}">
@@ -807,13 +824,11 @@ export function approvalPage(
             <div id="identity-email" class="identity-meta"></div>
           </div>
         </div>
-        ${deviceDetailsHtml(details, escapedCode)}
         <div id="computer-field" class="computer-field" hidden>
           <label for="computer-select">Computer</label>
           <select id="computer-select" name="runtimeSlot" aria-label="Computer"></select>
         </div>
         <button id="confirm-button" type="submit" disabled>Approve and connect</button>
-        ${details ? '<button id="deny-button" class="deny-button" type="button">Deny</button>' : ''}
       </form>
       <p id="status" class="status" role="status" aria-live="polite">${publishableKey ? '' : 'Sign-in is unavailable. Refresh and try again.'}</p>
     </section>

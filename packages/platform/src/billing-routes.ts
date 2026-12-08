@@ -1,4 +1,4 @@
-import { retiredMatrixServerTypes } from '@matrix-os/contracts';
+import { matrixServerTypesForPlan } from '@matrix-os/contracts';
 import { rememberGoogleAttribution } from './billing/google-attribution-store.js';
 import { createStripeWebhookHandler } from './billing/webhook-handler.js';
 import { createBillingTrackingRoutes } from './billing/tracking-routes.js';
@@ -356,10 +356,10 @@ export function createBillingRoutes(options: {
       ) {
         return c.json({ error: 'Checkout is already starting', code: 'checkout_pending' }, 409);
       }
-      // Older clients still name the retired Builder/Max shape for this zone (spec 2792
-      // LC-3, expand phase); the server keeps choosing the current shape either way.
+      // A client may name this plan's shape from either catalog while Studio v2 rolls
+      // out (spec 2792 LC-3); the server keeps choosing its own catalog's shape.
       if (parsed.data.serverType && parsed.data.serverType !== serverType
-        && !retiredMatrixServerTypes(parsed.data.planSlug, parsed.data.regionSlug).includes(parsed.data.serverType)) {
+        && !matrixServerTypesForPlan(parsed.data.planSlug, parsed.data.regionSlug).includes(parsed.data.serverType)) {
         return c.json({ error: 'Invalid request' }, 400);
       }
       if (serverType && !developerToolsAllowedForServerType(serverType, developerTools)) {

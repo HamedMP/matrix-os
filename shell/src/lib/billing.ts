@@ -1,4 +1,5 @@
 import type { useAuth } from "@clerk/nextjs";
+import { FREE_PLAN_COPY, FREE_TIER_IDLE_SLEEP_MINUTES_STUDIO_V2, freePlanSleepSentence } from "@matrix-os/contracts/free-plan-copy";
 import { lifecycleFlagsOn } from "@matrix-os/ui/billing";
 import {
   MATRIX_HOSTED_BILLING_PLANS,
@@ -117,4 +118,11 @@ export function getMatrixBillingSuccessRedirectUrl(): string {
 /** Studio v2 lifecycle UI is on only with studio_v2 + studio_v2_lifecycle (swarm-stub for WS-2 client.flags). */
 export function studioLifecycleEnabled(): boolean {
   return lifecycleFlagsOn(process.env.NEXT_PUBLIC_MATRIX_FLAGS);
+}
+
+/** The free computer's sleep sentence: 6 h under Studio v2, today's 60 minutes otherwise (spec 2792 LC-4). */
+export function freeSleepCopy(): string {
+  return lifecycleFlagsOn(process.env.NEXT_PUBLIC_MATRIX_FLAGS)
+    ? freePlanSleepSentence(FREE_TIER_IDLE_SLEEP_MINUTES_STUDIO_V2)
+    : FREE_PLAN_COPY.sleep;
 }

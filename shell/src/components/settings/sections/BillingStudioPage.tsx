@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useState } from "react";
-import { MATRIX_HOSTED_BILLING_PLANS, resolveMatrixMachineProfile } from "@matrix-os/contracts";
+import { MATRIX_HOSTED_BILLING_PLANS, MATRIX_STUDIO_V2_MACHINE_PROFILES, resolveMatrixMachineProfile } from "@matrix-os/contracts";
 import { BillingPage } from "@matrix-os/ui/settings";
 import { useMatrixBillingAccess } from "@/hooks/useMatrixBillingAccess";
 import { BillingSection } from "./BillingSection";
@@ -43,7 +43,7 @@ export function BillingStudioPage(props: BillingSectionProps) {
   }, []);
 
   if (!plan || !billing.active || changingPlan || (props.mode && props.mode !== "settings")) return <BillingSection {...props} />;
-  const machine = resolveMatrixMachineProfile(plan.slug, entitlement?.runtimePlacement?.regionSlug ?? "region_fsn1");
+  const machine = resolveMatrixMachineProfile(plan.slug, entitlement?.runtimePlacement?.regionSlug ?? "region_fsn1", MATRIX_STUDIO_V2_MACHINE_PROFILES);
   return (
     <div className="p-4">
       {portalError ? <p className="mx-settings-error" role="alert">Billing portal is unavailable. Try again in a moment.</p> : null}

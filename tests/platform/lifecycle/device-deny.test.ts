@@ -7,6 +7,7 @@ import { createApp } from '../../../packages/platform/src/main.js';
 import { createClerkAuth } from '../../../packages/platform/src/clerk-auth.js';
 import { createDenyLimiter, DENY_LIMIT_PER_MINUTE } from '../../../packages/platform/src/lifecycle/device-deny-route.js';
 import { cliClientMetadata, pollForToken } from '../../../packages/sync-client/src/auth/oauth.js';
+import { formatCliErrorMessage } from '../../../packages/sync-client/src/cli/output.js';
 
 /**
  * Spec 2792 LC-2 (C2), through the real platform routes and PGlite. User
@@ -85,6 +86,10 @@ describe('device approval: what is asking, and Deny', () => {
     expect(html).toContain('203.0.113.0/24');
     expect(html).not.toContain('203.0.113.77');
     expect(html).toContain('id="deny-button"');
+    // Details and Deny sit outside the approve form, so they show before any computer setup.
+    const form = html.slice(html.indexOf('id="confirm-area"'), html.indexOf('</form>', html.indexOf('id="confirm-area"')));
+    expect(form).not.toContain('deny-button');
+    expect(html.indexOf('id="deny-area"')).toBeLessThan(html.indexOf('id="confirm-area"'));
   });
 
   it('ignores invalid metadata and still serves old clients', async () => {
@@ -163,9 +168,10 @@ describe('coarse IP prefix and CLI metadata', () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ error: 'access_denied' }, { status: 400 }));
     vi.useFakeTimers();
     const pending = pollForToken({ platformUrl: 'https://platform.test', clientId: 'matrixos-cli' }, 'dev_code', 1, 60, '/nonexistent/auth.json');
-    const assertion = expect(pending).rejects.toMatchObject({ message: 'Sign-in denied.', code: 'login_failed' });
+    const assertion = expect(pending).rejects.toMatchObject({ message: 'Sign-in denied.', code: 'login_denied' });
     await vi.advanceTimersByTimeAsync(1_000);
     await assertion;
+    expect(formatCliErrorMessage('login_denied')).toBe('Sign-in denied.');
     vi.useRealTimers();
     fetchMock.mockRestore();
   });

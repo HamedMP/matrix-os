@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { MATRIX_HOSTED_MACHINE_PROFILES, MATRIX_RETIRED_MACHINE_PROFILES } from '@matrix-os/contracts';
+import { MATRIX_HOSTED_MACHINE_PROFILES, MATRIX_STUDIO_V2_MACHINE_PROFILES } from '@matrix-os/contracts';
 import { z } from 'zod/v4';
 import type { PlatformDB } from './db.js';
 import {
@@ -27,8 +27,8 @@ const PreviewServerProfiles = {
   cx23: { architecture: 'x86', diskGb: 40 },
 } satisfies Record<string, GoldenSnapshotServerProfile>;
 
-// Retired Builder/Max shapes (spec 2792 LC-3) keep recovery for machines built on them.
-const ServerProfiles = [...MATRIX_HOSTED_MACHINE_PROFILES, ...MATRIX_RETIRED_MACHINE_PROFILES].reduce<Record<string, GoldenSnapshotServerProfile>>(
+// Both catalogs (spec 2792 LC-3) keep recovery for machines built on either.
+const ServerProfiles = [...MATRIX_HOSTED_MACHINE_PROFILES, ...MATRIX_STUDIO_V2_MACHINE_PROFILES].reduce<Record<string, GoldenSnapshotServerProfile>>(
   (profiles, profile) => {
     const candidate = { architecture: profile.architecture, diskGb: profile.diskGb };
     const existing = profiles[profile.serverType];

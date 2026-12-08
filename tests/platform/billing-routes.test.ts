@@ -181,7 +181,7 @@ describe('platform billing routes', () => {
     expect(prebilling.createIntent).toHaveBeenCalledWith(expect.objectContaining({
       checkoutAttemptId: expect.any(String),
       clerkUserId: 'user_123',
-      serverType: 'ccx33',
+      serverType: 'cpx42',
       developerTools: ['codex', 'pi'],
     }));
     expect(stripe.createCheckoutSession).toHaveBeenCalledWith(expect.objectContaining({
@@ -1754,8 +1754,8 @@ describe('platform billing routes', () => {
     await expect(getBillingEntitlement(db, 'user_123')).resolves.toMatchObject({
       planSlug: 'matrix_max',
       maxRuntimeSlots: 1,
-      defaultServerType: 'ccx43',
-      allowedServerTypes: ['cpx22', 'cpx21', 'ccx33', 'ccx43', 'cpx42', 'cpx31', 'cpx52', 'cpx41'],
+      defaultServerType: 'cpx52',
+      allowedServerTypes: ['cpx22', 'cpx21', 'cpx42', 'cpx31', 'cpx52', 'cpx41', 'ccx33', 'ccx43'],
     });
     await expect(getBillingSubscription(db, 'user_123', 'studio', '2026-05-30T00:00:00.000Z')).resolves.toMatchObject({
       stripeSubscriptionId: 'sub_123',

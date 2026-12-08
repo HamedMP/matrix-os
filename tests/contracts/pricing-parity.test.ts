@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { PLAN_PRESENTATIONS, FREE_PLAN_PRESENTATION } from "@matrix-os/contracts/lifecycle";
-import { MATRIX_HOSTED_BILLING_PLANS, resolveMatrixMachineProfile } from "@matrix-os/contracts";
+import { MATRIX_HOSTED_BILLING_PLANS, MATRIX_STUDIO_V2_MACHINE_PROFILES, resolveMatrixMachineProfile } from "@matrix-os/contracts";
 
 // Spec 2792 LC-3: in-app plan cards and the public pricing page must agree.
 // Fault caught: changing a price, RAM or agents estimate in one place only.
@@ -22,8 +22,8 @@ describe("pricing parity with the site", () => {
       expect(plan, sitePlan.slug).toBeDefined();
       expect(plan?.label).toBe(sitePlan.label);
       expect(plan?.monthlyUsd).toBe(sitePlan.monthlyUsd);
-      expect(resolveMatrixMachineProfile(plan!.slug, "region_fsn1")?.memoryGb).toBe(sitePlan.memoryGb);
-      expect(resolveMatrixMachineProfile(plan!.slug, "region_ash")?.memoryGb).toBe(sitePlan.memoryGb);
+      expect(resolveMatrixMachineProfile(plan!.slug, "region_fsn1", MATRIX_STUDIO_V2_MACHINE_PROFILES)?.memoryGb).toBe(sitePlan.memoryGb);
+      expect(resolveMatrixMachineProfile(plan!.slug, "region_ash", MATRIX_STUDIO_V2_MACHINE_PROFILES)?.memoryGb).toBe(sitePlan.memoryGb);
       expect(presentation.agentsEstimate).toBe(sitePlan.agents);
       expect(presentation.alwaysOn).toBe(sitePlan.alwaysOn);
     }

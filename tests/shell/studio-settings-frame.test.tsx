@@ -98,6 +98,20 @@ describe("Settings panel with the Studio v2 frame", () => {
     expect(screen.queryByRole("navigation", { name: "Settings sections" })).toBeNull();
   });
 
+  it("keeps the account menu in the frame, and a plain header on Web Mobile", async () => {
+    const { Settings } = await import("../../shell/src/components/Settings.js");
+    const { unmount } = render(<Settings open onOpenChange={() => {}} />);
+    expect(await screen.findByTestId("settings-clerk-user-button")).toBeTruthy();
+    unmount();
+    billingState.mobile = true;
+    const onOpenChange = vi.fn();
+    render(<Settings open onOpenChange={onOpenChange} />);
+    await screen.findByText("Agents and providers settings");
+    expect(screen.queryByRole("button", { name: "Back to settings" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Done with settings" }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
   it("opens an old section id on its canonical page", async () => {
     const { Settings } = await import("../../shell/src/components/Settings.js");
     render(<Settings open defaultSection="providers" onOpenChange={() => {}} />);

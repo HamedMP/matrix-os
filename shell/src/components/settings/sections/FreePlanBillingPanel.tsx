@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import { FREE_PLAN_COPY } from "@matrix-os/contracts/free-plan-copy";
+import { freeSleepCopy } from "@/lib/billing";
 import { MoonIcon, ReceiptTextIcon } from "@/lib/hugeicons";
 
 /**
@@ -28,7 +29,7 @@ export function FreePlanBillingPanel({ receipts = null }: {
           <MoonIcon className="mt-0.5 size-4 shrink-0 text-forest/45" aria-hidden="true" />
           <div>
             <h4 className="text-sm font-semibold text-deep">Sleep and wake</h4>
-            <p className="mt-1 text-sm leading-6 text-forest/65">{FREE_PLAN_COPY.sleep}</p>
+            <p className="mt-1 text-sm leading-6 text-forest/65">{freeSleepCopy()}</p>
           </div>
         </div>
       </section>

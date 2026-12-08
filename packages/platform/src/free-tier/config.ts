@@ -74,7 +74,8 @@ export function loadConfiguredFreeTier(
 }
 
 /** Spec 2792 LC-4 / Q1: the free computer sleeps after 6 h idle under Studio v2; 60 min before it. */
-export const FREE_TIER_IDLE_SLEEP_MINUTES_STUDIO_V2 = 360;
+export { FREE_TIER_IDLE_SLEEP_MINUTES_STUDIO_V2 } from '@matrix-os/contracts/free-plan-copy';
+import { FREE_TIER_IDLE_SLEEP_MINUTES_STUDIO_V2 } from '@matrix-os/contracts/free-plan-copy';
 export const FREE_TIER_IDLE_SLEEP_MINUTES_LEGACY = 60;
 const IdleSleepMinutesSchema = z.coerce.number().int().min(15).max(1440);
 

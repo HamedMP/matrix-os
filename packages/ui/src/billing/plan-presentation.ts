@@ -1,6 +1,7 @@
 import {
   MATRIX_HOSTED_BILLING_PLANS,
   MATRIX_HOSTED_BILLING_REGIONS,
+  MATRIX_STUDIO_V2_MACHINE_PROFILES,
   resolveMatrixMachineProfile,
   type MatrixHostedBillingPlanSlug,
   type MatrixHostedBillingRegion,
@@ -22,7 +23,7 @@ export interface PlanCardModel {
 
 export function planCardModels(regionSlug: MatrixHostedBillingRegionSlug): PlanCardModel[] {
   return MATRIX_HOSTED_BILLING_PLANS.flatMap((plan) => {
-    const machine = resolveMatrixMachineProfile(plan.slug, regionSlug);
+    const machine = resolveMatrixMachineProfile(plan.slug, regionSlug, MATRIX_STUDIO_V2_MACHINE_PROFILES);
     if (!machine) return [];
     const presentation = PLAN_PRESENTATIONS[plan.slug];
     const parts = [`${machine.memoryGb} GB`, presentation.alwaysOn ? "always on" : "sleeps when idle", presentation.agentsEstimate];
