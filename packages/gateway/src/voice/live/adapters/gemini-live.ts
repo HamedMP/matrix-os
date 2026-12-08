@@ -1,0 +1,151 @@
+import { randomUUID } from "node:crypto";
+import { VOICE_SESSION_LIMITS, type VoicePersonaId } from "@matrix-os/contracts/voice-session";
+import { createGeminiLiveClient, type GeminiEvent, type GeminiLiveClient, type GeminiLiveConnection, type GeminiSetupOverrides } from "../../../onboarding/gemini-live.js";
+import type { VoiceAdapterEmit, VoiceMediaAdapter, VoiceMediaAdapterSession } from "../adapter.js";
+
+/** Gemini Live returns 24 kHz PCM16. */
+const OUTPUT_RATE = 24_000;
+export const DEFAULT_GEMINI_TALK_MODEL = "gemini-3.1-flash-live-preview";
+
+/**
+ * Persona → provider voice. On a managed runtime platform policy owns this map (B2);
+ * a self-hosted runtime with the owner's own key uses this local copy.
+ */
+const PERSONA_VOICES: Record<VoicePersonaId, string> = { juniper: "Aoede", sage: "Kore", ember: "Zephyr", atlas: "Charon" };
+
+export const TALK_SYSTEM_INSTRUCTION = `You are Matrix, the owner's AI companion inside Matrix OS. You are talking out loud.
+Keep replies short and natural: one to three sentences, like a person in conversation. Never read out lists, code or URLs.
+If asked to do something on their computers, say what you would do and that you will ask before anything risky; you cannot act from voice yet.
+Never claim you did something you did not do.`;
+
+function id(prefix: string): string {
+  return `${prefix}${randomUUID().replaceAll("-", "")}`;
+}
+
+/** Splits provider audio so every frame fits the contract's per-frame limit. */
+export function splitBase64Pcm(data: string, maxBytes = VOICE_SESSION_LIMITS.maxAudioFrameBytes): string[] {
+  const bytes = Buffer.from(data, "base64");
+  const even = maxBytes - (maxBytes % 2);
+  const out: string[] = [];
+  for (let offset = 0; offset < bytes.length; offset += even) out.push(bytes.subarray(offset, offset + even).toString("base64"));
+  return out;
+}
+
+export function createGeminiVoiceAdapter({ connection, model = DEFAULT_GEMINI_TALK_MODEL, createClient = createGeminiLiveClient }: {
+  connection: GeminiLiveConnection;
+  model?: string;
+  createClient?: (connection: GeminiLiveConnection, model: string, overrides?: GeminiSetupOverrides) => GeminiLiveClient;
+}): VoiceMediaAdapter {
+  return {
+    id: "gemini_live",
+    audioLocality: "cloud",
+    supportsSpeed: false,
+    outputSampleRateHz: OUTPUT_RATE,
+    async connect({ persona, emit, signal }) {
+      const client = createClient(connection, model, { systemInstruction: TALK_SYSTEM_INSTRUCTION, tools: [], voiceName: PERSONA_VOICES[persona] });
+      const session = bindGeminiSession(client, emit);
+      const onAbort = () => session.close();
+      signal.addEventListener("abort", onAbort, { once: true });
+      try {
+        await client.connect();
+      } catch (error: unknown) {
+        session.close();
+        // The host logs a coarse class; the provider's message never leaves the gateway.
+        throw new Error("voice provider connect failed", { cause: error });
+      } finally {
+        signal.removeEventListener("abort", onAbort);
+      }
+      if (signal.aborted) { session.close(); throw new Error("voice provider connect aborted"); }
+      emit({ type: "state", state: "listening" });
+      return session;
+    },
+  };
+}
+
+/** Maps Gemini Live events onto voice-session events; exported for the adapter conformance tests. */
+export function bindGeminiSession(client: GeminiLiveClient, emit: VoiceAdapterEmit): VoiceMediaAdapterSession {
+  let closed = false;
+  let turnId = id("vturn_");
+  let heard = "";
+  let responseId: string | null = null;
+  let spoken = "";
+
+  const finishHeard = () => {
+    const text = heard.trim();
+    heard = "";
+    if (!text) return;
+    emit({ type: "transcript.final", turnId, text: text.slice(0, VOICE_SESSION_LIMITS.maxTranscriptChars) });
+    turnId = id("vturn_");
+  };
+  const ensureResponse = (): string => {
+    if (responseId) return responseId;
+    finishHeard();
+    responseId = id("vresp_");
+    spoken = "";
+    emit({ type: "state", state: "speaking" });
+    return responseId;
+  };
+  const endResponse = () => {
+    if (!responseId) return;
+    emit({ type: "response.segment", responseId, text: "", final: true });
+    responseId = null;
+    emit({ type: "state", state: "listening" });
+  };
+
+  const handlers: Record<string, (event: unknown) => void> = {
+    input_transcript: (event) => {
+      const text = (event as Extract<GeminiEvent, { type: "input_transcript" }>).text;
+      if (!text) return;
+      heard = `${heard}${text}`.slice(-VOICE_SESSION_LIMITS.maxTranscriptChars);
+      emit({ type: "transcript.provisional", turnId, text: heard.trim() });
+    },
+    audio: (event) => {
+      const current = ensureResponse();
+      for (const data of splitBase64Pcm((event as Extract<GeminiEvent, { type: "audio" }>).data)) emit({ type: "response.audio", responseId: current, data });
+    },
+    output_transcript: (event) => {
+      const text = (event as Extract<GeminiEvent, { type: "output_transcript" }>).text;
+      if (!text) return;
+      const current = ensureResponse();
+      if (spoken.length + text.length > VOICE_SESSION_LIMITS.maxTranscriptChars) return;
+      spoken += text;
+      emit({ type: "response.segment", responseId: current, text, final: false });
+    },
+    turn_complete: () => { finishHeard(); endResponse(); },
+    interrupted: () => {
+      if (responseId) emit({ type: "interrupted", responseId });
+      responseId = null;
+      emit({ type: "state", state: "listening" });
+    },
+    error: () => { if (!closed) emit({ type: "error", code: "provider_unavailable", retryable: true }); },
+    disconnected: () => { if (!closed) emit({ type: "error", code: "provider_unavailable", retryable: true }); },
+  };
+  for (const [name, handler] of Object.entries(handlers)) client.on(name, handler);
+
+  return {
+    sendAudio(data) { if (!closed) client.sendAudio(data); },
+    setCapture(state) {
+      // Gemini detects turns itself; a push-to-talk release still ends what was heard.
+      if (state === "stopped") finishHeard();
+    },
+    sendText(text) {
+      if (closed) return;
+      emit({ type: "transcript.final", turnId: id("vturn_"), text });
+      client.sendText(text);
+    },
+    interrupt() {
+      // The client already stopped playback; Gemini's own VAD interrupts the turn on speech.
+      if (responseId) emit({ type: "interrupted", responseId });
+      responseId = null;
+    },
+    say(text) {
+      if (!closed) client.sendText(`Say this to the user, in your own voice and nothing else: ${text}`);
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      for (const [name, handler] of Object.entries(handlers)) client.off(name, handler);
+      client.close();
+    },
+  };
+}

@@ -122,6 +122,8 @@ export function createVoiceSessionHost(options: {
       const session = await options.adapter.connect({
         persona, turnMode: frame.turnMode, signal, emit: (event) => {
           if (ended) return;
+          // A provider failure ends the session: the client offers Retry, the registry frees the slot.
+          if (event.type === "error") { send(event); end("error", WS_CLOSE_NORMAL); return; }
           send(event);
           // Only the adapter's transcription of the owner's input can end an answer; model output never does.
           if (event.type === "transcript.final") onOwnerFinal(event.text, "voice");
