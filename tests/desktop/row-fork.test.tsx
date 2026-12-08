@@ -6,7 +6,7 @@ import { createWs5TestApp, seedChatMessages } from "../gateway/ws5/ws5-test-app.
 vi.mock("../../desktop/src/renderer/src/features/support/desktop-feature-flags", () => ({
   createDesktopFeatureFlagSource: () => ({ subscribe: (_key: string, listener: (value: boolean) => void) => { listener(true); return () => {}; } }),
 }));
-const { useDesktopRowFork } = await import("../../desktop/src/renderer/src/features/chat/use-desktop-row-fork.js");
+const { useDesktopRecoveryFork, useDesktopRowFork } = await import("../../desktop/src/renderer/src/features/chat/use-desktop-row-fork.js");
 
 let h: Awaited<ReturnType<typeof createWs5TestApp>>;
 beforeEach(async () => { h = await createWs5TestApp(); });
@@ -54,4 +54,22 @@ it("retries a lost row fork with the same request id and gets the first fork bac
   expect(ids[1]).toBe(ids[0]);
   const forks = await h.fixture.db.selectFrom("chats").select("id").where("title", "=", "Fork · Lost").execute();
   expect(forks).toHaveLength(1);
+});
+
+// Fault (Greptile #4226): the recovery action read the chat detail captured at first render (null before it loaded),
+// so "Fork with another model" fell through to New chat; and a failed fork resolved, so the notice showed no error.
+it("forks the chat as loaded now from the recovery action, and rejects when the fork fails", async () => {
+  await h.chats.create(h.owner(), { id: "chat_recover", clientRequestId: "req_recover", title: "Locked" });
+  await seedChatMessages(h.fixture.db, "chat_recover", 4);
+  await h.chats.create(h.owner(), { id: "chat_recover_empty", clientRequestId: "req_recover_empty", title: "Empty" });
+  const opened = vi.fn();
+  type Detail = { record: { chat: { id: string } } } | null;
+  const hook = renderHook(({ detail }: { detail: Detail }) => useDesktopRecoveryFork(api(), detail as never, opened), { initialProps: { detail: null as Detail } });
+  await waitFor(() => expect(hook.result.current).not.toBeNull());
+  const action = hook.result.current!;
+  hook.rerender({ detail: { record: { chat: { id: "chat_recover" } } } });
+  await act(async () => { await action(); });
+  expect(opened).toHaveBeenCalledWith(expect.objectContaining({ chat: expect.objectContaining({ title: "Fork · Locked" }) }));
+  hook.rerender({ detail: { record: { chat: { id: "chat_recover_empty" } } } });
+  await expect(hook.result.current!()).rejects.toBeTruthy();
 });
