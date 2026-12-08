@@ -3,7 +3,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AppState } from "react-native";
 
-import { useMobileClient } from "@/lib/client";
+import { SessionRefusedError, useMobileClient } from "@/lib/client";
 import type { StudioSession } from "@/lib/studio/model";
 import { sessionKey } from "@/lib/studio/sessions";
 import { toggled, useSessionPrefs } from "@/lib/studio/session-prefs";
@@ -141,8 +141,8 @@ export function useSessionActions(ownerId: string | null | undefined, context: S
       try {
         await client.computer(action.computerId).sessions.rename({ id: action.sessionId, revision: action.baseRevision }, action.name);
       } catch (error: unknown) {
-        // Still away: keep it and stop. Back but refused (it changed elsewhere): drop it and say so.
-        if (isOffline?.(action.computerId)) throw error;
+        // Still away or a passing failure: keep it for the next reconnect. A definite refusal: drop it and say so.
+        if (isOffline?.(action.computerId) || !(error instanceof SessionRefusedError)) throw error;
         clear();
         setToast({ id: `rename-${key}`, message: `Couldn't rename to ${action.name}. It changed on another device.`, tone: "error" });
         throw new DropQueuedEntry();

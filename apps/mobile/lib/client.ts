@@ -8,6 +8,7 @@ import type { MatrixComputerList } from "@matrix-os/contracts";
 
 import { GatewayClient } from "@/lib/gateway-client";
 import { fetchComputers } from "@/lib/requests/computers";
+import { AuthenticatedRequestError } from "@/lib/requests/http";
 import {
   MobileTerminalClient,
   type MobileTerminalConnectOptions,
@@ -72,6 +73,18 @@ export interface MobileMatrixClient {
 }
 
 const COMPUTER_UNAVAILABLE = "Computer unavailable.";
+
+/** The computer said a definite "no" to a session edit (stale revision, gone, invalid): retrying cannot help. */
+export class SessionRefusedError extends Error {
+  constructor() {
+    super("Session edit refused.");
+    this.name = "SessionRefusedError";
+  }
+}
+
+export function isPermanentRefusal(error: unknown): boolean {
+  return error instanceof AuthenticatedRequestError && error.status !== undefined && [400, 404, 409, 410, 422].includes(error.status);
+}
 
 /** A counting semaphore: at most `limit` tasks run at once. */
 function createLimiter(limit: number) {
@@ -183,7 +196,12 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
           const entry = await knownEntry(computerId);
           const [workspaceId, tabId] = session.id.split(":");
           if (!entry || !workspaceId || !tabId || session.revision === undefined) throw new Error(COMPUTER_UNAVAILABLE);
-          await deps.renameTerminal(entry.computer.baseUrl, entry.token, { workspaceId, tabId, revision: session.revision }, name);
+          try {
+            await deps.renameTerminal(entry.computer.baseUrl, entry.token, { workspaceId, tabId, revision: session.revision }, name);
+          } catch (error: unknown) {
+            if (isPermanentRefusal(error)) throw new SessionRefusedError();
+            throw error;
+          }
         },
       },
       terminals: {

@@ -64,6 +64,10 @@ export function createOfflineActionQueue(options: OfflineQueueOptions) {
   // One shared read: a call that arrives while it is in flight waits for it,
   // so an enqueue is never overwritten by a load that finishes later.
   let loading: Promise<void> | null = null;
+  // One replay at a time: a second call waits for the first and then sees what is left.
+  let replaying: Promise<{ sent: number; remaining: number; dropped: number }> | null = null;
+  // The entry being sent right now: an edit to it while in flight is queued separately, never merged.
+  let inFlight: string | null = null;
 
   const live = (list: QueuedEntry[]) => list.filter((entry) => now() - entry.queuedAt < OFFLINE_QUEUE_TTL_MS);
 
@@ -87,6 +91,42 @@ export function createOfflineActionQueue(options: OfflineQueueOptions) {
     await options.storage.setItem(key, JSON.stringify(entries));
   }
 
+  /**
+   * Sends entries oldest first, each removed by its id once sent (edits queued
+   * meanwhile stay). Stops at the first failure; Keep/Drop errors decide per entry.
+   */
+  async function replayNow(send: (entry: QueuedEntry) => Promise<void>): Promise<{ sent: number; remaining: number; dropped: number }> {
+    await load();
+    entries = live(entries);
+    let sent = 0;
+    let dropped = 0;
+    const kept = new Set<string>();
+    for (;;) {
+      const head = entries.find((entry) => !kept.has(entry.clientRequestId));
+      if (!head) break;
+      inFlight = head.clientRequestId;
+      try {
+        await send(head);
+        sent += 1;
+      } catch (error: unknown) {
+        if (error instanceof KeepQueuedEntry) {
+          kept.add(head.clientRequestId);
+          continue;
+        }
+        if (!(error instanceof DropQueuedEntry)) {
+          console.warn("[studio] offline replay paused", error instanceof Error ? error.name : typeof error);
+          break;
+        }
+        dropped += 1;
+      } finally {
+        inFlight = null;
+      }
+      entries = entries.filter((entry) => entry.clientRequestId !== head.clientRequestId);
+      await save();
+    }
+    return { sent, remaining: entries.length, dropped };
+  }
+
   return {
     async enqueue(input: unknown): Promise<EnqueueResult> {
       await load();
@@ -96,7 +136,7 @@ export function createOfflineActionQueue(options: OfflineQueueOptions) {
       const action = parsed.data;
       if (action.kind === "rename") {
         // One rename per session: the latest name, against the revision the first one saw.
-        const index = entries.findIndex((entry) => entry.action.kind === "rename" && entry.action.computerId === action.computerId && entry.action.sessionId === action.sessionId);
+        const index = entries.findIndex((entry) => entry.clientRequestId !== inFlight && entry.action.kind === "rename" && entry.action.computerId === action.computerId && entry.action.sessionId === action.sessionId);
         const existing = index >= 0 ? entries[index] : undefined;
         if (existing && existing.action.kind === "rename") {
           const merged: QueuedEntry = { ...existing, action: { ...action, baseRevision: existing.action.baseRevision } };
@@ -120,33 +160,17 @@ export function createOfflineActionQueue(options: OfflineQueueOptions) {
      * Sends entries oldest first. Stops at the first failure so order holds;
      * the failed entry and everything after it stay queued.
      */
-    async replay(send: (entry: QueuedEntry) => Promise<void>): Promise<{ sent: number; remaining: number; dropped: number }> {
-      await load();
-      entries = live(entries);
-      let sent = 0;
-      let dropped = 0;
-      const kept: QueuedEntry[] = [];
-      while (entries.length > 0) {
-        const head = entries[0] as QueuedEntry;
-        try {
-          await send(head);
-          sent += 1;
-        } catch (error: unknown) {
-          if (error instanceof KeepQueuedEntry) {
-            kept.push(head);
-          } else if (error instanceof DropQueuedEntry) {
-            dropped += 1;
-          } else {
-            console.warn("[studio] offline replay paused", error instanceof Error ? error.name : typeof error);
-            break;
-          }
-        }
-        entries = entries.slice(1);
-        await save();
-      }
-      entries = [...kept, ...entries];
-      if (kept.length > 0) await save();
-      return { sent, remaining: entries.length, dropped };
+    replay(send: (entry: QueuedEntry) => Promise<void>): Promise<{ sent: number; remaining: number; dropped: number }> {
+      const run = (replaying ?? Promise.resolve()).then(() => replayNow(send));
+      const settled = run.catch((error: unknown) => {
+        console.warn("[studio] offline replay failed", error instanceof Error ? error.name : typeof error);
+        return { sent: 0, remaining: entries.length, dropped: 0 };
+      });
+      replaying = settled;
+      void settled.then(() => {
+        if (replaying === settled) replaying = null;
+      });
+      return run;
     },
   };
 }
