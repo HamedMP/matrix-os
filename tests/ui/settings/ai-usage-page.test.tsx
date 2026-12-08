@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHistoryReports } from "@matrix-os/contracts/ai-usage";
 import { AiUsagePage } from "../../../packages/ui/src/settings/ai-usage/AiUsagePage.js";
@@ -21,6 +21,34 @@ const snapshot = (events: ReturnType<typeof event>[]) => ({ version: 1 as const,
 const computers = [{ id: "primary", label: "This computer" }, { id: "build", label: "Build server" }];
 
 describe("AiUsagePage", () => {
+  it("uses labelled single-select filters with roving keyboard focus", async () => {
+    const load = vi.fn(async () => snapshot([event("usage", "claude-opus-5", 2_000)]));
+    render(<AiUsagePage computers={[computers[0]!]} load={load} timeZone="UTC" />);
+    expect(await screen.findByText(/sessions · API estimate/)).toBeTruthy();
+
+    const measure = within(screen.getByRole("radiogroup", { name: "Measure" }));
+    const cost = measure.getByRole("radio", { name: "Cost", checked: true });
+    const tokens = measure.getByRole("radio", { name: "Tokens", checked: false });
+    expect(cost.tabIndex).toBe(0);
+    expect(tokens.tabIndex).toBe(-1);
+    cost.focus();
+    fireEvent.keyDown(cost, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(tokens);
+    expect(measure.getByRole("radio", { name: "Tokens", checked: true })).toBe(tokens);
+    expect(tokens.tabIndex).toBe(0);
+    expect(cost.tabIndex).toBe(-1);
+    expect(screen.getByRole("figure", { name: "Daily tokens" })).toBeTruthy();
+    expect(load).toHaveBeenCalledTimes(1);
+
+    const range = within(screen.getByRole("radiogroup", { name: "Range" }));
+    const selectedRange = range.getByRole("radio", { name: "30d", checked: true });
+    selectedRange.focus();
+    fireEvent.keyDown(selectedRange, { key: "Home" });
+    const today = range.getByRole("radio", { name: "Today", checked: true });
+    expect(document.activeElement).toBe(today);
+    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+  });
+
   it("shows cache writes as a separate category that reconciles to processed tokens", async () => {
     const claude = { ...event("cache", "claude-opus-5", 2_000), cachedInput: 3_000, cacheWrite: 4_000 };
     render(<AiUsagePage computers={[computers[0]!]} load={async () => snapshot([claude])} timeZone="UTC" />);
@@ -66,10 +94,10 @@ describe("AiUsagePage", () => {
     expect(screen.getByText("By computer")).toBeTruthy();
     expect(load).toHaveBeenCalledTimes(2);
     expect(load).toHaveBeenCalledTimes(2);
-    fireEvent.mouseDown(screen.getByRole("tab", { name: "Tokens" }), { button: 0 });
+    fireEvent.click(screen.getByRole("radio", { name: "Tokens" }));
     // Tokens view shows token shares: 1M of 3M input tokens plus output.
     expect(screen.getByText("Claude Code").parentElement?.textContent).toMatch(/33\.\d%/);
-    fireEvent.mouseDown(screen.getByRole("tab", { name: "7d" }), { button: 0 });
+    fireEvent.click(screen.getByRole("radio", { name: "7d" }));
     await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(4));
   });
 });
@@ -167,7 +195,7 @@ describe("indexed history: today, sessions and partial spend", () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-09T12:00:00Z") });
     try {
       render(<AiUsagePage computers={[computers[0]!]} load={async () => indexed([day("2026-12-08", 4)])} timeZone="UTC" />);
-      fireEvent.mouseDown(await screen.findByRole("tab", { name: "Today" }), { button: 0 });
+      fireEvent.click(await screen.findByRole("radio", { name: "Today" }));
       expect(await screen.findByText("This computer’s usage report is stale · through 2026-12-08.")).toBeTruthy();
       expect(screen.getByText(/This range isn't available for This computer yet/)).toBeTruthy();
       expect(screen.queryByText("No AI usage yet")).toBeNull();
@@ -197,11 +225,12 @@ describe("indexed history: today, sessions and partial spend", () => {
     });
     render(<AiUsagePage computers={[computers[0]!]} load={load as never} timeZone="UTC" />);
     expect(await screen.findByText(/sessions · API estimate/)).toBeTruthy();
-    const nextRange = screen.getByRole("tab", { name: "7d" });
-    nextRange.focus();
-    fireEvent.keyDown(nextRange, { key: " " });
+    const selectedRange = screen.getByRole("radio", { name: "30d" });
+    const nextRange = screen.getByRole("radio", { name: "7d" });
+    selectedRange.focus();
+    fireEvent.keyDown(selectedRange, { key: "ArrowLeft" });
     expect(await screen.findByLabelText("Loading AI usage")).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "7d" })).toBe(nextRange);
+    expect(screen.getByRole("radio", { name: "7d", checked: true })).toBe(nextRange);
     expect(document.activeElement).toBe(nextRange);
     expect(screen.queryByText(/sessions · API estimate/)).toBeNull();
     resolveSecond(snapshot([event("b", "claude-opus-5", 2_000_000)]));
@@ -229,8 +258,8 @@ describe("indexed history: today, sessions and partial spend", () => {
     vi.useFakeTimers({ toFake: ["Date"], now: at });
     try {
       render(<AiUsagePage computers={[computers[0]!]} load={async () => ({ ...snapshot([]), history })} timeZone="UTC" />);
-      fireEvent.mouseDown(await screen.findByRole("tab", { name: "Tokens" }), { button: 0 });
-      fireEvent.mouseDown(screen.getByRole("tab", { name: "Today" }), { button: 0 });
+      fireEvent.click(await screen.findByRole("radio", { name: "Tokens" }));
+      fireEvent.click(screen.getByRole("radio", { name: "Today" }));
       expect((await screen.findByText("Claude Code")).parentElement?.textContent).toContain("25% · 2,000 tokens");
       expect(screen.getByText("Codex").parentElement?.textContent).toContain("75% · 6,000 tokens");
       expect(screen.getByText("Model breakdown is unavailable for some usage in this range.")).toBeTruthy();
@@ -242,7 +271,7 @@ describe("indexed history: today, sessions and partial spend", () => {
 
   it("says the range is not covered instead of 'No AI usage yet' (Codex review P1)", async () => {
     render(<AiUsagePage computers={[computers[0]!]} load={async () => indexed([day("2026-12-08", 4)]) as never} timeZone="UTC" />);
-    fireEvent.mouseDown(await screen.findByRole("tab", { name: "90d" }), { button: 0 });
+    fireEvent.click(await screen.findByRole("radio", { name: "90d" }));
     expect(await screen.findByText(/This range isn't available for This computer yet/)).toBeTruthy();
     expect(screen.queryByText("No AI usage yet")).toBeNull();
   });
@@ -256,7 +285,7 @@ describe("indexed history: today, sessions and partial spend", () => {
   it("shows sessions as unavailable, a zone note, and a partial total", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-08T12:00:00.000Z") });
     render(<AiUsagePage computers={[computers[0]!]} load={async () => indexed([day("2026-12-08", 4, 1)]) as never} timeZone="America/Los_Angeles" />);
-    fireEvent.mouseDown(await screen.findByRole("tab", { name: "Today" }), { button: 0 });
+    fireEvent.click(await screen.findByRole("radio", { name: "Today" }));
     expect(await screen.findByText(/Sessions unavailable/)).toBeTruthy();
     expect(screen.queryByText(/^0 sessions/)).toBeNull();
     expect(screen.getByText("Days follow UTC time on this computer.")).toBeTruthy();
