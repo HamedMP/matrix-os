@@ -1,0 +1,47 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { PlatformDB } from '../../../packages/platform/src/db.js';
+import { createFreeCapacityPort, readRegionOccupancy } from '../../../packages/platform/src/growth/capacity-port.js';
+import { updateFreeRegion } from '../../../packages/platform/src/growth/regions-repository.js';
+import { admitFreeOwners, destroyTestPlatformDb, growthDb, REGION } from './growth-test-db.js';
+
+/**
+ * The region capacity port WS-15's free admission calls (spec 2793 R-WL-1,
+ * interfaces.md WS-15 ↔ WS-16). Faults detected: admitting past the region
+ * cap, admitting into a closed region, refusing when growth is unconfigured,
+ * and a stale cap edit overwriting a newer one.
+ */
+const T0 = new Date('2026-12-08T09:00:00.000Z');
+
+describe('free capacity port', () => {
+  let db: PlatformDB;
+  beforeEach(async () => { db = await growthDb(2); });
+  afterEach(async () => { await destroyTestPlatformDb(db); });
+
+  it('admits under the cap and answers busy once admitted owners reach it', async () => {
+    const port = createFreeCapacityPort({ regionId: REGION.id });
+    await admitFreeOwners(db, 1, T0);
+    expect(await db.transaction((trx) => port.admit(trx, { clerkUserId: 'user_new', at: T0 }))).toBe('ok');
+    await admitFreeOwners(db, 2, T0);
+    expect(await db.transaction((trx) => port.admit(trx, { clerkUserId: 'user_new', at: T0 }))).toBe('busy');
+    expect((await readRegionOccupancy(db, { regionId: REGION.id, at: T0 }))?.state).toBe('full');
+  });
+
+  it('answers busy for a closed region even with room', async () => {
+    const region = await readRegionOccupancy(db, { regionId: REGION.id, at: T0 });
+    await updateFreeRegion(db, { id: REGION.id, baseRevision: region!.region.revision, patch: { open: false }, updatedBy: 'ops' });
+    const port = createFreeCapacityPort({ regionId: REGION.id });
+    expect(await db.transaction((trx) => port.admit(trx, { clerkUserId: 'user_new', at: T0 }))).toBe('busy');
+  });
+
+  it('never refuses when the region row is missing (growth not configured)', async () => {
+    const port = createFreeCapacityPort({ regionId: 'us-east' });
+    expect(await db.transaction((trx) => port.admit(trx, { clerkUserId: 'user_new', at: T0 }))).toBe('ok');
+  });
+
+  it('refuses a stale cap edit (optimistic concurrency in the write)', async () => {
+    const first = await updateFreeRegion(db, { id: REGION.id, baseRevision: 1, patch: { cap: 5 }, updatedBy: 'ops' });
+    expect(first?.revision).toBe(2);
+    expect(await updateFreeRegion(db, { id: REGION.id, baseRevision: 1, patch: { cap: 9 }, updatedBy: 'other' })).toBeNull();
+    expect((await readRegionOccupancy(db, { regionId: REGION.id, at: T0 }))?.region.cap).toBe(5);
+  });
+});
