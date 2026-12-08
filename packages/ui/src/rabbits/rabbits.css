@@ -287,10 +287,14 @@
 .matrix-rabbit-approval-review dl div { display: flex; gap: 6px; }
 .matrix-rabbit-approval-review dt { font-weight: 500; }
 .matrix-rabbit-approval-review dd { margin: 0; color: var(--foreground); }
-.matrix-rabbit-simple { display: flex; flex-direction: column; gap: 16px; max-width: 640px; }
-.matrix-rabbit-advanced { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 0; font-size: 13px; }
-.matrix-rabbit-advanced dt { font-size: 11px; color: var(--muted-foreground); }
-.matrix-rabbit-advanced dd { margin: 2px 0 0; }
+/* Live Figma R.12: two cards side by side over a full-width Advanced panel of key-value rows in monospace. */
+.matrix-rabbit-simple { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+.matrix-rabbit-simple > .matrix-rabbit-section { padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; }
+.matrix-rabbit-simple > .matrix-hatch-advanced { grid-column: 1 / -1; background: var(--muted); }
+.matrix-rabbit-advanced { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px 12px; margin: 10px 0 0; font-size: 12px; }
+.matrix-rabbit-advanced div { display: contents; }
+.matrix-rabbit-advanced dt { font-weight: 500; color: var(--foreground); }
+.matrix-rabbit-advanced dd { margin: 0; font-family: var(--font-mono, ui-monospace, monospace); color: var(--muted-foreground); }
 .matrix-rabbit-advanced pre { max-height: 200px; overflow: auto; white-space: pre-wrap; font-size: 11px; }
 /* Live Figma R.10: a raised card per need; its one fix sits in a tinted strip with the primary action on the right. */
 .matrix-rabbit-needs-you { display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; border: 1px solid var(--border); border-radius: 14px; background: var(--card, var(--background)); box-shadow: 0 8px 24px color-mix(in srgb, var(--foreground) 8%, transparent); }

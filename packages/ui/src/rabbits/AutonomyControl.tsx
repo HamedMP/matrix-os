@@ -9,6 +9,9 @@ const LEVELS: ReadonlyArray<{ value: RabbitProfile["autonomy"]; label: string; d
   { value: "full", label: "Full autonomy", detail: "Never waits for you. Your approval rules still apply." },
 ];
 
+/** The level names in words, for summaries (R.12 Advanced "Policy"). */
+export const AUTONOMY_LEVEL_LABEL: Readonly<Record<RabbitProfile["autonomy"], string>> = Object.fromEntries(LEVELS.map((level) => [level.value, level.label])) as Record<RabbitProfile["autonomy"], string>;
+
 /** The overrides R.11 draws; any action class can be overridden through the API. */
 const OVERRIDES: ReadonlyArray<{ action: string; label: string; threshold?: number }> = [
   { action: "merge_pr", label: "Merge a PR" },

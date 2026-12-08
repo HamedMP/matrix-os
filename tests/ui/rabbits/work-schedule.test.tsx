@@ -126,6 +126,28 @@ describe("a refused manager at Hatch (gateway 400 invalid_request)", () => {
   });
 });
 
+describe("Simple mode Advanced (live Figma R.12)", () => {
+  it("lists the schedule and the policy in words", async () => {
+    const { SimpleProfileView } = await import("../../../packages/ui/src/rabbits/SimpleProfileView.js");
+    const { RabbitProfileSchema } = await import("../../../packages/contracts/src/rabbits/index.js");
+    const at = new Date().toISOString();
+    const profile = RabbitProfileSchema.parse({
+      rabbitId: "bot_0123456789abcdef", handle: "ledger", name: "Ledger", career: "Invoice matcher", isMatrixRabbit: false, scope: "personal",
+      look: { colour: "leaf", ears: "up", eyes: "pill", accessory: "beanie" }, status: { state: "working", asOf: at },
+      home: { computerId: "acme-ops", label: "acme-ops", kind: "matrix" }, today: { kind: "unknown" }, revision: 3, createdAt: at, updatedAt: at,
+      pronouns: null, purpose: "Match invoices", aspirations: [], traitChips: [], autonomy: "act_report", actionOverrides: {}, pausedUntil: null,
+      sliders: { careful_bold: 30, concise_thorough: 50, asks_does: 40, formal_casual: 50 },
+      workHours: { days: [1, 2, 3, 4, 5], start: "08:00", end: "18:00", tz },
+    });
+    render(<SimpleProfileView profile={profile} edit={() => undefined} />);
+    const details = screen.getByText("Advanced").closest("details")!;
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+    expect((await screen.findByText("Schedule")).nextElementSibling?.textContent).toBe("Weekdays 8:00–18:00");
+    expect(screen.getByText("Policy").nextElementSibling?.textContent).toBe("Act and report");
+  });
+});
+
 describe("WorkHoursField and ReportsToField", () => {
   it("sends contract-valid weekday hours in the owner's time zone, and clears to Any time", async () => {
     const sent: Array<Partial<HatchDraftPayload>> = [];
