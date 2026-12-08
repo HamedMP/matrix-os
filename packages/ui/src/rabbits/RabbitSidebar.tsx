@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import type { RabbitSummary, WarrenSummary } from "@matrix-os/contracts/rabbits";
 import { RabbitAvatar } from "./RabbitAvatar.js";
 import { RabbitStatusDot } from "./RabbitStatePill.js";
@@ -12,14 +12,22 @@ function WarrensSection({ warrens, rabbits, onOpenWarren, onNewWarren }: {
 }) {
   const [naming, setNaming] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  // One create at a time: a second Enter while the first is saving does nothing.
+  const creating = useRef(false);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (creating.current) return;
     const name = naming?.trim();
     if (!name || !onNewWarren) { setNaming(null); return; }
-    // The form closes only once the warren exists; a failure keeps the name and says why.
-    const error = await onNewWarren(name);
-    setFailure(error);
-    if (!error) setNaming(null);
+    creating.current = true;
+    try {
+      // The form closes only once the warren exists; a failure keeps the name and says why.
+      const error = await onNewWarren(name);
+      setFailure(error);
+      if (!error) setNaming(null);
+    } finally {
+      creating.current = false;
+    }
   };
   return (
     <>

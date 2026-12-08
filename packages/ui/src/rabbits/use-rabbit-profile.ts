@@ -62,6 +62,7 @@ export function useRabbitProfile(client: RabbitsClient, rabbitId: string) {
       queue.current = (queue.current ?? Promise.resolve()).then(() => client.update(rabbitId, patch).then(
         (result) => {
           remember(result.ok ? result.profile : result.conflict);
+          if (!result.ok) conflicted.current = true;
           dispatch(result.ok ? { type: "saved", profile: result.profile } : { type: "conflict", current: result.conflict });
         },
         (error: unknown) => {
@@ -76,6 +77,9 @@ export function useRabbitProfile(client: RabbitsClient, rabbitId: string) {
   // The newest local edits, including ones made while a save was running.
   const local = useRef<{ rabbitId: string; fields: RabbitProfileFields }>({ rabbitId, fields: {} });
   useEffect(() => { local.current = { rabbitId, fields: state.local }; }, [rabbitId, state.local]);
+  // An unresolved conflict (the user has not chosen Use mine or Use theirs) blocks the leave-time save.
+  const conflicted = useRef(false);
+  useEffect(() => { conflicted.current = state.conflict !== null; }, [state.conflict]);
 
   // Leaving the profile (Back, sidebar) still saves the newest edits: queued after any running save,
   // on the revision that save returns.
@@ -84,7 +88,8 @@ export function useRabbitProfile(client: RabbitsClient, rabbitId: string) {
     waiting.current = null;
     if (Object.keys(last.fields).length === 0) return;
     queue.current = (queue.current ?? Promise.resolve()).then(() => {
-      if (revision.current === null) return undefined;
+      // Checked after any running save settles, so a conflict it reports also stops this save.
+      if (revision.current === null || conflicted.current) return undefined;
       return client.update(last.rabbitId, { baseRevision: revision.current, ...last.fields } as RabbitPatchRequest);
     }).catch((error: unknown) => {
       console.warn("[rabbits] profile save on leave failed", error instanceof RabbitsClientError ? error.code : "UnknownError");
