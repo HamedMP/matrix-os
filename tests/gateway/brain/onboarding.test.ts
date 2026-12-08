@@ -147,7 +147,10 @@ describe("Her onboarding writes person notes (O-4)", () => {
       const started = BrainOnboardingStateSchema.parse((await (await h.request("/onboarding/start", { method: "POST" })).json()).session);
       const answered = BrainOnboardingStateSchema.parse((await (await h.request("/onboarding/answers", { method: "POST", body: json({ sessionId: started.id, baseRevision: started.revision, text: "My daughter Mia and my flatmate Sam ../../etc." }) })).json()).session);
       expect(answered.noted.filter((chip) => chip.kind === "person").map((chip) => chip.label).sort()).toEqual(["Mia", "Sam"]);
-      await h.request("/onboarding/complete", { method: "POST", body: json({ sessionId: answered.id, baseRevision: answered.revision }) });
+      // The real path: done talking (learned), Looks right (suggestions), then finish.
+      const learned = BrainOnboardingStateSchema.parse((await (await h.request("/onboarding/stage", { method: "POST", body: json({ sessionId: answered.id, baseRevision: answered.revision, stage: "learned" }) })).json()).session);
+      const confirmed = BrainOnboardingStateSchema.parse((await (await h.request("/onboarding/learned/confirm", { method: "POST", body: json({ sessionId: learned.id, baseRevision: learned.revision, reviewed: [] }) })).json()).session);
+      expect((await h.request("/onboarding/complete", { method: "POST", body: json({ sessionId: confirmed.id, baseRevision: confirmed.revision }) })).status).toBe(200);
       const mia = await readFile(join(h.home, "brain/People/Mia.md"), "utf8");
       expect(mia).toContain("# Mia");
       expect(mia).toContain("- Relation: daughter");
