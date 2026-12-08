@@ -139,6 +139,13 @@ function refFrom(c: Context) {
   return TerminalRefSchema.parse({ workspaceId: c.req.param("workspaceId"), tabId: c.req.param("tabId") });
 }
 
+/** Whole seconds to wait for a rate-limited tab launch. Matched by shape: the class is WS-1's (L3 #4087). */
+function rateLimitedRetryAfter(error: TerminalRuntimeError): number | undefined {
+  if (error.name !== "TerminalRateLimitedError" || error.code !== "capacity") return undefined;
+  const seconds = (error as { retryAfterSeconds?: unknown }).retryAfterSeconds;
+  return typeof seconds === "number" && Number.isInteger(seconds) && seconds >= 1 && seconds <= 3_600 ? seconds : undefined;
+}
+
 function failure(c: Context, error: unknown) {
   if (error instanceof z.ZodError || error instanceof SyntaxError) return c.json({ error: "Invalid request" }, 400);
   if (error instanceof TerminalWaitCapacityError) return c.json({ error: "terminal_capacity_reached" }, 429);
@@ -158,6 +165,11 @@ function failure(c: Context, error: unknown) {
     return c.json({ error: "Terminal operation unavailable" }, 503);
   }
   if (error instanceof TerminalRuntimeError) {
+    // The tab rate limit (WS-1 TerminalRateLimitedError, code "capacity") is "wait and retry", not "full".
+    const retryAfter = rateLimitedRetryAfter(error);
+    if (retryAfter !== undefined) {
+      return c.json({ error: { code: "rate_limited", message: "Too many terminals opened at once" } }, 429, { "Retry-After": String(retryAfter) });
+    }
     if (error.code === "not_found") return c.json({ error: "Terminal operation failed" }, 404);
     if (error.code === "capacity") return c.json({ error: "terminal_capacity_reached" }, 409);
     if (error.code === "invalid_request") return c.json({ error: "Invalid request" }, 400);

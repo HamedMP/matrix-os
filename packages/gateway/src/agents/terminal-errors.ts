@@ -21,11 +21,21 @@ export function terminalAgentsError(error: unknown): unknown {
     }
     return new AgentsError("unavailable");
   }
+  // The runtime's tab rate limit (WS-1 TerminalRateLimitedError, code "capacity"): wait and retry.
+  const retryAfterSeconds = rateLimitedRetryAfter(error);
+  if (retryAfterSeconds !== undefined) return new AgentsError("rate_limited", { retryAfterSeconds });
   if (isTerminalRuntimeError(error)) {
     if (error.code === "not_found" || error.code === "invalid_request") return new AgentsError(error.code);
     return error;
   }
   return error;
+}
+
+/** Whole seconds to wait for a rate-limited tab launch, matched by shape like `isTerminalRuntimeError`. */
+function rateLimitedRetryAfter(error: unknown): number | undefined {
+  if (!(error instanceof Error) || error.name !== "TerminalRateLimitedError" || (error as { code?: unknown }).code !== "capacity") return undefined;
+  const seconds = (error as { retryAfterSeconds?: unknown }).retryAfterSeconds;
+  return typeof seconds === "number" && Number.isInteger(seconds) && seconds >= 1 && seconds <= 3_600 ? seconds : undefined;
 }
 
 /**
