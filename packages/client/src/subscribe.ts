@@ -43,6 +43,12 @@ export interface SubscribeOptions<E> {
    * undefined to start live. A rejection is retried with backoff.
    */
   resync(): Promise<StreamCursor | undefined>;
+  /**
+   * A subscription started without `after` learned the stream head: a snapshot read from
+   * now on misses nothing, later changes arrive as events. Refetch your snapshot here if
+   * you read it before subscribing (re-review 2 P1).
+   */
+  onLive?(): void;
   /** A server-filtered stream can skip sequences within an epoch. */
   sparse?: boolean;
   connection?: ConnectionMonitor;
@@ -103,6 +109,7 @@ export function subscribeWithResume<E>(options: SubscribeOptions<E>): Subscripti
           if (!position) {
             position = parsed;
             cursor = frame.cursor;
+            options.onLive?.();
           }
           return;
         }

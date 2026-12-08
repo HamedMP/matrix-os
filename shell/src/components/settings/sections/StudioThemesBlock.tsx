@@ -38,6 +38,8 @@ export function StudioThemesBlock({ onOpenFolder }: { onOpenFolder?: () => void 
     const subscription = getShellMatrixClient().subscribe("themes.events", {
       onEvent: () => { void load(); },
       resync: () => load().then(() => undefined),
+      // The first load ran before the stream existed: re-read once its head is known so nothing in between is missed.
+      onLive: () => { void load(); },
     });
     return () => subscription.close();
   }, [enabled, load]);

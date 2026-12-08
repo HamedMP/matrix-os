@@ -21,6 +21,8 @@ export interface SubscribeHandlers<E> {
   resync(): Promise<StreamCursor | undefined>;
   /** The stream was refused for good (unauthorized, denied, not found). */
   onError?(code: "unauthorized" | "denied" | "not_found"): void;
+  /** Without `after`: the stream head is known; refetch a snapshot read before subscribing. */
+  onLive?(): void;
 }
 export type SubscribeFn = <N extends PublicSseStreamName>(
   operation: N, options: PublicSseInput<N> & SubscribeHandlers<PublicSseEvent<N>>,
@@ -69,7 +71,7 @@ function parseSubscribeInput<N extends PublicSseStreamName>(operation: N, input:
   return parsed.data;
 }
 
-export const unavailableSubscribe: SubscribeFn = (operation, { onEvent, resync, onError, ...input }) => {
+export const unavailableSubscribe: SubscribeFn = (operation, { onEvent, resync, onError, onLive: _onLive, ...input }) => {
   const { after } = parseSubscribeInput(operation, input);
   return { cursor: () => after, close: () => undefined };
 };
@@ -84,7 +86,7 @@ const resyncWithoutStream: SubscribeFn = (operation, options) => {
 export function sseSubscribe(base: () => Promise<string>, auth: ClientAuth, connection: ConnectionMonitor, fetcher?: typeof fetch): SubscribeFn {
   return <N extends PublicSseStreamName>(
     operation: N,
-    { onEvent, resync, onError, ...input }: PublicSseInput<N> & SubscribeHandlers<PublicSseEvent<N>>,
+    { onEvent, resync, onError, onLive, ...input }: PublicSseInput<N> & SubscribeHandlers<PublicSseEvent<N>>,
   ) => {
     const { after, ...filters } = parseSubscribeInput(operation, input);
     let connector: ReturnType<typeof sseConnector<PublicSseEvent<N>>> | null = null;
@@ -94,6 +96,7 @@ export function sseSubscribe(base: () => Promise<string>, auth: ClientAuth, conn
       sparse: Object.values(filters).some((value) => value !== undefined),
       onEvent, resync, connection,
       ...(onError ? { onError } : {}),
+      ...(onLive ? { onLive } : {}),
       connect: (cursor, streamHandlers) => {
         let inner: { close(): void } | null = null;
         let closed = false;

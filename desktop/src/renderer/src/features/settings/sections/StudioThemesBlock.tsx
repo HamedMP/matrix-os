@@ -37,6 +37,8 @@ export default function StudioThemesBlock() {
     const subscription = matrixClientFor(api).subscribe("themes.events", {
       onEvent: () => { void load(); },
       resync: () => load().then(() => undefined),
+      // The first load ran before the stream existed: re-read once its head is known so nothing in between is missed.
+      onLive: () => { void load(); },
     });
     return () => subscription.close();
   }, [enabled, api, load]);
