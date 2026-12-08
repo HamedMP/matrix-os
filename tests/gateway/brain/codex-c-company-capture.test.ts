@@ -37,7 +37,8 @@ describe("Codex P1-14: Company Brain refuses private Slack messages until a veri
     approval: { ownerId: actors.owner, organizationId: "org_team", scopeId: projectScope },
     appId: "A123", teamId: "T123", eventId: "Ev1", ts: "1796724000.000100",
   };
-  const stored = () => db.selectFrom("company_brain_documents").select("title").where("scope_id", "=", projectScope).execute();
+  const stored = () => db.selectFrom("company_brain_documents").select("title").where("scope_id", "=", projectScope)
+    .unionAll(db.selectFrom("company_brain_sender_captures").select("title").where("scope_id", "=", projectScope)).execute();
 
   it("refuses a DM to Matrix, whatever channel id it names", async () => {
     for (const channelId of ["D123", "C123"]) {
