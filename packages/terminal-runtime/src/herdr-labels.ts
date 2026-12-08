@@ -2,15 +2,8 @@
 // Only terminals carrying `matrix.owner=matrix` are Matrix tabs; the owner's own
 // Herdr terminals are never listed, killed or migrated.
 
-export const HERDR_LABEL = {
-  owner: "matrix.owner",
-  workspace: "matrix.workspace",
-  tab: "matrix.tab",
-  parent: "matrix.parent",
-  lifetime: "matrix.lifetime",
-  theme: "matrix.theme",
-} as const;
-export const MATRIX_OWNER_VALUE = "matrix";
+import { HERDR_LABEL, MATRIX_OWNER_VALUE } from "@matrix-os/contracts/herdr-direct";
+export { HERDR_LABEL, MATRIX_OWNER_VALUE };
 
 /** Herdr workspaces carry their engine in the session name, so routing needs no lookup. */
 export const HERDR_SESSION_NAME = /^matrix-h-[0-9a-f]{32}$/;

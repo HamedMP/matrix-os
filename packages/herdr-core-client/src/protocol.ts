@@ -57,6 +57,8 @@ export class HcFrameDecoder {
   private headerFill = 0;
   private partial: { channel: number; kind: number; payload: Buffer; filled: number } | null = null;
 
+  constructor(private readonly maxPayload = HC_MAX_PAYLOAD) {}
+
   push(chunk: Buffer): HcFrame[] {
     const frames: HcFrame[] = [];
     let offset = 0;
@@ -84,7 +86,7 @@ export class HcFrameDecoder {
         continue;
       }
       const length = chunk.readUInt32LE(offset + 5);
-      if (length > HC_MAX_PAYLOAD) throw new Error("frame too large");
+      if (length > this.maxPayload) throw new Error("frame too large");
       const start = offset + HEADER;
       if (chunk.length - start >= length) {
         frames.push({ channel: chunk.readUInt32LE(offset), kind: chunk.readUInt8(offset + 4), payload: chunk.subarray(start, start + length) });
@@ -100,7 +102,7 @@ export class HcFrameDecoder {
   /** A header has been read whole; its payload is still to come (or empty). */
   private begin(source: Buffer, at: number, frames: HcFrame[]): void {
     const length = source.readUInt32LE(at + 5);
-    if (length > HC_MAX_PAYLOAD) throw new Error("frame too large");
+    if (length > this.maxPayload) throw new Error("frame too large");
     const channel = source.readUInt32LE(at);
     const kind = source.readUInt8(at + 4);
     if (length === 0) { frames.push({ channel, kind, payload: Buffer.alloc(0) }); return; }

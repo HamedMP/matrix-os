@@ -106,6 +106,7 @@ const ROUTE_SCOPED_BEARER_PATHS = [
   "/api/internal/platform-funded-ai/config",
 ];
 const ROUTE_SCOPED_SIGNATURE_PATHS = [
+  "/ws/herdr/direct", // The route verifies the signed ticket query itself.
   "/api/internal/terminal-acceptance/run",
 ];
 const COLLABORATION_HTTP_PREFIX = "/api/collaboration/";
