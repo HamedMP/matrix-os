@@ -47,10 +47,10 @@ function PickApp({ client, onPick, busy }: { client: StoreClient; onPick(slug: s
       <aside className="mxst-preview" aria-label="How publishing works">
         <h3 className="mxst-section-title">How publishing works</h3>
         <ol className="mxst-highlights">
-          <li>Describe your app and what it connects to.</li>
-          <li>Matrix checks a clean copy on this computer for personal data, keys and private files.</li>
-          <li>You approve every removal. Your app and its data stay here.</li>
-          <li>Every listing gets automated checks. Public apps also get a human review on first publish.</li>
+          {/* Figma 79.12 copy; its "Public, org-only, or link-only." waits until org-only and link-only work (Codex P0-4). */}
+          <li>Local privacy scrub removes secrets before publish.</li>
+          <li>You review every removal and can restore anything.</li>
+          <li>Automated checks · first public release human-reviewed.</li>
         </ol>
       </aside>
     </section>
