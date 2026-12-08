@@ -16,7 +16,7 @@ class FakeSocket implements VoiceSocketLike {
   receive(frame: object) { this.onmessage?.({ data: JSON.stringify(frame) }); }
 }
 
-function setup(options: { micError?: Error; createError?: Error; defaults?: () => { turnMode: "hands_free" | "push_to_talk"; persona: "juniper" | "sage" | "ember" | "atlas"; interruptBySpeaking: boolean; locale?: string } } = {}) {
+function setup(options: { micError?: Error; createError?: Error; defaults?: () => { turnMode: "hands_free" | "push_to_talk"; persona: "juniper" | "sage" | "ember" | "atlas"; interruptBySpeaking: boolean; locale?: string; deviceId?: string } } = {}) {
   const socket = new FakeSocket();
   const transport: VoiceTransport = {
     capabilities: vi.fn(),
@@ -261,7 +261,8 @@ describe("talk liveness (TK-9)", () => {
       .mockImplementationOnce(() => new Promise((resolve) => { releaseFirst = resolve; }))
       .mockImplementationOnce(async () => second);
     const older = controller.start("hands_free");
-    await Promise.resolve();
+    // The older start is opening its microphone when Stop and the newer start arrive.
+    await vi.waitFor(() => expect(audio.startMic).toHaveBeenCalledTimes(1));
     await controller.stop();
     await controller.start("hands_free");
     releaseFirst(first);
@@ -324,6 +325,25 @@ describe("talk liveness (TK-9)", () => {
     await controller.start();
     socket.open();
     expect(socket.sent[0]).toMatchObject({ type: "start", locale: "de" });
+  });
+
+  it("records from the microphone chosen in Settings", async () => {
+    const { controller, audio } = setup({ defaults: () => ({ turnMode: "hands_free", persona: "juniper", interruptBySpeaking: true, deviceId: "mic-usb" }) });
+    await controller.start();
+    expect(audio.startMic).toHaveBeenCalledWith(expect.objectContaining({ deviceId: "mic-usb" }));
+  });
+
+  it("a start that Stop cancelled during cleanup never opens a microphone", async () => {
+    const { controller, audio, mic } = setup();
+    await controller.start("hands_free");
+    let finishTeardown: () => void = () => undefined;
+    mic.stop.mockImplementationOnce(() => new Promise<undefined>((resolve) => { finishTeardown = () => resolve(undefined); }));
+    vi.mocked(audio.startMic).mockClear();
+    const restarting = controller.start("hands_free");
+    const stopping = controller.stop();
+    finishTeardown();
+    await restarting; await stopping;
+    expect(audio.startMic).not.toHaveBeenCalled();
   });
 
   it("does not start talk while offline", async () => {

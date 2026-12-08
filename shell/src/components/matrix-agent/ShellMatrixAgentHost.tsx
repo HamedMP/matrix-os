@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo } from "react";
+import { useMemo } from "react";
 import { MatrixAgentOverlay, MinimizedRabbit, matrixAgentStore, useMatrixAgentShortcut, type MatrixAgentView } from "@matrix-os/ui/matrix-agent";
 import { openTarget, useShellMatrixAgentFeed } from "./shell-matrix-agent-feed";
 import { useActiveTalkController } from "@matrix-os/ui/voice";
@@ -31,8 +31,8 @@ export function ShellMatrixAgentHost(props: HostProps) {
 function EnabledHost({ view, chat, openChat, openModelSettings }: HostProps) {
   useShellMatrixAgentFeed();
   useMatrixAgentShortcut();
-  // Owner-specific state never outlives this host (sign-out or a computer switch remounts it).
-  useEffect(() => () => matrixAgentStore.reset(), []);
+  // No reset on unmount: Web Desktop and Web Mobile swap hosts on a resize or rotation, and the
+  // draft carries across. Sign-out and computer switches reload the page, which clears the store.
   const port = useMemo(() => (chat ? createShellMatrixAgentPort(chat, openChat) : null), [chat, openChat]);
   const messages = chat?.messages;
   const transcript = useMemo(() => overlayTranscript(messages ?? []), [messages]);

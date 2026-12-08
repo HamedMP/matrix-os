@@ -18,6 +18,7 @@ export function useTalkPreferences(client: VoicePreferencesClient) {
   const defaults = useCallback((): TalkDefaults => ({
     turnMode: latest.current.talk.turnMode, persona: latest.current.voice.persona, interruptBySpeaking: latest.current.talk.interruptBySpeaking,
     locale: latest.current.speech.language,
+    ...(latest.current.microphone.deviceId ? { deviceId: latest.current.microphone.deviceId } : {}),
   }), []);
   const setPersona = useCallback((persona: VoicePersonaId) => { if (state.shown) edit({ voice: { persona } }); }, [edit, state.shown]);
   const voiceNotice = state.saveFailed ? { message: "Voice not saved · Try again", retry } : null;
