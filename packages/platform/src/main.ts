@@ -516,6 +516,7 @@ export function createApp(deps: {
       '/',
       createAuthRoutes({
         db,
+        flags: deps.flags,
         clerkAuth,
         pilotCohortPolicy,
         jwtSecret: platformJwtSecret,
