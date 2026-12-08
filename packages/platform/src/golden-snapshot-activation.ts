@@ -19,6 +19,9 @@ const LegacyServerProfiles = {
   cax21: { architecture: 'arm', diskGb: 80 },
   cax31: { architecture: 'arm', diskGb: 160 },
   cax41: { architecture: 'arm', diskGb: 320 },
+  // Studio v2 dev builds sold Builder on CCX33 and Max on CCX43 before Builder moved to bare metal (2026-12-08).
+  ccx33: { architecture: 'x86', diskGb: 240 },
+  ccx43: { architecture: 'x86', diskGb: 360 },
 } satisfies Record<string, GoldenSnapshotServerProfile>;
 
 // Preview machines are not sold, so their type is not in the billing catalog.
@@ -30,13 +33,18 @@ const PreviewServerProfiles = {
 // Both catalogs (spec 2792 LC-3) keep recovery for machines built on either.
 const ServerProfiles = [...MATRIX_HOSTED_MACHINE_PROFILES, ...MATRIX_STUDIO_V2_MACHINE_PROFILES].reduce<Record<string, GoldenSnapshotServerProfile>>(
   (profiles, profile) => {
-    const candidate = { architecture: profile.architecture, diskGb: profile.diskGb };
-    const existing = profiles[profile.serverType];
+    // A metal profile has no Hetzner machine of its own; its overflow machine does.
+    const hetzner = profile.serverType === 'metal'
+      ? profile.overflow ? { serverType: profile.overflow.serverType, diskGb: profile.overflow.diskGb } : null
+      : { serverType: profile.serverType, diskGb: profile.diskGb };
+    if (!hetzner) return profiles;
+    const candidate = { architecture: profile.architecture, diskGb: hetzner.diskGb };
+    const existing = profiles[hetzner.serverType];
     if (existing
       && (existing.architecture !== candidate.architecture || existing.diskGb !== candidate.diskGb)) {
-      throw new Error(`Conflicting hosted machine profile for ${profile.serverType}`);
+      throw new Error(`Conflicting hosted machine profile for ${hetzner.serverType}`);
     }
-    profiles[profile.serverType] = candidate;
+    profiles[hetzner.serverType] = candidate;
     return profiles;
   },
   { ...LegacyServerProfiles, ...PreviewServerProfiles },

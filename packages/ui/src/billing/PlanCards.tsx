@@ -1,4 +1,4 @@
-import type { MatrixHostedBillingPlanSlug, MatrixHostedBillingRegionSlug } from "@matrix-os/contracts";
+import { MATRIX_LARGE_SHAPE_CONTACT, type MatrixHostedBillingPlanSlug, type MatrixHostedBillingRegionSlug } from "@matrix-os/contracts";
 import type { FreeOfferState, MachineCatalog } from "@matrix-os/contracts/lifecycle";
 import type { ReactNode } from "react";
 import { FreeOfferSlot } from "./FreeOfferSlot.js";
@@ -18,6 +18,24 @@ export interface PlanCardsProps {
   catalog?: MachineCatalog;
   /** Paid plans the owner may not pick here (for example above an entitlement). */
   disabledPlans?: readonly MatrixHostedBillingPlanSlug[];
+  /** WS-16's waitlist mount for 64 GB; without it the 64 GB card offers Contact us only. */
+  largeWaitlist?: () => ReactNode;
+}
+
+/** 64 GB is not sold (Hamed, 2026-12-08): a lead and waitlist card, never a checkout. */
+function LargeShapeCard({ waitlist }: { waitlist?: () => ReactNode }) {
+  return (
+    <div className="mx-plan-card mx-plan-card--contact" role="group" aria-label={MATRIX_LARGE_SHAPE_CONTACT.headline}>
+      <span className="mx-plan-card__head">
+        <span className="mx-plan-card__name">{MATRIX_LARGE_SHAPE_CONTACT.headline}</span>
+      </span>
+      <span className="mx-plan-card__detail">{MATRIX_LARGE_SHAPE_CONTACT.detail}</span>
+      <span className="mx-plan-card__contact">
+        <a className="mx-plan-card__action" href={MATRIX_LARGE_SHAPE_CONTACT.contactHref}>{MATRIX_LARGE_SHAPE_CONTACT.contactLabel}</a>
+        {waitlist ? waitlist() : null}
+      </span>
+    </div>
+  );
 }
 
 function Card({
@@ -49,8 +67,8 @@ function Card({
   );
 }
 
-/** L4.1 plan cards (Figma 3183:123715): Free, Starter, Builder, Max, monthly only. */
-export function PlanCards({ regionSlug, selected, onSelect, freeOffer, waitlist, catalog = "current", disabledPlans = [] }: PlanCardsProps) {
+/** L4.1 plan cards (Figma 3183:123715): Free, Starter, Builder, then "Need 64 GB?", monthly only. */
+export function PlanCards({ regionSlug, selected, onSelect, freeOffer, waitlist, catalog = "current", disabledPlans = [], largeWaitlist }: PlanCardsProps) {
   const plans = planCardModels(regionSlug, catalog);
   const disabled = new Set(disabledPlans);
   return (
@@ -83,6 +101,7 @@ export function PlanCards({ regionSlug, selected, onSelect, freeOffer, waitlist,
           onSelect={() => onSelect(plan.slug)}
         />
       ))}
+      <LargeShapeCard waitlist={largeWaitlist} />
     </div>
   );
 }

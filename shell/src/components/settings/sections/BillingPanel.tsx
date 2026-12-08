@@ -4,6 +4,8 @@ import {
   getMatrixDeveloperToolPreinstallLimit,
   getMatrixBillingDefaultPlanSlug,
   getMatrixBillingTrialDurationDays,
+  MATRIX_LARGE_SHAPE_CONTACT,
+  MATRIX_SOLD_PLAN_SLUGS,
 } from "@matrix-os/contracts";
 import type { MatrixBillingActiveCheckout } from "@matrix-os/contracts";
 import {
@@ -228,6 +230,17 @@ function ProfileOptionRows({
           </button>
         );
       })}
+      {/* 64 GB is not sold (Hamed, 2026-12-08): a contact tile, never a checkout. */}
+      <a
+        href={MATRIX_LARGE_SHAPE_CONTACT.contactHref}
+        className="flex min-w-0 flex-col rounded-xl border border-dashed border-[#E0E1CA] bg-[#FCFCF8] p-3 text-left transition-colors duration-200 hover:border-[#97D8B9]"
+      >
+        <span className="font-[family-name:var(--font-bricolage)] text-sm font-semibold text-[#1F2D1D]">
+          {MATRIX_LARGE_SHAPE_CONTACT.headline}
+        </span>
+        <span className="mt-2 text-xs leading-4 text-[#635F5F]">{MATRIX_LARGE_SHAPE_CONTACT.detail}</span>
+        <span className="mt-auto pt-2 text-xs font-semibold text-[#0E3422] underline">{MATRIX_LARGE_SHAPE_CONTACT.contactLabel}</span>
+      </a>
     </div>
   );
 }
@@ -591,11 +604,13 @@ function BillingPanelInner({
   const [developerTools, setDeveloperTools] = useState<DeveloperToolId[]>(defaultDeveloperTools);
   const [openPicker, setOpenPicker] = useState<PickerKey>(null);
   const checkoutBypassed = mode === "add-computer" && entitlement?.source === "override";
+  // Pickers sell Starter and Builder only (Max is not sold, Hamed 2026-12-08);
+  // an override entitlement (sales-assisted) keeps the plans it was granted.
   const allowedProfiles = checkoutBypassed
     ? MATRIX_BILLING_SERVER_PROFILES.filter((profile) =>
         entitlement.allowedPlanSlugs.includes(profile.planSlug),
       )
-    : MATRIX_BILLING_SERVER_PROFILES;
+    : MATRIX_BILLING_SERVER_PROFILES.filter((profile) => MATRIX_SOLD_PLAN_SLUGS.includes(profile.planSlug));
   const selectedPlanProfile = activeCheckout
     ? allowedProfiles.find((profile) => profile.planSlug === activeCheckout.planSlug)
       ?? MATRIX_BILLING_SERVER_PROFILES.find((profile) => profile.planSlug === activeCheckout.planSlug)
