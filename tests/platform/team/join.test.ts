@@ -249,5 +249,21 @@ describe("Join page and acceptance (spec 2789 A3)", () => {
       const groups = OrganizationGroupListSchema.parse(await (await call("GET", `/api/organizations/${org}/groups`)).json());
       expect(groups.groups[0]!.memberActorIds).not.toContain(newcomer);
     });
+
+    it("a failed join keeps its used-up invite closed while a replacement for that email is pending", async () => {
+      const { call, composition } = await app();
+      await call("POST", `/api/organizations/${org}/invites`, { emailAddresses: ["ava@northwind.test"], role: "org:member" });
+      const code = sentLinks.at(-1)!.split("/").pop()!;
+      clerk.createMembership.mockRejectedValue(new Error("Clerk upstream responded 503"));
+      actor = newcomer;
+      expect((await (await call("POST", "/api/join/accept", { code })).json()).status).toBe("pending");
+      actor = admin;
+      expect((await call("POST", `/api/organizations/${org}/invites`, { emailAddresses: ["ava@northwind.test"], role: "org:member" })).status).toBe(201);
+      await db.updateTable("organization_invite_redemptions").set({ attempts: 5 }).execute();
+      clock = new Date(clock.getTime() + 61_000);
+      expect(await composition.join!.retryAwaitingUpstream()).toEqual({ retried: 0, failed: 1 });
+      const states = await db.selectFrom("organization_invites").select("state").execute();
+      expect(states.map((row) => row.state).sort()).toEqual(["exhausted", "pending"]);
+    });
   });
 });
