@@ -369,7 +369,16 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       else mic = micOpened;
       // Closing a paused mic is async: a Stop in the meantime cancels this start.
       if (mine !== generation) return;
-      if (!pausedLocal) openPlayback();
+      if (!pausedLocal) {
+        try {
+          openPlayback();
+        } catch (error: unknown) {
+          // No speakers (AudioContext refused): release the mic now, not at the connect deadline.
+          console.warn("[voice] reply playback unavailable:", error instanceof Error ? error.name : typeof error);
+          fail(talkError("unavailable"));
+          return;
+        }
+      }
       let session: { sessionId: string; ticket: string; wsPath: string; epoch: number };
       try {
         // A session another service already opened (Discover interviews) comes with its own ticket.
@@ -442,6 +451,8 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       const state = store.getState();
       if (state.open && state.phase !== "error" && state.phase !== "ended") {
         if (state.turnMode === "push_to_talk") { api.capture("started"); return; }
+        // An explicit press during a reply cuts it off and keeps talking (End talk is the × button).
+        if (state.phase === "speaking" && state.responseId) { api.interrupt(); return; }
         await api.stop();
         return;
       }
@@ -480,6 +491,9 @@ export function createTalkController({ transport, audio, store, surface, onLevel
     /** HR-5: the mic is released at once (the light goes off); the session stays resumable. */
     async pause(): Promise<void> {
       pausedLocal = true;
+      // Pause ends any push-to-talk hold: after Resume a new press opens the next turn.
+      holding = false;
+      releasedBeforeReady = false;
       // Speech buffered while connecting is dropped: nothing reaches the provider after the mic shows off.
       preRoll.buffer.drain();
       if (ready) sendFrame({ type: "pause" });
