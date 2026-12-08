@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { defaultInterviewDraft } from "../../../packages/contracts/src/discovery/index.js";
@@ -72,6 +72,18 @@ describe("public-link respondent relay (A3, host side)", () => {
     const jti = "replayed-request-id-0001";
     expect((await send({ action: "identify", interviewId: iid, email: "a@example.com" }, { jti })).status).toBe(200);
     expect((await send({ action: "identify", interviewId: iid, email: "a@example.com" }, { jti })).status).toBe(401);
+  });
+
+  it("rejects a body signed with the raw runtime token instead of the relay purpose key", async () => {
+    const iid = await interview(true);
+    const raw = JSON.stringify({ jti: "rawtokensignature000001", programmeId: pid, action: "identify", interviewId: iid, email: "a@example.com" });
+    const timestamp = String(nowMs);
+    const response = await app.request(new Request("http://gw.test/api/internal/discovery/respondent", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-matrix-discovery-timestamp": timestamp, "x-matrix-discovery-signature": createHmac("sha256", SECRET).update(`${timestamp}.${raw}`).digest("hex") },
+      body: raw,
+    }));
+    expect(response.status).toBe(401);
   });
 
   it("keeps each respondent to their own session", async () => {
