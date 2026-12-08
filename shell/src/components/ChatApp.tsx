@@ -555,7 +555,7 @@ function ChatAppContent({
       return submit({ displayText: text, instanceId: botPresentation.selection.instanceId, model: botPresentation.selection.model,
         interactionMode: botPresentation.interactionMode, permissionMode: botPresentation.kind === "custom" ? mentionOptions?.permissionMode ?? botPresentation.permissionMode : "default", modelOptions: botPresentation.selection.options ?? [],
         ...((botPresentation.kind === "custom" ? botExecution.consentResources : mentionOptions?.resources)?.length ? { resources: botPresentation.kind === "custom" ? botExecution.consentResources : mentionOptions?.resources } : {}),
-        ...(mentionOptions?.clientRequestId ? { clientRequestId: mentionOptions.clientRequestId } : {}),
+        ...(mentionOptions?.clientRequestId ? { clientRequestId: mentionOptions.clientRequestId } : {}), ...(mentionOptions?.replyToMessageId ? { replyToMessageId: mentionOptions.replyToMessageId } : {}),
       });
     }
     if (!providerState.selected || !providerState.selectionAvailable) return Promise.resolve(false);

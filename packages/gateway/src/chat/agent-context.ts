@@ -180,7 +180,10 @@ export class ChatAgentContext {
           if (error instanceof BotRouteError) throw new ChatAgentContextError("model_unavailable");
           throw error;
         }
-        return { selection: coordinator ? { ...coordinator, instanceId: MATRIX_BOT_INSTANCE_ID } : MATRIX_BOT_SELECTION, interactionMode: "default", permissionMode: "default" };
+        // A reply in a recipe bot's chat still carries its server-quoted excerpt.
+        const botReply = input.replyTo ? await this.replyFor(owner, chatId, input.replyTo.messageId) : undefined;
+        return { selection: coordinator ? { ...coordinator, instanceId: MATRIX_BOT_INSTANCE_ID } : MATRIX_BOT_SELECTION, interactionMode: "default", permissionMode: "default",
+          ...(botReply ? { context: ChatRunContextSchema.parse({ version: 1, requestHash: chatContextRequestHash(input), chats: [], reply: botReply }) } : {}) };
       }
     }
     // Only a bot's own chat can run the bot runtime.

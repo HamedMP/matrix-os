@@ -212,11 +212,20 @@ export function SharedChatComposer({
   const speechDraft = useConnectedDesktopSpeechInput(speech);
   const speechActive = speechDraft ? platformSpeechControlState(speechDraft).active : false;
   const studioChat = useDesktopStudioV2Chat() === true;
+  const currentValue = useRef(value);
+  currentValue.current = value;
   const submitOrBtw = (submission: SharedChatComposerSubmission) => {
     const question = btw ? parseBtwCommand(submission.text) : null;
     if (btw && question !== null) { btw.onBtw(question); onChange(""); return; }
     const reply = btw?.reply;
-    if (reply) { reply.clear(); onSubmit({ ...submission, replyToMessageId: reply.messageId }); return; }
+    if (reply) {
+      // Keep the reply target until the send settles: a failed send restores the draft, and the reply with it.
+      const sent = onSubmit({ ...submission, replyToMessageId: reply.messageId });
+      void Promise.resolve(sent).catch((error: unknown) => {
+        console.warn("[chat] Reply send failed:", error instanceof Error ? error.name : "UnknownError");
+      }).finally(() => { if (!currentValue.current.trim()) reply.clear(); });
+      return;
+    }
     onSubmit(submission);
   };
   const planControl = useDesktopPlanMode({ catalog, selection, onSelectionChange, onSubmit, canApprove: planApprovable && !busy, draftEmpty: !value.trim() });
