@@ -57,7 +57,7 @@ export interface MobileClientDeps {
   listInventory: (token: string) => Promise<MatrixComputerList>;
   listTerminals: (baseUrl: string, token: () => Promise<string | null>) => Promise<TerminalSession[]>;
   renameTerminal: (baseUrl: string, token: () => Promise<string | null>, ref: { workspaceId: string; tabId: string; revision: number }, name: string) => Promise<void>;
-  createTerminal: (baseUrl: string, token: () => Promise<string | null>, name: string, place?: { workspaceId: string; cwd: string }) => Promise<string>;
+  createTerminal: (baseUrl: string, token: () => Promise<string | null>, name: string) => Promise<string>;
   terminalConnector: (baseUrl: string, token: () => Promise<string | null>) => TerminalConnector;
   /** `run` schedules each HTTP read on the client's shared limit (SUMMARY_MAX_IN_FLIGHT). */
   inboxList: (baseUrl: string, token: () => Promise<string | null>, cursor: string | null, run: RequestRunner) => Promise<InboxListResponse>;
@@ -87,8 +87,6 @@ export interface ComputerClient {
   terminals: {
     /** Creates a terminal tab in the computer's `main` workspace; returns its session id. */
     create(name: string): Promise<string>;
-    /** A new tab in the ended tab's own workspace and folder (Restart), never the `main` workspace. */
-    restart(sessionId: string, name: string): Promise<string>;
     // swarm-stub: WS-1 tab attach over JSON frames (`/ws/terminal/tab`) and the warm-attach manager.
     /** Attaches to a tab; Studio v2 attaches as an observer first (MB-V1). */
     connect(options: MobileTerminalConnectOptions): Promise<MobileTerminalConnection | null>;
@@ -279,13 +277,6 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
           if (!entry) throw new Error(COMPUTER_UNAVAILABLE);
           return deps.createTerminal(entry.computer.baseUrl, entry.token, name);
         },
-        restart: async (sessionId, name) => {
-          const entry = await knownEntry(computerId);
-          const [workspaceId] = sessionId.split(":");
-          if (!entry || !workspaceId) throw new Error(COMPUTER_UNAVAILABLE);
-          const ended = (await deps.listTerminals(entry.computer.baseUrl, entry.token)).find((terminal) => terminal.id === sessionId);
-          return deps.createTerminal(entry.computer.baseUrl, entry.token, name, { workspaceId, cwd: ended?.cwd ?? "" });
-        },
         connect: async (options) => {
           const entry = await knownEntry(computerId);
           if (!entry) throw new Error(COMPUTER_UNAVAILABLE);
@@ -318,7 +309,7 @@ export function defaultMobileClientDeps(getToken: () => Promise<string | null>, 
     listInventory: (token) => fetchComputers(token),
     listTerminals: (baseUrl, token) => fetchTerminalSessions(token, baseUrl),
     renameTerminal: (baseUrl, token, ref, name) => renameTerminalSession(token, baseUrl, ref, name),
-    createTerminal: (baseUrl, token, name, place) => createTerminalSession(token, baseUrl, name, place),
+    createTerminal: (baseUrl, token, name) => createTerminalSession(token, baseUrl, name),
     terminalConnector: (baseUrl, token) => new MobileTerminalClient(new GatewayClient(baseUrl, token)),
     inboxList: async (baseUrl, token, cursor, run) => {
       // The request helper wraps errors thrown while reading, so "unsupported" travels as a value.

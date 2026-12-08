@@ -52,7 +52,7 @@ const takeControl = async (leaseEpoch?: number) => {
   await attach("writer", leaseEpoch);
 };
 
-function renderView() {
+function renderView(onRestart: (() => Promise<string | null>) | null = async () => "next") {
   return render(
     <SessionView
       computerId="alice:primary"
@@ -60,7 +60,7 @@ function renderView() {
       sessionId={REF}
       session={{ id: REF, computerId: "alice:primary", kind: "terminal", name: "fix-ci", agent: "claude", status: "working" }}
       siblings={[]}
-      onRestart={async () => "next"}
+      onRestart={onRestart ?? undefined}
     />,
   );
 }
@@ -263,6 +263,16 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
     expect(screen.getByText("Ended · exit 2")).toBeTruthy();
     await act(async () => { fireEvent.press(screen.getByTestId("session-restart")); });
     expect(mockReplace).toHaveBeenCalledWith("/session/alice%3Aprimary/next");
+  });
+
+  it("shows Restart unavailable when launch details cannot be replayed", async () => {
+    renderView(null);
+    await act(async () => undefined);
+    await attach("observer");
+    await act(async () => { last().options.onMessage({ type: "exit", exitCode: 2 }); });
+
+    expect(screen.getByText("Restart unavailable")).toBeTruthy();
+    expect(screen.queryByTestId("session-restart")).toBeNull();
   });
 });
 

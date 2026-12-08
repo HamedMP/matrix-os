@@ -25,7 +25,7 @@ export interface SessionViewProps {
   sessionId: string;
   /** Other tabs in the same workspace (M3.5). */
   siblings: readonly StudioSession[];
-  onRestart: () => Promise<string | null>;
+  onRestart?: () => Promise<string | null>;
 }
 
 // The mask is a View that also hides its contents from session replay; typed as one so it takes a style.
@@ -126,7 +126,7 @@ export function SessionView({ computerId, computerLabel, session, sessionId, sib
             <Text style={styles.overlayText}>
               {mode.phase === "ended" ? "Its output stays on the computer." : "The computer didn't answer in time."}
             </Text>
-            {mode.phase === "ended" ? (
+            {mode.phase === "ended" && onRestart ? (
               <Button
                 testID="session-restart"
                 label="Restart"
@@ -139,9 +139,11 @@ export function SessionView({ computerId, computerLabel, session, sessionId, sib
                   });
                 }}
               />
-            ) : (
+            ) : null}
+            {mode.phase === "ended" && !onRestart ? <Text style={styles.overlayText}>Restart unavailable</Text> : null}
+            {mode.phase === "failed" ? (
               <Button testID="session-retry" label="Retry" onPress={connection.retry} />
-            )}
+            ) : null}
           </View>
         ) : null}
       </MaskedView>
