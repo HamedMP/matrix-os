@@ -1,5 +1,5 @@
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useState } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 import {
   HITSTOP_MS,
   MAX_DECISION_VIEWS,
@@ -95,15 +95,12 @@ export function useWebMobileData(now: number): WebMobileData {
     if (summary.dataUpdatedAt > 0) updatedAt[computer.id] = summary.dataUpdatedAt;
     connection[computer.id] = connectionView({ failingSince: summaryFailingSince(summary, SUMMARY_REFRESH_MS) }, now);
   });
-  // Past the grace window, or an inbox refresh that failed while cached items still show.
-  const unreachable = computers
-    .filter((computer) => {
-      const index = reachable.indexOf(computer);
-      if (index < 0) return true;
-      const view = connection[computer.id];
-      return view === "offline" || view === "reconnecting" || inboxes[index]?.isRefetchError === true;
-    })
-    .map((computer) => computer.id);
+  const refetchFailed: Record<string, boolean> = {};
+  reachable.forEach((computer, index) => {
+    if (inboxes[index]?.isRefetchError === true) refetchFailed[computer.id] = true;
+  });
+  const online = useSyncExternalStore(subscribeOnline, readOnline, () => true);
+  const unreachable = unreachableComputers({ computers, connection, refetchFailed, online });
   const queryClient = useQueryClient();
   const refresh = useCallback(async () => {
     await Promise.all(["web-mobile-computers", "web-mobile-summary", "web-mobile-inbox"].map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
@@ -128,6 +125,40 @@ function newClientRequestId(): string {
   return globalThis.crypto.randomUUID();
 }
 
+function subscribeOnline(onChange: () => void): () => void {
+  window.addEventListener("online", onChange);
+  window.addEventListener("offline", onChange);
+  return () => {
+    window.removeEventListener("online", onChange);
+    window.removeEventListener("offline", onChange);
+  };
+}
+
+function readOnline(): boolean {
+  return typeof navigator === "undefined" || navigator.onLine !== false;
+}
+
+/**
+ * Computers an answer cannot reach right now (Reconnect to approve): all of them
+ * while the browser is offline (queries pause and keep their cache, so no error
+ * shows), an unavailable one, one past its grace window, or one whose inbox
+ * refresh failed while cached items still show.
+ */
+export function unreachableComputers(input: {
+  computers: readonly Pick<StudioComputer, "id" | "availability">[];
+  connection: Readonly<Record<string, ConnectionView>>;
+  refetchFailed: Readonly<Record<string, boolean>>;
+  online: boolean;
+}): string[] {
+  return input.computers
+    .filter((computer) => {
+      if (!input.online || computer.availability === "unavailable") return true;
+      const view = input.connection[computer.id];
+      return view === "offline" || view === "reconnecting" || input.refetchFailed[computer.id] === true;
+    })
+    .map((computer) => computer.id);
+}
+
 /** Approve/deny at once with a short hitstop, Undo until the agent resumes (MB-I4, D16). */
 export function useWebDecide(computers: readonly StudioComputer[], onSettled: () => void) {
   const [views, setViews] = useState<Record<string, DecisionView>>({});
@@ -141,6 +172,11 @@ export function useWebDecide(computers: readonly StudioComputer[], onSettled: ()
     const key = `${item.computerId}/${item.id}`;
     const computer = find(item.computerId);
     if (!computer || !item.approval) return;
+    // Checked again at submit: the card may have rendered just before the browser went offline.
+    if (!readOnline()) {
+      setViews((current) => withDecisionView(current, key, { phase: "failed", option }));
+      return;
+    }
     setViews((current) => withDecisionView(current, key, { phase: "sending", option }));
     let requestId = requestIds.get(key);
     if (!requestId) {
