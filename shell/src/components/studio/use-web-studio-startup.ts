@@ -1,14 +1,12 @@
 "use client";
 
-import { useCallback, useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { appsQueryOptions } from "@/api/apps";
+import { useCallback } from "react";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { getGatewayUrl } from "@/lib/gateway";
 import type { ShellSnapshotScope } from "@/lib/shell-snapshot-cache";
-import { normalizeBuiltInAppPath } from "@/lib/builtin-apps";
 import { useDesktopBootstrap } from "@/components/desktop/useDesktopBootstrap";
 import { useDesktopChatStartup } from "@/components/desktop/useDesktopChatStartup";
+import { openWebStudioApp, useWebStudioApps } from "./use-web-studio-apps";
 
 export interface WebStudioStartupProps {
   launchAppPath?: string | null;
@@ -17,19 +15,20 @@ export interface WebStudioStartupProps {
   sessionId?: string | null;
 }
 
+interface WebStudioStartupTargets {
+  openSettings: () => void;
+  open: (name: string, path: string) => void;
+}
+
 /**
  * The shared startup Desktop runs (layout restore, launch links, shared-terminal links, the automatic
  * Chat open), so arriving with Studio saved as active restores the same windows and honours deep links.
  */
-export function useWebStudioStartup({ launchAppPath, sharedTerminalScopeId, cacheScope, sessionId }: WebStudioStartupProps): void {
-  const { data = [] } = useQuery(appsQueryOptions());
-  const apps = useMemo(() => data.map((app) => ({ name: app.name, path: normalizeBuiltInAppPath(app.path.replace(/^\/files\//, "")) })), [data]);
+export function useWebStudioStartup({ launchAppPath, sharedTerminalScopeId, cacheScope, sessionId, openSettings, open }: WebStudioStartupProps & WebStudioStartupTargets): void {
+  // Built-ins included, so launch links to Terminal, Files or Chat resolve as they do on Web Desktop.
+  const apps = useWebStudioApps();
   const openWindow = useCallback((name: string, path: string) => useWindowManager.getState().openWindow(name, path, 0), []);
-  const openAppOrFocus = useCallback((path: string, name: string) => {
-    const existing = useWindowManager.getState().windows.find((win) => win.path === path);
-    if (existing) useWindowManager.getState().restoreAndFocusWindow(existing.id);
-    else useWindowManager.getState().openWindow(name, path, 0);
-  }, []);
+  const openAppOrFocus = useCallback((path: string, name: string) => openWebStudioApp(path, name, { openSettings, open }), [openSettings, open]);
   const focusWindow = useCallback((id: string) => useWindowManager.getState().restoreAndFocusWindow(id), []);
   const entryKey = JSON.stringify([cacheScope?.storageKey ?? null, sessionId ?? null, getGatewayUrl()]);
   const { settled, navigationChangedRef } = useDesktopBootstrap({ cacheScope, entryKey, openWindow });
