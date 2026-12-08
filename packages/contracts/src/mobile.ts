@@ -664,6 +664,31 @@ export type DecisionView =
   | { phase: "expired" }
   | { phase: "failed"; option: ApprovalOption };
 
+/** Decisions kept per Inbox (MB-I4): the newest stay; an in-flight one is never evicted. */
+export const MAX_DECISION_VIEWS = 64;
+
+/** Adds `view` at `key` and evicts the oldest settled views past the cap. */
+export function withDecisionView(current: Record<string, DecisionView>, key: string, view: DecisionView): Record<string, DecisionView> {
+  const next: Record<string, DecisionView> = { ...current };
+  delete next[key];
+  next[key] = view;
+  const keys = Object.keys(next);
+  let excess = keys.length - MAX_DECISION_VIEWS;
+  for (const candidate of keys) {
+    if (excess <= 0) break;
+    if (candidate === key || next[candidate]?.phase === "sending") continue;
+    delete next[candidate];
+    excess -= 1;
+  }
+  return next;
+}
+
+/** Insertion order is the decision order: keep the newest `count`. */
+export function keepNewest<T>(record: Record<string, T>, count: number): Record<string, T> {
+  const keys = Object.keys(record);
+  return keys.length <= count ? record : Object.fromEntries(keys.slice(keys.length - count).map((key) => [key, record[key] as T]));
+}
+
 export function decisionRequest(item: InboxItem, option: ApprovalOption, clientRequestId: string, device = "phone"): ApprovalDecisionRequest {
   const approval = item.approval;
   if (!approval) throw new Error("Not an approval");
