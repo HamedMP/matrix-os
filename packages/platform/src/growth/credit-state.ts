@@ -3,7 +3,7 @@ import { sql } from 'kysely';
 import type { CreditState } from '@matrix-os/contracts/growth';
 import type { PlatformDB } from '../db.js';
 import type { GrowthGates } from './flags.js';
-import { getFreeAiPolicy, nextUtcMidnight, readOwnerPromotionalSpendToday } from './free-ai-policy.js';
+import { getLiveFreeAiPolicy, nextUtcMidnight, readOwnerPromotionalSpendToday } from './free-ai-policy.js';
 import { authenticateRuntime } from './milestone-runtime-routes.js';
 import { growthError } from './waitlist-routes.js';
 
@@ -27,7 +27,7 @@ export async function readCreditState(db: PlatformDB, input: { ownerId: string; 
     ])
     .where('owner_id', '=', input.ownerId).executeTakeFirstOrThrow();
   const addon = Number(balances.addon);
-  const policy = await getFreeAiPolicy(db.executor);
+  const policy = await getLiveFreeAiPolicy(db.executor);
   const capped = input.free && addon === 0 ? policy.dailyOwnerCapMicrousd : null;
   return {
     promotionalRemainingMicrousd: Number(balances.promotional),
