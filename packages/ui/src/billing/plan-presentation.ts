@@ -19,7 +19,7 @@ import { isBillingPlanOffered } from "./plan-availability.js";
 export interface PlanCardModel {
   slug: MatrixHostedBillingPlanSlug;
   label: string;
-  priceLabel: string;
+  priceLabel: string | null;
   detail: string;
   badge: string | null;
   /** The server answered with what checkout sells and did not name this plan here: it cannot be picked. */
@@ -31,19 +31,23 @@ export interface PlanCardModel {
  * memory per plan and region and wins when present; a plan it does not name in
  * that answer is unavailable in this region. With no answer at all, cards show
  * today's shapes, never more memory than delivered.
- * Only sold plans get a card (Starter, Builder); 64 GB is the contact card instead.
+ * Checkout shows the sold catalog. Checkout-free setup uses the plans granted to the owner.
  */
 export function planCardModels(
   regionSlug: MatrixHostedBillingRegionSlug,
   catalog: MachineCatalog = "current",
   machines?: readonly OfferedMachine[],
+  grantedPlans?: readonly MatrixHostedBillingPlanSlug[],
 ): PlanCardModel[] {
-  const profiles = catalog === "studio-v2" && !machines ? MATRIX_STUDIO_V2_MACHINE_PROFILES : MATRIX_HOSTED_MACHINE_PROFILES;
-  return MATRIX_HOSTED_BILLING_PLANS.filter((plan) => MATRIX_SOLD_PLAN_SLUGS.includes(plan.slug)).flatMap((plan) => {
+  const soldMachines = grantedPlans ? undefined : machines;
+  const profiles = !grantedPlans && catalog === "studio-v2" && !machines
+    ? MATRIX_STUDIO_V2_MACHINE_PROFILES : MATRIX_HOSTED_MACHINE_PROFILES;
+  const visiblePlans = grantedPlans ?? MATRIX_SOLD_PLAN_SLUGS;
+  return MATRIX_HOSTED_BILLING_PLANS.filter((plan) => visiblePlans.includes(plan.slug)).flatMap((plan) => {
     const machine = resolveMatrixMachineProfile(plan.slug, regionSlug, profiles);
     if (!machine) return [];
-    const sold = machines?.find((entry) => entry.planSlug === plan.slug && entry.regionSlug === regionSlug);
-    const unavailable = !isBillingPlanOffered(plan.slug, regionSlug, machines);
+    const sold = soldMachines?.find((entry) => entry.planSlug === plan.slug && entry.regionSlug === regionSlug);
+    const unavailable = !isBillingPlanOffered(plan.slug, regionSlug, soldMachines);
     const presentation = PLAN_PRESENTATIONS[plan.slug];
     const parts = unavailable
       ? ["Not offered in this region"]
@@ -51,7 +55,7 @@ export function planCardModels(
     return [{
       slug: plan.slug,
       label: plan.label,
-      priceLabel: `$${plan.monthlyUsd}`,
+      priceLabel: grantedPlans ? null : `$${plan.monthlyUsd}`,
       detail: parts.join(" · "),
       badge: presentation.badge ?? null,
       unavailable,

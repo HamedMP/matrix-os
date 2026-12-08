@@ -849,6 +849,7 @@ function BillingPanelInner({
               selectedProfile={checkoutSelection}
               selectedRegion={selectedRegion}
               offers={loadOffers ? offers : null}
+              checkoutBypassed={checkoutBypassed}
               developerTools={effectiveDeveloperTools}
               onSelectProfile={handleProfileSelect}
               onSelectRegion={handleRegionSelect}

@@ -18,6 +18,7 @@ export function BillingStudioPlanPicker({
   selectedProfile,
   selectedRegion,
   offers,
+  checkoutBypassed,
   developerTools,
   onSelectProfile,
   onSelectRegion,
@@ -29,6 +30,7 @@ export function BillingStudioPlanPicker({
   selectedProfile: (typeof MATRIX_BILLING_SERVER_PROFILES)[number] | null;
   selectedRegion: (typeof MATRIX_BILLING_REGIONS)[number];
   offers: Pick<BillingOffers, "catalog" | "machines"> | null | undefined;
+  checkoutBypassed: boolean;
   developerTools: DeveloperToolId[];
   onSelectProfile: (featureSlug: string) => void;
   onSelectRegion: (featureSlug: string) => void;
@@ -47,6 +49,7 @@ export function BillingStudioPlanPicker({
         selected={selectedProfile?.planSlug ?? null}
         onSelect={handlePlan}
         disabledPlans={disabledPlans}
+        grantedPlans={checkoutBypassed ? profiles.map((profile) => profile.planSlug) : undefined}
         catalog={offers?.catalog}
         machines={offers?.machines}
       />
@@ -67,7 +70,7 @@ export function BillingStudioPlanPicker({
           singleChoice={getMatrixDeveloperToolPreinstallLimit(selectedProfile.hetznerType) === 1}
         />
       </div> : null}
-      <p className="text-xs text-muted-foreground">Prices in USD, excluding tax. Cancel any time.</p>
+      {checkoutBypassed ? null : <p className="text-xs text-muted-foreground">Prices in USD, excluding tax. Cancel any time.</p>}
     </div>
   );
 }
