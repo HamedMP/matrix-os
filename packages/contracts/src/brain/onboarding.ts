@@ -57,3 +57,42 @@ export const BrainOnboardingAdvanceSchema = z.object({
   baseRevision: z.number().int().positive(),
   stage: BrainOnboardingStageSchema,
 });
+
+/** Personal apps Her onboarding can suggest (slugs per spec A-8). Rabbits and routines arrive with WS-6. */
+export const BRAIN_SUGGESTABLE_APPS = ["brain-people", "brain-subscriptions", "events", "birthdays", "chores"] as const;
+export const BrainSuggestableAppSchema = z.enum(BRAIN_SUGGESTABLE_APPS);
+
+export const BrainSuggestionSchema = z.object({
+  id: z.string().uuid(),
+  kind: z.literal("app"),
+  app: BrainSuggestableAppSchema,
+  title: z.string().max(80),
+  /** One line on why, from what was Noted. */
+  why: z.string().max(160),
+  status: z.enum(["pending", "accepted", "declined"]),
+  revision: z.number().int().positive(),
+  /** While set and in the future, the last decision can be undone. */
+  undoUntil: z.iso.datetime().nullable(),
+});
+export type BrainSuggestion = z.infer<typeof BrainSuggestionSchema>;
+
+export const BrainSuggestionsResponseSchema = z.object({
+  suggestions: z.array(BrainSuggestionSchema).max(20),
+  /** Decisions persisted in the database, never taps (C6 counter). */
+  counts: z.object({ accepted: z.number().int().nonnegative(), declined: z.number().int().nonnegative(), pending: z.number().int().nonnegative() }),
+});
+export type BrainSuggestionsResponse = z.infer<typeof BrainSuggestionsResponseSchema>;
+
+export const BrainSuggestionDecisionSchema = z.discriminatedUnion("decision", [
+  z.object({ decision: z.literal("accept"), baseRevision: z.number().int().positive() }),
+  z.object({ decision: z.literal("not_now"), baseRevision: z.number().int().positive() }),
+  z.object({ decision: z.literal("undo"), baseRevision: z.number().int().positive() }),
+]);
+
+/** C8: only what was actually set up, read from the database. */
+export const BrainOnboardingSummarySchema = z.object({
+  apps: z.array(z.object({ app: BrainSuggestableAppSchema, title: z.string(), path: z.string() })).max(20),
+  notes: z.number().int().nonnegative(),
+  noted: z.number().int().nonnegative(),
+});
+export type BrainOnboardingSummary = z.infer<typeof BrainOnboardingSummarySchema>;

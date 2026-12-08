@@ -94,3 +94,35 @@ describe("Noted extractor", () => {
     expect(nextQuestion([])).toBe("Who are the people closest to you?");
   });
 });
+
+describe("Her onboarding suggestions (C6/C8)", () => {
+  it("suggests apps from Noted chips, persists decisions with Undo, counts exactly and summarises only accepted apps", async () => {
+    const placed: string[] = [];
+    const { createBrainHarness: make } = await import("./brain-test-support.js");
+    const h = await make({ answer: null, appPlacer: { placeNew: async (slug: string) => { placed.push(slug); return "added" as const; } } });
+    try {
+      const started = BrainOnboardingStateSchema.parse((await (await h.request("/onboarding/start", { method: "POST" })).json()).session);
+      await h.request("/onboarding/answers", { method: "POST", body: json({ baseRevision: started.revision, text: "My daughter Mia and I live in Porto." }) });
+      const list = await (await h.request("/onboarding/suggestions")).json();
+      const apps = list.suggestions.map((s: { app: string }) => s.app);
+      expect(apps).toEqual(expect.arrayContaining(["brain-people", "birthdays", "chores", "events", "brain-subscriptions"]));
+      expect((await (await h.request("/onboarding/suggestions")).json()).suggestions).toHaveLength(list.suggestions.length);
+      const people = list.suggestions.find((s: { app: string }) => s.app === "brain-people");
+      const chores = list.suggestions.find((s: { app: string }) => s.app === "chores");
+      const accepted = await (await h.request(`/onboarding/suggestions/${people.id}/decision`, { method: "POST", body: json({ decision: "accept", baseRevision: people.revision }) })).json();
+      expect(accepted).toMatchObject({ status: "accepted", undoUntil: expect.any(String) });
+      expect(placed).toEqual(["brain-people"]);
+      const stale = await h.request(`/onboarding/suggestions/${people.id}/decision`, { method: "POST", body: json({ decision: "not_now", baseRevision: people.revision }) });
+      expect(stale.status).toBe(409);
+      const declined = await (await h.request(`/onboarding/suggestions/${chores.id}/decision`, { method: "POST", body: json({ decision: "not_now", baseRevision: chores.revision }) })).json();
+      const undone = await (await h.request(`/onboarding/suggestions/${chores.id}/decision`, { method: "POST", body: json({ decision: "undo", baseRevision: declined.revision }) })).json();
+      expect(undone.status).toBe("pending");
+      const counts = (await (await h.request("/onboarding/suggestions")).json()).counts;
+      expect(counts).toEqual({ accepted: 1, declined: 0, pending: list.suggestions.length - 1 });
+      const summary = await (await h.request("/onboarding/summary")).json();
+      expect(summary).toEqual({ apps: [{ app: "brain-people", title: "People", path: "apps/brain-people/index.html" }], notes: 0, noted: 2 });
+    } finally {
+      await h.close();
+    }
+  });
+});
