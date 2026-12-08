@@ -1,10 +1,10 @@
-import { mkdir, mkdtemp, readdir, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it } from "vitest";
 import { BUILTIN_TERMINAL_THEMES, BUILTIN_TERMINAL_THEME_IDS } from "@matrix-os/terminal-themes";
-import { MAX_USER_THEMES, TerminalThemeFiles, ThemeLimitError, type TerminalThemeInput } from "../../packages/gateway/src/terminal-appearance/theme-files.js";
+import { MAX_USER_THEMES, TerminalThemeFiles, ThemeLimitError, ThemeStoreUnsafeError, type TerminalThemeInput } from "../../packages/gateway/src/terminal-appearance/theme-files.js";
 import { createTerminalThemeRoutes } from "../../packages/gateway/src/terminal-appearance/theme-routes.js";
 
 const roots: string[] = [];
@@ -123,6 +123,116 @@ describe("terminal theme staging files", () => {
     await mkdir(join(dir, "night-owl.json"));
     await expect(files.create(input("Night Owl"))).rejects.toThrow();
     expect((await readdir(dir)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  });
+});
+
+// Fault detected (Codex review of stack #4094, P0-2): only the final entry was checked for symlinks, so a
+// symlinked `system` or `system/terminal-themes` let every theme operation read and change files outside the home.
+describe.each([
+  { link: "system", at: "the system directory" },
+  { link: "system/terminal-themes", at: "the theme directory" },
+])("terminal theme files when $at is a symlink out of the home", ({ link }) => {
+  async function redirected() {
+    const { homePath, files } = await store();
+    const outside = await mkdtemp(join(tmpdir(), "mtf-outside-"));
+    roots.push(outside);
+    const dir = join(outside, "terminal-themes");
+    await mkdir(dir);
+    const theme = JSON.stringify({ ...base, id: "mine", name: "Mine", source: "user" });
+    await writeFile(join(dir, "mine.json"), theme);
+    await writeFile(join(dir, ".deadbeef.tmp"), "{");
+    const old = new Date(Date.now() - 5 * 60_000);
+    await utimes(join(dir, ".deadbeef.tmp"), old, old);
+    if (link === "system") {
+      await symlink(outside, join(homePath, "system"));
+    } else {
+      await mkdir(join(homePath, "system"));
+      await symlink(dir, join(homePath, "system", "terminal-themes"));
+    }
+    const untouched = async () => {
+      expect((await readdir(dir)).sort()).toEqual([".deadbeef.tmp", "mine.json"]);
+      expect(await readFile(join(dir, "mine.json"), "utf8")).toBe(theme);
+    };
+    return { files, untouched };
+  }
+
+  it("list fails closed instead of reading the outside themes", async () => {
+    const { files, untouched } = await redirected();
+    await expect(files.list()).rejects.toBeInstanceOf(ThemeStoreUnsafeError);
+    await untouched();
+  });
+
+  it("create and import write nothing outside, and the staging sweep removes nothing there", async () => {
+    const { files, untouched } = await redirected();
+    await expect(files.create(input("Night Owl"))).rejects.toBeInstanceOf(ThemeStoreUnsafeError);
+    await expect(files.importBatch([input("Imported", "imported")])).rejects.toBeInstanceOf(ThemeStoreUnsafeError);
+    await untouched();
+  });
+
+  it("update leaves the outside file unchanged", async () => {
+    const { files, untouched } = await redirected();
+    await expect(files.update("mine", { ...input("Mine"), background: "#101010" })).rejects.toBeInstanceOf(ThemeStoreUnsafeError);
+    await untouched();
+  });
+
+  it("delete leaves the outside file in place", async () => {
+    const { files, untouched } = await redirected();
+    await expect(files.remove("mine")).rejects.toBeInstanceOf(ThemeStoreUnsafeError);
+    await untouched();
+  });
+
+  it("the routes answer with a generic error that names no path", async () => {
+    const { files, untouched } = await redirected();
+    const routes = new Hono().route("/api/terminal/themes", createTerminalThemeRoutes({
+      files, getPrincipal: () => ({ userId: "owner", source: "jwt" }), terminalOwnerIds: ["owner"], enabled: () => true,
+    }));
+    const json = { "content-type": "application/json" };
+    const responses = await Promise.all([
+      routes.request("/api/terminal/themes"),
+      routes.request("/api/terminal/themes", { method: "POST", headers: json, body: JSON.stringify({ themes: [input("Night Owl")] }) }),
+      routes.request("/api/terminal/themes/mine", { method: "PUT", headers: json, body: JSON.stringify(input("Mine")) }),
+      routes.request("/api/terminal/themes/mine", { method: "DELETE" }),
+    ]);
+    for (const response of responses) {
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({ error: "runtime_unavailable" });
+    }
+    await untouched();
+  });
+});
+
+describe("terminal theme directory checks", () => {
+  it("a regular file where the theme directory should be fails closed", async () => {
+    const { homePath, files } = await store();
+    await mkdir(join(homePath, "system"));
+    await writeFile(join(homePath, "system", "terminal-themes"), "not a directory");
+    await expect(files.list()).rejects.toBeInstanceOf(ThemeStoreUnsafeError);
+    await expect(files.create(input("Night Owl"))).rejects.toBeInstanceOf(ThemeStoreUnsafeError);
+  });
+
+  it("a home reached through a symlink still works: only entries below the home are checked", async () => {
+    const { homePath } = await store();
+    const alias = `${homePath}-alias`;
+    await symlink(homePath, alias);
+    roots.push(alias);
+    const files = new TerminalThemeFiles({ homePath: alias, reservedIds: BUILTIN_TERMINAL_THEME_IDS });
+    const created = await files.create(input("Night Owl"));
+    expect((await files.update(created.id, { ...input("Night Owl"), background: "#101010" })).background).toBe("#101010");
+    expect((await files.list()).map((theme) => theme.id)).toEqual(["night-owl"]);
+    await files.remove(created.id);
+    expect(await readdir(join(homePath, "system", "terminal-themes"))).toEqual([]);
+  });
+
+  it("update and delete skip a symlinked theme file and leave its target alone", async () => {
+    const { homePath, files } = await store();
+    await files.create(input("Real"));
+    const target = join(homePath, "outside.json");
+    const theme = JSON.stringify({ ...base, id: "evil", name: "Evil", source: "user" });
+    await writeFile(target, theme);
+    await symlink(target, join(homePath, "system", "terminal-themes", "evil.json"));
+    await expect(files.update("evil", input("Evil"))).rejects.toThrow("not found");
+    await expect(files.remove("evil")).rejects.toThrow("not found");
+    expect(await readFile(target, "utf8")).toBe(theme);
   });
 });
 
