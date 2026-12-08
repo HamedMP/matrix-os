@@ -128,6 +128,11 @@ export function createDiscoveryClient(options: DiscoveryClientOptions) {
       remind: (programmeId: string, interviewId: string, invitationIds: string[]) =>
         call(RemindResultSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/invitations/remind`, { method: "POST", body: { invitationIds } }),
     },
+    links: {
+      list: (programmeId: string, interviewId: string, signal?: AbortSignal) => call(LinkListSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/links`, { signal }),
+      create: (programmeId: string, interviewId: string, expiresInDays: number) => call(zod.object({ slug: zod.string(), expiresAt: zod.string() }), `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/links`, { method: "POST", body: { expiresInDays } }),
+      setStatus: (programmeId: string, interviewId: string, slug: string, status: "active" | "paused" | "revoked") => call(OkSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/links/${enc(slug)}/status`, { method: "POST", body: { status } }),
+    },
     results: {
       get: (programmeId: string, interviewId: string, signal?: AbortSignal) => call(InterviewResultsSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/results`, { signal }),
       rerun: (programmeId: string, interviewId: string) => call(zod.strictObject({ queued: zod.number().int().nonnegative() }), `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/analysis/rerun`, { method: "POST", body: {} }),
@@ -151,6 +156,10 @@ export function createDiscoveryClient(options: DiscoveryClientOptions) {
 
 const enc = encodeURIComponent;
 const OkSchema = zod.strictObject({ ok: zod.literal(true) });
+const LinkListSchema = zod.strictObject({
+  available: zod.boolean(),
+  items: zod.array(zod.strictObject({ slug: zod.string().regex(/^[a-z2-7]{26}$/), status: zod.enum(["active", "paused", "expired"]), expiresAt: zod.string() })).max(20),
+});
 export { DELETE_CONFIRMATION };
 const PersonaListSchema = zod.strictObject({ items: zod.array(zod.string().max(40)).max(20) });
 

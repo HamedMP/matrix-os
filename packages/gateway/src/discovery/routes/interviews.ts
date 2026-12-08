@@ -14,6 +14,7 @@ import { DiscoveryError } from "../errors.js";
 import type { InterviewService } from "../interview-service.js";
 import { requireAdmin, type DiscoveryPrincipalResolver } from "../principal.js";
 import type { ProgrammeService } from "../programme-service.js";
+import type { DiscoveryPublicLinksPort } from "../public-links.js";
 
 /** swarm-stub: WS-14 `voice.capabilities().talk.personas`. */
 export type VoicePersonasPort = () => Promise<readonly string[]>;
@@ -24,6 +25,7 @@ export interface InterviewRouteDeps {
   resolveActor: DiscoveryPrincipalResolver;
   jsonLimit: MiddlewareHandler;
   personas?: VoicePersonasPort;
+  links?: DiscoveryPublicLinksPort | null;
 }
 
 function parse<T>(schema: z.ZodType<T>, value: unknown): T {
@@ -94,6 +96,36 @@ export function registerInterviewRoutes(app: Hono, deps: InterviewRouteDeps): vo
     const { pid, iid } = await ids(c, true);
     const request = parse(InterviewTransitionRequestSchema, await body(c));
     return c.json(await deps.interviews.archive(pid, iid, request.baseRevision));
+  });
+
+  app.get("/programmes/:pid/interviews/:iid/links", async (c) => {
+    requireAdmin(deps.resolveActor(c));
+    const { pid, iid } = await ids(c, true);
+    await deps.interviews.get(pid, iid);
+    if (!deps.links) return c.json({ available: false, items: [] });
+    return c.json({ available: true, items: await deps.links.list(iid) });
+  });
+
+  app.post("/programmes/:pid/interviews/:iid/links", deps.jsonLimit, async (c) => {
+    requireAdmin(deps.resolveActor(c));
+    const { pid, iid } = await ids(c, true);
+    const request = parse(z.strictObject({ expiresInDays: z.number().int().min(1).max(30).default(14) }), await body(c));
+    const interview = await deps.interviews.get(pid, iid);
+    // A public link only makes sense for a published interview that allows one (R4 Audience).
+    if (interview.status !== "published" || !interview.draft.audience.publicLink) throw new DiscoveryError("invalid_request");
+    if (!deps.links) throw new DiscoveryError("unavailable");
+    return c.json(await deps.links.create({ programmeId: pid, interviewId: iid, expiresInDays: request.expiresInDays }), 201);
+  });
+
+  app.post("/programmes/:pid/interviews/:iid/links/:slug/status", deps.jsonLimit, async (c) => {
+    requireAdmin(deps.resolveActor(c));
+    const { pid, iid } = await ids(c, true);
+    await deps.interviews.get(pid, iid);
+    const slug = parse(z.string().regex(/^[a-z2-7]{26}$/), c.req.param("slug"));
+    const request = parse(z.strictObject({ status: z.enum(["active", "paused", "revoked"]) }), await body(c));
+    if (!deps.links) throw new DiscoveryError("unavailable");
+    await deps.links.setStatus(slug, request.status);
+    return c.json({ ok: true });
   });
 
   app.get("/programmes/:pid/interviews/:iid/invitations", async (c) => {

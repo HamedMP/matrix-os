@@ -7,3 +7,6 @@ export { Stat } from "./primitives/Stat.js";
 export { EvidenceChip } from "./primitives/EvidenceChip.js";
 export { DiscoverySidebarPane } from "./DiscoverySidebarPane.js";
 export { registerDiscoveryStudio, discoverTabRef, discoverViewFromRef, DISCOVER_BUILTIN_PATH, DISCOVER_FLAG } from "./studio-registration.js";
+export { PublicInterview } from "./public/PublicInterview.js";
+export { RespondentFlow } from "./respond/RespondentFlow.js";
+export { memberTransport, publicLinkTransport, type RespondentTransport } from "./respond/transport.js";

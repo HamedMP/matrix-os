@@ -126,6 +126,8 @@ export type RespondentSession = z.infer<typeof RespondentSessionSchema>;
 /** The member's own entry point for an interview inside Matrix (R5). */
 export const MyInterviewSchema = z.strictObject({
   interviewId: InterviewIdSchema,
+  interviewTitle: z.string().max(120),
+  interviewer: z.string().max(40),
   invited: z.boolean(),
   session: RespondentSessionSchema.nullable(),
   declined: z.boolean(),

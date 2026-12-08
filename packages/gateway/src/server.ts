@@ -1221,7 +1221,6 @@ export async function createGateway(config: GatewayConfig) {
   });
   notificationPresence.registerRoutes(app, upgradeWebSocket);
   app.route("/api/desktop-pairing", await createRuntimeDesktopPairingRoutes({ ownerDatabase: kyselyInstance }));
-  const discovery = await startDiscovery({ kysely: kyselyInstance, ownerId: terminalRuntimeOwnerId ?? "default", ownerIds: terminalRuntimeOwnerIds, hostLabel: internalHandle ?? "this computer", homePath, relaySecret: process.env.MATRIX_SYNC_RUNTIME_TOKEN }); app.route("/api/discovery", discovery.routes); app.route("/", discovery.relayRoutes);
   app.route("/api/system/private-network", privateNetwork.routes);
   app.route("/api/speech", speechRuntime.routes);
   app.route("/api/voice", voiceRuntime.routes);
@@ -1938,7 +1937,6 @@ export async function createGateway(config: GatewayConfig) {
       await terminalLaunchRuntime.close();
       await botServices?.close();
       botServices = undefined;
-      await discovery.close();
       await sharedBrowserRuntime?.close();
       await supervisedBrowserRuntime?.close();
       companyBotSetup?.close();

@@ -15,9 +15,11 @@ import type { VoicePersonasPort } from "../discovery/routes/interviews.js";
 import { DiscoveryError } from "../discovery/errors.js";
 import { SessionService } from "../discovery/session-service.js";
 import { createRespondentRelayRoutes } from "../discovery/routes/respondent.js";
+import { createPlatformPublicLinks, type DiscoveryPublicLinksPort } from "../discovery/public-links.js";
 import { discoveryEnabled as relayGateOpen } from "../discovery/feature-gate.js";
 import { AnalysisService, type DiscoveryAnalysisPort } from "../discovery/analysis-service.js";
 import type { RequestPrincipal } from "../request-principal.js";
+import type { StudioV2ModuleHandle, StudioV2StartupContext } from "../server/studio-v2-startup.js";
 
 export const DISCOVERY_SWEEP_INTERVAL_MS = 60 * 60 * 1000;
 
@@ -45,6 +47,9 @@ export interface StartDiscoveryOptions {
   workerIntervalMs?: number;
   /** This machine's runtime token (`MATRIX_SYNC_RUNTIME_TOKEN`), which the platform relay signs with. */
   relaySecret?: string;
+  /** Public interview links (A3); defaults to the platform index when its URL, handle and token are known. */
+  links?: DiscoveryPublicLinksPort | null;
+  platform?: { url?: string; handle?: string; runtimeSlot?: string };
   getPrincipal?: (c: Context) => RequestPrincipal | null;
   resolveActor?: DiscoveryPrincipalResolver;
   now?: () => Date;
@@ -136,6 +141,9 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
     interviews,
     sessions,
     analysis,
+    links: options.links !== undefined ? options.links : options.platform?.url && options.platform.handle && options.relaySecret
+      ? createPlatformPublicLinks({ platformUrl: options.platform.url, token: options.relaySecret, handle: options.platform.handle, ...(options.platform.runtimeSlot ? { runtimeSlot: options.platform.runtimeSlot } : {}) })
+      : null,
     ...(options.personas ? { personas: options.personas } : {}),
     warn,
   });
@@ -173,4 +181,30 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
       if (sweeping) await sweeping;
     },
   };
+}
+
+/**
+ * Discover's entry in the Studio v2 composer (program D18): mounts `/api/discovery`
+ * and the signed relay path, and closes the worker and sweeper on shutdown, before
+ * the owner pool closes (modules close in reverse start order).
+ */
+export async function startDiscoveryStudio(ctx: StudioV2StartupContext): Promise<StudioV2ModuleHandle> {
+  const discovery = await startDiscovery({
+    kysely: ctx.kysely,
+    ownerId: ctx.ownerId ?? "default",
+    ownerIds: ctx.ownerIds,
+    hostLabel: ctx.handle ?? "this computer",
+    homePath: ctx.homePath,
+    gate: createEnvDiscoveryFeatureGate(ctx.env),
+    getPrincipal: (c) => ctx.optionalPrincipal(c),
+    ...(ctx.env.MATRIX_SYNC_RUNTIME_TOKEN ? { relaySecret: ctx.env.MATRIX_SYNC_RUNTIME_TOKEN } : {}),
+    platform: {
+      ...(ctx.env.PLATFORM_INTERNAL_URL ? { url: ctx.env.PLATFORM_INTERNAL_URL } : {}),
+      ...(ctx.handle ? { handle: ctx.handle } : {}),
+      ...(ctx.env.MATRIX_RUNTIME_SLOT ? { runtimeSlot: ctx.env.MATRIX_RUNTIME_SLOT } : {}),
+    },
+  });
+  ctx.app.route("/api/discovery", discovery.routes);
+  ctx.app.route("/", discovery.relayRoutes);
+  return { close: () => discovery.close() };
 }

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { CheckCircle2 } from "lucide-react";
 import type { MyInterview, RespondentSession } from "@matrix-os/contracts/discovery";
-import { DiscoveryClientError, type DiscoveryClient } from "../client/discovery-client.js";
+import { DiscoveryClientError } from "../client/discovery-client.js";
+import type { RespondentTransport } from "./transport.js";
 import { ConsentCard, Declined } from "./ConsentCard.js";
 import { LiveInterview } from "./LiveInterview.js";
 import { TranscriptReview } from "./TranscriptReview.js";
@@ -11,7 +12,7 @@ function messageOf(cause: unknown): string {
 }
 
 /** One person's own interview in Matrix (R5 member path): consent → text interview → review → Share. */
-export function RespondentFlow({ client, programmeId, interviewId, interviewer, title, voiceAvailable, now }: { client: DiscoveryClient; programmeId: string; interviewId: string; interviewer: string; title: string; voiceAvailable: boolean; now: () => number }) {
+export function RespondentFlow({ transport, interviewer, title, voiceAvailable, now }: { transport: RespondentTransport; interviewer?: string; title?: string; voiceAvailable: boolean; now: () => number }) {
   const [mine, setMine] = useState<MyInterview | null>(null);
   const [session, setSession] = useState<RespondentSession | null>(null);
   const [busy, setBusy] = useState(false);
@@ -20,13 +21,13 @@ export function RespondentFlow({ client, programmeId, interviewId, interviewer, 
 
   useEffect(() => {
     const controller = new AbortController();
-    client.sessions.mine(programmeId, interviewId, controller.signal).then((result) => {
+    transport.mine(controller.signal).then((result) => {
       setMine(result);
       setSession(result.session);
       setDeclined(result.declined && !result.session);
     }).catch((cause: unknown) => { if (!controller.signal.aborted) setError(messageOf(cause)); });
     return () => controller.abort();
-  }, [client, programmeId, interviewId]);
+  }, [transport]);
 
   /** Runs a session write; on a stale revision it reloads the server copy (the person's typed text stays in the box). */
   const write = useCallback(async (work: () => Promise<RespondentSession>): Promise<boolean> => {
@@ -37,7 +38,7 @@ export function RespondentFlow({ client, programmeId, interviewId, interviewer, 
       return true;
     } catch (cause: unknown) {
       if (cause instanceof DiscoveryClientError && cause.code === "revision_conflict" && session) {
-        setSession(await client.sessions.get(session.id));
+        setSession(await transport.get(session.id));
         setError("This interview changed in another window. It is up to date now; try again.");
       } else {
         setError(messageOf(cause));
@@ -46,13 +47,13 @@ export function RespondentFlow({ client, programmeId, interviewId, interviewer, 
     } finally {
       setBusy(false);
     }
-  }, [client, session]);
+  }, [transport, session]);
 
-  const start = () => void write(() => client.sessions.start(programmeId, interviewId)).then((ok) => { if (ok) setDeclined(false); });
+  const start = () => void write(() => transport.start()).then((ok) => { if (ok) setDeclined(false); });
   const decline = async () => {
     setBusy(true);
     try {
-      await client.sessions.decline(programmeId, interviewId);
+      await transport.decline();
       setDeclined(true);
     } catch (cause: unknown) {
       setError(messageOf(cause));
@@ -64,7 +65,7 @@ export function RespondentFlow({ client, programmeId, interviewId, interviewer, 
     if (!session) return;
     setBusy(true);
     try {
-      await client.sessions.deleteEverything(session.id, confirm);
+      await transport.deleteEverything(session.id, confirm);
       setSession(null);
     } catch (cause: unknown) {
       setError(messageOf(cause));
@@ -82,7 +83,7 @@ export function RespondentFlow({ client, programmeId, interviewId, interviewer, 
         {banner}
         {declined
           ? <Declined onAnswerInWriting={start} />
-          : <ConsentCard title={title || "Before we start"} interviewer={interviewer} text={mine.consentCard.text} voiceAvailable={voiceAvailable} busy={busy} onStart={start} onDecline={() => void decline()} />}
+          : <ConsentCard title={title || mine.interviewTitle || "Before we start"} interviewer={interviewer ?? mine.interviewer} text={mine.consentCard.text} voiceAvailable={voiceAvailable} busy={busy} onStart={start} onDecline={() => void decline()} />}
       </div>
     );
   }
@@ -91,10 +92,10 @@ export function RespondentFlow({ client, programmeId, interviewId, interviewer, 
       <div className="mdisc-respond">
         {banner}
         <LiveInterview session={session} now={now()} busy={busy}
-          onAnswer={(text) => write(() => client.sessions.answer(session.id, session.revision, text))}
-          onPause={() => void write(() => client.sessions.control(session.id, session.revision, "pause"))}
-          onResume={() => void write(() => client.sessions.control(session.id, session.revision, "resume"))}
-          onEnd={() => void write(() => client.sessions.control(session.id, session.revision, "end"))} />
+          onAnswer={(text) => write(() => transport.answer(session.id, session.revision, text))}
+          onPause={() => void write(() => transport.control(session.id, session.revision, "pause"))}
+          onResume={() => void write(() => transport.control(session.id, session.revision, "resume"))}
+          onEnd={() => void write(() => transport.control(session.id, session.revision, "end"))} />
       </div>
     );
   }
@@ -103,8 +104,8 @@ export function RespondentFlow({ client, programmeId, interviewId, interviewer, 
       <div className="mdisc-respond">
         {banner}
         <TranscriptReview session={session} now={now()} busy={busy}
-          onEdit={(seq, text) => write(() => client.sessions.editSegment(session.id, seq, session.revision, text))}
-          onShare={(choices) => void write(() => client.sessions.share(session.id, session.revision, choices))}
+          onEdit={(seq, text) => write(() => transport.editSegment(session.id, seq, session.revision, text))}
+          onShare={(choices) => void write(() => transport.share(session.id, session.revision, choices))}
           onDelete={(confirm) => void remove(confirm)} />
       </div>
     );

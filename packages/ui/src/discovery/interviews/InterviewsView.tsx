@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Pencil, Plus } from "lucide-react";
 import { defaultInterviewDraft, type Interview, type Programme } from "@matrix-os/contracts/discovery";
 import { DiscoveryClientError, type DiscoveryClient } from "../client/discovery-client.js";
@@ -8,6 +8,7 @@ import { useSingleKeyShortcut } from "../use-shortcut.js";
 import { InterviewWizard } from "./InterviewWizard.js";
 import { InviteManager } from "./InviteManager.js";
 import { RespondentFlow } from "../respond/RespondentFlow.js";
+import { memberTransport } from "../respond/transport.js";
 import { ResultsView } from "../results/ResultsView.js";
 import { SharedTranscripts } from "../results/SharedTranscripts.js";
 
@@ -121,9 +122,10 @@ function InterviewDetail({ client, programme, interview, isAdmin, now, onBack, o
 }
 
 function DetailTabBody({ tab, client, programme, interview, isAdmin, now }: { tab: DetailTab; client: DiscoveryClient; programme: Programme; interview: Interview; isAdmin: boolean; now: () => number }) {
+  const transport = useMemo(() => memberTransport(client, programme.id, interview.id), [client, programme.id, interview.id]);
   if (tab === "mine") {
     if (interview.status !== "published") return <p className="mdisc-muted">Publish the interview to take it yourself.</p>;
-    return <RespondentFlow client={client} programmeId={programme.id} interviewId={interview.id} interviewer={interview.draft.interviewer.name} title={interview.draft.title} voiceAvailable={false} now={now} />;
+    return <RespondentFlow transport={transport} interviewer={interview.draft.interviewer.name} title={interview.draft.title} voiceAvailable={false} now={now} />;
   }
   if (tab === "results") return isAdmin ? <ResultsView client={client} programmeId={programme.id} interviewId={interview.id} /> : null;
   if (tab === "responses") return isAdmin ? <SharedTranscripts client={client} programmeId={programme.id} interviewId={interview.id} /> : null;

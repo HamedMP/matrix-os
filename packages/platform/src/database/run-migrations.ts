@@ -19,6 +19,7 @@ import { migrateWhatsApp } from './migrations/whatsapp.js';
 import { WHATSAPP_SCHEMA_REVISION } from './whatsapp-migration-revision.js';
 import { migrateMessagingV2 } from './migrations/messaging-v2.js';
 import { MESSAGING_V2_SCHEMA_REVISION } from './messaging-v2-migration-revision.js';
+import { DISCOVERY_PUBLIC_SCHEMA_REVISION, migrateDiscoveryPublic } from '../discovery/migration.js';
 
 export async function runPlatformStartupMigrations(db: Kysely<PlatformDatabase>): Promise<void> {
   await runPlatformMigration(db, migratePlatformSchema, {
@@ -57,4 +58,5 @@ export async function runPlatformStartupMigrations(db: Kysely<PlatformDatabase>)
     scope: 'whatsapp', revision: WHATSAPP_SCHEMA_REVISION, deadlockAttempts: 12,
   });
   await runPlatformMigration(db, migrateMessagingV2, { scope: 'messaging-v2', revision: MESSAGING_V2_SCHEMA_REVISION, deadlockAttempts: 12 });
+  await runPlatformMigration(db, migrateDiscoveryPublic, { scope: 'discovery-public', revision: DISCOVERY_PUBLIC_SCHEMA_REVISION, deadlockAttempts: 12 });
 }

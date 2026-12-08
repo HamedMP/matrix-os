@@ -108,6 +108,8 @@ export class SessionService {
       : undefined;
     return {
       interviewId,
+      interviewTitle: interview.draft.title,
+      interviewer: interview.draft.interviewer.name,
       invited: Boolean(invitation),
       declined: invitation?.status === "declined",
       session: session ? await this.respondentView(session) : null,
