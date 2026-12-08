@@ -443,7 +443,8 @@ export default function AppLauncher({
                     <AppIcon url={appIconUrl(platformHost, entry.app, runtimeSlot)} name={entry.name} large={presentation === "launchpad"} />
                   )}
                   <span
-                    className="w-full truncate text-center text-sm font-medium"
+                    title={entry.name}
+                    className="w-full line-clamp-2 break-words text-center text-sm font-medium leading-tight"
                     style={{ color: "var(--text-primary)", textShadow: presentation === "launchpad" ? "0 1px 2px var(--bg-app)" : undefined }}
                   >
                     {entry.type === "shared" && seen.isNew(entry.target.scopeId) ? <NewAppDot /> : null}{entry.name}
