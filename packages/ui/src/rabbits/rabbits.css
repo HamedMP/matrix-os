@@ -292,10 +292,15 @@
 .matrix-rabbit-advanced dt { font-size: 11px; color: var(--muted-foreground); }
 .matrix-rabbit-advanced dd { margin: 2px 0 0; }
 .matrix-rabbit-advanced pre { max-height: 200px; overflow: auto; white-space: pre-wrap; font-size: 11px; }
-.matrix-rabbit-needs-you { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; }
-.matrix-rabbit-needs-you h2 { margin: 0; font-size: 15px; font-weight: 500; }
-.matrix-rabbit-needs-you ul { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
-.matrix-rabbit-needs-you li { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; }
+/* Live Figma R.10: a raised card per need; its one fix sits in a tinted strip with the primary action on the right. */
+.matrix-rabbit-needs-you { display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; border: 1px solid var(--border); border-radius: 14px; background: var(--card, var(--background)); box-shadow: 0 8px 24px color-mix(in srgb, var(--foreground) 8%, transparent); }
+.matrix-rabbit-needs-you h2 { margin: 0; font-size: 18px; font-weight: 600; }
+.matrix-rabbit-needs-you ul { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.matrix-rabbit-needs-you li {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: 8px; font-size: 13px;
+  color: var(--primary-accent, var(--ring)); background: color-mix(in srgb, var(--primary-accent, var(--ring)) 10%, var(--background));
+}
+.matrix-rabbit-needs-you li strong { color: var(--foreground); }
 .matrix-rabbit-needs-you li p { margin: 2px 0 0; color: var(--muted-foreground); }
 .matrix-rabbit-templates { display: flex; flex-direction: column; gap: 14px; padding: 20px; overflow: auto; color: var(--foreground); }
 .matrix-rabbit-template-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 210px)); gap: 10px; margin: 0; padding: 0; list-style: none; }
