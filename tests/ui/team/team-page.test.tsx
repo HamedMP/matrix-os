@@ -45,6 +45,23 @@ function membershipEvents() {
   };
 }
 
+describe("Team page across an organization switch (Codex #4128 P1-7)", () => {
+  it("never shows the previous org's people after switching, even when the new org's load fails", async () => {
+    const orgB = "org_2other0000000000000000001";
+    const transport: TeamTransport = async (_method, path) => (path.includes(orgB)
+      ? { status: 500, body: { error: "x" } }
+      : { status: 200, body: rosterPage(["Rosa", "Theo"]) });
+    const client = createTeamClient(transport);
+    const { rerender } = render(<TeamView client={client} organizationId={org} onInvite={vi.fn()} />);
+    expect(await screen.findByText("Theo")).toBeTruthy();
+    rerender(<TeamView client={client} organizationId={orgB} onInvite={vi.fn()} />);
+    expect(screen.queryByText("Theo")).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeTruthy());
+    expect(screen.queryByText("Theo")).toBeNull();
+    expect(screen.queryByText("Rosa")).toBeNull();
+  });
+});
+
 describe("Team page (spec 2789 A1, frames 15.1 and L6.2)", () => {
   it("shows the L6.2 invite empty state for a one-person org, never a roster or '0 AI employees'", async () => {
     const { transport } = transportReturning([rosterPage(["Rosa"])]);
