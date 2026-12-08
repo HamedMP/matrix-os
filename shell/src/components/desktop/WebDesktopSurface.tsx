@@ -41,7 +41,10 @@ import {
   DesktopContextMenu,
   DesktopFoldersLayer,
   GetInfoDialog,
+  NewAppBadge,
+  NewAppToast,
   moveToFolderMenuItems,
+  useNewAppArrivals,
   useDesktopFolders,
   type DesktopFolderAppRenderer,
   RenameDialog,
@@ -74,6 +77,8 @@ interface WebDesktopSurfaceProps {
   onRemoveDesktopIcon?: (path: string) => void;
   /** Renames a user app on the gateway; resolves true once the server confirmed. */
   onRenameDesktopApp?: (app: AppEntry, name: string) => Promise<boolean>;
+  /** D-10 New app: opens the agent with a "build me an app" prompt. */
+  onCreateApp?: () => void;
 }
 
 /** Only apps under `apps/` have a manifest the gateway can rename. */
@@ -166,6 +171,7 @@ function DesktopDestination({
   menuItems,
   tilePx,
   onDragAt,
+  badge = false,
 }: {
   app: AppEntry;
   selected: boolean;
@@ -177,6 +183,7 @@ function DesktopDestination({
   tilePx: number;
   /** Where the dragged icon is now (grid coordinates), or null when the drag ends. */
   onDragAt?: (point: { x: number; y: number } | null) => void;
+  badge?: boolean;
 }) {
   return (
     <DesktopContextMenu items={menuItems} zIndex={SHELL_Z_INDEX.launchpad} label={app.name}>
@@ -231,6 +238,7 @@ function DesktopDestination({
         className="relative rounded-[14px] transition-transform duration-150 group-hover:-translate-y-0.5"
         style={{ width: tilePx, height: tilePx }}
       />
+      {badge ? <NewAppBadge /> : null}
       <span
         className="max-w-full truncate text-[12px] font-medium text-white"
         style={{ textShadow: "0 1px 2px rgba(0,0,0,.95), 0 0 3px rgba(0,0,0,.8)" }}
@@ -301,6 +309,7 @@ export function WebDesktopSurface({
   onMoveDesktopIcon,
   onRemoveDesktopIcon,
   onRenameDesktopApp,
+  onCreateApp,
 }: WebDesktopSurfaceProps) {
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const extras = useWebDesktopExtras();
@@ -330,6 +339,7 @@ export function WebDesktopSurface({
   }, []);
   const canonicalPlacements = desktopIcons ?? defaultPlacements;
   const folders = useDesktopFolders(extras);
+  const arrivals = useNewAppArrivals(extras);
   const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null);
   const appForPath = useMemo(() => {
     const resolvePath = createCatalogAppPathResolver(apps);
@@ -454,6 +464,7 @@ export function WebDesktopSurface({
         zIndex={SHELL_Z_INDEX.launchpad}
         handlers={{
           ...(folders.available ? { newFolder: () => folders.createFolderInFreeSlot(viewport) } : {}),
+          ...(preferencesOn && onCreateApp ? { newApp: onCreateApp } : {}),
           tidy: () => void tidy(),
           changeBackground: () => onOpenSettings("appearance"),
           ...(preferencesOn ? {
@@ -476,9 +487,13 @@ export function WebDesktopSurface({
               menuItems={appMenuItems(app, placement)}
               tilePx={tilePx}
               onDragAt={folders.available ? trackIconDrag : undefined}
+              badge={arrivals.hasBadge(placement.path)}
               selected={selectedPath === app.path}
               onSelect={() => setSelectedPath(app.path)}
-              onOpen={() => openDestination(app)}
+              onOpen={() => {
+                if (arrivals.hasBadge(placement.path)) arrivals.markOpened(placement.path);
+                openDestination(app);
+              }}
             />
           )) : null}
           {showIcons ? (
@@ -495,6 +510,7 @@ export function WebDesktopSurface({
         </nav>
       </DesktopBackgroundContextMenu>}
       <GetInfoDialog info={info} onClose={() => setInfo(null)} />
+      <NewAppToast arrival={arrivals.arrival} onUndo={arrivals.undo} onDismiss={arrivals.dismiss} zIndex={SHELL_Z_INDEX.launchpad} />
       <RenameDialog
         open={renaming !== null}
         currentName={renaming?.name ?? ""}

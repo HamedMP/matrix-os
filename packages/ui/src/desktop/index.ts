@@ -8,3 +8,4 @@ export * from "./DesktopBackgroundContextMenu";
 export * from "./use-desktop-folders";
 export * from "./DesktopFolders";
 export * from "./ws9-flags";
+export * from "./use-new-app-arrivals";
