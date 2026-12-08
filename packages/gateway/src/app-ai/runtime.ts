@@ -274,7 +274,7 @@ function createAppAiCore(options: RuntimeOptions) {
                 throw new Error("App AI account unavailable");
             // Native Settings probes refuse competing writer leases. Under our own
             // lease, durable owner intent and the direct CLI identity proof are used.
-            const guardedRevalidate = async () => {
+            const savedIntentUnchanged = async () => {
                 signal.throwIfAborted();
                 const policy = await readPolicy(options.homePath);
                 if (!policy?.apps.includes(request.app))
@@ -287,6 +287,16 @@ function createAppAiCore(options: RuntimeOptions) {
                 const selected = saved.harnesses.find(entry => entry.id === route.harnessId);
                 return selected?.enabled === true && selected.selectedAccountId === route.accountId && selected.accessSourceId === route.accessSourceId && selected.route.modelId === initial.settings!.harnesses.find(entry => entry.id === route.harnessId)?.route.modelId;
             };
+            // An implicit selection is the owner's active route. The harness's own saved settings
+            // stay valid after the owner switches to another harness, so the canonical active
+            // selection is read again under the lease, at every check before the prompt is sent.
+            const stillSelected = async () => {
+                if (request.route || initial.policy.route)
+                    return true;
+                const current = await options.providerSnapshotReader?.getSnapshot({ includeNativeAccountMetadata: false, includeNativeAccountUsage: false, signal });
+                return JSON.stringify(current?.active) === JSON.stringify(initial.canonical?.active);
+            };
+            const guardedRevalidate = async () => await savedIntentUnchanged() && await stillSelected();
             return generateClaudeProfileAppText({ homePath: options.homePath, route, prompt: request.prompt, accountEmail: email, signal, profileGuard: options.nativeProfileGuard, revalidate: guardedRevalidate });
         }
         if (harness.harness === "hermes") {
