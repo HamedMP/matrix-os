@@ -2,7 +2,7 @@
 
 import type { ComponentProps } from "react";
 import { useEffect } from "react";
-import { StudioViewMenuContext, useStudioRootAttributes } from "@matrix-os/ui/studio";
+import { StudioViewMenuContext, usePublishStudioViewMenu, useStudioRootAttributes } from "@matrix-os/ui/studio";
 import { Desktop } from "@/components/Desktop";
 import { useCommandStore } from "@/stores/commands";
 import { useWebStudioShell } from "@/stores/studio/studio-shell";
@@ -21,6 +21,7 @@ export function WebViewHost(props: ComponentProps<typeof Desktop>) {
   const active = useWebStudioShell((s) => s.active);
   const setView = useWebStudioShell((s) => s.setView);
   useStudioRootAttributes(flags.shell === true);
+  usePublishStudioViewMenu(flags.shell === true ? openStudio : null);
 
   useEffect(() => {
     setWebStudioAvailable(flags.shell === true);
