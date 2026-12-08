@@ -166,6 +166,8 @@ export interface BrainSourceArtifactsTable {
   ref: string;
   app: Nullable<"brain-people" | "brain-subscriptions">;
   write_until: Nullable<Date>;
+  note_publication: Nullable<"prepared" | "publishing" | "published">;
+  note_base_etag: Nullable<string>;
   name_key: Nullable<string>;
 }
 
