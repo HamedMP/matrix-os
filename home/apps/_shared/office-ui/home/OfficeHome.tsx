@@ -243,7 +243,7 @@ export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, tem
   );
 
   return (
-    <AppFrame title={appName} titleIcon={titleIcon} titleActions={header} leftRail={nav} leftRailLabel={`${appName} home`}>
+    <AppFrame className="oui-frame--office-home" title={appName} titleIcon={titleIcon} titleActions={header} leftRail={nav} leftRailLabel={`${appName} home`}>
       <div className="oui-home" data-section={section}>
         {notice}
         <div className="oui-home__live" aria-live="polite">
