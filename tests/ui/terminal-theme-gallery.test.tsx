@@ -178,6 +178,30 @@ describe("useTerminalAppearance", () => {
     expect(sent.at(-1)).toEqual({ padding: 20, bell: "off" });
   });
 
+  it("a refetch after a failed save retries the unsaved edits and keeps the warning until they are saved", async () => {
+    let fail = true;
+    const sent: Array<Record<string, unknown>> = [];
+    const request = vi.fn(async (_path: string, init?: { method?: string; body?: string }) => {
+      if (init?.method !== "PATCH") return new Response(JSON.stringify(doc(1)), { status: 200 });
+      sent.push((JSON.parse(init.body!) as { patch: Record<string, unknown> }).patch);
+      if (fail) throw new TypeError("network down");
+      return new Response(JSON.stringify(doc(2, 20)), { status: 200 });
+    });
+    const { result } = renderHook(() => useTerminalAppearance(request, { refreshOnFocus: true }));
+    await waitFor(() => expect(result.current.state.status).toBe("ready"));
+    act(() => result.current.update({ padding: 20 }));
+    await waitFor(() => expect(result.current.state).toMatchObject({ error: true, saving: false, appearance: { padding: 20 } }));
+    // Focusing the window refetches; the write still fails, so the warning stays.
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    await waitFor(() => expect(sent).toHaveLength(2));
+    await waitFor(() => expect(result.current.state).toMatchObject({ error: true, saving: false, appearance: { padding: 20 } }));
+    // Once writes work again, the next refetch saves the edits.
+    fail = false;
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    await waitFor(() => expect(result.current.state).toMatchObject({ error: false, saving: false, revision: 2, appearance: { padding: 20 } }));
+    expect(sent.at(-1)).toEqual({ padding: 20 });
+  });
+
   it("use theirs keeps the conflict and the user's edits when the other device's settings cannot be read", async () => {
     let readFails = false;
     const request = vi.fn(async (_path: string, init?: { method?: string }) => {

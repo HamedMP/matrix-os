@@ -54,8 +54,6 @@
     "./routine-destination": "./src/routine-destination/index.ts",
     "./routine-action": "./src/routine-action/index.ts",
     "./terminal-launch": "./src/terminal/agent-launch.ts",
-    "./terminal-connection": "./src/terminal/connection-state.ts",
-    "./terminal-connection-banner": "./src/terminal/TerminalConnectionBanner.tsx",
     "./routine-origin": "./src/chat/routine-origin.ts",
     "./random-uuid": "./src/random-uuid.ts",
     "./project-board": "./src/project-board/index.ts",

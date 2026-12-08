@@ -196,6 +196,12 @@ export function registerShellTerminalRoutes(options: ShellTerminalRouteOptions) 
     runtime: terminalWorkspaceRuntime,
     getPrincipal: (c) => requireRequestPrincipal(c),
     terminalOwnerIds: terminalRuntimeOwnerIds,
+    ...(chatRepository
+      ? {
+          listChatBoundRefs: (principal: RequestPrincipal, refKeys: readonly string[]) =>
+            chatRepository.listBoundTerminalSessionIds({ type: "personal", ownerId: principal.userId }, refKeys),
+        }
+      : {}),
   }));
   app.route("/api/terminal/appearance", createTerminalAppearanceRoutes({
     repository: options.ownerKysely ? new TerminalAppearanceRepository(options.ownerKysely) : null,
@@ -208,6 +214,7 @@ export function registerShellTerminalRoutes(options: ShellTerminalRouteOptions) 
     files: new TerminalThemeFiles({ homePath, reservedIds: BUILTIN_TERMINAL_THEME_IDS }),
     getPrincipal: (c) => requireRequestPrincipal(c),
     terminalOwnerIds: terminalRuntimeOwnerIds,
+    notifyOwner: (ownerId, event) => options.notifyOwner(ownerId, event),
   }));
   app.route("/api/terminal/search", createTerminalSearchRoutes({
     runtime: terminalWorkspaceRuntime,

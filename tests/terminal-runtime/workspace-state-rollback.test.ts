@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   TerminalRuntime,
   type ZellijAttachment,
@@ -129,6 +129,51 @@ describe("terminal workspace state across a rollback", () => {
     const restored = await current.getRuntimeWorkspace(onHerdr.id);
     expect(restored).toMatchObject({ engine: "herdr", zellijSessionName: expect.stringMatching(/^matrix-h-/) });
     expect(restored!.tabs[ref.tabId]).toMatchObject({ zellijPaneId: "terminal_7", heldOnExit: false });
+  });
+
+  // Fault detected (Greptile on #4086): the rolled-back release made a workspace
+  // for the same project, and the next save dropped the hidden herdr workspace.
+  it("keeps a herdr workspace on disk while a rolled-back release's workspace hides it", async () => {
+    const homePath = await home();
+    const store = new TerminalWorkspaceStore({ homePath, newWorkspaceEngine: "herdr" });
+    const onHerdr = await store.ensureWorkspace({ projectId: "next" });
+    const tab = await store.createTab(onHerdr.id, { name: "shell", cwd: "" });
+    const onZellij = await new PreStackStore({ homePath }).ensureWorkspace({ projectId: "next" });
+
+    const current = new TerminalWorkspaceStore({ homePath, newWorkspaceEngine: "herdr" });
+    await current.ensureWorkspace({ projectId: "other" });
+    expect((await current.listWorkspaces()).map((entry) => entry.id)).not.toContain(onHerdr.id);
+    await current.removeWorkspace(onZellij.id);
+    expect((await current.getRuntimeWorkspace(onHerdr.id))?.tabs[tab.id]).toMatchObject({ name: "shell" });
+  });
+
+  // Fault detected (Codex review of stack #4094, round 2, P0-1): downgrade, a workspace
+  // made for the same project by the old release, then upgrade. Both records must survive
+  // every later save with their live tabs, and the hidden one must be reported, not silent.
+  it("keeps both workspaces of a project and their live tabs across downgrade and upgrade, and reports the hidden one", async () => {
+    const homePath = await home();
+    const store = new TerminalWorkspaceStore({ homePath, newWorkspaceEngine: "herdr" });
+    const onHerdr = await store.ensureWorkspace({ projectId: "next" });
+    const herdrTab = await store.createTab(onHerdr.id, { name: "agent", cwd: "" });
+    await store.activateTab({ workspaceId: onHerdr.id, tabId: herdrTab.id }, { tabId: 7, paneId: "terminal_7" });
+
+    const previous = new PreStackStore({ homePath });
+    const onZellij = await previous.ensureWorkspace({ projectId: "next" });
+    const zellijTab = await previous.createTab(onZellij.id, { name: "shell", cwd: "" });
+
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const current = new TerminalWorkspaceStore({ homePath, newWorkspaceEngine: "herdr" });
+      await current.renameTab({ workspaceId: onZellij.id, tabId: zellijTab.id }, { name: "renamed", baseRevision: zellijTab.revision });
+      await current.ensureWorkspace({ projectId: "other" });
+      expect(warn.mock.calls.filter(([message]) => String(message).includes("hidden behind a zellij workspace"))).toEqual([[expect.any(String), 1]]);
+      const sidecar = JSON.parse(await readFile(join(homePath, "system", "terminal-workspaces", "herdr-workspaces.json"), "utf8"));
+      expect(sidecar.workspaces[onHerdr.id].tabs[herdrTab.id]).toMatchObject({ zellijPaneId: "terminal_7", status: "running" });
+      expect((await current.getRuntimeWorkspace(onZellij.id))!.tabs[zellijTab.id]).toMatchObject({ name: "renamed" });
+
+      await current.removeWorkspace(onZellij.id);
+      expect((await current.getRuntimeWorkspace(onHerdr.id))!.tabs[herdrTab.id]).toMatchObject({ zellijPaneId: "terminal_7", status: "running" });
+    } finally { warn.mockRestore(); }
   });
 
   it("fails closed on an unreadable herdr workspace file instead of forgetting herdr workspaces", async () => {

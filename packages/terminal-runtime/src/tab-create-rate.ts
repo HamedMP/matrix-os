@@ -28,11 +28,14 @@ export class TabCreateRateLimiter {
     this.rate = TabCreateRateSchema.parse(rate);
   }
 
-  /** Records an attempt at `now` and answers whether it is within the window's budget. */
-  tryAcquire(now: number): boolean {
+  /**
+   * Records an attempt at `now` when it is within the window's budget and
+   * returns 0; otherwise returns the milliseconds until the next one fits.
+   */
+  acquire(now: number): number {
     while (this.attempts.length > 0 && now - this.attempts[0]! >= this.rate.windowMs) this.attempts.shift();
-    if (this.attempts.length >= this.rate.maxAttempts) return false;
+    if (this.attempts.length >= this.rate.maxAttempts) return Math.max(1, this.attempts[0]! + this.rate.windowMs - now);
     this.attempts.push(now);
-    return true;
+    return 0;
   }
 }

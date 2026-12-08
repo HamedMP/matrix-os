@@ -51,4 +51,33 @@ describe("terminal address hover card", () => {
     act(() => { vi.advanceTimersByTime(200); });
     expect(screen.queryByTestId("terminal-address-hover-card")).toBeNull();
   });
+
+  // Fault detected (review of #4088): the card always opened below and right of the
+  // pointer, so near the bottom or right edge its details ran off the screen.
+  it("flips above the pointer and shifts left to stay on screen near the bottom-right corner", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("innerWidth", 800);
+    vi.stubGlobal("innerHeight", 600);
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return this.dataset.testid === "terminal-address-hover-card"
+        ? new DOMRect(0, 0, 280, 120)
+        : new DOMRect(0, 0, 0, 0);
+    });
+    try {
+      render(<Window label="one" />);
+      fire(screen.getByTestId("one-terminal"), TERMINAL_ADDRESS_HOVER_EVENT, { address: "main:site/3", entry, clientX: 790, clientY: 590 });
+      act(() => { vi.advanceTimersByTime(300); });
+      const card = screen.getByTestId("terminal-address-hover-card");
+      expect(card.style.left).toBe("512px");
+      expect(card.style.top).toBe("456px");
+
+      fire(screen.getByTestId("one-terminal"), TERMINAL_ADDRESS_HOVER_EVENT, { address: "main:site/3", entry, clientX: 40, clientY: 30 });
+      act(() => { vi.advanceTimersByTime(300); });
+      expect(card.style.left).toBe("40px");
+      expect(card.style.top).toBe("44px");
+    } finally {
+      rect.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
 });

@@ -98,49 +98,6 @@ export function useTerminalAppearance(
     if (!session.server || document.revision >= session.server.revision) session.server = document;
   }, [session]);
 
-  const load = useCallback(async (signal?: AbortSignal) => {
-    let document: TerminalAppearanceDocument | null = null;
-    try {
-      document = await fetchTerminalAppearance(request, signal);
-    } catch (error: unknown) {
-      if (signal?.aborted) return;
-      console.warn("[terminal-appearance] load failed", error instanceof Error ? error.name : "unknown_error");
-    }
-    if (signal?.aborted) return;
-    if (!document) {
-      // Keep a loaded look on a later failure; only the first load can be unavailable.
-      setState((current) => (current.status === "ready" ? current : { status: "unavailable" }));
-      return;
-    }
-    adopt(document);
-    const latest = session.server ?? document;
-    // Unconfirmed local edits stay visible over a refetch, and so does an open conflict.
-    const shown = overlay(latest.appearance, session.sending, session.queued);
-    setState({
-      status: "ready", appearance: shown, revision: latest.revision,
-      saving: session.sending !== null, conflict: session.held, error: false,
-    });
-  }, [adopt, request, session, setState]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void load(controller.signal);
-    if (!options.refreshOnFocus) return () => controller.abort();
-    const onFocus = () => { void load(); };
-    window.addEventListener("focus", onFocus);
-    return () => { controller.abort(); window.removeEventListener("focus", onFocus); };
-  }, [load, options.refreshOnFocus]);
-
-  // Another window or device saved: refetch when the announced revision is newer than ours.
-  const { changes } = options;
-  useEffect(() => {
-    if (!changes) return;
-    return changes((revision) => {
-      if (session.server && revision <= session.server.revision) return;
-      void load();
-    });
-  }, [changes, load, session]);
-
   const flush = useCallback(async (): Promise<void> => {
     while (!session.sending && !session.held && session.queued && session.server) {
       const patch = session.queued;
@@ -167,12 +124,60 @@ export function useTerminalAppearance(
         session.held = true;
         setState((current) => (current.status === "ready" ? { ...current, saving: false, conflict: true, revision: result.latestRevision } : current));
       } else {
-        // The user's value stays on screen; the next change or keep mine retries.
+        // The user's value stays on screen; the next change, a refetch or keep mine retries.
         setState((current) => (current.status === "ready" ? { ...current, saving: false, error: true } : current));
       }
       return;
     }
   }, [adopt, request, session, setState]);
+
+  const load = useCallback(async (signal?: AbortSignal) => {
+    let document: TerminalAppearanceDocument | null = null;
+    try {
+      document = await fetchTerminalAppearance(request, signal);
+    } catch (error: unknown) {
+      if (signal?.aborted) return;
+      console.warn("[terminal-appearance] load failed", error instanceof Error ? error.name : "unknown_error");
+    }
+    if (signal?.aborted) return;
+    if (!document) {
+      // Keep a loaded look on a later failure; only the first load can be unavailable.
+      setState((current) => (current.status === "ready" ? current : { status: "unavailable" }));
+      return;
+    }
+    adopt(document);
+    const latest = session.server ?? document;
+    // Unconfirmed local edits stay visible over a refetch, and so does an open conflict.
+    const shown = overlay(latest.appearance, session.sending, session.queued);
+    // Edits left unsaved by a failed write are retried now rather than shown as
+    // saved: `saving` stays on until the write answers, and a failure sets the
+    // warning again. A conflict still waits for keep mine or use theirs.
+    const retry = session.queued !== null && !session.sending && !session.held;
+    setState({
+      status: "ready", appearance: shown, revision: latest.revision,
+      saving: session.sending !== null || retry, conflict: session.held, error: false,
+    });
+    if (retry) await flush();
+  }, [adopt, flush, request, session, setState]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void load(controller.signal);
+    if (!options.refreshOnFocus) return () => controller.abort();
+    const onFocus = () => { void load(); };
+    window.addEventListener("focus", onFocus);
+    return () => { controller.abort(); window.removeEventListener("focus", onFocus); };
+  }, [load, options.refreshOnFocus]);
+
+  // Another window or device saved: refetch when the announced revision is newer than ours.
+  const { changes } = options;
+  useEffect(() => {
+    if (!changes) return;
+    return changes((revision) => {
+      if (session.server && revision <= session.server.revision) return;
+      void load();
+    });
+  }, [changes, load, session]);
 
   const update = useCallback((patch: TerminalAppearancePatch) => {
     if (session.state.status !== "ready") return;

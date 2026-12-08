@@ -120,7 +120,7 @@ describe.skipIf(skip)("HerdrCoreRuntimeAdapter on a real core", () => {
     const address = herdrAddressFromPaneId(tab.paneId)!;
     const before = await core.hcJson(["get", address]) as { foreground?: { pid?: number } };
     const pid = before.foreground?.pid;
-    await adapter.closeTab(SESSION, tab.tabId);
+    await adapter.closeTab(SESSION, tab.tabId, TAB);
     const listed = await core.hcJson(["ls", "--all"]) as Listed;
     expect(listed.terminals.map((t) => t.address)).not.toContain(address);
     if (pid) {
@@ -144,7 +144,7 @@ describe.skipIf(skip)("HerdrCoreRuntimeAdapter on a real core", () => {
   it("closeTab never ends another workspace's terminal", async () => {
     const { core, adapter } = await setup();
     const other = await adapter.createTab(OTHER_SESSION, { internalName: TAB, cwd: "", command: ["sleep", "300"] });
-    await adapter.closeTab(SESSION, other.tabId);
+    await adapter.closeTab(SESSION, other.tabId, TAB);
     const listed = await core.hcJson(["ls"]) as Listed;
     expect(listed.terminals.map((t) => t.address)).toContain(herdrAddressFromPaneId(other.paneId));
   }, 30_000);
@@ -161,14 +161,14 @@ describe.skipIf(skip)("HerdrCoreRuntimeAdapter on a real core", () => {
       if (method === "terminal.kill" || method === "terminal.rm") throw new HcCallError("refused");
       return call(method, params);
     };
-    await expect(adapter.closeTab(SESSION, tab.tabId)).rejects.toMatchObject({ code: "failed" });
+    await expect(adapter.closeTab(SESSION, tab.tabId, TAB)).rejects.toMatchObject({ code: "failed" });
     expect((await core.hcJson(["get", address]) as { state: string }).state).toBe("live");
     refusing.call = call;
 
     const events: unknown[] = [];
     const observer = await adapter.subscribeWorkspace(SESSION, { paneIds: [tab.paneId], onEvent: (event) => events.push(event) });
     cleanups.push(() => observer.close());
-    await createEngineRoutingAdapter({ herdr: adapter }).paneAction!(SESSION, tab.tabId, tab.paneId, { type: "close" });
+    await createEngineRoutingAdapter({ herdr: adapter }).paneAction!(SESSION, tab.tabId, tab.paneId, { type: "close" }, TAB);
     await until(async () => events.length > 0, "exit event after Close");
     expect((await core.hcJson(["get", address]) as { state: string }).state).toBe("finished");
   }, 30_000);

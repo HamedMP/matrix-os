@@ -27,29 +27,45 @@ export interface TerminalLooks {
 
 const IMPORT_BATCH = 50;
 
-/** Pass `session` when several windows take turns owning the look, so unsaved edits survive a change of owner. */
+export interface TerminalLooksOptions {
+  /** Pass when several windows take turns owning the look, so unsaved edits survive a change of owner. */
+  session?: TerminalAppearanceSession;
+  /** The gateway's `terminal-appearance:changed` announcements (revision only). */
+  changes?: (onChange: (revision: number) => void) => () => void;
+  /** The gateway's `terminal-themes:changed` announcements: the owner's themes changed. */
+  themeChanges?: (onChange: () => void) => () => void;
+  /**
+   * Grows each time the surface's gateway socket (re)connects. A change reloads
+   * the look and the themes, so saves announced while disconnected are not missed.
+   */
+  connectionEpoch?: number;
+}
+
 export function useTerminalLooks(
   request: AppearanceRequest,
   mode: AppColorMode,
-  options: { session?: TerminalAppearanceSession; changes?: (onChange: (revision: number) => void) => () => void } = {},
+  options: TerminalLooksOptions = {},
 ): TerminalLooks {
   const appearance = useTerminalAppearance(request, {
     refreshOnFocus: true,
     ...(options.session ? { session: options.session } : {}),
     ...(options.changes ? { changes: options.changes } : {}),
   });
-  const { state } = appearance;
+  const { state, reload } = appearance;
   const [userThemes, setUserThemes] = useState<readonly TerminalTheme[]>([]);
   const ready = state.status === "ready";
 
+  // Only the newest list answer applies; an older one landing late never rewinds the themes.
+  const themeLoads = useRef(0);
   const reloadThemes = useCallback(async (signal?: AbortSignal) => {
+    const load = ++themeLoads.current;
     let themes: TerminalTheme[] | null = null;
     try {
       themes = await listTerminalThemes(request, signal);
     } catch (error: unknown) {
       if (!signal?.aborted) console.warn("[terminal-appearance] themes unavailable", error instanceof Error ? error.name : "unknown_error");
     }
-    if (themes && !signal?.aborted) setUserThemes(themes);
+    if (themes && !signal?.aborted && load === themeLoads.current) setUserThemes(themes);
   }, [request]);
 
   useEffect(() => {
@@ -58,6 +74,22 @@ export function useTerminalLooks(
     void reloadThemes(controller.signal);
     return () => controller.abort();
   }, [ready, reloadThemes]);
+
+  const { themeChanges } = options;
+  useEffect(() => {
+    if (!themeChanges) return;
+    return themeChanges(() => { void reloadThemes(); });
+  }, [themeChanges, reloadThemes]);
+
+  // The first epoch is the initial connection, which the mount load already covers.
+  const { connectionEpoch } = options;
+  const seenEpoch = useRef(connectionEpoch);
+  useEffect(() => {
+    if (connectionEpoch === undefined || connectionEpoch === seenEpoch.current) return;
+    seenEpoch.current = connectionEpoch;
+    void reload();
+    if (ready) void reloadThemes();
+  }, [connectionEpoch, ready, reload, reloadThemes]);
 
   const themes = useMemo(() => [...BUILTIN_TERMINAL_THEMES, ...userThemes], [userThemes]);
   const look = useMemo(

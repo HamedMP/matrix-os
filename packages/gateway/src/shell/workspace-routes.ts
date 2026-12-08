@@ -19,7 +19,7 @@ import {
   type TerminalWorkspace,
 } from "@matrix-os/contracts";
 import type { Context } from "hono";
-import { TerminalRuntimeError } from "@matrix-os/terminal-runtime";
+import { TerminalRateLimitedError, TerminalRuntimeError } from "@matrix-os/terminal-runtime";
 import { isHerdrTerminalRef } from "@matrix-os/contracts/herdr-terminals";
 import type { RequestPrincipal } from "../request-principal.js";
 import {
@@ -493,9 +493,21 @@ function requestFailure(c: Parameters<typeof runtimeFailure>[0], error: unknown)
 }
 
 function runtimeFailure(c: {
-  json: (body: { error: string }, status: 400 | 404 | 409 | 413 | 500 | 503) => Response;
+  json: (
+    body: { error: string | { code: string; message: string } },
+    status: 400 | 404 | 409 | 413 | 429 | 500 | 503,
+    headers?: Record<string, string>,
+  ) => Response;
 }, error: unknown) {
   console.error("[gateway] terminal workspace request failed", error);
+  // The runtime's own tab rate limit (agent launches share it): the same answer as the route's limiter.
+  if (error instanceof TerminalRateLimitedError) {
+    return c.json(
+      { error: { code: "rate_limited", message: "Too many terminals opened at once" } },
+      429,
+      { "Retry-After": String(error.retryAfterSeconds) },
+    );
+  }
   if (error instanceof ProjectFenceError) {
     if (error.code === "invalid") return c.json({ error: "Invalid request" }, 400);
     if (["not_found", "conflict", "fenced", "scope_required"].includes(error.code)) {

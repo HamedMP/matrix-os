@@ -82,6 +82,7 @@ export async function runHerdrDevRuntime(options: HerdrDevRuntimeOptions): Promi
   const directory = createTerminalDirectory({ store, agentStatus });
   const search = createTerminalSearch({
     directory,
+    ends: store,
     capture: async (ref, lines, signal) => {
       const screen = await runtime.captureScreen({ ...ref, lines }, signal);
       return screen ? [...screen.scrollback, ...screen.viewport] : null;

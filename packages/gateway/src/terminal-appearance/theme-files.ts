@@ -144,9 +144,9 @@ export class TerminalThemeFiles {
     return (await this.withDirectory(false, (directory) => this.listIn(directory))) ?? [];
   }
 
-  private async listIn(directory: string): Promise<TerminalTheme[]> {
+  private async listIn(directory: string, entries?: readonly string[]): Promise<TerminalTheme[]> {
     const themes: TerminalTheme[] = [];
-    for (const name of (await readdir(directory)).slice(0, MAX_DIRECTORY_SCAN)) {
+    for (const name of (entries ?? await readdir(directory)).slice(0, MAX_DIRECTORY_SCAN)) {
       if (!name.endsWith(".json") || name.startsWith(".")) continue;
       const id = name.slice(0, -5);
       if (!THEME_ID.test(id)) continue;
@@ -233,9 +233,17 @@ export class TerminalThemeFiles {
   async create(input: TerminalThemeInput): Promise<TerminalTheme> {
     const theme = TerminalThemeInputSchema.parse(input);
     const created = await this.exclusive(() => this.withDirectory(true, async (directory) => {
-      const existing = await this.listIn(directory);
+      const entries = await readdir(directory);
+      const existing = await this.listIn(directory, entries);
       if (existing.length >= MAX_USER_THEMES) throw new ThemeLimitError();
-      const takenIds = new Set([...this.options.reservedIds, ...existing.map((entry) => entry.id)]);
+      // Every `<id>.json` entry holds its id, usable or not (bad JSON, another id,
+      // a symlink, past the scan cap): link() would otherwise fail with EEXIST.
+      // Names only; nothing beyond the scan cap is opened.
+      const takenIds = new Set([
+        ...this.options.reservedIds,
+        ...existing.map((entry) => entry.id),
+        ...entries.filter((name) => name.endsWith(".json")).map((name) => name.slice(0, -5)),
+      ]);
       const takenNames = new Set(existing.map((entry) => entry.name.toLowerCase()));
       let name = theme.name;
       for (let n = 2; takenNames.has(name.toLowerCase()); n += 1) name = `${theme.name.slice(0, 56)} (${n})`;

@@ -1,5 +1,7 @@
-import type { XtermThemeOptions } from "@matrix-os/terminal-themes";
+import { terminalFontStack, type XtermThemeOptions } from "@matrix-os/terminal-themes";
+import { buildTerminalFontStack } from "../../lib/terminal/terminal-fonts";
 import { getTerminalThemePreset } from "../../lib/terminal/terminal-themes";
+import type { DesktopAccountTerminalLook } from "../../stores/terminal-appearance";
 import type { TerminalThemeId } from "../../lib/terminal/terminal-settings-types";
 
 export type TerminalAppearanceMode = "dark" | "light";
@@ -44,4 +46,48 @@ export function getTerminalAppearanceTokens(
 export function getDesktopTerminalXtermTheme(themeId: TerminalThemeId, account?: XtermThemeOptions | null): XtermThemeOptions | ReturnType<typeof getTerminalThemePreset> {
   // The account look (studio_v2_terminals) wins over the local picker (spec 2772 B1).
   return account ?? getTerminalThemePreset(themeId);
+}
+
+/** The Electron terminal's own values for everything the account look can set (spec 2772 T5). */
+export const DESKTOP_TERMINAL_DEFAULTS = {
+  fontFamily: "JetBrains Mono",
+  fontSize: 13,
+  lineHeight: 1.25,
+  scrollback: 5000,
+  cursorStyle: "block",
+  cursorBlink: true,
+  // xterm's own default; Electron never turned it on locally.
+  macOptionIsMeta: false,
+} as const;
+
+type DesktopTerminalLookTarget = {
+  element?: HTMLElement | undefined;
+  options: {
+    fontFamily?: string; fontSize?: number; lineHeight?: number; scrollback?: number;
+    cursorStyle?: "bar" | "block" | "underline"; cursorBlink?: boolean; macOptionIsMeta?: boolean;
+  };
+};
+
+/**
+ * Applies the account font, cursor and behavior, or the desktop values when the
+ * account look is absent, so a terminal never keeps a look that went away.
+ */
+export function applyDesktopTerminalLook(
+  terminal: DesktopTerminalLookTarget,
+  look: {
+    font: DesktopAccountTerminalLook["font"] | null;
+    cursor: DesktopAccountTerminalLook["cursor"] | null;
+    scrollback: number | null;
+    optionAsMeta: boolean | null;
+  } | null,
+): void {
+  const defaults = DESKTOP_TERMINAL_DEFAULTS;
+  terminal.options.fontFamily = look?.font ? terminalFontStack(look.font.family) : buildTerminalFontStack(defaults.fontFamily, undefined);
+  terminal.options.fontSize = look?.font?.size ?? defaults.fontSize;
+  terminal.options.lineHeight = look?.font?.lineHeight ?? defaults.lineHeight;
+  if (terminal.element) terminal.element.style.fontVariantLigatures = look?.font ? (look.font.ligatures ? "normal" : "none") : "";
+  terminal.options.cursorStyle = look?.cursor?.style ?? defaults.cursorStyle;
+  terminal.options.cursorBlink = look?.cursor?.blink ?? defaults.cursorBlink;
+  terminal.options.scrollback = look?.scrollback ?? defaults.scrollback;
+  terminal.options.macOptionIsMeta = look?.optionAsMeta ?? defaults.macOptionIsMeta;
 }
