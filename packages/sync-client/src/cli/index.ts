@@ -13,6 +13,7 @@ import { statusCommand } from "./commands/status.js";
 import { completionCommand } from "./commands/completion.js";
 import { mcpCommand } from "./commands/mcp.js";
 import { apiCommand } from "./commands/api.js";
+import { computersCommand } from "./commands/computers.js";
 import { coreCommand } from "./commands/core.js";
 import { updateCommand } from "./commands/update.js";
 import { previewCommand } from "./commands/preview.js";
@@ -54,6 +55,7 @@ const subCommands = {
   completion: completionCommand,
   mcp: mcpCommand,
   api: apiCommand,
+  computers: computersCommand,
   core: coreCommand,
   preview: previewCommand,
   update: updateCommand,

@@ -18,13 +18,18 @@ export interface HttpTransportOptions {
 
 const MAX_REPLY_CHARS = 8 * 1024 * 1024;
 
-function joinUrl(base: string, path: string): string {
-  return `${base.replace(/\/+$/, "")}${path}`;
+/** Appends `path` to the base's path and keeps the base's query, such as `/vm/alice?runtime=build`. */
+export function joinUrl(base: string, path: string): string {
+  const queryAt = base.indexOf("?");
+  const head = queryAt === -1 ? base : base.slice(0, queryAt);
+  const query = queryAt === -1 ? "" : base.slice(queryAt);
+  return `${head.replace(/\/+$/, "")}${path}${query}`;
 }
 
 /** `POST <baseUrl>/api/v1/<operation>` with a deadline and the caller's signal. */
 export function httpTransport(options: HttpTransportOptions): ClientTransport {
-  const fetcher = options.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init));
+  // Bound so a browser `fetch` keeps its `this`; every call below carries the deadline signal.
+  const fetcher: typeof fetch = options.fetch ?? globalThis.fetch.bind(globalThis);
   return {
     async call(operation: string, input: unknown, callOptions: CallOptions = {}) {
       const timeoutMs = callTimeout(callOptions.timeoutMs);

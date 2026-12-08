@@ -3,6 +3,7 @@ import { AppGenerateContextSchema } from "#app-ai";
 import { APP_OS_ERROR_MESSAGES, AppOsErrorCodeSchema } from "#app-os/protocol";
 import { APP_OS_RISKY_SCOPE_NAMES, type AppOsScope } from "#app-os/scopes";
 import {
+  MatrixComputerSchema,
   ProjectIdSchema,
   SafeDisplayStringSchema,
   TerminalGridSizeSchema,
@@ -155,6 +156,20 @@ export const AppOsTerminalFrameSchema = z.discriminatedUnion("type", [
     .overwrite((frame) => ({ ...frame, message: APP_OS_ERROR_MESSAGES[frame.code] })),
 ]);
 
+/** Platform computer inventory (spec 2773 A2). The cursor is opaque. */
+export const MAX_COMPUTERS_PAGE = 50;
+export const ComputersListInputSchema = z.strictObject({
+  after: z.string().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/).optional(),
+  limit: z.number().int().min(1).max(MAX_COMPUTERS_PAGE).optional(),
+});
+export const ComputersListOutputSchema = z.object({
+  items: z.array(MatrixComputerSchema).max(MAX_COMPUTERS_PAGE),
+  nextCursor: z.string().min(1).max(64).nullable(),
+});
+export const ComputersGetInputSchema = z.strictObject({
+  computer: z.string().min(1).max(32).regex(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/),
+});
+
 const PermissionRequestSchema = z.strictObject({ scope: z.enum(APP_OS_RISKY_SCOPE_NAMES) });
 
 const operations = {
@@ -189,6 +204,17 @@ const operations = {
     input: AppOsTerminalAttachInputSchema,
     event: AppOsTerminalFrameSchema,
     send: AppOsTerminalSendSchema,
+  },
+  "computers.list": {
+    since: 1, kind: "call", target: "platform", surfaces: "all", scope: "computers.read",
+    input: ComputersListInputSchema,
+    output: ComputersListOutputSchema,
+  },
+  /** One computer by runtime slot. */
+  "computers.get": {
+    since: 1, kind: "call", target: "platform", surfaces: "all", scope: "computers.read",
+    input: ComputersGetInputSchema,
+    output: MatrixComputerSchema,
   },
   /** Version, effective Studio v2 flags and the operations this server knows (spec 2773 F2). */
   "system.describe": {

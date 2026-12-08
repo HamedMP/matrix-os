@@ -289,6 +289,20 @@ if [[ -n "$ADDED_SUMMARY" ]]; then
   WARNINGS=$((WARNINGS + ${ADDED_SUMMARY#* }))
 fi
 
+header "10. View import boundary — views use @matrix-os/client (spec 2773 L1-L3)"
+VIEW_STATUS=0
+VIEW_OUTPUT=$(node "$(dirname "${BASH_SOURCE[0]}")/check-view-imports.mjs") || VIEW_STATUS=$?
+if [[ $VIEW_STATUS -gt 1 ]]; then
+  echo "Error: view import check failed to run (exit $VIEW_STATUS)" >&2
+  exit 2
+fi
+printf '%s\n' "$VIEW_OUTPUT" | grep -v '^view-import summary:' || true
+VIEW_SUMMARY=$(printf '%s\n' "$VIEW_OUTPUT" | sed -n 's/^view-import summary: \([0-9]*\) violation(s), \([0-9]*\) warning(s)$/\1 \2/p')
+if [[ -n "$VIEW_SUMMARY" ]]; then
+  VIOLATIONS=$((VIOLATIONS + ${VIEW_SUMMARY% *}))
+  WARNINGS=$((WARNINGS + ${VIEW_SUMMARY#* }))
+fi
+
 # ═══════════════════════════════════════════════════════════════
 # Summary
 # ═══════════════════════════════════════════════════════════════
