@@ -6,6 +6,7 @@ import type { AgentsInboxStore } from "./inbox-store.js";
 import type { InboxOpenHandler } from "./inbox-actions.js";
 import type { AgentsClient } from "./agents-client.js";
 import { useAgentsInbox } from "./use-agents-inbox.js";
+import { runningInventory } from "./inbox-model.js";
 import { SpawnPicker } from "./SpawnPicker.js";
 import { RunningTab } from "./RunningTab.js";
 import { ActivityView } from "./ActivityView.js";
@@ -31,7 +32,7 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits }: {
   const [selectedTab, setTab] = useState<AgentsTab>("activity");
   const tab = selectedTab === "rabbits" && !rabbits ? "activity" : selectedTab;
   const needsCount = computers.reduce((total, computer) => total + Object.values(computer.items).filter((item) => isNeedsYou(item.kind)).length, 0);
-  const runningCount = computers.reduce((total, computer) => total + Object.keys(computer.nodes).length, 0);
+  const { count: runningCount } = runningInventory(computers);
   const machineCount = computerCount ?? computers.length;
   const subtitle = `across ${machineCount} ${machineCount === 1 ? "computer" : "computers"}`;
   const allRead = computers.every((computer) => Object.values(computer.items).every((item) => item.readAt));
@@ -48,7 +49,7 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits }: {
     style={{ background: "var(--studio-surface-base, var(--card))", color: "var(--studio-text-primary, var(--foreground))" }}>
     <header className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2">
       <h1 className="text-lg font-semibold">Agents</h1>
-      <p className="text-xs" style={muted}>{tab === "running" ? `${runningCount} ${subtitle}` : subtitle}</p>
+      <p className="text-xs" style={muted}>{tab === "running" && runningCount !== null ? `${runningCount} ${subtitle}` : subtitle}</p>
       <AgentsPageAction tab={tab} canLaunch={Boolean(spawnClient)} allRead={allRead}
         onMarkAllRead={() => { void store.markAllRead(device); }}
         onNewAgent={() => setSpawning(true)} onNewRace={() => setRacing(true)} />

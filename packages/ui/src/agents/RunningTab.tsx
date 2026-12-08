@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import type { AgentNode } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentsInboxStore } from "./inbox-store.js";
-import { formatAge } from "./inbox-model.js";
+import { formatAge, runningInventory } from "./inbox-model.js";
 import { groupAttention, NODE_ATTENTION_ORDER, nodeAttention, nodeGroups, type NodeAttention } from "./nodes-model.js";
 import { Status } from "../studio/primitives/Status.js";
 import { AgentMark } from "../studio/primitives/AgentMark.js";
@@ -85,7 +85,15 @@ export function RunningTab({ store, onOpenNode, onNewAgent }: {
     groups: groups.filter((group) => group.attention === attention),
   })).filter((section) => section.groups.length > 0);
 
+  const { count, unavailable } = runningInventory(computers);
+  const availability = count === null && <div role="status" className="flex items-center justify-center gap-2 p-4 text-xs" style={muted}>
+    {unavailable.length ? <>
+      <span>Running agents unavailable on {unavailable.map((computer) => computer.name).join(", ")}</span>
+      <Button tone="studio" variant="outline" size="sm" onClick={() => unavailable.forEach((computer) => store.retry(computer.computerId))}>Retry</Button>
+    </> : "Loading running agents…"}
+  </div>;
   if (groups.length === 0) {
+    if (count === null) return availability;
     return <div role="status" className="flex flex-col items-center gap-2 p-10 text-center text-xs" data-testid="running-empty">
       <p className="text-sm font-medium">Nothing running</p>
       <p style={muted}>Agents you or your agents spawn show here with their children.</p>
@@ -101,8 +109,11 @@ export function RunningTab({ store, onOpenNode, onNewAgent }: {
     {notice ? <p role="status" className="ml-auto" style={muted}>{notice.text}{notice.undo ? <> · <button type="button" className="underline" onClick={notice.undo}>Undo</button></> : null}</p> : null}
   </div>;
   if (view === "tree") {
-    return <div>{toolbar}<div className="p-3">{computers.map((computer) => <SpaceTree key={computer.computerId} nodes={Object.values(computer.nodes)} computerName={computer.name} now={now}
-      onOpen={(node) => onOpenNode(node, computer.computerId)} />)}</div></div>;
+    return <div>{toolbar}{availability}<div className="p-3">{computers.map((computer) => {
+      const nodes = Object.values(computer.nodes);
+      return nodes.length ? <SpaceTree key={computer.computerId} nodes={nodes} computerName={computer.name} now={now}
+        onOpen={(node) => onOpenNode(node, computer.computerId)} /> : null;
+    })}</div></div>;
   }
   const toggle = (target: BroadcastTarget) => setSelected((current) => {
     if (!current) return current;
@@ -110,7 +121,7 @@ export function RunningTab({ store, onOpenNode, onNewAgent }: {
       ? current.filter((entry) => !(entry.nodeId === target.nodeId && entry.computerId === target.computerId))
       : current.length >= BROADCAST_MAX ? current : [...current, target];
   });
-  return <div>{toolbar}
+  return <div>{toolbar}{availability}
     {selected ? <div className="pt-2"><BroadcastComposer targets={selected} clientFor={(id) => store.clientFor(id)} onClose={() => setSelected(null)} /></div> : null}
     <div className="flex flex-col gap-5 p-4">
       {sections.map(({ attention, groups: sectionGroups }) => <section key={attention}>

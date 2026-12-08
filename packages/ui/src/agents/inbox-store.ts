@@ -158,33 +158,22 @@ export function createAgentsInboxStore(options: {
     /** Returns whether the page landed. */
     async function load(): Promise<boolean> {
       const mine = ++generation;
-      update(computer.computerId, (state) => ({ ...state, status: state.status === "ready" ? "ready" : "loading" }));
-      try {
-        const [page, nodes] = await Promise.all([
-          listPages(),
-          // Nodes are optional: an older gateway without them still shows the inbox.
-          computer.client.nodes.list().catch((error: unknown) => {
-            console.warn("[agents] nodes unavailable:", errorCode(error));
-            return null;
-          }),
-        ]);
-        if (stopped || mine !== generation) return false;
-        snapshot = page.counts;
-        update(computer.computerId, (state) => {
-          const next = applyInboxPage(state, page.items, page.counts, now(), true);
-          return nodes ? applyNodeList(next, nodes) : next;
-        });
-        const buffered = buffering;
-        buffering = null;
-        for (const frame of buffered ?? []) applyFrame(frame);
-        return true;
-      } catch (error: unknown) {
-        if (stopped || mine !== generation) return false;
-        buffering = null;
-        // Cached rows stay visible (dimmed by the renderer); the error is a code, never server text.
-        update(computer.computerId, (state) => ({ ...state, status: "error", errorCode: errorCode(error) }));
-        return false;
-      }
+      update(computer.computerId, (state) => ({
+        ...state, status: state.status === "ready" ? "ready" : "loading", nodesStatus: "loading",
+      }));
+      const [activity, nodes] = await Promise.allSettled([listPages(), computer.client.nodes.list()]);
+      if (stopped || mine !== generation) return false;
+      if (activity.status === "fulfilled") snapshot = activity.value.counts;
+      update(computer.computerId, (state) => {
+        const next: ComputerInboxState = activity.status === "fulfilled"
+          ? applyInboxPage(state, activity.value.items, activity.value.counts, now(), true)
+          : { ...state, status: "error", errorCode: errorCode(activity.reason) };
+        return nodes.status === "fulfilled" ? applyNodeList(next, nodes.value) : { ...next, nodesStatus: "error" };
+      });
+      const buffered = buffering;
+      buffering = null;
+      for (const frame of buffered ?? []) applyFrame(frame);
+      return activity.status === "fulfilled";
     }
 
     /** The list first, then the stream from that page's seq, so nothing between them is missed. */

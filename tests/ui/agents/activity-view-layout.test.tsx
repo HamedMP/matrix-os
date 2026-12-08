@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, expect, it, vi } from "vitest";
 import { ActivityInboxItemSchema, AgentNodeSchema } from "@matrix-os/contracts/agents-orchestration";
 import { AgentsPage } from "../../../packages/ui/src/agents/AgentsPage";
-import { emptyComputerInbox } from "../../../packages/ui/src/agents/inbox-model";
+import { applyNodeList, emptyComputerInbox } from "../../../packages/ui/src/agents/inbox-model";
 import type { AgentsInboxStore } from "../../../packages/ui/src/agents/inbox-store";
 
 afterEach(cleanup);
@@ -82,8 +82,8 @@ it("groups Running cards by the attention their agents need across computers", (
     agentStatus: "working", statusMessage: "Profiling terminal attach",
   });
   const computers = [
-    { ...emptyComputerInbox("remote", "Remote computer"), nodes: { [working.id]: working } },
-    { ...emptyComputerInbox("main", "Main computer"), nodes: { [blocked.id]: blocked } },
+    applyNodeList(emptyComputerInbox("remote", "Remote computer"), [working]),
+    applyNodeList(emptyComputerInbox("main", "Main computer"), [blocked]),
   ];
   const store: AgentsInboxStore = {
     getSnapshot: () => computers,

@@ -25,11 +25,12 @@ export interface ComputerInboxState {
   /** When this computer last answered (ms). */
   answeredAt: number | null;
   /** Spawned agents (A4): the same stream keeps them fresh. */
+  nodesStatus: InboxLoadStatus;
   nodes: Readonly<Record<string, AgentNode>>;
 }
 
 export function emptyComputerInbox(computerId: string, name: string): ComputerInboxState {
-  return { computerId, name, status: "idle", errorCode: null, items: {}, counts: null, cursor: 0, connection: "connecting", answeredAt: null, nodes: {} };
+  return { computerId, name, status: "idle", errorCode: null, items: {}, counts: null, cursor: 0, connection: "connecting", answeredAt: null, nodesStatus: "idle", nodes: {} };
 }
 
 const VISIBLE_STATES = new Set(["open"]);
@@ -181,5 +182,12 @@ export function applyNode(state: ComputerInboxState, node: AgentNode, seq: numbe
 }
 
 export function applyNodeList(state: ComputerInboxState, nodes: readonly AgentNode[]): ComputerInboxState {
-  return { ...state, nodes: Object.fromEntries(nodes.slice(0, INBOX_CLIENT_MAX_ROWS).map((node) => [node.id, node])) };
+  return { ...state, nodesStatus: "ready", nodes: Object.fromEntries(nodes.slice(0, INBOX_CLIENT_MAX_ROWS).map((node) => [node.id, node])) };
+}
+
+export function runningInventory(computers: readonly ComputerInboxState[]) {
+  const unavailable = computers.filter((computer) => computer.nodesStatus === "error" || computer.connection === "offline" || computer.connection === "reconnecting");
+  const complete = computers.length > 0 && unavailable.length === 0 && computers.every((computer) => computer.nodesStatus === "ready");
+  const count = complete ? computers.reduce((total, computer) => total + Object.keys(computer.nodes).length, 0) : null;
+  return { count, unavailable };
 }
