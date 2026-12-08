@@ -186,6 +186,7 @@ export function createBillingRoutes(options: {
 }): Hono {
   const app = new Hono();
   const env = options.env ?? process.env;
+  const runtimeCatalog = loadRuntimeCatalog(env);
   const cardTrialDays = resolveCardTrialDays(env);
   const starterTrialDays = resolveStarterTrialDays(env);
   const primaryPrebillingRequired = env.CUSTOMER_VPS_ENABLED === 'true'
@@ -363,7 +364,7 @@ export function createBillingRoutes(options: {
 
     const selectedPlan = DEFAULT_BILLING_PLAN_DEFINITIONS.find((plan) => plan.slug === parsed.data.planSlug);
     const serverType = selectedPlan
-      ? resolveServerType(loadRuntimeCatalog(env), selectedPlan.defaultCatalogSku, parsed.data.regionSlug)
+      ? resolveServerType(runtimeCatalog, selectedPlan.defaultCatalogSku, parsed.data.regionSlug)
       : null;
     if (!serverType) return c.json({ error: 'plan_unavailable_in_region' }, 409);
     // A bare-metal plan (Studio v2 Builder) is never provisioned on Hetzner. Until the paid metal
@@ -436,7 +437,7 @@ export function createBillingRoutes(options: {
           items: [{ priceId: existingSubscription.stripePriceId, quantity: 1 }],
         }, {
           priceCatalog: loadStripePriceCatalog(env),
-          runtimeCatalog: loadRuntimeCatalog(env),
+          runtimeCatalog,
           now: currentTime,
         });
         if (getRuntimeAccessDecision(existingEntitlement, currentTime).runtimeProxyAllowed) {

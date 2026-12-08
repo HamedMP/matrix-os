@@ -40,10 +40,26 @@ describe('GET /billing/offers', () => {
     expect((await explicit.json()).free.idleSleepMinutes).toBe(90);
   });
 
+  it.each(['{broken', 'null', '{}', '{"profiles":[{"sku":"builder"}]}'])(
+    'rejects invalid Studio v2 catalog configuration during route setup (%s)',
+    (raw) => {
+      expect(() => app({
+        env: { ...ON, MATRIX_RUNTIME_CATALOG: 'studio-v2', MATRIX_RUNTIME_CATALOG_JSON: raw },
+      })).toThrow(/MATRIX_RUNTIME_CATALOG_JSON.*studio-v2/);
+    },
+  );
+
   it('reports the catalog checkout sells, so plan cards never promise more memory', async () => {
     const v2 = await app({ env: { ...ON, MATRIX_RUNTIME_CATALOG: 'studio-v2' } }).request('/billing/offers');
     expect((await v2.json()).catalog).toBe('studio-v2');
-    const override = await app({ env: { ...ON, MATRIX_RUNTIME_CATALOG: 'studio-v2', MATRIX_RUNTIME_CATALOG_JSON: '{}' } }).request('/billing/offers');
+    const override = await app({ env: {
+      ...ON,
+      MATRIX_RUNTIME_CATALOG: 'studio-v2',
+      MATRIX_RUNTIME_CATALOG_JSON: JSON.stringify({ profiles: [{
+        sku: 'starter', label: 'Starter', provider: 'hetzner', serverType: 'cpx22',
+        vcpu: 2, memoryGb: 4, diskGb: 80, active: true,
+      }] }),
+    } }).request('/billing/offers');
     expect((await override.json()).catalog).toBe('current');
   });
 
