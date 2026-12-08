@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import social from "../../../home/apps/social/matrix.json" with { type: "json" };
 import catalog from "../../../home/system/app-gallery.json" with { type: "json" };
 import { AppGalleryCatalogSchema } from "../../../packages/contracts/src/app-gallery.js";
 import {
@@ -9,6 +10,7 @@ import {
   storeErrorStatus,
   storeMadeForYou,
   validateStoreArtifact,
+  validateStoreStorage,
   StoreHomeSchema,
   STORE_CATEGORIES,
   STORE_ERROR_CODES,
@@ -181,4 +183,15 @@ describe("store contracts: errors and home", () => {
     });
     expect(parsed.sections.topApps.status).toBe("error");
   });
+});
+
+it("accepts indexes on app database built-ins in the Social storage manifest", () => {
+  expect(validateStoreStorage(social.storage).success).toBe(true);
+  const posts = social.storage.tables.posts;
+  expect(validateStoreStorage({
+    tables: { posts: { ...posts, uniqueIndexes: ["id", "updated_at"] } },
+  }).success).toBe(true);
+  expect(validateStoreStorage({
+    tables: { posts: { ...posts, indexes: ["missing_column"] } },
+  }).success).toBe(false);
 });

@@ -1,3 +1,4 @@
+import { APP_DB_BUILTIN_COLUMNS } from "@matrix-os/contracts/app-data";
 import { observePostgresPoolErrors } from "@matrix-os/observability/postgres";
 import { Kysely, PostgresDialect, sql } from "kysely";
 import pg from "pg";
@@ -36,8 +37,6 @@ const TYPE_MAP: Record<string, string> = {
   jsonb: "jsonb",
   uuid: "uuid",
 };
-
-const BUILTIN_COLUMNS = new Set(["id", "created_at", "updated_at"]);
 
 function pgType(t: string): string {
   return TYPE_MAP[t.toLowerCase()] ?? "text";
@@ -132,7 +131,7 @@ export function createAppDb(opts: string | { dialect: any }, options: { connecti
       if (!isSafeName(table)) throw new Error(`Invalid table name: ${table}`);
 
       const colDefs = Object.entries(columns)
-        .filter(([name]) => !BUILTIN_COLUMNS.has(name))
+        .filter(([name]) => !APP_DB_BUILTIN_COLUMNS.includes(name))
         .map(([name, type]) => {
           if (!isSafeName(name)) throw new Error(`Invalid column name: ${name}`);
           return `"${name}" ${pgType(type)}`;
@@ -157,7 +156,7 @@ export function createAppDb(opts: string | { dialect: any }, options: { connecti
       // an app that adds/renames a storage column would 500 on insert/find
       // ("column X does not exist"). ADD COLUMN IF NOT EXISTS is idempotent.
       for (const [name, type] of Object.entries(columns)) {
-        if (BUILTIN_COLUMNS.has(name) || !isSafeName(name)) continue;
+        if (APP_DB_BUILTIN_COLUMNS.includes(name) || !isSafeName(name)) continue;
         try {
           await sql
             .raw(`ALTER TABLE ${fullTable} ADD COLUMN IF NOT EXISTS "${name}" ${pgType(type)}`)

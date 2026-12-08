@@ -1,6 +1,9 @@
 import { z } from "zod/v4";
 import { APP_BRIDGE_STORED_VALUE_PREFIX, MAX_APP_KV_REQUEST_BYTES } from "#app-capabilities";
 
+/** Columns provisioned by the app database for every declared table. */
+export const APP_DB_BUILTIN_COLUMNS: readonly string[] = ["id", "created_at", "updated_at"];
+
 /**
  * The owner key-value bridge behind `MatrixOS.readData`, `writeData` and
  * `onDataChange`. The web shell and Electron Desktop both post to the gateway's

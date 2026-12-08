@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import { APP_DB_BUILTIN_COLUMNS } from "../app-data.js";
 import { CollaborativeAppManifestDeclarationSchema } from "../collaboration-capabilities.js";
 import { SitePublishingSchema } from "../sites.js";
 import { StoreCategoryIdSchema, StoreListingIdSchema, StoreServiceIdSchema, StoreSlugSchema, StoreVersionNumberSchema } from "./listing.js";
@@ -91,8 +92,8 @@ const StoreStorageTableSchema = z.object({
 }).superRefine((table, ctx) => {
   for (const kind of ["indexes", "uniqueIndexes"] as const) {
     for (const [index, column] of (table[kind] ?? []).entries()) {
-      if (!Object.hasOwn(table.columns, column)) {
-        ctx.addIssue({ code: "custom", path: [kind, index], message: "Index column must be declared in columns" });
+      if (!APP_DB_BUILTIN_COLUMNS.includes(column) && !Object.hasOwn(table.columns, column)) {
+        ctx.addIssue({ code: "custom", path: [kind, index], message: "Index column must be built in or declared in columns" });
       }
     }
   }
