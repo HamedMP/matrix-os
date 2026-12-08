@@ -1,13 +1,13 @@
 import type { Dispatcher } from 'undici';
-import { buildPlatformVerificationToken } from '../platform-token.js';
+import { buildRuntimeAuthToken } from '../platform-token.js';
 import type { SubstrateRegistry } from './registry.js';
 import { readRuntimeAsleep } from './runtime-asleep.js';
 import type { RoutableMachine } from './types.js';
 import { applyUpstreamCredentials, needsVerifiedTransport, verifiedDispatcher } from './upstream-transport.js';
 
 /**
- * How the platform calls a runtime's gateway as itself (platform verification
- * bearer for the handle), on any substrate. A VPS is called on its public IPv4
+ * How the platform calls a runtime's gateway with its substrate's verification
+ * bearer. A VPS is called on its public IPv4
  * with the caller's VPS pool. A metal VM has no public address: it is reached
  * through its substrate upstream (the host ingress credential, verified TLS,
  * and handle Host the routing proxy uses). An ingress-marked `runtime_asleep`
@@ -39,12 +39,17 @@ export interface RuntimeHostChannelOptions {
   fetchDispatcher?: Dispatcher;
 }
 
-export type RuntimeHostMachine = RoutableMachine & { handle: string };
+export type RuntimeHostMachine = RoutableMachine & {
+  machineId?: string;
+  runtimeSlot?: string;
+  runtimeTokenEpoch?: number;
+};
 
 /** The channel for one runtime, or null when it has no reachable address right now. */
 export function runtimeHostChannel(options: RuntimeHostChannelOptions, machine: RuntimeHostMachine): RuntimeHostSend | null {
+  if (machine.substrate === 'owned' && (!machine.machineId || !machine.runtimeSlot || !machine.runtimeTokenEpoch)) return null;
   const fetchImpl = options.fetchImpl ?? fetch;
-  const bearer = () => `Bearer ${buildPlatformVerificationToken(machine.handle, options.platformSecret)}`;
+  const bearer = () => `Bearer ${buildRuntimeAuthToken(machine, options.platformSecret)}`;
   const timed = (request: RuntimeHostRequest) => request.signal
     ? AbortSignal.any([request.signal, AbortSignal.timeout(request.timeoutMs)])
     : AbortSignal.timeout(request.timeoutMs);

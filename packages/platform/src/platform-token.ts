@@ -79,12 +79,17 @@ export function buildOwnedMachineVerificationToken(
     .digest("hex");
 }
 
-type RuntimeAuthMachine = RuntimeIdentity & { substrate?: string; runtimeTokenEpoch?: number };
+type RuntimeAuthMachine = Pick<RuntimeIdentity, "handle"> & Partial<RuntimeIdentity> & {
+  substrate?: string;
+  runtimeTokenEpoch?: number;
+};
 
 /** The bearer the platform presents to, and accepts from, one runtime. */
 export function buildRuntimeAuthToken(machine: RuntimeAuthMachine, platformSecret: string): string {
   if (machine.substrate === "owned") {
-    return buildOwnedMachineVerificationToken(machine, platformSecret, machine.runtimeTokenEpoch ?? 1);
+    const { handle, machineId, runtimeSlot } = machine;
+    if (!machineId || !runtimeSlot) throw new Error("Missing owned machine identity");
+    return buildOwnedMachineVerificationToken({ handle, machineId, runtimeSlot }, platformSecret, machine.runtimeTokenEpoch ?? 1);
   }
   return buildPlatformVerificationToken(machine.handle, platformSecret);
 }
