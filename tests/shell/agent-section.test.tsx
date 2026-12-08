@@ -31,6 +31,8 @@ const providerControllerState = vi.hoisted(() => ({
   transport: null as null | { getSnapshot(): Promise<unknown> },
 }));
 vi.mock("../../shell/src/stores/chat-context", () => ({ useChatContext: () => providerControllerState.chat }));
+const managedClerk = vi.hoisted(() => ({ user: { id: "owner" }, session: { id: "session", getToken: async () => "fixture-checkout" } }));
+vi.mock("@clerk/nextjs", () => ({ useClerk: () => managedClerk }));
 
 vi.mock("@matrix-os/ui", async () => ({
   ...await import("../../packages/ui/src/provider-projection-paths.js"),
@@ -102,10 +104,13 @@ describe("Canvas settings sections", () => {
   it("uses the displayed computer for checkout and pool changes despite a conflicting query slot", async () => {
     window.history.replaceState({}, "", "/?runtime=review");
     providerControllerState.chat = { gatewayUrl: window.location.origin, authorityKey: "owner-a", isCurrentAuthority: () => true };
-    const checkout = vi.spyOn(checkoutActions, "openWebAiCreditCheckout").mockResolvedValue();
+    const checkoutRequest = vi.fn<typeof fetch>(async () => Response.json({ url: "https://checkout.stripe.com/c/pay/cs_fixture" }));
+    const navigate = vi.fn();
+    const openCheckout = checkoutActions.openWebAiCreditCheckout;
+    vi.spyOn(checkoutActions, "openWebAiCreditCheckout").mockImplementation(input => openCheckout({ ...input, fetcher: checkoutRequest, navigate }));
     let activeSlot = "primary";
     const fetcher = vi.fn<typeof fetch>(async input => String(input).endsWith("/api/system/info")
-      ? Response.json({ runtime: { handle: "design", runtimeSlot: activeSlot } }) : new Response(null, { status: 204 }));
+      ? Response.json({ runtime: { handle: "design", runtimeSlot: activeSlot, machineId: "machine_design" } }) : new Response(null, { status: 204 }));
     vi.stubGlobal("fetch", fetcher);
     ensureShellSettingsPages();
     const Page = await settingsPages.get("agents-providers")!.load();
@@ -116,13 +121,17 @@ describe("Canvas settings sections", () => {
     window.history.replaceState({}, "", "/shared/project/demo");
     view.rerender(<HostedChatDefaultsSession userId="owner" sessionId="session"><Page context={{ open: true }} /></HostedChatDefaultsSession>);
     await providerControllerState.addCredit!("matrix", "usd_5", crypto.randomUUID());
-    expect(checkout).toHaveBeenCalledWith(expect.objectContaining({ runtimeSlot: "primary" }));
+    expect(JSON.parse(String(checkoutRequest.mock.calls[0]?.[1]?.body))).toMatchObject({
+      runtimeSlot: "primary", expectedTarget: { ownerId: "owner", machineId: "machine_design" },
+    });
+    expect(new Headers(checkoutRequest.mock.calls[0]?.[1]?.headers).get("authorization")).toBe("Bearer fixture-checkout");
     fireEvent.click(screen.getByText("Remove test account"));
     await waitFor(() => expect(fetcher).toHaveBeenCalledWith(window.location.origin + "/vm/design/~runtime/primary/api/ai/accounts/pool/fixture",
       expect.objectContaining({ method: "DELETE" })));
     activeSlot = "review";
     await expect(providerControllerState.addCredit!("matrix", "usd_5", crypto.randomUUID())).rejects.toThrow();
-    expect(checkout).toHaveBeenCalledOnce();
+    expect(checkoutRequest).toHaveBeenCalledOnce();
+    expect(navigate).toHaveBeenCalledOnce();
     await screen.findByRole("button", { name: "Retry" });
   });
   it("uses Chat's mounted computer for the Studio route table and sign-in after shared navigation", async () => {

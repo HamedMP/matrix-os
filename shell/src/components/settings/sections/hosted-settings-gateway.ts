@@ -2,7 +2,8 @@ import { MatrixComputerHandleSchema, MatrixComputerRuntimeSlotSchema } from "@ma
 import { z } from "zod/v4";
 
 const SystemInfo = z.object({
-  runtime: z.object({ handle: MatrixComputerHandleSchema, runtimeSlot: MatrixComputerRuntimeSlotSchema }),
+  runtime: z.object({ handle: MatrixComputerHandleSchema, runtimeSlot: MatrixComputerRuntimeSlotSchema,
+    machineId: z.string().min(1).max(160).nullish() }),
 });
 
 /** Match cookie-routed Chat first, then address that exact computer when sending the managed session bearer. */
@@ -13,6 +14,6 @@ export async function resolveHostedSettingsComputer(gatewayUrl: string, signal: 
     credentials: "same-origin", cache: "no-store", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
   });
   if (!response.ok) throw new Error("Settings computer unavailable");
-  const { handle, runtimeSlot } = SystemInfo.parse(await response.json()).runtime;
-  return { gatewayUrl: url.origin + "/vm/" + handle + "/~runtime/" + runtimeSlot, runtimeSlot };
+  const { handle, runtimeSlot, machineId } = SystemInfo.parse(await response.json()).runtime;
+  return { gatewayUrl: url.origin + "/vm/" + handle + "/~runtime/" + runtimeSlot, runtimeSlot, machineId: machineId ?? null };
 }

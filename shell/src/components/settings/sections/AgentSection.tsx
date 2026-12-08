@@ -66,9 +66,11 @@ export function AgentSection({
   }, [identityKey, runtimeSlot]);
   const addCredit = useCallback<AgentsProvidersViewProps["onAddCredit"]>(async (_sourceId, packageId, requestId) => {
     const lifetime = checkoutLifetime.current;
-    if (computer) await computer.verify();
+    if (computer && !computer.machineId) throw new Error("Computer identity unavailable. Reload Settings.");
     await openWebAiCreditCheckout({
       packageId, requestId, runtimeSlot,
+      ...(computer?.machineId && { hosted: { ownerId: computer.ownerId, machineId: computer.machineId,
+        token: computer.session.token, verify: computer.verify } }),
       signal: lifetime?.signal,
       isIdentityCurrent: () => lifetime !== null && checkoutLifetime.current === lifetime
         && isCurrent(),
