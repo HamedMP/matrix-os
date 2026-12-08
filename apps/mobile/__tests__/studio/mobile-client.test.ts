@@ -217,3 +217,12 @@ describe("Restart keeps a project terminal in its project (Greptile #4132)", () 
     expect(createTerminal).toHaveBeenCalledWith("https://app.matrix-os.com/vm/alice", expect.any(Function), "build", { workspaceId: `tws_${"a".repeat(32)}`, cwd: "projects/site" });
   });
 });
+
+describe("approval revoke through the client (D16)", () => {
+  it("sends Undo to the computer that holds the approval", async () => {
+    const revokeApproval = jest.fn(async () => ({ outcome: "revoked" as const }));
+    const client = createMobileMatrixClient(deps({ revokeApproval } as Partial<MobileClientDeps>));
+    await expect(client.computer("alice:primary").agents.approvals.revoke("apr_1", { decisionId: "dec_1" } as never)).resolves.toEqual({ outcome: "revoked" });
+    expect(revokeApproval).toHaveBeenCalledWith("https://app.matrix-os.com/vm/alice", expect.any(Function), "apr_1", expect.objectContaining({ decisionId: "dec_1" }));
+  });
+});
