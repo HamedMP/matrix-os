@@ -14,3 +14,4 @@ export * from "#growth/chatgpt-export";
 export * from "#growth/chatgpt-upload";
 export * from "#growth/claude-export";
 export * from "#growth/gemini-export";
+export * from "#growth/gmail-access";
