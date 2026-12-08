@@ -28,6 +28,7 @@ export const REMAINING_POSTGRES_FILES = [
   'tests/gateway/slack-pi-integration.test.ts',
   'tests/gateway/ws5/chat-branching-postgres.test.ts',
   'tests/gateway/ws5/memory-postgres.test.ts',
+  'tests/guardian/store.test.ts',
   'tests/platform/ai-funded-metal-free-runtime.test.ts',
   'tests/platform/free-funded-policy.test.ts',
   'tests/platform/free-prepaid-unknown-usage.test.ts',
