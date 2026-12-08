@@ -378,3 +378,15 @@ Spec: `specs/2787-desktop-files-browser/browser-use.md`. Figma: section 84 · Br
 - Builder ($100, 32 GB) and Max ($200, 64 GB) run as VMs on Matrix bare metal.
 - When metal is full, Builder goes to a waitlist in every region (no Hetzner overflow).
 - When metal is full, Max overflows to 32 GB (CX53 in the EU, CCX33 in the US) with a note: "Running on 32 GB until a 64 GB machine frees up". It moves to metal automatically, and the user confirms before any restart.
+
+## Rabbits and AI employees merged (Hamed, 2026-12-08)
+- There is one concept: Rabbits. An "AI employee" is a rabbit that has been given its own computer, a work identity (email/Slack) and a role. It shows in Team with an "Employee" badge.
+- One record, one Hatch flow, one profile. No separate "AI employee" create flow or copy, except the badge.
+
+- 2026-12-08 (Hamed): Brain Ask is default-on, like a first-party app. It uses the owner's selected app-AI route with no extra grant, and the owner can revoke it in AI settings.
+
+- 2026-12-08 (Hamed), browser use (spec: specs/2787-desktop-files-browser/browser-use.md): the broker classifies steps and asks on risky ones (sign-in, submit, purchase, send, download, upload, delete, permission changes, anything unclassified); chat agents share one Agents profile per computer and Rabbits use that same profile, so runs on one profile queue visibly while different profiles run in parallel up to a RAM cap per computer; scheduled routines may pre-approve specific risky steps when created (an exception to the v1 no-always-allow rule); Full access still asks once for purchases; no default site list for any Rabbit; the legacy headless browser tool is hidden, then removed; risk labels in shipped locales with a structural fallback.
+
+- 2026-12-08 (Hamed), WS-11: a membership created from a revoked invite is quarantined (no Matrix access). It is removed in Clerk only when provably ours; otherwise it becomes an admin Needs review item. Exception to "Clerk is the source of truth".
+
+- 2026-12-08 (Hamed), Electron approvals: keep the WS-4 fail-closed fix; platform auth marks device-flow tokens issued to the trusted desktop client (matrix-os-desktop / matrix-os-macos, never the CLI) and WS-4 accepts that claim. Built by WS-15 (platform) + WS-4.
