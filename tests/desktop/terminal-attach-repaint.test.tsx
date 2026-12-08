@@ -39,8 +39,8 @@ function installOperator(options: { attachReply?: Promise<void> } = {}) {
   const invoke = vi.fn(async (channel: string) => {
     if (channel === "local-terminal:attach") {
       const attachId = nextAttach++;
+      ports.open(attachId);
       await options.attachReply;
-      ports.streams.open(attachId);
       return { ok: true, attachId };
     }
     if (channel.startsWith("local-terminal:")) return { ok: true };
