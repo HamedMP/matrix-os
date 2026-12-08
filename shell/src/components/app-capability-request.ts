@@ -1,6 +1,6 @@
 import { prepareAppAiRequest } from "./app-ai-request";
 import {
-  APP_FILES_BRIDGE_PATH, APP_FILE_TIMEOUT_MS, AppFileErrorBodySchema, AppFileInputSchema, AppFileListReplySchema, AppFileMkdirReplySchema,
+  APP_FILES_BRIDGE_PATH, APP_FILE_TIMEOUT_MS, AppFileErrorBodySchema, AppFileInputSchema, AppFileListReplySchema, AppFileMkdirReplySchema, AppFileVersionsListReplySchema,
   AppFileReadReplySchema, AppFileStatReplySchema, AppFileWriteReplySchema, MAX_APP_FILE_REQUEST_BYTES, appFileReplyBytes, appFileRequestBytes,
   type AppFileKind,
 } from "@matrix-os/contracts/app-files";
@@ -106,6 +106,8 @@ const APP_FILE_REPLY_SCHEMAS: Record<AppFileKind, z.ZodType> = {
   "files.read": AppFileReadReplySchema,
   "files.write": AppFileWriteReplySchema,
   "files.mkdir": AppFileMkdirReplySchema,
+  "files.versions.list": AppFileVersionsListReplySchema,
+  "files.versions.read": AppFileReadReplySchema,
 };
 
 function utf8BytesWithin(text: string, maxBytes: number): boolean {

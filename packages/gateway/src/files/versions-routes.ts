@@ -14,6 +14,7 @@ function errorResponse(c: Context, error: unknown): Response {
     if (error.code === "invalid_path") return c.json({ error: "Invalid path" }, 400);
     if (error.code === "not_found") return c.json({ error: "Version not found" }, 404);
     if (error.code === "no_history") return c.json({ error: "No versions yet" }, 404);
+    if (error.code === "too_large") return c.json({ error: "This version is too large to read here" }, 413);
     return c.json({ error: "Versions are unavailable" }, 503);
   }
   if (error instanceof OwnerFileMutationBusyError) return c.json({ error: "File service unavailable" }, 503);
