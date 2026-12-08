@@ -616,6 +616,31 @@ describe("durable Slack company requests use canonical shared Chat admission", (
     expect(published).toEqual([{ text: "Ship <@U123> & <!channel>", authorized: true }]);
   });
 
+  it("ends the reply with the settled spend line and authorizes exactly that text (R-S11)", async () => {
+    const settleSpend = vi.fn(async () => ({ status: "settled" as const, microusd: 40_000, capMicrousd: 20_000_000 }));
+    service = new SlackCompanyService({ ...options, settleSpend, readRunCost: async () => 40_000 });
+    const published: string[] = [];
+    sendReply.mockImplementation(async (reply) => {
+      published.push(reply.text);
+      const digest = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
+      const identity = { organizationId: "org_team", actorId: actors.owner, scopeId: ids.scope, appId: "A123", teamId: "T123", eventId: "Ev123" };
+      expect(await service.authorizePublication({ ...identity, textDigest: digest(reply.text) })).toBe(true);
+      // Any other trailing line is refused.
+      await expect(service.authorizePublication({ ...identity, textDigest: digest(`${reply.text}x`) })).rejects.toThrow();
+      return { status: "sent", messageTs: "1790766001.000001" };
+    });
+    await service.receive(envelope); await service.drain(); completed = true; await service.drain();
+    expect(settleSpend).toHaveBeenCalledWith(envelope, 40_000);
+    expect(published[0]).toMatch(/\n\$0\.04 · billed to you · cap \$20\/month$/);
+  });
+
+  it("still answers when billing is unavailable", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    service = new SlackCompanyService({ ...options, settleSpend: async () => { throw new Error("platform down"); } });
+    await service.receive(envelope); await service.drain(); completed = true; await service.drain();
+    expect(sendReply.mock.calls[0]![0].text).toBe("Ship <@U123> & <!channel>");
+  });
+
   it("shows Still working after 10 minutes of silence (R-X1 local timer)", async () => {
     const report = vi.fn();
     service = new SlackCompanyService({ ...options, progress: { report } });

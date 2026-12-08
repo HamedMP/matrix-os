@@ -12,12 +12,14 @@ import { SlackRepositoryError, type SlackRepository } from "./repository.js";
 import type { SlackDatabase } from "./database.js";
 import type { Transaction } from "kysely";
 import { decryptSlackToken, encryptSlackToken, verifySlackSignature } from "./security.js";
-import { SLACK_CONNECT_DM_TEXT, SLACK_ROUTE_DISABLED_NOTICE, type SlackRoute } from "@matrix-os/contracts";
+import { SLACK_AT_CAP_NOTICE, SLACK_CONNECT_DM_TEXT, SLACK_ROUTE_DISABLED_NOTICE, type SlackRoute } from "@matrix-os/contracts";
 import type { MessagingFeatureGate } from "../messaging-rabbit/feature-gate.js";
 import type { SlackRouteSettingsRepository, SlackMessagingV2Database } from "./route-settings.js";
 import { slackReplayEventId, type SlackReplayStore } from "./replay.js";
 import { createSlackSettingsRoutes } from "./settings-routes.js";
 import { createSlackChannelRoutes } from "./channel-routes.js";
+import { createSlackSpendRoutes } from "./spend-routes.js";
+import type { SlackSpendRepository } from "./spend.js";
 import type { Kysely } from "kysely";
 import { createSlackProgressRoutes, type SlackProgressDatabase } from "./progress-routes.js";
 import { createSlackInteractionRoutes, type SlackDecisionRelay } from "./interaction-routes.js";
@@ -38,7 +40,9 @@ export type SlackAppRouteOptions = SlackAuthorityDependencies & {
   /** Spec 2795 messaging v2: route switches, connect DM and replay. Applies only while `studio_v2_messaging` is on for the org. */
   messaging?: { gate: MessagingFeatureGate; routeSettings: SlackRouteSettingsRepository; replay: SlackReplayStore;
     /** B2: progress checklist and requester-only prompts. */
-    db?: Kysely<SlackProgressDatabase>; relayDecision?: SlackDecisionRelay };
+    db?: Kysely<SlackProgressDatabase>; relayDecision?: SlackDecisionRelay;
+    /** B6: spend per requester with monthly caps. */
+    spend?: SlackSpendRepository };
 };
 
 export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { shutdownSlack(): Promise<void>; replayPending(): Promise<void> } {
@@ -220,7 +224,17 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     const route: SlackRoute = inbound.kind === "direct_message" ? "dm"
       : channelRoute?.route !== "disabled" && binding?.approvedOutput && binding.organizationId === activeInstallation.organizationId ? "bound" : "unbound";
     // Routes 3 and 4 have no runtime yet (B4/B5): they answer with the fixed notice even when switched on.
-    if ((route === "dm" || route === "bound") && settings.routes[route]) return false;
+    if (route === "dm" && settings.routes.dm) return false;
+    if (route === "bound" && settings.routes.bound) {
+      // R-S11: routes 2-4 bill the computer owner, attributed to the requester, under a monthly cap.
+      if (!messaging.spend) return false;
+      const reserved = await messaging.spend.reserve({ appId, teamId, eventId: inbound.eventId, orgId: activeInstallation.organizationId, actorId: link!.actorId });
+      if (reserved.status === "reserved") return false;
+      if (await messaging.routeSettings.claimNotice(appId, teamId, `cap:${inbound.userId}`)) {
+        await options.api.postMessage({ token: token(), channelId: inbound.userId, text: SLACK_AT_CAP_NOTICE, signal });
+      }
+      return true;
+    }
     if (await messaging.routeSettings.claimNotice(appId, teamId, `route:${route}:${inbound.channelId}`)) {
       await options.api.postMessage({ token: token(), channelId: inbound.channelId, text: SLACK_ROUTE_DISABLED_NOTICE[route],
         ...(inbound.kind === "mention" ? { threadTs: inbound.threadTs ?? inbound.ts } : {}), signal });
@@ -367,6 +381,7 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
   app.route("/", createSlackReactionRoutes(options));
   app.route("/", createSlackContextRoutes(options));
   app.route("/", createSlackLinkPage(options));
+  if (options.messaging?.spend) app.route("/", createSlackSpendRoutes({ ...options, spend: options.messaging.spend, gate: options.messaging.gate }));
   if (options.messaging) app.route("/", createSlackChannelRoutes({ ...options, routeSettings: options.messaging.routeSettings, gate: options.messaging.gate }));
   if (options.messaging) app.route("/", createSlackSettingsRoutes({ appId: options.config.appId, routeSettings: options.messaging.routeSettings,
     gate: options.messaging.gate, resolveActor: options.resolveActor, requireOrgAdmin: options.requireOrgAdmin, isCurrentMember: options.isCurrentMember, now }));

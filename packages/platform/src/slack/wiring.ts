@@ -10,6 +10,7 @@ import { loadMessagingPayloadKeys, SlackReplayStore } from "./replay.js";
 import { createMessagingFeatureGate } from "../messaging-rabbit/feature-gate.js";
 import type { ServerFeatureFlags } from "../feature-flags/server-flags.js";
 import type { SlackProgressDatabase } from "./progress-routes.js";
+import { SlackSpendRepository, type SlackSpendDatabase } from "./spend.js";
 import type { SlackDecisionRelay } from "./interaction-routes.js";
 import { SlackAppIdSchema, type SlackApi, type SlackAppConfig, type SlackAuthorityDependencies } from "./types.js";
 
@@ -39,13 +40,14 @@ export async function createSlackApp(options: SlackAuthorityDependencies & {
   const routeSettings = new SlackRouteSettingsRepository(v2db, { now: options.now });
   const replay = new SlackReplayStore(v2db, loadMessagingPayloadKeys(options.env ?? {}, options.config.tokenEncryptionKey), { now: options.now });
   const gate = createMessagingFeatureGate({ env: options.env ?? {}, flags: options.featureFlags });
-  const routes = createSlackAppRoutes({ ...options, repository, api, messaging: { gate, routeSettings, replay,
+  const spend = new SlackSpendRepository(options.db as unknown as Kysely<SlackSpendDatabase>, { now: options.now });
+  const routes = createSlackAppRoutes({ ...options, repository, api, messaging: { gate, routeSettings, replay, spend,
     db: options.db as unknown as Kysely<SlackProgressDatabase>, ...(options.relayDecision ? { relayDecision: options.relayDecision } : {}) } });
   let closed = false;
   let sweeping: Promise<void> | undefined;
   const cleanup = () => {
     if (closed || sweeping) return;
-    sweeping = Promise.all([repository.cleanup(), replay.sweep(), routeSettings.sweepNotices(), routes.replayPending()]).then(() => undefined).catch((error: unknown) => console.warn("[slack] cleanup failed", error instanceof Error ? error.name : "UnknownError"))
+    sweeping = Promise.all([repository.cleanup(), replay.sweep(), routeSettings.sweepNotices(), spend.sweep(), routes.replayPending()]).then(() => undefined).catch((error: unknown) => console.warn("[slack] cleanup failed", error instanceof Error ? error.name : "UnknownError"))
       .finally(() => { sweeping = undefined; });
   };
   cleanup();
