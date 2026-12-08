@@ -50,7 +50,13 @@ export interface PushAdapterOptions {
   tokenTtlMs?: number;
 }
 
+/** Per-device decoration of an attention push (spec 2794 `mobile.decoratePush`); never throws. */
+export type PushDecoratorHook = (input: { ownerId: string; pushToken: string; attention: AttentionPush }) =>
+  Promise<{ categoryId?: string; threadId?: string; mobileAction?: Record<string, unknown> }>;
+
 export interface PushAdapter extends ChannelAdapter {
+  /** Installs the Studio v2 mobile decorator; null removes it. */
+  setDecorator(decorator: PushDecoratorHook | null): void;
   sendAttention(notification: AttentionPush, badge?: number, canSend?: () => Promise<boolean>): Promise<void | false>;
   sendDismiss(ownerId: string, deliveries: readonly NotificationDismissal[], badge: number): Promise<readonly string[]>;
   registerToken(token: string, platform: string, ownerId: string, identity?: string): Promise<void>;
@@ -128,6 +134,7 @@ export function createPushAdapter(options: PushAdapterOptions): PushAdapter {
   const sendTimestamps: number[] = [];
   const dismissTimestamps: number[] = [];
   let messageHandler: (msg: ChannelMessage) => void = () => {};
+  let decorator: PushDecoratorHook | null = null;
   const now = options.now ?? (() => Date.now());
   const maxRegisteredTokens = clampInteger(options.maxRegisteredTokens, DEFAULT_MAX_REGISTERED_TOKENS, 1, 64);
   const maxFanoutTokens = clampInteger(options.maxFanoutTokens, DEFAULT_MAX_FANOUT_TOKENS, 1, 256);
@@ -194,7 +201,10 @@ export function createPushAdapter(options: PushAdapterOptions): PushAdapter {
 
   async function sendPush(store: PushTokenStore, pushTokens: string[], body: string,
     data: Record<string, unknown>, attention?: AttentionPush, badge?: number): Promise<void> {
-    const messages = pushTokens.map((token) => ({
+    const decorations = attention && decorator
+      ? await Promise.all(pushTokens.map((token) => decorator!({ ownerId: attention.ownerId, pushToken: token, attention })))
+      : [];
+    const messages = pushTokens.map((token, index) => ({
       to: token,
       title: "Matrix OS",
       body: body.length > 200 ? body.slice(0, 197) + "..." : body,
@@ -208,6 +218,8 @@ export function createPushAdapter(options: PushAdapterOptions): PushAdapter {
           ? (attention.target.type === "chat" ? attention.target.chatId : attention.target.threadId) : attention.id,
         priority: "high", ttl: Math.max(0, Math.floor((Date.parse(attention.expiresAt) - now()) / 1000)) } : {}),
       ...(badge === undefined ? {} : { badge: NotificationBadgeSchema.parse(badge) }),
+      ...(decorations[index]?.categoryId ? { categoryId: decorations[index]!.categoryId } : {}),
+      ...(decorations[index]?.mobileAction ? { data: { ...data, mobileAction: decorations[index]!.mobileAction } } : {}),
     }));
 
     const res = await postExpo(messages);
@@ -314,7 +326,12 @@ export function createPushAdapter(options: PushAdapterOptions): PushAdapter {
       // Tokens are owner data in Postgres: stopping the channel must not forget devices.
     },
 
+    setDecorator(next) {
+      decorator = next;
+    },
+
     dispose() {
+      decorator = null;
       if (sweepTimer) clearInterval(sweepTimer);
       sweepTimer = null;
     },
