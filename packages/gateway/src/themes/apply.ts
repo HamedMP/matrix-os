@@ -99,7 +99,12 @@ export function createThemeStore(homePath: string) {
       await writeFile(temp, `${JSON.stringify(next, null, 2)}\n`, { flag: "wx" });
       await rename(temp, path);
     });
-    queue = run.catch(() => undefined);
+    // The queue only orders writes; each caller sees its own failure through `run`.
+    queue = run.catch((error: unknown) => {
+      if (!(error instanceof ThemeConflictError || error instanceof ThemeRejectedError)) {
+        console.warn("[themes] apply failed", error instanceof Error ? error.name : "UnknownError");
+      }
+    });
     await run;
     return active();
   }

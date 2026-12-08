@@ -60,6 +60,9 @@ const coreBindings = {
     title: "Apply a theme, mode or accent", stability: "stable", grantableTo: ["view", "token"], http: true,
     cli: { group: "theme", verb: "set" },
   },
+  "tokens.activity": {
+    title: "Show what outside agents did", stability: "beta", grantableTo: [], http: true,
+  },
   "terminal.tabs.list": {
     title: "List terminal tabs", stability: "stable", grantableTo: ["app", "view", "token"], http: true,
     cliExempt: "served by the existing `matrix shell list`",

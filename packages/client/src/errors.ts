@@ -38,8 +38,8 @@ export class MatrixClientError extends Error {
   readonly code: ClientErrorCode;
   /** For approval_required: the scope to approve, when the server named one. */
   readonly scope?: string;
-  constructor(code: ClientErrorCode, options: { scope?: string } = {}) {
-    super(CLIENT_ERROR_MESSAGES[code]);
+  constructor(code: ClientErrorCode, options: { scope?: string; cause?: unknown } = {}) {
+    super(CLIENT_ERROR_MESSAGES[code], options.cause === undefined ? undefined : { cause: options.cause });
     this.name = "MatrixClientError";
     this.code = code;
     if (options.scope) this.scope = options.scope;

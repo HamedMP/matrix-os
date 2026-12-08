@@ -23,7 +23,9 @@ export function createTokensNamespace(options: { platformUrl: string; auth: Clie
       throw new MatrixClientError(error instanceof Error && error.name === "TimeoutError" ? "timeout" : "offline");
     }
     if (!response.ok) throw new MatrixClientError(STATUS[response.status] ?? "unavailable");
-    return response.json().catch(() => { throw new MatrixClientError("unavailable"); });
+    return response.json().catch((error: unknown) => {
+      throw new MatrixClientError("unavailable", { cause: error });
+    });
   }
   return {
     async list(): Promise<ApiToken[]> {
