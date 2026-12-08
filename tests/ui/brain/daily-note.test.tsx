@@ -18,7 +18,10 @@ const daily: BrainDailyResponse = {
 };
 
 function setup(response = daily) {
-  const client = { daily: { open: vi.fn(async () => response), get: vi.fn(async () => response) } };
+  const client = {
+    daily: { open: vi.fn(async () => response), get: vi.fn(async () => response) },
+    vault: { tree: vi.fn(async () => ({ dir: "Daily", entries: [], nextCursor: null })) },
+  };
   const props = { onOpened: vi.fn(), onOpenNote: vi.fn(), onChangeDate: vi.fn(), onCapture: vi.fn() };
   render(<DailyNote client={client} date="2026-12-08" today="2026-12-08" changeSeq={0} editor={<p>editor</p>} {...props} />);
   return { client, ...props };

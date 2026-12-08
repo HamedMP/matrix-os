@@ -1,7 +1,7 @@
 import { hostname } from "node:os";
 import { Hono } from "hono";
 import type { StudioV2ModuleContext, StudioV2ModuleHandle } from "../server/studio-v2-startup.js";
-import { BRAIN_CAPTURE_PORT, BRAIN_SEARCH_PORT, DESKTOP_PLACE_NEW_PORT } from "../brain/ports.js";
+import { BRAIN_CAPTURE_PORT, BRAIN_SEARCH_PORT, DESKTOP_PLACE_NEW_PORT, FEATURE_GATE_PORT } from "../brain/ports.js";
 import { createKernelBrainAnswer } from "../brain/ask/kernel-answer.js";
 import type { Kysely } from "kysely";
 import type { BrainDatabase } from "../brain/database.js";
@@ -196,8 +196,16 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
 export async function startBrainStudio(ctx: StudioV2ModuleContext): Promise<StudioV2ModuleHandle> {
   // Composer contract: every fallible step first, routes mounted last (Hono cannot unmount).
   const routes = new Hono();
+  // D25: WS-2's gate when present (read lazily, per request); the MATRIX_FLAGS mirror only without it.
+  const fallback = createBrainFeatureGate(ctx.env);
+  const flags: BrainFeatureGate = {
+    isEnabled: async (flag) => {
+      const gate = ctx.ports.get(FEATURE_GATE_PORT);
+      return gate ? gate.isEnabled(flag) : fallback.isEnabled(flag);
+    },
+  };
   const brain = await startBrain({
-    app: routes, homePath: ctx.homePath, db: ctx.kysely, ownerIds: ctx.ownerIds, env: ctx.env,
+    app: routes, homePath: ctx.homePath, db: ctx.kysely, ownerIds: ctx.ownerIds, env: ctx.env, flags,
     answer: createKernelBrainAnswer({ homePath: ctx.homePath, fundedProvider: ctx.fundedCredentialProvider, env: ctx.env as NodeJS.ProcessEnv }),
     appPlacer: () => ctx.ports.get(DESKTOP_PLACE_NEW_PORT),
     voicePorts: () => ctx.ports.get(VOICE_INTERVIEW_PORT),

@@ -128,3 +128,22 @@ describe("Meet your brain entry points", () => {
     expect(onMeet).toHaveBeenCalledOnce();
   });
 });
+
+describe("Hatch hand-off to WS-6", () => {
+  afterEach(cleanup);
+  it("offers 'Hatch your first rabbit' only while WS-6's rabbits.new command is registered", async () => {
+    const { DoneView } = await import("../../../packages/ui/src/brain-onboarding/DoneView");
+    const { studioCommands } = await import("../../../packages/ui/src/studio/registry/registries.js");
+    const summary = { apps: [{ app: "brain-people" as const, title: "People", path: "apps/brain-people/index.html" }], notes: 3, noted: 2, people: 1 };
+    const onClose = vi.fn();
+    const { rerender } = render(<DoneView summary={summary} onClose={onClose} onAsk={vi.fn()} onSeeSuggestions={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: "Hatch your first rabbit" })).not.toBeInTheDocument();
+    const run = vi.fn();
+    const remove = studioCommands.register({ id: "rabbits.new", title: "New rabbit", group: "Rabbits", run });
+    rerender(<DoneView summary={summary} onClose={onClose} onAsk={vi.fn()} onSeeSuggestions={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Hatch your first rabbit" }));
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(run).toHaveBeenCalledOnce();
+    remove();
+  });
+});

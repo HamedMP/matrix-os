@@ -153,3 +153,31 @@ describe("Her onboarding writes person notes (O-4)", () => {
     }
   });
 });
+
+describe("Accepting People seeds the People app (C6 → D2)", () => {
+  it("adds each Noted person once, with relation, and skips people already there", async () => {
+    const { sql } = await import("kysely");
+    const { mkdir, writeFile } = await import("node:fs/promises");
+    const { join } = await import("node:path");
+    const { createBrainHarness: make } = await import("./brain-test-support.js");
+    const h = await make({ answer: null });
+    try {
+      await mkdir(join(h.home, "apps/brain-people"), { recursive: true });
+      await writeFile(join(h.home, "apps/brain-people/matrix.json"), JSON.stringify({ author: "system", listingTrust: "first_party" }));
+      await sql.raw(`CREATE SCHEMA IF NOT EXISTS "brain-people"`).execute(h.db);
+      await sql.raw(`CREATE TABLE "brain-people".people (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text, relation text, notes text, created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now())`).execute(h.db);
+      await sql`INSERT INTO "brain-people".people (name, relation) VALUES ('Sam', 'old friend')`.execute(h.db);
+      const started = BrainOnboardingStateSchema.parse((await (await h.request("/onboarding/start", { method: "POST" })).json()).session);
+      await h.request("/onboarding/answers", { method: "POST", body: json({ baseRevision: started.revision, text: "My daughter Mia and my flatmate Sam." }) });
+      const list = await (await h.request("/onboarding/suggestions")).json();
+      const people = list.suggestions.find((s: { app: string }) => s.app === "brain-people");
+      const accepted = await (await h.request(`/onboarding/suggestions/${people.id}/decision`, { method: "POST", body: json({ decision: "accept", baseRevision: people.revision }) })).json();
+      const undone = await (await h.request(`/onboarding/suggestions/${people.id}/decision`, { method: "POST", body: json({ decision: "undo", baseRevision: accepted.revision }) })).json();
+      await h.request(`/onboarding/suggestions/${people.id}/decision`, { method: "POST", body: json({ decision: "accept", baseRevision: undone.revision }) });
+      const rows = await sql<{ name: string; relation: string }>`SELECT name, relation FROM "brain-people".people ORDER BY name`.execute(h.db);
+      expect(rows.rows).toEqual([{ name: "Mia", relation: "daughter" }, { name: "Sam", relation: "old friend" }]);
+    } finally {
+      await h.close();
+    }
+  });
+});

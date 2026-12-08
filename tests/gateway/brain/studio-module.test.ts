@@ -5,7 +5,7 @@ import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import { STUDIO_V2_MODULES, type StudioV2ModuleContext } from "../../../packages/gateway/src/server/studio-v2-startup.js";
-import { BRAIN_CAPTURE_PORT, BRAIN_SEARCH_PORT } from "../../../packages/gateway/src/brain/ports.js";
+import { BRAIN_CAPTURE_PORT, BRAIN_SEARCH_PORT, FEATURE_GATE_PORT } from "../../../packages/gateway/src/brain/ports.js";
 import { startBrainStudio } from "../../../packages/gateway/src/startup/brain.js";
 import { createBrainDb, OWNER } from "./brain-test-support.js";
 
@@ -33,6 +33,12 @@ describe("Brain Studio v2 module (D18)", () => {
       expect(saved).toMatchObject({ targetPath: "Daily/2026-12-08.md", status: "saved" });
       expect((await ctx.ports.get(BRAIN_SEARCH_PORT)!.search("telegram", 5)).groups[0]?.total).toBe(1);
       env.MATRIX_FLAGS = "studio_v2";
+      expect((await app.request("/api/brain/status")).status).toBe(503);
+      // D25: once WS-2's gate is provided it decides, read per request (MATRIX_FLAGS no longer does).
+      let enabled = true;
+      provided.set(FEATURE_GATE_PORT.id, { isEnabled: async (flag: string) => enabled && flag.length > 0 });
+      expect((await app.request("/api/brain/status")).status).toBe(200);
+      enabled = false;
       expect((await app.request("/api/brain/status")).status).toBe(503);
     } finally {
       await handle.close?.();

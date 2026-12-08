@@ -13,3 +13,6 @@ export const BRAIN_SEARCH_PORT = defineStudioV2Port<BrainSearchPort>("brain.sear
 
 /** Consumed: WS-9's new-app placer (same id and shape as WS-9's token). Null: accepted apps stay in the launcher. */
 export const DESKTOP_PLACE_NEW_PORT = defineStudioV2Port<BrainAppPlacer>("desktop.icons.placeNew");
+
+/** Consumed (D25): WS-2's featureGate, so PostHog and platform flags reach Brain. Read per request. */
+export const FEATURE_GATE_PORT = defineStudioV2Port<{ isEnabled(flag: string): Promise<boolean> }>("public-api.featureGate");

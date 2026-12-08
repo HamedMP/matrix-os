@@ -4,9 +4,10 @@ import { brainErrorCopy, type BrainDailyResponse } from "@matrix-os/contracts/br
 import { BrainRequestError, type BrainClient } from "./brain-client.js";
 import { useDelayedFlag } from "./use-delayed-flag.js";
 import { shiftDate } from "./brain-format.js";
+import { MonthCalendar } from "./MonthCalendar.js";
 
 export interface DailyNoteProps {
-  client: Pick<BrainClient, "daily">;
+  client: Pick<BrainClient, "daily" | "vault">;
   date: string;
   today: string;
   /** Bumps on every note change; the side panels reload after it. */
@@ -17,6 +18,10 @@ export interface DailyNoteProps {
   onOpenNote(path: string): void;
   onChangeDate(date: string): void;
   onCapture(): void;
+}
+
+function weekday(date: string): string {
+  return new Date(`${date}T12:00:00Z`).toLocaleDateString(undefined, { weekday: "long", timeZone: "UTC" });
 }
 
 function longDate(date: string): string {
@@ -56,9 +61,20 @@ function useDaily(client: Pick<BrainClient, "daily">, date: string, changeSeq: n
   return { daily: daily?.date === date ? daily : null, error };
 }
 
-function Panels({ daily, onOpenNote, onCapture }: { daily: BrainDailyResponse; onOpenNote(path: string): void; onCapture(): void }) {
+interface PanelsProps {
+  daily: BrainDailyResponse;
+  client: Pick<BrainClient, "vault">;
+  today: string;
+  changeSeq: number;
+  onOpenNote(path: string): void;
+  onCapture(): void;
+  onChangeDate(date: string): void;
+}
+
+function Panels({ daily, client, today, changeSeq, onOpenNote, onCapture, onChangeDate }: PanelsProps) {
   return (
     <aside className="mxb-daily__side" aria-label="Today">
+      <MonthCalendar key={daily.date} client={client} date={daily.date} today={today} changeSeq={changeSeq} onPick={onChangeDate} />
       <section className="mxb-daily__panel" aria-label="Captured today">
         <h3 className="mxb-daily__heading">Captured today</h3>
         {daily.captured.length === 0 ? (
@@ -98,6 +114,7 @@ export function DailyNote({ client, date, today, changeSeq, editor, onOpened, on
     <section className="mxb-daily" aria-label={`Daily note ${date}`}>
       <header className="mxb-daily__bar">
         <span className="mxb-daily__crumb">Daily / {date}</span>
+        <span className="mxb-daily__weekday">{weekday(date)}</span>
         <span className="mxb-note__spacer" />
         <button type="button" className="mxb-icon-button" aria-label="Previous day" onClick={() => onChangeDate(shiftDate(date, -1))}><ChevronLeft size={15} aria-hidden="true" /></button>
         <button type="button" className="mxb-icon-button" aria-label="Next day" onClick={() => onChangeDate(shiftDate(date, 1))}><ChevronRight size={15} aria-hidden="true" /></button>
@@ -110,7 +127,7 @@ export function DailyNote({ client, date, today, changeSeq, editor, onOpened, on
           {error && <p className="mxb-search__note mxb-search__note--error" role="alert">{error}</p>}
           {daily ? editor : showSkeleton && <div className="mxb-skeleton" />}
         </div>
-        {daily && <Panels daily={daily} onOpenNote={onOpenNote} onCapture={onCapture} />}
+        {daily && <Panels daily={daily} client={client} today={today} changeSeq={changeSeq} onOpenNote={onOpenNote} onCapture={onCapture} onChangeDate={onChangeDate} />}
       </div>
     </section>
   );
