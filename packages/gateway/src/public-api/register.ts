@@ -86,7 +86,7 @@ export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "desc
   });
   app.route(PUBLIC_API_PREFIX, handle.routes);
   bindPublicApi(handle);
-  registerViewOperations({
+  const views = registerViewOperations({
     kysely: ownerDb, homePath: deps.homePath ?? null,
     killList: createViewKillListClient({
       platformInternalUrl: deps.env.PLATFORM_INTERNAL_URL, handle: deps.env.MATRIX_HANDLE, upgradeToken: deps.env.UPGRADE_TOKEN,
@@ -116,6 +116,9 @@ export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "desc
   sweep.unref?.();
   return {
     gate, describeSystem, handle, operationHandler, auditLog,
-    close() { clearInterval(sweep); handle.closeStreams(); themes.close(); },
+    close() {
+      clearInterval(sweep); handle.closeStreams(); themes.close();
+      views.close().catch((error: unknown) => console.warn("[public-api] view installer close failed", error instanceof Error ? error.name : "UnknownError"));
+    },
   };
 }
