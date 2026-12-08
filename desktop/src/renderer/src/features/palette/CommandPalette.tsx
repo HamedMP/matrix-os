@@ -21,6 +21,7 @@ import { useShortcutLabel } from "../../stores/shortcuts";
 import { openProviderSetupTerminal, providerSetupCommands, type ProviderSetupCommand } from "../coding-agents/provider-setup-terminal";
 import { runtimeTerminalTabs, type RuntimeTerminalTab } from "../../lib/terminal-workspaces";
 import { StudioPaletteGroup } from "../studio/StudioPaletteGroup";
+import { paletteMatchScore } from "@matrix-os/ui/studio/model";
 
 const EMPTY_REVIEWS: ReviewSummary[] = [];
 const MAX_PALETTE_REVIEWS = 10;
@@ -244,6 +245,7 @@ export default function CommandPalette() {
       />
       <Command
         label="Search commands"
+        filter={paletteMatchScore}
         className="fade-in relative z-10 w-[min(760px,calc(100vw-32px))] overflow-hidden rounded-2xl border"
         style={{
           background: "var(--bg-overlay)",

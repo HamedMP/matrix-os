@@ -15,15 +15,22 @@ describe("paletteMatchScore", () => {
     expect(rank(["Game Center apps/games/index.html", "Open Agents agents", "Open Rabbits rabbits"], "Agents")[0]).toBe("Open Agents agents");
   });
 
-  it("orders whole word > word prefix > substring > scattered letters, case-insensitively", () => {
+  it("orders whole word > word prefix > substring > initials, case-insensitively", () => {
     const whole = paletteMatchScore("Open Terminal", "terminal");
     const prefix = paletteMatchScore("Open Terminal", "term");
     const substring = paletteMatchScore("Open Subterminal", "terminal");
-    const scattered = paletteMatchScore("The Remote Machine", "termin");
+    const initials = paletteMatchScore("Open Terminal Window", "otw");
     expect(whole).toBeGreaterThan(prefix);
     expect(prefix).toBeGreaterThan(substring);
-    expect(substring).toBeGreaterThan(scattered);
-    expect(scattered).toBeGreaterThan(0);
+    expect(substring).toBeGreaterThan(initials);
+    expect(initials).toBeGreaterThan(0);
+  });
+
+  // cmdk 1.1.1 never re-sorts groups (it looks them up by internal id, but data-value is the heading), so a
+  // weak match in an earlier group would sit above a strong one. Letters scattered inside words don't match.
+  it("letters scattered inside words are not a match", () => {
+    expect(paletteMatchScore("Game Center apps/games/index.html", "agents")).toBe(0);
+    expect(paletteMatchScore("The Remote Machine", "termin")).toBe(0);
   });
 
   it("matches multi-word queries word by word and rejects non-matches", () => {
