@@ -10,7 +10,7 @@ import { useAppearance } from "../../desktop/src/renderer/src/stores/appearance"
 import {
   readNativeStudioPresentation,
   useNativeStudioPresentation,
-} from "../../desktop/src/renderer/src/features/studio/use-native-studio-presentation";
+} from "../../desktop/src/renderer/src/features/embeds/use-native-studio-presentation";
 
 vi.mock("../../desktop/src/renderer/src/lib/operator", () => ({
   invoke: vi.fn(async () => ({ ok: true })),

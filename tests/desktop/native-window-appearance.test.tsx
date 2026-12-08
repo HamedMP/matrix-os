@@ -6,7 +6,7 @@ import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "../../desktop/src/renderer/src/lib/operator";
 import { useAppearance } from "../../desktop/src/renderer/src/stores/appearance";
-import { useNativeWindowAppearance } from "../../desktop/src/renderer/src/features/studio/use-native-window-appearance";
+import { useNativeWindowAppearance } from "../../desktop/src/renderer/src/features/window/use-native-window-appearance";
 
 vi.mock("../../desktop/src/renderer/src/lib/operator", () => ({
   invoke: vi.fn(async () => ({ ok: true })),
