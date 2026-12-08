@@ -21,6 +21,7 @@ import {
   FleetQuoteSchema,
   FleetTemplateListSchema,
   FleetTemplateSchema,
+  FleetViewSchema,
   InviteLandingSchema,
   JoinRequestNewResultSchema,
   OrganizationGroupListSchema,
@@ -44,6 +45,7 @@ import {
   type FleetQuoteInput,
   type FleetTemplate,
   type FleetTemplateBody,
+  type FleetView,
   type OrganizationGroup,
   type OrganizationInvite,
   type OrganizationManagementRole,
@@ -195,6 +197,7 @@ export interface TeamClient {
     quote(organizationId: string, input: FleetQuoteInput): Promise<FleetQuote>;
     provision(organizationId: string, input: { quoteId: string; digest: string; idempotencyKey: string }): Promise<FleetBatch>;
     batch(organizationId: string, batchId: string): Promise<FleetBatch>;
+    view(organizationId: string, cursor?: string): Promise<FleetView>;
   };
   join: {
     landing(code: string): Promise<InviteLanding>;
@@ -289,6 +292,7 @@ export function createTeamClient(transport: TeamTransport): TeamClient {
       },
       quote: async (organizationId, input) => parsed(FleetQuoteSchema, await call(transport, "POST", `${orgPath(organizationId)}/fleet/quotes`, input)),
       provision: async (organizationId, input) => parsed(FleetBatchSchema, await call(transport, "POST", `${orgPath(organizationId)}/fleet/batches`, input)),
+      view: async (organizationId, cursor) => parsed(FleetViewSchema, await call(transport, "GET", `${orgPath(organizationId)}/fleet${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`)),
       batch: async (organizationId, batchId) => parsed(FleetBatchSchema, await call(transport, "GET", `${orgPath(organizationId)}/fleet/batches/${encodeURIComponent(batchId)}`)),
     },
     fde: {
