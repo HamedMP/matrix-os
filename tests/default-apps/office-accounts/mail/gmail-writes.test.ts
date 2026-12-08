@@ -143,6 +143,22 @@ describe("gmail drafts and send", () => {
     });
   });
 
+  it("keeps the observed message version after a conflict and advances it after each confirmed save", async () => {
+    const { bridge, provider } = setup();
+    bridge.reply("gmail", "create_html_draft", { id: "r-1", message: { id: "m-first", threadId: "t-new" } })
+      .reply("gmail", "update_draft", { id: "r-1", message: { id: "m-second", threadId: "t-new" } })
+      .fail("gmail", "update_draft", statusError(412))
+      .reply("gmail", "update_draft", { id: "r-1", message: { id: "m-third", threadId: "t-new" } });
+    const first = await provider.saveDraft(draft());
+    const second = await provider.saveDraft({ ...first, bodyText: "Second save" });
+    await expect(provider.saveDraft({ ...first, bodyText: "Stale edit" })).rejects.toMatchObject({ code: "conflict" });
+    await provider.saveDraft({ ...second, bodyText: "Third save" });
+
+    expect(bridge.callsTo("update_draft").map(({ params }) => [params.draftId, params.expectedMessageId])).toEqual([
+      ["r-1", "m-first"], ["r-1", "m-first"], ["r-1", "m-second"],
+    ]);
+  });
+
   it("asks for the file again when a stored attachment's content is unknown", async () => {
     const { bridge, provider } = setup();
     await expect(provider.saveDraft(draft({ id: "r-9", attachments: [{ id: "att", name: "x", mimeType: "text/plain", size: 1 }] })))
@@ -180,16 +196,18 @@ describe("gmail drafts and send", () => {
     expect(bridge.calls).toHaveLength(0);
   });
 
-  it("sends and deletes by draft id only", async () => {
+  it("sends and deletes only with an observed draft message version", async () => {
     const { bridge, provider } = setup();
     bridge.reply("gmail", "send_draft", { id: "m-sent", threadId: "t", labelIds: ["SENT"] }).reply("gmail", "delete_draft", undefined);
-    await provider.sendDraft("r-1");
-    await provider.deleteDraft?.("r-2");
+    await expect(provider.sendDraft("r-1")).rejects.toMatchObject({ code: "conflict" });
+    await expect(provider.deleteDraft?.("r-2")).rejects.toMatchObject({ code: "conflict" });
+    await provider.sendDraft("r-1", "m-1");
+    await provider.deleteDraft?.("r-2", "m-2");
     expect(bridge.calls.map((call) => [call.action, call.params])).toEqual([
-      ["send_draft", { draftId: "r-1" }],
-      ["delete_draft", { draftId: "r-2" }],
+      ["send_draft", { draftId: "r-1", expectedMessageId: "m-1" }],
+      ["delete_draft", { draftId: "r-2", expectedMessageId: "m-2" }],
     ]);
-    await expect(provider.sendDraft("r 1")).rejects.toMatchObject({ code: "not_supported" });
+    await expect(provider.sendDraft("r 1", "m-1")).rejects.toMatchObject({ code: "not_supported" });
     expect(bridge.calls).toHaveLength(2);
   });
 });

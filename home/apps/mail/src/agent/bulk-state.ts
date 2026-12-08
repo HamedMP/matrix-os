@@ -36,6 +36,7 @@ export interface BulkRow {
   edited: boolean;
   /** The provider draft once created; later saves replace it. */
   providerDraftId: string | null;
+  providerMessageId?: string;
   /** An allowlisted sentence, or null. */
   error: string | null;
 }
@@ -99,7 +100,8 @@ export const rowReady = (state: BulkState, i: number, text: { subject: string; b
   patchRow(state, i, { status: "ready", subject: text.subject, body: text.body, selected: true, edited: false, error: null });
 export const rowFailed = (state: BulkState, i: number, code: MailAgentErrorCode) => patchRow(state, i, { status: "failed", selected: false, error: errorText(code) });
 export const rowCreating = (state: BulkState, i: number) => patchRow(state, i, { status: "creating", error: null });
-export const rowCreated = (state: BulkState, i: number, draftId: string) => patchRow(state, i, { status: "created", providerDraftId: draftId, error: null });
+export const rowCreated = (state: BulkState, i: number, draftId: string, providerMessageId?: string) =>
+  patchRow(state, i, { status: "created", providerDraftId: draftId, ...(providerMessageId ? { providerMessageId } : {}), error: null });
 export const rowCreateFailed = (state: BulkState, i: number, code: MailAgentErrorCode) => patchRow(state, i, { status: "create_failed", error: errorText(code) });
 export const rowSending = (state: BulkState, i: number) => patchRow(state, i, { status: "sending", error: null });
 export const rowSent = (state: BulkState, i: number) => patchRow(state, i, { status: "sent", selected: false, error: null });

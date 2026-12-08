@@ -171,8 +171,9 @@ export function keepProposal(ctx: MailAgentContext, proposalId: string): void {
 export async function discardProposal(ctx: MailAgentContext, proposalId: string): Promise<void> {
   const proposal = ctx.proposals.get(proposalId);
   if (!proposal || proposal.status !== "proposed") return;
-  ctx.proposals.update(proposalId, { status: "rejected" });
+  if (!ctx.store.getSnapshot().drafts[proposal.draftLocalId]) return;
   await ctx.store.discardDraft(proposal.draftLocalId);
+  if (!ctx.store.getSnapshot().drafts[proposal.draftLocalId]) ctx.proposals.update(proposalId, { status: "rejected" });
 }
 
 /** For callers that need an empty draft shape (bulk drafts). */

@@ -102,6 +102,16 @@ describe("draftReply", () => {
     expect(gmail.calls.deleteDraft).toEqual([providerId]);
     expect(gmail.calls.sendDraft).toHaveLength(0);
   });
+
+  it("keeps a proposal available for review when its provider refuses deletion", async () => {
+    const { ctx, ai, gmail, store } = await withThread();
+    ai.fallback = '{"body":"Please review."}';
+    const draft = await draftReply(ctx, k("t1"));
+    vi.spyOn(gmail, "deleteDraft").mockRejectedValue(new Error("Mailbox unavailable"));
+    await discardProposal(ctx, draft.id);
+    expect(store.getSnapshot().drafts[draft.draftLocalId].error).toBeTruthy();
+    expect(ctx.proposals.get(draft.id)?.status).toBe("proposed");
+  });
 });
 
 describe("draftNew", () => {

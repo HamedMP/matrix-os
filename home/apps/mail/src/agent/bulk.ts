@@ -225,7 +225,8 @@ export function createBulkDrafts(options: BulkDraftsOptions): BulkDrafts {
       let failed = 0;
       await pool(rows, concurrency, async (row) => {
         const current = state.rows[row.index];
-        const draft = { ...plainDraft(current.to!, current.subject, current.body), ...(current.providerDraftId ? { id: current.providerDraftId } : {}) };
+        const draft = { ...plainDraft(current.to!, current.subject, current.body), ...(current.providerDraftId ? { id: current.providerDraftId } : {}),
+          ...(current.providerMessageId ? { providerMessageId: current.providerMessageId } : {}) };
         if (draftIssues(draft).length) {
           failed += 1;
           set((s) => rowCreateFailed(s, row.index, "draft_invalid"));
@@ -236,7 +237,7 @@ export function createBulkDrafts(options: BulkDraftsOptions): BulkDrafts {
           const stored = await options.provider.saveDraft(draft);
           if (!stored.id) throw new MailAgentError("provider_failed");
           created += 1;
-          set((s) => rowCreated(s, row.index, stored.id!));
+          set((s) => rowCreated(s, row.index, stored.id!, stored.providerMessageId));
         } catch (error: unknown) {
           log("bulk.create.failed", error);
           failed += 1;
@@ -266,7 +267,7 @@ export function createBulkDrafts(options: BulkDraftsOptions): BulkDrafts {
         if (!row || !row.selected || !row.providerDraftId || (row.status !== "created" && row.status !== "send_failed")) continue;
         set((s) => rowSending(s, index));
         try {
-          await options.provider.sendDraft(row.providerDraftId);
+          await options.provider.sendDraft(row.providerDraftId, row.providerMessageId);
           sent += 1;
           set((s) => rowSent(s, index));
         } catch (error: unknown) {

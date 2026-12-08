@@ -41,6 +41,7 @@ async function mountApp() {
 
 describe("Mail app journey", () => {
   it("lists both mailboxes, reads, drafts with the agent as a redline, and sends only on the Send click", async () => {
+    host.bridge.handle("gmail", "update_draft", () => ({ id: "r-900", message: { id: "m-reviewed", threadId: "18c1a" } }));
     await mountApp();
     const rail = screen.getByRole("navigation", { name: "Mailboxes" });
     expect(within(rail).getByText("All inboxes")).toBeTruthy();
@@ -96,7 +97,7 @@ describe("Mail app journey", () => {
       fireEvent.click(within(composer).getByRole("button", { name: "Send" }));
     });
     await waitFor(() => expect(sends()).toHaveLength(1));
-    expect(sends()[0].params).toEqual({ draftId: "r-900" });
+    expect(sends()[0].params).toEqual({ draftId: "r-900", expectedMessageId: "m-reviewed" });
     const saved = host.bridge.callsTo("update_draft").at(-1)?.params;
     expect(String(saved?.bodyText)).toContain(AGENT_REPLY.split("\n")[2]);
     expect(String(saved?.bodyHtml)).not.toContain("<ins");

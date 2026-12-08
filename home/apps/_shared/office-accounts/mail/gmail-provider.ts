@@ -34,6 +34,11 @@ const PROVIDER_OWNED_LABELS = new Set(["DRAFT", "SENT"]);
 
 const gmailId = (value: unknown) => requireId(value, GMAIL_ID, GMAIL_ID_MAX);
 
+function versionedDraft(draftId: string, providerMessageId: string | undefined) {
+  if (!providerMessageId) throw new ProviderError("conflict");
+  return { draftId: gmailId(draftId), expectedMessageId: gmailId(providerMessageId) };
+}
+
 function checkQuery(query: string): string {
   const trimmed = query.trim();
   if (trimmed.length > MAX_QUERY_CHARS) throw new ProviderError("not_supported", "The search is too long.");
@@ -230,26 +235,31 @@ export function createGmailProvider(options: MailAdapterOptions): MailProvider {
         ...(reply ? { threadId: reply.threadId, inReplyTo: reply.inReplyTo, ...(reply.references.length ? { references: reply.references } : {}) } : {}),
       };
       const data = asRecord(existingId !== undefined
-        ? await caller.write("update_draft", { draftId: existingId, ...fields })
+        ? await caller.write("update_draft", { ...versionedDraft(existingId, draft.providerMessageId), ...fields })
         : await caller.write(reply ? "create_reply_draft" : "create_html_draft", fields));
+      if (data.resultWithheld === true) throw new ProviderError("conflict");
       const draftId = asString(data.id);
-      if (!GMAIL_ID.test(draftId)) throw new ProviderError("failed");
-      const threadId = asString(asRecord(data.message).threadId) || reply?.threadId || draft.threadId;
+      const message = asRecord(data.message);
+      const providerMessageId = asString(message.id);
+      if (!GMAIL_ID.test(draftId) || draftId.length > GMAIL_ID_MAX
+        || !GMAIL_ID.test(providerMessageId) || providerMessageId.length > GMAIL_ID_MAX) throw new ProviderError("failed");
+      const threadId = asString(message.threadId) || reply?.threadId || draft.threadId;
       for (const { id, contentBase64 } of attachments) attachmentContent.remember(draftId, id, contentBase64);
       return {
         ...draft,
         id: draftId,
+        providerMessageId,
         ...(threadId ? { threadId } : {}),
         attachments: attachments.map(({ attachment, id, contentBase64 }) => ({ ...attachment, id, contentBase64 })),
       };
     },
 
-    async deleteDraft(draftId: string): Promise<void> {
-      await caller.write("delete_draft", { draftId: gmailId(draftId) });
+    async deleteDraft(draftId: string, providerMessageId?: string): Promise<void> {
+      await caller.write("delete_draft", versionedDraft(draftId, providerMessageId));
     },
 
-    async sendDraft(draftId: string): Promise<void> {
-      await caller.write("send_draft", { draftId: gmailId(draftId) });
+    async sendDraft(draftId: string, providerMessageId?: string): Promise<void> {
+      await caller.write("send_draft", versionedDraft(draftId, providerMessageId));
     },
 
     async getAttachment(messageId: string, attachmentId: string): Promise<AttachmentContent> {
