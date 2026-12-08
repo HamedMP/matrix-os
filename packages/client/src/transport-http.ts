@@ -62,9 +62,12 @@ export function httpTransport(options: HttpTransportOptions): ClientTransport {
       } catch (error: unknown) {
         if (error instanceof MatrixClientError) throw error;
         if (deadline.aborted) throw new MatrixClientError("timeout");
-        throw new MatrixClientError("unavailable");
+        // A 404 that isn't an API reply: this computer's release has no /api/v1 yet (spec 2773 E15).
+        throw new MatrixClientError(response.status === 404 ? "update_required" : "unavailable");
       }
-      if (typeof body !== "object" || body === null || !("ok" in body)) throw new MatrixClientError("unavailable");
+      if (typeof body !== "object" || body === null || !("ok" in body)) {
+        throw new MatrixClientError(response.status === 404 ? "update_required" : "unavailable");
+      }
       if (body.ok === true && "result" in body) return body.result;
       const error = "error" in body && typeof body.error === "object" && body.error !== null ? body.error as Record<string, unknown> : {};
       throw errorFromServerCode(error.code, error.scope);
