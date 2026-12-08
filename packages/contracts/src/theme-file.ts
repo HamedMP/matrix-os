@@ -121,6 +121,8 @@ export const ThemeActiveSchema = z.object({
   revision: z.number().int().min(0),
   /** The applied theme is gone, so Matrix is showing; the UI shows a toast (T6). */
   fellBack: z.boolean(),
+  /** The applied file or app theme's data, so any renderer can derive its palette (Electron, mobile). */
+  dataTheme: ThemeFileSchema.nullable().optional(),
 });
 export type ThemeActive = z.infer<typeof ThemeActiveSchema>;
 
