@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import type { PlatformDB } from '../../../packages/platform/src/db.js';
 import {
   claimHold, getHoldByToken, getOwnerHold, inviteNext, releaseExpiredHolds, rotateClaimToken, HOLD_DURATION_MS,
+  CLAIMED_HOLD_RESERVE_MS,
 } from '../../../packages/platform/src/growth/holds-repository.js';
 import { createFreeCapacityPort, readRegionOccupancy } from '../../../packages/platform/src/growth/capacity-port.js';
 import { ensureFreeRegion } from '../../../packages/platform/src/growth/regions-repository.js';
@@ -119,6 +120,42 @@ describe('waitlist holds', () => {
     const { buildFreeEntitlement } = await import('../../../packages/platform/src/free-tier/free-entitlement.js');
     await writeFreeEntitlement(db, buildFreeEntitlement('user_a', T0));
     expect(await listActiveEntries(db, 'user_a', T0)).toHaveLength(0);
+  });
+
+  it('ends a claimed hold whose reservation lapsed without admission: releases it, retires its invite, refuses the claim', async () => {
+    await join(db, 'user_a');
+    const invited = await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });
+    if (invited.kind !== 'invited') throw new Error('unexpected');
+    const holdId = invited.holds[0]!.holdId;
+    expect((await claimHold(db, { clerkUserId: 'user_a', holdId, at: T0, committedAt: T0 })).kind).toBe('claimed');
+    // Inside the reservation: still the owner's place, and a repeated claim still succeeds.
+    const inside = at(CLAIMED_HOLD_RESERVE_MS - 60_000);
+    expect(await releaseExpiredHolds(db, { at: inside })).toHaveLength(0);
+    expect((await claimHold(db, { clerkUserId: 'user_a', holdId, at: inside, committedAt: inside })).kind).toBe('already_claimed');
+    // Lapsed, before the sweeper ran: the claim no longer succeeds (no place backs it).
+    const lapsed = at(CLAIMED_HOLD_RESERVE_MS + 60_000);
+    expect((await claimHold(db, { clerkUserId: 'user_a', holdId, at: lapsed, committedAt: lapsed })).kind).toBe('expired');
+    // The sweeper ends it once: hold released, invite retired, entry expired (Join again keeps the place).
+    expect((await releaseExpiredHolds(db, { at: lapsed })).map((hold) => hold.clerkUserId)).toEqual(['user_a']);
+    expect(await releaseExpiredHolds(db, { at: lapsed })).toHaveLength(0);
+    expect(await getFreeTierInvite(db, 'user_a')).toBeUndefined();
+    expect((await getOwnerHold(db, { clerkUserId: 'user_a', regionId: REGION.id, at: lapsed }))?.state).toBe('expired');
+    expect((await listActiveEntries(db, 'user_a', lapsed)).map((entry) => entry.status)).toEqual(['expired']);
+    expect((await claimHold(db, { clerkUserId: 'user_a', holdId, at: lapsed, committedAt: lapsed })).kind).toBe('expired');
+    expect((await claimHold(db, { clerkUserId: 'user_a', regionId: REGION.id, at: lapsed, committedAt: lapsed })).kind).toBe('not_found');
+  });
+
+  it('keeps a claimed hold and its invite once the owner is admitted, however long ago the claim was', async () => {
+    await join(db, 'user_a');
+    await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });
+    await claimHold(db, { clerkUserId: 'user_a', regionId: REGION.id, at: T0, committedAt: T0 });
+    const { writeFreeEntitlement } = await import('../../../packages/platform/src/free-tier/former-paid-owner.js');
+    const { buildFreeEntitlement } = await import('../../../packages/platform/src/free-tier/free-entitlement.js');
+    await writeFreeEntitlement(db, buildFreeEntitlement('user_a', T0));
+    const later = at(CLAIMED_HOLD_RESERVE_MS + 60_000);
+    expect(await releaseExpiredHolds(db, { at: later })).toHaveLength(0);
+    expect(await getFreeTierInvite(db, 'user_a')).toBeDefined();
+    expect((await claimHold(db, { clerkUserId: 'user_a', regionId: REGION.id, at: later, committedAt: later })).kind).toBe('already_claimed');
   });
 
   it('skips an owner whose account deletion is pending and invites the next one', async () => {

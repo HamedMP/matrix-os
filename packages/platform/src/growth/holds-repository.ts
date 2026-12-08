@@ -150,8 +150,10 @@ export interface HoldView {
 }
 
 function holdState(row: { expires_at: string; claimed_at: string | null; released_at: string | null }, at: Date): HoldView['state'] {
+  // A released hold is over even when it was claimed first (the claim lapsed without admission).
+  if (row.released_at) return 'expired';
   if (row.claimed_at) return 'claimed';
-  if (row.released_at || new Date(row.expires_at).getTime() + HOLD_CLAIM_GRACE_MS <= at.getTime()) return 'expired';
+  if (new Date(row.expires_at).getTime() + HOLD_CLAIM_GRACE_MS <= at.getTime()) return 'expired';
   return 'held';
 }
 
@@ -210,9 +212,17 @@ export async function claimHold(
       : holdQuery.where('region_id', '=', input.regionId).where('released_at', 'is', null);
     const hold = await holdQuery.orderBy('created_at', 'desc').limit(1).executeTakeFirst();
     if (!hold) return { kind: 'not_found' };
-    if (hold.claimed_at) return { kind: 'already_claimed', holdId: hold.id, regionId: hold.region_id };
-    const atIso = input.at.toISOString();
     const committed = input.committedAt ? sql`${input.committedAt.toISOString()}::timestamptz` : sql`now()`;
+    if (hold.claimed_at) {
+      // A claim is a success only while a place still backs it: the reservation is running, or the owner is admitted.
+      if (hold.released_at) return { kind: 'expired' };
+      const reserve = await sql<{ lapsed: boolean }>`
+        SELECT (${committed} >= ${new Date(hold.claimed_at).toISOString()}::timestamptz + make_interval(secs => ${CLAIMED_HOLD_RESERVE_MS / 1000})
+          AND NOT EXISTS (SELECT 1 FROM billing_entitlements e WHERE e.clerk_user_id = ${input.clerkUserId} AND e.source = 'free')) AS lapsed
+      `.execute(trx.executor);
+      return reserve.rows[0]?.lapsed ? { kind: 'expired' } : { kind: 'already_claimed', holdId: hold.id, regionId: hold.region_id };
+    }
+    const atIso = input.at.toISOString();
     const claimed = await trx.executor.updateTable('growth_waitlist_holds')
       .set({ claimed_at: atIso, revision: sql<number>`LEAST(revision + 1, ${MAX_HOLD_REVISION})` })
       .where('id', '=', hold.id)
@@ -234,9 +244,10 @@ export async function claimHold(
 }
 
 /**
- * Hold sweeper step (R-WL-7): releases unclaimed holds past the claim grace,
- * marks their entries expired and removes the unconsumed invite the hold
- * created. Idempotent; returns what it released for events.
+ * Hold sweeper step (R-WL-7): releases unclaimed holds past the claim grace
+ * and claimed holds whose reservation lapsed without admission, marks their
+ * entries expired and removes the unconsumed invite the hold created.
+ * Idempotent; returns what it released for events.
  */
 export async function releaseExpiredHolds(
   db: PlatformDB,
@@ -245,7 +256,10 @@ export async function releaseExpiredHolds(
   const graceCutoff = new Date(input.at.getTime() - HOLD_CLAIM_GRACE_MS).toISOString();
   const atIso = input.at.toISOString();
   return db.transaction(async (trx) => {
-    const released = await trx.executor.updateTable('growth_waitlist_holds')
+    // First, and before any row write (lock order: capacity lock, then rows): claimed holds whose
+    // reservation ran out without admission.
+    const lapsed = await releaseLapsedClaims(trx, input);
+    const unclaimed = await trx.executor.updateTable('growth_waitlist_holds')
       .set({ released_at: atIso, revision: sql<number>`LEAST(revision + 1, ${MAX_HOLD_REVISION})` })
       .where('id', 'in', (eb) => eb.selectFrom('growth_waitlist_holds')
         .select('id')
@@ -255,21 +269,55 @@ export async function releaseExpiredHolds(
       .where('claimed_at', 'is', null).where('released_at', 'is', null)
       .returning(['id', 'entry_id', 'clerk_user_id', 'region_id', 'created_invite'])
       .execute();
-    for (const hold of released) {
-      await trx.executor.updateTable('growth_waitlist_entries')
-        .set({ status: 'expired', updated_at: atIso })
-        .where('id', '=', hold.entry_id).where('status', '=', 'invited').execute();
-      // Only the invite this hold created, and only while no other live hold of the owner needs it.
-      if (!hold.created_invite) continue;
-      const otherHold = await trx.executor.selectFrom('growth_waitlist_holds').select('id')
-        .where('clerk_user_id', '=', hold.clerk_user_id).where('released_at', 'is', null).where('id', '<>', hold.id)
-        .executeTakeFirst();
-      if (otherHold) continue;
-      await trx.executor.deleteFrom('free_tier_invites')
-        .where('clerk_user_id', '=', hold.clerk_user_id).where('consumed_at', 'is', null).execute();
-    }
-    return released.map((hold) => ({ holdId: hold.id, clerkUserId: hold.clerk_user_id, regionId: hold.region_id }));
+    await closeReleasedHolds(trx, unclaimed, 'invited', atIso);
+    return [...lapsed, ...unclaimed].map((hold) => ({ holdId: hold.id, clerkUserId: hold.clerk_user_id, regionId: hold.region_id }));
   });
+}
+
+type ReleasedHold = { id: string; entry_id: string; clerk_user_id: string; region_id: string; created_invite: boolean };
+
+/** In the release's transaction: the entry expires (Join again keeps its `seq`) and the hold's own unused invite goes. */
+async function closeReleasedHolds(trx: PlatformDB, released: ReleasedHold[], entryStatus: 'invited' | 'claimed', atIso: string): Promise<void> {
+  for (const hold of released) {
+    await trx.executor.updateTable('growth_waitlist_entries')
+      .set({ status: 'expired', updated_at: atIso })
+      .where('id', '=', hold.entry_id).where('status', '=', entryStatus).execute();
+    // Only the invite this hold created, and only while no other live hold of the owner needs it.
+    if (!hold.created_invite) continue;
+    const otherHold = await trx.executor.selectFrom('growth_waitlist_holds').select('id')
+      .where('clerk_user_id', '=', hold.clerk_user_id).where('released_at', 'is', null).where('id', '<>', hold.id)
+      .executeTakeFirst();
+    if (otherHold) continue;
+    await trx.executor.deleteFrom('free_tier_invites')
+      .where('clerk_user_id', '=', hold.clerk_user_id).where('consumed_at', 'is', null).execute();
+  }
+}
+
+/**
+ * The explicit end of a claimed hold (R-WL-6): once `CLAIMED_HOLD_RESERVE_MS`
+ * passes without the owner being admitted, the place stops being reserved, so
+ * the hold is released and the unconsumed invite it created is retired with it.
+ * Otherwise the owner could come back to a redeemable invite with no place
+ * behind it. Runs under the free capacity lock, so it never races an admission.
+ */
+async function releaseLapsedClaims(trx: PlatformDB, input: { at: Date; limit?: number }): Promise<ReleasedHold[]> {
+  const cutoff = new Date(input.at.getTime() - CLAIMED_HOLD_RESERVE_MS).toISOString();
+  const lapsed = sql<boolean>`growth_waitlist_holds.claimed_at IS NOT NULL
+    AND growth_waitlist_holds.released_at IS NULL AND growth_waitlist_holds.claimed_at::timestamptz <= ${cutoff}::timestamptz
+    AND NOT EXISTS (SELECT 1 FROM billing_entitlements e WHERE e.clerk_user_id = growth_waitlist_holds.clerk_user_id AND e.source = 'free')`;
+  const candidates = await trx.executor.selectFrom('growth_waitlist_holds').select('id')
+    .where(lapsed).orderBy('claimed_at').limit(input.limit ?? 500).execute();
+  if (candidates.length === 0) return [];
+  await takeFreeCapacityLock(trx);
+  const released = await trx.executor.updateTable('growth_waitlist_holds')
+    .set({ released_at: input.at.toISOString(), revision: sql<number>`LEAST(revision + 1, ${MAX_HOLD_REVISION})` })
+    .where('id', 'in', candidates.map((hold) => hold.id))
+    // Re-checked under the capacity lock: an owner admitted meanwhile keeps their hold.
+    .where(lapsed)
+    .returning(['id', 'entry_id', 'clerk_user_id', 'region_id', 'created_invite'])
+    .execute();
+  await closeReleasedHolds(trx, released, 'claimed', input.at.toISOString());
+  return released;
 }
 
 /** Rotates the hold's claim token for a new invite email; returns the raw token once. */
