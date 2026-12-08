@@ -340,7 +340,7 @@ There are four native stacks: A (overlay), B (talk), C (dictation) and D (voice 
   - `tests/e2e/voice/voice-settings.e2e.test.ts`
 - **Failing tests first:**
   - "Keep audio on this computer" forces the on-device engine; on Web it is disabled with a reason;
-  - with "Save transcripts" off, no Chat journal writes happen during talk (spy on the WS-5 port);
+  - with "Save transcripts" off, conversational turns make no Chat journal writes. In a separate test, confirm a delegated task and assert that the WS-5 port receives one durable task turn containing only the confirmed text. The confirmation explains that the task is saved.
   - a 409 keeps the user's value and offers Use mine / Use theirs;
   - the system-wide toggle is not interactive.
 - **Acceptance:** the full 24.5 page matches Figma side by side on Electron, and on Web with its documented exceptions.

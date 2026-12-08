@@ -226,6 +226,7 @@ Where the gap reports disagree with the code, the code wins:
 - No new table.
 - Voice preferences are an owner config file, `system/voice/preferences.json` (`version: 1`, `revision`). They are written through `withOwnerFileMutation`, the same pattern as `notifications/preferences-store.ts`. Unknown fields are kept for forward compatibility.
 - When saving is on, transcripts are journaled into the canonical Chat through WS-5. When saving is off, transcripts live only in session memory.
+- “Save transcripts” controls voice journaling. An explicitly confirmed delegated task still creates its own Chat turn. Tell the user at confirmation that the task is saved, and submit only the task text they confirmed.
 
 **Electron local:** the model manifest (`id`, `sha256`, `bytes`, `installedAt`) lives in the existing local store. Model files go in `userData/speech-models/<id>/`.
 
