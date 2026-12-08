@@ -25,6 +25,9 @@ describe("RabbitPreferencesPanel", () => {
     expect(screen.getByRole("switch", { name: "Matrix can message first" }).getAttribute("aria-checked")).toBe("false");
     expect(screen.queryByLabelText("Quiet hours start")).toBeNull();
     expect(t.put).toHaveBeenCalledWith("/api/messaging/rabbit/preferences", expect.objectContaining({ messageFirst: false, baseRevision: 3, timezone: "Europe/Berlin" }));
+    // The request must pass the server's strict update schema (no `revision`).
+    const { RabbitPreferencesUpdateSchema } = await import("@matrix-os/contracts");
+    expect(RabbitPreferencesUpdateSchema.safeParse((t.put as ReturnType<typeof vi.fn>).mock.calls[0]![1]).success).toBe(true);
     await act(async () => { release(prefs({ messageFirst: false, revision: 4 })); });
   });
 

@@ -18,9 +18,9 @@ export interface RabbitLinkRouteOptions {
     businessNumber: string | null;
   };
   now?: () => Date;
-  analytics?: MessagingAnalytics;
   /** Account deletion admission: true while the owner's deletion blocks new work. */
   isDeletionPending?(owner: string): Promise<boolean>;
+  analytics?: MessagingAnalytics;
 }
 
 function fail(c: Context, error: MessagingErrorCode, status: 401 | 403 | 409 | 413 | 422 | 429 | 503) {

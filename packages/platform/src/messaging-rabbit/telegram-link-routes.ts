@@ -22,9 +22,9 @@ export function createTelegramLinkRoutes(options: {
   publicOrigin: string;
   telegram?: { repository: TelegramRepository; botUsername: string };
   now?: () => Date;
-  analytics?: MessagingAnalytics;
   /** Account deletion admission: true while the owner's deletion blocks new work. */
   isDeletionPending?(owner: string): Promise<boolean>;
+  analytics?: MessagingAnalytics;
 }): Hono<Vars> {
   const app = new Hono<Vars>();
   const now = options.now ?? (() => new Date());
