@@ -129,6 +129,8 @@ export class TerminalWorkspaceStore {
    */
   private readonly herdrWorkspacesPath: string;
   private herdrWorkspacesOnDisk = serializeHerdrWorkspaces({});
+  /** herdr workspaces a loaded state hides behind a Zellij workspace of the same scope; every save keeps them on disk. */
+  private readonly hiddenHerdrWorkspaces = new WeakMap<State, Record<string, InternalWorkspace>>();
 
   constructor(options: TerminalWorkspaceStoreOptions) {
     this.statePath = options.statePath ?? join(options.homePath, "system", "terminal-workspaces.json");
@@ -709,13 +711,16 @@ export class TerminalWorkspaceStore {
       const state = StateSchema.parse(await readStateJson(this.statePath) ?? { schemaVersion: 2, revision: 0, workspaces: {} });
       const herdr = HerdrWorkspacesSchema.parse(await readStateJson(this.herdrWorkspacesPath) ?? { version: 1, workspaces: {} });
       this.herdrWorkspacesOnDisk = serializeHerdrWorkspaces(herdr.workspaces);
+      const hidden: Record<string, InternalWorkspace> = {};
       for (const workspace of Object.values(herdr.workspaces)) {
-        // A workspace the previous release made for the same scope during a downgrade wins.
+        // A workspace the previous release made for the same scope during a downgrade wins
+        // until it is removed; the herdr one stays in its file and comes back then.
         const taken = Object.values(state.workspaces).some((other) => other.id === workspace.id || (other.scope === workspace.scope
           && (other.scope === "main" || (workspace.scope === "project" && other.projectId === workspace.projectId))));
-        if (taken) console.warn("[terminal-runtime] herdr workspace superseded by a zellij workspace of the same scope");
+        if (taken) hidden[workspace.id] = workspace;
         else state.workspaces[workspace.id] = workspace;
       }
+      this.hiddenHerdrWorkspaces.set(state, hidden);
       await this.applyLaunchFacts(state);
       return state;
     } catch (error) {
@@ -763,7 +768,7 @@ export class TerminalWorkspaceStore {
       this.writtenLaunchFacts = serialized;
     }
     // herdr workspaces first: a crash before the state write never loses one.
-    const herdr: Record<string, InternalWorkspace> = {};
+    const herdr: Record<string, InternalWorkspace> = { ...this.hiddenHerdrWorkspaces.get(state) };
     for (const [id, workspace] of Object.entries(parsed.workspaces)) {
       if (workspace.engine !== "herdr" && !isHerdrSessionName(workspace.zellijSessionName)) continue;
       herdr[id] = workspace;
