@@ -56,9 +56,18 @@ describe("PlanCards", () => {
     const builder = screen.getByText("Builder").closest("button")!.textContent ?? "";
     expect(builder).toContain("24 GB · always on");
     expect(builder).not.toContain("32 GB");
-    // A plan the server named no shape for falls back to today's shapes; Max is never offered.
-    expect(screen.getByText("Starter").closest("button")!.textContent).toContain("4 GB");
+    // A plan the server's answer does not name here cannot be picked (Codex review P1); Max is never offered.
+    const starter = screen.getByText("Starter").closest("button")!;
+    expect(starter.textContent).toContain("Not offered in this region");
+    expect(starter.hasAttribute("disabled")).toBe(true);
     expect(screen.queryByText("Max")).toBeNull();
+  });
+
+  it("falls back to today's shapes, all selectable, when the server has not answered", () => {
+    render(<PlanCards regionSlug="region_fsn1" selected={null} onSelect={() => undefined} />);
+    const starter = screen.getByText("Starter").closest("button")!;
+    expect(starter.textContent).toContain("4 GB");
+    expect(starter.hasAttribute("disabled")).toBe(false);
   });
 
   it("says the Free computer sleeps after the threshold the server reports", () => {
