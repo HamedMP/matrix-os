@@ -1015,6 +1015,26 @@ describe("ShellSocket resize coalescing", () => {
     ]);
   });
 
+  it("releases its size request with a soft proposal and sends nothing hard until resized again", () => {
+    const h = createHarness();
+    connectAndAttach(h);
+    h.timers.advance(300);
+    h.socket.resize(120, 40);
+    h.timers.advance(90);
+    h.socket.resize(130, 44);
+
+    h.socket.releaseSize();
+    h.timers.advance(1_000);
+    const modes = () => h.latest().sentFrames().filter((frame) => frame.type === "resize").map((frame) => frame.mode);
+    expect(modes()).toEqual(["hard", "soft"]);
+
+    // The same dims after a release are proposed again: the server forgot them.
+    h.socket.resize(120, 40);
+    h.timers.advance(90);
+    expect(modes()).toEqual(["hard", "soft", "hard"]);
+    expect(h.latest().resizeFrames().at(-1)).toEqual({ cols: 120, rows: 40 });
+  });
+
   it("sends last known dims 900ms after attach when none were sent", () => {
     const h = createHarness();
     h.socket.connect();

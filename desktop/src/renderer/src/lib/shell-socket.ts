@@ -145,6 +145,8 @@ export class ShellSocket {
   private requestedOwnership: "exclusive" | "observe" = "exclusive";
   private lastKnownDims: Dims | null = null;
   private lastSentDims: Dims | null = null;
+  /** The size request was withdrawn (the view is in the background) until the next resize. */
+  private sizeReleased = false;
   private resizeSentSinceAttach = false;
   private inStartupWindow = true;
   private reconnectTimer: TimerHandle | null = null;
@@ -228,6 +230,7 @@ export class ShellSocket {
       console.warn("[shell-socket] ignoring non-finite resize dims");
       return;
     }
+    this.sizeReleased = false;
     this.lastKnownDims = {
       cols: clampInt(cols, MIN_COLS, MAX_COLS),
       rows: clampInt(rows, MIN_ROWS, MAX_ROWS),
@@ -238,6 +241,24 @@ export class ShellSocket {
       this.resizeTimer = null;
       this.flushResize();
     }, debounceMs);
+  }
+
+  /**
+   * Withdraw this client's hard size proposal so other clients size the shared
+   * workspace grid. Pending and fallback resizes are dropped until `resize()`.
+   */
+  releaseSize(): void {
+    if (this.disposed) return;
+    this.sizeReleased = true;
+    if (this.resizeTimer !== null) {
+      this.clearT(this.resizeTimer);
+      this.resizeTimer = null;
+    }
+    // The server forgets the proposal, so the same dims must be proposed again later.
+    this.lastSentDims = null;
+    if (this.currentState !== "attached" || this.socket === null || this.lastKnownDims === null) return;
+    // A soft proposal's dims are ignored; it releases this client's hard proposal.
+    this.sendFrame({ type: "resize", terminalRef: this.terminalRef, mode: "soft", size: this.lastKnownDims });
   }
 
   detach(): void {
@@ -586,7 +607,7 @@ export class ShellSocket {
   }
 
   private flushResize(): void {
-    if (this.disposed || this.currentState !== "attached" || this.socket === null) return;
+    if (this.disposed || this.sizeReleased || this.currentState !== "attached" || this.socket === null) return;
     const dims = this.lastKnownDims;
     if (dims === null) return;
     if (this.lastSentDims !== null && this.lastSentDims.cols === dims.cols && this.lastSentDims.rows === dims.rows) {

@@ -15,6 +15,8 @@ class FakeSocketControl implements SocketControl {
   readonly inputs: string[] = [];
   readonly binaryInputs: string[] = [];
   readonly resizes: Array<{ cols: number; rows: number }> = [];
+  readonly scrolls: Array<{ type: string }> = [];
+  sizeReleases = 0;
 
   constructor(
     readonly sessionName: string,
@@ -36,6 +38,14 @@ class FakeSocketControl implements SocketControl {
 
   resize(cols: number, rows: number): void {
     this.resizes.push({ cols, rows });
+  }
+
+  scroll(frame: { type: "scroll-query" } | { type: "scroll-to"; line: number }): void {
+    this.scrolls.push(frame);
+  }
+
+  releaseSize(): void {
+    this.sizeReleases += 1;
   }
 
   detach(): void {
@@ -348,7 +358,7 @@ describe("AttachManager warm attachments (most recently used, bounded)", () => {
     expect(manager.activeSessionName).toBe("delta");
   });
 
-  it("switching back to a warm tab reuses its socket and replays its live state", () => {
+  it("switching back to a warm tab reuses its socket and replays its live state", async () => {
     const { manager, created } = warmManager();
     const first = manager.attach("alpha", recordingEvents().events, undefined, undefined, { viewKey: "view-alpha" });
     created[0]?.events.onState("attached");
@@ -365,6 +375,7 @@ describe("AttachManager warm attachments (most recently used, bounded)", () => {
       onOwnershipChange: (role) => ownership.push(role),
       onNativeScrollSupported: (supported) => scrollSupport.push(supported),
     }, { cols: 100, rows: 30 }, undefined, { viewKey: "view-alpha" });
+    await Promise.resolve();
 
     expect(created).toHaveLength(2);
     expect(created[0]?.connected).toBe(1);
@@ -375,6 +386,54 @@ describe("AttachManager warm attachments (most recently used, bounded)", () => {
     again.write("ls\r");
     expect(created[0]?.inputs).toEqual(["ls\r"]);
     expect(manager.activeSessionName).toBe("alpha");
+  });
+
+  it("replays a resumed tab's state only once the view holds the returned attachment", async () => {
+    const { manager, created } = warmManager();
+    const first = manager.attach("alpha", recordingEvents().events, undefined, undefined, { viewKey: "view-alpha" });
+    created[0]?.events.onState("attached");
+    created[0]?.events.onNativeScrollSupported?.(true);
+    first.park();
+
+    let view: ReturnType<AttachManager["attach"]> | null = null;
+    const { events } = recordingEvents();
+    view = manager.attach("alpha", {
+      ...events,
+      // A view queries its native scroll state through the attachment it was handed.
+      onNativeScrollSupported: () => view?.scroll?.({ type: "scroll-query" }),
+    }, undefined, undefined, { viewKey: "view-alpha" });
+    await Promise.resolve();
+
+    expect(created[0]?.scrolls).toEqual([{ type: "scroll-query" }]);
+  });
+
+  it("does not replay into a view that was parked again before the replay ran", async () => {
+    const { manager, created } = warmManager();
+    const first = manager.attach("alpha", recordingEvents().events, undefined, undefined, { viewKey: "view-alpha" });
+    created[0]?.events.onState("attached");
+    first.park();
+
+    const stale = recordingEvents();
+    manager.attach("alpha", stale.events, undefined, undefined, { viewKey: "view-alpha" }).park();
+    const current = recordingEvents();
+    manager.attach("alpha", current.events, undefined, undefined, { viewKey: "view-alpha" });
+    await Promise.resolve();
+
+    expect(stale.calls.states).toEqual([]);
+    expect(current.calls.states).toEqual(["attached"]);
+  });
+
+  it("releases a parked tab's size request so the active tab can shrink the shared grid", () => {
+    const { manager, created } = warmManager();
+    const first = manager.attach("alpha", recordingEvents().events, { cols: 200, rows: 60 }, undefined, { viewKey: "view-alpha" });
+    first.park();
+    expect(created[0]?.sizeReleases).toBe(1);
+
+    manager.attach("beta", recordingEvents().events, { cols: 80, rows: 24 }, undefined, { viewKey: "view-beta" });
+    const again = manager.attach("alpha", recordingEvents().events, undefined, undefined, { viewKey: "view-alpha" });
+    again.resize(120, 40);
+    expect(created[0]?.resizes).toEqual([{ cols: 200, rows: 60 }, { cols: 120, rows: 40 }]);
+    expect(created[1]?.sizeReleases).toBe(1);
   });
 
   it("keeps streaming output to a parked view but never forwards its input or size", () => {

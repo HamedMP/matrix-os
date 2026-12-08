@@ -3,7 +3,8 @@
 // manager keeps at most `liveSocketCap` (default 1) live: the active view plus
 // the most recently used parked views, least recently used closed first. A
 // parked view keeps receiving output (its xterm stays mounted) but never sends
-// input or size, so it cannot take the writer role or resize the terminal.
+// input or size, and withdraws its size request, so it cannot take the writer
+// role or hold the shared grid at its size.
 // Lesson L9: a generation counter drops events from closed sockets. Detached
 // terminals restore instantly from a bounded LRU of serialized buffers.
 
@@ -19,6 +20,8 @@ export interface SocketControl {
   sendInput(data: string): void;
   sendBinary(data: string): void;
   resize(cols: number, rows: number): void;
+  /** Withdraw this client's size request so other views can size the shared grid. */
+  releaseSize?(): void;
   scroll?(frame: { type: "scroll-query" } | { type: "scroll-to"; line: number }): void;
   /** The view gained or lost focus (herdr-core passes it to programs that ask). */
   focus?(focused: boolean): void;
@@ -63,6 +66,8 @@ export interface ActiveAttachment {
   write(data: string): void;
   writeBinary(data: string): void;
   resize(cols: number, rows: number): void;
+  /** Withdraw this client's size request so other views can size the shared grid. */
+  releaseSize?(): void;
   scroll?(frame: { type: "scroll-query" } | { type: "scroll-to"; line: number }): void;
   focus(focused: boolean): void;
   facts(display: TerminalDisplayFacts): void;
@@ -262,10 +267,15 @@ export class AttachManager {
     this.active = entry;
     this.live.delete(entry.sessionName);
     this.live.set(entry.sessionName, entry);
-    // The view was told the socket went away when it was parked; tell it what is live.
-    if (entry.state) events.onState(entry.state);
-    if (entry.ownership) events.onOwnershipChange?.(entry.ownership);
-    if (entry.nativeScrollSupported !== null) events.onNativeScrollSupported?.(entry.nativeScrollSupported);
+    // The view was told the socket went away when it was parked; tell it what is
+    // live once it holds the returned attachment, so its replies (scroll query,
+    // display facts) reach the socket. Skipped if the view was parked again first.
+    queueMicrotask(() => {
+      if (!this.isLive(entry) || entry.parked || entry.events !== events) return;
+      if (entry.state) events.onState(entry.state);
+      if (entry.ownership) events.onOwnershipChange?.(entry.ownership);
+      if (entry.nativeScrollSupported !== null) events.onNativeScrollSupported?.(entry.nativeScrollSupported);
+    });
     return this.handle(entry);
   }
 
@@ -278,6 +288,12 @@ export class AttachManager {
       entry.socket.focus?.(false);
     } catch (err: unknown) {
       console.warn("[attach-manager] socket focus report failed:", errorText(err));
+    }
+    // A background view must not keep the workspace grid at its size.
+    try {
+      entry.socket.releaseSize?.();
+    } catch (err: unknown) {
+      console.warn("[attach-manager] socket size release failed:", errorText(err));
     }
     entry.parked = true;
     if (this.active === entry) this.active = null;
