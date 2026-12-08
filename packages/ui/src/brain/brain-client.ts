@@ -1,6 +1,10 @@
 // swarm-stub: @matrix-os/client/brain from WS-2 (packages/client base). The integrator moves this
 // file to packages/client/src/brain/ once WS-2's package lands; the interface stays the same.
+import { z } from "zod/v4";
 import {
+  BrainAskResultSchema, BrainAskSourceSchema, BrainCaptureSchema, BrainDailyResponseSchema, BrainDetectionSchema,
+  type BrainAskRequest, type BrainAskResult, type BrainAskSource, type BrainCapture, type BrainCaptureInput,
+  type BrainDailyResponse, type BrainDetection,
   BrainBacklinksSchema, BrainIndexStateSchema, BrainLinkMentionsResultSchema, BrainMoveNoteResultSchema, BrainSearchResponseSchema,
   type BrainBacklinks, type BrainIndexState, type BrainLinkMentionsResult, type BrainMoveNoteResult, type BrainSearchResponse,
   BrainConflictBodySchema, BrainDeleteNoteResultSchema, BrainEventSchema, BrainNoteSchema, BrainRestoreNoteResultSchema,
@@ -55,6 +59,20 @@ export interface BrainClient {
   };
   search(q: string, limit?: number): Promise<BrainSearchResponse>;
   index(): Promise<BrainIndexState>;
+  daily: {
+    get(date: string): Promise<BrainDailyResponse>;
+    /** Creates the day's note from Templates/Daily.md once, then returns it. */
+    open(date: string): Promise<BrainDailyResponse>;
+  };
+  captures: {
+    /** Idempotent by `clientCaptureId`: a replay returns the first capture with `replayed: true`. */
+    create(input: BrainCaptureInput): Promise<BrainCapture>;
+    undo(id: string): Promise<BrainCapture>;
+    detect(input: { text: string; localDate?: string }): Promise<BrainDetection>;
+  };
+  /** Retrieval only: the sources an answer would use, shown before the answer arrives. */
+  askSources(input: BrainAskRequest): Promise<{ sources: BrainAskSource[]; searched: Record<string, number> }>;
+  ask(input: BrainAskRequest): Promise<BrainAskResult>;
   events: {
     /** Opens the ordered event stream from `after`. Returns a close function. */
     subscribe(after: string | undefined, handlers: BrainStreamHandlers): () => void;
@@ -62,6 +80,9 @@ export interface BrainClient {
 }
 
 const REQUEST_TIMEOUT_MS = 15_000;
+/** Ask waits for a model (30 s on the gateway) plus retrieval. */
+const ASK_TIMEOUT_MS = 40_000;
+const AskSourcesSchema = z.object({ sources: z.array(BrainAskSourceSchema), searched: z.record(z.string(), z.number().int().nonnegative()) });
 
 async function readError(response: Response): Promise<BrainRequestError> {
   let code: BrainErrorCode | undefined;
@@ -104,11 +125,11 @@ export function parseSseFrames(buffer: string): { frames: Array<{ event: string;
 const MAX_SSE_BUFFER = 64 * 1024;
 
 export function createBrainClient(options: BrainClientOptions): BrainClient {
-  async function call<T>(method: string, path: string, parse: (value: unknown) => T, body?: unknown): Promise<T> {
+  async function call<T>(method: string, path: string, parse: (value: unknown) => T, body?: unknown, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
     const response = await options.fetch(path, {
       method,
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (response.status === 409 && method === "PUT") {
       const conflict = BrainConflictBodySchema.safeParse(await response.json());
@@ -137,6 +158,17 @@ export function createBrainClient(options: BrainClientOptions): BrainClient {
     search: (query, limit = 20) => call("GET", `/api/brain/search?q=${encodeURIComponent(query)}&limit=${limit}`,
       (value) => BrainSearchResponseSchema.parse(value)),
     index: () => call("GET", "/api/brain/index", (value) => BrainIndexStateSchema.parse(value)),
+    daily: {
+      get: (date) => call("GET", `/api/brain/daily/${encodeURIComponent(date)}`, (value) => BrainDailyResponseSchema.parse(value)),
+      open: (date) => call("POST", `/api/brain/daily/${encodeURIComponent(date)}`, (value) => BrainDailyResponseSchema.parse(value)),
+    },
+    captures: {
+      create: (input) => call("POST", "/api/brain/captures", (value) => BrainCaptureSchema.parse(value), input),
+      undo: (id) => call("POST", `/api/brain/captures/${encodeURIComponent(id)}/undo`, (value) => BrainCaptureSchema.parse(value)),
+      detect: (input) => call("POST", "/api/brain/captures/detect", (value) => BrainDetectionSchema.parse(value), input),
+    },
+    askSources: (input) => call("POST", "/api/brain/ask/sources", (value) => AskSourcesSchema.parse(value), input),
+    ask: (input) => call("POST", "/api/brain/ask", (value) => BrainAskResultSchema.parse(value), input, ASK_TIMEOUT_MS),
     events: {
       subscribe(after, handlers) {
         if (!options.openStream) return () => undefined;

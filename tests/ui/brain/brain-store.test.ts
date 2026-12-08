@@ -23,6 +23,10 @@ function harness() {
     notes: { backlinks: vi.fn(), linkMentions: vi.fn() },
     search: vi.fn(),
     index: vi.fn(async () => ({ mode: "polling" as const, indexed: 4, limitReached: false })),
+    daily: { get: vi.fn(), open: vi.fn() },
+    captures: { create: vi.fn(), undo: vi.fn(), detect: vi.fn() },
+    askSources: vi.fn(),
+    ask: vi.fn(),
     events: { subscribe: (_after, handlers) => { stream = handlers; return () => { stream = null; }; } },
   };
   const store = new BrainStore(client, {
@@ -144,5 +148,26 @@ describe("BrainStore rename and index state", () => {
     await h.store.renameNote("../escape");
     expect(h.client.vault.move).not.toHaveBeenCalled();
     expect(h.store.getState().actionError).toBeTruthy();
+  });
+});
+
+describe("BrainStore navigation", () => {
+  it("opens the day's note inside the daily view, and a tree note in the note view", async () => {
+    const h = harness();
+    h.store.showDaily("2026-12-08");
+    await h.store.openNote("Daily/2026-12-08.md", "daily");
+    expect(h.store.getState()).toMatchObject({ view: "daily", dailyDate: "2026-12-08", openPath: "Daily/2026-12-08.md" });
+    await h.store.openNote("Inbox/Idea.md");
+    expect(h.store.getState().view).toBe("note");
+  });
+
+  it("asks again for a repeated question, scoped when asked about a note", () => {
+    const h = harness();
+    h.store.showAsk("passport");
+    const first = h.store.getState().ask!;
+    h.store.showAsk("passport");
+    expect(h.store.getState().ask!.nonce).toBe(first.nonce + 1);
+    h.store.showAsk("", { kind: "note", path: "Areas/Travel.md" });
+    expect(h.store.getState()).toMatchObject({ view: "ask", ask: { question: "", scope: { kind: "note", path: "Areas/Travel.md" } } });
   });
 });

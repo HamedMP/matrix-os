@@ -61,7 +61,19 @@ describe("Brain SearchView", () => {
     expect(marks[0]!.innerHTML).toBe("passport");
     expect(screen.getByText("Chats and files aren't searched yet")).toBeInTheDocument();
     expect(screen.queryByText(/^Chat ·/)).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Ask instead" })).toBeDisabled();
+    // Without an Ask handler the button is not offered at all.
+    expect(screen.queryByRole("button", { name: "Ask instead" })).not.toBeInTheDocument();
+  });
+
+  it("turns the query into a question with Ask instead", async () => {
+    const search = vi.fn(async (q: string) => response(q, ["Documents"]));
+    const onAsk = vi.fn();
+    render(<SearchView client={{ search }} onOpenNote={vi.fn()} nowMs={Date.parse(at)} onAsk={onAsk} />);
+    const ask = screen.getByRole("button", { name: "Ask instead" });
+    expect(ask).toBeDisabled();
+    fireEvent.change(screen.getByRole("textbox", { name: "Search your brain" }), { target: { value: "when does my passport expire" } });
+    fireEvent.click(ask);
+    expect(onAsk).toHaveBeenCalledWith("when does my passport expire");
   });
 
   it("keeps the previous results visible until the newer ones arrive", async () => {
