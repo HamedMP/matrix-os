@@ -14,7 +14,8 @@ export async function authorizeSlackDestination(options: SlackAppRouteOptions, k
     const installed = await options.repository.getInstallation(key.appId, key.teamId);
     if (!installed || installed.state !== "active" || installed.organizationId !== current.organizationId || installed.generation !== current.installationGeneration) return null;
     const link = await options.repository.getLink(key.appId, key.teamId, current.slackUserId);
-    if (!link || link.actorId !== current.actorId || link.organizationId !== current.organizationId) return null;
+    if (!link || link.actorId !== current.actorId || link.organizationId !== current.organizationId
+      || (current.linkGeneration && current.linkGeneration !== link.generation)) return null;
     if (current.scopeId) {
       const binding = await options.repository.getChannelBinding(key.appId, key.teamId, current.channelId);
       if (!binding || !binding.approvedOutput || binding.scopeId !== current.scopeId || binding.organizationId !== current.organizationId) return null;

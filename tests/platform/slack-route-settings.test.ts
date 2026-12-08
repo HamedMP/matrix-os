@@ -15,7 +15,7 @@ import { encryptSlackToken } from "../../packages/platform/src/slack/security.js
 import { migrateMessagingV2 } from "../../packages/platform/src/database/migrations/messaging-v2.js";
 import { SlackRouteSettingsRepository, type SlackMessagingV2Database } from "../../packages/platform/src/slack/route-settings.js";
 import { loadMessagingPayloadKeys, SlackReplayStore } from "../../packages/platform/src/slack/replay.js";
-import { createMessagingFeatureGate } from "../../packages/platform/src/messaging-rabbit/feature-gate.js";
+import { createMessagingFeatureGate, type MessagingFeatureGate } from "../../packages/platform/src/messaging-rabbit/feature-gate.js";
 import { SLACK_AT_CAP_NOTICE, SLACK_ROUTE_DISABLED_NOTICE } from "@matrix-os/contracts";
 import { SlackSpendRepository } from "../../packages/platform/src/slack/spend.js";
 import { createRealCollaborationTestDatabase } from "../gateway/collaboration-test-support.js";
@@ -47,12 +47,12 @@ const event = (payload: object, id: string) => app.request("/webhooks/slack/even
 const put = (body: unknown) => app.request("/api/slack/workspaces/T123/routes", { method: "PUT", headers: { "content-type": "application/json", origin: config.publicBaseUrl }, body: JSON.stringify(body) });
 const routesOn = (overrides: object = {}) => ({ routes: { dm: true, bound: true, unbound: false, rabbit: false, ...overrides }, connectDm: true });
 
-function makeApp(spend?: SlackSpendRepository) {
+function makeApp(spend?: SlackSpendRepository, gate: MessagingFeatureGate = createMessagingFeatureGate({ env: { MATRIX_FLAGS: flags } })) {
   return createSlackAppRoutes({ config, repository: repo, api, resolveActor: async () => actor,
     resolveDestination: async ({ event: inbound }) => ({ ownerId: inbound.kind === "direct_message" ? "user_employee" : "user_admin", runtimeId: "runtime_1" }),
     requireOrgAdmin: async () => admin, isCurrentMember: async () => true, authorizeChannelBinding: async () => true,
     authenticateRuntime: async () => ({ ownerId: actor! }), authorizeReply: async () => true, dispatch, now: () => clock,
-    messaging: { gate: createMessagingFeatureGate({ env: { MATRIX_FLAGS: flags } }), routeSettings, replay, spend } });
+    messaging: { gate, routeSettings, replay, spend } });
 }
 
 beforeEach(async () => {
@@ -269,6 +269,32 @@ describe("Connect DM and replay for unlinked people (R-S2)", () => {
   // codex P0-3: held messages are leased in place; nothing is deleted before its receipt completes.
   const heldIds = async () => (await (db as unknown as Kysely<SlackMessagingV2Database>).selectFrom("slack_pending_replays").select("event_id").orderBy("event_id").execute()).map((row) => row.event_id);
   const held = (eventId: string, ts: string, text = "question") => ({ appId: "A123", teamId: "T123", userId: "U123", channelId: "D123", kind: "direct_message" as const, text, eventId, ts });
+
+  it("reaches a healthy workspace behind a full page of paused linked users", async () => {
+    const healthy = { teamId: "T456", organizationId: "org_healthy" };
+    await repo.saveInstallation({ appId: "A123", ...healthy, installedBy: "user_admin", botUserId: "UBOT",
+      encryptedBotToken: encryptSlackToken("xoxb-healthy", config.tokenEncryptionKey, "A123:T456") });
+    await routeSettings.update("A123", healthy.teamId, { ...routesOn(), baseRevision: 0 }, "user_admin");
+    await sql`INSERT INTO slack_employee_links (app_id, team_id, slack_user_id, actor_id, organization_id, created_at)
+      SELECT 'A123', 'T123', 'U' || n, 'user_' || n, ${org}, ${clock}::timestamptz FROM generate_series(100, 119) AS n
+      UNION ALL SELECT 'A123', 'T456', 'U123', 'user_employee', ${healthy.organizationId}, ${clock}::timestamptz`.execute(db);
+    for (let user = 100; user < 120; user++) {
+      expect(await replay.hold({ ...held(`Ev${user}`, "1.0"), userId: `U${user}` })).toBe("held");
+    }
+    expect(await replay.hold({ ...held("EvHealthy", "2.0"), teamId: healthy.teamId })).toBe("held");
+    await app.shutdownSlack();
+    app = makeApp(undefined, {
+      ...createMessagingFeatureGate({ env: { MATRIX_FLAGS: "all" } }),
+      isEnabled: async (_flag, subject) => subject === healthy.organizationId,
+    });
+
+    await app.replayPending();
+    expect(dispatch).not.toHaveBeenCalled();
+    await app.replayPending();
+    await vi.waitFor(() => expect(dispatch).toHaveBeenCalledTimes(1));
+    expect(dispatch.mock.calls[0]?.[0].event.teamId).toBe(healthy.teamId);
+    await vi.waitFor(async () => expect(await heldIds()).toHaveLength(20));
+  });
 
   it("keeps a held message when the replay dies between the claim and admission, and replays it on a later pass (codex P0-3)", async () => {
     await routeSettings.update("A123", "T123", { ...routesOn(), baseRevision: 0 }, "user_admin");

@@ -14,7 +14,8 @@ export interface SlackInstallation {
   appId: string; teamId: string; organizationId: string; installedBy: string;
   botUserId: string; encryptedBotToken: string; generation: number; state: "active" | "revoked";
 }
-export interface SlackEmployeeLink { appId: string; teamId: string; slackUserId: string; actorId: string; organizationId: string }
+export interface SlackEmployeeLink { appId: string; teamId: string; slackUserId: string; actorId: string; organizationId: string; generation: string }
+export class SlackHomeAuthorityRevoked extends Error {}
 export interface SlackChannelBinding { appId: string; teamId: string; channelId: string; organizationId: string; scopeId: string; approvedOutput: boolean; configuredBy: string }
 /** R-X2: `revision` is the channel's revision after the write (null for a write that sent no base revision). */
 export type SlackChannelBindingWrite = { status: "ok"; revision: number } | { status: "conflict"; current: { revision: number; binding: SlackChannelBinding | null } };
@@ -30,7 +31,7 @@ export interface SlackAppConfig {
 export type SlackBlock =
   | { type: "section"; text: { type: "plain_text"; text: string } }
   | { type: "context"; elements: Array<{ type: "plain_text"; text: string }> }
-  | { type: "actions"; elements: Array<{ type: "button"; action_id: string; text: { type: "plain_text"; text: string }; style?: "primary" | "danger" }> };
+  | { type: "actions"; elements: Array<{ type: "button"; action_id: string; text: { type: "plain_text"; text: string }; style?: "primary" | "danger"; url?: string }> };
 export interface SlackApi {
   exchangeCode(input: { code: string; redirectUri: string }): Promise<{ appId: string; teamId: string; botUserId: string; botToken: string }>;
   postMessage(input: { token: string; channelId: string; text: string; threadTs?: string; blocks?: SlackBlock[]; signal?: AbortSignal }): Promise<{ ts: string }>;
@@ -55,10 +56,10 @@ export interface SlackAuthorityDependencies {
   authorizeChannelBinding(input: SlackChannelBinding & { actorId: string }): Promise<boolean>;
   /** Resolve without dispatching; the receipt pins this identity before any external call. */
   resolveDestination(input: { installation: SlackInstallation; link: SlackEmployeeLink; binding: SlackChannelBinding | null; event: SlackInboundEvent }): Promise<{ ownerId: string; runtimeId: string }>;
-  /** Must durably commit to the selected owner home; dedup by app/team/eventId. A resolved promise acknowledges that commit. */
-  dispatch(input: { installation: SlackInstallation; link: SlackEmployeeLink; binding: SlackChannelBinding | null; event: SlackInboundEvent; destination: SlackReplyDestination; signal: AbortSignal }): Promise<{ ownerId: string }>;
+  /** After lookups and signing, verify authority immediately before sending. A resolved promise acknowledges durable admission by app/team/eventId. */
+  dispatch(input: { installation: SlackInstallation; link: SlackEmployeeLink; binding: SlackChannelBinding | null; event: SlackInboundEvent; destination: SlackReplyDestination; signal: AbortSignal; verifyAuthority: () => Promise<boolean> }): Promise<{ ownerId: string }>;
   authenticateRuntime?(c: Context): Promise<{ ownerId: string } | null>;
   authorizeReply?(input: { installation: SlackInstallation; destination: SlackReplyDestination; ownerId: string; publication?: { textDigest: string } }): Promise<boolean>;
 }
 
-export interface SlackReplyDestination { runtimeId?: string; appId: string; teamId: string; eventId: string; ownerId: string; actorId: string; slackUserId: string; organizationId: string; channelId: string; threadTs: string; eventTs?: string; scopeId: string | null; installationGeneration: number }
+export interface SlackReplyDestination { runtimeId?: string; appId: string; teamId: string; eventId: string; ownerId: string; actorId: string; slackUserId: string; organizationId: string; channelId: string; threadTs: string; eventTs?: string; scopeId: string | null; installationGeneration: number; linkGeneration?: string }

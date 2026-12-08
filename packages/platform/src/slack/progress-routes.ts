@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { sql, type Kysely } from "kysely";
-import { SLACK_ACTION_ID, SLACK_CHECKLIST_MAX_EDITS, SLACK_CHECKLIST_MIN_EDIT_MS, SLACK_PROMPT_COPY, SlackProgressRequestSchema, type SlackProgressRequest } from "@matrix-os/contracts";
+import { matrixChatHandoffUrl, SLACK_ACTION_ID, SLACK_CHECKLIST_MAX_EDITS, SLACK_CHECKLIST_MIN_EDIT_MS, SLACK_PROMPT_COPY, SlackProgressRequestSchema, type SlackProgressRequest } from "@matrix-os/contracts";
 import { authorizeSlackDestination } from "./destination-authority.js";
 import { decryptSlackToken } from "./security.js";
 import { ActorIdSchema, type SlackBlock, type SlackReplyDestination } from "./types.js";
@@ -19,6 +19,7 @@ export interface SlackProgressDatabase {
     /** Names the one relay attempt that may settle a `deciding` prompt. */
     claim_token: string | null;
     expires_at: Date | string; created_at: Date | string;
+    /** A posted prompt has a thread timestamp. A posted private handoff has no thread timestamp. */
     post_state: "unsent" | "posting" | "posted" | null; post_lease_until: Date | string | null };
 }
 
@@ -66,20 +67,23 @@ export function createSlackProgressRoutes(options: SlackAppRouteOptions & { db: 
       .onConflict((oc) => oc.columns(["app_id", "team_id", "event_id", "approval_id"]).doNothing()).returningAll().executeTakeFirst();
     const row = inserted ?? await options.db.selectFrom(table).selectAll()
       .where("app_id", "=", appId).where("team_id", "=", teamId).where("event_id", "=", eventId).where("approval_id", "=", prompt.approvalId).executeTakeFirst();
-    if (!row || row.message_ts || row.state !== "pending" || new Date(row.expires_at) <= at) return true;
+    if (!row || row.message_ts || row.post_state === "posted" || row.state !== "pending" || new Date(row.expires_at) <= at) return true;
     if (row.chat_id !== prompt.chatId || row.run_id !== prompt.runId || row.kind !== prompt.kind || row.owner_id !== destination.ownerId
       || row.requester_slack_user !== destination.slackUserId || row.channel_id !== channelId) return false;
 
     const unsent = row.post_state === "unsent";
     const postingHash = unsent ? actionHash : row.token_hash;
+    const leaseUntil = new Date(at.getTime() + PROMPT_POST_LEASE_MS);
     const posting = await options.db.updateTable(table).set({
-      token_hash: postingHash, post_state: "posting", post_lease_until: new Date(at.getTime() + PROMPT_POST_LEASE_MS),
+      token_hash: postingHash, post_state: "posting", post_lease_until: leaseUntil,
     }).where("token_hash", "=", row.token_hash).where("state", "=", "pending").where("message_ts", "is", null)
       .where("post_state", row.post_state === null ? "is" : "=", row.post_state)
       .where((eb) => eb.or([eb("post_lease_until", "is", null), eb("post_lease_until", "<=", at)]))
       .returning("token_hash").executeTakeFirst();
     if (!posting) return true;
 
+    const settlePost = options.db.updateTable(table).where("token_hash", "=", postingHash).where("post_state", "=", "posting")
+      .where("post_lease_until", "=", leaseUntil).where("message_ts", "is", null);
     let messageTs: string | null;
     try {
       if (unsent) {
@@ -87,21 +91,43 @@ export function createSlackProgressRoutes(options: SlackAppRouteOptions & { db: 
           blocks: promptBlocks(prompt.summary, prompt.kind, actionToken) });
         messageTs = posted.ts;
       } else {
-        // A missing timestamp on a legacy row or after a posting attempt is ambiguous.
-        // Look up the exact button token hash on an app-authored message, without reposting.
-        messageTs = await findPostedPrompt({ token, channelId, threadTs, botUserId, tokenHash: postingHash });
+        messageTs = await findPostedPrompt({ token, channelId, threadTs, botUserId, tokenHash: postingHash }).catch((error: unknown) => {
+          console.warn("[slack] approval prompt lookup unavailable", error instanceof Error ? error.name : "UnknownError");
+          return null;
+        });
+        if (!messageTs && !await sendPromptHandoff(destination, row.chat_id, postingHash, leaseUntil)) return false;
       }
     } catch (error: unknown) {
       console.warn("[slack] approval prompt delivery unavailable", error instanceof Error ? error.name : "UnknownError");
-      if (unsent && (error instanceof SlackApiRateLimitError || (error instanceof SlackApiError && error.confirmedRejection))) {
-        await options.db.updateTable(table).set({ post_state: "unsent",
-          post_lease_until: error instanceof SlackApiRateLimitError ? new Date(at.getTime() + error.retryAfterSeconds * 1_000) : null })
-          .where("token_hash", "=", postingHash).where("post_state", "=", "posting").where("message_ts", "is", null).execute();
+      if (error instanceof SlackApiRateLimitError || (unsent && error instanceof SlackApiError && error.confirmedRejection)) {
+        await settlePost.set({ post_state: unsent ? "unsent" : "posting",
+          post_lease_until: error instanceof SlackApiRateLimitError ? new Date(now().getTime() + error.retryAfterSeconds * 1_000) : null }).execute();
       }
       return false;
     }
-    if (messageTs) await options.db.updateTable(table).set({ message_ts: messageTs, post_state: "posted", post_lease_until: null })
-      .where("token_hash", "=", postingHash).where("post_state", "=", "posting").where("message_ts", "is", null).execute();
+    // A settled handoff is a private message, so there is no thread message timestamp to edit.
+    await settlePost.set({ message_ts: messageTs, post_state: "posted", post_lease_until: null }).execute();
+    return true;
+  }
+
+  async function sendPromptHandoff(destination: SlackReplyDestination, chatId: string, tokenHash: string, leaseUntil: Date): Promise<boolean> {
+    const { appId, teamId, eventId, ownerId, slackUserId, installationGeneration, organizationId } = destination;
+    const url = matrixChatHandoffUrl(options.config.publicBaseUrl, chatId);
+    if (options.gate && !await options.gate.isEnabled(SLACK_ROUTES_FLAG, organizationId)) return false;
+    const current = await options.db.selectFrom("slack_interaction_prompts").select("token_hash")
+      .where("token_hash", "=", tokenHash).where("state", "=", "pending").where("post_state", "=", "posting")
+      .where("post_lease_until", "=", leaseUntil).where("expires_at", ">", now()).executeTakeFirst();
+    if (!current) return false;
+    // The thread lookup can outlast an unlink or reinstall. Recheck before addressing the requester.
+    const live = await authorizeSlackDestination(options, { appId, teamId, eventId }, ownerId);
+    if (!live || live.destination.slackUserId !== slackUserId || live.installed.generation !== installationGeneration) return false;
+    const remaining = leaseUntil.getTime() - now().getTime();
+    if (remaining <= 0) return false;
+    const token = decryptSlackToken(live.installed.encryptedBotToken, options.config.tokenEncryptionKey, `${appId}:${teamId}`);
+    // Keep an ambiguous original post's buttons valid. The handoff can only open the same canonical Chat.
+    await options.api.postMessage({ token, channelId: slackUserId, text: `Your Matrix request needs your decision. ${url}`,
+      blocks: [{ type: "actions", elements: [{ type: "button", action_id: "matrix_open_approval",
+        text: { type: "plain_text", text: "Open Matrix Chat" }, url }] }], signal: AbortSignal.timeout(remaining) });
     return true;
   }
 

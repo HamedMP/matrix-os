@@ -62,11 +62,11 @@ export async function bootstrapPlatformSlack(options:{env:NodeJS.ProcessEnv;db:P
       const home=await homeFor(link.actorId,binding?.scopeId,installation.organizationId);
       return {ownerId:home.ownerId,runtimeId:home.runtimeId};
     },
-    dispatch:async({installation,link,binding,event,destination,signal})=>{
+    dispatch:async({installation,link,binding,event,destination,signal,verifyAuthority})=>{
       const home=await homeFor(link.actorId,binding?.scopeId,installation.organizationId);
       if(home.ownerId!==destination.ownerId || home.runtimeId!==destination.runtimeId) throw new Error("Slack destination changed");
       await rpc(home,"events",{ownerId:home.ownerId,organizationId:installation.organizationId,actorId:link.actorId,
-        ...(binding?.approvedOutput?{channelScopeId:binding.scopeId,companyPublicationApproved:true}:{}),event},signal);
+        ...(binding?.approvedOutput?{channelScopeId:binding.scopeId,companyPublicationApproved:true}:{}),event},signal,verifyAuthority);
       return {ownerId:home.ownerId};
     },
     relayDecision:async({appId,teamId,eventId,ownerId,chatId,runId,approvalId,decision,destination,signal,verifyAuthority})=>{

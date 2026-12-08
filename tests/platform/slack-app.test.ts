@@ -9,6 +9,11 @@ import { SlackRepository, SlackRepositoryError } from "../../packages/platform/s
 import { createSlackAppRoutes, type SlackAppRouteOptions } from "../../packages/platform/src/slack/routes.js";
 import { createRealCollaborationTestDatabase } from "../gateway/collaboration-test-support.js";
 import { encryptSlackToken } from "../../packages/platform/src/slack/security.js";
+import { createSlackHomeTransport } from "../../packages/platform/src/slack-home-transport.js";
+import { createMessagingFeatureGate } from "../../packages/platform/src/messaging-rabbit/feature-gate.js";
+import { SlackReplayStore, loadMessagingPayloadKeys } from "../../packages/platform/src/slack/replay.js";
+import { SlackRouteSettingsRepository, type SlackMessagingV2Database } from "../../packages/platform/src/slack/route-settings.js";
+import { SlackSpendRepository, type SlackSpendDatabase } from "../../packages/platform/src/slack/spend.js";
 
 const clock = new Date("2026-09-30T10:00:00Z");
 const config = { appId: "A123", clientId: "123.456", clientSecret: "c".repeat(32), signingSecret: "s".repeat(32), tokenEncryptionKey: Buffer.alloc(32, 42).toString("base64"), publicBaseUrl: "https://app.matrix-os.com" };
@@ -39,6 +44,23 @@ function makeApp(overrides:Partial<SlackAppRouteOptions>={}) { return createSlac
 const mutation=(path:string,method="POST",body:unknown={})=>app.request(path,{method,headers:{"content-type":"application/json",origin:config.publicBaseUrl},body:JSON.stringify(body)});
 async function startOAuth(){const response=await mutation("/api/slack/install","POST",{organizationId:org});const url=new URL((await response.json()).url);return `/api/slack/oauth/callback?state=${url.searchParams.get("state")}&code=code`;}
 async function linkEmployee(){await repo.createChallenge({hash:"f".repeat(64),appId:"A123",teamId:"T123",slackUserId:"U123"});await repo.completeLink({hash:"f".repeat(64),actorId:"user_employee",organizationId:org});}
+
+async function boundRoute() {
+  const space = db as unknown as Kysely<SlackMessagingV2Database>;
+  const clockOptions = { now: () => clock };
+  const routeSettings = new SlackRouteSettingsRepository(space, clockOptions);
+  const replay = new SlackReplayStore(space, loadMessagingPayloadKeys({}, config.tokenEncryptionKey), clockOptions);
+  const spend = new SlackSpendRepository(db as unknown as Kysely<SlackSpendDatabase>, clockOptions);
+  const gate = createMessagingFeatureGate({ env: { MATRIX_FLAGS: "all" } });
+  const binding = { appId: "A123", teamId: "T123", organizationId: org, channelId: "C123", scopeId: "11111111-1111-4111-8111-111111111111",
+    approvedOutput: true, configuredBy: "user_admin" };
+  await linkEmployee();
+  await repo.saveChannelBinding(binding, { baseRevision: 0 });
+  app = makeApp({ messaging: { gate, routeSettings, replay, spend } });
+  expect((await mutation("/api/slack/workspaces/T123/routes", "PUT",
+    { routes: { dm: true, bound: true, unbound: false, rabbit: false }, connectDm: true, baseRevision: 0 })).status).toBe(200);
+  return { spend, binding };
+}
 
 beforeEach(async () => {
   if (process.env.MATRIX_TEST_POSTGRES_URL) {
@@ -260,6 +282,75 @@ describe("Slack app ingress", () => {
     expect(dispatch).toHaveBeenCalledTimes(2);
     expect((await app.request("/webhooks/slack/events", signed(envelope({ ...dm, bot_id: "B123" }, "EvBot")))).status).toBe(200);
     expect(dispatch).toHaveBeenCalledTimes(2);
+  });
+  it("rechecks the original employee link at the home transport boundary", async () => {
+    await linkEmployee();
+    const fetchImpl = vi.fn(async () => Response.json({ accepted: true }, { status: 202 }));
+    const rpc = createSlackHomeTransport({ fetchImpl });
+    dispatch.mockImplementationOnce(async ({ signal, verifyAuthority }) => {
+      await repo.removeLink("A123", "T123", "user_employee");
+      await repo.createChallenge({ hash: "7".repeat(64), appId: "A123", teamId: "T123", slackUserId: "U123" });
+      await repo.completeLink({ hash: "7".repeat(64), actorId: "user_employee", organizationId: org });
+      await rpc({ ownerId: "user_employee", origin: "https://192.0.2.1", token: "a".repeat(64) }, "events", {}, signal, verifyAuthority);
+      return { ownerId: "user_employee" };
+    });
+    const dm = { type: "message", channel_type: "im", user: "U123", channel: "D123", text: "hello", ts: "123.456" };
+    expect((await app.request("/webhooks/slack/events", signed(envelope(dm)))).status).toBe(200);
+    expect(dispatch).toHaveBeenCalledOnce();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+  it("tries again when the receipt lease lapses before the home transport can send", async () => {
+    await linkEmployee();
+    const fetchImpl = vi.fn(async () => Response.json({ accepted: true }, { status: 202 }));
+    const rpc = createSlackHomeTransport({ fetchImpl });
+    const send = async ({ signal, verifyAuthority }: Parameters<SlackAppRouteOptions["dispatch"]>[0]) => {
+      await rpc({ ownerId: "user_employee", origin: "https://192.0.2.1", token: "a".repeat(64) }, "events", {}, signal, verifyAuthority);
+      return { ownerId: "user_employee" };
+    };
+    dispatch.mockImplementationOnce(async (input) => {
+      await db.updateTable("slack_event_receipts").set({ lease_until: clock }).where("event_id", "=", input.event.eventId).execute();
+      return send(input);
+    }).mockImplementationOnce(send);
+    const dm = { type: "message", channel_type: "im", user: "U123", channel: "D123", text: "hello", ts: "123.456" };
+    const request = signed(envelope(dm));
+    expect((await app.request("/webhooks/slack/events", request)).status).toBe(503);
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect((await app.request("/webhooks/slack/events", request)).status).toBe(200);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+  it("gives spend back when a bound request cannot leave the platform", async () => {
+    const { spend, binding } = await boundRoute();
+    const fetchImpl = vi.fn(async () => Response.json({ accepted: true }, { status: 202 }));
+    const rpc = createSlackHomeTransport({ fetchImpl });
+    dispatch.mockImplementationOnce(async ({ signal, verifyAuthority }) => {
+      await repo.saveChannelBinding({ ...binding, approvedOutput: false }, { baseRevision: 1 });
+      await rpc({ ownerId: "user_admin", origin: "https://192.0.2.1", token: "a".repeat(64) }, "events", {}, signal, verifyAuthority);
+      return { ownerId: "user_admin" };
+    });
+    const request = signed(envelope(mention));
+    expect((await app.request("/webhooks/slack/events", request)).status).toBe(200);
+    expect((await spend.list(org, "2026-09", undefined)).rows).toEqual([
+      expect.objectContaining({ requests: 0, reservedMicrousd: 0, spendMicrousd: 0 }),
+    ]);
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect((await app.request("/webhooks/slack/events", request)).status).toBe(200);
+    expect((await spend.list(org, "2026-09", undefined)).rows[0]).toMatchObject({ requests: 0, reservedMicrousd: 0 });
+  });
+  it("keeps spend reserved when a home acknowledgement is lost and a later retry is refused", async () => {
+    const { spend, binding } = await boundRoute();
+    const rpc = createSlackHomeTransport({ fetchImpl: vi.fn().mockRejectedValue(new Error("lost acknowledgement")) });
+    dispatch.mockImplementationOnce(async ({ signal, verifyAuthority }) => {
+      await rpc({ ownerId: "user_admin", origin: "https://192.0.2.1", token: "a".repeat(64) }, "events", {}, signal, verifyAuthority);
+      return { ownerId: "user_admin" };
+    });
+    const request = signed(envelope(mention));
+    expect((await app.request("/webhooks/slack/events", request)).status).toBe(503);
+    await repo.saveChannelBinding({ ...binding, scopeId: "22222222-2222-4222-8222-222222222222" }, { baseRevision: 1 });
+    expect((await app.request("/webhooks/slack/events", request)).status).toBe(200);
+    expect(dispatch).toHaveBeenCalledOnce();
+    expect((await spend.list(org, "2026-09", undefined)).rows).toEqual([
+      expect.objectContaining({ requests: 1, reservedMicrousd: 2_000_000 }),
+    ]);
   });
   it("binds links only to signed private-DM sender and authenticated current member", async () => {
     const dm = { type: "message", channel_type: "im", user: "U123", channel: "D123", text: "connect", ts: "123.456" };

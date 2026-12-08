@@ -1,19 +1,19 @@
-import { sql, type Kysely } from "kysely";
+import { sql, type Generated, type Kysely } from "kysely";
 import { runPlatformMigration } from "../migration-runner.js";
 
 // Keep generations monotonic and refresh this fingerprint when the DDL below changes.
 const SLACK_SCHEMA_REVISION = {
-  generation: 1,
-  fingerprint: "b0fcbe527a51a82caf122afb7cde80d6bb006d30592c534f6f1ce4d39e9ecc95",
+  generation: 2,
+  fingerprint: "9e2f0f034e27433f9355b7026df77d2e7c5ccedc4aba2bd42060390b626a8b58",
 } as const;
 
 export interface SlackDatabase {
   slack_installations: { app_id: string; team_id: string; organization_id: string; installed_by: string; bot_user_id: string; encrypted_bot_token: string; generation: number; state: "active" | "revoked"; updated_at: Date | string };
   slack_oauth_states: { hash: string; app_id: string; actor_id: string; organization_id: string; installation_generations: Record<string, number> | null; expires_at: Date | string; consumed_at: Date | string | null };
   slack_link_challenges: { hash: string; app_id: string; team_id: string; slack_user_id: string; expires_at: Date | string; consumed_at: Date | string | null };
-  slack_employee_links: { app_id: string; team_id: string; slack_user_id: string; actor_id: string; organization_id: string; created_at: Date | string };
+  slack_employee_links: { app_id: string; team_id: string; slack_user_id: string; actor_id: string; organization_id: string; created_at: Date | string; generation: Generated<string> };
   slack_channel_bindings: { app_id: string; team_id: string; channel_id: string; organization_id: string; scope_id: string; approved_output: boolean; configured_by: string; updated_at: Date | string };
-  slack_event_receipts: { app_id: string; team_id: string; event_id: string; digest: string; state: "pending" | "completed"; lease_token: string; lease_until: Date | string; expires_at: Date | string; destination_owner_id: string | null; destination_runtime_id: string | null; actor_id: string | null; slack_user_id: string | null; organization_id: string | null; channel_id: string | null; thread_ts: string | null; event_ts: string | null; scope_id: string | null; installation_generation: number | null };
+  slack_event_receipts: { app_id: string; team_id: string; event_id: string; digest: string; state: "pending" | "completed"; lease_token: string; lease_until: Date | string; expires_at: Date | string; destination_owner_id: string | null; destination_runtime_id: string | null; actor_id: string | null; slack_user_id: string | null; organization_id: string | null; channel_id: string | null; thread_ts: string | null; event_ts: string | null; scope_id: string | null; installation_generation: number | null; link_generation: string | null; dispatch_started: Generated<boolean> };
   slack_reply_intents: { app_id: string; team_id: string; event_id: string; digest: string; state: "prepared" | "sent" | "unknown"; delivery_ts: string | null; expires_at: Date | string };
   slack_reaction_intents: { app_id: string; team_id: string; event_id: string; state: "prepared" | "sent" | "unknown" };
 }
@@ -46,6 +46,7 @@ export async function bootstrapSlackDatabase(db: Kysely<SlackDatabase>): Promise
       PRIMARY KEY (app_id,team_id,slack_user_id), UNIQUE(app_id,team_id,actor_id),
       FOREIGN KEY (app_id,team_id) REFERENCES slack_installations(app_id,team_id)
     )`.execute(trx);
+    await sql`ALTER TABLE slack_employee_links ADD COLUMN IF NOT EXISTS generation UUID NOT NULL DEFAULT gen_random_uuid()`.execute(trx);
     await sql`CREATE TABLE IF NOT EXISTS slack_channel_bindings (
       app_id TEXT NOT NULL, team_id TEXT NOT NULL, channel_id TEXT NOT NULL, organization_id TEXT NOT NULL,
       scope_id UUID NOT NULL, approved_output BOOLEAN NOT NULL DEFAULT FALSE, configured_by TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL,
@@ -60,6 +61,9 @@ export async function bootstrapSlackDatabase(db: Kysely<SlackDatabase>): Promise
     )`.execute(trx);
     await sql`ALTER TABLE slack_event_receipts ADD COLUMN IF NOT EXISTS event_ts TEXT`.execute(trx);
     await sql`ALTER TABLE slack_event_receipts ADD COLUMN IF NOT EXISTS destination_runtime_id TEXT`.execute(trx);
+    await sql`ALTER TABLE slack_event_receipts ADD COLUMN IF NOT EXISTS link_generation UUID`.execute(trx);
+    // Older receipts and older writers cannot prove whether their home calls started.
+    await sql`ALTER TABLE slack_event_receipts ADD COLUMN IF NOT EXISTS dispatch_started BOOLEAN NOT NULL DEFAULT TRUE`.execute(trx);
     await sql`CREATE TABLE IF NOT EXISTS slack_reply_intents (
       app_id TEXT NOT NULL, team_id TEXT NOT NULL, event_id TEXT NOT NULL, digest TEXT NOT NULL,
       state TEXT NOT NULL CHECK(state IN ('prepared','sent','unknown')), delivery_ts TEXT, expires_at TIMESTAMPTZ NOT NULL,

@@ -259,9 +259,9 @@ async function setupSlack(s: Awaited<ReturnType<typeof setup>>, beforeMetadata?:
       ...(publication ? { action: "publish_reply", appId: destination.appId, teamId: destination.teamId, eventId: destination.eventId, textDigest: publication.textDigest } : { action: "discuss" }),
     })).allowed === true,
     resolveDestination: async () => ({ownerId:actors.owner,runtimeId:"company-runtime"}),
-    dispatch: async ({ installation, link, binding, event, signal }) => {
+    dispatch: async ({ installation, link, binding, event, signal, verifyAuthority }) => {
     await homeRpc(home, "events", { ownerId: actors.owner, organizationId: installation.organizationId, actorId: link.actorId,
-      channelScopeId: binding!.scopeId, companyPublicationApproved: binding!.approvedOutput, event }, signal);
+      channelScopeId: binding!.scopeId, companyPublicationApproved: binding!.approvedOutput, event }, signal, verifyAuthority);
     return { ownerId: actors.owner };
     } });
   cleanup.push(() => platform.close());

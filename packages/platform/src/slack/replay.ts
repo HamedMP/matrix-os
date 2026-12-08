@@ -70,6 +70,7 @@ export type HoldOutcome = "held" | "duplicate" | "full";
 export class SlackReplayStore {
   private readonly now: () => Date;
   private readonly db: Kysely<ReplayDatabase>;
+  private pendingCursor?: { app_id: string; team_id: string; slack_user_id: string };
   constructor(db: Kysely<SlackMessagingV2Database>, private readonly keys: MessagingPayloadKey[], options: { now?: () => Date } = {}) {
     if (!keys.length) throw new Error("Messaging payload key unavailable");
     this.db = db as unknown as Kysely<ReplayDatabase>;
@@ -161,12 +162,19 @@ export class SlackReplayStore {
   /** People with live, unleased held messages, so a periodic pass can retry replays that failed or raced a link. */
   async pendingUsers(limit = 20): Promise<Array<{ appId: string; teamId: string; slackUserId: string }>> {
     const now = this.now();
-    const rows = await this.db.selectFrom("slack_pending_replays").select(["app_id", "team_id", "slack_user_id"]).distinct()
+    const page = this.db.selectFrom("slack_pending_replays").select(["app_id", "team_id", "slack_user_id"]).distinct()
       .where("expires_at", ">", now).where((leased) => leased.or([leased("lease_until", "is", null), leased("lease_until", "<=", now)]))
       // Only people who are linked now: unlinked holders (the usual case) must not crowd linked ones out of the page.
       .where(sql<boolean>`EXISTS (SELECT 1 FROM slack_employee_links links WHERE links.app_id = slack_pending_replays.app_id
         AND links.team_id = slack_pending_replays.team_id AND links.slack_user_id = slack_pending_replays.slack_user_id)`)
-      .orderBy("app_id").orderBy("team_id").orderBy("slack_user_id").limit(limit).execute();
+      .orderBy("app_id").orderBy("team_id").orderBy("slack_user_id").limit(limit);
+    // Advance past everyone scanned, including paused workspaces and failed replays.
+    // Wrap at the end so earlier users still retry and new arrivals are picked up.
+    const cursor = this.pendingCursor;
+    const after = cursor ? await page.where(sql<boolean>`(app_id, team_id, slack_user_id) >
+      (${cursor.app_id}, ${cursor.team_id}, ${cursor.slack_user_id})`).execute() : [];
+    const rows = after.length ? after : await page.execute();
+    this.pendingCursor = rows.at(-1);
     return rows.map((row) => ({ appId: row.app_id, teamId: row.team_id, slackUserId: row.slack_user_id }));
   }
 

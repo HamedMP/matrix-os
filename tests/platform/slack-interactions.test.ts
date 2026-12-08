@@ -2,7 +2,7 @@
  * Spec 2795 B2 (R-S4, R-S5, R-X3) through the real Slack app routes on Postgres with a fake Slack API.
  * Outcomes: the checklist is posted once and then edited in place (1.5 s, 40 edits); approval prompts are
  * their own message with requester-only buttons; a non-requester gets an ephemeral denial; a double click
- * decides once; the webhook answers before a slow relay; a relay failure restores the buttons.
+ * decides once; the webhook answers before a slow relay; the original buttons survive a relay failure.
  */
 import { createHmac } from "node:crypto";
 import { Kysely, sql } from "kysely";
@@ -173,6 +173,28 @@ describe("Requester-only approvals (R-S5, R-X3)", () => {
     expect((await sql`SELECT message_ts FROM slack_interaction_prompts`.execute(db)).rows).toEqual([{ message_ts: "210.000" }]);
   });
 
+  it.each(["miss", "unavailable"])("sends a private Chat handoff after an interrupted prompt post and lookup %s", async (lookup) => {
+    api.postMessage.mockRejectedValueOnce(new Error("worker stopped before calling Slack"));
+    expect((await progress({ items: items(false), prompt })).status).toBe(503);
+    expect((await sql`SELECT post_state, message_ts FROM slack_interaction_prompts`.execute(db)).rows)
+      .toEqual([{ post_state: "posting", message_ts: null }]);
+    api.postMessage.mockClear();
+    if (lookup === "miss") api.replies.mockResolvedValue({ messages: [], hasMore: false });
+    else api.replies.mockRejectedValue(new Error("Slack thread lookup unavailable"));
+    clock = new Date(clock.getTime() + 60_000);
+
+    expect((await progress({ items: items(false), prompt })).status).toBe(200);
+    expect(api.postMessage).toHaveBeenCalledWith(expect.objectContaining({
+      channelId: "U123",
+      blocks: [{ type: "actions", elements: [expect.objectContaining({ type: "button", url: "https://app.matrix-os.com/open?chat=chat_1" })] }],
+    }));
+    expect((await sql`SELECT post_state, message_ts FROM slack_interaction_prompts`.execute(db)).rows)
+      .toEqual([{ post_state: "posted", message_ts: null }]);
+    clock = new Date(clock.getTime() + 60_000);
+    expect((await progress({ items: items(false), prompt })).status).toBe(200);
+    expect(api.postMessage.mock.calls.filter(([input]) => input.channelId === "U123")).toHaveLength(1);
+  });
+
   it("denies anyone but the requester with an ephemeral note and decides nothing", async () => {
     const actionId = await postPrompt();
     expect((await click("U999", actionId)).status).toBe(200);
@@ -190,18 +212,20 @@ describe("Requester-only approvals (R-S5, R-X3)", () => {
     expect(await (await click("U123", actionId)).status).toBe(200);
     await vi.waitFor(() => expect(relay).toHaveBeenCalledTimes(1));
     expect(relay.mock.calls[0]![0]).toMatchObject({ ownerId: "user_employee", chatId: "chat_1", runId: "run_1", approvalId: "approval_1", decision: "approve" });
-    expect(api.updateMessage).not.toHaveBeenCalledWith(expect.objectContaining({ text: SLACK_PROMPT_COPY.approved }));
+    expect(api.updateMessage).not.toHaveBeenCalled();
+    expect(api.postEphemeral).toHaveBeenCalledWith(expect.objectContaining({ userId: "U123", text: SLACK_PROMPT_COPY.working }));
     expect(api.postEphemeral).toHaveBeenCalledWith(expect.objectContaining({ userId: "U123", text: SLACK_PROMPT_COPY.alreadyDecided }));
     finish("applied");
     await app.shutdownSlack();
     expect(api.updateMessage).toHaveBeenLastCalledWith(expect.objectContaining({ text: SLACK_PROMPT_COPY.approved }));
   });
 
-  it("restores the buttons after a relay failure, and a retry then decides", async () => {
+  it("keeps the original buttons after a relay failure, and a retry then decides", async () => {
     const actionId = await postPrompt();
     relay.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce("applied");
     await click("U123", actionId);
-    await vi.waitFor(() => expect(api.updateMessage).toHaveBeenLastCalledWith(expect.objectContaining({ text: SLACK_PROMPT_COPY.relayFailed, blocks: expect.any(Array) })));
+    await vi.waitFor(() => expect(api.postEphemeral).toHaveBeenCalledWith(expect.objectContaining({ userId: "U123", text: SLACK_PROMPT_COPY.relayFailed })));
+    expect(api.updateMessage).not.toHaveBeenCalled();
     await click("U123", actionId);
     await app.shutdownSlack();
     expect(relay).toHaveBeenCalledTimes(2);
@@ -223,10 +247,10 @@ describe("Requester-only approvals (R-S5, R-X3)", () => {
     expect(relay).toHaveBeenCalledTimes(1);
   });
 
-  it("denies an approval when the requester unlinks during the cosmetic Slack edit", async () => {
+  it("denies an approval when the requester unlinks during the Slack working notice", async () => {
     const actionId = await postPrompt();
     relay.mockResolvedValue("applied");
-    api.updateMessage.mockImplementationOnce(async () => {
+    api.postEphemeral.mockImplementationOnce(async () => {
       await repo.removeLink("A123", "T123", "user_employee");
     });
     expect((await click("U123", actionId)).status).toBe(200);
@@ -323,24 +347,25 @@ describe("Requester-only approvals (R-S5, R-X3)", () => {
     await busy.shutdown();
   });
 
-  it("restores working buttons when a recovered relay fails", async () => {
+  it("keeps the originally posted approval usable when a recovered relay fails and Slack edits are unavailable", async () => {
     const actionId = await postPrompt();
-    relay.mockImplementationOnce(() => new Promise(() => undefined));
-    await click("U123", actionId, worker());
-    await vi.waitFor(() => expect(relay).toHaveBeenCalledTimes(1));
+    const interrupted = worker({ relayCapacity: 0 });
+    expect((await click("U123", actionId, interrupted)).status).toBe(200);
+    await interrupted.shutdown();
+    expect(await prompts()).toEqual([{ approval_id: "approval_1", state: "deciding", decision: "approve" }]);
+    expect(relay).not.toHaveBeenCalled();
     clock = new Date(clock.getTime() + 31_000);
+    api.updateMessage.mockRejectedValue(new Error("Slack edits unavailable"));
     relay.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce("applied");
-    await worker().recoverInteractions();
+    const restarted = worker();
+    await restarted.recoverInteractions();
     expect(await prompts()).toEqual([{ approval_id: "approval_1", state: "pending", decision: null }]);
-    // Only the token's hash is stored, so the restored buttons carry a new token; the old one is dead.
-    const restored = api.updateMessage.mock.calls.at(-1)![0];
-    expect(restored.text).toBe(SLACK_PROMPT_COPY.relayFailed);
-    const fresh = restored.blocks[1].elements[0].action_id as string;
-    expect(fresh).not.toBe(actionId);
-    await click("U123", actionId);
-    await click("U123", fresh);
-    await vi.waitFor(async () => expect(await prompts()).toEqual([{ approval_id: "approval_1", state: "decided", decision: "approve" }]));
-    expect(relay).toHaveBeenCalledTimes(3);
+    const provisionalEdits = api.updateMessage.mock.calls.length;
+    expect((await click("U123", actionId, restarted)).status).toBe(200);
+    await restarted.shutdown();
+    expect(await prompts()).toEqual([{ approval_id: "approval_1", state: "decided", decision: "approve" }]);
+    expect(relay).toHaveBeenCalledTimes(2);
+    expect(provisionalEdits).toBe(0);
   });
 
   it("rejects an unsigned click", async () => {

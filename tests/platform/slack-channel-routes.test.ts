@@ -121,6 +121,14 @@ describe("Slack channels, routes and grants (42.3)", () => {
     expect(JSON.stringify(page)).not.toContain("partner-acme");
   });
 
+  it("reports the retained project binding when a channel has been paused", async () => {
+    await bindProject("C100");
+    expect((await setRoute("C100", "disabled", 1)).status).toBe(200);
+    const page = await (await channels()).json();
+    expect(page.channels[0]).toMatchObject({ channelId: "C100", route: "disabled", projectBound: true });
+    expect(page.channels[1]).toMatchObject({ channelId: "C200", route: "unbound", projectBound: false });
+  });
+
   it("refuses a stale route write and lets the current revision through", async () => {
     expect((await setRoute("C200", "unbound", 0)).status).toBe(200);
     expect((await setRoute("C200", "disabled", 0)).status).toBe(409);

@@ -18,11 +18,11 @@ const chip: CSSProperties = { display: "inline-flex", gap: 4, alignItems: "cente
 
 type Load = { state: "loading" } | { state: "error" } | { state: "ready"; rows: SlackChannelRouteRow[]; nextCursor: string | null; canEdit: boolean };
 
-function RouteCell({ row, canEdit, bound, onChange }: { row: SlackChannelRouteRow; canEdit: boolean; bound: boolean; onChange: (route: "org_agent" | "disabled" | "unbound") => void }) {
+function RouteCell({ row, canEdit, onChange }: { row: SlackChannelRouteRow; canEdit: boolean; onChange: (route: "org_agent" | "disabled" | "unbound") => void }) {
   if (!canEdit) return <span>{RUNS_ON[row.route]}</span>;
   const label = `Runs on for #${row.name ?? row.channelId}`;
   // A project-bound channel can be turned off (and back on) without removing its project binding.
-  if (bound) {
+  if (row.projectBound || row.route === "project") {
     return <MessagingSelect label={label} value={row.route === "disabled" ? "disabled" : "unbound"}
       options={[{ value: "unbound", label: RUNS_ON.project }, { value: "disabled", label: RUNS_ON.disabled }]}
       onChange={(value) => onChange(value as "disabled" | "unbound")} />;
@@ -63,13 +63,9 @@ export function SlackChannelsTable({ client, teamId }: { client: MessagingClient
   const [conflict, setConflict] = useState<{ channelId: string; route: "org_agent" | "disabled" | "unbound" } | null>(null);
   const [failed, setFailed] = useState(false);
   const [grantsChanged, setGrantsChanged] = useState(false);
-  // Channels the server reported as project-bound keep that binding while disabled.
-  const [projectBound, setProjectBound] = useState<ReadonlySet<string>>(new Set());
-
   const refresh = useCallback(async () => {
     try {
       const page = await client.slack.channels.list(teamId);
-      setProjectBound(new Set(page.channels.filter((row) => row.route === "project").map((row) => row.channelId)));
       setLoad({ state: "ready", rows: page.channels, nextCursor: page.nextCursor, canEdit: page.canEdit });
     } catch (error: unknown) {
       console.warn("[messaging] Slack channels unavailable", error instanceof Error ? error.name : "UnknownError");
@@ -82,7 +78,6 @@ export function SlackChannelsTable({ client, teamId }: { client: MessagingClient
     if (load.state !== "ready" || !load.nextCursor) return;
     try {
       const page = await client.slack.channels.list(teamId, load.nextCursor);
-      setProjectBound((current) => new Set([...current, ...page.channels.filter((row) => row.route === "project").map((row) => row.channelId)]));
       setLoad({ ...load, rows: [...load.rows, ...page.channels], nextCursor: page.nextCursor });
     } catch (error: unknown) {
       console.warn("[messaging] more Slack channels unavailable", error instanceof Error ? error.name : "UnknownError");
@@ -93,13 +88,14 @@ export function SlackChannelsTable({ client, teamId }: { client: MessagingClient
     setLoad((current) => current.state === "ready" ? { ...current, rows: current.rows.map((row) => row.channelId === channelId ? { ...row, ...patch } : row) } : current);
 
   const changeRoute = async (row: SlackChannelRouteRow, route: "org_agent" | "disabled" | "unbound", baseRevision = row.revision) => {
-    patchRow(row.channelId, { route });
+    const projectBound = row.projectBound || row.route === "project";
+    patchRow(row.channelId, { projectBound, route: route === "unbound" && projectBound ? "project" : route });
     setFailed(false);
     try {
       const result = await client.slack.channels.setRoute(teamId, row.channelId, { route, baseRevision });
       if (result === "conflict") { setConflict({ channelId: row.channelId, route }); return; }
       setConflict(null);
-      patchRow(row.channelId, { revision: baseRevision + 1, ...(route === "unbound" && projectBound.has(row.channelId) ? { route: "project" as const } : {}) });
+      patchRow(row.channelId, { revision: baseRevision + 1 });
     } catch (error: unknown) {
       console.warn("[messaging] Slack channel route save failed", error instanceof Error ? error.name : "UnknownError");
       setFailed(true);
@@ -156,7 +152,7 @@ export function SlackChannelsTable({ client, teamId }: { client: MessagingClient
   return (
     <section aria-label="Slack channels">
       <p style={{ fontSize: 12, color: "var(--matrix-muted-fg, var(--muted-foreground))", margin: "0 0 12px" }}>
-        Binding a channel to a project runs it on that project's computer. Unbound channels use the org agent computer with only the tools granted here.
+        Project channels run on their project’s computer. Unbound channels are unavailable until the org agent computer is enabled.
       </p>
       {conflict ? (
         <div role="alert" style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}>
@@ -173,7 +169,7 @@ export function SlackChannelsTable({ client, teamId }: { client: MessagingClient
           {load.rows.map((row) => (
             <tr key={row.channelId} style={{ borderTop: "1px solid var(--matrix-border, var(--border))" }}>
               <td style={{ ...cell, fontWeight: 500 }}>{`# ${row.name ?? row.channelId}`}</td>
-              <td style={cell}><RouteCell row={row} canEdit={load.canEdit} bound={projectBound.has(row.channelId)} onChange={(route) => void changeRoute(row, route)} /></td>
+              <td style={cell}><RouteCell row={row} canEdit={load.canEdit} onChange={(route) => void changeRoute(row, route)} /></td>
               <td style={cell}><GrantsCell row={row} canEdit={load.canEdit} onAdd={(id) => void grant(row, id, true)} onRemove={(id) => void grant(row, id, false)} /></td>
               <td style={cell}>{row.route === "disabled" ? "—" : row.whoCanAsk === "group" ? "One group" : "Channel members"}</td>
             </tr>

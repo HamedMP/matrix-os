@@ -154,7 +154,7 @@ export class SlackRepository {
   }
   async getLink(appId: string, teamId: string, slackUserId: string): Promise<SlackEmployeeLink | null> {
     const row = await this.db.selectFrom("slack_employee_links").selectAll().where("app_id", "=", appId).where("team_id", "=", teamId).where("slack_user_id", "=", slackUserId).executeTakeFirst();
-    return row ? { appId, teamId, slackUserId, actorId: row.actor_id, organizationId: row.organization_id } : null;
+    return row ? { appId, teamId, slackUserId, actorId: row.actor_id, organizationId: row.organization_id, generation: row.generation } : null;
   }
   async removeLink(appId: string, teamId: string, actorId: string): Promise<void> {
     await this.db.deleteFrom("slack_employee_links").where("app_id", "=", appId).where("team_id", "=", teamId).where("actor_id", "=", actorId).execute();
@@ -188,7 +188,8 @@ export class SlackRepository {
       const now = this.now();
       const leaseToken = randomUUID();
       await trx.insertInto("slack_event_receipts").values({ app_id: key.appId, team_id: key.teamId, event_id: key.eventId,
-        digest, destination_owner_id: null, destination_runtime_id: null, actor_id: null, slack_user_id: null, organization_id: null, channel_id: null, thread_ts: null, event_ts: null, scope_id: null, installation_generation: null, state: "pending", lease_token: leaseToken, lease_until: now, expires_at: new Date(now.getTime() + RECEIPT_RETENTION_MS) })
+        digest, destination_owner_id: null, destination_runtime_id: null, actor_id: null, slack_user_id: null, organization_id: null, channel_id: null, thread_ts: null, event_ts: null, scope_id: null, installation_generation: null,
+        link_generation: null, dispatch_started: false, state: "pending", lease_token: leaseToken, lease_until: now, expires_at: new Date(now.getTime() + RECEIPT_RETENTION_MS) })
         .onConflict((oc) => oc.columns(["app_id", "team_id", "event_id"]).doNothing()).execute();
       const row = await trx.selectFrom("slack_event_receipts").selectAll().where("app_id", "=", key.appId).where("team_id", "=", key.teamId)
         .where("event_id", "=", key.eventId).forUpdate().executeTakeFirstOrThrow();
@@ -202,8 +203,10 @@ export class SlackRepository {
   }
   /** True only when this lease still owned the receipt and settled it. */
   async settleEvent(key: SlackReceiptKey, leaseToken: string, completed: boolean): Promise<boolean> {
-    const settled = await this.db.updateTable("slack_event_receipts").set({ state: completed ? "completed" : "pending", lease_until: this.now() })
+    const now = this.now();
+    const settled = await this.db.updateTable("slack_event_receipts").set({ state: completed ? "completed" : "pending", lease_until: now })
       .where("app_id", "=", key.appId).where("team_id", "=", key.teamId).where("event_id", "=", key.eventId).where("lease_token", "=", leaseToken)
+      .where("state", "=", "pending").where("lease_until", ">", now)
       .returning("event_id").executeTakeFirst();
     return Boolean(settled);
   }
@@ -211,9 +214,37 @@ export class SlackRepository {
     const row = await this.db.updateTable("slack_event_receipts").set({ destination_owner_id: destination.ownerId, destination_runtime_id: destination.runtimeId ?? null,
       actor_id: destination.actorId, slack_user_id: destination.slackUserId, organization_id: destination.organizationId,
       channel_id: destination.channelId, thread_ts: destination.threadTs, event_ts: destination.eventTs ?? null, scope_id: destination.scopeId,
-      installation_generation: destination.installationGeneration }).where("app_id", "=", key.appId).where("team_id", "=", key.teamId)
+      installation_generation: destination.installationGeneration, link_generation: destination.linkGeneration ?? null }).where("app_id", "=", key.appId).where("team_id", "=", key.teamId)
       .where("event_id", "=", key.eventId).where("lease_token", "=", leaseToken).where("state", "=", "pending").where("destination_owner_id", "is", null).returning("event_id").executeTakeFirst();
     if (!row) throw new SlackRepositoryError("conflict");
+  }
+  /** Fence the prepared transport and record that the home call may reach its destination. */
+  async beginDispatch(input: { destination: SlackReplyDestination; leaseToken: string; linkGeneration: string; checkChannelRoute: boolean }): Promise<boolean> {
+    const { destination: d, leaseToken, linkGeneration, checkChannelRoute } = input;
+    const at = this.now();
+    const channelEnabled = checkChannelRoute ? sql`AND NOT EXISTS (
+      SELECT 1 FROM slack_channel_routes c WHERE c.app_id = r.app_id AND c.team_id = r.team_id
+        AND c.channel_id = r.channel_id AND c.route IN ('disabled', 'org_agent')
+    )` : sql``;
+    const written = await sql<{ event_id: string }>`UPDATE slack_event_receipts AS r
+      SET dispatch_started = TRUE, link_generation = ${linkGeneration}::uuid
+      FROM slack_employee_links l, slack_installations i
+      WHERE r.app_id = ${d.appId} AND r.team_id = ${d.teamId} AND r.event_id = ${d.eventId}
+        AND r.state = 'pending' AND r.lease_token = ${leaseToken}::uuid AND r.lease_until > ${at} AND r.expires_at > ${at}
+        AND r.destination_owner_id = ${d.ownerId} AND r.destination_runtime_id = ${d.runtimeId ?? null}
+        AND r.actor_id = ${d.actorId} AND r.slack_user_id = ${d.slackUserId} AND r.organization_id = ${d.organizationId}
+        AND r.channel_id = ${d.channelId} AND r.scope_id IS NOT DISTINCT FROM ${d.scopeId}::uuid
+        AND (r.link_generation IS NULL OR r.link_generation = ${linkGeneration}::uuid)
+        AND l.app_id = r.app_id AND l.team_id = r.team_id AND l.slack_user_id = r.slack_user_id
+        AND l.actor_id = r.actor_id AND l.organization_id = r.organization_id AND l.generation = ${linkGeneration}::uuid
+        AND i.app_id = r.app_id AND i.team_id = r.team_id AND i.organization_id = r.organization_id
+        AND i.state = 'active' AND i.generation = r.installation_generation AND i.generation = ${d.installationGeneration}
+        AND (r.scope_id IS NULL OR EXISTS (SELECT 1 FROM slack_channel_bindings b
+          WHERE b.app_id = r.app_id AND b.team_id = r.team_id AND b.channel_id = r.channel_id
+            AND b.organization_id = r.organization_id AND b.scope_id = r.scope_id AND b.approved_output))
+        ${channelEnabled}
+      RETURNING r.event_id`.execute(this.db);
+    return written.rows.length === 1;
   }
   async getReplyDestination(key: SlackReceiptKey): Promise<SlackReplyDestination | null> {
     return this.getEventDestination(key, false);
@@ -230,7 +261,8 @@ export class SlackRepository {
     const row = await query.executeTakeFirst();
     if (!row?.destination_owner_id || !row.actor_id || !row.slack_user_id || !row.organization_id || !row.channel_id || !row.thread_ts || !row.installation_generation) return null;
     return { ...key, ...(row.destination_runtime_id ? {runtimeId:row.destination_runtime_id}:{}), ownerId: row.destination_owner_id, actorId: row.actor_id, slackUserId: row.slack_user_id, organizationId: row.organization_id,
-      channelId: row.channel_id, threadTs: row.thread_ts, ...(row.event_ts ? { eventTs: row.event_ts } : {}), scopeId: row.scope_id, installationGeneration: row.installation_generation };
+      channelId: row.channel_id, threadTs: row.thread_ts, ...(row.event_ts ? { eventTs: row.event_ts } : {}), scopeId: row.scope_id, installationGeneration: row.installation_generation,
+      ...(row.link_generation ? { linkGeneration: row.link_generation } : {}) };
   }
   async claimReply(key: SlackReceiptKey, digest: string): Promise<"claimed" | "sent" | "conflict" | "unknown"> {
     return this.db.transaction().execute(async (trx) => {

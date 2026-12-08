@@ -28,6 +28,13 @@ const lockPolicyForAdmission = (db: Kysely<SlackSpendDatabase>, orgId: string) =
 const lockRequester = (db: Kysely<SlackSpendDatabase>, orgId: string, actorId: string) =>
   sql`SELECT pg_advisory_xact_lock(hashtext('slack-spend-requester'), hashtext(${JSON.stringify([orgId, actorId])}))`.execute(db);
 
+async function lockReceipt(db: Kysely<SlackSpendDatabase>, key: Key, leaseToken: string) {
+  const found = await sql<{ dispatch_started: boolean }>`SELECT dispatch_started FROM slack_event_receipts
+    WHERE app_id = ${key.appId} AND team_id = ${key.teamId} AND event_id = ${key.eventId}
+      AND state = 'pending' AND lease_token = ${leaseToken}::uuid FOR UPDATE`.execute(db);
+  return found.rows[0];
+}
+
 /**
  * R-S11: every routed request is attributed to its requester. Admission reserves a per-request ceiling in
  * one conditional UPDATE (admitted only when spend + reserved + ceiling fits the cap read in the same
@@ -77,11 +84,12 @@ export class SlackSpendRepository {
   }
 
   async reserve(key: Key & { orgId: string; actorId: string }): Promise<ReserveOutcome>;
-  async reserve(key: Key & { orgId: string; actorId: string }, options: { onlyWithSavedControls: boolean }): Promise<ReserveOutcome | { status: "not_configured" }>;
-  async reserve(key: Key & { orgId: string; actorId: string }, options?: { onlyWithSavedControls: boolean }): Promise<ReserveOutcome | { status: "not_configured" }> {
+  async reserve(key: Key & { orgId: string; actorId: string }, options: { onlyWithSavedControls: boolean; leaseToken?: string }): Promise<ReserveOutcome | { status: "not_configured" }>;
+  async reserve(key: Key & { orgId: string; actorId: string }, options?: { onlyWithSavedControls: boolean; leaseToken?: string }): Promise<ReserveOutcome | { status: "not_configured" }> {
     const at = this.now();
     const month = spendMonth(at);
     return this.db.transaction().execute(async (trx) => {
+      if (options?.leaseToken && !await lockReceipt(trx, key, options.leaseToken)) throw new Error("Slack receipt lease unavailable");
       // Protect missing policy and cap rows too. Different actors share the org policy lock.
       await lockPolicyForAdmission(trx, key.orgId);
       await lockRequester(trx, key.orgId, key.actorId);
@@ -106,6 +114,22 @@ export class SlackSpendRepository {
       await trx.insertInto("slack_spend_events").values({ app_id: key.appId, team_id: key.teamId, event_id: key.eventId, org_id: key.orgId, actor_id: key.actorId, month,
         reserved_microusd: admitted ? ceiling : 0, microusd: null, state: admitted ? "reserved" : "refused", created_at: at, settled_at: null }).execute();
       return { status: admitted ? "reserved" : "at_cap", capMicrousd: cap };
+    });
+  }
+
+  /** Refund only under the current receipt claim, before any home call could have reached its destination. */
+  async releaseUnadmitted(key: Key, leaseToken: string): Promise<void> {
+    await this.db.transaction().execute(async (trx) => {
+      const receipt = await lockReceipt(trx, key, leaseToken);
+      if (!receipt || receipt.dispatch_started) return;
+      const event = await trx.deleteFrom("slack_spend_events")
+        .where("app_id", "=", key.appId).where("team_id", "=", key.teamId).where("event_id", "=", key.eventId)
+        .where("state", "=", "reserved").returningAll().executeTakeFirst();
+      if (!event) return;
+      // Remove the per-event reservation so a held message can reserve again on a later admissible replay.
+      await trx.updateTable("slack_requester_spend").set({ requests: sql<number>`requests - 1`,
+        reserved_microusd: sql<number>`reserved_microusd - ${n(event.reserved_microusd)}`, revision: sql<number>`revision + 1` })
+        .where("org_id", "=", event.org_id).where("actor_id", "=", event.actor_id).where("month", "=", event.month).execute();
     });
   }
 

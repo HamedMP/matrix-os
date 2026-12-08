@@ -45,6 +45,15 @@ describe("SlackChannelsTable (42.3)", () => {
     expect(screen.queryByRole("option", { name: /Org agent computer/ })).toBeNull();
   });
 
+  it("offers the existing project computer when re-enabling a paused channel after reload", async () => {
+    const t = transport(() => page({ channels: [{ ...rows[2], projectBound: true }] }));
+    render(<SlackChannelsTable client={createMessagingClient(t)} teamId="T123" />);
+    await flush();
+    await choose("Runs on for #general", "Project computer");
+    expect(t.put).toHaveBeenCalledWith("/api/slack/workspaces/T123/channels/C300/route", { route: "unbound", baseRevision: 1, whoCanAsk: "members" });
+    expect(screen.getByRole("combobox", { name: "Runs on for #general" }).textContent).toBe("Project computer");
+  });
+
   it("changes a route at once and offers keep mine / use theirs on a conflict", async () => {
     const t = transport(() => page(), () => { throw new MessagingRequestError(409); });
     render(<SlackChannelsTable client={createMessagingClient(t)} teamId="T123" />);
