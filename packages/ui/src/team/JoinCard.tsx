@@ -112,7 +112,47 @@ function SignedOut({ view, onSignUp, onSignIn }: { view: Extract<JoinView, { kin
   );
 }
 
+/** Frame 23.2 Join a customer org as FDE (3123:69809): what an FDE can and cannot do. */
+function FdeScope({ organizationName }: { organizationName: string }) {
+  const list = { margin: 0, paddingLeft: 18, display: "grid", gap: 4, fontSize: 13 } as const;
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginTop: 16 }}>
+      <div>
+        <div style={{ fontSize: 13, fontWeight: 500, marginBottom: 6 }}>As FDE you can</div>
+        <ul style={list}>
+          <li>Provision and manage {organizationName}'s computers</li>
+          <li>Install apps, agents, skills and integrations</li>
+          <li>See fleet health, rollouts and usage</li>
+        </ul>
+      </div>
+      <div>
+        <div style={{ fontSize: 13, fontWeight: 500, marginBottom: 6 }}>You cannot</div>
+        <ul style={list}>
+          <li>Read members' private chats or files</li>
+          <li>Change {organizationName}'s billing without an admin</li>
+          <li>Stay after handover unless they keep you</li>
+        </ul>
+      </div>
+    </div>
+  );
+}
+
 function ConfirmJoin({ view, busy, onAccept, onDecline, onSwitchAccount }: { view: Extract<JoinView, { kind: "confirm" }>; busy?: boolean; onAccept(): void; onDecline(): void; onSwitchAccount?(): void }) {
+  if (view.landing.kind === "fde") {
+    const org = view.landing.organizationName;
+    return (
+      <Shell>
+        <h1 style={{ fontSize: 18, margin: "0 0 6px" }}>{org} invited you as a forward-deployed engineer</h1>
+        <p style={muted}>{view.landing.inviterName ? `Invited by ${view.landing.inviterName}.` : ""} You'll appear as "{view.account.name} (FDE)" in their member list.</p>
+        <FdeScope organizationName={org} />
+        <p style={{ ...muted, marginTop: 14 }}>You stay signed in to your main account. {org} appears in your org switcher.</p>
+        <div style={{ display: "flex", gap: 8, marginTop: 16, justifyContent: "flex-end" }}>
+          <Button variant="ghost" onClick={onDecline}>Decline</Button>
+          <Button onClick={onAccept} disabled={busy}>Join as FDE</Button>
+        </div>
+      </Shell>
+    );
+  }
   const approval = view.landing.requiresApproval ? " An admin approves link joins." : "";
   const email = view.account.email ? `${view.account.email} · ` : "";
   return (

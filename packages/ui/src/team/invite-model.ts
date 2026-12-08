@@ -136,6 +136,7 @@ export interface InviteDraft {
   emails: string[];
   role: OrganizationManagementRole;
   groupIds: string[];
+  kind?: "email" | "fde";
 }
 
 export type InviteDraftError = "no_emails" | "too_many" | "invalid";
@@ -155,7 +156,7 @@ export function optimisticInvites(draft: InviteDraft, now: number, tempId: (inde
   return draft.emails.map((email, index) => ({
     flag: "sending",
     invite: {
-      kind: "email",
+      kind: draft.kind === "fde" ? "fde" : "email",
       inviteId: tempId(index),
       emailAddress: email,
       role: draft.role,

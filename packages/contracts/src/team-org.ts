@@ -31,6 +31,8 @@ export const TeamMemberSchema = z.object({
   emailAddress: z.email().max(320).optional(),
   role: OrganizationManagementRoleSchema,
   joinedAt: z.iso.datetime(),
+  /** Set for a forward-deployed engineer: shown as "Name (FDE, <home org>)" (spec 2789 R-41). */
+  fde: z.object({ homeOrganizationName: z.string().min(1).max(200).optional() }).strict().optional(),
 }).strict();
 
 export const TeamOrganizationSummarySchema = z.object({
@@ -137,6 +139,8 @@ export const CreateEmailInvitesInputSchema = z.object({
     .refine((emails) => new Set(emails.map((email) => email.trim().toLowerCase())).size === emails.length, "Duplicate email"),
   role: OrganizationManagementRoleSchema,
   groupIds: z.array(TeamGroupIdSchema).max(TEAM_INVITE_GROUPS_MAX).default([]),
+  /** "fde" invites a forward-deployed engineer (D1, behind fde_fleets); always joins as org:member. */
+  kind: z.enum(["email", "fde"]).default("email"),
 }).strict();
 
 export const CreateEmailInvitesResultSchema = z.object({
@@ -316,3 +320,38 @@ export const AccessDecisionInputSchema = z.discriminatedUnion("decision", [
 export type AppViewer = z.infer<typeof AppViewerSchema>;
 export type AccessRequest = z.infer<typeof AccessRequestSchema>;
 export type AccessDecisionInput = z.infer<typeof AccessDecisionInputSchema>;
+
+// ---------------------------------------------------------------------------
+// Settings › Shared links — layer C1 (spec 2789 R-27, frame 18.14)
+// ---------------------------------------------------------------------------
+
+export const ShareLinkKindSchema = z.enum(["preview", "chat", "terminal", "artifact", "rabbit_template", "app_public", "run_page", "invite_link"]);
+
+/** One link the user created, as its owning workstream's `ShareLinkSource` reports it. */
+export const ShareLinkSchema = z.object({
+  kind: ShareLinkKindSchema,
+  id: z.string().min(1).max(128).regex(/^[A-Za-z0-9_:.-]+$/),
+  title: z.string().min(1).max(200),
+  subtitle: z.string().max(200).optional(),
+  access: z.string().min(1).max(120),
+  expiresAt: z.iso.datetime().nullable(),
+  views: z.number().int().nonnegative().nullable(),
+}).strict();
+
+export const ShareLinkExpirySchema = z.enum(["1h", "24h", "7d", "30d", "never"]);
+
+export const ShareLinkDefaultsSchema = z.object({
+  expiry: ShareLinkExpirySchema,
+  requireSignIn: z.boolean(),
+  revision: z.number().int().nonnegative(),
+}).strict();
+
+export const UpdateShareLinkDefaultsInputSchema = z.object({
+  expiry: ShareLinkExpirySchema,
+  requireSignIn: z.boolean(),
+  revision: z.number().int().nonnegative(),
+}).strict();
+
+export type ShareLink = z.infer<typeof ShareLinkSchema>;
+export type ShareLinkKind = z.infer<typeof ShareLinkKindSchema>;
+export type ShareLinkDefaults = z.infer<typeof ShareLinkDefaultsSchema>;

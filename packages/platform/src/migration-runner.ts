@@ -5,6 +5,7 @@ export async function runPlatformMigration<Database>(
   db: Kysely<Database>,
   migrateSchema: (transaction: Transaction<Database>) => Promise<void>,
   options: { scope?: 'core' | 'owned-machines' | 'slack' | 'whatsapp' | 'messaging-v2' | 'organizations' | 'funded-probe-cache' | 'funded-pricing-review' | 'funded-conservative-fence' | 'billing-google-purchases' | 'sites' | 'sites-social' | 'preview-pairs' | 'mcp-usage' | 'org-mcp' | 'core-repo' | 'team-org' | 'discovery-public'; revision?: { generation: number; fingerprint: string }; deadlockAttempts?: number } = {},
+  options: { scope?: 'core' | 'owned-machines' | 'slack' | 'whatsapp' | 'organizations' | 'funded-probe-cache' | 'funded-pricing-review' | 'funded-conservative-fence' | 'billing-google-purchases' | 'sites' | 'sites-social' | 'preview-pairs' | 'mcp-usage' | 'org-mcp' | 'core-repo' | 'team-org' | 'fde-fleet'; revision?: { generation: number; fingerprint: string }; deadlockAttempts?: number } = {},
 ): Promise<void> {
   const scope = options.scope ?? 'core';
   const maxAttempts = options.deadlockAttempts ?? 3;

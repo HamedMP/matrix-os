@@ -9,7 +9,10 @@
  */
 import type { ComponentType } from "react";
 import { STUDIO_LOCAL_COMPUTER_ID } from "@matrix-os/contracts/studio";
-import { UserPlus, Users } from "lucide-react";
+import { Link2, UserPlus, Users } from "lucide-react";
+import { registerShareLinkSource } from "../share/share-link-sources.js";
+import { createInviteLinkShareSource } from "./invite-link-source.js";
+import { SharedLinksSettings } from "./SharedLinksSettings.js";
 import { registerRailItem, registerSidebarPane, registerStudioCommand, registerTabSurface, type TabSurfaceProps } from "../studio/registry/registries.js";
 import type { StudioHost } from "../studio/registry/studio-host.js";
 import type { TeamClient } from "./team-client.js";
@@ -19,6 +22,24 @@ import type { OrgMembershipEventSource } from "./useTeamRoster.js";
 
 export const TEAM_STUDIO_FLAG = "studio_v2_team_org";
 export const TEAM_TAB_PATH = "__team__";
+export const SHARED_LINKS_TAB_PATH = "__shared-links__";
+
+/**
+ * Settings › Shared links (18.14) as a WS-15 settings page.
+ * swarm-stub: registerSettingsPage from WS-15 (`packages/ui/src/settings/registry.ts`); the
+ * integrator registers this descriptor; until then Shared links opens as a Studio tab.
+ */
+export function sharedLinksSettingsPage(client: TeamClient) {
+  return {
+    id: "shared-links",
+    group: "workspace" as const,
+    label: "Shared links",
+    icon: Link2,
+    flag: TEAM_STUDIO_FLAG,
+    keywords: ["links", "share", "revoke", "expire"],
+    load: async () => () => <SharedLinksSettings client={client} />,
+  };
+}
 
 export interface ActiveOrganization {
   organizationId: string;
@@ -84,7 +105,12 @@ export function registerTeamStudioWith(host: StudioHost, environment: TeamStudio
     );
   };
 
+  const SharedLinksTab: ComponentType<TabSurfaceProps> = () => <SharedLinksSettings client={environment.client} />;
   const disposers = [
+    registerShareLinkSource(createInviteLinkShareSource({ client: environment.client, getOrganizationId: () => environment.getActiveOrganization()?.organizationId ?? null })),
+    registerTabSurface({ id: "builtin:__shared-links__", kind: "builtin", path: SHARED_LINKS_TAB_PATH, title: "Shared links", icon: Link2, component: SharedLinksTab, flag: TEAM_STUDIO_FLAG }),
+    registerStudioCommand({ id: "sharing.links", title: "Shared links", group: "Team", icon: Link2, keywords: ["share", "links", "revoke"], flag: TEAM_STUDIO_FLAG,
+      run: () => host.openTab({ kind: "builtin", computerId: STUDIO_LOCAL_COMPUTER_ID, path: SHARED_LINKS_TAB_PATH }) }),
     registerRailItem({ id: "team", label: "Team", icon: Users, flag: TEAM_STUDIO_FLAG, onSelect: openTeam }),
     registerSidebarPane({ id: "team", railId: "team", title: "Team", component: SidebarPane, flag: TEAM_STUDIO_FLAG }),
     registerTabSurface({ id: "builtin:__team__", kind: "builtin", path: TEAM_TAB_PATH, title: "Team", icon: Users, component: TeamTab, flag: TEAM_STUDIO_FLAG }),

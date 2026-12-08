@@ -1,7 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import type { TeamMember } from "@matrix-os/contracts";
 import { Button } from "../Button.js";
-import { memberInitials, roleLabel, type TeamPageView } from "./team-roster-model.js";
+import { memberDisplayName, memberInitials, roleLabel, type TeamPageView } from "./team-roster-model.js";
 
 /** Frame 15.1 (3081:30306) people column and L6.2 (3185:127144) empty state. */
 
@@ -68,7 +68,7 @@ function MemberCard({ member, onMessage }: { member: TeamMember; onMessage?: (me
       <span aria-hidden style={avatar}>{memberInitials(member.displayName)}</span>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
-          <span style={{ fontSize: 14, fontWeight: 500 }}>{member.displayName}</span>
+          <span style={{ fontSize: 14, fontWeight: 500 }}>{memberDisplayName(member)}</span>
           <span style={muted}>{roleLabel(member.role)}</span>
         </div>
         {member.emailAddress ? <div style={{ ...muted, marginTop: 4, overflow: "hidden", textOverflow: "ellipsis" }}>{member.emailAddress}</div> : null}

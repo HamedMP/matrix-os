@@ -28,12 +28,13 @@ export function DesktopTeamPanel({ organizationId, organizationName }: { organiz
   const umbrella = useFeatureFlag(flags, "studio-v2");
   const teamOrg = useFeatureFlag(flags, "studio-v2-team-org");
   const inviteLinks = useFeatureFlag(flags, "team-invite-links");
+  const fdeFleets = useFeatureFlag(flags, "fde-fleets");
   const events = useMemo(() => focusMembershipEvents(organizationId), [organizationId]);
   const client = useMemo(() => (platformHost ? createTeamClient(createFetchTeamTransport({ baseUrl: platformHost })) : null), [platformHost]);
   if (!client || umbrella !== true || teamOrg !== true) return null;
   return (
     <div className="mb-6">
-      <TeamSettingsPanel client={client} organizationId={organizationId} organizationName={organizationName} events={events} linksEnabled={inviteLinks === true} onCopy={copyText} />
+      <TeamSettingsPanel client={client} organizationId={organizationId} organizationName={organizationName} events={events} linksEnabled={inviteLinks === true} fdeEnabled={fdeFleets === true} onCopy={copyText} />
     </div>
   );
 }

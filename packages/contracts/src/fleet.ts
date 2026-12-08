@@ -1,0 +1,134 @@
+/**
+ * FDE customer fleets (spec 2789 R-40..R-47, WS-11 Stack D). Layer D1: the
+ * engagement between a forward-deployed engineer and a customer org, the
+ * permission table, and the switcher's customer list.
+ */
+import { z } from "zod/v4";
+import { CollaborationOrganizationIdSchema } from "#collaboration-identity";
+
+export const FdeEngagementStateSchema = z.enum(["invited", "active", "readonly", "ended"]);
+
+export const FdeEngagementSchema = z.object({
+  organizationId: CollaborationOrganizationIdSchema,
+  organizationName: z.string().min(1).max(200),
+  state: FdeEngagementStateSchema,
+  /** The FDE's own organization ("finna.ai"), shown as "Name (FDE, finna.ai)". */
+  homeOrganizationName: z.string().min(1).max(200).optional(),
+  computerCount: z.number().int().nonnegative(),
+}).strict();
+
+export const FdeCustomerListSchema = z.object({ customers: z.array(FdeEngagementSchema).max(100) }).strict();
+
+/** What an FDE may do in a customer org (spec 2789 R-41, §9 "FDE limits"). */
+export const FleetPermissionSchema = z.enum([
+  "fleet.read",
+  "fleet.provision",
+  "fleet.rollout",
+  "apps.install",
+  "member.chats.read",
+  "member.files.read",
+  "member.brain.read",
+  "billing.payer.decide",
+  "billing.payer.request",
+]);
+
+export type FdeEngagement = z.infer<typeof FdeEngagementSchema>;
+export type FdeEngagementState = z.infer<typeof FdeEngagementStateSchema>;
+export type FleetPermission = z.infer<typeof FleetPermissionSchema>;
+
+// ---------------------------------------------------------------------------
+// D2 templates, D3 quote and batch (spec 2789 R-42..R-44; frames 23.3, 23.4)
+// ---------------------------------------------------------------------------
+
+export const FLEET_MIN_COMPUTERS = 3;
+export const FLEET_MAX_COMPUTERS = 100;
+export const FLEET_QUOTE_TTL_MS = 10 * 60_000;
+export const FLEET_TEMPLATE_BODY_MAX_BYTES = 64 * 1024;
+
+const Slug = z.string().min(1).max(64).regex(/^[a-z0-9][a-z0-9-]*$/);
+
+export const FleetTemplateBodySchema = z.object({
+  apps: z.array(Slug).max(50),
+  agents: z.array(z.enum(["claude", "codex", "opencode", "pi", "antigravity", "hermes"])).max(10),
+  skills: z.array(Slug).max(50),
+  integrations: z.array(Slug).max(30),
+  policies: z.object({
+    askBeforeCommands: z.boolean(),
+    noExternalSharing: z.boolean(),
+    /** Monthly AI budget per person in whole USD. */
+    aiBudgetPerPersonUsd: z.number().int().min(0).max(10_000),
+  }).strict(),
+}).strict();
+
+export const FleetTemplateSchema = z.object({
+  templateId: z.uuid(),
+  ownerOrganizationId: CollaborationOrganizationIdSchema,
+  name: z.string().trim().min(1).max(80),
+  body: FleetTemplateBodySchema,
+  revision: z.number().int().positive(),
+}).strict();
+
+export const FleetTemplateListSchema = z.object({ templates: z.array(FleetTemplateSchema).max(100) }).strict();
+export const CreateFleetTemplateInputSchema = z.object({ name: z.string().trim().min(1).max(80), body: FleetTemplateBodySchema }).strict();
+export const UpdateFleetTemplateInputSchema = CreateFleetTemplateInputSchema.extend({ revision: z.number().int().positive() }).strict();
+
+export const FleetPlanSchema = z.enum(["matrix_starter", "matrix_builder", "matrix_max"]);
+export const FleetRegionSchema = z.enum(["region_fsn1", "region_nbg1", "region_hel1", "region_ash", "region_hil"]);
+
+export const FleetAssigneeSchema = z.union([
+  z.object({ actorId: z.string().regex(/^user_[A-Za-z0-9_-]{1,123}$/) }).strict(),
+  z.object({ email: z.email().max(320) }).strict(),
+]);
+
+export const FleetQuoteInputSchema = z.object({
+  templateId: z.uuid(),
+  count: z.number().int().min(FLEET_MIN_COMPUTERS).max(FLEET_MAX_COMPUTERS),
+  region: FleetRegionSchema,
+  plan: FleetPlanSchema,
+  assignees: z.array(FleetAssigneeSchema).max(FLEET_MAX_COMPUTERS).default([]),
+}).strict();
+
+export const FleetQuoteSchema = z.object({
+  quoteId: z.uuid(),
+  digest: z.string().regex(/^[0-9a-f]{64}$/),
+  expiresAt: z.iso.datetime(),
+  count: z.number().int().min(FLEET_MIN_COMPUTERS).max(FLEET_MAX_COMPUTERS),
+  plan: FleetPlanSchema,
+  planLabel: z.string().min(1).max(80),
+  region: FleetRegionSchema,
+  regionLabel: z.string().min(1).max(80),
+  lines: z.object({
+    computeMonthlyUsd: z.number().nonnegative(),
+    aiEstimateMonthlyUsd: z.number().nonnegative(),
+    setupUsd: z.number().nonnegative(),
+    totalMonthlyUsd: z.number().nonnegative(),
+  }).strict(),
+  /** Who pays until a payer change is approved (D5): the customer org by default. */
+  payerLabel: z.string().min(1).max(200),
+  etaMinutes: z.number().int().positive(),
+}).strict();
+
+export const CreateFleetBatchInputSchema = z.object({
+  quoteId: z.uuid(),
+  digest: z.string().regex(/^[0-9a-f]{64}$/),
+  idempotencyKey: z.uuid(),
+}).strict();
+
+export const FleetBatchStateSchema = z.enum(["queued", "running", "completed", "partial", "failed"]);
+
+export const FleetBatchSchema = z.object({
+  batchId: z.uuid(),
+  state: FleetBatchStateSchema,
+  total: z.number().int().positive(),
+  created: z.number().int().nonnegative(),
+  failed: z.number().int().nonnegative(),
+  createdAt: z.iso.datetime(),
+  /** False until a provisioning worker is wired on this platform; the batch then waits, honestly. */
+  provisioningAvailable: z.boolean(),
+}).strict();
+
+export type FleetTemplateBody = z.infer<typeof FleetTemplateBodySchema>;
+export type FleetTemplate = z.infer<typeof FleetTemplateSchema>;
+export type FleetQuoteInput = z.infer<typeof FleetQuoteInputSchema>;
+export type FleetQuote = z.infer<typeof FleetQuoteSchema>;
+export type FleetBatch = z.infer<typeof FleetBatchSchema>;

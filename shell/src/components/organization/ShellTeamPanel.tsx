@@ -33,12 +33,13 @@ export function ShellTeamPanel({ organizationId, organizationName }: { organizat
   const umbrella = useFeatureFlag(flags, "studio-v2");
   const teamOrg = useFeatureFlag(flags, "studio-v2-team-org");
   const inviteLinks = useFeatureFlag(flags, "team-invite-links");
+  const fdeFleets = useFeatureFlag(flags, "fde-fleets");
   const events = useMemo(() => focusMembershipEvents(organizationId), [organizationId]);
   const client = useMemo(() => (origin ? createTeamClient(createFetchTeamTransport({ baseUrl: origin })) : null), [origin]);
   if (!client || umbrella !== true || teamOrg !== true) return null;
   return (
     <div className="mx-auto mt-6 max-w-2xl">
-      <TeamSettingsPanel client={client} organizationId={organizationId} organizationName={organizationName} events={events} linksEnabled={inviteLinks === true} onCopy={copyText} />
+      <TeamSettingsPanel client={client} organizationId={organizationId} organizationName={organizationName} events={events} linksEnabled={inviteLinks === true} fdeEnabled={fdeFleets === true} onCopy={copyText} />
     </div>
   );
 }
