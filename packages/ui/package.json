@@ -71,7 +71,8 @@
     "./discovery.css": "./src/discovery/discovery.css",
     "./studio/model": "./src/studio/model/index.ts",
     "./settings": "./src/settings/index.ts",
-    "./settings.css": "./src/settings/settings.css"
+    "./settings.css": "./src/settings/settings.css",
+    "./files-explorer": "./src/files/index.ts"
   },
   "dependencies": {
     "@matrix-os/client": "workspace:*",
