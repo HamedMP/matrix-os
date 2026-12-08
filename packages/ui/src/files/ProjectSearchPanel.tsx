@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { TEXT_SEARCH_MAX_MATCHES, type FilesTextSearchMatch, type FilesTextSearchResult } from "@matrix-os/contracts";
 import type { FilesComputer } from "./files-provider";
+import { Input } from "../Input";
 
 type SearchState =
   | { status: "idle" }
@@ -76,14 +77,14 @@ export function ProjectSearchPanel({ computer, root, onOpenAt }: {
   return (
     <section aria-label="Search" className="flex h-full min-h-0 flex-col text-[13px]" data-project-search>
       <div className="flex items-center gap-1 border-b p-2" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
-        <input
+        <Input
           type="search"
           aria-label="Search in project"
           placeholder="Search"
           value={input}
           onChange={(event) => setInput(event.target.value)}
-          className="h-7 min-w-0 flex-1 rounded-md px-2 text-[12px] outline-none"
-          style={{ background: "var(--bg-hover, rgba(0,0,0,.05))" }}
+          className="min-w-0 flex-1"
+          style={{ height: 28, padding: "0 8px", fontSize: 12 }}
         />
         <button type="button" aria-label="Match case" aria-pressed={caseSensitive} className={toggle} style={{ background: caseSensitive ? "var(--bg-selected, rgba(0,0,0,.1))" : undefined }} onClick={() => setCaseSensitive((value) => !value)}>Aa</button>
         <button type="button" aria-label="Whole word" aria-pressed={wholeWord} className={toggle} style={{ background: wholeWord ? "var(--bg-selected, rgba(0,0,0,.1))" : undefined }} onClick={() => setWholeWord((value) => !value)}>W</button>

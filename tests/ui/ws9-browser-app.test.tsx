@@ -87,6 +87,24 @@ describe("WS-9 Browser app on the web (streamed only)", () => {
     expect(screen.getAllByRole("tab")).toHaveLength(1);
   });
 
+  it("opens each link another surface asks for once, in a new tab, and tells the host", async () => {
+    const mac: BrowserComputer = { id: "local", name: "This Mac", kind: "this_mac", status: "online", streamed: false };
+    const handled: number[] = [];
+    const pages: string[] = [];
+    const view = (request: { id: number; url: string } | null) => (
+      <BrowserApp platform="electron" computers={[mac]} navigationRequest={request} onNavigationHandled={(requestId) => handled.push(requestId)}
+        renderStreamed={() => null} renderPage={(tab) => { pages.push(tab.url); return <p>page {tab.url}</p>; }} />
+    );
+    const { rerender } = render(view({ id: 1, url: "https://matrix-os.com/help" }));
+    expect(await screen.findByText("page https://matrix-os.com/help")).toBeTruthy();
+    expect(screen.getAllByRole("tab")).toHaveLength(1);
+    rerender(view({ id: 1, url: "https://matrix-os.com/help" }));
+    rerender(view({ id: 2, url: "localhost:5173" }));
+    expect(await screen.findByText("page https://localhost:5173/")).toBeTruthy();
+    expect(screen.getAllByRole("tab")).toHaveLength(2);
+    expect(handled).toEqual([1, 2]);
+  });
+
   it("restores saved tabs and saves changes", async () => {
     const saved: BrowserTabsState[] = [];
     const persisted: BrowserTabsState = { version: 1, tabs: [{ tabId: id(5), computerId: "computer:main", mode: "streamed", url: "https://example.com/", title: "Example" }], activeTabId: id(5), lastComputerId: "computer:main" };
