@@ -1,6 +1,7 @@
 import { defineStudioV2Port, type StudioV2ModuleContext, type StudioV2ModuleHandle } from "../server/studio-v2-startup.js";
 import type { ApprovalDecisionPort } from "./approval-port.js";
 import type { PushApprovalFacts } from "./decorate-push.js";
+import { STUDIO_V2_FEATURE_GATE_PORT } from "./feature-gate.js";
 import { createMobileServices } from "./services.js";
 
 /**
@@ -28,11 +29,14 @@ export async function startMobileStudio(ctx: StudioV2ModuleContext): Promise<Stu
     runtimeSlot: ctx.env.MATRIX_RUNTIME_SLOT,
     ownerIds: ctx.ownerIds,
     approvals,
+    // PostHog flags through WS-2's gate (spec 2773 F1); fail closed until it is provided.
+    flags: () => ctx.ports.get(STUDIO_V2_FEATURE_GATE_PORT),
     resolveApproval: async (attention) => (await approvals()?.approvalForPush?.(attention)) ?? null,
   });
+  // Composer contract: every fallible step first (schema bootstrap), routes mounted last.
+  await services.ready;
   ctx.pushAdapter.setDecorator(services.decorateAttention);
   services.register(ctx.app);
-  await services.ready;
   return {
     close: async () => {
       ctx.pushAdapter.setDecorator(null);

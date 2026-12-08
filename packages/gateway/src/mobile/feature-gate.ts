@@ -1,7 +1,18 @@
-// swarm-stub: featureGate from WS-2 (packages/gateway/src/public-api/feature-gate.ts)
-// Same contract: a flag is on only when it and its parents are on; MATRIX_FLAGS
-// is a comma list with `all` and `-name`; the host kill switch wins; off means
-// 503 `unavailable`, never 404.
+import { defineStudioV2Port } from "../server/studio-v2-startup.js";
+
+// The gateway's PostHog flags come from WS-2's feature gate (spec 2773 F1:
+// host kill switch, MATRIX_FLAGS, then the owner's platform snapshot of the
+// PostHog flags), read through the `public-api.featureGate` port. Until WS-2
+// provides that port, only MATRIX_FLAGS can turn a flag on: fail closed.
+// Same contract either way: a flag is on only when it and its parents are on;
+// the host kill switch wins; off means 503 `unavailable`, never 404.
+
+/** What WS-2 provides on `public-api.featureGate` (its `FeatureGate.isEnabled`). */
+export interface PlatformFlagReader {
+  isEnabled(flag: MobileFlag): Promise<boolean>;
+}
+
+export const STUDIO_V2_FEATURE_GATE_PORT = defineStudioV2Port<PlatformFlagReader>("public-api.featureGate");
 
 const PARENTS: Record<string, string | null> = {
   studio_v2: null,
@@ -32,20 +43,44 @@ function parseMatrixFlags(value: string | undefined): Record<string, boolean> {
 }
 
 export interface MobileFeatureGate {
-  isEnabled(flag: MobileFlag): boolean;
+  isEnabled(flag: MobileFlag): Promise<boolean>;
 }
 
-export function createMobileFeatureGate(env: NodeJS.ProcessEnv = process.env, platformValues: () => Record<string, boolean> = () => ({})): MobileFeatureGate {
+function killed(env: Readonly<Record<string, string | undefined>>, flag: string): boolean {
+  let current: string | null = flag;
+  while (current !== null) {
+    const kill = KILL_ENV[current];
+    if (kill && env[kill] === "off") return true;
+    current = PARENTS[current] ?? null;
+  }
+  return false;
+}
+
+/**
+ * `platform` is read at call time (the port may be provided after this module
+ * starts). With it, the reader decides (it applies MATRIX_FLAGS and parents
+ * itself); without it, MATRIX_FLAGS alone.
+ */
+export function createMobileFeatureGate(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  platform: () => PlatformFlagReader | null = () => null,
+): MobileFeatureGate {
   return {
-    isEnabled(flag) {
+    async isEnabled(flag) {
+      if (killed(env, flag)) return false;
+      const reader = platform();
+      if (reader) {
+        try {
+          return (await reader.isEnabled(flag)) === true;
+        } catch (error: unknown) {
+          console.warn("[mobile] feature flag read failed", error instanceof Error ? error.name : typeof error);
+          return false;
+        }
+      }
       const dev = parseMatrixFlags(env.MATRIX_FLAGS);
-      const platform = platformValues();
       let current: string | null = flag;
       while (current !== null) {
-        const kill = KILL_ENV[current];
-        if (kill && env[kill] === "off") return false;
-        const value = dev[current] ?? platform[current];
-        if (value !== true) return false;
+        if (dev[current] !== true) return false;
         current = PARENTS[current] ?? null;
       }
       return true;
