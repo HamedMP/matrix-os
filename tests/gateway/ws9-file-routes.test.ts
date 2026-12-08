@@ -103,3 +103,23 @@ describe("WS-9 B1 file routes: validation, bounded bodies, paging", () => {
     expect((await app.request("/files/docs/a.txt", { method: "HEAD" })).status).toBe(200);
   });
 });
+
+describe("WS-9 F-17 files.trash.list({ ext })", () => {
+  it("lists only entries with that extension, and refuses a bad extension", async () => {
+    const homePath = mkdtempSync(join(tmpdir(), "ws9-trash-"));
+    const app = new Hono();
+    registerFileRoutes(app, { homePath });
+    writeFileSync(join(homePath, "report.docx"), "d");
+    writeFileSync(join(homePath, "notes.md"), "m");
+    for (const path of ["report.docx", "notes.md"]) {
+      const response = await app.request("/api/files/delete", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path }) });
+      expect(response.status).toBe(200);
+    }
+    const docx = await (await app.request("/api/files/trash?ext=docx")).json() as { entries: Array<{ name: string }> };
+    expect(docx.entries.map((entry) => entry.name)).toEqual(["report.docx"]);
+    const all = await (await app.request("/api/files/trash")).json() as { entries: unknown[] };
+    expect(all.entries).toHaveLength(2);
+    expect((await app.request("/api/files/trash?ext=../x")).status).toBe(400);
+    rmSync(homePath, { recursive: true, force: true });
+  });
+});

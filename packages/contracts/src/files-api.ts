@@ -126,3 +126,8 @@ export const FilesVersionRestoreResponseSchema = z.object({
 
 export type FileVersion = z.infer<typeof FileVersionSchema>;
 export type FileVersionsResponse = z.infer<typeof FileVersionsResponseSchema>;
+
+/** F-17 `files.trash.list({ ext })`: an extension without the dot, e.g. `docx`. */
+export const FilesTrashQuerySchema = z.object({
+  ext: z.string().regex(/^[a-z0-9]{1,16}$/i).optional(),
+}).strict();
