@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { STUDIO_V2_LIFECYCLE_POSTHOG_KEY, lifecycleFlagsOn } from "@matrix-os/ui/billing";
-import { createDesktopFeatureFlagSource } from "../support/desktop-feature-flags";
+import { createDesktopFeatureFlagSource, onDesktopFeatureFlagClientChange } from "../support/desktop-feature-flags";
 
 /**
  * Electron Desktop · the Studio v2 lifecycle switch (repo rule): installed
@@ -19,9 +19,15 @@ function start(): void {
   const source = createDesktopFeatureFlagSource();
   // No PostHog in this build (local dev): the capability alone decides.
   if (!source) { rollout = true; return; }
+  const notify = () => { for (const listener of [...listeners]) listener(); };
+  // A new or cleared PostHog client (another account, sign-out): off until its own flag loads.
+  onDesktopFeatureFlagClientChange(() => {
+    rollout = null;
+    notify();
+  });
   source.subscribe(STUDIO_V2_LIFECYCLE_POSTHOG_KEY, (enabled) => {
     rollout = enabled === true;
-    for (const listener of [...listeners]) listener();
+    notify();
   });
 }
 
