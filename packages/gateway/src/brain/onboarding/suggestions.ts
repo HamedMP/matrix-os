@@ -1,6 +1,9 @@
+import { lstat } from "node:fs/promises";
+import { join } from "node:path";
 import { sql, type Kysely } from "kysely";
 import {
   BRAIN_UNDO_WINDOW_MS, type BrainNotedChip, type BrainOnboardingSummary, type BrainSuggestion, type BrainSuggestionsResponse,
+  BrainSuggestableAppSchema,
 } from "@matrix-os/contracts/brain";
 import type { BrainDatabase } from "../database.js";
 import { BrainError } from "../errors.js";
@@ -53,11 +56,19 @@ function toSuggestion(row: { id: string; payload: unknown; status: string; revis
 
 export class BrainSuggestionService {
   /** `placer` is read at decision time (WS-9 provides it as a Studio v2 port); null leaves apps in the launcher. */
-  constructor(private readonly db: Kysely<BrainDatabase>, private readonly placer: () => BrainAppPlacer | null = () => null, private readonly now: () => Date = () => new Date()) {}
+  constructor(
+    private readonly db: Kysely<BrainDatabase>,
+    private readonly placer: () => BrainAppPlacer | null = () => null,
+    private readonly now: () => Date = () => new Date(),
+    /** Whether the app is in the owner's ~/apps; only installed apps are offered or accepted. */
+    private readonly installed: (app: string) => Promise<boolean> = async () => true,
+  ) {}
 
   /** Creates the session's suggestions once (ON CONFLICT DO NOTHING), then lists them with exact counts. */
   async ensure(ownerId: string, sessionId: string, noted: readonly BrainNotedChip[]): Promise<BrainSuggestionsResponse> {
-    const rows = suggestApps(noted).map((entry) => ({ session_id: sessionId, owner_id: ownerId, kind: "app" as const, key: entry.app, payload: JSON.stringify(entry) }));
+    const offered: Array<{ app: App; why: string }> = [];
+    for (const entry of suggestApps(noted)) if (await this.installed(entry.app)) offered.push(entry);
+    const rows = offered.map((entry) => ({ session_id: sessionId, owner_id: ownerId, kind: "app" as const, key: entry.app, payload: JSON.stringify(entry) }));
     if (rows.length > 0) {
       await this.db.insertInto("brain_suggestions").values(rows).onConflict((oc) => oc.columns(["session_id", "kind", "key"]).doNothing()).execute();
     }
@@ -75,6 +86,11 @@ export class BrainSuggestionService {
   /** Accept, Not now, or Undo the last decision within its window: one revision-checked UPDATE each. */
   async decide(ownerId: string, id: string, decision: "accept" | "not_now" | "undo", baseRevision: number): Promise<BrainSuggestion> {
     const now = this.now();
+    if (decision === "accept") {
+      const target = await this.db.selectFrom("brain_suggestions").select("key").where("id", "=", id).where("owner_id", "=", ownerId).executeTakeFirst();
+      // Never report an app as set up when it is not there to open.
+      if (!target || !(await this.installed(target.key))) throw new BrainError("not_found");
+    }
     const query = this.db.updateTable("brain_suggestions").where("id", "=", id).where("owner_id", "=", ownerId).where("revision", "=", baseRevision);
     const row = decision === "undo"
       ? await query.set({ status: sql`coalesce(previous_status, 'pending')`, previous_status: null, undo_until: null, revision: sql`revision + 1` })
@@ -115,5 +131,18 @@ export class BrainSuggestionService {
   async summary(ownerId: string, sessionId: string, notes: number, noted: number, people: number): Promise<BrainOnboardingSummary> {
     const accepted = (await this.list(ownerId, sessionId)).suggestions.filter((entry) => entry.status === "accepted");
     return { apps: accepted.map((entry) => ({ app: entry.app, title: entry.title, path: `apps/${entry.app}/index.html` })), notes, noted, people };
+  }
+}
+
+/** True when ~/apps/<app>/matrix.json is a real file (never followed through a link). */
+export async function isOwnerAppInstalled(homePath: string, app: string): Promise<boolean> {
+  if (!BrainSuggestableAppSchema.safeParse(app).success) return false;
+  try {
+    const dir = await lstat(join(homePath, "apps", app));
+    if (!dir.isDirectory()) return false;
+    return (await lstat(join(homePath, "apps", app, "matrix.json"))).isFile();
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT" || (error as NodeJS.ErrnoException).code === "ENOTDIR") return false;
+    throw error;
   }
 }

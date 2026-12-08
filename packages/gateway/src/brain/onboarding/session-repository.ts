@@ -1,3 +1,4 @@
+import { noBrainAnalytics, type BrainAnalytics } from "../analytics.js";
 import { sql, type Kysely } from "kysely";
 import {
   BRAIN_ONBOARDING_STAGES, BrainNotedChipSchema, BrainOnboardingTurnSchema,
@@ -35,7 +36,12 @@ function toState(row: Record<string, unknown>): BrainOnboardingState {
  * the write, never inside a transaction.
  */
 export class BrainOnboardingService {
-  constructor(private readonly db: Kysely<BrainDatabase>, private readonly answer: BrainAnswerPort | null, private readonly now: () => Date = () => new Date()) {}
+  constructor(
+    private readonly db: Kysely<BrainDatabase>,
+    private readonly answer: BrainAnswerPort | null,
+    private readonly now: () => Date = () => new Date(),
+    private readonly analytics: BrainAnalytics = noBrainAnalytics,
+  ) {}
 
   async get(ownerId: string): Promise<BrainOnboardingState | null> {
     await this.db.updateTable("brain_onboarding_sessions").set({ status: "expired" })
@@ -112,10 +118,14 @@ export class BrainOnboardingService {
   /** Moves to a stage. Done is final and goes through `complete`. */
   async advance(ownerId: string, sessionId: string, baseRevision: number, stage: BrainOnboardingStage): Promise<BrainOnboardingState> {
     if (stage === "done" || !BRAIN_ONBOARDING_STAGES.includes(stage)) throw new BrainError("invalid");
-    return this.write(ownerId, sessionId, baseRevision, { stage });
+    const session = await this.write(ownerId, sessionId, baseRevision, { stage });
+    this.analytics("brain_onboarding_stage", { stage, noted: session.noted.length });
+    return session;
   }
 
   async complete(ownerId: string, sessionId: string, baseRevision: number): Promise<BrainOnboardingState> {
-    return this.write(ownerId, sessionId, baseRevision, { stage: "done", status: "completed" });
+    const session = await this.write(ownerId, sessionId, baseRevision, { stage: "done", status: "completed" });
+    this.analytics("brain_onboarding_stage", { stage: "done", noted: session.noted.length });
+    return session;
   }
 }

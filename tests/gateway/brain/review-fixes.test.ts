@@ -132,3 +132,75 @@ describe("Greptile #4164 fixes", () => {
     }
   });
 });
+
+describe("Greptile #4165 second review", () => {
+  it("never re-appends a capture that was undone while a replay was in flight", async () => {
+    const h = await createBrainHarness();
+    try {
+      const body = { clientCaptureId: randomUUID(), text: "only once", localDate: "2026-12-08", localTime: "09:00" };
+      const saved = await (await h.request("/captures", { method: "POST", body: json(body) })).json();
+      await h.db.updateTable("brain_captures").set({ status: "pending" }).where("id", "=", saved.id).execute();
+      const [replay, undo] = await Promise.all([
+        h.request("/captures", { method: "POST", body: json(body) }),
+        h.request(`/captures/${saved.id}/undo`, { method: "POST" }),
+      ]);
+      expect(replay.status).toBe(200);
+      expect(undo.status).toBe(200);
+      const content = await readFile(join(h.home, "brain/Daily/2026-12-08.md"), "utf8");
+      const row = await h.db.selectFrom("brain_captures").select("status").where("id", "=", saved.id).executeTakeFirstOrThrow();
+      // Whatever order they ran in, the note agrees with the row: undone means the text is gone.
+      expect(row.status).toBe("undone");
+      expect(content).not.toContain("only once");
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("stops removing missing notes between batches once paused", async () => {
+    const store = await createBrainDb();
+    try {
+      await bootstrapBrainDatabase(store.db);
+      const { VaultIndex } = await import("../../../packages/gateway/src/brain/indexer/vault-index.js");
+      const index = new VaultIndex(store.db, OWNER);
+      for (let i = 0; i < 1_500; i += 1) await index.upsertNote(`Inbox/n${i}.md`, "x", `e${i}`, new Date());
+      // Paused after the first batch began: the first 1,000 are removed, the rest wait for resume.
+      const removed = await index.removeNotes(Array.from({ length: 1_500 }, (_, i) => `Inbox/n${i}.md`), () => true);
+      expect(removed).toBe(1_000);
+    } finally {
+      await store.destroy();
+    }
+  });
+});
+
+describe("Product events (X-5)", () => {
+  it("sends capture, Ask and onboarding events with enums, counts and booleans only", async () => {
+    const events: Array<{ event: string; props: Record<string, string | number | boolean> }> = [];
+    const h = await createBrainHarness({ answer: null, analytics: (event, props) => { events.push({ event, props }); } });
+    try {
+      const body = { clientCaptureId: randomUUID(), text: "secret plans for Mia", localDate: "2026-12-08", localTime: "09:00" };
+      await h.request("/captures", { method: "POST", body: json(body) });
+      await h.request("/captures", { method: "POST", body: json(body) });
+      await h.request("/ask", { method: "POST", body: json({ question: "what are my plans?" }) });
+      const started = (await (await h.request("/onboarding/start", { method: "POST" })).json()).session;
+      await h.request("/onboarding/stage", { method: "POST", body: json({ sessionId: started.id, baseRevision: started.revision, stage: "life" }) });
+      expect(events.map((e) => e.event)).toEqual(["brain_capture_saved", "brain_ask_answered", "brain_onboarding_stage"]);
+      expect(events[0]!.props).toEqual({ channel: "overlay", target: "daily" });
+      expect(events[1]!.props).toMatchObject({ grounded: false });
+      expect(events[2]!.props).toEqual({ stage: "life", noted: 0 });
+      const serialized = JSON.stringify(events);
+      expect(serialized).not.toMatch(/Mia|secret|plans|Daily\/|[0-9a-f]{8}-[0-9a-f]{4}/);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("keeps working when the analytics sink throws", async () => {
+    const h = await createBrainHarness({ analytics: () => { throw new Error("sink down"); } });
+    try {
+      const res = await h.request("/captures", { method: "POST", body: json({ clientCaptureId: randomUUID(), text: "fine", localDate: "2026-12-08" }) });
+      expect(res.status).toBe(200);
+    } finally {
+      await h.close();
+    }
+  });
+});
