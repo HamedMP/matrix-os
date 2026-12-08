@@ -12,6 +12,7 @@ const approval = { approvalId: "apr_1", revision: 3, actionDigest: "d".repeat(64
 // A token is minted only for a device the owner registered for delivery.
 const DEVICE_PUSH = "ExponentPushToken[store]";
 const DEVICE = sha256Hex(DEVICE_PUSH);
+const SECRET = Buffer.alloc(32, 7);
 
 describe("mobile action tokens (spec 2794 §6)", () => {
   let pglite: Awaited<ReturnType<typeof createTestPGlite>>;
@@ -25,12 +26,17 @@ describe("mobile action tokens (spec 2794 §6)", () => {
     await bootstrapMobileDatabase(db);
     clock = 1_000_000;
     await db.insertInto("notification_push_tokens").values({ token: DEVICE_PUSH, owner_id: "user_1", platform: "ios", created_at: new Date(clock), last_seen_at: new Date(clock) }).execute();
+    await registerGrant(DEVICE);
   });
   afterEach(async () => {
     await db.destroy();
   });
 
   const store = () => createActionTokenStore({ db, now: () => clock });
+  const claim = (tokenHash: string, decision: "approve" | "deny") => store().claim(tokenHash, decision, SECRET);
+  const registerGrant = (tokenHash: string) => createDeviceStore({ db, now: () => clock }).upsert({
+    ownerId: "user_1", tokenHash, capabilities: ["actions_v1"], deviceSecret: SECRET, appBuild: "1",
+  });
   const mint = (allowed: ("approve" | "deny")[] = ["approve", "deny"], expiresAt = clock + 60_000) =>
     store().mint({ ownerId: "user_1", deviceTokenHash: DEVICE, approval, allowed, expiresAt });
 
@@ -49,24 +55,24 @@ describe("mobile action tokens (spec 2794 §6)", () => {
 
   it("is single use: claim, consume, then every request reads the stored outcome", async () => {
     const { tokenHash } = await mint();
-    await expect(store().claim(tokenHash, "approve")).resolves.toMatchObject({ kind: "claimed" });
+    await expect(claim(tokenHash, "approve")).resolves.toMatchObject({ kind: "claimed" });
     await expect(store().consume(tokenHash, { result: "applied" })).resolves.toBe(true);
-    await expect(store().claim(tokenHash, "approve")).resolves.toEqual({ kind: "settled", result: { result: "applied" } });
-    await expect(store().claim(tokenHash, "deny")).resolves.toEqual({ kind: "settled", result: { result: "already_decided", decision: "approve" } });
+    await expect(claim(tokenHash, "approve")).resolves.toEqual({ kind: "settled", result: { result: "applied" } });
+    await expect(claim(tokenHash, "deny")).resolves.toEqual({ kind: "settled", result: { result: "already_decided", decision: "approve" } });
     await expect(store().consume(tokenHash, { result: "applied" })).resolves.toBe(false);
   });
 
   it("a claim that lost to another surface keeps reporting what actually won", async () => {
     const { tokenHash } = await mint();
-    await store().claim(tokenHash, "approve");
+    await claim(tokenHash, "approve");
     await store().consume(tokenHash, { result: "already_decided", decision: "deny" });
-    await expect(store().claim(tokenHash, "approve")).resolves.toEqual({ kind: "settled", result: { result: "already_decided", decision: "deny" } });
-    await expect(store().claim(tokenHash, "deny")).resolves.toEqual({ kind: "settled", result: { result: "already_decided", decision: "deny" } });
+    await expect(claim(tokenHash, "approve")).resolves.toEqual({ kind: "settled", result: { result: "already_decided", decision: "deny" } });
+    await expect(claim(tokenHash, "deny")).resolves.toEqual({ kind: "settled", result: { result: "already_decided", decision: "deny" } });
   });
 
   it("lets only one of Approve and Deny win on one token", async () => {
     const { tokenHash } = await mint();
-    const [a, b] = await Promise.all([store().claim(tokenHash, "approve"), store().claim(tokenHash, "deny")]);
+    const [a, b] = await Promise.all([claim(tokenHash, "approve"), claim(tokenHash, "deny")]);
     const kinds = [a.kind, b.kind].sort();
     expect(kinds).toEqual(["claimed", "in_flight"]);
     const winner = a.kind === "claimed" ? "approve" : "deny";
@@ -77,22 +83,22 @@ describe("mobile action tokens (spec 2794 §6)", () => {
 
   it("after a crash between claim and consume, only the same decision can retry", async () => {
     const { tokenHash } = await mint();
-    await store().claim(tokenHash, "deny");
+    await claim(tokenHash, "deny");
     // Nothing applied yet: the other decision is told to try again, never that one won.
-    await expect(store().claim(tokenHash, "approve")).resolves.toEqual({ kind: "in_flight" });
-    await expect(store().claim(tokenHash, "deny")).resolves.toMatchObject({ kind: "claimed" });
+    await expect(claim(tokenHash, "approve")).resolves.toEqual({ kind: "in_flight" });
+    await expect(claim(tokenHash, "deny")).resolves.toMatchObject({ kind: "claimed" });
   });
 
   it("expires", async () => {
     const { tokenHash } = await mint(["approve", "deny"], clock + 1_000);
     clock += 1_000;
-    await expect(store().claim(tokenHash, "approve")).resolves.toEqual({ kind: "expired" });
+    await expect(claim(tokenHash, "approve")).resolves.toEqual({ kind: "expired" });
   });
 
   it("refuses a decision the token does not allow and an unknown token", async () => {
     const { tokenHash } = await mint(["deny"]);
-    await expect(store().claim(tokenHash, "approve")).resolves.toEqual({ kind: "not_allowed" });
-    await expect(store().claim("f".repeat(64), "approve")).resolves.toEqual({ kind: "not_found" });
+    await expect(claim(tokenHash, "approve")).resolves.toEqual({ kind: "not_allowed" });
+    await expect(claim("f".repeat(64), "approve")).resolves.toEqual({ kind: "not_found" });
   });
 
   it("keeps at most 256 outstanding per owner, dropping expired then the oldest unclaimed", async () => {
@@ -103,7 +109,7 @@ describe("mobile action tokens (spec 2794 §6)", () => {
     }
     clock += 100;
     const claimedEarly = (await db.selectFrom("mobile_action_tokens").select("token_hash").where("token_hash", "!=", expired.tokenHash).orderBy("created_at").limit(1).executeTakeFirstOrThrow()).token_hash;
-    await store().claim(claimedEarly, "approve");
+    await claim(claimedEarly, "approve");
     await mint();
     await expect(store().lookup(expired.tokenHash)).resolves.toBeNull();
     await mint();
@@ -119,7 +125,7 @@ describe("mobile action tokens (spec 2794 §6)", () => {
       const minted = await mint();
       hashes.push(minted!.tokenHash);
     }
-    for (const hash of hashes) await store().claim(hash, "approve");
+    for (const hash of hashes) await claim(hash, "approve");
     await expect(mint()).resolves.toBeNull();
     await db.deleteFrom("mobile_action_tokens").execute();
     for (let i = 0; i < MAX_OUTSTANDING_ACTION_TOKENS - 1; i += 1) {
@@ -135,7 +141,7 @@ describe("mobile action tokens (spec 2794 §6)", () => {
 
   it("sweeps rows 24 h after use or expiry", async () => {
     const used = await mint();
-    await store().claim(used!.tokenHash, "approve");
+    await claim(used!.tokenHash, "approve");
     await store().consume(used!.tokenHash, { result: "applied" });
     const live = await mint(["approve"], clock + 48 * 3_600_000);
     clock += 25 * 3_600_000;
@@ -158,9 +164,10 @@ describe("mobile action tokens (spec 2794 §6)", () => {
     const pushToken = "ExponentPushToken[abc]";
     const device = sha256Hex(pushToken);
     await db.insertInto("notification_push_tokens").values({ token: pushToken, owner_id: "user_1", platform: "ios", created_at: new Date(), last_seen_at: new Date() }).execute();
+    await registerGrant(device);
     const mintFor = (deviceTokenHash: string) => store().mint({ ownerId: "user_1", deviceTokenHash, approval, allowed: ["approve", "deny"], expiresAt: clock + 60_000 });
     const used = await mintFor(device);
-    await store().claim(used!.tokenHash, "approve");
+    await claim(used!.tokenHash, "approve");
     await store().consume(used!.tokenHash, { result: "applied" });
     const unused = await mintFor(device);
     const otherDevice = await mintFor(DEVICE);
@@ -183,7 +190,10 @@ describe("mobile action tokens (spec 2794 §6)", () => {
     const BOUND = sha256Hex(PUSH);
     // The notifications module's own store: these tests follow its real upsert and delete rules.
     const pushStore = () => createPushTokenStore(db as unknown as Kysely<NotificationDatabase>);
-    const registerPush = (seenAt: number) => pushStore().register({ token: PUSH, platform: "ios", ownerId: "user_1", seenAt: new Date(seenAt), maxPerOwner: 8 });
+    const registerPush = async (seenAt: number) => {
+      await pushStore().register({ token: PUSH, platform: "ios", ownerId: "user_1", seenAt: new Date(seenAt), maxPerOwner: 8 });
+      await registerGrant(BOUND);
+    };
     const mintBound = () => store().mint({ ownerId: "user_1", deviceTokenHash: BOUND, approval, allowed: ["approve", "deny"], expiresAt: clock + 60_000 });
     const claimedDecision = async (tokenHash: string) => (await db.selectFrom("mobile_action_tokens").select("claimed_decision").where("token_hash", "=", tokenHash).executeTakeFirstOrThrow()).claimed_decision;
 
@@ -195,7 +205,7 @@ describe("mobile action tokens (spec 2794 §6)", () => {
       // ...the phone signs out...
       await pushStore().unregister({ identity: PUSH, ownerId: "user_1" });
       // ...and the claim, one statement, refuses.
-      await expect(store().claim(minted!.tokenHash, "approve")).resolves.toEqual({ kind: "unregistered" });
+      await expect(claim(minted!.tokenHash, "approve")).resolves.toEqual({ kind: "unregistered" });
       expect(await claimedDecision(minted!.tokenHash)).toBeNull();
     });
 
@@ -205,7 +215,7 @@ describe("mobile action tokens (spec 2794 §6)", () => {
       await pushStore().unregister({ identity: PUSH, ownerId: "user_1" });
       clock += 5_000;
       await registerPush(clock);
-      await expect(store().claim(old!.tokenHash, "approve")).resolves.toEqual({ kind: "unregistered" });
+      await expect(claim(old!.tokenHash, "approve")).resolves.toEqual({ kind: "unregistered" });
       expect(await claimedDecision(old!.tokenHash)).toBeNull();
       await expect(store().lookup(old!.tokenHash)).resolves.toMatchObject({ deviceRegistered: false });
       const fresh = await mintBound();
@@ -213,7 +223,7 @@ describe("mobile action tokens (spec 2794 §6)", () => {
       // Revoking drops the token of the old registration and keeps the new one.
       await expect(store().revokeUnregisteredDevice({ ownerId: "user_1", deviceTokenHash: BOUND })).resolves.toBe(1);
       await expect(store().lookup(old!.tokenHash)).resolves.toBeNull();
-      await expect(store().claim(fresh!.tokenHash, "approve")).resolves.toMatchObject({ kind: "claimed" });
+      await expect(claim(fresh!.tokenHash, "approve")).resolves.toMatchObject({ kind: "claimed" });
     });
 
     it("a foreground refresh of the same registration keeps its tokens", async () => {
@@ -222,7 +232,31 @@ describe("mobile action tokens (spec 2794 §6)", () => {
       clock += 5_000;
       await registerPush(clock);
       await expect(pushStore().refresh({ token: PUSH, platform: "ios", ownerId: "user_1", seenAt: new Date(clock + 1_000), maxPerOwner: 8 })).resolves.toBe(true);
-      await expect(store().claim(minted!.tokenHash, "approve")).resolves.toMatchObject({ kind: "claimed" });
+      await expect(claim(minted!.tokenHash, "approve")).resolves.toMatchObject({ kind: "claimed" });
+    });
+
+    it("removing and re-adding a registration at the same timestamp does not revive its tokens", async () => {
+      await registerPush(clock);
+      const minted = await mintBound();
+      await pushStore().unregister({ identity: PUSH, ownerId: "user_1" });
+      await registerPush(clock);
+
+      await expect(claim(minted!.tokenHash, "approve")).resolves.toEqual({ kind: "unregistered" });
+      expect(await claimedDecision(minted!.tokenHash)).toBeNull();
+    });
+
+    it.each([
+      { ownerId: "user_2", platform: "ios", identity: PUSH },
+      { ownerId: "user_1", platform: "android", identity: PUSH },
+      { ownerId: "user_1", platform: "ios", identity: "different-phone" },
+    ])("returning to the original registration after $ownerId/$platform/$identity never revives its tokens", async (other) => {
+      await registerPush(clock);
+      const minted = await mintBound();
+      await pushStore().register({ token: PUSH, ...other, seenAt: new Date(clock + 1_000), maxPerOwner: 8 });
+      await registerPush(clock + 2_000);
+
+      await expect(claim(minted!.tokenHash, "approve")).resolves.toEqual({ kind: "unregistered" });
+      expect(await claimedDecision(minted!.tokenHash)).toBeNull();
     });
 
     it("mints nothing for a device the owner has not registered", async () => {
@@ -235,12 +269,13 @@ describe("mobile action tokens (spec 2794 §6)", () => {
     it("only an iOS registration mints or claims (Codex run 2 P0-4)", async () => {
       const android = "ExponentPushToken[android]";
       await pushStore().register({ token: android, platform: "android", ownerId: "user_1", seenAt: new Date(clock), maxPerOwner: 8 });
+      await registerGrant(sha256Hex(android));
       await expect(store().mint({ ownerId: "user_1", deviceTokenHash: sha256Hex(android), approval, allowed: ["approve", "deny"], expiresAt: clock + 60_000 })).resolves.toBeNull();
       // A token minted for an iOS registration stops claiming if that row is Android when it is used.
       await registerPush(clock);
       const minted = await mintBound();
       await pushStore().refresh({ token: PUSH, platform: "android", ownerId: "user_1", seenAt: new Date(clock + 1_000), maxPerOwner: 8 });
-      await expect(store().claim(minted!.tokenHash, "approve")).resolves.toEqual({ kind: "unregistered" });
+      await expect(claim(minted!.tokenHash, "approve")).resolves.toEqual({ kind: "unregistered" });
       expect(await claimedDecision(minted!.tokenHash)).toBeNull();
     });
 
