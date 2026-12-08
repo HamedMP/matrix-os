@@ -93,6 +93,11 @@ function draftOf(row: InterviewRow): InterviewDraft {
   return InterviewDraftSchema.parse(typeof row.draft === "string" ? JSON.parse(row.draft) : row.draft);
 }
 
+/** The part of a draft a running session depends on: topic order, requiredness and questions. */
+function questionShape(draft: InterviewDraft): string {
+  return JSON.stringify(draft.topics.map((t) => [t.id, t.title, t.required, t.questions]));
+}
+
 export class InterviewService {
   private readonly now: () => Date;
   private readonly warn: (event: string, error: unknown) => void;
@@ -180,6 +185,8 @@ export class InterviewService {
     baseRevision: number,
     allowed: ReadonlyArray<InterviewRow["status"]>,
     patch: (row: InterviewRow) => { status?: InterviewRow["status"]; draft?: InterviewDraft; publishedAt?: Date },
+    /** Runs inside the transaction after the row is updated (and so locked); throwing rolls back. */
+    guard?: (trx: DiscoveryTrx, row: InterviewRow) => Promise<void>,
   ): Promise<Interview> {
     const current = await this.row(programmeId, interviewId);
     if (!allowed.includes(current.status)) throw new DiscoveryError("invalid_request");
@@ -204,6 +211,7 @@ export class InterviewService {
         .returning(["revision", "status"])
         .executeTakeFirst();
       if (!updated) return false;
+      if (guard) await guard(trx, current);
       await appendDiscoveryEvent(trx, programmeId, "programme.updated", { interviewId, revision: Number(updated.revision), status: updated.status }, at);
       return true;
     });
@@ -217,6 +225,12 @@ export class InterviewService {
       // A published interview stays publishable: edits may not empty it.
       if (row.status === "published" && !PublishableInterviewSchema.safeParse(parsed).success) throw new DiscoveryError("invalid_request");
       return { draft: parsed };
+    }, async (trx, row) => {
+      // Sessions walk the question list by index: once anyone has started, topics and questions
+      // are frozen (title, purpose and interviewer settings stay editable).
+      if (row.status !== "published" || questionShape(draftOf(row)) === questionShape(parsed)) return;
+      const started = await trx.selectFrom("discovery_interview_sessions").select("id").where("interview_id", "=", interviewId).where("state", "<>", "deleted").limit(1).executeTakeFirst();
+      if (started) throw new DiscoveryError("invalid_request");
     });
   }
 

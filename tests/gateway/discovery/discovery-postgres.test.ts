@@ -4,11 +4,14 @@ import { runDiscoveryMigrations } from "../../../packages/gateway/src/discovery/
 import { appendDiscoveryEvent, listDiscoveryEvents, pruneDiscoveryEvents } from "../../../packages/gateway/src/discovery/events.js";
 import { ProgrammeService } from "../../../packages/gateway/src/discovery/programme-service.js";
 import { InterviewService } from "../../../packages/gateway/src/discovery/interview-service.js";
-import { hostKeyFromBytes } from "../../../packages/gateway/src/discovery/host-key.js";
 import { DiscoveryError } from "../../../packages/gateway/src/discovery/errors.js";
-import { randomBytes } from "node:crypto";
-import { defaultInterviewDraft, PROGRAMME_LIMITS } from "../../../packages/contracts/src/discovery/index.js";
 import { createPostgresSchema, POSTGRES_URL, sql } from "./postgres-helpers.js";
+import { randomBytes } from "node:crypto";
+import { Hono } from "hono";
+import { CONSENT_POLICY_VERSION, defaultInterviewDraft, PROGRAMME_LIMITS } from "../../../packages/contracts/src/discovery/index.js";
+import { hostKeyFromBytes } from "../../../packages/gateway/src/discovery/host-key.js";
+import { startDiscovery, type DiscoveryRuntime } from "../../../packages/gateway/src/startup/discovery.js";
+import { headerActor, programmeBody, req, staticGate } from "./helpers.js";
 
 
 describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: concurrency", () => {
@@ -228,4 +231,67 @@ describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: concurrency", () =>
       expect(results[1]!.status).toBe("fulfilled");
     }
   }, 60_000);
+});
+
+describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: interview and session races", () => {
+  let pg: Awaited<ReturnType<typeof createPostgresSchema>>;
+  let db: Kysely<any>;
+  let runtime: DiscoveryRuntime;
+  let app: Hono;
+  let pid: string;
+  let iid: string;
+
+  beforeEach(async () => {
+    pg = await createPostgresSchema();
+    db = pg.connect(8);
+    runtime = await startDiscovery({ kysely: db, ownerId: "owner_1", hostLabel: "x", gate: staticGate("all"), resolveActor: headerActor, hostKey: hostKeyFromBytes(randomBytes(32)), mailer: { sendInvite: async () => undefined } });
+    app = new Hono().route("/api/discovery", runtime.routes);
+    pid = (await runtime.programmes!.create("owner_1", programmeBody)).programme.id;
+    const draft = { ...defaultInterviewDraft(["Finance"]), title: "Paying suppliers", goals: ["Map it"], topics: [{ id: "receiving", title: "Receiving", required: true, questions: ["Where does an invoice arrive?", "Who checks it?"] }] };
+    iid = (await runtime.interviews!.publish(pid, (await runtime.interviews!.create(pid, "owner_1", draft)).id, 1)).id;
+  });
+  afterEach(async () => { await runtime.close(); await pg.destroy(db); });
+  const call = (path: string, init: Parameters<typeof req>[1] = {}) => app.request(req(`/api/discovery/programmes/${pid}${path}`, init));
+
+  it("refuses invitations that wait behind an archive which commits first", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    const archive = db.transaction().execute(async (trx) => {
+      await sql`UPDATE discovery_interviews SET status = 'archived' WHERE id = ${iid}`.execute(trx);
+      await held;
+    });
+    await new Promise((r) => setTimeout(r, 100));
+    const invite = call(`/interviews/${iid}/invitations`, { method: "POST", body: { people: [{ kind: "external", email: "a@acme.example", displayName: "A", roleLabel: "", teamLabel: "Finance" }] } });
+    await new Promise((r) => setTimeout(r, 200));
+    release();
+    await archive;
+    expect((await invite).status).toBe(400);
+    expect(await db.selectFrom("discovery_invitations").selectAll().execute()).toEqual([]);
+  });
+
+  it("never leaves a started interview with a declined invitation", async () => {
+    const actors = ["member:a1", "member:a2", "member:a3", "member:a4"] as const;
+    await Promise.all(actors.map(async (actor) => {
+      const [started, declined] = await Promise.all([
+        call(`/interviews/${iid}/sessions`, { method: "POST", actor, body: { mode: "text", consent: { decision: "agreed", policyVersion: CONSENT_POLICY_VERSION } } }),
+        call(`/interviews/${iid}/decline`, { method: "POST", actor, body: { policyVersion: CONSENT_POLICY_VERSION } }),
+      ]);
+      // Decline then start is allowed ("Answer in writing instead"); neither may fail with a server error.
+      expect([started.status, declined.status].every((s) => s < 500)).toBe(true);
+    }));
+    const rows = await sql<{ status: string; live: string }>`SELECT i.status, count(s.id) AS live FROM discovery_invitations i LEFT JOIN discovery_interview_sessions s ON s.invitation_id = i.id AND s.state <> 'deleted' GROUP BY i.id, i.status`.execute(db);
+    for (const row of rows.rows) expect(row.status === "declined" && Number(row.live) > 0).toBe(false);
+  });
+
+  it("leaves no transcript behind when a delete races the last answer", async () => {
+    const begin = await call(`/interviews/${iid}/sessions`, { method: "POST", actor: "member:jo", body: { mode: "text", consent: { decision: "agreed", policyVersion: CONSENT_POLICY_VERSION } } });
+    const session = await begin.json();
+    const first = await (await app.request(req(`/api/discovery/sessions/${session.id}/answers`, { method: "POST", actor: "member:jo", body: { baseRevision: session.revision, text: "By email" } }))).json();
+    const [answered, deleted] = await Promise.all([
+      app.request(req(`/api/discovery/sessions/${session.id}/answers`, { method: "POST", actor: "member:jo", body: { baseRevision: first.revision, text: "The clerk" } })),
+      app.request(req(`/api/discovery/sessions/${session.id}`, { method: "DELETE", actor: "member:jo", body: { confirm: "DELETE" } })),
+    ]);
+    expect(answered.status === 200 || deleted.status === 200).toBe(true);
+    if (deleted.status === 200) expect(await db.selectFrom("discovery_transcript_segments").selectAll().where("session_id", "=", session.id).execute()).toEqual([]);
+  });
 });

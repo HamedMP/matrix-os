@@ -78,7 +78,8 @@ export const StartSessionRequestSchema = z.strictObject({
 
 export const DeclineRequestSchema = z.strictObject({
   policyVersion: z.literal(CONSENT_POLICY_VERSION),
-  followUp: z.enum(["none", "remind_friday", "talk_to_person"]).default("none"),
+  /** Follow-up choices ("remind me Friday", "talk to a person") are refused until they are delivered. */
+  followUp: z.enum(["none"]).default("none"),
 });
 
 export const AnswerRequestSchema = z.strictObject({

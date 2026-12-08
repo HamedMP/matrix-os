@@ -68,6 +68,20 @@ function minutesBetween(start: Date | string | null, end: Date | string | null):
  * writer per session: every change is `UPDATE … WHERE revision = :base AND
  * state IN (allowed sources)`. Nothing is readable by the programme until Share.
  */
+interface SharedParticipant { id: string; role_label: string; team_label: string }
+
+/**
+ * R12 counts for one role/team. `self` previews this person as if they had shared:
+ * they are added once, and only when they are not already among the shared participants.
+ */
+export function populationFor(shared: readonly SharedParticipant[], role: string, team: string, self: string | null) {
+  const extra = self && !shared.some((p) => p.id === self) ? 1 : 0;
+  return {
+    sameRoleInTeam: shared.filter((r) => r.role_label === role && r.team_label === team).length + extra,
+    inTeam: shared.filter((r) => r.team_label === team).length + extra,
+  };
+}
+
 export class SessionService {
   private readonly now: () => Date;
   constructor(private readonly options: SessionServiceOptions) {
@@ -111,15 +125,18 @@ export class SessionService {
       await sql`SELECT id FROM discovery_programmes WHERE id = ${programmeId} FOR UPDATE`.execute(trx);
       await sql`SELECT id FROM discovery_interviews WHERE id = ${interviewId} FOR UPDATE`.execute(trx);
       const { participantId, invitationId } = await this.ensureInvitation(trx, programmeId, interviewId, actor, at);
-      const existing = await trx.selectFrom("discovery_interview_sessions").select(["id", "state"]).where("invitation_id", "=", invitationId).where("state", "!=", "deleted").executeTakeFirst();
-      if (existing) return existing.id;
-      await trx.insertInto("discovery_consents").values({ programme_id: programmeId, participant_id: participantId, subject: interviewId, decision: "agreed", policy_version: CONSENT_POLICY_VERSION, text_sha256: sha256(this.cardText(interview.draft)), channel: "matrix", at }).execute();
-      const id = newDiscoveryId("session");
-      await trx.insertInto("discovery_interview_sessions").values({
-        id, programme_id: programmeId, interview_id: interviewId, invitation_id: invitationId, participant_id: participantId,
+      // One live session per invitation (unique partial index): insert or take the existing one.
+      const inserted = await trx.insertInto("discovery_interview_sessions").values({
+        id: newDiscoveryId("session"), programme_id: programmeId, interview_id: interviewId, invitation_id: invitationId, participant_id: participantId,
         state: "active", mode: "text", question_index: 0, revision: 1, show_name: false, keep_audio: false,
         started_at: at, last_active_at: at, ended_at: null, shared_at: null, resume_expires_at: null, created_at: at, updated_at: at,
-      }).execute();
+      }).onConflict((oc) => oc.column("invitation_id").where("state", "<>", "deleted").doNothing()).returning("id").executeTakeFirst();
+      if (!inserted) {
+        const existing = await trx.selectFrom("discovery_interview_sessions").select("id").where("invitation_id", "=", invitationId).where("state", "<>", "deleted").executeTakeFirstOrThrow();
+        return existing.id;
+      }
+      const id = inserted.id;
+      await trx.insertInto("discovery_consents").values({ programme_id: programmeId, participant_id: participantId, subject: interviewId, decision: "agreed", policy_version: CONSENT_POLICY_VERSION, text_sha256: sha256(this.cardText(interview.draft)), channel: "matrix", at }).execute();
       await trx.insertInto("discovery_transcript_segments").values([
         { session_id: id, seq: 1, speaker: "interviewer", text: greeting(interview.draft), topic_id: null, edited: false, at },
         { session_id: id, seq: 2, speaker: "interviewer", text: script[0]!.text, topic_id: script[0]!.topicId, edited: false, at },
@@ -152,6 +169,9 @@ export class SessionService {
     const interview = await this.options.interviews.get(programmeId, interviewId);
     const at = this.now();
     await this.options.db.transaction().execute(async (trx) => {
+      // Same lock order as start(): a start that commits first makes this decline fail, and vice versa.
+      await sql`SELECT id FROM discovery_programmes WHERE id = ${programmeId} FOR UPDATE`.execute(trx);
+      await sql`SELECT id FROM discovery_interviews WHERE id = ${interviewId} FOR UPDATE`.execute(trx);
       const { participantId, invitationId } = await this.ensureInvitation(trx, programmeId, interviewId, actor, at);
       const live = await trx.selectFrom("discovery_interview_sessions").select("id").where("invitation_id", "=", invitationId).where("state", "not in", ["deleted", "declined"]).executeTakeFirst();
       if (live) throw new DiscoveryError("invalid_request");
@@ -188,7 +208,7 @@ export class SessionService {
     const finished = row.question_index >= script.length || !["active", "paused", "consented"].includes(row.state);
     const currentTopic = finished ? null : script[row.question_index]?.topicId ?? null;
     const doneTopics = new Set(script.slice(0, finished ? script.length : row.question_index).map((q) => q.topicId));
-    const population = await this.population(row.programme_id, participant.role_label, participant.team_label, true);
+    const population = populationFor(await this.sharedParticipants(row.programme_id), participant.role_label, participant.team_label, participant.id);
     return {
       id: row.id,
       interviewId: row.interview_id,
@@ -210,9 +230,9 @@ export class SessionService {
     };
   }
 
-  /** Shared participants by role/team for R12 (optionally counting this person as if they shared). */
-  private async population(programmeId: string, role: string, team: string, includeSelf: boolean) {
-    const rows = await this.options.db
+  /** Participants with a shared session in the programme (R12's population). */
+  private async sharedParticipants(programmeId: string): Promise<SharedParticipant[]> {
+    return this.options.db
       .selectFrom("discovery_interview_sessions as s")
       .innerJoin("discovery_participants as p", "p.id", "s.participant_id")
       .select(["p.id", "p.role_label", "p.team_label"])
@@ -220,11 +240,6 @@ export class SessionService {
       .where("s.state", "=", "shared")
       .distinct()
       .execute();
-    const extra = includeSelf ? 1 : 0;
-    return {
-      sameRoleInTeam: rows.filter((r) => r.role_label === role && r.team_label === team).length + extra,
-      inTeam: rows.filter((r) => r.team_label === team).length + extra,
-    };
   }
 
   /** Revision-checked single write from the allowed source states; returns the new row or throws 409. */
@@ -324,7 +339,8 @@ export class SessionService {
     if (!sourcesFor("deleted").includes(row.state)) throw new DiscoveryError("invalid_request");
     const at = this.now();
     await this.options.db.transaction().execute(async (trx) => {
-      await trx.deleteFrom("discovery_transcript_segments").where("session_id", "=", sessionId).execute();
+      // Claim the session first (row lock + state change), then remove its content: an answer
+      // racing this delete either commits before the lock or finds the session deleted.
       const updated = await trx
         .updateTable("discovery_interview_sessions")
         .set((eb) => ({ state: "deleted", revision: eb("revision", "+", 1) as never, updated_at: at }))
@@ -333,6 +349,7 @@ export class SessionService {
         .returning("revision")
         .executeTakeFirst();
       if (!updated) throw new DiscoveryError("revision_conflict");
+      await trx.deleteFrom("discovery_transcript_segments").where("session_id", "=", sessionId).execute();
       await trx.updateTable("discovery_invitations").set({ status: "invited", progress: null, updated_at: at }).where("id", "=", row.invitation_id).execute();
       await appendDiscoveryEvent(trx, row.programme_id, "session.state", { sessionId, interviewId: row.interview_id, state: "deleted", revision: Number(updated.revision) }, at);
     });
@@ -351,16 +368,21 @@ export class SessionService {
       .limit(500)
       .execute();
     if (!rows.length) return [];
-    const segments = await this.options.db.selectFrom("discovery_transcript_segments").selectAll().where("session_id", "in", rows.map((r) => r.id)).orderBy("seq", "asc").execute();
+    const [segments, shared] = await Promise.all([
+      this.options.db.selectFrom("discovery_transcript_segments").selectAll().where("session_id", "in", rows.map((r) => r.id)).orderBy("seq", "asc").execute(),
+      this.sharedParticipants(programmeId),
+    ]);
+    const bySession = new Map<string, typeof segments>();
+    for (const s of segments) bySession.set(s.session_id, [...(bySession.get(s.session_id) ?? []), s]);
     const out: SharedTranscript[] = [];
     for (const row of rows) {
-      const population = await this.population(programmeId, row.role_label, row.team_label, false);
+      const population = populationFor(shared, row.role_label, row.team_label, null);
       out.push({
         sessionId: row.id,
         attribution: attributionFor({ roleLabel: row.role_label, teamLabel: row.team_label, displayName: row.display_name, showName: row.show_name }, population).label,
         sharedAt: iso(row.shared_at!),
         minutes: minutesBetween(row.started_at, row.ended_at),
-        segments: segments.filter((s) => s.session_id === row.id).map((s) => ({ seq: s.seq, speaker: s.speaker, text: s.text, topicId: s.topic_id, at: iso(s.at) })),
+        segments: (bySession.get(row.id) ?? []).map((s) => ({ seq: s.seq, speaker: s.speaker, text: s.text, topicId: s.topic_id, at: iso(s.at) })),
       });
     }
     return out;
