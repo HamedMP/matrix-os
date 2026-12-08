@@ -9,6 +9,7 @@ import { RoutineCliError } from "../bots/routine-cli-errors.js";
 import { createRoutineCliDestinationRoutes } from "../bots/routine-cli-destination-routes.js";
 import { createBrowserGrantRoutes } from "../chat/browser-grant-routes.js";
 import { createAgentThreadChatRoutes } from "../chat/agent-thread-chat-routes.js";
+import { registerWs5ChatRoutes } from "../chat/ws5-chat-routes.js";
 import type { BrowserApprovalControl } from "../chat/browser-approval-control.js";
 /** Mount canonical Chat, provider and collaboration routes after startup. */
 import { createChatNavigationRepository } from "../chat/navigation-repository.js";
@@ -124,6 +125,7 @@ export function registerCollaborationChatRoutes(options: CollaborationChatRouteO
   app.route("/", createBrowserGrantRoutes({ control: options.browserApprovals, getPrincipal: c => requireRequestPrincipal(c) }));
   // Ahead of the canonical routes so their `/api/chats/*` wire-version middleware never applies to it.
   app.route("/", createAgentThreadChatRoutes({ database: chatRepository?.kysely ?? null, getPrincipal: c => requireRequestPrincipal(c) }));
+  registerWs5ChatRoutes({ app, chatRepository, orchestrator: canonicalChatOrchestrator, getPrincipal: c => requireRequestPrincipal(c) });
   const homePath = options.homePath;
   app.route("/", createProjectSetupRoutes({
     service: chatRepository && canonicalChatExecutionRoots && homePath
