@@ -72,6 +72,12 @@ export async function applyMoveIntent(db: Kysely<BrainDatabase>, ownerId: string
     const entities = await sql`UPDATE brain_entities e SET note_path = ${moved} FROM ${bound}
       WHERE r.kind = 'entity' AND e.id = r.id AND e.note_path = r.path AND e.owner_id = ${ownerId} RETURNING e.id`.execute(db);
     if (artifacts.rows.length + captures.rows.length + entities.rows.length !== row.refs.length) throw new BrainError("conflict");
+    // Files can publish with the vault watcher offline. The old search copies would
+    // otherwise remain available at paths that no longer belong to these notes.
+    await sql`DELETE FROM brain_items i USING ${bound}, brain_sources s
+      WHERE r.kind = 'artifact' AND i.path = r.path AND i.external_id = r.path AND i.kind = 'note'
+        AND i.google_origin AND i.scope_id = ${ownerId} AND i.source_id = s.id
+        AND s.kind = 'vault' AND s.scope_kind = 'personal' AND s.scope_id = ${ownerId}`.execute(db);
   }
   await db.deleteFrom("brain_file_move_intents").where("owner_id", "=", ownerId).where("id", "=", id).execute();
 }

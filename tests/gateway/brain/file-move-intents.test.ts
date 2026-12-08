@@ -37,6 +37,29 @@ describe("tracked Files move recovery", () => {
     expect(await second()).toBe("Second.md");
     expect(await port().recover(OWNER)).toEqual({ pending: 0 });
   });
+  it("retires the learned search copy at the old path when the move publishes without a watcher", async () => {
+    const ref = await capture("Ada.md");
+    const vault = await h.db.insertInto("brain_sources").values({ scope_id: OWNER, scope_kind: "personal", kind: "vault" })
+      .returning("id").executeTakeFirstOrThrow();
+    const source = await h.db.insertInto("brain_sources").values({ scope_id: OWNER, scope_kind: "personal", kind: "gmail" })
+      .returning("id").executeTakeFirstOrThrow();
+    await h.db.insertInto("brain_source_artifacts").values({ source_id: source.id, kind: "note", ref: "Ada.md" }).execute();
+    const copy = await h.db.insertInto("brain_items").values({
+      source_id: vault.id, scope_id: OWNER, external_id: "Ada.md", kind: "note", path: "Ada.md",
+      title: "Ada", body: "A learned detail", content_hash: "test-hash", occurred_at: new Date(), google_origin: true,
+    }).returning("id").executeTakeFirstOrThrow();
+    const liveCopy = () => h.db.selectFrom("brain_items").select("id").where("id", "=", copy.id)
+      .where("deleted_at", "is", null).executeTakeFirst();
+    const move = { from: "brain/Ada.md", to: "brain/Moved.md" };
+    expect((await port().prepare(OWNER, [move])).kind).toBe("tracked");
+    expect(await port().recover(OWNER)).toEqual({ pending: 0 });
+    expect(await liveCopy()).toBeDefined();
+    expect((await port().prepare(OWNER, [move])).kind).toBe("tracked");
+    await rename(path("Ada.md"), path("Moved.md"));
+    expect(await port().recover(OWNER)).toEqual({ pending: 0 });
+    expect(await ref()).toBe("Moved.md");
+    expect(await liveCopy()).toBeUndefined();
+  });
   it("leaves an interrupted folder move pending if a tracked leaf was replaced inside it", async () => {
     await mkdir(path("Family"));
     const selected = await capture("Family/Ada.md");
