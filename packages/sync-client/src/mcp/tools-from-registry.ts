@@ -4,7 +4,7 @@ import { clientErrorMessage, isMatrixClientError, type MatrixClient } from "@mat
 import {
   APP_OS_OPERATIONS, appOsScopeSatisfied, type AppOsOperation, type AppOsOperationName, type AppOsScope,
 } from "@matrix-os/contracts/app-os";
-import { PUBLIC_API_BINDINGS, isTokenGrantableScope, mcpToolName, type PublicApiBinding } from "@matrix-os/contracts/public-api";
+import { PUBLIC_API_BINDINGS, coreMcpOperations, mcpToolName } from "@matrix-os/contracts/public-api";
 
 /** MCP tool output cap (spec 2773 resource management). */
 export const MAX_MCP_TOOL_OUTPUT_BYTES = 256 * 1024;
@@ -25,13 +25,8 @@ export const MAX_STREAM_READ_WAIT_SECONDS = 600;
  */
 export function registryTools(options: { scopes: readonly string[] | null; reserved?: ReadonlySet<string> }): RegistryTool[] {
   const tools: RegistryTool[] = [];
-  for (const [name, binding] of Object.entries(PUBLIC_API_BINDINGS) as [AppOsOperationName, PublicApiBinding][]) {
-    if (!binding.mcp) continue;
-    const operation = APP_OS_OPERATIONS[name] as AppOsOperation;
-    if (operation.target === "host" || operation.scope === null) continue;
-    if (operation.kind === "subscribe" && operation.target !== "gateway") continue;
-    if (!isTokenGrantableScope(operation.scope)) continue;
-    if (options.scopes !== null && (!binding.grantableTo.includes("token") || !appOsScopeSatisfied(options.scopes as AppOsScope[], operation.scope))) continue;
+  for (const { name, binding, operation } of coreMcpOperations()) {
+    if (options.scopes !== null && (!binding.grantableTo.includes("token") || !appOsScopeSatisfied(options.scopes as AppOsScope[], operation.scope!))) continue;
     const tool = mcpToolName(name, binding);
     if (options.reserved?.has(tool)) continue;
     tools.push({ name: tool, operation: name, title: `matrix · ${name}`, target: operation.target === "platform" ? "platform" : "gateway", kind: operation.kind });
