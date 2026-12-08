@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { GMAIL_COMPOSE_READ_ACTIONS, GMAIL_COMPOSE_REPLY_BYTES, GMAIL_COMPOSE_WRITE_ACTIONS } from "../../packages/gateway/src/integrations/gmail-compose.js";
+import { GMAIL_COMPOSE_READ_ACTIONS, GMAIL_COMPOSE_REPLY_BYTES, GMAIL_COMPOSE_WRITE_ACTIONS, gmailDraftTooLarge } from "../../packages/gateway/src/integrations/gmail-compose.js";
 import { buildMimeMessage, type MimeMessageInput } from "../../packages/gateway/src/integrations/gmail-mime.js";
 import { executeIntegrationAction } from "../../packages/gateway/src/integrations/action-execution.js";
 import { validateActionParams } from "../../packages/gateway/src/integrations/parameter-validation.js";
@@ -253,5 +253,22 @@ describe("gmail compose and triage parameter validation", () => {
     ok("batch_modify", { messageIds: Array.from({ length: 100 }, (_, i) => `m${i}`), addLabelIds: ["SPAM"], removeLabelIds: ["INBOX"] });
     ok("list_threads_query", { labelIds: Array.from({ length: 10 }, (_, i) => `L${i}`), maxResults: 100, query: "x".repeat(4096) });
     ok("list_drafts", { maxResults: 1, pageToken: "x".repeat(2048) });
+  });
+
+  it("refuses a draft whose encoded message outgrows the transport, and names the cause", async () => {
+    // A 56 KB request: Unicode filenames expand about twelve times once MIME and base64url encode them.
+    const params = { subject: "Files", bodyHtml: "", bodyText: "x".repeat(46_000),
+      attachments: Array.from({ length: 10 }, (_, i) => ({ filename: `${"日".repeat(254)}${i}`, mimeType: "text/plain", contentBase64: "" })) };
+    expect(Buffer.byteLength(JSON.stringify(params))).toBeLessThan(60_000);
+    for (const [actionId, extra] of [["create_html_draft", {}], ["update_draft", { draftId: "d1", expectedMessageId: "m1" }]] as const) {
+      expect.soft(gmailDraftTooLarge(actionId, { ...params, ...extra }), actionId).toBe(true);
+      const { calls, pipedream } = fakeClient();
+      await expect.soft(run(actionId, { ...params, ...extra }, pipedream)).rejects.toThrow("Invalid action parameters");
+      expect.soft(calls()).toBe(0);
+    }
+    expect(gmailDraftTooLarge("create_html_draft", { ...params, attachments: [] })).toBe(false);
+    // A malformed draft is invalid, not too large; other actions have no size budget.
+    expect(gmailDraftTooLarge("create_html_draft", { ...params, subject: 1 })).toBe(false);
+    expect(gmailDraftTooLarge("batch_modify", params)).toBe(false);
   });
 });

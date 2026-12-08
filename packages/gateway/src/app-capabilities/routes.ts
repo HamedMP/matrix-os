@@ -2,6 +2,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { AppCapabilityRequestSchema, MAX_APP_CAPABILITY_BYTES } from "@matrix-os/contracts";
 import { BotIntegrationError, type BotIntegrationClient } from "../bots/integration-client.js";
+import { gmailDraftTooLarge } from "../integrations/gmail-compose.js";
 import { validateActionParams } from "../integrations/parameter-validation.js";
 import { getAction } from "../integrations/registry.js";
 import { appCapabilityActionAllowed, appCapabilityIntegrationsAvailable, appCapabilityServiceAllowed,
@@ -22,6 +23,7 @@ const failures = {
   invalid: { error: "Invalid integration request" },
   unavailable: { error: "App integrations are unavailable" },
   conflict: { error: "This item changed. Reload it and try again.", code: "conflict" },
+  tooLarge: { error: "This draft is too large. Remove attachments or shorten it.", code: "too_large" },
 } as const;
 
 /** All shells use this owner-authorized app contract, including production VPSes. */
@@ -78,6 +80,8 @@ export function createAppCapabilityRoutes(options: Options): Hono {
         // The serialized catalog carries field metadata. Apply the Gmail schema's
         // cross-field and encoded URL checks here as well as on the platform.
         const gmailAction = input.service === "gmail" ? getAction("gmail", input.action) : undefined;
+        // Encoding can grow a draft past the transport after it fits the request; say so before admission.
+        if (gmailAction && gmailDraftTooLarge(input.action, params)) return context.json(failures.tooLarge, 413);
         // Runtime catalog is authoritative; never ignore caller filters or guess aliases.
         if (Object.keys(params).some(key => !Object.hasOwn(action.params, key))
           || !validateActionParams(action, params).valid

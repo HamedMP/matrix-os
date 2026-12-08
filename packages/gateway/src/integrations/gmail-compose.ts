@@ -1,7 +1,8 @@
 import { z } from "zod/v4";
 import {
-  BASE64, SAFE_ADDRESS, SAFE_FILENAME, SAFE_MESSAGE_ID, SAFE_MIME_TYPE, buildGmailRaw, type MimeMessageInput,
+  BASE64, MimeBuildError, SAFE_ADDRESS, SAFE_FILENAME, SAFE_MESSAGE_ID, SAFE_MIME_TYPE, buildGmailRaw, type MimeMessageInput,
 } from "./gmail-mime.js";
+import { GMAIL_MAX_REQUEST_BODY_BYTES } from "./gmail-request-body.js";
 import type { ActionParam, ServiceAction } from "./types.js";
 import { fitsGmailUrlBudget, GMAIL_API_BASE as BASE } from "./gmail-url.js";
 
@@ -78,19 +79,40 @@ type DraftParams = {
 const withinRecipientLimit = (p: DraftParams) =>
   (p.to?.length ?? 0) + (p.cc?.length ?? 0) + (p.bcc?.length ?? 0) <= GMAIL_MAX_RECIPIENTS;
 
-const createHtmlDraftSchema = z.strictObject(draftShape)
-  .refine(withinRecipientLimit).refine(fitsRequest);
-const createReplyDraftSchema = z.strictObject({ ...draftShape, ...threadingShape })
-  .refine(withinRecipientLimit).refine(fitsRequest);
+/** The request budget, then the transport budget for the encoded message. MIME and base64url expand a
+ * Unicode attachment name about twelve times, so a request that fits can still encode past the transport. */
+const draftFits = (params: unknown) => {
+  if (!fitsRequest(params)) return false;
+  try {
+    const p = params as Record<string, unknown>;
+    return Buffer.byteLength(JSON.stringify({ id: p.draftId, ...draftResource(p) })) <= GMAIL_MAX_REQUEST_BODY_BYTES;
+  } catch (error) {
+    if (error instanceof MimeBuildError || error instanceof z.ZodError) return false;
+    throw error;
+  }
+};
 const versionedDraftShape = { draftId: gmailId, expectedMessageId: gmailId };
 const versionedDraftSchema = z.strictObject(versionedDraftShape);
-const updateDraftSchema = z.strictObject({
-  ...versionedDraftShape,
-  ...draftShape,
-  threadId: threadingShape.threadId.optional(),
-  inReplyTo: threadingShape.inReplyTo.optional(),
-  references: threadingShape.references,
-}).refine(withinRecipientLimit).refine(fitsRequest);
+/** Draft shapes before the size budget, so a well-formed oversized draft can be told apart from an invalid one. */
+const draftBases: Record<string, z.ZodType> = {
+  create_html_draft: z.strictObject(draftShape).refine(withinRecipientLimit),
+  create_reply_draft: z.strictObject({ ...draftShape, ...threadingShape }).refine(withinRecipientLimit),
+  update_draft: z.strictObject({
+    ...versionedDraftShape,
+    ...draftShape,
+    threadId: threadingShape.threadId.optional(),
+    inReplyTo: threadingShape.inReplyTo.optional(),
+    references: threadingShape.references,
+  }).refine(withinRecipientLimit),
+};
+const createHtmlDraftSchema = draftBases.create_html_draft!.refine(draftFits);
+const createReplyDraftSchema = draftBases.create_reply_draft!.refine(draftFits);
+const updateDraftSchema = draftBases.update_draft!.refine(draftFits);
+
+/** True for a well-formed draft that only exceeds its size budget; callers answer with a size error. */
+export function gmailDraftTooLarge(action: string, params: unknown): boolean {
+  return Object.hasOwn(draftBases, action) && draftBases[action]!.safeParse(params).success && !draftFits(params);
+}
 const batchModifySchema = z.strictObject({
   messageIds: z.array(gmailId).min(1).max(100).refine(unique),
   addLabelIds: labelList.optional(),

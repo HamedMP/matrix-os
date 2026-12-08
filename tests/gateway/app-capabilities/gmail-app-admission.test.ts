@@ -355,6 +355,16 @@ describe("native Gmail through the app capability route", () => {
     expect(f.fetchGmail).not.toHaveBeenCalled();
   });
 
+  it("tells Mail a draft is too large before admission, not after MIME encoding", async () => {
+    const f = await fixture();
+    const response = await f.call("create_html_draft", { ...draftParams, bodyText: "x".repeat(46_000),
+      attachments: Array.from({ length: 10 }, (_, i) => ({ filename: `${"日".repeat(254)}${i}`, mimeType: "text/plain", contentBase64: "" })) });
+    expect.soft(response.status).toBe(413);
+    expect.soft(await response.json()).toEqual({ error: "This draft is too large. Remove attachments or shorten it.", code: "too_large" });
+    expect(f.admit).not.toHaveBeenCalled();
+    expect(f.fetchGmail).not.toHaveBeenCalled();
+  });
+
   it("releases the lease after provider failure and returns a generic app error", async () => {
     const f = await fixture();
     f.fetchGmail.mockResolvedValueOnce(Response.json({ error: "private upstream details" }, { status: 500 }));

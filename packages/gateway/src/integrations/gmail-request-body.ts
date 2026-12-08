@@ -1,6 +1,8 @@
 import { z } from "zod/v4";
 
-const raw = z.string().min(1).max(128 * 1024).regex(/^[A-Za-z0-9_-]+={0,2}$/);
+/** Both Gmail transports refuse a larger JSON body. Draft schemas apply it to the encoded message before admission. */
+export const GMAIL_MAX_REQUEST_BODY_BYTES = 128 * 1024;
+const raw = z.string().min(1).max(GMAIL_MAX_REQUEST_BODY_BYTES).regex(/^[A-Za-z0-9_-]+={0,2}$/);
 const label = z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/).refine(id => id !== "TRASH");
 const labels = z.array(label).max(100).refine(ids => new Set(ids).size === ids.length).optional();
 const modify = z.strictObject({ addLabelIds: labels, removeLabelIds: labels })
@@ -23,7 +25,7 @@ const batchModify = z.strictObject({ ids: z.array(gmailId).min(1).max(100).refin
   addLabelIds: batchLabels, removeLabelIds: batchLabels })
   .refine(body => (body.addLabelIds?.length ?? 0) + (body.removeLabelIds?.length ?? 0) > 0)
   .refine(body => !body.addLabelIds?.some(id => body.removeLabelIds?.includes(id)));
-const requestBytes = z.string().refine(value => Buffer.byteLength(value) <= 128 * 1024);
+const requestBytes = z.string().refine(value => Buffer.byteLength(value) <= GMAIL_MAX_REQUEST_BODY_BYTES);
 const nativeCreateLabel = z.union([createLabel, createVisibleLabel]);
 
 /** Call only after the method and path pass the Gmail allowlist. */
