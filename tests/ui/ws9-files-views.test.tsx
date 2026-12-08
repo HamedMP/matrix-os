@@ -47,6 +47,16 @@ describe("WS-9 B2 view memory and CSV bounds", () => {
     expect(restored.get("computer:main", `f${FILES_VIEW_PREFERENCE_LIMIT + 19}`)).toBe("icons");
   });
 
+  it("keeps a folder's view while it is being used, evicting the least recently used", () => {
+    const preferences = createFilesViewPreferences();
+    preferences.set("computer:main", "favourite", "icons");
+    for (let index = 0; index < FILES_VIEW_PREFERENCE_LIMIT - 1; index += 1) preferences.set("computer:main", `f${index}`, "gallery");
+    expect(preferences.get("computer:main", "favourite")).toBe("icons");
+    preferences.set("computer:main", "one-more", "columns");
+    expect(preferences.get("computer:main", "favourite")).toBe("icons");
+    expect(preferences.get("computer:main", "f0")).toBe("list");
+  });
+
   it("caps a CSV preview at 5,000 rows and 64 columns", () => {
     const wide = Array.from({ length: 70 }, (_, index) => `c${index}`).join(",");
     const csv = [wide, ...Array.from({ length: 6_000 }, (_, index) => `${index},x`)].join("\n");

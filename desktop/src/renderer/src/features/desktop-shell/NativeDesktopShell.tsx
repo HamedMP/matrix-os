@@ -333,6 +333,9 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
   const extras = useNativeDesktopExtras(api);
   const folders = useDesktopFolders(extras);
   const arrivals = useNewAppArrivals(extras);
+  // Every launch path (tile, menu Open, folder) clears the New badge.
+  const { hasBadge: hasNewBadge, markOpened } = arrivals;
+  const clearBadgeOnOpen = useCallback((path: string) => { if (hasNewBadge(path)) markOpened(path); }, [hasNewBadge, markOpened]);
   const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null);
   // An app in a folder is drawn once, in the folder (D-5). Canvas draws no folders yet, so there every app keeps its icon.
   const foldersShown = desktopMode === "desktop";
@@ -430,7 +433,7 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
   const appMenuItemsFor = useCallback((destination: DesktopDestination) => {
     const installedSlug = destination.id.startsWith("installed:") ? destination.id.slice("installed:".length) : null;
     return buildAppMenuItems(destination.name, {
-      open: destination.open,
+      open: () => { clearBadgeOnOpen(destination.path); destination.open(); },
       ...(extrasState && installedSlug ? { rename: () => setRenaming({ slug: installedSlug, name: destination.name, path: destination.path }) } : {}),
       ...(extrasState ? {
         getInfo: () => {
@@ -448,7 +451,7 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
       ...(folders.available ? { moveToFolder: moveToFolderMenuItems(folders, destination.path) } : {}),
       remove: () => removeIcon(destination.path),
     });
-  }, [extrasState, folders, removeIcon]);
+  }, [clearBadgeOnOpen, extrasState, folders, removeIcon]);
   const folderApps = useMemo<DesktopFolderAppRenderer>(() => ({
     name: (path) => destinations.find((destination) => destination.path === path)?.name ?? null,
     icon: (path, size) => {
@@ -458,8 +461,11 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
         ? <img src={destination.iconUrl} alt="" className="object-contain" style={{ width: size, height: size }} draggable={false} />
         : <span className="grid place-items-center rounded-[22%]" style={{ width: size, height: size, background: destination.color ?? "var(--bg-surface)", color: destination.iconColor ?? "var(--accent)" }}><destination.icon size={Math.round(size * 0.55)} aria-hidden="true" /></span>;
     },
-    open: (path) => destinations.find((destination) => destination.path === path)?.open(),
-  }), [destinations]);
+    open: (path) => {
+      clearBadgeOnOpen(path);
+      destinations.find((destination) => destination.path === path)?.open();
+    },
+  }), [clearBadgeOnOpen, destinations]);
   const desktopPreferences = extrasState?.desktopExtras.preferences;
 
   const tabWorkspaceActive = desktopMode === "desktop"

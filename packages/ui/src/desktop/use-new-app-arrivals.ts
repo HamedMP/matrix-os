@@ -63,6 +63,9 @@ export function useNewAppArrivals(extras: DesktopExtrasHandle, now: () => number
         desktop: { icons: latest.document.desktop.icons.filter((icon) => icon.path !== path) },
         ...(meta ? { desktopExtras: { iconMeta: { [path]: { addedAt: meta.addedAt, ...(meta.openedAt ? { openedAt: meta.openedAt } : {}) } } } } : {}),
       };
+    }).then((saved) => {
+      // The icon came back: say so and keep Undo available to try again.
+      if (!saved) setArrival({ path, message: "Couldn't remove it from the Desktop." });
     });
   }, [arrival, update]);
 

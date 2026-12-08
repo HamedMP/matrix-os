@@ -25,7 +25,13 @@ export function createFilesViewPreferences(storage?: FilesViewPreferenceStorage)
   const key = (computerId: string, path: string) => `${computerId}\u0000${path}`;
   return {
     get(computerId, path) {
-      return entries.get(key(computerId, path)) ?? "list";
+      const entryKey = key(computerId, path);
+      const mode = entries.get(entryKey);
+      if (mode === undefined) return "list";
+      // A read makes the folder recently used, so a frequently visited folder keeps its view.
+      entries.delete(entryKey);
+      entries.set(entryKey, mode);
+      return mode;
     },
     set(computerId, path, mode) {
       const entryKey = key(computerId, path);

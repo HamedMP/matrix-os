@@ -48,8 +48,8 @@ describe("WS-9 A3 'Added to your desktop' with Undo", () => {
     await repository.destroy();
   });
 
-  function Harness() {
-    const extras = useDesktopExtras(client, 0);
+  function Harness({ using = client }: { using?: DesktopExtrasClient }) {
+    const extras = useDesktopExtras(using, 0);
     const arrivals = useNewAppArrivals(extras);
     const icons = extras.state?.document.desktop.icons ?? [];
     return (
@@ -87,5 +87,24 @@ describe("WS-9 A3 'Added to your desktop' with Undo", () => {
     expect((await saved()).desktopExtras.iconMeta[APP_PATH]?.openedAt).toBeTruthy();
     expect((await saved()).document.desktop.icons.some((icon) => icon.path === APP_PATH)).toBe(true);
     await waitFor(() => expect(document.querySelector("[data-new-app-badge]")).toBeNull());
+  });
+
+  it("keeps Undo available when removing the icon fails", async () => {
+    let failures = 1;
+    const flaky: DesktopExtrasClient = {
+      load: (signal) => client.load(signal),
+      update: (base, build) => failures-- > 0 ? Promise.reject(new Error("offline")) : client.update(base, build),
+    };
+    render(<Harness using={flaky} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    expect(await screen.findByText("Couldn't remove it from the Desktop.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(async () => expect((await saved()).document.desktop.icons.some((icon) => icon.path === APP_PATH)).toBe(false));
+  });
+
+  it("shows the arrival toast one slot above Sort's Undo, so they never overlap", async () => {
+    render(<Harness />);
+    await screen.findByText("Added to your desktop");
+    expect(document.querySelector("[data-desktop-undo-toast]")?.getAttribute("data-toast-slot")).toBe("1");
   });
 });

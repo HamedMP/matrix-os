@@ -196,6 +196,8 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, pe
   }, [defaultComputer, initialUrl, platform, state.tabs.length]);
 
   const handledNavigation = useRef<number | null>(null);
+  /** The streamed tab whose "Change computer" picker is open. */
+  const [pickerOpen, setPickerOpen] = useState<string | null>(null);
   useEffect(() => {
     if (!navigationRequest || handledNavigation.current === navigationRequest.id || !defaultComputer) return;
     handledNavigation.current = navigationRequest.id;
@@ -272,7 +274,17 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, pe
       {tab?.mode === "streamed" && platform === "web" ? (
         <div role="note" className="flex shrink-0 items-center gap-2 px-3 py-1.5 text-[12px]" style={{ background: "color-mix(in srgb, var(--accent, #2563eb) 8%, transparent)", color: "var(--accent, #2563eb)" }}>
           <Monitor size={13} aria-hidden="true" />
-          Web Desktop · this browser is streamed from {computer?.name ?? "your computer"}. Routed tabs (via a computer) need Electron Desktop.
+          <span className="min-w-0 flex-1">Web Desktop · this browser is streamed from {computer?.name ?? "your computer"}. Routed tabs (via a computer) need Electron Desktop.</span>
+          {computers.filter((entry) => entry.id !== tab.computerId && entry.streamed && entry.status !== "offline").length > 0 ? (
+            <button type="button" aria-expanded={pickerOpen === tab.tabId} className="shrink-0 rounded px-1.5 font-medium underline-offset-2 hover:underline" onClick={() => setPickerOpen((open) => open === tab.tabId ? null : tab.tabId)}>
+              Change computer
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {tab?.mode === "streamed" && platform === "web" && pickerOpen === tab.tabId ? (
+        <div className="shrink-0 border-b px-3 py-2" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
+          <OpenOnPicker computers={computers} platform={platform} selectedId={tab.computerId} onPick={(next, mode) => { setPickerOpen(null); dispatch({ kind: "move", tabId: tab.tabId, computerId: next.id, mode }); }} />
         </div>
       ) : null}
       <div className="relative min-h-0 flex-1">

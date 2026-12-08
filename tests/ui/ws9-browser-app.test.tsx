@@ -105,6 +105,15 @@ describe("WS-9 Browser app on the web (streamed only)", () => {
     expect(handled).toEqual([1, 2]);
   });
 
+  it("lets a web user move a healthy streamed tab to another computer", async () => {
+    const build: BrowserComputer = { id: "computer:build", name: "Build", kind: "cloud", status: "online", streamed: true };
+    render(<BrowserApp platform="web" computers={[main, build]} renderStreamed={(computer, active) => active ? <p>stream of {computer.name}</p> : null} />);
+    expect(await screen.findByText("stream of Main computer")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Change computer" }));
+    fireEvent.click(screen.getAllByRole("option").find((option) => option.textContent?.includes("Build"))!.querySelector("button")!);
+    expect(await screen.findByText("stream of Build")).toBeTruthy();
+  });
+
   it("restores saved tabs and saves changes", async () => {
     const saved: BrowserTabsState[] = [];
     const persisted: BrowserTabsState = { version: 1, tabs: [{ tabId: id(5), computerId: "computer:main", mode: "streamed", url: "https://example.com/", title: "Example" }], activeTabId: id(5), lastComputerId: "computer:main" };
