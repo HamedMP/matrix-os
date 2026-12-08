@@ -1,7 +1,7 @@
 import { sql, type Kysely } from "kysely";
 import { z } from "zod/v4";
 import {
-  BrainEntityKindSchema, BrainEntitySchema, BRAIN_ENTITY_EVIDENCE_MAX, BRAIN_ENTITY_KINDS, BRAIN_ONBOARDING_REVIEWED_MAX, type BrainEntity, type BrainEntityKind, type BrainEntityStatus,
+  BrainEntityKindSchema, BrainEntitySchema, BRAIN_ENTITY_EVIDENCE_MAX, BRAIN_ENTITY_KINDS, BRAIN_ONBOARDING_REVIEWED_MAX, type BrainEntity, type BrainEntityCorrection, type BrainEntityKind, type BrainEntityStatus,
   type BrainSubscriptionTotals,
 } from "@matrix-os/contracts/brain";
 import type { BrainDatabase } from "../database.js";
@@ -255,13 +255,16 @@ export class BrainEntityRepository {
   }
 
   /**
-   * An owner correction (C5): the new data is validated against the entity's kind and written with
-   * the revision check in the UPDATE. Dismissed entities cannot be edited.
+   * An owner correction (C5): the request names the kind and carries that kind's data (validated at
+   * the route boundary); the UPDATE checks the revision and requires the row to be of that kind.
+   * Dismissed entities cannot be edited.
    */
-  async update(ownerId: string, id: string, data: Record<string, unknown>, baseRevision: number): Promise<BrainEntity> {
+  async update(ownerId: string, id: string, correction: BrainEntityCorrection, baseRevision: number): Promise<BrainEntity> {
+    const { kind, data } = correction;
     const current = await this.db.selectFrom("brain_entities").select(["id", "kind", "status", "data", "evidence", "revision"])
       .where("id", "=", id).where("owner_id", "=", ownerId).where("deleted_at", "is", null).executeTakeFirst();
     if (!current) throw new BrainError("not_found");
+    if (current.kind !== kind) throw new BrainError("invalid");
     // People and subscriptions are corrected while they are candidates; once confirmed, the copy in the
     // personal app is the one to edit. Dates and recurring events have no app copy and stay correctable.
     if (current.status === "dismissed") throw new BrainError("invalid");
@@ -270,7 +273,7 @@ export class BrainEntityRepository {
     const next = toEntity({ ...current, data });
     const row = await this.db.updateTable("brain_entities")
       .set({ data: JSON.stringify(next.data), owner_edited: true, revision: sql`revision + 1`, updated_at: sql`now()` })
-      .where("id", "=", id).where("owner_id", "=", ownerId).where("revision", "=", baseRevision).where("deleted_at", "is", null).where("status", "=", current.status)
+      .where("id", "=", id).where("owner_id", "=", ownerId).where("revision", "=", baseRevision).where("deleted_at", "is", null).where("status", "=", current.status).where("kind", "=", kind)
       .returning(["id", "kind", "status", "data", "evidence", "revision"]).executeTakeFirst();
     if (!row) throw new BrainEntityConflict(toEntity(current));
     const entity = toEntity(row);

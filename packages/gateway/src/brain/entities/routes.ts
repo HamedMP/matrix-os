@@ -36,7 +36,8 @@ export function createBrainEntityRoutes(repository: () => BrainEntityRepository,
   app.patch("/entities/:id", bodyLimit({ maxSize: 8 * 1024, onError: tooLarge }), async (c) => {
     const id = IdSchema.parse(c.req.param("id"));
     const input = BrainEntityUpdateSchema.parse(await c.req.json());
-    return c.json({ entity: await repository().update(owner(c), id, input.data, input.baseRevision) });
+    const { baseRevision, ...correction } = input;
+    return c.json({ entity: await repository().update(owner(c), id, correction, baseRevision) });
   });
   return app;
 }

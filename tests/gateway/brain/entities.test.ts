@@ -170,12 +170,12 @@ describe("owner corrections to a candidate (C5 editable groups)", () => {
       await repo.upsertCandidates(OWNER, extractSubscriptions([receipt("netflix.com", "2026-10-03", "€13.99"), receipt("netflix.com", "2026-11-03", "€13.99")]));
       const [entity] = await repo.list(OWNER);
       const data = { ...entity!.data, name: "Netflix Premium", amountMinor: 1799 };
-      const updated = await h.request(`/entities/${entity!.id}`, { method: "PATCH", body: json({ data, baseRevision: entity!.revision }) });
+      const updated = await h.request(`/entities/${entity!.id}`, { method: "PATCH", body: json({ kind: "subscription", data, baseRevision: entity!.revision }) });
       expect(updated.status).toBe(200);
       expect((await updated.json()).entity).toMatchObject({ status: "candidate", revision: entity!.revision + 1, data: { name: "Netflix Premium", amountMinor: 1799 } });
-      const stale = await h.request(`/entities/${entity!.id}`, { method: "PATCH", body: json({ data, baseRevision: entity!.revision }) });
+      const stale = await h.request(`/entities/${entity!.id}`, { method: "PATCH", body: json({ kind: "subscription", data, baseRevision: entity!.revision }) });
       expect(stale.status).toBe(409);
-      const bad = await h.request(`/entities/${entity!.id}`, { method: "PATCH", body: json({ data: { name: "" }, baseRevision: entity!.revision + 1 }) });
+      const bad = await h.request(`/entities/${entity!.id}`, { method: "PATCH", body: json({ kind: "subscription", data: { name: "" }, baseRevision: entity!.revision + 1 }) });
       expect(bad.status).toBe(400);
       // A rerun of extraction never overwrites the owner's correction, even before it is confirmed.
       await repo.upsertCandidates(OWNER, extractSubscriptions([receipt("netflix.com", "2026-10-03", "€13.99"), receipt("netflix.com", "2026-11-03", "€13.99"), receipt("netflix.com", "2026-12-03", "€13.99")]));
@@ -300,7 +300,7 @@ describe("Greptile #4207 store and route fixes", () => {
       await repo.upsertCandidates(OWNER, extractSubscriptions([receipt("netflix.com", "2026-10-03", "€13.99"), receipt("netflix.com", "2026-11-03", "€13.99")]));
       const [entity] = await repo.list(OWNER);
       const confirmed = await repo.decide(OWNER, entity!.id, "confirm", entity!.revision);
-      const res = await h.request(`/entities/${entity!.id}`, { method: "PATCH", body: json({ data: { ...confirmed.data, amountMinor: 1 }, baseRevision: confirmed.revision }) });
+      const res = await h.request(`/entities/${entity!.id}`, { method: "PATCH", body: json({ kind: "subscription", data: { ...confirmed.data, amountMinor: 1 }, baseRevision: confirmed.revision }) });
       expect(res.status).toBe(400);
     } finally {
       await h.close();
@@ -334,7 +334,8 @@ describe("Greptile #4207 second review: confirm and correct", () => {
       await repo.upsertCandidates(OWNER, extractImportantDates([{ itemId: "c:1", kind: "calendar", direction: "received", from: { address: "me@example.com", name: null }, to: [], subject: "Mia's birthday", date: "2026-03-14T00:00:00.000Z", snippet: "" }]));
       const [entity] = await repo.list(OWNER);
       const confirmed = await repo.decide(OWNER, entity!.id, "confirm", entity!.revision);
-      const fixed = await repo.update(OWNER, entity!.id, { ...confirmed.data, day: 15 }, confirmed.revision);
+      if (confirmed.kind !== "important_date") throw new Error("expected a date");
+      const fixed = await repo.update(OWNER, entity!.id, { kind: "important_date", data: { ...confirmed.data, day: 15 } }, confirmed.revision);
       expect(fixed).toMatchObject({ status: "confirmed", data: { day: 15 } });
     } finally {
       await h.close();
