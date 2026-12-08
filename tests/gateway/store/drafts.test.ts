@@ -160,6 +160,29 @@ describe.skipIf(process.platform !== "linux")("gateway store publish drafts and 
     expect(done.findings.some(f => f.file === "index.html" && f.kind === "personal")).toBe(true);
   });
 
+  it("Check again scans new bytes of a previously excluded file and keeps unchanged exclusions", async () => {
+    const file = "dist/assets/index.js";
+    const app = build();
+    const created = StorePublishDraftSchema.parse(await (await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "garden" })).json());
+    const route = `/api/store/drafts/${created.id}`;
+    const scrub = async () => {
+      expect((await send(app, "POST", `${route}/scrub`, { type: "start" })).status).toBe(202);
+      return waitScrub(app, created.id);
+    };
+    const scanned = await scrub();
+    expect(scanned.findings).toContainEqual(expect.objectContaining({ file, state: "blocked" }));
+    const excluded = StorePublishDraftSchema.parse(await (await send(app, "PATCH", route, { type: "leave_out", file, baseRevision: scanned.revision })).json());
+    expect(excluded.excludedFiles).toContain(file);
+    const refresh = async () => StorePublishDraftSchema.parse(await (await send(app, "POST", `${route}/refresh`, { type: "refresh" })).json());
+    expect((await refresh()).excludedFiles).toContain(file);
+
+    await writeFile(join(appDir("garden"), file), "const contact = 'maya@acme.studio';");
+    const updated = await refresh();
+    expect(updated.excludedFiles).not.toContain(file);
+    expect(updated.canSubmit.reason).toBe("scrub_incomplete");
+    expect((await scrub()).findings).toContainEqual(expect.objectContaining({ file, kind: "personal", state: "unseen" }));
+  });
+
   it("refuses symlinks, caps open drafts at 3, and the publish kill switch pauses mutations", async () => {
     await makeApp("linked", {}, { "index.html": "x" });
     await symlink("/etc/passwd", join(appDir("linked"), "secret.txt"));
