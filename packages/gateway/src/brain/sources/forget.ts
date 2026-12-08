@@ -86,16 +86,17 @@ interface TrackedNote {
   block_hash: string | null;
 }
 
-async function scrubDerivedNote(vault: VaultService, note: TrackedNote, sourceId: string): Promise<void> {
+/** True when a matching learned block or its erasure marker was verified. */
+async function scrubDerivedNote(vault: VaultService, note: TrackedNote, sourceId: string): Promise<boolean> {
   // The vault did not reach its publication guard. Nothing was written by this reservation.
-  if (note.note_publication === "prepared") return;
+  if (note.note_publication === "prepared") return false;
   if (!note.block_hash) throw new BrainError("conflict");
   const open = `<!-- matrix:derived source=${sourceId} -->`;
   const close = "<!-- /matrix:derived -->";
   const cleared = `<!-- matrix:source-cleared source=${sourceId} block=${note.block_hash} -->`;
   const legacyCleared = `<!-- matrix:source-cleared source=${sourceId} -->`;
   const fence = new RegExp(`${open}(?:(?!<!-- matrix:derived)[\\s\\S])*?${close}(?:\\r?\\n)?`, "g");
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; ; attempt++) {
     let verified = false;
     let ambiguous = false;
     let allAtBase = true;
@@ -116,7 +117,7 @@ async function scrubDerivedNote(vault: VaultService, note: TrackedNote, sourceId
       const unpublished = note.note_publication === "publishing" &&
         (found ? allAtBase : note.note_base_etag === null);
       if (ambiguous || (!verified && !unpublished)) throw new BrainError("conflict");
-      return;
+      return verified;
     } catch (error: unknown) {
       if (!(error instanceof BrainNoteConflict) || attempt === 2) throw error;
     }
@@ -305,6 +306,7 @@ export class BrainForgetWorker {
       const notes = await query.orderBy("a.id").limit(NOTE_BATCH).execute();
       if (!notes.length) return failure;
       const settled: TrackedNote[] = [];
+      const verified: string[] = [];
       for (const note of notes) {
         signal.throwIfAborted();
         if (note.write_until && note.write_until > now()) {
@@ -312,7 +314,7 @@ export class BrainForgetWorker {
           continue;
         }
         try {
-          await scrubDerivedNote(vault, note, source.id);
+          if (await scrubDerivedNote(vault, note, source.id)) verified.push(note.ref);
           settled.push(note);
         } catch (error: unknown) {
           failure ??= error instanceof Error ? error : new BrainError("unavailable");
@@ -320,8 +322,16 @@ export class BrainForgetWorker {
       }
       if (settled.length) await db.transaction().execute(async (trx) => {
         await this.renew(trx, source, signal);
-        await trx.deleteFrom("brain_items").where("scope_id", "=", source.scope_id).where("google_origin", "=", true)
-          .where("path", "in", settled.map(({ ref }) => ref)).execute();
+        // Earlier watchers could mirror a moved note before its artifact reached this path.
+        // Only a verified scrub can retire a cache entry with no receipt for this consent.
+        await sql`DELETE FROM brain_items i USING brain_sources v
+          WHERE v.id = i.source_id AND v.kind = 'vault' AND v.scope_kind = 'personal' AND v.scope_id = ${source.scope_id}
+            AND i.scope_id = ${source.scope_id} AND i.kind = 'note' AND i.external_id = i.path
+            AND i.path = ANY(${settled.map(({ ref }) => ref)}::text[])
+            AND (i.path = ANY(${verified}::text[]) OR (i.google_origin AND EXISTS (
+              SELECT 1 FROM google_copy_registry c WHERE c.owner_id = ${source.scope_id} AND c.kind = 'derived'
+                AND c.entity_ref = 'brain-item-' || i.id AND c.origins @> ${JSON.stringify([{ connectionId: sourceGoogleOrigin(source) }])}::jsonb
+            )))`.execute(trx);
         await trx.deleteFrom("brain_source_artifacts").where((eb) => eb.or(settled.map(({ id, ref }) =>
           eb.and([eb("id", "=", id), eb("ref", "=", ref)])))).execute();
       });

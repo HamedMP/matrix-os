@@ -45,7 +45,7 @@ it("fences both watcher endpoints while a learned folder move is pending", async
   expect(await indexFromDisk(h.home, index, "Archive history/Ada.md")).toBe("indexed");
 });
 
-it.each(["published", "rolled back"])("retires a pre-existing, untainted destination search copy when the move is %s", async outcome => {
+it.each(["published", "rolled back", "already settled before upgrade"])("retires a pre-existing, untainted destination search copy when the move is %s", async outcome => {
   const account = randomUUID();
   const consent = randomUUID();
   const originId = googleContextOriginId(OWNER, account, consent);
@@ -61,14 +61,25 @@ it.each(["published", "rolled back"])("retires a pre-existing, untainted destina
   expect(await item(destination)).toEqual({ body: content, google_origin: false });
   const other = new VaultIndex(h.db, "another-owner");
   await other.indexNote(destination, "Another owner's text", randomUUID(), new Date());
-  expect((await port().prepare(OWNER, [move])).kind).toBe("tracked");
+  const legacy = outcome === "already settled before upgrade";
+  if (!legacy) expect((await port().prepare(OWNER, [move])).kind).toBe("tracked");
   await rename(path("People"), path("Archive"));
   if (outcome === "rolled back") await rename(path("Archive"), path("People"));
+  if (legacy) {
+    // Older settlement remapped the artifact and dropped its intent, leaving the search row behind.
+    await h.db.updateTable("brain_source_artifacts").set({ ref: destination }).where("id", "=", artifact.id).execute();
+  }
   expect(await port().recover(OWNER)).toEqual({ pending: 0 });
-  expect(await item(destination)).toBeUndefined();
+  if (legacy) expect(await item(destination)).toEqual({ body: content, google_origin: false });
+  else expect(await item(destination)).toBeUndefined();
   expect((await item(destination, "another-owner"))?.body).toBe("Another owner's text");
-  const note = path(outcome === "published" ? destination : source);
+  const note = path(outcome === "rolled back" ? source : destination);
   expect(await readFile(note, "utf8")).toBe(content);
+  const calendar = await h.db.insertInto("brain_sources").values({ scope_id: OWNER, scope_kind: "personal", kind: "calendar" })
+    .returning("id").executeTakeFirstOrThrow();
+  const event = await h.db.insertInto("brain_items").values({ scope_id: OWNER, source_id: calendar.id, path: destination, external_id: destination,
+    kind: "calendar", title: "Independent calendar entry", body: "Other source", occurred_at: new Date(), content_hash: randomUUID(), google_origin: true })
+    .returning("id").executeTakeFirstOrThrow();
   const settings = h.brain.runtime!.settings!;
   await settings.setPaused(true, (await settings.get()).revision);
   await writeFile(note, `Owner line\n${block}`);
@@ -76,7 +87,10 @@ it.each(["published", "rolled back"])("retires a pre-existing, untainted destina
     commandId: randomUUID(), revision: 1 }, AbortSignal.timeout(10_000));
   expect(await readFile(note, "utf8")).toContain("Owner line");
   expect(await readFile(note, "utf8")).not.toContain("Learned detail");
-  expect(await item(destination)).toBeUndefined();
+  expect(await h.db.selectFrom("brain_items").select("id").where("source_id", "=", await index.sourceId())
+    .where("path", "=", destination).execute()).toEqual([]);
+  expect((await item(destination, "another-owner"))?.body).toBe("Another owner's text");
+  expect(await h.db.selectFrom("brain_items").select("id").where("id", "=", event.id).executeTakeFirst()).toEqual(event);
 });
 
 it("discards a watcher sample of the old source that resumes after the whole move", async () => {
