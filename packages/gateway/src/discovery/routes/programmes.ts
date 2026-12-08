@@ -26,6 +26,7 @@ import { registerPrivacyRoutes } from "./privacy.js";
 import { registerQuestionnaireRoutes } from "./questionnaires.js";
 import { registerIdeaRoutes } from "./ideas.js";
 import type { IdeaService } from "../idea-service.js";
+import type { DiscoveryVoiceBridge } from "../voice-bridge.js";
 import { PatternLibrary } from "../pattern-library.js";
 import type { AdoptionService } from "../adoption-service.js";
 import { registerAdoptionRoutes } from "./adoption.js";
@@ -44,6 +45,7 @@ export interface DiscoveryRouteDeps {
   rabbitsAvailable: boolean;
   interviews?: InterviewService;
   sessions?: SessionService;
+  voice?: DiscoveryVoiceBridge;
   analysis?: AnalysisService;
   links?: DiscoveryPublicLinksPort | null;
   privacy?: PrivacyService;
@@ -186,7 +188,7 @@ export function createDiscoveryRoutes(deps: DiscoveryRouteDeps): Hono {
   if (deps.ideas) registerIdeaRoutes(app, { ideas: deps.ideas, patterns: new PatternLibrary(deps.db), programmes: deps.programmes, resolveActor: deps.resolveActor, jsonLimit });
   if (deps.questionnaires) registerQuestionnaireRoutes(app, { questionnaires: deps.questionnaires, programmes: deps.programmes, resolveActor: deps.resolveActor, jsonLimit });
   if (deps.privacy) registerPrivacyRoutes(app, { privacy: deps.privacy, programmes: deps.programmes, resolveActor: deps.resolveActor, jsonLimit });
-  if (deps.sessions) registerSessionRoutes(app, { sessions: deps.sessions, programmes: deps.programmes, resolveActor: deps.resolveActor, jsonLimit, ...(deps.analysis ? { analysis: deps.analysis } : {}) });
+  if (deps.sessions) registerSessionRoutes(app, { sessions: deps.sessions, programmes: deps.programmes, resolveActor: deps.resolveActor, jsonLimit, ...(deps.analysis ? { analysis: deps.analysis } : {}), ...(deps.voice ? { voice: deps.voice } : {}) });
 
   return app;
 }

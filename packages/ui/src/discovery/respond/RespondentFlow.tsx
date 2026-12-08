@@ -49,6 +49,12 @@ export function RespondentFlow({ transport, interviewer, title, voiceAvailable, 
     }
   }, [transport, session]);
 
+  const sessionId = session?.id ?? null;
+  const refresh = useCallback(() => {
+    if (!sessionId) return;
+    transport.get(sessionId).then(setSession).catch((cause: unknown) => setError(messageOf(cause)));
+  }, [transport, sessionId]);
+
   const start = () => void write(() => transport.start()).then((ok) => { if (ok) setDeclined(false); });
   const decline = async () => {
     setBusy(true);
@@ -91,7 +97,7 @@ export function RespondentFlow({ transport, interviewer, title, voiceAvailable, 
     return (
       <div className="mdisc-respond">
         {banner}
-        <LiveInterview session={session} now={now()} busy={busy}
+        <LiveInterview session={session} now={now()} busy={busy} onRefresh={refresh} {...(transport.voice ? { voice: transport.voice } : {})}
           onAnswer={(text) => write(() => transport.answer(session.id, session.revision, text))}
           onPause={() => void write(() => transport.control(session.id, session.revision, "pause"))}
           onResume={() => void write(() => transport.control(session.id, session.revision, "resume"))}

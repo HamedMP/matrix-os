@@ -10,8 +10,8 @@ import {
   SessionControlRequestSchema,
   SessionIdSchema,
   ShareRequestSchema,
-  StartSessionRequestSchema,
-} from "@matrix-os/contracts/discovery";
+  StartSessionRequestSchema, VoiceReadyRequestSchema } from "@matrix-os/contracts/discovery";
+import type { DiscoveryVoiceBridge } from "../voice-bridge.js";
 import { DiscoveryError } from "../errors.js";
 import { requireAdmin, type DiscoveryPrincipalResolver } from "../principal.js";
 import type { ProgrammeService } from "../programme-service.js";
@@ -26,6 +26,8 @@ export interface SessionRouteDeps {
   jsonLimit: MiddlewareHandler;
   /** Display name for a member principal (WS-11 roster); falls back to "Member". */
   displayName?: (actorId: string) => Promise<string>;
+  /** A4 voice answers; absent means every voice route answers voice_unavailable. */
+  voice?: DiscoveryVoiceBridge;
 }
 
 function parse<T>(schema: z.ZodType<T>, value: unknown): T {
@@ -116,6 +118,22 @@ export function registerSessionRoutes(app: Hono, deps: SessionRouteDeps): void {
     const sid = parse(SessionIdSchema, c.req.param("sid"));
     const request = parse(AnswerRequestSchema, await body(c));
     return c.json(await deps.sessions.answer(sid, actor.actorId, request.baseRevision, request.text));
+  });
+
+  // A4 voice: a ticket for the voice module's socket, then "ready" speaks the current question.
+  app.post("/sessions/:sid/voice", deps.jsonLimit, async (c) => {
+    const actor = await member(c);
+    const sid = parse(SessionIdSchema, c.req.param("sid"));
+    if (!deps.voice) throw new DiscoveryError("voice_unavailable");
+    return c.json(await deps.voice.open(sid, actor.actorId));
+  });
+
+  app.post("/sessions/:sid/voice/ready", deps.jsonLimit, async (c) => {
+    const actor = await member(c);
+    const sid = parse(SessionIdSchema, c.req.param("sid"));
+    const request = parse(VoiceReadyRequestSchema, await body(c));
+    if (!deps.voice) throw new DiscoveryError("voice_unavailable");
+    return c.json({ spoken: await deps.voice.ready(sid, actor.actorId, request.voiceSessionId) });
   });
 
   for (const action of ["pause", "resume", "end"] as const) {

@@ -10,3 +10,4 @@ export { registerDiscoveryStudio, discoverTabRef, discoverViewFromRef, DISCOVER_
 export { PublicInterview } from "./public/PublicInterview.js";
 export { RespondentFlow } from "./respond/RespondentFlow.js";
 export { memberTransport, publicLinkTransport, type RespondentTransport } from "./respond/transport.js";
+export { registerDiscoveryVoiceSurface, type DiscoveryVoiceSurface, type DiscoveryVoiceSurfaceProps } from "./respond/voice-surface.js";

@@ -2,9 +2,11 @@ import { useState } from "react";
 import { CheckCircle2, Circle, CircleDot, Pause, Play, Square } from "lucide-react";
 import { SESSION_LIMITS, type RespondentSession } from "@matrix-os/contracts/discovery";
 import { currentQuestion, elapsedLabel } from "./session-view.js";
+import type { RespondentTransport } from "./transport.js";
+import { VoiceAnswer } from "./VoiceAnswer.js";
 
 /** 78.5 Live, text mode ("Type instead"): topic progress, timer, the question, an answer box and the transcript. */
-export function LiveInterview({ session, now, busy, onAnswer, onPause, onResume, onEnd }: {
+export function LiveInterview({ session, now, busy, voice, onAnswer, onPause, onResume, onEnd, onRefresh }: {
   session: RespondentSession;
   now: number;
   busy: boolean;
@@ -12,6 +14,8 @@ export function LiveInterview({ session, now, busy, onAnswer, onPause, onResume,
   onPause: () => void;
   onResume: () => void;
   onEnd: () => void;
+  voice?: RespondentTransport["voice"];
+  onRefresh?: () => void;
 }) {
   const [text, setText] = useState("");
   const question = currentQuestion(session);
@@ -51,6 +55,7 @@ export function LiveInterview({ session, now, busy, onAnswer, onPause, onResume,
               ? <button type="button" className="mdisc-button" disabled={busy} onClick={onResume}><Play size={14} aria-hidden="true" /> Resume</button>
               : <button type="button" className="mdisc-button" disabled={busy} onClick={onPause}><Pause size={14} aria-hidden="true" /> Pause</button>}
             <button type="button" className="mdisc-button mdisc-button-dark" disabled={paused || busy || !text.trim()} onClick={() => void submit()}>Send answer</button>
+            {voice && onRefresh ? <VoiceAnswer sessionId={session.id} voice={voice} disabled={paused || busy} onRefresh={onRefresh} /> : null}
             <button type="button" className="mdisc-button mdisc-button-danger" disabled={busy} onClick={onEnd}><Square size={14} aria-hidden="true" /> End interview</button>
           </div>
         </div>
