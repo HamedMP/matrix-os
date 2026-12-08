@@ -26,6 +26,8 @@ import { activeStyle } from "./ribbon-commands";
 import { SaveBanner } from "./SaveBanner";
 import { SheetTabs } from "./SheetTabs";
 import { useTabLook } from "./tab-look";
+import type { ResumeRequest } from "./home-anchor";
+import { type LeaveReport, useContinueCell } from "./use-continue-cell";
 import type { TabLookStore } from "./sheet-tabs-model";
 import { StatusBar } from "./StatusBar";
 import { SheetsTitleBar } from "./TitleActions";
@@ -57,11 +59,15 @@ export interface WorkbenchProps {
   askAbout?: boolean;
   /** Ask a rabbit from the home (HOME-7): run this request once in the Assistant; changes arrive as a proposal. */
   assistantStart?: { prompt: string } | null;
+  /** Resume from the home's Continue card (HOME-3): go to the cell once, optionally with the Assistant. */
+  resume?: ResumeRequest | null;
+  /** Reports the cell the owner leaves this workbook at (HOME-3); set only with the office home on. */
+  onLeave?: LeaveReport;
 }
 
 const DEFAULT_VIEW: ViewOptions = { formulaBar: true, gridlines: true };
 
-export function Workbench({ session, tabLooks, ai, aiAccess = "available", files, download, askAbout = false, assistantStart = null }: WorkbenchProps) {
+export function Workbench({ session, tabLooks, ai, aiAccess = "available", files, download, askAbout = false, assistantStart = null, resume = null, onLeave }: WorkbenchProps) {
   const toast = useToast();
   const state = useSessionState(session);
   const controller = useMemo(() => createSheetGridController(session), [session]);
@@ -167,6 +173,13 @@ export function Workbench({ session, tabLooks, ai, aiAccess = "available", files
     if (selection !== null) void assistant.ask(assistantStart.prompt, selection);
   }, [assistantStart, assistant, controller]);
   const aiAvailable = ai !== null && aiAccess === "available";
+  // "Open the Assistant" on the Continue card opens the panel with the focus in it.
+  const [assistantFocus, setAssistantFocus] = useState(0);
+  const focusAssistant = useCallback(() => {
+    setPanel("assistant");
+    setAssistantFocus((count) => count + 1);
+  }, []);
+  useContinueCell(session, controller, onLeave, resume, focusAssistant);
 
   const fileCommands: FileCommands = useMemo(() => {
     // A file command runs only once the editor's text is stored: a refused formula keeps the editor open and stops it.
@@ -228,6 +241,7 @@ export function Workbench({ session, tabLooks, ai, aiAccess = "available", files
             onClose={closePanel}
             askContext={askContext}
             onClearAskContext={() => setAskContext(null)}
+            focusKey={assistantFocus}
           />
         )
       }
