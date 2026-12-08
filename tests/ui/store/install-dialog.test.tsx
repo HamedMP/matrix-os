@@ -195,6 +195,50 @@ describe("Store install dialog (79.5-79.8)", () => {
     expect(starts[0]!.skipped).toEqual(["slack"]);
   });
 
+  it("waits for the connection inventory before Continue can send services as skipped (Greptile #4111)", async () => {
+    const { port } = setup();
+    let release!: () => void;
+    const pending = new Promise<void>(r => { release = r; });
+    const slow: StorePort = { ...port, connections: async signal => { await pending; return port.connections(signal); } };
+    render(<StoreView port={slow} />);
+    const dialog = await openGet("Folio");
+    await within(dialog).findByText("Checking which integrations are connected…");
+    expect(within(dialog).getByRole("button", { name: "Continue" }).hasAttribute("disabled")).toBe(true);
+    expect(within(dialog).queryByRole("button", { name: /^Install without/ })).toBeNull();
+    release();
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Continue" }).hasAttribute("disabled")).toBe(false));
+  });
+
+  it("a failed connection inventory offers Try again, and never installs a connected service as skipped (Greptile #4111)", async () => {
+    const { port, starts } = setup();
+    await port.connect("gmail", new AbortController().signal);
+    let failing = true;
+    const flaky: StorePort = { ...port, connections: async signal => { if (failing) throw new Error("platform down"); return port.connections(signal); } };
+    render(<StoreView port={flaky} />);
+    const dialog = await openGet("Folio");
+    await within(dialog).findByText("Couldn't check which integrations are connected.");
+    expect(within(dialog).getByRole("button", { name: "Continue" }).hasAttribute("disabled")).toBe(true);
+    failing = false;
+    fireEvent.click(within(dialog).getByRole("button", { name: "Check again" }));
+    await within(dialog).findByLabelText("Gmail, connected");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Allow and install" }));
+    await within(dialog).findByRole("heading", { name: /Folio is installed/ }, { timeout: 4000 });
+    expect(starts[0]!.skipped).toEqual(["slack"]);
+  });
+
+  it("a failed connection inventory installs without its services only after an explicit choice (Greptile #4111)", async () => {
+    const { port, starts } = setup();
+    const down: StorePort = { ...port, connections: async () => { throw new Error("platform down"); } };
+    render(<StoreView port={down} />);
+    const dialog = await openGet("Folio");
+    await within(dialog).findByText("Couldn't check which integrations are connected.");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Install without Gmail and Slack" }));
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Allow and install" }));
+    await within(dialog).findByRole("heading", { name: /Folio is installed/ }, { timeout: 4000 });
+    expect(starts[0]!.skipped).toEqual(["gmail", "slack"]);
+  });
+
   it("an install hidden before it finishes still turns Get into Open (Greptile #4111)", async () => {
     let release!: () => void;
     const { port } = setup({ gate: new Promise<void>(r => { release = r; }) });

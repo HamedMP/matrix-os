@@ -51,9 +51,25 @@ function Stepper({ steps, current }: { steps: InstallStep[]; current: InstallSte
   );
 }
 
-function IntegrationsStep({ plan, inventory, connect, onConnect, onSkip, onContinue }: {
-  plan: StoreInstallPlan; inventory: InstallDialogProps["inventory"]; connect: ConnectState;
-  onConnect(service: string): void; onSkip(): void; onContinue(): void;
+/** Unknown connections: every service would be sent as skipped, so installing waits for the inventory or an explicit choice. */
+type InventoryGate = "ready" | "loading" | "failed";
+
+function InventoryNotice({ gate, onRetry }: { gate: InventoryGate; onRetry(): void }) {
+  if (gate === "loading") return <p className="mxs-muted" aria-busy="true">Checking which integrations are connected…</p>;
+  if (gate === "failed") {
+    return (
+      <div className="mxs-banner" role="alert">
+        <p>Couldn't check which integrations are connected.</p>
+        <Button variant="secondary" size="sm" onClick={onRetry}>Check again</Button>
+      </div>
+    );
+  }
+  return null;
+}
+
+function IntegrationsStep({ plan, inventory, gate, connect, onConnect, onRetryInventory, onSkip, onContinue }: {
+  plan: StoreInstallPlan; inventory: InstallDialogProps["inventory"]; gate: InventoryGate; connect: ConnectState;
+  onConnect(service: string): void; onRetryInventory(): void; onSkip(): void; onContinue(): void;
 }) {
   const connected = plan.integrations.filter(s => isServiceConnected(s.id, inventory));
   const missing = skippedServices(plan.integrations, inventory);
@@ -82,17 +98,20 @@ function IntegrationsStep({ plan, inventory, connect, onConnect, onSkip, onConti
           );
         })}
       </ul>
-      {missing.length > 0 ? <p className="mxs-muted">Without {joinNames(missing.map(s => s.name))}, the app runs in limited mode until you connect {missing.length === 1 ? "it" : "them"}.</p> : null}
+      <InventoryNotice gate={gate} onRetry={onRetryInventory} />
+      {missing.length > 0 && gate === "ready" ? <p className="mxs-muted">Without {joinNames(missing.map(s => s.name))}, the app runs in limited mode until you connect {missing.length === 1 ? "it" : "them"}.</p> : null}
       <p className="mxs-muted mxs-dialog__foot-note">Uses Matrix integrations. Revoke any time in Settings → Integrations.</p>
       <div className="mxs-dialog__actions">
-        {missing.length > 0 ? <Button variant="ghost" size="sm" onClick={onSkip}>Install without {joinNames(missing.map(s => s.name))}</Button> : null}
-        <Button variant="primary" size="sm" disabled={missing.length > 0 && connect?.status === "connecting"} onClick={onContinue}>Continue</Button>
+        {missing.length > 0 && gate !== "loading" ? <Button variant="ghost" size="sm" onClick={onSkip}>Install without {joinNames(missing.map(s => s.name))}</Button> : null}
+        <Button variant="primary" size="sm" disabled={gate !== "ready" || (missing.length > 0 && connect?.status === "connecting")} onClick={onContinue}>Continue</Button>
       </div>
     </section>
   );
 }
 
-function PermissionsStep({ plan, inventory, onInstall, busy }: { plan: StoreInstallPlan; inventory: InstallDialogProps["inventory"]; onInstall(): void; busy: boolean }) {
+function PermissionsStep({ plan, inventory, gate, onRetryInventory, onInstall, busy }: {
+  plan: StoreInstallPlan; inventory: InstallDialogProps["inventory"]; gate: InventoryGate; onRetryInventory(): void; onInstall(): void; busy: boolean;
+}) {
   const skipped = skippedServices(plan.integrations, inventory);
   return (
     <section aria-labelledby="mxs-install-permissions">
@@ -111,9 +130,10 @@ function PermissionsStep({ plan, inventory, onInstall, busy }: { plan: StoreInst
       {skipped.map(service => (
         <p key={service.id} className="mxs-banner" role="note">{service.name} isn't connected. {plan.name} works in limited mode until you connect it.</p>
       ))}
+      <InventoryNotice gate={gate} onRetry={onRetryInventory} />
       <p className="mxs-muted">Runs on {plan.computer.name}, in the sandboxed app runtime. Its data lives in your Matrix database.</p>
       <div className="mxs-dialog__actions">
-        <Button variant="primary" size="sm" disabled={busy} onClick={onInstall}>{plan.alreadyInstalled ? "Reinstall" : "Allow and install"}</Button>
+        <Button variant="primary" size="sm" disabled={busy || gate !== "ready"} onClick={onInstall}>{plan.alreadyInstalled ? "Reinstall" : "Allow and install"}</Button>
       </div>
     </section>
   );
@@ -161,11 +181,11 @@ function ProgressStep({ plan, job, onHide, onRetry, onOpen }: { plan: StoreInsta
   );
 }
 
-function InstallBody({ client, planError, plan, step, steps, job, inventory, connect, starting, onRetryPlan, onConnect, onStep, onInstall, onClose, onRetryInstall, onOpen }: {
+function InstallBody({ client, planError, plan, step, steps, job, inventory, gate, connect, starting, onRetryPlan, onConnect, onRetryInventory, onSkipAll, onStep, onInstall, onClose, onRetryInstall, onOpen }: {
   client: StoreClient;
   planError: string | null; plan: StoreInstallPlan | null; step: InstallStep | null; steps: InstallStep[]; job: StoreInstallJob | null;
-  inventory: InstallDialogProps["inventory"]; connect: ConnectState; starting: boolean;
-  onRetryPlan(): void; onConnect(service: string): void; onStep(step: InstallStep): void; onInstall(): void; onClose(): void;
+  inventory: InstallDialogProps["inventory"]; gate: InventoryGate; connect: ConnectState; starting: boolean;
+  onRetryPlan(): void; onConnect(service: string): void; onRetryInventory(): void; onSkipAll(): void; onStep(step: InstallStep): void; onInstall(): void; onClose(): void;
   onRetryInstall(): void; onOpen(path: string, name: string): void;
 }) {
   if (planError) {
@@ -185,9 +205,10 @@ function InstallBody({ client, planError, plan, step, steps, job, inventory, con
     <>
       <Stepper steps={steps} current={step} />
       {step === "integrations" ? (
-        <IntegrationsStep plan={plan} inventory={inventory} connect={connect} onConnect={onConnect} onSkip={() => onStep("permissions")} onContinue={() => onStep("permissions")} />
+        <IntegrationsStep plan={plan} inventory={inventory} gate={gate} connect={connect} onConnect={onConnect} onRetryInventory={onRetryInventory}
+          onSkip={() => { if (gate === "failed") onSkipAll(); onStep("permissions"); }} onContinue={() => onStep("permissions")} />
       ) : step === "permissions" ? (
-        <PermissionsStep plan={plan} inventory={inventory} onInstall={onInstall} busy={starting} />
+        <PermissionsStep plan={plan} inventory={inventory} gate={gate} onRetryInventory={onRetryInventory} onInstall={onInstall} busy={starting} />
       ) : job ? (
         <ProgressStep plan={plan} job={job} onHide={onClose} onRetry={onRetryInstall} onOpen={() => { if (job.launchPath) onOpen(job.launchPath, plan.name); onClose(); }} />
       ) : null}
@@ -208,6 +229,10 @@ export function InstallDialog({ listing, client, port, inventory, refreshInvento
   const [confirmed, setConfirmed] = useState<string[]>([]);
   const effectiveInventory = useMemo(() => confirmed.length === 0 ? inventory
     : [...(inventory ?? []), ...confirmed.map(service => ({ service, status: "active" }))], [inventory, confirmed]);
+  // The owner chose to install without the services the dialog could not check.
+  const [withoutInventory, setWithoutInventory] = useState(false);
+  const gate: InventoryGate = !plan || plan.integrations.length === 0 || Array.isArray(inventory) || withoutInventory ? "ready"
+    : inventory === null ? "failed" : "loading";
   const connectAbort = useRef<AbortController | null>(null);
   const installedJobId = useRef<string | null>(null);
   // Closed while the start request was in flight: its answer is handed to the page, not this dialog.
@@ -283,8 +308,8 @@ export function InstallDialog({ listing, client, port, inventory, refreshInvento
         <div><h2 className="mxs-dialog__title">Get {listing.name}</h2>{plan ? <p className="mxs-muted">Installs on {plan.computer.name}</p> : null}</div>
         <Button variant="ghost" size="sm" className="mxs-dialog__close" aria-label="Close" onClick={close}>✕</Button>
       </header>
-      <InstallBody client={client} planError={planError} plan={plan} step={step} steps={steps} job={job} inventory={effectiveInventory} connect={connect} starting={starting}
-        onRetryPlan={() => setAttempt(n => n + 1)} onConnect={startConnect} onStep={setStep} onInstall={install} onClose={close}
+      <InstallBody client={client} planError={planError} plan={plan} step={step} steps={steps} job={job} inventory={effectiveInventory} gate={gate} connect={connect} starting={starting}
+        onRetryPlan={() => setAttempt(n => n + 1)} onConnect={startConnect} onRetryInventory={refreshInventory} onSkipAll={() => setWithoutInventory(true)} onStep={setStep} onInstall={install} onClose={close}
         onRetryInstall={() => { setJob(null); setAttempt(n => n + 1); }} onOpen={onOpen} />
     </Dialog>
   );
