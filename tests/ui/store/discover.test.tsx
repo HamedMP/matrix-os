@@ -178,6 +178,16 @@ describe("StoreView Discover (79.1)", () => {
     const heading = await screen.findByRole("heading", { name: /^Works with/ });
     expect(heading.textContent).toBe("Works with");
   });
+
+  it("the detail page never promises that connecting later lifts the limit (Codex r4 P1-2)", async () => {
+    const { port } = gatewayPort({ connections: [] });
+    render(<StoreView port={port} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Money" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Folio details" }));
+    await screen.findByRole("heading", { name: /^Works with/ });
+    expect(screen.queryByText(/until you connect it/)).toBeNull();
+    expect(screen.getByText("Missing one? You can still install it with limited access. To add access later, connect it, then uninstall the app in My apps and install it again. Its data is kept.")).toBeTruthy();
+  });
 });
 
 describe("StoreView search (79.2, 79.26)", () => {

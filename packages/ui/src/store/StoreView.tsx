@@ -19,6 +19,7 @@ import { StoreSearchPageView } from "./StoreSearch.js";
 import { useStoreSearch, type StoreSearchFilters } from "./use-store-search.js";
 import { StoreAppIcon, StoreAppRow, StoreGetButton, StoreIntegrationChip, StoreMeta, StoreCreatorAvatar, StoreShowMore } from "./StoreParts.js";
 import { useMorePages } from "./use-more-pages.js";
+import { restoreAccessCopy } from "./install-model.js";
 import { useBackgroundInstalls } from "./use-background-installs.js";
 import { createStoreClient, type StoreClient, type StorePort } from "./store-port.js";
 import { useDelayedTrue, useStoreLoad, type Loadable, type StoreInventory } from "./use-store-data.js";
@@ -149,7 +150,8 @@ function ListingPage({ client, id, inventory, iconUrl, actions }: {
                 <li key={service.id}><StoreIntegrationChip service={service} state={states[index]?.state ?? "unknown"} /></li>
               ))}
             </ul>
-            <p className="mxs-muted">Missing one? You can still install. The app works in limited mode until you connect it.</p>
+            {/* Codex r4 P1-2: connecting later doesn't widen an installed app's grant (re-consent is unbuilt). */}
+            <p className="mxs-muted">Missing one? You can still install it with limited access. {restoreAccessCopy(["it"])}</p>
           </section>
         ) : null}
         <StoreReviews client={client} listing={listing} />
