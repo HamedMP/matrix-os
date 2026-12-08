@@ -135,7 +135,10 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
       if (!saved) return null;
       return client.drafts.hatch(saved.draftId, { baseRevision: saved.revision, clientRequestId: hatchRequestId });
     });
-    chain.current = commit.catch(() => null);
+    // Later saves wait for the commit to settle; its failure is reported by the catch below, not by the queue.
+    chain.current = commit.then(() => undefined, (failure: unknown) => {
+      console.debug("[rabbits] save queue continues after hatch failure", failure instanceof RabbitsClientError ? failure.code : "UnknownError");
+    });
     try {
       return await commit;
     } catch (failure: unknown) {
