@@ -645,6 +645,10 @@ async function startPlatformServerWithCleanup(
     connectionsAvailable: process.env.CUSTOM_MCP_ENABLED === 'true',
     resolveActor: resolveSessionActor });
   const teamOrg = await createTeamOrg({ env: process.env, flags: serverFlags, db: db.kysely as never, startTimers: backgroundWorkersEnabled, organizations: platformOrganizations, resolveActor: resolveSessionActor, ...(clerkAuth ? { resolveStepUp: createClerkStepUpResolver(clerkAuth) } : {}), ...orgBillingStripeOption(process.env), resolveMemberProfiles: async (actorIds) => new Map((await listPlatformUsersByClerkIds(db, actorIds)).map((user) => [user.clerkId, { displayName: user.displayName, emailAddress: user.email }])) });
+  if (teamOrg.orgBilling && platformOrganizations) {
+    const billing = teamOrg.orgBilling;
+    platformOrganizations.setDeletionBlocker((organizationId) => billing.deletionBlocker(organizationId));
+  }
   const slack = await bootstrapPlatformSlack({
     env: process.env, db, platformSecret, platformJwtSecret,
     clerkAuth, collaboration, customerVpsProxyDispatcher,
