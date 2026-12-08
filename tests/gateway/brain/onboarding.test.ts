@@ -1,0 +1,96 @@
+import { afterEach, describe, expect, it } from "vitest";
+import fc from "fast-check";
+import { BrainOnboardingStateSchema } from "@matrix-os/contracts/brain";
+import { extractNotedLocally, mergeNoted, nextQuestion } from "../../../packages/gateway/src/brain/onboarding/noted-extractor.js";
+import type { BrainAnswerPort } from "../../../packages/gateway/src/brain/ask/service.js";
+import { createBrainHarness, type BrainHarness } from "./brain-test-support.js";
+
+const json = (body: unknown) => JSON.stringify(body);
+const session = async (res: Response) => BrainOnboardingStateSchema.parse((await res.json()).session);
+
+describe("Her onboarding sessions", () => {
+  let h: BrainHarness;
+  afterEach(async () => { await h.close(); });
+
+  it("starts once, notes chips from a typed turn on this computer, and resumes at its stage", async () => {
+    h = await createBrainHarness({ answer: null });
+    expect((await (await h.request("/onboarding")).json()).session).toBeNull();
+    const [a, b] = await Promise.all([h.request("/onboarding/start", { method: "POST" }), h.request("/onboarding/start", { method: "POST" })]);
+    const first = await session(a);
+    expect((await session(b)).id).toBe(first.id);
+    expect(first).toMatchObject({ stage: "hello", notedBy: { kind: "local_rules", label: "On this computer" } });
+    const answered = await session(await h.request("/onboarding/answers", { method: "POST", body: json({ baseRevision: first.revision, text: "My wife Sara and I live in Lisbon. I work at Finna. I love climbing." }) }));
+    expect(answered.stage).toBe("life");
+    expect(answered.noted.map((chip) => [chip.kind, chip.label]).sort()).toEqual([["interest", "climbing"], ["person", "Sara"], ["place", "Lisbon"], ["work", "Finna"]]);
+    expect(answered.transcript.at(-1)).toMatchObject({ role: "matrix" });
+    const resumed = await session(await h.request("/onboarding"));
+    expect(resumed).toMatchObject({ id: first.id, stage: "life", revision: answered.revision });
+  });
+
+  it("rejects a stale revision with the current session, and caps turn size", async () => {
+    h = await createBrainHarness({ answer: null });
+    const started = await session(await h.request("/onboarding/start", { method: "POST" }));
+    await h.request("/onboarding/stage", { method: "POST", body: json({ baseRevision: started.revision, stage: "sources" }) });
+    const stale = await h.request("/onboarding/stage", { method: "POST", body: json({ baseRevision: started.revision, stage: "suggestions" }) });
+    expect(stale.status).toBe(409);
+    expect((await stale.json()).session.stage).toBe("sources");
+    expect((await h.request("/onboarding/answers", { method: "POST", body: json({ baseRevision: started.revision + 1, text: "x".repeat(4097) }) })).status).toBe(400);
+    expect((await h.request("/onboarding/stage", { method: "POST", body: json({ baseRevision: started.revision + 1, stage: "done" }) })).status).toBe(400);
+  });
+
+  it("lets the person correct chips and completes once", async () => {
+    h = await createBrainHarness({ answer: null });
+    const started = await session(await h.request("/onboarding/start", { method: "POST" }));
+    const corrected = await session(await h.request("/onboarding/noted", { method: "POST", body: json({ baseRevision: started.revision, noted: [{ id: "person-1", kind: "person", label: "Sara Kim", detail: "partner" }] }) }));
+    expect(corrected.noted).toEqual([{ id: "person-1", kind: "person", label: "Sara Kim", detail: "partner" }]);
+    const done = await session(await h.request("/onboarding/complete", { method: "POST", body: json({ baseRevision: corrected.revision }) }));
+    expect(done.stage).toBe("done");
+    expect((await (await h.request("/onboarding")).json()).session).toBeNull();
+  });
+
+  it("uses the model route for chips when one exists, sending only the utterance, and falls back on bad output", async () => {
+    const prompts: string[] = [];
+    let reply = '{"noted":[{"kind":"pet","label":"Miso","detail":"cat"}]}';
+    const answer: BrainAnswerPort = { describe: async () => ({ available: true, label: "Matrix AI", allowsGoogleData: false }), complete: async (prompt) => { prompts.push(prompt); return reply; } };
+    h = await createBrainHarness({ answer });
+    const started = await session(await h.request("/onboarding/start", { method: "POST" }));
+    expect(started.notedBy).toEqual({ kind: "model", label: "Matrix AI" });
+    const one = await session(await h.request("/onboarding/answers", { method: "POST", body: json({ baseRevision: started.revision, text: "We have a cat." }) }));
+    expect(one.noted.map((chip) => chip.label)).toEqual(["Miso"]);
+    expect(prompts[0]).toContain("<utterance>We have a cat.</utterance>");
+    reply = "not json";
+    const two = await session(await h.request("/onboarding/answers", { method: "POST", body: json({ baseRevision: one.revision, text: "I live in Porto." }) }));
+    expect(two.noted.map((chip) => chip.label)).toEqual(["Miso", "Porto"]);
+  });
+
+  it("answers 503 when brain_her is off", async () => {
+    h = await createBrainHarness({ answer: null });
+    h.flags.set(false);
+    expect((await h.request("/onboarding")).status).toBe(503);
+  });
+});
+
+describe("Noted extractor", () => {
+  it("finds people with relations, pets, places, work and routines", () => {
+    const chips = extractNotedLocally("Leo Park is my best friend. Our dog Pixel loves the park. I'm a designer at Figma. Every Sunday I call my mum Rosa.");
+    const pairs = chips.map((chip) => `${chip.kind}:${chip.label}:${chip.detail ?? ""}`).sort();
+    expect(pairs).toEqual(expect.arrayContaining(["person:Leo Park:best friend", "pet:Pixel:dog", "work:designer:role", "person:Rosa:mum"]));
+    expect(pairs.some((pair) => pair.startsWith("routine:Every Sunday"))).toBe(true);
+  });
+  it("de-duplicates and caps at 50", () => {
+    const many = Array.from({ length: 60 }, (_, i) => ({ id: `interest-${i}`, kind: "interest" as const, label: `thing ${i}`, detail: null }));
+    expect(mergeNoted([], many)).toHaveLength(50);
+    expect(mergeNoted(many.slice(0, 1), [{ ...many[0]!, id: "other", label: "THING 0" }])).toHaveLength(1);
+  });
+  it("never throws, stays bounded and keeps chip ids unique for any input (property)", () => {
+    fc.assert(fc.property(fc.string({ maxLength: 4096 }), (text) => {
+      const chips = extractNotedLocally(text);
+      expect(chips.length).toBeLessThanOrEqual(50);
+      expect(new Set(chips.map((chip) => chip.id)).size).toBe(chips.length);
+      for (const chip of chips) expect(chip.label.length).toBeGreaterThan(0), expect(chip.label.length).toBeLessThanOrEqual(80);
+    }), { numRuns: 300 });
+  });
+  it("asks for what is still missing", () => {
+    expect(nextQuestion([])).toBe("Who are the people closest to you?");
+  });
+});
