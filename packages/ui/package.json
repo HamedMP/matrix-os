@@ -22,6 +22,8 @@
     "./terminal-status-sidebar": "./src/terminal-status-sidebar/index.ts",
     "./herdr-sessions": "./src/herdr-sessions/index.ts",
     "./speech": "./src/speech/index.ts",
+    "./matrix-agent": "./src/matrix-agent/index.ts",
+    "./matrix-agent.css": "./src/matrix-agent/matrix-agent.css",
     "./styles.css": "./src/styles.css",
     "./chat-composer.css": "./src/chat/composer/chat-composer.css",
     "./browser.css": "./src/browser/browser.css",
