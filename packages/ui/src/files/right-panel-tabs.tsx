@@ -12,7 +12,8 @@ export function FilesPanelTab({ computer, projectPath, onOpenFile }: {
   projectPath: string;
   onOpenFile: FilesExplorerProps["onOpenFile"];
 }) {
-  return <FilesExplorer variant="panel" computers={[computer]} initialLocation={{ computerId: computer.id, path: projectPath }} onOpenFile={onOpenFile} />;
+  // A new project or computer starts a new explorer: its initial location is read only when it mounts.
+  return <FilesExplorer key={`${computer.id}\u0000${projectPath}`} variant="panel" computers={[computer]} initialLocation={{ computerId: computer.id, path: projectPath }} onOpenFile={onOpenFile} />;
 }
 
 // swarm-stub: WS-3 `RightPanelTab` context prop (D22). Same fields WS-3 passes to `component`.
