@@ -2,7 +2,9 @@ import { mkdir, mkdtemp, readFile, readdir, rm, symlink, unlink, writeFile } fro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ThemeConflictError, ThemeRejectedError, createThemeStore } from "../../packages/gateway/src/themes/apply";
+import { buildWebTheme } from "@matrix-os/brand/themes/web-theme";
+import { normalizeAppearance } from "@matrix-os/brand/themes/preferences";
+import { ThemeConflictError, ThemeRejectedError, createThemeStore, writeLegacyTheme } from "../../packages/gateway/src/themes/apply";
 import { listThemes } from "../../packages/gateway/src/themes/catalog";
 
 let home = "";
@@ -47,6 +49,26 @@ describe("theme catalog", () => {
 });
 
 describe("themes.apply", () => {
+  it.each([
+    { mode: "light", name: "my-palette" },
+    { mode: "dark", name: undefined },
+  ])("preserves the legacy $mode palette and fonts after a mode-only Studio write", async ({ mode, name }) => {
+    const path = join(home, "system/theme.json");
+    const colors = { background: "#839ba3", card: "#a7bdc2", foreground: "#101010", primary: "#335566" };
+    const fonts = { sans: "Inter", mono: "ui-monospace" };
+    await writeFile(path, JSON.stringify({ name, mode, colors, fonts }));
+
+    await createThemeStore(home).apply({ baseRevision: 0, mode: "system" });
+
+    const saved = JSON.parse(await readFile(path, "utf8"));
+    const web = buildWebTheme(normalizeAppearance(saved.appearance), mode === "dark");
+    expect(web.colors).toMatchObject(colors);
+    expect(web.appearance).toMatchObject({ mode: "system", fontId: "inter", monoFontId: "system" });
+    expect(saved).toMatchObject({ revision: 1, colors, fonts });
+    await expect(writeLegacyTheme(home, { baseRevision: 0, appearance: { fontId: "serif" } }))
+      .resolves.toMatchObject({ appearance: { mode: "system", fontId: "serif" } });
+  });
+
   it("writes appearance with a revision, keeps other fields, and leaves no temp files", async () => {
     const store = createThemeStore(home);
     expect(await store.active()).toMatchObject({ themeId: "matrix", mode: "light", accent: null, revision: 0, fellBack: false });
