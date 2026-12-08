@@ -173,6 +173,21 @@ describe("AppearanceSection", () => {
     expect(next?.variables["--matrix-accent"]).not.toBe(old?.variables["--matrix-accent"]);
   });
 
+  it("paints the shared Settings cards and labels in the selected appearance", async () => {
+    renderSection();
+    const palette = document.documentElement.style;
+    const readSettingsTokens = () => ["--card", "--border", "--muted-foreground"].map(name => palette.getPropertyValue(name));
+    const readDesktopTokens = () => ["--bg-surface", "--border-default", "--text-secondary"].map(name => palette.getPropertyValue(name));
+
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Dark" })); });
+    const dark = readSettingsTokens();
+    expect(dark).toEqual(readDesktopTokens());
+
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Light" })); });
+    expect(readSettingsTokens()).toEqual(readDesktopTokens());
+    expect(readSettingsTokens()).not.toEqual(dark);
+  });
+
   it("saves independent custom light and dark colors with the selected font", async () => {
     renderSection();
     await act(async () => { fireEvent.change(screen.getByLabelText("Interface font"), { target: { value: "inter" } }); });

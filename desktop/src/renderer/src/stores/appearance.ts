@@ -39,6 +39,19 @@ function apply(value: AppearancePreferences, serverTheme: ThemeActive | null = n
       .catch(error => console.warn('[appearance] titlebar overlay failed:', error));
   }
   const root = document.documentElement;
+  // Shared Settings components use the same semantic colors as the Web shell.
+  const { chrome } = painted;
+  const settingsColors = {
+    '--card': chrome.card,
+    '--card-foreground': chrome.cardForeground,
+    '--border': chrome.border,
+    '--muted-foreground': chrome.mutedForeground,
+    '--popover': chrome.popover,
+    '--popover-foreground': chrome.popoverForeground,
+    '--primary': chrome.primary,
+    '--primary-foreground': chrome.primaryForeground,
+  };
+  for (const [name, color] of Object.entries(settingsColors)) root.style.setProperty(name, color);
   const font = (FONT_OPTIONS.find(f => f.id === value.fontId) ?? FONT_OPTIONS[0]).family;
   const monoFont = (MONO_FONT_OPTIONS.find(f => f.id === value.monoFontId) ?? MONO_FONT_OPTIONS[0]).family;
   root.style.colorScheme = painted.mode;
