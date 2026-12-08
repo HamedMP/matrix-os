@@ -351,6 +351,14 @@ Hamed wants Herdr's model in Matrix: an agent (or you) can open a new pane or ta
 - Layout: auto-placement that doesn't steal focus, a "pin to side" option, and tidy-up for finished children (collapse into a "3 finished" chip). The space overview shows the tree.
 - Frames: the spawn picker, a parent with child cards, a blocked-permission notice in the parent, the cross-computer spawn, the space tree view, and the CLI/MCP equivalents in the CLI map.
 
+## Agent browser use: chat agents, Rabbits, the rabbit, swarms, mobile (Hamed, 2026-12-08)
+Spec: `specs/2787-desktop-files-browser/browser-use.md`. Figma: section 84 · Browser use (3272:204870) and 82 · Mobile · M16 Browser runs (3287:213315).
+- BU-D1 Ask on risky steps. The broker classifies each action server-side. Browsing runs freely; sign-in, submit, purchase, send/post, download, upload, delete, permission changes and anything unclassified ask. "Ask before every action" stays as a stricter mode.
+- BU-D2 One Agents profile per computer. Agent runs use separate windows of it in parallel, capped per computer (Starter 2, Builder 4), with a visible queue (interactive first).
+- BU-D3 Rabbits share the Agents profile of their home computer. An Employee rabbit with its own computer gets that computer's profile and sign-ins. An optional per-rabbit site list narrows where it goes.
+- BU-D4 Scheduled routines may pre-approve risky steps: routine at that revision + exact site + step kind (+ amount cap for Pay). Human-only, revocable, voided on edit. Sign-in, 2FA and CAPTCHA are never pre-approvable. This amends open question 10 for routines only.
+- Reconciliation: where another note in this log says "one profile per actor", BU-D2/BU-D3 are the meaning: one profile per computer, one window per run.
+
 ## Team sidebar must include Discovery (Hamed, 2026-12-07)
 - Discover & automate (78) lives under the Team rail. The Team sidebar variant needs a "Discovery" group: programmes, interviews, questionnaires, capture sessions, process maps, SOPs, opportunities. Swap the local Discover/Sidebar in 78 (frame 3180:146308) for it.
 

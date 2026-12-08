@@ -47,7 +47,7 @@ Each workstream owns its files, has its own flag and its own spec, and ships as 
 | 6 | ENG-762 | Rabbits (life-sim, hatch, warrens, routines) + mascot assets | `specs/2784-rabbits` | contracts rabbits, gateway rabbits, ui rabbits | ENG-612 |
 | 7 | ENG-763 | Brain (personal + company), personal apps, Her onboarding | `specs/2785-brain` | gateway brain, kernel index, home/apps personal apps | ENG-276, ENG-164, ENG-369 |
 | 8 | ENG-764 | Matrix Store (browse, install with integrations, publish with privacy scrub, review, org store) | `specs/2786-matrix-store` | platform store, gateway store, home/apps/app-gallery | ENG-157 |
-| 9 | ENG-765 | Desktop, Canvas, Files, folders, context menus, Browser (routed + streamed) | `specs/2787-desktop-files-browser` | ui desktop/files/browser, desktop main browser-router, gateway files | ENG-573 |
+| 9 | ENG-765 | Desktop, Canvas, Files, folders, context menus, Browser (routed + streamed), agent browser use for every actor (`browser-use.md`, consumed by WS-4/5/6/14/17) | `specs/2787-desktop-files-browser` (+ `browser-use.md`) | ui desktop/files/browser, desktop main browser-router, gateway files, shared-browser broker runs | ENG-573 |
 | 10 | ENG-766 | Office, Mail, Calendar (from the shipped apps) | `specs/2788-office-mail-calendar` | home/apps docs/sheets/mail/calendar, _shared/office-* | ENG-334, ENG-604, ENG-667, ENG-620 |
 | 11 | ENG-767 | Team, org, invites, sharing, FDE fleets, internal tools | `specs/2789-team-org-sharing` | platform org/fleet, gateway sharing, ui team | ENG-29, ENG-623 |
 | 12 | ENG-768 | Discover & automate (port of finna-discovery) | `specs/2790-discover-automate` | platform discovery, gateway discovery, ui discovery | new |
