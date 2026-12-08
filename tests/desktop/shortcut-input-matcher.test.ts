@@ -304,12 +304,21 @@ describe("hold-to-talk key-up (Studio v2 voice)", () => {
     expect(runUp).toHaveBeenCalledWith("voice.talk");
   });
 
-  it("reports dictation release on other platforms (Ctrl+Alt+E)", () => {
-    const { run, runUp, press } = setupHold("other");
-    press({ key: "e", code: "KeyE", control: true, alt: true });
+  it("reports a rebound dictation key's release on other platforms", () => {
+    const run = vi.fn();
+    const runUp = vi.fn();
+    const effective = { ...OTHER_DEFAULTS, "voice.dictate": ["Ctrl+Alt+E"] };
+    const matcher = createShortcutInputMatcher({ effective: () => effective, platform: "other", isRecording: () => false, isAvailable: () => true, isClaimed: () => false, run, runUp });
+    matcher({ preventDefault: vi.fn() }, input({ key: "e", code: "KeyE", control: true, alt: true }), DEFAULT_SOURCE);
     expect(run).toHaveBeenCalledWith("voice.dictate");
-    press({ key: "e", code: "KeyE", control: true, alt: true, type: "keyUp" });
+    matcher({ preventDefault: vi.fn() }, input({ key: "e", code: "KeyE", control: true, alt: true, type: "keyUp" }), DEFAULT_SOURCE);
     expect(runUp).toHaveBeenCalledWith("voice.dictate");
+  });
+
+  it("leaves Cmd+E to the page while dictation is unbound", () => {
+    const { run, press } = setupHold("mac");
+    expect(press({ key: "e", code: "KeyE", meta: true })).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
   });
 
   it("leaves key-up of actions without a hold alone", () => {
