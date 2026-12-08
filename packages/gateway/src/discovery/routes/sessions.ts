@@ -51,7 +51,7 @@ const SeqSchema = z.coerce.number().int().min(1).max(2000);
 export function registerSessionRoutes(app: Hono, deps: SessionRouteDeps): void {
   const member = async (c: Context) => {
     const actor = deps.resolveActor(c);
-    return { actorId: actor.actorId, displayName: (await deps.displayName?.(actor.actorId)) ?? "Member" };
+    return { actorId: actor.actorId, role: actor.role, displayName: (await deps.displayName?.(actor.actorId)) ?? "Member" };
   };
   const interviewIds = async (c: Context) => {
     const pid = parse(ProgrammeIdSchema, c.req.param("pid"));
@@ -68,8 +68,10 @@ export function registerSessionRoutes(app: Hono, deps: SessionRouteDeps): void {
   app.post("/programmes/:pid/interviews/:iid/sessions", deps.jsonLimit, async (c) => {
     const actor = await member(c);
     const { pid, iid } = await interviewIds(c);
-    parse(StartSessionRequestSchema, await body(c));
-    return c.json(await deps.sessions.start(pid, iid, actor), 201);
+    const request = parse(StartSessionRequestSchema, await body(c));
+    // Members answer only interviews they were invited to. An admin may start their own
+    // ("Start my own interview"); the public-link path will pass allowCreate for its participants.
+    return c.json(await deps.sessions.start(pid, iid, actor, { cardHash: request.consent.cardHash }, { allowCreate: actor.role === "admin" }), 201);
   });
 
   app.post("/programmes/:pid/interviews/:iid/decline", deps.jsonLimit, async (c) => {

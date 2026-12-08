@@ -39,7 +39,9 @@ describe("session lifecycle model", () => {
           const { programme } = await programmes.create("o", { title: "P", teams: ["Ops"], weeks: 2 });
           const iv = await interviews.publish(programme.id, (await interviews.create(programme.id, "o", draft)).id, 1);
           const actor = { actorId: "m1", displayName: "Member" };
-          let current = await sessions.start(programme.id, iv.id, actor);
+          await interviews.invite(programme.id, iv.id, { people: [{ kind: "member", actorId: actor.actorId, displayName: actor.displayName, roleLabel: "", teamLabel: "" }], message: "", dueAt: null });
+          const card = (await sessions.mine(programme.id, iv.id, actor.actorId)).consentCard;
+          let current = await sessions.start(programme.id, iv.id, actor, { cardHash: card.cardHash });
           let deleted = false;
 
           for (const command of commands) {
