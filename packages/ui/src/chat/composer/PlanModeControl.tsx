@@ -49,8 +49,9 @@ export function PlanModeControl({ supported, on, onToggle, canApprove = false, o
         </button>
       </Tooltip>
       {on && canApprove && onApprove ? (
-        <button type="button" onClick={onApprove} title="Approving switches to Act mode, same agent"
-          className="inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-medium focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+        <button type="button" onClick={onApprove} disabled={!draftEmpty}
+          title={draftEmpty ? "Approving switches to Act mode, same agent" : "Send or clear your draft first"}
+          className="inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-medium focus-visible:outline-2 focus-visible:outline-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
           style={{ background: "var(--text-primary)", color: "var(--surface-base, #fff)" }}>
           Approve plan <kbd className="opacity-70">⌘↩</kbd>
         </button>

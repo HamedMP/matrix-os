@@ -17,7 +17,7 @@ export function WebChatBranchingScope({ chatId, refreshKey = 0, chatTitle, onSen
   chatId: string | null | undefined; refreshKey?: number; chatTitle?: string; onSendToMain?: (text: string) => void; children: ReactNode;
 }) {
   const enabled = useWebStudioV2Chat() === true && Boolean(chatId?.startsWith("chat_"));
-  const branching = useChatBranching({ client: enabled ? webWs5ChatClient() : null, chatId: enabled ? chatId! : null });
+  const branching = useChatBranching({ client: enabled ? webWs5ChatClient() : null, chatId: enabled ? chatId! : null, transcriptKey: refreshKey });
   const [memoryClient] = useState(() => createMemoryClient(webWs5Request()));
   const btw = useBtwSideChat(enabled ? webWs5ChatClient() : null, enabled ? chatId! : null);
   const askBtw = btw.ask;

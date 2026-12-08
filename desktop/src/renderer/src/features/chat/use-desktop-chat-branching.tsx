@@ -25,7 +25,7 @@ export function useDesktopChatBranching(api: ApiClient | null | undefined, chatI
   transcript?: { lastMessageId: string | undefined; messageCount: number }) {
   const enabled = useDesktopStudioV2Chat();
   const client = useMemo(() => (api && enabled === true ? createWs5ChatClient(desktopWs5Request(api)) : null), [api, enabled]);
-  const branching = useChatBranching({ client, chatId, ...(onTranscriptChanged ? { onTranscriptChanged } : {}) });
+  const branching = useChatBranching({ client, chatId, ...(onTranscriptChanged ? { onTranscriptChanged } : {}), ...(transcript ? { transcriptKey: transcript.messageCount } : {}) });
   const memoryClient = useMemo(() => (api && enabled === true ? createMemoryClient(desktopWs5Request(api)) : null), [api, enabled]);
   const btw = useBtwSideChat(client, chatId);
   /** A3: the message the next send replies to (cleared when sent or cancelled). */
