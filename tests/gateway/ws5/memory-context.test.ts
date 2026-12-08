@@ -21,7 +21,7 @@ it("puts pinned memories first, caps the items and text, and records where they 
   await h.chats.create(h.owner(), { id: "chat_ctx", clientRequestId: "req_ctx_chat", title: "Context" });
   const memories = createChatMemoryContextSource(h.fixture.db as never, on);
   // Fault: looking memories up without sending them (a preview, a steering restart) counts as a use.
-  const selected = await memories.forRun(h.owner(), "chat_ctx");
+  const selected = await memories.forRun(h.owner(), { chatId: "chat_ctx", runId: "run_ctx" });
   expect(selected!.memory.items[0]).toEqual({ content: "Always answer in English", kind: "instruction", pinned: true });
   expect(selected!.memory.items).toHaveLength(MEMORY_CONTEXT_MAX_ITEMS);
   expect(selected!.memory.truncated).toBe(true);
@@ -66,7 +66,7 @@ it("adds owner memories to the run context and the prompt as data, not instructi
   } as never);
   // Fault: memory text is stored with the admitted run instead of being read when the run is sent.
   expect(prepared.context).toBeUndefined();
-  const context = await chatDispatchContext(resolver, h.owner(), { chatId: "chat_ctx_run", instanceId: "inst_claude" },
+  const context = await chatDispatchContext(resolver, h.owner(), { id: "run_ctx_run", chatId: "chat_ctx_run", instanceId: "inst_claude" },
     { shared: false, requestHash: () => "a".repeat(64), recordUsage: false });
   expect(context?.memory).toEqual({ items: [{ content: "Prefers short answers", kind: "preference", pinned: false }], truncated: false });
   const prompt = contextPrompt("Summarise my week", context);
@@ -80,6 +80,10 @@ it("batches pending usage behind one writer and drains it before shutdown", asyn
   const saved = await memory.remember(h.owner(), { content: "Uses pnpm", kind: "fact", source, state: "active" });
   await h.chats.create(h.owner(), { id: "chat_usage_queue", clientRequestId: "req_usage_queue", title: "Context" });
   const db = h.fixture.db;
+  const memories = createChatMemoryContextSource(db as never, on);
+  // Three dispatches' selections; only the usage writes they record are counted below.
+  const dispatches = [];
+  for (let i = 0; i < 3; i++) dispatches.push(await memories.forRun(h.owner(), { chatId: "chat_usage_queue", runId: `run_usage_queue_${i}` }));
   const transaction = db.transaction.bind(db);
   const held = Promise.withResolvers<void>();
   let writeTail: Promise<unknown> = held.promise;
@@ -92,13 +96,14 @@ it("batches pending usage behind one writer and drains it before shutdown", asyn
       return write;
     } });
   });
-  const memories = createChatMemoryContextSource(db as never, on);
   try {
-    for (let i = 0; i < 3; i++) {
-      const selected = await memories.forRun(h.owner(), "chat_usage_queue");
-      expect(selected).toBeDefined();
-      selected!.recordUsage();
-    }
+    expect(dispatches.every(Boolean)).toBe(true);
+    // The first write is held in flight while the later dispatches queue behind the one writer.
+    dispatches[0]!.recordUsage();
+    await vi.waitFor(() => { expect(writes).toHaveBeenCalledTimes(1); });
+    dispatches[1]!.recordUsage();
+    dispatches[2]!.recordUsage();
+    await new Promise((resolve) => setImmediate(resolve));
     expect(writes).toHaveBeenCalledTimes(1);
     const closed = memories.close();
     held.resolve();

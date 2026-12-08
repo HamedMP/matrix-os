@@ -6,6 +6,9 @@ type Executor = Kysely<unknown> | Transaction<unknown>;
 const tableExists = async (executor: Executor, table: "collaboration_scopes" | "memory_items") =>
   (await sql<{ present: boolean }>`SELECT to_regclass(${table}::text) IS NOT NULL AS present`.execute(executor)).rows[0]?.present === true;
 
+/** Run states in which a run can still write into its chat's transcript. */
+const LIVE_RUN = sql`('accepted', 'running', 'waiting_for_approval', 'waiting_for_input')`;
+
 /**
  * Whether other people can read this chat, for memory privacy. A chat is shared either directly (its own
  * `collaboration` binding) or through its published project, which shares it by an inherited scope and never writes
@@ -22,20 +25,66 @@ export async function chatSharedThroughScope(executor: Executor, owner: MemoryOw
 }
 
 /**
- * Whether a private chat that is about to be shared has a run in flight that may hold the owner's private memories:
- * in its prompt (resolved at dispatch) or from `memory_recall`. Callers hold the chat row lock that admission and
- * retry also take, so no run can start between this check and the commit. Queued turns are not counted: they resolve
- * memory when they are dispatched, after the chat is shared. Forgotten rows count, because the run may have read the
- * memory before it was forgotten. So do rows edited out of Private after the run started: the run may hold the
- * text they had while private.
+ * Who reads memory for a chat: a canonical run (prompt at dispatch, or a chat grant's `memory_recall`), or a Core
+ * grant bound to a chat, which names no canonical run and so stands for every live run of that chat.
+ */
+export type ChatMemoryReader = { chatId: string; runId?: string } | { runId: string };
+export type ChatMemoryReadScope = { chatId: string; projectId: string | null; excludePrivate: boolean };
+
+/**
+ * Reads owner memory for a chat run under the lock publication takes, so the read and the run's private-memory marker
+ * are one atomic step relative to sharing. In one transaction: the chat row FOR SHARE (publication holds it FOR
+ * UPDATE), sharing resolved again, the memories selected, and every live run the result reaches marked
+ * `received_private_memory` if it holds a private one. Publication then either committed first (the chat reads as
+ * shared, so nothing private is selected) or waits and sees the marker. Private memory goes only to a live run of a
+ * chat that is not shared; with no such run the read is as if shared. Null when the chat is not the owner's. Callers
+ * keep provider and model calls outside: `select` only queries `tx`.
+ */
+export async function readMemoryForChatRun<T extends { scope: string }>(
+  db: Kysely<unknown>,
+  owner: MemoryOwner,
+  reader: ChatMemoryReader,
+  select: (tx: Transaction<unknown>, chat: ChatMemoryReadScope) => Promise<T[]>,
+): Promise<{ chatId: string; projectId: string | null; items: T[] } | null> {
+  return db.transaction().execute(async (tx) => {
+    const chatOf = "chatId" in reader ? sql`c.id = ${reader.chatId}`
+      : sql`c.id = (SELECT r.chat_id FROM chat_runs r WHERE r.id = ${reader.runId})`;
+    const row = await sql<{ id: string; collaboration: unknown; project_id: string | null }>`SELECT c.id, c.collaboration, c.project_id
+      FROM chats c WHERE ${chatOf} AND c.owner_type = ${owner.type} AND c.owner_id = ${owner.ownerId}
+      FOR SHARE OF c`.execute(tx);
+    const chat = row.rows[0];
+    if (!chat) return null;
+    const runs = reader.runId === undefined ? sql`` : sql`AND id = ${reader.runId}`;
+    const shared = chat.collaboration !== null || await chatSharedThroughScope(tx, owner, chat.id);
+    const live = !shared && (await sql`SELECT 1 FROM chat_runs WHERE chat_id = ${chat.id} AND status IN ${LIVE_RUN} ${runs}
+      LIMIT 1`.execute(tx)).rows.length > 0;
+    let items = await select(tx, { chatId: chat.id, projectId: chat.project_id, excludePrivate: !live });
+    if (items.some((item) => item.scope === "private")) {
+      // Admission takes the chat lock FOR UPDATE, so the live runs cannot change under this FOR SHARE; a run that
+      // finished meanwhile is not marked and gets nothing private.
+      const marked = await sql`UPDATE chat_runs SET received_private_memory = true
+        WHERE chat_id = ${chat.id} AND status IN ${LIVE_RUN} ${runs} RETURNING id`.execute(tx);
+      if (marked.rows.length === 0) items = items.filter((item) => item.scope !== "private");
+    }
+    return { chatId: chat.id, projectId: chat.project_id, items };
+  });
+}
+
+/**
+ * Whether a private chat that is about to be shared has a live run that received the owner's private memories, in
+ * its prompt or from `memory_recall` (`received_private_memory`, set atomically with the read under this chat's row
+ * lock). Takes that lock FOR UPDATE itself, so a read in flight finishes (and marks its run) before the check, and
+ * no later read can return private memory once the sharing commits. The marker, not the memory rows, is the
+ * authority: forgetting or editing a memory out of Private mid-run does not take back the text the run holds.
+ * Queued turns are not counted: they read memory when dispatched, after the chat is shared. Finished runs are not
+ * counted either.
  */
 export async function chatHasLivePrivateMemoryRun(executor: Executor, owner: MemoryOwner, chatId: string): Promise<boolean> {
   if (!await tableExists(executor, "memory_items")) return false;
-  const live = await sql`SELECT 1 FROM chat_runs run
-    WHERE run.chat_id = ${chatId} AND run.status IN ('accepted', 'running', 'waiting_for_approval', 'waiting_for_input')
-      AND EXISTS (SELECT 1 FROM memory_items item
-        WHERE item.owner_type = ${owner.type} AND item.owner_id = ${owner.ownerId}
-          AND (item.scope = 'private' OR item.left_private_at >= run.created_at))
+  await sql`SELECT 1 FROM chats WHERE id = ${chatId} AND owner_type = ${owner.type} AND owner_id = ${owner.ownerId}
+    FOR UPDATE`.execute(executor);
+  const live = await sql`SELECT 1 FROM chat_runs
+    WHERE chat_id = ${chatId} AND status IN ${LIVE_RUN} AND received_private_memory
     LIMIT 1`.execute(executor);
   return live.rows.length > 0;
 }

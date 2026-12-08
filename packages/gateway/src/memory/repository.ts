@@ -101,11 +101,12 @@ export class MemoryRepository {
    * Consumer recall (chat context, kernel, rabbits): scope is filtered in SQL before the limit, so other projects'
    * newer memories never crowd out eligible ones. Private memories never reach shared chats or rabbits.
    */
-  async listForConsumer(owner: MemoryOwner, consumer: MemoryVisibility & { q?: string }, limit: number): Promise<MemoryItem[]> {
+  async listForConsumer(owner: MemoryOwner, consumer: MemoryVisibility & { q?: string }, limit: number,
+    executor: Kysely<unknown> | Transaction<unknown> = this.db): Promise<MemoryItem[]> {
     const rows = await sql<MemoryRow>`SELECT ${COLUMNS} FROM memory_items
       WHERE ${this.where(owner)} AND state = 'active' AND ${visibleMemory(consumer)}
         ${searchFilter(consumer.q)}
-      ORDER BY pinned DESC, updated_at DESC, id DESC LIMIT ${Math.min(100, Math.max(1, limit))}`.execute(this.db);
+      ORDER BY pinned DESC, updated_at DESC, id DESC LIMIT ${Math.min(100, Math.max(1, limit))}`.execute(executor);
     return rows.rows.map(toItem);
   }
 
@@ -212,8 +213,6 @@ export class MemoryRepository {
       try {
         const updated = await sql<MemoryRow>`UPDATE memory_items SET content = ${content}, content_hash = ${hash},
             pinned = ${patch.pinned ?? sql`pinned`}, scope = ${patch.scope ?? sql`scope`}, scope_ref = ${scopeRef},
-            left_private_at = CASE WHEN scope = 'private' AND ${patch.scope ?? sql`scope`} <> 'private' THEN now()
-              ELSE left_private_at END,
             revision = revision + 1, updated_at = now()
           WHERE ${this.where(owner)} AND id = ${id} AND state <> 'forgotten' AND revision = ${patch.baseRevision}
           RETURNING ${COLUMNS}`.execute(tx);
