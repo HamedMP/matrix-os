@@ -265,6 +265,25 @@ it("keeps a populated opportunity title above its hours and Automate action at 3
   }
 });
 
+it("gives opportunity titles a real column in a Studio pane (Figma 78.1)", async () => {
+  // The Figma 78.1 tab content area is 1132 × 832; titles there sit on one line beside the chips.
+  const page = await open("studio=1&w=1132&h=832");
+  try {
+    const row = page.locator(".mdisc-opp").filter({ hasText: opportunityTitle });
+    await row.waitFor();
+    const title = row.getByRole("button", { name: new RegExp(opportunityTitle) });
+    // Font-independent: the title track wins over the evidence chips (glyph widths vary by host font).
+    const box = (await title.boundingBox())!;
+    const chips = (await row.locator(".mdisc-chips").boundingBox())!;
+    expect(box.width).toBeGreaterThanOrEqual(240);
+    expect(box.width).toBeGreaterThanOrEqual(chips.width);
+    // Figma 78.1 sets opportunity titles in medium weight, not bold.
+    expect(await title.locator("strong").evaluate((node) => getComputedStyle(node).fontWeight)).toBe("500");
+  } finally {
+    await page.close();
+  }
+});
+
 it("wraps an unbroken opportunity title in a 500px Web window", async () => {
   const page = await open("host=desktop&w=500&h=700");
   try {

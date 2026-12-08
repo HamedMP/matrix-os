@@ -162,8 +162,10 @@
 .mdisc-avatar-analyst { background: #1e9aa0; }
 .mdisc-avatar-writer { background: #9a7bd0; }
 .mdisc-avatar-hero { width: 96px; height: 96px; font-size: 36px; }
-.mdisc-opp { display: grid; grid-template-columns: 20px minmax(160px, 1.4fr) minmax(0, 2fr) auto auto 96px auto; align-items: center; gap: 10px; padding: 14px 0; border-top: 1px solid var(--mdisc-border); }
+/* Figma 78.1: the title column comes first; evidence chips take what is left. */
+.mdisc-opp { display: grid; grid-template-columns: 20px minmax(240px, 1.4fr) minmax(0, 1fr) auto auto 96px auto; align-items: center; gap: 10px; padding: 14px 0; border-top: 1px solid var(--mdisc-border); }
 .mdisc-opp-title { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; overflow-wrap: anywhere; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.mdisc-opp-title strong { font-weight: 500; }
 .mdisc-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .mdisc-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 5px; background: var(--mdisc-soft); color: var(--mdisc-muted); font-size: 12px; }
 .mdisc-hours { font-weight: 600; text-align: right; }
@@ -221,7 +223,8 @@
   .mdisc-opp > .mdisc-chips { margin-left: 30px; }
 }
 
-@container (max-width: 760px) {
+/* Below 800px the wide opportunity row (240px title + pills + hours + action) no longer fits. */
+@container (max-width: 800px) {
   .mdisc-studio .mdisc-header { flex-wrap: wrap; }
   .mdisc-studio .mdisc-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mdisc-studio .mdisc-row, .mdisc-studio .mdisc-paths, .mdisc-studio .mdisc-wizard-grid,
