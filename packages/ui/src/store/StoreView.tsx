@@ -1,3 +1,4 @@
+import { ArrowUp, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   deriveStoreIntegrationStates,
@@ -265,12 +266,19 @@ export function StoreView({ port, initialView = "discover" }: StoreViewProps) {
             <button type="button" className="mxs-tab" aria-current={route.kind === "org" ? "page" : undefined} onClick={() => setRoute({ kind: "org", orgId: orgs.value[0]!.id })}>{orgs.value[0].name} store</button>
           ) : null}
         </nav>
+        {route.kind !== "publishing" ? (
+          <Button className="mxs-header__publish" variant="outline" size="sm" onClick={() => setRoute({ kind: "publishing" })}>
+            <ArrowUp size={12} aria-hidden="true" />
+            Publish an app
+          </Button>
+        ) : null}
       </header>
       <div className="mxs-toolbar">
         {route.kind !== "discover" ? (
           <Button variant="ghost" size="sm" onClick={() => setRoute(route.kind === "listing" ? route.from : { kind: "discover" })}>← Back</Button>
-        ) : <span />}
+        ) : null}
         <form className="mxs-searchbox" role="search" onSubmit={event => { event.preventDefault(); submitSearch(query); }}>
+          <Search size={14} className="mxs-muted" aria-hidden="true" />
           <input ref={searchRef} type="search" value={query} maxLength={100} placeholder="Search apps" aria-label="Search the Matrix Store"
             onChange={event => { setQuery(event.target.value); if (route.kind === "search" || event.target.value.trim()) submitSearch(event.target.value); }} />
           <kbd aria-hidden="true">/</kbd>

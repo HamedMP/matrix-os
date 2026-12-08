@@ -58,10 +58,11 @@
 .matrix-store h1, .matrix-store h2, .matrix-store h3, .matrix-store p { margin: 0; }
 .matrix-store ul { list-style: none; margin: 0; padding: 0; }
 
-.mxs-header { display: flex; align-items: center; gap: 24px; padding: 12px 20px; border-bottom: 1px solid var(--mxs-border); }
+.mxs-header { display: flex; flex-wrap: wrap; align-items: center; gap: 24px; padding: 12px 20px; border-bottom: 1px solid var(--mxs-border); }
 .mxs-header__title { font-size: 15px; font-weight: 650; }
+.mxs-header__publish { margin-inline-start: auto; white-space: nowrap; }
 .mxs-tabs { display: flex; gap: 16px; }
-[data-studio-v2] .mxs-header { min-height: 48px; flex-wrap: wrap; gap: 4px 16px; padding-block: 8px; }
+[data-studio-v2] .mxs-header { min-height: 48px; gap: 4px 16px; padding-block: 8px; }
 [data-studio-v2] .mxs-header__title { font: var(--studio-text-heading); }
 [data-studio-v2] .mxs-tabs { gap: 8px; }
 .mxs-tab { background: none; border: 0; padding: 4px 0; color: var(--mxs-muted); cursor: pointer; border-bottom: 2px solid transparent; }
