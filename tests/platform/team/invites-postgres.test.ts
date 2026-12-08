@@ -317,4 +317,23 @@ describe.skipIf(!process.env.MATRIX_TEST_POSTGRES_URL)("team groups and invites 
     expect(["approved", "denied"]).toContain(row.state);
     expect(row.revision).toBe(request.revision + 1);
   });
+
+  it("deny and revoke of the same invite at once both finish (one lock order, no deadlock)", async () => {
+    const service = invites();
+    const join = new TeamJoin({ db, upstream: { createMembership: async () => undefined, listVerifiedEmails: async () => [], revokeInvitation: async () => undefined } });
+    for (let round = 0; round < 5; round += 1) {
+      const { url, invite } = await service.createLink({ organizationId: org, organizationSlug: "race", actorId: admin, role: "org:member", groupIds: [], expiresInDays: 7, maxUses: 5, requireApproval: true });
+      const requester = `user_waiting${String(round).padStart(14, "0")}`;
+      await join.accept(url.split("/").pop()!, requester);
+      const results = await Promise.allSettled([
+        join.decide({ organizationId: org, inviteId: invite.inviteId, actorId: requester, decision: "deny", decidedBy: admin }),
+        service.revoke({ organizationId: org, inviteId: invite.inviteId, actorId: admin }),
+      ]);
+      for (const result of results) {
+        if (result.status === "rejected") expect(String(result.reason)).not.toMatch(/deadlock/i);
+      }
+      const redemption = await db.selectFrom("organization_invite_redemptions").select("state").where("invite_id", "=", invite.inviteId).executeTakeFirstOrThrow();
+      expect(redemption.state).toBe("denied");
+    }
+  });
 });

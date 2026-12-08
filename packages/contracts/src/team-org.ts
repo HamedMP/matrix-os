@@ -285,6 +285,13 @@ export const AppViewerSchema = z.discriminatedUnion("state", [
     removed: z.object({ by: z.string().min(1).max(200), at: z.iso.datetime() }).strict().optional(),
     pendingRequest: z.object({ requestId: AccessRequestIdSchema, createdAt: z.iso.datetime() }).strict().optional(),
   }).strict(),
+  /** The owner, while the org share is not live: their app opens from their own Desktop, not the shared route. */
+  z.object({
+    state: z.literal("owner"),
+    scopeId: AppScopeIdSchema,
+    appName: z.string().min(1).max(200),
+    organizationName: z.string().min(1).max(200),
+  }).strict(),
   z.object({ state: z.literal("no_access") }).strict(),
 ]);
 

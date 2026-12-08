@@ -95,7 +95,12 @@ export class TeamAppAccess {
       sharedBy: names.get(app.owner_id) ?? "The owner",
       organizationName: app.organization_name,
     };
-    if (app.owner_id === actorId) return { state: "open", ...base, level: "Owner", openPath: `/shared/app/${scopeId}` };
+    // The shared launch route only serves an active share; otherwise the owner opens it from their Desktop.
+    if (app.owner_id === actorId) {
+      return app.app_state === "active"
+        ? { state: "open", ...base, level: "Owner", openPath: `/shared/app/${scopeId}` }
+        : { state: "owner", scopeId, appName: base.appName, organizationName: base.organizationName };
+    }
     if (app.app_state === "active") return { state: "open", ...base, level: "Can use", openPath: `/shared/app/${scopeId}` };
     const pending = await this.db.selectFrom("organization_access_requests").select(["request_id", "created_at"])
       .where("kind", "=", "app_access").where("subject_ref", "=", scopeId).where("requester_actor_id", "=", actorId)
