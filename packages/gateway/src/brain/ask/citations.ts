@@ -6,7 +6,7 @@
 export function resolveCitations(answer: string, sourceCount: number): { text: string; cited: number[]; removed: number } {
   const cited: number[] = [];
   let removed = 0;
-  const text = answer.replace(/\[(\d{1,3}(?:\s*,\s*\d{1,3})*)\]/g, (_whole, inner: string) => {
+  const text = answer.replace(/\[(\d+(?:\s*,\s*\d+)*)\]/g, (_whole, inner: string) => {
     const valid = inner.split(",").map((part) => Number(part.trim())).filter((n) => {
       const ok = Number.isInteger(n) && n >= 1 && n <= sourceCount;
       if (!ok) removed++;

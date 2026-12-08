@@ -124,6 +124,17 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
     if (ownerId) {
       try {
         const index = new VaultIndex(db, ownerId);
+        // Index work is ordered per path (save hooks and watcher share one queue) and always re-reads
+        // the file, so a delayed hook can never publish an older snapshot over a newer one.
+        const indexing = new Map<string, Promise<void>>();
+        const indexPath = (path: string): Promise<void> => {
+          const next = (indexing.get(path) ?? Promise.resolve())
+            .then(async () => { await indexFromDisk(options.homePath, index, path); })
+            .catch((error: unknown) => console.warn("[brain] index update failed:", error instanceof Error ? error.name : typeof error));
+          indexing.set(path, next);
+          void next.finally(() => { if (indexing.get(path) === next) indexing.delete(path); });
+          return next;
+        };
         let mode: VaultWatchMode | "off" = "off";
         let limitReached = false;
         const reconcile = async () => {
@@ -140,7 +151,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
               // Paused: nothing new is learned; resume rescans, so nothing is missed either.
               for (const path of paths) {
                 if (stopLearning()) return;
-                await indexFromDisk(options.homePath, index, path);
+                await indexPath(path);
               }
             },
             onRescan: reconcile,
@@ -148,12 +159,17 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
           });
           watcher.start();
         };
+        // Save hooks honour the ingest kill switch too, and never start the watcher while it is on.
         vault.setHooks({
-          afterWrite: async (path, content, etag, modifiedAt) => {
-            await index.upsertNote(path, content, etag, modifiedAt);
+          afterWrite: async (path) => {
+            if (isBrainIngestKilled(env)) return;
+            await indexPath(path);
             ensureWatcher();
           },
-          afterRemove: (path) => index.removeNote(path),
+          afterRemove: async (path) => {
+            if (isBrainIngestKilled(env)) return;
+            await indexPath(path);
+          },
         });
         if (await vault.isInitialized()) ensureWatcher();
         let indexedCount = 0;

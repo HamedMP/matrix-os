@@ -1,13 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, open, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   BRAIN_NOTE_MAX_BYTES, BRAIN_TREE_PAGE_MAX, BRAIN_UNDO_WINDOW_MS, BRAIN_VAULT_DIR, BRAIN_VAULT_FOLDERS,
   type BrainDeleteNoteResult, type BrainNote, type BrainTreeEntry, type BrainTreePage, type BrainWriteNoteRequest,
   type BrainWriteNoteResult,
 } from "@matrix-os/contracts/brain";
-import { withOwnerFileMutation } from "../owner-file-mutations.js";
-import { fileDelete, trashRestore } from "../trash.js";
+import { withOwnerFileMutation, withOwnerFilePublishLock } from "../owner-file-mutations.js";
+import { fileDelete, trashList, trashRestore } from "../trash.js";
+import { BrainNotePathSchema } from "@matrix-os/contracts/brain";
 import { BrainError } from "./errors.js";
 import { BRAIN_TEMP_NAME, resolveVaultPath, toVaultPath, vaultRoot } from "./path-policy.js";
 
@@ -142,10 +143,12 @@ export class VaultService {
   async write(input: BrainWriteNoteRequest): Promise<BrainWriteNoteResult> {
     await this.ensureVault();
     const absolute = await resolveVaultPath(this.homePath, input.path, "note");
+    if (Buffer.byteLength(input.content) > BRAIN_NOTE_MAX_BYTES) throw new BrainError("too_large");
     await mkdir(dirname(absolute), { recursive: true });
     // Parents may have been created just now; re-check no component became a link.
     await resolveVaultPath(this.homePath, input.path, "note");
-    const temp = join(dirname(absolute), `.${basename(absolute)}.tmp-${randomUUID()}`);
+    // A short, name-independent temp, so a 255-byte note name never overflows the file-name limit.
+    const temp = join(dirname(absolute), `.${randomUUID()}.tmp`);
     const handle = await open(temp, "wx", 0o600);
     try {
       await handle.writeFile(input.content, "utf8");
@@ -155,15 +158,18 @@ export class VaultService {
     }
     let renamed = false;
     try {
-      const result = await withOwnerFileMutation(this.root, async () => {
+      // The same boundaries as every other owner-file writer: the home mutation queue (Files, office)
+      // and the cross-process publish lock (sync daemon), held only for the etag check and the rename.
+      const result = await withOwnerFileMutation(this.homePath, () => withOwnerFilePublishLock(this.homePath, absolute, async (lock) => {
         const current = await this.readAbsolute(input.path, absolute);
         if (input.baseEtag === null ? current !== null : current?.etag !== input.baseEtag) {
           throw new BrainNoteConflict(current);
         }
+        await lock.assertHeld();
         await rename(temp, absolute);
         renamed = true;
         return { created: current === null };
-      });
+      }));
       const info = await lstat(absolute);
       const etag = noteEtag(input.content);
       await this.runHook(() => this.hooks?.afterWrite(input.path, input.content, etag, info.mtime));
@@ -179,7 +185,8 @@ export class VaultService {
   /** Moves a note to `~/.trash` with an undo token valid for 5 s in the UI. */
   async remove(path: string): Promise<BrainDeleteNoteResult> {
     await resolveVaultPath(this.homePath, path, "note");
-    const result = await fileDelete(this.homePath, `${BRAIN_VAULT_DIR}/${path}`, { withUndo: true });
+    // Under the home mutation queue, so a delete never interleaves with a save's check and rename.
+    const result = await withOwnerFileMutation(this.homePath, () => fileDelete(this.homePath, `${BRAIN_VAULT_DIR}/${path}`, { withUndo: true }));
     if (!result.ok || !result.trashPath || !result.entryId) {
       throw new BrainError(result.status === 404 ? "not_found" : result.status === 409 ? "conflict" : "unavailable");
     }
@@ -192,7 +199,14 @@ export class VaultService {
   }
 
   async restore(input: { trashPath: string; entryId: string }): Promise<{ path: string }> {
-    const result = await trashRestore(this.homePath, input.trashPath, input.entryId);
+    // Only a Brain note's own undo token restores anything: checked before the trash is touched.
+    const entry = (await trashList(this.homePath)).entries.find((item) => item.trashPath === input.trashPath && item.entryId === input.entryId);
+    if (!entry) throw new BrainError("not_found");
+    const original = entry.originalPath.replace(/^\/+/, "");
+    if (!original.startsWith(`${BRAIN_VAULT_DIR}/`) || !BrainNotePathSchema.safeParse(original.slice(BRAIN_VAULT_DIR.length + 1)).success) {
+      throw new BrainError("invalid");
+    }
+    const result = await withOwnerFileMutation(this.homePath, () => trashRestore(this.homePath, input.trashPath, input.entryId));
     if (!result.ok || !result.restoredTo) {
       throw new BrainError(result.status === 404 ? "not_found" : result.status === 409 ? "conflict" : "invalid");
     }
@@ -212,7 +226,7 @@ export class VaultService {
     const target = await resolveVaultPath(this.homePath, to, "note");
     await mkdir(dirname(target), { recursive: true });
     await resolveVaultPath(this.homePath, to, "note");
-    const note = await withOwnerFileMutation(this.root, async () => {
+    const note = await withOwnerFileMutation(this.homePath, () => withOwnerFilePublishLock(this.homePath, source, async (lock) => {
       const current = await this.readAbsolute(from, source);
       if (!current) throw new BrainError("not_found");
       if (current.etag !== baseEtag) throw new BrainNoteConflict(current);
@@ -222,9 +236,10 @@ export class VaultService {
       } catch (error: unknown) {
         if (errorCode(error) !== "ENOENT") throw error;
       }
+      await lock.assertHeld();
       await rename(source, target);
       return current;
-    });
+    }));
     await this.runHook(() => this.hooks?.afterRemove(from));
     await this.runHook(() => this.hooks?.afterWrite(to, note.content, note.etag, new Date()));
     this.onChange({ path: from, change: "deleted", etag: null });
@@ -307,6 +322,14 @@ export class VaultService {
   async sweepTemps(): Promise<number> {
     let removed = 0;
     const cutoff = this.now().getTime() - TEMP_MAX_AGE_MS;
+    // A linked ~/brain is never walked: the sweep must not delete files somewhere else.
+    try {
+      const root = await lstat(this.root);
+      if (root.isSymbolicLink() || !root.isDirectory()) return 0;
+    } catch (error: unknown) {
+      if (errorCode(error) === "ENOENT") return 0;
+      throw error;
+    }
     const stack = [this.root];
     while (stack.length > 0) {
       const folder = stack.pop()!;

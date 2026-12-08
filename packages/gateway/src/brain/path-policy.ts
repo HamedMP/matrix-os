@@ -4,7 +4,7 @@ import { BRAIN_VAULT_DIR, BrainFolderPathSchema, BrainNotePathSchema } from "@ma
 import { BrainError } from "./errors.js";
 
 /** Names the vault writer creates for atomic saves; the watcher, indexer and tree ignore them. */
-export const BRAIN_TEMP_NAME = /^\..+\.tmp-[0-9a-f-]{36}$/;
+export const BRAIN_TEMP_NAME = /^\.(?:[0-9a-f-]{36}\.tmp|.+\.tmp-[0-9a-f-]{36})$/;
 
 export function vaultRoot(homePath: string): string {
   return join(resolve(homePath), BRAIN_VAULT_DIR);
