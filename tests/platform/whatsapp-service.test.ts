@@ -317,6 +317,18 @@ describe('WhatsApp agent checkpoint and retry lifecycle', () => {
     expect(text).toContain('/open?chat=' + checkpoint.chatId);
     expect(text).not.toContain('HTTP 401');
   });
+
+  it('sends a high-risk WhatsApp approval with a digest to the Matrix Chat', async () => {
+    const approvalLink = vi.fn(async () => 'https://app.example.com/approve/token');
+    compose({ approvalLink });
+    agent.poll.mockResolvedValue({ state: 'approval', approval: {
+      approvalId: 'approval_purchase', title: 'Pay for the flight', risk: 'high',
+      actionDigest: 'd'.repeat(64), allowedDecisions: ['approve', 'decline'],
+    } });
+    await process(run());
+    expect(send).toHaveBeenCalledExactlyOnceWith(sender, 'Open Matrix to review this approval.\nhttps://app.example.com/open?chat=chat_1');
+    expect(approvalLink).not.toHaveBeenCalled();
+  });
   it('reserves the complete Chat URL when truncating a long reply', async () => {
     const publicUrl = 'https://' + 'preview-'.repeat(10) + 'example.com';
     const chatId = 'chat_' + 'a'.repeat(32);

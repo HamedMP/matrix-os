@@ -7,7 +7,7 @@ import { WhatsAppPreparedAdmissionSchema, type WhatsAppAgentClient, type WhatsAp
 import { TelegramSendError, type TelegramBotApi } from "./bot-api.js";
 import type { TelegramConfig } from "./config.js";
 import type { TelegramJob, TelegramRepository } from "./repository.js";
-import { approvalText } from "../whatsapp/service.js";
+import { approvalHandoffText, approvalText } from "../whatsapp/service.js";
 
 /** Spec 2795 C2 (R-T1-R-T3, Figma 41.4): the Telegram rabbit routes to the owner's canonical Chat, like WhatsApp. */
 export const TELEGRAM_TEXT = {
@@ -148,7 +148,7 @@ export function createTelegramService(deps: {
       const result = await agent.poll(payload.owner, payload.checkpoint as WhatsAppAgentCheckpoint);
       // A healthy poll resets the consecutive-failure count.
       if (result.state === "pending") { if (await saveCheckpoint(job, { ...payload, failures: 0 })) await repo.retry(job.id, job.fence, 2_000); return; }
-      if (result.state === "approval" && deps.approvalLink) {
+      if (result.state === "approval" && result.approval.risk !== "high" && deps.approvalLink) {
         if (payload.notified?.includes(result.approval.approvalId)) {
           if (await saveCheckpoint(job, { ...payload, failures: 0 })) await repo.retry(job.id, job.fence, 5_000);
           return;
@@ -160,10 +160,11 @@ export function createTelegramService(deps: {
           await deliver(job, approvalText(result.approval.title, url), payload.connectionId);
           return;
         }
-        // No link may be issued for this approval: the owner decides in Matrix.
       }
       const chatUrl = matrixChatHandoffUrl(deps.publicUrl, payload.checkpoint.chatId);
-      await deliver(job, result.state === "complete" ? result.text || TELEGRAM_TEXT.finished : TELEGRAM_TEXT.attention(chatUrl), payload.connectionId);
+      const text = result.state === "approval" ? approvalHandoffText(chatUrl)
+        : result.state === "complete" ? result.text || TELEGRAM_TEXT.finished : TELEGRAM_TEXT.attention(chatUrl);
+      await deliver(job, text, payload.connectionId);
       return;
     }
     const text = payload.text?.trim() ?? "";
