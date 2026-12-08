@@ -2,6 +2,7 @@ import { COLLABORATION_DIRECT_PROTOCOL_VERSION, RUNNING_RUNTIME_COMPATIBILITY, t
 import { describeGatewayCollaborationConfiguration } from "./collaboration/config.js";
 import {
   closeSync,
+  constants,
   existsSync,
   fstatSync,
   openSync,
@@ -9,6 +10,7 @@ import {
   readSync,
   statfsSync,
 } from "node:fs";
+import { open, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { cpus, freemem, loadavg, totalmem } from "node:os";
 import { loadSkills, resolveKernelConfigFile } from "@matrix-os/kernel";
@@ -19,6 +21,7 @@ const startedAt = new Date(startTime).toISOString();
 const SYSTEM_INFO_FILE_MAX_BYTES = 64 * 1024;
 const SYSTEM_INFO_CACHE_TTL_MS = 5_000;
 const SYSTEM_INFO_CACHE_MAX_ENTRIES = 8;
+const PACKAGE_VERSION_PATH = join(import.meta.dirname, "..", "..", "..", "package.json");
 const BOOTSTRAP_PHASE_MAX_SECONDS = 86_400;
 
 export interface HostBootstrapAttestation {
@@ -149,16 +152,48 @@ export function getVersion(release?: HostBundleRelease): string {
   }
   try {
     const pkg = JSON.parse(
-      readFileSync(
-        join(import.meta.dirname, "..", "..", "..", "package.json"),
-        "utf-8",
-      ),
+      readFileSync(PACKAGE_VERSION_PATH, "utf-8"),
     );
     return parseSafeSystemVersion(pkg.version) ?? "0.0.0";
   } catch (err) {
     logSystemInfoReadFailure("Failed to read package.json version", err);
   }
   return "0.0.0";
+}
+
+/** Resolve the running version once at gateway startup without synchronous reads. */
+export async function resolveRunningVersion(release?: HostBundleRelease): Promise<string> {
+  const releaseVersion = parseSafeSystemVersion(release?.version);
+  if (releaseVersion) return releaseVersion;
+
+  const bundleVersionFile = process.env.MATRIX_BUNDLE_VERSION_FILE ?? "/opt/matrix/app/BUNDLE_VERSION";
+  try {
+    const file = await open(bundleVersionFile, constants.O_RDONLY | constants.O_NONBLOCK);
+    try {
+      const info = await file.stat();
+      if (info.isFile() && info.size <= SYSTEM_INFO_FILE_MAX_BYTES) {
+        const buffer = Buffer.alloc(info.size);
+        const { bytesRead } = await file.read(buffer);
+        const version = parseSafeSystemVersion(buffer.subarray(0, bytesRead).toString("utf8"));
+        if (version) return version;
+      }
+    } finally { await file.close(); }
+  } catch (error) {
+    if (!isMissingFileError(error)) logSystemInfoReadFailure("Failed to read installed bundle version", error);
+  }
+  try {
+    const legacy = parseSafeSystemVersion(await readFile("/app/VERSION", "utf8"));
+    if (legacy) return legacy;
+  } catch (error) {
+    if (!isMissingFileError(error)) logSystemInfoReadFailure("Failed to read /app/VERSION", error);
+  }
+  try {
+    const pkg = JSON.parse(await readFile(PACKAGE_VERSION_PATH, "utf8"));
+    return parseSafeSystemVersion(pkg.version) ?? "0.0.0";
+  } catch (error) {
+    logSystemInfoReadFailure("Failed to read package.json version", error);
+    return "0.0.0";
+  }
 }
 
 export interface SystemInfo {

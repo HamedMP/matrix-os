@@ -23,6 +23,9 @@ import { applyFileHashes, applyScan, decide, emptyScrubState, leaveOut, markSeen
 
 export const MAX_OPEN_DRAFTS = 3;
 const MAX_SUBMITTED_DRAFTS = 10;
+// All resident drafts, the shared slots lock, and the receipt being committed before pruning.
+const MAX_DRAFT_LOCK_KEYS = MAX_OPEN_DRAFTS + MAX_SUBMITTED_DRAFTS + 2;
+const MAX_DRAFT_WAITERS = 8;
 const DRAFT_SLOTS_LOCK = "__draft_slots__";
 const DRAFT_ID = /^[0-9a-f-]{36}$/;
 const CLEAN_GENERATION = /^clean\.[0-9a-f-]{36}$/;
@@ -87,7 +90,7 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
   const now = options.now ?? Date.now;
   const root = join(options.homePath, "data/store-staging/drafts");
   const cache = new Map<string, StoredDraft>();
-  const locks = new Map<string, Promise<unknown>>();
+  const locks = new Map<string, { tail: Promise<void>; pending: number }>();
   // Only resident drafts can submit, and each reservation is released when its attempt settles.
   const submitting = new Set<string>();
   let activeScrub: string | null = null;
@@ -268,12 +271,24 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
     return { ok: analysis.ok, filesAnalyzed: analysis.filesAnalyzed, notes: analysis.notes.map(n => n.slice(0, 300)) };
   }
 
-  function withLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
-    const previous = locks.get(id) ?? Promise.resolve();
-    const run = previous.then(fn, fn);
-    const settled = run.then(() => undefined, () => undefined);
-    locks.set(id, settled);
-    void settled.then(() => { if (locks.get(id) === settled) locks.delete(id); });
+  async function withLock<T>(id: string, fn: () => Promise<T>, caller: "request" | "worker" = "request"): Promise<T> {
+    if (id !== DRAFT_SLOTS_LOCK) {
+      await loadAll();
+      getLoadedDraft(id);
+    }
+    const existing = locks.get(id);
+    if (!existing && locks.size >= MAX_DRAFT_LOCK_KEYS) throw new StoreError("busy");
+    const lock = existing ?? { tail: Promise.resolve(), pending: 0 };
+    // Scrub and submission completions can make progress even when requests fill the queue.
+    const maxPending = 1 + MAX_DRAFT_WAITERS + (caller === "worker" ? MAX_OPEN_DRAFTS : 0);
+    if (lock.pending >= maxPending) throw new StoreError("busy");
+    lock.pending += 1;
+    locks.set(id, lock);
+    const run = lock.tail.then(fn).finally(() => {
+      lock.pending -= 1;
+      if (lock.pending === 0) locks.delete(id);
+    });
+    lock.tail = run.then(() => undefined, () => undefined);
     return run;
   }
 
@@ -285,12 +300,16 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
     };
   }
 
-  async function get(id: string): Promise<StoredDraft> {
+  function getLoadedDraft(id: string): StoredDraft {
     if (!DRAFT_ID.test(id)) throw new StoreError("invalid_request");
-    await loadAll();
     const draft = cache.get(id);
     if (!draft) throw new StoreError("not_found");
     return draft;
+  }
+
+  async function get(id: string): Promise<StoredDraft> {
+    await loadAll();
+    return getLoadedDraft(id);
   }
 
   async function readText(draft: StoredDraft, file: CleanFile): Promise<string> {
@@ -345,15 +364,15 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
           const state = applyScan(draft.state, file.path, file.sha256, bounded);
           const dir = file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/")) : ".";
           await persist({ ...draft, state, scrub: { ...draft.scrub, status: "running", filesChecked: draft.scrub.filesChecked + 1, chunk, chunks, currentDir: dir }, updatedAt: new Date(now()).toISOString() });
-        });
+        }, "worker");
       }
       await withLock(id, async () => {
         draft = await get(id);
         await persist({ ...draft, revision: draft.revision + 1, step: "review", scrub: { ...draft.scrub, status: "done", currentDir: null, rows: recountRows(draft, tables) }, updatedAt: new Date(now()).toISOString() });
-      });
+      }, "worker");
     } catch (error) {
       console.warn("[store] scrub failed", error instanceof Error ? error.name : "UnknownError");
-      await withLock(id, async () => { const draft = await get(id); await persist({ ...draft, scrub: { ...draft.scrub, status: "failed" } }); }).catch((persistError: unknown) => console.warn("[store] scrub state not saved", persistError instanceof Error ? persistError.name : "UnknownError"));
+      await withLock(id, async () => { const draft = await get(id); await persist({ ...draft, scrub: { ...draft.scrub, status: "failed" } }); }, "worker").catch((persistError: unknown) => console.warn("[store] scrub state not saved", persistError instanceof Error ? persistError.name : "UnknownError"));
     } finally {
       if (activeScrub === id) activeScrub = null;
     }
@@ -527,7 +546,7 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
             await withLock(id, async () => {
               const draft = await get(id);
               await persist({ ...draft, pendingRequestId: undefined });
-            });
+            }, "worker");
           }
           throw error;
         }
@@ -539,10 +558,10 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
               submission: { listingId: accepted.listingId, versionId: accepted.versionId, version: accepted.version, submittedAt }, updatedAt: submittedAt };
             await persist(next);
             return view(next);
-          });
-          for (const expired of expiredReceipts()) await withLock(expired, () => pruneReceipt(expired));
+          }, "worker");
+          for (const expired of expiredReceipts()) await withLock(expired, () => pruneReceipt(expired), "worker");
           return receipt;
-        });
+        }, "worker");
       } finally {
         submitting.delete(id);
       }
@@ -552,6 +571,7 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
      * over; the app is re-copied and only changed or added files lose their checks (R-PS-4).
      */
     async newVersion(id: string): Promise<StorePublishDraft> {
+      await get(id);
       return withLock(DRAFT_SLOTS_LOCK, () => withLock(id, async () => {
         const draft = await get(id);
         if (!draft.submission) throw new StoreError("conflict");

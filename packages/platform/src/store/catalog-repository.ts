@@ -4,11 +4,13 @@ import { z } from 'zod/v4';
 import {
   STORE_CATALOG_PAGE_MAX,
   StoreError,
+  StoreListingDetailSchema,
   StoreListingIdSchema,
   StoreListingSchema,
   type StoreCatalogPage,
   type StorePlatformCatalogQuery,
   type StoreListing,
+  type StoreListingDetail,
 } from '@matrix-os/contracts/store';
 import type { PlatformDB } from '../db.js';
 import { timingSafeTokenEquals } from '../platform-token.js';
@@ -108,7 +110,12 @@ export async function listPublicCatalog(db: PlatformDB, query: StorePlatformCata
   };
 }
 
-export async function getPublicListing(db: PlatformDB, id: string): Promise<StoreListing | null> {
-  const row = await publicListingsQuery(db).where('l.id', '=', id).executeTakeFirst();
-  return row ? listingFromRow(row) : null;
+export async function getPublicListing(db: PlatformDB, id: string): Promise<StoreListingDetail | null> {
+  const row = await publicListingsQuery(db).select('v.min_matrix_version').where('l.id', '=', id).executeTakeFirst();
+  const listing = row ? listingFromRow(row) : null;
+  if (!row || !listing) return null;
+  return StoreListingDetailSchema.parse({
+    ...listing,
+    ...(row.min_matrix_version === null ? {} : { minMatrixVersion: row.min_matrix_version }),
+  });
 }

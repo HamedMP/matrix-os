@@ -6,24 +6,10 @@ import type { AppGalleryService } from "../app-gallery/service.js";
 import { fileDelete, trashList, trashRestore } from "../trash.js";
 import { FIRST_PARTY_PUBLISHED_AT } from "./catalog-service.js";
 import { listCommunityInstalls } from "./community-installs.js";
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { appCapabilityActionAllowed, readAppCapabilityAccess } from "../app-capabilities/policy.js";
+import { isGalleryInstall } from "./gallery-provenance.js";
 
-/**
- * The gallery's installed flag only says a manifest with that slug exists. A Store install is the
- * gallery's own manifest in exactly apps/<id>: icon gallery-<id>, first-party, not imported.
- */
-export async function isGalleryInstall(homePath: string, id: string, launchPath: string | undefined): Promise<boolean> {
-  if (launchPath !== `apps/${id}`) return false;
-  try {
-    const manifest = JSON.parse(await readFile(join(homePath, "apps", id, "matrix.json"), "utf8")) as Record<string, unknown>;
-    return manifest.icon === `gallery-${id}` && manifest.listingTrust === "first_party" && !("installed_from" in manifest) && !("forked_from" in manifest);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR" || error instanceof SyntaxError) return false;
-    throw error;
-  }
-}
+export { isGalleryInstall } from "./gallery-provenance.js";
 
 const WorksWithListSchema = z.array(StoreWorksWithSchema).max(8);
 
@@ -63,13 +49,23 @@ export function createStoreInstalled(options: {
     }
     const verified: typeof apps = [];
     for (const app of apps) if (app.installed && await isGalleryInstall(options.homePath, app.id, app.launchPath)) verified.push(app);
-    return [...community, ...verified.map(app => {
+    const installed: StoreInstalledApp[] = [...community, ...verified.map(app => {
       const listing = firstPartyListingFromGalleryApp(app, FIRST_PARTY_PUBLISHED_AT);
       return {
         slug: app.id, listingId: listing.id, name: app.installedName ?? app.name, version: listing.version, creator: listing.creator,
         icon: listing.icon, worksWith: listing.worksWith, launchPath: app.launchPath!, firstParty: true,
       };
     })];
+    for (const app of installed) {
+      const access = app.worksWith.some(service => service.actions.length > 0)
+        ? await readAppCapabilityAccess(options.homePath, app.slug)
+        : null;
+      app.integrationGrants = app.worksWith.map(service => ({
+        id: service.id,
+        granted: service.actions.every(action => appCapabilityActionAllowed(access, service.id, action)),
+      }));
+    }
+    return installed;
   }
   return {
     list,
