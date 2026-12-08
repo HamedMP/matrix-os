@@ -1,3 +1,4 @@
+import { createGrowthGate } from '../growth/flags.js';
 import { createProjectSetupRoutes } from "../chat/project-setup-routes.js";
 import { ProjectSetupService } from "../chat/project-setup-service.js";
 import { openProjectSetupWorkspace } from "../chat/project-setup-workspace.js";
@@ -110,7 +111,9 @@ export function registerCollaborationChatRoutes(options: CollaborationChatRouteO
   }));
   registerOwnerCollaborationRoutes({ app, upgradeWebSocket, gatewayCollaboration, collaborationFailClosedReason });
   const localImports = registerLocalChatImports({ app, repository: chatRepository, storage: options.syncR2,
-    runtimeOwnerId: options.runtimeOwnerId, runtimeSlot: options.runtimeSlot, getPrincipal: c => requireRequestPrincipal(c) });
+    runtimeOwnerId: options.runtimeOwnerId, runtimeSlot: options.runtimeSlot, getPrincipal: c => requireRequestPrincipal(c),
+    // swarm-stub: env growth gate until the composer port reaches chat routes (#4193).
+    ...(options.homePath ? { chatgptExports: { homePath: options.homePath, enabled: createGrowthGate({ env: process.env }) } } : {}) }); // ws16 D2
   app.route("/", createSideChatRoutes({
     repository: chatRepository ? new SideChatRepository(chatRepository.kysely) : null,
     getPrincipal: c => requireRequestPrincipal(c),

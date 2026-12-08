@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { ChatGptExportError, mapChatGptConversation } from '@matrix-os/contracts/growth';
 import { readChatGptExport } from '../../../packages/gateway/src/imports/chatgpt-export-reader.js';
 import { isSafeEntryName, openZipArchive } from '../../../packages/gateway/src/imports/zip-reader.js';
-import { buildZip, chatgptConversation, type FixtureEntry } from './zip-fixture.js';
+import { buildZip, chatgptConversation, realShapedExport, type FixtureEntry } from './zip-fixture.js';
+import { deflateRawSync } from 'node:zlib';
 
 /** Spec 2793 D2: a ChatGPT export maps to visible conversations; hostile archives fail with typed errors. */
 describe('ChatGPT export reader', () => {
@@ -93,6 +94,16 @@ describe('ChatGPT export reader', () => {
     // Honest headers, but more than 8x the archive size inflated.
     const ratio = await zip([{ name: 'conversations.json', data: Buffer.concat([Buffer.from('['), huge, Buffer.from(']')]) }]);
     expect(await codeOf(collect(ratio))).toBe('import_too_large');
+  });
+
+  it('reads a real-shaped export that compresses about 15x (under the 20x budget)', async () => {
+    const json = JSON.stringify(realShapedExport(300, 21));
+    const ratio = json.length / deflateRawSync(json).length;
+    expect(ratio).toBeGreaterThan(14);
+    expect(ratio).toBeLessThan(19);
+    const result = await collect(await zip([{ name: 'conversations.json', data: json }]));
+    expect(result).toHaveLength(300);
+    expect(result[0]!.messages).toHaveLength(10);
   });
 
   it('fails entry path escapes, absolute paths and encrypted entries with import_invalid_archive', async () => {
