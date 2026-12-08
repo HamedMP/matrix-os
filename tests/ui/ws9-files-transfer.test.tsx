@@ -15,6 +15,10 @@ import {
   type FilesComputer,
 } from "../../packages/ui/src/files";
 
+// jsdom has no <dialog> modal API; the shared Dialog needs it.
+HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.open = true; };
+HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) { this.open = false; };
+
 const homes: string[] = [];
 
 function makeComputer(id: string, name: string, files: Record<string, string> = {}, failWrites = false): { computer: FilesComputer; home: string } {

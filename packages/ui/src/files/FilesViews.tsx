@@ -8,8 +8,16 @@ import type { FilesComputer } from "./files-provider";
 import { FilePreviewBody } from "./FilePreviewBody";
 import { applySelectionGesture, type FileSelection } from "./selection-model";
 import { useFilesListing } from "./use-files-listing";
+import { RenameInput, type FileRenameState } from "./RenameInput";
 
 export const ICON_VIEW_LIMIT = 2_000;
+export const GALLERY_VIEW_LIMIT = 500;
+export const COLUMN_VIEW_LIMIT = 2_000;
+
+function LimitNotice({ shown, total }: { shown: number; total: number }) {
+  if (total <= shown) return null;
+  return <p role="status" className="px-2 py-1 text-[12px] opacity-60">Showing the first {shown.toLocaleString("en-US")} of {total.toLocaleString("en-US")} items. Switch to the list to see all.</p>;
+}
 
 function EntryGlyph({ entry, size }: { entry: FileEntry; size: number }) {
   return entry.type === "directory"
@@ -22,10 +30,12 @@ interface ViewProps {
   selection: FileSelection;
   onSelection: (next: FileSelection) => void;
   onOpen: (entry: FileEntry) => void;
+  /** Inline rename for one entry of this folder (Rename, New folder). */
+  renaming?: FileRenameState | null;
 }
 
 /** F-4 icon view (36.3). */
-export function FilesIconView({ entries, selection, onSelection, onOpen }: ViewProps) {
+export function FilesIconView({ entries, selection, onSelection, onOpen, renaming }: ViewProps) {
   const order = entries.map((entry) => entry.name);
   const shown = entries.slice(0, ICON_VIEW_LIMIT);
   return (
@@ -46,18 +56,20 @@ export function FilesIconView({ entries, selection, onSelection, onOpen }: ViewP
               onDoubleClick={() => onOpen(entry)}
             >
               <EntryGlyph entry={entry} size={40} />
-              <span className="line-clamp-2 max-w-full break-all text-center">{entry.name}</span>
+              {renaming?.name === entry.name
+                ? <RenameInput name={entry.name} commit={renaming.commit} cancel={renaming.cancel} />
+                : <span className="line-clamp-2 max-w-full break-all text-center">{entry.name}</span>}
             </button>
           );
         })}
       </div>
-      {entries.length > ICON_VIEW_LIMIT ? <p role="status" className="mt-2 text-[12px] opacity-60">Showing the first {ICON_VIEW_LIMIT.toLocaleString("en-US")} items. Switch to the list to see all.</p> : null}
+      <LimitNotice shown={shown.length} total={entries.length} />
     </div>
   );
 }
 
 /** F-4 gallery view: the selected file large, with a strip of the folder below. */
-export function FilesGalleryView({ entries, selection, onSelection, onOpen, computer, folder }: ViewProps & { computer: FilesComputer; folder: string }) {
+export function FilesGalleryView({ entries, selection, onSelection, onOpen, renaming, computer, folder }: ViewProps & { computer: FilesComputer; folder: string }) {
   const order = entries.map((entry) => entry.name);
   const focused = entries.find((entry) => entry.name === selection.focus) ?? entries.find((entry) => entry.type === "file") ?? null;
   return (
@@ -68,11 +80,12 @@ export function FilesGalleryView({ entries, selection, onSelection, onOpen, comp
           : <p className="text-[13px] opacity-60">Select a file to preview it.</p>}
       </div>
       <div role="listbox" aria-label="Files" className="flex shrink-0 gap-2 overflow-x-auto border-t p-2" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
-        {entries.slice(0, 500).map((entry) => (
+        {entries.slice(0, GALLERY_VIEW_LIMIT).map((entry) => (
           <button
             key={entry.name}
             type="button"
             role="option"
+            data-file-tile={entry.name}
             aria-selected={selection.selected.includes(entry.name)}
             className="flex w-[84px] shrink-0 flex-col items-center gap-1 rounded-md p-1 text-[11px]"
             style={{ background: selection.selected.includes(entry.name) ? "var(--bg-selected, rgba(0,0,0,.08))" : undefined }}
@@ -80,18 +93,24 @@ export function FilesGalleryView({ entries, selection, onSelection, onOpen, comp
             onDoubleClick={() => onOpen(entry)}
           >
             <EntryGlyph entry={entry} size={28} />
-            <span className="max-w-full truncate">{entry.name}</span>
+            {renaming?.name === entry.name
+              ? <RenameInput name={entry.name} commit={renaming.commit} cancel={renaming.cancel} />
+              : <span className="max-w-full truncate">{entry.name}</span>}
           </button>
         ))}
       </div>
+      <LimitNotice shown={Math.min(entries.length, GALLERY_VIEW_LIMIT)} total={entries.length} />
     </div>
   );
 }
 
-function Column({ computer, path, activeChild, onNavigate, onOpenFile }: {
+function Column({ computer, path, activeChild, current, renaming, onNavigate, onOpenFile }: {
   computer: FilesComputer;
   path: string;
   activeChild: string | null;
+  /** The open folder's column: its entries take the file menu and inline rename. */
+  current: boolean;
+  renaming?: FileRenameState | null;
   onNavigate: (path: string) => void;
   onOpenFile: (entry: FileEntry, path: string) => void;
 }) {
@@ -99,32 +118,38 @@ function Column({ computer, path, activeChild, onNavigate, onOpenFile }: {
   const entries = listing.status === "error" ? listing.cached ?? [] : listing.entries;
   return (
     <ul aria-label={path || computer.name} className="w-[220px] shrink-0 overflow-y-auto border-r py-1" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
-      {entries.slice(0, 2_000).map((entry) => (
+      {entries.slice(0, COLUMN_VIEW_LIMIT).map((entry) => (
         <li key={entry.name}>
           <button
             type="button"
             data-column-entry={joinFilePath(path, entry.name)}
+            {...(current ? { "data-file-tile": entry.name } : {})}
             className="flex h-7 w-full items-center gap-2 px-2 text-left text-[13px]"
             style={{ background: activeChild === entry.name ? "var(--bg-selected, rgba(0,0,0,.08))" : undefined }}
             onClick={() => entry.type === "directory" ? onNavigate(joinFilePath(path, entry.name)) : onOpenFile(entry, path)}
           >
             <EntryGlyph entry={entry} size={14} />
-            <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+            {current && renaming?.name === entry.name
+              ? <RenameInput name={entry.name} commit={renaming.commit} cancel={renaming.cancel} />
+              : <span className="min-w-0 flex-1 truncate">{entry.name}</span>}
             {entry.type === "directory" ? <span aria-hidden="true" className="opacity-40">›</span> : null}
           </button>
         </li>
       ))}
+      {entries.length > COLUMN_VIEW_LIMIT ? <li><LimitNotice shown={COLUMN_VIEW_LIMIT} total={entries.length} /></li> : null}
     </ul>
   );
 }
 
 /** F-4 column view (36.2): one column per folder on the path, newest on the right. */
-export function FilesColumnView({ computer, folder, selectedFile, onNavigate, onSelectFile }: {
+export function FilesColumnView({ computer, folder, selectedFile, renaming, onNavigate, onSelectFile }: {
   computer: FilesComputer;
   folder: string;
   selectedFile: FileEntry | null;
+  renaming?: FileRenameState | null;
   onNavigate: (path: string) => void;
-  onSelectFile: (entry: FileEntry) => void;
+  /** A file was clicked in the column for `folder` (which may be an earlier column than the open one). */
+  onSelectFile: (entry: FileEntry, folder: string) => void;
 }) {
   const crumbs = filePathCrumbs(folder);
   const chain = ["", ...crumbs.map((crumb) => crumb.path)];
@@ -140,8 +165,10 @@ export function FilesColumnView({ computer, folder, selectedFile, onNavigate, on
           computer={computer}
           path={path}
           activeChild={index < crumbs.length ? crumbs[index]!.label : selectedFile?.name ?? null}
+          current={path === folder}
+          renaming={renaming}
           onNavigate={onNavigate}
-          onOpenFile={(entry) => onSelectFile(entry)}
+          onOpenFile={(entry, columnPath) => onSelectFile(entry, columnPath)}
         />
       ))}
       {selectedFile ? (

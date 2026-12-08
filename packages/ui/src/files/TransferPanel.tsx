@@ -1,8 +1,13 @@
 "use client";
 
+import { useState } from "react";
 import { ArrowRight, X } from "lucide-react";
 import { formatFileSize } from "./file-presentation";
 import { transferEta, type ConflictAction, type ConflictQuestion, type TransferProgress, type TransferResult } from "./transfer-relay";
+import { Button } from "../Button";
+import { Dialog } from "../Dialog";
+import { DialogFooter } from "../DialogFooter";
+import { DialogTitle } from "../DialogTitle";
 
 /** F-9 progress panel: route, %, bytes, ETA and Cancel (36.5). */
 export function TransferPanel({ from, to, move, progress, result, onCancel, onDismiss }: {
@@ -53,37 +58,21 @@ export function ConflictDialog({ question, destName, onAnswer }: {
   destName: string;
   onAnswer: (action: ConflictAction, applyToAll: boolean) => void;
 }) {
+  const [applyToAll, setApplyToAll] = useState(false);
+  // The shared Dialog moves and traps focus; Escape skips this file.
   return (
-    <div className="absolute inset-0 z-20 flex items-center justify-center" style={{ background: "rgba(0,0,0,.25)" }}>
-      <form
-        role="dialog"
-        aria-label="File already exists"
-        className="w-[380px] rounded-xl p-4 text-[13px] shadow-2xl"
-        style={{ background: "var(--bg-surface, #fff)" }}
-        onSubmit={(event) => event.preventDefault()}
-      >
-        <p className="font-semibold">“{question.name}” already exists on {destName}</p>
-        <p className="mt-1 text-[12px] opacity-65">Choose what to do with the copy you're sending.</p>
-        <label className="mt-3 flex items-center gap-2 text-[12px]">
-          <input type="checkbox" name="applyToAll" />
-          Apply to all {question.remaining}
-        </label>
-        <div className="mt-3 flex justify-end gap-2">
-          {(["skip", "keep_both", "replace"] as const).map((action) => (
-            <button
-              key={action}
-              type="button"
-              className="rounded-md border px-3 py-1"
-              onClick={(event) => {
-                const applyToAll = (event.currentTarget.form?.elements.namedItem("applyToAll") as HTMLInputElement | null)?.checked ?? false;
-                onAnswer(action, applyToAll);
-              }}
-            >
-              {action === "skip" ? "Skip" : action === "keep_both" ? "Keep both" : "Replace"}
-            </button>
-          ))}
-        </div>
-      </form>
-    </div>
+    <Dialog open onClose={() => onAnswer("skip", false)} aria-label="File already exists">
+      <DialogTitle>“{question.name}” already exists on {destName}</DialogTitle>
+      <p className="mt-1 text-[12px] opacity-65">Choose what to do with the copy you're sending.</p>
+      <label className="mt-3 flex items-center gap-2 text-[12px]">
+        <input type="checkbox" checked={applyToAll} onChange={(event) => setApplyToAll(event.target.checked)} />
+        Apply to all {question.remaining}
+      </label>
+      <DialogFooter>
+        <Button variant="secondary" onClick={() => onAnswer("skip", applyToAll)}>Skip</Button>
+        <Button variant="secondary" onClick={() => onAnswer("keep_both", applyToAll)}>Keep both</Button>
+        <Button onClick={() => onAnswer("replace", applyToAll)}>Replace</Button>
+      </DialogFooter>
+    </Dialog>
   );
 }

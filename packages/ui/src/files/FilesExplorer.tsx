@@ -37,6 +37,7 @@ import { FILE_TAGS, FilesCollectionView, TAG_COLORS, TAG_LABELS, TagDot, useFold
 import type { FileTag } from "@matrix-os/contracts";
 import { DesktopContextMenu } from "../desktop/DesktopContextMenu";
 import { DesktopUndoToast } from "../desktop/DesktopDialogs";
+import { RenameInput } from "./RenameInput";
 
 export const FILES_ROW_HEIGHT = 28;
 
@@ -120,37 +121,6 @@ function Skeleton() {
   );
 }
 
-function RenameInput({ name, commit, cancel }: { name: string; commit: (next: string) => void; cancel: () => void }) {
-  const [value, setValue] = useState(name);
-  const ref = useRef<HTMLInputElement>(null);
-  const settled = useRef(false);
-  useEffect(() => {
-    const input = ref.current;
-    if (!input) return;
-    input.focus();
-    const dot = name.lastIndexOf(".");
-    input.setSelectionRange(0, dot > 0 ? dot : name.length);
-  }, [name]);
-  return (
-    <input
-      ref={ref}
-      aria-label={`Rename ${name}`}
-      value={value}
-      maxLength={255}
-      className="min-w-0 flex-1 rounded border px-1 text-[13px] outline-none"
-      style={{ borderColor: "var(--accent, #3b82f6)", background: "var(--bg-surface, #fff)" }}
-      onChange={(event) => setValue(event.target.value)}
-      onClick={(event) => event.stopPropagation()}
-      onDoubleClick={(event) => event.stopPropagation()}
-      onKeyDown={(event) => {
-        event.stopPropagation();
-        if (event.key === "Enter") { settled.current = true; commit(value); }
-        else if (event.key === "Escape") { settled.current = true; cancel(); }
-      }}
-      onBlur={() => { if (!settled.current) commit(value); }}
-    />
-  );
-}
 
 const GIT_MARKERS: Readonly<Record<string, { letter: string; label: string; color: string }>> = {
   modified: { letter: "M", label: "Modified", color: "var(--warning, #d97706)" },
@@ -394,8 +364,8 @@ function ListingBody({
   if (listing.entries.length === 0) {
     return <FilesState icon={<Folder size={28} />} headline="This folder is empty" body="Drop files here, or ask an agent to create some." />;
   }
-  if (mode === "icons") return <FilesIconView entries={listing.entries} selection={selection} onSelection={onSelection} onOpen={onOpen} />;
-  if (mode === "gallery") return <FilesGalleryView entries={listing.entries} selection={selection} onSelection={onSelection} onOpen={onOpen} computer={computer} folder={folder} />;
+  if (mode === "icons") return <FilesIconView entries={listing.entries} selection={selection} onSelection={onSelection} onOpen={onOpen} renaming={renaming} />;
+  if (mode === "gallery") return <FilesGalleryView entries={listing.entries} selection={selection} onSelection={onSelection} onOpen={onOpen} renaming={renaming} computer={computer} folder={folder} />;
   return (
     <>
       <FilesList entries={listing.entries} selection={selection} dimmed={false} onSelection={onSelection} onOpen={onOpen} renaming={renaming} tagsByName={tagsByName} />
@@ -701,8 +671,17 @@ export function FilesExplorer({ computers, initialLocation, request, onOpenFile,
                 computer={computer}
                 folder={location.path}
                 selectedFile={selectedEntry && selectedEntry.type === "file" ? selectedEntry : null}
+                renaming={actions.renaming ? {
+                  name: actions.renaming.name,
+                  commit: (next) => actions.commitRename(actions.renaming!.name, next),
+                  cancel: actions.cancelRename,
+                } : null}
                 onNavigate={(path) => go({ computerId: computer.id, path })}
-                onSelectFile={(entry) => setSelection(applySelectionGesture(EMPTY_SELECTION, order, { kind: "click", name: entry.name }))}
+                onSelectFile={(entry, columnFolder) => {
+                  // A file in an earlier column opens that column's folder, then selects the file there.
+                  if (columnFolder !== location.path) go({ computerId: computer.id, path: columnFolder });
+                  setSelection({ selected: [entry.name], anchor: entry.name, focus: entry.name });
+                }}
               />
             ) : (
               <ListingBody
