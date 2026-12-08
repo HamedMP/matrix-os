@@ -101,6 +101,17 @@ export interface GeminiSetupOverrides {
   // disable tools entirely.
   tools?: Array<Record<string, unknown>>;
   voiceName?: string;
+  /** BCP-47 code for `speechConfig.languageCode`; omitted, the provider chooses the language itself. */
+  languageCode?: string;
+  /** Push-to-talk: the client marks each turn with activityStart/activityEnd; Gemini never ends one itself. */
+  manualActivity?: boolean;
+  /**
+   * What the start of user activity does to a reply in progress. Omitted, the
+   * provider's default applies (it interrupts); live talk always names one.
+   */
+  activityHandling?: "START_OF_ACTIVITY_INTERRUPTS" | "NO_INTERRUPTION";
+  /** Keep `transcript` (onboarding reads it at the end). Live talk sessions bound their own copies and turn it off. */
+  recordTranscript?: boolean;
 }
 
 const DEFAULT_ONBOARDING_TOOLS = [
@@ -126,6 +137,7 @@ export function buildSetupMessage(model: string, overrides?: GeminiSetupOverride
           voiceConfig: {
             prebuiltVoiceConfig: { voiceName: overrides?.voiceName ?? "Aoede" },
           },
+          ...(overrides?.languageCode ? { languageCode: overrides.languageCode } : {}),
         },
       },
       systemInstruction: {
@@ -133,13 +145,14 @@ export function buildSetupMessage(model: string, overrides?: GeminiSetupOverride
       },
       tools: overrides?.tools ?? DEFAULT_ONBOARDING_TOOLS,
       realtimeInputConfig: {
-        automaticActivityDetection: {
+        automaticActivityDetection: overrides?.manualActivity ? { disabled: true } : {
           disabled: false,
           startOfSpeechSensitivity: "START_SENSITIVITY_HIGH",
           endOfSpeechSensitivity: "END_SENSITIVITY_HIGH",
           prefixPaddingMs: 200,
           silenceDurationMs: 1200,
         },
+        ...(overrides?.activityHandling ? { activityHandling: overrides.activityHandling } : {}),
       },
       outputAudioTranscription: {},
       inputAudioTranscription: {},
@@ -213,6 +226,11 @@ export interface GeminiLiveClient {
   connect(): Promise<void>;
   sendAudio(base64Pcm: string): void;
   sendText(text: string): void;
+  /** Tells Gemini the mic paused (push-to-talk release), so it ends the turn now. */
+  sendAudioStreamEnd?(): void;
+  /** Manual turns (setup `manualActivity`): the held turn starts and ends here. */
+  sendActivityStart?(): void;
+  sendActivityEnd?(): void;
   sendToolResponse(callId: string, result: Record<string, unknown>): void;
   close(): void;
   on(event: string, handler: (...args: unknown[]) => void): void;
@@ -283,10 +301,10 @@ export function createGeminiLiveClient(
               resolve();
             }
 
-            if (event.type === "input_transcript") {
+            if (overrides?.recordTranscript !== false && event.type === "input_transcript") {
               transcript += `User: ${event.text}\n`;
             }
-            if (event.type === "output_transcript") {
+            if (overrides?.recordTranscript !== false && event.type === "output_transcript") {
               transcript += `AI: ${event.text}\n`;
             }
 
@@ -325,6 +343,16 @@ export function createGeminiLiveClient(
     }));
   }
 
+  function sendAudioStreamEnd() {
+    if (ws?.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({ realtimeInput: { audioStreamEnd: true } }));
+  }
+
+  function sendActivity(kind: "activityStart" | "activityEnd") {
+    if (ws?.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({ realtimeInput: { [kind]: {} } }));
+  }
+
   function sendToolResponse(callId: string, result: Record<string, unknown>) {
     if (ws?.readyState !== WebSocket.OPEN) return;
     ws.send(JSON.stringify({
@@ -343,6 +371,9 @@ export function createGeminiLiveClient(
     connect,
     sendAudio,
     sendText,
+    sendAudioStreamEnd,
+    sendActivityStart: () => sendActivity("activityStart"),
+    sendActivityEnd: () => sendActivity("activityEnd"),
     sendToolResponse,
     close,
     on: emitter.on.bind(emitter),
