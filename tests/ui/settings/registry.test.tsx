@@ -110,6 +110,18 @@ describe("SettingsFrame", () => {
     expect(load).toHaveBeenCalledTimes(1);
   });
 
+  it("lets the active page's group collapse and open again", () => {
+    registerSettingsPage(page("agents-providers", { label: "Agents & providers" }));
+    render(<SettingsFrame activeId="agents-providers" onNavigate={() => undefined} context={{}} />);
+    const head = screen.getByRole("button", { name: /^AI\s*1/ });
+    expect(head.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(head);
+    expect(head.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("button", { name: "Agents & providers" })).toBeNull();
+    fireEvent.click(head);
+    expect(screen.getByRole("button", { name: "Agents & providers" })).toBeTruthy();
+  });
+
   it("filters the nav by search and shows an honest empty result", () => {
     registerSettingsPage(page("agents-providers", { label: "Agents & providers" }));
     registerSettingsPage(page("account", { group: "account", label: "Account", keywords: ["sign out"] }));

@@ -36,6 +36,19 @@ describe("Electron Settings with the Studio v2 frame", () => {
     expect(await screen.findByText("Electron usage page")).toBeTruthy();
   });
 
+  it("renders the shared nav in the host sidebar and the page in the controlled pane", async () => {
+    vi.stubEnv("VITE_MATRIX_FLAGS", "all");
+    const view = await import("../../desktop/src/renderer/src/features/settings/SettingsView");
+    const onSectionChange = vi.fn();
+    render(<><view.SettingsSidebar section={"agents-providers" as never} onSectionChange={onSectionChange} /><view.default section={"usage" as never} /></>);
+    expect(await screen.findByText("Electron usage page")).toBeTruthy();
+    const nav = screen.getByRole("navigation", { name: "Settings" });
+    fireEvent.click(within(nav).getByRole("button", { name: "Agents & providers" }));
+    expect(onSectionChange).toHaveBeenCalledWith("agents-providers");
+    expect(screen.queryByRole("navigation", { name: "Settings sections" })).toBeNull();
+    expect(view.isSettingsSectionId("ai-usage")).toBe(true);
+  });
+
   it("keeps today's sidebar while the flags are off", async () => {
     const { default: SettingsView } = await import("../../desktop/src/renderer/src/features/settings/SettingsView");
     render(<SettingsView />);
