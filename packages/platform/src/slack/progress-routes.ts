@@ -6,6 +6,8 @@ import { SLACK_CHECKLIST_MAX_EDITS, SLACK_CHECKLIST_MIN_EDIT_MS, SLACK_PROMPT_CO
 import { authorizeSlackDestination } from "./destination-authority.js";
 import { decryptSlackToken } from "./security.js";
 import { ActorIdSchema, type SlackBlock } from "./types.js";
+import { SlackApiError, SlackApiRateLimitError } from "./api.js";
+import type { MessagingFeatureGate } from "../messaging-rabbit/feature-gate.js";
 import type { SlackAppRouteOptions } from "./routes.js";
 
 export interface SlackProgressDatabase {
@@ -42,7 +44,7 @@ export function promptBlocks(summary: string, kind: "approval" | "opt_in", token
  * the request's thread; later calls edit it with `chat.update`, at most once per 1.5 s and 40 times.
  * The owner computer chooses no channel, thread or person: they come from the receipt-bound destination.
  */
-export function createSlackProgressRoutes(options: SlackAppRouteOptions & { db: Kysely<SlackProgressDatabase> }): Hono {
+export function createSlackProgressRoutes(options: SlackAppRouteOptions & { db: Kysely<SlackProgressDatabase>; gate?: MessagingFeatureGate }): Hono {
   const app = new Hono();
   const now = options.now ?? (() => new Date());
   app.post("/internal/slack/progress", bodyLimit({ maxSize: 16 * 1024, onError: (c) => c.json({ error: "invalid" }, 413) }), async (c) => {
@@ -61,6 +63,8 @@ export function createSlackProgressRoutes(options: SlackAppRouteOptions & { db: 
     const authorized = await authorizeSlackDestination(options, key, runtime.ownerId);
     if (!authorized) return c.json({ error: "forbidden" }, 403);
     const { installed, destination } = authorized;
+    // Messaging v2 is per organization; off is 503 (the owner computer keeps working without a checklist).
+    if (options.gate && !await options.gate.isEnabled("studio_v2_messaging", installed.organizationId)) return c.json({ error: "unavailable" }, 503);
     const token = decryptSlackToken(installed.encryptedBotToken, options.config.tokenEncryptionKey, `${key.appId}:${key.teamId}`);
     const checklist = renderChecklist(parsed.data.items);
     const at = now();
@@ -81,7 +85,10 @@ export function createSlackProgressRoutes(options: SlackAppRouteOptions & { db: 
           await options.db.updateTable("slack_interaction_prompts").set({ message_ts: posted.ts }).where("token_hash", "=", inserted.token_hash).execute();
         } catch (error: unknown) {
           console.warn("[slack] approval prompt post failed", error instanceof Error ? error.name : "UnknownError");
-          await options.db.deleteFrom("slack_interaction_prompts").where("token_hash", "=", inserted.token_hash).where("message_ts", "is", null).execute();
+          // Only a confirmed rejection may drop the token; an unknown result may have posted live buttons.
+          if (error instanceof SlackApiError && !(error instanceof SlackApiRateLimitError) && error.confirmedRejection) {
+            await options.db.deleteFrom("slack_interaction_prompts").where("token_hash", "=", inserted.token_hash).where("message_ts", "is", null).execute();
+          }
           return c.json({ error: "unavailable" }, 503);
         }
       }

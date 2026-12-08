@@ -7,7 +7,10 @@ const MessagePageSchema = z.object({ messages: z.array(z.object({ user: SlackUse
   has_more: z.boolean().optional(), response_metadata: z.object({ next_cursor: z.string().max(1_024).optional() }).optional() }).passthrough();
 const MAX_RESPONSE_BYTES = 256 * 1024;
 
-export class SlackApiError extends Error { constructor() { super("Slack unavailable"); this.name = "SlackApiError"; } }
+export class SlackApiError extends Error {
+  /** True only when Slack answered and refused (ok:false or a 4xx): nothing was posted. */
+  constructor(readonly confirmedRejection = false) { super("Slack unavailable"); this.name = "SlackApiError"; }
+}
 
 /** A received HTTP 429 confirms Slack rejected the write before publication. */
 export class SlackApiRateLimitError extends SlackApiError {
@@ -46,12 +49,12 @@ export function createSlackApi(options: { clientId: string; clientSecret: string
       const data = JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
       // Slack defines this as the same item/user/reaction combination already existing, so this effect is complete.
       if (method === "reactions.add" && z.object({ ok: z.literal(false), error: z.literal("already_reacted") }).passthrough().safeParse(data).success) return data;
-      if (!z.object({ ok: z.literal(true) }).passthrough().safeParse(data).success) throw new SlackApiError();
+      if (!z.object({ ok: z.literal(true) }).passthrough().safeParse(data).success) throw new SlackApiError(true);
       return data;
     } catch (error: unknown) {
       console.warn("[slack] API request failed", error instanceof Error ? error.name : "UnknownError");
       if (error instanceof SlackApiRateLimitError) throw error;
-      throw new SlackApiError();
+      throw new SlackApiError(error instanceof SlackApiError && error.confirmedRejection);
     }
   }
   async function messagePage(method: "conversations.replies" | "conversations.history", input: { token: string; channelId: string; cursor?: string; ts?: string; signal?: AbortSignal }): Promise<SlackMessagePage> {

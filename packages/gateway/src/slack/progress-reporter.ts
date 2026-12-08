@@ -2,7 +2,8 @@ import { SLACK_CHECKLIST_MAX_EDITS, SLACK_CHECKLIST_MAX_ITEMS, SLACK_CHECKLIST_M
 import type { SlackHomeEnvelope } from "./schemas.js";
 
 export interface SlackChecklistItem { label: string; done: boolean }
-export type SlackProgressSend = (envelope: SlackHomeEnvelope, items: SlackChecklistItem[]) => Promise<void>;
+/** "throttled" means the platform dropped this edit (its 1.5 s window): the reporter retries the latest state. */
+export type SlackProgressSend = (envelope: SlackHomeEnvelope, items: SlackChecklistItem[]) => Promise<"posted" | "updated" | "throttled" | "capped" | void>;
 
 interface Pending { envelope: SlackHomeEnvelope; items: SlackChecklistItem[]; timer: ReturnType<typeof setTimeout> }
 const MAX_TRACKED = 256;
@@ -42,7 +43,13 @@ export class SlackProgressReporter {
     this.last.delete(key);
     while (this.last.size >= MAX_TRACKED) { const oldest = this.last.keys().next().value; if (oldest === undefined) break; this.last.delete(oldest); }
     this.last.set(key, { at: this.now(), sent: (previous?.sent ?? 0) + 1, digest: JSON.stringify(items) });
-    void this.send(envelope, items).catch((error: unknown) => {
+    void this.send(envelope, items).then((status) => {
+      if (status !== "throttled" || this.closed) return;
+      // Clock skew between machines: forget this digest and resend the latest state after the window.
+      const current = this.last.get(key);
+      if (current) this.last.set(key, { ...current, digest: "" });
+      this.report(envelope, this.pending.get(key)?.items ?? items);
+    }, (error: unknown) => {
       // Progress is a courtesy: a lost edit never fails the request itself.
       console.warn("[slack-progress] update unavailable", error instanceof Error ? error.name : "UnknownError");
     });

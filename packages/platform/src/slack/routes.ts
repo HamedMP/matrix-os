@@ -366,9 +366,9 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
   if (options.messaging) app.route("/", createSlackSettingsRoutes({ appId: options.config.appId, routeSettings: options.messaging.routeSettings,
     gate: options.messaging.gate, resolveActor: options.resolveActor, requireOrgAdmin: options.requireOrgAdmin, isCurrentMember: options.isCurrentMember, now }));
   const progressDb = options.messaging?.db;
-  if (progressDb) app.route("/", createSlackProgressRoutes({ ...options, db: progressDb }));
+  if (progressDb) app.route("/", createSlackProgressRoutes({ ...options, db: progressDb, gate: options.messaging!.gate }));
   const interactions = progressDb && options.messaging?.relayDecision
-    ? createSlackInteractionRoutes({ ...options, db: progressDb, relayDecision: options.messaging.relayDecision }) : null;
+    ? createSlackInteractionRoutes({ ...options, db: progressDb, relayDecision: options.messaging.relayDecision, gate: options.messaging.gate }) : null;
   if (interactions) app.route("/", interactions);
   return Object.assign(app, { replayPending, async shutdownSlack() { closed = true; await Promise.allSettled([...activeEvents, interactions?.shutdown()]); } });
 }
