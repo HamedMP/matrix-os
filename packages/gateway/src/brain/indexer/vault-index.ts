@@ -179,6 +179,10 @@ export class VaultIndex {
       // The registry supplies taint even when a Markdown editor drops the editable fence.
       for (const artifact of artifacts) {
         await requireBrainSource(trx, this.ownerId, artifact.source_id);
+        // A Files move can remap the artifact while this index write waits on the source.
+        const stillHere = await trx.selectFrom("brain_source_artifacts").select("id")
+          .where("id", "=", artifact.id).where("ref", "=", path).executeTakeFirst();
+        if (!stillHere) return "fenced";
         const parent = (await brainParentBindings(trx, this.ownerId, "note", [artifact.id])).get(artifact.id)!;
         bindings.push(...parent);
       }
