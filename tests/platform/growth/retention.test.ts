@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { sql } from 'kysely';
+import { migrateGrowth } from '../../../packages/platform/src/database/migrations/growth.js';
 import type { ServerFeatureFlags } from '../../../packages/platform/src/feature-flags/server-flags.js';
 import { inviteNext, releaseExpiredHolds } from '../../../packages/platform/src/growth/holds-repository.js';
 import { ensureFreeRegion } from '../../../packages/platform/src/growth/regions-repository.js';
@@ -12,6 +14,21 @@ const daysAgo = (days: number) => new Date(NOW.getTime() - days * 86_400_000);
 
 describe('waitlist retention', () => {
   afterEach(() => { vi.useRealTimers(); });
+
+  it('upgrades the legacy owner index for paginated waitlist exports', async () => {
+    const { db } = await createTestPlatformDb();
+    try {
+      await sql`DROP INDEX growth_waitlist_entries_owner`.execute(db.executor);
+      await sql`CREATE INDEX growth_waitlist_entries_owner ON growth_waitlist_entries (clerk_user_id)`.execute(db.executor);
+      await db.transaction(trx => migrateGrowth(trx.executor));
+
+      const { rows } = await sql<{ indexdef: string }>`SELECT indexdef FROM pg_indexes
+        WHERE schemaname = current_schema() AND indexname = 'growth_waitlist_entries_owner'`.execute(db.executor);
+      expect(rows).toEqual([{ indexdef: expect.stringContaining('(clerk_user_id, id)') }]);
+    } finally {
+      await db.destroy();
+    }
+  });
 
   it('prunes old holds and delivery outcomes on a worker tick and keeps the original queue position', async () => {
     const { db } = await createTestPlatformDb({ serializeTransactions: true });

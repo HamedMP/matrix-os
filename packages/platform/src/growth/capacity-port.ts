@@ -25,7 +25,7 @@ export interface FreeCapacityPort {
    * For offers (WS-15 /billing/offers) so the Free card never says open when
    * admission would refuse. Only `admit` under the capacity lock is authoritative.
    */
-  peek?(db: PlatformDB, input: { clerkUserId: string; at: Date }): Promise<'ok' | 'busy'>;
+  peek(db: PlatformDB, input: { clerkUserId: string; at: Date }): Promise<'ok' | 'busy'>;
 }
 
 export interface RegionOccupancy {

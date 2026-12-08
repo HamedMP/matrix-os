@@ -57,6 +57,16 @@ export async function migrateGrowth(db: PlatformMigrationExecutor): Promise<void
     CREATE INDEX IF NOT EXISTS growth_waitlist_entries_claims
     ON growth_waitlist_entries (region_id, claimed_at) WHERE claimed_at IS NOT NULL
   `.execute(db);
+  // Early growth builds indexed only the owner. Replace that index once so
+  // account export can page by owner and id on upgraded databases as well.
+  await sql`
+    DO $$ BEGIN
+      IF EXISTS (SELECT 1 FROM pg_index
+        WHERE indexrelid = to_regclass('growth_waitlist_entries_owner') AND indnkeyatts = 1) THEN
+        DROP INDEX growth_waitlist_entries_owner;
+      END IF;
+    END $$
+  `.execute(db);
   await sql`
     CREATE INDEX IF NOT EXISTS growth_waitlist_entries_owner
     ON growth_waitlist_entries (clerk_user_id, id)
