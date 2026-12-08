@@ -114,3 +114,21 @@ it("keeps the fence after the private memory is forgotten mid-run, and never fen
   await sql`DELETE FROM memory_items WHERE id = ${secret.item.id}`.execute(h.fixture.db);
   await expect(publish()).resolves.toBeUndefined();
 });
+
+// Fault: the owner edits their only private memory and moves it out of Private mid-run; no private row is left, so
+// publication goes ahead while the live run still holds the original private text.
+it("keeps the fence when the private memory is edited out of Private during the live run", async () => {
+  const secret = await memory.remember(h.owner(), { content: "Salary is 90k", kind: "fact", scope: "private", source, state: "active" });
+  await memory.update(h.owner(), secret.item.id, { baseRevision: secret.item.revision, content: "Works in finance", scope: "everywhere" });
+  await expect(publish()).rejects.toMatchObject({ name: "ProjectMembershipTransitionError", code: "conflict" });
+  await finishRun();
+  await expect(publish()).resolves.toBeUndefined();
+});
+
+// Fault: a memory that left Private before the run began is fenced forever, blocking every later publication.
+it("does not fence a run that started after the memory left Private", async () => {
+  const moved = await memory.remember(h.owner(), { content: "Salary is 90k", kind: "fact", scope: "private", source, state: "active" });
+  await memory.update(h.owner(), moved.item.id, { baseRevision: moved.item.revision, scope: "everywhere" });
+  await sql`UPDATE chat_runs SET created_at = now() + interval '1 minute' WHERE id = ${runId}`.execute(h.fixture.db);
+  await expect(publish()).resolves.toBeUndefined();
+});
