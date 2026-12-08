@@ -28,7 +28,8 @@ export class IntegrationActionNotImplementedError extends Error {
 export async function executeIntegrationAction(opts: {
   pipedream: PipedreamConnectClient;
   externalUserId: string;
-  connection: { pipedream_account_id: string };
+  /** `user_id` names the owner of a recorded Gmail send; without it a stored draft is not sent. */
+  connection: { pipedream_account_id: string; user_id?: string };
   def: ServiceDefinition;
   actionDef: ServiceAction;
   serviceId: string;
@@ -123,13 +124,13 @@ export async function executeIntegrationAction(opts: {
     const request = { externalUserId, accountId, url, ...(headers ? { headers } : {}) };
     const mapParams = () => ({ ...request, params: api.mapParams?.(params ?? {}) });
     const mapBody = () => ({ ...request, body: api.mapBody ? api.mapBody(params ?? {}) : (params ?? {}) });
-    const dispatch = () => {
+    const dispatch = (sendControl = control) => {
       switch (api.method) {
-        case "GET": return pipedream.proxyGet(mapParams(), ...control);
-        case "DELETE": return pipedream.proxyDelete(mapParams(), ...control);
-        case "POST": return pipedream.proxyPost(mapBody(), ...control);
-        case "PUT": return pipedream.proxyPut(mapBody(), ...control);
-        case "PATCH": return pipedream.proxyPatch(mapBody(), ...control);
+        case "GET": return pipedream.proxyGet(mapParams(), ...sendControl);
+        case "DELETE": return pipedream.proxyDelete(mapParams(), ...sendControl);
+        case "POST": return pipedream.proxyPost(mapBody(), ...sendControl);
+        case "PUT": return pipedream.proxyPut(mapBody(), ...sendControl);
+        case "PATCH": return pipedream.proxyPatch(mapBody(), ...sendControl);
         default: {
           const _exhaustive: never = api.method;
           throw new Error(`Unsupported directApi method: ${String(_exhaustive)}`);
@@ -137,7 +138,7 @@ export async function executeIntegrationAction(opts: {
       }
     };
     if (serviceId === "gmail" && (actionId === "update_draft" || actionId === "send_draft" || actionId === "delete_draft")) {
-      return { data: await withGmailDraftVersion(pipedream, { externalUserId, accountId }, actionId, params ?? {}, control, dispatch, opts.draftLocks) };
+      return { data: await withGmailDraftVersion(pipedream, { externalUserId, accountId }, actionId, params ?? {}, control, dispatch, opts.draftLocks, connection.user_id) };
     }
     return { data: await dispatch() };
   }

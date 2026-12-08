@@ -13,7 +13,12 @@ const SIDE_ROWS = 10000;
 const STALE = sql`interval '1 hour'`;
 // Transaction-scoped advisory locks. Each serializes one table's row count with its insert across every instance.
 const RECEIPTS = sql`SELECT pg_advisory_xact_lock(5510357)`, NEW_LEASE = sql`SELECT pg_advisory_xact_lock(5510359)`;
-const NEW_GRANT = sql`SELECT pg_advisory_xact_lock(5510360)`;
+const NEW_GRANT = sql`SELECT pg_advisory_xact_lock(5510360)`, NEW_ATTEMPT = sql`SELECT pg_advisory_xact_lock(5510361)`;
+// A recorded send outlives any retry of it. Rows: 100000 in all and 2000 an owner, more than Gmail lets one send in a day.
+const ATTEMPT_ROWS = 100000, OWNER_ATTEMPTS = 2000;
+const ATTEMPT_RETENTION = sql`interval '24 hours'`;
+const AttemptKey = z.string().regex(/^[a-f0-9]{64}$/), AttemptOwner = z.string().min(1).max(160);
+export type GmailSendAttempt = 'claimed' | 'sent' | 'uncertain';
 export class GoogleRequestLedgerError extends Error {
   constructor(readonly code: 'unavailable' | 'replay' | 'capacity' = 'unavailable') { super('Google data request unavailable'); this.name = 'GoogleRequestLedgerError'; }
 }
@@ -39,6 +44,7 @@ export function createGoogleRequestLedger<DB>(db: Kysely<DB>, options: { now?: (
   if (!budget.success) throw new GoogleRequestLedgerError();
   // Draft leases and grant revisions: a row cap per table, and for grants per owner, since a runtime names its own sources.
   const sideRows = budget.data.side, ownerGrants = Math.min(sideRows, 256);
+  const attemptRows = options.maxSideRows === undefined ? ATTEMPT_ROWS : sideRows, ownerAttempts = Math.min(attemptRows, OWNER_ATTEMPTS);
   const now = options.now ?? (() => new Date());
   let timer: ReturnType<typeof setInterval> | undefined;
   let sweeping: Promise<unknown> | undefined;
@@ -72,6 +78,8 @@ export function createGoogleRequestLedger<DB>(db: Kysely<DB>, options: { now?: (
       SELECT lock_key FROM gmail_draft_locks WHERE expires_at<now()-${STALE} ORDER BY expires_at LIMIT 1000)`.execute(tx);
     await sql`DELETE FROM google_app_grant_revisions WHERE updated_at<now()-${STALE} AND (owner_id,app_id,source) IN (
       SELECT owner_id,app_id,source FROM google_app_grant_revisions WHERE updated_at<now()-${STALE} ORDER BY updated_at LIMIT 1000)`.execute(tx);
+    await sql`DELETE FROM gmail_send_attempts WHERE updated_at<now()-${ATTEMPT_RETENTION} AND attempt_key IN (
+      SELECT attempt_key FROM gmail_send_attempts WHERE updated_at<now()-${ATTEMPT_RETENTION} ORDER BY updated_at LIMIT 1000)`.execute(tx);
     await sql`DELETE FROM google_erased_owners WHERE erased_at<now()-${STALE} AND owner_digest IN (
       SELECT owner_digest FROM google_erased_owners WHERE erased_at<now()-${STALE} ORDER BY erased_at LIMIT 1000)`.execute(tx);
     return result.rows.length;
@@ -91,6 +99,13 @@ export function createGoogleRequestLedger<DB>(db: Kysely<DB>, options: { now?: (
           updated_at TIMESTAMPTZ NOT NULL,PRIMARY KEY(owner_id,app_id,source))`.execute(tx);
         await sql`CREATE INDEX IF NOT EXISTS gmail_draft_lock_expiry ON gmail_draft_locks(expires_at)`.execute(tx);
         await sql`CREATE INDEX IF NOT EXISTS google_app_grant_revision_age ON google_app_grant_revisions(updated_at)`.execute(tx);
+        // One row per confirmed send of one draft version: a hash of the account, draft and message ids, the
+        // platform user it belongs to, and whether Gmail's reply arrived. No mailbox content, id or address.
+        await sql`CREATE TABLE IF NOT EXISTS gmail_send_attempts (
+          attempt_key TEXT PRIMARY KEY CHECK(attempt_key~'^[a-f0-9]{64}$'),owner_id TEXT NOT NULL,
+          state TEXT NOT NULL CHECK(state IN('dispatched','sent')),updated_at TIMESTAMPTZ NOT NULL)`.execute(tx);
+        await sql`CREATE INDEX IF NOT EXISTS gmail_send_attempt_age ON gmail_send_attempts(updated_at)`.execute(tx);
+        await sql`CREATE INDEX IF NOT EXISTS gmail_send_attempt_owner ON gmail_send_attempts(owner_id)`.execute(tx);
         // The owner purge leaves a digest of the owner id here for an hour, longer than any report can be in flight.
         await sql`CREATE TABLE IF NOT EXISTS google_erased_owners (
           owner_digest TEXT PRIMARY KEY CHECK(owner_digest~'^[a-f0-9]{64}$'),erased_at TIMESTAMPTZ NOT NULL)`.execute(tx);
@@ -118,6 +133,32 @@ export function createGoogleRequestLedger<DB>(db: Kysely<DB>, options: { now?: (
     },
     async releaseDraftLock(key: string, holder: string): Promise<void> {
       await guarded(() => sql`DELETE FROM gmail_draft_locks WHERE lock_key=${key} AND holder=${holder}`.execute(db));
+    },
+    /** Records a confirmed send of one draft version before it is dispatched, so that version is never sent
+     * twice. `claimed`: this call may send. `sent`: Gmail confirmed an earlier attempt. `uncertain`: an earlier
+     * attempt was dispatched and no reply arrived. Counted and inserted under the table's admission lock; at a
+     * row cap the send is refused before dispatch. Rows are kept for 24 hours. */
+    async claimSendAttempt(key: string, ownerId: string): Promise<GmailSendAttempt> {
+      return guarded(() => {
+        AttemptKey.parse(key); AttemptOwner.parse(ownerId);
+        return locked(async tx => {
+          const known = (await sql<{ state: string }>`SELECT state FROM gmail_send_attempts WHERE attempt_key=${key}`.execute(tx)).rows[0];
+          if (known) return known.state === 'sent' ? 'sent' : 'uncertain';
+          const added = await sql`INSERT INTO gmail_send_attempts(attempt_key,owner_id,state,updated_at)
+            SELECT ${key}::text,${ownerId}::text,'dispatched',now()
+            WHERE (SELECT count(*) FROM gmail_send_attempts)<${attemptRows}
+              AND (SELECT count(*) FROM gmail_send_attempts WHERE owner_id=${ownerId})<${ownerAttempts}
+            RETURNING attempt_key`.execute(tx);
+          if (!added.rows.length) throw new GoogleRequestLedgerError('capacity');
+          return 'claimed';
+        }, NEW_ATTEMPT);
+      });
+    },
+    /** `sent` keeps the attempt as confirmed. Otherwise nothing reached Gmail, or Gmail refused it, and the
+     * claim is dropped so the owner can send again. An attempt left as claimed stays uncertain. */
+    async settleSendAttempt(key: string, sent: boolean): Promise<void> {
+      await guarded(() => (sent ? sql`UPDATE gmail_send_attempts SET state='sent',updated_at=now() WHERE attempt_key=${key}`
+        : sql`DELETE FROM gmail_send_attempts WHERE attempt_key=${key} AND state='dispatched'`).execute(db));
     },
     /** Records the newest app-grant revision a runtime has signed or reported, and says whether `grantRevision`
      * is still it. A row matters only while a 30 s claim and its call live; the recurring cleanup removes rows

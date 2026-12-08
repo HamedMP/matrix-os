@@ -20,9 +20,10 @@ function fakeClient() {
   return { client, calls, pipedream: client as unknown as PipedreamConnectClient };
 }
 function run(actionId: string, params: Record<string, unknown>, pipedream: PipedreamConnectClient) {
-  return executeIntegrationAction({ pipedream, externalUserId: "owner", connection: { pipedream_account_id: "account" },
+  return executeIntegrationAction({ pipedream, externalUserId: "owner", connection: { pipedream_account_id: "account", user_id: "user" },
     def: { id: "gmail", actions } as unknown as ServiceDefinition, actionDef: actions[actionId]!, serviceId: "gmail", actionId, params,
-    draftLocks: { acquireDraftLock: async () => true, releaseDraftLock: async () => undefined } });
+    draftLocks: { acquireDraftLock: async () => true, releaseDraftLock: async () => undefined,
+      claimSendAttempt: async () => "claimed", settleSendAttempt: async () => undefined } });
 }
 const identity = { externalUserId: "owner", accountId: "account" };
 
@@ -110,7 +111,9 @@ describe("gmail draft writes build MIME from validated parameters", () => {
       expect(calls()).toBe(stored ? 4 : 1);
       // A stored draft is sent as a plain message, never through drafts.send, and saved as a new draft.
       const message = { raw: expect.stringMatching(/^[A-Za-z0-9_-]+$/), ...(threadId ? { threadId } : {}) };
-      expect(client[method]).toHaveBeenCalledWith({ ...identity, url, body: actionId === "send_draft" ? message : { message } });
+      // A send also carries the admission step that marks it as dispatched.
+      const sent = actionId === "send_draft";
+      expect(client[method]).toHaveBeenCalledWith({ ...identity, url, body: sent ? message : { message } }, ...(sent ? [expect.any(Function), undefined] : []));
       const { body } = client[method].mock.calls[0]![0] as { body: { raw?: string; message?: { raw: string } } };
       const decoded = Buffer.from(body.raw ?? body.message!.raw, "base64url").toString("utf8");
       expect(normalise(decoded)).toBe(expectedMime(mime));

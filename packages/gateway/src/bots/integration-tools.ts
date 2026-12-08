@@ -371,6 +371,7 @@ export function createBotIntegrationTools(deps: {
         if (error.code === "missing") throw new BotBrokerActionError("not_granted");
         if (error.code === "invalid") throw new BotBrokerActionError("invalid_arguments");
         if (error.code === "resync_required") return text("Gmail history expired. Run a bounded resync before continuing. Keep the prior checkpoint until the replacement finishes; this result does not confirm current mailbox data.");
+        if (error.code === "send_uncertain") return text("This message may already have been sent: an earlier send of this draft got no reply from Gmail. It was not sent again. Check Sent before doing anything else with it.");
         throw new BotBrokerActionError("unavailable");
       }
     },

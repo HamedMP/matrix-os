@@ -110,6 +110,8 @@ export async function eraseOwnerPlatformData(db: PlatformDB, owner: string,
     await sql`SELECT pg_advisory_xact_lock(5510358,hashtext(${owner}))`.execute(trx.executor);
     if(await hasTable(trx,'google_erased_owners')) await sql`INSERT INTO google_erased_owners(owner_digest,erased_at)
       VALUES(${createHash('sha256').update(owner).digest('hex')},now()) ON CONFLICT(owner_digest) DO UPDATE SET erased_at=now()`.execute(trx.executor);
+    // Recorded Gmail sends name the platform user, not the Clerk id.
+    if(await hasTable(trx,'gmail_send_attempts')) await sql`DELETE FROM gmail_send_attempts WHERE owner_id IN (${ids})`.execute(trx.executor);
     for(const table of ['google_processing_requests','google_app_grant_revisions','google_data_profiles','google_data_purge_commands','google_data_purge_runtime_pins']) {
       if(await hasTable(trx,table)) await sql`DELETE FROM ${sql.table(table)} WHERE owner_id=${owner}`.execute(trx.executor);
     }

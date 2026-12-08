@@ -7,7 +7,8 @@ import { GMAIL_MAX_URL_LENGTH, gmailUrl } from '../gmail-url.js';
 export const NATIVE_GMAIL_ACCOUNT = /^gmail_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export function isNativeGmailAccount(id: string): boolean { return id.startsWith('gmail_'); }
 export class NativeGmailRequestError extends Error {
-  constructor(readonly statusCode = 502) { super('Gmail request unavailable'); this.name = 'NativeGmailRequestError'; }
+  /** `providerRefused`: the provider answered with a 4xx, so the request is known to have changed nothing. */
+  constructor(readonly statusCode = 502, readonly providerRefused = false) { super('Gmail request unavailable'); this.name = 'NativeGmailRequestError'; }
 }
 export class NativeGmailHistoryExpiredError extends NativeGmailRequestError {
   readonly code = 'gmail_history_expired';
@@ -121,7 +122,8 @@ export async function readGmailResponse(response: Response, target: URL, maxByte
     cancel(response.body);
     if (response.status === 404 && target.pathname.endsWith('/history')) throw new NativeGmailHistoryExpiredError();
     // Only coarse statuses reach the existing safe failure mapper. No upstream body or headers.
-    throw new NativeGmailRequestError([401, 403, 404, 429].includes(response.status) ? response.status : 502);
+    throw new NativeGmailRequestError([401, 403, 404, 429].includes(response.status) ? response.status : 502,
+      response.status >= 400 && response.status < 500);
   }
   const reader = response.body.getReader(); const chunks: Uint8Array[] = []; let bytes = 0;
   const aborted = () => cancel(reader); signal.addEventListener('abort', aborted, { once: true });

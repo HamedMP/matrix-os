@@ -30,7 +30,9 @@ const MAX_IMPORT_CALL_BYTES = REFRESH_LIMITS.maxPageBytes + 32 * 1024;
 const MAX_CATALOG_BYTES = 1024 * 1024;
 const MAX_CONNECTIONS = 256;
 
-export type BotIntegrationErrorCode = "unavailable" | "ambiguous" | "missing" | "invalid" | "denied" | "resync_required" | "conflict";
+export type BotIntegrationErrorCode = "unavailable" | "ambiguous" | "missing" | "invalid" | "denied" | "resync_required" | "conflict"
+  /** A stored Gmail draft was dispatched earlier and got no reply. It was not sent again and must not be retried. */
+  | "send_uncertain";
 
 /** effectUnknown is set only after a non-read service call enters transport. */
 export class BotIntegrationError extends Error {
@@ -129,6 +131,7 @@ async function readJson(response: Response, maxBytes: number, signal: AbortSigna
         if (z.object({ code: z.literal("gmail_history_expired"), resync_required: z.literal(true) }).safeParse(body).success) {
           throw new BotIntegrationError("resync_required");
         }
+        if (z.object({ code: z.literal("send_uncertain") }).safeParse(body).success) throw new BotIntegrationError("send_uncertain");
       } catch (error: unknown) {
         if (error instanceof BotIntegrationError) throw error;
         if (!(error instanceof SyntaxError)) throw new BotIntegrationError("unavailable");

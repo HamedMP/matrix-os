@@ -12,10 +12,15 @@ const WAIT_MS = 10_000;
 /** A mutation that starts this long after the lease was requested could outlive it, so it is refused. */
 const MUTATE_WITHIN_MS = 15_000;
 
-/** A database-backed lease per draft, shared by every instance that can reach Gmail for the owner. */
+type SendControl = [BeforeGmailSend?, AbortSignal?];
+
+/** Database-backed state per draft, shared by every instance that can reach Gmail for the owner: the lease
+ * that serializes its mutations, and the record of each confirmed send (see the request ledger). */
 export interface GmailDraftLocks {
   acquireDraftLock(key: string, holder: string, leaseMs: number): Promise<boolean>;
   releaseDraftLock(key: string, holder: string): Promise<void>;
+  claimSendAttempt(key: string, ownerId: string): Promise<"claimed" | "sent" | "uncertain">;
+  settleSendAttempt(key: string, sent: boolean): Promise<void>;
 }
 
 export class GmailDraftConflictError extends Error {
@@ -23,20 +28,36 @@ export class GmailDraftConflictError extends Error {
   constructor() { super("This draft changed. Reload it and try again."); this.name = "GmailDraftConflictError"; }
 }
 
+/** A send of this draft version was dispatched and no reply arrived. It is never dispatched again. */
+export class GmailSendUncertainError extends Error {
+  readonly code = "send_uncertain";
+  constructor() { super("This message may already have been sent. Check Sent before sending it again."); this.name = "GmailSendUncertainError"; }
+}
+
+const note = (what: string) => (error: unknown) => console.warn(`[gmail] ${what}:`, error instanceof Error ? error.name : "UnknownError");
+
 /** Serializes Matrix mutations of one draft across processes and checks the version the owner saw. The lease
  * holds no database connection, so the provider calls inside it cannot exhaust the pool.
  *
  * Gmail has no conditional write and can replace a draft's message under the same draft id at any moment, so
  * no request here consumes or overwrites the stored draft. `mutate` sends the owner's content as a new message
  * (send) or saves it as a new draft (update). The stored draft then goes to Trash only while it still is the
- * version that was checked; `messages.trash` names that version, so a newer edit is never touched. */
+ * version that was checked; `messages.trash` names that version, so a newer edit is never touched.
+ *
+ * `messages.send` does not consume the draft, so nothing at Gmail stops the same version being sent twice. A
+ * send is therefore recorded against the account, draft and reviewed version before it is dispatched. A repeat
+ * finds the record: it reports the confirmed send, or refuses with `GmailSendUncertainError` when the earlier
+ * dispatch got no reply. Neither sends again. */
 export async function withGmailDraftVersion(client: PipedreamConnectClient,
   identity: { externalUserId: string; accountId: string }, action: string, params: Record<string, unknown>,
-  control: [BeforeGmailSend?, AbortSignal?], mutate: () => Promise<unknown>, locks?: GmailDraftLocks): Promise<unknown> {
+  control: SendControl, mutate: (control?: SendControl) => Promise<unknown>, locks?: GmailDraftLocks, ownerId?: string): Promise<unknown> {
+  const sending = action === "send_draft";
   // A process-local mutex cannot serialize the platform's instances, so there is no fallback.
-  if (!locks) throw new NativeGmailRequestError();
+  if (!locks || sending && !ownerId) throw new NativeGmailRequestError();
   const { draftId, expectedMessageId } = params;
-  const key = createHash("sha256").update(JSON.stringify([identity.externalUserId, identity.accountId, draftId])).digest("hex");
+  const digest = (...version: unknown[]) => createHash("sha256")
+    .update(JSON.stringify([identity.externalUserId, identity.accountId, draftId, ...version])).digest("hex");
+  const key = digest(), attemptKey = digest(expectedMessageId);
   const holder = randomUUID();
   const started = performance.now();
   let requested = started;
@@ -61,12 +82,33 @@ export async function withGmailDraftVersion(client: PipedreamConnectClient,
   };
   try {
     control[1]?.throwIfAborted();
-    if (await storedVersion() !== expectedMessageId) throw new GmailDraftConflictError();
-    if (performance.now() - requested > MUTATE_WITHIN_MS) throw new NativeGmailRequestError();
-    const result = await mutate().catch((error: unknown) => {
-      // Discard names the checked version; if it went away after the check, the provider changed nothing.
-      throw error instanceof NativeGmailRequestError && error.statusCode === 404 ? new GmailDraftConflictError() : error;
-    });
+    let result: unknown;
+    const attempt = sending ? await locks.claimSendAttempt(attemptKey, ownerId!) : undefined;
+    if (attempt === "uncertain") throw new GmailSendUncertainError();
+    if (attempt === "sent") result = { alreadySent: true };
+    else {
+      let dispatched = false;
+      try {
+        if (await storedVersion() !== expectedMessageId) throw new GmailDraftConflictError();
+        if (performance.now() - requested > MUTATE_WITHIN_MS) throw new NativeGmailRequestError();
+        // The transport sends straight after its admission step, so passing that step means the send may have left.
+        const sendControl: SendControl | undefined = sending
+          ? [async signal => { await control[0]?.(signal); dispatched = true; }, control[1]] : undefined;
+        result = await mutate(sendControl).catch((error: unknown) => {
+          // Discard names the checked version; if it went away after the check, the provider changed nothing.
+          throw error instanceof NativeGmailRequestError && error.statusCode === 404 ? new GmailDraftConflictError() : error;
+        });
+      } catch (error: unknown) {
+        if (!sending) throw error;
+        // Dispatched and not refused by the provider: the message may be out. The record stays, and no call sends it again.
+        if (dispatched && !(error instanceof GmailDraftConflictError || error instanceof NativeGmailRequestError && error.providerRefused)) {
+          throw new GmailSendUncertainError();
+        }
+        await locks.settleSendAttempt(attemptKey, false).catch(note("Send attempt not cleared; a repeat reads it as uncertain"));
+        throw error;
+      }
+      if (sending) await locks.settleSendAttempt(attemptKey, true).catch(note("Send not recorded as confirmed; a repeat reads it as uncertain"));
+    }
     if (action === "delete_draft") return result;
     // The owner's content is safe at Gmail now, so nothing below may fail the call. `kept` says the stored
     // draft is still there: it was edited in Gmail meanwhile, or it could not be checked or trashed.
@@ -77,12 +119,9 @@ export async function withGmailDraftVersion(client: PipedreamConnectClient,
         await client.proxyPost({ ...identity, url: `${GMAIL_API_BASE}/messages/${encodeURIComponent(String(expectedMessageId))}/trash`, body: {} }, ...control);
       }
       kept = current !== undefined && current !== expectedMessageId;
-    } catch (error: unknown) {
-      console.warn(`[gmail] Stored draft kept after ${action}:`, error instanceof Error ? error.name : "UnknownError");
-    }
-    return { ...(typeof result === "object" ? result : {}), ...(action === "send_draft" ? { sent: true, draftKept: kept } : { competingDraft: kept }) };
+    } catch (error: unknown) { note(`Stored draft kept after ${action}`)(error); }
+    return { ...(typeof result === "object" ? result : {}), ...(sending ? { sent: true, draftKept: kept } : { competingDraft: kept }) };
   } finally {
-    await locks.releaseDraftLock(key, holder).catch((error: unknown) =>
-      console.warn("[gmail] Draft lease release failed; it expires on its own:", error instanceof Error ? error.name : "UnknownError"));
+    await locks.releaseDraftLock(key, holder).catch(note("Draft lease release failed; it expires on its own"));
   }
 }

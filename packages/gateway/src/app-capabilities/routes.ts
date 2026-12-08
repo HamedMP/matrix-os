@@ -25,6 +25,8 @@ const failures = {
   unavailable: { error: "App integrations are unavailable" },
   conflict: { error: "This item changed. Reload it and try again.", code: "conflict" },
   tooLarge: { error: "This draft is too large. Remove attachments or shorten it.", code: "too_large" },
+  // An earlier send of this draft version got no reply from Gmail. It is not sent again.
+  send_uncertain: { error: "This message may already have been sent. Check Sent before sending it again.", code: "send_uncertain" },
 } as const;
 
 /** All shells use this owner-authorized app contract, including production VPSes. */
@@ -157,7 +159,7 @@ export function createAppCapabilityRoutes(options: Options): Hono {
           code: "gmail_history_expired", resync_required: true,
         }, 409);
         if (error.code === "conflict") return context.json(failures.conflict, 412);
-        const status = error.code === "ambiguous" ? 409 : error.code === "missing" ? 404
+        const status = error.code === "ambiguous" || error.code === "send_uncertain" ? 409 : error.code === "missing" ? 404
           : error.code === "denied" ? 403 : error.code === "invalid" ? 400 : 503;
         return context.json(failures[error.code], status);
       }

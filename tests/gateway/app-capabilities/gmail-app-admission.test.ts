@@ -578,6 +578,65 @@ describe("native Gmail through the app capability route", () => {
     expect(Buffer.from(body.raw, "base64url").toString()).toContain("Subject: Re: Mail\r\n");
   });
 
+  const draftVersion = Response.json.bind(Response, { id: "draft1", message: { id: "message2" } });
+  const sendUncertain = { error: "This message may already have been sent. Check Sent before sending it again.", code: "send_uncertain" };
+
+  it("sends a confirmed draft once when Gmail accepts it and the reply is lost", async () => {
+    const f = await fixture();
+    let sends = 0;
+    f.fetchGmail.mockImplementation(async (url, init) => {
+      if (init?.method === "GET") return draftVersion();
+      sends++;
+      // Gmail took the message; its reply never arrives.
+      throw new TypeError("fetch failed");
+    });
+    for (const _attempt of ["send", "retry"]) {
+      const response = await f.call("send_draft", reviewedDraft);
+      expect.soft(response.status).toBe(409);
+      expect.soft(await response.json()).toEqual(sendUncertain);
+    }
+    expect(sends).toBe(1);
+    // The chat agent's client reads the same refusal, and it is not an unknown effect: nothing was sent again.
+    await expect(f.chatSendDraft()).rejects.toMatchObject({ code: "send_uncertain", effectUnknown: false });
+    expect(sends).toBe(1);
+  });
+
+  it("answers a repeat of a confirmed send from its record and finishes the tidy-up", async () => {
+    const f = await fixture();
+    let sends = 0, trashFails = true;
+    f.fetchGmail.mockImplementation(async (url, init) => {
+      if (init?.method === "GET") return draftVersion();
+      if (!String(url).endsWith("/messages/send")) return trashFails ? new Response(null, { status: 500 }) : Response.json({});
+      sends++;
+      return Response.json({ id: "sent1", threadId: "thread1" });
+    });
+    const first = await f.call("send_draft", reviewedDraft);
+    // The sent draft could not be removed, so the same version is still in Drafts.
+    expect.soft(await first.json()).toMatchObject({ data: { id: "sent1", sent: true, draftKept: true } });
+    trashFails = false;
+    const repeat = await f.call("send_draft", reviewedDraft);
+    expect.soft(repeat.status).toBe(200);
+    expect.soft(await repeat.json()).toEqual({ service: "gmail", action: "send_draft", data: { sent: true, alreadySent: true, draftKept: false } });
+    expect(sends).toBe(1);
+  });
+
+  it.each(["refused", "never dispatched"])("lets the owner send again after a send Gmail %s", async failure => {
+    const f = await fixture();
+    let sends = 0;
+    f.fetchGmail.mockImplementation(async (url, init) => {
+      if (init?.method === "GET") return draftVersion();
+      if (!String(url).endsWith("/messages/send")) return Response.json({});
+      return ++sends === 1 && failure === "refused" ? new Response(null, { status: 400 }) : Response.json({ id: "sent1" });
+    });
+    // The token lookup fails after the version read, before anything is sent.
+    if (failure === "never dispatched") f.token.mockResolvedValueOnce("synthetic-google-token").mockRejectedValueOnce(new Error("token unavailable"));
+    expect.soft((await f.call("send_draft", reviewedDraft)).status).toBeGreaterThanOrEqual(500);
+    const retry = await f.call("send_draft", reviewedDraft);
+    expect.soft(retry.status).toBe(200);
+    expect.soft(await retry.json()).toMatchObject({ data: { id: "sent1", sent: true, draftKept: false } });
+    expect(sends).toBe(failure === "refused" ? 2 : 1);
+  });
+
   it("serializes two saves of the same draft through preflight and replacement", async () => {
     const f = await fixture();
     const firstWrite = Promise.withResolvers<void>();

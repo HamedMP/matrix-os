@@ -15,7 +15,10 @@ describe('confirmed runtime deletion and Google metadata erasure',()=>{
    // App-grant revisions name their owner, so deletion erases them with the rest of the Google metadata.
    const ledger=createGoogleRequestLedger(db.executor);await ledger.migrate();
    for(const ownerId of ['owner-one','other-owner'])await ledger.appGrantCurrent({ownerId,appId:'mail',grantSource:'77777777-7777-4777-8777-777777777777',grantRevision:1});
+   // Recorded Gmail sends name their owner too.
+   await ledger.claimSendAttempt('1'.repeat(64),'owner-one');await ledger.claimSendAttempt('2'.repeat(64),'other-owner');
    await eraseOwnerPlatformData(db,'owner-one');
+   expect((await sql`SELECT owner_id FROM gmail_send_attempts`.execute(db.executor)).rows).toEqual([{owner_id:'other-owner'}]);
    expect((await sql`SELECT owner_id FROM google_app_grant_revisions`.execute(db.executor)).rows).toEqual([{owner_id:'other-owner'}]);
    expect((await sql`SELECT id FROM google_data_profiles WHERE owner_id='owner-one'`.execute(db.executor)).rows).toEqual([]);
    expect((await sql`SELECT id FROM google_data_purge_commands WHERE owner_id='owner-one'`.execute(db.executor)).rows).toEqual([]);

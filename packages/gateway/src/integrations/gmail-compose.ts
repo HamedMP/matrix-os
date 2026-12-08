@@ -320,7 +320,7 @@ const GMAIL_WRITES: Record<string, ServiceAction> = {
   send_draft: {
     // The message sent is built from these parameters, so an edit made in Gmail is never sent unseen. It goes
     // out through messages.send, never drafts.send, which would consume whatever the draft holds by then.
-    description: "Send exactly the content given here as a new message, in the draft's thread when threadId is given. The stored draft then goes to Trash; draftKept is true when it was edited in Gmail meanwhile, or could not be removed, and is still in Drafts. Requires the draft id and its last observed message id",
+    description: "Send exactly the content given here as a new message, in the draft's thread when threadId is given. The stored draft then goes to Trash; draftKept is true when it was edited in Gmail meanwhile, or could not be removed, and is still in Drafts. One draft version is sent at most once: a repeat returns alreadySent, and a send_uncertain refusal means an earlier send got no reply, so check Sent and do not send it again. Requires the draft id and its last observed message id",
     risk: "write",
     params: storedDraftParams,
     paramsSchema: updateDraftSchema,

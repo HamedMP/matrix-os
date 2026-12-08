@@ -4,6 +4,7 @@ import type { PlatformDb } from "../platform-db.js";
 import { IntegrationActionNotImplementedError } from "./action-execution.js";
 import { GoogleCollectionRefusedError } from "./collection-hook.js";
 import { DriveContentError } from "./drive-content.js";
+import { GmailSendUncertainError } from "./gmail-draft-version.js";
 import type { IntegrationActionRisk } from "./types.js";
 
 /** SDK errors can carry mailbox bodies, credentials, and arbitrary names/causes.
@@ -88,6 +89,8 @@ export async function integrationActionSuccess(c: Context, input: {
 /** Preserve general call's safe provider failure mapping for scoped reads. */
 export function integrationActionFailure(c: Context, err: unknown, _service: string, _action: string): Response {
   if (err instanceof GoogleCollectionRefusedError) return c.json({ error: "Integration service unavailable" }, 503);
+  // A recorded send with no provider reply. The caller must not send again; the fixed message says where to look.
+  if (err instanceof GmailSendUncertainError) return c.json({ error: err.message, code: err.code }, 409);
   if (err instanceof NativeGmailHistoryExpiredError) {
     return c.json({ error: "Mailbox history expired. Run a bounded resync before continuing.", code: err.code, resync_required: true }, 409);
   }

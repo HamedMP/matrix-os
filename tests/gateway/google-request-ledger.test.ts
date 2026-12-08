@@ -111,6 +111,23 @@ describe('durable verified Google request consumption', () => {
     expect(await small.appGrantCurrent({ ...grant, appId: 'app1' })).toBe(false);
     await small.close();
   });
+  it('records a send once, answers repeats from the record, and bounds and expires its rows', async () => {
+    const small = createGoogleRequestLedger(db.sql, { maxSideRows: 2 });
+    expect(await small.claimSendAttempt(lockKey(1), 'user-one')).toBe('claimed');
+    expect(await small.claimSendAttempt(lockKey(1), 'user-one')).toBe('uncertain');
+    await small.settleSendAttempt(lockKey(1), true);
+    expect(await small.claimSendAttempt(lockKey(1), 'user-one')).toBe('sent');
+    expect(await small.claimSendAttempt(lockKey(2), 'user-one')).toBe('claimed');
+    await expect(small.claimSendAttempt(lockKey(3), 'user-two')).rejects.toMatchObject({ code: 'capacity' });
+    // A send Gmail refused is dropped and frees its row; a confirmed one is never dropped this way.
+    await small.settleSendAttempt(lockKey(2), false); await small.settleSendAttempt(lockKey(1), false);
+    expect(await small.claimSendAttempt(lockKey(3), 'user-two')).toBe('claimed');
+    expect(await small.claimSendAttempt(lockKey(1), 'user-one')).toBe('sent');
+    await sql`UPDATE gmail_send_attempts SET updated_at=now()-interval '25 hours' WHERE attempt_key=${lockKey(1)}`.execute(db.sql);
+    await small.cleanup();
+    expect((await sql`SELECT attempt_key,owner_id,state FROM gmail_send_attempts`.execute(db.sql)).rows).toEqual([{ attempt_key: lockKey(3), owner_id: 'user-two', state: 'dispatched' }]);
+    await small.close();
+  });
   it('drains only its recurring cleanup and leaves its injected database open', async () => {
     vi.useFakeTimers(); const intervals = vi.spyOn(globalThis, 'setInterval'), clear = vi.spyOn(globalThis, 'clearInterval');
     ledger.startCleanup(); ledger.startCleanup(); expect(intervals).toHaveBeenCalledTimes(1);
@@ -226,6 +243,9 @@ describe.runIf(Boolean(process.env.MATRIX_PLATFORM_FIXTURE_POSTGRES_URL))('real 
     const held = (await sql<{ lock_key: string }>`SELECT lock_key FROM gmail_draft_locks LIMIT 1`.execute(db.sql)).rows[0]!.lock_key;
     expect.soft(await instances[0]!.acquireDraftLock(held, grant.grantSource, 60000)).toBe(true);
     expect(await instances[0]!.acquireDraftLock(held, grant.grantSource, 60000)).toBe(false);
+    // One draft version sent from every instance at once is dispatched by exactly one of them.
+    const claims = await Promise.all(instances.map(one => one.claimSendAttempt(lockKey(1), 'user-one')));
+    expect(claims.filter(claim => claim === 'claimed')).toHaveLength(1);
     await Promise.all(instances.map(one => one.close()));
   });
 

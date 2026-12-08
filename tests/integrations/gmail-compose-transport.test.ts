@@ -71,10 +71,11 @@ function guardedClient(respond = reply) {
 
 function run(pipedream: PipedreamConnectClient, accountId: string, action: string, params: Record<string, unknown>) {
   return executeIntegrationAction({
-    pipedream, externalUserId: "owner", connection: { pipedream_account_id: accountId },
+    pipedream, externalUserId: "owner", connection: { pipedream_account_id: accountId, user_id: "user" },
     def: { id: "gmail", actions: {} } as never, actionDef: actionDef(action), serviceId: "gmail", actionId: action, params,
     beforeSend: async () => undefined,
-    draftLocks: { acquireDraftLock: async () => true, releaseDraftLock: async () => undefined },
+    draftLocks: { acquireDraftLock: async () => true, releaseDraftLock: async () => undefined,
+      claimSendAttempt: async () => "claimed", settleSendAttempt: async () => undefined },
   });
 }
 
@@ -122,7 +123,8 @@ describe.each([
     ["update_draft", { ...draft, draftId: "r1", expectedMessageId: "m1" }],
   ] as const)("%s does not take an empty 204 for success", async (action, params) => {
     const { client } = transport(() => new Response(null, { status: 204 }));
-    await expect(run(client, account, action, params)).rejects.toThrow("Gmail request unavailable");
+    // Gmail answered a send without the message it took: that send is uncertain, never a plain failure to retry.
+    await expect(run(client, account, action, params)).rejects.toThrow(action === "send_draft" ? "may already have been sent" : "Gmail request unavailable");
   });
 
   it("refuses a 204 that still carries a body", async () => {
