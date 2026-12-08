@@ -162,8 +162,8 @@ export interface HerdrStatusFact {
 }
 
 export interface HerdrStatusSource {
-  /** Status of every Matrix-labelled terminal, keyed by the store's pane id (`terminal_<n>`). */
-  statuses(): Promise<ReadonlyMap<string, HerdrStatusFact>>;
+  /** Status of the Matrix-labelled terminals in these herdr workspaces, keyed by the store's pane id (`terminal_<n>`). */
+  statuses(sessionNames: readonly string[]): Promise<ReadonlyMap<string, HerdrStatusFact>>;
 }
 
 const HERDR_SESSION = /^matrix-h-[0-9a-f]{32}$/;
@@ -193,15 +193,18 @@ export function createTerminalAgentStatusIndex(options: { homePath: string; stor
 
     async list(): Promise<TerminalAgentStatusEntry[]> {
       const entries: TerminalAgentStatusEntry[] = [];
-      // herdr reports status as facts: one list call for every herdr workspace, no status files.
+      // herdr reports status as facts: one bounded list call per herdr workspace, no status files.
       let herdrFacts: ReadonlyMap<string, HerdrStatusFact> | null = null;
-      for (const workspace of await options.store.listRuntimeWorkspaces()) {
+      const workspaces = await options.store.listRuntimeWorkspaces();
+      const herdrSessions = workspaces.map((workspace) => workspace.zellijSessionName)
+        .filter((sessionName) => HERDR_SESSION.test(sessionName));
+      for (const workspace of workspaces) {
         const workspaceId = workspace.id;
         if (HERDR_SESSION.test(workspace.zellijSessionName)) {
           if (!options.herdr) continue;
           if (!herdrFacts) {
             try {
-              herdrFacts = await options.herdr.statuses();
+              herdrFacts = await options.herdr.statuses(herdrSessions);
               lastHerdrFacts = herdrFacts;
             } catch (error: unknown) {
               console.warn("[terminal-runtime] herdr status unavailable", error instanceof Error ? error.name : "unknown_error");

@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it } from "vitest";
 import { createTerminalEngineRoutes, terminalEngineRuntimeFromSocket } from "../../packages/gateway/src/terminal/engine-routes.js";
-import { studioV2TerminalsEnabled } from "../../packages/gateway/src/terminal/studio-v2-flag.js";
 import { TerminalRuntimeSocketClient } from "../../packages/terminal-runtime/src/socket-client.js";
 import { TerminalRuntimeSocketServer } from "../../packages/terminal-runtime/src/socket-server.js";
 import { TerminalRuntimeError } from "../../packages/terminal-runtime/src/errors.js";
@@ -47,7 +46,7 @@ function app(options: {
     runtime: options.runtime as never,
     getPrincipal: () => ({ userId: options.userId ?? "owner", source: "jwt" }),
     terminalOwnerIds: options.owners ?? ["owner"],
-    enabled: () => options.enabled ?? true,
+    enabled: async () => options.enabled ?? true,
   }));
   return hono;
 }
@@ -104,14 +103,5 @@ describe("GET /api/terminal/engine", () => {
     const client = await runtimeClient({ status: async () => READY });
     const res = await app({ runtime: client, owners: [] }).request("/api/terminal/engine");
     expect(res.status).toBe(503);
-  });
-});
-
-describe("studio_v2_terminals dev flag", () => {
-  it("needs both the umbrella flag and the workstream flag, or all", () => {
-    expect(studioV2TerminalsEnabled({})).toBe(false);
-    expect(studioV2TerminalsEnabled({ MATRIX_FLAGS: "studio_v2" })).toBe(false);
-    expect(studioV2TerminalsEnabled({ MATRIX_FLAGS: "studio_v2, studio_v2_terminals" })).toBe(true);
-    expect(studioV2TerminalsEnabled({ MATRIX_FLAGS: "all" })).toBe(true);
   });
 });

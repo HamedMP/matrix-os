@@ -44,6 +44,9 @@ describe("terminal address hover card", () => {
     expect(cards[0]!.textContent).toContain("fix tests");
     expect(cards[0]!.textContent).toContain("main:site/3");
     expect(cards[0]!.textContent).toContain(ATTACH_ONLY_NOTE);
+    // Fault detected (review of #4088): the card is portalled under document.body,
+    // outside the terminal's replay exclusion, so its names and folders were recorded.
+    expect(cards[0]!.closest(".ph-no-capture")).not.toBeNull();
     fire(screen.getByTestId("one-terminal"), TERMINAL_ADDRESS_LEAVE_EVENT, { address: "main:site/3", entry });
     act(() => { vi.advanceTimersByTime(200); });
     expect(screen.queryByTestId("terminal-address-hover-card")).toBeNull();

@@ -10,6 +10,8 @@ import { encodeFrame, HC_FRAME, HcFrameDecoder } from "@matrix-os/herdr-core-cli
 import { HerdrCoreRuntimeAdapter } from "../../packages/terminal-runtime/src/herdr-core-adapter.js";
 
 const CHANNEL = 7;
+const SESSION = `matrix-h-${"e".repeat(32)}`;
+const TAB = `matrix-tab-${"e".repeat(32)}`;
 
 /** A scripted core: answers hello and attach, then lets the test push DATA frames. */
 function scriptedCore(log: string[]) {
@@ -25,9 +27,10 @@ function scriptedCore(log: string[]) {
     for (const frame of decoder.push(Buffer.isBuffer(data) ? data : Buffer.from(data))) {
       if (frame.channel === 0) {
         const call = JSON.parse(frame.payload.toString("utf8")) as { id: number; method: string };
-        if (call.method === "terminal.attach") {
-          setImmediate(() => socket.emit("data", encodeFrame(0, HC_FRAME.DATA, Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: call.id, result: { channel: CHANNEL } })))));
-        }
+        // The adapter checks the terminal's labels (terminal.get) before it attaches.
+        const result = call.method === "terminal.attach" ? { channel: CHANNEL }
+          : call.method === "terminal.get" ? { address: "t1", labels: { "matrix.owner": "matrix", "matrix.workspace": SESSION, "matrix.tab": TAB } } : null;
+        if (result) setImmediate(() => socket.emit("data", encodeFrame(0, HC_FRAME.DATA, Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: call.id, result })))));
       } else if (frame.kind === HC_FRAME.CREDIT) {
         log.push(`credit:${frame.payload.readUInt32LE(0)}`);
       }
@@ -45,12 +48,14 @@ describe("herdr attach credit flow (model TerminalAttach)", () => {
       fc.array(fc.record({ size: fc.integer({ min: 1, max: 64 }), throws: fc.boolean() }), { minLength: 1, maxLength: 20 }),
       async (chunks) => {
         const log: string[] = [];
-        const core = scriptedCore(log);
-        const adapter = new HerdrCoreRuntimeAdapter({ socketPath: "/unused.sock", homePath: "/", mode: { managed: false }, openSocket: () => core });
+        // One socket per connection; the attach stream is on the one dialed last.
+        let core!: ReturnType<typeof scriptedCore>;
+        const adapter = new HerdrCoreRuntimeAdapter({ socketPath: "/unused.sock", homePath: "/", mode: { managed: false }, openSocket: () => (core = scriptedCore(log)) });
         const rendered: number[] = [];
         let index = 0;
-        const attachment = await adapter.openAttachment(`matrix-h-${"e".repeat(32)}`, {
+        const attachment = await adapter.openAttachment(SESSION, {
           paneId: "terminal_1",
+          internalName: TAB,
           size: { cols: 80, rows: 24 },
           onData: (data) => {
             const chunk = chunks[index]!;

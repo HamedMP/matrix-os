@@ -30,7 +30,7 @@ export function createEngineRoutingAdapter(engines: { zellij?: Adapter; herdr?: 
       const adapter = pick(session);
       return adapter.getCommandState ? adapter.getCommandState(session, tab, pane) : "unknown";
     },
-    dumpPaneText: async (session, pane, full) => optional(session, "dumpPaneText")(session, pane, full),
+    dumpPaneText: async (session, pane, full, name) => optional(session, "dumpPaneText")(session, pane, full, name),
     getCommandResult: async (session, tab, pane) => {
       const adapter = pick(session);
       return adapter.getCommandResult ? adapter.getCommandResult(session, tab, pane) : { state: "unknown" };
@@ -54,7 +54,7 @@ export function createEngineRoutingAdapter(engines: { zellij?: Adapter; herdr?: 
       const adapter = pick(session);
       if (adapter.resizeSession) await adapter.resizeSession(session, size);
     },
-    writeToPane: async (session, pane, data) => optional(session, "writeToPane")(session, pane, data),
+    writeToPane: async (session, pane, data, name) => optional(session, "writeToPane")(session, pane, data, name),
     paneAction: async (session, tab, pane, action) => optional(session, "paneAction")(session, tab, pane, action),
   };
 }

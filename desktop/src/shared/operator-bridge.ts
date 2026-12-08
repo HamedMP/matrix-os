@@ -13,10 +13,11 @@ interface IpcRendererLike {
 }
 
 export function createOperatorBridge(ipc: IpcRendererLike, role: OperatorBridgeRole) {
-  // Only the Terminal window hosts local terminals, so only it takes their ports.
-  const localTerminalStream = role === "terminal" ? createLocalTerminalStreamBridge(ipc) : null;
+  // Both windows host local terminals (Studio v2 runs them in the main window),
+  // so both take their ports; main hands each port only to the window that attached.
+  const localTerminalStream = createLocalTerminalStreamBridge(ipc);
   return {
-    ...(localTerminalStream ? { localTerminalStream } : {}),
+    localTerminalStream,
     invoke(channel: string, payload: unknown): Promise<unknown> {
       const entry = Object.hasOwn(INVOKE_CHANNELS, channel) ? INVOKE_CHANNELS[channel as InvokeChannel] : undefined;
       if (!entry || !windowMayInvoke(role, channel, payload)) return Promise.reject(new Error("unknown channel"));

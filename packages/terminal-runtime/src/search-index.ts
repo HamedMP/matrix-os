@@ -12,15 +12,23 @@ import {
 export const SEARCH_LINES_PER_TERMINAL = 2_000;
 export const SEARCH_LINE_CHARS = 512;
 export const SEARCH_INDEX_MAX_BYTES = 64 * 1024 * 1024;
+/** Terminals kept at once, however little text each holds. */
+export const SEARCH_INDEX_MAX_TERMINALS = 1_024;
+/** What a row costs beyond its characters: the string's header and its slot in the list. */
+export const SEARCH_ROW_OVERHEAD_BYTES = 24;
+/** What a terminal costs beyond its rows: its key, its record and its place in the map. */
+export const SEARCH_TERMINAL_OVERHEAD_BYTES = 256;
 const FRESH_MS = 5_000;
 const CAPTURE_TIMEOUT_MS = 1_000;
 /**
  * The whole refresh, inside the browser's 2 s per computer and the gateway's
  * 2.5 s: terminals not read by then count as failed and the search returns
- * what it has, marked partial. Their captures still land in the index later.
+ * what it has, marked partial. Their captures are cancelled and what they
+ * return late is discarded.
  */
 export const SEARCH_REFRESH_DEADLINE_MS = 1_200;
-const CAPTURE_CONCURRENCY = 4;
+/** Captures running at once on this computer, across every search in flight. */
+export const SEARCH_CAPTURE_CONCURRENCY = 4;
 const CONTEXT_LINES = 3;
 const MAX_HITS_SCANNED = 1_000;
 
@@ -30,34 +38,67 @@ interface IndexedTerminal {
   at: number;
 }
 
+/** One read of a terminal's text, from its start until the engine answers. */
+interface RunningCapture {
+  /** Aborted at the capture's timeout, its search's deadline, or when its terminal is purged. */
+  controller: AbortController;
+  /** True once the text is stored; false when cancelled, failed or unreadable. Never rejects. */
+  outcome: Promise<boolean>;
+}
+
 export interface TerminalSearchIndexOptions {
-  /** The terminal's text, oldest line first; null when it could not be read. */
-  capture(entry: TerminalDirectoryEntry): Promise<string[] | null>;
+  /**
+   * The terminal's text, oldest line first; null when it could not be read.
+   * `signal` aborts when the result is no longer wanted.
+   */
+  capture(entry: TerminalDirectoryEntry, signal: AbortSignal): Promise<string[] | null>;
   maxBytes?: number;
+  maxTerminals?: number;
   now?: () => number;
   refreshDeadlineMs?: number;
 }
 
-function key(entry: TerminalDirectoryEntry): string {
+export function searchIndexKey(entry: TerminalDirectoryEntry): string {
   return `${entry.ref.workspaceId}:${entry.ref.tabId}`;
 }
 
-function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("capture timed out")), ms); });
-  return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
+/** The outcome, or false as soon as `signal` aborts. */
+function outcomeUnless(outcome: Promise<boolean>, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const onAbort = () => resolve(false);
+    signal.addEventListener("abort", onAbort, { once: true });
+    void outcome.then((stored) => {
+      signal.removeEventListener("abort", onAbort);
+      resolve(stored);
+    });
+  });
 }
 
 export class TerminalSearchIndex {
-  /** Insertion order is recency: the first entry is the least recently used. */
+  /**
+   * Insertion order is recency: the first entry is the least recently used.
+   * Capped by bytes and by count; `put` evicts.
+   */
   private readonly terminals = new Map<string, IndexedTerminal>();
+  /**
+   * Captures the engine has not answered yet, by terminal. Never more than
+   * SEARCH_CAPTURE_CONCURRENCY: a cancelled capture keeps its place until the
+   * engine answers, because the engine is still doing the work.
+   */
+  private readonly capturing = new Map<string, RunningCapture>();
+  /** Refresh workers waiting for a capture slot: at most four per search in flight, gone at its deadline. */
+  private readonly slotWaiters = new Set<() => void>();
   private bytes = 0;
+  private closed = false;
   private readonly maxBytes: number;
+  private readonly maxTerminals: number;
   private readonly now: () => number;
   private readonly refreshDeadlineMs: number;
 
   constructor(private readonly options: TerminalSearchIndexOptions) {
     this.maxBytes = options.maxBytes ?? SEARCH_INDEX_MAX_BYTES;
+    this.maxTerminals = options.maxTerminals ?? SEARCH_INDEX_MAX_TERMINALS;
     this.now = options.now ?? Date.now;
     this.refreshDeadlineMs = options.refreshDeadlineMs ?? SEARCH_REFRESH_DEADLINE_MS;
   }
@@ -66,65 +107,150 @@ export class TerminalSearchIndex {
     return { terminals: this.terminals.size, bytes: this.bytes };
   }
 
-  /** Stores a terminal's text, trimmed to the caps, and evicts past the byte cap. */
+  /** Stores a terminal's text, trimmed to the caps, and evicts past the byte and terminal caps. */
   put(terminalKey: string, text: readonly string[]): void {
-    this.drop(terminalKey);
+    if (this.closed) return;
+    this.forget(terminalKey);
     const lines = text.slice(-SEARCH_LINES_PER_TERMINAL).map((line) => line.slice(0, SEARCH_LINE_CHARS));
-    const bytes = lines.reduce((sum, line) => sum + line.length * 2, 0);
+    const bytes = lines.reduce((sum, line) => sum + SEARCH_ROW_OVERHEAD_BYTES + line.length * 2, SEARCH_TERMINAL_OVERHEAD_BYTES);
     this.terminals.set(terminalKey, { lines, bytes, at: this.now() });
     this.bytes += bytes;
-    while (this.bytes > this.maxBytes && this.terminals.size > 1) {
+    while ((this.bytes > this.maxBytes || this.terminals.size > this.maxTerminals) && this.terminals.size > 1) {
       const oldest = this.terminals.keys().next().value;
       if (oldest === undefined || oldest === terminalKey) break;
-      this.drop(oldest);
+      this.forget(oldest);
     }
   }
 
+  /** Whether the terminal's text is in the index (read and not evicted). */
+  holds(entry: TerminalDirectoryEntry): boolean {
+    return this.terminals.has(searchIndexKey(entry));
+  }
+
+  /** Forgets a terminal's text and cancels a capture of it still running. */
   drop(terminalKey: string): void {
+    this.capturing.get(terminalKey)?.controller.abort();
+    this.forget(terminalKey);
+  }
+
+  /** Forgets every terminal not in `live` (ended terminals are purged), and cancels their captures. */
+  retain(live: ReadonlySet<string>): void {
+    for (const terminalKey of [...this.terminals.keys()]) if (!live.has(terminalKey)) this.forget(terminalKey);
+    for (const [terminalKey, capture] of this.capturing) if (!live.has(terminalKey)) capture.controller.abort();
+  }
+
+  /** Forgets everything, cancels every capture, and stores nothing from then on. */
+  close(): void {
+    this.closed = true;
+    this.retain(new Set());
+    this.wakeSlotWaiters();
+  }
+
+  /**
+   * Reads stale terminals' text until the refresh deadline. Returns how many
+   * could not be read, and which: failed, unreadable (null) or not reached in time.
+   */
+  async refresh(entries: readonly TerminalDirectoryEntry[]): Promise<{ failed: number; failedKeys: ReadonlySet<string> }> {
+    const stale = entries.filter((entry) => !this.fresh(searchIndexKey(entry)));
+    if (stale.length === 0) return { failed: 0, failedKeys: new Set() };
+    const readKeys = new Set<string>();
+    const deadline = new AbortController();
+    const timer = setTimeout(() => deadline.abort(), this.refreshDeadlineMs);
+    let next = 0;
+    const worker = async () => {
+      while (next < stale.length && !deadline.signal.aborted) {
+        const entry = stale[next++]!;
+        if (await this.read(entry, deadline.signal)) readKeys.add(searchIndexKey(entry));
+      }
+    };
+    try {
+      // Every wait inside a worker ends at the deadline, so this does too.
+      await Promise.all(Array.from({ length: Math.min(SEARCH_CAPTURE_CONCURRENCY, stale.length) }, worker));
+    } finally {
+      clearTimeout(timer);
+      // Cancels this search's captures still running, and its workers' waits.
+      deadline.abort();
+    }
+    const failedKeys = new Set(stale.map(searchIndexKey).filter((terminalKey) => !readKeys.has(terminalKey)));
+    return { failed: failedKeys.size, failedKeys };
+  }
+
+  private fresh(terminalKey: string): boolean {
+    const indexed = this.terminals.get(terminalKey);
+    return indexed !== undefined && this.now() - indexed.at <= FRESH_MS;
+  }
+
+  private forget(terminalKey: string): void {
     const existing = this.terminals.get(terminalKey);
     if (!existing) return;
     this.bytes -= existing.bytes;
     this.terminals.delete(terminalKey);
   }
 
-  /** Forgets every terminal not in `live` (ended terminals are purged). */
-  retain(live: ReadonlySet<string>): void {
-    for (const terminalKey of [...this.terminals.keys()]) if (!live.has(terminalKey)) this.drop(terminalKey);
+  /** Whether the terminal's text is in the index when `wanted` aborts or the read ends. */
+  private async read(entry: TerminalDirectoryEntry, wanted: AbortSignal): Promise<boolean> {
+    const terminalKey = searchIndexKey(entry);
+    for (;;) {
+      if (wanted.aborted || this.closed) return false;
+      // Another search read it while this one waited for a slot.
+      if (this.fresh(terminalKey)) return true;
+      const running = this.capturing.get(terminalKey);
+      // A cancelled capture the engine has not answered: no second read on top of it.
+      if (running) return running.controller.signal.aborted ? false : outcomeUnless(running.outcome, wanted);
+      if (this.capturing.size < SEARCH_CAPTURE_CONCURRENCY) return outcomeUnless(this.startCapture(entry, wanted).outcome, wanted);
+      await this.slotFreed(wanted);
+    }
   }
 
-  /**
-   * Reads stale terminals' text until the refresh deadline. Returns how many
-   * could not be read: failed, unreadable (null) or not reached in time.
-   */
-  async refresh(entries: readonly TerminalDirectoryEntry[]): Promise<{ failed: number }> {
-    const stale = entries.filter((entry) => {
-      const indexed = this.terminals.get(key(entry));
-      return !indexed || this.now() - indexed.at > FRESH_MS;
-    });
-    if (stale.length === 0) return { failed: 0 };
-    let read = 0;
-    let next = 0;
-    let expired = false;
-    const worker = async () => {
-      while (next < stale.length && !expired) {
-        const entry = stale[next++]!;
-        try {
-          const lines = await withTimeout(this.options.capture(entry), CAPTURE_TIMEOUT_MS);
-          if (lines) {
-            this.put(key(entry), lines);
-            if (!expired) read += 1;
-          }
-        } catch (error: unknown) {
+  private startCapture(entry: TerminalDirectoryEntry, wanted: AbortSignal): RunningCapture {
+    const terminalKey = searchIndexKey(entry);
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    const timer = setTimeout(cancel, CAPTURE_TIMEOUT_MS);
+    wanted.addEventListener("abort", cancel, { once: true });
+    const work = (async () => this.options.capture(entry, controller.signal))();
+    const outcome = new Promise<boolean>((resolve) => {
+      controller.signal.addEventListener("abort", () => resolve(false), { once: true });
+      work.then((lines) => {
+        // Late for its deadline, or its terminal ended meanwhile: the text is not kept.
+        if (!lines || controller.signal.aborted || this.closed) return resolve(false);
+        this.put(terminalKey, lines);
+        resolve(true);
+      }, (error: unknown) => {
+        if (!controller.signal.aborted) {
           console.warn("[terminal-runtime] search capture failed", error instanceof Error ? error.name : "unknown_error");
         }
-      }
+        resolve(false);
+      });
+    });
+    const capture: RunningCapture = { controller, outcome };
+    this.capturing.set(terminalKey, capture);
+    // The slot is free when the engine has answered, not when the search stopped waiting.
+    const release = () => {
+      clearTimeout(timer);
+      wanted.removeEventListener("abort", cancel);
+      if (this.capturing.get(terminalKey) === capture) this.capturing.delete(terminalKey);
+      this.wakeSlotWaiters();
     };
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const deadline = new Promise<void>((resolve) => { timer = setTimeout(resolve, this.refreshDeadlineMs); });
-    await Promise.race([Promise.all(Array.from({ length: Math.min(CAPTURE_CONCURRENCY, stale.length) }, worker)), deadline]);
-    clearTimeout(timer);
-    expired = true;
-    return { failed: stale.length - read };
+    work.then(release, release);
+    return capture;
+  }
+
+  /** Resolves when a capture slot may be free, or when `wanted` aborts. */
+  private slotFreed(wanted: AbortSignal): Promise<void> {
+    return new Promise((resolve) => {
+      const wake = () => {
+        this.slotWaiters.delete(wake);
+        wanted.removeEventListener("abort", wake);
+        resolve();
+      };
+      this.slotWaiters.add(wake);
+      wanted.addEventListener("abort", wake, { once: true });
+    });
+  }
+
+  private wakeSlotWaiters(): void {
+    for (const wake of [...this.slotWaiters]) wake();
   }
 
   /**
@@ -138,11 +264,11 @@ export class TerminalSearchIndex {
     const hits: TerminalSearchHit[] = [];
     const ordered = [...entries].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
     for (const entry of ordered) {
-      const indexed = this.terminals.get(key(entry));
+      const indexed = this.terminals.get(searchIndexKey(entry));
       if (indexed) {
         // Touch: a terminal searched is recently used.
-        this.terminals.delete(key(entry));
-        this.terminals.set(key(entry), indexed);
+        this.terminals.delete(searchIndexKey(entry));
+        this.terminals.set(searchIndexKey(entry), indexed);
       }
       const lines = indexed?.lines ?? [];
       const matchedName = entry.name.toLowerCase().includes(needle)

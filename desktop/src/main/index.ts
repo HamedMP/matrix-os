@@ -259,6 +259,27 @@ function sendEvent<C extends EventChannel>(channel: C, payload: EventPayload<C>)
   }
 }
 
+/** Local terminal events reach both windows that host local terminals (Studio v2 uses the main window). */
+function sendLocalTerminalEvent<C extends EventChannel>(channel: C, payload: EventPayload<C>): void {
+  sendTerminalWindowEvent(channel, payload);
+  const parsed = EVENT_CHANNELS[channel].safeParse(payload);
+  if (!parsed.success) return;
+  if (mainWindow && !mainWindow.webContents.isDestroyed()) mainWindow.webContents.send(channel, parsed.data);
+}
+
+/**
+ * A window that closes, reloads or crashes cannot detach for itself: its own
+ * attachments (and only those) are released. The core watch stops once no
+ * window holds a local terminal.
+ */
+function releaseWindowLocalTerminals(contents: unknown): void {
+  for (const attachId of localTerminalStreams?.releaseFor(contents) ?? []) {
+    try { localTerminals?.detach(attachId); }
+    catch (error: unknown) { console.warn("[local-terminals] detach on window release failed:", error instanceof Error ? error.name : "UnknownError"); }
+  }
+  if ((localTerminalStreams?.size() ?? 0) === 0) localTerminals?.unwatch();
+}
+
 /** Events are addressed to a named window; the Terminal window gets only its allowlist. */
 function sendTerminalWindowEvent<C extends EventChannel>(channel: C, payload: EventPayload<C>): void {
   if (!terminalWindowEvents.has(channel)) return;
@@ -736,7 +757,9 @@ if (!gotLock) {
           win.on("closed", () => terminalMenu?.terminalWindowFocused(false));
           // A window that closes, reloads or crashes cannot detach for itself;
           // without this its local terminal attachments would stay held.
-          const releaseLocalTerminals = () => { localTerminalStreams?.releaseAll(); localTerminals?.detachAll(); localTerminals?.unwatch(); };
+          // Only this window's attachments: Studio v2 may hold others in the main window.
+          const terminalContents = win.webContents;
+          const releaseLocalTerminals = () => releaseWindowLocalTerminals(terminalContents);
           win.on("closed", releaseLocalTerminals);
           win.webContents.on("did-start-loading", releaseLocalTerminals);
           win.webContents.on("render-process-gone", releaseLocalTerminals);
@@ -810,7 +833,7 @@ if (!gotLock) {
         uid: userInfo().uid,
         startCore: startLocalTerminalCore,
         openSocket: (path) => connectSocket(path),
-      }, { ...streams.sink, facts: (terminals) => sendTerminalWindowEvent("local-terminal:facts", { terminals }) });
+      }, { ...streams.sink, facts: (terminals) => sendLocalTerminalEvent("local-terminal:facts", { terminals }) });
       streams.bind(localTerminalHost);
       localTerminals = localTerminalHost;
       registerLocalTerminalIpc(ipcMain, localTerminalHost, authorizeSender, streams);
@@ -1019,6 +1042,12 @@ if (!gotLock) {
           chatElectronPreview.clearFullAccessSelection();
         };
         mainWindow.webContents.on("did-start-loading", resetRendererLinks);
+        // Studio v2 local terminals in the main window: release its own attachments when it reloads, crashes or closes.
+        const mainContents = mainWindow.webContents;
+        const releaseMainLocalTerminals = () => releaseWindowLocalTerminals(mainContents);
+        mainContents.on("did-start-loading", releaseMainLocalTerminals);
+        mainContents.on("render-process-gone", releaseMainLocalTerminals);
+        mainWindow.on("closed", releaseMainLocalTerminals);
         mainWindowActions.followRenderer(mainWindow.webContents);
         const reportNotificationPresence = () => desktopNotifications.reportPresence();
         mainWindow.on("show", reportNotificationPresence);

@@ -13,6 +13,18 @@ function app(runtime: TerminalSearchRuntime, userId = "owner") {
 }
 
 describe("GET /api/terminal/search", () => {
+  // Detects a flag check that is not awaited: a pending Promise is truthy and would leave the route on.
+  it("answers 503 when the async feature gate says off", async () => {
+    let searched = false;
+    const hono = new Hono();
+    hono.route("/api/terminal/search", createTerminalSearchRoutes({
+      runtime: { search: async () => { searched = true; return EMPTY; } },
+      getPrincipal: () => ({ userId: "owner", source: "jwt" }), terminalOwnerIds: ["owner"], enabled: async () => false,
+    }));
+    expect((await hono.request("/api/terminal/search?q=abc")).status).toBe(503);
+    expect(searched).toBe(false);
+  });
+
   it("q > 128 chars → 400 invalid_request without zod issues", async () => {
     const res = await app({ search: async () => EMPTY }).request(`/api/terminal/search?q=${"a".repeat(129)}`);
     expect(res.status).toBe(400);

@@ -20,7 +20,8 @@ export interface TerminalEngineRouteDeps {
   getPrincipal(context: Context): RequestPrincipal;
   /** The computer's single owner; collaborators and org members never see the engine. */
   terminalOwnerIds: readonly string[];
-  enabled?: () => boolean;
+  /** Defaults to the Studio v2 terminals flag (WS-2 featureGate port, else the dev stub). */
+  enabled?: () => Promise<boolean>;
   rateLimiter?: RateLimiter;
   now?: () => number;
 }
@@ -63,7 +64,7 @@ export function createTerminalEngineRoutes(deps: TerminalEngineRouteDeps): Hono 
   const now = deps.now ?? Date.now;
 
   app.get("/", async (c: Context) => {
-    if (!enabled()) return c.json({ error: "unavailable" }, 503);
+    if (!(await enabled())) return c.json({ error: "unavailable" }, 503);
     let principal: RequestPrincipal;
     try {
       principal = deps.getPrincipal(c);

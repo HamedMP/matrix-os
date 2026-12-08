@@ -95,11 +95,17 @@ export const TerminalDirectoryPageSchema = z.object({
 }).strict();
 export type TerminalDirectoryPage = z.infer<typeof TerminalDirectoryPageSchema>;
 
+/**
+ * A later page of one search: the result set fixed by the first page, and the
+ * offset into it. Opaque to clients; it expires shortly after the first page.
+ */
+export const TerminalSearchCursorSchema = z.string().regex(/^[0-9a-f]{16}\.[0-9]{1,4}$/);
+
 /** `GET /api/terminal/search` (spec 2772 S2, S5). `q` is literal text, never a pattern. */
 export const TerminalSearchQuerySchema = z.object({
   q: z.string().min(1).max(128),
   limit: z.coerce.number().int().min(1).max(50).default(20),
-  cursor: z.string().regex(/^[0-9]{1,6}$/).optional(),
+  cursor: TerminalSearchCursorSchema.optional(),
   since: z.string().datetime().optional(),
   agentsOnly: z.enum(["true", "false"]).transform((value) => value === "true").optional(),
   /** The slug the client calls this computer, so `<computer>:<space>/<n>` matches. */
@@ -119,7 +125,7 @@ export type TerminalSearchHit = z.infer<typeof TerminalSearchHitSchema>;
 
 export const TerminalSearchResultSchema = z.object({
   hits: z.array(TerminalSearchHitSchema).max(50),
-  nextCursor: z.string().regex(/^[0-9]{1,6}$/).nullable(),
+  nextCursor: TerminalSearchCursorSchema.nullable(),
   /** Terminals whose text was searched, and whether any could not be read in time. */
   searchedTerminals: z.number().int().min(0).max(100_000),
   partial: z.boolean(),

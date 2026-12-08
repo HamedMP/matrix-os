@@ -31,6 +31,7 @@ export function TerminalAddressHoverLayer({ containerRef }: { containerRef: RefO
   if (!open || typeof document === "undefined") return null;
   return createPortal(
     <div
+      className="ph-no-capture"
       style={{ position: "fixed", left: open.clientX, top: open.clientY + CARD_OFFSET_PX, zIndex: SHELL_Z_INDEX.popover }}
       data-testid="terminal-address-hover-card"
     >

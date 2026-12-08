@@ -48,7 +48,8 @@ export async function readPinnedHerdrCoreVersion(
 
 export class HerdrCoreUnavailableError extends Error {
   readonly reason: HerdrCoreUnavailableReason;
-  constructor(reason: HerdrCoreUnavailableReason) {
+  /** `otherVersion`: a healthy core answered, but not the pinned version. */
+  constructor(reason: HerdrCoreUnavailableReason, readonly otherVersion = false) {
     super("herdr-core unavailable");
     this.name = "HerdrCoreUnavailableError";
     this.reason = reason;
@@ -67,7 +68,11 @@ export function herdrCoreSocketPath(env: Partial<Record<string, string | undefin
 
 export type HerdrCoreMode =
   /** Matrix started this core: it must be the pinned version, and Matrix may start its unit. */
-  | { managed: true; expectedVersion: string; startUnit(): Promise<void> }
+  | {
+      managed: true; expectedVersion: string; startUnit(): Promise<void>;
+      /** Restarts the unit onto the pinned binary after an update; programs live on in their holders. */
+      restartUnit?(): Promise<void>;
+    }
   /** The owner's core (self-host): any version of protocol generation 1; never started. */
   | { managed: false };
 
@@ -101,7 +106,7 @@ function noCoreListening(error: unknown): boolean {
 function classify(error: unknown): HerdrCoreUnavailableError {
   if (error instanceof HerdrCoreUnavailableError) return error;
   if (error instanceof HcVersionMismatchError || error instanceof HcProtocolError) {
-    return new HerdrCoreUnavailableError("incompatible");
+    return new HerdrCoreUnavailableError("incompatible", error instanceof HcVersionMismatchError);
   }
   if (noCoreListening(error)) return new HerdrCoreUnavailableError("not_running");
   return new HerdrCoreUnavailableError("unavailable");
@@ -144,32 +149,82 @@ async function probe(options: EnsureHerdrCoreOptions): Promise<HerdrCoreHandle> 
   return { socketPath: options.socketPath, version, managed: options.mode.managed };
 }
 
-/**
- * Returns the core's socket and version once it answers the handshake.
- * Only "nothing is listening" on a managed core starts the unit. A core that
- * answers with another version or protocol is reported and left alone.
- */
-export async function ensureHerdrCore(options: EnsureHerdrCoreOptions): Promise<HerdrCoreHandle> {
-  try {
-    return await probe(options);
-  } catch (error: unknown) {
-    const failure = classify(error);
-    if (failure.reason !== "not_running" || !options.mode.managed) throw failure;
-  }
-  try {
-    await options.mode.startUnit();
-  } catch (error: unknown) {
-    console.warn("[terminal-runtime] herdr-core unit start failed:", error instanceof Error ? error.name : "UnknownError");
-    throw new HerdrCoreUnavailableError("not_running");
-  }
+/** Polls until the core answers; `untilPinned` also waits out an old core that is still shutting down. */
+async function waitForCore(options: EnsureHerdrCoreOptions, untilPinned = false): Promise<HerdrCoreHandle> {
   const deadline = Date.now() + (options.startWaitMs ?? START_WAIT_MS);
   for (;;) {
     try {
       return await probe(options);
     } catch (error: unknown) {
       const failure = classify(error);
-      if (failure.reason !== "not_running" || Date.now() >= deadline) throw failure;
+      if (!(failure.reason === "not_running" || (untilPinned && failure.otherVersion)) || Date.now() >= deadline) throw failure;
     }
     await new Promise((done) => setTimeout(done, START_POLL_MS));
   }
+}
+
+async function liveTerminals(options: EnsureHerdrCoreOptions): Promise<string[]> {
+  const connection = await connectHerdrCore(options);
+  try {
+    const listed = await connection.call("terminal.list", { all: false }, options.timeoutMs ?? HC_TIMEOUT_MS) as { terminals?: unknown };
+    return Array.isArray(listed?.terminals) ? listed.terminals.slice(0, 4_096).map((terminal) => String((terminal as { address?: unknown })?.address)) : [];
+  } finally {
+    connection.close();
+  }
+}
+
+/** One version reconcile per managed core and runtime process, shared by every caller; a failed one is not retried. */
+const reconciles = new WeakMap<object, Promise<void>>();
+
+/**
+ * After a bundle update the unit still runs the previous core. Restart it onto
+ * the pinned binary and check that the terminals, which live in their own
+ * holder units, are listed again.
+ */
+async function reconcileVersion(options: EnsureHerdrCoreOptions, restartUnit: () => Promise<void>): Promise<void> {
+  const before = await liveTerminals({ ...options, mode: { managed: false } }).catch((error: unknown) => {
+    console.warn("[terminal-runtime] herdr-core terminals unreadable before its restart:", error instanceof Error ? error.name : "UnknownError");
+    return [];
+  });
+  console.info("[terminal-runtime] herdr-core is not the pinned version; restarting its unit");
+  try {
+    await restartUnit();
+  } catch (error: unknown) {
+    console.warn("[terminal-runtime] herdr-core unit restart failed:", error instanceof Error ? error.name : "UnknownError");
+    throw new HerdrCoreUnavailableError("incompatible", true);
+  }
+  await waitForCore(options, true);
+  const after = new Set(await liveTerminals(options));
+  const lost = before.filter((address) => !after.has(address)).length;
+  if (lost > 0) console.error("[terminal-runtime] herdr-core restart lost terminals:", lost, "of", before.length);
+}
+
+/**
+ * Returns the core's socket and version once it answers the handshake.
+ * "Nothing is listening" on a managed core starts the unit, and a managed core
+ * of another version is restarted once onto the pinned one. A core speaking
+ * another protocol, and the owner's own core, are reported and left alone.
+ */
+export async function ensureHerdrCore(options: EnsureHerdrCoreOptions): Promise<HerdrCoreHandle> {
+  const mode = options.mode;
+  try {
+    return await probe(options);
+  } catch (error: unknown) {
+    const failure = classify(error);
+    if (!mode.managed) throw failure;
+    if (failure.otherVersion && mode.restartUnit) {
+      let reconcile = reconciles.get(mode);
+      if (!reconcile) reconciles.set(mode, reconcile = reconcileVersion(options, mode.restartUnit));
+      await reconcile;
+      return probe(options);
+    }
+    if (failure.reason !== "not_running") throw failure;
+  }
+  try {
+    await mode.startUnit();
+  } catch (error: unknown) {
+    console.warn("[terminal-runtime] herdr-core unit start failed:", error instanceof Error ? error.name : "UnknownError");
+    throw new HerdrCoreUnavailableError("not_running");
+  }
+  return waitForCore(options);
 }

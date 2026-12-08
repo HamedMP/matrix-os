@@ -59,3 +59,63 @@ describe("FontCursorBehavior (19.2)", () => {
     expect(onChange).toHaveBeenLastCalledWith({ font: { family: "Iosevka Term" } });
   });
 });
+
+describe("FontCursorBehavior editing", () => {
+  // Applies every change, like the appearance hook does, so the fields re-render from the saved look.
+  function Live(props: { initial?: typeof DEFAULT_TERMINAL_APPEARANCE; onChange?: (patch: unknown) => void }) {
+    const [appearance, setAppearance] = React.useState(props.initial ?? DEFAULT_TERMINAL_APPEARANCE);
+    return (
+      <FontCursorBehavior
+        appearance={appearance}
+        onChange={(patch) => {
+          props.onChange?.(patch);
+          setAppearance((current) => ({ ...current, ...patch, font: { ...current.font, ...patch.font }, cursor: { ...current.cursor, ...patch.cursor } }));
+        }}
+      />
+    );
+  }
+
+  it("number fields keep a partly typed value until it is complete", () => {
+    const onChange = vi.fn();
+    render(<Live onChange={onChange} />);
+    const size = screen.getByLabelText("Font size") as HTMLInputElement;
+    fireEvent.change(size, { target: { value: "2" } });
+    expect(size.value).toBe("2");
+    fireEvent.change(size, { target: { value: "20" } });
+    expect(onChange).toHaveBeenLastCalledWith({ font: { size: 20 } });
+    const scrollback = screen.getByLabelText("Scrollback lines") as HTMLInputElement;
+    fireEvent.change(scrollback, { target: { value: "" } });
+    expect(scrollback.value).toBe("");
+    fireEvent.change(scrollback, { target: { value: "20000" } });
+    expect(onChange).toHaveBeenLastCalledWith({ scrollbackLines: 20000 });
+    // An unfinished value is dropped when editing ends; the saved one shows again.
+    fireEvent.change(size, { target: { value: "4" } });
+    fireEvent.blur(size);
+    expect(size.value).toBe("20");
+    expect(onChange).not.toHaveBeenCalledWith({ font: { size: 4 } });
+  });
+
+  it("choosing a listed font does not bring an earlier custom font back", async () => {
+    const onChange = vi.fn();
+    render(<Live initial={{ ...DEFAULT_TERMINAL_APPEARANCE, font: { ...DEFAULT_TERMINAL_APPEARANCE.font, family: "Iosevka Term" } }} onChange={onChange} />);
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "Font family" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("option", { name: "Fira Code" }));
+    expect(onChange).toHaveBeenLastCalledWith({ font: { family: "Fira Code" } });
+    const other = screen.getByLabelText("Other font family") as HTMLInputElement;
+    expect(other.value).toBe("");
+    fireEvent.focus(other);
+    fireEvent.blur(other);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("combobox", { name: "Font family" }).textContent).toBe("Fira Code");
+  });
+
+  it("leaving the custom font field without an edit saves nothing", () => {
+    const onChange = vi.fn();
+    render(<Live initial={{ ...DEFAULT_TERMINAL_APPEARANCE, font: { ...DEFAULT_TERMINAL_APPEARANCE.font, family: "Iosevka Term" } }} onChange={onChange} />);
+    const other = screen.getByLabelText("Other font family") as HTMLInputElement;
+    expect(other.value).toBe("Iosevka Term");
+    fireEvent.focus(other);
+    fireEvent.blur(other);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+});

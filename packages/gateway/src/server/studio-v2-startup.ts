@@ -146,6 +146,7 @@ export const STUDIO_V2_MODULES: readonly StudioV2Module[] = [
   { id: "ws9-desktop-files", start: startDesktopFilesStudio },
   { id: "ws15-lifecycle", start: startLifecycleStudio },
   { id: "ws14-voice", start: startVoiceStudio },
+  { id: "ws1-terminals", start: (ctx) => import("../terminal/studio-module.js").then((m) => m.startTerminalsStudio(ctx)) },
 ];
 
 export interface StudioV2Started {

@@ -76,6 +76,16 @@ describe("local terminal IPC", () => {
     }
   });
 
+  // P0 (Studio v2 in the main window): the attachment's port must go to the window
+  // that attached, not always to the Terminal window.
+  it("opens the attachment's port in the window that asked for it", async () => {
+    const { handlers, streams } = setup();
+    const mainWindow = { postMessage: vi.fn(), isDestroyed: () => false };
+    const reply = await handlers.get("local-terminal:attach")!({ sender: mainWindow }, { id: "t1", cols: 80, rows: 24 });
+    expect(reply).toEqual({ ok: true, attachId: 5 });
+    expect(streams.open).toHaveBeenCalledWith(5, mainWindow);
+  });
+
   // Fault detected (Greptile, #3567): terminals on added machines were listed but could not be opened, renamed or ended.
   it("takes the same actions on a terminal of an added machine", async () => {
     const { host, invoke } = setup();
@@ -165,7 +175,8 @@ describe("local terminal IPC", () => {
   it("hands the window the attachment's port before replying, and takes it back on detach", async () => {
     const { host, invoke, streams } = setup();
     await expect(invoke("local-terminal:attach", { id: "t1", cols: 80, rows: 24 })).resolves.toEqual({ ok: true, attachId: 5 });
-    expect(streams.open).toHaveBeenCalledWith(5);
+    // The fake sender is not a window that can take a port, so the default (Terminal window) target is used.
+    expect(streams.open).toHaveBeenCalledWith(5, null);
     await expect(invoke("local-terminal:detach", { attachId: 5 })).resolves.toEqual({ ok: true });
     expect(streams.release).toHaveBeenCalledWith(5);
     expect(host.detach).toHaveBeenCalledWith(5);

@@ -53,7 +53,7 @@ export interface TerminalAppearanceRouteDeps {
   legacy?: LegacyTerminalAppearance;
   getPrincipal(context: Context): RequestPrincipal;
   terminalOwnerIds: readonly string[];
-  enabled?: () => boolean;
+  enabled?: () => boolean | Promise<boolean>;
   rateLimiter?: RateLimiter;
   /**
    * Tells the owner's connected clients that a write landed, so they refetch
@@ -92,7 +92,7 @@ export function createTerminalAppearanceRoutes(deps: TerminalAppearanceRouteDeps
   }
 
   app.get("/", async (c) => {
-    if (!enabled()) return c.json({ error: "unavailable" }, 503);
+    if (!(await enabled())) return c.json({ error: "unavailable" }, 503);
     const principal = owner(c);
     if (principal instanceof Response) return principal;
     if (!deps.repository) return c.json({ error: "misconfigured" }, 503);
@@ -106,7 +106,7 @@ export function createTerminalAppearanceRoutes(deps: TerminalAppearanceRouteDeps
   });
 
   app.patch("/", patchLimit, async (c) => {
-    if (!enabled()) return c.json({ error: "unavailable" }, 503);
+    if (!(await enabled())) return c.json({ error: "unavailable" }, 503);
     const principal = owner(c);
     if (principal instanceof Response) return principal;
     if (!deps.repository) return c.json({ error: "misconfigured" }, 503);

@@ -38,6 +38,16 @@ function app(runtime: TerminalRuntimeSocketClient, userId = "owner") {
 }
 
 describe("GET /api/terminal/directory", () => {
+  // Detects a flag check that is not awaited: a pending Promise is truthy and would leave the route on.
+  it("answers 503 when the async feature gate says off", async () => {
+    const client = await setup(1);
+    const hono = new Hono();
+    hono.route("/api/terminal/directory", createTerminalDirectoryRoutes({
+      runtime: client, getPrincipal: () => ({ userId: "owner", source: "jwt" }), terminalOwnerIds: ["owner"], enabled: async () => false,
+    }));
+    expect((await hono.request("/api/terminal/directory")).status).toBe(503);
+  });
+
   it("lists this computer's terminals with addresses, paginated", async () => {
     const client = await setup(3);
     const first = await app(client).request("/api/terminal/directory?limit=2");
