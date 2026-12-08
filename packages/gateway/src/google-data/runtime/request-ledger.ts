@@ -63,10 +63,11 @@ export function createGoogleRequestLedger<DB>(db: Kysely<DB>, options: { now?: (
   const cleanup = () => guarded(() => locked(async tx => {
     const result = await sql`DELETE FROM google_processing_requests WHERE retained_until<=${new Date(clock())} RETURNING request_id`.execute(tx);
     // A lease or grant revision matters for about a minute. An idle deployment drops the stale ones here by
-    // their indexed age, at most 1000 of each a pass, in this same transaction.
-    await sql`DELETE FROM gmail_draft_locks WHERE lock_key IN (
+    // their indexed age, at most 1000 of each a pass, in this same transaction. The age is tested again on the
+    // row being deleted: one renewed after the inner read chose it, while the delete waited for its lock, stays.
+    await sql`DELETE FROM gmail_draft_locks WHERE expires_at<now()-${STALE} AND lock_key IN (
       SELECT lock_key FROM gmail_draft_locks WHERE expires_at<now()-${STALE} ORDER BY expires_at LIMIT 1000)`.execute(tx);
-    await sql`DELETE FROM google_app_grant_revisions WHERE (owner_id,app_id,source) IN (
+    await sql`DELETE FROM google_app_grant_revisions WHERE updated_at<now()-${STALE} AND (owner_id,app_id,source) IN (
       SELECT owner_id,app_id,source FROM google_app_grant_revisions WHERE updated_at<now()-${STALE} ORDER BY updated_at LIMIT 1000)`.execute(tx);
     return result.rows.length;
   }));

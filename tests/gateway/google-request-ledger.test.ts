@@ -24,6 +24,9 @@ beforeEach(async () => {
 });
 afterEach(async () => { vi.useRealTimers(); vi.restoreAllMocks(); await ledger.close(); await db.destroy(); });
 const rows = () => sql<{ request_id: string; owner_id: string; claim_digest: string }>`SELECT * FROM google_processing_requests`.execute(db.sql);
+const grant = { ownerId: 'owner-one', appId: 'mail', grantSource: '77777777-7777-4777-8777-777777777777', grantRevision: 1 };
+const lockKey = (n: number) => String(n).repeat(64);
+const count = async (table: string) => (await sql<{ n: number }>`SELECT count(*)::int AS n FROM ${sql.table(table)}`.execute(db.sql)).rows[0]!.n;
 describe('durable verified Google request consumption', () => {
   it('stores only a canonical full-claim digest and consumes an ID once globally', async () => {
     const envelope = verified(); await expect(ledger.consume(envelope)).resolves.toBeUndefined();
@@ -83,8 +86,6 @@ describe('durable verified Google request consumption', () => {
     await expect(capped.consume(verified({}, clock.getTime()))).resolves.toBeUndefined();
     expect((await rows()).rows).toHaveLength(1); await capped.close();
   });
-  const grant = { ownerId: 'owner-one', appId: 'mail', grantSource: '77777777-7777-4777-8777-777777777777', grantRevision: 1 };
-  const lockKey = (n: number) => String(n).repeat(64);
   it('drops expired draft leases and idle grant revisions in the recurring cleanup, with no later lease or claim', async () => {
     await ledger.appGrantCurrent(grant); await ledger.appGrantCurrent({ ...grant, ownerId: 'owner-two' });
     await ledger.acquireDraftLock(lockKey(1), grant.grantSource, 1000); await ledger.acquireDraftLock(lockKey(2), grant.grantSource, 60000);
@@ -195,6 +196,22 @@ describe.runIf(Boolean(process.env.MATRIX_PLATFORM_FIXTURE_POSTGRES_URL))('real 
       expect(transactions).toHaveBeenCalledTimes(1);
     } finally { release(); await blocker; }
     await ledger.close(); expect(transactions).toHaveBeenCalledTimes(1);
+  });
+  it('keeps a lease and a grant revision renewed while the cleanup waits to delete them', async () => {
+    await ledger.appGrantCurrent(grant); await ledger.acquireDraftLock(lockKey(1), grant.grantSource, 1000);
+    await sql`UPDATE google_app_grant_revisions SET updated_at=now()-interval '2 hours'`.execute(db.sql);
+    await sql`UPDATE gmail_draft_locks SET expires_at=now()-interval '2 hours'`.execute(db.sql);
+    let sweeping: Promise<unknown> | undefined;
+    await db.sql.transaction().execute(async tx => {
+      // Both rows are renewed but not yet committed: the cleanup still reads them as stale and waits on their locks.
+      await sql`UPDATE gmail_draft_locks SET expires_at=now()+interval '1 minute'`.execute(tx);
+      await sql`UPDATE google_app_grant_revisions SET updated_at=now()`.execute(tx);
+      sweeping = ledger.cleanup();
+      await new Promise(resolve => setTimeout(resolve, 300));
+    });
+    await sweeping;
+    expect.soft(await count('gmail_draft_locks')).toBe(1);
+    expect(await count('google_app_grant_revisions')).toBe(1);
   });
 
 });

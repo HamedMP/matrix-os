@@ -363,6 +363,18 @@ describe("native Gmail through the app capability route", () => {
     expect(f.fetchGmail).not.toHaveBeenCalled();
   });
 
+  it("sends nothing to Gmail once the grant revision the call was admitted under no longer exists", async () => {
+    const f = await fixture();
+    let erased = 0;
+    f.token.mockImplementationOnce(async () => {
+      erased = (await db.raw("DELETE FROM google_app_grant_revisions WHERE owner_id = $1 RETURNING app_id", [ownerId])).rows.length;
+      return "synthetic-google-token";
+    });
+    expect.soft((await f.call("list_threads_query")).status).toBe(503);
+    expect.soft(erased).toBe(1);
+    expect(f.fetchGmail).not.toHaveBeenCalled();
+  });
+
   it.each([false, true])("rejects expanded Gmail URL parameters before admission (legacy=%s)", async legacy => {
     const f = await fixture({ legacy });
     for (const action of ["list_threads_query", "list_drafts"]) {
