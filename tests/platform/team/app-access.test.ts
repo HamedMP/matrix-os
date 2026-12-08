@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { sql, type Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { CollaborationDirectoryEventSchema } from "../../../packages/contracts/src/collaboration.js";
 import { AccessRequestListSchema, AccessRequestSchema, AppViewerSchema } from "../../../packages/contracts/src/team-org.js";
 import { bootstrapPlatformCollaborationDatabase } from "../../../packages/platform/src/collaboration/database.js";
+import { PlatformCollaborationRepository } from "../../../packages/platform/src/collaboration/repository.js";
 import { bootstrapPlatformOrganizationDatabase } from "../../../packages/platform/src/organizations/database.js";
 import { createOrganizationMembershipProjection } from "../../../packages/platform/src/organizations/projection.js";
 import { PlatformOrganizationRepository } from "../../../packages/platform/src/organizations/repository.js";
-import { ACTIVATION_MAX_ATTEMPTS, type OrgAudienceActivation } from "../../../packages/platform/src/team/app-access.js";
+import { ACTIVATION_MAX_ATTEMPTS, TeamAppAccess, type OrgAudienceActivation } from "../../../packages/platform/src/team/app-access.js";
 import type { TeamOrgDatabase } from "../../../packages/platform/src/team/database.js";
 import { createTeamOrg } from "../../../packages/platform/src/team/wiring.js";
 import { createTestPlatformDb, destroyTestPlatformDb, type TestPlatformDb } from "../platform-db-test-helper.js";
@@ -49,8 +51,8 @@ describe("viewer card and access requests (spec 2789 B2)", () => {
     clerkDown = false;
     await projection.reconcile(org);
     scopeId = randomUUID();
-    await sql`INSERT INTO collaboration_directory (scope_id, runtime_id, owner_id, kind, organization_id, audience, authority_generation, metadata_revision, last_event_id, updated_at, app_id, app_name, app_state)
-      VALUES (${scopeId}, 'vps:owner', ${owner}, 'app', ${org}, 'current_membership', 1, 1, ${randomUUID()}, ${clock}, 'expenses', 'Expense approvals', 'active')`.execute(db);
+    await sql`INSERT INTO collaboration_directory (scope_id, runtime_id, owner_id, kind, organization_id, audience, authority_generation, metadata_revision, last_event_id, updated_at, app_id, app_name, app_state, app_access)
+      VALUES (${scopeId}, 'vps:owner', ${owner}, 'app', ${org}, 'current_membership', 1, 1, ${randomUUID()}, ${clock}, 'expenses', 'Expense approvals', 'active', 'full')`.execute(db);
     actor = member;
   });
 
@@ -95,6 +97,36 @@ describe("viewer card and access requests (spec 2789 B2)", () => {
     actor = owner;
     expect((await (await call("GET", `/api/team/apps/${scopeId}/viewer`)).json()).level).toBe("Owner");
   });
+
+  it("the card's level is what the owner's gateway allows: View only for a blocked app, none while it is unknown (codex #4128 P1-8)", async () => {
+    const call = await app();
+    const directory = new PlatformCollaborationRepository(db as never, { now: () => clock });
+    let revision = 1;
+    // The owner's gateway publishes the share; `access` comes from the bound readiness (blocked is read-only).
+    const publish = (access?: "full" | "read_only") => {
+      revision += 1;
+      return directory.applyDirectoryEvent(CollaborationDirectoryEventSchema.parse({
+        eventId: randomUUID(), scopeId, runtimeId: "vps:owner", ownerId: owner, kind: "app", organizationId: org, audience: "current_membership",
+        app: {
+          appId: "expenses", catalogId: randomUUID(), readinessId: randomUUID(), registrationIncarnation: "a".repeat(64), buildId: "b".repeat(64),
+          shareRevision: revision, state: "active", name: "Expense approvals", ...(access ? { access } : {}),
+        },
+        authorityGeneration: 1, metadataRevision: revision, recipients: [],
+      }));
+    };
+    expect(await publish("read_only")).toBe(true);
+    expect(await viewerCard(call)).toMatchObject({ state: "open", level: "View only", openPath: `/shared/app/${scopeId}` });
+    await publish("full");
+    expect(await viewerCard(call)).toMatchObject({ state: "open", level: "Can use" });
+    // A host bundle that does not publish access yet: no level, never a promised "Can use".
+    await publish();
+    const unknown = await viewerCard(call);
+    expect(unknown).toMatchObject({ state: "open", openPath: `/shared/app/${scopeId}` });
+    expect(unknown).not.toHaveProperty("level");
+    actor = owner;
+    expect(await viewerCard(call)).toMatchObject({ state: "open", level: "Owner" });
+  });
+
   it("a non-member gets the same generic card for an existing app, a missing app and a malformed ref", async () => {
     const call = await app();
     actor = outsider;
@@ -256,6 +288,18 @@ describe("viewer card and access requests (spec 2789 B2)", () => {
       expect((await requestRow(request.requestId)).state).toBe("denied");
       expect(await auditActions()).toEqual([{ action: "team.access_request.denied", actor_id: owner, subject_ref: scopeId }]);
     });
+
+    it("answers the owner even when the owner's computer never replies to the activation", async () => {
+      const { request } = await requested();
+      let asked = 0;
+      const access = new TeamAppAccess({
+        db, now: () => clock, isCurrentMember: async () => true, activationTimeoutMs: 25,
+        activateOrgAudience: () => { asked += 1; return new Promise<void>(() => undefined); }, // ignores its signal
+      });
+      const decided = await access.decide({ actorId: owner, requestId: request.requestId, decision: "approve", revision: request.revision });
+      expect(decided.state).toBe("approving");
+      expect(asked).toBe(1);
+    }, 4_000);
 
     it("upgrades a database created before approvals had an activation step", async () => {
       await compose(); // bootstraps the current generation

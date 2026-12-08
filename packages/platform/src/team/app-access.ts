@@ -41,6 +41,8 @@ interface CollaborationDirectoryReadTable {
   app_id: string | null;
   app_name: string | null;
   app_state: string | null;
+  /** What members can do with the active share, as the owner's gateway published it from readiness. */
+  app_access: string | null;
   app_share_revision: ColumnType<string | number | null, never, never>;
   updated_at: ColumnType<Date, never, never>;
 }
@@ -87,6 +89,8 @@ export interface TeamAppAccessDeps {
    * owner's share dialog turns the share on meanwhile.
    */
   activateOrgAudience?(input: OrgAudienceActivation): Promise<void>;
+  /** How long one activation call may take; defaults to 10 s. */
+  activationTimeoutMs?: number;
   now?: () => Date;
 }
 
@@ -102,7 +106,7 @@ export class TeamAppAccess {
   private async app(scopeId: string) {
     return this.db.selectFrom("collaboration_directory as d")
       .leftJoin("organizations as o", "o.organization_id", "d.organization_id")
-      .select(["d.scope_id", "d.runtime_id", "d.owner_id", "d.organization_id", "d.app_id", "d.app_name", "d.app_state", "d.app_share_revision", "d.updated_at", "o.name as organization_name"])
+      .select(["d.scope_id", "d.runtime_id", "d.owner_id", "d.organization_id", "d.app_id", "d.app_name", "d.app_state", "d.app_access", "d.app_share_revision", "d.updated_at", "o.name as organization_name"])
       .where("d.scope_id", "=", scopeId).where("d.kind", "=", "app")
       // A stopped share publishes `audience: null` but keeps its organization; it still gets the
       // removal card and requests. Membership of that organization is checked by the caller.
@@ -144,7 +148,12 @@ export class TeamAppAccess {
         ? { state: "open", ...base, level: "Owner", openPath: `/shared/app/${scopeId}` }
         : { state: "owner", scopeId, appName: base.appName, organizationName: base.organizationName };
     }
-    if (app.app_state === "active") return { state: "open", ...base, level: "Can use", openPath: `/shared/app/${scopeId}` };
+    if (app.app_state === "active") {
+      // The level is what the owner's gateway enforces for members: readiness `ready` is full use,
+      // `blocked` is read-only. A gateway that has not published it yet gets no level, never "Can use".
+      const level = app.app_access === "full" ? "Can use" as const : app.app_access === "read_only" ? "View only" as const : undefined;
+      return { state: "open", ...base, ...(level ? { level } : {}), openPath: `/shared/app/${scopeId}` };
+    }
     const open = await this.db.selectFrom("organization_access_requests").select(["request_id", "created_at", "state"])
       .where("kind", "=", "app_access").where("subject_ref", "=", scopeId).where("requester_actor_id", "=", actorId)
       .where("state", "in", OPEN_STATES).where("expires_at", ">", this.now())
@@ -307,12 +316,17 @@ export class TeamAppAccess {
         .returning("request_id")
         .executeTakeFirst();
       if (!claimed) return;
-      await activate({
-        requestId: target.requestId, scopeId: target.scopeId, ownerId: target.ownerId, runtimeId: target.runtimeId,
-        organizationId: target.organizationId, appId: target.appId,
-        expectedShareRevision: target.shareRevision === null ? null : Number(target.shareRevision),
-        signal: AbortSignal.timeout(ACTIVATION_TIMEOUT_MS),
-      });
+      const signal = AbortSignal.timeout(this.deps.activationTimeoutMs ?? ACTIVATION_TIMEOUT_MS);
+      // The race bounds the wait even for a port that ignores its signal; race() handles both settlements.
+      await Promise.race([
+        activate({
+          requestId: target.requestId, scopeId: target.scopeId, ownerId: target.ownerId, runtimeId: target.runtimeId,
+          organizationId: target.organizationId, appId: target.appId,
+          expectedShareRevision: target.shareRevision === null ? null : Number(target.shareRevision),
+          signal,
+        }),
+        new Promise<never>((_resolve, reject) => { signal.addEventListener("abort", () => reject(signal.reason), { once: true }); }),
+      ]);
     } catch (error: unknown) {
       console.warn("[team] org audience activation failed", error instanceof Error ? error.name : "UnknownError");
     }

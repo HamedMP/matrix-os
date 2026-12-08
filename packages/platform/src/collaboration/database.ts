@@ -27,6 +27,8 @@ export interface CollaborationDirectoryTable {
   app_build_id: string | null;
   app_share_revision: number | null;
   app_state: "active" | "needs_recheck" | "stopped" | null;
+  /** What members can do with an active share, as the owner home last published it; null when it said nothing (display only). */
+  app_access: ColumnType<"full" | "read_only" | null, "full" | "read_only" | null | undefined, "full" | "read_only" | null>;
   /** Owner manifest display name captured at share time (bounded, display only). */
   app_name: ColumnType<string | null, string | null | undefined, string | null>;
   /** Bounded owner thumbnail stored atomically with this scope's routing metadata. */
@@ -200,6 +202,8 @@ async function applyCollaborationSchema(trx: Transaction<CollaborationPlatformDa
     CHECK (app_share_revision IS NULL OR app_share_revision > 0)`.execute(trx);
   await sql`ALTER TABLE collaboration_directory ADD COLUMN IF NOT EXISTS app_state TEXT
     CHECK (app_state IS NULL OR app_state IN ('active', 'needs_recheck', 'stopped'))`.execute(trx);
+  await sql`ALTER TABLE collaboration_directory ADD COLUMN IF NOT EXISTS app_access TEXT
+    CHECK (app_access IS NULL OR app_access IN ('full', 'read_only'))`.execute(trx);
   await sql`ALTER TABLE collaboration_directory ADD COLUMN IF NOT EXISTS app_name TEXT
     CHECK (app_name IS NULL OR char_length(app_name) BETWEEN 1 AND 120)`.execute(trx);
   await sql`ALTER TABLE collaboration_directory ADD COLUMN IF NOT EXISTS app_icon_sha256 TEXT
