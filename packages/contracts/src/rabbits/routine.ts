@@ -17,7 +17,21 @@ export const RabbitRoutineDayQuerySchema = z.object({
     try { new Intl.DateTimeFormat("en", { timeZone: value }); return true; } catch (error: unknown) { if (error instanceof RangeError) return false; throw error; }
   }),
 }).strict();
-export const RabbitRoutineDayResponseSchema = z.object({ date: z.iso.date(), tz: z.string(), blocks: z.array(RabbitRoutineBlockSchema).max(2000) }).strict();
+/** A routine that fires more often than the day timeline draws: shown once, with its count. */
+export const RabbitRoutineSummarySchema = z.object({
+  rabbitId: RabbitIdSchema,
+  routineId: z.string().min(1).max(80),
+  name: z.string().min(1).max(120),
+  fires: z.number().int().min(0).max(100_000),
+  active: z.boolean(),
+}).strict();
+export type RabbitRoutineSummary = z.infer<typeof RabbitRoutineSummarySchema>;
+export const RabbitRoutineDayResponseSchema = z.object({
+  date: z.iso.date(), tz: z.string(),
+  blocks: z.array(RabbitRoutineBlockSchema).max(20_000),
+  /** Routines with more than the per-routine block cap today; their blocks are omitted. */
+  frequent: z.array(RabbitRoutineSummarySchema).max(64).default([]),
+}).strict();
 
 function field(spec: string, min: number, max: number): Set<number> | null {
   const values = new Set<number>();
@@ -151,8 +165,16 @@ export function compileRruleSubset(rrule: string): string {
   }
 }
 
+/** A reusable reader of the local calendar date (YYYY-MM-DD) in one time zone. */
+export function localDateIn(tz: string): (at: Date) => string {
+  const format = zonedFormatter(tz);
+  return (at) => {
+    const parts = zonedParts(at, format);
+    return `${parts.year}-${String(parts.month).padStart(2, "0")}-${String(parts.day).padStart(2, "0")}`;
+  };
+}
+
 /** The local calendar date (YYYY-MM-DD) of an instant in a time zone. */
 export function localDate(at: Date, tz: string): string {
-  const parts = zonedParts(at, zonedFormatter(tz));
-  return `${parts.year}-${String(parts.month).padStart(2, "0")}-${String(parts.day).padStart(2, "0")}`;
+  return localDateIn(tz)(at);
 }

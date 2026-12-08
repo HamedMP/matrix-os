@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { RabbitRoutineBlock, RabbitSummary } from "@matrix-os/contracts/rabbits";
+import type { RabbitRoutineBlock, RabbitRoutineSummary, RabbitSummary } from "@matrix-os/contracts/rabbits";
 import { RabbitAvatar } from "../RabbitAvatar.js";
 import { RabbitsClientError, type RabbitsClient } from "../rabbits-client.js";
 
@@ -21,12 +21,13 @@ export function DailyRoutine({ client, rabbits, onBack, timeZone }: {
   const tz = timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   const [date, setDate] = useState(() => today(tz));
   const [blocks, setBlocks] = useState<RabbitRoutineBlock[] | null>(null);
+  const [frequent, setFrequent] = useState<RabbitRoutineSummary[]>([]);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let cancelled = false;
     setBlocks(null);
     client.routineDay(date, tz).then(
-      (list) => { if (!cancelled) { setBlocks(list); setFailed(false); } },
+      (day) => { if (!cancelled) { setBlocks(day.blocks); setFrequent(day.frequent); setFailed(false); } },
       (error: unknown) => {
         console.warn("[rabbits] routine unavailable", error instanceof RabbitsClientError ? error.code : "UnknownError");
         if (!cancelled) setFailed(true);
@@ -53,7 +54,16 @@ export function DailyRoutine({ client, rabbits, onBack, timeZone }: {
         <button type="button" className="matrix-rabbit-back" onClick={() => setDate(shift(date, 1))} aria-label="Next day">›</button>
       </header>
       {failed ? <div className="matrix-rabbits-error" role="alert"><p>The routine couldn't load.</p></div> : null}
-      {blocks && blocks.length === 0 ? <p className="matrix-rabbit-empty-line">No routines run on this day.</p> : null}
+      {blocks && blocks.length === 0 && frequent.length === 0 ? <p className="matrix-rabbit-empty-line">No routines run on this day.</p> : null}
+      {frequent.length > 0 ? (
+        <ul className="matrix-rabbit-routine-frequent" aria-label="Frequent routines">
+          {frequent.map((entry) => (
+            <li key={entry.routineId}>
+              {rabbits.find((rabbit) => rabbit.rabbitId === entry.rabbitId)?.name ?? "A rabbit"} · {entry.name} · runs {entry.fires} times this day{entry.active ? "" : " (paused)"}
+            </li>
+          ))}
+        </ul>
+      ) : null}
       <ul className="matrix-rabbit-routine-rows">
         {rabbits.filter((rabbit) => byRabbit.has(rabbit.rabbitId)).map((rabbit) => (
           <li key={rabbit.rabbitId}>

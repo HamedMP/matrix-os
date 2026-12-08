@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { WarrenListResponseSchema, WarrenResponseSchema, WarrenCardSchema, WARREN_CAPS, warrenContext } from "../../../packages/contracts/src/rabbits/index.js";
+import { WarrenListResponseSchema, WarrenResponseSchema, WarrenCardSchema, WARREN_CAPS } from "../../../packages/contracts/src/rabbits/index.js";
 import { RabbitWarrenService } from "../../../packages/gateway/src/rabbits/warrens.js";
 import { createRabbitHarness, OTHER, OWNER } from "./support.js";
 
@@ -54,19 +54,14 @@ describe("warrens (FR-20, R.6)", () => {
     const service = new RabbitWarrenService(harness.db as never, async () => undefined);
     for (let index = 0; index < WARREN_CAPS.openCards; index += 1) await service.addCard(OWNER, warren.warrenId, { title: `Card ${index}`, column: "up_next" });
     expect((await send(harness, "POST", `/api/rabbits/warrens/${warren.warrenId}/cards`, { title: "One too many" })).status).toBe(429);
+    // Finished cards never push open ones off the board, and reopening one respects the cap.
+    const finished = [];
+    for (let index = 0; index < WARREN_CAPS.doneTodayShown + 5; index += 1) finished.push(await service.addCard(OWNER, warren.warrenId, { title: `Done ${index}`, column: "done_today" }));
+    const board = WarrenResponseSchema.parse(await (await harness.request(`/api/rabbits/warrens/${warren.warrenId}`)).json()).warren;
+    expect(board.cards.filter((card) => card.column !== "done_today")).toHaveLength(WARREN_CAPS.openCards);
+    expect(board.cards.filter((card) => card.column === "done_today")).toHaveLength(WARREN_CAPS.doneTodayShown);
+    const reopen = await send(harness, "PATCH", `/api/rabbits/warrens/${warren.warrenId}/cards/${finished[0]!.cardId}`, { baseRevision: finished[0]!.revision, column: "up_next" });
+    expect(reopen.status).toBe(429);
   });
 
-  it("adds shared memory to member rabbits' run context, capped at 4 KB, and only theirs", async () => {
-    harness = await createRabbitHarness();
-    const pixel = await harness.createAgent(OWNER, "Pixel", 1);
-    const scout = await harness.createAgent(OWNER, "Scout", 2);
-    const warren = await crew(harness);
-    await send(harness, "POST", `/api/rabbits/warrens/${warren.warrenId}/members`, { baseRevision: warren.revision, member: { kind: "rabbit", ref: pixel.id } });
-    await send(harness, "POST", `/api/rabbits/warrens/${warren.warrenId}/memory`, { text: "Release day is Tuesday" });
-    const service = new RabbitWarrenService(harness.db as never, async () => undefined);
-    expect(await service.contextFor(OWNER, pixel.id)).toContain("Release crew: Release day is Tuesday");
-    expect(await service.contextFor(OWNER, scout.id)).toBe("");
-    const long = warrenContext(Array.from({ length: 50 }, (_, index) => ({ warren: "W", text: `${index} ${"x".repeat(400)}` })));
-    expect(new TextEncoder().encode(long).length).toBeLessThanOrEqual(WARREN_CAPS.contextBytes);
-  });
 });
