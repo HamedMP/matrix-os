@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { CalendarDays, Monitor, Network, Plus, Search, Sparkles } from "lucide-react";
+import { CalendarDays, Monitor, Network, Plus, Search, Sparkles, Heart } from "lucide-react";
 import type { BrainIndexState } from "@matrix-os/contracts/brain";
 import type { BrainConnection, BrainFolderState, BrainView } from "./brain-store.js";
 import { VaultTree } from "./VaultTree.js";
@@ -22,6 +22,8 @@ export interface BrainSidebarProps {
   onAsk(): void;
   onGraph(): void;
   onPrivacy(): void;
+  /** "Meet your brain" (or "Continue") when Her onboarding is available. */
+  meet?: { label: string; onOpen(): void };
   onNewNote(): void;
   onToggleFolder(path: string): void;
   onOpenNote(path: string): void;
@@ -65,6 +67,7 @@ export function BrainSidebar(props: BrainSidebarProps) {
         <NavItem active={props.view === "daily"} onClick={props.onToday} title="Today's daily note" icon={<CalendarDays size={15} aria-hidden="true" />} label="Today" />
         <NavItem active={props.view === "graph"} onClick={props.onGraph} title="How your notes link together" icon={<Network size={15} aria-hidden="true" />} label="Graph" />
         <NavItem active={props.view === "ask"} onClick={props.onAsk} title="Ask your brain" icon={<Sparkles size={15} aria-hidden="true" />} label="Ask" />
+        {props.meet && <NavItem active={false} onClick={props.meet.onOpen} title="Tell Matrix about your life" icon={<Heart size={15} aria-hidden="true" />} label={props.meet.label} />}
       </nav>
       <div className="mxb-sidebar__section">
         <span className="mxb-sidebar__label">Vault · ~/brain</span>

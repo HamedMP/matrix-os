@@ -19,6 +19,8 @@ import { GraphView } from "./graph/index.js";
 import { PrivacyView } from "./PrivacyView.js";
 import { PausedBanner, PauseButton } from "./PauseControl.js";
 import { useBrainPause } from "./brain-pause.js";
+import { HerOnboarding } from "../brain-onboarding/HerOnboarding.js";
+import { useHerAvailable } from "./use-her-available.js";
 import "./brain.css";
 
 export interface BrainSurfaceProps {
@@ -118,6 +120,7 @@ function loadFacts(store: BrainStore) {
 }
 
 interface MainPaneProps {
+  onMeet?: () => void;
   store: BrainStore;
   state: BrainState;
   nowMs: number;
@@ -142,7 +145,7 @@ function SecondaryView({ store, state, nowMs }: { store: BrainStore; state: Brai
   }
 }
 
-function BrainMainPane({ store, state, nowMs, creating, onNewNote, onCapture }: MainPaneProps) {
+function BrainMainPane({ store, state, nowMs, creating, onNewNote, onCapture, onMeet }: MainPaneProps) {
   const showSkeleton = useDelayedFlag(state.noteLoading);
   if (state.view !== "note" && state.view !== "daily") return <SecondaryView store={store} state={state} nowMs={nowMs} />;
   if (state.view === "daily" && state.dailyDate) {
@@ -154,7 +157,7 @@ function BrainMainPane({ store, state, nowMs, creating, onNewNote, onCapture }: 
         onChangeDate={(next) => store.showDaily(next)} onCapture={onCapture} />
     );
   }
-  if (state.status?.noteCount === 0 && !state.openPath) return <EmptyVault busy={creating} onStartWriting={onNewNote} />;
+  if (state.status?.noteCount === 0 && !state.openPath) return <EmptyVault busy={creating} onStartWriting={onNewNote} onMeet={onMeet} />;
   const note = state.note;
   if (note && state.openPath) {
     return (
@@ -219,6 +222,9 @@ export function BrainSurfaceView({ store, computerName, captureStorage, openCapt
   const nowMs = useClock();
   const capture = useBrainCapture(store.client, state.connection, () => store.markChanged(), captureStorage);
   const [creating, setCreating] = useState(false);
+  const [meeting, setMeeting] = useState(false);
+  const her = useHerAvailable(store.client);
+  const onMeet = her.available ? () => setMeeting(true) : undefined;
   const name = state.status?.computerName || computerName;
   const { setOpen: setCaptureOpen } = capture;
   useEffect(() => {
@@ -267,6 +273,7 @@ export function BrainSurfaceView({ store, computerName, captureStorage, openCapt
           index={state.index} view={state.view} onSearch={() => store.showSearch()}
           onToday={() => store.showDaily(localStamp().localDate)} onAsk={() => store.showAsk()}
           onGraph={() => store.showView("graph")} onPrivacy={() => store.showView("privacy")}
+          meet={onMeet ? { label: her.resumable ? "Continue meeting your brain" : "Meet your brain", onOpen: onMeet } : undefined}
           onNewNote={newNote}
           onToggleFolder={(path) => store.toggleFolder(path)}
           onOpenNote={(path) => void store.openNote(path)}
@@ -274,13 +281,18 @@ export function BrainSurfaceView({ store, computerName, captureStorage, openCapt
           onRetry={(dir) => void store.loadFolder(dir)}
         />
         <main className="mxb-main">
-          <BrainMainPane store={store} state={state} nowMs={nowMs} creating={creating} onNewNote={newNote} onCapture={() => capture.setOpen(true)} />
+          <BrainMainPane store={store} state={state} nowMs={nowMs} creating={creating} onNewNote={newNote} onCapture={() => capture.setOpen(true)} onMeet={onMeet} />
         </main>
       </div>
       {capture.open && (
         <CaptureOverlay client={store.client} onClose={() => capture.setOpen(false)}
           onSubmit={(input) => void capture.controller.submit(input)}
           onAsk={(question) => store.showAsk(question)} />
+      )}
+      {meeting && store.client.onboarding && (
+        <HerOnboarding client={store.client.onboarding}
+          onClose={() => { setMeeting(false); store.markChanged(); void store.refreshStatus().then(() => store.loadFolder("")); }}
+          onAsk={() => { setMeeting(false); store.showAsk(); }} />
       )}
       <BrainToasts store={store} state={state}>
         <CaptureToastView controller={capture.controller} state={capture.state} />

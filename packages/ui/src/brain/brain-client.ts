@@ -14,6 +14,7 @@ import {
   BrainGraphSchema, BrainPrivacyFactsSchema, BrainSettingsSchema,
   type BrainGraph, type BrainGraphNodeType, type BrainPrivacyFacts, type BrainSettings,
 } from "@matrix-os/contracts/brain";
+import { createOnboardingClient, type OnboardingClient } from "../brain-onboarding/onboarding-client.js";
 
 /** A failed Brain request. `code` is one of the allowlisted Brain codes or `undefined`. */
 export class BrainRequestError extends Error {
@@ -60,6 +61,8 @@ export function graphQueryString(query: BrainGraphQuery): string {
 }
 
 export interface BrainClient {
+  /** Her onboarding over the same transport; optional so test fakes can omit it. */
+  onboarding?: OnboardingClient;
   status(): Promise<BrainStatus>;
   vault: {
     tree(dir?: string, cursor?: string): Promise<BrainTreePage>;
@@ -167,6 +170,7 @@ export function createBrainClient(options: BrainClientOptions): BrainClient {
   }
   const q = (path: string) => `path=${encodeURIComponent(path)}`;
   return {
+    onboarding: createOnboardingClient(options.fetch),
     status: () => call("GET", "/api/brain/status", (value) => BrainStatusSchema.parse(value)),
     vault: {
       tree: (dir = "", cursor) => call("GET",
