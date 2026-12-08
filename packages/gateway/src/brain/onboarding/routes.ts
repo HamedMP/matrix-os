@@ -14,20 +14,6 @@ import type { VaultService } from "../vault-service.js";
 import { writePersonNotes } from "./person-notes.js";
 import type { BrainEntityRepository } from "../entities/repository.js";
 
-
-/** Batches until no candidate is left (bounded); if some remain, the session stays on C5. */
-const CONFIRM_MAX_BATCHES = 50;
-async function confirmAll(repository: BrainEntityRepository, ownerId: string): Promise<Record<string, number>> {
-  const total: Record<string, number> = { person: 0, subscription: 0, important_date: 0, recurring: 0 };
-  for (let batch = 0; batch < CONFIRM_MAX_BATCHES; batch++) {
-    const counts = await repository.confirmCandidates(ownerId);
-    let confirmed = 0;
-    for (const [kind, count] of Object.entries(counts)) { total[kind] = (total[kind] ?? 0) + count; confirmed += count; }
-    if (confirmed === 0) return total;
-  }
-  throw new BrainError("capacity");
-}
-
 export interface BrainOnboardingRuntime {
   voice: HerVoiceBridge | null;
   sessions: BrainOnboardingService;
@@ -76,16 +62,21 @@ export function createBrainOnboardingRoutes(runtime: () => BrainOnboardingRuntim
   // C5 "Looks right": nothing is written before this; then the person notes, and on to suggestions.
   app.post("/onboarding/learned/confirm", bodyLimit({ maxSize: 1024, onError: tooLarge }), async (c) => {
     const input = BrainOnboardingCompleteSchema.parse(await c.req.json());
-    const current = await service().get(owner(c));
-    if (!current || current.id !== input.sessionId) throw new BrainError("not_found");
-    // Idempotent steps first, the session move last: a failure leaves the session on C5, and "Looks
-    // right" again is safe (notes are create-only; confirmed entities are not candidates any more).
-    const people = await writePersonNotes(runtime().vault, current.noted);
     // Learned entities belong to personal apps: with that flag off they stay candidates.
     const repository = runtime().entities;
-    const entities = repository && (await flags.isEnabled("brain_personal_apps")) ? await confirmAll(repository, owner(c)) : null;
-    const session = await service().advance(owner(c), input.sessionId, input.baseRevision, "suggestions");
-    return c.json({ session, people, entities });
+    const learn = repository && (await flags.isEnabled("brain_personal_apps")) ? repository : null;
+    // One transaction: every learned entity (with its app row) and the move to suggestions commit
+    // together, so a stale or failed attempt changes nothing and can simply be retried.
+    const { session, confirmed } = learn
+      ? await learn.transaction(async (trx) => {
+        const result = await learn.confirmAllIn(trx, owner(c));
+        return { session: await service().advance(owner(c), input.sessionId, input.baseRevision, "suggestions", trx), confirmed: result };
+      })
+      : { session: await service().advance(owner(c), input.sessionId, input.baseRevision, "suggestions"), confirmed: null };
+    // After the commit: notes are files (not transactional) and create-only, so a retry never overwrites.
+    const people = await writePersonNotes(runtime().vault, session.noted);
+    if (learn && confirmed) await learn.afterConfirmed(owner(c), confirmed);
+    return c.json({ session, people, entities: confirmed?.counts ?? null });
   });
   app.post("/onboarding/complete", bodyLimit({ maxSize: 1024, onError: tooLarge }), async (c) => {
     const input = BrainOnboardingCompleteSchema.parse(await c.req.json());
