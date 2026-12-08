@@ -3,9 +3,12 @@ import { isMatrixClientError } from "./errors.js";
 
 /**
  * A view's own state slot with debounced saves (spec 2773 V4). Local edits
- * show at once and are never replaced silently: on a conflict the latest
- * server copy is read, the local document is written over it, and
- * `onConflict` lets the UI show "Changed on another device · Use theirs".
+ * show at once and are never replaced silently, and another device's changes
+ * are never overwritten wholesale: on a conflict the latest server copy is
+ * read and only the top-level keys this device changed (since the last copy
+ * the server confirmed) are applied on top of it. Where both devices changed
+ * the same key, the local value is kept and `onConflict` names those keys, so
+ * the UI can show "Changed on another device · Use theirs".
  */
 export const VIEW_STATE_DEBOUNCE_MS = 500;
 
@@ -25,11 +28,30 @@ export interface ViewStateSync {
   dispose(): void;
 }
 
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** Top-level keys whose value differs between two documents (added, changed or removed). */
+function changedKeys(from: Record<string, unknown>, to: Record<string, unknown>): string[] {
+  return [...new Set([...Object.keys(from), ...Object.keys(to)])].filter((key) => !same(from[key], to[key]));
+}
+
+/** This device's changes since `base`, applied on top of `theirs`; and the keys both sides changed differently. */
+export function rebaseViewState(base: Record<string, unknown>, local: Record<string, unknown>, theirs: Record<string, unknown>) {
+  const merged: Record<string, unknown> = { ...theirs };
+  const overlapping: string[] = [];
+  for (const key of changedKeys(base, local)) {
+    if (!same(theirs[key], base[key]) && !same(theirs[key], local[key])) overlapping.push(key);
+    if (Object.hasOwn(local, key)) merged[key] = local[key];
+    else delete merged[key];
+  }
+  return { merged, overlapping };
+}
+
 export function createViewStateSync(options: {
   api: ViewStateApi;
   view: ViewId;
   initial: { revision: number; document: Record<string, unknown> };
-  onConflict?: (theirs: Record<string, unknown>) => void;
+  onConflict?: (theirs: Record<string, unknown>, overlapping: string[]) => void;
   onError?: (code: string) => void;
   timers?: { setTimeout(handler: () => void, ms: number): unknown; clearTimeout(handle: unknown): void };
 }): ViewStateSync {
@@ -39,38 +61,49 @@ export function createViewStateSync(options: {
   };
   let revision = options.initial.revision;
   let document = options.initial.document;
+  /** The last copy the server confirmed: local edits are measured against it. */
+  let base = options.initial.document;
   let dirty = false;
   let timer: unknown = null;
   let saving: Promise<void> | null = null;
   let disposed = false;
 
-  const MAX_CONFLICT_RETRIES = 3;
+  const MAX_CONFLICTS = 3;
   async function save(): Promise<void> {
-    for (let attempt = 0; attempt <= MAX_CONFLICT_RETRIES; attempt++) {
-      if (!dirty || disposed) return;
+    let conflicts = 0;
+    while (dirty && !disposed) {
       const sending = document;
       dirty = false;
       try {
         revision = (await options.api.patch({ view: options.view, baseRevision: revision, document: sending })).revision;
-        return;
+        base = sending;
+        // An edit made while this save was in flight is saved next, not dropped (Codex P0).
+        continue;
       } catch (error: unknown) {
         dirty = true;
         if (!(isMatrixClientError(error) && error.code === "conflict")) {
           options.onError?.(isMatrixClientError(error) ? error.code : "unavailable");
           return;
         }
+        if (++conflicts > MAX_CONFLICTS) {
+          options.onError?.("conflict");
+          return;
+        }
+        let theirs: { revision: number; document: Record<string, unknown> };
         try {
-          const theirs = await options.api.get({ view: options.view });
-          revision = theirs.revision;
-          options.onConflict?.(theirs.document);
+          theirs = await options.api.get({ view: options.view });
         } catch (readError: unknown) {
           options.onError?.(isMatrixClientError(readError) ? readError.code : "unavailable");
           return;
         }
-        // Keep the user's edit: the loop writes it again on top of the latest revision.
+        // Rebase what this device changed onto their copy (Codex P0: never overwrite it wholesale).
+        const { merged, overlapping } = rebaseViewState(base, document, theirs.document);
+        revision = theirs.revision;
+        base = theirs.document;
+        document = merged;
+        if (overlapping.length > 0) options.onConflict?.(theirs.document, overlapping);
       }
     }
-    options.onError?.("conflict");
   }
 
   function run(): Promise<void> {
@@ -96,6 +129,7 @@ export function createViewStateSync(options: {
       const theirs = await options.api.get({ view: options.view });
       revision = theirs.revision;
       document = theirs.document;
+      base = theirs.document;
       dirty = false;
     },
     dispose() {

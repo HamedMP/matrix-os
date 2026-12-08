@@ -48,8 +48,10 @@ export function useXpLayout(store: XpLayoutStore) {
     };
   }, [store]);
 
-  const save = useCallback(async () => {
-    timer.current = null;
+  const saving = useRef<Promise<void> | null>(null);
+  const pending = useRef(false);
+
+  const saveOnce = useCallback(async () => {
     const document = latest.current;
     try {
       revision.current = await store.patch(revision.current, document);
@@ -58,6 +60,7 @@ export function useXpLayout(store: XpLayoutStore) {
         console.warn("[xp-classic] layout save failed", error instanceof Error ? error.name : "UnknownError");
         return;
       }
+      // The layout is one coherent document: this device's layout wins, on the latest revision.
       try {
         revision.current = (await store.get()).revision;
         revision.current = await store.patch(revision.current, latest.current);
@@ -66,6 +69,19 @@ export function useXpLayout(store: XpLayoutStore) {
       }
     }
   }, [store]);
+
+  /** One save at a time; a change made during a save is saved right after it (never dropped, never racing). */
+  const save = useCallback(async () => {
+    timer.current = null;
+    if (saving.current) { pending.current = true; return; }
+    saving.current = (async () => {
+      do {
+        pending.current = false;
+        await saveOnce();
+      } while (pending.current);
+    })().finally(() => { saving.current = null; });
+    await saving.current;
+  }, [saveOnce]);
 
   const update = useCallback((change: (current: XpLayout) => XpLayout) => {
     touched.current = true;
