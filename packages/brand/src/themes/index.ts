@@ -18,6 +18,7 @@ import { gruvbox } from "./gruvbox.js";
 import { rosePine } from "./rose-pine.js";
 import { kanagawa } from "./kanagawa.js";
 import { vscode } from "./vscode.js";
+import { forest, midnight, paper, sunset } from "./studio-themes.js";
 
 export type {
   ChromeColors,
@@ -30,11 +31,18 @@ export type {
 export const DEFAULT_THEME_ID = "matrix";
 export const RETIRED_THEME_IDS = ["tokyo-night", "solarized", "catppuccin"] as const;
 export { themeSemantics } from "./semantics.js";
+export { deriveThemeVariant, type ThemeDerivationInput } from "./derive.js";
+/** The Studio v2 built-ins listed first in Appearance; the rest show under "More themes". */
+export const STUDIO_THEME_IDS = ["matrix", "paper", "midnight", "forest", "sunset"] as const;
 export { FONT_OPTIONS, MONO_FONT_OPTIONS, COLOR_FIELDS, normalizeCustomTheme, contrastRatio } from "./customization.js";
 export type { CustomTheme, CustomColors, FontId, MonoFontId } from "./customization.js";
 
 export const unifiedThemes: UnifiedThemeDefinition[] = [
   matrix,
+  paper,
+  midnight,
+  forest,
+  sunset,
   operator,
   matrixNeon,
   trueBlack,
@@ -61,6 +69,12 @@ const themeMap = new Map(unifiedThemes.map((theme) => [theme.id, theme]));
 
 export function isThemeId(value: unknown): value is string {
   return typeof value === "string" && (value === "custom" || themeMap.has(value));
+}
+
+/** `file:<slug>` and `app:<appSlug>.<id>` themes (spec 2773 T4, T6). Their palettes come from the theme catalog. */
+export const DATA_THEME_ID = /^(?:file:[a-z0-9][a-z0-9-]{0,47}|app:[a-z0-9][a-z0-9-]{0,63}\.[a-z0-9][a-z0-9-]{0,47})$/;
+export function isDataThemeId(value: unknown): value is string {
+  return typeof value === "string" && DATA_THEME_ID.test(value);
 }
 
 export function getUnifiedTheme(id: string): UnifiedThemeDefinition {
