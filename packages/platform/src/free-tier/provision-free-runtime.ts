@@ -18,7 +18,9 @@ import {
   writeFreeEntitlement,
 } from './former-paid-owner.js';
 import { recordFreeAdmissionRefusal } from './admission-refusals.js';
-import { countFreeOwners, countsAsFreeOwner, hasRedeemableFreeTierInvite, redeemFreeTierInvite } from './invites.js';
+import { countFreeOwners, countsAsFreeOwner } from './invites.js';
+import { consumeAdmissionInvite, readAdmissionInvite } from './admission-invite.js';
+import { configuredGrowthCapacity } from './growth-capacity.js';
 import { createFreeTierSwitches, type FreeTierSwitches } from './switches.js';
 import type { FreeAdmissionRefusalReason, FreeRequestSource, FreeTierTelemetry } from './telemetry.js';
 import type { OwnerPlanSync } from '../owner-plan-identity.js';
@@ -99,6 +101,9 @@ export interface FreeRuntimeProvisionerDeps {
 }
 
 export interface FreeCapacityPort {
+  releaseStaffInviteHolds(trx: PlatformDB, clerkUserId: string, at: Date): Promise<void>;
+  reservation(db: PlatformDB, input: { clerkUserId: string; at: Date }): Promise<'live' | 'none' | 'invalid'>;
+  redeemReservation(trx: PlatformDB, input: { clerkUserId: string; at: Date }): Promise<'redeemed' | 'none' | 'invalid'>;
   admit(trx: PlatformDB, input: { clerkUserId: string; at: Date }): Promise<'ok' | 'busy'>;
   /**
    * The same decision for the Free offer (`GET /billing/offers`), asked
@@ -204,17 +209,19 @@ export function createFreeRuntimeProvisioner(deps: FreeRuntimeProvisionerDeps) {
       if (free) return { kind: 'admitted' };
       // `free-tier-enabled` off: no new admissions; the caller answers as it does for any non-free owner.
       if (!admissionOpen) return { kind: 'plan_unavailable', reason: 'admission_closed' };
-      if (inviteRequired && !await hasRedeemableFreeTierInvite(trx, clerkUserId)) return { kind: 'waitlisted' };
       await takeCapacityLock(trx);
-      if (deps.capacity && await deps.capacity.admit(trx, { clerkUserId, at }) === 'busy') return { kind: 'busy' };
-      if (await countFreeOwners(trx, at, config.maxProvisionAttempts) >= config.maxRuntimes) return { kind: 'busy' };
+      const admissionAt = now();
+      const invite = await readAdmissionInvite(trx, clerkUserId, admissionAt, deps.capacity);
+      if (invite === 'invalid' || (inviteRequired && invite === 'none')) return { kind: 'waitlisted' };
+      if (invite !== 'reserved' && deps.capacity && await deps.capacity.admit(trx, { clerkUserId, at: admissionAt }) === 'busy') return { kind: 'busy' };
+      if (await countFreeOwners(trx, admissionAt, config.maxProvisionAttempts) >= config.maxRuntimes) return { kind: 'busy' };
       // Redemption is the last check: every return above leaves the invite unconsumed.
-      if (inviteRequired && await redeemFreeTierInvite(trx, clerkUserId) !== 'redeemed') {
+      if (!await consumeAdmissionInvite(trx, clerkUserId, admissionAt, invite, inviteRequired, deps.capacity)) {
         return { kind: 'waitlisted' };
       }
       // Inserts, or replaces an ended paid row; a row that stopped being replaceable throws and rolls back.
-      await writeFreeEntitlement(trx, buildFreeEntitlement(clerkUserId, at));
-      return { kind: 'admitted', newly: { at, inviteRequired } };
+      await writeFreeEntitlement(trx, buildFreeEntitlement(clerkUserId, admissionAt));
+      return { kind: 'admitted', newly: { at: admissionAt, inviteRequired } };
     }, deps.env);
   }
 
@@ -227,11 +234,13 @@ export function createFreeRuntimeProvisioner(deps: FreeRuntimeProvisionerDeps) {
    * overfill it.
    */
   async function claimFreeSlot(trx: PlatformDB, clerkUserId: string): Promise<'busy' | null> {
-    const at = now();
     await takeCapacityLock(trx);
+    const at = now();
     if (await countsAsFreeOwner(trx, clerkUserId, at, config.maxProvisionAttempts)) return null;
-    if (deps.capacity && await deps.capacity.admit(trx, { clerkUserId, at }) === 'busy') return 'busy';
-    return await countFreeOwners(trx, at, config.maxProvisionAttempts) >= config.maxRuntimes ? 'busy' : null;
+    const invite = await readAdmissionInvite(trx, clerkUserId, at, deps.capacity);
+    if (invite !== 'reserved' && deps.capacity && await deps.capacity.admit(trx, { clerkUserId, at }) === 'busy') return 'busy';
+    if (await countFreeOwners(trx, at, config.maxProvisionAttempts) >= config.maxRuntimes) return 'busy';
+    return await consumeAdmissionInvite(trx, clerkUserId, at, invite, false, deps.capacity) ? null : 'busy';
   }
 
   async function reconcileExpired(clerkUserId: string): Promise<void> {
@@ -319,10 +328,12 @@ export function createFreeRuntimeProvisioner(deps: FreeRuntimeProvisionerDeps) {
           switches.admissionOpen(clerkUserId), switches.inviteRequired(clerkUserId),
         ]);
         if (!admissionOpen) return 'closed';
-        if (inviteRequired && !await hasRedeemableFreeTierInvite(db, clerkUserId)) return 'closed';
+        const invite = await readAdmissionInvite(db, clerkUserId, at, deps.capacity);
+        if (invite === 'invalid' || (inviteRequired && invite === 'none')) return 'closed';
       }
       // The build claim's decision (claimFreeSlot), read without its lock.
       if (free && await countsAsFreeOwner(db, clerkUserId, at, config.maxProvisionAttempts)) return 'open';
+      if (free && await readAdmissionInvite(db, clerkUserId, at, deps.capacity) === 'invalid') return 'closed';
       if (deps.capacity && await deps.capacity.peek(db, { clerkUserId, at }) === 'busy') return 'full';
       return await countFreeOwners(db, at, config.maxProvisionAttempts) >= config.maxRuntimes ? 'full' : 'open';
     },
@@ -351,8 +362,8 @@ export function createFreeRuntimeProvisioner(deps: FreeRuntimeProvisionerDeps) {
       if (free) return true;
       // The Free offer is shown only while new admissions are open.
       if (!await switches.admissionOpen(clerkUserId)) return false;
-      if (!await switches.inviteRequired(clerkUserId)) return true;
-      return hasRedeemableFreeTierInvite(db, clerkUserId);
+      const invite = await readAdmissionInvite(db, clerkUserId, at, deps.capacity);
+      return invite !== 'invalid' && (invite !== 'none' || !await switches.inviteRequired(clerkUserId));
     },
 
     /**
@@ -418,6 +429,7 @@ export type FreeRuntimeProvisioner = ReturnType<typeof createFreeRuntimeProvisio
 
 export interface FreeTierRuntime {
   config: FreeTierConfig;
+  capacity?: FreeCapacityPort;
   provisioner?: FreeRuntimeProvisioner;
 }
 
@@ -437,13 +449,15 @@ export function createFreeTierRuntime(input: {
   capacity?: FreeCapacityPort;
 }): FreeTierRuntime | undefined {
   if (!input.config) return undefined;
+  const capacity = input.capacity ?? configuredGrowthCapacity(input.env ?? process.env, input.flags, input.config.maxProvisionAttempts);
+  const runtime = { config: input.config, ...(capacity ? { capacity } : {}) };
   if (!input.metal) {
     (input.log ?? ((message: string) => console.warn(message)))(
       '[platform] free tier enabled without a configured metal substrate; free signup is unavailable');
-    return { config: input.config };
+    return runtime;
   }
   return {
-    config: input.config,
+    ...runtime,
     provisioner: createFreeRuntimeProvisioner({
       db: input.db, config: input.config, metal: input.metal,
       switches: createFreeTierSwitches(input.flags, input.config), ...(input.env ? { env: input.env } : {}),
@@ -451,7 +465,7 @@ export function createFreeTierRuntime(input: {
       ...(input.afterAdmitted ? { afterAdmitted: input.afterAdmitted } : {}),
       ...(input.telemetry ? { telemetry: input.telemetry } : {}),
       ...(input.planSync ? { planSync: input.planSync } : {}),
-      ...(input.capacity ? { capacity: input.capacity } : {}),
+      ...(capacity ? { capacity } : {}),
     }),
   };
 }

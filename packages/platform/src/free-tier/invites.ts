@@ -9,6 +9,8 @@ import { CUSTOMER_VPS_DEFAULT_MAX_PROVISION_ATTEMPTS } from '../customer-vps-con
 import type { FreeTierConfig } from './config.js';
 import { FREE_RUNTIME_SLOT } from './free-entitlement.js';
 import { CLAIMED_HOLD_RESERVE_MS } from '../growth/hold-timing.js';
+import { releaseStaffInviteHolds, takeFreeCapacityLock } from '../growth/holds-repository.js';
+import { withAccountDeletionOwnerLock } from '../account-deletion/admission.js';
 
 /**
  * Free-tier invites and operator administration (spec 2691, ENG-520; ported
@@ -72,14 +74,20 @@ export async function getFreeTierInvite(db: PlatformDB, clerkUserId: string): Pr
 }
 
 /** Only an unconsumed invite is removed; a consumed one is the record of a runtime that exists. */
-export async function removeFreeTierInvite(db: PlatformDB, clerkUserId: string): Promise<RemoveInviteOutcome> {
-  const deleted = await db.executor.deleteFrom('free_tier_invites')
-    .where('clerk_user_id', '=', clerkUserId)
-    .where('consumed_at', 'is', null)
-    .returning('clerk_user_id')
-    .executeTakeFirst();
-  if (deleted) return 'removed';
-  return await getFreeTierInvite(db, clerkUserId) ? 'consumed' : 'not_found';
+type InviteRemovalOptions = { env?: NodeJS.ProcessEnv; releaseHolds?: typeof releaseStaffInviteHolds };
+
+export async function removeFreeTierInvite(db: PlatformDB, clerkUserId: string, options: InviteRemovalOptions = {}): Promise<RemoveInviteOutcome> {
+  return withAccountDeletionOwnerLock(db, clerkUserId, async (trx) => {
+    await takeFreeCapacityLock(trx);
+    const invite = await trx.executor.selectFrom('free_tier_invites').select(['growth_invite_id', 'consumed_at'])
+      .where('clerk_user_id', '=', clerkUserId).forUpdate().executeTakeFirst();
+    if (!invite) return 'not_found';
+    if (invite.consumed_at) return 'consumed';
+    if (invite.growth_invite_id === null) await (options.releaseHolds ?? releaseStaffInviteHolds)(trx, clerkUserId, new Date());
+    await trx.executor.deleteFrom('free_tier_invites').where('clerk_user_id', '=', clerkUserId)
+      .where('consumed_at', 'is', null).returning('clerk_user_id').executeTakeFirstOrThrow();
+    return 'removed';
+  }, options.env);
 }
 
 function inviteEligible() {
@@ -107,12 +115,12 @@ export async function hasRedeemableFreeTierInvite(db: PlatformDB, clerkUserId: s
  * exactly one sees a row returned. Run inside the transaction that admits
  * the owner (stores the free entitlement), so a refusal leaves the invite unconsumed.
  */
-export async function redeemFreeTierInvite(db: PlatformDB, clerkUserId: string): Promise<RedeemInviteOutcome> {
+export async function redeemFreeTierInvite(db: PlatformDB, clerkUserId: string, source: 'any' | 'operator' = 'any'): Promise<RedeemInviteOutcome> {
   const redeemed = await db.executor.updateTable('free_tier_invites')
     .set({ consumed_at: sql<Date>`now()` })
     .where('clerk_user_id', '=', clerkUserId)
     .where('consumed_at', 'is', null)
-    .where(inviteEligible())
+    .where(source === 'operator' ? sql<boolean>`growth_invite_id IS NULL` : inviteEligible())
     .returning('clerk_user_id')
     .executeTakeFirst();
   if (redeemed) return 'redeemed';
@@ -241,7 +249,7 @@ export function createFreeTierOperatorRoutes(options: {
   operatorSecret: string;
   config: FreeTierConfig;
   logError?: (message: string, err: unknown) => void;
-}): Hono {
+} & InviteRemovalOptions): Hono {
   const logError = options.logError ?? ((message, err) => {
     console.error(message, err instanceof Error ? err.message : String(err));
   });
@@ -284,7 +292,7 @@ export function createFreeTierOperatorRoutes(options: {
   app.delete('/invites/:userId', bodyLimit({ maxSize: OPERATOR_BODY_LIMIT }), async (c) => {
     const userId = ClerkUserIdParamSchema.safeParse(c.req.param('userId'));
     if (!userId.success) return c.json({ error: 'invalid_request' }, 400);
-    const outcome = await removeFreeTierInvite(options.db, userId.data);
+    const outcome = await removeFreeTierInvite(options.db, userId.data, options);
     if (outcome === 'removed') return c.body(null, 204);
     return outcome === 'consumed' ? c.json({ error: 'invite_consumed' }, 409) : c.json({ error: 'not_found' }, 404);
   });
@@ -300,10 +308,10 @@ export function createFreeTierOperatorRoutes(options: {
 /** Mounts operator administration ahead of session routing so the operator credential reaches its own guard. */
 export function registerFreeTierOperatorRoutes<E extends Env>(
   app: Hono<E>,
-  options: { db: PlatformDB; platformSecret: string; config: FreeTierConfig | undefined },
+  options: { db: PlatformDB; platformSecret: string; config: FreeTierConfig | undefined } & InviteRemovalOptions,
 ): void {
   if (!options.config) return;
   app.route('/internal/free-tier', createFreeTierOperatorRoutes({
-    db: options.db, operatorSecret: options.platformSecret, config: options.config,
+    db: options.db, operatorSecret: options.platformSecret, config: options.config, env: options.env, releaseHolds: options.releaseHolds,
   }));
 }

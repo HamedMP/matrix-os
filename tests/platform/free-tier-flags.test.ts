@@ -5,6 +5,7 @@ import type { FreeTierConfig } from '../../packages/platform/src/free-tier/confi
 import { buildFreeEntitlement } from '../../packages/platform/src/free-tier/free-entitlement.js';
 import { addFreeTierInvite, getFreeTierInvite } from '../../packages/platform/src/free-tier/invites.js';
 import { createFreeTierRuntime } from '../../packages/platform/src/free-tier/provision-free-runtime.js';
+import { ensureFreeRegion } from '../../packages/platform/src/growth/regions-repository.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from './platform-db-test-helper.js';
 
 /**
@@ -55,6 +56,24 @@ describe('free tier admission switches', () => {
   async function admitted(): Promise<boolean> {
     return (await getBillingEntitlement(db, OWNER))?.source === 'free';
   }
+
+  it('uses the configured regional capacity in the startup runtime only for the waitlist rollout', async () => {
+    const regionId = 'eu-limited';
+    await ensureFreeRegion(db, { id: regionId, label: 'Limited', cap: 0 });
+    const env = {
+      MATRIX_FLAGS: 'studio_v2,studio_v2_growth', GROWTH_DEFAULT_REGION: regionId,
+      PLATFORM_SECRET: 'test-platform-signing-value', NODE_ENV: 'test',
+    };
+    for (const [waitlist, expected] of [[true, 'full'], [false, 'open']] as const) {
+      const flags = fakeFlags({ 'free-tier-enabled': true, 'free-tier-invite-required': false, 'growth-waitlist': waitlist });
+      const runtime = createFreeTierRuntime({ db, config: CONFIG, metal: { provision }, flags, env });
+      expect(await runtime?.provisioner?.offerState(OWNER)).toBe(expected);
+    }
+    const runtime = createFreeTierRuntime({
+      db, config: { ...CONFIG, inviteRequired: false }, metal: { provision }, env: { ...env, MATRIX_FLAGS: 'studio_v2' },
+    });
+    expect(await runtime?.provisioner?.offerState(OWNER)).toBe('open');
+  });
 
   it.each([
     ['off', fakeFlags({ 'free-tier-enabled': false, 'free-tier-invite-required': true })],

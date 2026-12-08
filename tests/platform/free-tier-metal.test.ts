@@ -22,6 +22,7 @@ import { buildFreeEntitlement } from '../../packages/platform/src/free-tier/free
 import { addFreeTierInvite, countFreeOwners, FREE_ADMISSION_ABANDONED_AFTER_MS, getFreeTierInvite } from '../../packages/platform/src/free-tier/invites.js';
 import { createFreeRuntimeProvisioner, createFreeTierRuntime, type FreeCapacityPort } from '../../packages/platform/src/free-tier/provision-free-runtime.js';
 import { inviteNext } from '../../packages/platform/src/growth/holds-repository.js';
+import { createFreeCapacityPort } from '../../packages/platform/src/growth/capacity-port.js';
 import { ensureFreeRegion } from '../../packages/platform/src/growth/regions-repository.js';
 import { joinWaitlist } from '../../packages/platform/src/growth/waitlist-repository.js';
 import { resolveEffectiveBillingEntitlementForSlot } from '../../packages/platform/src/billing-entitlement-resolver.js';
@@ -54,6 +55,11 @@ const OWNER = 'user_freeowner';
 const NOW = new Date('2026-11-21T12:00:00.000Z');
 const BUNDLE_VERSION = 'matrix-os-host-2026.11.20-1';
 const ENABLED_ENV = { MATRIX_FREE_TIER_ENABLED: '1', MATRIX_FREE_TIER_MAX_RUNTIMES: '10' };
+const noReservations: Pick<FreeCapacityPort, 'reservation' | 'redeemReservation' | 'releaseStaffInviteHolds'> = {
+  reservation: async () => 'none',
+  redeemReservation: async () => 'none',
+  releaseStaffInviteHolds: async () => undefined,
+};
 
 async function pinStableBundle(db: PlatformDB) {
   await upsertHostBundleRelease(db, {
@@ -166,7 +172,7 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
     const config = options.config ?? loadConfiguredFreeTier(options.env ?? ENABLED_ENV, () => {});
     const metal = options.metalUnavailable ? undefined : metalProvisioner();
     const freeTier = createFreeTierRuntime({
-      db, config, metal, env: {}, log: () => {}, ...(options.capacity ? { capacity: options.capacity } : {}),
+      db, config, metal, env: options.env ?? {}, log: () => {}, ...(options.capacity ? { capacity: options.capacity } : {}),
     });
     const provision = vi.fn<CustomerVpsService['provision']>(async () => ({
       machineId: 'vps-machine', status: 'provisioning',
@@ -392,7 +398,7 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
       expect(input).toEqual({ clerkUserId: OWNER, at: NOW });
       return 'busy';
     });
-    const response = await request(routesFor({ capacity: { admit, peek: async () => 'ok' } }).routes);
+    const response = await request(routesFor({ capacity: { ...noReservations, admit, peek: async () => 'ok' } }).routes);
     expect(response.status).toBe(503);
     expect(await response.json()).toMatchObject({ code: 'busy' });
     expect(admit).toHaveBeenCalledTimes(1);
@@ -407,7 +413,7 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
     const admit = vi.fn<FreeCapacityPort['admit']>(check);
     const response = await request(routesFor({
       config: { maxRuntimes: 1, inviteRequired: true },
-      capacity: { admit, peek: check },
+      capacity: { ...noReservations, admit, peek: check },
     }).routes);
 
     expect(await countFreeOwners(db)).toBe(1);
@@ -420,7 +426,7 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
     const longAgo = new Date(Date.now() - FREE_ADMISSION_ABANDONED_AFTER_MS - 60_000);
     await upsertBillingEntitlement(db, buildFreeEntitlement(OWNER, longAgo));
     const admit = vi.fn<FreeCapacityPort['admit']>(async () => 'busy');
-    const response = await request(routesFor({ capacity: { admit, peek: async () => 'busy' } }).routes);
+    const response = await request(routesFor({ capacity: { ...noReservations, admit, peek: async () => 'busy' } }).routes);
     expect(response.status).toBe(503);
     expect(admit).toHaveBeenCalledOnce();
     expect(await metalRows()).toHaveLength(0);
@@ -455,6 +461,62 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
     });
     expect(await provisioner.offerState(OWNER)).toBe('closed');
     expect(await provisioner.isEligible(OWNER)).toBe(false);
+    const openEnrollment = createFreeRuntimeProvisioner({
+      db, config: { maxRuntimes: 2, inviteRequired: false }, metal: metalProvisioner(), env: {},
+      capacity: createFreeCapacityPort({ regionId }), now: () => new Date(vi.getRealSystemTime()),
+    });
+    expect(await openEnrollment.isEligible(OWNER)).toBe(false);
+    expect(await openEnrollment.offerState(OWNER)).toBe('closed');
+    expect(await openEnrollment.provision({ clerkUserId: OWNER, handle: 'freeowner' })).toEqual({ kind: 'waitlisted' });
+    expect((await getFreeTierInvite(db, OWNER))?.consumedAt).toBeNull();
+  });
+
+  it.each([{ cap: 0 }, { open: false }])('honors an issued growth reservation after a regional edit %j, including an interrupted setup', async (edit) => {
+    const regionId = 'eu-de';
+    const at = new Date(vi.getRealSystemTime());
+    vi.setSystemTime(at);
+    await ensureFreeRegion(db, { id: regionId, label: 'Europe', cap: 1 });
+    await joinWaitlist(db, { regionId, clerkUserId: OWNER, emailHmac: 'a'.repeat(64), useCase: 'coding', now: at });
+    const invitation = await inviteNext(db, { regionId, count: 1, at, invitedBy: 'ops' });
+    expect(invitation).toMatchObject({ kind: 'invited', holds: [{ clerkUserId: OWNER }] });
+    await db.executor.updateTable('growth_free_regions').set(edit).where('region_id', '=', regionId).execute();
+    const capacity = createFreeCapacityPort({ regionId });
+    const config = { maxRuntimes: 10, inviteRequired: false };
+    const hardCeiling = createFreeRuntimeProvisioner({
+      db, config: { ...config, maxRuntimes: 0 }, capacity, metal: metalProvisioner(), env: {},
+    });
+    expect(await hardCeiling.offerState(OWNER)).toBe('full');
+    expect(await hardCeiling.provision({ clerkUserId: OWNER, handle: 'freeowner' })).toEqual({ kind: 'busy' });
+    expect((await getFreeTierInvite(db, OWNER))?.consumedAt).toBeNull();
+    const free = createFreeRuntimeProvisioner({ db, config, capacity, metal: metalProvisioner(), env: {} });
+    expect(await free.offerState(OWNER)).toBe('open');
+    expect(await free.offerState('user_other')).toBe('full');
+
+    hostd.createVm.mockRejectedValueOnce(new HostdError('pool_full'));
+    const { routes } = routesFor({ config, env: {
+      MATRIX_FLAGS: 'studio_v2,studio_v2_growth', GROWTH_DEFAULT_REGION: regionId,
+      PLATFORM_SECRET: 'test-platform-signing-value', NODE_ENV: 'test',
+    } });
+    const redeemReservation = vi.fn<FreeCapacityPort['redeemReservation']>(async () => 'invalid');
+    const changedReservation = createFreeRuntimeProvisioner({
+      db, config, capacity: { ...capacity, admit: async () => 'busy', redeemReservation }, metal: metalProvisioner(), env: {},
+    });
+    expect(await changedReservation.provision({ clerkUserId: OWNER, handle: 'freeowner' })).toEqual({ kind: 'waitlisted' });
+    expect(redeemReservation).toHaveBeenCalledOnce();
+    expect(await getBillingEntitlement(db, OWNER)).toBeUndefined();
+    expect((await getFreeTierInvite(db, OWNER))?.consumedAt).toBeNull();
+    expect((await request(routes, FREE)).status).toBe(503);
+    const consumed = (await getFreeTierInvite(db, OWNER))?.consumedAt;
+    expect(consumed).toBeInstanceOf(Date);
+    const hold = await db.executor.selectFrom('growth_waitlist_holds').select(['claimed_at', 'revision'])
+      .where('clerk_user_id', '=', OWNER).executeTakeFirstOrThrow();
+    expect(hold.claimed_at).toBeTruthy();
+    expect(await getBillingEntitlement(db, OWNER)).toMatchObject({ source: 'free' });
+    expect((await request(routes, FREE)).status).toBe(202);
+    expect(await metalRows()).toHaveLength(1);
+    expect((await getFreeTierInvite(db, OWNER))?.consumedAt).toEqual(consumed);
+    expect(await db.executor.selectFrom('growth_waitlist_holds').select('revision')
+      .where('clerk_user_id', '=', OWNER).executeTakeFirstOrThrow()).toEqual({ revision: hold.revision });
   });
 
   // Codex review P1: the offer said `open` for every free entitlement and never
@@ -464,7 +526,7 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
     const peek = vi.fn<FreeCapacityPort['peek']>(async () => 'ok');
     const provisioner = createFreeRuntimeProvisioner({
       db, config: { maxRuntimes: 1, inviteRequired: false }, metal: metalProvisioner(), env: {}, now: () => NOW,
-      capacity: { admit, peek },
+      capacity: { ...noReservations, admit, peek },
     });
     // Admitted long ago and never built: this owner no longer holds a place.
     const longAgo = new Date(NOW.getTime() - FREE_ADMISSION_ABANDONED_AFTER_MS - 60_000);
@@ -489,7 +551,7 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
     const peek = vi.fn<FreeCapacityPort['peek']>(async () => 'busy');
     const provisioner = createFreeRuntimeProvisioner({
       db, config: { maxRuntimes: 1, inviteRequired: true }, metal: metalProvisioner(), env: {},
-      capacity: { admit: async () => 'busy', peek },
+      capacity: { ...noReservations, admit: async () => 'busy', peek },
     });
     expect(await provisioner.offerState(OWNER)).toBe('open');
     expect(peek).not.toHaveBeenCalled();
