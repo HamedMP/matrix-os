@@ -7,11 +7,11 @@ import { bootstrapGrowthMilestones, createMilestoneOutbox, type MilestoneOutbox 
 import { loadGrowthPlatformClient, type GrowthPlatformClient } from './platform-client.js';
 import { attachActivationDetector, createActivationDetector } from './activation-detector.js';
 import { bootstrapFirstRun, createFirstRunService } from './first-run.js';
-import { registerRunShareRoutes } from './run-share-routes.js';
+import { registerRunShareRoutes, type ProductAnalytics } from './run-share-routes.js';
 import { FirstRunStartRequestSchema, type FirstRunStartResponse } from '@matrix-os/contracts/growth';
 import type { TerminalAgentServices } from '../terminal-agent/services.js';
 import { bodyLimit } from 'hono/body-limit';
-import { defineStudioV2Port, type StudioV2ModuleContext, type StudioV2ModuleHandle } from '../server/studio-v2-startup.js';
+import { defineStudioV2Port, PRODUCT_ANALYTICS_PORT, type StudioV2ModuleContext, type StudioV2ModuleHandle } from '../server/studio-v2-startup.js';
 
 /**
  * WS-16 gateway composition (spec 2793 §9): one call from `server.ts`, one
@@ -34,6 +34,8 @@ export interface RegisterGrowthOptions {
   homePath?: string;
   /** D25: the WS-2 feature gate port, read lazily per request; absent means the MATRIX_FLAGS stub. */
   featureGate?: () => FeatureGatePort | null;
+  /** Composer `gateway.productAnalytics` port, read lazily. */
+  analytics?: () => ProductAnalytics | null;
   log?: (message: string) => void;
 }
 
@@ -133,6 +135,7 @@ export async function registerGrowth(options: RegisterGrowthOptions): Promise<Ga
   // C1 "Share what it did" (R-SHR-1..3).
   registerRunShareRoutes({
     app: options.app, owner, milestones, platform, terminals: options.terminals, log,
+    ...(options.analytics ? { analytics: options.analytics } : {}),
     homePath: options.homePath ?? env.MATRIX_HOME ?? '/home/matrix/home',
   });
 
@@ -236,6 +239,7 @@ export async function startGrowthStudio(ctx: StudioV2ModuleContext): Promise<Stu
   const growth = await registerGrowth({
     app: ctx.app, db: ctx.chatKysely, env: ctx.env as NodeJS.ProcessEnv, terminals: ctx.terminalAgents, homePath: ctx.homePath,
     featureGate: () => ctx.ports.get(FEATURE_GATE_PORT),
+    analytics: () => ctx.ports.get(PRODUCT_ANALYTICS_PORT),
   });
   return { close: () => growth.close() };
 }

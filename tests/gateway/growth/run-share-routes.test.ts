@@ -27,6 +27,7 @@ const HISTORY = [
 describe('run share gateway routes', () => {
   let db: Kysely<any>;
   let growth: GatewayGrowth;
+  const analytics = { capture: vi.fn() };
   let home: string;
   let history = HISTORY;
   const stored: Array<{ snapshot: RunShareSnapshot; showName: boolean }> = [];
@@ -44,7 +45,8 @@ describe('run share gateway routes', () => {
     await writeFile(join(home, '.gitconfig'), '[user]\n  name = Ava Lee\n  email = ava@example.com\n');
     db = new Kysely<any>({ dialect: (await createTestPGlite()).dialect });
   });
-  afterEach(async () => { await growth?.close(); await db.destroy(); await rm(home, { recursive: true, force: true }); });
+  afterEach(async () => {
+    analytics.capture.mockClear(); await growth?.close(); await db.destroy(); await rm(home, { recursive: true, force: true }); });
 
   async function app() {
     const hono = new Hono();
@@ -55,7 +57,7 @@ describe('run share gateway routes', () => {
     });
     const verbs = { read: vi.fn(async () => ({ screen: '', history, lines: 5 })) };
     growth = await registerGrowth({
-      app: hono, db, env: { MATRIX_FLAGS: 'all' }, platform, homePath: home, log: () => {},
+      app: hono, db, env: { MATRIX_FLAGS: 'all' }, platform, homePath: home, log: () => {}, analytics: () => analytics,
       terminals: { events: { subscribe: () => ({ touch() {}, close() {}, markSeen: () => false }) }, status: {}, inputActivity: { lastInputAt: () => undefined }, verbs } as never,
     });
     await growth.milestones!.enqueue({ milestone: 'agent_task_completed', runRef: 'main_tab-1-t1', harness: 'opencode',
@@ -77,6 +79,10 @@ describe('run share gateway routes', () => {
     expect(stored).toHaveLength(1);
     expect(stored[0]!.snapshot.steps).toEqual(preview.snapshot.steps.slice(1));
     expect(stored[0]!.showName).toBe(false);
+    // Product analytics: enums, counts and booleans only (no ids, titles or content).
+    expect(analytics.capture.mock.calls).toEqual([['matrix_run_share_published', {
+      harness: 'opencode', steps: preview.snapshot.steps.length - 1, steps_removed: 1, show_name: false,
+    }]]);
   });
 
   it('refuses to publish without a preview and refuses Gmail material', async () => {
