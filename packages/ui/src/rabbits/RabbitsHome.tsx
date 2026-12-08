@@ -11,7 +11,7 @@ import { useWarrens } from "./use-warrens.js";
 import { RabbitProfileView } from "./RabbitProfileView.js";
 import { RabbitSidebar } from "./RabbitSidebar.js";
 import { RabbitsClientError } from "./rabbits-client.js";
-import { useRabbits, type RabbitComputerSource } from "./use-rabbits.js";
+import { useRabbits, type RabbitComputerSource, type RabbitInventory, type RabbitsInventorySource } from "./use-rabbits.js";
 import { isRetireHidden, useRetireUndo } from "./use-retire-undo.js";
 import { RabbitStudioPresentation } from "./studio-rabbit-navigation.js";
 
@@ -133,9 +133,13 @@ function HomeMain({ view, setView, recordComputer, visible, slices, refresh, onO
     {...(client ? { onRelationships: () => setView({ kind: "relationships" }), onRoutine: () => setView({ kind: "routine" }) } : {})} />;
 }
 
-export function RabbitsHome({ computers, initialView = "gallery", onOpenChat, navigationTarget, studio = false }: {
+interface RabbitsHomeProps {
   /** Memoized by the host; one entry per signed-in Matrix computer. The first is the record computer for new rabbits. */
   computers: readonly RabbitComputerSource[];
+  /** A host-owned inventory (Agents 3c.1 shares it with its count badge). Given, Rabbits fetches nothing of its own. */
+  source?: RabbitsInventorySource;
+  /** "none" embeds the views in a host that owns navigation: no Rabbits sidebar, inline or portaled. */
+  navigation?: "sidebar" | "none";
   /** "hatch" opens straight into New rabbit (the command and the New… menu). */
   initialView?: "gallery" | "hatch";
   /** Opens the rabbit's chat on the computer that supplied its profile. */
@@ -143,8 +147,21 @@ export function RabbitsHome({ computers, initialView = "gallery", onOpenChat, na
   /** Mounted Studio sidebar target supplied to the active tab. Standalone views render the same sidebar inline. */
   navigationTarget?: HTMLElement | null;
   studio?: boolean;
-}) {
-  const { slices, rabbits, refresh } = useRabbits(computers);
+}
+
+export function RabbitsHome(props: RabbitsHomeProps) {
+  return props.source
+    ? <RabbitsHomeBody {...props} computers={props.source.computers} inventory={props.source.inventory} />
+    : <RabbitsHomeOwnInventory {...props} />;
+}
+
+function RabbitsHomeOwnInventory(props: RabbitsHomeProps) {
+  const inventory = useRabbits(props.computers);
+  return <RabbitsHomeBody {...props} inventory={inventory} />;
+}
+
+function RabbitsHomeBody({ computers, inventory, navigation = "sidebar", initialView = "gallery", onOpenChat, navigationTarget, studio = false }: RabbitsHomeProps & { inventory: RabbitInventory }) {
+  const { slices, rabbits, refresh } = inventory;
   const recordComputer = computers[0];
   const warrens = useWarrens(recordComputer?.client);
   const [view, setView] = useState<HomeView>(initialView === "hatch" && recordComputer
@@ -174,8 +191,8 @@ export function RabbitsHome({ computers, initialView = "gallery", onOpenChat, na
   return (
     <div className="matrix-rabbits-host" data-rabbits-studio={studio || undefined}>
       <RabbitStudioPresentation.Provider value={studio}>
-        <div className="matrix-rabbits-home" data-external-navigation={Boolean(navigationTarget) || undefined}>
-          {navigationTarget ? createPortal(sidebar, navigationTarget) : sidebar}
+        <div className="matrix-rabbits-home" data-external-navigation={navigation === "none" || Boolean(navigationTarget) || undefined}>
+          {navigation === "none" ? null : navigationTarget ? createPortal(sidebar, navigationTarget) : sidebar}
           <div className="matrix-rabbits-main">
             <HomeMain view={view} setView={setView} recordComputer={recordComputer} visible={visible} slices={slices} refresh={refresh}
               onOpen={onOpen} onRetire={onRetire} onNewRabbit={onNewRabbit} onTemplates={onTemplates} onOpenChat={onOpenChat} actions={actions} warrens={warrens} />

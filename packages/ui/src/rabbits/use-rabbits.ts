@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RabbitSummary } from "@matrix-os/contracts/rabbits";
 import { RabbitsClientError, type RabbitsClient } from "./rabbits-client.js";
 
@@ -118,5 +118,35 @@ export function useRabbits(computers: readonly RabbitComputerSource[]) {
     return () => clearTimeout(timer);
   }, [settled, generation, refresh]);
 
-  return { slices, rabbits: mergeRabbitSlices(slices), refresh };
+  // Stable between refreshes, so a host that shares this inventory does not re-render its consumers for nothing.
+  return useMemo(() => ({ slices, rabbits: mergeRabbitSlices(slices), refresh }), [slices, refresh]);
+}
+
+export type RabbitInventory = ReturnType<typeof useRabbits>;
+
+/** One inventory subscription a host shares between a count badge and an embedded gallery (Agents 3c.1). */
+export interface RabbitsInventorySource {
+  computers: readonly RabbitComputerSource[];
+  inventory: RabbitInventory;
+}
+
+export function useRabbitsInventorySource(computers: readonly RabbitComputerSource[]): RabbitsInventorySource {
+  const inventory = useRabbits(computers);
+  return useMemo(() => ({ computers, inventory }), [computers, inventory]);
+}
+
+export type RabbitInventoryCountState = "loading" | "ready" | "partial" | "unavailable";
+
+/**
+ * The count a badge may show. "partial" counts the rows that arrived while a computer failed or is stale;
+ * "unavailable" has nothing to count, so a host shows no number rather than a confident zero.
+ */
+export function rabbitInventoryCount(inventory: Pick<RabbitInventory, "slices" | "rabbits">): { state: RabbitInventoryCountState; count: number } {
+  const { slices } = inventory;
+  const count = inventory.rabbits.length;
+  if (slices.length === 0) return { state: "unavailable", count: 0 };
+  if (slices.every((slice) => slice.state === "loading")) return { state: "loading", count: 0 };
+  const failed = slices.some((slice) => slice.state === "error" || slice.stale);
+  if (failed && count === 0 && slices.every((slice) => slice.state !== "ready")) return { state: "unavailable", count: 0 };
+  return { state: failed || slices.some((slice) => slice.state === "loading") ? "partial" : "ready", count };
 }
