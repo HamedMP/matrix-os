@@ -151,6 +151,9 @@ const STATE_KEYS = [
   "recents",
   "projectViews",
   "providerPreferences",
+  // Studio (spec 2781): separate from desktopShell so a downgraded build ignores Studio.
+  "studioShell",
+  "firstRun",
   // keyboardShortcuts is deliberately absent: only shortcuts:set may write it.
 ] as const;
 

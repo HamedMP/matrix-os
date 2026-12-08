@@ -1,0 +1,99 @@
+// @vitest-environment jsdom
+// Outcome: Web Desktop users reach Studio from the launcher or ⌃⌘3 and see the same open windows as
+// tabs; Desktop.tsx is not mounted while Studio is on; leaving Studio restores the chosen view.
+// Faults detected: Studio and Desktop both mounted (duplicate terminals), Studio persisted into
+// desktop-mode (older shells would drop it), built-in paths falling through to AppViewer, Studio
+// launcher entry visible with the flags off.
+import React from "react";
+import "@testing-library/jest-dom/vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/components/Desktop", () => ({ Desktop: () => <div data-testid="web-desktop" /> }));
+vi.mock("@/components/studio/WebTabSurfaces", () => ({
+  WebTabSurface: ({ win, active }: { win: { path: string; title: string }; active: boolean }) => <div data-testid="surface">{`${win.path}:${active ? "active" : "bg"}`}</div>,
+}));
+vi.mock("@/components/studio/WebAppsPage", () => ({ WebAppsPage: ({ onBack }: { onBack: () => void }) => <button type="button" onClick={onBack}>apps page</button> }));
+vi.mock("@/lib/posthog-client", () => ({ getShellFeatureFlagSource: () => undefined }));
+
+let WebViewHost: typeof import("../../shell/src/components/studio/WebViewHost").WebViewHost;
+let useWebStudioShell: typeof import("../../shell/src/stores/studio/studio-shell").useWebStudioShell;
+let useWindowManager: typeof import("../../shell/src/hooks/useWindowManager").useWindowManager;
+let useDesktopMode: typeof import("../../shell/src/stores/desktop-mode").useDesktopMode;
+let launch: typeof import("../../shell/src/lib/web-desktop-app-launch");
+
+beforeAll(async () => {
+  vi.stubEnv("NEXT_PUBLIC_MATRIX_FLAGS", "studio_v2,studio_v2_shell");
+  ({ WebViewHost } = await import("../../shell/src/components/studio/WebViewHost"));
+  ({ useWebStudioShell } = await import("../../shell/src/stores/studio/studio-shell"));
+  ({ useWindowManager } = await import("../../shell/src/hooks/useWindowManager"));
+  ({ useDesktopMode } = await import("../../shell/src/stores/desktop-mode"));
+  launch = await import("../../shell/src/lib/web-desktop-app-launch");
+  (await import("@matrix-os/ui/studio")).registerStudioBuiltins();
+});
+
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  localStorage.clear();
+  useWebStudioShell.setState({ active: false, lastNonStudioView: "desktop" });
+  useWindowManager.setState({ windows: [], focusedWindowId: null });
+});
+afterEach(cleanup);
+
+describe("Web Studio", () => {
+  it("renders Desktop until Studio is chosen, then only Studio", () => {
+    render(<WebViewHost />);
+    expect(screen.getByTestId("web-desktop")).toBeInTheDocument();
+    fireEvent.keyDown(window, { code: "Digit3", ctrlKey: true, metaKey: true });
+    expect(screen.queryByTestId("web-desktop")).toBeNull();
+    expect(screen.getByTestId("web-studio")).toBeInTheDocument();
+  });
+
+  it("shows open windows as tabs: open = tab, minimized = background tab", () => {
+    useWindowManager.setState({
+      windows: [
+        { id: "w1", title: "Terminal", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 },
+        { id: "w2", title: "Notes", path: "apps/notes/index.html", x: 0, y: 0, width: 1, height: 1, minimized: true, zIndex: 2 },
+      ],
+      focusedWindowId: "w1",
+    });
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual([expect.stringContaining("Terminal"), expect.stringContaining("Notes")]);
+    expect(screen.getAllByTestId("surface").map((s) => s.textContent)).toEqual(["__terminal__:active", "apps/notes/index.html:bg"]);
+  });
+
+  it("leaving Studio for Canvas sets Desktop's mode and keeps Studio out of desktop-mode", () => {
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    act(() => { fireEvent.click(screen.getByRole("radio", { name: "Canvas" })); });
+    expect(useDesktopMode.getState().mode).toBe("canvas");
+    expect(screen.getByTestId("web-desktop")).toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem("matrix.studio.shell.v1") ?? "{}").state).toMatchObject({ active: false, lastNonStudioView: "canvas" });
+  });
+
+  it("the launcher lists Studio only when available, and launching it never opens a window", () => {
+    launch.setWebStudioAvailable(false);
+    expect(launch.buildWebDesktopLauncherApps([], "desktop").some((a) => a.path === "__studio__")).toBe(false);
+    launch.setWebStudioAvailable(true);
+    const apps = launch.buildWebDesktopLauncherApps([], "desktop");
+    expect(apps.slice(0, 2).map((a) => a.name)).toEqual(["Web Canvas", "Studio"]);
+    expect(launch.isOsViewDestinationPath("__studio__")).toBe(true);
+    expect(launch.resolveWebDesktopBuiltInLaunch("__studio__")).toMatchObject({ kind: "os-view" });
+    expect(useWebStudioShell.getState().active).toBe(true);
+  });
+
+  it("the Apps rail item opens the Apps page and Back returns to the tabs", () => {
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    fireEvent.click(screen.getByRole("button", { name: "Apps" }));
+    fireEvent.click(screen.getByRole("button", { name: "apps page" }));
+    expect(screen.getByRole("region", { name: /Nothing open on/ })).toBeInTheDocument();
+  });
+
+  it("a corrupt stored value falls back to defaults", async () => {
+    localStorage.setItem("matrix.studio.shell.v1", JSON.stringify({ state: { version: 1, active: "yes" }, version: 0 }));
+    await useWebStudioShell.persist.rehydrate();
+    expect(useWebStudioShell.getState().active).toBe(false);
+  });
+});

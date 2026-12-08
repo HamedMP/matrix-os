@@ -100,5 +100,8 @@
     "float": [{"x": 0, "y": 1, "blur": 2, "spread": 0, "color": "#0000000f"}, {"x": 0, "y": 8, "blur": 24, "spread": 0, "color": "#0000001f"}],
     "dialog": [{"x": 0, "y": 2, "blur": 4, "spread": 0, "color": "#0000000f"}, {"x": 0, "y": 24, "blur": 64, "spread": 0, "color": "#00000038"}]
   },
+  "brandAliases": [
+    {"name": "logo/mark", "type": "COLOR", "values": {"Light": "#0e3422", "Dark": "#fafafa"}, "alias": "Matrix DS logo/forest (teal-800) on light, logo/sentinel (neutral-25) on dark; Figma 18.7 3084:32753"}
+  ],
   "motion": {"source": "02 Foundations \u00b7 Motion 3055:17456", "dialogInMs": 150, "dialogOutMs": 100, "dialogRisePx": 4, "toastInMs": 120, "toastAutoDismissMs": 6000, "statusCrossfadeMs": 120, "spinnerMs": 1000, "easing": "cubic-bezier(0.16, 1, 0.3, 1)"}
 }

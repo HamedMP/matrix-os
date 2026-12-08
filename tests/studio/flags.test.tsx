@@ -72,6 +72,14 @@ describe("useStudioFlags", () => {
   });
 });
 
+describe("fail closed", () => {
+  it("is off with no PostHog source unless MATRIX_FLAGS turns it on", async () => {
+    expect((await resolve(undefined)).shell).toBe(false);
+    cleanup();
+    expect((await resolve(undefined, new Map([["studio_v2", true], ["studio_v2_shell", true]]))).shell).toBe(true);
+  });
+});
+
 describe("studio root attribute", () => {
   it("sets data-studio-v2 only while enabled and removes it on rollback", () => {
     const root = document.createElement("html");

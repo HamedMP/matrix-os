@@ -1,3 +1,4 @@
+import "./features/studio-registrations";
 import { PreviewPairBanner } from "./features/preview/PreviewPairBanner";
 import { DevRunBanner } from "./features/preview/DevRunBanner";
 import { startDesktopProviderCatalogCoordinator } from "./features/chat/provider-catalog-coordinator";
@@ -8,7 +9,7 @@ import { GetStartedAnswersProvider, GettingStartedVisibilityProvider } from "@ma
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { useEffect } from "react";
 import { Toaster } from "sonner";
-import SignIn from "./features/signin/SignIn";
+import FirstRunGate from "./features/first-run/FirstRunGate";
 import MissionControl from "./features/mission-control/MissionControl";
 import DesktopUpdateExperience from "./features/updates/DesktopUpdateExperience";
 import GetStartedHost from "./features/get-started/GetStartedHost";
@@ -55,7 +56,7 @@ export default function App() {
         {status === "loading" ? (
           <MatrixBootScreen label="Connecting to your Matrix computer" />
         ) : status === "signed-out" ? (
-          <SignIn />
+          <FirstRunGate />
         ) : (
           <>
             {/* Outside the runtime gate: organizations come from the platform, not the computer. */}
