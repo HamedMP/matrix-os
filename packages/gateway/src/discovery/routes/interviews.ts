@@ -1,0 +1,118 @@
+import type { Context, Hono, MiddlewareHandler } from "hono";
+import { z } from "zod/v4";
+import {
+  CreateInterviewRequestSchema,
+  InterviewIdSchema,
+  InterviewTransitionRequestSchema,
+  InvitationBatchSchema,
+  ProgrammeIdSchema,
+  RemindRequestSchema,
+  UpdateInterviewRequestSchema,
+  DEFAULT_VOICE_PERSONAS,
+} from "@matrix-os/contracts/discovery";
+import { DiscoveryError } from "../errors.js";
+import type { InterviewService } from "../interview-service.js";
+import { requireAdmin, type DiscoveryPrincipalResolver } from "../principal.js";
+import type { ProgrammeService } from "../programme-service.js";
+
+/** swarm-stub: WS-14 `voice.capabilities().talk.personas`. */
+export type VoicePersonasPort = () => Promise<readonly string[]>;
+
+export interface InterviewRouteDeps {
+  interviews: InterviewService;
+  programmes: ProgrammeService;
+  resolveActor: DiscoveryPrincipalResolver;
+  jsonLimit: MiddlewareHandler;
+  personas?: VoicePersonasPort;
+}
+
+function parse<T>(schema: z.ZodType<T>, value: unknown): T {
+  const result = schema.safeParse(value);
+  if (!result.success) throw new DiscoveryError("invalid_request");
+  return result.data;
+}
+
+async function body(c: Context): Promise<unknown> {
+  try {
+    return await c.req.json();
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) throw new DiscoveryError("invalid_request");
+    throw error;
+  }
+}
+
+/** `/programmes/:pid/interviews/...` (spec 2790 R4, R5). Lock order is programme → interview. */
+export function registerInterviewRoutes(app: Hono, deps: InterviewRouteDeps): void {
+  const ids = async (c: Context, withInterview: boolean) => {
+    const pid = parse(ProgrammeIdSchema, c.req.param("pid"));
+    await deps.programmes.getRow(pid);
+    const iid = withInterview ? parse(InterviewIdSchema, c.req.param("iid")) : "";
+    return { pid, iid };
+  };
+
+  app.get("/voice/personas", async (c) => {
+    deps.resolveActor(c);
+    const personas = deps.personas ? await deps.personas() : DEFAULT_VOICE_PERSONAS;
+    return c.json({ items: personas.slice(0, 20) });
+  });
+
+  app.get("/programmes/:pid/interviews", async (c) => {
+    deps.resolveActor(c);
+    const { pid } = await ids(c, false);
+    return c.json({ items: await deps.interviews.list(pid), nextCursor: null });
+  });
+
+  app.post("/programmes/:pid/interviews", deps.jsonLimit, async (c) => {
+    const actor = requireAdmin(deps.resolveActor(c));
+    const { pid } = await ids(c, false);
+    const request = parse(CreateInterviewRequestSchema, await body(c));
+    return c.json(await deps.interviews.create(pid, actor.actorId, request.draft), 201);
+  });
+
+  app.get("/programmes/:pid/interviews/:iid", async (c) => {
+    deps.resolveActor(c);
+    const { pid, iid } = await ids(c, true);
+    return c.json(await deps.interviews.get(pid, iid));
+  });
+
+  app.put("/programmes/:pid/interviews/:iid", deps.jsonLimit, async (c) => {
+    requireAdmin(deps.resolveActor(c));
+    const { pid, iid } = await ids(c, true);
+    const request = parse(UpdateInterviewRequestSchema, await body(c));
+    return c.json(await deps.interviews.update(pid, iid, request.baseRevision, request.draft));
+  });
+
+  app.post("/programmes/:pid/interviews/:iid/publish", deps.jsonLimit, async (c) => {
+    requireAdmin(deps.resolveActor(c));
+    const { pid, iid } = await ids(c, true);
+    const request = parse(InterviewTransitionRequestSchema, await body(c));
+    return c.json(await deps.interviews.publish(pid, iid, request.baseRevision));
+  });
+
+  app.post("/programmes/:pid/interviews/:iid/archive", deps.jsonLimit, async (c) => {
+    requireAdmin(deps.resolveActor(c));
+    const { pid, iid } = await ids(c, true);
+    const request = parse(InterviewTransitionRequestSchema, await body(c));
+    return c.json(await deps.interviews.archive(pid, iid, request.baseRevision));
+  });
+
+  app.get("/programmes/:pid/interviews/:iid/invitations", async (c) => {
+    requireAdmin(deps.resolveActor(c));
+    const { pid, iid } = await ids(c, true);
+    return c.json(await deps.interviews.invitations(pid, iid));
+  });
+
+  app.post("/programmes/:pid/interviews/:iid/invitations", deps.jsonLimit, async (c) => {
+    requireAdmin(deps.resolveActor(c));
+    const { pid, iid } = await ids(c, true);
+    const batch = parse(InvitationBatchSchema, await body(c));
+    return c.json(await deps.interviews.invite(pid, iid, batch), 201);
+  });
+
+  app.post("/programmes/:pid/interviews/:iid/invitations/remind", deps.jsonLimit, async (c) => {
+    requireAdmin(deps.resolveActor(c));
+    const { pid, iid } = await ids(c, true);
+    const request = parse(RemindRequestSchema, await body(c));
+    return c.json(await deps.interviews.remind(pid, iid, request.invitationIds));
+  });
+}
