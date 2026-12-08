@@ -1,0 +1,158 @@
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+
+import { useMobileClient } from "@/lib/client";
+import { EMPTY_HELD_INPUT, holdInput, replayHeldInput, type HeldInput } from "@/lib/session/held-input";
+import { INITIAL_SESSION_MODE, inputRoute, reduceSessionMode, type SessionMode } from "@/lib/session/session-mode";
+import type { MobileTerminalConnection, TerminalServerFrame } from "@/lib/terminal-client";
+
+const HANDSHAKE_TIMEOUT_MS = 15_000;
+
+export interface SessionSurface {
+  write(data: string): void;
+  reset(): void;
+  clear(): void;
+  resize(cols: number, rows: number): void;
+  focus(): void;
+  blur(): void;
+}
+
+export interface SessionConnection {
+  mode: SessionMode;
+  inputPaused: boolean;
+  send(data: string): void;
+  takeControl(): void;
+  releaseControl(): void;
+  retry(): void;
+  resize(cols: number, rows: number): void;
+}
+
+/**
+ * Attaches to one terminal tab on one computer, observer first (MB-V1), and
+ * holds typed keys across a reconnect (MB-V7).
+ */
+export function useSessionConnection(computerId: string, sessionId: string, surface: { current: SessionSurface | null }): SessionConnection {
+  const client = useMobileClient();
+  const [mode, dispatch] = useReducer(reduceSessionMode, INITIAL_SESSION_MODE);
+  const [held, setHeld] = useState<HeldInput>(EMPTY_HELD_INPUT);
+  const [attempt, setAttempt] = useState(0);
+  const connection = useRef<MobileTerminalConnection | null>(null);
+  const grid = useRef({ cols: 80, rows: 24 });
+  const wantsControl = mode.wantsControl;
+
+  const onFrame = useCallback((frame: TerminalServerFrame) => {
+    const view = surface.current;
+    switch (frame.type) {
+      case "attached":
+        view?.clear();
+        view?.resize(frame.canonicalSize.cols, frame.canonicalSize.rows);
+        dispatch({ type: "attached", ownership: frame.ownership === "observer" ? "observer" : "writer" });
+        if (frame.ownership !== "observer") view?.focus();
+        return;
+      case "lease-revoked":
+        view?.blur();
+        dispatch({ type: "lease-revoked" });
+        return;
+      case "canonical-size":
+        view?.resize(frame.canonicalSize.cols, frame.canonicalSize.rows);
+        return;
+      case "snapshot":
+        if (frame.canonicalSize) view?.resize(frame.canonicalSize.cols, frame.canonicalSize.rows);
+        view?.reset();
+        view?.write(frame.ansi);
+        return;
+      case "output":
+        view?.write(frame.data);
+        return;
+      case "exit":
+        view?.blur();
+        dispatch({ type: "exit", exitCode: typeof frame.exitCode === "number" ? frame.exitCode : null });
+        return;
+      case "error":
+        dispatch({ type: "socket-failed" });
+        return;
+      default:
+        return;
+    }
+  }, [surface]);
+
+  useEffect(() => {
+    let active = true;
+    const timeout = setTimeout(() => {
+      if (active) dispatch({ type: "socket-failed" });
+    }, HANDSHAKE_TIMEOUT_MS);
+    void (async () => {
+      try {
+        const next = await client.computer(computerId).terminals.connect({
+          sessionId,
+          cols: grid.current.cols,
+          rows: grid.current.rows,
+          ownership: wantsControl ? "exclusive" : "observe",
+          onMessage: (frame) => {
+            if (!active) return;
+            if (frame.type === "attached" || frame.type === "exit" || frame.type === "error") clearTimeout(timeout);
+            onFrame(frame);
+          },
+          onStatus: (status) => {
+            if (!active) return;
+            if (status === "closed") dispatch({ type: "socket-closed" });
+          },
+        });
+        if (!active) {
+          next?.detach();
+          return;
+        }
+        if (!next) {
+          clearTimeout(timeout);
+          dispatch({ type: "socket-failed" });
+          return;
+        }
+        connection.current = next;
+      } catch (error: unknown) {
+        console.warn("[session] attach failed", error instanceof Error ? error.name : typeof error);
+        clearTimeout(timeout);
+        if (active) dispatch({ type: "socket-failed" });
+      }
+    })();
+    return () => {
+      active = false;
+      clearTimeout(timeout);
+      connection.current?.detach();
+      connection.current = null;
+    };
+  }, [client, computerId, sessionId, wantsControl, attempt, onFrame]);
+
+  // Held keys go out, in order, once this device writes again.
+  useEffect(() => {
+    if (mode.phase !== "controlling" || held.frames.length === 0) return;
+    const current = connection.current;
+    if (!current) return;
+    setHeld((value) => replayHeldInput(value, (data) => current.sendInput(data)));
+  }, [mode.phase, held.frames.length]);
+
+  const send = useCallback((data: string) => {
+    if (!data) return;
+    const route = inputRoute(mode);
+    if (route === "send") {
+      if (connection.current?.sendInput(data)) return;
+      setHeld((value) => holdInput(value, data).held);
+      return;
+    }
+    if (route === "hold") setHeld((value) => holdInput(value, data).held);
+  }, [mode]);
+
+  return {
+    mode,
+    inputPaused: held.paused,
+    send,
+    takeControl: () => dispatch({ type: "take-control" }),
+    releaseControl: () => dispatch({ type: "release-control" }),
+    retry: () => {
+      dispatch({ type: "retry" });
+      setAttempt((value) => value + 1);
+    },
+    resize: (cols, rows) => {
+      grid.current = { cols, rows };
+      connection.current?.resize(cols, rows);
+    },
+  };
+}
