@@ -74,3 +74,88 @@ it("loads defaults only while enabled, per scope, and fails closed to none", asy
   expect(failed.result.current).toBeNull();
   expect(JSON.stringify(warn.mock.calls)).not.toContain("postgres");
 });
+
+// Fault: Settings saves a new default while a composer is mounted, and the composer keeps the old record.
+it("refreshes every mounted composer after a write through any defaults client", async () => {
+  const composer = createChatDefaultsClient(h.request);
+  const { result, unmount } = renderHook(() => useChatDefaults(composer, true, "owner"));
+  await waitFor(() => expect(result.current).toEqual({ revision: 0, newChat: null, projects: {} }));
+
+  const settings = createChatDefaultsClient(h.request);
+  await settings.setNewChat(0, sol);
+  await waitFor(() => expect(result.current).toEqual({ revision: 1, newChat: sol, projects: {} }));
+  await settings.setProject("proj_a", 1, opus);
+  await waitFor(() => expect(result.current?.projects).toEqual({ proj_a: { selection: opus, source: "setting" } }));
+
+  // An unmounted composer stops listening.
+  unmount();
+  const get = vi.spyOn(composer, "get");
+  await settings.setNewChat(2, null);
+  expect(get).not.toHaveBeenCalled();
+});
+
+// Fault: a default saved on another device never reaches a fresh draft on an already-mounted surface, or every render
+// of the same draft (and every open conversation) re-reads the owner's record.
+it("re-reads when a fresh draft starts, not for the same draft or a conversation", async () => {
+  const client = createChatDefaultsClient(h.request);
+  const get = vi.spyOn(client, "get");
+  const { result, rerender } = renderHook(({ draftKey }: { draftKey: string | null }) => useChatDefaults(client, true, "owner", draftKey),
+    { initialProps: { draftKey: "draft_1" as string | null } });
+  await waitFor(() => expect(result.current?.revision).toBe(0));
+  expect(get).toHaveBeenCalledTimes(1);
+
+  // Another device saves; nothing in this window is told.
+  await h.request("/api/chat/defaults/new-chat", "PUT", { baseRevision: 0, selection: sol });
+  rerender({ draftKey: "draft_1" });
+  rerender({ draftKey: null });
+  await Promise.resolve();
+  expect(get).toHaveBeenCalledTimes(1);
+  expect(result.current?.revision).toBe(0);
+
+  rerender({ draftKey: "draft_2" });
+  await waitFor(() => expect(result.current).toEqual({ revision: 1, newChat: sol, projects: {} }));
+  expect(get).toHaveBeenCalledTimes(2);
+
+  // Leaving for a conversation and starting a new draft again counts as fresh, even under the same key.
+  await h.request("/api/chat/defaults/new-chat", "PUT", { baseRevision: 1, selection: opus });
+  rerender({ draftKey: null });
+  rerender({ draftKey: "draft_2" });
+  await waitFor(() => expect(result.current?.newChat).toEqual(opus));
+  expect(get).toHaveBeenCalledTimes(3);
+});
+
+// Fault: refreshes pile up concurrent reads, an older reply overwrites a newer one, or a failed refresh blanks the
+// defaults the composer already had.
+it("serialises refreshes, ends on the newest record, and keeps the last record on failure", async () => {
+  const records = [
+    { revision: 1, newChat: sol, projects: {} },
+    { revision: 2, newChat: opus, projects: {} },
+  ];
+  let release: (() => void) | undefined;
+  const get = vi.fn()
+    .mockImplementationOnce(async () => records[0])
+    .mockImplementationOnce(() => new Promise((resolve) => { release = () => resolve(records[0]); }))
+    .mockImplementationOnce(async () => records[1])
+    .mockImplementationOnce(async () => { throw new Error("postgres connection refused at 10.0.0.5"); });
+  const client = { get };
+  const { result } = renderHook(() => useChatDefaults(client, true, "owner"));
+  await waitFor(() => expect(result.current?.revision).toBe(1));
+
+  const writer = createChatDefaultsClient(vi.fn(async () => records[1]));
+  await writer.setNewChat(1, opus);
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+  // Two more saves land while the read is in flight: one follow-up read covers both, and none starts concurrently.
+  await writer.setNewChat(1, opus);
+  await writer.setProject("proj_a", 1, sol);
+  expect(get).toHaveBeenCalledTimes(2);
+  release!();
+  await waitFor(() => expect(result.current?.revision).toBe(2));
+  expect(get).toHaveBeenCalledTimes(3);
+
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  await writer.setNewChat(2, sol);
+  await waitFor(() => expect(warn).toHaveBeenCalled());
+  expect(get).toHaveBeenCalledTimes(4);
+  expect(result.current).toEqual(records[1]);
+  expect(JSON.stringify(warn.mock.calls)).not.toContain("postgres");
+});
