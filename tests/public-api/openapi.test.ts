@@ -20,6 +20,16 @@ describe("OpenAPI document", () => {
   const pathOf = (name: string) => (APP_OS_OPERATIONS[name as keyof typeof APP_OS_OPERATIONS] as AppOsOperation).kind === "call"
     ? `/api/v1/${name}` : `/api/v1/stream/${name}`;
 
+  it("does not advertise an SSE GET for bidirectional terminal attach", () => {
+    expect(doc.paths["/api/v1/stream/terminal.tab.attach"]).toBeUndefined();
+  });
+
+  it("documents terminal filters and resumable SSE frames", () => {
+    const operation = doc.paths[pathOf("terminal.events")]!.get;
+    expect(operation.parameters.map((p: { name: string }) => p.name)).toEqual(["after", "workspaceId", "tabId"]);
+    expect(operation.responses["200"].content["text/event-stream"].schema.oneOf).toHaveLength(2);
+  });
+
   it("has one path per binding and more than zero", () => {
     const expected = Object.keys(PUBLIC_API_BINDINGS).map(pathOf).sort();
     expect(expected.length).toBeGreaterThan(0);
@@ -37,7 +47,7 @@ describe("OpenAPI document", () => {
         expect(item.post.responses["503"], name).toBeDefined();
       } else {
         expect(item.get.responses["200"].content["text/event-stream"], name).toBeDefined();
-        expect(item.get.parameters.map((p: { name: string }) => p.name), name).toEqual(["after"]);
+        expect(item.get.parameters.map((p: { name: string }) => p.name), name).toContain("after");
         expect(item["x-matrix-stream"].socket, name).toBe("/ws/app-os");
         expect(item["x-matrix-stream"].event, name).toBeTypeOf("object");
       }

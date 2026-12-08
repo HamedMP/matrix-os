@@ -85,6 +85,14 @@ const TerminalTabFactsSchema = z.object({
   exitCode: z.number().int().nullable().optional(),
   agentStatus: AgentStatusSchema.optional(),
 });
+/** A terminal workspace change, projected to public metadata. */
+export const AppOsTerminalChangeSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("created"), ref: AppOsTerminalRefSchema, tab: TerminalTabFactsSchema }),
+  z.object({ kind: z.literal("removed"), ref: AppOsTerminalRefSchema }),
+  z.object({ kind: z.literal("finished"), ref: AppOsTerminalRefSchema, exitCode: z.number().int().nullable() }),
+  z.object({ kind: z.literal("status"), ref: AppOsTerminalRefSchema, status: AgentStatusSchema.nullable() }),
+  z.object({ kind: z.literal("title"), ref: AppOsTerminalRefSchema, name: SafeDisplayStringSchema }),
+]);
 /**
  * Projection of the gateway's terminal event frames. Its `attention`,
  * `heartbeat` and `shutdown` frames are not sent to apps; a shutdown closes
@@ -95,13 +103,7 @@ export const AppOsTerminalEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("event"),
     seq: NonNegative,
-    event: z.discriminatedUnion("kind", [
-      z.object({ kind: z.literal("created"), ref: AppOsTerminalRefSchema, tab: TerminalTabFactsSchema }),
-      z.object({ kind: z.literal("removed"), ref: AppOsTerminalRefSchema }),
-      z.object({ kind: z.literal("finished"), ref: AppOsTerminalRefSchema, exitCode: z.number().int().nullable() }),
-      z.object({ kind: z.literal("status"), ref: AppOsTerminalRefSchema, status: AgentStatusSchema.nullable() }),
-      z.object({ kind: z.literal("title"), ref: AppOsTerminalRefSchema, name: SafeDisplayStringSchema }),
-    ]),
+    event: AppOsTerminalChangeSchema,
   }),
   /** Some changes were skipped; a new snapshot follows. */
   z.object({ type: z.literal("missed"), seq: NonNegative }),

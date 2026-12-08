@@ -4,7 +4,7 @@ import { clientErrorMessage, isMatrixClientError, type MatrixClient } from "@mat
 import {
   APP_OS_OPERATIONS, appOsScopeSatisfied, type AppOsOperation, type AppOsOperationName, type AppOsScope,
 } from "@matrix-os/contracts/app-os";
-import { PUBLIC_API_BINDINGS, coreMcpOperations, mcpToolName } from "@matrix-os/contracts/public-api";
+import { PUBLIC_API_BINDINGS, PUBLIC_SSE_STREAMS, coreMcpOperations, isPublicSseStreamName, mcpToolName, type PublicSseInput } from "@matrix-os/contracts/public-api";
 
 /** MCP tool output cap (spec 2773 resource management). */
 export const MAX_MCP_TOOL_OUTPUT_BYTES = 256 * 1024;
@@ -90,7 +90,6 @@ export function registerRegistryTools(server: McpServer, options: {
 
 const StreamReadInput = {
   computer: ComputerArg.optional(),
-  after: z.string().max(64).optional().describe("Cursor from an earlier read; omit to start from now"),
   limit: z.number().int().min(1).max(MAX_STREAM_READ_EVENTS).optional().describe("At most this many events (default 100)"),
   waitSeconds: z.number().int().min(0).max(MAX_STREAM_READ_WAIT_SECONDS).optional().describe("Wait up to this long for the first event (default 0)"),
 };
@@ -101,13 +100,16 @@ const StreamReadInput = {
  * An outside agent never blocks longer than 600 s.
  */
 function registerStreamReadTool(server: McpServer, tool: RegistryTool, client: MatrixClient, defaultComputer: string) {
+  const operation = tool.operation;
+  if (!isPublicSseStreamName(operation)) return;
+  const { after, ...filters } = PUBLIC_SSE_STREAMS[operation].input.shape;
   server.registerTool(tool.name, {
     title: tool.title,
     description: `Read events of ${tool.operation} after a cursor, bounded to ${MAX_STREAM_READ_EVENTS} events and ${MAX_STREAM_READ_WAIT_SECONDS} s.`,
-    inputSchema: StreamReadInput,
-  }, async (args: { computer?: string; after?: string; limit?: number; waitSeconds?: number }) => {
-    const limit = args.limit ?? 100;
-    const waitMs = (args.waitSeconds ?? 0) * 1000;
+    inputSchema: { ...StreamReadInput, ...filters, after: after.describe("Cursor from an earlier read. Omit to start from now.") },
+  }, async (args: PublicSseInput<typeof operation> & { computer?: string; limit?: number; waitSeconds?: number }) => {
+    const { computer = defaultComputer, limit = 100, waitSeconds = 0, ...input } = args;
+    const waitMs = waitSeconds * 1000;
     // Room for the envelope; events past the budget wait for the next read, from the last kept cursor.
     const budget = MAX_MCP_TOOL_OUTPUT_BYTES - 1024;
     const events: unknown[] = [];
@@ -126,8 +128,8 @@ function registerStreamReadTool(server: McpServer, tool: RegistryTool, client: M
         subscription?.close();
         resolve();
       };
-      subscription = client.computer(args.computer ?? defaultComputer).subscribe(tool.operation as never, {
-        ...(args.after ? { after: args.after as never } : {}),
+      subscription = client.computer(computer).subscribe(operation, {
+        ...input,
         onEvent: (event, frame) => {
           if (done) return;
           const size = Buffer.byteLength(JSON.stringify(event)) + 1;

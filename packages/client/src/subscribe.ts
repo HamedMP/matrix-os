@@ -5,8 +5,8 @@ import type { ConnectionMonitor } from "./connection.js";
  * Client side of the S5 cursor convention (spec 2773 S5).
  *
  * Delivers each event once and in order. It drops a repeat (seq at or below
- * the last delivered), and treats a jump (a skipped seq, or another epoch) as a
- * gap: it never delivers past a gap. On a gap or `resync_required` it asks the
+ * the last delivered) and treats a different epoch or a skipped sequence on an
+ * unfiltered stream as a gap. On a gap or `resync_required` it asks the
  * consumer to refetch its snapshot, which returns the cursor to resume from.
  * A dropped connection resumes from the last cursor with backoff.
  */
@@ -43,6 +43,8 @@ export interface SubscribeOptions<E> {
    * undefined to start live. A rejection is retried with backoff.
    */
   resync(): Promise<StreamCursor | undefined>;
+  /** A server-filtered stream can skip sequences within an epoch. */
+  sparse?: boolean;
   connection?: ConnectionMonitor;
   timers?: SubscribeTimers;
   /** The stream was refused for good; it will not reconnect. */
@@ -98,7 +100,7 @@ export function subscribeWithResume<E>(options: SubscribeOptions<E>): Subscripti
         const parsed = parseStreamCursor(frame.cursor);
         if (!parsed || parsed.seq !== frame.seq) return startResync();
         if (position && parsed.epoch === position.epoch && parsed.seq <= position.seq) return;
-        const contiguous = position === null || (parsed.epoch === position.epoch && parsed.seq === position.seq + 1);
+        const contiguous = position === null || (parsed.epoch === position.epoch && (options.sparse || parsed.seq === position.seq + 1));
         if (!contiguous) return startResync();
         position = parsed;
         cursor = frame.cursor;
