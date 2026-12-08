@@ -442,7 +442,7 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
   // asked the capacity port, so the owner chose Free and was then refused as busy.
   it('offers Free as full to a returning owner whose place was taken, and where the capacity port would refuse', async () => {
     const admit = vi.fn<FreeCapacityPort['admit']>(async () => 'ok');
-    const peek = vi.fn<NonNullable<FreeCapacityPort['peek']>>(async () => 'ok');
+    const peek = vi.fn<FreeCapacityPort['peek']>(async () => 'ok');
     const provisioner = createFreeRuntimeProvisioner({
       db, config: { maxRuntimes: 1, inviteRequired: false }, metal: metalProvisioner(), env: {}, now: () => NOW,
       capacity: { admit, peek },
@@ -464,20 +464,10 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
     expect(admit).not.toHaveBeenCalled();
   });
 
-  it('fails the offer closed to full when a capacity port has no read-only peek (a port that predates it)', async () => {
-    const admit = vi.fn<FreeCapacityPort['admit']>(async () => 'ok');
-    const provisioner = createFreeRuntimeProvisioner({
-      db, config: { maxRuntimes: 5, inviteRequired: false }, metal: metalProvisioner(), env: {}, now: () => NOW,
-      capacity: { admit },
-    });
-    expect(await provisioner.offerState('user_new')).toBe('full');
-    expect(admit).not.toHaveBeenCalled();
-  });
-
   it('keeps the offer open for an owner whose free computer is already live, whatever capacity says', async () => {
     await addFreeTierInvite(db, { clerkUserId: OWNER, invitedBy: 'ops' });
     expect((await request(routesFor().routes)).status).toBe(202);
-    const peek = vi.fn<NonNullable<FreeCapacityPort['peek']>>(async () => 'busy');
+    const peek = vi.fn<FreeCapacityPort['peek']>(async () => 'busy');
     const provisioner = createFreeRuntimeProvisioner({
       db, config: { maxRuntimes: 1, inviteRequired: true }, metal: metalProvisioner(), env: {},
       capacity: { admit: async () => 'busy', peek },

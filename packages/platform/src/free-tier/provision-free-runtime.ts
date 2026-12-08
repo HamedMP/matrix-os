@@ -103,11 +103,9 @@ export interface FreeCapacityPort {
   /**
    * The same decision for the Free offer (`GET /billing/offers`), asked
    * outside any transaction: it must take no lock and write nothing. Advisory;
-   * `admit` still decides under the capacity lock. Optional so a port that
-   * predates it (WS-16, decision D6) still compiles; without it the offer fails
-   * closed to `full`, because open could promise a place `admit` refuses.
+   * `admit` still decides under the capacity lock.
    */
-  peek?(db: PlatformDB, input: { clerkUserId: string; at: Date }): Promise<'ok' | 'busy'>;
+  peek(db: PlatformDB, input: { clerkUserId: string; at: Date }): Promise<'ok' | 'busy'>;
 }
 
 const CAPACITY_LOCK_KEY = 'matrix:free-tier:runtime-capacity';
@@ -331,9 +329,7 @@ export function createFreeRuntimeProvisioner(deps: FreeRuntimeProvisionerDeps) {
       }
       // The build claim's decision (claimFreeSlot), read without its lock.
       if (free && await countsAsFreeOwner(db, clerkUserId, at, config.maxProvisionAttempts)) return 'open';
-      if (deps.capacity) {
-        if (!deps.capacity.peek || await deps.capacity.peek(db, { clerkUserId, at }) === 'busy') return 'full';
-      }
+      if (deps.capacity && await deps.capacity.peek(db, { clerkUserId, at }) === 'busy') return 'full';
       return await countFreeOwners(db, at, config.maxProvisionAttempts) >= config.maxRuntimes ? 'full' : 'open';
     },
     /**
