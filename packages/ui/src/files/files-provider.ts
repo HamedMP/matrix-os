@@ -1,4 +1,10 @@
-import { FilesListPageSchema, type FilesListPage } from "@matrix-os/contracts";
+import {
+  FileVersionsResponseSchema,
+  FilesListPageSchema,
+  FilesVersionRestoreResponseSchema,
+  type FileVersionsResponse,
+  type FilesListPage,
+} from "@matrix-os/contracts";
 
 // swarm-stub: `clientFor(computerId).files` from WS-3 on WS-2 `client.computer(slot)`.
 // Until those land, each computer row carries its own provider; the gateway one
@@ -21,8 +27,31 @@ export interface FilesListOptions {
 
 export interface FilesProvider {
   list(path: string, options?: FilesListOptions): Promise<FilesListPage>;
-  /** A URL the preview can load, when the provider serves raw files. */
+  /** A URL an <img> can load, when the provider serves raw files without extra headers. */
   rawUrl?(path: string): string;
+  /** Up to `maxBytes` of a file, for previews and Quick Look. */
+  read?(path: string, maxBytes: number, signal?: AbortSignal): Promise<Blob>;
+  /** F-11 changes; a computer without them shows a read-only menu. */
+  mutate?: FilesMutations;
+  /** F-6 version history (`files.versions.*`); absent when the computer has none. */
+  versions?: {
+    list(path: string): Promise<FileVersionsResponse>;
+    restore(path: string, commit: string): Promise<{ commit: string }>;
+  };
+}
+
+export interface FilesTrashReceipt {
+  trashPath: string;
+  entryId?: string;
+}
+
+export interface FilesMutations {
+  mkdir(path: string): Promise<void>;
+  rename(from: string, to: string): Promise<void>;
+  duplicate(path: string): Promise<void>;
+  /** Moves to the computer's Trash and returns what Undo needs. */
+  trash(path: string): Promise<FilesTrashReceipt>;
+  restore(receipt: FilesTrashReceipt): Promise<void>;
 }
 
 export type FilesComputerKind = "cloud" | "this_mac" | "ssh";
@@ -72,5 +101,82 @@ export function createGatewayFilesProvider(
       return FilesListPageSchema.parse(await response.json());
     },
     rawUrl: (path) => `${gatewayUrl}/files/${path.split("/").map(encodeURIComponent).join("/")}`,
+    async read(path, maxBytes, signal) {
+      const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS * 3);
+      const response = await fetchFn(`${gatewayUrl}/files/${path.split("/").map(encodeURIComponent).join("/")}`, {
+        cache: "no-store",
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      });
+      if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
+      return readBounded(response, maxBytes);
+    },
+    mutate: {
+      mkdir: (path) => postJson(fetchFn, `${gatewayUrl}/api/files/mkdir`, { path }).then(() => undefined),
+      rename: (from, to) => postJson(fetchFn, `${gatewayUrl}/api/files/rename`, { from, to }).then(() => undefined),
+      duplicate: (path) => postJson(fetchFn, `${gatewayUrl}/api/files/duplicate`, { path }).then(() => undefined),
+      async trash(path) {
+        const body = await postJson(fetchFn, `${gatewayUrl}/api/files/delete`, { path, withUndo: true }) as { trashPath?: unknown; entryId?: unknown };
+        if (typeof body.trashPath !== "string") throw new FilesProviderError("unavailable");
+        return { trashPath: body.trashPath, ...(typeof body.entryId === "string" ? { entryId: body.entryId } : {}) };
+      },
+      restore: (receipt) => postJson(fetchFn, `${gatewayUrl}/api/files/trash/restore`, receipt).then(() => undefined),
+    },
+    versions: {
+      async list(path) {
+        const response = await fetchFn(`${gatewayUrl}/api/files/versions?${new URLSearchParams({ path })}`, {
+          cache: "no-store",
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        });
+        if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
+        return FileVersionsResponseSchema.parse(await response.json());
+      },
+      async restore(path, commit) {
+        const response = await fetchFn(`${gatewayUrl}/api/files/versions/restore`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ path, commit }),
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        });
+        if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
+        return FilesVersionRestoreResponseSchema.parse(await response.json());
+      },
+    },
   };
+}
+
+async function postJson(fetchFn: typeof fetch, url: string, body: unknown): Promise<unknown> {
+  let response: Response;
+  try {
+    response = await fetchFn(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+  } catch (error: unknown) {
+    console.warn("[files] Request failed:", error instanceof Error ? error.name : "UnknownError");
+    throw new FilesProviderError("offline");
+  }
+  if (!response.ok) throw new FilesProviderError(response.status === 409 ? "unavailable" : filesErrorForStatus(response.status));
+  return response.json();
+}
+
+/** Reads at most `maxBytes` of a response body, then cancels the rest. */
+export async function readBounded(response: Response, maxBytes: number): Promise<Blob> {
+  const type = response.headers.get("content-type") ?? "";
+  if (!response.body) return new Blob([], { type });
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (total < maxBytes) {
+    const { done, value } = await reader.read();
+    if (done || !value) break;
+    const room = maxBytes - total;
+    chunks.push(value.byteLength > room ? value.subarray(0, room) : value);
+    total += Math.min(value.byteLength, room);
+  }
+  await reader.cancel().catch((error: unknown) => {
+    console.warn("[files] Stream cancel failed:", error instanceof Error ? error.name : "UnknownError");
+  });
+  return new Blob(chunks as BlobPart[], { type });
 }

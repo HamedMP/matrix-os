@@ -1,72 +1,99 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import type { FileEntry } from "@matrix-os/contracts";
-import { fileExtension, fileKindLabel, formatFileSize } from "./file-presentation";
+import { useState } from "react";
+import type { FileEntry, FileVersionsResponse } from "@matrix-os/contracts";
+import { fileKindLabel, formatFileSize, formatModified } from "./file-presentation";
 import type { FilesComputer } from "./files-provider";
+import { FilePreviewBody } from "./FilePreviewBody";
 
-const TEXT_PREVIEW_BYTES = 64 * 1024;
-const TEXT_EXTENSIONS = new Set(["md", "txt", "json", "csv", "ts", "tsx", "js", "jsx", "py", "rs", "go", "sh", "yml", "yaml", "toml", "css", "html", "log"]);
-const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg"]);
+type VersionsState =
+  | { status: "idle" }
+  | { status: "loading" }
+  | { status: "loaded"; result: FileVersionsResponse }
+  | { status: "error" };
 
-/**
- * The preview pane next to the list (36.1). B1 shows the file's facts plus a
- * bounded text or image preview; full previews and Quick Look arrive in B2.
- */
+/** F-6 version history: list, and restore as a new version (so a restore can be undone). */
+export function FileVersionsSection({ computer, path }: { computer: FilesComputer; path: string }) {
+  const versions = computer.provider?.versions;
+  const [state, setState] = useState<{ path: string; value: VersionsState }>({ path, value: { status: "idle" } });
+  const [restoring, setRestoring] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const current = state.path === path ? state.value : { status: "idle" as const };
+  if (!versions) return null;
+
+  const load = () => {
+    setState({ path, value: { status: "loading" } });
+    void versions.list(path).then(
+      (result) => setState({ path, value: { status: "loaded", result } }),
+      (error: unknown) => {
+        console.warn("[files] Versions failed:", error instanceof Error ? error.name : "UnknownError");
+        setState({ path, value: { status: "error" } });
+      },
+    );
+  };
+
+  const restore = (commit: string) => {
+    setRestoring(commit);
+    setNotice(null);
+    void versions.restore(path, commit).then(() => {
+      setNotice("Restored. The previous content is kept as a version.");
+      load();
+    }, (error: unknown) => {
+      console.warn("[files] Restore failed:", error instanceof Error ? error.name : "UnknownError");
+      setNotice("Couldn't restore this version.");
+    }).finally(() => setRestoring(null));
+  };
+
+  return (
+    <section aria-label="Version history" className="mt-2 border-t pt-3" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
+      <div className="flex items-center justify-between">
+        <p className="text-[12px] font-medium">Version history</p>
+        {current.status === "idle" || current.status === "error" ? (
+          <button type="button" className="text-[12px] underline-offset-2 hover:underline" onClick={load}>{current.status === "error" ? "Try again" : "Show"}</button>
+        ) : null}
+      </div>
+      {current.status === "loading" ? <p role="status" className="mt-1 text-[12px] opacity-60">Loading versions…</p> : null}
+      {current.status === "error" ? <p role="status" className="mt-1 text-[12px] opacity-60">Versions didn't load.</p> : null}
+      {current.status === "loaded" && current.result.status === "no_history" ? <p role="status" className="mt-1 text-[12px] opacity-60">No versions yet</p> : null}
+      {current.status === "loaded" && current.result.status === "ok" ? (
+        current.result.versions.length === 0
+          ? <p role="status" className="mt-1 text-[12px] opacity-60">No versions of this file yet</p>
+          : (
+            <ul className="mt-1 space-y-1">
+              {current.result.versions.map((version, index) => (
+                <li key={version.commit} className="flex items-center gap-2 text-[12px]">
+                  <span className="min-w-0 flex-1 truncate" title={version.message}>{formatModified(version.date)} · {version.message}</span>
+                  {index === 0 ? <span className="opacity-50">Current</span> : (
+                    <button type="button" disabled={restoring !== null} className="rounded border px-1.5 disabled:opacity-40" onClick={() => restore(version.commit)}>
+                      {restoring === version.commit ? "Restoring…" : "Restore"}
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )
+      ) : null}
+      {notice ? <p role="status" className="mt-1 text-[12px]">{notice}</p> : null}
+    </section>
+  );
+}
+
+/** The preview pane next to the list (36.1) and its Get info facts (F-6). */
 export function FilesPreviewPane({ computer, path, entry, onOpen }: { computer: FilesComputer; path: string; entry: FileEntry; onOpen: () => void }) {
-  const ext = fileExtension(entry.name);
-  const rawUrl = computer.provider?.rawUrl?.(path) ?? null;
-  const canText = entry.type === "file" && TEXT_EXTENSIONS.has(ext) && rawUrl !== null;
-  const [text, setText] = useState<{ path: string; value: string } | null>(null);
-
-  useEffect(() => {
-    if (!canText || !rawUrl) return;
-    const controller = new AbortController();
-    void (async () => {
-      try {
-        const response = await fetch(rawUrl, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]), cache: "no-store" });
-        if (!response.ok || !response.body) return;
-        const reader = response.body.getReader();
-        const chunks: Uint8Array[] = [];
-        let bytes = 0;
-        while (bytes < TEXT_PREVIEW_BYTES) {
-          const { done, value } = await reader.read();
-          if (done || !value) break;
-          chunks.push(value);
-          bytes += value.byteLength;
-        }
-        await reader.cancel().catch((cancelError: unknown) => {
-          console.warn("[files] Preview stream cancel failed:", cancelError instanceof Error ? cancelError.name : "UnknownError");
-        });
-        const merged = new Uint8Array(Math.min(bytes, TEXT_PREVIEW_BYTES));
-        let offset = 0;
-        for (const chunk of chunks) {
-          const slice = chunk.subarray(0, merged.length - offset);
-          merged.set(slice, offset);
-          offset += slice.byteLength;
-          if (offset >= merged.length) break;
-        }
-        if (!controller.signal.aborted) setText({ path, value: new TextDecoder().decode(merged) });
-      } catch (error: unknown) {
-        if (controller.signal.aborted) return;
-        console.warn("[files] Preview failed:", error instanceof Error ? error.name : "UnknownError");
-      }
-    })();
-    return () => controller.abort();
-  }, [canText, path, rawUrl]);
-
   return (
     <aside aria-label={`Preview of ${entry.name}`} className="flex w-[300px] shrink-0 flex-col gap-2 overflow-y-auto border-l p-4" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
       <p className="truncate text-[15px] font-semibold">{entry.name}</p>
       <p className="text-[12px] opacity-60">{fileKindLabel(entry)} · {formatFileSize(entry.size, entry.type)} · {computer.name}</p>
-      {IMAGE_EXTENSIONS.has(ext) && rawUrl ? (
-        <img src={rawUrl} alt={entry.name} className="max-h-[240px] w-full rounded-md object-contain" />
-      ) : canText && text?.path === path ? (
-        <pre className="max-h-[320px] overflow-auto whitespace-pre-wrap rounded-md p-3 text-[12px]" style={{ background: "var(--bg-hover, rgba(0,0,0,.04))" }}>{text.value}</pre>
-      ) : null}
+      {entry.type === "file" ? <FilePreviewBody provider={computer.provider} path={path} name={entry.name} /> : null}
+      <dl className="grid grid-cols-[72px_1fr] gap-x-2 gap-y-1 text-[12px]">
+        <dt className="opacity-55">Where</dt><dd className="min-w-0 break-all">{computer.name} · {path}</dd>
+        <dt className="opacity-55">Modified</dt><dd>{formatModified(entry.modified)}</dd>
+        {entry.created ? <><dt className="opacity-55">Created</dt><dd>{formatModified(entry.created)}</dd></> : null}
+      </dl>
       <button type="button" className="self-start rounded-md border px-3 py-1 text-[13px]" onClick={onOpen}>
         {entry.type === "directory" ? "Open folder" : "Open"}
       </button>
+      {entry.type === "file" ? <FileVersionsSection computer={computer} path={path} /> : null}
     </aside>
   );
 }
