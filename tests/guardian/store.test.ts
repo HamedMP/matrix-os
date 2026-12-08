@@ -66,18 +66,30 @@ describe("guardian store (PGlite)", () => {
   });
 
   it("bounds memory notes at 8192 bytes, counting multibyte characters by their UTF-8 size", async () => {
-    await store.saveMemory("user_a", "x".repeat(8192), null);
-    await store.saveMemory("user_a", "updated", "session-1");
+    await store.saveMemory("user_a", "x".repeat(8192), null, 0);
+    await store.saveMemory("user_a", "updated", "session-1", 0);
     const saved = await fixture.db.selectFrom("guardian_memory").selectAll().where("clerk_user_id", "=", "user_a").executeTakeFirstOrThrow();
     expect(saved).toMatchObject({ notes: "updated", session_id: "session-1" });
     // 2049 emoji = 2049 characters but 8196 UTF-8 bytes; 2731 CJK = 8193 bytes.
     const emoji = "\u{1F600}".repeat(2049);
     const cjk = "\u4E2D".repeat(2731);
     expect(emoji.length).toBeLessThan(8192);
-    await expect(store.saveMemory("user_b", emoji, null)).rejects.toThrow(/bytes/);
-    await expect(store.saveMemory("user_b", cjk, null)).rejects.toThrow(/bytes/);
+    await expect(store.saveMemory("user_b", emoji, null, 0)).rejects.toThrow(/bytes/);
+    await expect(store.saveMemory("user_b", cjk, null, 0)).rejects.toThrow(/bytes/);
     await expect(fixture.db.insertInto("guardian_memory").values({ clerk_user_id: "user_b", notes: emoji }).execute()).rejects.toThrow();
     await expect(fixture.db.insertInto("guardian_memory").values({ clerk_user_id: "user_c", notes: cjk }).execute()).rejects.toThrow();
+  });
+
+  it("reads back memory with its resume count, and an empty memory for an unknown user", async () => {
+    await expect(store.getMemory("user_none")).resolves.toMatchObject({ notes: "", sessionId: null, resumeCount: 0 });
+    await store.saveMemory("user_r", "notes", "sess-9", 3);
+    await expect(store.getMemory("user_r")).resolves.toMatchObject({ notes: "notes", sessionId: "sess-9", resumeCount: 3 });
+    await store.saveMemory("user_r", "fresh", "sess-10", 0);
+    await expect(store.getMemory("user_r")).resolves.toMatchObject({ notes: "fresh", sessionId: "sess-10", resumeCount: 0 });
+    await expect(store.saveMemory("user_r", "x", null, -1)).rejects.toThrow(/resume/);
+    // A caller that omits the count must fail rather than silently reset it.
+    await expect((store.saveMemory as (...args: unknown[]) => Promise<void>)("user_r", "x", null)).rejects.toThrow(/resume/);
+    await expect(store.getMemory("user_r")).resolves.toMatchObject({ resumeCount: 0, notes: "fresh" });
   });
 
   async function spendOn(day: string): Promise<number> {
@@ -113,5 +125,16 @@ describe.skipIf(!postgresUrl)("guardian store atomicity (real Postgres)", () => 
     const results = await Promise.all(Array.from({ length: 10 }, () => store.upsertCase(caseInput)));
     expect(results.filter(result => result.created)).toHaveLength(1);
     expect(new Set(results.map(result => result.case.id)).size).toBe(1);
+  });
+
+  it("concurrent memory saves from one read apply exactly once", async () => {
+    const store = createGuardianStore(fixture.db);
+    await store.saveMemory("user_m", "base", null, 0);
+    const { version } = await store.getMemory("user_m");
+    const results = await Promise.all(Array.from({ length: 10 }, (_, i) => store.saveMemory("user_m", `run ${i}`, null, 1, version)));
+    expect(results.filter(Boolean)).toHaveLength(1);
+    expect(await store.getMemory("user_m")).toMatchObject({ notes: `run ${results.indexOf(true)}`, resumeCount: 1 });
+    // A first save (no row read: version null) also applies once.
+    expect((await Promise.all(Array.from({ length: 10 }, () => store.saveMemory("user_n", "x", null, 0, null)))).filter(Boolean)).toHaveLength(1);
   });
 });

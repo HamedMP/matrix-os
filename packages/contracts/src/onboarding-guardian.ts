@@ -135,6 +135,7 @@ export const GuardianMessageRequestSchema = z.strictObject({
   text: GuardianTextSchema,
 });
 
+/** `vps_asleep`/`vps_unreachable` are answered before reserving, so no slot is spent. */
 export const GUARDIAN_MESSAGE_STATUSES = [
   "delivered",
   "stored",
@@ -145,6 +146,8 @@ export const GUARDIAN_MESSAGE_STATUSES = [
   "vps_refused",
   "vps_unreachable",
   "vps_asleep",
+  /** Reserved (slot spent) but the VPS did not take it; final, never retried. */
+  "vps_delivery_failed",
 ] as const;
 export type GuardianMessageStatus = (typeof GUARDIAN_MESSAGE_STATUSES)[number];
 export const GuardianMessageResponseSchema = z.object({ status: z.enum(GUARDIAN_MESSAGE_STATUSES) });

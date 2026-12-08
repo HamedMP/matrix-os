@@ -87,6 +87,8 @@ export interface DetectorLoop {
   onSignal(signal: GuardianSignal): void;
   /** Lets a stall signal emitted earlier be emitted again, e.g. after the triage queue dropped it. */
   forget(signal: GuardianSignal): void;
+  /** The user's snapshot from the last scan, if any. */
+  user(clerkUserId: string): GuardianUser | undefined;
   stop(): void;
 }
 
@@ -182,6 +184,7 @@ export function runDetectorLoop(options: DetectorLoopOptions): DetectorLoop {
     forget(signal) {
       if (signal.source === "stall") emitted.delete(keyOf(signal));
     },
+    user: clerkUserId => snapshots.get(clerkUserId),
     stop() {
       stopped = true;
       if (timer) clearInterval(timer);
