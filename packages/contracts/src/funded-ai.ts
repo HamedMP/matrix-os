@@ -723,6 +723,7 @@ export const FundedAiReleaseResponseSchema = z.object({
 
 /** Why an owner's funded slot refused a request; the gateway uses it only for waiting state. */
 export const FundedAiPriorityReasonSchema = z.enum(["slot_busy", "priority_hold", "priority_queue", "priority_full"]);
+export const FUNDED_AI_DAILY_LIMIT_MESSAGE = "You've used today's free credit.";
 
 const SafeErrorSchema = z.discriminatedUnion("code", [
   z.object({ code: z.literal("unauthorized"), message: z.literal("Unauthorized") }).strict(),
@@ -737,6 +738,11 @@ const SafeErrorSchema = z.discriminatedUnion("code", [
     code: z.literal("busy"),
     message: z.literal("Matrix AI is busy; try again later"),
     retryAt: IsoTimestampSchema,
+  }).strict(),
+  z.object({
+    code: z.literal("daily_limit"),
+    message: z.literal(FUNDED_AI_DAILY_LIMIT_MESSAGE),
+    resetAt: IsoTimestampSchema,
   }).strict(),
   z.object({ code: z.literal("revision_conflict"), message: z.literal("Policy changed; refresh and try again") }).strict(),
   z.object({ code: z.literal("insufficient_credit"), message: z.literal("Not enough Matrix AI credit") }).strict(),
