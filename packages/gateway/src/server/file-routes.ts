@@ -46,7 +46,7 @@ import { createFilePreviewRoutes } from "../file-preview-routes.js";
 import type { FilePreviewService } from "../file-preview-service.js";
 import type { RequestPrincipal } from "../request-principal.js";
 import { fileSearch } from "../file-search.js";
-import { fileDelete, trashList, trashRestore, trashEmpty } from "../trash.js";
+import { CONDITIONAL_TRASH_MAX_BYTES, fileDelete, trashList, trashRestore, trashEmpty } from "../trash.js";
 import { listProjects } from "../projects.js";
 import { isNotModified } from "../security/document-isolation.js";
 import {
@@ -72,6 +72,13 @@ const ProjectConfigTouchSchema = z.strictObject({
 const TrashMoveSchema = z.object({
   path: z.string().min(1).max(4096).refine((path) => !path.includes("\0")),
   withUndo: z.boolean().optional(),
+});
+const ConditionalTrashSchema = z.strictObject({
+  path: z.string().min(1).max(4096).refine((path) => !path.includes("\0")),
+  expect: z.strictObject({
+    size: z.number().int().min(0).max(CONDITIONAL_TRASH_MAX_BYTES),
+    sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  }),
 });
 const TrashRestoreSchema = z.object({
   trashPath: z.string().min(1).max(4096).refine((path) => !path.includes("\0")),
@@ -359,6 +366,19 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
     const { path, withUndo } = body.data;
     return withProjectFileAdmission(c, [path], async () => {
       const result = await fileDelete(homePath, path, { withUndo: withUndo === true });
+      return c.json(result, { status: toStatusCode(result.ok ? 200 : (result.status ?? 400)) });
+    });
+  });
+
+  // A relay move's removal step: trash this file only if it still holds the bytes that were
+  // copied. Compared and trashed in one step under the same mutation queue and project
+  // admission as the route above; 409 when the file is another revision. Always undoable.
+  app.post("/api/files/delete-if-unchanged", jsonMutationLimit, async (c) => {
+    const body = ConditionalTrashSchema.safeParse(await parseJson(c));
+    if (!body.success) return c.json({ error: "Invalid request" }, 400);
+    const { path, expect } = body.data;
+    return withProjectFileAdmission(c, [path], async () => {
+      const result = await fileDelete(homePath, path, { withUndo: true, expect });
       return c.json(result, { status: toStatusCode(result.ok ? 200 : (result.status ?? 400)) });
     });
   });

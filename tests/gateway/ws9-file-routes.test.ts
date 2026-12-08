@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Hono } from "hono";
@@ -173,6 +174,50 @@ describe("WS-9 B1 file routes: validation, bounded bodies, paging", () => {
     expect((await app.request("/files/docs")).status).toBe(400);
     expect((await app.request("/files/missing.txt")).status).toBe(404);
     expect((await app.request("/files/docs/a.txt", { method: "HEAD" })).status).toBe(200);
+  });
+});
+
+// Detects: a relay move trashing a source revision other than the one it copied.
+describe("WS-9 B5 conditional trash (delete-if-unchanged)", () => {
+  let homePath: string;
+  let app: Hono;
+  const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+  const post = (path: string, body: unknown) => app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+  beforeEach(() => {
+    homePath = mkdtempSync(join(tmpdir(), "ws9-cond-trash-"));
+    writeFileSync(join(homePath, "a.txt"), "aaaa");
+    app = new Hono();
+    registerFileRoutes(app, { homePath });
+  });
+  afterEach(() => rmSync(homePath, { recursive: true, force: true }));
+
+  it("trashes the file when its bytes are the expected revision, and the receipt restores it", async () => {
+    const response = await post("/api/files/delete-if-unchanged", { path: "a.txt", expect: { size: 4, sha256: sha256("aaaa") } });
+    expect(response.status).toBe(200);
+    const receipt = await response.json() as { trashPath: string; entryId: string };
+    expect(readdirSync(homePath)).not.toContain("a.txt");
+    expect((await post("/api/files/trash/restore", { trashPath: receipt.trashPath, entryId: receipt.entryId })).status).toBe(200);
+    expect(readFileSync(join(homePath, "a.txt"), "utf8")).toBe("aaaa");
+  });
+
+  it("answers 409 and keeps a file whose bytes changed, even with the same size and modified time", async () => {
+    const before = statSync(join(homePath, "a.txt"));
+    writeFileSync(join(homePath, "a.txt"), "zzzz");
+    utimesSync(join(homePath, "a.txt"), before.atime, before.mtime);
+    const response = await post("/api/files/delete-if-unchanged", { path: "a.txt", expect: { size: 4, sha256: sha256("aaaa") } });
+    expect(response.status).toBe(409);
+    expect(readFileSync(join(homePath, "a.txt"), "utf8")).toBe("zzzz");
+    expect((await (await app.request("/api/files/trash")).json() as { entries: unknown[] }).entries).toHaveLength(0);
+  });
+
+  it("refuses folders, missing files and malformed expectations", async () => {
+    mkdirSync(join(homePath, "dir"));
+    expect((await post("/api/files/delete-if-unchanged", { path: "dir", expect: { size: 0, sha256: sha256("") } })).status).toBe(409);
+    expect((await post("/api/files/delete-if-unchanged", { path: "gone.txt", expect: { size: 0, sha256: sha256("") } })).status).toBe(404);
+    expect((await post("/api/files/delete-if-unchanged", { path: "a.txt", expect: { size: 4, sha256: "nope" } })).status).toBe(400);
+    expect((await post("/api/files/delete-if-unchanged", { path: "a.txt" })).status).toBe(400);
+    expect(readdirSync(homePath).sort()).toEqual(["a.txt", "dir"]);
   });
 });
 
