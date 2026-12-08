@@ -8,8 +8,10 @@ capabilities, remote-code heuristics, size). Public apps also get a human review
 and any version that adds permissions or integrations goes back to review.
 
 ## 1. Safety
-- **1.1 No secrets.** The app ships no keys, tokens, passwords or connection strings. Use
-  `matrix.secret()` so each installer brings their own.
+- **1.1 No secrets.** The app ships no keys, tokens, passwords or connection strings. Call the
+  service through a Matrix integration (`window.MatrixOS.service(...)`), so each installer connects
+  their own account, or leave the file that holds the key out. A per-installer secret store is
+  planned, not available yet.
 - **1.2 No remote code.** The app does not download and run code (`eval`, `new Function` on fetched
   text, injected scripts).
 - **1.3 No hidden network use.** External hosts the app calls are listed in its description.
