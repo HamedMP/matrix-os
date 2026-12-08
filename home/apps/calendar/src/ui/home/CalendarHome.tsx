@@ -8,9 +8,9 @@
 import { CalendarClock, CalendarDays, CalendarRange, Grid2x2, House, List, Plug, Plus, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AppFrame, AskRabbitBox, EmptyHome } from "../../../../_shared/office-ui";
-import { instantToMs } from "../../../../_shared/office-accounts/types/calendar";
+import { instantToMs, type CalendarEvent, type IsoInstant } from "../../../../_shared/office-accounts/types/calendar";
 import type { CalendarState } from "../../model";
-import { dayKeyAt } from "../../model/dates";
+import { addDays, dayKeyAt, instantAtWall } from "../../model/dates";
 import type { CalendarView } from "../../model/ranges";
 import { formatTime, formatWeekdayShort } from "../format";
 import { freeBusyRows, todayTimeline, toApprove, upcoming, type TimelineEntry } from "./home-model";
@@ -32,6 +32,11 @@ export interface CalendarHomeProps {
   onDecline: (proposalId: string) => void;
   /** H.5: opens Settings → Integrations to connect a calendar. */
   onConnect?: () => void;
+  /**
+   * Reads events for a range without moving the grid (the store's `readEvents`), so
+   * Upcoming covers the next days whatever view the grid was left in.
+   */
+  readEvents?: (start: IsoInstant, end: IsoInstant) => Promise<CalendarEvent[]>;
   /** Ask a rabbit: opens the Agent with the request. Proposals come back drawn dashed for approval. */
   onAskRabbit?: (text: string) => void;
 }
@@ -47,7 +52,36 @@ const NAV: Array<{ id: "today" | CalendarView; label: string; icon: ReactNode }>
   { id: "agenda", label: "Agenda", icon: <List size={16} /> },
 ];
 
-export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal, onDecline, onAskRabbit, onConnect }: CalendarHomeProps) {
+/** Upcoming looks this many days past today. */
+export const UPCOMING_DAYS = 7;
+
+/** Events from tomorrow for {@link UPCOMING_DAYS} days: null while loading, "failed" when a calendar could not be read. */
+function useUpcomingEvents(read: CalendarHomeProps["readEvents"], state: CalendarState, now: number): CalendarEvent[] | null | "failed" {
+  const today = dayKeyAt(now, state.timeZone);
+  const [loaded, setLoaded] = useState<{ key: string; events: CalendarEvent[] | "failed" } | null>(null);
+  const key = `${today}|${state.timeZone}`;
+  // Read again after a load or a write settles, keyed by a signature (readEvents itself
+  // updates the store's cache, so the events array alone would loop).
+  const changed = `${state.eventsStatus}|${state.events.length}|${state.pendingEventIds.length}`;
+  useEffect(() => {
+    if (!read) return undefined;
+    let live = true;
+    const start = instantAtWall(addDays(today, 1), 0, state.timeZone);
+    const end = instantAtWall(addDays(today, 1 + UPCOMING_DAYS), 0, state.timeZone);
+    read(start, end).then(
+      (found) => { if (live) setLoaded({ key, events: found }); },
+      (error: unknown) => {
+        console.warn("[calendar] upcoming unavailable", error instanceof Error ? error.name : "UnknownError");
+        if (live) setLoaded({ key, events: "failed" });
+      },
+    );
+    return () => { live = false; };
+  }, [read, key, today, state.timeZone, changed]);
+  if (!read) return state.events.slice();
+  return loaded !== null && loaded.key === key ? loaded.events : null;
+}
+
+export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal, onDecline, onAskRabbit, onConnect, readEvents }: CalendarHomeProps) {
   // Declines waiting out their Undo window, oldest first. Each has its own timer; a second
   // Decline never cancels the first, and leaving the home applies them (no Undo was chosen).
   const [declining, setDeclining] = useState<string[]>([]);
@@ -85,7 +119,8 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
     [state.events, state.proposals, state.timeZone, now, answered]);
   const approvals = useMemo(() => toApprove(state.proposals, state.events, now, state.timeZone).filter((item) => !declining.includes(item.proposal.id)),
     [state.proposals, state.events, now, state.timeZone, declining]);
-  const next = useMemo(() => upcoming(state.events, state.proposals, state.timeZone, now), [state.events, state.proposals, state.timeZone, now]);
+  const upcomingEvents = useUpcomingEvents(readEvents, state, now);
+  const next = useMemo(() => upcoming(Array.isArray(upcomingEvents) ? upcomingEvents : [], state.proposals, state.timeZone, now), [upcomingEvents, state.proposals, state.timeZone, now]);
   const visibleCalendars = state.calendars.filter((calendar) => calendar.visible).length;
   const freeBusy = useMemo(() => freeBusyRows({
     accounts: state.accounts, calendars: state.calendars, events: state.events, unreadAccounts: state.unreadAccounts, timeZone: state.timeZone, now,

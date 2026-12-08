@@ -21,14 +21,14 @@ function isTyping(target: EventTarget | null): boolean {
   return tag === "input" || tag === "textarea" || tag === "select" || target.isContentEditable;
 }
 
-/** Open state for the sheet, opened by `?` outside text fields. */
+/** Open state for the sheet: `?` outside text fields opens it, and pressing `?` again closes it. */
 export function useShortcutSheet(): [boolean, (open: boolean) => void] {
   const [open, setOpen] = useState(false);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "?" || event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented || isTyping(event.target)) return;
       event.preventDefault();
-      setOpen(true);
+      setOpen((value) => !value);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

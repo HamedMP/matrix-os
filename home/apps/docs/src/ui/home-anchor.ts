@@ -9,7 +9,10 @@ const MAX_LABEL = 120;
 const MAX_HEADING = 80;
 
 /** The anchor of a body block: its index among the body blocks and the heading above it. Null outside the body. */
-export function paragraphAnchor(document: DocxDocument, blockId: BlockId): Extract<OfficeHomeAnchor, { kind: "paragraph" }> | null {
+/** A paragraph position on the office home (the Continue card's anchor). */
+export type ParagraphAnchor = Extract<OfficeHomeAnchor, { kind: "paragraph" }>;
+
+export function paragraphAnchor(document: DocxDocument, blockId: BlockId): ParagraphAnchor | null {
   const blocks = document.getView().body.blocks;
   let heading: string | null = null;
   let sinceHeading = 0;

@@ -91,13 +91,16 @@ export const ASK_CARD_HEIGHT = 300;
 /**
  * Where the Ask card goes for a selection (window coordinates): below it when
  * there is room, above it when there is not, and always inside the window.
+ * `maxHeight` is the room at that spot (below: to the window's bottom edge;
+ * above: the assumed height, so a growing answer scrolls instead of covering
+ * the selection), so the card scrolls rather than leaving the window.
  */
 export function placeAskCard(
   anchor: { top: number; bottom: number; left: number },
   viewport: { width: number; height: number },
   gap: number,
   size: { width: number; height: number } = { width: ASK_CARD_WIDTH, height: ASK_CARD_HEIGHT },
-): { top: number; left: number } {
+): { top: number; left: number; maxHeight: number } {
   const width = Math.min(size.width, viewport.width - 3 * ASK_CARD_MARGIN);
   const height = Math.min(size.height, viewport.height - 2 * ASK_CARD_MARGIN);
   const below = anchor.bottom + gap;
@@ -107,5 +110,7 @@ export function placeAskCard(
     ? Math.max(ASK_CARD_MARGIN, Math.min(below, viewport.height - ASK_CARD_MARGIN - height))
     : above;
   const left = Math.max(ASK_CARD_MARGIN, Math.min(anchor.left, viewport.width - ASK_CARD_MARGIN - width));
-  return { top, left };
+  const placedAbove = top === above && !(fitsBelow || above < ASK_CARD_MARGIN);
+  const maxHeight = placedAbove ? height : viewport.height - ASK_CARD_MARGIN - top;
+  return { top, left, maxHeight };
 }

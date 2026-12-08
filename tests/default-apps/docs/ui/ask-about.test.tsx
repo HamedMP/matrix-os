@@ -15,14 +15,14 @@ afterEach(() => { cleanup(); clearOfficeHomeMemory(); vi.restoreAllMocks(); });
 
 const prompts: string[] = [];
 
-async function openWith(flag: boolean) {
+async function openWith(flag: boolean, aiAllowed = true) {
   prompts.length = 0;
   const bytes = await docxFromParagraphs(["Legal wants a final answer by Friday.", "Pricing is still open."]);
   installBridge({ "Documents/plan.docx": bytes }, { pending: "Documents/plan.docx" });
   const matrix = (window as unknown as { MatrixOS: Record<string, unknown> }).MatrixOS;
   Object.assign(matrix, {
     features: { office_v2: flag },
-    capabilities: async () => ({ ai: true }),
+    capabilities: async () => ({ ai: aiAllowed }),
     ai: {
       routes: async () => ({ routes: [], defaultRoute: null }),
       generate: async ({ prompt }: { prompt: string }) => {
@@ -52,6 +52,17 @@ describe("Ask about this in Docs", () => {
     selectFirstWords(surface);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(screen.queryByRole("button", { name: /Ask about this/ })).toBeNull();
+  });
+
+  // Fault: with AI denied for Docs the card asks anyway and fails generically.
+  it("explains AI access at once when the owner has not allowed AI for Docs", async () => {
+    const surface = await openWith(true, false);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    selectFirstWords(surface);
+    fireEvent.click(await screen.findByRole("button", { name: /Ask about this/ }));
+    const card = await screen.findByRole("dialog", { name: "Ask about this sentence" });
+    expect(within(card).getByText(/AI|allow|Settings/i)).toBeTruthy();
+    expect(prompts).toHaveLength(0);
   });
 
   // Fault: a selection does not offer the chip, or the answer loses its citations.
