@@ -457,22 +457,24 @@ describe("WS-9 B5 Copy to from the Files menu", () => {
     const main = makeComputer("computer:a", "Main computer", { "plan.md": "mine" });
     const build = makeComputer("computer:b", "Build box", { "plan.md": "theirs" });
     render(<FilesExplorer computers={[main.computer, build.computer]} />);
+    // Each step is a real gateway round trip (listing, stat, read, write); allow for a loaded machine.
+    const slow = { timeout: 5000 };
     const row = await waitFor(() => {
       const element = document.querySelector("[data-file-row='plan.md']");
       if (!element) throw new Error("not yet");
       return element;
-    });
+    }, slow);
     fireEvent.contextMenu(row);
-    const copyTo = await screen.findByRole("menuitem", { name: /Copy to/ });
+    const copyTo = await screen.findByRole("menuitem", { name: /Copy to/ }, slow);
     fireEvent.keyDown(copyTo, { key: "ArrowRight" });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Build box" }));
-    const dialog = await screen.findByRole("dialog", { name: "File already exists" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Build box" }, slow));
+    const dialog = await screen.findByRole("dialog", { name: "File already exists" }, slow);
     expect(dialog.textContent).toContain("already exists on Build box");
     fireEvent.click(within(dialog).getByRole("button", { name: "Keep both" }));
-    const panel = await screen.findByRole("status", { name: "Transfer" });
+    const panel = await screen.findByRole("status", { name: "Transfer" }, slow);
     expect(panel.textContent).toContain("Main computer");
     expect(panel.textContent).toContain("Build box");
-    await waitFor(() => expect(panel.querySelector("[data-transfer-result='done']")).toBeTruthy());
+    await waitFor(() => expect(panel.querySelector("[data-transfer-result='done']")).toBeTruthy(), slow);
     expect(readdirSync(build.home).sort()).toEqual(["plan (2).md", "plan.md"]);
   });
 });
