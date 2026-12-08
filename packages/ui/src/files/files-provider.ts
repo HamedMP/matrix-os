@@ -31,11 +31,27 @@ export interface FilesProvider {
   rawUrl?(path: string): string;
   /** Up to `maxBytes` of a file, for previews and Quick Look. */
   read?(path: string, maxBytes: number, signal?: AbortSignal): Promise<Blob>;
+  /** F-11 changes; a computer without them shows a read-only menu. */
+  mutate?: FilesMutations;
   /** F-6 version history (`files.versions.*`); absent when the computer has none. */
   versions?: {
     list(path: string): Promise<FileVersionsResponse>;
     restore(path: string, commit: string): Promise<{ commit: string }>;
   };
+}
+
+export interface FilesTrashReceipt {
+  trashPath: string;
+  entryId?: string;
+}
+
+export interface FilesMutations {
+  mkdir(path: string): Promise<void>;
+  rename(from: string, to: string): Promise<void>;
+  duplicate(path: string): Promise<void>;
+  /** Moves to the computer's Trash and returns what Undo needs. */
+  trash(path: string): Promise<FilesTrashReceipt>;
+  restore(receipt: FilesTrashReceipt): Promise<void>;
 }
 
 export type FilesComputerKind = "cloud" | "this_mac" | "ssh";
@@ -94,6 +110,17 @@ export function createGatewayFilesProvider(
       if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
       return readBounded(response, maxBytes);
     },
+    mutate: {
+      mkdir: (path) => postJson(fetchFn, `${gatewayUrl}/api/files/mkdir`, { path }).then(() => undefined),
+      rename: (from, to) => postJson(fetchFn, `${gatewayUrl}/api/files/rename`, { from, to }).then(() => undefined),
+      duplicate: (path) => postJson(fetchFn, `${gatewayUrl}/api/files/duplicate`, { path }).then(() => undefined),
+      async trash(path) {
+        const body = await postJson(fetchFn, `${gatewayUrl}/api/files/delete`, { path, withUndo: true }) as { trashPath?: unknown; entryId?: unknown };
+        if (typeof body.trashPath !== "string") throw new FilesProviderError("unavailable");
+        return { trashPath: body.trashPath, ...(typeof body.entryId === "string" ? { entryId: body.entryId } : {}) };
+      },
+      restore: (receipt) => postJson(fetchFn, `${gatewayUrl}/api/files/trash/restore`, receipt).then(() => undefined),
+    },
     versions: {
       async list(path) {
         const response = await fetchFn(`${gatewayUrl}/api/files/versions?${new URLSearchParams({ path })}`, {
@@ -115,6 +142,23 @@ export function createGatewayFilesProvider(
       },
     },
   };
+}
+
+async function postJson(fetchFn: typeof fetch, url: string, body: unknown): Promise<unknown> {
+  let response: Response;
+  try {
+    response = await fetchFn(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+  } catch (error: unknown) {
+    console.warn("[files] Request failed:", error instanceof Error ? error.name : "UnknownError");
+    throw new FilesProviderError("offline");
+  }
+  if (!response.ok) throw new FilesProviderError(response.status === 409 ? "unavailable" : filesErrorForStatus(response.status));
+  return response.json();
 }
 
 /** Reads at most `maxBytes` of a response body, then cancels the rest. */
