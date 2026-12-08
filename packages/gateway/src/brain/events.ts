@@ -35,7 +35,7 @@ export interface BrainEventBusOptions {
   timers?: boolean;
 }
 
-type AppendableEvent = Omit<BrainEvent, "seq" | "at">;
+type AppendableEvent = { [E in BrainEvent as E["type"]]: Omit<E, "seq" | "at"> }[BrainEvent["type"]];
 
 /**
  * One ordered stream per owner, backed by `brain_events` (bigserial `seq`). Every view reads it, so
@@ -81,6 +81,15 @@ export class BrainEventBus {
     const run = this.appendTail.then(() => this.appendNow(ownerId, input, payload));
     this.appendTail = run.catch((error: unknown) => logFailure("event append", error));
     return run;
+  }
+
+  /** Report a committed mutation without turning a stream failure into a failed state write. */
+  async appendCommitted(ownerId: string, input: AppendableEvent): Promise<void> {
+    try {
+      await this.append(ownerId, input);
+    } catch (error: unknown) {
+      logFailure(input.type, error);
+    }
   }
 
   private async appendNow(ownerId: string, input: AppendableEvent, payload: string): Promise<BrainEvent> {

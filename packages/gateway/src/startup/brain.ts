@@ -136,7 +136,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
         .finally(() => { sweeping = false; });
     }, BRAIN_TEMP_SWEEP_INTERVAL_MS);
     sweepTimer.unref();
-    const captures = new BrainCaptureService({ db, vault, analytics });
+    const captures = new BrainCaptureService({ db, vault, analytics, events });
     const settings = ownerId ? new BrainSettingsService(db, ownerId) : null;
     // Paused or ingest-killed: nothing new is learned; resume rescans, so nothing is missed either.
     const stopLearning = () => isBrainIngestKilled(env) || Boolean(settings?.isPausedCached());
@@ -164,7 +164,9 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
     sources?.start();
     runtime = { sources, vault, googleAskEnabled: Boolean(options.googleAskPolicy), events, index: null, capture: { captures, daily: new BrainDailyService(vault, captures), vault }, settings, answer: options.answer ?? null,
       onboarding: null, entities: ownerId ? new BrainEntityRepository(db, vault, (owner, change) => events.append(owner, { type: "brain.entity.changed", payload: change })) : null };
-    const sessions = new BrainOnboardingService(db, options.onboardingAnswer ?? null, undefined, analytics, options.ports?.[FREE_ONBOARDING_ALLOWANCE]);
+    const sessions = new BrainOnboardingService(
+      db, options.onboardingAnswer ?? null, undefined, analytics, options.ports?.[FREE_ONBOARDING_ALLOWANCE], events,
+    );
     runtime.onboarding = {
       sessions, suggestions: new BrainSuggestionService(db, options.appPlacer ?? (() => null), undefined, (app) => isOwnerAppInstalled(options.homePath, app)),
       voice: options.voicePorts ? new HerVoiceBridge(options.voicePorts, sessions, options.ownerIds) : null,

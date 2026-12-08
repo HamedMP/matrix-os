@@ -1,12 +1,13 @@
 import type { BrainAnalytics } from "./analytics.js";
 import { sql, type Kysely } from "kysely";
 import {
-  BRAIN_CAPTURE_RATE_PER_MINUTE, BRAIN_NOTE_MAX_BYTES, BRAIN_UNDO_WINDOW_MS, BrainCaptureInputSchema,
+  BRAIN_CAPTURE_RATE_PER_MINUTE, BrainCaptureChannelSchema, BRAIN_NOTE_MAX_BYTES, BRAIN_UNDO_WINDOW_MS, BrainCaptureInputSchema,
   type BrainCapture, type BrainCaptureInput, type BrainDetection,
 } from "@matrix-os/contracts/brain";
 import type { BrainDatabase } from "./database.js";
 import { detectCapture } from "./detect.js";
 import { BrainError } from "./errors.js";
+import type { BrainEventBus } from "./events.js";
 import { BrainRateLimiter } from "./rate-limit.js";
 import { BRAIN_TEMPLATES, BrainNoteConflict, type VaultService } from "./vault-service.js";
 import { addCaptureTask } from "./todo-target.js";
@@ -90,6 +91,7 @@ export interface CaptureServiceOptions {
   now?: () => Date;
   ratePerMinute?: number;
   analytics?: BrainAnalytics;
+  events?: Pick<BrainEventBus, "appendCommitted">;
 }
 
 /** Captures in flight at once (each queue entry lives only while its capture is being written). */
@@ -149,7 +151,11 @@ export class BrainCaptureService implements BrainCapturePort {
         if (fresh?.status !== "pending") return;
         await this.mutateNote(fresh.target_path, (content) => appendCapture(content, row.id, localTime, todo ? `${TODO_BOX} ${row.text}` : row.text),
           fresh.target_path === dailyPath(localDateOf(row.local_date)) ? localDateOf(row.local_date) : null);
-        await this.options.db.updateTable("brain_captures").set({ status: "saved" }).where("id", "=", row.id).where("status", "=", "pending").execute();
+        const saved = await this.options.db.updateTable("brain_captures").set({ status: "saved" })
+          .where("id", "=", row.id).where("status", "=", "pending").returning("id").executeTakeFirst();
+        if (saved) await this.options.events?.appendCommitted(ownerId, {
+          type: "brain.capture.saved", payload: { captureId: saved.id, channel: BrainCaptureChannelSchema.parse(row.channel) },
+        });
       });
     }
     const current = await this.options.db.selectFrom("brain_captures").selectAll().where("id", "=", row.id).executeTakeFirstOrThrow();
