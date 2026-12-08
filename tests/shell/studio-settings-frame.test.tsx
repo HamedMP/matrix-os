@@ -128,6 +128,13 @@ describe("Settings panel with the Studio v2 frame", () => {
     expect(await screen.findByText("Billing settings settings")).toBeTruthy();
   });
 
+  it("survives the pages module running twice (hot reload)", async () => {
+    const pages = await import("../../shell/src/components/settings/studio-settings-pages.js");
+    vi.resetModules();
+    const again = await import("../../shell/src/components/settings/studio-settings-pages.js");
+    expect(() => { pages.ensureShellSettingsPages(); again.ensureShellSettingsPages(); }).not.toThrow();
+  });
+
   it("keeps today's frame while the lifecycle flag is off", async () => {
     vi.stubEnv("NEXT_PUBLIC_MATRIX_FLAGS", "all,-studio_v2_lifecycle");
     const { Settings } = await import("../../shell/src/components/Settings.js");
