@@ -107,6 +107,60 @@ it("lays the interview wizard out in one column in a narrow Web Desktop window",
   }
 });
 
+/** Renders `body` inside a Discover frame of `width` px, in a browser `viewport` px wide. */
+async function narrowPage(viewport: number, width: number, body: string) {
+  const css = await readFile(resolve(root, "packages/ui/src/discovery/discovery.css"), "utf8");
+  const browser = await chromium.launch({
+    headless: true,
+    ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {}),
+  });
+  const page = await browser.newPage({ viewport: { width: viewport, height: 800 }, reducedMotion: "reduce" });
+  await page.setContent(`<html><style>*{box-sizing:border-box}body{margin:0}${css}</style><div style="width:${width}px;height:700px"><div class="mdisc-frame"><div class="mdisc-root"><main class="mdisc-main"><div class="mdisc-scroll">${body}</div></main></div></div></div></html>`);
+  return { page, close: () => browser.close() };
+}
+
+it("keeps invitation progress (R5) on a second row in an 800px window", async () => {
+  // InviteManager's row: who, progress line, status pill.
+  const { page, close } = await narrowPage(1440, 800, `<ul class="mdisc-invitations"><li><span class="mdisc-rabbit-text"><strong>Sam Lee</strong><span class="mdisc-muted">Finance</span></span><span class="mdisc-muted">Paused at topic 2 · reminded yesterday</span><span class="mdisc-pill">Paused</span></li></ul>`);
+  try {
+    const progress = page.getByText("Paused at topic 2 · reminded yesterday");
+    expect(await progress.isVisible()).toBe(true);
+    const row = (await page.locator(".mdisc-invitations li").boundingBox())!;
+    const box = (await progress.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(row.x + row.width);
+  } finally {
+    await close();
+  }
+});
+
+it("keeps the /talk transcript line editor inside a 320px phone", async () => {
+  // TranscriptReview's line while editing: speaker, inline form, edited pill slot, icon slot.
+  const { page, close } = await narrowPage(320, 320, `<div class="mdisc-review"><div class="mdisc-review-main"><ol class="mdisc-card mdisc-review-lines"><li><span class="mdisc-muted">You</span><form class="mdisc-inline-add"><input aria-label="Edit your answer" value="We reconcile invoices by hand every Friday"><button type="submit" class="mdisc-button">Save</button><button type="button" class="mdisc-button">Cancel</button></form><span></span><span></span></li></ol></div></div>`);
+  try {
+    const line = page.locator(".mdisc-review-lines li");
+    expect(await line.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    const cancel = (await page.getByRole("button", { name: "Cancel" }).boundingBox())!;
+    expect(cancel.x + cancel.width).toBeLessThanOrEqual(320);
+    expect((await page.getByRole("textbox", { name: "Edit your answer" }).boundingBox())!.width).toBeGreaterThanOrEqual(160);
+    expect(await page.locator(".mdisc-scroll").evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  } finally {
+    await close();
+  }
+});
+
+it("keeps a narrow pane from scrolling sideways when Share report focuses the Report tab", async () => {
+  const tabs = ["Projects", "Automations library", "Readiness", "Playbooks", "Maturity", "Report"]
+    .map((label) => `<button type="button" role="tab" aria-selected="${label === "Report"}">${label}</button>`).join("");
+  const { page, close } = await narrowPage(1440, 320, `<div class="mdisc-results"><div class="mdisc-tabs" role="tablist" aria-label="Adoption">${tabs}</div><p>Report</p></div>`);
+  try {
+    await page.getByRole("tab", { name: "Report" }).focus();
+    expect(await page.locator(".mdisc-scroll").evaluate((node) => node.scrollLeft)).toBe(0);
+    expect(await page.locator(".mdisc-scroll").evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  } finally {
+    await close();
+  }
+});
+
 it("keeps opportunity evidence, impact and effort visible in a compact Studio pane", async () => {
   const css = await Promise.all(["packages/ui/src/studio/studio.css", "packages/ui/src/discovery/discovery.css"]
     .map(file => readFile(resolve(root, file), "utf8")));

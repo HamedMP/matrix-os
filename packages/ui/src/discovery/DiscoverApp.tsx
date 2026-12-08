@@ -90,7 +90,8 @@ function useDestination(initialView: DiscoveryView) {
   const scrollRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!homeAction) return;
-    scrollRef.current?.querySelector<HTMLElement>(HOME_ACTION_FOCUS[homeAction])?.focus();
+    // The destination opens at the top of the pane; never let focus scroll it sideways.
+    scrollRef.current?.querySelector<HTMLElement>(HOME_ACTION_FOCUS[homeAction])?.focus({ preventScroll: true });
     setDestination(current => current === destination ? { view } : current);
   }, [destination, homeAction, view]);
   const go = useCallback((next: DiscoveryView) => setDestination({ view: next }), []);
@@ -125,8 +126,11 @@ function DiscoverWorkspace({ state, client, captureAvailable, hideNav, studio, s
     <div className={surfaceClass} ref={rootRef} tabIndex={-1}>
       {hideNav ? null : (
         <DiscoverNavigationLocation>
-          <DiscoverySidebarGroup title="Discovery" counts={status.counts} active={view} onSelect={setView} />
-          {studio ? null : <ProgrammePicker state={state} />}
+          {(placement) => <>
+            {/* `/status` counts the whole computer: none in an organization's Team sidebar. */}
+            <DiscoverySidebarGroup title="Discovery" counts={placement === "team" ? null : status.counts} active={view} onSelect={setView} />
+            {studio ? null : <ProgrammePicker state={state} />}
+          </>}
         </DiscoverNavigationLocation>
       )}
       <main className="mdisc-main">

@@ -43,8 +43,11 @@ export function DiscoverTeamSlot({ organizationId, onOpen }: { organizationId: s
   return <><div ref={attach} className="mdisc-team-slot mdisc-rail-nav" />{claimed ? null : <DiscoverySidebarGroup rail title="Discovery" counts={null} active={null} onSelect={onOpen} />}</>;
 }
 
-/** Move the actual tab navigation so its selected programme, filters and active row stay in sync. */
-export function DiscoverNavigationLocation({ children }: { children: ReactNode }) {
+/**
+ * Move the actual tab navigation so its selected programme, filters and active row stay in sync.
+ * `children` receives where it renders: in the organization's Team sidebar or inline in the tab.
+ */
+export function DiscoverNavigationLocation({ children }: { children: (placement: "team" | "inline") => ReactNode }) {
   const organizationId = useContext(ActiveOrganization);
   const current = useSyncExternalStore(subscribe, snapshot, empty);
   const slot = current?.organizationId === organizationId ? current : null;
@@ -53,5 +56,5 @@ export function DiscoverNavigationLocation({ children }: { children: ReactNode }
     slot.setClaimed(true);
     return () => slot.setClaimed(false);
   }, [slot]);
-  return slot ? createPortal(children, slot.element) : <aside className="mdisc-aside">{children}</aside>;
+  return slot ? createPortal(children("team"), slot.element) : <aside className="mdisc-aside">{children("inline")}</aside>;
 }

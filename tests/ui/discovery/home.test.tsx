@@ -168,6 +168,8 @@ describe("DiscoverApp against the real gateway routes", () => {
     expect(container.querySelector(".mdisc-team-slot .mdisc-nav")).toBe(rail);
     // Team rows take the Studio rail styling and palette whether the tab's nav is portaled in or not.
     expect(rail.closest(".mdisc-rail-nav")).toBeTruthy();
+    // `/status` counts the whole computer, so the organization's Team rail shows none.
+    expect(rail.querySelector(".mdisc-nav-count")).toBeNull();
     expect(within(rail).getByRole("button", { name: /^Programmes/ }).getAttribute("aria-current")).toBe("page");
     fireEvent.click(within(header).getByRole("button", { name: "Share report" }));
     await waitFor(() => expect(within(rail).getByRole("button", { name: /^Adoption/ }).getAttribute("aria-current")).toBe("page"));
