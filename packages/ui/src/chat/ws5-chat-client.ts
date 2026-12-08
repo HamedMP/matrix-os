@@ -7,7 +7,9 @@ import {
   CanonicalChatIdSchema, CanonicalChatRecordSchema, CanonicalChatRequestIdSchema, CanonicalForkChatRequestSchema,
   CanonicalForkChatResponseSchema, type CanonicalForkChatRequest, type CanonicalForkChatResponse,
   CanonicalChatRewindStateSchema, CanonicalRewindChatRequestSchema, CanonicalRewindChatResponseSchema, CanonicalUndoRewindRequestSchema,
-  CanonicalChatRewindIdSchema, type CanonicalChatRewind, type CanonicalRewindChatRequest, type CanonicalRewindChatResponse, ChatCreateRequestSchema, ChatMasterScopeSchema,
+  CanonicalChatRewindIdSchema, type CanonicalChatRewind, type CanonicalRewindChatRequest, type CanonicalRewindChatResponse,
+  CanonicalCreateSideChatRequestSchema, CanonicalSideChatSnapshotSchema, CanonicalSideChatTurnRequestSchema,
+  type CanonicalCreateSideChatRequest, type CanonicalSideChatSnapshot, type CanonicalSideChatTurnRequest, ChatCreateRequestSchema, ChatMasterScopeSchema,
   MasterChatListResponseSchema, MasterChatResponseSchema, chatCreatePrefill, chatCreateTitle,
   type CanonicalChatRecord, type ChatCreateRequest, type ChatMasterScope, type MasterChatResponse,
 } from "@matrix-os/contracts";
@@ -40,6 +42,12 @@ export interface Ws5ChatClient {
   /** R16 "Remember this chat". Advertises the `chats.memoryLearning` capability. */
   memoryLearning(chatId: string): Promise<{ learning: "on" | "off"; shared: boolean }>;
   setMemoryLearning(chatId: string, learning: "on" | "off"): Promise<"on" | "off">;
+  /** A5 `/btw` and "Fork side chat": the read-only side thread of a chat. */
+  sideChat: {
+    get(chatId: string): Promise<CanonicalSideChatSnapshot>;
+    create(chatId: string, input?: CanonicalCreateSideChatRequest): Promise<CanonicalSideChatSnapshot>;
+    ask(chatId: string, input: CanonicalSideChatTurnRequest): Promise<CanonicalSideChatSnapshot>;
+  };
 }
 
 const chatPath = (chatId: string) => `/api/chats/${encodeURIComponent(CanonicalChatIdSchema.parse(chatId))}`;
@@ -87,6 +95,13 @@ export function createWs5ChatClient(request: Ws5ChatRequest): Ws5ChatClient {
     async setMemoryLearning(chatId, learning) {
       const value = await request(`${chatPath(chatId)}/memory-learning`, "PATCH", { learning }) as { learning?: unknown };
       return value.learning === "off" ? "off" : "on";
+    },
+    sideChat: {
+      get: async (chatId) => CanonicalSideChatSnapshotSchema.parse(await request(`${chatPath(chatId)}/side-chat`, "GET")),
+      create: async (chatId, input = {}) => CanonicalSideChatSnapshotSchema.parse(
+        await request(`${chatPath(chatId)}/side-chat`, "POST", CanonicalCreateSideChatRequestSchema.parse(input))),
+      ask: async (chatId, input) => CanonicalSideChatSnapshotSchema.parse(
+        await request(`${chatPath(chatId)}/side-chat/turns`, "POST", CanonicalSideChatTurnRequestSchema.parse(input))),
     },
     latestRewind: async (chatId) => CanonicalChatRewindStateSchema.parse(await request(`${chatPath(chatId)}/rewinds/latest`, "GET")).latest,
   };

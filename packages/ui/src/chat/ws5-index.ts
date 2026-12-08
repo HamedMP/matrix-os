@@ -15,3 +15,5 @@ export { ChatMemorySwitch } from "./ChatMemorySwitch.js";
 export { useChatMemoryLearning, MEMORY_OFF_SENTENCE, MEMORY_SWITCH_FAILED } from "./use-chat-memory-learning.js";
 export { chatMenuItems, type ChatMenuHandlers, type ChatMenuKind } from "./chat-menu-items.js";
 export { MemoryRememberedNotices, REMEMBERED_NOTICE_WINDOW_MS } from "./MemoryRememberedNotices.js";
+export { BtwSheet } from "./BtwSheet.js";
+export { useBtwSideChat, parseBtwCommand, BTW_FAILED } from "./use-btw-side-chat.js";

@@ -1,4 +1,4 @@
-import { ArrowTurnBackwardIcon, GitForkIcon, Reply } from "@hugeicons/core-free-icons";
+import { ArrowTurnBackwardIcon, BubbleChatQuestionIcon, GitForkIcon, Reply } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import type { ReactNode } from "react";
 import { Tooltip } from "../Tooltip.js";
@@ -8,6 +8,8 @@ export interface MessageActionBarProps {
   onFork?: () => void;
   onRewind?: () => void;
   onReply?: () => void;
+  /** 5.12 "Fork side chat": ask on the side, reading the chat only up to this message. */
+  onAskSide?: () => void;
   /** The host's own Copy control, kept last (34.12 order: Fork · Rewind · Reply · Copy). */
   copy?: ReactNode;
   busy?: "fork" | "rewind" | null;
@@ -40,13 +42,14 @@ function ActionButton({ label, shortcut, icon, onClick, busy }: {
  * 34.12 message action bar (3148:94694). The host reveals it on hover or focus with opacity in reserved space,
  * so showing it never shifts the transcript.
  */
-export function MessageActionBar({ onFork, onRewind, onReply, copy, busy = null, error = null, label = "Message actions" }: MessageActionBarProps) {
-  if (!onFork && !onRewind && !onReply && !copy) return null;
+export function MessageActionBar({ onFork, onRewind, onReply, onAskSide, copy, busy = null, error = null, label = "Message actions" }: MessageActionBarProps) {
+  if (!onFork && !onRewind && !onReply && !onAskSide && !copy) return null;
   return (
     <div role="toolbar" aria-label={label} className="inline-flex items-center gap-0.5" data-testid="message-action-bar">
       {onFork ? <ActionButton label="Fork" icon={GitForkIcon} onClick={onFork} busy={busy === "fork"} /> : null}
       {onRewind ? <ActionButton label="Rewind" shortcut="⌘⌫" icon={ArrowTurnBackwardIcon} onClick={onRewind} busy={busy === "rewind"} /> : null}
       {onReply ? <ActionButton label="Reply" icon={Reply} onClick={onReply} busy={false} /> : null}
+      {onAskSide ? <ActionButton label="Ask on the side" shortcut="⌘⇧F" icon={BubbleChatQuestionIcon} onClick={onAskSide} busy={false} /> : null}
       {copy}
       {error ? <span role="alert" className="ml-1 text-xs" style={{ color: "var(--danger)" }}>{error}</span> : null}
     </div>

@@ -1,0 +1,70 @@
+// @vitest-environment jsdom
+import React from "react";
+import { act, cleanup, render, renderHook, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { Hono } from "hono";
+import { BtwSheet } from "../../../packages/ui/src/chat/BtwSheet.js";
+import { parseBtwCommand, useBtwSideChat } from "../../../packages/ui/src/chat/use-btw-side-chat.js";
+import { createWs5ChatClient } from "../../../packages/ui/src/chat/ws5-chat-client.js";
+import { SideChatRepository } from "../../../packages/gateway/src/chat/side-chat-repository.js";
+import { createSideChatRoutes } from "../../../packages/gateway/src/chat/side-chat-routes.js";
+import { createWs5TestApp, seedChatMessages } from "../../gateway/ws5/ws5-test-app.js";
+
+afterEach(cleanup);
+
+it("recognises /btw with and without a question, and nothing else", () => {
+  expect(parseBtwCommand("/btw what does flaky mean here?")).toBe("what does flaky mean here?");
+  expect(parseBtwCommand("  /BTW   why?  ")).toBe("why?");
+  expect(parseBtwCommand("/btw")).toBe("");
+  expect(parseBtwCommand("/btwx no")).toBeNull();
+  expect(parseBtwCommand("by the way /btw")).toBeNull();
+});
+
+let h: Awaited<ReturnType<typeof createWs5TestApp>>;
+let ids: string[];
+const generate = vi.fn(async () => ({ text: "On the side: yes" }));
+beforeEach(async () => {
+  generate.mockClear();
+  h = await createWs5TestApp();
+  await h.chats.create(h.owner(), { id: "chat_btw", clientRequestId: "req_btw", title: "Reconnect plan" });
+  ids = await seedChatMessages(h.fixture.db, "chat_btw", 6);
+});
+afterEach(async () => { await h?.destroy(); });
+
+function sideRequest() {
+  const app = new Hono();
+  app.route("/", createSideChatRoutes({ repository: new SideChatRepository(h.fixture.db as never), generate, getPrincipal: () => ({ source: "jwt", userId: "user_ws5_owner" }) }));
+  return async (path: string, method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", body?: unknown) => {
+    const response = await app.request(path, { method, ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) });
+    if (!response.ok) throw Object.assign(new Error("HTTP"), { status: response.status });
+    return response.json();
+  };
+}
+
+// Fault: /btw posts into the main chat, or "Ask on the side" reads past the chosen turn.
+it("asks on the side without touching the main chat, and forks at a turn", async () => {
+  const client = createWs5ChatClient(sideRequest());
+  const { result } = renderHook(() => useBtwSideChat(client, "chat_btw"));
+  await act(async () => { await result.current.ask("is the retry safe?"); });
+  expect(result.current.open).toBe(true);
+  expect(result.current.error).toBeNull();
+  expect(generate).toHaveBeenCalledTimes(1);
+  const main = await h.chats.get(h.owner(), "chat_btw");
+  expect(main!.chat.messageCount).toBe(6);
+  await act(async () => { await result.current.ask("", ids[1]); });
+  expect(generate).toHaveBeenCalledTimes(1);
+  const snapshot = await client.sideChat.get("chat_btw");
+  expect(snapshot.forkedFrom).toEqual({ seq: 2, turn: 1 });
+  expect(snapshot.messages.map((m) => m.content)).toEqual(["is the retry safe?", "On the side: yes"]);
+});
+
+it("renders the sheet header and the side thread", async () => {
+  const client = createWs5ChatClient(sideRequest());
+  await client.sideChat.create("chat_btw", { forkedFromMessageId: ids[3] });
+  const { result } = renderHook(() => useBtwSideChat(client, "chat_btw"));
+  render(<BtwSheet open asking={false} error={null} revision={0} chatId="chat_btw" chatTitle="Reconnect plan" client={result.current.panelClient} onClose={vi.fn()} onSendToMain={vi.fn()} />);
+  expect(screen.getByText("/btw side chat")).toBeTruthy();
+  expect(screen.getByText("Doesn't interrupt the main plan")).toBeTruthy();
+  expect(await screen.findByText(/Forked from turn 2\./)).toBeTruthy();
+  expect(screen.getByPlaceholderText("Ask on the side…")).toBeTruthy();
+});
