@@ -31,6 +31,7 @@
     "./agents": "./src/agents/index.ts",
     "./terminal-appearance": "./src/terminal-appearance/index.ts",
     "./terminal-appearance.css": "./src/terminal-appearance/terminal-appearance.css",
+    "./terminal-engine": "./src/terminal-engine/index.ts",
     "./terminal-pane-tree": "./src/terminal-pane-tree/index.ts",
     "./terminal-status-sidebar": "./src/terminal-status-sidebar/index.ts",
     "./herdr-sessions": "./src/herdr-sessions/index.ts",
