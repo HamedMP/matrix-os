@@ -471,6 +471,11 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
     });
   };
   const transfer = useTransfer(() => setReloadKey((key) => key + 1));
+  // The kill switch also stops a transfer that is already running, not only new ones.
+  const { running: transferRunning, cancel: cancelTransfer } = transfer;
+  useEffect(() => {
+    if (transfersDisabled && transferRunning) cancelTransfer();
+  }, [cancelTransfer, transferRunning, transfersDisabled]);
   const transferItems = (selected: FileEntry[], paths: string[]) => {
     const targets = computers.filter((candidate) => candidate.id !== computer?.id && candidate.status !== "offline" && candidate.provider?.mutate);
     if (transfersDisabled || !computer?.provider?.read || targets.length === 0 || transfer.running) return { copyTo: [], moveTo: [] };
