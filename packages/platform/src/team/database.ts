@@ -333,6 +333,30 @@ async function addMembershipHardening(db: Transaction<TeamOrgDatabase>): Promise
     CREATE INDEX IF NOT EXISTS idx_organization_invite_redemptions_awaiting_approval
       ON organization_invite_redemptions(updated_at) WHERE state = 'awaiting_approval'
   `.execute(db);
+  await canonicalizeAccessRequestScopes(db);
+}
+
+/**
+ * App-access requests used to be stored under the scope id as the client sent it, so one app could
+ * hold requests under several spellings of the same UUID. This moves them all to the lower-case id
+ * the collaboration directory uses. A person with pending requests under more than one spelling
+ * keeps the oldest; the later ones are expired first, so the one-pending-request index still holds.
+ * Safe to repeat: a second run finds nothing to change.
+ */
+async function canonicalizeAccessRequestScopes(db: Transaction<TeamOrgDatabase>): Promise<void> {
+  await sql`
+    UPDATE organization_access_requests r SET state = 'expired', revision = r.revision + 1
+    WHERE r.kind = 'app_access' AND r.state = 'pending' AND EXISTS (
+      SELECT 1 FROM organization_access_requests o
+      WHERE o.kind = 'app_access' AND o.state = 'pending' AND o.request_id <> r.request_id
+        AND lower(o.subject_ref) = lower(r.subject_ref)
+        AND coalesce(o.requester_actor_id, o.requester_email) = coalesce(r.requester_actor_id, r.requester_email)
+        AND (o.created_at, o.request_id) < (r.created_at, r.request_id))
+  `.execute(db);
+  await sql`
+    UPDATE organization_access_requests SET subject_ref = lower(subject_ref)
+    WHERE kind = 'app_access' AND subject_ref <> lower(subject_ref)
+  `.execute(db);
 }
 
 /**
