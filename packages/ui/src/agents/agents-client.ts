@@ -100,7 +100,7 @@ export interface AgentsClient {
     merge(raceId: string, request: MergeRaceRequest): Promise<MergeRaceResult>;
   };
   nodes: {
-    list(): Promise<AgentNode[]>;
+    list(signal?: AbortSignal): Promise<AgentNode[]>;
     workspaceProjects(signal: AbortSignal): Promise<ReadonlyMap<string, string | null>>;
     send(nodeId: string, text: string): Promise<void>;
     stop(nodeId: string): Promise<void>;
@@ -182,8 +182,8 @@ export function createAgentsClient(transport: AgentsTransport): AgentsClient {
             [workspace.id, workspace.scope === "project" ? workspace.projectId : null] as const),
         ), signal);
       },
-      list() {
-        return request("/api/agents/nodes", { method: "GET" }, (value) => NodesListResponseSchema.parse(value).nodes);
+      list(signal) {
+        return request("/api/agents/nodes", { method: "GET" }, (value) => NodesListResponseSchema.parse(value).nodes, signal);
       },
       async send(nodeId, text) {
         await request(`/api/agents/nodes/${encodeURIComponent(nodeId)}/send`, { method: "POST", body: JSON.stringify({ text }) }, () => undefined);

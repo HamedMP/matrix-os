@@ -66,6 +66,9 @@ it("groups the same agents by status, computer or their terminal workspace's pro
     buildProjectsAvailable = true;
     fireEvent.click(screen.getByRole("button", { name: "Retry projects" }));
     expect(within(await screen.findByRole("list", { name: "compiler" })).getByText("build job")).toBeVisible();
+    fireEvent.click(within(screen.getByRole("list", { name: "compiler" })).getByText("build job"));
+    expect(open).toHaveBeenLastCalledWith({ kind: "terminal", workspaceId, tabId: "job" }, { computerId: "build" });
+    expect(projects.mock.calls.map(([id]) => id)).toEqual(["main", "build", "build"]);
     fireEvent.keyDown(screen.getByRole("button", { name: "All computers" }), { key: "ArrowDown" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Build server" }));
     expect(screen.queryByText("main job")).toBeNull();

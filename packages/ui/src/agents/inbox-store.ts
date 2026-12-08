@@ -6,6 +6,7 @@
  * 800 ms and "offline" after 5 s (coyote time), never on a blip.
  */
 import type { ActivityInboxItem, AgentNode, AgentsServerFrame, InboxActRequest, InboxCounts } from "@matrix-os/contracts/agents-orchestration";
+import { createInventoryReads } from "./inventory-reads.js";
 import { AgentsClientError, type AgentsClient } from "./agents-client.js";
 import {
   applyNode, applyNodeList, applyInboxItem, applyInboxPage, applyReadMarks, emptyComputerInbox, type ComputerInboxState, type InboxConnection,
@@ -40,6 +41,7 @@ export interface AgentsInboxStore {
   /** The Agents page opened (spec 2782 `agents_inbox_opened`). */
   opened(): void;
   clientFor(computerId: string): AgentsClient | null;
+  workspaceProjects(computerId: string, signal: AbortSignal): Promise<ReadonlyMap<string, string | null>>;
   /** "Mark all read" on every computer up to what this client has seen (INB-6). */
   markAllRead(device: string): Promise<void>;
 }
@@ -81,6 +83,8 @@ export function createAgentsInboxStore(options: {
   const listeners = new Set<() => void>();
   const controllers = new Map<string, InboxController>();
   let running = false;
+  let lifecycle = new AbortController();
+  const read = createInventoryReads(options.computers.length);
 
   function publish(): void {
     for (const listener of listeners) listener();
@@ -116,6 +120,7 @@ export function createAgentsInboxStore(options: {
     let pingTimer: ReturnType<typeof setInterval> | null = null;
     let buffering: AgentsServerFrame[] | null = null;
     let generation = 0;
+    let listing: AbortController | null = null;
     let snapshot: InboxCounts | null = null;
 
     const set = (connection: InboxConnection) => update(computer.computerId, (state) => (state.connection === connection ? state : { ...state, connection }));
@@ -143,26 +148,31 @@ export function createAgentsInboxStore(options: {
     }
 
     /** The first page and, following `nextCursor`, up to MAX_PAGES more, as one snapshot. */
-    async function listPages() {
-      const first = await computer.client.inbox.list({ limit: FIRST_PAGE });
+    async function listPages(signal: AbortSignal) {
+      const first = await computer.client.inbox.list({ limit: FIRST_PAGE, signal });
       const items = [...first.items];
       let cursor = first.nextCursor;
       for (let pages = 1; cursor && pages < MAX_PAGES && !stopped; pages += 1) {
-        const next = await computer.client.inbox.list({ limit: FIRST_PAGE, cursor });
+        const next = await computer.client.inbox.list({ limit: FIRST_PAGE, cursor, signal });
         items.push(...next.items);
         cursor = next.nextCursor;
       }
       return { ...first, items };
     }
 
-    /** Returns whether the page landed. */
-    async function load(): Promise<boolean> {
+    /** Superseded loads leave subscription and retry decisions to the current load. */
+    async function load(): Promise<boolean | undefined> {
       const mine = ++generation;
+      listing?.abort();
+      listing = new AbortController();
+      const { signal } = listing;
       update(computer.computerId, (state) => ({
         ...state, status: state.status === "ready" ? "ready" : "loading", nodesStatus: "loading",
       }));
-      const [activity, nodes] = await Promise.allSettled([listPages(), computer.client.nodes.list()]);
-      if (stopped || mine !== generation) return false;
+      const [activity, nodes] = await Promise.allSettled([
+        read(() => listPages(signal), signal), read(() => computer.client.nodes.list(signal), signal),
+      ]);
+      if (stopped || mine !== generation) return;
       if (activity.status === "fulfilled") snapshot = activity.value.counts;
       update(computer.computerId, (state) => {
         const next: ComputerInboxState = activity.status === "fulfilled"
@@ -179,7 +189,9 @@ export function createAgentsInboxStore(options: {
     /** The list first, then the stream from that page's seq, so nothing between them is missed. */
     async function bootstrap(): Promise<void> {
       if (stopped) return;
-      if (await load()) {
+      const landed = await load();
+      if (landed === undefined || stopped) return;
+      if (landed) {
         connect();
         return;
       }
@@ -273,6 +285,7 @@ export function createAgentsInboxStore(options: {
       },
       stop() {
         stopped = true;
+        listing?.abort();
         clearLost();
         if (reconnectTimer) clearTimeout(reconnectTimer);
         if (pingTimer) clearInterval(pingTimer);
@@ -291,10 +304,12 @@ export function createAgentsInboxStore(options: {
     start() {
       if (running) return;
       running = true;
+      if (lifecycle.signal.aborted) lifecycle = new AbortController();
       for (const computer of options.computers) controllers.set(computer.computerId, controller(computer));
     },
     stop() {
       running = false;
+      lifecycle.abort();
       for (const entry of controllers.values()) entry.stop();
       controllers.clear();
     },
@@ -334,6 +349,12 @@ export function createAgentsInboxStore(options: {
     },
     clientFor(computerId) {
       return options.computers.find((computer) => computer.computerId === computerId)?.client ?? null;
+    },
+    async workspaceProjects(computerId, signal) {
+      const computer = options.computers.find((entry) => entry.computerId === computerId);
+      if (!computer) throw new AgentsClientError("not_found");
+      const scoped = AbortSignal.any([signal, lifecycle.signal]);
+      return read(() => computer.client.nodes.workspaceProjects(scoped), scoped);
     },
     async markAllRead(device) {
       await Promise.allSettled(options.computers.map(async (computer) => {

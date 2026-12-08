@@ -14,7 +14,7 @@ it("keeps the connected Rabbits view selected as its inventory count changes", (
   const computers = [emptyComputerInbox("main", "Main computer")];
   const store: AgentsInboxStore = {
     getSnapshot: () => computers, subscribe: () => () => undefined,
-    start: vi.fn(), stop: vi.fn(), retry: vi.fn(), act: vi.fn(), opened: vi.fn(), clientFor: () => null, markAllRead: vi.fn(),
+    start: vi.fn(), stop: vi.fn(), retry: vi.fn(), act: vi.fn(), opened: vi.fn(), clientFor: () => null, workspaceProjects: vi.fn(), markAllRead: vi.fn(),
   };
   const props = { store, onOpen: vi.fn(), device: "test" };
   const content = <section aria-label="Connected rabbits">Research rabbit</section>;
@@ -39,7 +39,7 @@ it("gives empty Activity the full Studio surface and shows the preview split onl
     getSnapshot: () => computers,
     subscribe: () => () => undefined,
     start: vi.fn(), stop: vi.fn(), retry: vi.fn(), act: vi.fn(),
-    opened: vi.fn(), clientFor: () => null, markAllRead: vi.fn(),
+    opened: vi.fn(), clientFor: () => null, workspaceProjects: vi.fn(), markAllRead: vi.fn(),
   };
   const page = <AgentsPage store={store} onOpen={vi.fn()} device="test" />;
   const { rerender } = render(page);
@@ -89,7 +89,7 @@ it("groups Running cards by the attention their agents need across computers", (
     getSnapshot: () => computers,
     subscribe: () => () => undefined,
     start: vi.fn(), stop: vi.fn(), retry: vi.fn(), act: vi.fn(),
-    opened: vi.fn(), clientFor: () => null, markAllRead: vi.fn(),
+    opened: vi.fn(), clientFor: () => null, workspaceProjects: vi.fn(), markAllRead: vi.fn(),
   };
   const open = vi.fn();
   render(<AgentsPage store={store} onOpen={open} device="test" computerCount={2} />);
