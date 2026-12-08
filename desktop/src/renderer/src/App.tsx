@@ -25,6 +25,7 @@ import { wireNativeAppOpening } from "./lib/native-app-opening";
 import { SharedAppDeepLinkOpener, wireSharedAppDeepLinks } from "./features/collaboration/shared-app-deep-links";
 import { DesktopStudioGalleryGate } from "./features/studio/StudioGallery";
 import AgentNotificationHost from "./features/agents/AgentNotificationHost";
+import { DesktopAccountEventsGate } from "./features/settings/DesktopAccountEvents";
 
 export default function App() {
   const scope = useConnection((s) => JSON.stringify([s.platformHost, s.handle, s.runtimeSlot, s.authGeneration, s.status === "signed-out"]));
@@ -77,6 +78,7 @@ export default function App() {
       <DesktopUpdateExperience />
       <DesktopStudioGalleryGate />
       <AgentNotificationHost />
+      <DesktopAccountEventsGate />
       <Toaster
         position="bottom-right"
         toastOptions={{

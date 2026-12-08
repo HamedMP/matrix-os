@@ -16,13 +16,17 @@ export interface NoAccountsOption {
  * nothing is lost. Only options the host can actually offer are listed:
  * Matrix AI credit only when WS-16's credit state says there is credit.
  */
-export function NoAccountsDialog({ harnessLabel, sessionLabel, options, onContinue, onKeepPaused, onAddAccount }: {
+export function NoAccountsDialog({ harnessLabel, sessionLabel, options, onContinue, onKeepPaused, onAddAccount, busy = false, error = null }: {
   harnessLabel: string;
   sessionLabel: string;
   options: readonly NoAccountsOption[];
   onContinue(choice: NoAccountsChoice): void;
   onKeepPaused(): void;
   onAddAccount?: () => void;
+  /** An answer is being saved; both actions wait. */
+  busy?: boolean;
+  /** A plain-words failure from the host; the dialog stays open. */
+  error?: string | null;
 }) {
   const [choice, setChoice] = useState<NoAccountsChoice | null>(options[0]?.id ?? null);
   return (
@@ -39,11 +43,12 @@ export function NoAccountsDialog({ harnessLabel, sessionLabel, options, onContin
             </label>
           ))}
         </div>
+        {error ? <p role="alert" className="mx-settings-error">{error}</p> : null}
         <div className="mx-dialog__actions">
           {onAddAccount ? <button type="button" className="mx-button" onClick={onAddAccount}>Add account</button> : null}
           <span style={{ flex: 1 }} />
-          <button type="button" className="mx-button mx-button--quiet" onClick={onKeepPaused}>Keep paused</button>
-          <button type="button" className="mx-button mx-button--primary" disabled={!choice} onClick={() => choice && onContinue(choice)}>Continue</button>
+          <button type="button" className="mx-button mx-button--quiet" disabled={busy} onClick={onKeepPaused}>Keep paused</button>
+          <button type="button" className="mx-button mx-button--primary" disabled={!choice || busy} onClick={() => choice && onContinue(choice)}>Continue</button>
         </div>
       </div>
     </div>

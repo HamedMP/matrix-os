@@ -9,6 +9,7 @@ import { removeHarnessProfile } from "../ai-accounts/profile-dirs.js";
 import { createCapacityRoutes, type SessionCapacitySource } from "../system/capacity-routes.js";
 import { BudgetRepository, createBudgetRoutes } from "../ai-accounts/budgets.js";
 import { SwitchEventRepository, createAccountSwitcher, createSwitchRoutes, type AccountSwitchPort } from "../ai-accounts/switch-events.js";
+import { ExhaustedPromptRepository, RESET_SWEEP_MS, createExhaustedRoutes, sweepDueResets, type SessionControlPort } from "../ai-accounts/exhausted.js";
 import type { StudioV2ModuleContext, StudioV2Port } from "../server/studio-v2-startup.js";
 import type { LifecycleFlag } from "@matrix-os/contracts/lifecycle";
 import { lifecycleFlagOn, type FlagReader } from "./gate.js";
@@ -19,6 +20,10 @@ export const ACCOUNT_SWITCH_PORT: StudioV2Port<AccountSwitchPort> = { id: "ws15.
 /** WS-2 provides it (decision D25); same id and shape as its token. */
 export const FEATURE_GATE_PORT: StudioV2Port<{ isEnabled(flag: string): Promise<boolean> }> = { id: "public-api.featureGate" };
 export const SESSION_CAPACITY_PORT: StudioV2Port<SessionCapacitySource> = { id: "ws4.session-capacity" };
+/** WS-4 continues a paused session after 5.6b (interface gap, D20). */
+export const SESSION_CONTROL_PORT: StudioV2Port<SessionControlPort> = { id: "agents.sessionControl" };
+/** WS-16's Matrix AI credit state; credit is offered on 5.6b only when it reports a balance. */
+export const CREDIT_STATE_PORT: StudioV2Port<{ balanceUsd(): Promise<number | null> }> = { id: "growth.creditState" };
 /** The composer's built-in product analytics; same id and shape as its PRODUCT_ANALYTICS_PORT. */
 export const PRODUCT_ANALYTICS_PORT: StudioV2Port<{ capture(event: string, properties: Record<string, string | number | boolean>): void }> = { id: "gateway.productAnalytics" };
 
@@ -38,6 +43,9 @@ export function registerStudioLifecycleRoutes(app: Hono, options: UsageSummaryRo
   sessionCapacity?: () => SessionCapacitySource | null;
   /** Provider V3 accounts, for the pool's "Add an account" list. */
   providerAccounts?: () => Promise<ReadonlyArray<{ id: string; vendor: string; authMethod: string | null; accountLabel: string | null; state: string }>>;
+  /** WS-4's session control and WS-16's credit state, read lazily (E5). */
+  sessionControl?: () => SessionControlPort | null;
+  creditBalanceUsd?: () => Promise<number | null>;
   /** Product analytics (LC-23): enums, counts and booleans only. */
   capture?: (event: string, properties: Record<string, string | number | boolean>) => void;
 }): { close(): void; switcher: AccountSwitchPort } {
@@ -99,21 +107,50 @@ export function registerStudioLifecycleRoutes(app: Hono, options: UsageSummaryRo
     ...(options.env ? { env: options.env } : {}),
     ...(options.flagOn ? { flagOn: options.flagOn } : {}),
   }));
+  const exhaustedPrompts = options.ownerDb ? new ExhaustedPromptRepository(options.ownerDb) : null;
+  const promptsReady = exhaustedPrompts
+    ? exhaustedPrompts.bootstrap().then(() => exhaustedPrompts, (error: unknown) => {
+      console.error("[ai-accounts] exhausted prompts unavailable", error instanceof Error ? error.name : typeof error);
+      return null;
+    })
+    : Promise.resolve(null);
+  app.route("/", createExhaustedRoutes({
+    prompts: () => promptsReady, runtimeOwnerId: options.runtimeOwnerId, getOwnerId: options.getOwnerId,
+    ...(options.env ? { env: options.env } : {}),
+    ...(options.flagOn ? { flagOn: options.flagOn } : {}),
+    ...(options.sessionControl ? { control: options.sessionControl } : {}),
+    ...(options.creditBalanceUsd ? { creditBalanceUsd: options.creditBalanceUsd } : {}),
+  }));
   const switcher = createAccountSwitcher({
-    homePath: options.homePath, pool: () => poolReady, events: () => switchesReady, env: options.env ?? process.env,
+    homePath: options.homePath, pool: () => poolReady, events: () => switchesReady, prompts: () => promptsReady, env: options.env ?? process.env,
     ...(options.flagOn ? { flagOn: options.flagOn } : {}),
     ...(options.capture ? { capture: options.capture } : {}),
   });
   const sweep = setInterval(() => {
-    void switchesReady.then((events) => events?.sweep(new Date())).catch((error: unknown) => {
+    void Promise.all([switchesReady, promptsReady]).then(([events, prompts]) => Promise.all([events?.sweep(new Date()), prompts?.sweep(new Date())])).catch((error: unknown) => {
       console.warn("[ai-accounts] switch event sweep failed", error instanceof Error ? error.name : typeof error);
     });
   }, 24 * 60 * 60_000);
   sweep.unref?.();
+  // The reset watcher (E5): due waits resume at most once a minute, from the table.
+  let resetSweepRunning = false;
+  const resetSweep = setInterval(() => {
+    if (resetSweepRunning || !options.sessionControl) return;
+    resetSweepRunning = true;
+    void promptsReady
+      .then(async (prompts) => {
+        if (!prompts) return;
+        await sweepDueResets({ prompts, control: options.sessionControl!, now: new Date() });
+      })
+      .catch((error: unknown) => console.warn("[ai-accounts] reset sweep failed", error instanceof Error ? error.name : typeof error))
+      .finally(() => { resetSweepRunning = false; });
+  }, RESET_SWEEP_MS);
+  resetSweep.unref?.();
   return {
     switcher,
     close() {
       clearInterval(sweep);
+      clearInterval(resetSweep);
       usageSummary.close();
     },
   };
@@ -142,6 +179,8 @@ export async function startLifecycleStudio(ctx: StudioV2ModuleContext): Promise<
     providerAccounts: async () => (await ctx.aiProviders.getSnapshot()).accounts,
     sessionCapacity: () => ctx.ports.get(SESSION_CAPACITY_PORT),
     capture: (event, properties) => ctx.ports.get(PRODUCT_ANALYTICS_PORT)?.capture(event, properties),
+    sessionControl: () => ctx.ports.get(SESSION_CONTROL_PORT),
+    creditBalanceUsd: async () => (await ctx.ports.get(CREDIT_STATE_PORT)?.balanceUsd()) ?? null,
     env: ctx.env as NodeJS.ProcessEnv,
   });
   ctx.ports.provide(ACCOUNT_SWITCH_PORT, registered.switcher);
