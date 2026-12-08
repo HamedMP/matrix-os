@@ -59,6 +59,30 @@ describe("Retire with Undo (FR-35, coyote time)", () => {
   });
 });
 
+describe("restored rabbits (Codex P1)", () => {
+  it("keeps a retired rabbit hidden in stale lists, and shows it again when a fresher list still has it (restored elsewhere)", async () => {
+    let restored = false;
+    let respond: () => void = () => undefined;
+    const client = fakeClient(async () => undefined);
+    client.list = vi.fn(async () => {
+      if (!restored) return { rabbits: [theRabbit, pixel], nextCursor: null, asOf: now };
+      // The refresh after the retire: answered only when the test says so (a restore landed meanwhile).
+      await new Promise<void>((resolve) => { respond = resolve; });
+      return { rabbits: [theRabbit, pixel], nextCursor: null, asOf: now };
+    }) as never;
+    await renderHome(client);
+    fireEvent.contextMenu(screen.getByRole("button", { name: /^Pixel, Assistant, Idle$/ }).closest("article")!);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Retire" }));
+    restored = true;
+    await act(async () => { vi.advanceTimersByTime(RETIRE_UNDO_MS + 10); });
+    expect(client.archive).toHaveBeenCalled();
+    // The list fetched before the retire committed still has Pixel: it stays hidden.
+    expect(screen.queryByRole("button", { name: /^Pixel, Assistant, Idle$/ })).toBeNull();
+    await act(async () => { respond(); });
+    expect(await screen.findByRole("button", { name: /^Pixel, Assistant, Idle$/ })).toBeTruthy();
+  });
+});
+
 describe("rabbit menu (L10.5)", () => {
   it("never offers Retire for The rabbit", () => {
     const actions = { onOpen: () => undefined, onPauseToggle: () => undefined, onRetire: () => undefined };

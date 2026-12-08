@@ -11,7 +11,7 @@ import { RabbitProfileView } from "./RabbitProfileView.js";
 import { RabbitSidebar } from "./RabbitSidebar.js";
 import { RabbitsClientError } from "./rabbits-client.js";
 import { useRabbits, type RabbitComputerSource } from "./use-rabbits.js";
-import { useRetireUndo } from "./use-retire-undo.js";
+import { isRetireHidden, useRetireUndo } from "./use-retire-undo.js";
 
 /** New rabbit: the 34.1 template gallery first; a template or "Start from scratch" opens Hatch. */
 function NewRabbitFlow({ computer, onClose, onHatched }: {
@@ -145,9 +145,11 @@ export function RabbitsHome({ computers, initialView = "gallery", onOpenChat }: 
   const [view, setView] = useState<HomeView>(initialView === "hatch" && recordComputer ? { kind: "creating" } : { kind: "gallery" });
   const actions = useRabbitActions(computers, refresh);
   const visible = useMemo(() => {
-    const hidden = new Set(actions.retire.hidden);
-    return rabbits.filter((rabbit) => !hidden.has(`${rabbit.computerId}:${rabbit.rabbitId}`));
-  }, [rabbits, actions.retire.hidden]);
+    const hidden = new Map(actions.retire.hidden.map((entry) => [entry.key, entry]));
+    const requestedAt = new Map(slices.map((slice) => [slice.computerId, slice.requestedAt]));
+    // A committed retire hides a rabbit only in lists fetched before it; a fresher list that has it means a restore.
+    return rabbits.filter((rabbit) => !isRetireHidden(hidden.get(`${rabbit.computerId}:${rabbit.rabbitId}`), requestedAt.get(rabbit.computerId)));
+  }, [rabbits, slices, actions.retire.hidden]);
 
   const onOpen = (rabbit: RabbitSummary) => setView({ kind: "profile", computerId: actions.computerOf(rabbit), rabbitId: rabbit.rabbitId });
   const onRetire = (rabbit: RabbitSummary) => { setView({ kind: "gallery" }); actions.onRetire(rabbit); };

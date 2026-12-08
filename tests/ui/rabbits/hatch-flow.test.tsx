@@ -23,7 +23,8 @@ function draftServer(options: { existing?: boolean; hatchRequestId?: string } = 
       create: vi.fn(async () => { live = true; return draft; }),
       update: vi.fn(async (_id: string, input: { baseRevision: number; payload?: HatchDraftPayload; step?: HatchDraft["step"] }) => {
         updates.push(input);
-        if (input.baseRevision !== draft.revision) throw new RabbitsClientError("conflict");
+        // Like the gateway: a claimed draft (an interrupted hatch) refuses edits.
+        if (input.baseRevision !== draft.revision || draft.hatchRequestId) throw new RabbitsClientError("conflict");
         draft = HatchDraftSchema.parse({ ...draft, revision: draft.revision + 1, step: input.step ?? draft.step, payload: { ...draft.payload, ...input.payload } });
         return draft;
       }),
@@ -70,7 +71,7 @@ describe("HatchFlow (R.3–R.5c)", () => {
     expect(server.client.drafts.create).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Start over" }));
     await act(async () => { await vi.runOnlyPendingTimersAsync(); });
-    expect(server.client.drafts.discard).toHaveBeenCalledWith("hdr_0123456789abcdef");
+    expect(server.client.drafts.discard).toHaveBeenCalledWith("hdr_0123456789abcdef", 1);
     expect(server.client.drafts.create).toHaveBeenCalledOnce();
   });
 
@@ -106,14 +107,15 @@ describe("HatchFlow (R.3–R.5c)", () => {
     expect(ids[0]).toBe(ids[1]);
   });
 
-  it("finishes an interrupted hatch with its original request after a reload (Codex P1)", async () => {
+  it("locks an interrupted hatch after a reload and finishes it with its stored revision and request (Codex P1)", async () => {
     const server = draftServer({ existing: true, hatchRequestId: "req_original_hatch" });
     render(<HatchFlow client={server.client} onHatched={vi.fn()} onCancel={() => undefined} />);
-    await screen.findByText(/Picked up your unfinished rabbit/);
-    fireEvent.change(screen.getByLabelText("What is your rabbit for?"), { target: { value: "Keep CI green" } });
-    for (let step = 0; step < 4; step += 1) fireEvent.click(screen.getByRole("button", { name: "Next" }));
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Hatch" })); await vi.runOnlyPendingTimersAsync(); });
-    expect(server.client.drafts.hatch).toHaveBeenCalledWith("hdr_0123456789abcdef", expect.objectContaining({ clientRequestId: "req_original_hatch" }));
+    const finish = await screen.findByRole("button", { name: "Finish hatching" });
+    expect((screen.getByLabelText("What is your rabbit for?") as HTMLTextAreaElement).closest("fieldset")!.disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Next" }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => { fireEvent.click(finish); await vi.runOnlyPendingTimersAsync(); });
+    expect(server.client.drafts.hatch).toHaveBeenCalledWith("hdr_0123456789abcdef", { baseRevision: 1, clientRequestId: "req_original_hatch" });
+    expect(server.updates).toEqual([]);
   });
 
   it("keeps Advanced collapsed by default", async () => {
