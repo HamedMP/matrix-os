@@ -9,6 +9,8 @@ import { SlackRouteSettingsRepository, type SlackMessagingV2Database } from "./r
 import { loadMessagingPayloadKeys, SlackReplayStore } from "./replay.js";
 import { createMessagingFeatureGate } from "../messaging-rabbit/feature-gate.js";
 import type { ServerFeatureFlags } from "../feature-flags/server-flags.js";
+import type { SlackProgressDatabase } from "./progress-routes.js";
+import type { SlackDecisionRelay } from "./interaction-routes.js";
 import { SlackAppIdSchema, type SlackApi, type SlackAppConfig, type SlackAuthorityDependencies } from "./types.js";
 
 export function loadSlackAppConfig(env: Record<string, string | undefined>): SlackAppConfig | null {
@@ -28,6 +30,7 @@ export async function createSlackApp(options: SlackAuthorityDependencies & {
   db: Kysely<SlackDatabase>; config: SlackAppConfig; api?: SlackApi; fetchImpl?: typeof fetch; now?: () => Date; startCleanup?: boolean; linkTransaction?: SlackLinkTransaction;
   /** Spec 2795: env (MATRIX_FLAGS, MESSAGING_PAYLOAD_KEY) and PostHog flags for messaging v2. */
   env?: Readonly<Record<string, string | undefined>>; featureFlags?: ServerFeatureFlags;
+  relayDecision?: SlackDecisionRelay;
 }) {
   await bootstrapSlackDatabase(options.db);
   const repository = new SlackRepository(options.db, { now: options.now, linkTransaction: options.linkTransaction });
@@ -36,7 +39,8 @@ export async function createSlackApp(options: SlackAuthorityDependencies & {
   const routeSettings = new SlackRouteSettingsRepository(v2db, { now: options.now });
   const replay = new SlackReplayStore(v2db, loadMessagingPayloadKeys(options.env ?? {}, options.config.tokenEncryptionKey), { now: options.now });
   const gate = createMessagingFeatureGate({ env: options.env ?? {}, flags: options.featureFlags });
-  const routes = createSlackAppRoutes({ ...options, repository, api, messaging: { gate, routeSettings, replay } });
+  const routes = createSlackAppRoutes({ ...options, repository, api, messaging: { gate, routeSettings, replay,
+    db: options.db as unknown as Kysely<SlackProgressDatabase>, ...(options.relayDecision ? { relayDecision: options.relayDecision } : {}) } });
   let closed = false;
   let sweeping: Promise<void> | undefined;
   const cleanup = () => {

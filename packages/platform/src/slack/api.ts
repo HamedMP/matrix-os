@@ -77,8 +77,19 @@ export function createSlackApi(options: { clientId: string; clientSecret: string
         // A user id is a valid target: Slack posts it to the app's private DM with that person.
         channel: SlackChannelIdSchema.or(SlackUserIdSchema).parse(input.channelId), text: escapeSlackText(text), mrkdwn: false, parse: "none", link_names: false,
         unfurl_links: false, unfurl_media: false, ...(input.threadTs ? { thread_ts: SlackTimestampSchema.parse(input.threadTs) } : {}),
+        ...(input.blocks ? { blocks: JSON.stringify(input.blocks) } : {}),
       }, input.token, input.signal));
       return { ts: result.ts };
+    },
+    async updateMessage(input) {
+      await call("chat.update", { channel: SlackChannelIdSchema.parse(input.channelId), ts: SlackTimestampSchema.parse(input.ts),
+        text: escapeSlackText(z.string().min(1).max(35_000).parse(input.text)), parse: "none", link_names: false,
+        ...(input.blocks ? { blocks: JSON.stringify(input.blocks) } : {}) }, input.token, input.signal);
+    },
+    async postEphemeral(input) {
+      await call("chat.postEphemeral", { channel: SlackChannelIdSchema.parse(input.channelId), user: SlackUserIdSchema.parse(input.userId),
+        text: escapeSlackText(z.string().min(1).max(3_000).parse(input.text)), parse: "none",
+        ...(input.threadTs ? { thread_ts: SlackTimestampSchema.parse(input.threadTs) } : {}) }, input.token, input.signal);
     },
     replies: (input) => messagePage("conversations.replies", input),
     history: (input) => messagePage("conversations.history", input),
