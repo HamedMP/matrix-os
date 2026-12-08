@@ -36,11 +36,16 @@ export class BrainSearchService {
     const sourceId = await this.options.index.sourceId();
     const like = `%${escapeLike(q)}%`;
     const query = sql`websearch_to_tsquery('english', ${q})`;
-    const matches = sql<boolean>`(search @@ ${query} OR title ILIKE ${like} ESCAPE '\\')`;
+    // A note longer than the preview is also indexed as bounded, overlapping passages. The note's own
+    // vector stops counting word positions part-way through a long note, so a phrase is matched
+    // within a passage; short notes have no passages and match on their own vector as before.
+    const matches = sql<boolean>`(search @@ ${query} OR title ILIKE ${like} ESCAPE '\\'
+      OR id IN (SELECT p.item_id FROM brain_item_passages p WHERE p.search @@ ${query}))`;
     const headlineOptions = `StartSel=${HL_START},StopSel=${HL_END},MaxWords=30,MinWords=12,MaxFragments=1,HighlightAll=false`;
-    // Ranking picks the page first; only those rows have their text read. The headline comes from a
-    // bounded window that starts just before the first query word in the note (found by its stem at
-    // a word start), so a match anywhere in a 1 MiB note is shown without scanning it for highlights.
+    // Ranking picks the page first; only those rows have their text read. The headline of a long
+    // note is built from its best matching passage. Otherwise it comes from a bounded window that
+    // starts just before the first query word in the note (found by its stem at a word start), so a
+    // match anywhere in a note is shown without scanning the whole note for highlights.
     const hits = sql<HitRow>`
       WITH hits AS (
         SELECT id, ts_rank(search, ${query}) + CASE WHEN title ILIKE ${like} ESCAPE '\\' THEN 1 ELSE 0 END AS rank
@@ -51,16 +56,23 @@ export class BrainSearchService {
       )
       SELECT i.id, i.kind, i.title, i.path, i.occurred_at,
         ts_headline('english',
-          substr(doc.content, greatest(1, coalesce(first.pos, 1) - ${HEADLINE_LEAD_CHARS}), ${HEADLINE_WINDOW_CHARS}),
+          coalesce(passage.content, substr(doc.content, greatest(1, coalesce(first.pos, 1) - ${HEADLINE_LEAD_CHARS}), ${HEADLINE_WINDOW_CHARS})),
           ${query}, ${headlineOptions}) AS headline
       FROM hits
       JOIN brain_items i ON i.id = hits.id
+      LEFT JOIN LATERAL (
+        SELECT p.content FROM brain_item_passages p
+        WHERE p.item_id = i.id AND p.search @@ ${query}
+        ORDER BY ts_rank(p.search, ${query}) DESC, p.seq
+        LIMIT 1
+      ) passage ON true
       CROSS JOIN LATERAL (SELECT coalesce(i.search_text, i.body) AS content, lower(coalesce(i.search_text, i.body)) AS folded) doc
       LEFT JOIN LATERAL (
         SELECT min(strpos(doc.folded, word.found)) AS pos
         FROM (
           SELECT (regexp_match(doc.folded, '\\m' || regexp_replace(lexeme, '([^[:alnum:]])', '\\\\\\1', 'g') || '\\w*'))[1] AS found
           FROM (SELECT unnest(tsvector_to_array(to_tsvector('english', ${q}))) AS lexeme LIMIT ${HEADLINE_MAX_WORDS}) lexemes
+          WHERE passage.content IS NULL
         ) word
         WHERE word.found IS NOT NULL AND word.found <> ''
       ) first ON true

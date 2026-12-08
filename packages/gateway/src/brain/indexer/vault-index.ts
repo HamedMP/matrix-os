@@ -11,6 +11,41 @@ const ADMISSION_LOCK_SEED = 278_500_702;
 /** Within this many notes of the cap, every new note counts the table before it is admitted. */
 const ADMISSION_COUNT_HEADROOM = 1_000;
 
+/**
+ * A note longer than the preview is also indexed in pieces of this many characters, each starting
+ * this far back inside the one before it. A piece is small enough that Postgres keeps every word
+ * position in its search vector, and the overlap keeps a phrase that crosses a cut in one piece.
+ */
+export const BRAIN_PASSAGE_CHARS = 4_096;
+export const BRAIN_PASSAGE_OVERLAP_CHARS = 512;
+const PASSAGE_INSERT_CHUNK = 50;
+const WHITESPACE = /\s/;
+
+/** Cuts text into bounded, overlapping passages. Cuts fall on whitespace where there is some nearby, and never inside a surrogate pair. */
+export function splitPassages(text: string): Array<{ start: number; text: string }> {
+  const slack = BRAIN_PASSAGE_OVERLAP_CHARS / 2;
+  const passages: Array<{ start: number; text: string }> = [];
+  let start = 0;
+  while (start < text.length) {
+    let end = Math.min(text.length, start + BRAIN_PASSAGE_CHARS);
+    if (end < text.length) {
+      let cut = end;
+      while (cut > end - slack && !WHITESPACE.test(text[cut - 1]!)) cut -= 1;
+      if (cut > end - slack) end = cut;
+      else if ((text.charCodeAt(end - 1) & 0xfc00) === 0xd800) end -= 1;
+    }
+    passages.push({ start, text: text.slice(start, end) });
+    if (end >= text.length) break;
+    let next = end - BRAIN_PASSAGE_OVERLAP_CHARS;
+    let wordStart = next;
+    while (wordStart < next + slack && !WHITESPACE.test(text[wordStart - 1]!)) wordStart += 1;
+    if (wordStart < next + slack) next = wordStart;
+    else if ((text.charCodeAt(next) & 0xfc00) === 0xdc00) next += 1;
+    start = Math.max(next, start + 1);
+  }
+  return passages;
+}
+
 export type IndexNoteResult = "indexed" | "unchanged" | "over_limit" | "fenced";
 /**
  * Asked as the last step before an index write commits: false rolls the write back. Indexing passes
@@ -86,13 +121,15 @@ export class VaultIndex {
     const sourceId = await this.sourceId();
     const parsed = parseNote(path, content);
     const body = truncateUtf8(content, BRAIN_INDEX_BODY_MAX_BYTES);
+    // Passages cover the whole note whatever the search vector below ends up holding.
+    const passages = body.length < content.length ? splitPassages(content).map((passage) => passage.text) : [];
     // Search covers the whole note (up to the 1 MiB note cap). A note whose distinct words overflow
     // one Postgres search vector is retried with half the text, down to the 64 KiB preview.
     let budget = BRAIN_NOTE_MAX_BYTES;
     for (;;) {
       const searchText = body.length < content.length && budget > BRAIN_INDEX_BODY_MAX_BYTES ? truncateUtf8(content, budget) : null;
       try {
-        const attempt = () => this.writeNote(sourceId, path, parsed, body, searchText, contentHash, occurredAt, admit, fence);
+        const attempt = () => this.writeNote(sourceId, path, parsed, body, searchText, passages, contentHash, occurredAt, admit, fence);
         return await (admit ? this.admitInTurn(sourceId, path, attempt) : attempt());
       } catch (error: unknown) {
         // A failed write may have left the remembered count ahead of the table: read it again.
@@ -120,7 +157,7 @@ export class VaultIndex {
 
   private writeNote(
     sourceId: string, path: string, parsed: ReturnType<typeof parseNote>, body: string, searchText: string | null,
-    contentHash: string, occurredAt: Date, admit: boolean, fence?: IndexWriteFence,
+    passages: readonly string[], contentHash: string, occurredAt: Date, admit: boolean, fence?: IndexWriteFence,
   ): Promise<IndexNoteResult> {
     return this.db.transaction().execute(async (trx) => {
       let admitted = false;
@@ -164,6 +201,12 @@ export class VaultIndex {
           .onConflict((oc) => oc.doNothing())
           .execute();
       }
+      await trx.deleteFrom("brain_item_passages").where("item_id", "=", row.id).execute();
+      for (let i = 0; i < passages.length; i += PASSAGE_INSERT_CHUNK) {
+        await trx.insertInto("brain_item_passages")
+          .values(passages.slice(i, i + PASSAGE_INSERT_CHUNK).map((content, offset) => ({ item_id: row.id, seq: i + offset, content })))
+          .execute();
+      }
       // Last step before the commit: nothing is published once learning was switched off.
       if (fence && !(await fence())) throw new IndexWriteFenced();
       if (admitted && this.knownCount !== null) this.knownCount += 1;
@@ -178,7 +221,10 @@ export class VaultIndex {
       const row = await trx.updateTable("brain_items").set({ deleted_at: sql`now()` })
         .where("source_id", "=", sourceId).where("external_id", "=", path).where("deleted_at", "is", null)
         .returning("id").executeTakeFirst();
-      if (row) await trx.deleteFrom("brain_links").where("from_item_id", "=", row.id).execute();
+      if (row) {
+        await trx.deleteFrom("brain_links").where("from_item_id", "=", row.id).execute();
+        await trx.deleteFrom("brain_item_passages").where("item_id", "=", row.id).execute();
+      }
       if (row && fence && !(await fence())) throw new IndexWriteFenced();
       return Boolean(row);
     }).catch((error: unknown) => {
@@ -201,7 +247,11 @@ export class VaultIndex {
         const rows = await trx.updateTable("brain_items").set({ deleted_at: sql`now()` })
           .where("source_id", "=", sourceId).where("external_id", "in", batch).where("deleted_at", "is", null)
           .returning("id").execute();
-        if (rows.length > 0) await trx.deleteFrom("brain_links").where("from_item_id", "in", rows.map((row) => row.id)).execute();
+        if (rows.length > 0) {
+          const ids = rows.map((row) => row.id);
+          await trx.deleteFrom("brain_links").where("from_item_id", "in", ids).execute();
+          await trx.deleteFrom("brain_item_passages").where("item_id", "in", ids).execute();
+        }
         return rows.length;
       });
     }
