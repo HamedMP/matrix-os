@@ -53,7 +53,8 @@ function installOfficeHome(flag: boolean | null | "absent", fake: Partial<FakeOf
     async list({ view }: { view: string }) {
       const items = view === "pinned" ? state.rows.filter((r) => r.pinnedAt) : state.rows;
       const pinned = state.rows.filter((r) => r.pinnedAt).length;
-      return { items, nextCursor: null, counts: { pinned, shared: null, org: null, trash: null, ...state.counts }, asOf: new Date().toISOString() };
+      // Bridge replies are serialized snapshots; later writes cannot mutate a list already returned.
+      return { items: items.map((item) => ({ ...item })), nextCursor: null, counts: { pinned, shared: null, org: null, trash: null, ...state.counts }, asOf: new Date().toISOString() };
     },
     async touch({ path }: { path: string }) {
       state.touches.push(path);
