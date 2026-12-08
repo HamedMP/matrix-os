@@ -4,7 +4,9 @@ import { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MobileActionResultSchema, PushApprovalPayloadSchema } from "../../../packages/contracts/src/mobile.js";
+import { createPushTokenStore } from "../../../packages/gateway/src/notifications/push-tokens.js";
 import { bootstrapNotificationDatabase, type NotificationDatabase } from "../../../packages/gateway/src/notifications/schema.js";
+import type { MobileDatabase } from "../../../packages/gateway/src/mobile/schema.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import type { ApprovalDecideInput, ApprovalDecisionPort } from "../../../packages/gateway/src/mobile/approval-port.js";
 import { computeDeviceProof, sha256Hex } from "../../../packages/gateway/src/mobile/device-proof.js";
@@ -182,6 +184,50 @@ describe("POST /api/mobile/actions (spec 2794 §6)", () => {
     expect((await act(token, "approve", { issuedAt: clock - 6 * 60_000 })).status).toBe(401);
     expect((await act("B".repeat(43), "approve")).status).toBe(401);
     expect(fake.applies).toEqual([]);
+  });
+
+  const outstandingTokens = async () => (await (db as unknown as Kysely<MobileDatabase>).selectFrom("mobile_action_tokens").select("token_hash").where("consumed_at", "is", null).execute()).length;
+
+  it("refuses a removed push device with the generic 401 and drops its outstanding tokens (Codex P0-2)", async () => {
+    await setup();
+    await registerDevice();
+    const token = (await pushToken()).mobileAction!.actionToken;
+    const second = (await pushToken()).mobileAction!.actionToken;
+    const decide = vi.spyOn(fake.port, "decide");
+    // Sign-out on the phone: the notifications module removes the delivery registration.
+    await createPushTokenStore(db).unregister({ identity: PUSH_TOKEN, ownerId: "owner_a" });
+    const refused = await act(token, "approve");
+    expect(refused.status).toBe(401);
+    expect(await refused.json()).toEqual({ error: "unauthorized" });
+    expect(decide).not.toHaveBeenCalled();
+    // The refusal invalidates every notification still outstanding on that device.
+    expect(await outstandingTokens()).toBe(0);
+    // The same push token registering again does not bring the old notifications back.
+    await db.insertInto("notification_push_tokens").values({ token: PUSH_TOKEN, owner_id: "owner_a", platform: "ios", created_at: new Date(), last_seen_at: new Date() }).execute();
+    expect((await act(second, "deny")).status).toBe(401);
+    expect(decide).not.toHaveBeenCalled();
+    expect(fake.applies).toEqual([]);
+  });
+
+  it("does not count another owner's registration of the same push token (Codex P0-2)", async () => {
+    await setup();
+    await registerDevice();
+    const token = (await pushToken()).mobileAction!.actionToken;
+    const decide = vi.spyOn(fake.port, "decide");
+    await db.updateTable("notification_push_tokens").set({ owner_id: "owner_b" }).where("token", "=", PUSH_TOKEN).execute();
+    const refused = await act(token, "approve");
+    expect(refused.status).toBe(401);
+    expect(await refused.json()).toEqual({ error: "unauthorized" });
+    expect(decide).not.toHaveBeenCalled();
+  });
+
+  it("keeps a registered device's tokens when a request fails its proof", async () => {
+    await setup();
+    await registerDevice();
+    const token = (await pushToken()).mobileAction!.actionToken;
+    expect((await act(token, "approve", { proof: "A".repeat(43) })).status).toBe(401);
+    expect(await outstandingTokens()).toBe(1);
+    expect(await (await act(token, "approve")).json()).toEqual({ result: "applied" });
   });
 
   it("answers 503 unavailable with the flag off or without the WS-4 port, never 404", async () => {
