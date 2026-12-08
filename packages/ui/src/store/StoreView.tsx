@@ -19,6 +19,8 @@ import { useStoreSearch, type StoreSearchFilters } from "./use-store-search.js";
 import { StoreAppRow, StoreShowMore } from "./StoreParts.js";
 import { useMorePages } from "./use-more-pages.js";
 import { StoreListingDetail } from "./StoreListingDetail.js";
+import { StoreToolbarFilters } from "./StoreToolbarFilters.js";
+import { storeConnectedServices } from "./toolbar-services.js";
 import { useBackgroundInstalls } from "./use-background-installs.js";
 import { createStoreClient, type StoreClient, type StorePort } from "./store-port.js";
 import { useDelayedTrue, useStoreLoad, type Loadable, type StoreInventory } from "./use-store-data.js";
@@ -28,7 +30,7 @@ type Route =
   | { kind: "discover" }
   | { kind: "category"; category: StoreCategoryId | null }
   | { kind: "section"; section: StoreHomeSectionKey }
-  | { kind: "search"; q: string }
+  | { kind: "search"; q: string; worksWith?: string[] }
   | { kind: "my-apps" }
   | { kind: "publishing" }
   | { kind: "org"; orgId: string }
@@ -131,11 +133,11 @@ function ListingPage({ client, id, inventory, iconUrl, actions }: {
   ));
 }
 
-function SearchRoute({ client, q, refresh, inventory, iconUrl, onBuild, actions }: {
-  client: StoreClient; q: string; refresh: number; inventory: StoreInventory | undefined; iconUrl(l: StoreListingView): string; onBuild(prompt: string): void;
+function SearchRoute({ client, q, initialWorksWith, refresh, inventory, iconUrl, onBuild, actions }: {
+  client: StoreClient; q: string; initialWorksWith?: readonly string[]; refresh: number; inventory: StoreInventory | undefined; iconUrl(l: StoreListingView): string; onBuild(prompt: string): void;
   actions: { onSelect(l: StoreListingView): void; onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void };
 }) {
-  const [filters, setFilters] = useState<StoreSearchFilters>({ category: null, worksWith: [], readyFirst: false });
+  const [filters, setFilters] = useState<StoreSearchFilters>(() => ({ category: null, worksWith: [...(initialWorksWith ?? [])], readyFirst: false }));
   const [state, retry] = useStoreSearch(client, q, filters, refresh);
   const match = state.status === "ready" ? state.page.match : "all";
   const fetchMore = useCallback((cursor: string, signal: AbortSignal) => client.search({
@@ -166,7 +168,7 @@ function RouteBody({ route, setRoute, client, port, home, retryHome, inventory, 
       // An install that finishes while My apps is open shows up (reloaded in place, Undo kept).
       return <MyApps refresh={listingRevision} client={client} port={port} inventory={inventory} onBrowse={() => setRoute({ kind: "discover" })} onChanged={retryHome} />;
     case "search":
-      return <SearchRoute client={client} q={route.q} refresh={listingRevision} inventory={inventory} iconUrl={iconUrl} onBuild={prompt => port.buildWithMatrix(prompt)} actions={actions} />;
+      return <SearchRoute key={route.worksWith?.join(",") ?? ""} client={client} q={route.q} initialWorksWith={route.worksWith} refresh={listingRevision} inventory={inventory} iconUrl={iconUrl} onBuild={prompt => port.buildWithMatrix(prompt)} actions={actions} />;
     case "category":
       return <CategoryPage client={client} category={route.category} refresh={listingRevision} iconUrl={iconUrl} actions={actions} />;
     case "listing":
@@ -216,9 +218,12 @@ export function StoreView({ port, initialView = "discover", initialListingId }: 
   }, [initialView]);
   const submitSearch = (value: string) => {
     const q = value.trim().slice(0, 100);
-    setRoute(q ? { kind: "search", q } : { kind: "discover" });
+    // Typing keeps a Works with filter the toolbar chip set; clearing the field returns to Discover.
+    setRoute(current => q ? { kind: "search", q, ...(current.kind === "search" && current.worksWith ? { worksWith: current.worksWith } : {}) } : { kind: "discover" });
   };
   const inventoryValue = inventory.status === "ready" ? inventory.value : inventory.status === "error" ? null : undefined;
+  const connectedServices = useMemo(() => storeConnectedServices(home.status === "ready" ? home.value : null, inventoryValue), [home, inventoryValue]);
+  const org = orgs.status === "ready" ? orgs.value[0] ?? null : null;
   const iconUrl = (listing: StoreListingView) => port.iconUrl(listing.icon);
   const select = (listing: StoreListingView) => setRoute(current => ({ kind: "listing", id: listing.id, from: current.kind === "listing" ? current.from : current }));
   const actions = {
@@ -256,6 +261,12 @@ export function StoreView({ port, initialView = "discover", initialListingId }: 
             onChange={event => { setQuery(event.target.value); if (route.kind === "search" || event.target.value.trim()) submitSearch(event.target.value); }} />
           <kbd aria-hidden="true">/</kbd>
         </form>
+        {route.kind === "discover" ? (
+          <StoreToolbarFilters services={connectedServices} org={org}
+            onCategory={category => setRoute({ kind: "category", category })}
+            onWorksWith={service => { setQuery(service.name); setRoute({ kind: "search", q: service.name, worksWith: [service.id] }); }}
+            onOrg={() => { if (org) setRoute({ kind: "org", orgId: org.id }); }} />
+        ) : null}
         <span className="mxst-muted mxst-toolbar__note">Apps run on your Matrix computer</span>
       </div>
       <main className="mxst-body">
