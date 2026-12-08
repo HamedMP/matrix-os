@@ -134,8 +134,11 @@ export function createBrainRoutes(options: BrainRouteOptions): Hono {
   });
 
   app.put("/notes", bodyLimit({ maxSize: NOTE_PUT_LIMIT, onError: tooLarge }), async (c) => {
-    const input = BrainWriteNoteRequestSchema.parse(await c.req.json());
-    return c.json(await runtime().vault.write(input));
+    const body: unknown = await c.req.json();
+    // The wire limit leaves room for escaping, so an oversized note is refused here, as too large.
+    const content = typeof body === "object" && body !== null ? (body as { content?: unknown }).content : undefined;
+    if (typeof content === "string" && Buffer.byteLength(content) > BRAIN_NOTE_MAX_BYTES) throw new BrainError("too_large");
+    return c.json(await runtime().vault.write(BrainWriteNoteRequestSchema.parse(body)));
   });
 
   app.delete("/notes", bodyLimit({ maxSize: DELETE_LIMIT, onError: tooLarge }), async (c) => {

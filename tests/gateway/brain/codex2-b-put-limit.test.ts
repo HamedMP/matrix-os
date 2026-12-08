@@ -24,7 +24,7 @@ describe("Codex round 2: every supported note fits the save request (P2)", () =>
 
   it("still refuses a note one byte over the 1 MiB content limit", async () => {
     const res = await put("Inbox/Big.md", "a".repeat(BRAIN_NOTE_MAX_BYTES + 1));
-    expect(res.status).toBeGreaterThanOrEqual(400);
+    expect(res.status).toBe(413);
     await expect(readFile(join(h.home, "brain/Inbox/Big.md"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
   });
 });
