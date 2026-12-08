@@ -1,0 +1,96 @@
+import { useCallback, useEffect, useMemo } from "react";
+import { toast } from "sonner";
+import { FilesListPageSchema, type MatrixComputer } from "@matrix-os/contracts";
+import {
+  FilesExplorer,
+  FilesProviderError,
+  filesErrorForStatus,
+  type FilesComputer,
+  type FilesProvider,
+} from "@matrix-os/ui/files-explorer";
+import { AppError } from "../../../../shared/app-error";
+import type { ApiClient } from "../../lib/api";
+import { useConnection } from "../../stores/connection";
+import { useRuntimeComputers } from "../../stores/runtime-computers";
+import { openExactFileInDesktopEditor } from "../editor/desktop-editor-store";
+import { openFileWithDefaultApp, openWithFailureMessage } from "./office-open-with";
+
+const MAX_COMPUTERS = 32;
+
+function nativeFilesProvider(api: ApiClient): FilesProvider {
+  return {
+    async list(path, options = {}) {
+      const query = new URLSearchParams({ path, limit: String(options.limit ?? 500) });
+      if (options.cursor) query.set("cursor", options.cursor);
+      try {
+        return FilesListPageSchema.parse(await api.get<unknown>(`/api/files/list?${query}`, { signal: options.signal }));
+      } catch (error: unknown) {
+        if (options.signal?.aborted) throw error;
+        if (error instanceof AppError && typeof error.httpStatus === "number") throw new FilesProviderError(filesErrorForStatus(error.httpStatus));
+        if (error instanceof AppError) throw new FilesProviderError("offline");
+        throw error;
+      }
+    },
+  };
+}
+
+function computerId(computer: MatrixComputer): string {
+  return `computer:${computer.runtimeSlot}`;
+}
+
+/**
+ * Electron Desktop mount of the shared WS-9 `FilesExplorer` (spec 2787 F-1, F-2):
+ * every Matrix computer the owner can switch to is listed, and each one is read
+ * through a client bound to its own runtime slot, so browsing another computer
+ * never switches the app's active computer.
+ */
+// swarm-stub: useStudioComputers() + clientFor(computerId) from WS-3; `This Mac` (local provider) lands in B2.
+export function Ws9NativeFiles() {
+  const api = useConnection((state) => state.api);
+  const activeSlot = useConnection((state) => state.runtimeSlot);
+  const runtimeComputers = useRuntimeComputers((state) => state.computers);
+  const refresh = useRuntimeComputers((state) => state.refresh);
+  useEffect(() => { void refresh(); }, [refresh]);
+
+  const computers = useMemo<FilesComputer[]>(() => {
+    if (!api) return [];
+    const listed = runtimeComputers.length > 0
+      ? runtimeComputers.slice(0, MAX_COMPUTERS)
+      : null;
+    if (!listed) {
+      return [{ id: `computer:${activeSlot}`, name: "Main computer", kind: "cloud", status: "online", provider: nativeFilesProvider(api.forRuntime(activeSlot)) }];
+    }
+    return listed.map((computer) => ({
+      id: computerId(computer),
+      name: computer.label,
+      kind: "cloud" as const,
+      status: computer.availability === "available" ? "online" as const : computer.availability === "starting" ? "connecting" as const : "offline" as const,
+      provider: nativeFilesProvider(api.forRuntime(computer.runtimeSlot)),
+    }));
+  }, [activeSlot, api, runtimeComputers]);
+
+  const openFile = useCallback((computer: FilesComputer, path: string) => {
+    const connection = useConnection.getState();
+    if (!connection.api) return;
+    const slot = computer.id.slice("computer:".length);
+    if (slot !== connection.runtimeSlot) {
+      // Other computers' files open in that computer's apps once Studio tabs are per computer (WS-3).
+      toast("Switch to this computer to open its files.");
+      return;
+    }
+    const generation = connection.authGeneration;
+    const isCurrent = () => useConnection.getState().runtimeSlot === slot && useConnection.getState().authGeneration === generation;
+    void openFileWithDefaultApp(path, { api: connection.api.forRuntime(slot), isCurrent }).then((result) => {
+      if (result.status === "opened") return;
+      if (result.status === "failed") toast.error(openWithFailureMessage(result.app, path));
+      else if (!openExactFileInDesktopEditor(path)) toast.error("The file could not be opened in the editor.");
+    });
+  }, []);
+
+  const initial = computers.find((computer) => computer.id === `computer:${activeSlot}`);
+  return (
+    <div className="h-full w-full" data-ws9-files>
+      <FilesExplorer computers={computers} initialLocation={initial ? { computerId: initial.id, path: "" } : undefined} onOpenFile={openFile} />
+    </div>
+  );
+}

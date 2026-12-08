@@ -1,12 +1,28 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
 import {
+  access,
   lstat,
   mkdir as mkdirAsync,
+  readFile as readFileAsync,
   realpath,
+  stat as statAsync,
   writeFile as writeFileAsync,
 } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative } from "node:path";
-import { PROJECT_SKILL_FILE_MAX_BYTES, ProjectAgentConfigFileSchema, ProjectIdSchema } from "@matrix-os/contracts";
+import {
+  FILES_JSON_MUTATION_BODY_LIMIT,
+  FILES_TOUCH_BODY_LIMIT,
+  FilesCopyRequestSchema,
+  FilesDuplicateRequestSchema,
+  FilesListQuerySchema,
+  FilesMkdirRequestSchema,
+  FilesRenameRequestSchema,
+  FilesTouchRequestSchema,
+  PROJECT_SKILL_FILE_MAX_BYTES,
+  ProjectAgentConfigFileSchema,
+  ProjectIdSchema,
+  decodeFilesListCursor,
+  encodeFilesListCursor,
+} from "@matrix-os/contracts";
 import { z } from "zod/v4";
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -70,7 +86,11 @@ export interface FileRouteDeps {
 
 export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
   const { homePath } = deps;
-  const fileBodyLimit = bodyLimit({ maxSize: 10 * 1024 * 1024 });
+  const tooLarge = (c: Context) => c.json({ error: "Request body too large" }, 413);
+  // `PUT /files/*` writes file content and keeps the 10 MiB limit; JSON mutations are small.
+  const fileBodyLimit = bodyLimit({ maxSize: 10 * 1024 * 1024, onError: tooLarge });
+  const jsonMutationLimit = bodyLimit({ maxSize: FILES_JSON_MUTATION_BODY_LIMIT, onError: tooLarge });
+  const touchBodyLimit = bodyLimit({ maxSize: FILES_TOUCH_BODY_LIMIT + 8 * 1024, onError: tooLarge });
 
   // Hold the owner/home boundary before path resolution, admission, blob preflight or writes.
   // Project admission remains inside this lock. Reads and unrelated routes never acquire it.
@@ -172,12 +192,26 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
   });
 
   app.get("/api/files/list", async (c) => {
-    const pathParam = c.req.query("path") ?? "";
+    const query = FilesListQuerySchema.safeParse({
+      path: c.req.query("path") ?? "",
+      ...(c.req.query("cursor") !== undefined ? { cursor: c.req.query("cursor") } : {}),
+      ...(c.req.query("limit") !== undefined ? { limit: c.req.query("limit") } : {}),
+    });
+    if (!query.success) return c.json({ error: "Invalid list request" }, 400);
+    const { path: pathParam, cursor, limit } = query.data;
+    const offset = cursor === undefined ? 0 : decodeFilesListCursor(cursor, pathParam);
+    if (offset === null) return c.json({ error: "Invalid cursor" }, 400);
     const result = await listDirectory(homePath, pathParam);
     if (!result) {
       return c.json({ error: "Invalid path" }, 400);
     }
-    return c.json({ path: pathParam, entries: result });
+    // Unpaged requests keep the original shape for clients that predate paging.
+    if (cursor === undefined && limit === undefined) return c.json({ path: pathParam, entries: result });
+    const pageSize = limit ?? 500;
+    const ordered = [...result].sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
+    const entries = ordered.slice(offset, offset + pageSize);
+    const next = offset + entries.length;
+    return c.json({ path: pathParam, entries, nextCursor: next < ordered.length ? encodeFilesListCursor(pathParam, next) : null });
   });
 
   app.get("/api/files/stat", async (c) => {
@@ -208,50 +242,56 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
   });
   app.route("/api/files", createFileBlobRoutes({ homePath, withProjectFileAdmission }));
 
-  app.post("/api/files/mkdir", fileBodyLimit, async (c) => {
-    const body = await parseJson<{ path: string }>(c);
-    if (!body?.path) return c.json({ error: "path required" }, 400);
+  app.post("/api/files/mkdir", jsonMutationLimit, async (c) => {
+    const parsed = FilesMkdirRequestSchema.safeParse(await parseJson(c));
+    if (!parsed.success) return c.json({ error: "Invalid path" }, 400);
+    const body = parsed.data;
     return withProjectFileAdmission(c, [body.path], async () => {
       const result = await fileMkdir(homePath, body.path);
       return c.json(result, result.ok ? 200 : 400);
     });
   });
 
-  app.post("/api/files/touch", fileBodyLimit, async (c) => {
-    const body = await parseJson<{ path: string; content?: string; projectId?: unknown; projectFile?: unknown }>(c);
-    if (!body?.path) return c.json({ error: "path required" }, 400);
-    if ("projectId" in body || "projectFile" in body) {
-      const scoped = ProjectConfigTouchSchema.safeParse(body);
+  app.post("/api/files/touch", touchBodyLimit, async (c) => {
+    const raw = await parseJson<unknown>(c);
+    if (typeof raw === "object" && raw !== null && ("projectId" in raw || "projectFile" in raw)) {
+      const scoped = ProjectConfigTouchSchema.safeParse(raw);
       if (!scoped.success) return c.json({ error: "Invalid project file" }, 400);
       return withProjectFileAdmission(c, [scoped.data.path], () => touchProjectConfig(c, scoped.data));
     }
+    const parsed = FilesTouchRequestSchema.safeParse(raw);
+    if (!parsed.success) return c.json({ error: "Invalid path" }, 400);
+    const body = parsed.data;
     return withProjectFileAdmission(c, [body.path], async () => {
       const result = await fileTouch(homePath, body.path, body.content);
       return c.json(result, { status: toStatusCode(result.ok ? 200 : (result.status ?? 400)) });
     });
   });
 
-  app.post("/api/files/duplicate", fileBodyLimit, async (c) => {
-    const body = await parseJson<{ path: string }>(c);
-    if (!body?.path) return c.json({ error: "path required" }, 400);
+  app.post("/api/files/duplicate", jsonMutationLimit, async (c) => {
+    const parsed = FilesDuplicateRequestSchema.safeParse(await parseJson(c));
+    if (!parsed.success) return c.json({ error: "Invalid path" }, 400);
+    const body = parsed.data;
     return withProjectFileAdmission(c, [body.path], async () => {
       const result = await fileDuplicate(homePath, body.path);
       return c.json(result, { status: toStatusCode(result.ok ? 200 : (result.status ?? 400)) });
     });
   });
 
-  app.post("/api/files/rename", fileBodyLimit, async (c) => {
-    const body = await parseJson<{ from: string; to: string }>(c);
-    if (!body?.from || !body?.to) return c.json({ error: "from and to required" }, 400);
+  app.post("/api/files/rename", jsonMutationLimit, async (c) => {
+    const parsed = FilesRenameRequestSchema.safeParse(await parseJson(c));
+    if (!parsed.success) return c.json({ error: "from and to required" }, 400);
+    const body = parsed.data;
     return withProjectFileAdmission(c, [body.from, body.to], async () => {
       const result = await fileRename(homePath, body.from, body.to);
       return c.json(result, { status: toStatusCode(result.ok ? 200 : (result.status ?? 400)) });
     });
   });
 
-  app.post("/api/files/copy", fileBodyLimit, async (c) => {
-    const body = await parseJson<{ from: string; to: string }>(c);
-    if (!body?.from || !body?.to) return c.json({ error: "from and to required" }, 400);
+  app.post("/api/files/copy", jsonMutationLimit, async (c) => {
+    const parsed = FilesCopyRequestSchema.safeParse(await parseJson(c));
+    if (!parsed.success) return c.json({ error: "from and to required" }, 400);
+    const body = parsed.data;
     return withProjectFileAdmission(c, [body.from, body.to], async () => {
       const result = await fileCopy(homePath, body.from, body.to);
       return c.json(result, { status: toStatusCode(result.ok ? 200 : (result.status ?? 400)) });
@@ -267,7 +307,7 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
     }
   };
 
-  app.post("/api/files/delete", fileBodyLimit, async (c) => {
+  app.post("/api/files/delete", jsonMutationLimit, async (c) => {
     const body = TrashMoveSchema.safeParse(await parseJson(c));
     if (!body.success) return c.json({ error: "Invalid path" }, 400);
     const { path, withUndo } = body.data;
@@ -279,7 +319,7 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
 
   app.get("/api/files/trash", (c) => readTrash(c, (result) => c.json(result)));
 
-  app.post("/api/files/trash/restore", fileBodyLimit, async (c) => {
+  app.post("/api/files/trash/restore", jsonMutationLimit, async (c) => {
     const body = TrashRestoreSchema.safeParse(await parseJson(c));
     if (!body.success) return c.json({ error: "Invalid trash path" }, 400);
     const trashPath = body.data.trashPath.replace(/^\/+/, "");
@@ -293,7 +333,7 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
     });
   });
 
-  app.post("/api/files/trash/empty", fileBodyLimit, (c) => readTrash(c, (result) =>
+  app.post("/api/files/trash/empty", jsonMutationLimit, (c) => readTrash(c, (result) =>
     withProjectFileAdmission(c, result.entries.map((entry) => entry.originalPath), async () => {
       const emptied = await trashEmpty(homePath);
       return c.json(emptied, { status: emptied.ok ? 200 : 503 });
@@ -306,34 +346,36 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
     return c.json({ root: result.root, projects: result.projects });
   });
 
-  app.on("HEAD", "/files/*", (c) => {
+  app.on("HEAD", "/files/*", async (c) => {
     const filePath = c.req.path.replace("/files/", "");
-    const fullPath = resolveServedFilePath(homePath, filePath);
+    const fullPath = await resolveServedFilePath(homePath, filePath);
     if (!fullPath) return c.text("Forbidden", 403);
-    if (!existsSync(fullPath)) {
+    const info = await statIfExists(fullPath);
+    if (!info) {
       const fallback = getMissingFileFallback(filePath);
       if (fallback) return c.body(null, 200, { "content-type": fallback.contentType });
       return c.text("Not found", 404);
     }
-    if (statSync(fullPath).isDirectory()) return c.text("Is a directory", 400);
+    if (info.isDirectory()) return c.text("Is a directory", 400);
     return c.body(null, 200);
   });
 
-  app.get("/files/*", (c) => {
+  app.get("/files/*", async (c) => {
     const filePath = c.req.path.replace("/files/", "");
-    const fullPath = resolveServedFilePath(homePath, filePath);
+    const fullPath = await resolveServedFilePath(homePath, filePath);
 
     if (!fullPath) {
       return c.text("Forbidden", 403);
     }
 
-    if (!existsSync(fullPath)) {
+    const info = await statIfExists(fullPath);
+    if (!info) {
       const fallback = getMissingFileFallback(filePath);
       if (fallback) return c.body(fallback.body, 200, { "content-type": fallback.contentType });
       return c.text("Not found", 404);
     }
 
-    if (statSync(fullPath).isDirectory()) {
+    if (info.isDirectory()) {
       return c.text("Is a directory", 400);
     }
 
@@ -358,12 +400,11 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
     };
 
     if (imageMimeTypes[ext]) {
-      const stat = statSync(fullPath);
-      const etag = `"${stat.mtimeMs.toString(36)}-${stat.size.toString(36)}"`;
+      const etag = `"${info.mtimeMs.toString(36)}-${info.size.toString(36)}"`;
       if (isNotModified(c, imageMimeTypes[ext], etag)) {
         return c.body(null, 304);
       }
-      const buffer = readFileSync(fullPath);
+      const buffer = await readFileAsync(fullPath);
       return c.body(buffer, 200, {
         "Content-Type": imageMimeTypes[ext],
         "Cache-Control": "public, max-age=86400, immutable",
@@ -372,7 +413,7 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
       });
     }
 
-    const content = readFileSync(fullPath, "utf-8");
+    const content = await readFileAsync(fullPath, "utf-8");
     return c.body(content, 200, {
       "Content-Type": textMimeTypes[ext] ?? "text/plain",
     });
@@ -418,13 +459,36 @@ async function parseJson<T>(c: Parameters<MiddlewareHandler>[0]): Promise<T | nu
   }
 }
 
-function resolveServedFilePath(homePath: string, filePath: string): string | null {
+function isMissingFileError(error: unknown): boolean {
+  return isFsError(error, "ENOENT") || isFsError(error, "ENOTDIR");
+}
+
+async function statIfExists(path: string): Promise<Awaited<ReturnType<typeof statAsync>> | null> {
+  try {
+    return await statAsync(path);
+  } catch (error: unknown) {
+    if (isMissingFileError(error)) return null;
+    throw error;
+  }
+}
+
+async function pathExists(path: string): Promise<boolean> {
+  try {
+    await access(path);
+    return true;
+  } catch (error: unknown) {
+    if (isMissingFileError(error)) return false;
+    throw error;
+  }
+}
+
+async function resolveServedFilePath(homePath: string, filePath: string): Promise<string | null> {
   const lexicalPath = resolveWithinHome(homePath, filePath);
   if (!lexicalPath || isDeniedFileApiPath(homePath, filePath)) {
     return null;
   }
 
-  if (existsSync(lexicalPath)) {
+  if (await pathExists(lexicalPath)) {
     return resolveExistingFileApiPath(homePath, filePath);
   }
 
@@ -435,7 +499,7 @@ function resolveServedFilePath(homePath: string, filePath: string): string | nul
   const dirPath = dirname(lexicalPath);
   const fallbackCandidates = [join(dirPath, "module.json"), join(dirPath, "matrix.json")];
   for (const candidate of fallbackCandidates) {
-    if (existsSync(candidate)) {
+    if (await pathExists(candidate)) {
       const relativeCandidate = relative(homePath, candidate);
       return resolveExistingFileApiPath(homePath, relativeCandidate);
     }
