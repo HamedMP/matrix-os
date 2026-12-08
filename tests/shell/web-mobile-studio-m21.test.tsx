@@ -60,7 +60,7 @@ describe("Web Mobile Studio matches M2.1 (Figma 3215:294)", () => {
   it("shows a connected computer's dot as online with its running count", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(routes());
     renderSwitch();
-    expect(await screen.findByRole("button", { name: "Main Computer, Online, 1 running" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Main computer, Online, 1 running" })).toBeInTheDocument();
   });
 
   it("rows show project and kind, and a time instead of a status word while they run", async () => {
@@ -77,8 +77,8 @@ describe("Web Mobile Studio matches M2.1 (Figma 3215:294)", () => {
   it("each computer group has Open, which picks that computer", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(routes());
     renderSwitch();
-    fireEvent.click(await screen.findByRole("button", { name: "Open Main Computer" }));
-    expect(screen.getByRole("button", { name: "Main Computer, Online, 1 running" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(await screen.findByRole("button", { name: "Open Main computer" }));
+    expect(screen.getByRole("button", { name: "Main computer, Online, 1 running" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("search narrows the rows by name, agent or project", async () => {
@@ -116,5 +116,14 @@ describe("Web Mobile Studio matches M2.1 (Figma 3215:294)", () => {
     fireEvent.click(screen.getByRole("button", { name: "New terminal" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't start a terminal. Try again.");
     expect(screen.queryByTestId("terminal-app")).toBeNull();
+  });
+
+  it("titles the open session with its name, not a generic word (copy pass, visual-copy-mobile #3)", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(routes({ "/api/auth/computers": () => json({}, 404) }));
+    renderSwitch();
+    fireEvent.click(await screen.findByText("fix-ci · claude"));
+    expect(await screen.findByTestId("terminal-app")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "fix-ci · claude" })).toBeInTheDocument();
+    expect(screen.queryByText("Session")).toBeNull();
   });
 });

@@ -1,5 +1,7 @@
 import { z } from "zod/v4";
 
+import { computerDisplayName } from "./mobile-rows.js";
+
 /**
  * Studio v2 mobile contracts (spec 2794 §5). Push actions use single-use
  * action tokens plus a device proof, so a leaked push payload alone cannot
@@ -1231,7 +1233,8 @@ export function rabbitRowFromWs6(computerId: string, wire: Ws6Rabbit): RabbitRow
     career: wire.career,
     state,
     stateWord: RABBIT_WORD[state],
-    where: wire.home.label,
+    // The rabbit record carries no computer kind: only Matrix's fixed names change case.
+    where: computerDisplayName(wire.home.label, "matrix"),
     today: usd ?? paid ?? "—",
     blockingNeed,
     revision: wire.revision,

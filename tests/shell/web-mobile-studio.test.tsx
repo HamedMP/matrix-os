@@ -111,7 +111,7 @@ describe("Web Mobile Studio (spec 2794 A6)", () => {
     );
     renderSwitch();
     expect(await screen.findByRole("button", { name: "All computers, Checking…" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Main Computer, Checking…" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Main computer, Checking…" })).toBeInTheDocument();
     finishSummary(json({ workspaces: [] }));
     expect(await screen.findByRole("button", { name: "All computers, Online, Nothing running" })).toBeInTheDocument();
   });
@@ -236,7 +236,7 @@ describe("Web Mobile Rabbits, Brain and Store (C5, D4)", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(routes(extra));
     renderSwitch();
     fireEvent.click(screen.getByRole("tab", { name: "Rabbits" }));
-    expect(await screen.findByLabelText("Pixel, Designer, Needs you, Main Computer, —")).toBeInTheDocument();
+    expect(await screen.findByLabelText("Pixel, Designer, Needs you, Main computer, —")).toBeInTheDocument();
   });
 
   it("asks the brain and shows the answer with its source", async () => {
@@ -542,7 +542,7 @@ describe("Web Mobile approvals during an outage (Codex P1)", () => {
     const { InboxTab } = await import("../../shell/src/components/mobile/studio/InboxTab");
     const item = {
       id: "inb_1", source: "agents", kind: "approval", state: "needs_you", title: "Approve 3 file changes", actor: { name: "codex" },
-      createdAt: NOW - 1_000, revision: 1, computerId: "alice:primary", computerLabel: "Main Computer",
+      createdAt: NOW - 1_000, revision: 1, computerId: "alice:primary", computerLabel: "Main computer",
       approval: { approvalId: "apr_1", revision: 1, actionDigest: "a".repeat(64), sessionGeneration: "2", actionSummary: "Edit 3 files", options: ["allow_once", "deny"], expiresAt: NOW + 60_000 },
     };
     const data = {

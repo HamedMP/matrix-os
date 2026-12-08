@@ -1,5 +1,18 @@
 import type { StudioSession, SummaryState } from "./mobile.js";
 
+// The platform's fixed names for Matrix-run computers; people's own names are never rewritten.
+const MATRIX_COMPUTER_NAMES: Readonly<Record<string, string>> = {
+  "Main Computer": "Main computer",
+  "Preview Computer": "Preview computer",
+  "Additional Computer": "Additional computer",
+  "Own Computer": "Own computer",
+};
+
+/** A computer's name as every surface shows it: sentence case for Matrix's fixed names. */
+export function computerDisplayName(label: string, kind: string): string {
+  return kind === "owned" ? label : MATRIX_COMPUTER_NAMES[label] ?? label;
+}
+
 /** The kind on a M/Session row's second line (M2.1 `3215:294`): "matrix-os · shell". */
 export function sessionKindLabel(session: Pick<StudioSession, "kind" | "agent">): "chat" | "agent" | "shell" {
   if (session.kind === "chat") return "chat";

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   computerCardStatus,
+  computerDisplayName,
   compactAge,
   filterSummaryStates,
   sessionKindLabel,
@@ -74,5 +75,15 @@ describe("Studio search", () => {
 
   it("leaves loading and failed computers as they are", () => {
     expect(filterSummaryStates(states, "x")["a:mac"]).toEqual({ kind: "loading" });
+  });
+});
+
+describe("computer names read the same everywhere (copy pass, visual-copy-studio-shell #1)", () => {
+  it("writes Matrix's own computer names in sentence case and keeps names people chose", () => {
+    expect(computerDisplayName("Main Computer", "customer")).toBe("Main computer");
+    expect(computerDisplayName("Preview Computer", "customer")).toBe("Preview computer");
+    expect(computerDisplayName("Additional Computer", "customer")).toBe("Additional computer");
+    expect(computerDisplayName("Kiki's Mac Mini", "owned")).toBe("Kiki's Mac Mini");
+    expect(computerDisplayName("Build Computer", "self_hosted")).toBe("Build Computer");
   });
 });

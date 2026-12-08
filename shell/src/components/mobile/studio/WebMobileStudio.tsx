@@ -102,13 +102,15 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
 
   if (openSession) {
     const sessionId = openSession.slice(openSession.indexOf("/") + 1);
+    const listed = allSessions(data.states).find((session) => session.id === sessionId);
+    const title = listed ? (listed.agent ? `${listed.name} · ${listed.agent}` : listed.name) : "Terminal";
     return (
       <div className="flex h-full min-h-0 flex-col bg-background">
         <div className="flex items-center gap-2 px-2 pt-[max(env(safe-area-inset-top),8px)]">
           <button type="button" aria-label="Back" onClick={() => openSessionView(null)} className="flex size-11 items-center justify-center">
             <BackGlyph className="size-5" aria-hidden />
           </button>
-          <span className="text-sm text-muted-foreground">Session</span>
+          <h1 className="min-w-0 truncate text-base font-semibold">{title}</h1>
         </div>
         <div className="min-h-0 flex-1">
           {/* Its own durable layout: never the user's saved layout, and never ephemeral (an ephemeral terminal deletes its tabs on close, ending the session). */}
