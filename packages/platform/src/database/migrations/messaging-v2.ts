@@ -161,4 +161,27 @@ export async function migrateMessagingV2(db: PlatformMigrationExecutor): Promise
     created_at TIMESTAMPTZ NOT NULL,
     PRIMARY KEY (app_id, team_id, channel_id, grant_id)
   )`.execute(db);
+  // C5 (R-W7): single-use approval links. Only the token's SHA-256 is stored; GET never changes state.
+  await sql`CREATE TABLE IF NOT EXISTS messaging_approval_links (
+    token_hash TEXT PRIMARY KEY,
+    owner TEXT NOT NULL,
+    machine_id TEXT NOT NULL,
+    chat_id TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    approval_id TEXT NOT NULL,
+    action_digest TEXT,
+    title TEXT NOT NULL,
+    risk TEXT NOT NULL CHECK (risk IN ('low', 'medium', 'high')),
+    channel TEXT NOT NULL CHECK (channel IN ('whatsapp', 'telegram')),
+    state TEXT NOT NULL CHECK (state IN ('pending', 'submitting', 'decided', 'expired')),
+    lease_until TIMESTAMPTZ,
+    decided_surface TEXT,
+    decision TEXT CHECK (decision IN ('approve', 'decline')),
+    revision INTEGER NOT NULL DEFAULT 1,
+    expires_at TIMESTAMPTZ NOT NULL,
+    decided_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL
+  )`.execute(db);
+  await sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_messaging_approval_live ON messaging_approval_links(owner, approval_id) WHERE state IN ('pending', 'submitting')`.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS idx_messaging_approval_expiry ON messaging_approval_links(expires_at)`.execute(db);
 }

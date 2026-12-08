@@ -201,3 +201,20 @@ export const SlackChannelRouteUpdateSchema = z.object({
 }).strict();
 export const SlackChannelGrantUpdateSchema = z.object({ access: z.enum(["read", "write"]) }).strict();
 export const SLACK_CHANNELS_EMPTY = "Matrix isn't in any channel yet. Invite @Matrix to a channel in Slack first.";
+
+/** R-W7 (Figma 41.3): what the approval page shows. Purchase details stay on this page, never in the chat. */
+export const MessagingApprovalTokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+export const MessagingApprovalLinkViewSchema = z.object({
+  title: z.string().min(1).max(640),
+  risk: z.enum(["low", "medium", "high"]),
+  channel: z.enum(["whatsapp", "telegram"]),
+  requestedAt: z.string().datetime(),
+  expiresAt: z.string().datetime(),
+  state: z.enum(["pending", "decided", "expired"]),
+  decision: z.enum(["approve", "decline"]).nullable(),
+  decidedSurface: z.string().max(40).nullable(),
+}).strict();
+export type MessagingApprovalLinkView = z.infer<typeof MessagingApprovalLinkViewSchema>;
+export const MessagingApprovalDecisionRequestSchema = z.object({ decision: z.enum(["approve", "decline"]) }).strict();
+export const MessagingApprovalDecisionResultSchema = z.object({ decided: z.enum(["applied", "already_decided"]), decision: z.enum(["approve", "decline"]) }).strict();
+export const MESSAGING_APPROVAL_PATH = "/approve";
