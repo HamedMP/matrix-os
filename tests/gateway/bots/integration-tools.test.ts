@@ -749,6 +749,31 @@ describe("final rabbit effect guard on the provider call", () => {
     expect(provider).not.toHaveBeenCalled();
   });
 
+  it("never sends an approved calendar invitation after the owner denies external messages (Codex P0)", async () => {
+    const CALENDAR: BotIntegrationConnection = { connectionId: "conn_cal", service: "google_calendar", label: "Work" };
+    connected = [WORK, CALENDAR];
+    await grant(CALENDAR, ["read", "write"]);
+    const recipe = { ...RECIPE, integrations: [{ service: "google_calendar", effects: ["read", "write"], required: true }] } as BotRecipe;
+    const denied = new Set<string>();
+    const gate = createRabbitActionGate({ decide: async ({ action }) => ({ rule: denied.has(action) ? "deny" : "allow", profiled: true }) },
+      { enabled: async () => true });
+    const provider = vi.fn(async () => ({ data: { id: "event_1" } }));
+    const { tools, interactions } = setup(provider, undefined, undefined, undefined, recipe,
+      (bound, call) => gate.assertEffect(bound, { capability: "integration.call", args: call }));
+    const dispatcher = createBotToolDispatcher({ homePath: tmpdir(), integrations: tools });
+    const invite = { service: "google_calendar", action: "create_event_with_attendees", connectionId: CALENDAR.connectionId, params: {
+      summary: "Sync", start: "2026-09-29T09:00:00Z", end: "2026-09-29T09:30:00Z", attendees: [{ email: "guest@example.com" }], sendUpdates: "all" } };
+    const request = (toolCallId: string) => BotToolRequestSchema.parse({ toolCallId, capability: "integration.call", args: invite });
+    const signal = new AbortController().signal;
+    await dispatcher.dispatch(binding, request("call_ask"), signal);
+    const [approval] = await pending();
+    await interactions.resolve(OWNER, CHAT, approval!.interaction_id, { kind: "approval", baseRevision: 1, decision: "approve" });
+    // The owner approved this invitation, then set "message people outside" to Deny before the rabbit's next run.
+    denied.add("message_external");
+    await expect(dispatcher.dispatch({ ...binding, runId: "run_mail2" }, request("call_effect"), signal)).rejects.toEqual(new BotBrokerActionError("denied"));
+    expect(provider).not.toHaveBeenCalled();
+  });
+
   it("makes the call when nothing changed, asking the guard after the grant is re-read", async () => {
     await grant(WORK);
     const order: string[] = [];

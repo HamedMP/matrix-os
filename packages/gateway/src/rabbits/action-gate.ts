@@ -1,6 +1,7 @@
 import type { BotToolRequest } from "@matrix-os/contracts";
 import { BotBrokerActionError } from "../bots/broker-actions.js";
 import { effectOf } from "../bots/integration-tools.js";
+import { getAction } from "../integrations/registry.js";
 import { isManagedPiBinding, type PiRuntimeBinding } from "../bots/runtime-registry.js";
 import type { RabbitActionDecision, RabbitActionPolicy } from "./action-policy.js";
 
@@ -13,6 +14,29 @@ export type RabbitPauseReader = (ownerId: string, botId: string) => Promise<bool
  */
 export type RabbitActionRequest = BotToolRequest extends infer Request
   ? Request extends BotToolRequest ? Pick<Request, "capability" | "args"> : never : never;
+
+/** A parameter that tells the provider whether to notify other people (`sendUpdates`, `sendNotifications`, `notify`). */
+const NOTIFY_PARAM = /^(send|notify)/i;
+/** A parameter that lists the other people a write puts something in front of. */
+const PEOPLE_PARAM = /^(attendees|invitees|guests|recipients)$/i;
+
+/**
+ * Whether a connector write reaches other people through its parameters rather than its name: a calendar event with
+ * guests, or any change the provider is told to notify people about. Read from the parameters the action declares
+ * and the ones the call carries, so a call that leaves a declared notify flag out is not read as silent. Only an
+ * explicit `false` or `"none"` flag and an absent or empty guest list are silent; every other shape is a message.
+ */
+function notifiesOthers(declared: Readonly<Record<string, unknown>>, params: unknown): boolean {
+  // The connector refuses parameters that are not an object; until it has, the gate cannot call them silent.
+  if (typeof params !== "object" || params === null || Array.isArray(params)) return true;
+  const given = params as Readonly<Record<string, unknown>>;
+  for (const name of new Set([...Object.keys(declared), ...Object.keys(given)])) {
+    const value = Object.hasOwn(given, name) ? given[name] : undefined;
+    if (NOTIFY_PARAM.test(name) && value !== false && value !== "none") return true;
+    if (PEOPLE_PARAM.test(name) && value !== undefined && !(Array.isArray(value) && value.length === 0)) return true;
+  }
+  return false;
+}
 
 /**
  * FR-16 rabbit action classes a bot tool call touches. Empty for reads and for
@@ -27,7 +51,9 @@ export function rabbitActionsFor(request: RabbitActionRequest): string[] {
     case "integration.call": {
       const effect = effectOf(request.args.service, request.args.action);
       // Anything that reaches other people counts as a message, whatever the provider calls it (Linear comment_issue too).
-      const messages = effect === "send" || (effect === "write" && /(^|_)(comment|reply|post|publish|message|invite|email|mention)(s|_|$)/.test(request.args.action));
+      // A calendar invitation, update or cancellation has no such name and still emails people, so its parameters count too.
+      const messages = effect === "send" || (effect === "write" && (/(^|_)(comment|reply|post|publish|message|invite|email|mention)(s|_|$)/.test(request.args.action)
+        || notifiesOthers(getAction(request.args.service, request.args.action)?.params ?? {}, request.args.params)));
       if (!messages) return [];
       // Every class the owner can name for a send is checked, so a deny on any of them stops it.
       return request.args.service === "github" && /comment/.test(request.args.action)

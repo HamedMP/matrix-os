@@ -48,6 +48,47 @@ describe("rabbit action gate (FR-16 enforcement)", () => {
     expect(rabbitActionsFor(linearComment)).toEqual(["send_message", "message_external"]);
   });
 
+  const calendar = (action: string, params: Record<string, unknown>) =>
+    ({ capability: "integration.call", args: { service: "google_calendar", action, connectionId: "c", params } }) as never;
+  const MESSAGE = ["send_message", "message_external"];
+
+  it.each([
+    // An invitation, an update, a cancellation and a reply all email other people when sendUpdates is not "none".
+    ["create_event_with_attendees", { summary: "Sync", attendees: [{ email: "a@example.com" }], sendUpdates: "all" }, MESSAGE],
+    ["update_event_details", { eventId: "e1", summary: "Moved", sendUpdates: "all" }, MESSAGE],
+    ["delete_event", { eventId: "e1", sendUpdates: "all" }, MESSAGE],
+    ["respond_event", { eventId: "e1", selfEmail: "me@example.com", response: "accepted", sendUpdates: "all" }, MESSAGE],
+    // Guests see an event on their own calendar even when no email is sent.
+    ["create_event_with_attendees", { summary: "Sync", attendees: [{ email: "a@example.com" }], sendUpdates: "none" }, MESSAGE],
+    // Shapes the gate cannot read as silent count as a message: a missing, unknown or malformed notify flag or guest list.
+    ["create_event_with_attendees", { summary: "Sync" }, MESSAGE],
+    ["update_event_details", { eventId: "e1", summary: "Moved", sendUpdates: "externalOnly" }, MESSAGE],
+    ["update_event_details", { eventId: "e1", summary: "Moved", sendUpdates: ["none"] }, MESSAGE],
+    ["create_event_with_attendees", { summary: "Sync", attendees: "a@example.com", sendUpdates: "none" }, MESSAGE],
+    ["create_event", { summary: "Sync", sendNotifications: true }, MESSAGE],
+    // A change that reaches nobody else is not a message.
+    ["create_event_with_attendees", { summary: "Focus", sendUpdates: "none" }, []],
+    ["update_event_details", { eventId: "e1", summary: "Moved", attendees: [], sendUpdates: "none" }, []],
+    ["delete_event", { eventId: "e1", sendUpdates: "none" }, []],
+    ["create_event", { summary: "Focus", start: "2026-12-09T09:00:00Z", end: "2026-12-09T10:00:00Z" }, []],
+  ])("reads whether calendar %s with %j notifies other people", (action, params, expected) => {
+    expect(rabbitActionsFor(calendar(action, params))).toEqual(expected);
+  });
+
+  it("never sends a calendar invitation once the owner denies external messages (Codex P0)", async () => {
+    harness = await createRabbitHarness();
+    const pixel = await harness.createAgent(OWNER, "Pixel", 6);
+    expect((await harness.request("/api/rabbits")).status).toBe(200);
+    await sql`UPDATE rabbit_profiles SET autonomy = 'full', action_overrides = ${JSON.stringify({ message_external: { rule: "deny" } })}::jsonb
+      WHERE rabbit_id = ${pixel.id}`.execute(harness.db);
+    const gate = createRabbitActionGate(createRabbitActionPolicy(harness.db), { enabled: async () => true, paused: createRabbitPauseReader(harness.db) });
+    const invite = calendar("create_event_with_attendees", { summary: "Sync", attendees: [{ email: "a@example.com" }], sendUpdates: "all" });
+    await expect(gate.assertEffect(bot(pixel.id), invite)).rejects.toEqual(new BotBrokerActionError("denied"));
+    await expect(gate.assertEffect(bot(pixel.id), calendar("delete_event", { eventId: "e1", sendUpdates: "all" }))).rejects.toEqual(new BotBrokerActionError("denied"));
+    // The owner denied messages, not calendar edits: a change no one else hears about still runs.
+    await expect(gate.assertEffect(bot(pixel.id), calendar("create_event_with_attendees", { summary: "Focus", sendUpdates: "none" }))).resolves.toBeUndefined();
+  });
+
   it("refuses before any effect when the rabbit's rule is deny, and lets ask/allow through to the normal approval", async () => {
     harness = await createRabbitHarness();
     const pixel = await harness.createAgent(OWNER, "Pixel", 1);
