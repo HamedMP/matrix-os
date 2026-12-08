@@ -143,6 +143,27 @@ export function visibleChatMessagePredicate(alias = "chat_messages"): RawBuilder
   ))`;
 }
 
+/** Rewound rows only. Execution reads use it where a private interview turn must stay readable to its own run. */
+export function notRewoundChatMessage(alias = "chat_messages"): RawBuilder<boolean> {
+  return sql<boolean>`${sql.ref(`${alias}.rewound_by`)} IS NULL`;
+}
+
+/** Records that hang off a message (its attachments, the Turn it opened) are visible only while that message is. */
+export function visibleChatMessageRef(messageIdColumn: string): RawBuilder<boolean> {
+  return sql<boolean>`EXISTS (SELECT 1 FROM chat_messages AS owning_message
+    WHERE owning_message.id = ${sql.ref(messageIdColumn)} AND ${visibleChatMessagePredicate("owning_message")})`;
+}
+
+/** A Run, and the activity it recorded, stays hidden while its reply or its Turn's input is rewound. */
+export function notRewoundRunRef(chatId: string, runIdColumn: string): RawBuilder<boolean> {
+  const runId = sql.ref(runIdColumn);
+  return sql<boolean>`NOT EXISTS (SELECT 1 FROM chat_messages AS rewound_message
+    WHERE rewound_message.chat_id = ${chatId} AND rewound_message.rewound_by IS NOT NULL
+      AND (rewound_message.run_id = ${runId} OR rewound_message.id = (
+        SELECT rewound_turn.input_message_id FROM chat_turns AS rewound_turn
+        JOIN chat_runs AS rewound_run ON rewound_run.turn_id = rewound_turn.id WHERE rewound_run.id = ${runId})))`;
+}
+
 /** Stored server receipts count as incoming; user text/metadata never does. */
 export function incomingChatMessagePredicate(alias = "chat_messages"): RawBuilder<boolean> {
   const role = sql.ref<string>(`${alias}.role`), parts = sql.ref(`${alias}.parts`), state = sql.ref<string>(`${alias}.state`);
