@@ -325,6 +325,29 @@ describe.skipIf(!freeTierPostgresUrl)('holds against real Postgres', () => {
   });
   afterAll(async () => { await scoped?.close(); });
 
+  it('reserves the last global place once across regional operator and pacer issuance', async () => {
+    const fresh = await createScopedPlatformDbs('growth_global_invites', 2);
+    try {
+      const [a, b] = fresh.pools as [PlatformDB, PlatformDB];
+      const now = new Date();
+      await admitFreeOwners(a, 1, now);
+      const regions = ['eu-global', 'us-global'];
+      for (const id of regions) {
+        await ensureFreeRegion(a, { id, label: id, cap: 10 });
+        for (const suffix of ['a', 'b']) await joinWaitlist(a, {
+          regionId: id, clerkUserId: 'user_' + id.replace('-', '') + suffix, now, emailHmac: 'c'.repeat(64), useCase: 'coding',
+        });
+      }
+      const input = { count: 10, at: now, maxRuntimes: 2 };
+      const issued = await Promise.all([
+        inviteNext(a, { ...input, regionId: regions[0]!, invitedBy: 'growth-operator' }),
+        inviteNext(b, { ...input, regionId: regions[1]!, invitedBy: 'growth-pacer', paced: true }),
+      ]);
+      expect(issued.flatMap(result => result.kind === 'invited' ? result.holds : [])).toHaveLength(1);
+      expect(await a.executor.selectFrom('growth_outbox').select('id').execute()).toHaveLength(1);
+    } finally { await fresh.close(); }
+  });
+
   it('orders a claim behind the pacer capacity lock and checks grace after waiting', async () => {
     const [a, b] = scoped.pools as [PlatformDB, PlatformDB];
     const regionId = 'eu-claim-capacity';

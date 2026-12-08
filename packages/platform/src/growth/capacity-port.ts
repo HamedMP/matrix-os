@@ -56,13 +56,13 @@ export function liveHoldWindow(at: Date) {
  */
 export async function countActiveHolds(
   db: PlatformDB,
-  input: { regionId: string; at: Date; excludeOwner?: string; maxProvisionAttempts?: number },
+  input: { regionId?: string; at: Date; excludeOwner?: string; maxProvisionAttempts?: number },
 ): Promise<number> {
   let query = db.executor.selectFrom('growth_waitlist_holds as h')
     .select(sql<string>`count(*)`.as('count'))
-    .where('h.region_id', '=', input.regionId)
     .where(liveHoldWindow(input.at))
     .where(sql<boolean>`NOT ${freeOwnerAdmissionExists(db, input.at, 'h.clerk_user_id', input.maxProvisionAttempts)}`);
+  if (input.regionId !== undefined) query = query.where('h.region_id', '=', input.regionId);
   if (input.excludeOwner) query = query.where('h.clerk_user_id', '<>', input.excludeOwner);
   const row = await query.executeTakeFirstOrThrow();
   return Number(row.count);
