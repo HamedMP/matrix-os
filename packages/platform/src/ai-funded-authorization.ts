@@ -194,7 +194,8 @@ export function createFundedAuthorize(deps: FundedAuthorizeDependencies) {
         : { budgetMicrousd: exactInteger(runtime.monthly_budget_microusd), revision: runtime.revision };
       const freeAiPolicy = freeFunding ? await getLiveFreeAiPolicy(trx.executor, identity.ownerId) : null;
       if (freeFunding && freeAiPolicy) {
-        await grantFreeDailyAllowance(trx, identity, checked, freeFunding.grantCreditInTransaction, freeAiPolicy);
+        const allowanceAt = freeAiPolicy.starterCampaignId ? deps.now() : checked;
+        await grantFreeDailyAllowance(trx, identity, allowanceAt, freeFunding.grantCreditInTransaction, freeAiPolicy);
       }
       const balance = await trx.executor.updateTable("ai_funded_runtime_balances").set({
         ...advanceMonthWindow(utcMonthStart(checked)),
@@ -225,8 +226,9 @@ export function createFundedAuthorize(deps: FundedAuthorizeDependencies) {
       const monthlyBudget = runtimeBudget.budgetMicrousd;
       // Upper bounds ignore active holds, which may still be released. A request that
       // cannot fit even then fails now and never takes a priority place.
-      const sourceAvailability = await loadLockedFundingSources(trx.executor, identity, balance, checkedAt);
-      const creditCeiling = Math.min(sourceAvailability.ceilingMicrousd,
+      const sourcesAt = await loadLockedFundingSources(trx.executor, identity, balance, checkedAt);
+      const initialSources = sourcesAt(checkedAt);
+      const creditCeiling = Math.min(initialSources.ceilingMicrousd,
         exactInteger(balance.credit_balance_microusd) - exactInteger(balance.funding_shortfall_microusd));
       const budgetCeiling = monthlyBudget - exactInteger(balance.month_spent_microusd);
       const ceilingHold = billingMode === "usage" ? 1 : request.maxCostMicrousd;
@@ -234,7 +236,7 @@ export function createFundedAuthorize(deps: FundedAuthorizeDependencies) {
       if (ceilingHold > creditCeiling) throw new AiFundedPolicyError("insufficient_credit");
 
       if (request.billingPolicy === "postpaid") {
-        const availableCredit = Math.min(sourceAvailability.availableMicrousd,
+        const availableCredit = Math.min(initialSources.availableMicrousd,
           exactInteger(balance.credit_balance_microusd) - exactInteger(balance.reserved_microusd)
             - exactInteger(balance.funding_shortfall_microusd));
         const availableBudget = monthlyBudget - exactInteger(balance.month_spent_microusd)
@@ -281,7 +283,19 @@ export function createFundedAuthorize(deps: FundedAuthorizeDependencies) {
           .returning("machine_id").executeTakeFirst();
         if (!allocation) throw new AiFundedPolicyError("access_disabled");
       }
+      const reservedAt = freeFunding
+        ? await admitFreeDailySpend(trx.executor, freeFunding, request.maxCostMicrousd, deps.now)
+        : deps.now();
+      // Retry if the free spend lock wait crossed midnight: the hold would draw on the day's
+      // allowance that just expired, and the month window may have moved too. Paid reservations
+      // use the window returned by the balance update.
+      if (free && (utcDayStart(reservedAt) !== utcDayStart(checked) || utcMonthStart(reservedAt) !== periodStart)) {
+        throw new AiFundedPolicyError("busy");
+      }
+      const reservedAtIso = reservedAt.toISOString();
       const postpaid = request.billingPolicy === "postpaid";
+      const sourceAvailability = sourcesAt(reservedAtIso);
+      if (postpaid && sourceAvailability.availableMicrousd <= 0) throw new AiFundedPolicyError("insufficient_credit");
       let holdMicrousd = postpaid ? 0 : request.maxCostMicrousd;
       if (billingMode === "usage" && !postpaid) {
         const credit = Math.min(sourceAvailability.availableMicrousd,
@@ -294,16 +308,6 @@ export function createFundedAuthorize(deps: FundedAuthorizeDependencies) {
         holdMicrousd = Math.min(holdMicrousd, credit, budget);
       }
       if (holdMicrousd > sourceAvailability.availableMicrousd) throw new AiFundedPolicyError("insufficient_credit");
-      const reservedAt = freeFunding
-        ? await admitFreeDailySpend(trx.executor, freeFunding, request.maxCostMicrousd, deps.now)
-        : checked;
-      // Retry if the free spend lock wait crossed midnight: the hold would draw on the day's
-      // allowance that just expired, and the month window may have moved too. Paid reservations
-      // use the window returned by the balance update.
-      if (free && (utcDayStart(reservedAt) !== utcDayStart(checked) || utcMonthStart(reservedAt) !== periodStart)) {
-        throw new AiFundedPolicyError("busy");
-      }
-      const reservedAtIso = reservedAt.toISOString();
       const reserved = await trx.executor.updateTable("ai_funded_runtime_balances").set({
         reserved_microusd: sql<number>`reserved_microusd + ${holdMicrousd}`,
         month_reserved_microusd: sql<number>`month_reserved_microusd + ${holdMicrousd}`,

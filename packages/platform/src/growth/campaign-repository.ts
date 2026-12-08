@@ -1,7 +1,7 @@
 import { sql } from 'kysely';
 import type { Campaign, CampaignCreate, CampaignPatch } from '@matrix-os/contracts/growth';
 import type { PlatformDB } from '../db.js';
-import { backfillCampaignFromLedger, lockCampaignFundingPolicy } from './campaign-claim.js';
+import { backfillCampaignFromLedger, campaignWindowOpen, lockCampaignFundingPolicy } from './campaign-claim.js';
 
 /** Promotion campaign rows (spec 2793 §6, R-CR-1). Writes are revision-checked in the statement. */
 
@@ -29,8 +29,10 @@ function readCampaignRow(db: PlatformDB, campaignId: string) {
     .where('campaign_id', '=', campaignId);
 }
 
-export async function getCampaign(db: PlatformDB, campaignId: string): Promise<Campaign | null> {
-  const row = await readCampaignRow(db, campaignId).executeTakeFirst();
+export async function getCampaign(db: PlatformDB, campaignId: string, claimAt?: Date): Promise<Campaign | null> {
+  let query = readCampaignRow(db, campaignId);
+  if (claimAt) query = query.where(campaignWindowOpen(claimAt.toISOString()));
+  const row = await query.executeTakeFirst();
   return row ? toCampaign(row) : null;
 }
 

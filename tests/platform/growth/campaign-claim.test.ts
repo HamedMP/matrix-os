@@ -6,6 +6,9 @@ import { backfillCampaignFromLedger, campaignLedgerEntryId, claimCampaign } from
 import { createCampaign, getCampaign, patchCampaign } from '../../../packages/platform/src/growth/campaign-repository.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from '../platform-db-test-helper.js';
 import { createScopedPlatformDbs, freeTierPostgresUrl, type ScopedPlatformDbs } from '../free-tier-postgres-helper.js';
+import { createAiFundedRelayRoutes } from '../../../packages/platform/src/ai-funded-policy-routes.js';
+import { FREE_MANAGED_MODEL_ID } from '../../../packages/platform/src/free-tier/funded-policy.js';
+import { seedFigmaFreeAiPolicy } from '../../../packages/platform/src/growth/campaign-seed.js';
 import { addRuntime, enableGlobalPolicy, fundedHarness, USD } from './funded-fixture.js';
 import { claimFreeStarterIfConfigured, getLiveFreeAiPolicy, patchFreeAiPolicy, setFreeAiPolicyGate } from '../../../packages/platform/src/growth/free-ai-policy.js';
 
@@ -258,5 +261,67 @@ describe.skipIf(!freeTierPostgresUrl)('campaign claims against real Postgres', (
     await a.executor.deleteFrom('ai_funded_credit_ledger').where('entry_id', '=', retained).execute();
     expect(await claims.execute()).toEqual([]);
     expect(await getCampaign(a, campaignId)).toMatchObject({ claimedCount: 1, claimedMicrousd: 5 * USD });
+  });
+});
+
+describe.skipIf(!freeTierPostgresUrl)('mounted funded authorization across fixed expiry', () => {
+  it.each(['owner', 'daily spend', 'daily spend usage'])('uses purchased credit after waiting on the %s lock', async (lock) => {
+    const scoped = await createScopedPlatformDbs('campaign_expiry', 2);
+    try {
+      const [writer, relay] = scoped.pools as [PlatformDB, PlatformDB];
+      const expiry = new Date(+T0 + 1_000);
+      const clock = { now: T0 };
+      const campaignId = 'fixed-starter';
+      await enableGlobalPolicy(writer);
+      await seedFigmaFreeAiPolicy(writer, T0, { enabled: true, campaignId, amountMicrousd: USD, expiresAt: expiry.toISOString() });
+      setFreeAiPolicyGate({ enabled: async () => true });
+      const h = fundedHarness(relay, clock);
+      const identity = await addRuntime(writer, 'user_buyer', 'free', T0);
+      await h.repo.grantCredit({ entryId: 'addon:buyer', identity, kind: 'addon_grant', amountMicrousd: USD, sourceReference: 'checkout' });
+      const credential = await h.credential(identity);
+      const relayControlToken = 'test-control-token-mounted-campaign';
+      const routes = createAiFundedRelayRoutes({ relayControlToken, repository: h.repo });
+      const usage = lock === 'daily spend usage';
+      const authorize = (requestId: string) => routes.request('/authorize', {
+        method: 'POST', headers: { authorization: `Bearer ${relayControlToken}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ credential: credential.token, requestId, modelId: FREE_MANAGED_MODEL_ID,
+          maxCostMicrousd: usage ? 2 * USD : USD / 4, ...(usage ? { billingMode: 'usage' } : {}) }),
+      });
+      const history = () => writer.executor.selectFrom('ai_funded_promotion_claims').selectAll().where('campaign_id', '=', campaignId).execute();
+      if (usage) await h.repo.getRuntimeFundingSummary(identity);
+      const original = lock === 'daily spend' ? await (await authorize('original')).json() : null;
+      const receipts = await history();
+      expect(receipts).toHaveLength(lock === 'owner' ? 0 : 1);
+      let pending: ReturnType<typeof authorize> | undefined;
+      await writer.transaction(async trx => {
+        if (lock === 'owner') await lockBillingOwner(trx, identity.ownerId);
+        else await sql`SELECT pg_advisory_xact_lock(hashtextextended('matrix:free-tier:daily-funded-spend', 0))`.execute(trx.executor);
+        pending = authorize('delayed');
+        await vi.waitFor(async () => {
+          await sql`SELECT pg_stat_clear_snapshot()`.execute(trx.executor);
+          const waiting = await sql`SELECT 1 FROM pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))
+            AND application_name = 'campaign_expiry-1'`.execute(trx.executor);
+          expect(waiting.rows).toHaveLength(1);
+        }, { timeout: 3500 });
+        clock.now = expiry;
+      });
+      expect((await pending)?.status).toBe(200);
+      const reservations = await writer.executor.selectFrom('ai_funded_usage_reservations')
+        .select(['request_id', 'addon_reserved_microusd', 'promotional_reserved_microusd']).orderBy('request_id').execute();
+      expect.soft(reservations.map(row => [row.request_id, Number(row.addon_reserved_microusd), Number(row.promotional_reserved_microusd)]))
+        .toEqual(original ? [['delayed', USD / 4, 0], ['original', 0, USD / 4]] : [['delayed', usage ? USD : USD / 4, 0]]);
+      expect.soft(await history()).toEqual(receipts);
+      if (original) {
+        expect(await (await authorize('original')).json()).toEqual(original);
+        expect(await claimCampaign(writer, { campaignId, identity, at: expiry, grant: h.repo.grantCreditInTransaction }))
+          .toEqual({ kind: 'already_claimed', ledgerEntryId: receipts[0]!.ledger_entry_id });
+        const ids = { reservationId: original.reservation.reservationId, tokenId: credential.tokenId };
+        await h.repo.startReservation(ids);
+        await h.repo.settleReservation({ ...ids, actualCostMicrousd: USD / 4 });
+      }
+    } finally {
+      setFreeAiPolicyGate(null);
+      await scoped.close();
+    }
   });
 });

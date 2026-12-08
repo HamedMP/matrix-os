@@ -105,7 +105,7 @@ async function readFundingSources(
     const available = total - (protection.get(grant.grant_entry_id) ?? 0);
     if (available < 0) throw new Error("Funded AI promotional allocation invariant violated");
     return grant.expires_at !== null && grant.expires_at <= checkedAt
-      ? [] : [{ grantEntryId: grant.grant_entry_id, total, available }];
+      ? [] : [{ grantEntryId: grant.grant_entry_id, expiresAt: grant.expires_at, total, available }];
   });
   // Legacy NULL attribution remains unknown; aggregate admission limits still
   // protect its financial hold without guessing which source backed it.
@@ -148,7 +148,11 @@ export async function loadLockedFundingSources(
   checkedAt: string,
 ) {
   const sources = await readFundingSources(executor, identity, balance, checkedAt, { promotional: true, addon: true });
-  return { ...fundingSourceTotals(sources), allocate: (amountMicrousd: number) => allocateFundingSources(sources, amountMicrousd) };
+  return (at: string) => {
+    const eligibleGrants = sources.eligibleGrants.filter(grant => grant.expiresAt === null || grant.expiresAt > at);
+    const live = { ...sources, eligibleGrants };
+    return { ...fundingSourceTotals(live), allocate: (amount: number) => allocateFundingSources(live, amount) };
+  };
 }
 
 export async function reserveFundingSources(

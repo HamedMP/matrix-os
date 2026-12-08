@@ -148,7 +148,7 @@ Authorize(r, m, mode, max, cm, ce) ==
   /\ res[r].status = "none"
   /\ LET S1 == ResetMonth(Reconcile(Cur, res, m, ce), m, cm)
          b == S1.bal[m]
-         src == Sources(S1, res, m, ce)
+         src == Sources(S1, res, m, promoExpired)
          availCredit == Min(src.avail, b.credit - b.reserved)
          availBudget == Budget - b.spent - b.mres
          ceilingHold == IF mode = "hold" THEN max ELSE 1
@@ -479,6 +479,12 @@ HoldsCanBeReleased ==
       LET b == bal[res[r].machine]
       IN b.reserved >= res[r].hold
          /\ (b.period = res[r].period => b.mres >= res[r].hold)
+
+\* Expiry leaves earlier reservations backed, but a new hold cannot use that grant.
+NoNewExpiredPromoHold ==
+  [][\A r \in Rids :
+      promoExpired /\ res[r].status = "none" /\ res'[r].status = "reserved"
+        => res'[r].promoAlloc = 0]_vars
 
 \* The budget window of a runtime never moves back to an earlier month.
 MonthNeverMovesBack ==

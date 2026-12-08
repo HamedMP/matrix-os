@@ -13,6 +13,9 @@ MODEL = HERE / "model"
 
 # (name, config, rule that must break, text to find, replacement, the code mistake it mirrors)
 MUTANTS = [
+    ("allocate-at-arrival", "OneRuntime", "NoNewExpiredPromoHold",
+     "src == Sources(S1, res, m, promoExpired)", "src == Sources(S1, res, m, ce)",
+     "authorize reserves promotional credit using its expiry at arrival instead of reservation"),
     ("handoff-keeps-source-credit", "TwoRuntimes", "CreditMatchesLedger",
      "ELSE [Cur EXCEPT !.bal[from].credit = @ - n,\n                                      !.bal[from].promo = @ - n,",
      "ELSE [Cur EXCEPT !.bal[from].credit = @,\n                                      !.bal[from].promo = @,",

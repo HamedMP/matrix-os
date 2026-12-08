@@ -23,9 +23,8 @@ export async function projectHoldView(input: {
   };
   const { starterCampaignId } = await getLiveFreeAiPolicy(db.executor, clerkUserId, gates);
   if (!starterCampaignId) return view;
-  const campaign = await getCampaign(db, starterCampaignId);
+  const campaign = await getCampaign(db, starterCampaignId, at);
   if (campaign?.audience === 'free' && campaign.state === 'active'
-    && campaign.validFrom <= serverNow && (!campaign.validUntil || campaign.validUntil > serverNow)
     && campaign.claimedCount < campaign.maxClaims
     && campaign.claimedMicrousd + campaign.amountMicrousd <= campaign.budgetMicrousd) {
     view.starterCreditMicrousd = campaign.amountMicrousd;

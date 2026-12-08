@@ -82,7 +82,9 @@ describe('claim routes', () => {
     const config = loadGrowthConfig({ PLATFORM_SECRET: SECRET, MATRIX_FREE_SLEEP_AFTER_MINUTES: '95' });
     if (!config.ok) throw new Error('config');
     deps.sleepAfterMinutes = config.config.sleepAfterMinutes;
+    const fixedExpiry = new Date(+T0 + 1_000);
     const campaign = await createCampaign(db, {
+      creditExpiresAt: fixedExpiry.toISOString(), validUntil: fixedExpiry.toISOString(),
       campaignId: 'test-starter', audience: 'free', amountMicrousd: 7_000_000, budgetMicrousd: 70_000_000,
       maxClaims: 10, updatedBy: 'ops', at: T0,
     });
@@ -103,6 +105,17 @@ describe('claim routes', () => {
     });
     expect(await readInApp()).toEqual(tokenView);
 
+    const edited = db.executor.updateTable('ai_funded_promotion_campaigns').where('campaign_id', '=', campaign.campaignId);
+    await edited.set({ valid_until: T0.toISOString().replace('.000Z', '.000001Z') }).execute();
+    expect(await readInApp()).toMatchObject({ starterCreditMicrousd: 7_000_000 });
+    now = new Date(+T0 + 1);
+    expect(await readToken()).not.toHaveProperty('starterCreditMicrousd');
+    // Before the fixed-expiry PATCH guard, an operator could clear the claim deadline.
+    await edited.set({ valid_until: null }).execute();
+    now = fixedExpiry;
+    expect(await readToken()).not.toHaveProperty('starterCreditMicrousd');
+    expect(await readInApp()).not.toHaveProperty('starterCreditMicrousd');
+    now = T0;
     await patchCampaign(db, { campaignId: campaign.campaignId, patch: { baseRevision: campaign.revision, state: 'paused' }, updatedBy: 'ops', at: T0 });
     const paused = await readToken();
     expect(paused).not.toHaveProperty('starterCreditMicrousd');
@@ -133,7 +146,12 @@ describe('claim routes', () => {
       const machine = db.executor.updateTable('user_machines').where('machine_id', '=', 'ws16-used');
       await machine.set({ provisioned_at: new Date(+T0 - 1000).toISOString() }).execute();
       expect(await mine()).toMatchObject([{ hold: { state: 'claimed' } }]);
-      await machine.set({ provisioned_at: T0.toISOString() }).execute();
+      now = new Date(+T0 + 3_600_000);
+      await machine.set({ provisioned_at: now.toISOString() }).execute();
+      const entitlement = db.executor.updateTable('billing_entitlements').where('clerk_user_id', '=', 'user_a');
+      await entitlement.set({ effective_from: now.toISOString() }).execute();
+      expect(await mine()).toMatchObject([{ hold: { state: 'claimed' } }]);
+      await entitlement.set({ effective_from: T0.toISOString() }).execute();
     }
     expect(await releaseExpiredHolds(db, { at: T0 })).toEqual([]);
     expect(await (await call(`/api/growth/waitlist/claim/${token}`)).json()).toMatchObject({ state: 'used' });
