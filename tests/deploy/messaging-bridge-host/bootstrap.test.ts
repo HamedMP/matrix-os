@@ -580,6 +580,28 @@ describe("bootstrap.sh pending restarts", () => {
     }
   });
 
+  it("hands the retention sweep its own copy of the admin token before starting it", () => {
+    const state = makeStateDir();
+    try {
+      expect(runBootstrap(state).status).toBe(0);
+      writeFileSync(join(state, "secrets", "admin-access-token"), "syt_admin_sweep\n", { mode: 0o600, flag: "wx" });
+      const bin = fakeDocker(state);
+      const log = join(state, "docker.log");
+      const run = spawnSync("bash", ["-c", '. "$1"; ensure_databases() { :; }; resolve_inputs; start_stack', "bash", BOOTSTRAP], {
+        env: { PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}`, MBH_STATE_DIR: state, FAKE_DOCKER_LOG: log, FAKE_DOCKER_EXISTING: "1" },
+        encoding: "utf8",
+        timeout: 30_000,
+      });
+      expect(run.status, run.stderr).toBe(0);
+      expect(readFileSync(log, "utf8")).toMatch(/ up -d retention-sweep/);
+      expect(readFileSync(join(state, "retention/admin-token"), "utf8")).toBe("syt_admin_sweep\n");
+      expect(mode(join(state, "retention/admin-token"))).toBe(0o600);
+      expect(run.stdout + run.stderr).not.toContain("syt_admin_sweep");
+    } finally {
+      removeDir(state);
+    }
+  });
+
   it("does not restart a newly created container and clears its marker", () => {
     const state = makeStateDir();
     try {

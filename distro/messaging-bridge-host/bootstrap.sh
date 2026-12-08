@@ -36,7 +36,7 @@ SECRETS_DIR="$STATE_DIR/secrets"
 # applied yet. Markers survive failed and render-only runs, so a later run
 # still restarts the service; they are removed only after the restart.
 PENDING_DIR="$STATE_DIR/pending-restart"
-COMPOSE_SERVICES="postgres synapse mautrix-whatsapp mautrix-telegram mautrix-linkedin caddy"
+COMPOSE_SERVICES="postgres synapse retention-sweep mautrix-whatsapp mautrix-telegram mautrix-linkedin caddy"
 
 NETWORKS="whatsapp telegram linkedin"
 DATABASES="synapse whatsapp telegram linkedin"
@@ -409,6 +409,10 @@ start_stack() {
   start_service synapse
   wait_healthy synapse 300
   ensure_admin
+  # The retention sweep reads its own copy of the admin token as Synapse's uid.
+  ensure_dir "$STATE_DIR/retention" "$SYNAPSE_UID"
+  render_to "$STATE_DIR/retention/admin-token" retention-sweep "$SYNAPSE_UID" render_admin_token
+  start_service retention-sweep
 
   log "starting bridges and proxy"
   for network in $NETWORKS; do

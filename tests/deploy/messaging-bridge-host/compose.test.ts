@@ -31,10 +31,22 @@ const services = Object.entries(compose.services);
 const bridgeServices = NETWORKS.map((network) => `mautrix-${network}`);
 
 describe("messaging bridge host compose bundle", () => {
-  it("defines exactly the homeserver, its database, three bridges and the proxy", () => {
+  it("defines exactly the homeserver, its database, three bridges, the proxy and the retention sweep", () => {
     expect(Object.keys(compose.services).sort()).toEqual(
-      ["caddy", "mautrix-linkedin", "mautrix-telegram", "mautrix-whatsapp", "postgres", "synapse"].sort(),
+      ["caddy", "mautrix-linkedin", "mautrix-telegram", "mautrix-whatsapp", "postgres", "retention-sweep", "synapse"].sort(),
     );
+  });
+
+  it("runs the retention sweep unprivileged on the Synapse image with read-only tokens", () => {
+    const sweep = compose.services["retention-sweep"];
+    expect(sweep.image).toBe(compose.services.synapse.image);
+    expect(sweep.user).toBe("991:991");
+    expect(sweep.read_only).toBe(true);
+    expect(sweep.cap_drop).toEqual(["ALL"]);
+    expect(sweep.networks).toEqual(["db"]);
+    expect(sweep.environment?.MBH_SYNAPSE_URL).toBe("http://synapse:8008");
+    expect(sweep.volumes?.every((volume) => volume.endsWith(":ro"))).toBe(true);
+    expect(sweep.volumes).toContain("./lib/retention-sweep.py:/opt/mbh/retention-sweep.py:ro");
   });
 
   it("pins every image to an exact version tag", () => {

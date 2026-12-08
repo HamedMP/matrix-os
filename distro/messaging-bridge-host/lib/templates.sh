@@ -159,6 +159,10 @@ render_signing_key() {
   printf '%s\n' "$(secret synapse-signing-key)"
 }
 
+render_admin_token() {
+  printf '%s\n' "$(secret admin-access-token)"
+}
+
 render_registration() {
   local network="$1"
   cat <<EOF
