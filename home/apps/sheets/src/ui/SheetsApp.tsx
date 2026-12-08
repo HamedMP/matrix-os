@@ -5,7 +5,7 @@
  * saving to Matrix and leaving unsaved edits.
  */
 import { Table } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AppFrame, FileDropZone, MOD_KEY, ShortcutSheet, Spinner, aiAccessMessage, useShortcutSheet, type ShortcutRow, createStartFolderMemory, downloadBytes, useAiAccess, useOfficeHomeFlag } from "../../../_shared/office-ui";
 import type { OpenRequest } from "../../../_shared/matrix-os";
 import { bridgeSheetsAi } from "../agent";
@@ -14,7 +14,8 @@ import { logFailure, type SheetsBridge } from "./bridge";
 import { LOCAL_ACCEPT, useDocumentFlow } from "./document-flow";
 import type { Download } from "./file-actions";
 import { FilePicker } from "./FilePicker";
-import type { CellAnchor, ResumeRequest } from "./home-anchor";
+import type { ResumeRequest } from "./home-anchor";
+import { useLeaveRecorder } from "./use-continue-cell";
 import { useHostState } from "./hooks";
 import { ImportCsvDialog } from "./ImportCsvDialog";
 import { OpenError } from "./OpenError";
@@ -108,17 +109,7 @@ export function SheetsApp({ bridge, sessionDeps, host: givenHost, download = dow
   const [rabbit, setRabbit] = useState<{ prompt: string; session: object | null } | null>(null);
   // Resume from the home's Continue card (HOME-3) belongs to the workbook it opened, never to one a racing open put in its place.
   const [resume, setResume] = useState<{ request: ResumeRequest; session: object } | null>(null);
-  // Bumped when an anchor write settles, so a home already showing reads the new Continue cell.
-  const [homeRefresh, setHomeRefresh] = useState(0);
-  /** Records where the owner leaves a workbook, for the home's Continue card (spec 2788 HOME-3). */
-  const recordAnchor = useCallback((left: { path: string; anchor: CellAnchor }) => {
-    if (!officeHomeOn || !officeHome) return;
-    // Only the anchor: leaving a workbook must not move it above the one being opened.
-    officeHome.touch({ path: left.path, anchor: left.anchor, intent: "anchor" }).then(
-      () => setHomeRefresh((value) => value + 1),
-      (error: unknown) => logFailure("could not record where you left off", error),
-    );
-  }, [officeHomeOn, officeHome]);
+  const { onLeave, refreshKey: homeRefresh } = useLeaveRecorder(officeHomeOn ? officeHome : undefined);
 
   useEffect(() => {
     let live = true;
@@ -190,7 +181,7 @@ export function SheetsApp({ bridge, sessionDeps, host: givenHost, download = dow
         <Workbench key={sessionKey(session)} session={session} tabLooks={tabLooks} ai={ai} aiAccess={aiAccess} files={files} download={download} askAbout={officeHomeOn}
           assistantStart={rabbit !== null && rabbit.session === session ? rabbit : null}
           resume={resume !== null && resume.session === session ? resume.request : null}
-          {...(officeHomeOn && officeHome ? { onLeave: recordAnchor } : {})} />
+          onLeave={onLeave} />
         {dialogs}
       </>
     );
