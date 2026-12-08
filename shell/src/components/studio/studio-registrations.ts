@@ -6,6 +6,8 @@
  */
 import { registerChatMemoryStudio } from "@/components/memory/register-chat-memory-studio";
 import { registerStudioBuiltins, studioHost } from "@matrix-os/ui/studio";
+import { registerDiscoveryVoiceSurface } from "@matrix-os/ui/discovery"; // WS-12 registry (D23)
+import { ShellDiscoveryVoiceSurface } from "@/components/voice/ShellDiscoveryVoiceSurface"; // WS-14
 import { registerSettingsPage } from "@matrix-os/ui/settings";
 import { registerTerminalSettings } from "@matrix-os/ui/terminal-appearance"; // WS-1 Settings → Terminal (request ws1-settings-terminal-page)
 import { getGatewayUrl } from "@/lib/gateway";
@@ -37,3 +39,4 @@ registerTerminalSettings(registerSettingsPage, { // WS-1
   request: (path, init) => fetch(getGatewayUrl() + path, { ...init, signal: init?.signal ?? AbortSignal.timeout(10_000) }),
   mode: () => (typeof document !== "undefined" && document.documentElement.classList.contains("dark") ? "dark" : "light"),
 });
+registerDiscoveryVoiceSurface(ShellDiscoveryVoiceSurface); // D23: WS-14 voice surface into WS-12 Discover
