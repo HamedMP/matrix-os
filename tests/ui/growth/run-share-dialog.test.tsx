@@ -56,6 +56,39 @@ describe("RunShareDialog", () => {
     expect(screen.getByRole("button", { name: "Publish" })).toBeDisabled();
   });
 
+  it("keeps the public URL available for manual copying when clipboard access is unavailable", async () => {
+    render(<RunShareDialog client={client()} runRef="main_tab-1-t1" onClose={vi.fn()} />);
+    await screen.findByText(/Removed before anyone sees it/);
+    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Copy link" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(/select and copy the link/i);
+    expect(screen.getByText("https://matrix.page/s/opencode-finished-a-task-Ab3dE6gH9k")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Share link" })).not.toBeInTheDocument();
+  });
+
+  it.each(["AbortError", "NotAllowedError"])("shares only the published URL and keeps Copy link available after %s", async (name) => {
+    const share = vi.fn().mockRejectedValue(new DOMException("Share failed", name));
+    const original = Object.getOwnPropertyDescriptor(navigator, "share");
+    Object.defineProperty(navigator, "share", { configurable: true, value: share });
+    try {
+      const c = client();
+      render(<RunShareDialog client={c} runRef="main_tab-1-t1" onClose={vi.fn()} />);
+      await screen.findByText(/Removed before anyone sees it/);
+      expect(screen.queryByRole("button", { name: "Share link" })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+      const shareLink = await screen.findByRole("button", { name: "Share link" });
+      await act(async () => { fireEvent.click(shareLink); });
+      expect(share).toHaveBeenCalledWith({ url: "https://matrix.page/s/opencode-finished-a-task-Ab3dE6gH9k" });
+      expect(screen.getByRole("button", { name: "Copy link" })).toBeEnabled();
+      if (name === "AbortError") expect(screen.queryByText(/Couldn’t open sharing/)).not.toBeInTheDocument();
+      else expect(screen.getByRole("status")).toHaveTextContent(/copy the link/i);
+      expect(c.publishRunShare).toHaveBeenCalledTimes(1);
+    } finally {
+      if (original) Object.defineProperty(navigator, "share", original);
+      else Reflect.deleteProperty(navigator, "share");
+    }
+  });
+
   it("explains a refused share (Google data) instead of offering Publish", async () => {
     render(<RunShareDialog client={client({ previewRunShare: vi.fn(async () => { throw new GrowthClientError("forbidden"); }) })} runRef="x" onClose={vi.fn()} />);
     expect(await screen.findByRole("alert")).toHaveTextContent(/private Google data/);

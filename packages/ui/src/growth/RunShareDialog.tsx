@@ -33,7 +33,7 @@ const styles = {
   removed: { textDecoration: "line-through", opacity: 0.45 },
   remove: { marginLeft: "auto", background: "none", border: "none", cursor: "pointer", color: "inherit", opacity: 0.6, font: "inherit" },
   row: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginTop: 14, fontSize: "0.8125rem" },
-  link: { fontFamily: "var(--matrix-font-mono, monospace)", fontSize: "0.8125rem", wordBreak: "break-all" },
+  link: { fontFamily: "var(--matrix-font-mono, monospace)", fontSize: "0.8125rem", wordBreak: "break-all", userSelect: "all" },
   error: { margin: "8px 0 0", fontSize: "0.8125rem", color: "var(--matrix-destructive)" },
 } satisfies Record<string, CSSProperties>;
 
@@ -59,6 +59,7 @@ export function RunShareDialog({ client, runRef, onClose }: RunShareDialogProps)
   const [showName, setShowName] = useState(false);
   const [pending, setPending] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [shareNotice, setShareNotice] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -91,6 +92,37 @@ export function RunShareDialog({ client, runRef, onClose }: RunShareDialogProps)
       setPhase({ kind: "error", message: "Couldn't remove the page. Try again." });
     } finally {
       setPending(false);
+    }
+  }
+
+  async function shareLink(url: string) {
+    setPending(true);
+    setShareNotice("");
+    try {
+      await navigator.share({ url });
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === "AbortError")) {
+        setShareNotice("Couldn’t open sharing. You can copy the link above.");
+      }
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function copyLink(url: string) {
+    const manualCopy = "Select and copy the link above.";
+    setCopied(false);
+    if (!navigator.clipboard?.writeText) {
+      setShareNotice(manualCopy);
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      setShareNotice("");
+      setCopied(true);
+    } catch (error) {
+      console.warn("Run share clipboard unavailable", error instanceof Error ? error.name : "UnknownError");
+      setShareNotice(manualCopy);
     }
   }
 
@@ -147,13 +179,12 @@ export function RunShareDialog({ client, runRef, onClose }: RunShareDialogProps)
             <p style={styles.link}>{phase.published.url}</p>
             <div style={styles.row}>
               <Button variant="secondary" disabled={pending} onClick={() => { void revoke(phase.published.id); }}>Remove page</Button>
-              <Button onClick={() => {
-                void navigator.clipboard?.writeText(phase.published.url).then(() => setCopied(true)).catch((error: unknown) => {
-                  void error;
-                  setCopied(false);
-                });
-              }}>{copied ? "Copied" : "Copy link"}</Button>
+              {typeof navigator.share === "function" && (navigator.canShare?.({ url: phase.published.url }) ?? true) ? (
+                <Button variant="secondary" disabled={pending} onClick={() => { void shareLink(phase.published.url); }}>Share link</Button>
+              ) : null}
+              <Button onClick={() => { void copyLink(phase.published.url); }}>{copied ? "Copied" : "Copy link"}</Button>
             </div>
+            {shareNotice ? <p role="status" style={styles.summary}>{shareNotice}</p> : null}
           </>
         ) : null}
         {phase.kind === "revoked" ? <p style={styles.summary}>The page is gone. Its link now shows "not available".</p> : null}
