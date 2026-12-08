@@ -13,6 +13,8 @@ const MAX_OUTPUT_BYTES: u64 = 256 * 1024;
 const POLL: Duration = Duration::from_millis(20);
 const DRAIN_GRACE: Duration = Duration::from_secs(1);
 const READER_POLL_MS: libc::c_int = 50;
+/// Several reader polls: enough for a stopped reader to answer.
+const STOP_GRACE: Duration = Duration::from_millis(500);
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct ToolOutput {
@@ -61,11 +63,18 @@ pub fn run_with_timeout(command: &mut Command, timeout: Duration) -> Result<Tool
     // output, then tell them to stop: they close their pipes and exit, so
     // repeated calls cannot pile up blocked threads or open descriptors.
     let drain_until = Instant::now() + DRAIN_GRACE;
-    let [stdout, stderr] = readers.map(|reader| {
+    let early = readers.map(|reader| {
         let wait = drain_until.saturating_duration_since(Instant::now());
-        reader.and_then(|output| output.recv_timeout(wait).ok()).unwrap_or_default()
+        reader.map(|output| (output.recv_timeout(wait).ok(), output))
     });
     stop.store(true, Ordering::SeqCst);
+    // A reader that was still waiting hands over what it captured as soon
+    // as it sees the stop flag, so output the tool did print is not lost.
+    let [stdout, stderr] = early.map(|reader| match reader {
+        Some((Some(text), _)) => text,
+        Some((None, output)) => output.recv_timeout(STOP_GRACE).unwrap_or_default(),
+        None => String::new(),
+    });
     match status {
         Some(status) => Ok(ToolOutput { success: status.success(), stdout, stderr }),
         None => Err(ToolError::TimedOut),
@@ -144,7 +153,9 @@ mod tests {
         // The shell exits at once; its background child keeps stdout open.
         let started = Instant::now();
         let result = run_with_timeout(&mut sh("sleep 30 & echo started"), Duration::from_secs(5));
-        assert!(result.is_ok_and(|output| output.success));
+        let output = result.expect("the shell itself exited");
+        assert!(output.success);
+        assert_eq!(output.stdout, "started\n", "what the tool printed is kept");
         assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
     }
 
