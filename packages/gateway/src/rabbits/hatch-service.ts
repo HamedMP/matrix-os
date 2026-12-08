@@ -67,6 +67,7 @@ export class RabbitHatchService {
           look = ${JSON.stringify(payload.look ?? lookFromSeed(created.agentId))}::jsonb,
           autonomy = ${payload.autonomy ?? "ask_risky"}, daily_budget_micro_usd = ${payload.dailyBudgetMicroUsd ?? null},
           home_computer_id = ${payload.homeComputerId ?? null}, voice_id = ${payload.voiceId ?? null},
+          skill_areas = ${payload.skillAreas ?? []}::text[],
           template_ref = ${JSON.stringify({ draftId, source: draft.source })}::jsonb,
           revision = revision + 1, updated_at = ${(this.options.now?.() ?? new Date()).toISOString()}
         WHERE owner_id = ${ownerId} AND rabbit_id = ${created.agentId} AND archived_at IS NULL`.execute(trx);

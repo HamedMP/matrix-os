@@ -11,7 +11,7 @@ function useShellRabbitComputers(): RabbitComputerSource[] {
 }
 
 /** The `__rabbits__` built-in window on Web Desktop and Web Canvas (R.1). */
-export function ShellRabbitsTab({ initialView = "gallery" }: { windowId?: string; initialView?: "gallery" | "hatch" }) {
+export function ShellRabbitsTab({ initialView = "gallery", onOpenChat }: { windowId?: string; initialView?: "gallery" | "hatch"; onOpenChat?: (chatId: string) => void }) {
   const computers = useShellRabbitComputers();
-  return <RabbitsHome computers={computers} initialView={initialView} />;
+  return <RabbitsHome computers={computers} initialView={initialView} onOpenChat={onOpenChat} />;
 }

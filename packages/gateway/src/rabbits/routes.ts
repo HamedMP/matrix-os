@@ -8,6 +8,7 @@ import { RABBIT_OPERATIONS, type RabbitScope } from "./operations.js";
 import type { RabbitService } from "./service.js";
 import { registerRabbitProfileRoutes } from "./profile-routes.js";
 import { registerRabbitHatchRoutes } from "./hatch-routes.js";
+import { registerRabbitActivityRoutes } from "./activity-routes.js";
 import type { HatchDraftRepository } from "./drafts.js";
 import type { RabbitHatchService } from "./hatch-service.js";
 import type { RabbitProfileService } from "./profile-service.js";
@@ -25,6 +26,8 @@ export function createRabbitRoutes(options: {
   service: RabbitService;
   profiles?: RabbitProfileService;
   hatching?: { drafts: HatchDraftRepository; hatch: RabbitHatchService };
+  /** Owner database for activity and skills reads. */
+  db?: import("kysely").Kysely<unknown>;
   gate: RabbitFeatureGate;
   getPrincipal(context: Context): ScopedPrincipal;
 }): Hono {
@@ -91,6 +94,7 @@ export function createRabbitRoutes(options: {
     const body = await context.req.json() as { rabbitId?: unknown };
     return json(context, await get(principal, body?.rabbitId));
   });
+  if (options.db) registerRabbitActivityRoutes(routes, { db: options.db, rabbits: options.service, getPrincipal: options.getPrincipal });
   if (options.profiles) registerRabbitProfileRoutes(routes, { profiles: options.profiles, getPrincipal: options.getPrincipal, limit });
   return routes;
 }

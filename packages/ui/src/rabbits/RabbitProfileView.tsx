@@ -5,6 +5,11 @@ import {
 } from "@matrix-os/contracts/rabbits";
 import { RabbitAvatar } from "./RabbitAvatar.js";
 import { NeedsMeters } from "./NeedsMeters.js";
+import { AutonomyControl } from "./AutonomyControl.js";
+import { SkillBars } from "./SkillBars.js";
+import { ActivityTab } from "./ActivityTab.js";
+import { SimpleProfileView } from "./SimpleProfileView.js";
+import { NeedsYouCard } from "./NeedsYouCard.js";
 import { RabbitStatePill } from "./RabbitStatePill.js";
 import { formatRabbitToday } from "./rabbit-format.js";
 import { avatarStatusFor } from "./rabbit-presentation.js";
@@ -100,16 +105,97 @@ function LifeEvents({ events }: { events: RabbitLifeEvent[] | null }) {
   );
 }
 
-/** R.2 Rabbit profile: identity, traits, needs, skills, aspirations, inventory, memories, life events. */
-export function RabbitProfileView({ client, rabbitId, onBack, onRetire }: {
+type ProfileState = ReturnType<typeof useRabbitProfile>;
+
+function ProfileHeader({ profile, state, onRetire }: { profile: RabbitProfile; state: ProfileState; onRetire?: (profile: RabbitProfile) => void }) {
+  const paused = profile.status.state === "paused";
+  return (
+    <header className="matrix-rabbit-profile-head">
+      <RabbitAvatar look={profile.look} size={64} status={avatarStatusFor(profile.status.state)} />
+      <div className="matrix-rabbit-profile-identity">
+        <h1>{profile.name} {profile.pronouns ? <span className="matrix-rabbit-pronouns">{profile.pronouns}</span> : null}</h1>
+        <div className="matrix-rabbit-pills">
+          <span className="matrix-rabbit-pill">Career · {profile.career}</span>
+          <RabbitStatePill status={profile.status} now={new Date()} />
+          <span className="matrix-rabbit-pill">Autonomy · {AUTONOMY_LABEL[profile.autonomy]}</span>
+          <span className="matrix-rabbit-pill">@{profile.handle}</span>
+        </div>
+      </div>
+      <div className="matrix-rabbit-profile-actions">
+        {state.saving ? <span className="matrix-rabbit-saving" role="status">Saving…</span> : null}
+        <button type="button" onClick={paused ? state.resume : state.pause}>{paused ? "Resume" : "Pause"}</button>
+        {onRetire && !profile.isMatrixRabbit ? <button type="button" onClick={() => onRetire(profile)}>Retire</button> : null}
+      </div>
+    </header>
+  );
+}
+
+function SaveNotice({ state }: { state: ProfileState }) {
+  if (state.conflict) {
+    return (
+      <div className="matrix-rabbits-stale" role="alert">
+        This rabbit changed somewhere else. Your edit is still shown.
+        <button type="button" onClick={state.useMine}>Use mine</button>
+        <button type="button" onClick={state.useTheirs}>Use theirs</button>
+      </div>
+    );
+  }
+  return state.error ? <div className="matrix-rabbits-stale" role="alert">{state.error}</div> : null;
+}
+
+function FullProfile({ profile, state, client, rabbitId }: { profile: RabbitProfile; state: ProfileState; client: RabbitsClient; rabbitId: string }) {
+  return (
+    <div className="matrix-rabbit-profile-columns">
+      <div>
+        <TraitsSection profile={profile} edit={state.edit} />
+        <section className="matrix-rabbit-section" aria-labelledby="rabbit-needs">
+          <h2 id="rabbit-needs">Needs</h2>
+          <NeedsMeters needs={profile.needs} />
+        </section>
+        <AutonomyControl profile={profile} onChange={state.setAutonomy} />
+      </div>
+      <div>
+        <section className="matrix-rabbit-section" aria-labelledby="rabbit-skills">
+          <h2 id="rabbit-skills">Skills</h2>
+          <p className="matrix-rabbit-caption">Bars fill only from measured results</p>
+          <SkillBars client={client} rabbitId={rabbitId} />
+        </section>
+        <section className="matrix-rabbit-section" aria-labelledby="rabbit-aspirations">
+          <h2 id="rabbit-aspirations">Aspirations</h2>
+          {profile.aspirations.length === 0 ? <p className="matrix-rabbit-empty-line">No aspirations yet.</p> : (
+            <ul className="matrix-rabbit-aspirations">{profile.aspirations.map((aspiration) => <li key={aspiration}>{aspiration}<span>Not measured yet</span></li>)}</ul>
+          )}
+        </section>
+      </div>
+      <div>
+        <section className="matrix-rabbit-section" aria-labelledby="rabbit-inventory">
+          <h2 id="rabbit-inventory">Inventory</h2>
+          <ul className="matrix-rabbit-inventory">
+            <li>{profile.home.label}</li>
+            <li>@{profile.handle}</li>
+            <li>Today {formatRabbitToday(profile.today)}</li>
+          </ul>
+        </section>
+        <MemoriesSection memories={state.memories} onPin={state.pinMemory} onEdit={state.editMemory} />
+        <LifeEvents events={state.events} />
+      </div>
+    </div>
+  );
+}
+
+const VIEWS = [{ id: "profile", label: "Profile" }, { id: "simple", label: "Simple" }, { id: "activity", label: "Activity" }] as const;
+
+/** R.2 Rabbit profile: identity, traits, needs, skills, aspirations, inventory, memories, life events; plus Simple (R.12) and Activity (3d.3). */
+export function RabbitProfileView({ client, rabbitId, onBack, onRetire, onOpenChat }: {
   client: RabbitsClient;
   rabbitId: string;
   onBack: () => void;
   onRetire?: (profile: RabbitProfile) => void;
+  onOpenChat?: (chatId: string) => void;
 }) {
   const state = useRabbitProfile(client, rabbitId);
+  const [view, setView] = useState<(typeof VIEWS)[number]["id"]>("profile");
   const profile = state.profile;
-  const now = new Date();
   if (!profile) {
     return (
       <div className="matrix-rabbit-profile" aria-busy={state.loading}>
@@ -118,68 +204,18 @@ export function RabbitProfileView({ client, rabbitId, onBack, onRetire }: {
       </div>
     );
   }
-  const paused = profile.status.state === "paused";
   return (
     <div className="matrix-rabbit-profile">
       <button type="button" className="matrix-rabbit-back" onClick={onBack}>Back to rabbits</button>
-      <header className="matrix-rabbit-profile-head">
-        <RabbitAvatar look={profile.look} size={64} status={avatarStatusFor(profile.status.state)} />
-        <div className="matrix-rabbit-profile-identity">
-          <h1>{profile.name} {profile.pronouns ? <span className="matrix-rabbit-pronouns">{profile.pronouns}</span> : null}</h1>
-          <div className="matrix-rabbit-pills">
-            <span className="matrix-rabbit-pill">Career · {profile.career}</span>
-            <RabbitStatePill status={profile.status} now={now} />
-            <span className="matrix-rabbit-pill">Autonomy · {AUTONOMY_LABEL[profile.autonomy]}</span>
-            <span className="matrix-rabbit-pill">@{profile.handle}</span>
-          </div>
-        </div>
-        <div className="matrix-rabbit-profile-actions">
-          {state.saving ? <span className="matrix-rabbit-saving" role="status">Saving…</span> : null}
-          <button type="button" onClick={paused ? state.resume : state.pause}>{paused ? "Resume" : "Pause"}</button>
-          {onRetire && !profile.isMatrixRabbit ? <button type="button" onClick={() => onRetire(profile)}>Retire</button> : null}
-        </div>
-      </header>
-      {state.conflict ? (
-        <div className="matrix-rabbits-stale" role="alert">
-          This rabbit changed somewhere else. Your edit is still shown.
-          <button type="button" onClick={state.useMine}>Use mine</button>
-          <button type="button" onClick={state.useTheirs}>Use theirs</button>
-        </div>
-      ) : state.error ? <div className="matrix-rabbits-stale" role="alert">{state.error}</div> : null}
-      <div className="matrix-rabbit-profile-columns">
-        <div>
-          <TraitsSection profile={profile} edit={state.edit} />
-          <section className="matrix-rabbit-section" aria-labelledby="rabbit-needs">
-            <h2 id="rabbit-needs">Needs</h2>
-            <NeedsMeters needs={profile.needs} />
-          </section>
-        </div>
-        <div>
-          <section className="matrix-rabbit-section" aria-labelledby="rabbit-skills">
-            <h2 id="rabbit-skills">Skills</h2>
-            <p className="matrix-rabbit-caption">Bars fill only from measured results</p>
-            <p className="matrix-rabbit-empty-line">Level 1 · No measured results yet</p>
-          </section>
-          <section className="matrix-rabbit-section" aria-labelledby="rabbit-aspirations">
-            <h2 id="rabbit-aspirations">Aspirations</h2>
-            {profile.aspirations.length === 0 ? <p className="matrix-rabbit-empty-line">No aspirations yet.</p> : (
-              <ul className="matrix-rabbit-aspirations">{profile.aspirations.map((aspiration) => <li key={aspiration}>{aspiration}<span>Not measured yet</span></li>)}</ul>
-            )}
-          </section>
-        </div>
-        <div>
-          <section className="matrix-rabbit-section" aria-labelledby="rabbit-inventory">
-            <h2 id="rabbit-inventory">Inventory</h2>
-            <ul className="matrix-rabbit-inventory">
-              <li>{profile.home.label}</li>
-              <li>@{profile.handle}</li>
-              <li>Today {formatRabbitToday(profile.today)}</li>
-            </ul>
-          </section>
-          <MemoriesSection memories={state.memories} onPin={state.pinMemory} onEdit={state.editMemory} />
-          <LifeEvents events={state.events} />
-        </div>
+      <ProfileHeader profile={profile} state={state} onRetire={onRetire} />
+      <SaveNotice state={state} />
+      <NeedsYouCard client={client} rabbitId={rabbitId} onFixed={state.reload} onOpenChat={onOpenChat} />
+      <div className="matrix-rabbit-tabs" role="tablist" aria-label="Rabbit views">
+        {VIEWS.map((entry) => <button key={entry.id} type="button" role="tab" aria-selected={view === entry.id} onClick={() => setView(entry.id)}>{entry.label}</button>)}
       </div>
+      {view === "activity" ? <ActivityTab client={client} rabbitId={rabbitId} /> : null}
+      {view === "simple" ? <SimpleProfileView profile={profile} edit={state.edit} /> : null}
+      {view === "profile" ? <FullProfile profile={profile} state={state} client={client} rabbitId={rabbitId} /> : null}
     </div>
   );
 }

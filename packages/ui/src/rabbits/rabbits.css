@@ -179,3 +179,25 @@
 @media (prefers-reduced-motion: reduce) { .matrix-hatch-egg-shell { animation: none; } }
 @container (max-width: 760px) { .matrix-hatch-body { grid-template-columns: minmax(0, 1fr); } .matrix-hatch-preview { display: none; } }
 .matrix-rabbit-sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.matrix-rabbit-overrides { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.matrix-rabbit-overrides li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.matrix-rabbit-overrides select { padding: 2px 6px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: inherit; }
+.matrix-rabbit-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); }
+.matrix-rabbit-tabs button { padding: 6px 10px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted-foreground); font-size: 13px; cursor: pointer; }
+.matrix-rabbit-tabs button[aria-selected="true"] { border-bottom-color: var(--foreground); color: var(--foreground); }
+.matrix-rabbit-skills { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.matrix-rabbit-skills li { position: relative; display: flex; flex-direction: column; gap: 4px; }
+.matrix-rabbit-skill-head { display: flex; justify-content: space-between; }
+.matrix-rabbit-activity table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.matrix-rabbit-activity th { padding: 6px 8px; text-align: left; font-weight: 500; color: var(--muted-foreground); border-bottom: 1px solid var(--border); }
+.matrix-rabbit-activity td { padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.matrix-rabbit-simple { display: flex; flex-direction: column; gap: 16px; max-width: 640px; }
+.matrix-rabbit-advanced { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 0; font-size: 13px; }
+.matrix-rabbit-advanced dt { font-size: 11px; color: var(--muted-foreground); }
+.matrix-rabbit-advanced dd { margin: 2px 0 0; }
+.matrix-rabbit-advanced pre { max-height: 200px; overflow: auto; white-space: pre-wrap; font-size: 11px; }
+.matrix-rabbit-needs-you { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; }
+.matrix-rabbit-needs-you h2 { margin: 0; font-size: 15px; font-weight: 500; }
+.matrix-rabbit-needs-you ul { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.matrix-rabbit-needs-you li { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; }
+.matrix-rabbit-needs-you li p { margin: 2px 0 0; color: var(--muted-foreground); }

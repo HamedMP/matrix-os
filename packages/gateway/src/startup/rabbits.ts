@@ -90,6 +90,7 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
     service,
     profiles,
     hatching,
+    db,
     // Turning the flag off is live; turning it on needs a restart so the ledger migrates first.
     gate: enabled ? gate : { isEnabled: async () => false },
     getPrincipal: options.getPrincipal,

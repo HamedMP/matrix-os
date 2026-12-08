@@ -85,3 +85,44 @@ export function rabbitNeedsBar(needs: RabbitNeeds): { kind: RabbitNeedKind; valu
 export function anyNeedBlocking(needs: RabbitNeeds): boolean {
   return RABBIT_NEED_KINDS.some((kind) => needs[kind].blocking);
 }
+
+/** FR-15 fix kinds: exactly one primary fix per Needs you item. */
+export const RABBIT_FIX_KINDS = ["answer", "approve", "grant", "raise_budget", "connect", "start_computer", "retry_task"] as const;
+export const RabbitNeedFixKindSchema = z.enum(RABBIT_FIX_KINDS);
+
+/** R.10 item: a title, a cause and one fix. IDs and allowlisted copy only. */
+export const RabbitNeedsYouItemSchema = z.object({
+  itemId: z.string().min(1).max(80),
+  need: z.enum(RABBIT_NEED_KINDS).nullable(),
+  title: z.string().min(1).max(120),
+  cause: z.string().min(1).max(240),
+  fix: z.object({
+    kind: RabbitNeedFixKindSchema,
+    chatId: z.string().min(1).max(160),
+    /** Present for approve: the interaction and the revision to resolve against. */
+    interactionId: z.string().regex(/^in_[A-Za-z0-9_-]{8,64}$/).optional(),
+    baseRevision: z.number().int().min(1).optional(),
+  }).strict(),
+  since: z.iso.datetime({ offset: true }),
+}).strict();
+export type RabbitNeedsYouItem = z.infer<typeof RabbitNeedsYouItemSchema>;
+export const RabbitNeedsYouResponseSchema = z.object({ items: z.array(RabbitNeedsYouItemSchema).max(20) }).strict();
+
+const BLOCKED_COPY: Record<BlockedReason, { title: string; cause: string; fix: z.infer<typeof RabbitNeedFixKindSchema> }> = {
+  grant_revoked: { title: "Access was taken away", cause: "A connection it was using no longer lets it act.", fix: "grant" },
+  policy_denied: { title: "A rule stopped it", cause: "Your approval rules don't allow this step.", fix: "grant" },
+  budget_exhausted: { title: "Out of budget for today", cause: "It reached its daily budget.", fix: "raise_budget" },
+  funds_unavailable: { title: "No AI credit left", cause: "Matrix AI credit ran out. Use your own key or add credit.", fix: "raise_budget" },
+  root_unavailable: { title: "Its workspace is missing", cause: "The folder it works in isn't reachable.", fix: "retry_task" },
+  tool_unavailable: { title: "A tool isn't available", cause: "A tool it needs is turned off or missing.", fix: "connect" },
+  model_unavailable: { title: "Its model isn't available", cause: "The AI model it uses can't be reached.", fix: "retry_task" },
+  capacity_unavailable: { title: "Its computer is busy", cause: "No capacity to run right now.", fix: "start_computer" },
+  deadline_reached: { title: "A task ran out of time", cause: "It stopped at its deadline.", fix: "retry_task" },
+};
+
+export function blockedTaskItem(input: { taskId: string; chatId: string; reason: BlockedReason; since: string }): RabbitNeedsYouItem {
+  const copy = BLOCKED_COPY[input.reason];
+  const need = BLOCKED_REASON_NEED[input.reason];
+  return { itemId: input.taskId, need: need === "retry_task" ? null : need, title: copy.title, cause: copy.cause,
+    fix: { kind: copy.fix, chatId: input.chatId }, since: input.since };
+}

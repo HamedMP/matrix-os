@@ -4,7 +4,8 @@ import { z } from "zod/v4";
 import {
   RabbitConflictBodySchema, RabbitErrorBodySchema, RabbitGetResponseSchema, RabbitLifeEventSchema, RabbitListResponseSchema,
   RabbitMemoryItemResponseSchema, RabbitMemoryListResponseSchema, RabbitProfileResponseSchema,
-  HatchCommitResponseSchema, HatchDraftResponseSchema,
+  HatchCommitResponseSchema, HatchDraftResponseSchema, RabbitActivityResponseSchema, RabbitNeedsYouResponseSchema, RabbitSkillsResponseSchema,
+  type RabbitNeedsYouItem, type RabbitRun, type RabbitSkill,
   type HatchCommitResponse, type HatchDraft, type HatchDraftPayload, type HatchStep,
   type RabbitErrorCode, type RabbitLifeEvent, type RabbitListResponse, type RabbitMemoryItem, type RabbitPatchRequest,
   type RabbitProfile, type RabbitSummary,
@@ -28,10 +29,17 @@ export interface RabbitsClient {
   profile(rabbitId: string, signal?: AbortSignal): Promise<RabbitProfile>;
   update(rabbitId: string, patch: RabbitPatchRequest): Promise<RabbitMutation>;
   pause(rabbitId: string, baseRevision: number, until?: string): Promise<RabbitMutation>;
+  /** Human-only (FR-16): the gateway refuses tokens. */
+  setAutonomy(rabbitId: string, input: { baseRevision: number; autonomy: RabbitProfile["autonomy"]; overrides?: RabbitProfile["actionOverrides"] }): Promise<RabbitMutation>;
   resume(rabbitId: string, baseRevision: number): Promise<RabbitMutation>;
   archive(rabbitId: string, baseRevision: number): Promise<void>;
   unarchive(rabbitId: string): Promise<RabbitProfile>;
   lifeEvents(rabbitId: string, signal?: AbortSignal): Promise<RabbitLifeEvent[]>;
+  skills(rabbitId: string, signal?: AbortSignal): Promise<RabbitSkill[]>;
+  needsYou(rabbitId: string, signal?: AbortSignal): Promise<RabbitNeedsYouItem[]>;
+  /** One-click approve (FR-15) through the existing bot interaction route; it admits the continuation once. */
+  approve(item: { chatId: string; interactionId: string; baseRevision: number }): Promise<void>;
+  activity(rabbitId: string, cursor?: string, signal?: AbortSignal): Promise<{ runs: RabbitRun[]; nextCursor: string | null }>;
   drafts: {
     create(input: { clientRequestId: string; source?: HatchDraft["source"]; payload?: HatchDraftPayload }): Promise<HatchDraft>;
     update(draftId: string, input: { baseRevision: number; step?: HatchStep; payload?: HatchDraftPayload }): Promise<HatchDraft>;
@@ -149,12 +157,26 @@ export function createRabbitsClient(options: {
     },
     update: (rabbitId, patch) => mutate(rabbitId, "PATCH", `/api/rabbits/${id(rabbitId)}`, patch),
     pause: (rabbitId, baseRevision, until) => mutate(rabbitId, "POST", `/api/rabbits/${id(rabbitId)}/pause`, until ? { baseRevision, until } : { baseRevision }),
+    setAutonomy: (rabbitId, input) => mutate(rabbitId, "POST", `/api/rabbits/${id(rabbitId)}/autonomy`, input),
     resume: (rabbitId, baseRevision) => mutate(rabbitId, "POST", `/api/rabbits/${id(rabbitId)}/resume`, { baseRevision }),
     async archive(rabbitId, baseRevision) {
       parse(ArchivedSchema, await send("POST", `/api/rabbits/${id(rabbitId)}/archive`, { baseRevision }));
     },
     async unarchive(rabbitId) {
       return parse(RabbitProfileResponseSchema, await send("POST", `/api/rabbits/${id(rabbitId)}/unarchive`, {})).profile;
+    },
+    async needsYou(rabbitId, signal) {
+      return parse(RabbitNeedsYouResponseSchema, await request(`/api/rabbits/${id(rabbitId)}/needs/items`, signal)).items;
+    },
+    async approve(item) {
+      await send("POST", `/api/chats/${id(item.chatId)}/interactions/${id(item.interactionId)}/resolve`,
+        { kind: "approval", baseRevision: item.baseRevision, decision: "approve" });
+    },
+    async skills(rabbitId, signal) {
+      return parse(RabbitSkillsResponseSchema, await request(`/api/rabbits/${id(rabbitId)}/skills`, signal)).skills;
+    },
+    async activity(rabbitId, cursor, signal) {
+      return parse(RabbitActivityResponseSchema, await request(`/api/rabbits/${id(rabbitId)}/activity${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`, signal));
     },
     async lifeEvents(rabbitId, signal) {
       return parse(LifeEventsSchema, await request(`/api/rabbits/${id(rabbitId)}/life-events`, signal)).events;

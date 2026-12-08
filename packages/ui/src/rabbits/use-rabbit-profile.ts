@@ -92,6 +92,8 @@ export function useRabbitProfile(client: RabbitsClient, rabbitId: string) {
     useTheirs: () => dispatch({ type: "use_theirs" }),
     pause: () => apply((revision) => client.pause(rabbitId, revision)),
     resume: () => apply((revision) => client.resume(rabbitId, revision)),
+    setAutonomy: (autonomy: NonNullable<ReturnType<typeof visibleProfile>>["autonomy"], overrides?: NonNullable<ReturnType<typeof visibleProfile>>["actionOverrides"]) =>
+      apply((revision) => client.setAutonomy(rabbitId, { baseRevision: revision, autonomy, ...(overrides ? { overrides } : {}) })),
     pinMemory: (item: RabbitMemoryItem) => updateMemory(() => client.memory.pin(rabbitId, item.itemId, item.revision, !item.pinned)),
     editMemory: (item: RabbitMemoryItem, content: string) => updateMemory(() => client.memory.edit(rabbitId, item.itemId, item.revision, content)),
     reload,

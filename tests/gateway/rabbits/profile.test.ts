@@ -151,3 +151,36 @@ describe("handles and life events", () => {
     expect(body.events.map((event) => event.kind)).toEqual(["hatched"]);
   });
 });
+
+describe("autonomy (FR-16, human-only)", () => {
+  it("lets the owner's session set the level and overrides, and refuses every token", async () => {
+    const { h, id, profile } = await withPixel();
+    const body = { baseRevision: profile.revision, autonomy: "act_report", overrides: { merge_pr: { rule: "ask" } } };
+    for (const scopes of ["rabbits.admin", "rabbits.write,rabbits.admin", ""]) {
+      const refused = await send(h, "POST", `/api/rabbits/${id}/autonomy`, body, { scopes });
+      expect(refused.status, scopes).toBe(403);
+    }
+    expect((await profileOf(h, id)).autonomy).toBe("ask_risky");
+    const ok = await send(h, "POST", `/api/rabbits/${id}/autonomy`, body);
+    expect(RabbitProfileResponseSchema.parse(await ok.json()).profile).toMatchObject({ autonomy: "act_report", actionOverrides: { merge_pr: { rule: "ask" } } });
+    expect((await send(h, "POST", `/api/rabbits/${id}/autonomy`, { ...body, overrides: { nuke: { rule: "allow" } } })).status).toBe(400);
+    expect((await send(h, "POST", `/api/rabbits/${id}/autonomy`, body)).status).toBe(409);
+  });
+});
+
+describe("action policy at the effect boundary (FR-16)", () => {
+  it("asks before a merge at act_report with merge: ask, and falls back to ask_all for an unknown rabbit", async () => {
+    const { createRabbitActionPolicy } = await import("../../../packages/gateway/src/rabbits/action-policy.js");
+    const { h, id, profile } = await withPixel();
+    const policy = createRabbitActionPolicy(h.db as never);
+    expect(await policy.check({ ownerId: OWNER, botId: id, action: "merge_pr" })).toBe("ask");
+    await send(h, "POST", `/api/rabbits/${id}/autonomy`, { baseRevision: profile.revision, autonomy: "act_report" });
+    expect(await policy.check({ ownerId: OWNER, botId: id, action: "merge_pr" })).toBe("allow");
+    const current = await profileOf(h, id);
+    await send(h, "POST", `/api/rabbits/${id}/autonomy`, { baseRevision: current.revision, autonomy: "act_report", overrides: { merge_pr: { rule: "ask" } } });
+    expect(await policy.check({ ownerId: OWNER, botId: id, action: "merge_pr" })).toBe("ask");
+    expect(await policy.check({ ownerId: OTHER, botId: id, action: "push_code" })).toBe("ask");
+    const denying = createRabbitActionPolicy(h.db as never, { orgDenies: async () => ["merge_pr"] });
+    expect(await denying.check({ ownerId: OWNER, botId: id, action: "merge_pr" })).toBe("deny");
+  });
+});
