@@ -165,6 +165,23 @@ export async function migrateGrowth(db: PlatformMigrationExecutor): Promise<void
     ON growth_outbox (next_at) WHERE sent_at IS NULL AND failed_at IS NULL
   `.execute(db);
   await migrateGrowthCampaigns(db);
+  // B1 (R-ACT-3): one row per owner and milestone; `first_at` never moves.
+  await sql`
+    CREATE TABLE IF NOT EXISTS growth_owner_milestones (
+      clerk_user_id TEXT NOT NULL CHECK (clerk_user_id ~ '^user_[A-Za-z0-9_-]{1,150}$'),
+      milestone TEXT NOT NULL CHECK (milestone IN ('computer_ready', 'agent_started', 'agent_task_completed', 'activated',
+        'active_day', 'week2_return', 'run_shared', 'referral_signup', 'chats_imported')),
+      first_at TIMESTAMPTZ NOT NULL,
+      last_at TIMESTAMPTZ NOT NULL,
+      count INTEGER NOT NULL DEFAULT 1 CHECK (count >= 1),
+      harness TEXT CHECK (harness IN ('opencode', 'claude', 'codex', 'pi', 'hermes', 'antigravity', 'other')),
+      first_duration_seconds INTEGER CHECK (first_duration_seconds IS NULL OR first_duration_seconds >= 0),
+      PRIMARY KEY (clerk_user_id, milestone)
+    )
+  `.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS growth_owner_milestones_first ON growth_owner_milestones (milestone, first_at)
+  `.execute(db);
 }
 
 /**
@@ -348,4 +365,14 @@ export interface GrowthFreeAiPolicyTable {
   revision: ColumnType<number, number | undefined, number>;
   updated_by: ColumnType<string, string | undefined, string>;
   updated_at: ColumnType<string, string | undefined, string>;
+}
+
+export interface GrowthOwnerMilestonesTable {
+  clerk_user_id: string;
+  milestone: string;
+  first_at: string;
+  last_at: string;
+  count: ColumnType<number, number | undefined, number>;
+  harness: string | null;
+  first_duration_seconds: number | null;
 }

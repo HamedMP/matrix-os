@@ -37,6 +37,7 @@ export const REMAINING_POSTGRES_FILES = [
   'tests/platform/growth/campaign-claim.test.ts',
   'tests/platform/growth/capacity-port.test.ts',
   'tests/platform/growth/holds-repository.test.ts',
+  'tests/platform/growth/milestones.test.ts',
   'tests/platform/growth/waitlist-repository.test.ts',
   'tests/platform/growth/waitlist-routes.test.ts',
   'tests/platform/metal-hosts-migration.test.ts',
