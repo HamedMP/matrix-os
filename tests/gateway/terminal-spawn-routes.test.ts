@@ -74,6 +74,15 @@ function setup(overrides: Partial<TerminalSpawnDeps> = {}, userId = "owner", opt
 }
 
 describe("terminal spawn primitives", () => {
+  // Detects a flag check that is not awaited: a pending Promise is truthy and would leave the routes on.
+  it("spawn, wait and send answer 503 when the async feature gate says off", async () => {
+    const { deps, post } = setup({ enabled: async () => false });
+    expect((await post("spawn", { name: "worker", parent: ref(1) })).status).toBe(503);
+    expect((await post("wait", { waiter: ref(1), targets: [ref(2)], timeoutMs: 1_000 })).status).toBe(503);
+    expect((await post("send", { to: { ref: ref(2) }, text: "hi" })).status).toBe(503);
+    expect(deps.agents.run).not.toHaveBeenCalled();
+  });
+
   it("child carries matrix.parent and lifetime labels; focus and placement ride along without stealing focus", async () => {
     const { deps, post } = setup();
     const res = await post("spawn", { name: "worker", parent: ref(1), lifetime: "dies-with-parent", placement: "split-right", labels: { role: "worker" } });

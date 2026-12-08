@@ -84,7 +84,7 @@ export interface TerminalSpawnDeps {
   projectAdmission: TerminalWorkspaceProjectAdmission;
   getPrincipal(context: Context): RequestPrincipal;
   terminalOwnerIds: readonly string[];
-  enabled?: () => boolean;
+  enabled?: () => boolean | Promise<boolean>;
   rateLimiter?: RateLimiter;
   graph?: WaitGraph;
   now?: () => number;
@@ -124,7 +124,7 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
   const limit = (maxSize: number) => bodyLimit({ maxSize, onError: (c) => c.json({ error: "invalid_request" }, 413) });
 
   async function admit(c: Context, schema: { safeParse(value: unknown): { success: true; data: unknown } | { success: false } }) {
-    if (!enabled()) return { response: c.json({ error: "unavailable" }, 503) };
+    if (!(await enabled())) return { response: c.json({ error: "unavailable" }, 503) };
     let principal: RequestPrincipal;
     try {
       principal = deps.getPrincipal(c);
