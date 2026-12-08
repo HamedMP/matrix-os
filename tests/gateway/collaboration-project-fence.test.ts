@@ -433,14 +433,29 @@ describe("project collaboration writer fence", () => {
       expect(onRevoked).not.toHaveBeenCalled();
     });
 
-    it("bounds held admissions and frees capacity on release", async () => {
+    it("admits without holding once held admissions reach capacity, and holds again after a release", async () => {
       const projectFence = createProjectFence({ db: fixture.db, transitions: journal(), holdCapacity: 2 });
       const a = await projectFence.holdLegacyAdmission(legacyRun, () => undefined);
       await projectFence.holdLegacyAdmission(legacyRun, () => undefined);
-      await expect(projectFence.holdLegacyAdmission(legacyRun, () => undefined))
-        .rejects.toMatchObject({ code: "capacity" });
+      // Full: the admission still passes, but the caller must admit each operation itself.
+      await expect(projectFence.holdLegacyAdmission(legacyRun, () => undefined)).resolves.toBeNull();
       a.release();
-      await expect(projectFence.holdLegacyAdmission(legacyRun, () => undefined)).resolves.toBeDefined();
+      await expect(projectFence.holdLegacyAdmission(legacyRun, () => undefined)).resolves.not.toBeNull();
+    });
+
+    it("still refuses a fenced project when held admissions are at capacity", async () => {
+      await stage();
+      const projectFence = createProjectFence({ db: fixture.db, transitions: journal(), holdCapacity: 1 });
+      await projectFence.holdLegacyAdmission({ ...legacyRun, projectId: "proj_other" }, () => undefined);
+      await projectFence.fenceTransition({
+        transitionId: TRANSITION_ID,
+        projectScopeId: SCOPE_ID,
+        ownerId: OWNER_ID,
+        projectId: PROJECT_ID,
+        inspectCurrent: unchangedInventory,
+      });
+      await expect(projectFence.holdLegacyAdmission(legacyRun, () => undefined))
+        .rejects.toMatchObject({ code: "fenced" });
     });
   });
 });

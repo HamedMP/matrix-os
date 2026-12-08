@@ -56,14 +56,16 @@ export interface LegacyProjectOperationAdmission {
    * Admit once for a stream of operations (terminal input). The hold is
    * registered under the project coordinator lock, and a cutover fence revokes
    * it under that same lock before inspecting the inventory, so no operation
-   * admitted by the hold can land after the fence. Absent when unsupported.
+   * admitted by the hold can land after the fence. Resolves null when the
+   * operation is admitted but the hold table is full: the caller then admits
+   * each operation through `withLegacyAdmission`. Absent when unsupported.
    */
   holdLegacyAdmission?(input: {
     ownerType: "personal" | "organization";
     ownerId: string;
     projectId: string;
     kind: "write" | "run";
-  }, onRevoked: () => void): Promise<LegacyAdmissionHold>;
+  }, onRevoked: () => void): Promise<LegacyAdmissionHold | null>;
 }
 
 export class ProjectFenceError extends Error {
@@ -141,8 +143,9 @@ export function createProjectFence(options: {
   const holds = new Map<string, Set<{ onRevoked: () => void }>>();
   let heldCount = 0;
 
-  function registerHold(key: string, onRevoked: () => void): LegacyAdmissionHold {
-    if (heldCount >= holdCapacity) throw new ProjectFenceError("capacity");
+  /** Null when the table is full; the admission itself has already passed. */
+  function registerHold(key: string, onRevoked: () => void): LegacyAdmissionHold | null {
+    if (heldCount >= holdCapacity) return null;
     const entry = { onRevoked };
     let set = holds.get(key);
     if (!set) {
@@ -308,7 +311,7 @@ export function createProjectFence(options: {
   async function holdLegacyAdmission(
     rawInput: LegacyAdmissionInput,
     onRevoked: () => void,
-  ): Promise<LegacyAdmissionHold> {
+  ): Promise<LegacyAdmissionHold | null> {
     const input = parseLegacyAdmission(rawInput);
     const key = projectCoordinatorKey(input.ownerId, input.projectId);
     // Registered inside the admitted operation, i.e. under the coordinator lock.

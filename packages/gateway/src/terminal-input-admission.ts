@@ -16,6 +16,8 @@
  *   run in the background. A refused re-check stops forwarding and reports
  *   denial so the socket closes with the generic error. After `maxAgeMs` without
  *   a re-check (an idle attachment), the next frame awaits a fresh admission.
+ * - When no hold can be taken (unsupported, or the fence's hold table is full),
+ *   the attachment falls back to the full admission on every frame.
  */
 export interface TerminalInputAdmissionHold {
   release(): void;
@@ -58,6 +60,14 @@ export function createTerminalInputAdmission(options: {
   let denied = false;
   let closed = false;
 
+  /** No revocable hold is available: admit every frame through the full check. */
+  function admitPerFrame(): void {
+    perFrame = true;
+    const previous = current;
+    current = null;
+    previous?.hold.release();
+  }
+
   function install(next: Current): void {
     const previous = current;
     current = next;
@@ -92,7 +102,7 @@ export function createTerminalInputAdmission(options: {
         return null;
       }
       if (next === null) {
-        perFrame = true;
+        admitPerFrame();
         return null;
       }
       if (!next.revoked) {
@@ -113,7 +123,9 @@ export function createTerminalInputAdmission(options: {
         return;
       }
       if (next === null) {
-        perFrame = true;
+        // Admitted but not holdable (the fence's hold table is full): keep the
+        // terminal open and check each frame instead.
+        admitPerFrame();
         return;
       }
       if (next.revoked) {

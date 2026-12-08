@@ -165,6 +165,28 @@ describe("terminal input admission (resolved once per attachment, revocable)", (
     expect(forwarded).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps a working terminal open and admits each frame when a re-check cannot be held", async () => {
+    const holds = fakeHolds();
+    let clock = 0;
+    const onDenied = vi.fn();
+    const admitOnce = vi.fn(async <T>(operation: () => Promise<T>) => operation());
+    const admission = gate({ hold: holds.hold, now: () => clock, onDenied, admitOnce });
+    await admission.run(() => undefined);
+
+    // The fence's hold table is full: the re-check is admitted but cannot be held.
+    holds.hold.mockImplementationOnce(async () => null);
+    clock = 6_000;
+    await admission.run(() => undefined);
+    await vi.waitFor(() => expect(holds.released).toEqual([0]));
+
+    const forwarded = vi.fn();
+    await admission.run(forwarded);
+    await admission.run(forwarded);
+    expect(onDenied).not.toHaveBeenCalled();
+    expect(forwarded).toHaveBeenCalledTimes(2);
+    expect(admitOnce).toHaveBeenCalledTimes(2);
+  });
+
   it("primes the admission at attach and releases the hold on close", async () => {
     const holds = fakeHolds();
     const admission = gate({ hold: holds.hold });
