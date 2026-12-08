@@ -23,8 +23,8 @@ export interface ReminderScopes {
  * One logical reminder owns one claim ID (its idempotency key) from the first attempt until
  * the adapter confirms a durable outcome for that key:
  * - accepted: the reminder is counted and the key is retired;
- * - not delivered on the first attempt: nothing was sent and nothing else can send, so the key
- *   is retired and the next click starts a new reminder;
+ * - not delivered on the key's only attempt: nothing was sent and nothing else can send, so
+ *   the key is retired and the next click starts a new reminder;
  * - anything else leaves the claim unresolved (`reminder_unresolved_at`). A timed-out or failed
  *   call may still deliver, so a later refusal proves nothing about it. The same key is retried
  *   until the adapter accepts it, and no new key is minted meanwhile.
@@ -95,7 +95,11 @@ export async function settleReminders(trx: DiscoveryTrx, attempts: ReminderAttem
     .returning("id").execute();
   settled.accepted = ids(accepted ?? []);
 
-  const refused = await leased("not_delivered")?.where("reminder_unresolved_at", "is", null).set(clearClaim).returning("id").execute();
+  // A refusal is final only when this is the key's one attempt: no earlier attempt is
+  // unresolved, or the claim has no scope and so was never retried.
+  const refused = await leased("not_delivered")
+    ?.where((eb) => eb.or([eb("reminder_unresolved_at", "is", null), eb("reminder_claim_scope", "is", null)]))
+    .set(clearClaim).returning("id").execute();
   settled.not_delivered = ids(refused ?? []);
   const refusedRetry = await leased("not_delivered")?.set({ reminder_claimed_at: null }).returning("id").execute();
 
@@ -128,7 +132,8 @@ export async function reconcileReminders(trx: DiscoveryTrx, programmeId: string,
       .where((eb) => eb.or([eb("reminder_claimed_at", "is", null), eb("reminder_claimed_at", "<=", leaseCutoff)]))
       .where("participant_id", "in", (eb) => eb.selectFrom("discovery_participants").select("id").where("programme_id", "=", programmeId).where("kind", "=", kind))
       .$if(scope !== null, (qb) => qb.where(sql<boolean>`reminder_claim_scope IS DISTINCT FROM ${scope}`));
-    await unconfirmable().where("reminder_unresolved_at", "is", null).set({ reminder_unresolved_at: at, reminder_claimed_at: null }).execute();
+    // The lease timestamp stays, so a holder that returns late can still record its outcome.
+    await unconfirmable().where("reminder_unresolved_at", "is", null).set({ reminder_unresolved_at: at }).execute();
     const rows = await unconfirmable().where("reminder_unresolved_at", "<=", gapCutoff)
       .set((eb) => ({
         remind_count: sql<number>`LEAST(remind_count + 1, ${INTERVIEW_LIMITS.remindMaxPerPerson})`,
