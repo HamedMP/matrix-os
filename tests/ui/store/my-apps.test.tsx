@@ -82,6 +82,41 @@ describe("My apps (79.11)", () => {
     expect(screen.getByRole("button", { name: "Open Folio" })).toBeTruthy();
   });
 
+  it("overlapping removals keep one Undo offer per app, and a finished restore leaves the newer offer (Greptile #4111)", async () => {
+    const notes: StoreInstalledApp = { ...folio, slug: "notes", listingId: "matrix:notes", name: "Notes", launchPath: "apps/notes", worksWith: [] };
+    let apps = [folio, notes];
+    const pending: Record<string, () => void> = {};
+    let finishRestore!: () => void;
+    const entry = (n: number) => `8d2a0f1e-4c3b-4e5d-9f6a-7b8c9d0e1f2${n}`;
+    const port = {
+      installed: async () => ({ items: apps, nextCursor: null, computer: { name: "Maya's Matrix" } }),
+      uninstall: (slug: string) => new Promise(resolve => {
+        pending[slug] = () => { apps = apps.filter(a => a.slug !== slug); resolve({ slug, undo: { trashPath: `.trash/0b9b1c8e-2f7a-4a59-9e8e-3d1c7a5f6b2${slug === "folio" ? 1 : 2}`, entryId: entry(slug === "folio" ? 1 : 2), expiresAt: "2026-12-08T02:00:05.000Z" } }); };
+      }),
+      restore: (slug: string) => new Promise(resolve => { finishRestore = () => { apps = [...apps, slug === "folio" ? folio : notes]; resolve({ slug, restored: true }); }; }),
+      iconUrl: () => "",
+      openApp: vi.fn(),
+      updates: async () => ({ items: [] }),
+    } as unknown as StorePort;
+    render(<MyApps client={createStoreClient(port)} port={port} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Uninstall Folio" }));
+    fireEvent.click(screen.getByRole("button", { name: "Move to Trash" }));
+    // Another row stays usable while Folio is being removed.
+    fireEvent.click(screen.getByRole("button", { name: "Uninstall Notes" }));
+    expect(screen.getByText("Removing…")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Move to Trash" }));
+    await act(async () => { pending.folio!(); });
+    await act(async () => { pending.notes!(); });
+    const folioToast = await screen.findByText("Folio moved to Trash.");
+    expect(screen.getByText("Notes moved to Trash.")).toBeTruthy();
+    fireEvent.click(within(folioToast.parentElement!).getByRole("button", { name: "Undo" }));
+    await act(async () => { finishRestore(); });
+    await screen.findByRole("button", { name: "Open Folio" });
+    expect(screen.queryByText("Folio moved to Trash.")).toBeNull();
+    const notesToast = screen.getByText("Notes moved to Trash.");
+    expect(within(notesToast.parentElement!).getByRole("button", { name: "Undo" })).toBeTruthy();
+  });
+
   it("the Undo offer disappears after 5 seconds", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { client, port, release } = setup();

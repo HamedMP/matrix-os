@@ -214,7 +214,12 @@ function PublishStep({ current, draft, busy, client, run, patch, setStep, onSave
           onDecide={(finding, decision) => patch({ type: "decide", findingId: finding.id, decision })}
           onSeen={group => patch({ type: "seen", group })}
           onLeaveOut={file => patch({ type: "leave_out", file })}
-          onCheckAgain={() => run(async () => { await client.draftAction(draft.id, "refresh"); return client.draftAction(draft.id, "scrub"); }, "privacy")}
+          onCheckAgain={() => run(async () => {
+            const refreshed = await client.draftAction(draft.id, "refresh");
+            // The refresh advanced the revision and cleared the changed files' checks: keep it even if the check cannot start.
+            onSaved(refreshed);
+            return client.draftAction(refreshed.id, "scrub");
+          }, "privacy")}
           onContinue={() => setStep("visibility")} />
       );
     case "visibility":
