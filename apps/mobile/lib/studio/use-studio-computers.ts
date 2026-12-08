@@ -12,7 +12,13 @@ import {
 
 export const studioQueryKeys = {
   computers: (owner: string) => ["studio-computers", owner] as const,
-  summary: (owner: string, computerId: string) => ["studio-sessions", owner, computerId] as const,
+  /**
+   * The computer's address is part of the key: every self-hosted gateway is
+   * "self:primary", and one must never show another's rows. Invalidating with
+   * the first three parts still matches every address.
+   */
+  summary: (owner: string, computerId: string, baseUrl?: string): readonly string[] =>
+    baseUrl === undefined ? ["studio-sessions", owner, computerId] : ["studio-sessions", owner, computerId, baseUrl],
 };
 
 const SUMMARY_REFRESH_MS = 5_000;
@@ -40,7 +46,7 @@ export function useStudioComputers(): StudioComputersState {
   const computers = computersQuery.data ?? [];
   const summaries = useQueries({
     queries: computers.map((computer) => ({
-      queryKey: studioQueryKeys.summary(owner, computer.id),
+      queryKey: studioQueryKeys.summary(owner, computer.id, computer.baseUrl),
       queryFn: () => client.computer(computer.id).studio.computerSummary(),
       enabled: computer.availability === "available",
       refetchInterval: SUMMARY_REFRESH_MS,
