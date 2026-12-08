@@ -957,9 +957,20 @@ export function ws4ItemState(kind: string): InboxItem["state"] {
   return kind.includes(".") ? "needs_you" : "done";
 }
 
-/** Open WS-4 items become rows; an approval target brings its approval for the card (null when unreadable). */
-export function inboxItemFromWs4(wire: Ws4InboxItem, approval: Ws4Approval | null): InboxItem | null {
-  if (wire.state !== "open") return null;
+/**
+ * Whether a WS-4 item waits on the person: open, or snoozed with its snooze already
+ * due (WS-4 lists due snoozes with state "snoozed"). One predicate for Native and Web.
+ */
+export function isWaitingWs4Item(wire: { state: string; snoozedUntil?: unknown }, now: number = Date.now()): boolean {
+  if (wire.state === "open") return true;
+  if (wire.state !== "snoozed" || typeof wire.snoozedUntil !== "string") return false;
+  const due = Date.parse(wire.snoozedUntil);
+  return Number.isFinite(due) && due <= now;
+}
+
+/** Waiting WS-4 items become rows; an approval target brings its approval for the card (null when unreadable). */
+export function inboxItemFromWs4(wire: Ws4InboxItem, approval: Ws4Approval | null, now: number = Date.now()): InboxItem | null {
+  if (!isWaitingWs4Item(wire, now)) return null;
   const createdAt = Date.parse(wire.createdAt);
   const target = wire.target;
   const sessionRef = target.workspaceId && target.tabId ? `${target.workspaceId}:${target.tabId}` : undefined;
