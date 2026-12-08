@@ -117,3 +117,17 @@ describe("self-hosted credential (Greptile #4130)", () => {
     await expect(deps.getConnection()).resolves.toEqual(live);
   });
 });
+
+describe("computers known before the first list (Greptile #4131)", () => {
+  it("loads the inventory itself when a restored screen asks for a computer first", async () => {
+    const listTerminals = jest.fn(async () => []);
+    const client = createMobileMatrixClient(deps({ listTerminals }));
+    await expect(client.computer("alice:primary").studio.computerSummary()).resolves.toMatchObject({ computerId: "alice:primary" });
+    expect(listTerminals).toHaveBeenCalledTimes(1);
+  });
+
+  it("still rejects a computer the inventory does not have", async () => {
+    const client = createMobileMatrixClient(deps());
+    await expect(client.computer("bob:primary").studio.computerSummary()).rejects.toThrow("Computer unavailable.");
+  });
+});

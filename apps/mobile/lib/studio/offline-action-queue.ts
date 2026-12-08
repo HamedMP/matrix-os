@@ -45,13 +45,18 @@ export function createOfflineActionQueue(options: OfflineQueueOptions) {
   const now = options.now ?? Date.now;
   const key = `matrix.studio.offline-queue.${options.ownerId}`;
   let entries: QueuedEntry[] = [];
-  let loaded = false;
+  // One shared read: a call that arrives while it is in flight waits for it,
+  // so an enqueue is never overwritten by a load that finishes later.
+  let loading: Promise<void> | null = null;
 
   const live = (list: QueuedEntry[]) => list.filter((entry) => now() - entry.queuedAt < OFFLINE_QUEUE_TTL_MS);
 
-  async function load(): Promise<void> {
-    if (loaded) return;
-    loaded = true;
+  function load(): Promise<void> {
+    loading ??= read();
+    return loading;
+  }
+
+  async function read(): Promise<void> {
     try {
       const raw = await options.storage.getItem(key);
       const parsed = z.array(QueuedEntrySchema).max(OFFLINE_QUEUE_CAP).safeParse(raw ? JSON.parse(raw) : []);

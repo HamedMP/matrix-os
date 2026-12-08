@@ -31,6 +31,20 @@ export interface StudioComputersState {
 }
 
 /** Every computer with its summary; each computer loads and fails on its own (MB-S1, MB-S2). */
+/**
+ * When a computer's summary started failing: one interval after its last
+ * success, or, if it never answered, at its first failed refresh (each failed
+ * cycle is one interval). Inventory refreshes never restart it.
+ */
+export function summaryFailingSince(
+  query: { isError: boolean; dataUpdatedAt: number; errorUpdatedAt: number; errorUpdateCount: number },
+  intervalMs: number,
+): number | null {
+  if (!query.isError) return null;
+  if (query.dataUpdatedAt > 0) return query.dataUpdatedAt + intervalMs;
+  return query.errorUpdatedAt - Math.max(0, query.errorUpdateCount - 1) * intervalMs;
+}
+
 export function useStudioComputers(): StudioComputersState {
   const client = useMobileClient();
   const { userId } = useAuth();
@@ -64,13 +78,7 @@ export function useStudioComputers(): StudioComputersState {
   const failingSince: Record<string, number | null> = {};
   computers.forEach((computer, index) => {
     const query = summaries[index];
-    if (!query?.isError) {
-      failingSince[computer.id] = null;
-      return;
-    }
-    failingSince[computer.id] = query.dataUpdatedAt > 0
-      ? query.dataUpdatedAt + SUMMARY_REFRESH_MS
-      : computersQuery.dataUpdatedAt;
+    failingSince[computer.id] = query ? summaryFailingSince(query, SUMMARY_REFRESH_MS) : null;
   });
   const connection = useConnectionViews(failingSince, useForegroundedAt());
   const refetchComputers = computersQuery.refetch;

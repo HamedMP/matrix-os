@@ -60,4 +60,17 @@ describe("offline action queue (MB-S7)", () => {
     const queue = createOfflineActionQueue({ storage, ownerId: "u", newId });
     await expect(queue.list()).resolves.toEqual([]);
   });
+
+  it("never loses an enqueue that races the first storage read (Greptile #4131)", async () => {
+    let release!: (value: string | null) => void;
+    const storage = { getItem: jest.fn(() => new Promise<string | null>((resolve) => { release = resolve; })), setItem: jest.fn(async () => undefined) };
+    let n = 0;
+    const queue = createOfflineActionQueue({ storage, ownerId: "u", newId: () => `00000000-0000-4000-8000-00000000000${n++}` });
+    const replaying = queue.replay(async () => undefined);
+    const enqueued = queue.enqueue({ kind: "pin", computerId: "a:primary", sessionId: "s1", pinned: true });
+    release(null);
+    await replaying;
+    await enqueued;
+    expect((await queue.list()).map((entry) => entry.action)).toEqual([{ kind: "pin", computerId: "a:primary", sessionId: "s1", pinned: true }]);
+  });
 });

@@ -109,6 +109,22 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
   // One terminal connector per listed computer; cleared when the list changes.
   const connectors = new Map<string, TerminalConnector>();
 
+  /**
+   * A screen restored from the launch cache can ask for a computer before this
+   * client listed any: list once, then look again (still unknown → rejected).
+   */
+  async function knownEntry(computerId: string) {
+    const entry = known.get(computerId);
+    if (entry) return entry;
+    try {
+      await list();
+    } catch (error: unknown) {
+      console.warn("[mobile-client] inventory unavailable", error instanceof Error ? error.name : typeof error);
+      return undefined;
+    }
+    return known.get(computerId);
+  }
+
   async function list(): Promise<StudioComputer[]> {
     const connection = await deps.getConnection();
     const next = new Map<string, { computer: StudioComputer; token: () => Promise<string | null> }>();
@@ -149,7 +165,7 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
     return {
       studio: {
         computerSummary: () => limit(async () => {
-          const entry = known.get(computerId);
+          const entry = await knownEntry(computerId);
           if (!entry) throw new Error(COMPUTER_UNAVAILABLE);
           const terminals = await deps.listTerminals(entry.computer.baseUrl, entry.token);
           const sessions = terminals.map((terminal) => toSession(computerId, terminal));
@@ -164,7 +180,7 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
       },
       sessions: {
         rename: async (session, name) => {
-          const entry = known.get(computerId);
+          const entry = await knownEntry(computerId);
           const [workspaceId, tabId] = session.id.split(":");
           if (!entry || !workspaceId || !tabId || session.revision === undefined) throw new Error(COMPUTER_UNAVAILABLE);
           await deps.renameTerminal(entry.computer.baseUrl, entry.token, { workspaceId, tabId, revision: session.revision }, name);
@@ -172,12 +188,12 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
       },
       terminals: {
         create: async (name) => {
-          const entry = known.get(computerId);
+          const entry = await knownEntry(computerId);
           if (!entry) throw new Error(COMPUTER_UNAVAILABLE);
           return deps.createTerminal(entry.computer.baseUrl, entry.token, name);
         },
         connect: async (options) => {
-          const entry = known.get(computerId);
+          const entry = await knownEntry(computerId);
           if (!entry) throw new Error(COMPUTER_UNAVAILABLE);
           let connector = connectors.get(computerId);
           if (!connector) {
