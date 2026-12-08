@@ -34,6 +34,7 @@ import { createViewerOutput } from "./viewer-output.js";
 import { sweepHeldPaneExits, type HeldPaneExitSweepResult } from "./held-pane-exit-sweep.js";
 import type { TerminalExitRecorder } from "./exit-recorder.js";
 import type { HeldPaneExit } from "./terminal-command-state.js";
+import { TabCreateRateLimiter, type TabCreateRate } from "./tab-create-rate.js";
 import {
   captureTabScreen,
   TerminalScreenCaptureRequestSchema,
@@ -134,6 +135,8 @@ export interface TerminalRuntimeOptions {
   nativeHosts?: NativeTerminalHosts;
   maxTabsPerWorkspace?: number;
   maxTabsTotal?: number;
+  /** New herdr tabs per window, runtime-wide (spec 2772 E4); default 120 per minute. */
+  herdrTabCreateRate?: TabCreateRate;
   maxAttachments?: number;
   maxObservers?: number;
   maxViewersPerTab?: number;
@@ -200,6 +203,7 @@ export class TerminalRuntime {
   private readonly zellij: ZellijRuntimeAdapter;
   private readonly maxTabsPerWorkspace: number;
   private readonly maxTabsTotal: number;
+  private readonly herdrTabCreates: TabCreateRateLimiter;
   private readonly attachments = new Map<string, AttachmentState>();
   private readonly observers = new Map<string, ObserverState>();
   private readonly observerReservations = new Map<string, number>();
@@ -240,6 +244,7 @@ export class TerminalRuntime {
     this.maxTabsPerWorkspace = z.number().int().min(1).max(10_000).parse(options.maxTabsPerWorkspace ?? 64);
     this.maxTabsTotal = z.number().int().min(this.maxTabsPerWorkspace).max(10_000)
       .parse(options.maxTabsTotal ?? 256);
+    this.herdrTabCreates = new TabCreateRateLimiter(options.herdrTabCreateRate);
     this.maxAttachments = options.maxAttachments ?? 128;
     this.maxObservers = z.number().int().min(1).max(1_024).parse(options.maxObservers ?? 128);
     this.maxViewersPerTab = options.maxViewersPerTab ?? 8;
@@ -329,8 +334,8 @@ export class TerminalRuntime {
       const workspaces = await this.listWorkspaces();
       const workspace = workspaces.find((candidate) => candidate.id === workspaceId);
       if (!workspace) throw new TerminalRuntimeError("not_found");
-      // herdr-core tabs are rate-limited at the route, never count-capped (spec 2772 E4);
-      // the legacy counts bound Zellij tabs only.
+      // herdr-core tabs are rate-limited, never count-capped (spec 2772 E4); the legacy
+      // counts bound Zellij tabs only.
       const runtimeWorkspaces = await this.store.listRuntimeWorkspaces();
       const zellijWorkspaceIds = new Set(runtimeWorkspaces.filter((candidate) => candidate.engine !== "herdr").map((candidate) => candidate.id));
       const countsTowardCaps = zellijWorkspaceIds.has(workspaceId);
@@ -341,6 +346,9 @@ export class TerminalRuntime {
         (count, candidate) => count + candidate.tabs.filter(tabOccupiesAdmission).length,
         0,
       ) >= this.maxTabsTotal) {
+        throw new TerminalRuntimeError("capacity");
+      }
+      if (!existing && !countsTowardCaps && !this.herdrTabCreates.tryAcquire(this.store.currentTime().getTime())) {
         throw new TerminalRuntimeError("capacity");
       }
       const releaseObserverReservation = this.reserveObserverSlot(workspaceId);
