@@ -22,6 +22,8 @@ export interface PlanCardsProps {
   machines?: readonly OfferedMachine[];
   /** Paid plans the owner may not pick here (for example above an entitlement). */
   disabledPlans?: readonly MatrixHostedBillingPlanSlug[];
+  /** Entitlement plans for checkout-free setup. Omit for public purchase. */
+  grantedPlans?: readonly MatrixHostedBillingPlanSlug[];
   /** WS-16's waitlist mount for 64 GB; without it the 64 GB card offers Contact us only. */
   largeWaitlist?: () => ReactNode;
 }
@@ -45,7 +47,7 @@ function LargeShapeCard({ waitlist }: { waitlist?: () => ReactNode }) {
 function Card({
   label, price, detail, badge, selected, disabled, onSelect,
 }: {
-  label: string; price: string; detail: string; badge: string | null;
+  label: string; price: string | null; detail: string; badge: string | null;
   selected: boolean; disabled?: boolean; onSelect(): void;
 }) {
   return (
@@ -61,10 +63,10 @@ function Card({
         <span className="mx-plan-card__name">{label}</span>
         {badge ? <span className="mx-plan-card__badge">{badge}</span> : null}
       </span>
-      <span className="mx-plan-card__price">
+      {price !== null ? <span className="mx-plan-card__price">
         {price}
         <span className="mx-plan-card__interval"> /month</span>
-      </span>
+      </span> : null}
       <span className="mx-plan-card__detail">{detail}</span>
       <span className="mx-plan-card__action">{selected ? "Selected" : "Choose"}</span>
     </button>
@@ -72,8 +74,8 @@ function Card({
 }
 
 /** L4.1 plan cards (Figma 3183:123715): Free, Starter, Builder, then "Need 64 GB?", monthly only. */
-export function PlanCards({ regionSlug, selected, onSelect, freeOffer, freeIdleSleepMinutes, waitlist, catalog = "current", machines, disabledPlans = [], largeWaitlist }: PlanCardsProps) {
-  const plans = planCardModels(regionSlug, catalog, machines);
+export function PlanCards({ regionSlug, selected, onSelect, freeOffer, freeIdleSleepMinutes, waitlist, catalog = "current", machines, disabledPlans = [], grantedPlans, largeWaitlist }: PlanCardsProps) {
+  const plans = planCardModels(regionSlug, catalog, machines, grantedPlans);
   const disabled = new Set(disabledPlans);
   return (
     <div className="mx-plan-cards" role="group" aria-label="Plans">
@@ -105,7 +107,7 @@ export function PlanCards({ regionSlug, selected, onSelect, freeOffer, freeIdleS
           onSelect={() => onSelect(plan.slug)}
         />
       ))}
-      <LargeShapeCard waitlist={largeWaitlist} />
+      {grantedPlans ? null : <LargeShapeCard waitlist={largeWaitlist} />}
     </div>
   );
 }

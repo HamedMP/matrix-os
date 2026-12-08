@@ -484,7 +484,9 @@ describe("BillingSection", () => {
     expect(screen.queryByText("Start your 7-day free trial")).toBeNull();
   });
 
-  it("offers internal accounts only plan and region combinations authorized by billing", async () => {
+  it.each(["legacy", "Studio v2"] as const)("offers only authorized override plans and regions in the %s picker", async (picker) => {
+    vi.stubEnv("NEXT_PUBLIC_MATRIX_FLAGS", picker === "Studio v2" ? "all" : "");
+    const onCheckoutIntent = vi.fn(() => false);
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response(JSON.stringify({
         access: { runtimeProxyAllowed: true, reason: "active" },
@@ -496,10 +498,11 @@ describe("BillingSection", () => {
           maxRuntimeSlots: 3,
           includedRuntimeSlots: 3,
           addonRuntimeSlots: 0,
-          allowedPlanSlugs: ["matrix_builder"],
+          allowedPlanSlugs: ["matrix_builder", "matrix_max"],
           allowedSelections: [
             { planSlug: "matrix_builder", regionSlug: "region_fsn1" },
             { planSlug: "matrix_builder", regionSlug: "region_nbg1" },
+            { planSlug: "matrix_max", regionSlug: "region_nbg1" },
           ],
           portalAvailable: false,
           billingInterval: null,
@@ -516,8 +519,19 @@ describe("BillingSection", () => {
     );
     const { BillingSection } = await loadBillingSection();
 
-    render(<BillingSection mode="add-computer" checkoutRuntimeSlot="studio" />);
+    render(<BillingSection mode="add-computer" checkoutRuntimeSlot="studio" onCheckoutIntent={onCheckoutIntent} />);
     await waitForBillingConfigurator();
+    if (picker === "Studio v2") {
+      fireEvent.click(screen.getByRole("button", { name: /Max/ }));
+      expect(screen.queryByRole("button", { name: /Starter/ })).toBeNull();
+      expect(screen.getByRole("radio", { name: /Nuremberg/, checked: true })).toBeTruthy();
+      expect(screen.queryByRole("radio", { name: /Falkenstein/ })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Continue setup" }));
+      expect(onCheckoutIntent).toHaveBeenCalledWith(expect.objectContaining({
+        planSlug: "matrix_max", regionSlug: "region_nbg1",
+      }));
+      return;
+    }
     fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }));
     fireEvent.click(screen.getByRole("button", { name: "Change server location" }));
 
