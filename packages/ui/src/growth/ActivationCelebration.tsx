@@ -57,25 +57,22 @@ function prefersReducedMotion(): boolean {
 
 function useConfirmedActivation(client: GatewayGrowthClient, pollMs: number) {
   const [event, setEvent] = useState<MilestoneEvent | null>(null);
+  const found = event !== null;
   useEffect(() => {
+    if (found) return;
     let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
     const poll = () => {
       client.getCelebration()
-        .then((result) => {
-          if (cancelled) return;
-          if (result.celebration) setEvent(result.celebration);
-          else timer = setTimeout(poll, pollMs);
-        })
+        .then((result) => { if (!cancelled && result.celebration) setEvent(result.celebration); })
         .catch((error: unknown) => {
-          // Deferred, never faked: try again later.
+          // Deferred, never faked: the next poll asks again.
           void error;
-          if (!cancelled) timer = setTimeout(poll, pollMs);
         });
     };
     poll();
-    return () => { cancelled = true; if (timer) clearTimeout(timer); };
-  }, [client, pollMs]);
+    const interval = setInterval(poll, pollMs);
+    return () => { cancelled = true; clearInterval(interval); };
+  }, [client, pollMs, found]);
   return event;
 }
 

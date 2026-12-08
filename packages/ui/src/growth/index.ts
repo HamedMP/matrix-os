@@ -6,3 +6,4 @@ export { ClaimHoldCard, type ClaimHoldCardProps } from "./ClaimHoldCard.js";
 export { ActivationCelebration, type ActivationCelebrationProps } from "./ActivationCelebration.js";
 export { deriveCelebration, formatDuration, type CelebrationView } from "./celebration.js";
 export { createGatewayGrowthClient, type GatewayGrowthClient } from "./growth-client.js";
+export { registerGrowthStudioSurfaces } from "./studio-registrations.js";
