@@ -5,6 +5,25 @@
 # This file is sourced by the agent after its update primitives are defined. It
 # deliberately owns no process lifecycle or mutable globals of its own.
 
+# An installed runtime can serve different engines within one workspace.
+# Only it can verify holders and project the state for a previous bundle.
+run_installed_terminal_engine_check() {
+  local action="$1" timeout_seconds="$2" marker="$APP_DIR/TERMINAL_ENGINE_ROLLBACK"
+  [ -e "$marker" ] || [ -L "$marker" ] || return 0
+  if [ ! -f "$marker" ] || [ -L "$marker" ] || ! cmp -s "$marker" <(printf '1\n'); then
+    log "ERROR: installed terminal rollback capability is unreadable"
+    return 1
+  fi
+  /usr/bin/timeout --signal=KILL "$timeout_seconds" "$BIN_DIR/matrix-terminal-runtime" "$action"
+}
+
+admit_terminal_engine_downgrade() {
+  if ! run_installed_terminal_engine_check --rollback-engine 370; then
+    log "ERROR: terminal engine rollback refused; keeping the installed bundle and services"
+    return 1
+  fi
+}
+
 resume_update_transaction_services() {
   local name state
   while IFS=: read -r name state; do
@@ -242,6 +261,9 @@ do_rollback() {
       return 1
     fi
   fi
+  if [ "$has_app_rollback" = true ]; then
+    admit_terminal_engine_downgrade || return 1
+  fi
   log "Rolling back..."
   if ! stop_runtime_services; then
     log "ERROR: rollback could not stop the runtime services safely"
@@ -304,7 +326,7 @@ do_rollback() {
   }
   local healthy=false
   for _ in $(seq 1 18); do
-    if curl --fail --silent --max-time 5 "$HEALTH_URL" >/dev/null 2>&1 && nginx_https_is_healthy; then
+    if curl --fail --silent --max-time 5 "$HEALTH_URL" >/dev/null 2>&1 && nginx_https_is_healthy && terminal_runtime_is_healthy; then
       healthy=true; break
     fi
     sleep 5

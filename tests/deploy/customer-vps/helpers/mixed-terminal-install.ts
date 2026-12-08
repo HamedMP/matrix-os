@@ -1,0 +1,83 @@
+import { execFile } from "node:child_process";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { expect } from "vitest";
+import { engineSessionName } from "../../../../packages/terminal-runtime/src/engine-routing-adapter.js";
+import { HerdrCoreRuntimeAdapter } from "../../../../packages/terminal-runtime/src/herdr-core-adapter.js";
+import type { TerminalWorkspaceStore } from "../../../../packages/terminal-runtime/src/workspace-store.js";
+import { ZellijCliRuntimeAdapter } from "../../../../packages/terminal-runtime/src/zellij-adapter.js";
+import { initializeMatrixZellijConfig } from "../../../../packages/terminal-runtime/src/zellij-bootstrap.js";
+import { createScratchCore, resolveRealHc } from "../../../terminal-runtime/helpers/real-hc.js";
+
+/** When the lane stages Zellij, keep real shell processes on both engines throughout admission. */
+export async function prepareMixedWorkspace(home: string, store: TerminalWorkspaceStore) {
+  const workspace = await store.ensureWorkspace();
+  const session = (await store.getRuntimeWorkspace(workspace.id))!.zellijSessionName;
+  const targetSession = engineSessionName(session, "herdr");
+  const zellijBinary = process.env.MATRIX_TEST_ZELLIJ_BIN;
+  const hc = resolveRealHc();
+  if (zellijBinary && !hc) throw new Error("Mixed workspace qualification needs both engine binaries");
+  const core = zellijBinary && hc ? await createScratchCore(hc) : undefined;
+  const env = core && { ...core.env, ZELLIJ_SOCKET_DIR: join(core.root, "z"), ZELLIJ_CONFIG_DIR: join(home, "system/zellij") };
+  const zellij = core && new ZellijCliRuntimeAdapter({ binaryPath: zellijBinary!, homePath: home, env: env! });
+  const herdr = core && new HerdrCoreRuntimeAdapter({ homePath: home, socketPath: core.socketPath, mode: { managed: false } });
+  let startedZellij = false;
+  const close = async () => {
+    try { if (startedZellij) await zellij!.deleteSession(session); }
+    finally { herdr?.close(); await core?.dispose(); }
+  };
+  const readers: Array<() => Promise<string>> = [];
+  try {
+    if (core && zellij) {
+      await core.start();
+      await initializeMatrixZellijConfig(home);
+      await zellij.ensureSession(session);
+      startedZellij = true;
+    }
+    for (const [index, name] of ["Zellij", "Herdr"].entries()) {
+      const tab = await store.createTab(workspace.id, { name, cwd: "" });
+      const ref = { workspaceId: workspace.id, tabId: tab.id };
+      const internalName = (await store.getRuntimeWorkspace(workspace.id))!.tabs[tab.id]!.zellijTabName;
+      const adapter = name === "Herdr" ? herdr : zellij;
+      const sessionName = name === "Herdr" ? targetSession : session;
+      const ids = adapter ? await adapter.createTab(sessionName, { internalName, cwd: "" }) : { tabId: index, paneId: "terminal_" + index };
+      await store.activateTab(ref, ids);
+      if (name === "Herdr") {
+        const saved = (await store.getRuntimeWorkspace(workspace.id))!.tabs[tab.id]!;
+        await store.commitEngineMove(ref, saved, { engine: "herdr", ...ids, cwd: "" }, () => undefined);
+        await store.clearPreviousEngine(ref, internalName, "zellij");
+      }
+      if (adapter) {
+        // The shell reports its own PID on both sides of the updater operation.
+        // Split the literal so echoed input cannot match the output expression.
+        let sequence = 0;
+        const readPid = async () => {
+          sequence++;
+          const command = "printf 'matrix-%s-pid=%s\\n' " + sequence + " $$";
+          await adapter.writeToPane(sessionName, ids.paneId, Buffer.from(command + (adapter === herdr ? "\r" : "")), internalName);
+          if (adapter === zellij) {
+            await promisify(execFile)(zellijBinary!, ["--session", sessionName, "action", "write", "--pane-id", ids.paneId, "13"], { env, timeout: 5_000 });
+          }
+          const line = new RegExp("matrix-" + sequence + "-pid=(\\d+)");
+          let pid = "";
+          await expect.poll(async () => {
+            const screen = await adapter.dumpPaneText(sessionName, ids.paneId, true, internalName);
+            pid = line.exec(screen)?.[1] ?? "";
+            return pid;
+          }).toMatch(/^\d+$/);
+          return pid;
+        };
+        readers.push(readPid);
+      }
+    }
+    if (core) expect(readers).toHaveLength(2);
+    const pids = await Promise.all(readers.map((read) => read()));
+    return { workspaceId: workspace.id, close, async verify() {
+      if (!core) return;
+      expect(await Promise.all(readers.map((read) => read()))).toEqual(pids);
+    } };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}

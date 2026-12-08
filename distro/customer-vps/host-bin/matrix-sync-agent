@@ -972,10 +972,14 @@ running_gateway_version() {
 }
 
 terminal_runtime_is_healthy() {
-  [ -f "$APP_DIR/$TERMINAL_RUNTIME_GENERATION_FILE" ] || return 0
+  if [ ! -f "$APP_DIR/$TERMINAL_RUNTIME_GENERATION_FILE" ]; then
+    [ ! -e "$APP_DIR/TERMINAL_ENGINE_ROLLBACK" ] && [ ! -L "$APP_DIR/TERMINAL_ENGINE_ROLLBACK" ]
+    return
+  fi
   sudo systemctl is-active --quiet matrix-terminal-runtime.service || return 1
   sudo -u matrix /usr/bin/timeout --signal=KILL 10 \
-    /opt/matrix/bin/matrix-terminal-runtime --health-check >/dev/null 2>&1
+    /opt/matrix/bin/matrix-terminal-runtime --health-check >/dev/null 2>&1 || return 1
+  run_installed_terminal_engine_check --herdr-health-check 15 >/dev/null 2>&1
 }
 
 
@@ -1504,6 +1508,18 @@ apply_update() {
     && ! funded_host_bootstrap recovery-preflight >/dev/null; then
     log "ERROR: funded runtime recovery proof failed; deferring before service stop"
     write_update_error "update_transaction_prepare_failed" "The installed runtime could not be backed up safely." "$version"
+    finish_unmutated_update_transaction || log "ERROR: pre-stop transaction finalization deferred"
+    cleanup_staged_release_metadata
+    cleanup_staged_update_artifacts "$extract_dir" "$bundle_file"
+    return 1
+  fi
+  # Older named releases, and targets without engine rollback support, must
+  # be admitted by the currently running bundle before its services stop.
+  if [ "$version" != "$cur" ] && {
+    [ ! -f "$extract_dir/app/TERMINAL_ENGINE_ROLLBACK" ] ||
+    [ "$(compare_host_bundle_versions "$version" "$cur")" != newer ]
+  } && ! admit_terminal_engine_downgrade; then
+    write_update_error "terminal_rollback_blocked" "The running terminals could not be moved safely. The installed version was kept." "$version"
     finish_unmutated_update_transaction || log "ERROR: pre-stop transaction finalization deferred"
     cleanup_staged_release_metadata
     cleanup_staged_update_artifacts "$extract_dir" "$bundle_file"
