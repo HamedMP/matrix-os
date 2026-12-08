@@ -973,7 +973,7 @@ running_gateway_version() {
 
 terminal_runtime_is_healthy() {
   if [ ! -f "$APP_DIR/$TERMINAL_RUNTIME_GENERATION_FILE" ]; then
-    ! installed_runtime_has_engine_support
+    ! terminal_app_has_engine_support "$APP_DIR"
     return
   fi
   sudo systemctl is-active --quiet matrix-terminal-runtime.service || return 1
@@ -1498,6 +1498,9 @@ apply_update() {
     [ "$(compare_host_bundle_versions "$version" "$cur")" != newer ]
   } && ! admit_terminal_engine_downgrade "$extract_dir/app"; then
     write_update_error "terminal_rollback_blocked" "The running terminals could not be moved safely. The installed version was kept." "$version"
+    # This attempt never prepared a transaction. Its phase must not be used
+    # on restart to finalize an older saved transaction and erase this refusal.
+    rm -f -- "$UPDATE_PHASE_MARKER" || return 1
     cleanup_staged_release_metadata
     cleanup_staged_update_artifacts "$extract_dir" "$bundle_file"
     return 1

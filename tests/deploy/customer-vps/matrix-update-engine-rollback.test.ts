@@ -129,15 +129,21 @@ it.for([
     }
     if (format !== "markerless") await writeFile(join(root, "app", "TERMINAL_ENGINE_ROLLBACK"), "1\n");
     await symlink(resolve("packages/terminal-runtime/src/engine-migration.ts"), join(root, "app/packages/terminal-runtime/src/engine-migration.ts"));
-    await writeFile(join(root, "app", "TERMINAL_RUNTIME_GENERATION"), "test-generation\n");
+    const generation = "gen_" + "b".repeat(64) + "\n";
+    await writeFile(join(root, "app", "TERMINAL_RUNTIME_GENERATION"), generation);
     if (format !== "pre-generation") {
       for (const dir of ["app.rollback", "archive/app"]) {
-        await writeFile(join(root, dir, "TERMINAL_RUNTIME_GENERATION"), "prior-generation\n");
+        await writeFile(join(root, dir, "TERMINAL_RUNTIME_GENERATION"), generation);
+        await writeFile(join(root, dir, "TERMINAL_USER_SYSTEMD_ENABLED"), "1\n");
       }
     }
     const snapshot = join(root, "staging/update-transaction/bin/matrix-update");
     await mkdir(join(root, "staging/update-transaction/bin"), { recursive: true });
     await writeFile(snapshot, "previous release launcher\n");
+    if (entry === "explicit") {
+      await writeFile(join(root, "staging/update-transaction/state"), "mutating\n");
+      await writeFile(join(root, "staging/update-transaction/candidate-version"), installed + "\n");
+    }
     const metadata = JSON.stringify({ version: entry === "recovery" ? older : installed });
     await writeFile(join(root, "release.json"), metadata);
     await writeFile(join(root, "archive/release.json"), JSON.stringify({ version: older }));
@@ -174,7 +180,8 @@ it.for([
       await writeFile(join(root, "app/.update-available.json"), JSON.stringify({
         version: older, sha256: createHash("sha256").update(archive).digest("hex"), size: archive.length, url: "fixture",
       }));
-      invoke = format === "admitted" ? "apply_update explicit" : 'if apply_update explicit; then exit 91; fi';
+      invoke = format === "admitted" ? "apply_update explicit" :
+        'if apply_update explicit; then exit 91; fi; recover_interrupted_update';
     } else if (entry === "recovery") {
       await writeFile(join(root, "staging/update-phase"), "health\n");
       invoke = "recover_interrupted_update || true";
@@ -185,7 +192,7 @@ it.for([
     await writeFile(script, syncAgentHarnessSource().replaceAll("/opt/matrix/bin/matrix-terminal-runtime", join(root, "bin/matrix-terminal-runtime")) + "\n" + host + "\n" + invoke);
     const { stdout, stderr } = await exec("bash", [script], { env, timeout: 15_000 });
     if (format === "admitted") {
-      expect(dispatch, stdout + stderr).toHaveBeenCalledWith("rollback");
+      expect(dispatch, stdout + stderr).toHaveBeenCalledWith("rollback", expect.any(AbortSignal));
       expect(stdout, stderr).toContain("SERVICE_STOP");
       expect(await readFile(join(root, "app/BUNDLE_VERSION"), "utf8")).toBe(older + "\n");
       expect(JSON.parse(await readFile(join(root, "release.json"), "utf8")).version).toBe(older);
@@ -207,12 +214,15 @@ it.for([
       expect(dispatch).not.toHaveBeenCalled();
       expect(JSON.parse(await readFile(join(root, "app/.update-error.json"), "utf8")).code).toBe("post_install_rollback_failed");
     } else {
-      expect(dispatch, stdout + stderr).toHaveBeenCalledWith("rollback");
+      expect(dispatch, stdout + stderr).toHaveBeenCalledWith("rollback", expect.any(AbortSignal));
     }
     expect(stdout).not.toContain("SERVICE_STOP");
     if (format === "late-refusal") expect(replacementCount).toBe(2);
     expect(await readFile(join(root, "app/BUNDLE_VERSION"), "utf8")).toBe(installed + "\n");
     expect(await readFile(join(root, "release.json"), "utf8")).toBe(metadata);
+    if (entry === "explicit") {
+      expect(JSON.parse(await readFile(join(root, "app/.update-error.json"), "utf8")).code).toBe("terminal_rollback_blocked");
+    }
     expect(await readFile(snapshot, "utf8")).toBe("previous release launcher\n");
     expect(await new TerminalWorkspaceStore({ homePath: home }).getRuntimeWorkspace(mixed.workspaceId)).toEqual(before);
     await mixed.verify();
