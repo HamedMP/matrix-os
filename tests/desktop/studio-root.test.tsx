@@ -5,7 +5,7 @@
 // Studio written into desktopShell (breaks downgrade).
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@desktop/renderer/src/lib/operator", () => ({ invoke: vi.fn(async () => ({ value: null })), onEvent: vi.fn(() => () => {}) }));
@@ -66,6 +66,19 @@ describe("Electron Studio root", () => {
     useTabs.getState().openTab({ kind: "terminal", title: "fix-ci", sessionName: "fix-ci" });
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
     expect(screen.getByTestId("pane")).toHaveAttribute("data-in-studio", "true");
+  });
+
+  // Integration row 11 (Figma 3b.1): a Studio terminal showed the legacy floating "Pane controls" bar, with no
+  // title, directory, computer or close.
+  it("a terminal tab gets the Studio pane header with its directory and one close", async () => {
+    const { useShellSessions } = await import("@desktop/renderer/src/stores/shell-sessions");
+    useShellSessions.setState({ sessions: [{ name: "main:t1", subtitle: "fix-ci", cwd: "~/matrix-os", workspaceId: "main", tabId: "t1", revision: 1, workspaceRevision: 1 }] as never });
+    useTabs.getState().openTab({ kind: "terminal", title: "fix-ci", sessionName: "main:t1" });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    const header = screen.getByRole("group", { name: "fix-ci pane" });
+    expect(header).toHaveTextContent("~/matrix-os");
+    fireEvent.click(within(screen.getByRole("group", { name: "fix-ci pane" })).getByRole("button", { name: "Close pane" }));
+    expect(useTabs.getState().tabs.filter((t) => t.kind === "terminal")).toHaveLength(0);
   });
 
   // Fault (D37): Team's registered sidebar pane was never rendered, so its navigation sat inside the tab
