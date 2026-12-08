@@ -1,6 +1,5 @@
 import type { Context, Hono } from 'hono';
 import type { MatrixTelemetryEvent } from '@matrix-os/observability/events';
-import { getPostHogConfig } from '@matrix-os/observability';
 import type { PlatformDB } from '../db.js';
 import type { AiFundedPromotionalGrantConfig } from '../ai-funded-policy-routes.js';
 import type { ServerFeatureFlags } from '../feature-flags/server-flags.js';
@@ -68,7 +67,6 @@ export function registerGrowthRoutes(app: Hono<any>, deps: RegisterGrowthDeps): 
   if (deps.env.PLATFORM_SECRET) {
     app.route('/', createMilestoneRuntimeRoutes({
       db: deps.db, platformSecret: deps.env.PLATFORM_SECRET, gates,
-      analyticsEnabled: getPostHogConfig(deps.env) !== null,
     }));
     app.route('/internal/ai-funded', createCampaignOperatorRoutes({ db: deps.db, operatorSecret: deps.env.PLATFORM_SECRET, gates }));
   }
@@ -118,7 +116,7 @@ export function registerGrowthWorkers(input: {
     { name: 'waitlist-retention', intervalMs: 60 * 60_000, run: pruneWaitlistHistory },
   ];
   const send = createMilestoneAnalyticsSender(input.env);
-  if (send) workers.push({ name: 'milestone-analytics', intervalMs: 5_000, singleFlight: false,
+  workers.push({ name: 'milestone-analytics', intervalMs: 5_000, singleFlight: false,
     run: (db, _at, signal) => dispatchMilestoneAnalytics(db, { send, signal, env: input.env }),
   });
   if (!gates.umbrellaOn || !loaded.ok) return startGrowthWorkers({ db: input.db, workers });

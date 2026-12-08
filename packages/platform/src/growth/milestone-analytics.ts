@@ -1,6 +1,6 @@
 import { getPostHogConfig, type PostHogConfig } from '@matrix-os/observability';
 import { sql } from 'kysely';
-import { getAccountDeletionAdmission } from '../account-deletion/admission.js';
+import { getAccountDeletionAdmission, withAccountDeletionOwnerLock } from '../account-deletion/admission.js';
 import type { PlatformDB } from '../db.js';
 import { createInternalGrowthClassifier } from './internal-analytics.js';
 
@@ -15,6 +15,15 @@ export async function enqueueMilestoneAnalytics(trx: PlatformDB, input: {
   distinctId: string; occurredAt: string; queuedAt: Date; events: PendingEvent[];
 }): Promise<void> {
   if (!input.events.length) return;
+  // The receipt acknowledges durable queue admission. Serialize producers so
+  // two owners cannot take the last place; backpressure rolls the whole report back.
+  await sql`SELECT pg_advisory_xact_lock(hashtextextended('growth:milestone-analytics-capacity', 0))`.execute(trx.executor);
+  const { rows: [size] } = await sql<{ count: number }>`
+    SELECT count(*)::int AS count FROM (
+      SELECT 1 FROM growth_milestone_analytics_outbox LIMIT ${MAX_QUEUE_ROWS}
+    ) AS queued
+  `.execute(trx.executor);
+  if (size!.count + input.events.length > MAX_QUEUE_ROWS) throw new Error('Milestone analytics queue full');
   await trx.executor.insertInto('growth_milestone_analytics_outbox').values(input.events.map(({ event, properties }) => ({
     clerk_user_id: input.distinctId, event, properties, occurred_at: input.occurredAt, next_at: input.queuedAt.toISOString(),
   }))).execute();
@@ -25,6 +34,11 @@ type LeasedEvent = {
   properties: EventProperties; lease_token: string; attempts: number;
 };
 
+type DeliveryOutcome = boolean | 'rejected';
+type Sender = (event: MilestoneAnalyticsDelivery) => Promise<DeliveryOutcome>;
+const MAX_QUEUE_ROWS = 10_000;
+const MAX_ATTEMPTS = 16;
+const RETENTION_MS = 30 * 86_400_000;
 const BATCH_SIZE = 20;
 const LEASE_MS = 60_000;
 const RETRY_BASE_MS = 30_000;
@@ -32,7 +46,7 @@ const RETRY_MAX_MS = 60 * 60_000;
 
 /** Lease one row at a time so another process can resume a crashed worker's delivery. */
 export async function dispatchMilestoneAnalytics(db: PlatformDB, input: {
-  send: (event: MilestoneAnalyticsDelivery) => Promise<boolean>;
+  send?: Sender;
   signal: AbortSignal; env?: NodeJS.ProcessEnv; now?: () => Date;
 }): Promise<number> {
   const now = input.now ?? (() => new Date());
@@ -41,7 +55,7 @@ export async function dispatchMilestoneAnalytics(db: PlatformDB, input: {
     const leaseAt = now();
     const { rows: [row] } = await sql<LeasedEvent>`
       UPDATE growth_milestone_analytics_outbox
-      SET lease_token = gen_random_uuid(), attempts = LEAST(attempts + 1, 16),
+      SET lease_token = gen_random_uuid(),
         next_at = ${new Date(leaseAt.getTime() + LEASE_MS).toISOString()}::timestamptz
       WHERE id = (
         SELECT id FROM growth_milestone_analytics_outbox
@@ -52,13 +66,46 @@ export async function dispatchMilestoneAnalytics(db: PlatformDB, input: {
     `.execute(db.executor);
     if (!row) break;
     const admission = await getAccountDeletionAdmission(db, row.clerk_user_id, input.env);
-    const owner = db.executor.deleteFrom('growth_milestone_analytics_outbox')
+    const deleteLease = (database = db) => database.executor.deleteFrom('growth_milestone_analytics_outbox')
       .where('id', '=', row.id).where('lease_token', '=', row.lease_token);
+    const updateLease = (database = db) => database.executor.updateTable('growth_milestone_analytics_outbox')
+      .where('id', '=', row.id).where('lease_token', '=', row.lease_token);
+    const defer = (delay: number, database = db) => updateLease(database).set({ lease_token: null, next_at: new Date(now().getTime() + delay).toISOString() })
+      .execute();
+    const discard = async (reason: 'retention' | 'rejection' | 'retry_limit') => {
+      // A deletion can be accepted while the provider is responding. Fence a
+      // terminal discard against acceptance, without holding the lock over HTTP.
+      await withAccountDeletionOwnerLock(db, row.clerk_user_id, async (trx, current) => {
+        if (!current.newWorkAllowed) {
+          await defer(RETRY_MAX_MS, trx);
+          return;
+        }
+        const deleted = await deleteLease(trx).returning('id').executeTakeFirst();
+        if (deleted) console.warn('[growth] milestone analytics discarded', reason, row.event);
+      }, input.env);
+    };
     if (!admission.newWorkAllowed) {
-      await owner.execute();
+      // Confirmed account erasure owns removal. A cancellation resumes the same event id.
+      await defer(RETRY_MAX_MS);
       continue;
     }
-    let sent = false;
+    if (leaseAt.getTime() - new Date(row.occurred_at).getTime() >= RETENTION_MS) {
+      await discard('retention');
+      continue;
+    }
+    if (row.attempts >= MAX_ATTEMPTS) {
+      // A worker can stop during its final delivery, before recording the response.
+      await discard('retry_limit');
+      continue;
+    }
+    if (!input.send) {
+      await defer(RETRY_MAX_MS);
+      continue;
+    }
+    const attempt = row.attempts + 1;
+    const started = await updateLease().set({ attempts: attempt }).returning('id').executeTakeFirst();
+    if (!started) continue;
+    let sent: DeliveryOutcome = false;
     try {
       sent = await input.send({
         event: row.event, id: row.id, distinctId: row.clerk_user_id,
@@ -67,14 +114,13 @@ export async function dispatchMilestoneAnalytics(db: PlatformDB, input: {
     } catch (error: unknown) {
       console.warn('[growth] milestone analytics delivery failed', error instanceof Error ? error.name : 'unknown');
     }
-    if (sent) {
-      await owner.execute();
-      delivered += 1;
+    if (sent === true) {
+      const deleted = await deleteLease().returning('id').executeTakeFirst();
+      if (deleted) delivered += 1;
+    } else if (sent === 'rejected' || attempt >= MAX_ATTEMPTS) {
+      await discard(sent === 'rejected' ? 'rejection' : 'retry_limit');
     } else {
-      const delay = Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** (row.attempts - 1));
-      await db.executor.updateTable('growth_milestone_analytics_outbox')
-        .set({ lease_token: null, next_at: new Date(now().getTime() + delay).toISOString() })
-        .where('id', '=', row.id).where('lease_token', '=', row.lease_token).execute();
+      await defer(Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** (attempt - 1)));
     }
   }
   return delivered;
@@ -83,7 +129,7 @@ export async function dispatchMilestoneAnalytics(db: PlatformDB, input: {
 /** The durable queue acknowledges the ingestion response before removing an event. */
 export function createMilestoneAnalyticsSender(
   env: NodeJS.ProcessEnv, config: PostHogConfig | null = getPostHogConfig(env), fetchImpl: typeof fetch = fetch,
-): ((event: MilestoneAnalyticsDelivery) => Promise<boolean>) | undefined {
+): Sender | undefined {
   if (!config) return undefined;
   const classify = createInternalGrowthClassifier(env, 3_000);
   const host = (config.host ?? 'https://us.i.posthog.com').replace(/\/+$/, '');
@@ -100,6 +146,9 @@ export function createMilestoneAnalyticsSender(
       }] }),
     });
     await response.body?.cancel();
+    // A malformed/oversized event will not become valid on retry. Auth,
+    // throttling and upstream failures can recover while the row is retained.
+    if ([400, 413, 422].includes(response.status)) return 'rejected';
     return response.ok;
   };
 }
