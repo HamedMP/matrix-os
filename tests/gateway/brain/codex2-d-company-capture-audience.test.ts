@@ -56,9 +56,12 @@ describe("Codex r2 P1-9: a captured Slack message is readable only by the person
     // The sender reads both.
     expect((await service.get(projectScope, actors.editor, mention.sourceId)).text).toBe("@Matrix what did we decide on pricing?");
     expect((await service.search(projectScope, actors.editor, query)).map((row) => row.sourceId).sort()).toEqual([manualId, mention.sourceId, reply.sourceId].sort());
-    expect((await service.retrieveForRun(projectScope, childScope, actors.editor, query)).sources).toHaveLength(3);
+    // Both members receive the inherited Chat. Its evidence is limited to the Project's audience.
+    const shared = await service.retrieveForRun(projectScope, childScope, actors.editor, { ...query, limit: 1 });
+    expect(shared.sources.map((row) => row.sourceId)).toEqual([manualId]);
+    expect((await service.retrieveForRun(projectScope, childScope, actors.editor, query)).sources.map((row) => row.sourceId)).toEqual([manualId]);
     const proof = (row: { sourceId: string; incarnation: string; revision: number }) => ({ sourceId: row.sourceId, incarnation: row.incarnation, revision: row.revision });
-    expect(await service.verifyEvidence(projectScope, actors.editor, [proof(mention)])).toBe(true);
+    await expect(service.verifyEvidence(projectScope, actors.editor, [proof(mention)])).rejects.toMatchObject({ code: "forbidden" });
 
     // Another project reader (here the owner) gets only what was published to the project.
     for (const row of [mention, reply]) await expect(service.get(projectScope, actors.owner, row.sourceId)).rejects.toMatchObject({ code: "not_found" });

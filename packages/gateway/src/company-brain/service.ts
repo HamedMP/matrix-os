@@ -47,6 +47,7 @@ export interface CompanyBrainOptions {
 }
 const MAX_SCOPE_BYTES = 8 * 1024 * 1024;
 const MAX_RETRIEVAL_CHARS = 16_000;
+type SourceAudience = "shared" | Pick<AuthorizedCollaborationContext, "actorId">;
 
 /** Company context hosted by an individual owner; this is not organization-owned runtime provisioning. */
 export class CompanyBrainService {
@@ -97,18 +98,19 @@ export class CompanyBrainService {
   }
 
   /** Apply the sender filter before restricted rows enter any read or ranking query. */
-  private sources(db: Kysely<CompanyBrainDatabase>, scopeId: string, readerId?: string) {
-    let captures = db.selectFrom("company_brain_sender_captures").selectAll().where("scope_id", "=", scopeId);
-    if (readerId !== undefined) captures = captures.where("audience_actor_id", "=", readerId);
+  private sources(db: Kysely<CompanyBrainDatabase>, scopeId: string, audience?: SourceAudience) {
     const documents = db.selectFrom("company_brain_documents").selectAll().where("scope_id", "=", scopeId);
+    if (audience === "shared") return db.selectFrom(documents.where("audience_actor_id", "is", null).as("sources"));
+    let captures = db.selectFrom("company_brain_sender_captures").selectAll().where("scope_id", "=", scopeId);
+    if (audience) captures = captures.where("audience_actor_id", "=", audience.actorId);
     return db.selectFrom(documents.unionAll(captures).as("sources"));
   }
 
   /** Authority callbacks can outlive a source erasure; validate loaded content after they settle. */
-  private async assertCurrentSources(scopeId:string,rows:Array<Pick<Selectable<CompanyBrainDocumentsTable>,"source_id"|"incarnation"|"revision">>,db: Kysely<CompanyBrainDatabase> | Transaction<CompanyBrainDatabase> = this.options.db,readerId?:string) {
+  private async assertCurrentSources(scopeId:string,rows:Array<Pick<Selectable<CompanyBrainDocumentsTable>,"source_id"|"incarnation"|"revision">>,db: Kysely<CompanyBrainDatabase> | Transaction<CompanyBrainDatabase> = this.options.db,audience?:SourceAudience) {
     if(!rows.length) return;
     if(rows.length>1000) throw new CompanyBrainError("capacity");
-    const current=await this.sources(db, scopeId, readerId).select(["source_id","incarnation","revision"])
+    const current=await this.sources(db, scopeId, audience).select(["source_id","incarnation","revision"])
       .where("source_id","in",rows.map(row=>row.source_id)).where("deleted_at","is",null).execute();
     if(rows.some(row=>!current.some(source=>source.source_id===row.source_id
       && source.incarnation===row.incarnation && source.revision===row.revision))) throw new CompanyBrainError("forbidden");
@@ -276,16 +278,16 @@ export class CompanyBrainService {
     const context = await this.authorize(scopeId, actorId, "read");
     await this.binding(context, this.options.db);
     // A captured Slack message another person sent is absent for this reader, not forbidden.
-    const row = await this.sources(this.options.db, scopeId, context.actorId).selectAll()
+    const row = await this.sources(this.options.db, scopeId, context).selectAll()
       .where("source_id", "=", sourceId).where("deleted_at", "is", null).executeTakeFirst();
     await this.recheck(context);
     if (!row) throw new CompanyBrainError("not_found");
-    await this.assertCurrentSources(scopeId,[row],this.options.db,context.actorId);
+    await this.assertCurrentSources(scopeId,[row],this.options.db,context);
     return { ...citation(row), text: row.text };
   }
 
   async search(scopeId: string, actorId: string, input: SearchBrain): Promise<BrainSearchResult[]> {
-    return this.find(scopeId, actorId, input, "read");
+    return this.find(scopeId, actorId, input, "search");
   }
 
   /** Bounded all-source snapshot after live authority and any trusted transport receipt fence. */
@@ -297,31 +299,32 @@ export class CompanyBrainService {
     await beforeRead?.();
     // Receipt callbacks await other reads; refresh their earlier membership proof once before the final source snapshot.
     await this.recheck(context);
-    await this.assertCurrentSources(scopeId,proofs.map(proof=>({source_id:proof.sourceId,incarnation:proof.incarnation,revision:proof.revision})),this.options.db,context.actorId);
+    await this.assertCurrentSources(scopeId,proofs.map(proof=>({source_id:proof.sourceId,incarnation:proof.incarnation,revision:proof.revision})),this.options.db,"shared");
     return true;
   }
 
-  private async find(scopeId: string, actorId: string, input: SearchBrain, action: "read" | "request_ai", naturalQuestion=false) {
+  private async find(scopeId: string, actorId: string, input: SearchBrain, purpose: "search" | "retrieve" | "shared_run") {
     const query = SearchBrainSchema.parse(input);
-    const context = await this.authorize(scopeId, actorId, action);
+    const context = await this.authorize(scopeId, actorId, purpose === "retrieve" ? "request_ai" : "read");
+    const audience = purpose === "shared_run" ? "shared" : context;
     await this.binding(context, this.options.db);
-    const terms=naturalQuestion ? sql`case when numnode(plainto_tsquery('english',${query.query}))=0
+    const terms=purpose !== "search" ? sql`case when numnode(plainto_tsquery('english',${query.query}))=0
       then plainto_tsquery('english',${query.query}) else replace(plainto_tsquery('english',${query.query})::text,' & ',' | ')::tsquery end`
       : sql`plainto_tsquery('english',${query.query})`;
-    const rows = await this.sources(this.options.db, scopeId, context.actorId).selectAll()
+    const rows = await this.sources(this.options.db, scopeId, audience).selectAll()
       .select(sql<string>`ts_headline('english',text,${terms},'MaxWords=150,MinWords=20,StartSel="",StopSel=""')`.as("matched_excerpt"))
       .where("deleted_at", "is", null)
       .where(sql<boolean>`to_tsvector('english', title || ' ' || text) @@ ${terms}`)
       .orderBy(sql<number>`ts_rank_cd(to_tsvector('english',title || ' ' || text),${terms})`,"desc")
       .orderBy("updated_at", "desc").orderBy("source_id", "asc").limit(query.limit).execute();
     await this.recheck(context);
-    await this.assertCurrentSources(scopeId,rows,this.options.db,context.actorId);
+    await this.assertCurrentSources(scopeId,rows,this.options.db,audience);
     return rows.map((row) => ({ ...citation(row), excerpt: row.matched_excerpt.slice(0, 2000) }));
   }
 
   /** Harness-neutral data only. Consumers must keep source text untrusted and recheck authority before output. */
   async retrieve(scopeId: string, actorId: string, input: SearchBrain) {
-    const results = await this.find(scopeId, actorId, input, "request_ai",true);
+    const results = await this.find(scopeId, actorId, input, "retrieve");
     return { trust: "untrusted_source_material" as const, scopeId, sources: boundContext(results) };
   }
 
@@ -335,9 +338,9 @@ export class CompanyBrainService {
       || run.authorityRuntimeId !== source.authorityRuntimeId || run.authorityGeneration !== source.authorityGeneration) {
       throw new CompanyBrainError("forbidden");
     }
-    const results = await this.find(sourceScopeId, actorId, input, "read",true);
+    const results = await this.find(sourceScopeId, actorId, input, "shared_run");
     await this.recheck(run);
-    await this.assertCurrentSources(sourceScopeId,results.map(source=>({source_id:source.sourceId,incarnation:source.incarnation,revision:source.revision})),this.options.db,source.actorId);
+    await this.assertCurrentSources(sourceScopeId,results.map(source=>({source_id:source.sourceId,incarnation:source.incarnation,revision:source.revision})),this.options.db,"shared");
     return { trust: "untrusted_source_material" as const, scopeId: sourceScopeId, runScopeId,
       sources: boundContext(results) };
   }
