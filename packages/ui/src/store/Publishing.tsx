@@ -126,16 +126,24 @@ export function Publishing({ client }: { client: StoreClient }) {
   const index = STEPS.findIndex(s => s.id === current);
   return (
     <section className="mxs-publishing" aria-labelledby="mxs-publishing-title">
+      <PublishHeader name={draft.listing.name} index={index} onBack={() => { setDraft(null); setStep(null); }} />
+      {notice ? <p className="mxs-banner" role="alert">{notice}</p> : null}
+      <PublishStep current={current} draft={draft} busy={busy} client={client} run={run} patch={patch} setStep={setStep} />
+    </section>
+  );
+}
+
+function PublishHeader({ name, index, onBack }: { name: string; index: number; onBack(): void }) {
+  return (
+    <>
       <header className="mxs-publishing__head">
-        <h2 id="mxs-publishing-title" className="mxs-page-title">Publish {draft.listing.name}</h2>
-        <button type="button" className="mxs-btn mxs-btn--ghost" onClick={() => { setDraft(null); setStep(null); }}>All apps</button>
+        <h2 id="mxs-publishing-title" className="mxs-page-title">Publish {name}</h2>
+        <button type="button" className="mxs-btn mxs-btn--ghost" onClick={onBack}>All apps</button>
       </header>
       <ol className="mxs-stepper" aria-label="Publish steps">
         {STEPS.map((s, i) => <li key={s.id} data-state={i < index ? "done" : i === index ? "current" : "todo"} aria-current={i === index ? "step" : undefined}><span className="mxs-stepper__dot" aria-hidden="true">{i < index ? "✓" : i + 1}</span>{s.label}</li>)}
       </ol>
-      {notice ? <p className="mxs-banner" role="alert">{notice}</p> : null}
-      <PublishStep current={current} draft={draft} busy={busy} client={client} run={run} patch={patch} setStep={setStep} />
-    </section>
+    </>
   );
 }
 

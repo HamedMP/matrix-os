@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo } from "react";
 import { useCommandStore } from "@/stores/commands";
-import { useStoreEnabled } from "@matrix-os/ui/store";
+import { STORE_COMMANDS, useStoreEnabled } from "@matrix-os/ui/store";
 import type { AppEntry } from "@/hooks/useWindowManager";
 import { gatewayAssetUrl } from "@/lib/gateway";
 import { createWebStorePort } from "./web-store-port";
@@ -20,7 +20,7 @@ export function useWebStoreEnabled(): boolean {
   return useStoreEnabled(port);
 }
 
-const STORE_COMMAND_ID = "action:open-matrix-store";
+const STORE_COMMAND_IDS = STORE_COMMANDS.map(c => `action:${c.id === "store-open" ? "open-matrix-store" : c.id}`);
 
 /** R-UI-3 on Web Desktop and Web Canvas: "Open Matrix Store" in ⌘K while the Store flag is on. */
 export function useWebStoreCommands(enabled: boolean, open: (path: string, name?: string) => void): void {
@@ -28,13 +28,13 @@ export function useWebStoreCommands(enabled: boolean, open: (path: string, name?
   const unregister = useCommandStore(s => s.unregister);
   useEffect(() => {
     if (!enabled) return;
-    register([{
-      id: STORE_COMMAND_ID,
-      label: "Open Matrix Store",
+    register(STORE_COMMANDS.map((command, i) => ({
+      id: STORE_COMMAND_IDS[i]!,
+      label: command.title,
       group: "Actions",
-      keywords: ["store", "matrix store", "apps", "install", "gallery", "browse", "get apps"],
-      execute: () => open(MATRIX_STORE_PATH, "Matrix Store"),
-    }]);
-    return () => unregister([STORE_COMMAND_ID]);
+      keywords: [...command.keywords, "matrix store"],
+      execute: () => open(command.view === "discover" ? MATRIX_STORE_PATH : `${MATRIX_STORE_PATH}:${command.view}`, "Matrix Store"),
+    })));
+    return () => unregister(STORE_COMMAND_IDS);
   }, [enabled, open, register, unregister]);
 }

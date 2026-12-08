@@ -20,11 +20,12 @@ CONSTANTS
     Files,          \* the app's files
     Findings,       \* every finding that could ever exist
     FileOf,         \* Findings -> Files
-    Blocked,        \* subset of Findings: high-confidence secrets
+    Locked,         \* high-confidence secrets and credentials: never kept (R-SC-7)
+    Unrewritable,   \* locked findings in minified or vendor code: cannot be removed either (R-SC-9)
     Checks,         \* the automated checks that run on every version
     MaxRebuilds     \* bound on agent fixes, keeps the state space finite
 
-ASSUME FileOf \in [Findings -> Files] /\ Blocked \subseteq Findings /\ Checks # {}
+ASSUME FileOf \in [Findings -> Files] /\ Locked \subseteq Findings /\ Unrewritable \subseteq Locked /\ Checks # {}
 
 VARIABLES
     present,        \* findings currently in the clean copy's bytes
@@ -42,7 +43,7 @@ vars == <<present, scanned, revealed, decision, excluded, version, checkResult, 
 
 Included(f) == FileOf[f] \notin excluded
 Detected == {f \in revealed : Included(f)}
-Resolved(f) == decision[f] = "removed" \/ (decision[f] = "kept" /\ f \notin Blocked)
+Resolved(f) == f \notin Unrewritable /\ (decision[f] = "removed" \/ (decision[f] = "kept" /\ f \notin Locked))
 
 \* The guard Submit uses: every included file scanned, every detected finding resolved.
 ReadyToSubmit ==
@@ -67,13 +68,13 @@ Scan(file) ==
     /\ revealed' = revealed \cup {f \in present : FileOf[f] = file}
     /\ UNCHANGED <<present, decision, excluded, version, checkResult, reviewRequired, humanApproved, rebuilds>>
 
-Remove(f) ==
-    /\ version = "draft" /\ f \in Detected /\ decision[f] # "removed"
+Remove(f) ==   \* The deterministic rewrite; impossible in minified or vendor code.
+    /\ version = "draft" /\ f \in Detected /\ f \notin Unrewritable /\ decision[f] # "removed"
     /\ decision' = [decision EXCEPT ![f] = "removed"]
     /\ UNCHANGED <<present, scanned, revealed, excluded, version, checkResult, reviewRequired, humanApproved, rebuilds>>
 
-Keep(f) ==   \* Restore: publishes the original value. Unavailable for blocked secrets (R-SC-7).
-    /\ version = "draft" /\ f \in Detected /\ f \notin Blocked /\ decision[f] # "kept"
+Keep(f) ==   \* Restore: publishes the original value. Unavailable for locked findings (R-SC-7).
+    /\ version = "draft" /\ f \in Detected /\ f \notin Locked /\ decision[f] # "kept"
     /\ decision' = [decision EXCEPT ![f] = "kept"]
     /\ UNCHANGED <<present, scanned, revealed, excluded, version, checkResult, reviewRequired, humanApproved, rebuilds>>
 
@@ -143,14 +144,14 @@ Submitted == version \in {"checks", "in_review", "live"}
 NoUnresolvedFindingPublished ==
     Submitted => \A f \in present : Included(f) => (f \in revealed /\ Resolved(f))
 
-(* A high-confidence secret is never published. *)
+(* A locked secret is never published: it is rewritten out, or its file is left out; an
+   unrewritable one only by leaving the file out or a rebuild that drops it. *)
 BlockedNeverPublished ==
-    Submitted => \A f \in (present \cap Blocked) : ~Included(f) \/ decision[f] = "removed"
+    Submitted => /\ \A f \in (present \cap Locked) : ~Included(f) \/ decision[f] = "removed"
+                 /\ \A f \in (present \cap Unrewritable) : ~Included(f)
 
-(* Live needs at least one check that ran and passed, and none failed (no vacuous pass). *)
-LiveOnlyAfterChecks ==
-    version = "live" => /\ \E c \in Checks : checkResult[c] = "passed"
-                        /\ \A c \in Checks : checkResult[c] # "failed"
+(* Live needs every check to have run and passed (Checks is non-empty, so never a vacuous pass). *)
+LiveOnlyAfterChecks == version = "live" => \A c \in Checks : checkResult[c] = "passed"
 
 (* The human review gate cannot be skipped. *)
 ReviewGateHolds == (version = "live" /\ reviewRequired) => humanApproved

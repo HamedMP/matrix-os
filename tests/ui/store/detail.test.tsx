@@ -27,6 +27,8 @@ function port(overrides: Partial<StorePort> = {}): StorePort & { ratings: unknow
     installed: async () => ({ items: [], nextCursor: null, computer: { name: "Maya's Matrix" } }),
     publishApps: async () => ({ items: [] }),
     publisherListings: async () => ({ items: [], available: false }),
+    updates: async () => ({ items: [] }),
+    updateApp: async () => { throw new Error("unused"); },
     draftCreate: async () => { throw new Error("unused"); },
     draftGet: async () => { throw new Error("unused"); },
     draftPatch: async () => { throw new Error("unused"); },
@@ -96,5 +98,14 @@ describe("Store app detail (79.4) and offline (79.27)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(onRetry).toHaveBeenCalledTimes(1);
     expect(screen.getAllByRole("button", { name: "Open Folio" }).length).toBeGreaterThan(0);
+  });
+
+  it("opens on the view a launch asks for (⌘K My apps, Publish an app, Search the Store)", async () => {
+    const { unmount } = render(<StoreView port={port()} initialView="my-apps" />);
+    expect(await screen.findByRole("heading", { name: "My apps" })).toBeTruthy();
+    unmount();
+    render(<StoreView port={port()} initialView="search" />);
+    await screen.findByRole("heading", { name: "Made by Matrix" });
+    expect(document.activeElement).toBe(screen.getByRole("searchbox", { name: "Search the Matrix Store" }));
   });
 });

@@ -11,6 +11,7 @@ import { StoreDiscover } from "./StoreDiscover.js";
 import { InstallDialog } from "./InstallDialog.js";
 import { StoreReviews } from "./StoreReviews.js";
 import { MyApps } from "./MyApps.js";
+import type { StoreInitialView } from "./store-launch.js";
 import { Publishing } from "./Publishing.js";
 import { StoreSearchPageView } from "./StoreSearch.js";
 import { useStoreSearch, type StoreSearchFilters } from "./use-store-search.js";
@@ -28,6 +29,8 @@ type Route =
 
 export interface StoreViewProps {
   port: StorePort;
+  /** The view a launch opens (⌘K "My apps", "Publish an app", "Search the Store"). */
+  initialView?: StoreInitialView;
 }
 
 function Skeleton({ loading }: { loading: boolean }) {
@@ -177,9 +180,13 @@ function RouteBody({ route, setRoute, client, port, home, retryHome, inventory, 
   }
 }
 
-export function StoreView({ port }: StoreViewProps) {
+function initialRoute(view: StoreInitialView): Route {
+  return view === "my-apps" ? { kind: "my-apps" } : view === "publishing" ? { kind: "publishing" } : { kind: "discover" };
+}
+
+export function StoreView({ port, initialView = "discover" }: StoreViewProps) {
   const client = useMemo(() => createStoreClient(port), [port]);
-  const [route, setRoute] = useState<Route>({ kind: "discover" });
+  const [route, setRoute] = useState<Route>(() => initialRoute(initialView));
   const [home, retryHome] = useStoreLoad("home", signal => client.home(signal));
   const [inventory, refreshInventory] = useStoreLoad("inventory", signal => client.connections(signal));
   const [installing, setInstalling] = useState<StoreListingView | null>(null);
@@ -192,6 +199,7 @@ export function StoreView({ port }: StoreViewProps) {
   useEffect(() => {
     const root = rootRef.current;
     if (!root) return;
+    if (initialView === "search") searchRef.current?.focus();
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (event.key !== "/" || event.metaKey || event.ctrlKey || target?.closest("input, textarea, select, [contenteditable='true']")) return;
@@ -200,7 +208,7 @@ export function StoreView({ port }: StoreViewProps) {
     };
     root.addEventListener("keydown", onKey);
     return () => root.removeEventListener("keydown", onKey);
-  }, []);
+  }, [initialView]);
   const submitSearch = (value: string) => {
     const q = value.trim().slice(0, 100);
     setRoute(q ? { kind: "search", q } : { kind: "discover" });

@@ -12,6 +12,7 @@ import { createStoreInstallPlans } from "./install-plan.js";
 import { createStoreInstalled } from "./installed.js";
 import { createStoreDrafts, type StoreDrafts } from "./drafts.js";
 import { keyringFromEnv } from "./artifact-verify.js";
+import { createStoreUpdates } from "./updates.js";
 import { createStoreInstallJobs, type StoreInstallJobs } from "./install-jobs.js";
 
 export interface StoreRouteOptions {
@@ -202,6 +203,24 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
       const body = StoreUninstallSchema.safeParse(await readBody(c));
       if (!slug.success || !body.success) throw new StoreError("invalid_request");
       return c.json(await installed.uninstall(slug.data));
+    } catch (error) { return mapStoreError(c, error); }
+  });
+
+  const updates = createStoreUpdates({ homePath: options.homePath, platform, keyring });
+  const UpdateSchema = z.strictObject({ type: z.literal("update"), allowNewAccess: z.boolean() });
+
+  app.get("/api/store/updates", async c => {
+    try { return c.json({ items: await updates.list() }); }
+    catch (error) { return mapStoreError(c, error); }
+  });
+
+  app.post("/api/store/installed/:slug/update", smallBody, async c => {
+    try {
+      requireInstallSwitch();
+      const slug = StoreSlugSchema.safeParse(c.req.param("slug"));
+      const body = UpdateSchema.safeParse(await readBody(c));
+      if (!slug.success || !body.success) throw new StoreError("invalid_request");
+      return c.json(await updates.update(slug.data, body.data.allowNewAccess));
     } catch (error) { return mapStoreError(c, error); }
   });
 

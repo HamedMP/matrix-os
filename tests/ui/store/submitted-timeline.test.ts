@@ -26,4 +26,9 @@ describe("Submitted timeline (R-RV-3, no vacuous success)", () => {
     expect(timelineSteps(draft, listing({ state: "live", reviewRequired: false, checks: passed })).map(s => s.state)).toEqual(["done", "done", "skipped", "done"]);
     expect(timelineSteps(draft, null).map(s => s.state)).toEqual(["done", "current", "pending", "pending"]);
   });
+
+  it("a skipped check is not a pass", () => {
+    const steps = timelineSteps(draft, listing({ state: "rejected", checks: [{ checkId: "manifest", status: "passed", detail: "" }, { checkId: "size", status: "skipped", detail: "" }] }));
+    expect(steps[1]?.state).toBe("failed");
+  });
 });

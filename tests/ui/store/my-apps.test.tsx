@@ -10,7 +10,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 const folio: StoreInstalledApp = { slug: "folio", listingId: "matrix:folio", name: "Folio", version: "1.0.0", creator: { kind: "matrix", name: "Matrix" }, icon: { type: "system", slug: "folio" }, worksWith: [{ id: "gmail", name: "Gmail", optional: false, actions: [] }], launchPath: "apps/folio", firstParty: true };
 
-function setup(options: { uninstallFails?: boolean } = {}) {
+function setup(options: { uninstallFails?: boolean; updates?: { slug: string; name: string; fromVersion: string; toVersion: string; edited: boolean; newAccess: string[] }[] } = {}) {
   let apps = [folio];
   let release: (() => void) | null = null;
   const calls: string[] = [];
@@ -27,6 +27,8 @@ function setup(options: { uninstallFails?: boolean } = {}) {
     restore: async (slug: string) => { calls.push(`restore:${slug}`); apps = [folio]; return { slug, restored: true }; },
     iconUrl: () => "",
     openApp: vi.fn(),
+    updates: async () => ({ items: options.updates ?? [] }),
+    updateApp: async (slug: string, allow: boolean) => { calls.push(`update:${slug}:${allow}`); if (!allow && options.updates?.some(u => u.newAccess.length)) throw new StoreRequestError("approval_required"); return { version: "1.1.0" }; },
   } as unknown as StorePort;
   const client = createStoreClient(port);
   return { port, client, calls, release: () => act(async () => { release?.(); }) };
@@ -77,5 +79,27 @@ describe("My apps (79.11)", () => {
     await screen.findByText("Folio moved to Trash.");
     await act(async () => { await vi.advanceTimersByTimeAsync(5_100); });
     expect(screen.queryByText("Folio moved to Trash.")).toBeNull();
+  });
+
+  it("shows Updates available only when there are updates; new access asks first; edited apps say Update manually", async () => {
+    const { client, port, calls } = setup({ updates: [
+      { slug: "folio", name: "Folio", fromVersion: "1.0.0", toVersion: "1.1.0", edited: false, newAccess: ["gmail.send_email"] },
+      { slug: "notes", name: "Notes", fromVersion: "1.0.0", toVersion: "2.0.0", edited: true, newAccess: [] },
+    ] });
+    render(<MyApps client={client} port={port} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
+    expect(await screen.findByText("1 app installed on Maya's Matrix · 2 updates")).toBeTruthy();
+    expect(screen.getByText("Adds access to gmail: send email")).toBeTruthy();
+    expect(screen.getByText("Edited on this computer · Update manually")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Update" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Allow and update" }));
+    await screen.findByText("1 app installed on Maya's Matrix · 2 updates");
+    expect(calls).toEqual(["update:folio:true"]);
+  });
+
+  it("no updates means no panel, not a zero badge", async () => {
+    const { client, port } = setup();
+    render(<MyApps client={client} port={port} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
+    await screen.findByText("1 app installed on Maya's Matrix");
+    expect(screen.queryByText("Updates available")).toBeNull();
   });
 });

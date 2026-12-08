@@ -54,6 +54,8 @@ export interface StorePort {
   draftPatch(id: string, patch: StoreDraftPatch): Promise<unknown>;
   draftAction(id: string, action: "scrub" | "refresh" | "discard" | "submit" | "new-version"): Promise<unknown>;
   publisherListings(signal: AbortSignal): Promise<unknown>;
+  updates(signal: AbortSignal): Promise<unknown>;
+  updateApp(slug: string, allowNewAccess: boolean): Promise<unknown>;
   uninstall(slug: string): Promise<unknown>;
   restore(slug: string, undo: { trashPath: string; entryId: string }): Promise<unknown>;
   setRating(listingId: string, body: StoreRatingSet): Promise<unknown>;
@@ -107,6 +109,8 @@ export interface StoreClient {
   draftAction(id: string, action: "scrub" | "refresh" | "submit" | "new-version"): Promise<StorePublishDraft>;
   /** null when this computer cannot reach the Store platform (never an empty success). */
   publisherListings(signal: AbortSignal): Promise<StorePublisherListing[] | null>;
+  updates(signal: AbortSignal): Promise<StoreUpdate[]>;
+  updateApp(slug: string, allowNewAccess: boolean): Promise<{ version: string }>;
   draftDiscard(id: string): Promise<void>;
   uninstall(slug: string): Promise<StoreUninstallResult>;
   restore(slug: string, undo: { trashPath: string; entryId: string }): Promise<void>;
@@ -123,6 +127,9 @@ function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   if (!parsed.success) throw new StoreRequestError("unknown");
   return parsed.data;
 }
+
+const UpdateSchema = z.object({ slug: z.string().max(48), name: z.string().max(80), fromVersion: z.string().max(16), toVersion: z.string().max(16), edited: z.boolean(), newAccess: z.array(z.string().max(130)).max(64) });
+export type StoreUpdate = z.infer<typeof UpdateSchema>;
 
 const CatalogViewPageSchema = StoreCatalogPageSchema.extend({ items: z.array(StoreListingViewSchema).max(24) });
 
@@ -158,6 +165,8 @@ export function createStoreClient(port: StorePort): StoreClient {
       const page = parse(z.object({ items: z.array(StorePublisherListingSchema).max(50), available: z.boolean() }), await port.publisherListings(signal));
       return page.available ? page.items : null;
     },
+    updates: async signal => parse(z.object({ items: z.array(UpdateSchema).max(50) }), await port.updates(signal)).items,
+    updateApp: async (slug, allow) => parse(z.object({ version: z.string().max(16) }), await port.updateApp(slug, allow)),
     draftDiscard: async id => { await port.draftAction(id, "discard"); },
     installed: async signal => parse(StoreInstalledPageSchema, await port.installed(signal)),
     uninstall: async slug => parse(StoreUninstallResultSchema, await port.uninstall(slug)),

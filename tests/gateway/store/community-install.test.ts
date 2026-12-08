@@ -17,10 +17,9 @@ let root: string, homePath: string;
 function artifactBytes(files: Record<string, string>): Buffer {
   return Buffer.from(JSON.stringify({ format: "matrix-store-artifact/1", files: Object.entries(files).map(([path, text]) => ({ path, base64: Buffer.from(text).toString("base64") })) }));
 }
-function signed(files: Record<string, string>, tamper: Partial<StoreSignedArtifact> = {}, key = privateKey): StoreSignedArtifact {
+function signed(files: Record<string, string>, tamper: Partial<StoreSignedArtifact> = {}, key = privateKey, versionId = "11111111-2222-4333-8444-555555555555"): StoreSignedArtifact {
   const bytes = artifactBytes(files);
   const sha = createHash("sha256").update(bytes).digest("hex");
-  const versionId = "11111111-2222-4333-8444-555555555555";
   return {
     listingId: LISTING_ID, versionId, version: "1.0.0", slug: "garden", name: "Garden Planner", reviewState: "live", artifactSha256: sha,
     signature: sign(null, Buffer.from(storeSignaturePayload({ listingId: LISTING_ID, versionId, artifactSha256: sha, reviewState: "live" })), key).toString("base64url"),
@@ -46,15 +45,17 @@ beforeEach(async () => {
 });
 afterEach(async () => { await rm(root, { recursive: true, force: true }); });
 
-function build(artifact: StoreSignedArtifact) {
+let currentListing: StoreListing;
+function build(artifact: StoreSignedArtifact | (() => StoreSignedArtifact)) {
+  currentListing = listing;
   const app = new Hono();
   app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
   const platform = createStorePlatformClient({
     url: "http://platform.test", machine: { token: "t", handle: "maya" },
     fetchImpl: async url => {
       const path = decodeURIComponent(new URL(String(url)).pathname);
-      if (path.endsWith("/artifact")) return Response.json(artifact);
-      if (path === `/api/store/v2/listings/${LISTING_ID}`) return Response.json(listing);
+      if (path.endsWith("/artifact")) return Response.json(typeof artifact === "function" ? artifact() : artifact);
+      if (path === `/api/store/v2/listings/${LISTING_ID}`) return Response.json(currentListing);
       if (path.endsWith("/store/installs")) return Response.json({ recorded: true });
       return Response.json({ items: [], nextCursor: null, asOf: new Date().toISOString(), stale: false });
     },
@@ -114,5 +115,29 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     const job = await install(build(signed(GOOD)));
     expect(job.state).toBe("failed");
     expect(JSON.parse(await readFile(join(homePath, "apps/garden/matrix.json"), "utf8")).name).toBe("Mine");
+  });
+
+  it("offers an update for a new live version, asks before new access, never overwrites an edited app, and keeps the old version in Trash", async () => {
+    let live = signed(GOOD);
+    const app = build(() => live);
+    expect((await install(app)).state).toBe("installed");
+    expect((await (await app.request("/api/store/updates")).json()).items).toEqual([]);
+    live = { ...signed({ ...GOOD, "index.html": "<html>Garden v2</html>" }, {}, privateKey, "22222222-2222-4333-8444-555555555555"), version: "1.1.0" };
+    live = { ...live, capabilities: [live.capabilities[0]!, { id: "gmail", name: "Gmail", optional: true, actions: ["send_email", "list_messages"] }] };
+    currentListing = { ...listing, version: "1.1.0", worksWith: live.capabilities };
+    const updates = (await (await app.request("/api/store/updates")).json()).items;
+    expect(updates).toEqual([{ slug: "garden", name: "Garden Planner", fromVersion: "1.0.0", toVersion: "1.1.0", edited: false, newAccess: ["gmail.list_messages"] }]);
+    const update = (allowNewAccess: boolean) => post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess });
+    expect((await update(false)).status).toBe(423);
+    expect(await (await update(true)).json()).toEqual({ version: "1.1.0" });
+    expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>Garden v2</html>");
+    expect((await readdir(join(homePath, ".trash"))).length).toBeGreaterThan(1);
+    // The owner edits the app: it is never overwritten, and the update says so.
+    await writeFile(join(homePath, "apps/garden/index.html"), "<html>my tweaks</html>");
+    live = { ...signed(GOOD, {}, privateKey, "33333333-2222-4333-8444-555555555555"), version: "1.2.0" };
+    currentListing = { ...listing, version: "1.2.0" };
+    expect((await (await app.request("/api/store/updates")).json()).items[0]).toMatchObject({ edited: true, toVersion: "1.2.0" });
+    expect((await update(true)).status).toBe(409);
+    expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>my tweaks</html>");
   });
 });

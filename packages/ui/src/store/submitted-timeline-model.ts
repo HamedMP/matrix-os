@@ -14,7 +14,9 @@ export function timelineSteps(draft: Pick<StorePublishDraft, "submission" | "vis
   const checks = latest?.checks ?? [];
   const failed = checks.filter(c => c.status === "failed");
   const passed = checks.filter(c => c.status === "passed");
-  const checkState: TimelineState = !latest || latest.state === "checks" ? "current" : failed.length ? "failed" : passed.length ? "done" : "pending";
+  // Same rule as the platform and StorePublish.tla: every check ran and passed.
+  const allPassed = checks.length > 0 && passed.length === checks.length;
+  const checkState: TimelineState = !latest || latest.state === "checks" ? "current" : failed.length || (latest.state === "rejected" && !allPassed) ? "failed" : allPassed ? "done" : "pending";
   const reviewState: TimelineState = !latest || checkState !== "done" ? "pending" : !latest.reviewRequired ? "skipped" : latest.state === "in_review" ? "current" : latest.state === "rejected" ? "failed" : "done";
   const liveState: TimelineState = latest?.state === "live" ? "done" : latest?.state === "rejected" ? "failed" : "pending";
   const submitted = draft.submission ? `${new Date(draft.submission.submittedAt).toLocaleString()} · version ${draft.submission.version} · ` : "";

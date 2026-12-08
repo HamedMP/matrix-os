@@ -1,0 +1,86 @@
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { z } from "zod/v4";
+import { StoreError, type StoreSignedArtifact } from "@matrix-os/contracts/store";
+import { fileDelete } from "../trash.js";
+import { verifySignedArtifact, type StoreKeyring } from "./artifact-verify.js";
+import { installCommunityApp, installRecordPath, type InstallRecord } from "./community-installer.js";
+import { listCommunityInstalls } from "./community-installs.js";
+import type { StorePlatformClient } from "./platform-client.js";
+
+const RecordSchema = z.object({ listingId: z.string(), versionId: z.string(), version: z.string(), capabilities: z.array(z.object({ id: z.string(), name: z.string(), optional: z.boolean(), actions: z.array(z.string()) })), files: z.record(z.string(), z.string()) });
+
+export interface StoreUpdateInfo { slug: string; name: string; fromVersion: string; toVersion: string; edited: boolean; newAccess: string[] }
+
+async function readRecord(homePath: string, slug: string): Promise<InstallRecord | null> {
+  try { return RecordSchema.parse(JSON.parse(await readFile(installRecordPath(homePath, slug), "utf8"))); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    console.warn("[store] install record unreadable", error instanceof Error ? error.name : "UnknownError");
+    return null;
+  }
+}
+
+/** R-MY-5: an app whose files differ from what the Store installed is "edited" and never overwritten. */
+async function isEdited(homePath: string, slug: string, record: InstallRecord): Promise<boolean> {
+  for (const [path, sha] of Object.entries(record.files)) {
+    try {
+      const bytes = await readFile(join(homePath, "apps", slug, path));
+      if (createHash("sha256").update(bytes).digest("hex") !== sha) return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
+      throw error;
+    }
+  }
+  return false;
+}
+
+function newAccess(previous: InstallRecord["capabilities"], next: StoreSignedArtifact["capabilities"] | { id: string; actions: string[] }[]): string[] {
+  const had = new Set(previous.flatMap(c => c.actions.map(a => `${c.id}.${a}`)));
+  return next.flatMap(c => c.actions.map(a => `${c.id}.${a}`)).filter(x => !had.has(x));
+}
+
+/** Updates (R-MY-1, R-MY-5): compares each Store-installed community app with its live version. */
+export function createStoreUpdates(options: { homePath: string; platform: StorePlatformClient | null; keyring: () => Promise<StoreKeyring> }) {
+  return {
+    async list(): Promise<StoreUpdateInfo[]> {
+      if (!options.platform) return [];
+      const updates: StoreUpdateInfo[] = [];
+      for (const app of (await listCommunityInstalls(options.homePath)).slice(0, 50)) {
+        const record = await readRecord(options.homePath, app.slug);
+        if (!record) continue;
+        let listing;
+        try { listing = await options.platform.listing(app.listingId); }
+        catch (error) { if (error instanceof StoreError) continue; throw error; }
+        if (!listing || listing.version === record.version) continue;
+        updates.push({
+          slug: app.slug, name: app.name, fromVersion: record.version, toVersion: listing.version,
+          edited: await isEdited(options.homePath, app.slug, record),
+          newAccess: newAccess(record.capabilities, listing.worksWith.map(w => ({ id: w.id, actions: w.actions }))),
+        });
+      }
+      return updates;
+    },
+    /** Installs the live version. Permission growth needs `allowNewAccess`; an edited app is refused. */
+    async update(slug: string, allowNewAccess: boolean): Promise<{ version: string }> {
+      if (!options.platform?.artifact) throw new StoreError("unavailable");
+      const record = await readRecord(options.homePath, slug);
+      if (!record) throw new StoreError("not_found");
+      if (await isEdited(options.homePath, slug, record)) throw new StoreError("conflict");
+      const signed = await options.platform.artifact(record.listingId);
+      if (signed.versionId === record.versionId) return { version: record.version };
+      const added = newAccess(record.capabilities, signed.capabilities);
+      if (added.length > 0 && !allowNewAccess) throw new StoreError("approval_required");
+      const { files, manifest } = verifySignedArtifact(signed, await options.keyring());
+      await installCommunityApp({
+        homePath: options.homePath, signed: { ...signed, slug }, files, manifest, skipped: [], jobId: `update-${slug}-${Date.now()}`,
+        replaceExisting: async () => {
+          const moved = await fileDelete(options.homePath, `apps/${slug}`, { withUndo: true });
+          if (!moved.ok) throw new StoreError("conflict");
+        },
+      });
+      return { version: signed.version };
+    },
+  };
+}
