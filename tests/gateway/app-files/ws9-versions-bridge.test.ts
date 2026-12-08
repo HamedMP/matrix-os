@@ -54,6 +54,23 @@ describe("WS-9 versions on the app file bridge (WS-10 request)", () => {
     expect(await errorCode(await harness.post({ kind: "files.versions.list", path: "../etc/passwd" }, "docs2"))).toBe("invalid_request");
   });
 
+  it("never serves history from an earlier name that the app may not read (a rename out of system/)", async () => {
+    harness = await createHarness();
+    await mkdir(join(harness.home, "system"), { recursive: true });
+    await mkdir(join(harness.home, "docs"), { recursive: true });
+    git(harness.home, "init", "-q");
+    await writeFile(join(harness.home, "system", "secret.md"), "protected\n");
+    git(harness.home, "add", "system/secret.md");
+    git(harness.home, "commit", "-q", "-m", "secret");
+    const secretCommit = git(harness.home, "rev-parse", "HEAD");
+    git(harness.home, "mv", "system/secret.md", "docs/public.md");
+    git(harness.home, "commit", "-q", "-m", "move");
+    const listed = AppFileVersionsListReplySchema.parse(await (await harness.post({ kind: "files.versions.list", path: "docs/public.md" })).json());
+    expect(listed.status === "ok" ? listed.versions.map((version) => version.commit) : []).not.toContain(secretCommit);
+    const read = await harness.post({ kind: "files.versions.read", path: "docs/public.md", commit: secretCommit });
+    expect(read.status).not.toBe(200);
+  });
+
   it("is reachable through the MatrixOS.files client", async () => {
     harness = await createHarness();
     const first = await versionedHome(harness);

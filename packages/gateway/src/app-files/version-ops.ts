@@ -33,7 +33,8 @@ async function checkedRelativePath(configuredHome: string, path: string): Promis
 export async function listAppFileVersions(configuredHome: string, path: string, limit = 20): Promise<FileVersionsResponse> {
   const { home, relativePath } = await checkedRelativePath(configuredHome, path);
   try {
-    const result = await createFileVersions(home).list(relativePath, limit);
+    // Apps see the current path's own history only; an earlier name may be outside their policy.
+    const result = await createFileVersions(home, { followRenames: false }).list(relativePath, limit);
     return { ...result, path };
   } catch (error: unknown) {
     return mapError(error);
@@ -44,7 +45,7 @@ export async function readAppFileVersion(configuredHome: string, path: string, c
   const { home, relativePath } = await checkedRelativePath(configuredHome, path);
   let content: Buffer;
   try {
-    content = await createFileVersions(home).read(relativePath, commit);
+    content = await createFileVersions(home, { followRenames: false }).read(relativePath, commit);
   } catch (error: unknown) {
     return mapError(error);
   }

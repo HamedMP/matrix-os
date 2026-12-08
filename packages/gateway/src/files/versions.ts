@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
-import { relative } from "node:path";
+import { randomBytes } from "node:crypto";
+import { lstat, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { dirname, join, relative, sep } from "node:path";
 import type { FileVersion, FileVersionsResponse } from "@matrix-os/contracts";
 import { GIT_ENV } from "../git-env.js";
 import { isDeniedFileApiMutationPath, isDeniedFileApiPath, resolveWithinHome } from "../path-security.js";
@@ -66,14 +67,22 @@ async function hasHistory(homePath: string): Promise<boolean> {
  * Restore writes the exact bytes of that version and commits, so the restore is
  * itself a version (undoable). A home with no history says so explicitly.
  */
-export function createFileVersions(homePath: string) {
+/**
+ * `followRenames: false` keeps history to the current path only. The app file
+ * bridge uses it: an earlier name may sit under a path the app's policy refuses
+ * (a rename out of `system/`), and the owner Files policy is broader.
+ */
+export interface FileVersionsOptions { followRenames?: boolean }
+
+export function createFileVersions(homePath: string, options: FileVersionsOptions = {}) {
+  const followRenames = options.followRenames ?? true;
   async function list(path: string, limit = 20): Promise<FileVersionsResponse> {
     const safe = checkedPath(homePath, path, false);
     if (!(await hasHistory(homePath))) return { status: "no_history", path: safe };
     let output: string;
     try {
       output = (await runGit(homePath, [
-        "log", "--follow", `-n`, String(Math.min(100, Math.max(1, limit))),
+        "log", ...(followRenames ? ["--follow"] : []), `-n`, String(Math.min(100, Math.max(1, limit))),
         `--format=%H${FIELD}%s${FIELD}%aI${FIELD}%an${RECORD}`, "--", safe,
       ], LOG_MAX_BUFFER)).stdout.toString("utf8");
     } catch (error: unknown) {
@@ -118,6 +127,7 @@ export function createFileVersions(homePath: string) {
       return await show(safe);
     } catch (error: unknown) {
       if ((error as { code?: unknown }).code === 128) {
+        if (!followRenames) throw new FileVersionsError("not_found");
         // Listed versions from before a rename live under the earlier name; it must pass the same path checks.
         const earlier = await pathAtCommit(safe, commit);
         if (!earlier || earlier === safe) throw new FileVersionsError("not_found");
@@ -149,11 +159,39 @@ export function createFileVersions(homePath: string) {
     await runGit(homePath, ["commit", "-m", `Saved ${safe} before restoring`, "--", safe], 64 * 1024);
   }
 
+  /**
+   * The restore target must be a real file (or nothing) whose real parent is inside the real home:
+   * a symlink there, dangling or not, could otherwise point the write anywhere.
+   */
+  async function verifiedTarget(full: string): Promise<void> {
+    try {
+      const info = await lstat(full);
+      if (info.isSymbolicLink() || !info.isFile()) throw new FileVersionsError("invalid_path");
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    const [realParent, realHome] = await Promise.all([realpath(dirname(full)), realpath(homePath)]);
+    if (realParent !== realHome && !realParent.startsWith(`${realHome}${sep}`)) throw new FileVersionsError("invalid_path");
+  }
+
+  /** Replaces the file through a sibling temp file and a rename, which never follows a link at the target. */
+  async function writeAtomically(full: string, data: Buffer): Promise<void> {
+    const temp = join(dirname(full), `.restore-${randomBytes(6).toString("hex")}`);
+    await writeFile(temp, data, { flag: "wx" });
+    try {
+      await rename(temp, full);
+    } catch (error: unknown) {
+      await rm(temp, { force: true });
+      throw error;
+    }
+  }
+
   async function restore(path: string, commit: string): Promise<{ commit: string }> {
     const safe = checkedPath(homePath, path, true);
     const content = await read(safe, commit);
     const full = resolveWithinHome(homePath, safe);
     if (!full) throw new FileVersionsError("invalid_path");
+    await verifiedTarget(full);
     // 1. Keep what is there now as a version (uncommitted edits are never lost).
     try {
       await saveCurrent(safe);
@@ -166,7 +204,7 @@ export function createFileVersions(homePath: string) {
       throw error;
     });
     // 2. Write the old bytes and commit them; a failed commit puts the current bytes back.
-    await writeFile(full, content);
+    await writeAtomically(full, content);
     try {
       await runGit(homePath, ["add", "--", safe], 1024);
       await runGit(homePath, ["commit", "--allow-empty", "-m", `Restored ${safe} from ${commit.slice(0, 7)}`, "--", safe], 64 * 1024);
@@ -174,7 +212,7 @@ export function createFileVersions(homePath: string) {
       return { commit: head };
     } catch (error: unknown) {
       console.warn("[file-versions] Restore commit failed:", error instanceof Error ? error.name : "UnknownError");
-      if (previous !== null) await writeFile(full, previous);
+      if (previous !== null) await writeAtomically(full, previous);
       throw new FileVersionsError("unavailable");
     }
   }
