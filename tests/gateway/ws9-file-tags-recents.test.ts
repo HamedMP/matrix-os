@@ -64,7 +64,8 @@ describe("WS-9 B3 file tags and recents", () => {
   it("refuses the 10,001st tag", async () => {
     await sql`INSERT INTO file_tags (owner_id, path, tag) SELECT 'owner-1', 'f' || g, 'red' FROM generate_series(1, 10000) AS g`.execute(db);
     await expect(repository.setTag("owner-1", "one-more.md", "red", true)).rejects.toBeInstanceOf(FileTagsLimitError);
-    expect((await post("/api/files/tags", { path: "one-more.md", tag: "blue", on: true })).status).toBe(409);
+    expect((await post("/api/files/tags", { path: "one-more.md", tag: "blue", on: true })).status).toBe(409);    // Re-applying a tag the file already has still succeeds at the cap.
+    await expect(repository.setTag("owner-1", "f1", "red", true)).resolves.toBeUndefined();
   });
 
   it("keeps the 200 most recent opens, newest first, even with concurrent writers", async () => {
