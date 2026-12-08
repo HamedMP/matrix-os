@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import {
   access,
   lstat,
@@ -86,7 +87,8 @@ export interface FileRouteDeps {
 }
 
 export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
-  const listingPages = new Map<string, { at: number; ordered: NonNullable<Awaited<ReturnType<typeof listDirectory>>> }>();
+  /** One sorted listing per paging client, by the snapshot id its cursors carry. Capped, and dropped 15 s after its last page. */
+  const listingSnapshots = new Map<string, { at: number; path: string; ordered: NonNullable<Awaited<ReturnType<typeof listDirectory>>> }>();
   const { homePath } = deps;
   const tooLarge = (c: Context) => c.json({ error: "Request body too large" }, 413);
   // `PUT /files/*` writes file content and keeps the 10 MiB limit; JSON mutations are small.
@@ -201,29 +203,41 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
     });
     if (!query.success) return c.json({ error: "Invalid list request" }, 400);
     const { path: pathParam, cursor, limit } = query.data;
-    const offset = cursor === undefined ? 0 : decodeFilesListCursor(cursor, pathParam);
-    if (offset === null) return c.json({ error: "Invalid cursor" }, 400);
-    // Later pages reuse the first page's sorted listing (bounded, 15 s), so a 10,000-file
-    // folder is read once rather than once per page.
-    const cached = cursor !== undefined ? listingPages.get(pathParam) : undefined;
-    const result = cached && Date.now() - cached.at < LISTING_PAGE_TTL_MS ? cached.ordered : await listDirectory(homePath, pathParam);
+    const pageSize = limit ?? 500;
+    const now = Date.now();
+    if (cursor !== undefined) {
+      const position = decodeFilesListCursor(cursor, pathParam);
+      if (position === null) return c.json({ error: "Invalid cursor" }, 400);
+      // A cursor only ever continues the listing it was minted from. Once that is gone, an
+      // offset into a fresh listing could skip or repeat entries, so the client starts over.
+      const snapshot = listingSnapshots.get(position.snapshot);
+      if (!snapshot || snapshot.path !== pathParam || now - snapshot.at >= LISTING_PAGE_TTL_MS) {
+        listingSnapshots.delete(position.snapshot);
+        return c.json({ error: "Listing changed" }, 409);
+      }
+      const entries = snapshot.ordered.slice(position.offset, position.offset + pageSize);
+      const next = position.offset + entries.length;
+      listingSnapshots.delete(position.snapshot);
+      if (next >= snapshot.ordered.length) return c.json({ path: pathParam, entries, nextCursor: null });
+      // Still paging: the snapshot lives another 15 s and moves to the young end of the cache.
+      listingSnapshots.set(position.snapshot, { ...snapshot, at: now });
+      return c.json({ path: pathParam, entries, nextCursor: encodeFilesListCursor(pathParam, next, position.snapshot) });
+    }
+    const result = await listDirectory(homePath, pathParam);
     if (!result) {
       return c.json({ error: "Invalid path" }, 400);
     }
     // Unpaged requests keep the original shape for clients that predate paging.
-    if (cursor === undefined && limit === undefined) return c.json({ path: pathParam, entries: result });
-    const pageSize = limit ?? 500;
-    const ordered = result === cached?.ordered ? result : [...result].sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
-    if (ordered.length > pageSize) {
-      listingPages.delete(pathParam);
-      listingPages.set(pathParam, { at: Date.now(), ordered });
-      while (listingPages.size > LISTING_PAGE_CACHE_MAX) listingPages.delete(listingPages.keys().next().value as string);
-    } else {
-      listingPages.delete(pathParam);
-    }
-    const entries = ordered.slice(offset, offset + pageSize);
-    const next = offset + entries.length;
-    return c.json({ path: pathParam, entries, nextCursor: next < ordered.length ? encodeFilesListCursor(pathParam, next) : null });
+    if (limit === undefined) return c.json({ path: pathParam, entries: result });
+    const ordered = [...result].sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
+    if (ordered.length <= pageSize) return c.json({ path: pathParam, entries: ordered, nextCursor: null });
+    // Later pages read this request's sorted listing (bounded, 15 s between pages), so a
+    // 10,000-file folder is read once, and every client pages through its own snapshot.
+    for (const [id, snapshot] of listingSnapshots) if (now - snapshot.at >= LISTING_PAGE_TTL_MS) listingSnapshots.delete(id);
+    const id = randomBytes(8).toString("hex");
+    listingSnapshots.set(id, { at: now, path: pathParam, ordered });
+    while (listingSnapshots.size > LISTING_PAGE_CACHE_MAX) listingSnapshots.delete(listingSnapshots.keys().next().value as string);
+    return c.json({ path: pathParam, entries: ordered.slice(0, pageSize), nextCursor: encodeFilesListCursor(pathParam, pageSize, id) });
   });
 
   app.get("/api/files/stat", async (c) => {

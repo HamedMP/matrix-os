@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { FileEntry } from "@matrix-os/contracts";
-import { FilesProviderError, type FilesErrorCode, type FilesProvider } from "./files-provider";
+import { FilesProviderError, listWholeFolder, type FilesErrorCode, type FilesProvider } from "./files-provider";
 import { sortFileEntries } from "./file-presentation";
 
 /** Show a skeleton only after this long, so a fast folder never flashes one (quality bar §8). */
@@ -76,24 +76,17 @@ export function useFilesListing(
       setState((current) => current.status === "loading" ? { ...current, showSkeleton: true } : current);
     }, FILES_SKELETON_DELAY_MS);
     void (async () => {
-      const collected: FileEntry[] = [];
-      let cursor: string | undefined;
       try {
-        do {
-          const page = await provider.list(path, { cursor, signal: controller.signal });
-          collected.push(...page.entries);
-          cursor = page.nextCursor ?? undefined;
-          if (controller.signal.aborted) return;
-          if (cursor && collected.length < FILES_LISTING_CAP) {
-            // Paint the first pages while the rest stream in.
-            const partial = sortFileEntries(collected);
-            setState({ status: "loading", showSkeleton: false, entries: partial });
-          }
-        } while (cursor && collected.length < FILES_LISTING_CAP);
+        const listing = await listWholeFolder(provider, path, {
+          max: FILES_LISTING_CAP,
+          signal: controller.signal,
+          // Paint the first pages while the rest stream in.
+          onPartial: (collected) => setState({ status: "loading", showSkeleton: false, entries: sortFileEntries(collected) }),
+        });
         clearTimeout(skeleton);
-        const entries = sortFileEntries(collected.slice(0, FILES_LISTING_CAP));
+        const entries = sortFileEntries(listing.entries);
         remember(key, entries);
-        setState({ status: "ready", entries, truncated: Boolean(cursor) || collected.length > FILES_LISTING_CAP });
+        setState({ status: "ready", entries, truncated: listing.truncated });
       } catch (error: unknown) {
         clearTimeout(skeleton);
         if (controller.signal.aborted) return;
