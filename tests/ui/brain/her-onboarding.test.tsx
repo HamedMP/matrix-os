@@ -42,7 +42,7 @@ function fakeClient(options: { notedBy?: BrainOnboardingState["notedBy"]; voiceB
       return suggestions.find((s) => s.id === id)!;
     }),
     voice: async () => ({ available: options.voiceBrief ? true : false, briefId: options.voiceBrief ?? null }),
-    summary: async () => ({ apps: suggestions.filter((s) => s.status === "accepted").map((s) => ({ app: s.app, title: s.title, path: `apps/${s.app}/index.html` })), notes: 3, noted: session.noted.length }),
+    summary: async () => ({ apps: suggestions.filter((s) => s.status === "accepted").map((s) => ({ app: s.app, title: s.title, path: `apps/${s.app}/index.html` })), notes: 3, noted: session.noted.length, people: 1 }),
   };
   return client;
 }

@@ -19,7 +19,7 @@ export function DoneView({ summary, onClose, onAsk, onSeeSuggestions }: {
           <>
             <div className="her-column__label">Set up for you</div>
             <ul className="her-done__list">
-              <li><Check size={14} aria-hidden="true" /> Brain: {summary.notes.toLocaleString()} {summary.notes === 1 ? "note" : "notes"}, {summary.noted} {summary.noted === 1 ? "thing" : "things"} noted</li>
+              <li><Check size={14} aria-hidden="true" /> Brain: {summary.notes.toLocaleString()} {summary.notes === 1 ? "note" : "notes"}{summary.people > 0 ? `, ${summary.people} ${summary.people === 1 ? "person" : "people"}` : ""}, {summary.noted} {summary.noted === 1 ? "thing" : "things"} noted</li>
               <li><Check size={14} aria-hidden="true" /> Apps: {summary.apps.map((app) => app.title).join(", ")}</li>
             </ul>
           </>
