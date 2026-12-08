@@ -252,3 +252,7 @@
 .matrix-hatch-photo-result { display: inline-flex; align-items: center; justify-content: center; width: 150px; height: 150px; border-radius: 50%; background: var(--secondary); }
 .matrix-hatch-photo-note { margin: 0; font-size: 12px; color: var(--muted-foreground); }
 .matrix-hatch-photo-actions { display: flex; gap: 8px; }
+.matrix-rabbit-routine-frequent { margin: 0; padding: 0; list-style: none; font-size: 12px; color: var(--muted-foreground); display: flex; flex-direction: column; gap: 4px; }
+.matrix-hatch-fields { margin: 0; padding: 0; border: 0; min-width: 0; }
+.matrix-hatch-resumed { margin: 0 0 8px; font-size: 12px; color: var(--muted-foreground); }
+.matrix-rabbits-sidebar-error { margin: 4px 0 0; font-size: 12px; color: var(--destructive); }

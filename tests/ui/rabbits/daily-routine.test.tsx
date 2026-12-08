@@ -14,18 +14,19 @@ const pixel = RabbitSummarySchema.parse({ rabbitId: "bot_aaaaaaaaaaaaaaaa", hand
 
 describe("DailyRoutine (R.7)", () => {
   it("places each routine on the day and names it in text, paused ones marked", async () => {
-    const routineDay = vi.fn(async () => [
+    const routineDay = vi.fn(async () => ({ blocks: [
       { rabbitId: pixel.rabbitId, routineId: "rt_1", name: "Standup", at: "2026-12-08T07:30:00.000Z", active: true },
       { rabbitId: pixel.rabbitId, routineId: "rt_2", name: "Sweep", at: "2026-12-08T12:00:00.000Z", active: false },
-    ]);
+    ], frequent: [{ rabbitId: pixel.rabbitId, routineId: "rt_3", name: "Watch CI", fires: 1440, active: true }] }));
     render(<DailyRoutine client={{ routineDay } as unknown as RabbitsClient} rabbits={[pixel]} onBack={() => undefined} timeZone="UTC" />);
     expect(await screen.findByText(/Standup at 07:30/)).toBeTruthy();
     expect(screen.getByText(/Sweep at 12:00, paused/)).toBeTruthy();
+    expect(screen.getByText(/Watch CI · runs 1440 times this day/)).toBeTruthy();
     expect(routineDay).toHaveBeenCalledWith(expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), "UTC");
   });
 
   it("says when nothing runs that day", async () => {
-    render(<DailyRoutine client={{ routineDay: vi.fn(async () => []) } as unknown as RabbitsClient} rabbits={[pixel]} onBack={() => undefined} timeZone="UTC" />);
+    render(<DailyRoutine client={{ routineDay: vi.fn(async () => ({ blocks: [], frequent: [] })) } as unknown as RabbitsClient} rabbits={[pixel]} onBack={() => undefined} timeZone="UTC" />);
     expect(await screen.findByText("No routines run on this day.")).toBeTruthy();
   });
 });

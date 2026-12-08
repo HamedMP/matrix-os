@@ -76,7 +76,7 @@ export function HatchFlow({ client, onHatched, onCancel, templateId }: {
         <ol>
           {HATCH_STEPS.map((step, position) => (
             <li key={step}>
-              <button type="button" aria-current={step === hatch.step ? "step" : undefined} onClick={() => hatch.go(step)} disabled={!hatch.ready}>
+              <button type="button" aria-current={step === hatch.step ? "step" : undefined} onClick={() => hatch.go(step)} disabled={!hatch.ready || hatch.hatching}>
                 <span className="matrix-hatch-step-number">{position + 1}</span>{STEP_LABEL[step]}
               </button>
             </li>
@@ -86,11 +86,23 @@ export function HatchFlow({ client, onHatched, onCancel, templateId }: {
       </nav>
       <div className="matrix-hatch-body">
         <div className="matrix-hatch-main">
-          <StepBody step={hatch.step} payload={hatch.payload} update={hatch.update} />
-          {hatch.error ? <div className="matrix-rabbits-stale" role="alert">{hatch.error}</div> : null}
+          {hatch.resumed ? (
+            <p className="matrix-hatch-resumed" role="status">
+              Picked up your unfinished rabbit. <button type="button" className="matrix-rabbit-back" onClick={() => void hatch.startOver()} disabled={hatch.hatching}>Start over</button>
+            </p>
+          ) : null}
+          <fieldset className="matrix-hatch-fields" disabled={hatch.hatching}>
+            <StepBody step={hatch.step} payload={hatch.payload} update={hatch.update} />
+          </fieldset>
+          {hatch.error ? (
+            <div className="matrix-rabbits-stale" role="alert">
+              {hatch.error}
+              {!hatch.ready ? <> <button type="button" className="matrix-rabbit-back" onClick={() => void hatch.startOver()}>Start over</button></> : null}
+            </div>
+          ) : null}
           <AdvancedPanel payload={hatch.payload} />
           <footer className="matrix-hatch-footer">
-            <button type="button" onClick={back} disabled={index === 0}>Back</button>
+            <button type="button" onClick={back} disabled={index === 0 || hatch.hatching}>Back</button>
             {hatch.step === "hatch"
               ? <button type="button" className="matrix-rabbits-primary" onClick={() => void commit()} disabled={!hatch.ready || hatch.hatching}>{hatch.hatching ? "Hatching…" : "Hatch"}</button>
               : <button type="button" className="matrix-rabbits-primary" onClick={next} disabled={!hatch.ready}>Next</button>}
