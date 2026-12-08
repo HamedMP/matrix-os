@@ -70,6 +70,14 @@ function gatewayPort(options: { connections?: unknown; connectionsStatus?: numbe
 }
 
 describe("StoreView Discover (79.1)", () => {
+  it("opens the publishing app picker from the Store header", async () => {
+    const { port } = gatewayPort();
+    render(<StoreView port={port} />);
+    fireEvent.click(screen.getByRole("button", { name: "Publish an app" }));
+    expect(await screen.findByRole("heading", { name: /Pick the app/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Publishing" }).getAttribute("aria-current")).toBe("page");
+  });
+
   it("shows Made for you only with apps ready for the connected integrations", async () => {
     const { port } = gatewayPort({ connections: [{ service: "gmail", status: "active" }] });
     render(<StoreView port={port} />);
