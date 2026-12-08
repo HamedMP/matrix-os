@@ -21,6 +21,7 @@ export function DesktopBackgroundContextMenu({
   handlers,
   children,
   zIndex,
+  onOpenChange,
 }: {
   extras: DesktopExtrasHandle;
   entries: readonly DesktopSortEntry[];
@@ -28,12 +29,13 @@ export function DesktopBackgroundContextMenu({
   handlers: Omit<DesktopBackgroundMenuHandlers, "preferences">;
   children: ReactElement;
   zIndex?: number;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const { preferences, pendingUndo, dismissUndo } = useDesktopPreferencesMenu({ extras, entries, bounds });
   const items = buildDesktopBackgroundMenuItems({ ...handlers, preferences });
   return (
     <>
-      <DesktopContextMenu items={items} zIndex={zIndex} label="Desktop">{children}</DesktopContextMenu>
+      <DesktopContextMenu items={items} zIndex={zIndex} label="Desktop" onOpenChange={onOpenChange}>{children}</DesktopContextMenu>
       <DesktopUndoToast pending={pendingUndo} onDismiss={dismissUndo} zIndex={zIndex} />
     </>
   );

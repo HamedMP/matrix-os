@@ -59,6 +59,8 @@ import {
 import { moveAppWindow } from "./window-tiling";
 import {
   buildAppMenuItems,
+  moveAppReferencesPatch,
+  renamedAppPath,
   DesktopFoldersLayer,
   GetInfoDialog,
   NewAppToast,
@@ -71,6 +73,7 @@ import {
 } from "@matrix-os/ui/desktop";
 import { desktopIconsOutsideFolders } from "@matrix-os/contracts";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
+import { useRendererOverlayLease } from "./use-renderer-overlay-lease";
 import { useNativeDesktopExtras } from "./use-native-desktop-extras";
 
 function currentViewport(): DesktopViewport {
@@ -337,12 +340,13 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
   const folders = useDesktopFolders(extras);
   const arrivals = useNewAppArrivals(extras);
   const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null);
-  // An app in a folder is drawn once, in the folder (D-5).
+  // An app in a folder is drawn once, in the folder (D-5). Canvas draws no folders yet, so there every app keeps its icon.
+  const foldersShown = desktopMode === "desktop";
   const effectiveDesktopIcons = useMemo(() => {
     const paths = new Set(destinations.map((destination) => destination.path));
-    const outside = desktopIconsOutsideFolders(canonicalDesktopIcons, folders.folders);
+    const outside = foldersShown ? desktopIconsOutsideFolders(canonicalDesktopIcons, folders.folders) : canonicalDesktopIcons;
     return fitOsViewDesktopIconsToViewport(outside.filter((icon) => paths.has(icon.path)), viewport);
-  }, [canonicalDesktopIcons, destinations, folders.folders, viewport]);
+  }, [canonicalDesktopIcons, destinations, folders.folders, foldersShown, viewport]);
 
   useNativeChatStartup({
     entryKey, loadSettled, surfacesRestored, modeHydrated: desktopModeHydrated, catalogSettled: !appsLoading,
@@ -382,7 +386,10 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
 
   const extrasState = extras.status === "ready" ? extras.state : null;
   const [info, setInfo] = useState<DesktopItemInfo | null>(null);
-  const [renaming, setRenaming] = useState<{ slug: string; name: string } | null>(null);
+  const [renaming, setRenaming] = useState<{ slug: string; name: string; path: string } | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [folderOverlay, setFolderOverlay] = useState(false);
+  useRendererOverlayLease(menuOpen || folderOverlay || info !== null || renaming !== null);
   const sortEntries = useMemo(() => effectiveDesktopIcons.flatMap((icon) => {
     const destination = destinations.find((candidate) => candidate.path === icon.path);
     return destination ? [{ path: icon.path, name: destination.name, kind: destination.id.startsWith("installed:") ? "App" : "Built-in app" }] : [];
@@ -393,17 +400,21 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
       openTab({ kind: "settings", title: "Settings" });
     });
   }, [openRoot, openTab]);
-  const renameInstalledApp = useCallback(async (slug: string, name: string): Promise<boolean> => {
+  const renameInstalledApp = useCallback(async (slug: string, name: string, path: string): Promise<boolean> => {
     if (!api) return false;
     try {
-      await api.put(`/api/apps/${encodeURIComponent(slug)}/rename`, { name });
+      const reply = await api.put<{ newSlug?: unknown }>(`/api/apps/${encodeURIComponent(slug)}/rename`, { name });
+      const newSlug = typeof reply?.newSlug === "string" ? reply.newSlug : slug;
+      // The app's folder moved: its icon, pin and icon record follow, or the icon would vanish.
+      const to = renamedAppPath(path, newSlug);
+      if (to && to !== path) await extras.update((latest) => moveAppReferencesPatch(latest, path, to));
       await refetchInstalledApps();
       return true;
     } catch (error: unknown) {
       console.warn("[desktop] App rename failed:", error instanceof Error ? error.name : "UnknownError");
       return false;
     }
-  }, [api, refetchInstalledApps]);
+  }, [api, extras, refetchInstalledApps]);
 
   const removeIcon = useCallback((path: string) => {
     if (api) {
@@ -426,7 +437,7 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
     const installedSlug = destination.id.startsWith("installed:") ? destination.id.slice("installed:".length) : null;
     return buildAppMenuItems(destination.name, {
       open: destination.open,
-      ...(extrasState && installedSlug ? { rename: () => setRenaming({ slug: installedSlug, name: destination.name }) } : {}),
+      ...(extrasState && installedSlug ? { rename: () => setRenaming({ slug: installedSlug, name: destination.name, path: destination.path }) } : {}),
       ...(extrasState ? {
         getInfo: () => {
           const meta = extrasState.desktopExtras.iconMeta[destination.path];
@@ -479,7 +490,7 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
       {desktopModeHydrated ? (
         <>
       {desktopMode === "desktop" && !tabWorkspaceActive && desktopPreferences?.showIcons !== false ? (
-        <DesktopIconGrid destinations={destinations} placements={effectiveDesktopIcons} onMove={moveIcon} onRemove={removeIcon} menuItemsFor={appMenuItemsFor} iconSize={desktopPreferences?.iconSize} onDragAt={folders.available ? trackIconDrag : undefined}
+        <DesktopIconGrid destinations={destinations} placements={effectiveDesktopIcons} onMove={moveIcon} onRemove={removeIcon} menuItemsFor={appMenuItemsFor} iconSize={desktopPreferences?.iconSize} onDragAt={folders.available ? trackIconDrag : undefined} onMenuOpenChange={setMenuOpen}
           badgeFor={arrivals.hasBadge} onOpened={(path) => { if (arrivals.hasBadge(path)) arrivals.markOpened(path); }}>
           <DesktopFoldersLayer
             controller={folders}
@@ -487,6 +498,7 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
             dragOverFolderId={dragOverFolderId}
             labelStyle={{ color: "#fff", textShadow: "0 1px 2px rgba(0, 0, 0, 0.95), 0 0 3px rgba(0, 0, 0, 0.8)" }}
             popoverZIndex={DESKTOP_Z_INDEX.nativeDesktopLaunchpad}
+            onOverlayChange={setFolderOverlay}
           />
         </DesktopIconGrid>
       ) : null}
@@ -496,7 +508,7 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
         open={renaming !== null}
         currentName={renaming?.name ?? ""}
         onClose={() => setRenaming(null)}
-        onRename={(name) => renaming ? renameInstalledApp(renaming.slug, name) : Promise.resolve(false)}
+        onRename={(name) => renaming ? renameInstalledApp(renaming.slug, name, renaming.path) : Promise.resolve(false)}
       />
       <DesktopBackgroundMenu
         onTidy={() => void tidyIcons()}
@@ -505,8 +517,9 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
         bounds={viewport}
         onOpenInFiles={() => openFilesApp()}
         onDisplaySettings={() => openSettingsSection("appearance")}
-        onNewFolder={folders.available ? () => folders.createFolderInFreeSlot(viewport) : undefined}
+        onNewFolder={folders.available && foldersShown ? () => folders.createFolderInFreeSlot(viewport) : undefined}
         onNewApp={createApp}
+        onMenuOpenChange={setMenuOpen}
       >
         <DesktopWorkspacePlane mode={desktopMode} onBackgroundClick={toggleShowDesktop}>
           {desktopMode === "canvas" ? <DesktopIconGrid destinations={destinations} placements={effectiveDesktopIcons} onMove={moveIcon} onRemove={removeIcon} menuItemsFor={appMenuItemsFor} /> : null}
