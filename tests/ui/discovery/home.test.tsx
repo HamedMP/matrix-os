@@ -112,4 +112,11 @@ describe("DiscoverApp against the real gateway routes", () => {
     await waitFor(() => expect(screen.getByRole("heading", { name: "After" })).toBeTruthy(), { timeout: 3000 });
     await waitFor(() => expect(screen.queryByText(/Offline · showing the last saved view/)).toBeNull(), { timeout: 3000 });
   });
+
+  it("shows a programme created in another window while on the first-run screen", async () => {
+    render(<DiscoverApp client={client()} pollMs={50} />);
+    expect(await screen.findByRole("heading", { name: "Find the work worth automating" })).toBeTruthy();
+    await runtime.programmes!.create("owner_1", { title: "Made elsewhere", teams: ["Ops"], weeks: 4 });
+    expect(await screen.findByRole("heading", { name: "Made elsewhere" }, { timeout: 6000 })).toBeTruthy();
+  });
 });

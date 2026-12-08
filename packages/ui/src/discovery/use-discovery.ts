@@ -84,6 +84,17 @@ export function useDiscovery(client: DiscoveryClient, options: { pollMs?: number
     return () => controller.abort();
   }, [refreshRoot]);
 
+  // With no programme selected (first run), keep refreshing the list so a programme
+  // created in another window shows up.
+  useEffect(() => {
+    if (selectedId || load.kind !== "ready") return;
+    const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void refreshRoot();
+    }, options.pollMs ?? DISCOVERY_EVENT_POLL_MS);
+    return () => clearInterval(timer);
+  }, [selectedId, load.kind, refreshRoot, options.pollMs]);
+
   useEffect(() => {
     if (!selectedId) {
       setOverview(null);
