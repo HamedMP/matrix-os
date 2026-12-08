@@ -1,4 +1,4 @@
-import { DesktopForkProvenance, useDesktopChatBranching } from "./use-desktop-chat-branching";
+import { DesktopForkProvenance, useDesktopChatBranching, useDesktopChatMemorySwitch } from "./use-desktop-chat-branching";
 import { useDesktopNotificationView } from "../../lib/notification-view";
 import { PROJECT_SETUP_COMPOSER_CLASS, projectSetupDetailPresentation, projectSetupControlsMessageId } from "@matrix-os/ui";
 import { useDesktopProjectSetup } from "../project/use-desktop-project-setup";
@@ -556,6 +556,7 @@ function CanonicalChatWorkspaceContent({
   const credentialDisclosure = useChatCredentialDisclosure({ client, detail: controller.detail, scopeKey: credentialScopeKey });
   const artifactActions = useChatArtifactActions(api, controller.detail, projects);
   const branchingActions = useDesktopChatBranching(api, controller.detail?.record.chat.id ?? null, () => { void controller.refresh(); }, controller.detail?.messages.length);
+  const memorySwitch = useDesktopChatMemorySwitch(api, controller.detail?.record.chat.id ?? null);
   const importedAssets = useImportedChatAssets(api, controller.detail?.record.chat.id);
 
   useEffect(() => {
@@ -1103,7 +1104,7 @@ function CanonicalChatWorkspaceContent({
           void (editingQueuedTurn || activeRun ? submitQueueAction(submission) : submit(submission, verification));
         }}
         onAbort={activeRun ? () => void controller.cancelActiveRun() : undefined}
-        busy={Boolean(activeRun) || uploadingAttachments} planApprovable={!activeRun && planAwaitingApproval(controller.detail)}
+        busy={Boolean(activeRun) || uploadingAttachments} planApprovable={!activeRun && planAwaitingApproval(controller.detail)} memorySwitch={memorySwitch}
         submitWhileBusy={Boolean(activeRun)}
         disabled={controller.status === "loading" || uploadingAttachments || projectSetup.introductionVisible}
         canSubmit={projectSetup.active ? Boolean(draft.trim() && projectSetup.canAnswer) : Boolean(selectionAvailable && !uploadingAttachments && !matrixAttachments.pending && composerHasInput)}

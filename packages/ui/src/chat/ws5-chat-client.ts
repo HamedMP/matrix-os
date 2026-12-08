@@ -47,6 +47,9 @@ export interface Ws5ChatClient {
   undoRewind(chatId: string, rewindId: string, baseRevision: number): Promise<CanonicalRewindChatResponse>;
   /** The newest rewind whose Undo is still available, or null. */
   latestRewind(chatId: string): Promise<CanonicalChatRewind | null>;
+  /** R16 "Remember this chat". Advertises the `chats.memoryLearning` capability. */
+  memoryLearning(chatId: string): Promise<{ learning: "on" | "off"; shared: boolean }>;
+  setMemoryLearning(chatId: string, learning: "on" | "off"): Promise<"on" | "off">;
 }
 
 const chatPath = (chatId: string) => `/api/chats/${encodeURIComponent(CanonicalChatIdSchema.parse(chatId))}`;
@@ -87,6 +90,14 @@ export function createWs5ChatClient(request: Ws5ChatRequest): Ws5ChatClient {
     undoRewind: async (chatId, rewindId, baseRevision) => CanonicalRewindChatResponseSchema.parse(await request(
       `${chatPath(chatId)}/rewinds/${encodeURIComponent(CanonicalChatRewindIdSchema.parse(rewindId))}/undo`, "POST",
       CanonicalUndoRewindRequestSchema.parse({ baseRevision }))),
+    async memoryLearning(chatId) {
+      const value = await request(`${chatPath(chatId)}/memory-learning`, "GET") as { learning?: unknown; shared?: unknown };
+      return { learning: value.learning === "off" ? "off" : "on", shared: value.shared === true };
+    },
+    async setMemoryLearning(chatId, learning) {
+      const value = await request(`${chatPath(chatId)}/memory-learning`, "PATCH", { learning }) as { learning?: unknown };
+      return value.learning === "off" ? "off" : "on";
+    },
     latestRewind: async (chatId) => CanonicalChatRewindStateSchema.parse(await request(`${chatPath(chatId)}/rewinds/latest`, "GET")).latest,
   };
 }

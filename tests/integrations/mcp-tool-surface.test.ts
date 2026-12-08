@@ -4,12 +4,14 @@ import { describe, expect, it } from "vitest";
 
 const customDiscovery = ["list_custom_mcp_servers", "describe_custom_mcp_server"];
 const coreDiscovery = ["list_services", "search_tools", "describe_tool"];
+// WS-5 memory tools are appended to every Core surface (spec 2783 C2).
+const memory = ["memory_remember", "memory_recall"];
 const coreCall = [...coreDiscovery, "call_tool", "get_approval"];
 const fullBaseline = [
   "list_integration_inventory", "list_connected_services", "describe_service",
   "get_gmail_connection_options", "get_connection_attempt", "connect_service", "sync_services", "call_service", "disconnect_service",
   ...customDiscovery, "call_custom_mcp_tool", ...coreCall, "jev_evaluate",
-  "list_chat_agent_options", "create_chat_agent",
+  "list_chat_agent_options", "create_chat_agent", ...memory,
 ];
 
 async function withClient(surface: string | undefined, inspect: (client: Client) => Promise<void>) {
@@ -34,7 +36,7 @@ describe("Matrix MCP advertises only the selected runnable surface", () => {
       expect((await client.listTools()).tools.map(tool => tool.name)).toEqual([
         "list_integration_inventory", "list_connected_services", "describe_service",
         "connect_service", "sync_services", "call_service", "disconnect_service",
-        ...customDiscovery, "call_custom_mcp_tool", ...coreCall,
+        ...customDiscovery, "call_custom_mcp_tool", ...coreCall, ...memory,
       ]);
       expect(client.getInstructions()).toContain("list_integration_inventory");
       expect(client.getInstructions()).toContain("account label");
@@ -44,7 +46,7 @@ describe("Matrix MCP advertises only the selected runnable surface", () => {
   it("custom call clients discover the broker path without unavailable integration recommendations", async () => {
     await withClient("custom-mcp-call", async client => {
       expect((await client.listTools()).tools.map(tool => tool.name)).toEqual([
-        ...customDiscovery, "call_custom_mcp_tool", ...coreCall,
+        ...customDiscovery, "call_custom_mcp_tool", ...coreCall, ...memory,
       ]);
       const instructions = client.getInstructions() ?? "";
       expect(instructions).toContain("list_custom_mcp_servers");
@@ -56,7 +58,7 @@ describe("Matrix MCP advertises only the selected runnable surface", () => {
 
   it("discovery clients cannot discover or invoke broker calls", async () => {
     await withClient("custom-mcp-discovery", async client => {
-      expect((await client.listTools()).tools.map(tool => tool.name)).toEqual([...customDiscovery, ...coreDiscovery]);
+      expect((await client.listTools()).tools.map(tool => tool.name)).toEqual([...customDiscovery, ...coreDiscovery, ...memory]);
       expect(client.getInstructions()).toContain("search_tools");
       const core = await client.callTool({ name: "call_tool", arguments: { service: "linear", tool: "list_issues" } });
       expect(core.isError).toBe(true);

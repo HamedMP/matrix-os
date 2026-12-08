@@ -173,6 +173,8 @@ describe("Matrix integrations MCP server", () => {
       "jev_evaluate",
       "list_chat_agent_options",
       "create_chat_agent",
+      "memory_remember",
+      "memory_recall",
     ]);
     expect(listed.tools[0]?.description).toContain("new conversation");
 
