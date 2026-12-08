@@ -10,6 +10,10 @@ import {
   InterviewResultsSchema,
   IdeaListSchema,
   PatternListSchema,
+  MaturitySchema,
+  PlaybookListSchema,
+  ReadinessSchema,
+  type ReadinessAnswer,
   ProjectListSchema,
   ProjectSchema,
   type ProjectStage,
@@ -158,6 +162,13 @@ export function createDiscoveryClient(options: DiscoveryClientOptions) {
     projects: {
       list: (programmeId: string, signal?: AbortSignal) => call(ProjectListSchema, `/programmes/${enc(programmeId)}/projects`, { signal }),
       move: (programmeId: string, ideaId: string, baseRevision: number, stage: ProjectStage) => call(ProjectSchema, `/programmes/${enc(programmeId)}/projects/${enc(ideaId)}/move`, { method: "POST", body: { baseRevision, stage } }),
+    },
+    adoption: {
+      readiness: (programmeId: string, signal?: AbortSignal) => call(ReadinessSchema, `/programmes/${enc(programmeId)}/readiness`, { signal }),
+      saveReadiness: (programmeId: string, baseRevision: number, answers: Record<string, ReadinessAnswer>, finish = false) => call(ReadinessSchema, `/programmes/${enc(programmeId)}/readiness`, { method: "PUT", body: { baseRevision, answers, finish } }),
+      maturity: (programmeId: string, signal?: AbortSignal) => call(MaturitySchema, `/programmes/${enc(programmeId)}/maturity`, { signal }),
+      playbooks: (programmeId: string, signal?: AbortSignal) => call(PlaybookListSchema, `/programmes/${enc(programmeId)}/playbooks`, { signal }),
+      setProgress: (programmeId: string, playbookId: string, itemKey: string, done: boolean) => call(zod.strictObject({ ok: zod.literal(true) }), `/programmes/${enc(programmeId)}/playbooks/${enc(playbookId)}/progress`, { method: "PUT", body: { itemKey, done } }),
     },
     catalog: {
       automations: (programmeId: string | null, signal?: AbortSignal) => call(PatternListSchema, `/catalog/automations${programmeId ? `?programmeId=${enc(programmeId)}` : ""}`, { signal }),

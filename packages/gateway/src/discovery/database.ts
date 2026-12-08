@@ -7,6 +7,7 @@ import { migrateDiscoveryPrivacyV5 } from "./migrations/v5-privacy.js";
 import { migrateDiscoveryQuestionnairesV6 } from "./migrations/v6-questionnaires.js";
 import { migrateDiscoveryIdeasV7 } from "./migrations/v7-ideas.js";
 import { migrateDiscoveryProjectsV8 } from "./migrations/v8-projects.js";
+import { migrateDiscoveryAdoptionV9 } from "./migrations/v9-adoption.js";
 
 type Timestamp = ColumnType<Date, Date | string, Date | string>;
 type Json<T> = ColumnType<T, string, string>;
@@ -255,6 +256,30 @@ export interface DiscoveryProjectsTable {
   updated_at: Timestamp;
 }
 
+export interface DiscoveryAssessmentsTable {
+  programme_id: string;
+  answers: Json<Record<string, unknown>>;
+  revision: ColumnType<string | number, number, number>;
+  finished_at: Timestamp | null;
+  updated_at: Timestamp;
+}
+
+export interface DiscoveryMaturitySnapshotsTable {
+  id: Generated<string>;
+  programme_id: string;
+  scores: Json<Record<string, unknown>>;
+  overall: ColumnType<string | number, number, number>;
+  level: number;
+  at: Timestamp;
+}
+
+export interface DiscoveryPlaybookProgressTable {
+  programme_id: string;
+  playbook_id: string;
+  item_key: string;
+  done_at: Timestamp;
+}
+
 export interface DiscoverySchemaMigrationsTable {
   version: number;
   applied_at: Timestamp;
@@ -283,6 +308,9 @@ export interface DiscoveryDatabase {
   discovery_questionnaire_answers: DiscoveryQuestionnaireAnswersTable;
   discovery_ideas: DiscoveryIdeasTable;
   discovery_projects: DiscoveryProjectsTable;
+  discovery_assessments: DiscoveryAssessmentsTable;
+  discovery_maturity_snapshots: DiscoveryMaturitySnapshotsTable;
+  discovery_playbook_progress: DiscoveryPlaybookProgressTable;
 }
 
 export type DiscoveryDb = Kysely<DiscoveryDatabase>;
@@ -303,6 +331,7 @@ export const DISCOVERY_MIGRATIONS: readonly DiscoveryMigration[] = [
   { version: 6, up: migrateDiscoveryQuestionnairesV6 },
   { version: 7, up: migrateDiscoveryIdeasV7 },
   { version: 8, up: migrateDiscoveryProjectsV8 },
+  { version: 9, up: migrateDiscoveryAdoptionV9 },
 ];
 
 /**

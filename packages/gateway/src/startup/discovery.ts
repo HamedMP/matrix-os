@@ -18,6 +18,7 @@ import { PrivacyService } from "../discovery/privacy-service.js";
 import { QuestionnaireService } from "../discovery/questionnaire-service.js";
 import { IdeaService } from "../discovery/idea-service.js";
 import { AnalyticsService } from "../discovery/analytics-service.js";
+import { AdoptionService } from "../discovery/adoption-service.js";
 import { createRespondentRelayRoutes } from "../discovery/routes/respondent.js";
 import { createPlatformPublicLinks, type DiscoveryPublicLinksPort } from "../discovery/public-links.js";
 import { discoveryEnabled as relayGateOpen } from "../discovery/feature-gate.js";
@@ -129,6 +130,7 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
   const questionnaires = new QuestionnaireService(db, now);
   const ideas = new IdeaService(db, now);
   const analytics = new AnalyticsService(db, options.ownerId, now);
+  const adoption = new AdoptionService(db, interviews, undefined, now);
   const privacy = new PrivacyService({ db, ownerId: options.ownerId, analysis, dataLocation: `On ${options.hostLabel}, in its Matrix database`, now });
   analysis.setRevealedNames((interviewId) => privacy.revealed(interviewId));
   if (options.workerIntervalMs !== 0) await analysis.start(options.workerIntervalMs ?? 5_000);
@@ -159,6 +161,7 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
     questionnaires,
     ideas,
     analytics,
+    adoption,
     links: options.links !== undefined ? options.links : options.platform?.url && options.platform.handle && options.relaySecret
       ? createPlatformPublicLinks({ platformUrl: options.platform.url, token: options.relaySecret, handle: options.platform.handle, ...(options.platform.runtimeSlot ? { runtimeSlot: options.platform.runtimeSlot } : {}) })
       : null,

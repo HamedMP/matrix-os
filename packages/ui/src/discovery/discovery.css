@@ -297,3 +297,6 @@
 .mdisc-interview-row[aria-current="true"] { border-color: var(--mdisc-fg); }
 .mdisc-idea h4 { margin: 8px 0 4px; font-size: 13px; }
 .mdisc-idea ol, .mdisc-idea ul { margin: 0; padding-left: 18px; }
+.mdisc-level-on { background: var(--mdisc-fg); opacity: 0.75; min-width: 28px; }
+.mdisc-level-off { background: var(--mdisc-soft); min-width: 28px; }
+.mdisc-row-inline { display: flex; align-items: center; gap: 8px; padding: 2px 0; }

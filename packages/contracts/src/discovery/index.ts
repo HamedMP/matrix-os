@@ -11,3 +11,4 @@ export * from "./analysis.js";
 export * from "./privacy.js";
 export * from "./questionnaire.js";
 export * from "./decide.js";
+export * from "./adoption.js";
