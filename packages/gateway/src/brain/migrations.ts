@@ -239,6 +239,13 @@ export const BRAIN_MIGRATIONS: readonly BrainMigration[] = [
           AND NOT EXISTS (SELECT 1 FROM brain_item_passages p WHERE p.item_id = brain_items.id)`.execute(trx);
     },
   },
+  {
+    id: "0011_confirmed_people",
+    async up(trx) {
+      // Older sessions have no trustworthy snapshot of what the owner reviewed.
+      await sql`ALTER TABLE brain_onboarding_sessions ADD COLUMN IF NOT EXISTS confirmed_people jsonb`.execute(trx);
+    },
+  },
 ];
 
 /**
