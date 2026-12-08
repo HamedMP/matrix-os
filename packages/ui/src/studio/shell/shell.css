@@ -247,3 +247,18 @@
 .st-right-panel-resize { position: absolute; left: -4px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 3; }
 .st-right-panel-resize:hover, .st-right-panel-resize[data-dragging="true"] { background: color-mix(in srgb, var(--studio-ring) 35%, transparent); }
 .st-right-panel-ghost { position: absolute; top: 0; bottom: 0; right: 0; border-left: 2px solid var(--studio-ring); pointer-events: none; z-index: 5; }
+
+/* First run (Figma 3a.1 Welcome `3040:5965`) */
+.st-welcome { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--studio-surface-chrome); }
+.st-welcome-body { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; }
+.st-welcome-title { margin: 0; font: var(--studio-text-display); letter-spacing: var(--studio-text-display-tracking); color: var(--studio-text-primary); }
+.st-welcome-lede { margin: 0 0 12px; max-width: 520px; text-align: center; font: var(--studio-text-chat); color: var(--studio-text-muted); }
+.st-welcome-choices { display: flex; flex-direction: column; gap: 8px; width: min(520px, 100%); }
+.st-welcome-choice { display: flex; gap: 14px; align-items: flex-start; text-align: left; padding: 14px 16px; border-radius: var(--studio-radius-xl); border: 1px solid var(--studio-border-default); background: var(--studio-surface-raised); color: var(--studio-text-primary); cursor: pointer; box-shadow: var(--studio-shadow-card); }
+.st-welcome-choice:hover { border-color: var(--studio-border-strong); }
+.st-welcome-choice:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 2px; }
+.st-welcome-choice-text { display: flex; flex-direction: column; gap: 3px; }
+.st-welcome-choice-title { display: inline-flex; align-items: center; gap: 8px; font: var(--studio-text-body-strong); }
+.st-welcome-choice-body { font: var(--studio-text-small); color: var(--studio-text-muted); }
+.st-welcome-choice-note { font: var(--studio-text-caption); color: var(--studio-text-faint); }
+.st-welcome-foot { margin: 0; display: inline-flex; align-items: center; gap: 4px; font: var(--studio-text-small); color: var(--studio-text-faint); }

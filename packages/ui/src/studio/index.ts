@@ -40,3 +40,4 @@ export * from "./shell/ShortcutSheet.js";
 export * from "./shell/MatrixAgentButton.js";
 export * from "./shell/ShortcutsSettingsPage.js";
 export * from "./shell/AppsLauncherGrid.js";
+export * from "./computers/local-computer-source.js";
