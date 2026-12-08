@@ -4,7 +4,15 @@ import { describe, expect, it } from "vitest";
 import { createBrainHarness, type BrainHarness } from "./brain-test-support.js";
 
 const json = (body: unknown) => JSON.stringify(body);
-const exists = (path: string) => access(path).then(() => true, () => false);
+async function exists(path: string) {
+  try {
+    await access(path);
+    return true;
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+}
 
 /** A session at C5 with two Noted people. */
 async function atLearned(h: BrainHarness) {
@@ -20,11 +28,13 @@ describe("Codex r2 P1-7: a failed person-note write leaves Looks right recoverab
   it("answers 200 with the notes still pending, and the retry writes only the missing ones", async () => {
     const h = await createBrainHarness({ answer: null, watchVault: false });
     const people = join(h.home, "brain", "People");
+    let readOnly = false;
     try {
       const learned = await atLearned(h);
       // The disk refuses new files under People/.
       await mkdir(people, { recursive: true });
       await chmod(people, 0o555);
+      readOnly = true;
       const res = await confirm(h, learned);
       expect(res.status).toBe(200);
       const body = await res.json();
@@ -39,6 +49,7 @@ describe("Codex r2 P1-7: a failed person-note write leaves Looks right recoverab
 
       // The disk works again; meanwhile the owner wrote Leo's note by hand.
       await chmod(people, 0o755);
+      readOnly = false;
       await writeFile(join(people, "Leo Park.md"), "# Leo\n\nmine\n");
       const retried = await retryNotes(h);
       expect(retried.status).toBe(200);
@@ -50,8 +61,11 @@ describe("Codex r2 P1-7: a failed person-note write leaves Looks right recoverab
       expect(await (await retryNotes(h)).json()).toEqual({ people: 0, notesFailed: 0, notesPending: false });
       expect((await (await h.request("/onboarding")).json()).session).toMatchObject({ stage: "suggestions", revision: body.session.revision });
     } finally {
-      await chmod(people, 0o755).catch(() => undefined);
-      await h.close();
+      try {
+        if (readOnly) await chmod(people, 0o755);
+      } finally {
+        await h.close();
+      }
     }
   });
 
@@ -68,6 +82,7 @@ describe("Codex r2 P1-7: a failed person-note write leaves Looks right recoverab
   it("writes no notes before Looks right, and still works after the session is finished", async () => {
     const h = await createBrainHarness({ answer: null, watchVault: false });
     const people = join(h.home, "brain", "People");
+    let readOnly = false;
     try {
       expect((await retryNotes(h)).status).toBe(404);
       const learned = await atLearned(h);
@@ -77,13 +92,18 @@ describe("Codex r2 P1-7: a failed person-note write leaves Looks right recoverab
 
       await mkdir(people, { recursive: true });
       await chmod(people, 0o555);
+      readOnly = true;
       const moved = (await (await confirm(h, learned)).json()).session;
       expect((await h.request("/onboarding/complete", { method: "POST", body: json({ sessionId: moved.id, baseRevision: moved.revision }) })).status).toBe(200);
       await chmod(people, 0o755);
+      readOnly = false;
       expect(await (await retryNotes(h)).json()).toEqual({ people: 2, notesFailed: 0, notesPending: false });
     } finally {
-      await chmod(people, 0o755).catch(() => undefined);
-      await h.close();
+      try {
+        if (readOnly) await chmod(people, 0o755);
+      } finally {
+        await h.close();
+      }
     }
   });
 
