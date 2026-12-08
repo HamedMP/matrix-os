@@ -171,6 +171,27 @@ fn slow_down_and_one_dropped_poll_are_survived() {
 }
 
 #[test]
+fn slow_down_and_a_rate_limit_each_lengthen_the_wait_between_polls() {
+    use matrix_node::enroll::{poll_until_done, PollOutcome, StartResponse};
+    let platform = FakePlatform::start(|_, nth| match nth {
+        0 => (200, r#"{"status":"slow_down"}"#.to_string()),
+        1 => (429, r#"{"error":"Too many requests"}"#.to_string()),
+        2 => (200, r#"{"status":"pending"}"#.to_string()),
+        _ => (200, ready_body()),
+    });
+    let mut start: StartResponse = serde_json::from_str(&start_body(&platform.url)).expect("start body");
+    start.interval = 2;
+    start.expires_in = 600;
+    let client = matrix_node::http::PlatformClient::new(&platform.url);
+    let mut naps = Vec::new();
+    let outcome = poll_until_done(&client, &start, &mut |nap| naps.push(nap.as_secs())).expect("poll");
+    assert!(matches!(outcome, PollOutcome::Ready(_)));
+    // 2 s as asked, 5 s more after `slow_down`, 5 s more after the 429, and
+    // a plain `pending` changes nothing.
+    assert_eq!(naps, vec![2, 7, 12, 12]);
+}
+
+#[test]
 fn an_unreachable_platform_is_a_plain_error_and_writes_no_node() {
     let home = tempfile::tempdir().expect("home");
     let output = run(home.path(), &dead_url(), &["pair"]);
