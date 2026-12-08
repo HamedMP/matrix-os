@@ -4,6 +4,7 @@
  */
 import { createFetchTeamTransport, createTeamClient, registerTeamStudioWith, type ActiveOrganization, type OrgMembershipEventSource } from "@matrix-os/ui/team";
 import { useFeatureFlag } from "@matrix-os/ui/feature-flags";
+import { configureShareAudienceLayout } from "@matrix-os/ui/share";
 import type { StudioHost } from "@matrix-os/ui/studio";
 import { useState } from "react";
 import { useConnection } from "../../stores/connection";
@@ -53,3 +54,13 @@ export function registerTeamStudio(host: StudioHost): () => void {
     },
   });
 }
+
+/** The one-audience share dialog (spec 2789 B1, L9.1) replaces the tabbed panel behind studio_v2 + studio_v2_team_org. */
+function useShareAudienceFlag(): boolean {
+  const [flags] = useState(() => createDesktopFeatureFlagSource());
+  const umbrella = useFeatureFlag(flags, "studio-v2");
+  const teamOrg = useFeatureFlag(flags, "studio-v2-team-org");
+  return umbrella === true && teamOrg === true;
+}
+
+configureShareAudienceLayout(useShareAudienceFlag);

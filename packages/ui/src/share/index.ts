@@ -20,3 +20,7 @@ export { LauncherFilterChips, NewAppDot } from "./LauncherFilterChips";
 export { useSeenSharedApps, SEEN_SHARED_APPS_PATH } from "./use-seen-shared-apps";
 export { useOpenCount } from "./use-open-count";
 export { SocialPreviewSection, type ShareSocialClient } from "./SocialPreviewSection";
+export { ShareDialog, type ShareDialogProps } from "./ShareDialog";
+export { deriveShareAudience, orgLevelFor, type ShareAudience, type ShareAudienceInput, type OrgLevel } from "./share-audience-model";
+export { configureShareAudienceLayout, useShareAudienceLayout } from "./share-layout";
+export { openShareDialog, useShareDialogRequests, type ShareDialogRef } from "./share-dialog-requests";

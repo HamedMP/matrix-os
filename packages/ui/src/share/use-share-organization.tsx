@@ -79,6 +79,7 @@ export function useShareOrganization(host: ShareOrganizationHost): { slot: Share
     shared: flow.shared,
     slot: {
       shared: flow.shared,
+      readiness: sharing.readiness?.status === "ready" || sharing.readiness?.status === "blocked" ? sharing.readiness.status : null,
       content: <OrganizationTab organizations={organizations} selectedId={selected.organizationId} onSelect={setChosenId}
         flow={flow} orgLink={sharing.share && flow.shared ? safeOrgLink(host, sharing.share, selected.name) : null} onOpenChat={host.openChat} busy={busy} />,
     },

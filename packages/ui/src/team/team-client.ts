@@ -9,6 +9,8 @@
 import {
   CreateEmailInvitesResultSchema,
   AcceptInviteResultSchema,
+  CollaborativeAppDirectoryResponseSchema,
+  SharedWithMePageSchema,
   CreateInviteLinkResultSchema,
   InviteLandingSchema,
   JoinRequestNewResultSchema,
@@ -21,6 +23,8 @@ import {
   type AcceptInviteResult,
   type CreateInviteLinkInput,
   type InviteLanding,
+  type SharedWithMeInput,
+  type SharedWithMePage,
   type CreateInviteLinkResult,
   type OrganizationGroup,
   type OrganizationInvite,
@@ -142,6 +146,10 @@ export interface TeamClient {
     resend(organizationId: string, inviteId: string): Promise<OrganizationInvite>;
     decide(organizationId: string, inviteId: string, actorId: string, decision: "approve" | "deny"): Promise<AcceptInviteResult>;
   };
+  sharing: {
+    /** Items others shared with the caller (creator-hosted apps today; documents when WS-10 sources land). */
+    sharedWithMe(input?: SharedWithMeInput): Promise<SharedWithMePage>;
+  };
   join: {
     landing(code: string): Promise<InviteLanding>;
     accept(code: string): Promise<AcceptInviteResult>;
@@ -192,6 +200,28 @@ export function createTeamClient(transport: TeamTransport): TeamClient {
       undoRevoke: async (organizationId, inviteId, revision) => parsed(OrganizationInviteSchema, await call(transport, "POST", `${orgPath(organizationId)}/invites/${encodeURIComponent(inviteId)}/undo-revoke`, { revision })),
       resend: async (organizationId, inviteId) => parsed(OrganizationInviteSchema, await call(transport, "POST", `${orgPath(organizationId)}/invites/${encodeURIComponent(inviteId)}/resend`, {})),
       decide: async (organizationId, inviteId, actorId, decision) => parsed(AcceptInviteResultSchema, await call(transport, "POST", `${orgPath(organizationId)}/invites/${encodeURIComponent(inviteId)}/decide`, { decision, actorId })),
+    },
+    sharing: {
+      async sharedWithMe(input = {}) {
+        // Only apps are shared through this read today; asking for documents alone is an empty page, never an error.
+        if (input.kinds && !input.kinds.includes("app")) return { items: [] };
+        const query = new URLSearchParams({ fields: "display" });
+        if (input.cursor) query.set("cursor", input.cursor);
+        if (input.limit) query.set("limit", String(input.limit));
+        const page = parsed(CollaborativeAppDirectoryResponseSchema, await call(transport, "GET", `/api/collaboration/shared-apps?${query.toString()}`));
+        return parsed(SharedWithMePageSchema, {
+          items: page.items.map((item) => ({
+            kind: "app",
+            id: item.scopeId,
+            title: item.name ?? item.appId,
+            sharedBy: item.owner.displayName,
+            organizationId: item.organizationId,
+            ...(item.iconUrl ? { iconUrl: item.iconUrl } : {}),
+            openPath: `/shared/app/${item.scopeId}`,
+          })),
+          ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
+        });
+      },
     },
     join: {
       // The code travels in the body only, never in an API path (spec 2789 §9).

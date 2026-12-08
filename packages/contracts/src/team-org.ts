@@ -216,3 +216,35 @@ export const InviteRedemptionDecisionInputSchema = z.discriminatedUnion("decisio
 export type InviteLanding = z.infer<typeof InviteLandingSchema>;
 export type AcceptInviteResult = z.infer<typeof AcceptInviteResultSchema>;
 export type InviteRedemptionDecisionInput = z.infer<typeof InviteRedemptionDecisionInputSchema>;
+
+// ---------------------------------------------------------------------------
+// sharing.sharedWithMe — layer B1 (spec 2789 R-20, open question 31, for WS-10)
+// ---------------------------------------------------------------------------
+
+export const SharedWithMeKindSchema = z.enum(["app", "document"]);
+
+export const SharedWithMeInputSchema = z.object({
+  kinds: z.array(SharedWithMeKindSchema).min(1).max(2).optional(),
+  cursor: z.string().min(1).max(512).optional(),
+  limit: z.number().int().min(1).max(100).optional(),
+}).strict();
+
+export const SharedWithMeItemSchema = z.object({
+  kind: SharedWithMeKindSchema,
+  /** Creator-hosted share scope; opens through `/shared/app/<id>`. */
+  id: z.uuid(),
+  title: z.string().min(1).max(200),
+  sharedBy: z.string().min(1).max(200),
+  organizationId: CollaborationOrganizationIdSchema,
+  iconUrl: z.string().max(256).optional(),
+  openPath: z.string().regex(/^\/shared\/app\/[0-9a-f-]{36}$/),
+}).strict();
+
+export const SharedWithMePageSchema = z.object({
+  items: z.array(SharedWithMeItemSchema).max(100),
+  nextCursor: z.string().min(1).max(512).optional(),
+}).strict();
+
+export type SharedWithMeInput = z.infer<typeof SharedWithMeInputSchema>;
+export type SharedWithMeItem = z.infer<typeof SharedWithMeItemSchema>;
+export type SharedWithMePage = z.infer<typeof SharedWithMePageSchema>;
