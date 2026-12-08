@@ -59,20 +59,21 @@ export function createBrainOnboardingRoutes(runtime: () => BrainOnboardingRuntim
     const input = BrainOnboardingAdvanceSchema.parse(await c.req.json());
     return c.json({ session: await service().advance(owner(c), input.sessionId, input.baseRevision, input.stage) });
   });
-  // C5 "Looks right": nothing is written before this; then the person notes, and on to suggestions.
+  // C5 "Looks right": nothing is written before this; then the learned entities and the move to suggestions, then person notes.
   app.post("/onboarding/learned/confirm", bodyLimit({ maxSize: 1024, onError: tooLarge }), async (c) => {
     const input = BrainOnboardingCompleteSchema.parse(await c.req.json());
     // Learned entities belong to personal apps: with that flag off they stay candidates.
     const repository = runtime().entities;
     const learn = repository && (await flags.isEnabled("brain_personal_apps")) ? repository : null;
-    // One transaction: every learned entity (with its app row) and the move to suggestions commit
-    // together, so a stale or failed attempt changes nothing and can simply be retried.
+    // One transaction: the session move is claimed first (revision, stage `learned`, not expired),
+    // then every learned entity (with its app row) is confirmed; a stale, wrong-stage or failed
+    // attempt changes nothing and answers 409 or the failure, so it can simply be retried.
     const { session, confirmed } = learn
       ? await learn.transaction(async (trx) => {
-        const result = await learn.confirmAllIn(trx, owner(c));
-        return { session: await service().advance(owner(c), input.sessionId, input.baseRevision, "suggestions", trx), confirmed: result };
+        const moved = await service().confirmLearned(owner(c), input.sessionId, input.baseRevision, trx);
+        return { session: moved, confirmed: await learn.confirmAllIn(trx, owner(c)) };
       })
-      : { session: await service().advance(owner(c), input.sessionId, input.baseRevision, "suggestions"), confirmed: null };
+      : { session: await service().confirmLearned(owner(c), input.sessionId, input.baseRevision), confirmed: null };
     // After the commit: notes are files (not transactional) and create-only, so a retry never overwrites.
     const people = await writePersonNotes(runtime().vault, session.noted);
     if (learn && confirmed) await learn.afterConfirmed(owner(c), confirmed);
