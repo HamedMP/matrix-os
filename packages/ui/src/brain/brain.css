@@ -476,3 +476,15 @@
 .mxb-md__prop dt { color: var(--mxb-muted); }
 .mxb-md__prop dd { margin: 0; }
 .mxb-md__empty { border: 0; padding: 0; background: transparent; font: inherit; color: var(--mxb-muted); cursor: text; }
+
+/* Settings → Brain sources (C3/C10/C11) */
+.mxb-sources { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.mxb-sources .mxb-settings__source { align-items: center; }
+.mxb-sources .mxb-settings__source-main { flex: 1; }
+.mxb-sources__scopes { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.mxb-sources__scope { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--mxb-muted); }
+.mxb-sources__undo { display: flex; gap: 8px; align-items: center; font-size: 12px; }
+.mxb-sources__dialog { border: 1px solid var(--mxb-border); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 6px; background: var(--mxb-surface, transparent); }
+.mxb-sources__actions { display: flex; gap: 8px; justify-content: flex-end; }
+.mxb-button--ghost { background: transparent; }
+.mxb-button--danger { background: var(--mxb-danger, #c0392b); color: #fff; border-color: transparent; }

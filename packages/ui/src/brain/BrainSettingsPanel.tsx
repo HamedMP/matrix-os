@@ -5,6 +5,7 @@ import type { BrainClient } from "./brain-client.js";
 import { BrainPauseStore, useBrainPause } from "./brain-pause.js";
 import { PausedBanner, PauseButton } from "./PauseControl.js";
 import { PrivacyView } from "./PrivacyView.js";
+import { SourcesPanel } from "./sources/SourcesPanel.js";
 import "./brain.css";
 
 export interface BrainSettingsPanelProps {
@@ -21,8 +22,8 @@ function indexLine(index: BrainIndexState): string {
 
 /**
  * Settings → Brain (spec S-1/S-3/S-5; interfaces.md `BrainSettingsPanel`, mounted by WS-15). Sources
- * with what Matrix reads, Pause, and the privacy facts. Connectors (Gmail, Calendar, Contacts)
- * join this list with 7B-L1; until then only the vault is listed, never a placeholder row.
+ * with what Matrix reads (the vault, then Gmail and Calendar with consent and Forget, 7B-L1), Pause,
+ * and the privacy facts. Without personal sources (flag off) only the vault is listed.
  */
 export function BrainSettingsPanel({ client }: BrainSettingsPanelProps) {
   const pauseStore = useMemo(() => new BrainPauseStore(client), [client]);
@@ -63,6 +64,7 @@ export function BrainSettingsPanel({ client }: BrainSettingsPanelProps) {
             </li>
           </ul>
         )}
+        {client.sources && <SourcesPanel client={client.sources} onPause={pause.settings && !pause.settings.paused ? () => void pauseStore.toggle() : undefined} />}
       </section>
       <PrivacyView loadFacts={loadFacts} />
     </div>
