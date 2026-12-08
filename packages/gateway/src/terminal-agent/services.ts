@@ -3,11 +3,12 @@ import type { TerminalRuntimeSocketClient } from "@matrix-os/terminal-runtime";
 import type { AgentOrchestrationKernelTools, TerminalAgentKernelTools } from "@matrix-os/kernel";
 import type { TerminalWorkspaceProjectAdmission } from "../shell/workspace-routes.js";
 import { TerminalAgentVerbError } from "./verbs.js";
-import { createTerminalAgents, type TerminalAgents } from "./agents.js";
+import type { TerminalRef } from "@matrix-os/contracts";
+import { createTerminalAgents, type TerminalAgents, type TerminalRunInput, type TerminalRunResult } from "./agents.js";
 import { createTerminalEventHub, type TerminalEventHub } from "./events.js";
 import { createTerminalSeenStore } from "./seen-store.js";
 import { createTerminalInputActivity, type TerminalInputActivity } from "./input-activity.js";
-import { createTerminalAgentRegistry } from "./registry.js";
+import { createTerminalAgentRegistry, MAX_TERMINAL_LABELS } from "./registry.js";
 import { createTerminalAgentStatusSource, type TerminalAgentStatusSource } from "./status-source.js";
 import { startTerminalAgentSupervisor } from "./supervisor.js";
 import { createTerminalTemplates, type TerminalTemplates } from "./templates.js";
@@ -25,11 +26,31 @@ export interface TerminalAgentServices {
   agents: TerminalAgents;
   kernelTools: TerminalAgentKernelTools;
   /**
+   * Agent orchestration (spec 2782) launches and writes only through these: each one passes
+   * the same project admission as the terminal routes and the kernel's tools.
+   */
+  admitted: AdmittedTerminalCalls;
+  /**
    * WS-4 (spec 2782 CLI-2) plugs its agents_* tools in once its services start; the kernel's
    * tools are bound at registration to a delegate that answers `unavailable` until then.
    */
   setOrchestration(tools: AgentOrchestrationKernelTools | null): void;
   close(): Promise<void>;
+}
+
+/** The label a WS-4 launch carries, so an interrupted spawn's terminal can be found by its request id. */
+export const SPAWN_REQUEST_LABEL = "matrix.spawn-request";
+
+export interface AdmittedTerminalCalls {
+  /** `requestId` (the spawn's clientRequestId) is kept on the tab so `findLaunch` can find it later. */
+  run(input: TerminalRunInput & { requestId?: string }): Promise<TerminalRunResult>;
+  send(ref: TerminalRef, text: string): Promise<void>;
+  interrupt(ref: TerminalRef): Promise<void>;
+  stop(ref: TerminalRef): Promise<void>;
+  /** Ends exactly the tab a launch made when that launch could not be recorded. Cleanup, so no admission. */
+  discard(ref: TerminalRef, incarnation?: string): Promise<void>;
+  /** The running tab an earlier launch for this request id made, if any. */
+  findLaunch(requestId: string): Promise<{ ref: TerminalRef; incarnation?: string } | null>;
 }
 
 /**
@@ -118,8 +139,22 @@ export function createTerminalAgentServices(options: {
       ask: async (input) => orchestrationOrFail().ask(input),
     },
   };
+  const admitted: AdmittedTerminalCalls = {
+    run: async ({ requestId, ...input }) => {
+      // A launch that already uses every label slot goes untagged rather than refused.
+      const tagged = requestId && Object.keys(input.labels ?? {}).length < MAX_TERMINAL_LABELS;
+      const labels = tagged ? { ...input.labels, [SPAWN_REQUEST_LABEL]: requestId } : input.labels;
+      return options.projectAdmission.withProject(ownerId(), input.projectId, "run", () => agents.run({ ...input, ...(labels ? { labels } : {}) }));
+    },
+    send: async (ref, text) => { await admitWorkspace(ref.workspaceId, () => verbs.send(ref, { text })); },
+    interrupt: async (ref) => { await admitWorkspace(ref.workspaceId, () => verbs.interrupt(ref)); },
+    // `agents.stop` admits the workspace itself.
+    stop: (ref) => agents.stop(ref),
+    discard: (ref, incarnation) => runtime.terminateTab(ref, incarnation),
+    findLaunch: async (requestId) => (await agents.findByLabel(SPAWN_REQUEST_LABEL, requestId))[0] ?? null,
+  };
   return {
-    inputActivity, status, verbs, waiter, events, templates, agents, kernelTools,
+    inputActivity, status, verbs, waiter, events, templates, agents, kernelTools, admitted,
     setOrchestration(tools) {
       orchestration = tools;
     },

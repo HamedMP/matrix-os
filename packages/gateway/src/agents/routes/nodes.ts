@@ -5,6 +5,8 @@ import {
 } from "@matrix-os/contracts/agents-orchestration";
 import { AgentsError, agentsErrorResponse } from "../errors.js";
 import type { AgentsRouteContext } from "./context.js";
+import { isTerminalTokenRequest } from "./terminal-caller.js";
+import { terminalAgentsError } from "../terminal-errors.js";
 
 /**
  * Nodes (A4): list for child strips and Running, send to a child (MSG-1), stop,
@@ -45,6 +47,8 @@ export function createAgentsNodeRoutes(context: AgentsRouteContext): Hono {
       const id = nodeId(c);
       const input = NodeSendRequestSchema.safeParse(await body(c));
       if (!input.success) throw new AgentsError("invalid_request");
+      // An agent in a pane sends as itself, never as "you".
+      if (!input.data.caller && isTerminalTokenRequest(c)) throw new AgentsError("forbidden");
       let from = { tabId: "you", name: "you" };
       if (input.data.caller) {
         const tab = await context.callerTab(input.data.caller);
@@ -54,7 +58,8 @@ export function createAgentsNodeRoutes(context: AgentsRouteContext): Hono {
       await services.nodes.send(services.ownerId, id, input.data.text, from);
       return c.json({ sent: true });
     } catch (error: unknown) {
-      return agentsErrorResponse(c, error, "node send");
+      // A blocked or finished pane is a 409 (it needs an answer, not a retry), as on the terminal routes.
+      return agentsErrorResponse(c, terminalAgentsError(error), "node send");
     }
   });
 
@@ -80,7 +85,7 @@ export function createAgentsNodeRoutes(context: AgentsRouteContext): Hono {
       await services.nodes.stop(services.ownerId, id);
       return c.json({ stopped: true });
     } catch (error: unknown) {
-      return agentsErrorResponse(c, error, "node stop");
+      return agentsErrorResponse(c, terminalAgentsError(error), "node stop");
     }
   });
 
@@ -99,6 +104,7 @@ export function createAgentsNodeRoutes(context: AgentsRouteContext): Hono {
       const id = nodeId(c);
       const input = NoteAppendRequestSchema.safeParse(await body(c));
       if (!input.success) throw new AgentsError("invalid_request");
+      if (!input.data.caller && isTerminalTokenRequest(c)) throw new AgentsError("forbidden");
       let author = "you";
       if (input.data.caller) {
         const tab = await context.callerTab(input.data.caller);

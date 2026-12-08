@@ -60,7 +60,7 @@ export interface AgentOrchestrationMount {
  */
 /** The terminal side WS-4 builds on, as server.ts has it. */
 export interface AgentTerminalDeps {
-  terminalAgents: Pick<TerminalAgentServices, "events" | "agents" | "verbs">;
+  terminalAgents: Pick<TerminalAgentServices, "events" | "agents" | "admitted">;
 }
 
 export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
@@ -91,10 +91,15 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
   const env = options.env ?? process.env;
   const { terminalAgents } = options;
   const terminalEvents = options.terminalEvents ?? terminalAgents?.events;
+  // The caller's tab with its runtime incarnation (approvals bind to it).
   const resolveCaller = options.resolveCaller ?? (terminalAgents ? (caller: { sessionName: string; paneId: string }) => terminalAgents.agents.resolveCallerTab(caller) : undefined);
-  const runner = options.runner ?? terminalAgents?.agents;
-  const sendText = options.sendText ?? (terminalAgents ? async (ref: TabRef, text: string) => { await terminalAgents.verbs.send(ref, { text }); } : undefined);
-  const terminate = options.terminate ?? (terminalAgents ? (ref: TabRef) => terminalAgents.agents.stop(ref) : undefined);
+  // Every launch and terminal write goes through the project execution fence (`admitted`), never the raw runner or verbs.
+  const admitted = terminalAgents?.admitted;
+  const runner: SpawnRunner | undefined = options.runner ?? (admitted
+    ? { run: (input) => admitted.run(input), discard: (ref, incarnation) => admitted.discard(ref, incarnation), findLaunch: (requestId) => admitted.findLaunch(requestId) }
+    : undefined);
+  const sendText = options.sendText ?? (admitted ? (ref: TabRef, text: string) => admitted.send(ref, text) : undefined);
+  const terminate = options.terminate ?? (admitted ? (ref: TabRef) => admitted.stop(ref) : undefined);
   // Race worktrees only ever come from the worktree manager (managedWorktreePath), never from input.
   const worktreeManager = options.homePath ? createWorktreeManager({ homePath: options.homePath }) : null;
   // A losing racer's worktree is never force-deleted while dirty (race/worktrees.ts).
@@ -103,7 +108,7 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
     manager: worktreeManager,
     defaultBranch: async (projectSlug) => (await projectRegistry.readConfig(projectSlug))?.defaultBranch ?? null,
   }) : undefined;
-  const interrupt = terminalAgents ? async (ref: TabRef) => { await terminalAgents.verbs.interrupt(ref); } : undefined;
+  const interrupt = admitted ? (ref: TabRef) => admitted.interrupt(ref) : undefined;
   const flags = readAgentsFlags(env);
   const killed = env.MATRIX_STUDIO_V2_AGENTS?.trim().toLowerCase() === "off";
   const gatePresent = Boolean(options.featureGate?.());
