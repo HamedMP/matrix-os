@@ -43,12 +43,14 @@ describe("Native Mobile's actual Expo headless entry", () => {
     jest.mocked(Notifications.setBadgeCountAsync).mockClear().mockResolvedValue(true);
   });
 
-  it("defines a task before Expo Router loads", () => {
-    expect(mockTaskDefinedAtRouterEntry).toHaveBeenCalledWith(1);
+  it("defines the dismiss and push-action tasks before Expo Router loads", () => {
+    expect(mockTaskDefinedAtRouterEntry).toHaveBeenCalledWith(2);
+    expect(jest.mocked(TaskManager.defineTask).mock.calls.map(([name]) => name)[1]).toBe("matrix-mobile-action-response");
   });
 
   it("dismisses only this computer's matching OS notification from an Expo APNs envelope", async () => {
-    expect(TaskManager.defineTask).toHaveBeenCalledTimes(1);
+    // The dismiss task is defined first (index.js), then the push-action task.
+    expect(TaskManager.defineTask).toHaveBeenCalledTimes(2);
     const [taskName, execute] = jest.mocked(TaskManager.defineTask).mock.calls[0];
     await execute({ error: null, executionInfo: { eventId: "received", taskName }, data: {
       notification: null,
