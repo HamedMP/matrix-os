@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import {
   FileVersionsResponseSchema,
   FilesListPageSchema,
+  FilesSearchResultSchema,
   FilesVersionRestoreResponseSchema,
   type MatrixComputer,
 } from "@matrix-os/contracts";
@@ -58,8 +59,26 @@ function nativeFilesProvider(api: ApiClient): FilesProvider {
         throw asFilesError(error);
       }
     },
+    async search(query, options) {
+      try {
+        const params = new URLSearchParams({ q: query, limit: "100", ...(options.content ? { content: "true" } : {}) });
+        return FilesSearchResultSchema.parse(await api.get<unknown>(`/api/files/search?${params}`, { signal: options.signal }));
+      } catch (error: unknown) {
+        throw asFilesError(error);
+      }
+    },
     mutate: {
       async mkdir(path) { try { await api.post("/api/files/mkdir", { path }); } catch (error: unknown) { throw asFilesError(error); } },
+      async write(path, data, options) {
+        try {
+          const params = new URLSearchParams({ path, ...(options.replace ? { force: "true" } : {}) });
+          await api.putBytes(`/api/files/blob?${params}`, data, { "content-type": "application/octet-stream" }, { signal: options.signal, timeoutMs: 60_000 });
+          return "written";
+        } catch (error: unknown) {
+          if (error instanceof AppError && error.httpStatus === 409) return "exists";
+          throw asFilesError(error);
+        }
+      },
       async rename(from, to) { try { await api.post("/api/files/rename", { from, to }); } catch (error: unknown) { throw asFilesError(error); } },
       async duplicate(path) { try { await api.post("/api/files/duplicate", { path }); } catch (error: unknown) { throw asFilesError(error); } },
       async trash(path) {

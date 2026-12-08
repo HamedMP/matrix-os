@@ -16,6 +16,9 @@ export interface FileMenuHandlers {
   /** Several selected: batch rename instead of rename. */
   batchRename?: () => void;
   tags?: DesktopMenuItem[];
+  /** F-9 copy and move to another computer. */
+  copyTo?: DesktopMenuItem[];
+  moveTo?: DesktopMenuItem[];
   shareLink?: () => void;
   versionHistory?: () => void;
   copyPath?: () => void;
@@ -36,6 +39,8 @@ export function buildFileMenuItems(handlers: FileMenuHandlers): DesktopMenuItem[
       ...act("compress", "Compress", handlers.compress),
       ...act("extract", "Extract", handlers.extract),
       ...act("duplicate", "Duplicate", handlers.duplicate),
+      ...(handlers.copyTo && handlers.copyTo.length > 0 ? [{ kind: "submenu", id: "copy-to", label: "Copy to", items: handlers.copyTo } as const] : []),
+      ...(handlers.moveTo && handlers.moveTo.length > 0 ? [{ kind: "submenu", id: "move-to", label: "Move to", items: handlers.moveTo } as const] : []),
       ...act("rename", "Rename", handlers.rename),
       ...act("batch-rename", "Rename…", handlers.batchRename),
       ...(handlers.tags && handlers.tags.length > 0 ? [{ kind: "submenu", id: "tags", label: "Tags", items: handlers.tags } as const] : []),

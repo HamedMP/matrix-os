@@ -1,4 +1,6 @@
 import {
+  FilesSearchResultSchema,
+  type FilesSearchResult,
   FileVersionsResponseSchema,
   FilesListPageSchema,
   FilesVersionRestoreResponseSchema,
@@ -31,6 +33,8 @@ export interface FilesProvider {
   rawUrl?(path: string): string;
   /** Up to `maxBytes` of a file, for previews and Quick Look. */
   read?(path: string, maxBytes: number, signal?: AbortSignal): Promise<Blob>;
+  /** F-7 name/content search on this computer. */
+  search?(query: string, options: { content: boolean; signal: AbortSignal }): Promise<FilesSearchResult>;
   /** F-11 changes; a computer without them shows a read-only menu. */
   mutate?: FilesMutations;
   /** F-6 version history (`files.versions.*`); absent when the computer has none. */
@@ -47,6 +51,8 @@ export interface FilesTrashReceipt {
 
 export interface FilesMutations {
   mkdir(path: string): Promise<void>;
+  /** Writes bytes; without `replace` an existing file answers "exists" instead of being overwritten. */
+  write(path: string, data: Blob, options: { replace: boolean; signal?: AbortSignal }): Promise<"written" | "exists">;
   rename(from: string, to: string): Promise<void>;
   duplicate(path: string): Promise<void>;
   /** Moves to the computer's Trash and returns what Undo needs. */
@@ -110,8 +116,38 @@ export function createGatewayFilesProvider(
       if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
       return readBounded(response, maxBytes);
     },
+    async search(query, options) {
+      const params = new URLSearchParams({ q: query, limit: "100", ...(options.content ? { content: "true" } : {}) });
+      let response: Response;
+      try {
+        response = await fetchFn(`${gatewayUrl}/api/files/search?${params}`, { cache: "no-store", signal: options.signal });
+      } catch (error: unknown) {
+        if (options.signal.aborted) throw error;
+        throw new FilesProviderError("offline");
+      }
+      if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
+      return FilesSearchResultSchema.parse(await response.json());
+    },
     mutate: {
       mkdir: (path) => postJson(fetchFn, `${gatewayUrl}/api/files/mkdir`, { path }).then(() => undefined),
+      async write(path, data, options) {
+        const params = new URLSearchParams({ path, ...(options.replace ? { force: "true" } : {}) });
+        let response: Response;
+        try {
+          response = await fetchFn(`${gatewayUrl}/api/files/blob?${params}`, {
+            method: "PUT",
+            headers: { "content-type": "application/octet-stream" },
+            body: data,
+            signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS * 6)]) : AbortSignal.timeout(REQUEST_TIMEOUT_MS * 6),
+          });
+        } catch (error: unknown) {
+          if (options.signal?.aborted) throw error;
+          throw new FilesProviderError("offline");
+        }
+        if (response.status === 409) return "exists";
+        if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
+        return "written";
+      },
       rename: (from, to) => postJson(fetchFn, `${gatewayUrl}/api/files/rename`, { from, to }).then(() => undefined),
       duplicate: (path) => postJson(fetchFn, `${gatewayUrl}/api/files/duplicate`, { path }).then(() => undefined),
       async trash(path) {
