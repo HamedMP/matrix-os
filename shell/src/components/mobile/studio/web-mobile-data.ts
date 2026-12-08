@@ -131,7 +131,8 @@ export async function readInbox(computer: StudioComputer, fetchImpl: typeof fetc
   const approvals = await mapWithConcurrency(wires, 4, async (wire) => {
     const id = wire.target.kind === "approval" ? wire.target.approvalId : undefined;
     if (!id) return null;
-    const body = await getJson(gatewayEndpoint(computer.baseUrl, `/api/agents/approvals/${encodeURIComponent(id)}`), fetchImpl) as { approval?: unknown };
+    // Each approval read takes its own slot on the page's shared limit.
+    const body = await reads(() => getJson(gatewayEndpoint(computer.baseUrl, `/api/agents/approvals/${encodeURIComponent(id)}`), fetchImpl)) as { approval?: unknown };
     return Ws4ApprovalSchema.parse(body.approval);
   });
   const items = wires.flatMap((wire, index) => {
