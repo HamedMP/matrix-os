@@ -15,7 +15,7 @@ import {
   readJwtKeyConfig,
   validateSyncJwt,
 } from "./auth-jwt.js";
-import { API_TOKEN_CLAIMS_CONTEXT_KEY, readApiJwtKeyConfig, verifyApiAccessJwt } from "./public-api/token-auth.js";
+import { API_TOKEN_CLAIMS_CONTEXT_KEY, isApiAccessTokenCandidate, readApiJwtKeyConfig, verifyApiAccessJwt } from "./public-api/token-auth.js";
 import {
   AUTH_CONTEXT_READY_CONTEXT_KEY,
   InvalidRequestPrincipalError,
@@ -252,6 +252,7 @@ export function authMiddleware(
     resolveMatrixMcpRunContext?: (token: string, method: string, path: string) => MatrixMcpRunContext | null;
     /** The local terminal-agent token for calls from inside this machine's terminals. */
     localTerminalAgentToken?: () => string | undefined;
+    readApiPublicKey?: () => Promise<string | null | undefined>;
   },
 ): MiddlewareHandler {
   const webhookProviders = options?.webhookProviders ?? new Set<string>();
@@ -391,7 +392,8 @@ export function authMiddleware(
     // its routes check scope and computer. Anywhere else this audience fails below.
     if (normalizedPath.startsWith("/api/v1/")) {
       const bearer = c.req.header("Authorization")?.match(/^Bearer (\S+)$/)?.[1];
-      const apiKey = bearer && looksLikeJwt(bearer) ? readApiJwtKeyConfig() : null;
+      const apiKey = bearer && looksLikeJwt(bearer) && isApiAccessTokenCandidate(bearer)
+        ? readApiJwtKeyConfig(process.env, await options?.readApiPublicKey?.()) : null;
       const claims = bearer && apiKey ? await verifyApiAccessJwt(bearer, apiKey) : null;
       if (claims) {
         if (c.req.method === "GET" && normalizedPath.startsWith("/api/v1/stream/")) {

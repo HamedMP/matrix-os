@@ -12,6 +12,12 @@ export type ApiAccessKeys =
   | { algorithm: 'RS256'; signingKey: KeyObject; verificationKey: KeyObject }
   | { algorithm: 'HS256'; signingKey: Uint8Array; verificationKey: Uint8Array };
 
+export function exportApiVerificationKey(keys: ApiAccessKeys | null): string | null {
+  return keys?.algorithm === 'RS256'
+    ? keys.verificationKey.export({ type: 'spki', format: 'der' }).toString('base64')
+    : null;
+}
+
 export function readApiAccessKeys(env: NodeJS.ProcessEnv, logError: (error: unknown) => void): ApiAccessKeys | null {
   if (env.PLATFORM_API_SIGNING_KEY !== undefined) {
     try {

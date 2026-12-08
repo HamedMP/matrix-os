@@ -1,14 +1,15 @@
 import { createPublicKey, type KeyObject } from "node:crypto";
-import { jwtVerify } from "jose";
+import { decodeJwt, errors, jwtVerify } from "jose";
 import {
-  API_TOKEN_AUDIENCE, API_TOKEN_ISSUER, API_VERIFIER_CLOCK_TOLERANCE_SEC, ApiAccessClaimsSchema, type ApiAccessClaims,
+  API_ACCESS_MAX_JWT_LENGTH, API_TOKEN_AUDIENCE, API_TOKEN_ISSUER, API_VERIFIER_CLOCK_TOLERANCE_SEC, ApiAccessClaimsSchema, type ApiAccessClaims,
 } from "@matrix-os/contracts/public-api";
 
 type ApiJwtKey = { publicKey: KeyObject } | { secret: string };
 let cachedPublicKey: { encoded: string; key: ApiJwtKey | null } | undefined;
 
-export function readApiJwtKeyConfig(env: NodeJS.ProcessEnv = process.env): ApiJwtKey | null {
-  const encoded = env.MATRIX_API_PUBLIC_KEY?.trim();
+export function readApiJwtKeyConfig(env: NodeJS.ProcessEnv = process.env, hostKey?: string | null): ApiJwtKey | null {
+  if (hostKey === null) return null;
+  const encoded = (hostKey ?? env.MATRIX_API_PUBLIC_KEY)?.trim();
   if (encoded) {
     if (cachedPublicKey?.encoded === encoded) return cachedPublicKey.key;
     try {
@@ -30,6 +31,18 @@ export function readApiJwtKeyConfig(env: NodeJS.ProcessEnv = process.env): ApiJw
     || (env.NODE_ENV !== "production" && env.MATRIX_AUTH_ALLOW_INSECURE_DEV === "1");
   const secret = env.PLATFORM_JWT_SECRET;
   return local && !env.MATRIX_MACHINE_ID && secret && secret.length >= 32 ? { secret } : null;
+}
+
+/** A routing hint only. The caller still verifies the JWT before using any claims. */
+export function isApiAccessTokenCandidate(bearer: string): boolean {
+  if (bearer.length > API_ACCESS_MAX_JWT_LENGTH) return false;
+  try {
+    const { aud } = decodeJwt(bearer);
+    return aud === API_TOKEN_AUDIENCE || (Array.isArray(aud) && aud.includes(API_TOKEN_AUDIENCE));
+  } catch (error: unknown) {
+    if (error instanceof errors.JWTInvalid) return false;
+    throw error;
+  }
 }
 
 /** Set by the auth middleware on `/api/v1/*` only, after the access JWT verified (spec 2773 K3). */

@@ -51,12 +51,19 @@ function platformSnapshotUrl(options: FeatureGateOptions): URL | null {
   }
 }
 
-export function createFeatureGate(options: FeatureGateOptions): FeatureGate {
+export function createGatewayHostFeatureGate(env: FeatureGateOptions["env"], fetcher?: typeof fetch) {
+  return createFeatureGate({
+    env, platformInternalUrl: env.PLATFORM_INTERNAL_URL, upgradeToken: env.UPGRADE_TOKEN,
+    handle: env.MATRIX_HANDLE, fetch: fetcher,
+  });
+}
+
+export function createFeatureGate(options: FeatureGateOptions): FeatureGate & { apiPublicKey(): Promise<string | null | undefined> } {
   const fetcher = options.fetch ?? fetch;
   const now = options.now ?? Date.now;
   const devOverride = parseMatrixFlagsEnv(options.env.MATRIX_FLAGS);
   const url = platformSnapshotUrl(options);
-  let lastGood: { values: StudioV2FlagValues; at: number } | null = null;
+  let lastGood: { values: StudioV2FlagValues; at: number; apiPublicKey?: string | null } | null = null;
   let lastAttemptAt = Number.NEGATIVE_INFINITY;
   let lastAttemptOk = false;
   let inFlight: Promise<void> | null = null;
@@ -87,7 +94,11 @@ export function createFeatureGate(options: FeatureGateOptions): FeatureGate {
         console.warn("[feature-gate] platform snapshot malformed");
         return;
       }
-      lastGood = { values: parsed.data, at: now() };
+      const key = typeof body === "object" && body !== null && "MATRIX_API_PUBLIC_KEY" in body
+        ? body.MATRIX_API_PUBLIC_KEY : undefined;
+      const apiPublicKey = key === undefined ? undefined
+        : typeof key === "string" && /^[A-Za-z0-9+/]{1,800}={0,2}$/.test(key) ? key : null;
+      lastGood = { values: parsed.data, at: now(), apiPublicKey };
       lastAttemptOk = true;
     } catch (error: unknown) {
       console.warn("[feature-gate] platform snapshot failed", error instanceof Error ? error.name : "UnknownError");
@@ -112,6 +123,11 @@ export function createFeatureGate(options: FeatureGateOptions): FeatureGate {
 
   return {
     snapshot,
+    async apiPublicKey() {
+      await refreshIfStale();
+      await inFlight;
+      return lastGood?.apiPublicKey;
+    },
     async isEnabled(flag) {
       return (await snapshot()).flags[flag];
     },
