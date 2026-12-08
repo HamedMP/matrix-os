@@ -4,9 +4,12 @@ import { Platform } from "react-native";
 import { useMobileClient } from "@/lib/client";
 import type { ApprovalOption } from "@/lib/inbox/contract";
 import { HITSTOP_MS, decisionRequest, viewForResult, type DecisionView } from "@/lib/inbox/decide";
+import { MAX_DECISION_VIEWS, keepNewest, withDecisionView } from "@matrix-os/contracts/mobile";
 import type { MergedInboxItem } from "@/lib/inbox/model";
 import { successHaptic } from "@/lib/haptics";
 import { useReduceMotion } from "@/lib/use-reduce-motion";
+
+export { MAX_DECISION_VIEWS, withDecisionView };
 
 /** "Already answered on iPhone" on other surfaces. */
 const DEVICE_LABEL = Platform.OS === "ios" ? "iPhone" : Platform.OS === "android" ? "Android phone" : "phone";
@@ -29,11 +32,6 @@ function without<T>(record: Record<string, T>, key: string): Record<string, T> {
   return next;
 }
 
-/** Insertion order is the decision order: keep the newest `count`. */
-function keepNewest<T>(record: Record<string, T>, count: number): Record<string, T> {
-  const keys = Object.keys(record);
-  return keys.length <= count ? record : Object.fromEntries(keys.slice(keys.length - count).map((key) => [key, record[key] as T]));
-}
 
 /**
  * Approve and deny (MB-I4): the row paints in the same act, a short hitstop
@@ -52,7 +50,7 @@ export function useDecide(onSettled?: () => void) {
 
   const decide = useCallback(async (item: MergedInboxItem, option: ApprovalOption) => {
     const key = `${item.computerId}/${item.id}`;
-    setViews((current) => ({ ...current, [key]: { phase: "sending", option } }));
+    setViews((current) => withDecisionView(current, key, { phase: "sending", option }));
     if (option !== "deny" && !reduceMotion) successHaptic();
     let requestId = requestIds.get(key);
     if (!requestId) {
@@ -69,14 +67,14 @@ export function useDecide(onSettled?: () => void) {
         settle,
       ]);
       const view = viewForResult(option, result);
-      setViews((current) => ({ ...current, [key]: view }));
+      setViews((current) => withDecisionView(current, key, view));
       if (view.phase === "applied" && view.undo === "available") {
         setDecided((current) => ({ ...keepNewest(current, MAX_DECIDED - 1), [key]: item }));
       }
       onSettled?.();
     } catch (error: unknown) {
       console.warn("[inbox] decision failed", error instanceof Error ? error.name : typeof error);
-      setViews((current) => ({ ...current, [key]: { phase: "failed", option } }));
+      setViews((current) => withDecisionView(current, key, { phase: "failed", option }));
     }
   }, [client, onSettled, reduceMotion, requestIds]);
 

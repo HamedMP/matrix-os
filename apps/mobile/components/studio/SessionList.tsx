@@ -1,4 +1,4 @@
-import type { ReactElement } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { RefreshControl, SectionList, Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 
@@ -62,50 +62,7 @@ export function SessionList(props: SessionListProps) {
           </PressableScale>
         </View>
       )}
-      renderSectionFooter={({ section }) => {
-        if (section.state === "error") {
-          return (
-            <View style={styles.inset}>
-              <MBanner testID={`studio-section-error-${section.computerId}`} tone="error" message="Can't reach this computer." actionLabel="Retry" onAction={props.onRetry} />
-            </View>
-          );
-        }
-        if (section.state === "reconnecting") {
-          return (
-            <View style={styles.inset}>
-              <MBanner testID={`studio-section-reconnecting-${section.computerId}`} tone="reconnecting" message="Reconnecting… rows show their last state." />
-            </View>
-          );
-        }
-        if (section.state === "offline" && section.data.length > 0) {
-          return (
-            <View style={styles.inset}>
-              <MBanner testID={`studio-section-offline-${section.computerId}`} tone="offline" message="Offline. These are the last known states." actionLabel="Reconnect" onAction={props.onRetry} />
-            </View>
-          );
-        }
-        if (section.state === "offline" && section.data.length === 0) {
-          return (
-            <View style={styles.inset}>
-              <MBanner testID={`studio-section-offline-${section.computerId}`} tone="offline" message="Offline. Sessions show again when it reconnects." />
-            </View>
-          );
-        }
-        if (section.state === "loading") {
-          return <Text testID={`studio-section-loading-${section.computerId}`} style={styles.note}>Checking…</Text>;
-        }
-        if (section.state === "ok" && section.data.length === 0) {
-          return <Text testID={`studio-section-empty-${section.computerId}`} style={styles.note}>No sessions</Text>;
-        }
-        if (section.hiddenCount > 0) {
-          return (
-            <PressableScale accessibilityRole="button" accessibilityLabel={`Show ${section.hiddenCount} more`} onPress={() => props.onShowMore(section.key)} style={styles.more}>
-              <Text style={styles.openLabel}>{`Show ${Math.min(section.hiddenCount, 50)} more`}</Text>
-            </PressableScale>
-          );
-        }
-        return null;
-      }}
+      renderSectionFooter={({ section }) => <SessionSectionFooter section={section} onRetry={props.onRetry} onShowMore={props.onShowMore} />}
       renderItem={({ item, section }) => {
         const key = sessionKey(item);
         const shown = renames[key] ? { ...item, name: renames[key] } : item;
@@ -130,6 +87,45 @@ export function SessionList(props: SessionListProps) {
       }}
     />
   );
+}
+
+/** A section's footer: its state banner and, when rows are paged, "Show more" (both together). */
+export function SessionSectionFooter({ section, onRetry, onShowMore }: { section: SessionSection; onRetry: () => void; onShowMore: (key: string) => void }) {
+  // Cached rows stay reachable while a computer reconnects: the banner and "Show more" render together.
+  const more = section.hiddenCount > 0 ? (
+    <PressableScale accessibilityRole="button" accessibilityLabel={`Show ${section.hiddenCount} more`} onPress={() => onShowMore(section.key)} style={styles.more}>
+      <Text style={styles.openLabel}>{`Show ${Math.min(section.hiddenCount, 50)} more`}</Text>
+    </PressableScale>
+  ) : null;
+  let banner: ReactNode = null;
+  if (section.state === "error") {
+    banner = (
+      <View style={styles.inset}>
+        <MBanner testID={`studio-section-error-${section.computerId}`} tone="error" message="Can't reach this computer." actionLabel="Retry" onAction={onRetry} />
+      </View>
+    );
+  } else if (section.state === "reconnecting") {
+    banner = (
+      <View style={styles.inset}>
+        <MBanner testID={`studio-section-reconnecting-${section.computerId}`} tone="reconnecting" message="Reconnecting… rows show their last state." />
+      </View>
+    );
+  } else if (section.state === "offline") {
+    banner = (
+      <View style={styles.inset}>
+        {section.data.length > 0
+          ? <MBanner testID={`studio-section-offline-${section.computerId}`} tone="offline" message="Offline. These are the last known states." actionLabel="Reconnect" onAction={onRetry} />
+          : <MBanner testID={`studio-section-offline-${section.computerId}`} tone="offline" message="Offline. Sessions show again when it reconnects." />}
+      </View>
+    );
+  } else if (section.state === "loading") {
+    banner = <Text testID={`studio-section-loading-${section.computerId}`} style={styles.note}>Checking…</Text>;
+  } else if (section.data.length === 0) {
+    banner = <Text testID={`studio-section-empty-${section.computerId}`} style={styles.note}>No sessions</Text>;
+  }
+  if (!banner) return more;
+  if (!more) return banner;
+  return <View>{banner}{more}</View>;
 }
 
 const styles = StyleSheet.create((theme) => ({
