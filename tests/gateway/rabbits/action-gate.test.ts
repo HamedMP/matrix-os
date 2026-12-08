@@ -219,6 +219,45 @@ describe("final effect guard (a Deny or Pause that lands during the tool's own w
     await expect(broken.assertEffect(bot("bot_aaaaaaaaaaaaaaaa"), push)).rejects.toEqual(new BotBrokerActionError("unavailable"));
   });
 
+  it.each(["pause", "deny"] as const)("reads the profile once and last, so a %s committed while the guard reads other rules still stops the effect (Codex P1)", async change => {
+    harness = await createRabbitHarness();
+    const h = harness;
+    const pixel = await h.createAgent(OWNER, "Pixel", 8);
+    const profile = await (await h.request(`/api/rabbits/${pixel.id}/profile`)).json() as { profile: { revision: number } };
+    await sql`UPDATE rabbit_profiles SET autonomy = 'full' WHERE rabbit_id = ${pixel.id}`.execute(h.db);
+    let reads = 0;
+    // The owner's rules are a second read inside the guard. The owner's change commits while that read is open.
+    const policy = createRabbitActionPolicy(h.db, { ownerRules: async () => {
+      reads += 1;
+      if (change === "pause") {
+        const paused = await h.request(`/api/rabbits/${pixel.id}/pause`, { method: "POST", body: JSON.stringify({ baseRevision: profile.profile.revision }), headers: { "content-type": "application/json" } });
+        expect(paused.status).toBe(200);
+      } else {
+        await sql`UPDATE rabbit_profiles SET action_overrides = ${JSON.stringify({ push_code: { rule: "deny" } })}::jsonb WHERE rabbit_id = ${pixel.id}`.execute(h.db);
+      }
+      return {};
+    } });
+    const gate = createRabbitActionGate(policy, { enabled: async () => true, paused: createRabbitPauseReader(h.db) });
+    await expect(gate.assertEffect(bot(pixel.id), push)).rejects.toEqual(new BotBrokerActionError(change === "pause" ? "not_granted" : "denied"));
+    expect(reads).toBe(1);
+  });
+
+  it("answers pause and every rule of a call from one profile row", async () => {
+    harness = await createRabbitHarness();
+    const pixel = await harness.createAgent(OWNER, "Pixel", 9);
+    const profile = await (await harness.request(`/api/rabbits/${pixel.id}/profile`)).json() as { profile: { revision: number } };
+    await sql`UPDATE rabbit_profiles SET autonomy = 'ask_risky', action_overrides = ${JSON.stringify({ send_message: { rule: "deny" } })}::jsonb
+      WHERE rabbit_id = ${pixel.id}`.execute(harness.db);
+    const policy = createRabbitActionPolicy(harness.db);
+    const input = { ownerId: OWNER, botId: pixel.id, actions: ["send_message", "message_external", "push_code"] };
+    expect(await policy.snapshot(input)).toEqual({ paused: false, profiled: true, rules: ["deny", "ask", "allow"] });
+    const paused = await harness.request(`/api/rabbits/${pixel.id}/pause`, { method: "POST", body: JSON.stringify({ baseRevision: profile.profile.revision }), headers: { "content-type": "application/json" } });
+    expect(paused.status).toBe(200);
+    expect(await policy.snapshot(input)).toMatchObject({ paused: true, profiled: true });
+    // A bot with no rabbit profile is never paused and only has the ask_all fallback.
+    expect(await policy.snapshot({ ...input, botId: "bot_unknownunknown01" })).toEqual({ paused: false, profiled: false, rules: ["ask", "ask", "ask"] });
+  });
+
   it.each(["deny", "pause"] as const)("never publishes a staged file when the owner's %s is saved while the dispatcher is staging it", async change => {
     harness = await createRabbitHarness();
     const pixel = await harness.createAgent(OWNER, "Pixel", 5);

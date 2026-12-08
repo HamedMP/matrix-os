@@ -3,7 +3,7 @@ import { BotBrokerActionError } from "../bots/broker-actions.js";
 import { effectOf } from "../bots/integration-tools.js";
 import { getAction } from "../integrations/registry.js";
 import { isManagedPiBinding, type PiRuntimeBinding } from "../bots/runtime-registry.js";
-import type { RabbitActionDecision, RabbitActionPolicy } from "./action-policy.js";
+import type { RabbitActionDecision, RabbitActionPolicy, RabbitEffectSnapshot } from "./action-policy.js";
 
 /** Reads whether a rabbit is paused now (`paused_until` in the future). */
 export type RabbitPauseReader = (ownerId: string, botId: string) => Promise<boolean>;
@@ -102,8 +102,21 @@ export function createRabbitPauseCheck(options: { enabled(): Promise<boolean>; p
  * `ask` on a capability with its own approval flow, and every `allow`, pass
  * through, so the gate only ever adds refusals.
  */
-export function createRabbitActionGate(policy: Pick<RabbitActionPolicy, "decide">, options: { enabled(): Promise<boolean>; paused?: RabbitPauseReader }) {
+export function createRabbitActionGate(
+  policy: Pick<RabbitActionPolicy, "decide"> & Partial<Pick<RabbitActionPolicy, "snapshot">>,
+  options: { enabled(): Promise<boolean>; paused?: RabbitPauseReader },
+) {
   const paused = createRabbitPauseCheck(options);
+  /** Refuses a call from the rules of its action classes: a deny on any of them, else an ask nothing would put to the owner. */
+  function refuse(request: RabbitActionRequest, decisions: readonly RabbitActionDecision[]): void {
+    if (decisions.some(decision => decision.rule === "deny")) throw new BotBrokerActionError("denied");
+    // Only a bot with a rabbit profile is held to `ask`: without one the rule is the ask_all fallback, and a bot
+    // that is not a rabbit keeps working as it did before rabbits existed. `not_granted` rather than `denied`: the
+    // owner can allow it (autonomy level or an allow rule), and the worker tells the rabbit to ask them.
+    if (!ASKS_OWNER_ITSELF.has(request.capability) && decisions.some(decision => decision.rule === "ask" && decision.profiled)) {
+      throw new BotBrokerActionError("not_granted");
+    }
+  }
   const gate = {
     /** FR-35 pause at runtime. A read failure counts as paused; a missing ledger means no rabbit is paused. */
     async isPaused(binding: PiRuntimeBinding): Promise<boolean> {
@@ -113,11 +126,10 @@ export function createRabbitActionGate(policy: Pick<RabbitActionPolicy, "decide"
       if (isManagedPiBinding(binding)) return;
       const actions = rabbitActionsFor(request);
       if (actions.length === 0 || !(await options.enabled())) return;
-      let unapprovedAsk = false;
+      const decisions: RabbitActionDecision[] = [];
       for (const action of actions) {
-        let decision: RabbitActionDecision;
         try {
-          decision = await policy.decide({ ownerId: binding.ownerId, botId: binding.botId, action });
+          decisions.push(await policy.decide({ ownerId: binding.ownerId, botId: binding.botId, action }));
         } catch (error: unknown) {
           // No rabbit ledger yet means no rabbit rows, so no bot has a rabbit rule to enforce.
           if (isUndefinedTable(error)) continue;
@@ -125,14 +137,8 @@ export function createRabbitActionGate(policy: Pick<RabbitActionPolicy, "decide"
           console.warn("[rabbits] action policy unavailable", error instanceof Error ? error.name : "UnknownError");
           throw new BotBrokerActionError("unavailable");
         }
-        if (decision.rule === "deny") throw new BotBrokerActionError("denied");
-        // Only a bot with a rabbit profile is held to `ask`: without one the rule is the ask_all fallback, and a bot
-        // that is not a rabbit keeps working as it did before rabbits existed.
-        if (decision.rule === "ask" && decision.profiled && !ASKS_OWNER_ITSELF.has(request.capability)) unapprovedAsk = true;
       }
-      // Checked after every class, so a deny on a later class is still reported as a deny. `not_granted` rather than
-      // `denied`: the owner can allow it (autonomy level or an allow rule), and the worker tells the rabbit to ask them.
-      if (unapprovedAsk) throw new BotBrokerActionError("not_granted");
+      refuse(request, decisions);
     },
     /**
      * The final effect guard. The broker and the startup wrapper check before the concrete tool starts, but the tool
@@ -143,8 +149,27 @@ export function createRabbitActionGate(policy: Pick<RabbitActionPolicy, "decide"
      */
     async assertEffect(binding: PiRuntimeBinding, request: RabbitActionRequest): Promise<void> {
       try {
-        if (await gate.isPaused(binding)) throw new BotBrokerActionError("not_granted");
-        await gate.assert(binding, request);
+        if (!policy.snapshot) {
+          // A policy that cannot answer in one read (a test double) is asked for pause and rules in turn.
+          if (await gate.isPaused(binding)) throw new BotBrokerActionError("not_granted");
+          await gate.assert(binding, request);
+          return;
+        }
+        if (isManagedPiBinding(binding) || !(await options.enabled())) return;
+        const actions = rabbitActionsFor(request);
+        // Pause and every rule come from one read of the profile row, and nothing is awaited after it: a pause or a
+        // deny is either in that row and refused here, or committed after the guard answered. Reading them apart
+        // would let a pause commit between the reads and go unseen.
+        let state: RabbitEffectSnapshot;
+        try {
+          state = await policy.snapshot({ ownerId: binding.ownerId, botId: binding.botId, actions });
+        } catch (error: unknown) {
+          // No rabbit ledger yet means no rabbit rows: nothing is paused and no bot has a rabbit rule.
+          if (isUndefinedTable(error)) return;
+          throw error;
+        }
+        if (state.paused) throw new BotBrokerActionError("not_granted");
+        refuse(request, state.rules.map(rule => ({ rule, profiled: state.profiled })));
       } catch (error: unknown) {
         if (error instanceof BotBrokerActionError) throw error;
         console.warn("[rabbits] effect guard unavailable", error instanceof Error ? error.name : "UnknownError");

@@ -12,6 +12,18 @@ export interface RabbitActionDecision {
   profiled: boolean;
 }
 
+export interface RabbitEffectInput { ownerId: string; botId: string; actions: readonly string[] }
+
+/** What the final effect guard decides from: one committed state of the rabbit's profile. */
+export interface RabbitEffectSnapshot {
+  /** FR-35: the rabbit is paused at the moment of the read. */
+  paused: boolean;
+  /** See RabbitActionDecision.profiled. */
+  profiled: boolean;
+  /** The effective rule of each action, in the order given. */
+  rules: RabbitActionRule[];
+}
+
 /**
  * FR-16 effect boundary: the bot runtime asks this before an effect runs.
  * `ask` means create a bot_approvals interaction and wait; `deny` refuses.
@@ -21,6 +33,8 @@ export interface RabbitActionDecision {
 export interface RabbitActionPolicy {
   /** The effective rule, and whether a rabbit profile set it. */
   decide(input: RabbitActionInput): Promise<RabbitActionDecision>;
+  /** Pause and the effective rule of every given action, all from one read of the rabbit's profile row. */
+  snapshot(input: RabbitEffectInput): Promise<RabbitEffectSnapshot>;
   /** The effective rule alone. */
   check(input: RabbitActionInput): Promise<RabbitActionRule>;
 }
@@ -139,25 +153,45 @@ export function createRabbitActionPolicy<Database>(db: Kysely<Database>, options
   ownerRules?: (ownerId: string) => Promise<Partial<Record<string, "ask" | "deny">>>;
   /** Org policy denies (WS-11). */
   orgDenies?: (ownerId: string) => Promise<readonly string[]>;
+  /** The moment a pause is measured against. */
+  now?: () => Date;
 } = {}): RabbitActionPolicy {
-  async function decide({ ownerId, botId, action, amountMicroUsd }: RabbitActionInput): Promise<RabbitActionDecision> {
-    const result = await sql<{ autonomy: RabbitAutonomy; action_overrides: unknown }>`
-      SELECT autonomy, action_overrides FROM rabbit_profiles WHERE owner_id = ${ownerId} AND rabbit_id = ${botId} AND archived_at IS NULL`.execute(db);
+  const now = options.now ?? (() => new Date());
+  /**
+   * The rabbit's live profile row, read in one statement: its rules and whether it is paused are the same committed
+   * state. The owner's and the org's rules are read first, so this read is the last thing awaited before an answer.
+   */
+  async function read(ownerId: string, botId: string) {
+    const ownerRules = (await options.ownerRules?.(ownerId)) ?? {};
+    const orgDenies = (await options.orgDenies?.(ownerId)) ?? [];
+    const result = await sql<{ autonomy: RabbitAutonomy; action_overrides: unknown; paused: boolean }>`
+      SELECT autonomy, action_overrides, (paused_until IS NOT NULL AND paused_until > ${now().toISOString()}) AS paused
+      FROM rabbit_profiles WHERE owner_id = ${ownerId} AND rabbit_id = ${botId} AND archived_at IS NULL`.execute(db);
     const row = result.rows[0];
     const overrides = RabbitActionOverridesSchema.safeParse(row?.action_overrides ?? {});
-    // A legacy or damaged rule must never turn a stored Deny into the level's default Allow.
-    if (!overrides.success) return { rule: "deny", profiled: true };
-    const rule = resolveActionRule({
-      level: row?.autonomy ?? "ask_all",
-      action,
-      ...(amountMicroUsd !== undefined ? { amountMicroUsd } : {}),
-      overrides: pathOverride(overrides.data, action),
-      ownerRules: (await options.ownerRules?.(ownerId)) ?? {},
-      orgDenies: (await options.orgDenies?.(ownerId)) ?? [],
-    });
-    return { rule, profiled: row !== undefined };
+    const rule = (action: string, amountMicroUsd?: number): RabbitActionRule => {
+      // A legacy or damaged rule must never turn a stored Deny into the level's default Allow.
+      if (!overrides.success) return "deny";
+      return resolveActionRule({
+        level: row?.autonomy ?? "ask_all",
+        action,
+        ...(amountMicroUsd !== undefined ? { amountMicroUsd } : {}),
+        overrides: pathOverride(overrides.data, action),
+        ownerRules,
+        orgDenies,
+      });
+    };
+    return { rule, paused: row?.paused === true, profiled: row !== undefined };
   }
-  return { decide, check: async (input) => (await decide(input)).rule };
+  async function decide({ ownerId, botId, action, amountMicroUsd }: RabbitActionInput): Promise<RabbitActionDecision> {
+    const profile = await read(ownerId, botId);
+    return { rule: profile.rule(action, amountMicroUsd), profiled: profile.profiled };
+  }
+  async function snapshot({ ownerId, botId, actions }: RabbitEffectInput): Promise<RabbitEffectSnapshot> {
+    const profile = await read(ownerId, botId);
+    return { paused: profile.paused, profiled: profile.profiled, rules: actions.map(action => profile.rule(action)) };
+  }
+  return { decide, snapshot, check: async (input) => (await decide(input)).rule };
 }
 
 /** Whether a live rabbit is paused at this moment (FR-35). */
