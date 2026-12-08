@@ -133,7 +133,7 @@ describe("WS-14 voice flag through WS-2's feature gate (D25)", () => {
       const handle = await startVoiceStudio({ app, upgradeWebSocket: ws.upgradeWebSocket, env: { NODE_ENV: "test", MATRIX_FLAGS: "all" }, homePath: home, ownerId: "owner", ownerIds: ["owner"], requirePrincipal: requireRequestPrincipal, optionalPrincipal: getOptionalRequestPrincipal, ports } as never);
       const status = async () => (await app.request("/api/voice/capabilities", { headers: { Authorization: `Bearer ${token}` } })).status;
       expect(await status()).toBe(200);
-      values.set("public-api.featureGate", { isEnabled: async (flag: string) => flag === "studio_v2_voice" && gateOn });
+      values.set("public-api.featureGate", { isEnabled: async (flag: string) => flag === "studio_v2" || (flag === "studio_v2_voice" && gateOn) });
       expect(await status()).toBe(503);
       gateOn = true;
       expect(await status()).toBe(200);
@@ -142,6 +142,47 @@ describe("WS-14 voice flag through WS-2's feature gate (D25)", () => {
       await handle.close?.();
     } finally {
       await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  /** The module with WS-2's gate provided; `flags` is what the gate answers for each flag. */
+  async function withGate(env: Record<string, string>, flags: Record<string, boolean>) {
+    const home = await mkdtemp(join(tmpdir(), "voice-studio-"));
+    const asked: string[] = [];
+    const values = new Map<string, unknown>([["public-api.featureGate", { isEnabled: async (flag: string) => { asked.push(flag); return flags[flag] === true; } }]]);
+    const ports = { provide: (port: { id: string }, value: unknown) => { values.set(port.id, value); }, get: (port: { id: string }) => values.get(port.id) ?? null };
+    const app = new Hono();
+    const ws = createNodeWebSocket({ app });
+    const owner = { userId: "owner", source: "jwt" };
+    const handle = await startVoiceStudio({ app, upgradeWebSocket: ws.upgradeWebSocket, env: { NODE_ENV: "test", ...env }, homePath: home, ownerId: "owner", ownerIds: ["owner"], requirePrincipal: () => owner, optionalPrincipal: () => owner, ports } as never);
+    return {
+      asked,
+      status: async (path = "/api/voice/capabilities", init?: RequestInit) => (await app.request(path, init)).status,
+      close: async () => { await handle.close?.(); await rm(home, { recursive: true, force: true }); },
+    };
+  }
+
+  it("keeps the host kill switch off even when the gate says the flags are on", async () => {
+    const voice = await withGate({ MATRIX_VOICE_LIVE_ENABLED: "off" }, { studio_v2: true, studio_v2_voice: true });
+    try {
+      expect(await voice.status()).toBe(503);
+      expect(await voice.status("/api/voice/preferences")).toBe(503);
+      expect(await voice.status("/api/voice/sessions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ turnMode: "hands_free", surface: "web_desktop" }) })).toBe(503);
+      // The switch is the host's own: it is decided before, and without, asking the gate.
+      expect(voice.asked).toEqual([]);
+    } finally { await voice.close(); }
+    const on = await withGate({}, { studio_v2: true, studio_v2_voice: true });
+    try {
+      expect(await on.status()).toBe(200);
+    } finally { await on.close(); }
+  });
+
+  it("needs both studio_v2 and studio_v2_voice from the gate", async () => {
+    for (const flags of [{ studio_v2: false, studio_v2_voice: true }, { studio_v2: true, studio_v2_voice: false }, {}]) {
+      const voice = await withGate({}, flags);
+      try {
+        expect(await voice.status(), JSON.stringify(flags)).toBe(503);
+      } finally { await voice.close(); }
     }
   });
 });

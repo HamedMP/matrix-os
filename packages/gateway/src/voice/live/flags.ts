@@ -20,8 +20,19 @@ function parse(value: string | undefined): Map<string, boolean> {
 
 export type VoiceGatewayFlag = "studio_v2_voice" | "studio_v2_voice_local_stt";
 
+/**
+ * The host's own switch (`MATRIX_VOICE_LIVE_ENABLED=off`). It is this computer's
+ * capability, not a rollout flag: no flag source, WS-2's gate included, turns it back on.
+ */
+export function isVoiceHostEnabled(env: NodeJS.ProcessEnv): boolean {
+  return env.MATRIX_VOICE_LIVE_ENABLED?.trim().toLowerCase() !== "off";
+}
+
+/** The flags voice admission needs, parent first; every one must be on. */
+export const VOICE_ADMISSION_FLAGS = ["studio_v2", "studio_v2_voice"] as const;
+
 export function isVoiceFlagEnabled(flag: VoiceGatewayFlag, env: NodeJS.ProcessEnv): boolean {
-  if (env.MATRIX_VOICE_LIVE_ENABLED?.trim().toLowerCase() === "off") return false;
+  if (!isVoiceHostEnabled(env)) return false;
   const dev = parse(env.MATRIX_FLAGS);
   let current: string | null = flag;
   while (current) {

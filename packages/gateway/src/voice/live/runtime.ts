@@ -9,7 +9,7 @@ import type { VoiceMediaAdapter } from "./adapter.js";
 import { createMockVoiceAdapter } from "./adapters/mock.js";
 import { createGeminiVoiceAdapter } from "./adapters/gemini-live.js";
 import { voiceCapabilities, type TalkUnavailableReason } from "./capabilities.js";
-import { isVoiceFlagEnabled } from "./flags.js";
+import { isVoiceFlagEnabled, isVoiceHostEnabled, VOICE_ADMISSION_FLAGS } from "./flags.js";
 import { createVoiceSessionHost, WS_CLOSE_POLICY, type InterviewAnswer, type VoiceSessionHost, type VoiceSocket } from "./host.js";
 import { createOwnerRateLimiter } from "./limits.js";
 import { createVoiceSessionRegistry } from "./registry.js";
@@ -79,10 +79,14 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
   const ticketSweep = setInterval(() => tickets.sweep(), VOICE_SESSION_LIMITS.ticketTtlMs);
   ticketSweep.unref?.();
   const enabled = async (): Promise<boolean> => {
+    // The host switch first, and on its own: a flag source can never turn a switched-off host back on.
+    if (!isVoiceHostEnabled(options.env)) return false;
     const gate = options.featureGate?.() ?? null;
     if (!gate) return isVoiceFlagEnabled("studio_v2_voice", options.env);
     try {
-      return await gate.isEnabled("studio_v2_voice");
+      // Admission needs the Studio v2 flag and the voice flag; the gate is not trusted to imply the parent.
+      for (const flag of VOICE_ADMISSION_FLAGS) if (!(await gate.isEnabled(flag))) return false;
+      return true;
     } catch (error: unknown) {
       // An unreadable gate is off, never on.
       console.warn("[voice] feature gate failed:", error instanceof Error ? error.name : typeof error);
