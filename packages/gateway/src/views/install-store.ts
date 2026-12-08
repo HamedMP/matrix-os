@@ -1,6 +1,10 @@
-import { lstat, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { constants } from "node:fs";
+import { lstat, open, opendir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod/v4";
+import { readBoundedJsonFileWithIdentity } from "../bounded-json-file.js";
+import { GIT_FETCH_MAX_BYTES } from "./git-fetch.js";
 
 /**
  * What an installed view's folder holds and how half-done work is recovered
@@ -10,43 +14,85 @@ import { z } from "zod/v4";
 
 /** Written into an installed view's folder: exactly the files the installer put there. */
 export const INSTALLED_RECORD = ".matrix-installed.json";
-const InstalledRecordSchema = z.object({ version: z.literal(1), digest: z.string().max(64), files: z.array(z.string().max(512)).max(5_000) });
+export const MAX_PREBUILT_FILES = 5_000;
+const MAX_INSTALLED_FILES = MAX_PREBUILT_FILES + 1; // Includes the generated manifest.
+const MAX_INSTALLED_BYTES = GIT_FETCH_MAX_BYTES + 64 * 1024;
+const MAX_RECORD_BYTES = 16 * 1024 * 1024; // Worst-case JSON escaping for bounded path names.
+const Sha256 = z.string().regex(/^[0-9a-f]{64}$/);
+const InstalledFileSchema = z.strictObject({ path: z.string().min(1).max(512), sha256: Sha256 });
+const InstalledRecordSchema = z.strictObject({ version: z.literal(2), digest: Sha256, files: z.array(InstalledFileSchema).max(MAX_INSTALLED_FILES) });
 
-export async function writeInstalledRecord(dir: string, files: readonly string[], digest: string): Promise<void> {
-  await writeFile(join(dir, INSTALLED_RECORD), JSON.stringify({ version: 1, digest, files: [...files] }), { flag: "wx" });
+type InstalledFile = z.infer<typeof InstalledFileSchema>;
+
+export async function writeInstalledRecord(dir: string, files: InstalledFile[], digest: string): Promise<void> {
+  const record = JSON.stringify({ version: 2, digest, files });
+  await writeFile(join(dir, INSTALLED_RECORD), record, { flag: "wx" });
 }
 
 function isMissing(error: unknown) {
   return (error as NodeJS.ErrnoException).code === "ENOENT";
 }
 
-/**
- * True when the folder holds anything the installer didn't put there (or it
- * has no record): an update or uninstall must not delete the owner's files.
- */
-export async function hasLocalChanges(dir: string): Promise<boolean> {
-  let record: z.infer<typeof InstalledRecordSchema>;
+/** Hash exactly the regular files installed on disk, including the stamped manifest. */
+export async function hashInstalledFiles(dir: string): Promise<InstalledFile[] | null> {
+  const files: InstalledFile[] = [];
+  const buffer = Buffer.alloc(64 * 1024);
+  const stack = [""];
+  let total = 0;
+  let walked = 0;
   try {
-    const parsed = InstalledRecordSchema.safeParse(JSON.parse(await readFile(join(dir, INSTALLED_RECORD), "utf8")));
-    if (!parsed.success) return true;
-    record = parsed.data;
+    while (stack.length > 0) {
+      const rel = stack.pop()!;
+      const parent = join(dir, rel);
+      if (!(await lstat(parent)).isDirectory()) return null;
+      for await (const entry of await opendir(parent)) {
+        const path = rel ? `${rel}/${entry.name}` : entry.name;
+        if (++walked > 10_000 || path.length > 512) return null;
+        if (path === INSTALLED_RECORD && entry.isFile()) continue;
+        if (entry.isDirectory()) {
+          stack.push(path);
+          continue;
+        }
+        if (!entry.isFile() || files.length >= MAX_INSTALLED_FILES) return null;
+        const handle = await open(join(dir, path), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        try {
+          const start = await handle.stat();
+          if (!start.isFile() || total + start.size > MAX_INSTALLED_BYTES) return null;
+          const hash = createHash("sha256");
+          let size = 0;
+          while (true) {
+            const { bytesRead } = await handle.read(buffer, 0, Math.min(buffer.length, start.size - size + 1), null);
+            if (bytesRead === 0) break;
+            size += bytesRead;
+            if (size > start.size) return null;
+            hash.update(buffer.subarray(0, bytesRead));
+          }
+          const end = await handle.stat();
+          if (size !== start.size || start.mtimeMs !== end.mtimeMs || start.ctimeMs !== end.ctimeMs) return null;
+          total += size;
+          files.push({ path, sha256: hash.digest("hex") });
+        } finally {
+          await handle.close();
+        }
+      }
+    }
   } catch (error: unknown) {
-    if (isMissing(error) || error instanceof SyntaxError) return true;
+    if (["ENOENT", "ELOOP", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return null;
     throw error;
   }
-  const known = new Set([...record.files, "matrix.json", INSTALLED_RECORD]);
-  const stack = [""];
-  let walked = 0;
-  while (stack.length > 0) {
-    const rel = stack.pop()!;
-    for (const entry of await readdir(join(dir, rel), { withFileTypes: true })) {
-      if (++walked > 10_000) return true;
-      const path = rel ? `${rel}/${entry.name}` : entry.name;
-      if (entry.isDirectory()) stack.push(path);
-      else if (!entry.isFile() || !known.has(path)) return true;
-    }
-  }
-  return false;
+  return files.sort((a, b) => a.path < b.path ? -1 : Number(a.path > b.path));
+}
+
+/** Unknown contents (including old path-only records) are treated as locally changed. */
+export async function hasLocalChanges(dir: string): Promise<boolean> {
+  if (!await realDirectory(dir)) return true;
+  const record = await readBoundedJsonFileWithIdentity(join(dir, INSTALLED_RECORD), MAX_RECORD_BYTES);
+  const parsed = InstalledRecordSchema.safeParse(record?.value);
+  if (!parsed.success) return true;
+  const actual = await hashInstalledFiles(dir);
+  const expected = parsed.data.files;
+  return !actual || actual.length !== expected.length || actual.some((file, i) =>
+    file.path !== expected[i]!.path || file.sha256 !== expected[i]!.sha256);
 }
 
 const PREVIOUS = /^\.([a-z0-9][a-z0-9-]{0,63})\.previous-[0-9a-f-]{36}$/;
