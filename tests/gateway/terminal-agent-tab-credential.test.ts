@@ -150,6 +150,7 @@ describe("terminal-bound gateway credentials", () => {
     const call = gateway(credentials);
     expect(TERMINAL_TAB_TOKEN_ROUTES).toEqual([
       { methods: ["POST"], path: /^\/api\/terminal\/(?:spawn|wait|send)$/ },
+      { methods: ["POST"], path: /^\/api\/terminal\/workspaces\/[A-Za-z0-9_]{1,64}\/tabs\/[A-Za-z0-9_]{1,64}\/(?:send|keys|interrupt)$/ },
     ]);
     expect(Object.isFrozen(TERMINAL_TAB_TOKEN_ROUTES)).toBe(true);
     for (const route of TERMINAL_TAB_TOKEN_ROUTES) {

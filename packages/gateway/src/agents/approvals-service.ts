@@ -65,7 +65,7 @@ export interface ApprovalsService {
    * an expired one closes its "Answer in the pane" item. Returns how many.
    */
   paneResolved(ownerId: string, tab: TerminalTabRef, sessionGeneration: string, requests: readonly string[]): Promise<number>;
-  /** The tab has an open approval item (pending, or expired to "Answer in the pane"): its terminal "blocked" item stays away. */
+  /** The tab is pending or has an open "Answer in the pane" item. An incarnation narrows the lookup. */
   hasOpenItemForTab(ownerId: string, tab: TerminalTabRef): Promise<boolean>;
   /** Holds that passed and cards whose hook stopped waiting: pending → expired with "Answer in the pane". */
   sweep(ownerId: string): Promise<number>;
@@ -396,10 +396,16 @@ export function createApprovalsService(options: {
     },
 
     async hasOpenItemForTab(ownerId, tab) {
-      const row = await db.selectFrom("agent_inbox_items as i")
-        .innerJoin("agent_approvals as a", (join) => join.on(sql`a.id::text`, "=", sql.ref("i.source_ref")).onRef("a.owner_id", "=", "i.owner_id"))
-        .select("i.id").where("i.owner_id", "=", ownerId).where("i.source", "=", SOURCE).where("i.state", "in", ["open", "snoozed"])
-        .where("a.workspace_id", "=", tab.workspaceId).where("a.tab_id", "=", tab.tabId).limit(1).executeTakeFirst();
+      let query = db.selectFrom("agent_approvals as a").select("a.id")
+        .where("a.owner_id", "=", ownerId).where("a.workspace_id", "=", tab.workspaceId).where("a.tab_id", "=", tab.tabId)
+        .where((eb) => eb.or([
+          eb("a.state", "=", "pending"),
+          eb.and([eb("a.state", "=", "expired"), eb.exists(eb.selectFrom("agent_inbox_items as i").select("i.id")
+            .whereRef("i.owner_id", "=", "a.owner_id").where("i.source_ref", "=", sql<string>`a.id::text`)
+            .where("i.source", "=", SOURCE).where("i.state", "in", ["open", "snoozed"]))]),
+        ]));
+      if (tab.incarnation) query = query.where("a.node_id", "=", nodeIdOf(tab));
+      const row = await query.limit(1).executeTakeFirst();
       return Boolean(row);
     },
 

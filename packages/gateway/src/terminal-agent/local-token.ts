@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { chmod, lstat, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import { join } from "node:path";
+import type { Context } from "hono";
 
 /**
  * The local terminal-agent token (spec 2692, "Calls from inside a terminal"): lets
@@ -11,6 +12,18 @@ import { join } from "node:path";
 export const LOCAL_TERMINAL_TOKEN_RELATIVE_PATH = join(".cache", "matrix", "terminal-agent.token");
 
 const ID = "[A-Za-z0-9_]{1,64}";
+const VERIFIED_LOCAL_TERMINAL = Symbol("verifiedLocalTerminal");
+
+/** Set by authMiddleware only after verifying the shared token on a direct loopback request. */
+export function markVerifiedLocalTerminal(c: Context): void {
+  c.set(VERIFIED_LOCAL_TERMINAL as never, true);
+}
+
+export function hasVerifiedLocalTerminal(c: Context): boolean {
+  return c.get(VERIFIED_LOCAL_TERMINAL as never) === true;
+}
+
+const NAMED_TAB_INPUT = new RegExp(`^/api/terminal/workspaces/${ID}/tabs/${ID}/(?:send|keys|interrupt)$`);
 // Exported read-only so a test pins the exact list: any widening of the token's reach is a reviewed change.
 export const LOCAL_TERMINAL_AGENT_ROUTES: ReadonlyArray<{ readonly methods: readonly string[]; readonly path: RegExp }> = Object.freeze([
   { methods: ["GET"], path: /^\/api\/terminal\/workspaces$/ },
@@ -49,6 +62,7 @@ export function isLocalTerminalAgentRoute(method: string, path: string): boolean
 
 export const TERMINAL_TAB_TOKEN_ROUTES = Object.freeze([
   Object.freeze({ methods: Object.freeze(["POST"]), path: Object.freeze(/^\/api\/terminal\/(?:spawn|wait|send)$/) }),
+  Object.freeze({ methods: Object.freeze(["POST"]), path: Object.freeze(NAMED_TAB_INPUT) }),
 ]);
 
 export function isTerminalTabTokenRoute(method: string, path: string): boolean {
