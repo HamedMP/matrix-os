@@ -22,6 +22,8 @@ export interface FleetComputerUsage {
   dayTimeZone?: string;
   /** The report has no session count for this range, so `summary.sessions` is not a measured zero. */
   sessionsUnknown?: boolean;
+  /** No report covers this range on this computer; its summary is empty, not a confirmed zero. */
+  rangeUnavailable?: boolean;
 }
 
 export interface FleetShare {

@@ -24,6 +24,31 @@ export interface RangeUsage {
   /** Day buckets follow this zone (an indexed report's own zone). */
   dayTimeZone?: string;
   sessionsUnknown?: boolean;
+  /** The computer has no report covering this range; the summary is empty, not a confirmed zero. */
+  rangeUnavailable?: boolean;
+}
+
+type DailyRow = UsageSummary["daily"][number];
+
+/** Totals for the last `days` days ending `endDay`, from a longer report's daily rows (sessions are not derivable). */
+function summaryFromDaily(daily: readonly DailyRow[], endDay: string, days: number, timeZone: string): UsageSummary {
+  const empty = summarizeUsage([], { timeZone, endDay, days });
+  const keys = new Set(empty.daily.map((row) => row.day));
+  const rows = daily.filter((row) => keys.has(row.day));
+  const priced = rows.filter((row) => row.estimatedUsd !== null);
+  return {
+    ...empty,
+    tokens: rows.reduce((sum, row) => sum + row.tokens, 0),
+    input: rows.reduce((sum, row) => sum + row.input, 0),
+    cachedInput: rows.reduce((sum, row) => sum + row.cachedInput, 0),
+    cacheWrite: rows.reduce((sum, row) => sum + row.cacheWrite, 0),
+    output: rows.reduce((sum, row) => sum + row.output, 0),
+    requests: rows.reduce((sum, row) => sum + row.requests, 0),
+    estimatedUsd: priced.length ? priced.reduce((sum, row) => sum + (row.estimatedUsd ?? 0), 0) : null,
+    unpriced: rows.reduce((sum, row) => sum + row.unpriced, 0),
+    activeDays: rows.filter((row) => row.requests > 0).length,
+    daily: empty.daily.map((row) => rows.find((candidate) => candidate.day === row.day) ?? row),
+  };
 }
 
 /**
@@ -45,8 +70,18 @@ export function rangeUsage(snapshot: UsageSnapshot, range: UsageRange, timeZone:
         : summarizeUsage([], { timeZone: reportZone, endDay, days });
       return { summary, dayTimeZone: reportZone, sessionsUnknown: Boolean(today && today.requests > 0) };
     }
-    const { report } = usageSelection(snapshot.history, "", range);
-    if (report) return { summary: report.summary, dayTimeZone: reportZone };
+    // Only an exact report, or one long enough to derive the window from its daily rows; never all-time for 30d.
+    const exact = snapshot.history.reports.find((report) => report.agent === "" && report.id === range);
+    if (exact) return { summary: exact.summary, dayTimeZone: reportZone };
+    const endDay = usageDay(now.toISOString(), reportZone);
+    const longer = snapshot.history.reports
+      .filter((report) => report.agent === "" && report.days >= days && report.summary.daily.length > 0)
+      .sort((a, b) => a.days - b.days)[0];
+    if (longer) {
+      const summary = summaryFromDaily(longer.summary.daily, endDay, days, reportZone);
+      return { summary, dayTimeZone: reportZone, ...(summary.requests > 0 ? { sessionsUnknown: true } : {}) };
+    }
+    return { summary: summarizeUsage([], { timeZone: reportZone, endDay, days }), dayTimeZone: reportZone, rangeUnavailable: true };
   }
   return { summary: summarizeUsage(snapshot.events, { timeZone, endDay: usageDay(now.toISOString(), timeZone), days }) };
 }
@@ -61,17 +96,20 @@ function rangeFields(snapshot: UsageSnapshot, range: UsageRange, timeZone: strin
     summary: result.summary,
     ...(result.dayTimeZone ? { dayTimeZone: result.dayTimeZone } : {}),
     ...(result.sessionsUnknown ? { sessionsUnknown: true } : {}),
+    ...(result.rangeUnavailable ? { rangeUnavailable: true } : {}),
   };
 }
 
 /** Honesty notes for the shown computers: sessions a report cannot count, and day buckets in another zone. */
-export function usageNotes(parts: readonly FleetComputerUsage[], computer: string | null, timeZone: string): { sessionsUnknown: boolean; dayZoneNote: string | null } {
+export function usageNotes(parts: readonly FleetComputerUsage[], computer: string | null, timeZone: string): { sessionsUnknown: boolean; dayZoneNote: string | null; rangeNote: string | null } {
   const shown = parts.filter((part) => part.summary && (computer === null || part.computerId === computer));
   const zones = [...new Set(shown.map((part) => part.dayTimeZone).filter((zone): zone is string => Boolean(zone) && zone !== timeZone))];
   const where = zones.length === 1 && shown.length === 1 ? "this computer" : "some computers";
+  const unavailable = shown.filter((part) => part.rangeUnavailable).map((part) => part.label);
   return {
     sessionsUnknown: shown.some((part) => part.sessionsUnknown),
     dayZoneNote: zones.length ? `Days follow ${zones.join(", ")} time on ${where}.` : null,
+    rangeNote: unavailable.length ? `This range isn't available for ${unavailable.join(", ")} yet, so it's left out.` : null,
   };
 }
 
