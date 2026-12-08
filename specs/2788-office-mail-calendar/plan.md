@@ -168,7 +168,7 @@ Test boundaries used throughout:
 **Frames:** H.1 `3166:134394`, H.2 `3166:134864`, H.5 `3166:136426`, REF.2 `3166:114455`, REF.4 `3166:114473`.
 
 **Dependencies:**
-- WS-11 `sharing.sharedWithMe`, `org.drive.list`
+- WS-11 `sharing.sharedWithMe` (B1). `org.drive.list` is not produced in v1 (Q31), so Org and the Org drive chip stay hidden.
 - WS-9 `files.trash.list`
 - WS-6 `rabbits.list({ default: true })`
 
@@ -435,7 +435,7 @@ A working slice on its own: Chat agents and the bridge can list and read threads
 
 **Frames:** H.4 `3166:135354`.
 
-**Dependencies:** WS-11 `team.freeBusy` (optional).
+**Dependencies:** none in v1. `team.freeBusy` is not produced (Q31), so the team free-busy row is hidden.
 
 ## Stack 6: `ws10-office-ask-compare` (Ask about this in Docs and Sheets, Compare). Wave 3. 2 layers, independent of Stack 1.
 
