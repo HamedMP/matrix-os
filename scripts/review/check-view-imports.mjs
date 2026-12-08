@@ -20,9 +20,9 @@ export const STRICT_PATHS = [
   'packages/ui/src/connect-agent',
   'packages/ui/src/views-plugins',
   // DEV-ONLY (D14, hamed/studio-v2-dev): WS-3 Studio reads existing stores until its B1; moved to the ratchet here only.
-  'shell/src/components/studio',
 ];
 export const RATCHET_PATHS = [
+  'shell/src/components/studio', // DEV-ONLY (D14): WS-3 web Studio, same as the Electron path below
   'desktop/src/renderer/src/features/studio',
   'shell/src/components/Desktop.tsx',
   'shell/src/components/canvas',
