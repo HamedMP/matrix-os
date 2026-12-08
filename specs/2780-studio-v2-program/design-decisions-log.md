@@ -402,3 +402,10 @@ Specs: `specs/2782-agents-orchestration/mission-control.md` and `block-model.md`
 - 2026-12-08 (Hamed), WS-11: a membership created from a revoked invite is quarantined (no Matrix access). It is removed in Clerk only when provably ours; otherwise it becomes an admin Needs review item. Exception to "Clerk is the source of truth".
 
 - 2026-12-08 (Hamed), Electron approvals: keep the WS-4 fail-closed fix; platform auth marks device-flow tokens issued to the trusted desktop client (matrix-os-desktop / matrix-os-macos, never the CLI) and WS-4 accepts that claim. Built by WS-15 (platform) + WS-4.
+
+- 2026-12-08 (Hamed), WS-11: keep the Clerk-invitation design and keep fixing Codex rounds (round-4 fixes delegated, then round 5) rather than replacing Clerk invites with Matrix-owned invites.
+- 2026-12-08 (Hamed), WS-11 update: Clerk stays the single source of truth for memberships and invitations, used properly (Clerk invitation create/revoke APIs, idempotent webhook mirroring, no Matrix-side deletes on inference). This replaces the earlier quarantine exception; a revoke-race member stays a member and admins see 'Joined after their invite was revoked' with Remove via Clerk.
+
+- 2026-12-08 (Hamed), agents: adopt a Notion-style block model (every agent is a page with one recursive view; typed result blocks; @-mentions and live embeds across agents; backlinks), projected from agent_events into agent_blocks + agent_refs. Design + spec now, built by WS-4 in v1.
+
+- 2026-12-08 (Hamed): new Studio v2 users land in Studio (flags on and no saved view preference); saved choices are kept; flags off never shows Studio. Updates the Desktop-default rule for Studio v2.
