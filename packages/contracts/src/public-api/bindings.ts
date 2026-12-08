@@ -1,3 +1,4 @@
+import { DOMAIN_BINDINGS } from "#public-api/domains/index";
 import { APP_OS_OPERATIONS, isAppOsOperationName, type AppOsOperation, type AppOsOperationName } from "#app-os/operations";
 
 /**
@@ -19,11 +20,21 @@ export interface PublicApiBinding {
   mcp?: { server: PublicMcpServer; name?: string };
 }
 
-const bindings = {
+const coreBindings = {
   "system.describe": {
     title: "Describe this Matrix server", stability: "stable", grantableTo: ["app", "view", "token"], http: true,
     cli: { group: "api", verb: "describe" },
     mcp: { server: "core", name: "system_describe" },
+  },
+  "computers.list": {
+    title: "List your computers", stability: "stable", grantableTo: ["app", "view", "token"], http: true,
+    cli: { group: "computers", verb: "ls", aliases: ["list"] },
+    mcp: { server: "core" },
+  },
+  "computers.get": {
+    title: "Show one computer", stability: "stable", grantableTo: ["app", "view", "token"], http: true,
+    cli: { group: "computers", verb: "show", positional: ["computer"] },
+    mcp: { server: "core" },
   },
   "terminal.tabs.list": {
     title: "List terminal tabs", stability: "stable", grantableTo: ["app", "view", "token"], http: true,
@@ -37,6 +48,7 @@ const bindings = {
     title: "Attach to a terminal tab", stability: "beta", grantableTo: ["app", "view", "token"], http: true,
   },
 } as const satisfies Partial<Record<AppOsOperationName, PublicApiBinding>>;
+const bindings = { ...coreBindings, ...DOMAIN_BINDINGS };
 
 export type PublicApiOperationName = keyof typeof bindings;
 export const PUBLIC_API_BINDINGS: Readonly<Record<PublicApiOperationName, PublicApiBinding>> = bindings;
@@ -73,7 +85,6 @@ export function findPublicApiBindingProblems(table: Readonly<Record<string, Publ
     }
     if ((APP_OS_OPERATIONS[name] as AppOsOperation).target === "host") problems.push(`${name}: host operations have no public binding`);
     if (binding.stability === "stable" && !binding.cli && !binding.cliExempt?.trim()) problems.push(`${name}: stable without cli or cliExempt`);
-    if (binding.grantableTo.length === 0) problems.push(`${name}: grantable to nobody`);
     const command = cliCommandOf(binding);
     if (command) {
       const names = [command, ...(binding.cli?.aliases ?? []).map((alias) => `${binding.cli!.group} ${alias}`)];

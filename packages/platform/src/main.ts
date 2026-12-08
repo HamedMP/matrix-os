@@ -103,6 +103,9 @@ import type { FreeTierRuntime } from './free-tier/provision-free-runtime.js';
 import { registerFreeTierOperatorRoutes } from './free-tier/invites.js';
 import { createAppSessionRoutes } from './app-session-routes.js';
 import { createComputerRoutes } from './computer-routes.js';
+import { createPlatformPublicApiRoutes } from './public-api/routes.js';
+import { createPlatformFeatureGate } from './public-api/feature-gate.js';
+import type { ServerFeatureFlags } from './feature-flags/server-flags.js';
 import { createPlatformMcpRoutes } from './mcp-registration.js';
 import type { ExternalCoreMcp } from './mcp-core-tools.js';
 import { registerCustomMcpRoutes } from './custom-mcp-route-registration.js';
@@ -278,6 +281,8 @@ export function createApp(deps: {
   clerkAuth?: ClerkAuth;
   matrixProvisioner?: MatrixProvisioner;
   platformSecret?: string;
+  /** Studio v2 flags for the public API (spec 2773 F1). */
+  studioFlags?: ServerFeatureFlags;
   browserApprovalMachineLookup?: BrowserApprovalMachineLookup;
   integrationRoutes?: Hono<any>;
   gmailLaunchRoutes?: Hono<any>;
@@ -545,6 +550,8 @@ export function createApp(deps: {
     logRouteError: logPlatformRouteError,
     getGatewayUrlForHandle,
   }));
+  app.route('/', createPlatformPublicApiRoutes({ db, clerkAuth, platformJwtSecret, platformSecret, legacyContainerRoutingEnabled,
+    gate: createPlatformFeatureGate({ ...(deps.studioFlags ? { flags: deps.studioFlags } : {}), env: appEnv }), logRouteError: logPlatformRouteError }));
   if (deps.ownedMachineRoutes) app.route('/', deps.ownedMachineRoutes);
 
   const prebilling = deps.customerVpsService

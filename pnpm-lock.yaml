@@ -650,6 +650,9 @@ importers:
       '@expo-google-fonts/geist':
         specifier: ^0.4.2
         version: 0.4.2
+      '@matrix-os/client':
+        specifier: workspace:*
+        version: link:../packages/client
       '@matrix-os/contracts':
         specifier: workspace:*
         version: link:../packages/contracts
@@ -1418,6 +1421,9 @@ importers:
       '@matrix-os/brand':
         specifier: workspace:*
         version: link:../brand
+      '@matrix-os/client':
+        specifier: workspace:*
+        version: link:../client
       '@matrix-os/contracts':
         specifier: workspace:*
         version: link:../contracts
@@ -1575,6 +1581,9 @@ importers:
       '@matrix-os/brand':
         specifier: workspace:*
         version: link:../packages/brand
+      '@matrix-os/client':
+        specifier: workspace:*
+        version: link:../packages/client
       '@matrix-os/contracts':
         specifier: workspace:*
         version: link:../packages/contracts

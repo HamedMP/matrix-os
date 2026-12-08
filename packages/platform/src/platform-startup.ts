@@ -288,6 +288,7 @@ interface GatewayR2ClientModule {
 
 type CreatePlatformApp = (deps: {
   accountDeletion?: import('./account-deletion/wiring.js').AccountDeletionRuntime;
+  studioFlags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
   db: PlatformDB;
   atsDb?: AtsDB;
   docker?: Dockerode;
@@ -1379,6 +1380,7 @@ async function startPlatformServerWithCleanup(
   registerCustomMcpStartupCleanup(async () => { await ownedMachines?.shutdown(); });
   const app = createPlatformApp({
     accountDeletion,
+    studioFlags: serverFlags,
     db,
     atsDb,
     docker,

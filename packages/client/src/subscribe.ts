@@ -1,0 +1,140 @@
+import { parseStreamCursor, type StreamCursor, type StreamFrame } from "@matrix-os/contracts/public-api";
+import type { ConnectionMonitor } from "./connection.js";
+
+/**
+ * Client side of the S5 cursor convention (spec 2773 S5).
+ *
+ * Delivers each event once and in order. It drops a repeat (seq at or below
+ * the last delivered), and treats a jump (a skipped seq, or another epoch) as a
+ * gap: it never delivers past a gap. On a gap or `resync_required` it asks the
+ * consumer to refetch its snapshot, which returns the cursor to resume from.
+ * A dropped connection resumes from the last cursor with backoff.
+ */
+export interface StreamHandlers<E> {
+  onOpen(): void;
+  onFrame(frame: StreamFrame<E>): void;
+  /** The connection ended. Never called after `close()`. */
+  onClose(): void;
+}
+export interface StreamConnection { close(): void }
+export type StreamConnector<E> = (after: StreamCursor | undefined, handlers: StreamHandlers<E>) => StreamConnection;
+
+export interface SubscribeTimers {
+  setTimeout(handler: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+}
+const realTimers: SubscribeTimers = {
+  setTimeout: (handler, ms) => globalThis.setTimeout(handler, ms),
+  clearTimeout: (handle) => globalThis.clearTimeout(handle as ReturnType<typeof globalThis.setTimeout>),
+};
+
+export const RESUME_BACKOFF_INITIAL_MS = 250;
+export const RESUME_BACKOFF_MAX_MS = 10_000;
+
+export interface SubscribeOptions<E> {
+  connect: StreamConnector<E>;
+  /** Resume point, usually the cursor the consumer's snapshot returned. */
+  after?: StreamCursor;
+  onEvent(event: E, frame: { seq: number; cursor: StreamCursor }): void;
+  /**
+   * Refetch the snapshot after a gap. Resolve with the snapshot's cursor, or
+   * undefined to start live. A rejection is retried with backoff.
+   */
+  resync(): Promise<StreamCursor | undefined>;
+  connection?: ConnectionMonitor;
+  timers?: SubscribeTimers;
+}
+
+export interface Subscription {
+  /** The cursor of the last delivered event (or the resume point). */
+  cursor(): StreamCursor | undefined;
+  close(): void;
+}
+
+export function subscribeWithResume<E>(options: SubscribeOptions<E>): Subscription {
+  const timers = options.timers ?? realTimers;
+  let cursor = options.after;
+  let position = cursor ? parseStreamCursor(cursor) : null;
+  let live: StreamConnection | null = null;
+  let closed = false;
+  let backoff = RESUME_BACKOFF_INITIAL_MS;
+  let retryTimer: unknown = null;
+  let resyncing = false;
+  /** Increments per connection, so a late frame from an old socket is ignored. */
+  let generation = 0;
+
+  function drop() {
+    generation += 1;
+    const current = live;
+    live = null;
+    current?.close();
+  }
+
+  function schedule(action: () => void) {
+    if (closed || retryTimer !== null) return;
+    const delay = backoff;
+    backoff = Math.min(backoff * 2, RESUME_BACKOFF_MAX_MS);
+    retryTimer = timers.setTimeout(() => { retryTimer = null; action(); }, delay);
+  }
+
+  function open() {
+    if (closed) return;
+    drop();
+    const mine = generation;
+    live = options.connect(cursor, {
+      onOpen() {
+        if (mine !== generation) return;
+        backoff = RESUME_BACKOFF_INITIAL_MS;
+        options.connection?.markAlive();
+      },
+      onFrame(frame) {
+        if (mine !== generation || closed) return;
+        options.connection?.markAlive();
+        if (frame.type === "resync_required") return startResync();
+        const parsed = parseStreamCursor(frame.cursor);
+        if (!parsed || parsed.seq !== frame.seq) return startResync();
+        if (position && parsed.epoch === position.epoch && parsed.seq <= position.seq) return;
+        const contiguous = position === null || (parsed.epoch === position.epoch && parsed.seq === position.seq + 1);
+        if (!contiguous) return startResync();
+        position = parsed;
+        cursor = frame.cursor;
+        options.onEvent(frame.event, { seq: frame.seq, cursor: frame.cursor });
+      },
+      onClose() {
+        if (mine !== generation || closed) return;
+        live = null;
+        options.connection?.markLost();
+        schedule(open);
+      },
+    });
+  }
+
+  function startResync() {
+    if (closed || resyncing) return;
+    resyncing = true;
+    drop();
+    void options.resync().then((next) => {
+      resyncing = false;
+      if (closed) return;
+      cursor = next;
+      position = next ? parseStreamCursor(next) : null;
+      backoff = RESUME_BACKOFF_INITIAL_MS;
+      open();
+    }, (error: unknown) => {
+      resyncing = false;
+      console.warn("[matrix-client] snapshot refetch failed", error instanceof Error ? error.name : "UnknownError");
+      schedule(startResync);
+    });
+  }
+
+  open();
+  return {
+    cursor: () => cursor,
+    close() {
+      closed = true;
+      if (retryTimer !== null) timers.clearTimeout(retryTimer);
+      retryTimer = null;
+      drop();
+    },
+  };
+}

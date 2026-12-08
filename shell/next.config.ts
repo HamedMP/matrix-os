@@ -110,7 +110,7 @@ const nextConfig: NextConfig = {
         }
       : {}),
   },
-  transpilePackages: ["@matrix-os/contracts", "@matrix-os/observability", "@matrix-os/ui"],
+  transpilePackages: ["@matrix-os/client", "@matrix-os/contracts", "@matrix-os/observability", "@matrix-os/ui"],
   // Allow HMR websockets when the dev shell is reached through a tunnel
   // (staging/dev.matrix-os.com) rather than localhost. Next 16 blocks dev
   // resources on cross-origin hostnames by default.
