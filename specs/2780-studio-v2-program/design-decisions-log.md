@@ -357,3 +357,11 @@ Hamed wants Herdr's model in Matrix: an agent (or you) can open a new pane or ta
 ## Promote to 03 Components in the final pass
 - From 78: Discover/Stat, Discover/Evidence chip, Discover/Browser bar, icon/bookmark, icon/bookmark-filled (local frame 3180:146304). Retire the local Discover/Sidebar 3180:146308.
 - From 79: any local components the App Store designer reports.
+
+## Section 81 · Launch & growth (Figma 3208:183512, 2026-12-07)
+- Free plan copy is updated everywhere: your own machines, always free, plus a free cloud computer that sleeps after 6 h idle, with starter credit. Starter $20 is always on.
+- Frames 81.1–81.16: waitlist and capacity, start an agent, activation, the asleep → upgrade prompt, credit caps, abuse block, chat import, share page, referral, Gmail, and Telegram check-in.
+- Design assumptions for Hamed to confirm:
+  - NO trial of any kind (Hamed, 2026-12-07): free plan or paid plan only;
+  - referral: a friend gets $5 credit (confirmed);
+  - waitlist: 48 h claim window (confirmed).
