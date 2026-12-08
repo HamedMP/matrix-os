@@ -1,10 +1,11 @@
 import type { Context } from 'hono';
 import { GoogleDataRequestSchema, GoogleDataStampSchema, ResolvedGoogleRouteSchema, routeDigest,
-  type GoogleDataStamp, type ResolvedGoogleRoute } from '../profiles.js';
+  type GoogleDataRequest, type GoogleDataStamp } from '../profiles.js';
 import type { GoogleDataAuthority } from '../authority.js';
 import type { GoogleDataRepository } from '../repository.js';
 import { GOOGLE_PROCESSING_HEADER, verifyGoogleProcessingEnvelope, type GoogleProcessingEnvelope } from './envelope.js';
 import { googleCollectionActionKinds } from './collection-action-kinds.js';
+import { resolveGmailAppCollectionRequest } from './app-collection.js';
 
 export interface GoogleCollectionAdmissionDependencies {
   repository: Pick<GoogleDataRepository, 'snapshot'>;
@@ -15,6 +16,11 @@ export interface GoogleCollectionAdmissionDependencies {
   resolveRuntime(context: Context): Promise<{ ownerId: string; machineToken: string } | null>;
   /** Exact canonical connection UUID, active Gmail service and current owner. */
   ownsGmailAccount(ownerId: string, googleAccountId: string): Promise<boolean>;
+  /** App envelopes require the authenticated personal runtime and a native account. */
+  app?: {
+    ownsNativeGmailAccount(ownerId: string, googleAccountId: string): Promise<boolean>;
+    repository: Pick<GoogleDataRepository, 'listReviewedProfiles'>;
+  };
   now?: () => Date;
 }
 export class GoogleCollectionAdmissionError extends Error {
@@ -32,8 +38,10 @@ async function guarded<T>(work: () => Promise<T>): Promise<T> {
 }
 
 /** Receiver of a trusted machine assertion, not remote live-run attestation.
- * Gateway composition must check its live registry/generation and durably mark
- * Google context before minting. Host account-deletion admission must cover the
+ * Chat composition must check its live registry/generation and durably mark
+ * Google context before minting. App composition must check the host's app
+ * grant before signing; this receiver resolves the distinct app consent.
+ * Host account-deletion admission must cover the
  * actual operation; repeated lookups cannot atomically fence external dispatch.
  * This helper performs no collection, approves no provider and stores no body. */
 export function createGoogleCollectionAdmission(deps: GoogleCollectionAdmissionDependencies) {
@@ -50,13 +58,15 @@ export function createGoogleCollectionAdmission(deps: GoogleCollectionAdmissionD
         let stamp: GoogleDataStamp | undefined;
         function current(sendSignal?: AbortSignal) {
           const at = now().getTime();
-          if (signal.aborted || sendSignal?.aborted || !Number.isSafeInteger(at) || at < 0 || envelope && (envelope.expiresAt <= at
-            || Date.parse(envelope.policyExpiresAt) <= at) || stamp && Date.parse(stamp.expiresAt) <= at) deny();
+          if (signal.aborted || sendSignal?.aborted || !Number.isSafeInteger(at) || at < 0 || envelope && envelope.expiresAt <= at
+            || stamp && Date.parse(stamp.expiresAt) <= at) deny();
           return at;
         }
         async function activeAccount(sendSignal?: AbortSignal) {
           current(sendSignal);
-          const active = await deps.ownsGmailAccount(ownerId, googleAccountId);
+          const active = envelope && 'appId' in envelope
+            ? await deps.app?.ownsNativeGmailAccount(ownerId, googleAccountId)
+            : await deps.ownsGmailAccount(ownerId, googleAccountId);
           current(sendSignal);
           if (active !== true) deny();
         }
@@ -69,34 +79,41 @@ export function createGoogleCollectionAdmission(deps: GoogleCollectionAdmissionD
         });
         if (envelope.googleAccountId !== googleAccountId) deny();
         await activeAccount();
-        const snapshot = await deps.repository.snapshot({ ownerId, googleAccountId, purposeId: envelope.purposeId, profileId: envelope.profileId });
-        await activeAccount();
-        const profile = snapshot.profile;
-        if (!profile || profile.id !== envelope.profileId || profile.status !== 'reviewed' || profile.revision !== envelope.profileRevision
-          || profile.input.ownerId !== ownerId || profile.input.purposeId !== envelope.purposeId) deny();
-        const routes = profile.input.allowedModels.map(model => ResolvedGoogleRouteSchema.parse({ ...profile.input.binding, model }))
-          .filter(route => routeDigest(route) === envelope!.routeDigest);
-        if (routes.length !== 1) deny();
-        const route: ResolvedGoogleRoute = routes[0]!;
         // The signed bytes identify the actual action. A caller cannot obtain
         // attachment access by minting a claim under a narrower text profile.
-        const action = JSON.parse(body) as { service?: unknown; action?: unknown };
-        if (action?.service !== 'gmail' || typeof action.action !== 'string'
-          || googleCollectionActionKinds(action.action).some(kind => !profile.input.dataKinds.includes(kind))) deny();
+        const action = JSON.parse(body) as { service?: unknown; action?: unknown; connectionId?: unknown };
+        if (action?.service !== 'gmail' || typeof action.action !== 'string') deny();
+        const chatClaim = 'appId' in envelope ? undefined : envelope;
+        let request: GoogleDataRequest;
+        if ('appId' in envelope) {
+          if (!deps.app || action.connectionId !== googleAccountId) deny();
+          const resolved = await resolveGmailAppCollectionRequest(deps.app.repository, envelope, action.action);
+          if (!resolved) deny();
+          request = resolved;
+        } else {
+          const { purposeId, profileId, profileRevision, routeDigest: expectedRoute } = envelope;
+          const { profile } = await deps.repository.snapshot({ ownerId, googleAccountId, purposeId, profileId });
+          await activeAccount();
+          if (!profile || profile.id !== profileId || profile.status !== 'reviewed' || profile.revision !== profileRevision
+            || profile.input.ownerId !== ownerId || profile.input.purposeId !== purposeId) deny();
+          const routes = profile.input.allowedModels.map(model => ResolvedGoogleRouteSchema.parse({ ...profile.input.binding, model }))
+            .filter(route => routeDigest(route) === expectedRoute);
+          if (routes.length !== 1 || googleCollectionActionKinds(action.action).some(kind => !profile.input.dataKinds.includes(kind))) deny();
+          request = { ownerId, googleAccountId, purposeId, profileId, dataKinds: profile.input.dataKinds, resolvedRoute: routes[0]! };
+        }
         function matchesClaim(value: GoogleDataStamp, sendSignal?: AbortSignal) {
           current(sendSignal);
-          if (value.ownerId !== ownerId || value.googleAccountId !== googleAccountId || value.purposeId !== envelope!.purposeId
-            || value.profileId !== envelope!.profileId || value.profileRevision !== envelope!.profileRevision
-            || value.consentId !== envelope!.consentId || value.consentRevision !== envelope!.consentRevision
-            || value.routeDigest !== envelope!.routeDigest || value.expiresAt !== envelope!.policyExpiresAt) deny();
+          if (value.ownerId !== ownerId || value.googleAccountId !== googleAccountId || value.purposeId !== request.purposeId
+            || value.profileId !== request.profileId || value.routeDigest !== routeDigest(request.resolvedRoute)) deny();
+          if (chatClaim && (value.profileRevision !== chatClaim.profileRevision || value.consentId !== chatClaim.consentId
+            || value.consentRevision !== chatClaim.consentRevision || value.expiresAt !== chatClaim.policyExpiresAt)) deny();
         }
-        stamp = GoogleDataStampSchema.parse(await deps.authority.assertAuthorized({ ownerId, googleAccountId, purposeId: envelope.purposeId,
-          profileId: profile.id, dataKinds: profile.input.dataKinds, resolvedRoute: route }));
+        stamp = GoogleDataStampSchema.parse(await deps.authority.assertAuthorized(request));
         await activeAccount(); matchesClaim(stamp);
         const original: GoogleDataStamp = stamp;
         async function revalidate(sendSignal?: AbortSignal) {
           await activeAccount(sendSignal);
-          const checked = GoogleDataStampSchema.parse(await deps.authority.revalidate(original, route));
+          const checked = GoogleDataStampSchema.parse(await deps.authority.revalidate(original, request.resolvedRoute));
           await activeAccount(sendSignal); matchesClaim(checked, sendSignal);
           if (JSON.stringify(checked) !== JSON.stringify(original)) deny();
         }

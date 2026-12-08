@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { sql, type Kysely, type Transaction } from 'kysely';
 import { z } from 'zod/v4';
-import { GoogleProcessingEnvelopeSchema } from './envelope.js';
+import { googleProcessingClaimDeadline, GoogleProcessingEnvelopeSchema } from './envelope.js';
 
 const CLOCK_SKEW_MS = 5000;
 const LIFETIME_MS = 30000;
@@ -71,10 +71,10 @@ export function createGoogleRequestLedger<DB>(db: Kysely<DB>, options: { now?: (
         const envelope = GoogleProcessingEnvelopeSchema.parse(value);
         const digest = createHash('sha256').update(JSON.stringify(envelope)).digest('hex');
         const assertCurrent = () => {
-          const at = clock(), policyExpiry = Date.parse(envelope.policyExpiresAt);
-          if (!Number.isFinite(policyExpiry) || envelope.issuedAt > at + CLOCK_SKEW_MS || envelope.expiresAt <= at
+          const at = clock();
+          if (envelope.issuedAt > at + CLOCK_SKEW_MS || envelope.expiresAt <= at
             || envelope.expiresAt <= envelope.issuedAt || envelope.expiresAt - envelope.issuedAt > LIFETIME_MS
-            || envelope.expiresAt > policyExpiry || envelope.expiresAt > Date.parse(envelope.collectionExpiresAt)) throw new GoogleRequestLedgerError();
+            || envelope.expiresAt > googleProcessingClaimDeadline(envelope)) throw new GoogleRequestLedgerError();
           return at;
         };
         await locked(async tx => {

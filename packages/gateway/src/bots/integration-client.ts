@@ -9,7 +9,8 @@
  * codes, never upstream text.
  */
 import { Hono } from "hono";
-import { GOOGLE_PROCESSING_HEADER, signGoogleProcessingEnvelope, type GoogleProcessingClaim } from "../google-data/runtime/envelope.js";
+import { GOOGLE_PROCESSING_HEADER, signGoogleProcessingEnvelope, type GmailAppCollectionClaim, type GoogleProcessingClaim } from "../google-data/runtime/envelope.js";
+import { GmailConnectionMethodSchema, type GmailConnectionMethod } from "@matrix-os/contracts/integration-marketplace";
 import { z } from "zod/v4";
 import { delegatedIntegrationHeaders } from "../integrations/delegated-identity.js";
 import { REFRESH_LIMITS } from "../integrations/refresh/contracts.js";
@@ -44,6 +45,7 @@ export interface BotIntegrationConnection {
   service: string;
   label: string;
   email?: string | null;
+  connectionMethod?: GmailConnectionMethod;
 }
 
 /** Sends one request for the owner and returns the upstream response. */
@@ -53,7 +55,7 @@ export type BotIntegrationTransport = (ownerId: string, request: {
   body?: Record<string, unknown>;
   readScope?: boolean;
   /** Trusted server value; never serialized into the body or accepted from tool JSON. */
-  processingClaim?: GoogleProcessingClaim;
+  processingClaim?: GoogleProcessingClaim | GmailAppCollectionClaim;
   ownerConsentProof?: string;
   signal: AbortSignal;
 }) => Promise<Response>;
@@ -63,6 +65,7 @@ const InventorySchema = z.array(z.object({
   service: z.string().regex(/^[a-z][a-z0-9_]{1,63}$/),
   account_label: z.string().min(1).max(120),
   account_email: z.string().max(254).nullable().optional(),
+  connection_method: GmailConnectionMethodSchema.optional(),
   status: z.string().max(32),
 }).passthrough()).max(MAX_CONNECTIONS);
 
@@ -167,8 +170,9 @@ export function createBotIntegrationClient(transport: BotIntegrationTransport) {
     }
   }
 
-  type CallInput = { service: string; action: string; label: string; connectionId?: string; params: Record<string, unknown>; read: boolean; processingClaim?: GoogleProcessingClaim };
-  async function call(ownerId: string, input: CallInput, maxBytes: number, signal?: AbortSignal) {
+  type CallInput = { service: string; action: string; label: string; connectionId?: string; params: Record<string, unknown>; read: boolean };
+  type BotCallInput = CallInput & { processingClaim?: GoogleProcessingClaim };
+  async function call(ownerId: string, input: CallInput & { processingClaim?: GoogleProcessingClaim | GmailAppCollectionClaim }, maxBytes: number, signal?: AbortSignal) {
     return send(ownerId, {
       method: "POST",
       path: input.read ? "/read-call" : "/call",
@@ -189,7 +193,8 @@ export function createBotIntegrationClient(transport: BotIntegrationTransport) {
         const rows = InventorySchema.safeParse(await readJson(response, MAX_LIST_BYTES, bounded));
         if (!rows.success) throw new BotIntegrationError("unavailable");
         return rows.data.filter((row) => row.status === "active")
-          .map((row) => ({ connectionId: row.id, service: row.service, label: row.account_label, email: row.account_email ?? null }));
+          .map((row) => ({ connectionId: row.id, service: row.service, label: row.account_label, email: row.account_email ?? null,
+            ...(row.connection_method ? { connectionMethod: row.connection_method } : {}) }));
       }, signal);
     },
     /** Owner-authenticated catalog, narrowed by the current server projection. */
@@ -218,17 +223,17 @@ export function createBotIntegrationClient(transport: BotIntegrationTransport) {
       }, signal);
     },
     /** Trusted manual-import seam: fixed bounded allowance and read-only routing. */
-    async callImportRead(ownerId: string, input: Omit<CallInput, "read">, signal?: AbortSignal) {
+    async callImportRead(ownerId: string, input: Omit<BotCallInput, "read">, signal?: AbortSignal) {
       return call(ownerId, { ...input, read: true }, MAX_IMPORT_CALL_BYTES, signal);
     },
     /** Runs one action on the account with `label`. Reads use the read-only route, which never syncs. */
-    async call(ownerId: string, input: CallInput, signal?: AbortSignal) {
+    async call(ownerId: string, input: BotCallInput, signal?: AbortSignal) {
       const maxBytes = input.read && input.service === "gmail" && input.action === "get_attachment"
         ? MAX_GMAIL_ATTACHMENT_CALL_BYTES : MAX_CALL_BYTES;
       return call(ownerId, input, maxBytes, signal);
     },
     /** Trusted app seam: action-specific read budgets do not expand ordinary bot calls. */
-    async callAppAction(ownerId: string, input: CallInput, signal?: AbortSignal) {
+    async callAppAction(ownerId: string, input: CallInput & { processingClaim?: GmailAppCollectionClaim }, signal?: AbortSignal) {
       const maxBytes = input.read ? appIntegrationReplyBytes(input.service, input.action) : MAX_CALL_BYTES;
       return call(ownerId, input, maxBytes, signal);
     },

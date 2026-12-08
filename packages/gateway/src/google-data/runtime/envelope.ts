@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { AppIdentitySchema } from '@matrix-os/contracts';
 import { z } from 'zod/v4';
 
 export const GOOGLE_PROCESSING_HEADER = 'x-matrix-google-processing';
@@ -13,14 +14,19 @@ const Claim = z.strictObject({
   googleAccountId: Reference, purposeId: Reference, routeDigest: z.string().regex(/^[a-f0-9]{64}$/),
   policyExpiresAt: z.iso.datetime(), collectionExpiresAt: z.iso.datetime(),
 });
-const Envelope = Claim.extend({ version: z.literal(1), requestId: z.uuid(),
+// App requests attest the host-authorized app and account. The platform resolves
+// consent for that purpose itself, without a chat run or a gateway policy claim.
+const AppClaim = z.strictObject({ ownerId: Reference, googleAccountId: z.uuid(), appId: AppIdentitySchema });
+const requestFields = { version: z.literal(1), requestId: z.uuid(),
   method: z.literal('POST'), path: z.enum(['/call', '/read-call']), bodyDigest: z.string().regex(/^[a-f0-9]{64}$/),
   issuedAt: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER), expiresAt: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-});
+};
+const CollectionClaim = z.union([Claim, AppClaim]);
 // Structural validation only; callers must separately verify the machine signature.
-export const GoogleProcessingEnvelopeSchema = Envelope;
+export const GoogleProcessingEnvelopeSchema = z.union([Claim.extend(requestFields), AppClaim.extend(requestFields)]);
 export type GoogleProcessingClaim = z.infer<typeof Claim>;
-export type GoogleProcessingEnvelope = z.infer<typeof Envelope>;
+export type GmailAppCollectionClaim = z.infer<typeof AppClaim>;
+export type GoogleProcessingEnvelope = z.infer<typeof GoogleProcessingEnvelopeSchema>;
 type RequestBinding = { method: string; path: string; body: string; machineToken: string; now?: number };
 export class GoogleProcessingEnvelopeError extends Error {
   constructor() { super('Google data request unavailable'); this.name = 'GoogleProcessingEnvelopeError'; }
@@ -29,16 +35,19 @@ function digest(body: string) { return createHash('sha256').update(body).digest(
 function signature(encoded: string, key: string) { return createHmac('sha256', key).update(`matrix-google-processing:v1:${encoded}`).digest(); }
 function validKey(key: string) { return key.length >= 16 && key.length <= 4096; }
 function validTime(at: number) { return Number.isSafeInteger(at) && at >= 0; }
+export function googleProcessingClaimDeadline(claim: z.infer<typeof CollectionClaim>): number {
+  return 'appId' in claim ? Infinity : Math.min(Date.parse(claim.policyExpiresAt), Date.parse(claim.collectionExpiresAt));
+}
 
 /** Trusted server composition only. A signature authenticates the machine's
  * claim, not provider eligibility. Receiver must revalidate the durable policy
  * and consume requestId once before dispatch. Never return this to a model. */
-export function signGoogleProcessingEnvelope(input: GoogleProcessingClaim, request: RequestBinding): string {
+export function signGoogleProcessingEnvelope(input: z.infer<typeof CollectionClaim>, request: RequestBinding): string {
   const now = request.now ?? Date.now();
-  const parsed = Claim.safeParse(input);
+  const parsed = CollectionClaim.safeParse(input);
   if (!parsed.success || !validKey(request.machineToken) || !validTime(now) || Buffer.byteLength(request.body) > 65536) throw new GoogleProcessingEnvelopeError();
-  const expiresAt = Math.min(now + LIFETIME_MS, Date.parse(parsed.data.policyExpiresAt), Date.parse(parsed.data.collectionExpiresAt));
-  const envelope = Envelope.safeParse({ ...parsed.data, version: 1, requestId: randomUUID(),
+  const expiresAt = Math.min(now + LIFETIME_MS, googleProcessingClaimDeadline(parsed.data));
+  const envelope = GoogleProcessingEnvelopeSchema.safeParse({ ...parsed.data, version: 1, requestId: randomUUID(),
     method: request.method, path: request.path, bodyDigest: digest(request.body), issuedAt: now, expiresAt });
   if (!envelope.success || expiresAt <= now) throw new GoogleProcessingEnvelopeError();
   const encoded = Buffer.from(JSON.stringify(envelope.data)).toString('base64url');
@@ -66,12 +75,12 @@ export function verifyGoogleProcessingEnvelope(token: string, request: RequestBi
     if (error instanceof SyntaxError || error instanceof TypeError || error instanceof GoogleProcessingEnvelopeError) throw new GoogleProcessingEnvelopeError();
     throw error;
   }
-  const parsed = Envelope.safeParse(body);
+  const parsed = GoogleProcessingEnvelopeSchema.safeParse(body);
   if (!parsed.success) throw new GoogleProcessingEnvelopeError();
   const value = parsed.data;
   if (value.ownerId !== request.ownerId || value.method !== request.method || value.path !== request.path
     || value.bodyDigest !== digest(request.body) || value.issuedAt > now + 5000 || value.expiresAt <= now
     || value.expiresAt <= value.issuedAt || value.expiresAt - value.issuedAt > LIFETIME_MS
-    || value.expiresAt > Date.parse(value.policyExpiresAt) || value.expiresAt > Date.parse(value.collectionExpiresAt)) throw new GoogleProcessingEnvelopeError();
+    || value.expiresAt > googleProcessingClaimDeadline(value)) throw new GoogleProcessingEnvelopeError();
   return value;
 }

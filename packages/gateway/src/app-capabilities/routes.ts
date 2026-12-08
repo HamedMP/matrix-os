@@ -2,6 +2,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { AppCapabilityRequestSchema, MAX_APP_CAPABILITY_BYTES } from "@matrix-os/contracts";
 import { BotIntegrationError, type BotIntegrationClient } from "../bots/integration-client.js";
+import { gmailAppActionAllowed } from "../google-data/runtime/app-collection.js";
 import { validateActionParams } from "../integrations/parameter-validation.js";
 import { appCapabilityActionAllowed, appCapabilityIntegrationsAvailable, appCapabilityServiceAllowed, readAppCapabilityAccess } from "./policy.js";
 
@@ -83,10 +84,16 @@ export function createAppCapabilityRoutes(options: Options): Hono {
         // Authorization may change during discovery or an account lookup.
         const current = await readAppCapabilityAccess(options.homePath, app);
         if (!appCapabilityActionAllowed(current, input.service, input.action)) return context.json(failures.denied, 403);
+        const account = accounts[0]!;
+        const nativeGmail = input.service === "gmail" && account.connectionMethod === "matrix";
+        if (nativeGmail && ((current?.kind !== "trusted-default" && !current?.firstParty) || !gmailAppActionAllowed(input.action))) {
+          return context.json(failures.denied, 403);
+        }
         signal.throwIfAborted();
         const result = await client.callAppAction(owner, {
-          service: input.service, action: input.action, label: accounts[0].label,
-          connectionId: accounts[0].connectionId, params, read: action.risk === "read",
+          service: input.service, action: input.action, label: account.label,
+          connectionId: account.connectionId, params, read: action.risk === "read",
+          ...(nativeGmail ? { processingClaim: { ownerId: owner, googleAccountId: account.connectionId, appId: app } } : {}),
         }, signal);
         return context.json({ ...result, service: input.service, action: input.action });
       }

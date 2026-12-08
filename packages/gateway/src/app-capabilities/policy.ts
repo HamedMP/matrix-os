@@ -14,7 +14,7 @@ export const AppCapabilityPolicySchema = z.strictObject({
 });
 export type AppCapabilityGrant = z.infer<typeof AppCapabilityPolicySchema>["apps"][string];
 export type AppCapabilityAccess =
-  | { kind: "policy"; grant: AppCapabilityGrant }
+  | { kind: "policy"; grant: AppCapabilityGrant; firstParty?: true }
   | { kind: "trusted-default" };
 
 async function readAppCapabilityPolicy(homePath: string): Promise<z.infer<typeof AppCapabilityPolicySchema> | null> {
@@ -102,8 +102,9 @@ export async function readAppCapabilityAccess(homePath: string, app: string): Pr
   }
   const aliases = [...new Set([resolved.relativePath, resolved.manifest.slug])];
   const grants = aliases.flatMap(alias => policy?.apps[alias] ? [policy.apps[alias]] : []);
-  if (grants.length > 0) return { kind: "policy", grant: intersectGrants(grants) };
-  if (!isTrustedFirstParty(resolved)) return null;
+  const firstParty = isTrustedFirstParty(resolved);
+  if (grants.length > 0) return { kind: "policy", grant: intersectGrants(grants), ...(firstParty ? { firstParty } : {}) };
+  if (!firstParty) return null;
   return { kind: "trusted-default" };
 }
 
