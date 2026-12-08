@@ -44,3 +44,22 @@ it("does not write back stale settings when the selection changed during the app
   await act(async () => { settle(); await Promise.resolve(); await Promise.resolve(); });
   expect(changes).toEqual([]);
 });
+
+// Fault (Greptile #4155): an approval that settled after the owner opened another chat with the same model switched
+// that other chat's composer to Act.
+it("does not switch another chat to Act when the approval settles after a chat switch", async () => {
+  const changes: string[] = [];
+  let settle!: () => void;
+  const catalog = { instances: [{ id: "inst", supports: { interactionModes: ["default", "review"] } }] } as never;
+  const selection = { instanceId: "inst", model: "m", interactionMode: "review", permissionMode: "supervised" } as never;
+  function Host({ chatId }: { chatId: string }) {
+    return <>{useDesktopPlanMode({ catalog, selection, chatId, canApprove: true, draftEmpty: true,
+      onSelectionChange: (next) => { changes.push(next.interactionMode); },
+      onSubmit: () => new Promise<void>((resolve) => { settle = resolve; }) })}</>;
+  }
+  const view = render(<Host chatId="chat_a" />);
+  fireEvent.click(screen.getByRole("button", { name: /Approve plan/ }));
+  view.rerender(<Host chatId="chat_b" />);
+  await act(async () => { settle(); await Promise.resolve(); await Promise.resolve(); });
+  expect(changes).toEqual([]);
+});
