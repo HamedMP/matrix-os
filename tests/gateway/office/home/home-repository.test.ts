@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Kysely, sql } from "kysely";
 import { createTestPGlite } from "../../../helpers/pglite-test-helper.js";
 import { bootstrapOfficeHomeDatabase, type OfficeHomeDatabase } from "../../../../packages/gateway/src/office/home/database.js";
-import { OfficeHomeRepository } from "../../../../packages/gateway/src/office/home/repository.js";
+import { OFFICE_HOME_MAX_REMOVED, OFFICE_HOME_REMOVED_TTL_MS, OfficeHomeRepository } from "../../../../packages/gateway/src/office/home/repository.js";
 import { OfficeHomeError } from "../../../../packages/gateway/src/office/home/errors.js";
 import { OFFICE_HOME_MAX_PINNED } from "../../../../packages/contracts/src/office-home";
 
@@ -187,7 +187,8 @@ describe("OfficeHomeRepository", () => {
     let spent = false;
     const logged = new Kysely<OfficeHomeDatabase>({ dialect: (await createTestPGlite()).dialect, log: (event) => {
       statements.push(event.query.sql);
-      if (event.query.sql.startsWith("update")) spent = true;
+      // The row's own UPDATE, not the retention sweep that runs beside it.
+      if (event.query.sql.startsWith("update") && event.query.sql.includes(`"revision" =`)) spent = true;
     } });
     try {
       await bootstrapOfficeHomeDatabase(logged);
@@ -291,6 +292,9 @@ describe("OfficeHomeRepository", () => {
     tick += 60;
     expect((await repo.pin(OWNER, "docs", other.id, true, Number(other.revision))).pinnedAt).not.toBeNull();
     expect(await repo.countPinned(OWNER, "docs")).toBe(OFFICE_HOME_MAX_PINNED);
+    // The removal itself is kept longer than its Undo; restored that late it comes back without the pin it gave up.
+    expect((await repo.restore(OWNER, "docs", pinned.id, revision + 2)).pinnedAt).toBeNull();
+    expect(await repo.countPinned(OWNER, "docs")).toBe(OFFICE_HOME_MAX_PINNED);
   });
 
   // Fault: a growth path trusts that something is evictable; with every live row pinned the list grows past 500.
@@ -327,12 +331,55 @@ describe("OfficeHomeRepository", () => {
   });
 
   // Fault: removed rows are kept forever.
-  it("deletes a removed row older than 30 s on the next touch", async () => {
+  it("deletes a removed row past its retention on the next touch", async () => {
     const row = await touch("docs/a.docx");
     await repo.remove(OWNER, "docs", row.id, row.revision);
-    await repo.touch({ ownerId: OWNER, app: "docs", path: "docs/b.docx", source: "matrix_home", edited: false, at: new Date(Date.UTC(2026, 11, 8, 0, 5)) });
+    await repo.touch({ ownerId: OWNER, app: "docs", path: "docs/b.docx", source: "matrix_home", edited: false, at: new Date(Date.UTC(2026, 11, 8, 0, 20)) });
     const ids = (await db.selectFrom("office_home_items").select("id").execute()).map((r) => r.id);
     expect(ids).not.toContain(row.id);
+  });
+
+  // Fault (Codex r9 P1 3): the tombstone was purged after 30 s, so a save report held longer than that
+  // (Sheets coalesces for about a minute) created a fresh row and the removed file came back.
+  it("refuses a save report written before the removal for as long as one can arrive, purge included", async () => {
+    const row = await touch("docs/a.docx");
+    const savedAt = clock();
+    const revision = await repo.remove(OWNER, "docs", row.id, row.revision);
+    // A minute later another file is opened: the removal is still on record.
+    tick += 60;
+    await touch("docs/b.docx");
+    await expect(touch("docs/a.docx", { intent: "save", editedAt: savedAt })).rejects.toMatchObject({ code: "not_found" });
+    expect((await repo.restore(OWNER, "docs", row.id, revision)).id).toBe(row.id);
+    await repo.remove(OWNER, "docs", row.id, revision + 1);
+    // Past the retention the tombstone is purged, and a report that old no longer creates a row.
+    tick += OFFICE_HOME_REMOVED_TTL_MS / 1000 + 60;
+    await touch("docs/c.docx");
+    expect((await db.selectFrom("office_home_items").select("id").where("id", "=", row.id).execute())).toEqual([]);
+    await expect(touch("docs/a.docx", { intent: "save", editedAt: savedAt })).rejects.toMatchObject({ code: "not_found" });
+    await expect(touch("docs/a.docx", { edited: true, editedAt: savedAt })).rejects.toMatchObject({ code: "not_found" });
+    expect((await livePaths()).sort()).toEqual(["docs/b.docx", "docs/c.docx"]);
+    // The same old report still updates a file that is on the home, and a current save still adds one.
+    expect((await touch("docs/b.docx", { intent: "save", editedAt: savedAt })).lastEditedAt).toBe(savedAt.toISOString());
+    expect((await touch("docs/new.docx", { intent: "save", editedAt: clock() })).path).toBe("docs/new.docx");
+    expect((await touch("docs/a.docx")).id).not.toBe(row.id);
+  });
+
+  // Fault (Codex r9 P1 3): with a long retention, opening and removing files in a loop grows the table without bound.
+  it("keeps at most OFFICE_HOME_MAX_REMOVED removed rows per owner and app, dropping the oldest removal", async () => {
+    await seed(OFFICE_HOME_MAX_REMOVED, "t");
+    await sql`UPDATE office_home_items SET removed_at = last_opened_at + interval '340 days 23 hours 50 minutes'`.execute(db);
+    const oldest = await db.selectFrom("office_home_items").select("id").orderBy("removed_at", "asc").limit(1).executeTakeFirstOrThrow();
+    const other = await repo.touch({ ownerId: OWNER, app: "sheets", path: "sheets/kept.xlsx", source: "matrix_home", edited: false, at: clock() });
+    await repo.remove(OWNER, "sheets", other.id, other.revision);
+    const row = await touch("docs/a.docx");
+    await repo.remove(OWNER, "docs", row.id, row.revision);
+    const removed = await db.selectFrom("office_home_items").select(["id", "app"]).where("removed_at", "is not", null).execute();
+    expect(removed.filter((r) => r.app === "docs")).toHaveLength(OFFICE_HOME_MAX_REMOVED);
+    expect(removed.map((r) => r.id)).toContain(row.id);
+    expect(removed.map((r) => r.id)).toContain(other.id);
+    expect(removed.map((r) => r.id)).not.toContain(oldest.id);
+    // Removed rows are not live rows: the list has room for 500 files again.
+    expect(await liveCount()).toBe(0);
   });
 
   // Fault: unbounded growth, or eviction of pinned rows.

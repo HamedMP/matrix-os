@@ -12,8 +12,10 @@
  * - at most `OFFICE_HOME_MAX_PINNED` pinned rows. Pinned rows are never
  *   evicted, so a pin past the cap is refused (`limit`) under the same lock.
  *   That leaves rows to evict, so opening a file never fails for room;
- * - removed rows are outside both the count and the eviction while they wait
- *   for their Undo, and are deleted once past their retention.
+ * - removed rows are outside both the count and the eviction. They are kept
+ *   as the record of the removal for `OFFICE_HOME_REMOVED_TTL_MS`, at most
+ *   `OFFICE_HOME_MAX_REMOVED` of them, and hold their pin only for the Undo
+ *   window (`OFFICE_HOME_UNDO_TTL_MS`).
  */
 import { randomUUID } from "node:crypto";
 import { posix } from "node:path";
@@ -28,8 +30,17 @@ import type { OfficeHomeKeyset } from "./cursor.js";
 
 type Row = Selectable<OfficeHomeDatabase["office_home_items"]>;
 
-/** A removed row is kept this long for its undo, then deleted by the next touch. */
-export const OFFICE_HOME_REMOVED_TTL_MS = 30_000;
+/** A removed row keeps its pin (and its place under the pin cap) this long, for its Undo. */
+export const OFFICE_HOME_UNDO_TTL_MS = 30_000;
+/**
+ * A removed row is kept this long as the record of its removal, then deleted
+ * by the next write. It is also the reporting window of a dated edit: a save
+ * report older than this never creates a row, so a report written before a
+ * removal is refused by the tombstone while it exists and by its age after.
+ */
+export const OFFICE_HOME_REMOVED_TTL_MS = 15 * 60_000;
+/** Removed rows kept per (owner, app); the oldest removals beyond it are deleted. */
+export const OFFICE_HOME_MAX_REMOVED = 500;
 
 /** Database-side bounds of every write: the wait for a lock, and each statement. */
 export const OFFICE_HOME_LOCK_TIMEOUT_MS = 2_000;
@@ -185,8 +196,17 @@ export class OfficeHomeRepository {
     const afterRemoval = by && input.editedAt
       ? sql<boolean>`(office_home_items.removed_at IS NULL OR office_home_items.removed_at < ${editedAt})`
       : sql<boolean>`true`;
+    // A dated report older than the removal retention may describe a write from before a removal
+    // whose tombstone is already purged: it updates a row that is there and never creates one.
+    const tooOldToCreate = Boolean(by && input.editedAt) && editedAt.getTime() < at.getTime() - OFFICE_HOME_REMOVED_TTL_MS;
     return this.write(budget, async (trx) => {
+      // The lock keeps the row checked here in place until the upsert: every insert and delete holds it.
       await lockOwnerApp(trx, input.ownerId, input.app);
+      if (tooOldToCreate) {
+        const known = await trx.selectFrom("office_home_items").select("id")
+          .where("owner_id", "=", input.ownerId).where("app", "=", input.app).where("path", "=", input.path).executeTakeFirst();
+        if (!known) throw new OfficeHomeError("not_found");
+      }
       const row = await trx.insertInto("office_home_items").values({
         owner_id: input.ownerId, id: randomUUID(), app: input.app, path: input.path, name,
         source: input.source, source_label: OFFICE_SOURCE_LABELS[input.source],
@@ -237,8 +257,8 @@ export class OfficeHomeRepository {
    * UPDATE). A pin holds the owner/app lock and is refused with `limit` when
    * it would leave more than {@link OFFICE_HOME_MAX_PINNED} pinned rows.
    * Removed rows that keep their pin for an Undo count too, so the Undo never
-   * brings back one pin too many; removals past their retention are deleted
-   * first, so they hold a pin no longer than that. A missing or stale row
+   * brings back one pin too many; removals past their Undo window give up
+   * their pin first, so they hold one no longer than that. A missing or stale row
    * keeps its own answer (`not_found`, `conflict`) at the cap.
    */
   async pin(ownerId: string, app: OfficeApp, id: string, pinned: boolean, baseRevision: number, budget?: OfficeHomeBudget): Promise<OfficeHomeRecord> {
@@ -264,14 +284,25 @@ export class OfficeHomeRepository {
     });
   }
 
-  /** Removes one live row from Recent, only at `baseRevision`. A repeated remove never refreshes the tombstone. */
+  /**
+   * Removes one live row from Recent, only at `baseRevision`; the removed row
+   * is at exactly `baseRevision + 1`, which is what its Undo sends. A repeated
+   * remove never refreshes the tombstone. Under the owner/app lock, so the
+   * removals it deletes (past retention, or beyond `OFFICE_HOME_MAX_REMOVED`)
+   * cannot vanish between a touch's check and its write.
+   */
   async remove(ownerId: string, app: OfficeApp, id: string, baseRevision: number, budget?: OfficeHomeBudget): Promise<number> {
     const at = this.clock();
-    const row = await this.write(budget, (trx) => trx.updateTable("office_home_items")
-      .set({ removed_at: at, revision: sql`revision + 1`, updated_at: at })
-      .where("owner_id", "=", ownerId).where("app", "=", app).where("id", "=", id)
-      .where("revision", "=", baseRevision).where("removed_at", "is", null)
-      .returning("revision").executeTakeFirst());
+    const row = await this.write(budget, async (trx) => {
+      await lockOwnerApp(trx, ownerId, app);
+      const removed = await trx.updateTable("office_home_items")
+        .set({ removed_at: at, revision: sql`revision + 1`, updated_at: at })
+        .where("owner_id", "=", ownerId).where("app", "=", app).where("id", "=", id)
+        .where("revision", "=", baseRevision).where("removed_at", "is", null)
+        .returning("revision").executeTakeFirst();
+      if (removed) await purgeRemoved(trx, ownerId, app, at);
+      return removed;
+    });
     if (row) return Number(row.revision);
     throw new OfficeHomeError(await missOrConflict(this.db, ownerId, app, id));
   }
@@ -350,11 +381,26 @@ async function lockOwnerApp(trx: OfficeHomeTrx, ownerId: string, app: OfficeApp)
   await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`matrix-office-home:${ownerId}:${app}`}, 0))`.execute(trx);
 }
 
-/** Deletes removed rows past their retention: they outlive the Undo window by a margin, then go. */
+/**
+ * The retention of removed rows, run under the owner/app lock: deletes those
+ * past {@link OFFICE_HOME_REMOVED_TTL_MS} and the oldest beyond
+ * {@link OFFICE_HOME_MAX_REMOVED}, and frees the pin of those past their Undo
+ * window. The revision is not touched, so a late Undo still finds its row.
+ */
 async function purgeRemoved(trx: OfficeHomeTrx, ownerId: string, app: OfficeApp, at: Date): Promise<void> {
-  await trx.deleteFrom("office_home_items")
-    .where("owner_id", "=", ownerId).where("app", "=", app)
-    .where("removed_at", "<", new Date(at.getTime() - OFFICE_HOME_REMOVED_TTL_MS)).execute();
+  await sql`
+    DELETE FROM office_home_items
+    WHERE owner_id = ${ownerId} AND app = ${app} AND removed_at IS NOT NULL AND (
+      removed_at < ${new Date(at.getTime() - OFFICE_HOME_REMOVED_TTL_MS)}
+      OR id IN (
+        SELECT id FROM office_home_items WHERE owner_id = ${ownerId} AND app = ${app} AND removed_at IS NOT NULL
+        ORDER BY removed_at DESC, id DESC OFFSET ${OFFICE_HOME_MAX_REMOVED}
+      )
+    )
+  `.execute(trx);
+  await trx.updateTable("office_home_items").set({ pinned_at: null })
+    .where("owner_id", "=", ownerId).where("app", "=", app).where("pinned_at", "is not", null)
+    .where("removed_at", "<", new Date(at.getTime() - OFFICE_HOME_UNDO_TTL_MS)).execute();
 }
 
 /**
