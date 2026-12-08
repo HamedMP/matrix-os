@@ -77,7 +77,6 @@ export function SpeechModelSection({ preferences, edit, onDeviceReason }: Sectio
   </Section>;
 }
 
-const SILENCE = [{ value: "10000", label: "10 seconds" }, { value: "30000", label: "30 seconds" }, { value: "60000", label: "1 minute" }, { value: "120000", label: "2 minutes" }, { value: "never", label: "Never" }] as const;
 
 /** ST-6 (24.5 Privacy). */
 export function PrivacySection({ preferences, edit, keepLocalReason }: SectionProps & { keepLocalReason: string | null }) {
@@ -95,4 +94,3 @@ export function PrivacySection({ preferences, edit, keepLocalReason }: SectionPr
   </Section>;
 }
 
-export function silenceOptions() { return SILENCE; }

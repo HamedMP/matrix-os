@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Mic } from "lucide-react";
 import type { VoicePreferences, VoicePreferencesPatch } from "@matrix-os/contracts/voice-preferences";
 import { Choice, Row, Section } from "./controls.js";
-import { silenceOptions } from "./sections.js";
+import { SILENCE_OPTIONS } from "./silence-options.js";
 
 const TEST_MS = 3_000;
 const SYSTEM_DEFAULT = "default";
@@ -113,7 +113,7 @@ export function MicrophoneSection({ preferences, edit }: { preferences: VoicePre
     </Row>
     <Row title="Stop after silence" detail="Ends dictation when you stop talking.">
       <Choice label="Stop after silence" value={silence === null ? "never" : String(silence) as "10000"}
-        onChange={(value) => edit({ microphone: { stopAfterSilenceMs: value === "never" ? null : (Number(value) as 10_000) } })} options={silenceOptions()} />
+        onChange={(value) => edit({ microphone: { stopAfterSilenceMs: value === "never" ? null : (Number(value) as 10_000) } })} options={SILENCE_OPTIONS} />
     </Row>
   </Section>;
 }
