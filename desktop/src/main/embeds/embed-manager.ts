@@ -40,6 +40,7 @@ export type EmbedManagerOptions = {
     allowedOrigins: string[];
     resolveNavigation?: (url: string) => RuntimeBrowserNavigationDecision;
     allowPublicNavigation?: boolean;
+    routedNavigation?: boolean;
     sharedAppTarget?: CollaborativeAppDirectoryItem;
     ownerAppParticipant?: import("@matrix-os/contracts").CollaborativeAppParticipant | null;
     onState: (state: "loading" | "ready" | "failed") => void;
@@ -121,6 +122,7 @@ export class EmbedManager {
       allowedOrigins?: string[];
       resolveNavigation?: (url: string) => RuntimeBrowserNavigationDecision;
       allowPublicNavigation?: boolean;
+      routedNavigation?: boolean;
       sharedAppTarget?: CollaborativeAppDirectoryItem;
       ownerAppParticipant?: import("@matrix-os/contracts").CollaborativeAppParticipant | null;
       retainOnFailure?: boolean;
@@ -171,6 +173,7 @@ export class EmbedManager {
       allowedOrigins,
       resolveNavigation: options?.resolveNavigation,
       allowPublicNavigation: options?.allowPublicNavigation,
+      routedNavigation: options?.routedNavigation,
       sharedAppTarget: options?.sharedAppTarget,
       ownerAppParticipant: options?.ownerAppParticipant,
       onState: emitState,
