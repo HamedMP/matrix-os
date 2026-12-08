@@ -60,8 +60,8 @@ const styles = {
     background: "none", border: "none", padding: 0, font: "inherit", fontWeight: 500, color: "var(--matrix-fg)",
     cursor: "pointer", textDecoration: "underline", textUnderlineOffset: 2,
   },
-  skeleton: { display: "inline-block", width: 140, height: 16, borderRadius: 4, background: "var(--matrix-muted, #eee)" },
-  error: { margin: 0, fontSize: "0.8125rem", color: "var(--matrix-destructive, #b42318)" },
+  skeleton: { display: "inline-block", width: 140, height: 16, borderRadius: 4, background: "var(--matrix-muted)" },
+  error: { margin: 0, fontSize: "0.8125rem", color: "var(--matrix-destructive)" },
 } satisfies Record<string, CSSProperties>;
 
 function useOnline(): boolean {
@@ -164,6 +164,8 @@ export function WaitlistCard({ client, region, onStartOwnMachines, onUpgradeStar
         claim={{ region: hold.region.id }}
         onClaimed={(result) => onClaimed?.(result)}
         onJoinAgain={() => { void state.join(useCase); }}
+        joiningAgain={state.pending}
+        joinAgainError={state.joinError ? joinErrorMessage(state.joinError) : null}
       />
     );
   }
@@ -292,9 +294,11 @@ function JoinForm({ titleId, view, showSkeleton, pending, joinError, onJoin }: {
   );
 }
 
+function joinErrorMessage(code: string): string {
+  if (code === "email_unverified") return "Verify your email address, then join.";
+  return code === "waitlist_full" ? "Waitlist full, check back soon." : "We couldn't add you. Try again.";
+}
+
 function JoinErrorLine({ code }: { code: string }) {
-  const message = code === "email_unverified"
-    ? "Verify your email address, then join."
-    : code === "waitlist_full" ? "Waitlist full, check back soon." : "We couldn't add you. Try again.";
-  return <p role="alert" style={styles.error}>{message}</p>;
+  return <p role="alert" style={styles.error}>{joinErrorMessage(code)}</p>;
 }

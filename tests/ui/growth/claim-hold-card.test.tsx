@@ -81,6 +81,14 @@ describe("ClaimHoldCard edge cases", () => {
     expect(screen.queryByText("This invite has expired")).not.toBeInTheDocument();
   });
 
+  it("shows a failed Join again and disables it while joining", () => {
+    const { rerender } = render(<ClaimHoldCard client={client()} hold={{ ...HOLD, state: "expired" }} claim={{ region: "eu-de" }} onClaimed={vi.fn()} onJoinAgain={vi.fn()} joiningAgain now={() => NOW} />);
+    expect(screen.getByRole("button", { name: "Joining…" })).toBeDisabled();
+    rerender(<ClaimHoldCard client={client()} hold={{ ...HOLD, state: "expired" }} claim={{ region: "eu-de" }} onClaimed={vi.fn()} onJoinAgain={vi.fn()} joinAgainError="Waitlist full, check back soon." now={() => NOW} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Waitlist full, check back soon.");
+    expect(screen.getByRole("button", { name: "Join again" })).toBeEnabled();
+  });
+
   it("hands over after a claim under StrictMode", async () => {
     const onClaimed = vi.fn();
     render(<React.StrictMode><ClaimHoldCard client={client()} hold={HOLD} claim={{ region: "eu-de" }} onClaimed={onClaimed} now={() => NOW} /></React.StrictMode>);
