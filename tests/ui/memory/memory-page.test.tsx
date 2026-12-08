@@ -27,7 +27,10 @@ it("shows the empty state, never an 'up to date' success, when nothing is rememb
   render(<MemoryPage client={client()} />);
   expect(await screen.findByTestId("memory-empty")).toBeTruthy();
   expect(screen.getByText("Matrix hasn't learned anything yet")).toBeTruthy();
-  expect(screen.getByRole("heading").textContent).toBe("What Matrix remembers about you · 0");
+  // Figma L12.1 (3187:142047): "Memory" with the count line beside it, search and Pause in the header.
+  expect(screen.getByRole("heading").textContent).toBe("Memory");
+  expect(screen.getByTestId("memory-subtitle").textContent).toBe("What Matrix remembers about you · 0");
+  expect(screen.getByRole("banner").contains(screen.getByLabelText("Search memories"))).toBe(true);
   expect(screen.queryByText(/up to date/i)).toBeNull();
   expect(screen.queryByRole("tab", { name: /Rabbits/ })).toBeNull();
 });
@@ -37,7 +40,7 @@ it("lists memories with counts, source line and scope chip, and filters by tab",
   await memory.remember(h.owner(), { content: "Deploys with fly", kind: "fact", scope: "project", scopeRef: "matrix-os", source, state: "active" });
   render(<MemoryPage client={client()} />);
   expect(await screen.findByText("Prefers short answers")).toBeTruthy();
-  expect(screen.getByRole("heading").textContent).toBe("What Matrix remembers about you · 2");
+  expect(screen.getByTestId("memory-subtitle").textContent).toBe("What Matrix remembers about you · 2");
   expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["All 2", "Pinned 0", "About you 1", "Work 1"]);
   expect(screen.getAllByText(/Learned in “Plan my week”/)).toHaveLength(2);
   expect(screen.getByText("Project · matrix-os")).toBeTruthy();
@@ -71,6 +74,11 @@ it("forgets through the confirm with suppression, then Undo restores it", async 
   fireEvent.click(screen.getByLabelText("Forget"));
   expect(await screen.findByText("Forget “Has a dog named Rex”?")).toBeTruthy();
   await waitFor(() => expect(screen.getByTestId("forget-used-by").textContent).toBe("Not used anywhere yet."));
+  // Figma L12.4 (3187:144639) copy.
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByText("May be re-learned if mentioned.")).toBeTruthy();
+  expect(dialog.getByText("Adds a rule to keep forgotten.")).toBeTruthy();
+  expect(dialog.getByText("Brain notes stay untouched.")).toBeTruthy();
   fireEvent.click(screen.getByLabelText(/Forget and don't learn it again/));
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Forget" }));
   await waitFor(() => expect(screen.queryByText("Has a dog named Rex")).toBeNull());
