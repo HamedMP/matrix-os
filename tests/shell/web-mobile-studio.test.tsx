@@ -7,7 +7,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../shell/src/components/terminal/TerminalApp.js", () => ({
-  TerminalApp: ({ initialSessionId, persistence }: { initialSessionId?: string; persistence?: string }) => <div data-testid="terminal-app" data-persistence={persistence}>{initialSessionId}</div>,
+  TerminalApp: ({ initialSessionId, persistence, layoutId }: { initialSessionId?: string; persistence?: string; layoutId?: string }) => (
+    <div data-testid="terminal-app" data-persistence={persistence ?? "durable"} data-layout-id={layoutId}>{initialSessionId}</div>
+  ),
 }));
 vi.mock("../../shell/src/components/mobile/MobileShell.js", () => ({ MobileShell: () => <div data-testid="classic-mobile-shell" /> }));
 let mockFlag: boolean | null = true;
@@ -106,8 +108,10 @@ describe("Web Mobile Studio (spec 2794 A6)", () => {
     expect(await screen.findByText("This computer only")).toBeInTheDocument();
     fireEvent.click(await screen.findByText("fix-ci · claude"));
     expect(screen.getByTestId("terminal-app")).toHaveTextContent("tws_1:tt_1");
-    // The phone view never saves over the user's terminal layout (Greptile #4134).
-    expect(screen.getByTestId("terminal-app")).toHaveAttribute("data-persistence", "ephemeral");
+    // The phone view keeps its own layout (never the user's, Greptile #4134) and is durable:
+    // ephemeral terminals delete their tabs on close, which would end the session (Codex run 2 P0).
+    expect(screen.getByTestId("terminal-app").getAttribute("data-layout-id")).toMatch(/^term-layout_[0-9a-f]{32}$/);
+    expect(screen.getByTestId("terminal-app")).toHaveAttribute("data-persistence", "durable");
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(screen.queryByTestId("terminal-app")).toBeNull();
   });
