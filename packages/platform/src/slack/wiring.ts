@@ -10,6 +10,7 @@ import { loadMessagingPayloadKeys, SlackReplayStore } from "./replay.js";
 import { createMessagingFeatureGate } from "../messaging-rabbit/feature-gate.js";
 import type { ServerFeatureFlags } from "../feature-flags/server-flags.js";
 import type { SlackProgressDatabase } from "./progress-routes.js";
+import { createMessagingAnalytics } from "../messaging-rabbit/analytics.js";
 import { SlackSpendRepository, type SlackSpendDatabase } from "./spend.js";
 import type { SlackDecisionRelay } from "./interaction-routes.js";
 import { SlackAppIdSchema, type SlackApi, type SlackAppConfig, type SlackAuthorityDependencies } from "./types.js";
@@ -41,7 +42,8 @@ export async function createSlackApp(options: SlackAuthorityDependencies & {
   const replay = new SlackReplayStore(v2db, loadMessagingPayloadKeys(options.env ?? {}, options.config.tokenEncryptionKey), { now: options.now });
   const gate = createMessagingFeatureGate({ env: options.env ?? {}, flags: options.featureFlags });
   const spend = new SlackSpendRepository(options.db as unknown as Kysely<SlackSpendDatabase>, { now: options.now });
-  const routes = createSlackAppRoutes({ ...options, repository, api, messaging: { gate, routeSettings, replay, spend,
+  const analytics = createMessagingAnalytics(options.env ?? {});
+  const routes = createSlackAppRoutes({ ...options, repository, api, messaging: { gate, routeSettings, replay, spend, analytics,
     db: options.db as unknown as Kysely<SlackProgressDatabase>, ...(options.relayDecision ? { relayDecision: options.relayDecision } : {}) } });
   let closed = false;
   let sweeping: Promise<void> | undefined;
@@ -53,5 +55,5 @@ export async function createSlackApp(options: SlackAuthorityDependencies & {
   cleanup();
   const timer = options.startCleanup === false ? undefined : setInterval(cleanup, 60_000);
   timer?.unref();
-  return { routes, repository, api, async close() { closed = true; if (timer) clearInterval(timer); await routes.shutdownSlack(); await sweeping; } };
+  return { routes, repository, api, async close() { closed = true; if (timer) clearInterval(timer); await routes.shutdownSlack(); await sweeping; await analytics.shutdown(); } };
 }
