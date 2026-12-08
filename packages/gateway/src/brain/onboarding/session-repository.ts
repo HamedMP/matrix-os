@@ -8,7 +8,7 @@ import { z } from "zod/v4";
 import type { BrainDatabase } from "../database.js";
 import { BrainError } from "../errors.js";
 import type { BrainAnswerPort } from "../ask/service.js";
-import { extractNoted, nextQuestion } from "./noted-extractor.js";
+import { extractNoted, nextQuestion, NOTED_BY_LOCAL_RULES, type BrainNotedBy } from "./noted-extractor.js";
 
 const SESSION_TTL_MS = 14 * 24 * 60 * 60_000;
 const TRANSCRIPT_MAX = 40;
@@ -94,7 +94,8 @@ export class BrainOnboardingService {
       console.warn("[brain] onboarding route check failed:", error instanceof Error ? error.name : typeof error);
       return null;
     }) : null;
-    const notedBy = route?.available ? { kind: "model", label: route.label } : { kind: "local_rules", label: "On this computer" };
+    // Before the first turn this is the route a turn would use now; every turn then records what it really used.
+    const notedBy: BrainNotedBy = route?.available ? { kind: "model", label: route.label.slice(0, 120) } : NOTED_BY_LOCAL_RULES;
     const transcript = [{ role: "matrix", text: HELLO, at: this.now().toISOString() }];
     await sql`INSERT INTO brain_onboarding_sessions (owner_id, stage, noted_by, transcript, expires_at)
       VALUES (${ownerId}, 'hello', ${JSON.stringify(notedBy)}::jsonb, ${JSON.stringify(transcript)}::jsonb, ${new Date(this.now().getTime() + SESSION_TTL_MS)})
@@ -110,13 +111,14 @@ export class BrainOnboardingService {
    */
   private async write(
     ownerId: string, sessionId: string, baseRevision: number,
-    patch: { stage?: BrainOnboardingStage; noted?: BrainNotedChip[]; transcript?: unknown[]; status?: "completed" },
+    patch: { stage?: BrainOnboardingStage; noted?: BrainNotedChip[]; transcript?: unknown[]; status?: "completed"; notedBy?: BrainNotedBy },
     db: Kysely<BrainDatabase> = this.db, fromStage?: BrainOnboardingStage,
   ): Promise<BrainOnboardingState> {
     let update = db.updateTable("brain_onboarding_sessions")
       .set({
         ...(patch.stage ? { stage: patch.stage } : {}),
         ...(patch.noted ? { noted: JSON.stringify(patch.noted) } : {}),
+        ...(patch.notedBy ? { noted_by: JSON.stringify(patch.notedBy) } : {}),
         ...(patch.transcript ? { transcript: JSON.stringify(patch.transcript) } : {}),
         ...(patch.status ? { status: patch.status } : {}),
         revision: sql`revision + 1`,
@@ -160,13 +162,15 @@ export class BrainOnboardingService {
     if (!this.admitTurn(sessionId)) throw new BrainOnboardingConflict(state);
     const admittedAt = this.turns.get(sessionId);
     try {
-      // A model failure falls back to the local rules inside extractNoted, so chips never block the talk.
-      const chips = state.notedBy.kind === "model" ? await extractNoted(text, this.answer, AbortSignal.timeout(MODEL_TURN_TIMEOUT_MS)) : await extractNoted(text, null, AbortSignal.timeout(1_000));
+      // The route is resolved for this turn, not remembered from start: a missing route or a model
+      // failure falls back to the local rules inside extractNoted, so chips never block the talk.
+      const { chips, by } = await extractNoted(text, this.answer, AbortSignal.timeout(MODEL_TURN_TIMEOUT_MS));
       const seen = new Set(state.noted.map((chip) => `${chip.kind}:${chip.label.toLowerCase()}`));
       const noted = [...state.noted, ...chips.filter((chip) => !seen.has(`${chip.kind}:${chip.label.toLowerCase()}`))].slice(0, 50);
       const at = this.now().toISOString();
       const transcript = [...state.transcript, { role: "person", text, at }, { role: "matrix", text: nextQuestion(noted), at }].slice(-TRANSCRIPT_MAX);
-      return await this.write(ownerId, sessionId, baseRevision, { noted, transcript, ...(state.stage === "hello" ? { stage: "life" as const } : {}) });
+      // `notedBy` is what made this turn's chips (the model route, or the rules on this computer).
+      return await this.write(ownerId, sessionId, baseRevision, { noted, transcript, notedBy: by, ...(state.stage === "hello" ? { stage: "life" as const } : {}) });
     } finally {
       // Only this turn's own slot: a slot re-claimed after going stale belongs to a newer turn.
       if (this.turns.get(sessionId) === admittedAt) this.turns.delete(sessionId);
