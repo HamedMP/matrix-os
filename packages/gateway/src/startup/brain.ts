@@ -2,7 +2,8 @@ import { hostname } from "node:os";
 import { Hono } from "hono";
 import { PRODUCT_ANALYTICS_PORT, type StudioV2ModuleContext, type StudioV2ModuleHandle } from "../server/studio-v2-startup.js";
 import { safeBrainAnalytics } from "../brain/analytics.js";
-import { BRAIN_CAPTURE_PORT, BRAIN_SEARCH_PORT, DESKTOP_PLACE_NEW_PORT, FEATURE_GATE_PORT } from "../brain/ports.js";
+import { BRAIN_CAPTURE_PORT, BRAIN_DAILY_PORT, BRAIN_ENTITIES_PORT, BRAIN_SEARCH_PORT, DESKTOP_PLACE_NEW_PORT, FEATURE_GATE_PORT, type BrainDailyPort, type BrainEntitiesPort } from "../brain/ports.js";
+import { BrainDateSchema } from "@matrix-os/contracts/brain";
 import { createKernelBrainAnswer } from "../brain/ask/kernel-answer.js";
 import type { Kysely } from "kysely";
 import type { BrainDatabase } from "../brain/database.js";
@@ -60,6 +61,9 @@ export interface BrainHandle {
   capturePort: BrainCapturePort | null;
   /** BrainSearchPort for WS-5 Chat and kernel memory_search; null while the index is unavailable. */
   searchPort: BrainSearchPort | null;
+  /** brain.daily / brain.entities for WS-6 routines; null while Brain is unavailable. */
+  dailyPort: BrainDailyPort | null;
+  entitiesPort: BrainEntitiesPort | null;
   runtime: BrainRuntime | null;
   /** Resolves once queued watcher work has been indexed (tests). */
   idle(): Promise<void>;
@@ -216,6 +220,8 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
     runtime: started,
     capturePort: started?.capture.captures ?? null,
     searchPort: started?.index ? createBrainSearchPort(started.index.search) : null,
+    dailyPort: started ? { get: (ownerId, localDate) => started.capture.daily.get(ownerId, BrainDateSchema.parse(localDate)) } : null,
+    entitiesPort: started?.entities ? { list: (ownerId, filter) => started.entities!.list(ownerId, filter) } : null,
     idle: async () => { await watcher?.idle(); },
     async close() {
       if (sweepTimer) clearInterval(sweepTimer);
@@ -255,6 +261,8 @@ export async function startBrainStudio(ctx: StudioV2ModuleContext): Promise<Stud
   try {
     if (brain.capturePort) ctx.ports.provide(BRAIN_CAPTURE_PORT, brain.capturePort);
     if (brain.searchPort) ctx.ports.provide(BRAIN_SEARCH_PORT, brain.searchPort);
+    if (brain.dailyPort) ctx.ports.provide(BRAIN_DAILY_PORT, brain.dailyPort);
+    if (brain.entitiesPort) ctx.ports.provide(BRAIN_ENTITIES_PORT, brain.entitiesPort);
   } catch (error: unknown) {
     await brain.close();
     throw error;

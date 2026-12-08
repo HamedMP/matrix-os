@@ -1,6 +1,7 @@
 import { defineStudioV2Port } from "../server/studio-v2-startup.js";
 import type { BrainCapturePort } from "./capture-service.js";
 import type { BrainSearchPort } from "./search-port.js";
+import type { BrainDailyResponse, BrainEntity, BrainEntityKind, BrainEntityStatus } from "@matrix-os/contracts/brain";
 import type { BrainAppPlacer } from "./onboarding/suggestions.js";
 
 /**
@@ -10,6 +11,19 @@ import type { BrainAppPlacer } from "./onboarding/suggestions.js";
  */
 export const BRAIN_CAPTURE_PORT = defineStudioV2Port<BrainCapturePort>("brain.capture");
 export const BRAIN_SEARCH_PORT = defineStudioV2Port<BrainSearchPort>("brain.search");
+
+/**
+ * Read-only views for WS-6 routines (program interfaces: `brain.daily.get`, `brain.entities.list`).
+ * Reads take no Brain lock, so a routine waiting on Brain can never deadlock with Brain (spec §9).
+ */
+export interface BrainDailyPort {
+  get(ownerId: string, localDate: string): Promise<BrainDailyResponse>;
+}
+export interface BrainEntitiesPort {
+  list(ownerId: string, filter?: { kind?: BrainEntityKind; status?: BrainEntityStatus }): Promise<BrainEntity[]>;
+}
+export const BRAIN_DAILY_PORT = defineStudioV2Port<BrainDailyPort>("brain.daily");
+export const BRAIN_ENTITIES_PORT = defineStudioV2Port<BrainEntitiesPort>("brain.entities");
 
 /** Consumed: WS-9's new-app placer (same id and shape as WS-9's token). Null: accepted apps stay in the launcher. */
 export const DESKTOP_PLACE_NEW_PORT = defineStudioV2Port<BrainAppPlacer>("desktop.icons.placeNew");
