@@ -163,3 +163,25 @@ describe("WS-4 wire mapping (hamed/ws4-agents)", () => {
     expect(revokeResultFromWs4(409, { error: "conflict" })).toEqual({ outcome: "conflict" });
   });
 });
+
+import { sessionNodes } from "../../packages/contracts/src/mobile.js";
+
+describe("session nodes from WS-4 GET /api/agents/nodes", () => {
+  const wire = (id: string, over: Record<string, unknown>) => ({
+    id, computerId: null, workspaceId: "tws_1", tabId: id, parentNodeId: null, spaceId: null, name: id, labels: {}, harness: "claude", template: null,
+    placement: "tab", focus: false, lifetime: "outlive", state: "live", createdBy: "user", depth: 0, exitCode: null, agentStatus: null, statusMessage: null,
+    revision: 1, createdAt: "2026-12-08T02:00:00.000Z", lastProgressAt: "x", ...over,
+  });
+  it("finds this tab's node and maps its children", () => {
+    const result = sessionNodes([
+      wire("parent", { tabId: "tt_p" }),
+      wire("kid1", { parentNodeId: "parent", agentStatus: "blocked", statusMessage: "? approve push" }),
+      wire("kid2", { parentNodeId: "parent", state: "finished", exitCode: 1 }),
+      wire("other", { parentNodeId: "someone" }),
+      "junk",
+    ], "tws_1:tt_p", () => "Main computer");
+    expect(result.nodeId).toBe("parent");
+    expect(result.children.map((c) => [c.id, c.status, c.lastLine])).toEqual([["kid1", "needs_you", "? approve push"], ["kid2", "failed", undefined]]);
+    expect(sessionNodes([], "tws_1:tt_p", () => "x")).toEqual({ nodeId: null, children: [] });
+  });
+});

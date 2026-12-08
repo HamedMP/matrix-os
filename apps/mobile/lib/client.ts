@@ -24,11 +24,12 @@ import {
   inboxItemFromWs4,
   mapWithConcurrency,
   revokeResultFromWs4,
-  NodeChildrenResponseSchema,
   NodeSendRequestSchema,
   SpawnRequestSchema,
   SpawnResultSchema,
-  type NodeChildrenResponse,
+  Ws4NodesListSchema,
+  sessionNodes,
+  type AgentNode,
   type NodeSendRequest,
   type SpawnRequest,
   type SpawnResult,
@@ -97,7 +98,8 @@ export interface ComputerClient {
     // swarm-stub: WS-4 agents.spawn and agents.nodes.{children,send} (spec 2782 SPN-1, SPN-6, BRD-1 send verb)
     spawn(request: SpawnRequest): Promise<SpawnResult>;
     nodes: {
-      children(nodeId: string): Promise<NodeChildrenResponse>;
+      /** This session's agent node and its children (WS-4 `GET /api/agents/nodes`). */
+      forSession(sessionId: string, labelOf: (computerId: string | null) => string): Promise<{ nodeId: string | null; children: AgentNode[] }>;
       send(nodeId: string, request: NodeSendRequest): Promise<void>;
     };
     approvals: {
@@ -224,9 +226,10 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
           return deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/agents/spawn", { method: "POST", body: SpawnRequestSchema.parse(request) }, (value) => SpawnResultSchema.parse(value));
         },
         nodes: {
-          children: async (nodeId) => {
+          forSession: async (sessionId, labelOf) => {
             const entry = entryOf();
-            return deps.agentsJson(entry.computer.baseUrl, entry.token, `/api/agents/nodes/${encodeURIComponent(nodeId)}/children`, { method: "GET" }, (value) => NodeChildrenResponseSchema.parse(value));
+            const list = await deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/agents/nodes", { method: "GET" }, (value) => Ws4NodesListSchema.parse(value));
+            return sessionNodes(list.nodes, sessionId, labelOf);
           },
           send: async (nodeId, request) => {
             const entry = entryOf();

@@ -829,28 +829,26 @@ export const AgentNodeSchema = z.object({
 });
 export type AgentNode = z.infer<typeof AgentNodeSchema>;
 
-export const NodeChildrenResponseSchema = z.object({ children: z.array(AgentNodeSchema).max(200) });
-export type NodeChildrenResponse = z.infer<typeof NodeChildrenResponseSchema>;
 
+/** WS-4 SpawnRequestSchema subset the phone sends (SPN-1). */
 export const SpawnRequestSchema = z.object({
   target: SpawnTargetSchema,
-  computerId: z.string().max(130).optional(),
+  computerId: z.string().max(64).optional(),
   harness: z.enum(SPAWN_HARNESSES),
-  task: z.string().max(4_000).optional(),
-  name: z.string().min(1).max(120),
-  parentNodeId: z.string().max(128).optional(),
+  task: z.string().min(1).max(8_000).optional(),
+  name: z.string().min(1).max(64),
+  parentNodeId: z.string().max(400).optional(),
   background: z.literal(true),
-  clientRequestId: z.string().uuid(),
+  clientRequestId: z.string().min(8).max(64).regex(/^[A-Za-z0-9_-]+$/),
 }).strict();
 export type SpawnRequest = z.infer<typeof SpawnRequestSchema>;
-export const SpawnResultSchema = z.object({ nodeId: z.string().min(1).max(128), sessionRef: z.string().max(260).optional() });
+/** WS-4 SpawnResponse `{ node, replayed }`, read leniently. */
+export const SpawnResultSchema = z.object({ node: z.object({ id: z.string().min(1).max(400) }).passthrough(), replayed: z.boolean() }).passthrough();
 export type SpawnResult = z.infer<typeof SpawnResultSchema>;
 
-/** Steer: "now" is read at the next step, "queue" after the current tool call; never kills the run. */
+/** Steer a terminal agent: WS-4 `POST /api/agents/nodes/:id/send` takes the text only (queue/steer modes are WS-5 chat). */
 export const NodeSendRequestSchema = z.object({
   text: z.string().min(1).max(4_000),
-  mode: z.enum(["now", "queue"]),
-  clientRequestId: z.string().uuid(),
 }).strict();
 export type NodeSendRequest = z.infer<typeof NodeSendRequestSchema>;
 
@@ -1002,4 +1000,49 @@ export function revokeResultFromWs4(status: number, body: unknown): ApprovalRevo
   const record = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
   const approval = Ws4ApprovalSchema.safeParse(record.approval);
   return approval.success && approval.data.state === "pending" ? { outcome: "revoked" } : { outcome: "conflict" };
+}
+
+/** WS-4 AgentNode, read leniently (GET /api/agents/nodes). */
+export const Ws4AgentNodeSchema = z.object({
+  id: z.string().min(1).max(400),
+  computerId: z.string().max(64).nullable(),
+  workspaceId: z.string().min(1).max(128),
+  tabId: z.string().min(1).max(128),
+  parentNodeId: z.string().max(400).nullable(),
+  name: z.string().min(1).max(64),
+  harness: z.string().max(32).nullable(),
+  state: z.string().max(16),
+  exitCode: z.number().int().nullable(),
+  agentStatus: z.string().max(16).nullable(),
+  statusMessage: z.string().max(180).nullable(),
+  createdAt: z.string().max(64),
+}).passthrough();
+export type Ws4AgentNode = z.infer<typeof Ws4AgentNodeSchema>;
+export const Ws4NodesListSchema = z.object({ nodes: z.array(z.unknown()).max(1_000) }).passthrough();
+
+function nodeStatus(node: Ws4AgentNode): AgentNode["status"] {
+  if (node.state === "failed" || (node.state === "finished" && node.exitCode !== null && node.exitCode !== 0)) return "failed";
+  if (node.state === "finished" || node.state === "removed") return "done";
+  const status = (node.agentStatus ?? "").toLowerCase();
+  if (["needs_you", "blocked", "waiting", "question", "approval"].includes(status)) return "needs_you";
+  if (["working", "running", "busy"].includes(status) || node.state === "starting") return "working";
+  return "idle";
+}
+
+/** This session's agent node (by its tab) and its children, from the owner's node list. */
+export function sessionNodes(wireNodes: readonly unknown[], sessionId: string, labelOf: (computerId: string | null) => string): { nodeId: string | null; children: AgentNode[] } {
+  const nodes = wireNodes.map((raw) => Ws4AgentNodeSchema.safeParse(raw)).flatMap((parsed) => (parsed.success ? [parsed.data] : []));
+  const self = nodes.find((node) => `${node.workspaceId}:${node.tabId}` === sessionId) ?? null;
+  if (!self) return { nodeId: null, children: [] };
+  const children = nodes.filter((node) => node.parentNodeId === self.id && node.state !== "removed").map((node): AgentNode => ({
+    id: node.id,
+    name: node.name,
+    status: nodeStatus(node),
+    ...(node.harness ? { harness: node.harness } : {}),
+    where: { ...(node.computerId ? { computerId: node.computerId } : {}), label: labelOf(node.computerId) },
+    sessionRef: `${node.workspaceId}:${node.tabId}`,
+    ...(node.statusMessage ? { lastLine: node.statusMessage } : {}),
+    startedAt: Date.parse(node.createdAt) || 0,
+  }));
+  return { nodeId: self.id, children };
 }

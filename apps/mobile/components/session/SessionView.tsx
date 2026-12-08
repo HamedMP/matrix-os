@@ -59,7 +59,7 @@ export function SessionView({ computerId, computerLabel, session, sessionId, sib
   const showReconnecting = useAfter(mode.phase === "reconnecting", RECONNECTING_AFTER_MS);
   const controlling = mode.phase === "controlling" || (mode.phase === "reconnecting" && mode.resumeTo === "controlling");
   const title = session ? (session.agent ? `${session.name} · ${session.agent}` : session.name) : "Session";
-  const agents = useSessionAgents(computerId, sessionId, session?.name ?? "agent");
+  const agents = useSessionAgents(computerId, sessionId, session?.name ?? "agent", (id) => computers.find((computer) => computer.id === id)?.label ?? computerLabel);
 
   const typed = (data: string) => {
     const { data: out, used } = applyArmedCtrl(data, ctrlArmed);
@@ -105,7 +105,7 @@ export function SessionView({ computerId, computerLabel, session, sessionId, sib
 
       {agents.children !== null ? (
         <View style={styles.agentRow}>
-          <Chip testID="session-steer" label="Steer" onPress={agents.openSteer} />
+          {agents.canSteer ? <Chip testID="session-steer" label="Steer" onPress={agents.openSteer} /> : null}
           <Chip testID="session-spawn" label="Spawn…" onPress={agents.openSpawn} />
         </View>
       ) : null}
@@ -186,7 +186,7 @@ export function SessionView({ computerId, computerLabel, session, sessionId, sib
         />
       ) : null}
       <View style={{ height: insets.bottom }} />
-      <SteerSheet visible={agents.steerOpen} busy={agents.busy} error={agents.error} onClose={agents.close} onSend={(text, steerMode) => void agents.steer(text, steerMode)} />
+      <SteerSheet visible={agents.steerOpen} busy={agents.busy} error={agents.error} onClose={agents.close} onSend={(text) => void agents.steer(text)} />
       <SpawnPicker visible={agents.spawnOpen} computers={computers} busy={agents.busy} error={agents.error} onClose={agents.close} onSpawn={(choice) => void agents.spawn(choice)} />
     </KeyboardAvoidingView>
   );
