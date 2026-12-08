@@ -12,16 +12,13 @@ export function slackMention(text: string): string {
 
 export function sanitizePinnedSlackRequest(text: string, eventText: string): string {
   const mention = slackMention(eventText);
-  // A sender can quote the headings in Slack. Only inspect the locally appended material.
-  const sent = text.startsWith(mention) ? mention : "";
-  const suffix = text.slice(sent.length);
-  const thread = suffix.indexOf(SLACK_THREAD_CONTEXT_MARKER);
-  if (thread >= 0) return sent + suffix.slice(0, thread);
+  if (!text.startsWith(mention)) return text;
+  const suffix = text.slice(mention.length);
+  if (suffix.startsWith(SLACK_THREAD_CONTEXT_MARKER)) return mention;
   // The transient-context notes are emitted by the mention-only writer. Older pinned
   // evidence can also quote legacy thread documents even without a direct thread block.
   if (!suffix.startsWith(SLACK_CONTEXT_TRANSIENT_NOTE) && !suffix.startsWith(SLACK_CONTEXT_UNAVAILABLE_NOTE)) {
-    const evidence = suffix.indexOf(BRAIN_EVIDENCE_MARKER);
-    if (evidence >= 0) return sent + suffix.slice(0, evidence);
+    if (suffix.startsWith(BRAIN_EVIDENCE_MARKER)) return mention;
   }
   return text;
 }
