@@ -187,6 +187,23 @@ function openChatSearchOrPalette(): void {
 
 const noEvent = { preventDefault: () => undefined };
 
+/**
+ * Actions whose surfaces live in other features (the Matrix agent, voice, Brain
+ * capture) are announced as a window event; the owning feature subscribes to it.
+ */
+export const OWNED_SHORTCUT_EVENT = "matrix:shortcut-action";
+const OWNED_SHORTCUT_ACTIONS = ["agent.toggle", "agent.side-panel", "brain.capture", "voice.talk", "voice.dictate"] as const;
+export type OwnedShortcutActionId = (typeof OWNED_SHORTCUT_ACTIONS)[number];
+function isOwnedShortcutAction(id: ShortcutActionId): id is OwnedShortcutActionId {
+  return (OWNED_SHORTCUT_ACTIONS as readonly ShortcutActionId[]).includes(id);
+}
+function dispatchOwned(id: OwnedShortcutActionId, phase: "down" | "up"): void {
+  window.dispatchEvent(new CustomEvent(OWNED_SHORTCUT_EVENT, { detail: { id, phase } }));
+}
+function announce(id: OwnedShortcutActionId): () => void {
+  return () => dispatchOwned(id, "down");
+}
+
 function switchTo(position: number): () => void {
   return () => switchToApp(position);
 }
@@ -227,6 +244,11 @@ const SHORTCUT_HANDLERS: Record<MainShortcutActionId, () => void> = {
   "tabs.close": () => handleCloseTopLevelTabShortcut(noEvent),
   "chat.new-thread": () => handleNewAgentRunShortcut(noEvent, useUi.getState(), useCodingAgentWorkspace.getState()),
   "chat.open": () => showApp({ kind: "chat", title: "Chat", closable: false }),
+  "agent.toggle": announce("agent.toggle"),
+  "agent.side-panel": announce("agent.side-panel"),
+  "brain.capture": announce("brain.capture"),
+  "voice.talk": announce("voice.talk"),
+  "voice.dictate": announce("voice.dictate"),
   "terminal.focus": () => handleTerminalFocusShortcut(noEvent),
   "terminal.window": () => {
     void invoke("terminal-window:open", {}).catch((error: unknown) => {
@@ -243,8 +265,20 @@ export function runShortcutAction(id: ShortcutActionId): void {
   SHORTCUT_HANDLERS[id]();
 }
 
+/**
+ * The release of a hold action's key (push-to-talk: release to send). Unlike a
+ * press it is never held back by the Getting Started wizard, so a hold that
+ * began before the wizard opened still ends.
+ */
+export function releaseShortcutAction(id: ShortcutActionId): void {
+  if (isOwnedShortcutAction(id)) dispatchOwned(id, "up");
+}
+
 export function useGlobalShortcuts(): void {
   useEffect(() => {
-    return onEvent("shortcut:action", ({ id }) => runShortcutAction(id));
+    return onEvent("shortcut:action", ({ id, phase }) => {
+      if (phase === "up") releaseShortcutAction(id);
+      else runShortcutAction(id);
+    });
   }, []);
 }
