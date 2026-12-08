@@ -149,9 +149,11 @@ export function createStoreUpdates(options: {
       }
 
       async function checkBatch(lookup: NonNullable<StorePlatformClient["lookup"]>, apps: CommunityInstall[]): Promise<{ updates: StoreUpdate[]; unchecked: number }> {
-        const releases = await liveReleases(lookup, apps);
+        const found = await liveReleases(lookup, apps);
         signal.throwIfAborted();
-        if (!releases) return { updates: [], unchecked: apps.length };
+        if (!found) return { updates: [], unchecked: apps.length };
+        // Bound once so the narrowing survives inside the worker closure.
+        const releases = found;
         const updates: Array<StoreUpdate | undefined> = new Array(apps.length);
         let cursor = 0;
         async function worker(): Promise<void> {
