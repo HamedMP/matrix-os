@@ -197,7 +197,7 @@ function JoinedBody({ titleId, view }: { titleId: string; view: Extract<Waitlist
   return (
     <>
       <h2 id={titleId} style={styles.title}>You're on the list</h2>
-      <p style={styles.lead}>We'll email you the moment your free computer in {view.regionLabel} is ready.</p>
+      <p style={styles.lead}>We'll let you know here in Matrix the moment your free computer in {view.regionLabel} is ready.</p>
       <div style={styles.position}>
         <div>
           {view.position ? <p style={styles.positionTitle}>You're {view.position}</p> : null}
@@ -240,7 +240,7 @@ function JoinForm({ titleId, view, showSkeleton, pending, joinError, onJoin }: {
       <h2 id={titleId} style={styles.title}>
         {view.kind === "join" ? view.headline : "Free cloud computers are full right now"}
       </h2>
-      <p style={styles.lead}>We add capacity every day. Join the waitlist and we email you the moment yours is ready.</p>
+      <p style={styles.lead}>We add capacity every day. Join the waitlist and we'll let you know here the moment yours is ready.</p>
       <div style={styles.position} aria-live="polite">
         {view.kind === "join" ? (
           <div>
