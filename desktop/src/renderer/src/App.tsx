@@ -1,6 +1,7 @@
 import "./features/studio-registrations";
 import { PreviewPairBanner } from "./features/preview/PreviewPairBanner";
 import { DevRunBanner } from "./features/preview/DevRunBanner";
+import { NativeWindowAppearance } from "./features/studio/use-native-window-appearance";
 import { startDesktopProviderCatalogCoordinator } from "./features/chat/provider-catalog-coordinator";
 import { NativeChatBadge } from "./features/chat/NativeChatBadge";
 import RuntimeCompatibilityGate from "./features/updates/RuntimeCompatibilityGate";
@@ -84,6 +85,7 @@ export default function App() {
       <AgentNotificationHost />
       <DesktopAccountEventsGate />
       <DesktopStudioFlagsBridge />
+      <NativeWindowAppearance />
       <Toaster
         position="bottom-right"
         toastOptions={{

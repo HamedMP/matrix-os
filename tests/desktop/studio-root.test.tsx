@@ -158,6 +158,25 @@ describe("Electron Studio root", () => {
     expect(useTabs.getState().tabs.filter((t) => t.kind === "work" || t.kind === "chat")).toHaveLength(1);
   });
 
+  // Hamed P0 item 10: ⌘W, ⌃Tab and ⌘1–9 did nothing in Electron Studio (the dev merge dropped the Studio
+  // hook). Main forwards keys typed in a focused native view through this same runShortcutAction entry.
+  it("⌘W, ⌃Tab and ⌘1–9 from the native shortcut path act on Studio tabs", async () => {
+    const { runShortcutAction } = await import("@desktop/renderer/src/features/mission-control/shortcuts");
+    useTabs.getState().openTab({ kind: "terminal", title: "a", sessionName: "a" });
+    useTabs.getState().openTab({ kind: "terminal", title: "b", sessionName: "b" });
+    useTabs.getState().openTab({ kind: "terminal", title: "c", sessionName: "c" });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    const activeTitle = () => useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId)?.title;
+    act(() => { runShortcutAction("app.switch-1"); });
+    expect(activeTitle()).toBe("a");
+    act(() => { runShortcutAction("app.next"); });
+    expect(activeTitle()).toBe("b");
+    act(() => { runShortcutAction("app.switch-9"); });
+    expect(activeTitle()).toBe("c");
+    act(() => { runShortcutAction("tabs.close"); });
+    expect(useTabs.getState().tabs.map((t) => t.title)).toEqual(["a", "b"]);
+  });
+
   // Faults (Codex P2/P3): New chat opened the Chat index instead of a draft; "Customize in Settings" landed on
   // whatever Settings section was last open.
   it("New chat opens a draft; Customize in Settings asks for Shortcuts", async () => {
@@ -192,6 +211,23 @@ describe("Electron Studio root", () => {
     expect(screen.getByRole("region", { name: /Nothing open on/ })).toBeInTheDocument();
     act(() => { useDesktopStudioGate.setState({ shell: false }); });
     expect(screen.queryByRole("region", { name: /Nothing open on/ })).toBeNull();
+  });
+
+  // Hamed P0 (215a05d947): the Desktop view menu (in NavigationHeader, a sibling of the view host) lost its
+  // Studio row. The host publishes its Studio entry renderer-wide while the gate is on.
+  it("the view host publishes the Studio entry outside its tree, only while Studio is available", async () => {
+    const { default: DesktopViewHost } = await import("@desktop/renderer/src/features/studio/DesktopViewHost");
+    const { useDesktopStudioGate } = await import("@desktop/renderer/src/features/studio/use-desktop-studio-flags");
+    const { usePublishedStudioViewMenu } = await import("@matrix-os/ui/studio");
+    function Probe() {
+      return <span data-testid="published">{usePublishedStudioViewMenu() ? "studio" : "none"}</span>;
+    }
+    useStudioShell.setState({ active: true, hydrated: true });
+    useDesktopStudioGate.setState({ shell: true });
+    render(<><Probe /><DesktopViewHost overlayOpen={false} /></>);
+    expect(screen.getByTestId("published")).toHaveTextContent("studio");
+    act(() => { useDesktopStudioGate.setState({ shell: false }); });
+    expect(screen.getByTestId("published")).toHaveTextContent("none");
   });
 
   // Fault (D42, bugs/visual-terminal-pane-theme-and-chrome.md item 4): New terminal opened the multi-session

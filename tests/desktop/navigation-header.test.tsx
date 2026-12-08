@@ -113,6 +113,22 @@ describe("Desktop navigation header", () => {
       .classList.contains("titlebar-drag")).toBe(true);
   });
 
+  // Hamed P0 (215a05d947): no way back to Studio from Desktop. The view menu lives in NavigationHeader, a
+  // sibling of DesktopViewHost, so a context provided by DesktopViewHost never reached it.
+  it("offers the Studio view row when a view host publishes Studio, even from outside its tree", async () => {
+    const { usePublishStudioViewMenu } = await import("@matrix-os/ui/studio");
+    const openStudio = vi.fn();
+    function ViewHost() {
+      usePublishStudioViewMenu(openStudio);
+      return null;
+    }
+    render(<Tooltip.Provider><NavigationHeader /><ViewHost /></Tooltip.Provider>);
+    const trigger = await screen.findByRole("tab", { name: "Desktop" });
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Studio view" }));
+    expect(openStudio).toHaveBeenCalledTimes(1);
+  });
+
   it("uses compact native top-bar controls with an accessible mode switcher", async () => {
     render(<Tooltip.Provider><NavigationHeader /></Tooltip.Provider>);
 

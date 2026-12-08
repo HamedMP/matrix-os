@@ -169,6 +169,8 @@
 .st-machine-chip > span:last-child { overflow: hidden; text-overflow: ellipsis; }
 .st-machine-chip[data-state="offline"] { color: var(--studio-text-muted); }
 .st-machine-chip[data-compact="true"] { height: 18px; padding: 0 6px; gap: 4px; border: 0; background: var(--studio-action-secondary); }
+/* Tabs on one computer: dot + icon only, so the title keeps the room (Hamed P0 item 9) */
+.st-machine-chip[data-icon-only="true"] { height: 18px; padding: 0 2px; gap: 3px; border: 0; background: transparent; flex: none; }
 
 /* Status bar item `3031:635` */
 .st-status-item {

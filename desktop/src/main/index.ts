@@ -4,7 +4,8 @@ import { createPreviewStartupAcknowledgement } from "./preview-pair-startup-ack"
 import { acknowledgeReopenedPreview } from "./preview-pair-reopen";
 import { createPreviewWindowReopener } from "./preview-pair-window";
 import { initializeDesktopPreview } from "./preview-pair-startup";
-import { app, BrowserWindow, clipboard, dialog, ipcMain, MessageChannelMain, Notification, safeStorage, screen, session, shell, webContents, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, MessageChannelMain, nativeTheme, Notification, safeStorage, screen, session, shell, webContents, type IpcMainInvokeEvent } from "electron";
+import { applyWindowAppearance } from "./platform/window-appearance";
 import { join, dirname } from "node:path";
 import { createHash } from "node:crypto";
 import { createDesktopNotificationRuntime } from "./notification-runtime";
@@ -930,6 +931,7 @@ if (!gotLock) {
           if (mainWindow.isMaximized()) mainWindow.unmaximize();
           else mainWindow.maximize();
         },
+        setWindowAppearance: (appearance) => applyWindowAppearance(appearance, { nativeTheme, windows: () => BrowserWindow.getAllWindows() }),
         setTitlebarOverlay: (colors) => {
           if (process.platform !== "win32" || !mainWindow || mainWindow.isDestroyed()) return;
           mainWindow.setTitleBarOverlay({ ...colors, height: WINDOWS_TITLEBAR_HEIGHT });
