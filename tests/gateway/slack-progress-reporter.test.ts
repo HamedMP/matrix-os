@@ -54,3 +54,19 @@ describe("SlackProgressReporter", () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("SlackProgressReporter throttled edits", () => {
+  it("resends the latest state when the platform answers throttled", async () => {
+    vi.useFakeTimers();
+    let now = 0;
+    const send = vi.fn(async () => "throttled" as const).mockResolvedValueOnce("posted").mockResolvedValueOnce("throttled").mockResolvedValue("updated");
+    const reporter = new SlackProgressReporter(send, () => now);
+    reporter.report(envelope, step("a"));
+    now = 1_500; await vi.advanceTimersByTimeAsync(0);
+    reporter.report(envelope, step("b"));
+    await vi.advanceTimersByTimeAsync(0);
+    now = 3_000; await vi.advanceTimersByTimeAsync(1_500);
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(send).toHaveBeenLastCalledWith(envelope, step("b"));
+  });
+});

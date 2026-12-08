@@ -6,6 +6,7 @@ import { SLACK_ACTION_ID, SLACK_PROMPT_COPY } from "@matrix-os/contracts";
 import { decryptSlackToken, verifySlackSignature } from "./security.js";
 import { SlackAppIdSchema, SlackChannelIdSchema, SlackTeamIdSchema, SlackUserIdSchema, type SlackReplyDestination } from "./types.js";
 import type { SlackAppRouteOptions } from "./routes.js";
+import type { MessagingFeatureGate } from "../messaging-rabbit/feature-gate.js";
 import { hashSlackActionToken, promptBlocks, type SlackProgressDatabase } from "./progress-routes.js";
 
 export type SlackDecision = "approve" | "decline" | "opt_in" | "skip";
@@ -31,7 +32,8 @@ const LEASE_MS = 30_000;
  * 200 inside Slack's 3 s budget. The decision is relayed to the owner computer afterwards; the prompt is
  * edited to its outcome only after the owner confirms, and back to its buttons if the relay fails.
  */
-export function createSlackInteractionRoutes(options: SlackAppRouteOptions & { db: Kysely<SlackProgressDatabase>; relayDecision: SlackDecisionRelay }) {
+export const SLACK_INTERACTION_FOLLOW_UPS = 256;
+export function createSlackInteractionRoutes(options: SlackAppRouteOptions & { db: Kysely<SlackProgressDatabase>; relayDecision: SlackDecisionRelay; gate?: MessagingFeatureGate }) {
   const app = new Hono();
   const now = options.now ?? (() => new Date());
   const inFlight = new Set<Promise<void>>();
@@ -47,7 +49,9 @@ export function createSlackInteractionRoutes(options: SlackAppRouteOptions & { d
     try { await options.api.postEphemeral({ token, channelId, userId, text }); }
     catch (error: unknown) { console.warn("[slack] ephemeral notice failed", error instanceof Error ? error.name : "UnknownError"); }
   }
+  /** Bounded: past the cap a click is still recorded, but its Slack follow-up (notice or edit) is skipped. */
   function later(work: () => Promise<void>) {
+    if (inFlight.size >= SLACK_INTERACTION_FOLLOW_UPS) { console.warn("[slack] interaction follow-ups at capacity"); return; }
     const task = work().catch((error: unknown) => { console.warn("[slack] interaction follow-up failed", error instanceof Error ? error.name : "UnknownError"); });
     inFlight.add(task);
     void task.finally(() => inFlight.delete(task));
@@ -73,6 +77,7 @@ export function createSlackInteractionRoutes(options: SlackAppRouteOptions & { d
     const prompt = await options.db.selectFrom("slack_interaction_prompts").selectAll().where("token_hash", "=", hashSlackActionToken(actionToken)).executeTakeFirst();
     const installed = await options.repository.getInstallation(options.config.appId, payload.data.team.id);
     if (!prompt || !installed || installed.state !== "active" || prompt.team_id !== payload.data.team.id || new Date(prompt.expires_at) <= now()) return c.body(null, 200);
+    if (options.gate && !await options.gate.isEnabled("studio_v2_messaging", installed.organizationId)) return c.body(null, 200);
     const token = decryptSlackToken(installed.encryptedBotToken, options.config.tokenEncryptionKey, `${prompt.app_id}:${prompt.team_id}`);
     if (payload.data.user.id !== prompt.requester_slack_user) {
       later(() => ephemeral(token, prompt.channel_id, payload.data.user.id, SLACK_PROMPT_COPY.denied));
