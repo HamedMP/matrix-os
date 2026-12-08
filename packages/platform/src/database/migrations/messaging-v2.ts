@@ -249,4 +249,6 @@ export async function migrateMessagingV2(db: PlatformMigrationExecutor): Promise
   // Review fix: "unbound" is a stored row too, so every write is revision-checked (no history reset on delete).
   await sql`ALTER TABLE slack_channel_routes DROP CONSTRAINT IF EXISTS slack_channel_routes_route_check`.execute(db);
   await sql`ALTER TABLE slack_channel_routes ADD CONSTRAINT slack_channel_routes_route_check CHECK (route IN ('org_agent', 'disabled', 'unbound'))`.execute(db);
+  // Review fix: a cap returned to the org default keeps its row (cap NULL) and its revision history.
+  await sql`ALTER TABLE slack_spend_caps ALTER COLUMN cap_microusd DROP NOT NULL`.execute(db);
 }

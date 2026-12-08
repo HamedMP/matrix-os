@@ -1026,7 +1026,7 @@
     {"table_name":"slack_route_settings","column_name":"updated_at","data_type":"timestamp with time zone","is_nullable":"NO","column_default":null,"character_maximum_length":null,"numeric_precision":null,"numeric_scale":null},
     {"table_name":"slack_spend_caps","column_name":"org_id","data_type":"text","is_nullable":"NO","column_default":null,"character_maximum_length":null,"numeric_precision":null,"numeric_scale":null},
     {"table_name":"slack_spend_caps","column_name":"actor_id","data_type":"text","is_nullable":"NO","column_default":null,"character_maximum_length":null,"numeric_precision":null,"numeric_scale":null},
-    {"table_name":"slack_spend_caps","column_name":"cap_microusd","data_type":"bigint","is_nullable":"NO","column_default":null,"character_maximum_length":null,"numeric_precision":64,"numeric_scale":0},
+    {"table_name":"slack_spend_caps","column_name":"cap_microusd","data_type":"bigint","is_nullable":"YES","column_default":null,"character_maximum_length":null,"numeric_precision":64,"numeric_scale":0},
     {"table_name":"slack_spend_caps","column_name":"revision","data_type":"integer","is_nullable":"NO","column_default":null,"character_maximum_length":null,"numeric_precision":32,"numeric_scale":0},
     {"table_name":"slack_spend_caps","column_name":"updated_by","data_type":"text","is_nullable":"NO","column_default":null,"character_maximum_length":null,"numeric_precision":null,"numeric_scale":null},
     {"table_name":"slack_spend_events","column_name":"app_id","data_type":"text","is_nullable":"NO","column_default":null,"character_maximum_length":null,"numeric_precision":null,"numeric_scale":null},
