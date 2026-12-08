@@ -66,22 +66,24 @@ export function cronFiresOn(expr: string, date: string, tz: string): Date[] {
   const [year, month, day] = date.split("-").map(Number) as [number, number, number];
   const fires: Date[] = [];
   const format = zonedFormatter(tz);
-  // Scan a window wide enough for any offset, one formatter call per UTC hour: zone shifts
-  // happen on hour boundaries, so the minutes inside an hour follow arithmetically.
+  // Scan a window wide enough for any offset, one formatter call per UTC quarter hour: every
+  // zone changes its offset on a quarter-hour boundary (Lord Howe shifts by 30 minutes at :30),
+  // so the minutes inside a quarter hour follow arithmetically.
+  const QUARTER = 15 * 60_000;
   const start = Date.UTC(year, month - 1, day) - 14 * 3_600_000;
-  for (let hourStart = start; hourStart < start + 52 * 3_600_000; hourStart += 3_600_000) {
-    const base = zonedParts(new Date(hourStart), format);
-    for (let offset = 0; offset < 60; offset += 1) {
+  for (let quarterStart = start; quarterStart < start + 52 * 3_600_000; quarterStart += QUARTER) {
+    const base = zonedParts(new Date(quarterStart), format);
+    if (base.year !== year || base.month !== month || Math.abs(base.day - day) > 1) continue;
+    for (let offset = 0; offset < 15; offset += 1) {
       const minuteOfDay = base.hour * 60 + base.minute + offset;
-      const rolled = minuteOfDay >= 1440;
-      const local = rolled ? zonedParts(new Date(hourStart + offset * 60_000), format)
+      const local = minuteOfDay >= 1440 ? zonedParts(new Date(quarterStart + offset * 60_000), format)
         : { ...base, hour: Math.floor(minuteOfDay / 60), minute: minuteOfDay % 60 };
       if (local.year !== year || local.month !== month || local.day !== day) continue;
       if (!cron.minute.has(local.minute) || !cron.hour.has(local.hour) || !cron.month.has(local.month)) continue;
       const domHit = cron.dom.has(local.day);
       const dowHit = cron.dow.has(local.weekday);
       const dayHit = cron.domAny && cron.dowAny ? true : cron.domAny ? dowHit : cron.dowAny ? domHit : domHit || dowHit;
-      if (dayHit) fires.push(new Date(hourStart + offset * 60_000));
+      if (dayHit) fires.push(new Date(quarterStart + offset * 60_000));
     }
   }
   return fires;
@@ -120,6 +122,9 @@ export function compileRruleSubset(rrule: string): string {
     return values.join(",");
   };
   if (!Number.isInteger(interval) || interval < 1) throw new RruleUnsupportedError();
+  // Every part must be honoured by the cron it compiles to; a part the frequency ignores is refused, never dropped.
+  if (rules.has("BYMONTHDAY") && freq !== "MONTHLY") throw new RruleUnsupportedError();
+  if (rules.has("BYDAY") && freq !== "WEEKLY") throw new RruleUnsupportedError();
   switch (freq) {
     case "MINUTELY":
       if (60 % interval !== 0 || rules.has("BYHOUR") || rules.has("BYMINUTE") || rules.has("BYDAY")) throw new RruleUnsupportedError();
