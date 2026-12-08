@@ -62,6 +62,26 @@ export function useSessionActions(ownerId: string | null | undefined, context: S
   const [toast, setToast] = useState<StudioToast | null>(null);
   const [renames, setRenames] = useState<Record<string, string>>({});
 
+  // Names saved on this phone show again after a restart, until their replay settles (Greptile #4131).
+  useEffect(() => {
+    if (!offlineQueue) return;
+    let active = true;
+    void offlineQueue.list().then((entries) => {
+      if (!active) return;
+      const saved: Record<string, string> = {};
+      for (const { action } of entries) {
+        if (action.kind === "rename") saved[sessionKey({ computerId: action.computerId, id: action.sessionId })] = action.name;
+      }
+      // A name typed since launch wins over the saved one.
+      if (Object.keys(saved).length > 0) setRenames((current) => ({ ...saved, ...current }));
+    }, (error: unknown) => {
+      console.warn("[studio] saved renames unreadable", error instanceof Error ? error.name : typeof error);
+    });
+    return () => {
+      active = false;
+    };
+  }, [offlineQueue]);
+
   const [queue] = useState<UndoQueue<StudioSession>>(() => createUndoQueue<StudioSession>({
     // swarm-stub: agents.sessions.archive from WS-4. Archive is device-local until WS-4 lands, so
     // closing the Undo window has nothing to send yet.

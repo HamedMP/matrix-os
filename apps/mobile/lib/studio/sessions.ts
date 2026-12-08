@@ -107,7 +107,9 @@ export function groupSessions(input: GroupInput): SessionSection[] {
       continue;
     }
     if (!state || state.kind !== "ok") {
-      sections.push({ key: computer.id, title: computer.label, computerId: computer.id, state: state?.kind === "error" ? "error" : "loading", data: [], hiddenCount: 0 });
+      // Past the grace window, a computer with no rows shows the same state as its card.
+      const failed: SessionSection["state"] = view === "offline" ? "offline" : view === "reconnecting" ? "reconnecting" : "error";
+      sections.push({ key: computer.id, title: computer.label, computerId: computer.id, state: state?.kind === "error" ? failed : "loading", data: [], hiddenCount: 0 });
       continue;
     }
     const rows = state.summary.sessions.filter((session) => !prefs.archived.has(sessionKey(session)) && matches(filter, session.status));

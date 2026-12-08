@@ -95,4 +95,13 @@ describe("grace in Studio sections (M2.7, M2.8)", () => {
     expect(reconnecting.data.map((r) => [r.id, r.status])).toEqual([["a", "working"]]);
     expect(groupSessions({ ...base, states: withRows, connection: { [main.id]: "offline" } })[0]!.state).toBe("offline");
   });
+
+  it("shows a computer that never answered as Reconnecting, then Offline, matching its card (Greptile #4131)", () => {
+    const base = { computers: [main], selection: "all", filter: "all" as const, prefs: noPrefs };
+    const failedNoData = { [main.id]: { kind: "error" } as SummaryState };
+    expect(groupSessions({ ...base, states: failedNoData, connection: { [main.id]: "reconnecting" } })[0]!.state).toBe("reconnecting");
+    expect(groupSessions({ ...base, states: failedNoData, connection: { [main.id]: "offline" } })[0]!.state).toBe("offline");
+    // Without connection facts a failure is still an error.
+    expect(groupSessions({ ...base, states: failedNoData })[0]!.state).toBe("error");
+  });
 });
