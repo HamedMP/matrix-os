@@ -23,6 +23,7 @@
     "./herdr-sessions": "./src/herdr-sessions/index.ts",
     "./speech": "./src/speech/index.ts",
     "./matrix-agent": "./src/matrix-agent/index.ts",
+    "./voice": "./src/voice/index.ts",
     "./matrix-agent.css": "./src/matrix-agent/matrix-agent.css",
     "./styles.css": "./src/styles.css",
     "./chat-composer.css": "./src/chat/composer/chat-composer.css",
