@@ -15,7 +15,8 @@ describe("compileRruleSubset (FR-21)", () => {
 
   it.each([
     "FREQ=MONTHLY;BYDAY=MO;BYSETPOS=1", "FREQ=DAILY;COUNT=5", "FREQ=DAILY;INTERVAL=2", "FREQ=MINUTELY;INTERVAL=7", "FREQ=YEARLY",
-    "FREQ=WEEKLY;BYDAY=XX", "FREQ=DAILY;UNTIL=20270101T000000Z",
+    "FREQ=WEEKLY;BYDAY=XX", "FREQ=DAILY;UNTIL=20270101T000000Z", "FREQ=DAILY;BYMONTHDAY=15;BYHOUR=9",
+    "FREQ=WEEKLY;BYDAY=MO;BYMONTHDAY=1", "FREQ=HOURLY;BYMONTHDAY=3", "FREQ=DAILY;BYDAY=MO",
   ])("refuses %s with the user-facing message", (rrule) => {
     expect(() => compileRruleSubset(rrule)).toThrow(RruleUnsupportedError);
     expect(() => compileRruleSubset(rrule)).toThrow("This schedule can't repeat that way yet");
@@ -33,6 +34,13 @@ describe("cronFiresOn", () => {
     expect(cronFiresOn("*/30 * * * *", "2026-12-08", "UTC")).toHaveLength(48);
     // Europe/Stockholm falls back on 2026-10-25: 02:00 local happens twice, 25 hours in the day.
     expect(cronFiresOn("0 * * * *", "2026-10-25", "Europe/Stockholm")).toHaveLength(25);
+  });
+
+  it("finds the real 02:30 on a half-hour clock change (Lord Howe, 2026-10-04)", () => {
+    const fires = cronFiresOn("30 2 * * *", "2026-10-04", "Australia/Lord_Howe");
+    expect(fires).toHaveLength(1);
+    const local = new Intl.DateTimeFormat("en-GB", { timeZone: "Australia/Lord_Howe", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(fires[0]!);
+    expect(local).toBe("02:30");
   });
 
   it("returns nothing for an invalid expression", () => {

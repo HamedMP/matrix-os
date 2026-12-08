@@ -51,7 +51,7 @@ function setup(overrides: {
   publish?: () => Promise<void>;
   revalidateBinding?: () => Promise<boolean>;
   authorizeGroup?: import("../../../packages/gateway/src/bots/runtime-registry.js").GroupBotAuthorizer;
-  actionGate?: { assert(binding: unknown, request: BotToolRequest): Promise<void> };
+  actionGate?: { assert(binding: never, request: BotToolRequest): Promise<void>; isPaused(binding: never): Promise<boolean> };
 } = {}) {
   const registry = new BotRuntimeRegistry();
   registry.bind(binding);
@@ -620,6 +620,14 @@ describe("rabbit action gate seam (FR-16)", () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const { actions, tools } = setup({ actionGate: gateFor(Object.assign(new Error("connection lost"), { code: "57P01" })) });
     await expect(actions.handleFrame(tool())).resolves.toMatchObject({ ok: false, code: "unavailable" });
+    expect(tools.dispatch).not.toHaveBeenCalled();
+    expect(await db.selectFrom("bot_tool_checkpoints").selectAll().execute()).toEqual([]);
+  });
+
+  it("refuses every tool call of a paused rabbit", async () => {
+    const gate = createRabbitActionGate({ check: vi.fn(async () => "allow" as const) }, { enabled: async () => true, paused: async () => true });
+    const { actions, tools } = setup({ actionGate: gate });
+    await expect(actions.handleFrame(tool())).resolves.toMatchObject({ ok: false, code: "not_granted" });
     expect(tools.dispatch).not.toHaveBeenCalled();
     expect(await db.selectFrom("bot_tool_checkpoints").selectAll().execute()).toEqual([]);
   });

@@ -1,5 +1,5 @@
 import {
-  DEFAULT_RABBIT_SLIDERS, MATRIX_RABBIT_ID, RABBIT_PAUSED_INDEFINITELY, RabbitSlidersSchema,
+  DEFAULT_RABBIT_SLIDERS, MATRIX_RABBIT_ID, compileRabbitInstructions, RABBIT_PAUSED_INDEFINITELY, RabbitSlidersSchema,
   type RabbitMemoryItem, type RabbitPatchRequest, type RabbitProfile,
 } from "@matrix-os/contracts/rabbits";
 import { RabbitError } from "./errors.js";
@@ -8,10 +8,15 @@ import type { RabbitService } from "./service.js";
 
 /** The agent file is the source of truth for whether a rabbit is live; retire archives it there first. */
 export interface RabbitAgentArchiver {
-  get(owner: { type: "personal"; ownerId: string }, agentId: string): Promise<{ revision: number; archived: boolean } | null>;
+  get(owner: { type: "personal"; ownerId: string }, agentId: string): Promise<{ revision: number; archived: boolean; name: string } | null>;
   listArchived(owner: { type: "personal"; ownerId: string }): Promise<Array<{ id: string; revision: number; archived: boolean }>>;
   setArchived(owner: { type: "personal"; ownerId: string }, agentId: string, baseRevision: number, archived: boolean): Promise<void>;
+  /** Replaces the instructions future runs use; revision-checked on the agent. */
+  setInstructions(owner: { type: "personal"; ownerId: string }, agentId: string, baseRevision: number, instructions: string): Promise<void>;
 }
+
+/** Profile fields the compiled instructions are made from. */
+const CHARACTER_FIELDS = ["career", "purpose", "aspirations", "traitChips", "sliders"] as const;
 
 export class RabbitConflictError extends RabbitError {
   constructor(readonly current: RabbitProfile) {
@@ -84,7 +89,32 @@ export class RabbitProfileService {
       // FR-40: The rabbit always wears Cream and the coral bow tie.
       throw new RabbitError("invalid_request");
     }
-    return this.write(ownerId, rabbitId, baseRevision, fields);
+    const profile = await this.write(ownerId, rabbitId, baseRevision, fields);
+    if (rabbitId !== MATRIX_RABBIT_ID && CHARACTER_FIELDS.some((field) => field in fields)) await this.syncInstructions(ownerId, profile);
+    return profile;
+  }
+
+  /** Character edits reach the runs: recompile and store the instructions on the agent. */
+  private async syncInstructions(ownerId: string, profile: RabbitProfile): Promise<void> {
+    const owner = { type: "personal" as const, ownerId };
+    const instructions = compileRabbitInstructions({
+      name: profile.name, career: profile.career, purpose: profile.purpose ?? "", aspirations: profile.aspirations,
+      traitChips: profile.traitChips, sliders: profile.sliders,
+    });
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const agent = await this.options.agents.get(owner, profile.rabbitId);
+      if (!agent || agent.archived) throw new RabbitError("not_found");
+      try {
+        await this.options.agents.setInstructions(owner, profile.rabbitId, agent.revision, instructions);
+        return;
+      } catch (error: unknown) {
+        // One retry covers a concurrent agent write; anything else is reported, the saved profile stays.
+        if (attempt === 1) {
+          console.warn("[rabbits] instructions sync failed", error instanceof Error ? error.name : "UnknownError");
+          throw new RabbitError("unavailable");
+        }
+      }
+    }
   }
 
   /** FR-16 human-only: the route rejects every token before this runs. */
@@ -109,9 +139,10 @@ export class RabbitProfileService {
     if (rabbitId === MATRIX_RABBIT_ID) throw new RabbitError("forbidden");
     const owner = { type: "personal" as const, ownerId };
     await this.options.rabbits.reconcile(ownerId);
-    const revision = await this.options.repository.revision(ownerId, rabbitId);
-    if (revision === null) throw new RabbitError("not_found");
-    if (revision !== baseRevision) throw new RabbitConflictError(await this.profile(ownerId, rabbitId));
+    // Consumes the base revision in the write itself, so an edit racing the retire loses instead of slipping in.
+    const claimed = await this.options.repository.consumeRevision(ownerId, rabbitId, baseRevision, this.now().toISOString());
+    if (claimed === "not_found") throw new RabbitError("not_found");
+    if (claimed === "conflict") throw new RabbitConflictError(await this.profile(ownerId, rabbitId));
     const agent = await this.options.agents.get(owner, rabbitId);
     if (!agent || agent.archived) throw new RabbitError("not_found");
     await this.options.agents.setArchived(owner, rabbitId, agent.revision, true);

@@ -4,6 +4,9 @@ import { effectOf } from "../bots/integration-tools.js";
 import { isManagedPiBinding, type PiRuntimeBinding } from "../bots/runtime-registry.js";
 import type { RabbitActionPolicy } from "./action-policy.js";
 
+/** Reads whether a rabbit is paused now (`paused_until` in the future). */
+export type RabbitPauseReader = (ownerId: string, botId: string) => Promise<boolean>;
+
 /**
  * FR-16 rabbit action classes a bot tool call touches. Empty for reads and for
  * local workspace steps that no rabbit rule names (clone, branch, commit).
@@ -33,8 +36,19 @@ function isUndefinedTable(error: unknown): boolean {
  * owner rule or override). `ask` and `allow` leave the capability's own
  * approval flow in charge, so the gate only ever adds refusals.
  */
-export function createRabbitActionGate(policy: RabbitActionPolicy, options: { enabled(): Promise<boolean> }) {
+export function createRabbitActionGate(policy: RabbitActionPolicy, options: { enabled(): Promise<boolean>; paused?: RabbitPauseReader }) {
   return {
+    /** FR-35 pause at runtime. A read failure counts as paused; a missing ledger means no rabbit is paused. */
+    async isPaused(binding: PiRuntimeBinding): Promise<boolean> {
+      if (isManagedPiBinding(binding) || !options.paused || !(await options.enabled())) return false;
+      try {
+        return await options.paused(binding.ownerId, binding.botId);
+      } catch (error: unknown) {
+        if (isUndefinedTable(error)) return false;
+        console.warn("[rabbits] pause state unavailable", error instanceof Error ? error.name : "UnknownError");
+        return true;
+      }
+    },
     async assert(binding: PiRuntimeBinding, request: BotToolRequest): Promise<void> {
       if (isManagedPiBinding(binding)) return;
       const actions = rabbitActionsFor(request);
