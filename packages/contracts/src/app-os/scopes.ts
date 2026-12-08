@@ -124,5 +124,6 @@ export function isAppOsRiskyScope(scope: AppOsScope): scope is AppOsRiskyScope {
 
 /** True when one of the held scopes is `required` or includes it. */
 export function appOsScopeSatisfied(held: readonly AppOsScope[], required: AppOsScope): boolean {
-  return held.some((scope) => scope === required || (APP_OS_SCOPES[scope].includes?.includes(required) ?? false));
+  // A scope this build does not know (a newer platform's) grants nothing here, never a crash.
+  return held.some((scope) => scope === required || (APP_OS_SCOPES[scope]?.includes?.includes(required) ?? false));
 }
