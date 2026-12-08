@@ -14,7 +14,7 @@ export function voiceErrorFromStatus(status: number | undefined): TalkError["cod
  * The Web transport: same-origin gateway fetches with deadlines, and a socket URL the
  * renderer authenticates (browsers cannot send headers on upgrade).
  */
-export function createFetchVoiceTransport({ baseUrl, socketUrl, fetchImpl = (input, init) => fetch(input, init), createSocket = (url) => new WebSocket(url) as unknown as VoiceSocketLike }: {
+export function createFetchVoiceTransport({ baseUrl, socketUrl, fetchImpl = (input, init) => fetch(input, { ...init, signal: init.signal ?? AbortSignal.timeout(10_000) }), createSocket = (url) => new WebSocket(url) as unknown as VoiceSocketLike }: {
   baseUrl: string;
   socketUrl(wsPath: string, ticket: string): string | Promise<string>;
   fetchImpl?: (input: string, init: RequestInit) => Promise<Response>;
