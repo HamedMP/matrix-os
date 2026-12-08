@@ -117,9 +117,11 @@ export function registerMobileRoutes(app: Hono, deps: MobileRouteDeps): void {
       if (claim.kind === "not_found") return fail(c, 401, "unauthorized");
       if (claim.kind === "not_allowed") return fail(c, 400, "invalid_request");
       if (claim.kind === "expired") return c.json({ result: "expired" } satisfies MobileActionResult);
-      if (claim.kind === "already_decided") return c.json({ result: "already_decided", decision: claim.decision } satisfies MobileActionResult);
+      if (claim.kind === "settled") return c.json(claim.result satisfies MobileActionResult);
+      // The other button holds the claim and has not applied: retryable, never a guessed winner.
+      if (claim.kind === "in_flight") return fail(c, 503, "unavailable");
       // Step 2, outside any transaction. WS-4 replays the same clientRequestId, so a retry after a crash applies once.
-      let standing: "approve" | "deny" | null = null;
+      let result: MobileActionResult;
       try {
         const decided = await port.decide({
           approvalId: row.approval.approvalId,
@@ -130,19 +132,17 @@ export function registerMobileRoutes(app: Hono, deps: MobileRouteDeps): void {
           clientRequestId: clientRequestIdForToken(tokenHash),
           actor: { kind: "human", via: "mobile_action", device: "phone" },
         });
-        standing = decided.outcome === "deny" ? "deny" : "approve";
+        const standing = decided.outcome === "deny" ? "deny" as const : "approve" as const;
+        result = standing === request.decision ? { result: "applied" } : { result: "already_decided", decision: standing };
       } catch (error: unknown) {
         const stale = staleDecisionOf(error);
         if (!stale.stale) throw error;
         // Another surface answered first: the token is used up and the phone hears what won.
-        await deps.tokens.consume(tokenHash);
-        if (stale.expired) return c.json({ result: "expired" } satisfies MobileActionResult);
         const won = stale.decision === null ? undefined : stale.decision === "deny" ? "deny" as const : "approve" as const;
-        return c.json((won ? { result: "already_decided", decision: won } : { result: "already_decided" }) satisfies MobileActionResult);
+        result = stale.expired ? { result: "expired" } : won ? { result: "already_decided", decision: won } : { result: "already_decided" };
       }
-      await deps.tokens.consume(tokenHash);
-      if (standing === request.decision) return c.json({ result: "applied" } satisfies MobileActionResult);
-      return c.json({ result: "already_decided", decision: standing } satisfies MobileActionResult);
+      await deps.tokens.consume(tokenHash, result);
+      return c.json(result);
     } catch (error: unknown) {
       console.error("[mobile] action failed", error instanceof Error ? error.name : typeof error);
       return fail(c, 503, "unavailable");

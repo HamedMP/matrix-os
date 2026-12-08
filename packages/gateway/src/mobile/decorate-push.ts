@@ -66,6 +66,8 @@ export function createPushDecorator(deps: DecoratePushDeps) {
       allowed: ["approve", "deny"],
       expiresAt,
     });
+    // No room for another live token: the push goes out without buttons.
+    if (!minted) return plain;
     return {
       ...plain,
       categoryId: MOBILE_APPROVAL_CATEGORY,
