@@ -57,7 +57,7 @@ describe("Her onboarding sessions", () => {
     expect(corrected.noted).toEqual([{ id: "person-1", kind: "person", label: "Sara Kim", detail: "partner" }]);
     const done = await finish(h, corrected);
     expect(done.stage).toBe("done");
-    expect((await (await h.request("/onboarding")).json()).session).toBeNull();
+    expect(await session(await h.request("/onboarding"))).toEqual(done);
   });
 
   it("uses the model route for chips when one exists, sending only the utterance, and falls back on bad output", async () => {

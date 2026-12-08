@@ -45,7 +45,7 @@ export function createBrainOnboardingRoutes(runtime: () => BrainOnboardingRuntim
   });
   app.get("/onboarding", async (c) => {
     const ownerId = owner(c);
-    const session = await service().get(ownerId);
+    const session = await service().latest(ownerId);
     const sources = runtime().sources;
     const progress = session?.stage === "analysing" && sources && await flags.isEnabled("brain_personal_apps")
       ? await sources.progress(ownerId) : null;
