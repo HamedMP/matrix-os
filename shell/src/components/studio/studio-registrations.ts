@@ -21,9 +21,13 @@ import { registerStoreStudio } from "@/components/store/store-studio-registratio
 import { registerTeamStudio } from "@/components/organization/team-studio"; // WS-11 Team
 import { registerDiscoveryWebStudio } from "@/components/discovery/discovery-studio";
 import { registerVoiceStudio } from "../matrix-agent/studio-registrations";
+import { Server } from "lucide-react";
+import { registerStudioBuiltins, registerTabSurface, studioHost, tabSurfaces } from "@matrix-os/ui/studio";
+import { WebComputersPage } from "./WebComputersPage";
 
 const host = studioHost.host;
 registerStudioBuiltins();
+if (!tabSurfaces.get("computers")) registerTabSurface({ id: "computers", kind: "builtin", path: "__computers__", title: "Computers", icon: Server, component: WebComputersPage });
 
 // ── Workstream registrations: add your import at the top and one call here, e.g. ──
 // registerBrainStudio(host);

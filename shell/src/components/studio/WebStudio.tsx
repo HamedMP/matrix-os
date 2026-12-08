@@ -79,9 +79,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     openFile() {
       open("Files", "__file-browser__");
     },
-    openSettings() {
-      // WS-15's settings registry maps page ids to sections; until then Settings opens at its default page.
-      openSettings();
+    openSettings(pageId) {
+      // WS-15's settings registry maps page ids to sections; until then Billing is the one page mapped here.
+      if (pageId === "billing") openSettings("billing");
+      else openSettings();
     },
   }), [chat, openSettings]);
 
@@ -136,6 +137,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             computers={computers} rows={rows} selection={selection} onSelect={setSelection} signedIn search={search} onSearch={setSearch}
             split={layout.paneSplit} onSplitChange={(paneSplit) => setLayout({ paneSplit })}
             onOpen={openRow} onToggle={(key) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))} onNew={newTerminal}
+            onAddComputer={() => open("Computers", "__computers__")}
             selectedKey={activeId ? `s:${COMPUTER_ID}:${activeId}` : null}
           />
         )}

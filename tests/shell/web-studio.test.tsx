@@ -158,6 +158,19 @@ describe("Web Studio", () => {
     expect(screen.queryByRole("button", { name: "apps page" })).toBeNull();
   });
 
+  // Fault: an unregistered or third-party view id reaching the Desktop/Canvas mode store (WS-2 launch gate).
+  it("refuses an unregistered view id and falls back to Studio", async () => {
+    const { useDesktopMode } = await import("../../shell/src/stores/desktop-mode");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    useWebStudioShell.setState({ active: false, lastNonStudioView: "desktop" });
+    const modeBefore = useDesktopMode.getState().mode;
+    act(() => { useWebStudioShell.getState().setView("acme-view" as never); });
+    expect(useWebStudioShell.getState()).toMatchObject({ active: true, lastNonStudioView: "desktop" });
+    expect(useDesktopMode.getState().mode).toBe(modeBefore);
+    expect(warn).toHaveBeenCalledWith("[studio] view launch refused:", "missing");
+    warn.mockRestore();
+  });
+
   it("a corrupt stored value falls back to defaults", async () => {
     localStorage.setItem("matrix.studio.shell.v1", JSON.stringify({ state: { version: 1, active: "yes" }, version: 0 }));
     await useWebStudioShell.persist.rehydrate();
