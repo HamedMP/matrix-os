@@ -4,14 +4,13 @@
  * replace and the right panel.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Sparkles } from "lucide-react";
-import { type AiAccess, AppFrame, aiAccessMessage, isAskAboutShortcut, useToast, watchLeave } from "../../../_shared/office-ui";
+import { type AiAccess, AppFrame, aiAccessMessage, useToast, watchLeave } from "../../../_shared/office-ui";
 import { SheetGrid, createSheetGridController } from "../grid";
 import type { SheetSelection, SheetsAi } from "../agent";
-import { formatA1 } from "../agent/engine";
 import type { SheetSession } from "../session/session";
 import { useAssistantState } from "./agent";
 import { selectionFromGrid } from "./agent/selection";
+import { SheetsAskAbout } from "./agent/SheetsAskAbout";
 import { logFailure } from "./bridge";
 import { type Download, type Notify, downloadActiveSheetCsv, downloadWorkbook, saveCopyNow, saveDocument } from "./file-actions";
 import { FindReplace } from "./FindReplace";
@@ -142,24 +141,14 @@ export function Workbench({ session, tabLooks, ai, aiAccess = "available", files
 
   const togglePanel = useCallback((id: PanelId): void => setPanel((current) => (current === id ? null : id)), []);
   const closePanel = useCallback(() => setPanel(null), []);
+  // The cell pinned in the Assistant by the inline Ask card's "Continue in Assistant" (ASK-4).
   const [askContext, setAskContext] = useState<{ label: string; selection: SheetSelection } | null>(null);
-  const askAboutCell = useCallback(() => {
-    if (!controller.commitEdit()) return;
-    const current = controller.getSelection();
-    const cell = { sheet: current.sheet, range: { start: current.active, end: current.active } };
-    setAskContext({ label: `Ask about ${formatA1(current.active)}`, selection: cell });
+  const continueAsk = useCallback((context: { label: string; selection: SheetSelection }) => {
+    setAskContext(context);
     setPanel("assistant");
-  }, [controller]);
-  useEffect(() => {
-    if (!askAbout) return undefined;
-    const onKey = (event: KeyboardEvent) => {
-      if (!isAskAboutShortcut(event)) return;
-      event.preventDefault();
-      askAboutCell();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [askAbout, askAboutCell]);
+  }, []);
+  const gridHost = useRef<HTMLDivElement>(null);
+  const readGridHost = useCallback(() => gridHost.current, []);
   const openReview = useCallback(() => setPanel("review"), []);
   const { review, assistant } = useSheetPanels(session, controller, ai, openReview);
   const reviewState = useReviewState(review);
@@ -261,13 +250,11 @@ export function Workbench({ session, tabLooks, ai, aiAccess = "available", files
             onMessage={notify}
           />
         )}
-        <div className={`sheets-grid-host${view.gridlines ? "" : " is-gridless"}${view.formulaBar ? "" : " is-barless"}`}>
+        <div ref={gridHost} className={`sheets-grid-host${view.gridlines ? "" : " is-gridless"}${view.formulaBar ? "" : " is-barless"}`}>
           <SheetGrid session={session} controller={controller} showFormulaBar={view.formulaBar} label={`${state.name}, ${session.sheet(state.activeSheetId).name}`} />
           {view.formulaBar && <NameBox controller={controller} selection={selection} revision={revision} onFailure={(message) => notify(message, "warning")} />}
           {askAbout && (
-            <button type="button" className="oui-ask-chip sheets-ask-chip" onClick={askAboutCell}>
-              <Sparkles size={13} aria-hidden="true" /> Ask about {formatA1(selection.active)}
-            </button>
+            <SheetsAskAbout session={session} controller={controller} active={selection.active} ai={ai} aiAccess={aiAccess} assistant={assistant} gridHost={readGridHost} onContinue={continueAsk} />
           )}
         </div>
         <SheetTabs session={session} activeSheetId={state.activeSheetId} revision={revision} look={look} onLookChange={setLook} onFailure={(message) => notify(message, "warning")} afterEdit={afterEdit} />
