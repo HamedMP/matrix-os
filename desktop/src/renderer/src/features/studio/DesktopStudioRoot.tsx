@@ -23,6 +23,7 @@ import { useLocalTerminals } from "../terminal-window/use-local-terminals";
 import { useSshMachines } from "../terminal-window/use-ssh-machines";
 import type { LocalMachine, LocalTerminalFact } from "../../../../shared/local-terminals";
 import { TabErrorBoundary, TabPane } from "../mission-control/TabContent";
+import { StudioSurfaceChrome } from "./StudioSurfaceChrome";
 import { desktopTabViews } from "./desktop-tab-views";
 import { useChecklistObservation, useOverlayLease, useShowReopenedHiddenTab, useStudioKeys } from "./desktop-studio-hooks";
 import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, isNativeEmbedTab, openStudioRow, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
@@ -205,7 +206,13 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         ) : visibleTabs.map((tab) => (
           <div key={tab.id} className="st-tab-panel" role="tabpanel" aria-labelledby={`st-tab-${tab.id}`} hidden={tab.id !== activeTabId}>
             <TabErrorBoundary tabTitle={tab.title} onClose={() => closeStudioTab(tab.id)}>
-              <TabPane tab={tab} active={tab.id === activeTabId && !(overlayOpen && isNativeEmbedTab(tab))} visible={tab.id === activeTabId} />
+              {tab.kind === "work" ? (
+                <StudioSurfaceChrome fallbackTitle={tab.chatTitle ?? "New chat"} context={[data.projects.find((p) => p.slug === tab.projectSlug)?.name ?? tab.projectSlug, data.label]}>
+                  <TabPane tab={tab} active={tab.id === activeTabId && !(overlayOpen && isNativeEmbedTab(tab))} visible={tab.id === activeTabId} />
+                </StudioSurfaceChrome>
+              ) : (
+                <TabPane tab={tab} active={tab.id === activeTabId && !(overlayOpen && isNativeEmbedTab(tab))} visible={tab.id === activeTabId} />
+              )}
             </TabErrorBoundary>
           </div>
         ))}

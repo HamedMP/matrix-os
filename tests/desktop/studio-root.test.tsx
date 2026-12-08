@@ -9,10 +9,15 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@desktop/renderer/src/lib/operator", () => ({ invoke: vi.fn(async () => ({ value: null })), onEvent: vi.fn(() => () => {}) }));
-vi.mock("@desktop/renderer/src/features/mission-control/TabContent", () => ({
-  TabPane: ({ tab, active }: { tab: { title: string }; active: boolean }) => <div data-testid="pane">{`${tab.title}:${active ? "active" : "bg"}`}</div>,
-  TabErrorBoundary: ({ children }: { children: React.ReactNode }) => children,
-}));
+vi.mock("@desktop/renderer/src/features/mission-control/TabContent", async () => {
+  const { useSurfaceChromeHost } = await import("@desktop/renderer/src/features/desktop-shell/SurfaceChrome");
+  function TabPane({ tab, active }: { tab: { title: string }; active: boolean }) {
+    // WorkTab drops its standalone Chat navigation only when a chrome host exists (D38).
+    const hosted = useSurfaceChromeHost() !== null;
+    return <div data-testid="pane" data-hosted={hosted || undefined}>{`${tab.title}:${active ? "active" : "bg"}`}</div>;
+  }
+  return { TabPane, TabErrorBoundary: ({ children }: { children: React.ReactNode }) => children };
+});
 
 import { invoke } from "@desktop/renderer/src/lib/operator";
 import { useTabs } from "@desktop/renderer/src/stores/tabs";
@@ -39,6 +44,18 @@ describe("Electron Studio root", () => {
     expect(screen.getByRole("button", { name: /New chat/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /New terminal/ })).toBeInTheDocument();
     expect(document.querySelector("[aria-busy='true'], .animate-spin")).toBeNull();
+  });
+
+  // Fault (D38): the Chat tab rendered WorkTab with no chrome host, so it showed the legacy Chat
+  // navigation as a second sidebar and no Studio subheader.
+  it("hosts a Chat tab in the Studio subheader; other tabs get no chrome host", () => {
+    useTabs.getState().openTab({ kind: "terminal", title: "fix-ci", sessionName: "fix-ci" });
+    useTabs.getState().openTab({ kind: "work", title: "Chat", workRoute: "chat" });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    const [terminal, chat] = screen.getAllByTestId("pane");
+    expect(terminal).not.toHaveAttribute("data-hosted");
+    expect(chat).toHaveAttribute("data-hosted");
+    expect(screen.getByRole("group", { name: "Chat" })).toHaveTextContent("New chat");
   });
 
   it("renders the shared workspace tabs and keeps background tabs mounted", () => {
