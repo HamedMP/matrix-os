@@ -23,18 +23,21 @@ function useMenuOverlay(open: boolean, overlay?: MenuOverlay) {
 }
 
 /** Shared structure and ordering; each renderer supplies authenticated actions. */
-export function DesktopTopBarActions({ onSearch, onSupport, onTerminal, setup, inbox, computer, update, account }: {
+export function DesktopTopBarActions({ onSearch, onSupport, onTerminal, setup, agent, inbox, computer, update, account }: {
   onSearch(): void; onSupport(): void;
   /** Opens the native Terminal window. Only Electron Desktop has one, so other renderers omit it. */
   onTerminal?(): void;
   /** Getting started pill; the renderer renders nothing once setup is complete. */
-  setup?: ReactNode; inbox: ReactNode; computer: ReactNode; update?: ReactNode; account: ReactNode;
+  setup?: ReactNode;
+  /** The Matrix agent rabbit (WS-14), until the Studio `topBar.agentSlot` lands. */
+  agent?: ReactNode;
+  inbox: ReactNode; computer: ReactNode; update?: ReactNode; account: ReactNode;
 }) {
   return <nav aria-label="Desktop controls" className="no-drag flex h-full shrink-0 items-center gap-2" style={{ color: colors.color }}>
     {setup}
     <button type="button" aria-label="Search" title="Search (Cmd+K)" className={actionClass} onClick={onSearch}><Search size={14} aria-hidden="true" /></button>
     {onTerminal ? <button type="button" aria-label="Terminal window" title="Open Terminal window" className={actionClass} onClick={onTerminal}><SquareTerminal size={14} aria-hidden="true" /></button> : null}
-    {inbox}<button type="button" aria-label="Support" title="Support chat" className={actionClass} onClick={onSupport}><MessageCircle size={14} aria-hidden="true" /></button><div className="min-w-0 w-[156px] max-[600px]:w-28">{computer}</div>{update}{account}
+    {agent}{inbox}<button type="button" aria-label="Support" title="Support chat" className={actionClass} onClick={onSupport}><MessageCircle size={14} aria-hidden="true" /></button><div className="min-w-0 w-[156px] max-[600px]:w-28">{computer}</div>{update}{account}
   </nav>;
 }
 

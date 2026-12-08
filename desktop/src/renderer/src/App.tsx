@@ -13,6 +13,7 @@ import MissionControl from "./features/mission-control/MissionControl";
 import DesktopUpdateExperience from "./features/updates/DesktopUpdateExperience";
 import GetStartedHost from "./features/get-started/GetStartedHost";
 import OnboardingWidgetHost from "./features/onboarding-widget/OnboardingWidgetHost";
+import DesktopMatrixAgentHost from "./features/matrix-agent/DesktopMatrixAgentHost";
 import DesktopSupportWidget from "./features/support/DesktopSupportWidget";
 import { DesktopDefaultOrganization } from "./features/collaboration/DesktopDefaultOrganization";
 import { useAppearance } from "./stores/appearance";
@@ -61,6 +62,7 @@ export default function App() {
             <DesktopDefaultOrganization />
             <SharedAppDeepLinkOpener />
             <RuntimeCompatibilityGate key={scope}><MissionControl /></RuntimeCompatibilityGate>
+            <DesktopMatrixAgentHost />
           </>
         )}
       </div>

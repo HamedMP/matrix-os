@@ -1,0 +1,56 @@
+/* WS-14 Matrix agent: rabbit mark, minimized rabbit and overlay (Figma 18.4, 18.5, 18.7). */
+.matrix-agent-mark {
+  color: var(--matrix-agent-ink, var(--text-primary, var(--foreground)));
+}
+
+.matrix-agent-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 1.5px solid var(--matrix-agent-working, #3ba55d);
+  opacity: 0.2;
+  pointer-events: none;
+  animation: matrix-agent-breathe 2.4s ease-in-out infinite;
+}
+
+@keyframes matrix-agent-breathe {
+  0%, 100% { opacity: 0.2; }
+  50% { opacity: 0.6; }
+}
+
+.matrix-agent-dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--matrix-agent-attention, #d06f25);
+  pointer-events: none;
+}
+
+.matrix-agent-badge {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  display: flex;
+  min-width: 18px;
+  height: 18px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  padding: 0 5px;
+  background: var(--matrix-agent-attention, #d06f25);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .matrix-agent-ring {
+    animation: none;
+    opacity: 0.4;
+  }
+}

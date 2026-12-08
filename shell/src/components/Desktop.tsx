@@ -40,6 +40,7 @@ import { ShellExternalMcpApprovalsPill } from "./ShellExternalMcpApprovalsPill";
 import { DesktopOnboardingWidget } from "./onboarding-widget/DesktopOnboardingWidget";
 import { useGettingStartedDestination } from "./onboarding/use-getting-started-destination";
 import { ShellGetStartedGate } from "./get-started/ShellGetStartedGate";
+import { ShellMatrixAgentHost } from "./matrix-agent/ShellMatrixAgentHost";
 import { nameToSlug } from "@/lib/utils";
 import { iconUrlForSlug } from "@/lib/app-launch";
 import { versionedIconUrl } from "@/lib/icon-url";
@@ -1379,6 +1380,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
       <ShellGetStartedGate>
         <DesktopOnboardingWidget accountId={cacheScope?.userId ?? null} chat={chat} openApp={openAppOrFocus} onOpenSettings={openWebSettings} />
       </ShellGetStartedGate>
+      <ShellMatrixAgentHost />
       <Settings
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
