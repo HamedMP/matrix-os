@@ -40,6 +40,7 @@ export interface GrowthTelemetry {
 export interface WaitlistRouteDeps {
   db: PlatformDB;
   config: GrowthConfig;
+  env?: NodeJS.ProcessEnv;
   gates: GrowthGates;
   resolveUserId: (c: Context) => Promise<string | null>;
   emails?: VerifiedEmailReader;
@@ -152,7 +153,7 @@ export function createWaitlistRoutes(deps: WaitlistRouteDeps): Hono {
       const at = now();
       const result = await joinWaitlist(deps.db, {
         regionId: region.id, clerkUserId: userId, emailHmac: emailHmac(deps.config.emailHmacKey, email),
-        useCase: parsed.data.useCase, now: at, maxProvisionAttempts: deps.maxProvisionAttempts,
+        useCase: parsed.data.useCase, now: at, env: deps.env, maxProvisionAttempts: deps.maxProvisionAttempts,
       });
       if (result.kind === 'waitlist_full') return growthError(c, 409, 'waitlist_full');
       if (result.kind === 'claim_pending') {

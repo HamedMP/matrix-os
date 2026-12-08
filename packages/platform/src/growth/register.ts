@@ -66,7 +66,7 @@ export function registerGrowthRoutes(app: Hono<any>, deps: RegisterGrowthDeps): 
   const maxProvisionAttempts = Number(deps.env.CUSTOMER_VPS_MAX_PROVISION_ATTEMPTS) || undefined;
   const telemetry = telemetryFor(deps.capture);
   app.route('/', createWaitlistRoutes({
-    db: deps.db, config, gates, resolveUserId: deps.resolveUserId,
+    db: deps.db, config, env: deps.env, gates, resolveUserId: deps.resolveUserId,
     ...(config.clerkSecretKey ? { emails: createClerkVerifiedEmailReader({ secretKey: config.clerkSecretKey }) } : {}),
     ...(telemetry ? { telemetry } : {}),
     ...(maxProvisionAttempts ? { maxProvisionAttempts } : {}),
