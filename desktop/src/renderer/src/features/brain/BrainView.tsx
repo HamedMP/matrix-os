@@ -4,6 +4,7 @@ import type { TabSurfaceProps } from "@matrix-os/ui/studio";
 import { useConnection } from "../../stores/connection";
 import { createDesktopBrainClient } from "./desktop-brain-client";
 import { captureKeyFor } from "./capture-key";
+import { useBrainCaptureRequest } from "./capture-signal";
 import { useTabs } from "../../stores/tabs";
 import { useDesktopSurfaces } from "../../stores/desktop-surfaces";
 
@@ -18,6 +19,7 @@ export default function BrainView(props: Partial<TabSurfaceProps>) {
   const api = useConnection((state) => state.api);
   const slot = useConnection((state) => state.runtimeSlot);
   const client = useMemo(() => (api ? createDesktopBrainClient(api.forRuntime(slot)) : null), [api, slot]);
+  const shortcutCapture = useBrainCaptureRequest();
   if (!client) return null;
-  return <BrainSurface client={client} computerName={slot === "primary" ? "Main computer" : slot} openCaptureKey={captureKeyFor(props)} onOpenApp={openApp} />;
+  return <BrainSurface client={client} computerName={slot === "primary" ? "Main computer" : slot} openCaptureKey={shortcutCapture ?? captureKeyFor(props)} onOpenApp={openApp} />;
 }
