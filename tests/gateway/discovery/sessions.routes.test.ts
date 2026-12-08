@@ -2,9 +2,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Hono } from "hono";
 import { randomBytes } from "node:crypto";
 import { createHash } from "node:crypto";
-import { CONSENT_POLICY_VERSION, defaultInterviewDraft, INTERVIEW_LIMITS, InvitationListSchema, MyInterviewSchema, RespondentSessionSchema, SharedTranscriptSchema, SharedTranscriptListSchema, SESSION_STATES, SESSION_TRANSITIONS } from "../../../packages/contracts/src/discovery/index.js";
+import { CONSENT_POLICY_VERSION, defaultInterviewDraft, DiscoveryEventPageSchema, INTERVIEW_LIMITS, InvitationListSchema, MyInterviewSchema, RespondentSessionSchema, SharedTranscriptListSchema, SESSION_STATES, SESSION_TRANSITIONS } from "../../../packages/contracts/src/discovery/index.js";
 import { startDiscovery, type DiscoveryRuntime } from "../../../packages/gateway/src/startup/discovery.js";
 import { hostKeyFromBytes } from "../../../packages/gateway/src/discovery/host-key.js";
+import { appendDiscoveryEvent } from "../../../packages/gateway/src/discovery/events.js";
 import { CLOSING_TIME_UP, interviewScript, populationFor, SessionService, sourcesFor } from "../../../packages/gateway/src/discovery/session-service.js";
 import { createTestDb, headerActor, programmeBody, req, staticGate } from "./helpers.js";
 
@@ -94,7 +95,7 @@ describe("member text interviews: consent, answer, review and share", () => {
     expect(after.segments.filter((s) => s.speaker === "respondent")).toHaveLength(1);
   });
 
-  it("reviews, edits, then shares in one step: organiser sees done and an anonymous label", async () => {
+  it("preserves the reviewed transcript for the respondent and withholds it from the organiser below three shares", async () => {
     let session = await begin();
     for (const text of ["By email", "The AP clerk", "None"]) session = RespondentSessionSchema.parse(await (await answer(session.id, session.revision, text)).json());
     const respondentSeq = session.segments.find((s) => s.speaker === "respondent")!.seq;
@@ -104,10 +105,13 @@ describe("member text interviews: consent, answer, review and share", () => {
     clock = new Date("2026-12-08T09:12:00.000Z");
     const shared = await app.request(req(`/api/discovery/sessions/${session.id}/share`, { method: "POST", actor: "member:jonas", body: { baseRevision: session.revision, showName: false, keepAudio: false } }));
     expect(shared.status).toBe(200);
-    const transcripts = await (await app.request(req(`/api/discovery/programmes/${pid}/interviews/${iid}/transcripts`))).json();
-    expect(transcripts.items).toHaveLength(1);
-    expect(transcripts.items[0].attribution).toBe("a participant");
-    expect(JSON.stringify(transcripts)).not.toContain("Member");
+    const own = RespondentSessionSchema.parse(await shared.json());
+    expect(own.state).toBe("shared");
+    expect(own.segments.find((segment) => segment.seq === respondentSeq)?.text).toBe("By email to the AP inbox");
+    const transcripts = SharedTranscriptListSchema.parse(await (await app.request(req(`${interviewPath()}/transcripts`))).json());
+    expect(transcripts).toEqual({ items: [], nextCursor: null, waitingFor: 2 });
+    const withCursor = await (await app.request(req(`${interviewPath()}/transcripts?cursor=${session.id}`))).json();
+    expect(withCursor).toEqual(transcripts);
     const invitations = await (await app.request(req(`/api/discovery/programmes/${pid}/interviews/${iid}/invitations`))).json();
     expect(invitations.items[0].status).toBe("done");
     const overview = await (await app.request(req(`/api/discovery/programmes/${pid}/overview`))).json();
@@ -116,11 +120,12 @@ describe("member text interviews: consent, answer, review and share", () => {
 
   it("declines with one consent row and no session content", async () => {
     await invite("member:tom");
-    const res = await app.request(req(`/api/discovery/programmes/${pid}/interviews/${iid}/decline`, { method: "POST", actor: "member:tom", body: { policyVersion: CONSENT_POLICY_VERSION } }));
+    const { cardHash } = (await mine("member:tom")).consentCard;
+    const res = await app.request(req(`${interviewPath()}/decline`, { method: "POST", actor: "member:tom", body: { policyVersion: CONSENT_POLICY_VERSION, cardHash } }));
     expect(res.status).toBe(200);
     expect(await handle.db.selectFrom("discovery_interview_sessions").selectAll().execute()).toEqual([]);
     expect(await handle.db.selectFrom("discovery_transcript_segments").selectAll().execute()).toEqual([]);
-    expect((await handle.db.selectFrom("discovery_consents").select("decision").execute()).map((r) => r.decision)).toEqual(["declined"]);
+    expect(await handle.db.selectFrom("discovery_consents").select(["decision", "text_sha256"]).execute()).toEqual([{ decision: "declined", text_sha256: cardHash }]);
     const invitations = await (await app.request(req(`/api/discovery/programmes/${pid}/interviews/${iid}/invitations`))).json();
     expect(invitations.items[0]).toMatchObject({ status: "declined", progress: null });
   });
@@ -146,7 +151,9 @@ describe("member text interviews: consent, answer, review and share", () => {
   });
 
   it("refuses follow-up choices it cannot deliver yet", async () => {
-    const res = await app.request(req(`/api/discovery/programmes/${pid}/interviews/${iid}/decline`, { method: "POST", actor: "member:ana", body: { policyVersion: CONSENT_POLICY_VERSION, followUp: "remind_friday" } }));
+    await invite("member:ana");
+    const { cardHash } = (await mine("member:ana")).consentCard;
+    const res = await app.request(req(`${interviewPath()}/decline`, { method: "POST", actor: "member:ana", body: { policyVersion: CONSENT_POLICY_VERSION, cardHash, followUp: "remind_friday" } }));
     expect(res.status).toBe(400);
   });
 
@@ -157,12 +164,21 @@ describe("member text interviews: consent, answer, review and share", () => {
     expect(populationFor(shared, "Clerk", "Finance", null)).toEqual({ sameRoleInTeam: 2, inTeam: 2 });
   });
 
-  it("pages shared transcripts newest first without dropping older ones", async () => {
-    for (const [i, who] of (["member:a", "member:b", "member:c"] as const).entries()) {
+  it("releases three shared transcripts and pages them by session ID with date-only timing", async () => {
+    const ended = [];
+    for (const who of ["member:a", "member:b", "member:c"] as const) {
       let session = await begin(who);
       for (const text of ["By email", "The clerk", "None"]) session = RespondentSessionSchema.parse(await (await answer(session.id, session.revision, text, who)).json());
+      ended.push({ id: session.id, who, revision: session.revision });
+    }
+    // Share in ascending ID order, so newest-first and ID-first cannot match.
+    ended.sort((a, b) => a.id < b.id ? -1 : 1);
+    for (const [i, session] of ended.entries()) {
       clock = new Date(Date.parse("2026-12-08T10:00:00.000Z") + i * 60_000);
-      expect((await app.request(req(`/api/discovery/sessions/${session.id}/share`, { method: "POST", actor: who, body: { baseRevision: session.revision, showName: false, keepAudio: false } }))).status).toBe(200);
+      expect((await app.request(req(`/api/discovery/sessions/${session.id}/share`, { method: "POST", actor: session.who, body: { baseRevision: session.revision, showName: false, keepAudio: false } }))).status).toBe(200);
+      if (i === 1) {
+        expect(await (await app.request(req(`${interviewPath()}/transcripts`))).json()).toEqual({ items: [], nextCursor: null, waitingFor: 1 });
+      }
     }
     const sessions = new SessionService({ db: handle.db as never, interviews: runtime.interviews!, now: () => clock });
     const first = await sessions.sharedTranscripts(pid, iid, null, 2);
@@ -170,13 +186,17 @@ describe("member text interviews: consent, answer, review and share", () => {
     const second = await sessions.sharedTranscripts(pid, iid, first.nextCursor, 2);
     expect(second.items).toHaveLength(1);
     expect(second.nextCursor).toBeNull();
-    expect(new Set([...first.items, ...second.items].map((t) => t.sessionId)).size).toBe(3);
-    // Newest first: c shared last, a first.
-    const order = (await handle.db.selectFrom("discovery_interview_sessions").select("id").orderBy("shared_at", "desc").execute()).map((r) => r.id);
-    expect([...first.items, ...second.items].map((t) => t.sessionId)).toEqual(order);
+    expect([...first.items, ...second.items].map((t) => t.sessionId)).toEqual(ended.map((session) => session.id));
+    expect(first.nextCursor).toBe(first.items[1]!.sessionId);
     const route = SharedTranscriptListSchema.parse(await (await app.request(req(`/api/discovery/programmes/${pid}/interviews/${iid}/transcripts`))).json());
-    expect(route).toMatchObject({ nextCursor: null });
+    expect(route).toMatchObject({ nextCursor: null, waitingFor: 0 });
+    expect(route.items).toHaveLength(3);
+    for (const transcript of route.items) {
+      expect(transcript).toMatchObject({ sharedOn: "2026-12-08", attribution: "a participant" });
+      expect(Object.keys(transcript.segments[0]!).sort()).toEqual(["seq", "speaker", "text", "topicId"]);
+    }
     expect((await app.request(req(`/api/discovery/programmes/${pid}/interviews/${iid}/transcripts?cursor=not*valid`))).status).toBe(400);
+    expect((await app.request(req(`${interviewPath()}/transcripts?cursor=dss_aaaaaaaaaaaaaaaaaaaaaaaaaa`))).status).toBe(400);
   });
 
   it("counts an admin's own new invitation against the programme cap, but lets an invited person start", async () => {
@@ -228,7 +248,8 @@ describe("member text interviews: consent, answer, review and share", () => {
   it("refuses start and decline from someone who was not invited, and lets an admin start their own interview", async () => {
     const stranger = await postStart("member:stranger");
     expect(stranger.status).toBe(403);
-    const declined = await app.request(req(`${interviewPath()}/decline`, { method: "POST", actor: "member:stranger", body: { policyVersion: CONSENT_POLICY_VERSION } }));
+    const { cardHash } = (await mine("member:stranger")).consentCard;
+    const declined = await app.request(req(`${interviewPath()}/decline`, { method: "POST", actor: "member:stranger", body: { policyVersion: CONSENT_POLICY_VERSION, cardHash } }));
     expect(declined.status).toBe(403);
     // Nothing was created for them: no participant, invitation, consent or session.
     for (const table of ["discovery_participants", "discovery_invitations", "discovery_consents", "discovery_interview_sessions"]) {
@@ -241,10 +262,10 @@ describe("member text interviews: consent, answer, review and share", () => {
     expect((await invitationRows()).map((row) => row.status)).toEqual(["in_progress"]);
     // An admin who has not started cannot decline an invitation that does not exist.
     const service = new SessionService({ db: handle.db as never, interviews: runtime.interviews!, now: () => clock });
-    await expect(service.decline(pid, iid, { actorId: "owner_2", displayName: "Other admin" })).rejects.toMatchObject({ code: "forbidden" });
+    await expect(service.decline(pid, iid, { actorId: "owner_2", displayName: "Other admin" }, cardHash)).rejects.toMatchObject({ code: "forbidden" });
   });
 
-  it("gives the organiser no timing that links a named person to an anonymous transcript", async () => {
+  it("publishes only interview IDs and day-level timestamps for session state and share events", async () => {
     let session = await begin();
     const progress = [(await invitationRows())[0]!.progress];
     clock = new Date("2026-12-08T09:07:00.000Z");
@@ -259,26 +280,15 @@ describe("member text interviews: consent, answer, review and share", () => {
     progress.push((await invitationRows())[0]!.progress);
     expect(progress).toEqual(["Started", "Answering", "Paused", "Finished · reviewing", "Done"]);
 
-    const body = await (await app.request(req(`${interviewPath()}/transcripts`))).json();
-    const transcript = SharedTranscriptSchema.parse(body.items[0]);
-    expect(Object.keys(transcript).sort()).toEqual(["attribution", "segments", "sessionId", "sharedOn"]);
-    expect(transcript.sharedOn).toBe("2026-12-08");
-    expect(Object.keys(transcript.segments[0]!).sort()).toEqual(["seq", "speaker", "text", "topicId"]);
-    // No clock time and no duration anywhere in what the organiser reads.
-    expect(JSON.stringify(body)).not.toMatch(/T\d\d:\d\d|\bmin\b|minutes/);
-  });
-
-  it("keeps the share time out of the transcript page cursor", async () => {
-    for (const who of ["member:a", "member:b"] as const) {
-      let session = await begin(who);
-      for (const text of ["By email", "The clerk", "None"]) session = RespondentSessionSchema.parse(await (await answer(session.id, session.revision, text, who)).json());
-      clock = new Date(clock.getTime() + 60_000);
-      await app.request(req(`/api/discovery/sessions/${session.id}/share`, { method: "POST", actor: who, body: { baseRevision: session.revision, showName: false, keepAudio: false } }));
+    // Older builds stored the session ID and revision on the event itself.
+    await handle.db.transaction().execute((trx) => appendDiscoveryEvent(trx, pid, "session.shared", { sessionId: session.id, interviewId: iid, revision: session.revision }, clock));
+    const events = DiscoveryEventPageSchema.parse(await (await app.request(req(`/api/discovery/programmes/${pid}/events`))).json());
+    const sessionEvents = events.items.filter((event) => event.type.startsWith("session."));
+    expect(sessionEvents.map((event) => event.type)).toEqual(["session.state", "session.state", "session.state", "session.state", "session.shared", "session.shared"]);
+    for (const event of sessionEvents) {
+      expect(event.payload).toEqual({ interviewId: iid });
+      expect(event.at).toBe("2026-12-08T00:00:00.000Z");
     }
-    const service = new SessionService({ db: handle.db as never, interviews: runtime.interviews!, now: () => clock });
-    const first = await service.sharedTranscripts(pid, iid, null, 1);
-    expect(first.nextCursor).toBe(first.items[0]!.sessionId);
-    expect((await app.request(req(`${interviewPath()}/transcripts?cursor=dss_aaaaaaaaaaaaaaaaaaaaaaaaaa`))).status).toBe(400);
   });
 
   it("binds consent to the exact card the person saw", async () => {
@@ -324,6 +334,26 @@ describe("member text interviews: consent, answer, review and share", () => {
     expect(JSON.stringify(await handle.db.selectFrom("discovery_transcript_segments").select("text").execute())).not.toContain("A late answer");
     // The topic whose question was never answered is not done.
     expect(Object.fromEntries(session.topics.map((t) => [t.id, t.state]))).toEqual({ receiving: "done", exceptions: "pending" });
+  });
+
+  it("requires the displayed card on decline and leaves a stale request unrecorded", async () => {
+    const actor = "member:jonas";
+    await invite(actor);
+    const seen = (await mine(actor)).consentCard;
+    const decline = (body: unknown) => app.request(req(`${interviewPath()}/decline`, { method: "POST", actor, body }));
+    const missing = await decline({ policyVersion: CONSENT_POLICY_VERSION });
+    const current = await runtime.interviews!.get(pid, iid);
+    await runtime.interviews!.update(pid, iid, current.revision, { ...current.draft, interviewer: { ...current.draft.interviewer, maxMinutes: 30 } });
+    const stale = await decline({ policyVersion: CONSENT_POLICY_VERSION, cardHash: seen.cardHash });
+    expect(stale.status).toBe(409);
+    expect(missing.status).toBe(400);
+    const conflict = await stale.json();
+    expect(conflict).toMatchObject({ error: "revision_conflict", current: (await mine(actor)).consentCard });
+    expect(conflict.current.cardHash).not.toBe(seen.cardHash);
+    expect(await handle.db.selectFrom("discovery_consents").selectAll().execute()).toEqual([]);
+    expect((await invitationRows())[0]!.status).toBe("invited");
+    expect((await decline({ policyVersion: CONSENT_POLICY_VERSION, cardHash: conflict.current.cardHash })).status).toBe(200);
+    expect(await handle.db.selectFrom("discovery_consents").select(["decision", "text_sha256"]).execute()).toEqual([{ decision: "declined", text_sha256: conflict.current.cardHash }]);
   });
 
   it("marks only answered topics done when the interview ends early", async () => {
