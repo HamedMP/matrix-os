@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Hono } from "hono";
 import { randomBytes } from "node:crypto";
-import { defaultInterviewDraft, InterviewSchema, InvitationListSchema } from "../../../packages/contracts/src/discovery/index.js";
+import { defaultInterviewDraft, INTERVIEW_LIMITS, InterviewSchema, InvitationListSchema } from "../../../packages/contracts/src/discovery/index.js";
 import { startDiscovery, type DiscoveryRuntime } from "../../../packages/gateway/src/startup/discovery.js";
 import { hostKeyFromBytes } from "../../../packages/gateway/src/discovery/host-key.js";
 import { createTestDb, headerActor, programmeBody, req, staticGate } from "./helpers.js";
@@ -126,6 +126,54 @@ describe("/api/discovery interviews and invitations", () => {
     expect(overview.coverage.find((row: { team: string }) => row.team === "Finance")).toMatchObject({ invited: 2, done: 0, status: "in_progress" });
     const status = await (await app.request(req("/api/discovery/status"))).json();
     expect(status.counts.interviews).toBe(1);
+  });
+
+  it("keeps a retried batch idempotent at the invitation cap, and counts only new rows against it", async () => {
+    const limits = INTERVIEW_LIMITS as { invitesPerProgrammeMax: number };
+    const saved = limits.invitesPerProgrammeMax;
+    limits.invitesPerProgrammeMax = 2;
+    try {
+      const interview = await published();
+      const send = (people: unknown[]) => app.request(req(`${base()}/${interview.id}/invitations`, { method: "POST", body: { people } }));
+      expect((await send([person(1), person(2)])).ok).toBe(true);
+      const retry = await send([person(1), person(2)]);
+      expect(retry.ok).toBe(true);
+      expect(await retry.json()).toEqual({ added: 0, alreadyInvited: 2 });
+      expect((await send([person(1), person(3)])).status).toBe(429);
+    } finally {
+      limits.invitesPerProgrammeMax = saved;
+    }
+  });
+
+  it("keeps publishedAt empty when a never-published draft is archived", async () => {
+    const draft = InterviewSchema.parse(await (await app.request(req(base(), { method: "POST", body: { draft: ready } }))).json());
+    const res = await app.request(req(`${base()}/${draft.id}/archive`, { method: "POST", body: { baseRevision: draft.revision } }));
+    const json = await res.json();
+    expect([res.status, json]).toEqual([200, expect.anything()]);
+    const archived = InterviewSchema.parse(json);
+    expect(archived).toMatchObject({ status: "archived", publishedAt: null });
+  });
+
+  it("counts a team called __proto__ as a team, without touching shared objects", async () => {
+    const interview = await published();
+    await app.request(req(`${base()}/${interview.id}/invitations`, { method: "POST", body: { people: [{ ...person(1), teamLabel: "__proto__" }] } }));
+    const coverage = await runtime.interviews!.coverage(pid);
+    expect(Object.keys(coverage.byTeam)).toEqual(["__proto__"]);
+    expect(coverage.byTeam["__proto__"]).toEqual({ invited: 1, done: 0 });
+    expect(({} as Record<string, unknown>).invited).toBeUndefined();
+  });
+
+  it("caps interviews per programme so one page lists them all", async () => {
+    const limits = INTERVIEW_LIMITS as { interviewsPerProgrammeMax: number };
+    const saved = limits.interviewsPerProgrammeMax;
+    limits.interviewsPerProgrammeMax = 2;
+    try {
+      for (let i = 0; i < 2; i++) expect((await app.request(req(base(), { method: "POST", body: { draft: ready } }))).status).toBe(201);
+      const third = await app.request(req(base(), { method: "POST", body: { draft: ready } }));
+      expect(third.status).toBe(429);
+    } finally {
+      limits.interviewsPerProgrammeMax = saved;
+    }
   });
 
   it("lists voice personas without provider names", async () => {

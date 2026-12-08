@@ -124,6 +124,9 @@ export class InterviewService {
     const id = newDiscoveryId("interview");
     const at = this.now();
     await this.options.db.transaction().execute(async (trx) => {
+      await sql`SELECT id FROM discovery_programmes WHERE id = ${programmeId} FOR UPDATE`.execute(trx);
+      const existing = await trx.selectFrom("discovery_interviews").select((eb) => eb.fn.countAll<string>().as("n")).where("programme_id", "=", programmeId).executeTakeFirstOrThrow();
+      if (Number(existing.n) >= INTERVIEW_LIMITS.interviewsPerProgrammeMax) throw new DiscoveryError("discovery_capacity");
       await trx
         .insertInto("discovery_interviews")
         .values({ id, programme_id: programmeId, status: "draft", revision: 1, draft: JSON.stringify(parsed), created_by: actorId, created_at: at, updated_at: at, published_at: null })
@@ -186,10 +189,8 @@ export class InterviewService {
   }
 
   archive(programmeId: string, interviewId: string, baseRevision: number): Promise<Interview> {
-    return this.transition(programmeId, interviewId, baseRevision, ["draft", "published"], (row) => ({
-      status: "archived",
-      ...(row.published_at ? {} : { publishedAt: this.now() }),
-    }));
+    // An archived draft keeps a null publishedAt: it was never published.
+    return this.transition(programmeId, interviewId, baseRevision, ["draft", "published"], () => ({ status: "archived" }));
   }
 
   /**
@@ -200,8 +201,7 @@ export class InterviewService {
    */
   async invite(programmeId: string, interviewId: string, input: InvitationBatch): Promise<{ added: number; alreadyInvited: number }> {
     const batch = InvitationBatchSchema.parse(input);
-    const interview = await this.row(programmeId, interviewId);
-    if (interview.status !== "published") throw new DiscoveryError("invalid_request");
+    await this.row(programmeId, interviewId);
     const key = batch.people.some((person) => person.kind === "external") ? await this.options.hostKey() : null;
     const at = this.now();
     const prepared = batch.people.map((person) => {
@@ -215,10 +215,15 @@ export class InterviewService {
 
     const created = await this.options.db.transaction().execute(async (trx) => {
       await sql`SELECT id FROM discovery_programmes WHERE id = ${programmeId} FOR UPDATE`.execute(trx);
-      await sql`SELECT id FROM discovery_interviews WHERE id = ${interviewId} FOR UPDATE`.execute(trx);
-      const total = await trx.selectFrom("discovery_invitations").select((eb) => eb.fn.countAll<string>().as("n")).where("programme_id", "=", programmeId).executeTakeFirstOrThrow();
-      if (Number(total.n) + unique.length > INTERVIEW_LIMITS.invitesPerProgrammeMax) throw new DiscoveryError("discovery_capacity");
+      // The status is read under the interview lock: an archive that commits first wins.
+      const locked = await sql<{ status: string }>`SELECT status FROM discovery_interviews WHERE id = ${interviewId} FOR UPDATE`.execute(trx);
+      if (locked.rows[0]?.status !== "published") throw new DiscoveryError("invalid_request");
       const participantIds = await this.ensureParticipants(trx, programmeId, unique, at);
+      // Only rows this batch adds count against the cap, so a retried batch stays idempotent.
+      const already = await trx.selectFrom("discovery_invitations").select((eb) => eb.fn.countAll<string>().as("n")).where("interview_id", "=", interviewId).where("participant_id", "in", participantIds).executeTakeFirstOrThrow();
+      const adding = unique.length - Number(already.n);
+      const total = await trx.selectFrom("discovery_invitations").select((eb) => eb.fn.countAll<string>().as("n")).where("programme_id", "=", programmeId).executeTakeFirstOrThrow();
+      if (adding > 0 && Number(total.n) + adding > INTERVIEW_LIMITS.invitesPerProgrammeMax) throw new DiscoveryError("discovery_capacity");
       const inserted = await trx
         .insertInto("discovery_invitations")
         .values(unique.map((person, index) => ({
@@ -389,7 +394,8 @@ export class InterviewService {
       .where("i.programme_id", "=", programmeId)
       .groupBy(["p.team_label", "i.status"])
       .execute();
-    const byTeam: Record<string, { invited: number; done: number }> = {};
+    // Team labels are user text ("__proto__"): a prototype-free record holds only real teams.
+    const byTeam: Record<string, { invited: number; done: number }> = Object.create(null);
     let invited = 0;
     let done = 0;
     for (const row of rows) {
