@@ -60,6 +60,25 @@ export function advanceChildBaseline(
   return { ...(match ? { match } : {}), next };
 }
 
+/**
+ * The agent service saw `child` arrive at `status`, a stop. The service only reports
+ * the status a child already had when it saw the child work in between, so a status
+ * equal to the baseline's is a new stop, not the old one. The child's baseline moves to
+ * `status` either way; a child this wait does not watch, or one that already exited,
+ * is left to the facts.
+ */
+export function observeChildStatus(
+  baseline: ChildBaseline, child: TerminalRef, status: TerminalAgentStatus, until: ReadonlySet<WaitUntil>,
+): { match?: ChildEvent; next: ChildBaseline } {
+  const key = `${child.workspaceId}:${child.tabId}`;
+  const before = baseline.get(key);
+  if (!before?.live) return { next: baseline };
+  const after: ChildFact = { ref: before.ref, live: true, status };
+  const event = childEvent(before.status === status ? { ref: before.ref, live: true } : before, after);
+  const next = new Map(baseline).set(key, after);
+  return { ...(event && event.events.some((name) => until.has(name)) ? { match: event } : {}), next };
+}
+
 export const MAX_CHILD_WAIT_CURSORS = 256;
 const CHILD_WAIT_CURSOR_TTL_MS = 10 * 60_000;
 

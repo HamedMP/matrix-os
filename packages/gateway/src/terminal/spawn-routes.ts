@@ -1,6 +1,7 @@
 // Spawn primitives for other workstreams (spec 2772 X1–X3; WS-4 builds 80.1–80.7
 // and the 39.5 verbs on them). Owner-only, studio_v2_terminals gated; a caller that is
-// not the owner in person (an agent's credential) stays in its own space (agent-space.ts):
+// not the owner in person (an agent's credential) acts only as the terminal the gateway
+// verified it runs in, and stays in that terminal's space (agent-space.ts):
 //   POST /api/terminal/spawn  start a labelled child with a lifetime and a placement
 //   POST /api/terminal/wait   wait on children or targets, refused if it closes a cycle
 //   POST /api/terminal/send   send to one terminal or up to 16 by label, tagged with the sender
@@ -31,7 +32,7 @@ import { reportPredatesSend, type TerminalAgentStatusSource } from "../terminal-
 import { TERMINAL_SEND_TEXT_MAX_CHARS, TerminalAgentVerbError, type TerminalAgentStatus } from "../terminal-agent/verbs.js";
 import { TERMINAL_WAIT_MAX_MS as WAIT_CHECK_IN_MAX_MS, TerminalWaitCapacityError, type TerminalWaitResult } from "../terminal-agent/wait.js";
 import { agentSpace, isOwnerSession, type AgentSpace } from "./agent-space.js";
-import { advanceChildBaseline, ChildWaitCursors, statusEvents, type ChildFact, type WaitUntil } from "./child-wait.js";
+import { advanceChildBaseline, ChildWaitCursors, observeChildStatus, statusEvents, type ChildFact, type WaitUntil } from "./child-wait.js";
 import { studioV2TerminalsEnabled } from "./studio-v2-flag.js";
 import { WaitCapacityError, WaitCycleError, WaitGraph, type OpenWaitHandle } from "./wait-graph.js";
 
@@ -83,6 +84,12 @@ export interface TerminalSpawnDeps {
   /** The same project fences as the agent routes: launches by project, sends by workspace. */
   projectAdmission: TerminalWorkspaceProjectAdmission;
   getPrincipal(context: Context): RequestPrincipal;
+  /**
+   * The terminal an agent caller runs in, as the gateway verified it from the caller's
+   * credential; never read from anything the caller can choose (body, query, headers
+   * it sets itself). Without it, or when it returns undefined, agent callers are refused.
+   */
+  agentTerminal?(context: Context, principal: RequestPrincipal): TerminalRef | undefined | Promise<TerminalRef | undefined>;
   terminalOwnerIds: readonly string[];
   enabled?: () => boolean | Promise<boolean>;
   rateLimiter?: RateLimiter;
@@ -152,11 +159,17 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
 
   /**
    * The space the caller is confined to. An owner session has none (undefined). An
-   * agent caller acts as `self`, the terminal it names as parent, waiter or sender,
-   * and stays in that terminal's workspace; null when `self` is missing or not running.
+   * agent caller is the terminal its credential was verified for: it must name exactly
+   * that terminal as `named` (its parent, waiter or sender) and stays in that terminal's
+   * workspace. Null, which every route answers with 403, when no terminal was verified,
+   * when `named` is missing or another terminal, or when the terminal is not running.
    */
-  async function callerSpace(admitted: { agent: boolean }, self: TerminalRef | undefined): Promise<AgentSpace | null | undefined> {
+  async function callerSpace(
+    c: Context, admitted: { agent: boolean; principal: RequestPrincipal }, named: TerminalRef | undefined,
+  ): Promise<AgentSpace | null | undefined> {
     if (!admitted.agent) return undefined;
+    const self = await deps.agentTerminal?.(c, admitted.principal);
+    if (!self || !named || refKey(named) !== refKey(self)) return null;
     return agentSpace(await deps.workspaces.list(), self);
   }
 
@@ -195,8 +208,8 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
     // after the terminal exists must never start a command.
     if (!TerminalLabelsSchema.safeParse(labels).success) return c.json({ error: "invalid_request" }, 400);
     try {
-      // An agent's child starts in the agent's own space: the parent's workspace.
-      const space = await callerSpace(admitted, request.parent);
+      // An agent's child starts in the agent's own space: its own terminal is the parent.
+      const space = await callerSpace(c, admitted, request.parent);
       if (space === null) return c.json({ error: "forbidden" }, 403);
       if (space && request.projectId !== undefined && request.projectId !== space.projectId) return c.json({ error: "forbidden" }, 403);
       const projectId = space ? space.projectId : request.projectId;
@@ -233,7 +246,7 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
     // What this caller may watch: everything for the owner, its own space for an agent.
     let watched = (_ref: TerminalRef): boolean => true;
     try {
-      const space = await callerSpace(admitted, request.waiter);
+      const space = await callerSpace(c, admitted, request.waiter);
       if (space === null) return c.json({ error: "forbidden" }, 403);
       if (space) watched = (ref) => ref.workspaceId === space.workspaceId;
       if (request.targets?.some((target) => !watched(target))) return c.json({ error: "forbidden" }, 403);
@@ -339,7 +352,14 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
       if (result.reported && baseline.has(refKey(result.child)) && REPORT_EVENTS.some((event) => until.has(event))) {
         return end({ reason: "changed", child: result.child, reported: true });
       }
-      // An exit or a status change: the next pass reads it from the facts.
+      if (result.status && !result.exited) {
+        // A stop the service saw arrive. The facts alone can hide it: a child that was
+        // blocked, worked and blocked again reads the same as one that never moved.
+        const seen = observeChildStatus(baseline, result.child, result.status, until);
+        baseline = seen.next;
+        if (seen.match?.status) return end({ reason: "changed", child: seen.match.child, status: seen.match.status });
+      }
+      // An exit, or a stop nobody asked for: the next pass reads the facts.
       serviceCursor = undefined;
     }
   }
@@ -402,7 +422,7 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
     let senderName = "agent";
     try {
       // An agent sends as itself (`sender`) and reaches only terminals in its own space.
-      const space = await callerSpace(admitted, request.sender);
+      const space = await callerSpace(c, admitted, request.sender);
       if (space === null) return c.json({ error: "forbidden" }, 403);
       const reachable = (ref: TerminalRef) => !space || ref.workspaceId === space.workspaceId;
       const records = await deps.registry.list();

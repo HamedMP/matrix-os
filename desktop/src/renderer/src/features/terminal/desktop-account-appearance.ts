@@ -2,11 +2,12 @@
 // Same appearance document and resolution as the Web Terminal, through the
 // desktop's authenticated ApiClient. With studio_v2_terminals off the gateway
 // answers 503: the account look stays null and the existing picker applies.
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { xtermTheme } from "@matrix-os/terminal-themes";
 import { useTerminalLooks, type AppearanceRequest, type TerminalLooks } from "@matrix-os/ui/terminal-appearance";
 import type { ApiClient } from "../../lib/api";
 import { getKernelSocket } from "../../lib/kernel-wiring";
+import { RUNTIME_RECONNECTED_EVENT } from "../../lib/runtime-compatibility";
 import { AppError } from "../../../../shared/app-error";
 import { useAppearance } from "../../stores/appearance";
 import { useTerminalAppearance } from "../../stores/terminal-appearance";
@@ -59,16 +60,51 @@ export function useDesktopTerminalLooks(): TerminalLooks | null {
 const unavailable: AppearanceRequest = async () => new Response(JSON.stringify({ error: "unavailable" }), { status: 503 });
 
 /**
- * Saves from other windows and devices, announced on the kernel socket. A socket created
- * later (runtime switch) is not followed; the focus refresh covers that case.
+ * Messages on the current kernel socket. wireKernel() replaces the socket on a runtime
+ * switch or re-auth, and every socket announces its connection with
+ * RUNTIME_RECONNECTED_EVENT: on that signal the subscription moves to the new socket.
  */
+function followKernelSocket(onMessage: (message: unknown) => void): () => void {
+  let socket = getKernelSocket();
+  let unsubscribe = socket?.subscribe(onMessage) ?? null;
+  const onConnected = () => {
+    const next = getKernelSocket();
+    if (next === socket) return;
+    unsubscribe?.();
+    socket = next;
+    unsubscribe = next?.subscribe(onMessage) ?? null;
+  };
+  window.addEventListener(RUNTIME_RECONNECTED_EVENT, onConnected);
+  return () => {
+    window.removeEventListener(RUNTIME_RECONNECTED_EVENT, onConnected);
+    unsubscribe?.();
+  };
+}
+
+/** Saves from other windows and devices, announced on the kernel socket. */
 function kernelAppearanceChanges(onChange: (revision: number) => void): () => void {
-  const socket = getKernelSocket();
-  if (!socket) return () => undefined;
-  return socket.subscribe((message) => {
+  return followKernelSocket((message) => {
     const event = message as { type?: unknown; revision?: unknown };
     if (event.type === "terminal-appearance:changed" && typeof event.revision === "number") onChange(event.revision);
   });
+}
+
+/** The owner's themes changed (an edited palette, an import, a delete). */
+function kernelThemeChanges(onChange: () => void): () => void {
+  return followKernelSocket((message) => {
+    if ((message as { type?: unknown }).type === "terminal-themes:changed") onChange();
+  });
+}
+
+/** Grows each time a kernel socket (re)connects, so the look reloads what changed while it was down. */
+function useKernelConnectionEpoch(): number {
+  const [epoch, setEpoch] = useState(0);
+  useEffect(() => {
+    const bump = () => setEpoch((value) => value + 1);
+    window.addEventListener(RUNTIME_RECONNECTED_EVENT, bump);
+    return () => window.removeEventListener(RUNTIME_RECONNECTED_EVENT, bump);
+  }, []);
+  return epoch;
 }
 
 /** Mounted once in the Terminals tab: applies the account look to every Electron terminal. */
@@ -76,7 +112,10 @@ export function useDesktopAccountTerminalAppearance(api: AccountApi | null): voi
   // One transport per client, so the appearance hook does not reload every render.
   const request = useMemo(() => (api ? desktopAppearanceRequest(api) : unavailable), [api]);
   const mode = useAppearance((s) => s.resolvedMode);
-  const looks = useTerminalLooks(request, mode === "light" ? "light" : "dark", { changes: kernelAppearanceChanges });
+  const connectionEpoch = useKernelConnectionEpoch();
+  const looks = useTerminalLooks(request, mode === "light" ? "light" : "dark", {
+    changes: kernelAppearanceChanges, themeChanges: kernelThemeChanges, connectionEpoch,
+  });
   const setAccount = useTerminalAppearance((s) => s.setAccount);
   const { look, state } = looks;
   const appearance = state.status === "ready" ? state.appearance : null;

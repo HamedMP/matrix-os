@@ -62,6 +62,8 @@ import {
   MAX_OSC52_BASE64_LENGTH,
   OSC52_ALLOWED_TARGETS,
   TERMINAL_FAST_SCROLL_SENSITIVITY,
+  TERMINAL_LEGACY_LINE_HEIGHT,
+  TERMINAL_LEGACY_OPTION_IS_META,
   TERMINAL_SCROLLBACK_LINES,
   TERMINAL_SCROLL_SENSITIVITY,
   applyXtermScrollOptions,
@@ -836,7 +838,7 @@ export function TerminalPane({
           linkHandler: { activate: activateTerminalLink },
           // Make ⌥ (Option) on macOS act as Meta — without this, Option+Left/Right
           // never reaches the shell as ESC-b / ESC-f, so word-jump is broken.
-          macOptionIsMeta: accountTerminalOptions.optionAsMeta ?? true,
+          macOptionIsMeta: accountTerminalOptions.optionAsMeta ?? TERMINAL_LEGACY_OPTION_IS_META,
           // Send a Unicode bullet for Option+key combos that fall through to the
           // browser instead of producing accented characters.
           macOptionClickForcesSelection: true,
@@ -1762,9 +1764,10 @@ export function TerminalPane({
           smoothScrollDuration: terminalSmoothScroll ? 125 : 0,
           ligatures: terminalLigatures,
           fit: !Boolean(sessionIdRef.current && isCanonicalShellSessionId(sessionIdRef.current)),
-          ...(accountLineHeight !== undefined ? { lineHeight: accountLineHeight } : {}),
-          ...(accountScrollback !== undefined ? { scrollback: accountScrollback } : {}),
-          ...(accountOptionAsMeta !== undefined ? { macOptionIsMeta: accountOptionAsMeta } : {}),
+          // Without the account look a reused terminal returns to the local values, not the last account ones.
+          lineHeight: accountLineHeight ?? TERMINAL_LEGACY_LINE_HEIGHT,
+          scrollback: accountScrollback ?? TERMINAL_SCROLLBACK_LINES,
+          macOptionIsMeta: accountOptionAsMeta ?? TERMINAL_LEGACY_OPTION_IS_META,
           // Without the account look the xterm element has no padding (the container keeps its gutter).
           padding: accountPadding ?? 0,
         },

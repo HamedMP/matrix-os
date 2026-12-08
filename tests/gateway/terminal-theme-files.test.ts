@@ -1,8 +1,14 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+// Real fs throughout; `link` is wrappable so a test can put an outside writer in its race window.
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...actual, link: vi.fn(actual.link) };
+});
 import { BUILTIN_TERMINAL_THEMES, BUILTIN_TERMINAL_THEME_IDS } from "@matrix-os/terminal-themes";
 import { MAX_USER_THEMES, TerminalThemeFiles, ThemeLimitError, ThemeStoreUnsafeError, type TerminalThemeInput } from "../../packages/gateway/src/terminal-appearance/theme-files.js";
 import { createTerminalThemeRoutes } from "../../packages/gateway/src/terminal-appearance/theme-routes.js";
@@ -88,6 +94,21 @@ describe("terminal theme files", () => {
     expect((await files.importBatch([input("Third", "imported")])).imported.map((theme) => theme.id)).toEqual(["third"]);
   });
 
+  // Fault detected (review of #4092): an unusable file still held its name, so a theme with the same name chose that id and link() failed with EEXIST.
+  it("a broken or unreadable file never blocks creating or importing a theme of the same name, and stays untouched", async () => {
+    const { homePath, files } = await store();
+    const dir = join(homePath, "system", "terminal-themes");
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "night-owl.json"), `{ "id": "night-owl", "name": `);
+    await symlink("/etc/hostname", join(dir, "dracula.json"));
+    await writeFile(join(dir, "solarized.json"), JSON.stringify({ ...base, id: "other-id", name: "Solarized", source: "user" }));
+    expect((await files.create(input("Night Owl"))).id).toBe("night-owl-2");
+    expect((await files.importBatch([input("Dracula", "imported"), input("Solarized", "imported")])).imported.map((theme) => theme.id))
+      .toEqual(["dracula-2", "solarized-2"]);
+    expect(await readFile(join(dir, "night-owl.json"), "utf8")).toBe(`{ "id": "night-owl", "name": `);
+    expect((await files.list()).map((theme) => theme.id).sort()).toEqual(["dracula-2", "night-owl-2", "solarized-2"]);
+  });
+
   it("update and remove refuse built-ins and missing themes", async () => {
     const { files } = await store();
     const created = await files.create(input("Mine"));
@@ -119,10 +140,15 @@ describe("terminal theme staging files", () => {
     const { homePath, files } = await store();
     const dir = join(homePath, "system", "terminal-themes");
     await mkdir(dir, { recursive: true });
-    // A directory where the theme file should go makes link() fail.
-    await mkdir(join(dir, "night-owl.json"));
-    await expect(files.create(input("Night Owl"))).rejects.toThrow();
+    // Another writer creates the theme file after the id was chosen, so link() fails with EEXIST.
+    const { link: realLink } = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    vi.mocked(link).mockImplementationOnce(async (staging, target) => {
+      await writeFile(target, "outside writer");
+      return realLink(staging, target);
+    });
+    await expect(files.create(input("Night Owl"))).rejects.toMatchObject({ code: "EEXIST" });
     expect((await readdir(dir)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+    expect(await readFile(join(dir, "night-owl.json"), "utf8"), "the other writer's file is not replaced").toBe("outside writer");
   });
 });
 
@@ -183,8 +209,9 @@ describe.each([
 
   it("the routes answer with a generic error that names no path", async () => {
     const { files, untouched } = await redirected();
+    const notifyOwner = vi.fn();
     const routes = new Hono().route("/api/terminal/themes", createTerminalThemeRoutes({
-      files, getPrincipal: () => ({ userId: "owner", source: "jwt" }), terminalOwnerIds: ["owner"], enabled: () => true,
+      files, getPrincipal: () => ({ userId: "owner", source: "jwt" }), terminalOwnerIds: ["owner"], enabled: () => true, notifyOwner,
     }));
     const json = { "content-type": "application/json" };
     const responses = await Promise.all([
@@ -197,6 +224,7 @@ describe.each([
       expect(response.status).toBe(503);
       expect(await response.json()).toEqual({ error: "runtime_unavailable" });
     }
+    expect(notifyOwner, "a failed write announces nothing").not.toHaveBeenCalled();
     await untouched();
   });
 });
@@ -237,17 +265,43 @@ describe("terminal theme directory checks", () => {
 });
 
 describe("theme routes", () => {
-  function app(files: TerminalThemeFiles, userId = "owner") {
+  function app(files: TerminalThemeFiles, userId = "owner", notifyOwner = vi.fn()) {
     return new Hono().route("/api/terminal/themes", createTerminalThemeRoutes({
-      files, getPrincipal: () => ({ userId, source: "jwt" }), terminalOwnerIds: ["owner"], enabled: () => true,
+      files, getPrincipal: () => ({ userId, source: "jwt" }), terminalOwnerIds: ["owner"], enabled: () => true, notifyOwner,
     }));
   }
+
+  // Fault detected (Codex review r2 P1-7): theme writes had no production notification, so
+  // editing the selected palette left the owner's other windows on the old colors.
+  it("each successful create, update and delete announces a generic terminal-themes:changed to the owner", async () => {
+    const { files } = await store();
+    const notifyOwner = vi.fn();
+    const routes = app(files, "owner", notifyOwner);
+    const json = { "content-type": "application/json" };
+    const announced = () => notifyOwner.mock.calls.at(-1);
+
+    expect((await routes.request("/api/terminal/themes", { method: "POST", headers: json, body: JSON.stringify({ themes: [input("Night Owl")] }) })).status).toBe(201);
+    expect(notifyOwner).toHaveBeenCalledTimes(1);
+    expect(announced()).toEqual(["owner", { type: "terminal-themes:changed", updatedAt: expect.any(String) }]);
+    expect(Number.isNaN(Date.parse(announced()![1].updatedAt))).toBe(false);
+
+    expect((await routes.request("/api/terminal/themes/night-owl", { method: "PUT", headers: json, body: JSON.stringify({ ...input("Night Owl"), background: "#101010" }) })).status).toBe(200);
+    expect(notifyOwner).toHaveBeenCalledTimes(2);
+    expect((await routes.request("/api/terminal/themes/night-owl", { method: "DELETE" })).status).toBe(200);
+    expect(notifyOwner).toHaveBeenCalledTimes(3);
+    expect(announced()).toEqual(["owner", { type: "terminal-themes:changed", updatedAt: expect.any(String) }]);
+
+    // Nothing changed: no announcement.
+    expect((await routes.request("/api/terminal/themes/night-owl", { method: "DELETE" })).status).toBe(404);
+    expect((await routes.request("/api/terminal/themes", { method: "POST", headers: json, body: JSON.stringify({ themes: [] }) })).status).toBe(400);
+    expect(notifyOwner).toHaveBeenCalledTimes(3);
+  });
 
   // Detects a flag check that is not awaited: a pending Promise is truthy and would leave the routes on.
   it("every theme route answers 503 when the async feature gate says off", async () => {
     const { files } = await store();
     const off = new Hono().route("/api/terminal/themes", createTerminalThemeRoutes({
-      files, getPrincipal: () => ({ userId: "owner", source: "jwt" }), terminalOwnerIds: ["owner"], enabled: async () => false,
+      files, getPrincipal: () => ({ userId: "owner", source: "jwt" }), terminalOwnerIds: ["owner"], enabled: async () => false, notifyOwner: vi.fn(),
     }));
     expect((await off.request("/api/terminal/themes")).status).toBe(503);
     const created = await off.request("/api/terminal/themes", {

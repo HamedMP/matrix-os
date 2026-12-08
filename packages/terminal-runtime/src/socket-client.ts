@@ -64,6 +64,14 @@ export class TerminalRuntimeSocketClient {
     return TerminalEngineStatusSchema.nullable().parse(await this.call("EngineStatus", {}));
   }
 
+  async requestMigration(): Promise<boolean> {
+    return this.engineMigration("request");
+  }
+
+  async engineMigration(action: "request" | "migrate" | "rollback"): Promise<boolean> {
+    return z.boolean().parse(await this.call("EngineMigration", { action }));
+  }
+
   async directory(): Promise<TerminalDirectoryEntry[]> {
     return z.array(TerminalDirectoryEntrySchema).max(TERMINAL_DIRECTORY_MAX_ENTRIES).parse(await this.call("Directory", {}));
   }

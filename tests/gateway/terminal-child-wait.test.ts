@@ -4,6 +4,7 @@ import {
   advanceChildBaseline,
   ChildWaitCursors,
   MAX_CHILD_WAIT_CURSORS,
+  observeChildStatus,
   type ChildFact,
   type WaitUntil,
 } from "../../packages/gateway/src/terminal/child-wait.js";
@@ -55,6 +56,66 @@ describe("children wait event filter", () => {
     const working = advanceChildBaseline(new Map([fact(2, true, "blocked")]), new Map([fact(2, true, "working")]), until);
     expect(working.match).toBeUndefined();
     expect(advanceChildBaseline(working.next, new Map([fact(2, true, "blocked")]), until).match).toMatchObject({ status: "blocked" });
+  });
+
+  // Fault detected (Greptile review of #4093): a child blocked, went back to work and
+  // blocked again between two reads of the facts. Only the agent service saw it work, so
+  // the facts matched the baseline and an until:["blocked"] wait never returned the new block.
+  it("a stop the agent service saw arrive is news though the facts match the baseline", () => {
+    const until = new Set<WaitUntil>(["blocked"]);
+    const blocked = new Map([fact(2, true, "blocked"), fact(3, true, "working")]);
+    expect(advanceChildBaseline(blocked, blocked, until).match).toBeUndefined();
+    const seen = observeChildStatus(blocked, ref(2), "blocked", until);
+    expect(seen.match).toEqual({ child: ref(2), events: ["blocked", "needs-you"], exited: false, status: "blocked" });
+    // Returned once: the same facts are not news again, and the other child is untouched.
+    expect(advanceChildBaseline(seen.next, blocked, until).match).toBeUndefined();
+    expect(seen.next.get(key(3))).toEqual(blocked.get(key(3)));
+    // A stop nobody asked for is consumed; a child the wait does not watch, or one that exited, is left to the facts.
+    expect(observeChildStatus(blocked, ref(3), "done", until)).toEqual({ next: new Map([fact(2, true, "blocked"), fact(3, true, "done")]) });
+    expect(observeChildStatus(blocked, ref(9), "blocked", until)).toEqual({ next: blocked });
+    const exited = new Map([fact(2, false, "blocked")]);
+    expect(observeChildStatus(exited, ref(2), "blocked", until)).toEqual({ next: exited });
+    // Done then idle with no work seen in between stays one event.
+    expect(observeChildStatus(new Map([fact(2, true, "done")]), ref(2), "idle", new Set<WaitUntil>(["done"])).match).toBeUndefined();
+  });
+
+  // Property: a child stops, works and stops again any number of times. Whoever sees it
+  // work in between (this wait's own read of the facts, or only the agent service), every
+  // requested stop is returned exactly once and no unrequested stop is ever returned.
+  it("returns every repeated stop of one child once, whoever saw it work in between", () => {
+    const stop = fc.record({
+      status: fc.constantFrom<NonNullable<ChildFact["status"]>>("blocked", "done"),
+      workSeenBy: fc.constantFrom("facts", "service"),
+      // How many times the facts are read again while the child stays stopped.
+      rereads: fc.integer({ min: 0, max: 2 }),
+    });
+    fc.assert(fc.property(
+      fc.array(stop, { minLength: 1, maxLength: 12 }),
+      fc.uniqueArray(fc.constantFrom<WaitUntil>("done", "blocked", "needs-you"), { minLength: 1, maxLength: 3 }),
+      fc.constantFrom<ChildFact["status"]>("working", "blocked", "done"),
+      (stops, untilList, start) => {
+        const until = new Set(untilList);
+        const requested = (status: ChildFact["status"]) => (
+          status === "blocked" ? until.has("blocked") || until.has("needs-you") : until.has("done")
+        );
+        let baseline: ReadonlyMap<string, ChildFact> = new Map([fact(2, true, start)]);
+        for (const { status, workSeenBy, rereads } of stops) {
+          const returned: Array<ChildFact["status"]> = [];
+          const take = (step: ReturnType<typeof advanceChildBaseline>) => {
+            baseline = step.next;
+            if (step.match) returned.push(step.match.status);
+          };
+          if (workSeenBy === "facts") {
+            take(advanceChildBaseline(baseline, new Map([fact(2, true, "working")]), until));
+            take(advanceChildBaseline(baseline, new Map([fact(2, true, status)]), until));
+          } else {
+            take(observeChildStatus(baseline, ref(2), status, until));
+          }
+          for (let read = 0; read < rereads; read += 1) take(advanceChildBaseline(baseline, new Map([fact(2, true, status)]), until));
+          expect(returned).toEqual(requested(status) ? [status] : []);
+        }
+      },
+    ));
   });
 
   // Property: over repeated check-ins against the same poll, every requested event is

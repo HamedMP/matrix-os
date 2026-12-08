@@ -60,6 +60,41 @@ describe("GET /api/terminal/directory", () => {
     expect(second.nextCursor).toBeNull();
   });
 
+  // Fault detected (review of #4088): a tab bound to a Chat was listed, but the
+  // WebSocket route refuses it without Chat context, so its address link could not connect.
+  it("leaves terminals bound to a Chat out, asking at most 100 refs per lookup", async () => {
+    const client = await setup(150);
+    const all = await client.directory();
+    const boundKeys = new Set([all[1]!, all[120]!].map((entry) => `${entry.ref.workspaceId}:${entry.ref.tabId}`));
+    const asked: number[] = [];
+    const hono = new Hono();
+    hono.route("/api/terminal/directory", createTerminalDirectoryRoutes({
+      runtime: client, getPrincipal: () => ({ userId: "owner", source: "jwt" }), terminalOwnerIds: ["owner"], enabled: () => true,
+      listChatBoundRefs: async (principal, refKeys) => {
+        expect(principal.userId).toBe("owner");
+        asked.push(refKeys.length);
+        return refKeys.filter((key) => boundKeys.has(key));
+      },
+    }));
+    const page = await (await hono.request("/api/terminal/directory?limit=200")).json() as { entries: Array<{ localAddress: string }> };
+    expect(page.entries).toHaveLength(148);
+    expect(page.entries.map((entry) => entry.localAddress)).not.toContain(all[1]!.localAddress);
+    expect(page.entries.map((entry) => entry.localAddress)).not.toContain(all[120]!.localAddress);
+    expect(Math.max(...asked)).toBeLessThanOrEqual(100);
+  });
+
+  it("answers a generic 503 when the Chat binding lookup fails", async () => {
+    const client = await setup(1);
+    const hono = new Hono();
+    hono.route("/api/terminal/directory", createTerminalDirectoryRoutes({
+      runtime: client, getPrincipal: () => ({ userId: "owner", source: "jwt" }), terminalOwnerIds: ["owner"], enabled: () => true,
+      listChatBoundRefs: async () => { throw new Error("connect ECONNREFUSED postgres"); },
+    }));
+    const res = await hono.request("/api/terminal/directory");
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ error: "runtime_unavailable" });
+  });
+
   it("directory 403 for collaborators", async () => {
     const client = await setup(1);
     const res = await app(client, "collaborator").request("/api/terminal/directory");

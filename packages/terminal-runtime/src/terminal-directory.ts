@@ -8,6 +8,7 @@ import {
   type TerminalDirectoryStatus,
 } from "@matrix-os/contracts/terminal-search";
 import type { TerminalAgentStatusEntry } from "./agent-status.js";
+import { terminalTabIncarnation } from "./incarnation.js";
 import { MAIN_ADDRESS_SPACE, type TerminalRuntimeWorkspaceState } from "./workspace-store.js";
 
 export { TERMINAL_DIRECTORY_MAX_ENTRIES };
@@ -24,6 +25,8 @@ export interface TerminalDirectoryOptions {
   /** The project's folder (absolute), for the space name; undefined uses the project id. */
   projectFolder?(projectId: string): Promise<string | undefined>;
 }
+
+export interface IncarnatedDirectoryEntry { entry: TerminalDirectoryEntry; incarnation: string }
 
 function tabStatus(status: string): TerminalDirectoryStatus {
   return status === "exited" || status === "failed" ? "exited" : "running";
@@ -58,8 +61,9 @@ export function createTerminalDirectory(options: TerminalDirectoryOptions) {
     return options.store.listRuntimeWorkspaces();
   }
 
-  return {
-    async list(): Promise<TerminalDirectoryEntry[]> {
+  const directory = {
+    /** Each terminal with its tab incarnation, which tells it from an earlier tab with the same ids. */
+    async listIncarnated(): Promise<IncarnatedDirectoryEntry[]> {
       await options.store.assignAddressNumbers();
       const workspaces = await workspacesWithSpaces();
       let statuses = new Map<string, TerminalAgentStatusEntry>();
@@ -69,7 +73,7 @@ export function createTerminalDirectory(options: TerminalDirectoryOptions) {
         // Status is advisory: the directory still lists every terminal.
         console.warn("[terminal-runtime] directory status unavailable", error instanceof Error ? error.name : "unknown_error");
       }
-      const entries: TerminalDirectoryEntry[] = [];
+      const entries: IncarnatedDirectoryEntry[] = [];
       for (const workspace of workspaces) {
         const space = workspace.scope === "main" ? MAIN_ADDRESS_SPACE : workspace.addressSpace;
         if (space === undefined) continue;
@@ -77,6 +81,8 @@ export function createTerminalDirectory(options: TerminalDirectoryOptions) {
         for (const tab of tabs) {
           if (entries.length >= TERMINAL_DIRECTORY_MAX_ENTRIES) return entries;
           if (tab.addressNumber === undefined) continue;
+          // Links attach without Chat context, and Chat-scoped tabs refuse that (spec 2772 S3).
+          if (tab.accessScope === "chat") continue;
           const reported = statuses.get(`${workspace.id}:${tab.id}`);
           const ended = tab.status === "exited" || tab.status === "failed";
           const entry = TerminalDirectoryEntrySchema.safeParse({
@@ -91,12 +97,16 @@ export function createTerminalDirectory(options: TerminalDirectoryOptions) {
             ...(tab.agent ? { agent: tab.agent.providerId } : {}),
             updatedAt: new Date(tab.updatedAt).toISOString(),
           });
-          if (entry.success) entries.push(entry.data);
+          if (entry.success) entries.push({ entry: entry.data, incarnation: terminalTabIncarnation(tab) });
         }
       }
       return entries;
     },
+    async list(): Promise<TerminalDirectoryEntry[]> {
+      return (await directory.listIncarnated()).map((listed) => listed.entry);
+    },
   };
+  return directory;
 }
 
 export type TerminalDirectory = ReturnType<typeof createTerminalDirectory>;
