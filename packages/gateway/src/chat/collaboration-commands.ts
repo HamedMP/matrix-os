@@ -13,6 +13,7 @@ import type {
 } from "../collaboration/database.js";
 import { jsonb, parseJson } from "./records.js";
 import type { SharedQueuedTurn } from "./repository.js";
+import { lockRetryRoot, type SharedRetryPartsSanitizer } from "./shared-retry-parts.js";
 import type { CollaborationRunLossRepository } from "../collaboration/shared-run-loss.js";
 import { lockSharedChatMembershipScope, fenceSharedChatAuthority, type SharedChatAuthorizer } from "../collaboration/shared-chat-authority.js";
 import {
@@ -89,6 +90,8 @@ export class CollaborationChatCommands {
     /** S09: immutable audit of who cancelled, approved or retried, written in the command transaction. */
     runControls?: Pick<CollaborationRunLossRepository, "recordDecision">;
     authorize?: SharedChatAuthorizer;
+    /** ENG-769: cleans copied parts (Slack provenance, WS-13) inside the retry transaction; absent, parts copy as is. */
+    sanitizeRetryParts?: SharedRetryPartsSanitizer;
   }) {
     this.now = options.now ?? (() => new Date());
   }
@@ -205,6 +208,7 @@ export class CollaborationChatCommands {
         .where("collaboration_scope_id", "=", identity.scopeId)
         .executeTakeFirst();
       const acceptedSequence = Number(lastAccepted?.accepted_seq ?? 0) + 1;
+      const parts = await this.retryParts(trx, authorized, original);
       const inserted = await trx.insertInto("chat_queued_turns").values({
         id: newRequestId,
         chat_id: authorized.chatId,
@@ -222,7 +226,7 @@ export class CollaborationChatCommands {
         retry_of_queued_turn_id: requestId,
         position: pendingCount + 1,
         status: "queued",
-        parts: jsonb(parseJson(original.parts)),
+        parts: jsonb(parts),
         driver_kind: original.driver_kind,
         instance_id: original.instance_id,
         selection: jsonb(parseJson(original.selection)),
@@ -254,6 +258,32 @@ export class CollaborationChatCommands {
       }, trx);
       return result;
     });
+  }
+
+  /**
+   * The parts a retry copies. With a producer mounted (WS-13's Slack sanitizer), the retry chain's root is resolved
+   * under lock and the producer cleans the parts in this transaction; a broken chain or a producer failure fails the
+   * retry before anything is written.
+   */
+  private async retryParts(
+    trx: Transaction<OwnerCollaborationDatabase>,
+    authorized: Awaited<ReturnType<typeof authorizeCommand>>,
+    original: Awaited<ReturnType<typeof lockRequest>>,
+  ): Promise<SharedQueuedTurn["parts"]> {
+    const parts = parseJson(original.parts) as SharedQueuedTurn["parts"];
+    const sanitize = this.options.sanitizeRetryParts;
+    if (!sanitize) return parts;
+    const chain = await lockRetryRoot(trx, original);
+    if ("error" in chain) throw new CollaborationChatCommandError(chain.error);
+    try {
+      return await sanitize({
+        trx, owner: authorized.owner, chatId: authorized.chatId, scopeId: authorized.scopeId,
+        source: original, root: chain.root, parts,
+      });
+    } catch (error: unknown) {
+      console.warn("[chat] Shared retry provenance check failed:", error instanceof Error ? error.name : "UnknownError");
+      throw new CollaborationChatCommandError("unavailable");
+    }
   }
 
   async decideApproval(input: CommandIdentity & {
@@ -525,6 +555,7 @@ async function authorizeCommand(
   return {
     scopeId: scope.id,
     chatId: chat.id,
+    owner: { type: scope.owner_type, ownerId: scope.owner_id },
     chatRevision: Number(chat.revision),
     role,
     authEpoch: authority?.authEpoch ?? Number(scope.auth_epoch),
