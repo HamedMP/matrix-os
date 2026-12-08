@@ -9,7 +9,7 @@ import { requestGateway } from "../embeds/gateway-request";
 import { createWebContentsView } from "../embeds/web-contents-view";
 import type { LocalStore } from "../persistence/local-store";
 import { fitWindowBoundsToWorkArea } from "../platform/window-bounds";
-import type { InstalledAppAuthSnapshot } from "./app-host";
+import { readInstalledAppOsLoad, type InstalledAppAuthSnapshot } from "./app-host";
 import { installedAppPartition } from "./account-scope";
 import { createInstalledAppBrowserWindow } from "./app-window";
 import type { createInstalledAppDeepLinks } from "./deep-link";
@@ -29,7 +29,7 @@ export interface InstalledAppsWiringOptions {
     getGatewayOrigin(): string;
     getToken(): string | null;
   };
-  appBridge: Pick<NativeAppBridge, "register" | "unregister" | "initialParticipant">;
+  appBridge: Pick<NativeAppBridge, "register" | "unregister" | "initialParticipant" | "readAppOsBinding">;
   /** The shared app preload; app views get only its `--matrix-app-bridge` surface. */
   preloadPath: string;
   focusMain(): void;
@@ -83,11 +83,14 @@ export function installInstalledApps(options: InstalledAppsWiringOptions) {
           fetchToken: () => fetchAppLaunchToken((url, init) => requestGateway(auth.getToken(), url, init), gatewayOrigin, target.slug),
         });
       },
-      createView: async (window, target, onState) => {
+      createView: async (window, target, onState, reload) => {
+        // The installation this document may use for App OS, read before it loads.
+        const appOs = readInstalledAppOsLoad(appBridge, target.slug, reload);
         const participant = await appBridge.initialParticipant(target.slug).catch((error: unknown) => {
           console.warn("[installed-apps] owner collaboration state unavailable", error instanceof Error ? error.name : "UnknownError");
           return null;
         });
+        const appOsLoad = await appOs;
         return createWebContentsView({
           window,
           // The host opens a view only after the record's account scope and app identity matched.
@@ -100,7 +103,7 @@ export function installInstalledApps(options: InstalledAppsWiringOptions) {
             routeSlug: target.slug,
             preloadPath: options.preloadPath,
             participant,
-            register: (senderId, appIdentity, routeSlug) => appBridge.register(senderId, appIdentity, routeSlug),
+            register: (senderId, appIdentity, routeSlug) => appBridge.register(senderId, appIdentity, routeSlug, appOsLoad),
             unregister: (senderId) => appBridge.unregister(senderId),
           },
         });
