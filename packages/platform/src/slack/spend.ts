@@ -76,7 +76,9 @@ export class SlackSpendRepository {
     });
   }
 
-  async reserve(key: Key & { orgId: string; actorId: string }): Promise<ReserveOutcome> {
+  async reserve(key: Key & { orgId: string; actorId: string }): Promise<ReserveOutcome>;
+  async reserve(key: Key & { orgId: string; actorId: string }, options: { onlyWithSavedControls: boolean }): Promise<ReserveOutcome | { status: "not_configured" }>;
+  async reserve(key: Key & { orgId: string; actorId: string }, options?: { onlyWithSavedControls: boolean }): Promise<ReserveOutcome | { status: "not_configured" }> {
     const at = this.now();
     const month = spendMonth(at);
     return this.db.transaction().execute(async (trx) => {
@@ -87,6 +89,7 @@ export class SlackSpendRepository {
         .where("org_id", "=", key.orgId).forShare().executeTakeFirst();
       const capRow = await trx.selectFrom("slack_spend_caps").select("cap_microusd").where("org_id", "=", key.orgId).where("actor_id", "=", key.actorId)
         .forShare().executeTakeFirst();
+      if (options?.onlyWithSavedControls && !policyRow && capRow?.cap_microusd == null) return { status: "not_configured" };
       const ceiling = policyRow ? n(policyRow.request_ceiling_microusd) : SLACK_REQUEST_CEILING_MICROUSD;
       const cap = capRow && capRow.cap_microusd !== null ? n(capRow.cap_microusd) : policyRow ? n(policyRow.default_cap_microusd) : SLACK_DEFAULT_CAP_MICROUSD;
       const existing = await trx.selectFrom("slack_spend_events").select("state").where("app_id", "=", key.appId).where("team_id", "=", key.teamId)
