@@ -79,20 +79,20 @@ describe('platform billing entitlements', () => {
     const defaults = loadRuntimeCatalog({});
     expect(defaults.profiles.map((profile) => [profile.regionSlug, profile.sku, profile.serverType])).toEqual([
       ['region_fsn1', 'starter', 'cpx22'],
-      ['region_fsn1', 'builder', 'cpx42'],
-      ['region_fsn1', 'max', 'cpx52'],
+      ['region_fsn1', 'builder', 'ccx33'],
+      ['region_fsn1', 'max', 'ccx43'],
       ['region_nbg1', 'starter', 'cpx22'],
-      ['region_nbg1', 'builder', 'cpx42'],
-      ['region_nbg1', 'max', 'cpx52'],
+      ['region_nbg1', 'builder', 'ccx33'],
+      ['region_nbg1', 'max', 'ccx43'],
       ['region_hel1', 'starter', 'cpx22'],
-      ['region_hel1', 'builder', 'cpx42'],
-      ['region_hel1', 'max', 'cpx52'],
+      ['region_hel1', 'builder', 'ccx33'],
+      ['region_hel1', 'max', 'ccx43'],
       ['region_ash', 'starter', 'cpx21'],
-      ['region_ash', 'builder', 'cpx31'],
-      ['region_ash', 'max', 'cpx41'],
+      ['region_ash', 'builder', 'ccx33'],
+      ['region_ash', 'max', 'ccx43'],
       ['region_hil', 'starter', 'cpx21'],
-      ['region_hil', 'builder', 'cpx31'],
-      ['region_hil', 'max', 'cpx41'],
+      ['region_hil', 'builder', 'ccx33'],
+      ['region_hil', 'max', 'ccx43'],
     ]);
 
     const overridden = loadRuntimeCatalog({
@@ -141,8 +141,9 @@ describe('platform billing entitlements', () => {
       includedRuntimeSlots: 1,
       addonRuntimeSlots: 0,
       maxRuntimeSlots: 1,
-      defaultServerType: 'cpx42',
-      allowedServerTypes: ['cpx22', 'cpx21', 'cpx42', 'cpx31'],
+      defaultServerType: 'ccx33',
+      // Current shapes, then the retired Builder shapes existing machines keep (spec 2792 LC-3).
+      allowedServerTypes: ['cpx22', 'cpx21', 'ccx33', 'cpx42', 'cpx31'],
       stripeSubscriptionId: 'sub_123',
       stripePriceId: 'price_builder_monthly',
     });

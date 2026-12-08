@@ -1,0 +1,96 @@
+// @vitest-environment jsdom
+import React from "react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  PlanCards,
+  RegionPicker,
+  latencyLabel,
+  lifecycleFlagsOn,
+  fetchBillingOffers,
+} from "../../../packages/ui/src/billing/index.js";
+
+afterEach(cleanup);
+
+// Spec 2792 LC-3/LC-4/LC-5, Figma L4.1 (3183:123715). User outcomes: the plan
+// cards show the new RAM with no network, the Free card swaps for the waitlist
+// card when free capacity is full, and a latency figure appears only when it
+// was measured. Faults caught: an error card in place of Free, a fabricated
+// latency, or a stale RAM value.
+describe("PlanCards", () => {
+  it("renders Free, Starter, Builder and Max from the bundled catalog", () => {
+    render(<PlanCards regionSlug="region_fsn1" selected="matrix_builder" onSelect={() => undefined} freeOffer={null} />);
+    const cards = screen.getAllByRole("button");
+    expect(cards.map((card) => card.querySelector(".mx-plan-card__name")?.textContent)).toEqual(["Free", "Starter", "Builder", "Max"]);
+    expect(cards[2]!.textContent).toContain("32 GB · always on · about 12 agents");
+    expect(cards[3]!.textContent).toContain("64 GB");
+    expect(cards[0]!.textContent).toContain("Runs in Europe");
+    expect(cards[2]!.getAttribute("aria-pressed")).toBe("true");
+    expect(cards[2]!.textContent).toContain("Selected");
+  });
+
+  it("reports the chosen plan", () => {
+    const onSelect = vi.fn();
+    render(<PlanCards regionSlug="region_ash" selected={null} onSelect={onSelect} freeOffer="open" />);
+    fireEvent.click(screen.getByText("Max").closest("button")!);
+    fireEvent.click(screen.getByText("Free").closest("button")!);
+    expect(onSelect.mock.calls).toEqual([["matrix_max"], ["matrix_free"]]);
+  });
+
+  it("puts WS-16's waitlist card in the Free slot when free capacity is full or closed", () => {
+    const waitlist = vi.fn((state: "full" | "closed") => <div data-testid="waitlist">{state}</div>);
+    const { rerender } = render(
+      <PlanCards regionSlug="region_fsn1" selected={null} onSelect={() => undefined} freeOffer="full" waitlist={waitlist} />,
+    );
+    expect(screen.getByTestId("waitlist").textContent).toBe("full");
+    expect(screen.queryByText("Free")).toBeNull();
+    rerender(<PlanCards regionSlug="region_fsn1" selected={null} onSelect={() => undefined} freeOffer="unavailable" waitlist={waitlist} />);
+    expect(screen.queryByTestId("waitlist")).toBeNull();
+    expect(screen.queryByText("Free")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("renders nothing in the slot while full when no waitlist card is mounted yet", () => {
+    render(<PlanCards regionSlug="region_fsn1" selected={null} onSelect={() => undefined} freeOffer="closed" />);
+    expect(screen.getAllByRole("button")).toHaveLength(3);
+  });
+});
+
+describe("RegionPicker", () => {
+  it("shows a latency figure only for a finished probe, and EU data residency", () => {
+    render(<RegionPicker selected="region_fsn1" onSelect={() => undefined} latencies={{ region_fsn1: 17.6 }} />);
+    const options = screen.getAllByRole("radio");
+    expect(options[0]!.textContent).toContain("Europe · Falkenstein");
+    expect(options[0]!.textContent).toContain("About 18 ms from you · EU data residency");
+    expect(options[3]!.textContent).not.toMatch(/ms from you/);
+    expect(options[0]!.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("never shows an impossible latency", () => {
+    expect(latencyLabel(undefined)).toBeNull();
+    expect(latencyLabel(Number.NaN)).toBeNull();
+    expect(latencyLabel(-1)).toBeNull();
+    expect(latencyLabel(5_000)).toBeNull();
+    expect(latencyLabel(0.2)).toBe("About 1 ms from you");
+  });
+});
+
+describe("lifecycle flag stub and offers client", () => {
+  it("needs both Studio v2 flags", () => {
+    expect(lifecycleFlagsOn("studio_v2,studio_v2_lifecycle")).toBe(true);
+    expect(lifecycleFlagsOn("studio_v2")).toBe(false);
+    expect(lifecycleFlagsOn("all")).toBe(true);
+    expect(lifecycleFlagsOn("all,-studio_v2_lifecycle")).toBe(false);
+    expect(lifecycleFlagsOn(undefined)).toBe(false);
+  });
+
+  it("answers null for a failed, malformed or unavailable offers response", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect(await fetchBillingOffers(async () => new Response("{}", { status: 503 }))).toBeNull();
+    expect(await fetchBillingOffers(async () => Response.json({ free: { state: "weird", region: "eu" } }))).toBeNull();
+    expect(await fetchBillingOffers(async () => { throw new TypeError("offline"); })).toBeNull();
+    const ok = { free: { state: "full", region: "eu" }, observedAt: "2026-12-08T01:00:00.000Z" };
+    expect(await fetchBillingOffers(async () => Response.json(ok))).toEqual(ok);
+    warn.mockRestore();
+  });
+});

@@ -274,6 +274,27 @@ export function createFreeRuntimeProvisioner(deps: FreeRuntimeProvisionerDeps) {
 
   return {
     /**
+     * Read-only state of the Free card for this owner (spec 2792 LC-5,
+     * `GET /billing/offers`): `open` while a new owner would be admitted and for
+     * an owner already on the free plan, `closed` while admission is off or an
+     * invite is needed, `full` at the global ceiling. Advisory: admission
+     * re-checks everything under its locks. Writes nothing and takes no locks.
+     */
+    async offerState(clerkUserId: string): Promise<'open' | 'full' | 'closed'> {
+      const entitlement = await db.executor.selectFrom('billing_entitlements').select('source')
+        .where('clerk_user_id', '=', clerkUserId).executeTakeFirst();
+      if (entitlement?.source === 'free') return 'open';
+      const [admissionOpen, inviteRequired] = await Promise.all([
+        switches.admissionOpen(clerkUserId), switches.inviteRequired(clerkUserId),
+      ]);
+      if (!admissionOpen) return 'closed';
+      if (inviteRequired) {
+        const invite = await getFreeTierInvite(db, clerkUserId);
+        if (!invite || invite.consumedAt) return 'closed';
+      }
+      return await countFreeOwners(db, now(), config.maxProvisionAttempts) >= config.maxRuntimes ? 'full' : 'open';
+    },
+    /**
      * Read-only: whether provisioning would admit or continue this owner on the
      * free plan (ignoring the global ceiling, which `provision` answers as
      * busy). The onboarding journey uses it to offer the free plan instead of
