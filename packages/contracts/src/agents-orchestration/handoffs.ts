@@ -1,7 +1,7 @@
 import { z } from "zod/v4";
-import { TerminalCallerInputSchema } from "./approvals.js";
-import { ClientRequestIdSchema } from "./inbox.js";
-import { NodeIdSchema } from "./spawn.js";
+import { TerminalCallerInputSchema } from "#agents-orchestration/approvals";
+import { ClientRequestIdSchema } from "#agents-orchestration/inbox";
+import { NodeIdSchema } from "#agents-orchestration/spawn";
 
 /** Spec 2782 ORC-2: an agent hands its work to another; recorded, delivered, shown as a card naming both. */
 export const HandoffRequestSchema = z.object({

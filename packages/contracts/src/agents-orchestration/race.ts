@@ -1,6 +1,6 @@
 import { z } from "zod/v4";
-import { ClientRequestIdSchema } from "./inbox.js";
-import { NodeIdSchema, SpawnHarnessSchema } from "./spawn.js";
+import { ClientRequestIdSchema } from "#agents-orchestration/inbox";
+import { NodeIdSchema, SpawnHarnessSchema } from "#agents-orchestration/spawn";
 
 /** Race 2–4 agents on one task, each in its own worktree (spec 2782 RAC-1..9). */
 export const RACE_MIN_ENTRIES = 2;

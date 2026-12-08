@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { ClientRequestIdSchema } from "./inbox.js";
+import { ClientRequestIdSchema } from "#agents-orchestration/inbox";
 
 /**
  * Structured approvals from terminal agents (spec 2782 APR-1..7). One writer:

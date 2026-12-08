@@ -177,6 +177,8 @@
     "#matrix-openai-connection": "./src/matrix-openai-connection.ts",
     "#app-capabilities": "./src/app-capabilities.ts",
     "#app-files": "./src/app-files.ts",
+    "#agents-orchestration": "./src/agents-orchestration/index.ts",
+    "#agents-orchestration/*": "./src/agents-orchestration/*.ts",
     "#app-data": "./src/app-data.ts",
     "#remote-browser": "./src/remote-browser.ts",
     "#shared-browser": "./src/shared-browser.ts",
