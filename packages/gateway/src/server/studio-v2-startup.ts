@@ -2,6 +2,7 @@ import type { createNodeWebSocket } from "@hono/node-ws";
 import type { Hono } from "hono";
 import type { Kysely } from "kysely";
 import type { startUsageHistory } from "../ai-usage/history-service.js";
+import type { AiProviderService } from "../ai-providers/service.js";
 import type { PushAdapter } from "../channels/push.js";
 import type { createGatewayOfficeDocuments } from "../office/gateway-wiring.js";
 import type { OsViewStateRepository } from "../os-view-state/repository.js";
@@ -49,6 +50,8 @@ export interface StudioV2StartupContext {
   officeDocuments: ReturnType<typeof createGatewayOfficeDocuments>;
   homeMirrorReadiness: ReturnType<typeof createGatewayHomeMirrorLifecycle>["readiness"];
   usageHistory: ReturnType<typeof startUsageHistory> | undefined;
+  /** Read-only provider V3 snapshot (accounts, access sources). Never mutate providers from a module. */
+  aiProviders: Pick<AiProviderService, "getSnapshot">;
 }
 
 export interface StudioV2ModuleHandle {
