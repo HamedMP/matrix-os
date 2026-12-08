@@ -161,6 +161,30 @@ describe("Web Studio", () => {
     }
   });
 
+  // Fault (D37): Team's registered sidebar pane was never rendered, so its navigation sat inside the tab
+  // while the stale Computers pane kept the sidebar.
+  it("the Team rail puts Team's registered pane in the sidebar; Studio brings Computers back", async () => {
+    const { registerRailItem, registerSidebarPane } = await import("@matrix-os/ui/studio");
+    const { Users } = await import("lucide-react");
+    const undoRail = registerRailItem({ id: "team", label: "Team", icon: Users });
+    const undoPane = registerSidebarPane({ id: "team", railId: "team", title: "Team", component: () => <div>Team people</div> });
+    try {
+      useWebStudioShell.setState({ active: true });
+      render(<WebViewHost />);
+      expect(screen.getByRole("listbox", { name: "Computers" })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Team" }));
+      expect(screen.getByText("Team people")).toBeInTheDocument();
+      expect(screen.queryByRole("listbox", { name: "Computers" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Team" })).toHaveAttribute("aria-current", "page");
+      fireEvent.click(screen.getByRole("button", { name: "Studio" }));
+      expect(screen.getByRole("listbox", { name: "Computers" })).toBeInTheDocument();
+    } finally {
+      cleanup();
+      undoPane();
+      undoRail();
+    }
+  });
+
   // Faults: Studio's palette loses the built-ins, and their launch links do nothing (Greptile #4105).
   // Faults: Terminal focusing a setup Terminal (typing goes to the wrong session); Connect Apps opening the wrong page.
   it("the palette's Terminal skips a setup Terminal, and Connect Apps opens Integrations", async () => {

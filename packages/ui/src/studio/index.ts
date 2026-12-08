@@ -22,6 +22,7 @@ export * from "./shell/menu-model.js";
 export * from "./shell/PaletteRow.js";
 export * from "./shell/PaneErrorBoundary.js";
 export * from "./shell/Rail.js";
+export * from "./shell/RailPane.js";
 export * from "./shell/RightPanelHost.js";
 export * from "./shell/SectionHeader.js";
 export * from "./shell/ShellLayout.js";

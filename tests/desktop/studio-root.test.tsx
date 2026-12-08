@@ -58,6 +58,30 @@ describe("Electron Studio root", () => {
     expect(screen.getByRole("group", { name: "Chat" })).toHaveTextContent("New chat");
   });
 
+  // Fault (D37): Team's registered sidebar pane was never rendered, so its navigation sat inside the tab
+  // while the stale Computers pane kept the sidebar.
+  it("the Team rail puts Team's registered pane in the sidebar; Studio brings Computers back", async () => {
+    const { registerRailItem, registerSidebarPane, registerStudioBuiltins } = await import("@matrix-os/ui/studio");
+    const { Users } = await import("lucide-react");
+    registerStudioBuiltins();
+    const undoRail = registerRailItem({ id: "team", label: "Team", icon: Users });
+    const undoPane = registerSidebarPane({ id: "team", railId: "team", title: "Team", component: () => <div>Team people</div> });
+    try {
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      expect(screen.getByRole("listbox", { name: "Computers" })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Team" }));
+      expect(screen.getByText("Team people")).toBeInTheDocument();
+      expect(screen.queryByRole("listbox", { name: "Computers" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Team" })).toHaveAttribute("aria-current", "page");
+      fireEvent.click(screen.getByRole("button", { name: /^Studio/ }));
+      expect(screen.getByRole("listbox", { name: "Computers" })).toBeInTheDocument();
+    } finally {
+      cleanup();
+      undoPane();
+      undoRail();
+    }
+  });
+
   it("renders the shared workspace tabs and keeps background tabs mounted", () => {
     useTabs.getState().openTab({ kind: "terminal", title: "fix-ci", sessionName: "fix-ci" });
     useTabs.getState().openTab({ kind: "notes", title: "Notes" });
