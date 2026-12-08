@@ -48,7 +48,7 @@ describe("MinimizedRabbit", () => {
   it("sits bottom-right by default and opens the overlay on click", () => {
     mount();
     const bubble = screen.getByTestId("minimized-rabbit");
-    expect(bubble).toHaveStyle({ left: `${1440 - 48 - 24}px`, top: `${900 - 48 - 24}px`, zIndex: "665" });
+    expect(bubble).toHaveStyle({ left: `${1440 - 48 - 24}px`, top: `${900 - 48 - 112}px`, zIndex: "665" });
     pointer("pointerDown", bubble, 1390, 850);
     pointer("pointerUp", bubble, 1391, 850);
     expect(store.getSnapshot().open).toBe(true);
@@ -85,7 +85,7 @@ describe("MinimizedRabbit", () => {
     fireEvent.keyDown(bubble, { key: "ArrowLeft" });
     expect(bubble).toHaveStyle({ left: `${1440 - 48 - 24 - 8}px` });
     fireEvent.keyDown(bubble, { key: "ArrowUp", shiftKey: true });
-    expect(bubble).toHaveStyle({ top: `${900 - 48 - 24 - 32}px` });
+    expect(bubble).toHaveStyle({ top: `${900 - 48 - 112 - 32}px` });
   });
 
   it("keeps rabbit pointer and wheel events away from canvas pan handlers", () => {

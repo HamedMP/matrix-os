@@ -23,12 +23,17 @@ export const SNAP_ZONE = 96;
 export const SNAP_COYOTE = 24;
 export const EDGE_MARGIN = 8;
 export const CORNER_GAP = 24;
+/**
+ * Default height above the bottom edge: clear of the support launcher and the
+ * first-run onboarding card, which both sit in the bottom-right corner.
+ */
+export const DEFAULT_BOTTOM_CLEARANCE = 112;
 export const KEY_STEP = 8;
 export const KEY_STEP_LARGE = 32;
 /** Pointer travel before a press becomes a drag; below it a release is a click. */
 export const DRAG_THRESHOLD = 4;
 
-export const DEFAULT_RABBIT_PLACEMENT: RabbitPlacement = Object.freeze({ kind: "free", x: "right", y: "bottom", dx: CORNER_GAP, dy: CORNER_GAP });
+export const DEFAULT_RABBIT_PLACEMENT: RabbitPlacement = Object.freeze({ kind: "free", x: "right", y: "bottom", dx: CORNER_GAP, dy: DEFAULT_BOTTOM_CLEARANCE });
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), Math.max(min, max));
