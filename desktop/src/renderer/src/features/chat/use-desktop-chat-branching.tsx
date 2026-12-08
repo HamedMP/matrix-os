@@ -76,8 +76,7 @@ export function useDesktopChatBranching(api: ApiClient | null | undefined, chatI
 
 /** "Forked from <parent>" above a forked chat's transcript on Electron (R1). Hidden unless the flags are on. */
 export function DesktopForkProvenance({ api, chatId, onOpenChat }: { api: ApiClient | null | undefined; chatId: string | null; onOpenChat(chatId: string): void }) {
-  const [flagSource] = useState(createDesktopFeatureFlagSource);
-  const enabled = useStudioV2Chat(flagSource);
+  const enabled = useDesktopStudioV2Chat() === true;
   const request = useMemo(() => (api && enabled ? desktopWs5Request(api) : null), [api, enabled]);
   return request ? <ChatForkProvenance request={request} chatId={chatId} onOpenParent={onOpenChat} /> : null;
 }
