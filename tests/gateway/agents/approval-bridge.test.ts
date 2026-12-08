@@ -62,7 +62,7 @@ describe("approval bridge (real bridge client, real routes, loopback server)", (
     expect(approval).toMatchObject({ actionSummary: "Bash: git push origin main", sessionGeneration: "sess-1" });
     await services.approvals.decide(OWNER, approval.id, {
       decision: "allow_once", actionDigest: approval.actionDigest, sessionGeneration: approval.sessionGeneration,
-      baseRevision: approval.revision, clientRequestId: "bridge-test-1", device: "iphone",
+      revision: approval.revision, clientRequestId: "bridge-test-1", device: "iphone",
     }, { kind: "human", via: "mobile_action", device: "iphone" });
     expect(await pending).toBe("allow_once");
     expect((await services.approvals.get(OWNER, approval.id)).state).toBe("applied");

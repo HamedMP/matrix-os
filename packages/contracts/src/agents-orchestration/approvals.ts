@@ -56,6 +56,8 @@ export const AgentApprovalSchema = z.object({
   decision: ApprovalDecisionSchema.nullable(),
   /** The device that answered ("Already answered on iPhone"). */
   decidedVia: z.string().max(64).nullable(),
+  /** The standing decision's clientRequestId (what `revoke` names), or null. */
+  decisionId: z.string().max(64).nullable(),
   revision: z.number().int().min(1),
   holdUntil: z.string(),
   expiresAt: z.string(),
@@ -99,7 +101,8 @@ export const DecideApprovalRequestSchema = z.object({
   decision: ApprovalDecisionSchema,
   actionDigest: DigestSchema,
   sessionGeneration: z.string().min(1).max(64),
-  baseRevision: z.number().int().min(1),
+  /** The base revision the surface saw (APR-2). */
+  revision: z.number().int().min(1),
   clientRequestId: ClientRequestIdSchema,
   device: z.string().min(1).max(64),
 }).strict();
@@ -111,6 +114,19 @@ export const DecideApprovalResponseSchema = z.object({
   replayed: z.boolean(),
 }).strict();
 export type DecideApprovalResponse = z.infer<typeof DecideApprovalResponseSchema>;
+
+/**
+ * `agents.approvals.revoke` (program D16): take a decision back while the run has not
+ * consumed it (the bridge marks it applied before handing it to the harness). Exactly
+ * once under the same revision rule as decide; after consumption it is a 409 conflict.
+ */
+export const RevokeApprovalRequestSchema = z.object({
+  /** The decision's clientRequestId. */
+  decisionId: ClientRequestIdSchema,
+  revision: z.number().int().min(1),
+  device: z.string().min(1).max(64),
+}).strict();
+export type RevokeApprovalRequest = z.infer<typeof RevokeApprovalRequestSchema>;
 
 /** 409 body: the approval as it is now, so the losing surface can say "Already answered on …". */
 export const StaleApprovalResponseSchema = z.object({
@@ -132,7 +148,8 @@ export const ApprovalPaneResolvedRequestSchema = z.object({
 export const ApprovalActorSchema = z.object({
   kind: z.literal("human"),
   via: z.enum(["studio", "mobile_action", "channel_link", "voice"]),
-  device: z.string().min(1).max(64),
+  /** Shown as "Already answered on <device>"; defaults to the `via` label. */
+  device: z.string().min(1).max(64).optional(),
 }).strict();
 export type ApprovalActor = z.infer<typeof ApprovalActorSchema>;
 

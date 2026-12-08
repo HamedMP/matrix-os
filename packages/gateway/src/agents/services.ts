@@ -3,6 +3,7 @@ import type { TerminalEventHub } from "../terminal-agent/events.js";
 import { bootstrapAgentsDatabase, type AgentsDatabase } from "./database.js";
 import { createInboxService, type InboxService } from "./inbox-service.js";
 import { createApprovalsService, type ApprovalsService } from "./approvals-service.js";
+import { createApprovalDecisionPort, type ApprovalDecisionPort } from "./approvals/decision-port.js";
 import { createAgentsStreamHub, type AgentsStreamHub } from "./stream-hub.js";
 import { createTerminalStatusInboxSource } from "./sources/terminal-status.js";
 import type { GatewayInboxSource } from "./sources/types.js";
@@ -14,6 +15,8 @@ export interface AgentOrchestrationServices {
   computerId: string | null;
   inbox: InboxService;
   approvals: ApprovalsService;
+  /** For WS-13 C5, WS-14 B4, WS-17 B1: the one way to decide an approval. */
+  approvalDecisions: ApprovalDecisionPort;
   stream: AgentsStreamHub;
   close(): Promise<void>;
 }
@@ -67,6 +70,7 @@ export async function createAgentOrchestrationServices(options: {
     computerId: options.computerId,
     inbox,
     approvals,
+    approvalDecisions: createApprovalDecisionPort(approvals, ownerId),
     stream,
     async close() {
       if (closed) return;

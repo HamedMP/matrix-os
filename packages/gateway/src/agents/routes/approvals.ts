@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import {
   ApprovalAppliedRequestSchema, ApprovalIdSchema, ApprovalPaneResolvedRequestSchema, AwaitApprovalQuerySchema,
-  DecideApprovalRequestSchema, RegisterApprovalRequestSchema,
+  DecideApprovalRequestSchema, RegisterApprovalRequestSchema, RevokeApprovalRequestSchema,
 } from "@matrix-os/contracts/agents-orchestration";
 import { AgentsError, agentsErrorResponse } from "../errors.js";
 import type { AgentsRouteContext } from "./context.js";
@@ -44,6 +44,16 @@ export function createAgentsApprovalRoutes(context: AgentsRouteContext): Hono {
     }
   });
 
+  // `agents.approvals.get`: what the card shows and binds its decision to (APR-2).
+  app.get("/approvals/:approvalId", async (c) => {
+    try {
+      const services = await context.authorize(c);
+      return c.json({ approval: await services.approvals.get(services.ownerId, approvalId(c)) });
+    } catch (error: unknown) {
+      return agentsErrorResponse(c, error, "approval get");
+    }
+  });
+
   app.get("/approvals/:approvalId/await", async (c) => {
     try {
       const services = await context.authorize(c);
@@ -68,6 +78,19 @@ export function createAgentsApprovalRoutes(context: AgentsRouteContext): Hono {
       return c.json(await services.approvals.decide(services.ownerId, id, request.data, { kind: "human", via: "studio", device: request.data.device }));
     } catch (error: unknown) {
       return agentsErrorResponse(c, error, "approval decision");
+    }
+  });
+
+  app.post("/approvals/:approvalId/revoke", limit, async (c) => {
+    try {
+      const services = await context.authorize(c);
+      if (!context.isHuman(c)) throw new AgentsError("forbidden");
+      const id = approvalId(c);
+      const request = RevokeApprovalRequestSchema.safeParse(await body(c));
+      if (!request.success) throw new AgentsError("invalid_request");
+      return c.json({ approval: await services.approvals.revoke(services.ownerId, id, request.data, { kind: "human", via: "studio", device: request.data.device }) });
+    } catch (error: unknown) {
+      return agentsErrorResponse(c, error, "approval revoke");
     }
   });
 
