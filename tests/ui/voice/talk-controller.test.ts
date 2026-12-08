@@ -501,6 +501,34 @@ describe("talk liveness (TK-9)", () => {
     expect(store.getState()).toMatchObject({ phase: "error", error: { code: "timeout" } });
   });
 
+  it("stops sending speech into a half-open connection and ends it when the heartbeat is lost", async () => {
+    vi.useFakeTimers();
+    const { controller, store, socket, say, mic } = setup();
+    await controller.start("hands_free");
+    socket.open();
+    socket.receive({ type: "ready", epoch: 4, seq: 1, sessionId: "vs_one", persona: "juniper", audioLocality: "cloud", output: { codec: "pcm_s16le", sampleRateHz: 16000 }, maxSessionMs: 1000 });
+    // The socket still reports OPEN, but pongs stop arriving.
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(store.getState().phase).toBe("reconnecting");
+    const before = socket.sent.filter((frame) => frame.type === "audio").length;
+    say(new Uint8Array([9, 9]));
+    expect(socket.sent.filter((frame) => frame.type === "audio").length).toBe(before);
+    await vi.advanceTimersByTimeAsync(2_100);
+    expect(store.getState()).toMatchObject({ phase: "error", error: { code: "offline", retryable: true } });
+    expect(socket.closed).toBe(true);
+    expect(mic.stop).toHaveBeenCalled();
+  });
+
+  it("never queues audio past the send-buffer cap", async () => {
+    const { controller, socket, say } = setup();
+    await controller.start("hands_free");
+    socket.open();
+    socket.receive({ type: "ready", epoch: 4, seq: 1, sessionId: "vs_one", persona: "juniper", audioLocality: "cloud", output: { codec: "pcm_s16le", sampleRateHz: 16000 }, maxSessionMs: 1000 });
+    Object.assign(socket, { bufferedAmount: 10_000_000 });
+    say(new Uint8Array([7, 7]));
+    expect(socket.sent.filter((frame) => frame.type === "audio")).toEqual([]);
+  });
+
   it("does not start talk while offline", async () => {
     const original = Object.getOwnPropertyDescriptor(Navigator.prototype, "onLine") ?? Object.getOwnPropertyDescriptor(globalThis.navigator ?? {}, "onLine");
     const nav = (globalThis.navigator ?? ((globalThis as { navigator?: object }).navigator = {})) as object;
