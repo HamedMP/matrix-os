@@ -3,6 +3,7 @@ import type { Kysely } from "kysely";
 import { runDiscoveryMigrations } from "../../../packages/gateway/src/discovery/database.js";
 import { appendDiscoveryEvent, listDiscoveryEvents } from "../../../packages/gateway/src/discovery/events.js";
 import { ProgrammeService } from "../../../packages/gateway/src/discovery/programme-service.js";
+import { SessionService } from "../../../packages/gateway/src/discovery/session-service.js";
 import { createPostgresSchema, POSTGRES_URL, sql } from "./postgres-helpers.js";
 import { randomBytes } from "node:crypto";
 import { Hono } from "hono";
@@ -130,6 +131,26 @@ describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: interview and sessi
     } finally {
       process.env.TZ = tz;
     }
+  });
+
+  it("keeps a session whose resume commits while the expiry sweep is running", async () => {
+    const begin = await call(`/interviews/${iid}/sessions`, { method: "POST", actor: "member:sweep", body: { mode: "text", consent: { decision: "agreed", policyVersion: CONSENT_POLICY_VERSION } } });
+    const session = await begin.json();
+    await sql`UPDATE discovery_interview_sessions SET last_active_at = now() - interval '40 days' WHERE id = ${session.id}`.execute(db);
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    const resume = db.transaction().execute(async (trx) => {
+      await sql`UPDATE discovery_interview_sessions SET last_active_at = now() WHERE id = ${session.id}`.execute(trx);
+      await held;
+    });
+    await new Promise((r) => setTimeout(r, 100));
+    const sweeper = new SessionService({ db: db as never, interviews: runtime.interviews! });
+    const sweep = sweeper.sweepExpired(new Date());
+    await new Promise((r) => setTimeout(r, 200));
+    release();
+    await resume;
+    expect(await sweep).toBe(0);
+    expect((await db.selectFrom("discovery_interview_sessions").select("state").where("id", "=", session.id).executeTakeFirstOrThrow()).state).toBe("active");
   });
 
   it("never leaves a started interview with a declined invitation", async () => {
