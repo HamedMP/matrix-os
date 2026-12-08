@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createWhatsAppService } from '../../packages/platform/src/whatsapp/service.js';
 import { readWhatsAppConfig } from '../../packages/platform/src/whatsapp/config.js';
 import { WhatsAppSendError } from '../../packages/platform/src/whatsapp/cloud-api.js';
-import { createWhatsAppAgentClient } from '../../packages/platform/src/whatsapp/agent-client.js';
+import { createWhatsAppAgentClient, WhatsAppAgentClientError } from '../../packages/platform/src/whatsapp/agent-client.js';
 import type { WhatsAppConnection, WhatsAppJob } from '../../packages/platform/src/whatsapp/repository-types.js';
 import { createWhatsAppRepository } from '../../packages/platform/src/whatsapp/repository.js';
 import { decryptWhatsAppPayload } from '../../packages/platform/src/whatsapp/crypto.js';
@@ -195,7 +195,7 @@ describe('WhatsApp delivery boundaries', () => {
     const value = await process(admission.payload, { sender: admission.sender });
     expect(value.sender).toBe('SE.opaque');
     expect(value.payload).toMatchObject({ kind: 'run', phone: sender });
-    expect(agent.start).toHaveBeenCalledWith(expect.objectContaining({ sender: 'SE.opaque' }), expect.any(Function), expect.any(Function));
+    expect(agent.start.mock.calls[0]?.[0]).toMatchObject({ sender: 'SE.opaque' });
     agent.poll.mockResolvedValue({ state: 'complete', text: 'Completed work' });
     await process(value.payload, { sender: value.sender });
     expect(send).toHaveBeenCalledWith(sender, 'Completed work');
@@ -344,9 +344,12 @@ describe('WhatsApp agent checkpoint and retry lifecycle', () => {
         await runtime.tick();
         expect(send).toHaveBeenCalledExactlyOnceWith(sender, expect.stringContaining(url));
         if (scenario === 'approval send release fails') {
-          const state = await sql<{ state: string }>`SELECT state FROM whatsapp_jobs WHERE id = ${id}`.execute(db.kysely);
-          expect(state.rows).toEqual([{ state: 'sending' }]);
           now += 60_001;
+          // A predecessor platform worker knows only the ordinary sending state.
+          await sql`UPDATE whatsapp_jobs SET state = 'unknown', payload = NULL, fence = NULL
+            WHERE state = 'sending' AND lease_expires_at <= ${now}`.execute(db.kysely);
+          const state = await sql<{ payload: string | null }>`SELECT payload FROM whatsapp_jobs WHERE id = ${id}`.execute(db.kysely);
+          expect(state.rows[0]?.payload).toEqual(expect.any(String));
         }
         const next = await durable.lease();
         expect(next?.id).toBe('wamid.follow-up');
@@ -369,6 +372,62 @@ describe('WhatsApp agent checkpoint and retry lifecycle', () => {
       }
     },
   );
+  it.each([[false, 2], [true, 1]] as const)('retries approval notices only after confirmed non-delivery (ambiguous=%s)', async (ambiguous, attempts) => {
+    const { db } = await createTestPlatformDb();
+    const durable = createWhatsAppRepository(db, config.encryptionKey, () => now);
+    const url = 'https://app.example.com/approve/test-link';
+    const runtime = createWhatsAppService({ config, repository: durable, agent, send, react, logError, now: () => now, approvalLink: async () => url });
+    try {
+      await sql`INSERT INTO whatsapp_connections(id,owner,sender,machine_id,chat_id,consent_version,created_at)
+        VALUES(${connection.id},${owner},${sender},${checkpoint.machineId},${checkpoint.chatId},${connection.consentVersion},${now})`.execute(db.kysely);
+      await durable.enqueue({ id: 'wamid.approval', sender, payload: run(), expiresAt: now + 120_000 });
+      agent.poll.mockResolvedValue({ state: 'approval', approval: { approvalId: 'approval_plan', title: 'Review the plan', risk: 'low' } });
+      send.mockRejectedValueOnce(new WhatsAppSendError(ambiguous));
+      await runtime.tick();
+      expect(send).toHaveBeenCalledExactlyOnceWith(sender, expect.stringContaining(url));
+      now += 30_000;
+      await runtime.tick();
+      expect(send).toHaveBeenCalledTimes(attempts);
+      agent.poll.mockResolvedValue({ state: 'complete', text: 'Final answer' });
+      now += 5_001;
+      await runtime.tick();
+      expect(send).toHaveBeenCalledTimes(attempts + 1);
+      expect(send).toHaveBeenLastCalledWith(sender, 'Final answer');
+    } finally { await runtime.shutdown(); await destroyTestPlatformDb(db); }
+  });
+
+  it('keeps busy inbound work in FIFO while its earlier approval continues polling', async () => {
+    const { db } = await createTestPlatformDb();
+    const durable = createWhatsAppRepository(db, config.encryptionKey, () => now);
+    const runtime = createWhatsAppService({ config, repository: durable, agent, send, react, logError, now: () => now,
+      approvalLink: async () => 'https://app.example.com/approve/test-link' });
+    try {
+      await sql`INSERT INTO whatsapp_connections(id,owner,sender,machine_id,chat_id,consent_version,created_at)
+        VALUES(${connection.id},${owner},${sender},${checkpoint.machineId},${checkpoint.chatId},${connection.consentVersion},${now})`.execute(db.kysely);
+      const expiresAt = now + 300_000;
+      await durable.enqueue({ id: 'wamid.approval', sender, payload: run(), expiresAt });
+      await durable.enqueue({ id: 'wamid.first', sender, payload: incoming('First follow-up'), expiresAt });
+      await durable.enqueue({ id: 'wamid.second', sender, payload: incoming('Second follow-up'), expiresAt });
+      agent.poll.mockResolvedValue({ state: 'approval', approval: { approvalId: 'approval_plan', title: 'Review the plan', risk: 'low' } });
+      agent.start.mockRejectedValue(new WhatsAppAgentClientError('chat_busy'));
+      await runtime.tick();
+      for (let attempt = 0; attempt < 6; attempt++) {
+        await runtime.tick();
+        now += 30_000;
+        await runtime.tick();
+      }
+      expect(agent.poll.mock.calls.length).toBeGreaterThan(1);
+      expect(agent.start.mock.calls.length).toBeGreaterThanOrEqual(6);
+      expect(agent.start.mock.calls.every(([input]) => input.text === 'First follow-up')).toBe(true);
+      expect(send).toHaveBeenCalledTimes(1);
+      agent.start.mockResolvedValue(checkpoint);
+      agent.poll.mockResolvedValue({ state: 'complete', text: 'Final answer' });
+      now += 5_001;
+      for (let attempt = 0; attempt < 8; attempt++) await runtime.tick();
+      expect(agent.start.mock.calls.slice(-2).map(([input]) => input.text)).toEqual(['First follow-up', 'Second follow-up']);
+      expect(send).toHaveBeenCalledTimes(4);
+    } finally { await runtime.shutdown(); await destroyTestPlatformDb(db); }
+  });
   it('does not retry pending work when its checkpoint fence fails', async () => {
     repo.checkpoint.mockResolvedValue(false); await process(run()); expect(repo.retry).not.toHaveBeenCalled();
   });

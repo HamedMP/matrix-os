@@ -26,8 +26,9 @@ describe("WhatsApp general Matrix agent client", () => {
   it.each([
     ["telegram", "chat_busy", "chat_busy"],
     ["telegram", "chat_conflict", "request_failed"],
-    ["whatsapp", "chat_busy", "request_failed"],
-  ] as const)("classifies a busy turn only for Telegram admission (%s, %s)", async (channel, code, expectedCode) => {
+    ["whatsapp", "chat_busy", "chat_busy"],
+    ["whatsapp", "chat_conflict", "request_failed"],
+  ] as const)("classifies the canonical busy turn separately from other conflicts (%s, %s)", async (channel, code, expectedCode) => {
     const { fetcher } = fixture();
     const client = createWhatsAppAgentClient(async () => target, async (url, init) => {
       if (String(url).endsWith("/turns")) return Response.json({ error: {
@@ -221,6 +222,26 @@ describe("WhatsApp general Matrix agent client", () => {
     const { client, calls } = fixture({ detail: duplicateDetail, catalog: { revision: "bad" } });
     expect(await client.start({ ...input, chatId: "chat_whatsapp", machineId: target.machineId })).toEqual(checkpoint);
     expect(calls.some((call) => call.url.includes("chat-providers") || call.url.endsWith("/turns"))).toBe(false);
+  });
+
+  it.each([true, false])("preserves a prepared full-access turn before consulting fresh policy (detail has admission=%s)", async (admitted) => {
+    const initial = fixture({ catalog: catalog("kernel", "system_agent", ["full_access"]) });
+    const persist = vi.fn(async (_prepared: unknown) => true);
+    await initial.client.start({ ...input, allowFullAccess: true }, undefined, persist);
+    const preparedAdmission = persist.mock.calls[0]![0] as import("../../packages/platform/src/whatsapp/agent-client.js").WhatsAppPreparedAdmission;
+    const duplicate = detail("completed");
+    const recovered = fixture({ catalog: { revision: "bad" }, detail: { ...duplicate,
+      turns: admitted ? [turn(preparedAdmission.request.clientRequestId)] : [],
+      runs: admitted ? [{ ...run("completed", "run_attempt_2"), attempt: 2 }, run("completed")] : [],
+    } });
+    const freshPolicy = vi.fn(async () => false);
+    await expect(recovered.client.start({ ...input, preparedAdmission, allowFullAccess: false }, undefined, undefined, freshPolicy))
+      .resolves.toEqual(checkpoint);
+    expect(freshPolicy).not.toHaveBeenCalled();
+    expect(recovered.calls.some((call) => call.url.includes("chat-providers"))).toBe(false);
+    const posts = recovered.calls.filter((call) => call.url.endsWith("/turns"));
+    if (admitted) expect(posts).toHaveLength(0);
+    else expect(posts.map((call) => call.body)).toEqual([preparedAdmission.request]);
   });
 
   it("returns only committed assistant text for the checkpoint run", async () => {

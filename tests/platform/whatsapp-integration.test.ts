@@ -313,7 +313,7 @@ describe('WhatsApp account linking and delivery', () => {
     await service.tick();
     expect(reactions).toEqual([{ to: sender, messageId: 'wamid.question', emoji: '👀' }]);
     await service.tick();
-    expect(agent.start).toHaveBeenCalledWith(expect.objectContaining({ owner, sender, text: 'Who are you?', allowFullAccess: true }), expect.any(Function), expect.any(Function));
+    expect(api.calls.filter(call => call.url.endsWith('/turns')).map(call => call.body)).toEqual([expect.objectContaining({ permissionMode: 'full_access' })]);
     expect(sends.at(-1)?.text).toBe('Your Matrix agent is here.');
     const count = sends.length;
     await webhook('wamid.question', 'Who are you?'); await service.tick();
@@ -327,7 +327,9 @@ describe('WhatsApp account linking and delivery', () => {
     // R-U1 "Ask before acting" on: the next turn is submitted without full access (Greptile #4145).
     fullAccess = false;
     await webhook('wamid.second', 'Book it'); await service.tick(); await service.tick();
-    expect(agent.start).toHaveBeenLastCalledWith(expect.objectContaining({ text: 'Book it', allowFullAccess: false }), expect.any(Function), expect.any(Function));
+    expect(agent.start).toHaveBeenLastCalledWith(expect.objectContaining({ text: 'Book it' }), expect.any(Function), expect.any(Function), expect.any(Function));
+    // This gateway only offers full access. The new policy must stop the second submission.
+    expect(api.calls.filter(call => call.url.endsWith('/turns'))).toHaveLength(1);
   });
   it('rejects forged events, unauthenticated owners, foreign origins and oversized bodies', async () => {
     expect((await routes.request('/whatsapp/webhook', { method: 'POST', body: event('wamid.bad', 'hi') })).status).toBe(401);

@@ -161,7 +161,7 @@ export function createWhatsAppAgentClient(
     return { ...target, gatewayUrl: url.origin };
   }
   async function request<T>(target: WhatsAppAgentTarget, path: string,
-    schema: Parameters<typeof parse<T>>[0], body?: unknown, allowMissingChat = false, conflictMode?: "approval" | "telegram_turn"): Promise<T> {
+    schema: Parameters<typeof parse<T>>[0], body?: unknown, allowMissingChat = false, conflictMode?: "approval" | "turn"): Promise<T> {
     try {
       const response = await fetchImpl(`${target.gatewayUrl}${path}`, {
         method: body === undefined ? "GET" : "POST",
@@ -172,7 +172,7 @@ export function createWhatsAppAgentClient(
       });
       const value = await boundedJson(response, [...(allowMissingChat ? [404] : []), ...(conflictMode ? [409] : [])]);
       if (!response.ok) {
-        if (response.status === 409 && conflictMode === "telegram_turn") {
+        if (response.status === 409 && conflictMode === "turn") {
           const error = ChatErrorResponseSchema.safeParse(value);
           throw new WhatsAppAgentClientError(error.success && error.data.error.code === "chat_busy" ? "chat_busy" : "request_failed");
         }
@@ -196,7 +196,8 @@ export function createWhatsAppAgentClient(
   }
   return {
     async start(inputValue: WhatsAppAgentStart, authorizeAdmission?: () => Promise<boolean>,
-      persistAdmission?: (prepared: WhatsAppPreparedAdmission) => Promise<boolean>): Promise<WhatsAppAgentStartResult> {
+      persistAdmission?: (prepared: WhatsAppPreparedAdmission) => Promise<boolean>,
+      freshFullAccess?: () => Promise<boolean>): Promise<WhatsAppAgentStartResult> {
       const input = parse(StartSchema, inputValue);
       // Each channel accepts only its own sender identities.
       if ((channel === "telegram") !== input.sender.startsWith("tg:")) throw new WhatsAppAgentClientError("invalid_response");
@@ -205,8 +206,7 @@ export function createWhatsAppAgentClient(
       const clientRequestId = requestId(`${channel}-turn`, input.owner, target.machineId, input.sender, input.messageId);
       if (prepared && (prepared.machineId !== target.machineId
         || (input.chatId && input.chatId !== prepared.chatId && input.chatId !== prepared.replacedChatId)
-        || prepared.request.clientRequestId !== clientRequestId || prepared.request.parts[0]!.text !== input.text
-        || (prepared.request.permissionMode === "full_access" && input.allowFullAccess !== true))) {
+        || prepared.request.clientRequestId !== clientRequestId || prepared.request.parts[0]!.text !== input.text)) {
         throw new WhatsAppAgentClientError("invalid_response");
       }
       let chatId = prepared?.chatId ?? input.chatId;
@@ -252,7 +252,7 @@ export function createWhatsAppAgentClient(
         payload = CanonicalCreateChatTurnRequestSchema.parse({ ...prepared.request, baseRevision: current.record.chat.revision });
       } else {
         const catalog = await request(target, "/api/chat-providers?includeConnectionState=true", CanonicalProviderCatalogSchema);
-        const route = selectRoute(catalog, current.record, input.allowFullAccess === true);
+        const route = selectRoute(catalog, current.record, freshFullAccess ? await freshFullAccess() : input.allowFullAccess === true);
         payload = CanonicalCreateChatTurnRequestSchema.parse({
           clientRequestId, baseRevision: current.record.chat.revision,
           parts: [{ type: "text", text: input.text }], ...route,
@@ -264,7 +264,7 @@ export function createWhatsAppAgentClient(
       const snapshot = parse(WhatsAppPreparedAdmissionSchema, { machineId: target.machineId, chatId, request: payload, ...replacement });
       if (persistAdmission && !await persistAdmission(snapshot)) throw new WhatsAppAgentClientError("unavailable");
       const admitted = await request(target, `/api/chats/${chatId}/turns`, CanonicalChatTurnAdmissionResponseSchema, payload,
-        false, channel === "telegram" ? "telegram_turn" : undefined);
+        false, "turn");
       assertOwner(admitted.record, input.owner, chatId);
       if (admitted.turn.clientRequestId !== clientRequestId) throw new WhatsAppAgentClientError("invalid_response");
       return { machineId: target.machineId, chatId, runId: admitted.run.id, ...replacement };

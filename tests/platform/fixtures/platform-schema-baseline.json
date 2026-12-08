@@ -1742,7 +1742,7 @@
     {"table_name":"whatsapp_connections","name":"whatsapp_connections_sender_key","type":"u","definition":"UNIQUE (sender)"},
     {"table_name":"whatsapp_jobs","name":"whatsapp_jobs_pkey","type":"p","definition":"PRIMARY KEY (id)"},
     {"table_name":"whatsapp_jobs","name":"whatsapp_jobs_sequence_key","type":"u","definition":"UNIQUE (sequence)"},
-    {"table_name":"whatsapp_jobs","name":"whatsapp_jobs_state_check","type":"c","definition":"CHECK ((state = ANY (ARRAY['ready'::text, 'leased'::text, 'sending'::text, 'complete'::text, 'failed'::text, 'unknown'::text, 'expired'::text, 'revoked'::text])))"},
+    {"table_name":"whatsapp_jobs","name":"whatsapp_jobs_state_check","type":"c","definition":"CHECK ((state = ANY (ARRAY['ready'::text, 'leased'::text, 'sending'::text, 'complete'::text, 'failed'::text, 'unknown'::text, 'expired'::text, 'revoked'::text, 'approval_ready'::text, 'approval_leased'::text, 'approval_sending'::text])))"},
     {"table_name":"whatsapp_link_challenges","name":"whatsapp_link_challenges_pkey","type":"p","definition":"PRIMARY KEY (token_hash)"},
     {"table_name":"whatsapp_link_challenges","name":"whatsapp_link_challenges_request_id_key","type":"u","definition":"UNIQUE (request_id)"},
     {"table_name":"whatsapp_link_challenges","name":"whatsapp_link_challenges_state_check","type":"c","definition":"CHECK ((state = ANY (ARRAY['open'::text, 'claimed'::text, 'consumed'::text, 'blocked'::text])))"}

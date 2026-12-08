@@ -43,4 +43,9 @@ export async function migrateWhatsApp(db: PlatformMigrationExecutor): Promise<vo
   await sql`CREATE INDEX IF NOT EXISTS idx_whatsapp_jobs_claim ON whatsapp_jobs(state,available_at,sequence)`.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_whatsapp_jobs_sender ON whatsapp_jobs(sender,sequence)`.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_whatsapp_jobs_expiry ON whatsapp_jobs(expires_at)`.execute(db);
+  // Keep resumable approval work outside the ordinary states that older workers claim or clear.
+  await sql`ALTER TABLE whatsapp_jobs DROP CONSTRAINT IF EXISTS whatsapp_jobs_state_check`.execute(db);
+  await sql`ALTER TABLE whatsapp_jobs ADD CONSTRAINT whatsapp_jobs_state_check
+    CHECK (state IN ('ready','leased','sending','complete','failed','unknown','expired','revoked',
+      'approval_ready','approval_leased','approval_sending'))`.execute(db);
 }
