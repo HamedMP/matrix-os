@@ -67,7 +67,7 @@ export function createElectronStorePort(api: ApiClient, runtimeSlot: string, pla
     orgs: signal => get("/api/store/orgs", signal),
     orgStore: (orgId, signal) => get(`/api/store/orgs/${encodeURIComponent(orgId)}`, signal),
     orgAction: (orgId, action) => post(`/api/store/orgs/${encodeURIComponent(orgId)}/actions`, action),
-    updateApp: (slug, allowNewAccess) => post(`/api/store/installed/${encodeURIComponent(slug)}/update`, { type: "update", allowNewAccess }),
+    updateApp: (slug, allowNewAccess, version) => post(`/api/store/installed/${encodeURIComponent(slug)}/update`, { type: "update", allowNewAccess, ...(version ? { version } : {}) }),
     uninstall: async slug => {
       runtime ??= api.forRuntime(runtimeSlot);
       return runtime.delete<unknown>(`/api/store/installed/${encodeURIComponent(slug)}`, { type: "uninstall", data: "keep" }, { timeoutMs: REQUEST_TIMEOUT_MS }).catch(toStoreError);
