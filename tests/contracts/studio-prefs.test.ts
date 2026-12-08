@@ -97,11 +97,13 @@ describe("studio flags", () => {
     expect(combineStudioFlags([])).toBe(false);
   });
 
-  it("parses a local MATRIX_FLAGS list and ignores junk", () => {
-    const flags = parseMatrixFlagsList("studio_v2, studio_v2_shell=0,BAD NAME,x=on");
+  it("parses MATRIX_FLAGS like WS-2: names, all, and -name for off", () => {
+    const flags = parseMatrixFlagsList("studio_v2, studio_v2_shell,-studio_v2_first_run,BAD NAME,unknown_flag");
     expect(flags.get("studio_v2")).toBe(true);
-    expect(flags.get("studio_v2_shell")).toBe(false);
-    expect(flags.get("x")).toBe(true);
+    expect(flags.get("studio_v2_shell")).toBe(true);
+    expect(flags.get("studio_v2_first_run")).toBe(false);
     expect(flags.size).toBe(3);
+    const all = parseMatrixFlagsList("all,-studio_v2_first_run");
+    expect([...all.entries()]).toEqual([["studio_v2", true], ["studio_v2_shell", true], ["studio_v2_first_run", false]]);
   });
 });
