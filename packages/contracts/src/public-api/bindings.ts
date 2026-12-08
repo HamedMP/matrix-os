@@ -48,6 +48,7 @@ const coreBindings = {
   "views.disable": {
     title: "Disable a view", stability: "stable", grantableTo: [], http: true, cli: { group: "views", verb: "disable", positional: ["view"] },
   },
+  "views.crash.report": { title: "Report that a view crashed", stability: "beta", grantableTo: [], http: true },
   "views.install.preview": { title: "Preview a view from a Git URL", stability: "beta", grantableTo: [], http: true },
   "views.install.commit": { title: "Install a previewed view", stability: "beta", grantableTo: [], http: true },
   "themes.list": {

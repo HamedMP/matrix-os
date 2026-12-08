@@ -43,6 +43,7 @@ export function registerViewOperations(deps: { kysely: () => Kysely<any> | null;
     const third = await ctx.isEnabled("studio_v2_third_party_views");
     return { ok: true, result: await listViews({
       disabled: async () => repository ? repository.disabled(principal.userId) : new Set(),
+      crashed: async () => repository ? repository.crashed(principal.userId) : new Set(),
       // MATRIX_THIRD_PARTY_VIEWS=off (or the flag off) hides sandboxed views; built-in and first-party ones stay.
       ...(deps.homePath && third ? { installed: () => listInstalledViews(deps.homePath!) } : {}),
       // Only installed views can be killed, so there is nothing to check without them.
@@ -68,6 +69,21 @@ export function registerViewOperations(deps: { kysely: () => Kysely<any> | null;
     } catch (error: unknown) {
       if (error instanceof ViewSlotConflictError) return appOsFailure("conflict");
       if (error instanceof ViewSlotTooLargeError || error instanceof ViewSlotLimitError) return appOsFailure("too_large");
+      throw error;
+    }
+  });
+
+  registerOperationHandler("views.crash.report", async (principal, input, ctx) => {
+    const off = await gated(ctx.isEnabled("studio_v2_api"));
+    if (off) return off;
+    // Built-ins are the fallback; they are never marked crashed.
+    if (input.view === "studio" || input.view === "desktop" || input.view === "canvas") return appOsFailure("invalid_request");
+    const repository = await slots();
+    if (!repository) return appOsFailure("unavailable");
+    try {
+      return { ok: true, result: { view: input.view, crashed: await repository.recordCrash(principal.userId, input.view) } };
+    } catch (error: unknown) {
+      if (error instanceof ViewSlotLimitError) return appOsFailure("too_large");
       throw error;
     }
   });
