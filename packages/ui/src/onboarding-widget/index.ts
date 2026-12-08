@@ -1,3 +1,5 @@
+export { OnboardingChatContent } from "./OnboardingChatContent.js";
+export { OnboardingChatSlot } from "./OnboardingChatSlot.js";
 export { OnboardingWidget } from "./OnboardingWidget.js";
 export { AI_KEY_MAX_CHARS } from "./helpers.js";
 export * from "./host/index.js";

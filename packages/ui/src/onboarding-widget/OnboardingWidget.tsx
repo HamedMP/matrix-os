@@ -1,15 +1,12 @@
 import {
   ONBOARDING_FREEFORM_MAX_CHARS,
-  ONBOARDING_REPO_QUESTION,
   onboardingRunInFlight,
-  onboardingTask,
-  parseOnboardingRepoUrl,
   type OnboardingRunView,
-  type OnboardingWidgetEvent,
   type OnboardingWidgetState,
 } from "@matrix-os/contracts";
 import { ArrowUp02Icon } from "@hugeicons/core-free-icons";
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { composerEvent, placeholderFor } from "./task-input.js";
 import { AiMenu } from "./ai-panel.js";
 import { providerWaitingLabel } from "./helpers.js";
 import { Icon } from "./parts.js";
@@ -27,22 +24,6 @@ function headerStatus(state: OnboardingWidgetState, runView: OnboardingRunView |
   if (state.screen.phase === "running" && runView?.status === "waiting") return { tone: "attention", label: "Needs your OK" };
   if (state.screen.phase === "starting" || state.screen.phase === "running") return { tone: "working", label: "Working…" };
   return null;
-}
-
-function placeholderFor(state: OnboardingWidgetState): string {
-  const screen = state.screen;
-  if (screen.kind === "apps") return "Or type an app name…";
-  if (screen.kind === "repo") return ONBOARDING_REPO_QUESTION.placeholder;
-  if (screen.kind === "question") return onboardingTask(screen.taskId)?.question?.placeholder ?? "Or type what you need…";
-  return "Or type what you need…";
-}
-
-function composerEvent(state: OnboardingWidgetState, text: string): OnboardingWidgetEvent {
-  if (state.screen.kind === "repo") {
-    const repo = parseOnboardingRepoUrl(text);
-    if (repo) return { type: "answer.submitted", text: repo.name, context: repo.url };
-  }
-  return state.screen.kind === "question" ? { type: "answer.submitted", text } : { type: "freeform.submitted", text };
 }
 
 export function OnboardingWidget(props: OnboardingWidgetProps) {
