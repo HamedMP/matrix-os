@@ -85,7 +85,7 @@ export function createWaitlistRoutes(deps: WaitlistRouteDeps): Hono {
     if (!region) return null;
     const eta = await regionEta(deps.db, entry.regionId, at);
     const position = entry.status === 'waiting' ? await waitingPosition(deps.db, entry.regionId, entry.seq) : undefined;
-    const hold = entry.status === 'invited' || entry.status === 'expired'
+    const hold = entry.status === 'invited' || entry.status === 'expired' || entry.status === 'claimed'
       ? await getOwnerHold(deps.db, { clerkUserId: entry.clerkUserId, regionId: entry.regionId, at })
       : null;
     return {

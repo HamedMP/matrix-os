@@ -74,6 +74,21 @@ describe("ClaimHoldCard (81.2)", () => {
   });
 });
 
+describe("ClaimHoldCard edge cases", () => {
+  it("shows Continue setup for a claimed hold even after its deadline", () => {
+    render(<ClaimHoldCard client={client()} hold={{ ...HOLD, state: "claimed" }} claim={{ region: "eu-de" }} onClaimed={vi.fn()} now={() => NOW + 72 * 3_600_000} />);
+    expect(screen.getByRole("button", { name: "Continue setup" })).toBeInTheDocument();
+    expect(screen.queryByText("This invite has expired")).not.toBeInTheDocument();
+  });
+
+  it("hands over after a claim under StrictMode", async () => {
+    const onClaimed = vi.fn();
+    render(<React.StrictMode><ClaimHoldCard client={client()} hold={HOLD} claim={{ region: "eu-de" }} onClaimed={onClaimed} now={() => NOW} /></React.StrictMode>);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Claim my computer" })); });
+    expect(onClaimed).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("WaitlistCard with a hold", () => {
   it("shows the invited owner the claim card in-app", async () => {
     const entry: WaitlistEntry = {

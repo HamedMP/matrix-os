@@ -97,6 +97,8 @@ export async function migrateGrowth(db: PlatformMigrationExecutor): Promise<void
       created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )
   `.execute(db);
+  // Expand: an expired hold removes only the free-tier invite it created itself.
+  await sql`ALTER TABLE growth_waitlist_holds ADD COLUMN IF NOT EXISTS created_invite BOOLEAN NOT NULL DEFAULT false`.execute(db);
   await sql`
     CREATE UNIQUE INDEX IF NOT EXISTS growth_waitlist_holds_open_entry
     ON growth_waitlist_holds (entry_id) WHERE released_at IS NULL
@@ -128,6 +130,8 @@ export async function migrateGrowth(db: PlatformMigrationExecutor): Promise<void
       UNIQUE (hold_id, kind)
     )
   `.execute(db);
+  // Expand: each delivery attempt owns its row through a lease token.
+  await sql`ALTER TABLE growth_outbox ADD COLUMN IF NOT EXISTS lease_token UUID`.execute(db);
   await sql`
     CREATE INDEX IF NOT EXISTS growth_outbox_due
     ON growth_outbox (next_at) WHERE sent_at IS NULL AND failed_at IS NULL
@@ -176,6 +180,7 @@ export interface GrowthWaitlistHoldsTable {
   claimed_at: string | null;
   released_at: string | null;
   revision: ColumnType<number, number | undefined, number>;
+  created_invite: ColumnType<boolean, boolean | undefined, boolean>;
   created_at: ColumnType<string, string | undefined, never>;
 }
 
@@ -190,5 +195,6 @@ export interface GrowthOutboxTable {
   sent_at: string | null;
   failed_at: string | null;
   last_error_code: string | null;
+  lease_token: ColumnType<string | null, string | null | undefined, string | null>;
   created_at: ColumnType<string, string | undefined, never>;
 }

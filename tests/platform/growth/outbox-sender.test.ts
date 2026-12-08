@@ -58,6 +58,14 @@ describe('invite outbox sender', () => {
     expect((await claimHold(db, { clerkUserId: 'user_a', regionId: REGION.id, at: T0 })).kind).toBe('claimed');
   });
 
+  it('fails a final attempt whose worker stopped before recording a result, once its lease ends', async () => {
+    await db.executor.updateTable('growth_outbox').set({ attempts: MAX_OUTBOX_ATTEMPTS, next_at: new Date(T0.getTime() - 1).toISOString() }).execute();
+    await sendDueInvites(deps({ sendWaitlistInvite: vi.fn() }));
+    const row = await db.executor.selectFrom('growth_outbox').selectAll().executeTakeFirstOrThrow();
+    expect(row).toMatchObject({ last_error_code: 'abandoned' });
+    expect(row.failed_at).not.toBeNull();
+  });
+
   it('does not email a hold that was already claimed in-app', async () => {
     await claimHold(db, { clerkUserId: 'user_a', regionId: REGION.id, at: T0 });
     const send = vi.fn(async () => undefined);
