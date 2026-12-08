@@ -353,3 +353,4 @@ Decisions made while the swarm runs. Each names the request, the contract, and w
   - Every other module's flag check reads that port lazily.
   - Only when the port is null (WS-2 not on `main` yet) does a module fall back to its D5 `MATRIX_FLAGS` stub, which fails closed.
   - A flag that matters on a VPS therefore works through PostHog as soon as WS-2 lands, with no per-workstream change.
+- **D26 · Composer built-in ports.** The composer provides `gateway.productAnalytics` (`PRODUCT_ANALYTICS_PORT`) from `server.ts`'s `captureGatewayProductEvent` before modules start. Events carry enums, counts and booleans only.
