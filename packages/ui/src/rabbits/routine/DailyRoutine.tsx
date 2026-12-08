@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { RabbitRoutineBlock, RabbitRoutineSummary, RabbitSummary } from "@matrix-os/contracts/rabbits";
 import { RabbitAvatar } from "../RabbitAvatar.js";
+import { LoadError } from "../LoadError.js";
 import { RabbitsClientError, type RabbitsClient } from "../rabbits-client.js";
 
 function today(tz: string): string {
@@ -23,6 +24,7 @@ export function DailyRoutine({ client, rabbits, onBack, timeZone }: {
   const [blocks, setBlocks] = useState<RabbitRoutineBlock[] | null>(null);
   const [frequent, setFrequent] = useState<RabbitRoutineSummary[]>([]);
   const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let cancelled = false;
     setBlocks(null);
@@ -35,7 +37,7 @@ export function DailyRoutine({ client, rabbits, onBack, timeZone }: {
       },
     );
     return () => { cancelled = true; };
-  }, [client, date, tz]);
+  }, [client, date, tz, attempt]);
   const time = (at: string) => new Date(at).toLocaleTimeString(undefined, { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   const byRabbit = new Map<string, RabbitRoutineBlock[]>();
   for (const block of blocks ?? []) byRabbit.set(block.rabbitId, [...(byRabbit.get(block.rabbitId) ?? []), block]);
@@ -54,7 +56,7 @@ export function DailyRoutine({ client, rabbits, onBack, timeZone }: {
         <button type="button" className="matrix-rabbit-back" onClick={() => setDate(today(tz))}>Today</button>
         <button type="button" className="matrix-rabbit-back" onClick={() => setDate(shift(date, 1))} aria-label="Next day">›</button>
       </header>
-      {failed ? <div className="matrix-rabbits-error" role="alert"><p>The routine couldn't load.</p></div> : null}
+      {failed ? <LoadError message="The routine couldn't load." onRetry={() => setAttempt((value) => value + 1)} /> : null}
       {blocks && blocks.length === 0 && frequent.length === 0 ? <p className="matrix-rabbit-empty-line">No routines run on this day.</p> : null}
       {frequent.length > 0 ? (
         <ul className="matrix-rabbit-routine-frequent" aria-label="Frequent routines">

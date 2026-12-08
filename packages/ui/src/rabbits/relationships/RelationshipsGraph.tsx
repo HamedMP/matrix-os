@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { RABBIT_RELATIONSHIP_KINDS, type RabbitRelationship, type RabbitRelationshipKind, type RabbitSummary } from "@matrix-os/contracts/rabbits";
 import { RabbitAvatar } from "../RabbitAvatar.js";
+import { LoadError } from "../LoadError.js";
 import { RabbitsClientError, type RabbitsClient } from "../rabbits-client.js";
 import { RabbitSelect } from "../RabbitSelect.js";
 
@@ -63,7 +64,8 @@ export function RelationshipsGraph({ client, rabbits, onBack }: { client: Rabbit
         <h1>Relationships</h1>
         <span className="matrix-rabbits-count">{rabbitEdges.length} {rabbitEdges.length === 1 ? "link" : "links"}</span>
       </header>
-      {error ? <div className="matrix-rabbits-stale" role="alert">{error}</div> : null}
+      {error && edges === null ? <LoadError message={error} onRetry={() => { setError(null); setGeneration((value) => value + 1); }} />
+        : error ? <div className="matrix-rabbits-stale" role="alert">{error}</div> : null}
       <div className="matrix-rabbit-graph" style={{ width: SIZE, height: SIZE }}>
         <svg width={SIZE} height={SIZE} aria-hidden="true">
           <defs><marker id="matrix-rabbit-arrow" viewBox="0 0 10 10" refX="22" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="currentColor" /></marker></defs>

@@ -5,6 +5,7 @@ import {
 } from "lucide-react";
 import type { RabbitTemplateSummary } from "@matrix-os/contracts/rabbits";
 import { RabbitAvatar } from "../RabbitAvatar.js";
+import { LoadError } from "../LoadError.js";
 import { RabbitsClientError, type RabbitsClient } from "../rabbits-client.js";
 
 /** 34.1 line icons, keyed by the catalog's `icon`. An unknown key falls back to the template's rabbit. */
@@ -35,8 +36,10 @@ export function TemplateGallery({ client, onPick, onScratch, onClose }: {
   const [templates, setTemplates] = useState<RabbitTemplateSummary[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [filter, setFilter] = useState<Filter>("all");
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let cancelled = false;
+    setFailed(false);
     client.templates().then(
       (list) => { if (!cancelled) setTemplates(list); },
       (error: unknown) => {
@@ -45,7 +48,7 @@ export function TemplateGallery({ client, onPick, onScratch, onClose }: {
       },
     );
     return () => { cancelled = true; };
-  }, [client]);
+  }, [client, attempt]);
   const groups = (Object.keys(GROUP_LABEL) as Array<RabbitTemplateSummary["group"]>).filter((group) => templates?.some((entry) => entry.group === group));
   const shown = (templates ?? []).filter((entry) => filter === "all" || entry.group === filter);
   return (
@@ -62,7 +65,7 @@ export function TemplateGallery({ client, onPick, onScratch, onClose }: {
         <span className="matrix-rabbits-header-spacer" />
         <button type="button" className="matrix-rabbits-primary" onClick={onScratch}><Sparkles aria-hidden="true" size={13} />Start from scratch</button>
       </div>
-      {failed ? <div className="matrix-rabbits-error" role="alert"><p>Templates couldn't load.</p></div> : null}
+      {failed ? <LoadError message="Templates couldn't load." onRetry={() => setAttempt((value) => value + 1)} /> : null}
       {groups.filter((group) => filter === "all" || filter === group).map((group) => (
         <section key={group} aria-labelledby={`rabbit-templates-${group}`}>
           <h2 id={`rabbit-templates-${group}`} className="matrix-rabbits-sidebar-heading">{GROUP_LABEL[group]}</h2>

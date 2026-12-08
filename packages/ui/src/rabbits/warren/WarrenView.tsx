@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type DragEvent, type FormEvent } from "react";
 import { WARREN_COLUMNS, type RabbitSummary, type Warren, type WarrenCard, type WarrenColumn } from "@matrix-os/contracts/rabbits";
 import { RabbitAvatar } from "../RabbitAvatar.js";
+import { LoadError } from "../LoadError.js";
 import { RabbitsClientError, type RabbitsClient } from "../rabbits-client.js";
 import { RabbitSelect } from "../RabbitSelect.js";
 
@@ -105,7 +106,7 @@ export function WarrenView({ client, warrenId, rabbits, onBack }: {
 
   if (!warren) {
     return <div className="matrix-rabbit-profile"><button type="button" className="matrix-rabbit-back" onClick={onBack}>Back to rabbits</button>
-      {error ? <div className="matrix-rabbits-error" role="alert"><p>{error}</p><button type="button" onClick={reload}>Retry</button></div> : null}</div>;
+      {error ? <LoadError message={error} onRetry={() => { setError(null); reload(); }} /> : null}</div>;
   }
   const memberIds = new Set(warren.rabbitIds);
   const members = rabbits.filter((rabbit) => memberIds.has(rabbit.rabbitId));

@@ -1,13 +1,16 @@
 import { useEffect, useState } from "react";
 import type { RabbitSkill } from "@matrix-os/contracts/rabbits";
+import { LoadError } from "./LoadError.js";
 import type { RabbitsClient } from "./rabbits-client.js";
 
 /** R.2 Skills: bars fill only from measured results; zero evidence reads "No measured results yet". */
 export function SkillBars({ client, rabbitId }: { client: RabbitsClient; rabbitId: string }) {
   const [skills, setSkills] = useState<RabbitSkill[] | null>(null);
   const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let cancelled = false;
+    setFailed(false);
     client.skills(rabbitId).then(
       (list) => { if (!cancelled) setSkills(list); },
       (error: unknown) => {
@@ -16,8 +19,8 @@ export function SkillBars({ client, rabbitId }: { client: RabbitsClient; rabbitI
       },
     );
     return () => { cancelled = true; };
-  }, [client, rabbitId]);
-  if (failed) return <p className="matrix-rabbit-empty-line">Skills couldn't load.</p>;
+  }, [client, rabbitId, attempt]);
+  if (failed) return <LoadError message="Skills couldn't load." onRetry={() => setAttempt((value) => value + 1)} />;
   if (skills === null) return null;
   if (skills.length === 0 || skills.every((skill) => skill.points === 0)) {
     return <p className="matrix-rabbit-empty-line">Level 1 · No measured results yet</p>;
