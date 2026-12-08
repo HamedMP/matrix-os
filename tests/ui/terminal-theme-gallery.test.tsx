@@ -164,6 +164,25 @@ describe("useTerminalAppearance", () => {
     expect(sent.at(-1)).toEqual({ padding: 20, bell: "off" });
   });
 
+  it("use theirs keeps the conflict and the user's edits when the other device's settings cannot be read", async () => {
+    let readFails = false;
+    const request = vi.fn(async (_path: string, init?: { method?: string }) => {
+      if (init?.method === "PATCH") return new Response(JSON.stringify({ error: "terminal_appearance_conflict", latestRevision: 3 }), { status: 409 });
+      if (readFails) throw new TypeError("network down");
+      return new Response(JSON.stringify(doc(request.mock.calls.length > 2 ? 3 : 1, 4)), { status: 200 });
+    });
+    const { result } = renderHook(() => useTerminalAppearance(request));
+    await waitFor(() => expect(result.current.state.status).toBe("ready"));
+    act(() => result.current.update({ padding: 20 }));
+    await waitFor(() => expect(result.current.state).toMatchObject({ conflict: true }));
+    readFails = true;
+    await act(async () => { await result.current.acceptTheirs(); });
+    expect(result.current.state).toMatchObject({ conflict: true, error: true, appearance: { padding: 20 } });
+    readFails = false;
+    await act(async () => { await result.current.acceptTheirs(); });
+    expect(result.current.state).toMatchObject({ conflict: false, error: false, revision: 3, appearance: { padding: 4 } });
+  });
+
   it("is unavailable while the flag is off (503), so the legacy picker stays", async () => {
     const request = vi.fn(async () => new Response(JSON.stringify({ error: "unavailable" }), { status: 503 }));
     const { result } = renderHook(() => useTerminalAppearance(request));
