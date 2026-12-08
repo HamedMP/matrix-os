@@ -49,7 +49,7 @@ export interface BrowserAppProps {
   };
   /** C3: the Files API of a computer, for `file://` addresses on it; null or absent when it has none. */
   filesFor?: (computer: BrowserComputer) => FilesProvider | null;
-  /** A tab was closed (Electron closes its parked page view at once). */
+  /** A tab left the set: closed, pushed out by the tab cap, or merged (Electron closes its parked page view at once). */
   onTabClosed?: (tabId: string) => void;
   /** Opens a URL straight away (e.g. a preview port). */
   initialUrl?: string;
@@ -255,10 +255,15 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, ro
     () => toolsFor && routedTools ? routedTools.networkLog(toolsFor) : Promise.resolve([]),
     [routedTools, toolsFor],
   );
-  const closeTab = (tabId: string) => {
-    dispatch({ kind: "close", tabId });
-    onTabClosed?.(tabId);
-  };
+  const closeTab = (tabId: string) => dispatch({ kind: "close", tabId });
+  // Every tab that leaves the set (closed, pushed out by the tab cap, merged into a streamed tab)
+  // is reported once, so the host releases its parked page and the route it holds.
+  const knownTabs = useRef<Set<string>>(new Set(state.tabs.map((candidate) => candidate.tabId)));
+  useEffect(() => {
+    const current = new Set(state.tabs.map((candidate) => candidate.tabId));
+    for (const tabId of knownTabs.current) if (!current.has(tabId)) onTabClosed?.(tabId);
+    knownTabs.current = current;
+  }, [onTabClosed, state.tabs]);
   const openTab = () => {
     if (!defaultComputer) return;
     dispatch({ kind: "open", tabId: newBrowserTabId(), computerId: defaultComputer.id, mode: modeFor(defaultComputer, platform), url: "" });
