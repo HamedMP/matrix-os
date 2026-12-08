@@ -16,7 +16,7 @@ const KIND_DETAIL: Record<SettingsComputer["kind"], string> = {
 type DotTone = "online" | "waiting" | "offline";
 
 /** The status word beside the dot: asleep and retrying are blue and never read as Offline (MB-P1). */
-export function computerStatus(computer: SettingsComputer): { word: string; tone: DotTone } {
+function computerStatus(computer: SettingsComputer): { word: string; tone: DotTone } {
   switch (computer.state) {
     case "online": return { word: "Online", tone: "online" };
     case "starting": return { word: "Starting", tone: "waiting" };
@@ -26,7 +26,7 @@ export function computerStatus(computer: SettingsComputer): { word: string; tone
   }
 }
 
-export function computerDetail(computer: SettingsComputer, now: Date = new Date()): string {
+function computerDetail(computer: SettingsComputer, now: Date = new Date()): string {
   const parts = [computer.plan === "free" ? "Free" : KIND_DETAIL[computer.kind]];
   if (computer.state === "asleep") parts.push("sleeps when idle");
   if (computer.state === "offline" && computer.lastSeenAt) parts.push(`last seen ${formatRelativeTime(computer.lastSeenAt, now)}`);

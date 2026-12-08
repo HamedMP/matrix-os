@@ -11,16 +11,12 @@ import { WebMobileTabBar } from "../m/TabBar";
 import { BackGlyph } from "../m/icons";
 import { InboxTab } from "./InboxTab";
 import { BrainTab, RabbitsTab } from "./ReachTabs";
-import { useWebMobileStoreFlag } from "./use-web-mobile-studio-flag";
-import { homeComputer } from "./web-mobile-reach";
-import { WebMobileStoreMount } from "./web-mobile-store-mount";
-import { PairComputer } from "./PairComputer";
 import { StudioTab } from "./StudioTab";
 import { useWebDecide, useWebMobileData } from "./use-web-mobile-data";
+import { WebMobileMoreTab } from "./WebMobileMoreTab";
 import { WebMobileOverlays } from "./web-mobile-overlays";
 import { createWebTerminal, isThisComputer } from "./web-mobile-data";
 import { WebPushPrePrompt } from "../web-push/WebPushPrePrompt";
-import { WebPushSettingsRow } from "../web-push/WebPushSettingsRow";
 
 function useNow(intervalMs: number): number {
   const [now, setNow] = useState(() => Date.now());
@@ -38,9 +34,26 @@ const SESSION_PARAM = "mobileSession";
  */
 export const WEB_MOBILE_TERMINAL_LAYOUT = "term-layout_7765622d6d6f62696c652d7374756469";
 
-const MORE_LINKS = [
-  { id: "classic", label: "Classic launcher", detail: "Apps, Chat, Files and Settings as before" },
-] as const;
+/** The open session full screen, titled by its name (copy pass visual-copy-mobile #3). */
+function WebMobileSessionScreen({ openSession, sessions, onBack }: { openSession: string; sessions: readonly StudioSession[]; onBack: () => void }) {
+  const sessionId = openSession.slice(openSession.indexOf("/") + 1);
+  const listed = sessions.find((session) => session.id === sessionId);
+  const title = listed ? (listed.agent ? `${listed.name} · ${listed.agent}` : listed.name) : "Terminal";
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-background">
+      <div className="flex items-center gap-2 px-2 pt-[max(env(safe-area-inset-top),8px)]">
+        <button type="button" aria-label="Back" onClick={onBack} className="flex size-11 items-center justify-center">
+          <BackGlyph className="size-5" aria-hidden />
+        </button>
+        <h1 className="min-w-0 truncate text-base font-semibold">{title}</h1>
+      </div>
+      <div className="min-h-0 flex-1">
+        {/* Its own durable layout: never the user's saved layout, and never ephemeral (an ephemeral terminal deletes its tabs on close, ending the session). */}
+        <TerminalApp key={sessionId} mobile initialSessionId={sessionId} layoutId={WEB_MOBILE_TERMINAL_LAYOUT} />
+      </div>
+    </div>
+  );
+}
 
 /**
  * Web Mobile Studio v2 (spec 2794 A6): Studio, Inbox, Rabbits, Brain and More,
@@ -55,11 +68,6 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
   const openSession = useMobileShellStore((state) => state.openSession);
   const openSessionView = useMobileShellStore((state) => state.openSessionView);
   const gateway = getGatewayUrl();
-  const [moreScreen, setMoreScreen] = useState<"list" | "store" | "pair">("list");
-  const storeEnabled = useWebMobileStoreFlag();
-  const openInClassic = useMobileShellStore((state) => state.openInClassic);
-  // The Store installs on and opens apps from this page's own computer (its launcher is here).
-  const storeHome = data.computers.find((computer) => isThisComputer(computer, gateway)) ?? homeComputer(data.computers);
 
   // A session tapped in another computer's Studio arrives as ?mobileSession=<workspace:tab>
   // on this computer's page: open it here, then drop the parameter so a reload does not reopen it.
@@ -100,25 +108,7 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
     }
   };
 
-  if (openSession) {
-    const sessionId = openSession.slice(openSession.indexOf("/") + 1);
-    const listed = allSessions(data.states).find((session) => session.id === sessionId);
-    const title = listed ? (listed.agent ? `${listed.name} · ${listed.agent}` : listed.name) : "Terminal";
-    return (
-      <div className="flex h-full min-h-0 flex-col bg-background">
-        <div className="flex items-center gap-2 px-2 pt-[max(env(safe-area-inset-top),8px)]">
-          <button type="button" aria-label="Back" onClick={() => openSessionView(null)} className="flex size-11 items-center justify-center">
-            <BackGlyph className="size-5" aria-hidden />
-          </button>
-          <h1 className="min-w-0 truncate text-base font-semibold">{title}</h1>
-        </div>
-        <div className="min-h-0 flex-1">
-          {/* Its own durable layout: never the user's saved layout, and never ephemeral (an ephemeral terminal deletes its tabs on close, ending the session). */}
-          <TerminalApp key={sessionId} mobile initialSessionId={sessionId} layoutId={WEB_MOBILE_TERMINAL_LAYOUT} />
-        </div>
-      </div>
-    );
-  }
+  if (openSession) return <WebMobileSessionScreen openSession={openSession} sessions={allSessions(data.states)} onBack={() => openSessionView(null)} />;
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background text-foreground" data-testid="web-mobile-studio">
@@ -134,41 +124,7 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
       {tab === "inbox" ? <InboxTab data={data} decisions={decisions} now={now} onOpenSession={(computerId, sessionRef) => open({ id: sessionRef, computerId } as StudioSession)} /> : null}
       {tab === "rabbits" ? <RabbitsTab computers={data.computers} /> : null}
       {tab === "brain" ? <BrainTab computers={data.computers} /> : null}
-      {tab === "more" && moreScreen === "store" && storeHome ? (
-        <WebMobileStoreMount
-          baseUrl={storeHome.baseUrl}
-          onBack={() => setMoreScreen("list")}
-          onOpenApp={(path) => openInClassic(path)}
-          // swarm-stub: Chat does not take a prompt from Web Mobile yet; Build with Matrix opens Chat.
-          onBuildWithMatrix={() => openInClassic("__chat__")}
-        />
-      ) : null}
-      {tab === "more" && moreScreen === "pair" ? <PairComputer onBack={() => setMoreScreen("list")} /> : null}
-      {tab === "more" && (moreScreen === "list" || (moreScreen === "store" && !storeHome)) ? (
-        <div className="flex flex-1 flex-col overflow-y-auto px-4 pt-[max(env(safe-area-inset-top),12px)]">
-          <h1 className="pb-2 text-[30px] font-semibold leading-[41px]">More</h1>
-          <h2 className="pt-2 text-xs font-medium text-muted-foreground">Computers</h2>
-          <button type="button" onClick={() => setMoreScreen("pair")} className="flex min-h-[60px] flex-col justify-center text-left">
-            <span className="text-base">Add a computer</span>
-            <span className="text-xs text-muted-foreground">Pair a laptop, server or Pi with its code</span>
-          </button>
-          <h2 className="pt-2 text-xs font-medium text-muted-foreground">Notifications</h2>
-          <WebPushSettingsRow />
-          <h2 className="pt-4 text-xs font-medium text-muted-foreground">Apps</h2>
-          {storeEnabled && storeHome ? (
-            <button type="button" onClick={() => setMoreScreen("store")} className="flex min-h-[60px] flex-col justify-center text-left">
-              <span className="text-base">Store</span>
-              <span className="text-xs text-muted-foreground">Free apps for your computer</span>
-            </button>
-          ) : null}
-          {MORE_LINKS.map((link) => (
-            <button key={link.id} type="button" onClick={onClassic} className="flex min-h-[60px] flex-col justify-center text-left">
-              <span className="text-base">{link.label}</span>
-              <span className="text-xs text-muted-foreground">{link.detail}</span>
-            </button>
-          ))}
-        </div>
-      ) : null}
+      {tab === "more" ? <WebMobileMoreTab computers={data.computers} gateway={gateway} onClassic={onClassic} /> : null}
       <WebMobileTabBar active={tab} inboxCount={needsYouCount(data.inbox)} onSelect={setTab} />
     </div>
   );

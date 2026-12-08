@@ -9,6 +9,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../../shell/src/components/terminal/TerminalApp.js", () => ({ TerminalApp: () => <div data-testid="terminal-app" /> }));
 vi.mock("../../shell/src/components/mobile/MobileShell.js", () => ({ MobileShell: () => <div data-testid="classic-mobile-shell" /> }));
 vi.mock("../../shell/src/components/mobile/studio/use-web-mobile-studio-flag.js", () => ({ useWebMobileStudioFlag: () => true, useWebMobileStoreFlag: () => false }));
+let mockOwnerToken: string | null = "clerk-owner";
+vi.mock("../../shell/src/lib/shell-auth-identity.js", () => ({
+  useShellAuthIdentity: () => ({ isLoaded: true, userId: "owner", sessionId: "sess", getToken: async () => mockOwnerToken }),
+}));
 
 import { MobileShellSwitch } from "../../shell/src/components/mobile/studio/MobileShellSwitch.js";
 import { useMobileShellStore } from "../../shell/src/stores/mobile-shell-store.js";
@@ -80,6 +84,22 @@ describe("Web Mobile M19 Pair a computer (spec 2798)", () => {
     expect(bodyOf(fetchMock, "/compute-enrollments/approve")).toEqual({ userCode: "K7M4P9Q2" });
     const approve = fetchMock.mock.calls.find(([url]) => String(url).includes("/approve"));
     expect(approve?.[1]?.signal).toBeInstanceOf(AbortSignal);
+    // Spec 2798 §5.2: an explicit Clerk owner bearer, not only the page's session (WS-15).
+    for (const path of ["/compute-enrollments/lookup", "/compute-enrollments/approve"]) {
+      const call = fetchMock.mock.calls.find(([url]) => String(url).includes(path));
+      expect((call?.[1]?.headers as Record<string, string>).Authorization).toBe("Bearer clerk-owner");
+    }
+  });
+
+  it("asks to sign in instead of sending a code without the owner's account", async () => {
+    mockOwnerToken = null;
+    const fetchMock = routes();
+    vi.spyOn(globalThis, "fetch").mockImplementation(fetchMock);
+    fireEvent.change(await openPairing(), { target: { value: "K7M4P9Q2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Pairing needs your Matrix account. Sign in and try again.");
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/compute-enrollments/"))).toBe(false);
+    mockOwnerToken = "clerk-owner";
   });
 
   it("Deny refuses the computer and says so", async () => {

@@ -1,4 +1,4 @@
-import { Children, Fragment, type ReactNode } from "react";
+import { Children, Fragment, isValidElement, type ReactNode } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
@@ -71,7 +71,8 @@ export function SettingsCard({ children, testID }: { children: ReactNode; testID
   return (
     <View testID={testID} style={styles.card}>
       {rows.map((row, index) => (
-        <Fragment key={index}>
+        // Children.toArray gives every element child its own stable key.
+        <Fragment key={isValidElement(row) ? row.key : String(row)}>
           {index > 0 ? <View style={styles.divider} /> : null}
           {row}
         </Fragment>

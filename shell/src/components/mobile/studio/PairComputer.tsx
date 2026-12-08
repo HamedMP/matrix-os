@@ -5,7 +5,8 @@ import { formatPairingCode, normalizePairingCode, pairingSummary, type Enrollmen
 
 import { Button } from "@/components/ui/button";
 import { BackGlyph } from "../m/icons";
-import { PairingRequestError, decideEnrollment, lookupEnrollment } from "./web-mobile-pairing";
+import { useShellAuthIdentity } from "@/lib/shell-auth-identity";
+import { decideEnrollment, lookupEnrollment, pairingFailureMessage } from "./web-mobile-pairing";
 
 type Step =
   | { kind: "code" }
@@ -14,54 +15,56 @@ type Step =
 
 const INSTALL_LINE = "curl -fsSL https://get.matrix-os.com | sh -s -- --join";
 
+type Settled<T> = { ok: true; value: T } | { ok: false; failure: unknown };
+
+/** Runs a pairing request and reports its outcome as a value, so the screen never throws. */
+async function settle<T>(label: string, task: () => Promise<T>): Promise<Settled<T>> {
+  try {
+    return { ok: true, value: await task() };
+  } catch (failure: unknown) {
+    console.warn(`[web-mobile] pairing ${label} failed`, failure instanceof Error ? failure.name : typeof failure);
+    return { ok: false, failure };
+  }
+}
+
+async function shareInstallLine(): Promise<void> {
+  try {
+    if (navigator.share) await navigator.share({ text: INSTALL_LINE });
+    else await navigator.clipboard.writeText(INSTALL_LINE);
+  } catch (failure: unknown) {
+    // A dismissed share sheet is not an error worth showing.
+    console.warn("[web-mobile] install link not shared", failure instanceof Error ? failure.name : typeof failure);
+  }
+}
+
 /** M19 Pair a computer on Web Mobile (`3383:236649`): enter the code (M19.1), then Approve or Deny (M19.2). */
 export function PairComputer({ onBack }: { onBack: () => void }) {
+  const { getToken } = useShellAuthIdentity();
   const [step, setStep] = useState<Step>({ kind: "code" });
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const code = normalizePairingCode(typed);
-  const origin = window.location.origin;
 
   const lookUp = async () => {
     if (!code) return;
     setBusy(true);
     setError(null);
-    try {
-      setStep({ kind: "review", code, lookup: await lookupEnrollment(origin, code) });
-    } catch (failure: unknown) {
-      console.warn("[web-mobile] pairing lookup failed", failure instanceof Error ? failure.name : typeof failure);
-      setError(failure instanceof PairingRequestError && failure.reason === "not_found"
-        ? "Couldn't find that code. Check it on the computer and try again."
-        : "Couldn't check that code right now. Try again.");
-    } finally {
-      setBusy(false);
-    }
+    const result = await settle("lookup", async () => lookupEnrollment(window.location.origin, code, await getToken()));
+    setBusy(false);
+    if (result.ok) setStep({ kind: "review", code, lookup: result.value });
+    else setError(pairingFailureMessage(result.failure, "lookup"));
   };
 
   const decide = async (current: Extract<Step, { kind: "review" }>, decision: "approve" | "deny") => {
     setBusy(true);
     setError(null);
-    try {
-      await decideEnrollment(origin, current.code, decision);
-      setStep({ kind: "done", hostname: current.lookup.hostname, approved: decision === "approve" });
-    } catch (failure: unknown) {
-      console.warn("[web-mobile] pairing decision failed", failure instanceof Error ? failure.name : typeof failure);
-      setError(decision === "approve" ? "Couldn't approve. Try again." : "Couldn't deny. Try again.");
-    } finally {
-      setBusy(false);
-    }
+    const result = await settle(decision, async () => decideEnrollment(window.location.origin, current.code, decision, await getToken()));
+    setBusy(false);
+    if (result.ok) setStep({ kind: "done", hostname: current.lookup.hostname, approved: decision === "approve" });
+    else setError(pairingFailureMessage(result.failure, decision));
   };
 
-  const share = async () => {
-    try {
-      if (navigator.share) await navigator.share({ text: INSTALL_LINE });
-      else await navigator.clipboard.writeText(INSTALL_LINE);
-    } catch (failure: unknown) {
-      // A dismissed share sheet is not an error worth showing.
-      console.warn("[web-mobile] install link not shared", failure instanceof Error ? failure.name : typeof failure);
-    }
-  };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pb-6 pt-[max(env(safe-area-inset-top),8px)]" data-testid="web-pair-computer">
@@ -94,7 +97,7 @@ export function PairComputer({ onBack }: { onBack: () => void }) {
           <section className="mt-4 rounded-[14px] border border-border bg-secondary/40 p-4">
             <p className="text-sm font-medium">Need the installer?</p>
             <p className="text-xs text-muted-foreground">Run this on the computer to get a code.</p>
-            <Button variant="outline" className="mt-3 min-h-11 w-full" onClick={() => void share()}>Share link</Button>
+            <Button variant="outline" className="mt-3 min-h-11 w-full" onClick={() => void shareInstallLine()}>Share link</Button>
           </section>
         </>
       ) : null}
