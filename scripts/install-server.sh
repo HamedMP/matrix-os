@@ -1862,6 +1862,7 @@ install_terminal_user_units() {
   install -d -o root -g root -m 0755 /etc/systemd/user
   install -m 0644 /opt/matrix/user-systemd/matrix-zellij@.service /etc/systemd/user/matrix-zellij@.service
   install -m 0644 /opt/matrix/user-systemd/matrix-terminal.slice /etc/systemd/user/matrix-terminal.slice
+  install -m 0644 /opt/matrix/user-systemd/matrix-herdr-core.service /etc/systemd/user/matrix-herdr-core.service
   write_run_user_dropins
   run_required "enabling ${MATRIX_RUN_USER} user manager persistence" loginctl enable-linger "$MATRIX_RUN_USER"
   run_required "starting ${MATRIX_RUN_USER} user manager" systemctl start "user@${run_uid}.service"

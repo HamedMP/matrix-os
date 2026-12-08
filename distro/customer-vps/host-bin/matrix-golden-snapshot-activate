@@ -279,7 +279,7 @@ if [ -f "$terminal_activation_marker" ] && [ ! -L "$terminal_activation_marker" 
     /opt/matrix/terminal-runtime/current/matrix-terminal-attach.mjs \
     /usr/local/bin/matrix-terminal-attach
   install -d -o root -g root -m 0755 /etc/systemd/user
-  for unit in matrix-zellij@.service matrix-terminal.slice; do
+  for unit in matrix-zellij@.service matrix-terminal.slice matrix-herdr-core.service; do
     [ -f "/opt/matrix/user-systemd/$unit" ] && [ ! -L "/opt/matrix/user-systemd/$unit" ]
     install -o root -g root -m 0644 "/opt/matrix/user-systemd/$unit" "/etc/systemd/user/$unit"
   done
