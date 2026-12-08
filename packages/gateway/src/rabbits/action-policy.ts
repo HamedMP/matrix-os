@@ -51,7 +51,7 @@ type GlobStep =
   | { kind: "segment" | "any"; next: number }
   | { kind: "split"; next: number[] }
   | { kind: "end" };
-type GlobPart = { kind: "char"; char: string } | { kind: "star" | "globstar" | "globstarSlash" } | { kind: "group"; options: GlobPart[][] };
+type GlobPart = { kind: "char"; char: string } | { kind: "star" } | { kind: "globstar" } | { kind: "globstarSlash" } | { kind: "group"; options: GlobPart[][] };
 
 /** Reads a glob into its parts, or null for an unclosed group (the contract refuses such globs on save). */
 function parsePathGlob(glob: string): GlobPart[] | null {
