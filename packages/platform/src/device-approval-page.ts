@@ -472,21 +472,28 @@ export function approvalPage(
       });
     }
 
+    // One Deny request at a time; a finished denial is never overwritten by a later response.
+    var denyInFlight = false;
+
     async function submitDenial() {
-      if (!window.Clerk) return;
+      if (!window.Clerk || denyInFlight || deviceDenied) return;
+      denyInFlight = true;
+      var denyButton = document.getElementById('deny-button');
+      if (denyButton) denyButton.disabled = true;
       setStatus('');
-      var token = await clerkTokenOrNull();
-      if (!token) {
-        showAuth();
-        return;
-      }
       try {
+        var token = await clerkTokenOrNull();
+        if (!token) {
+          showAuth();
+          return;
+        }
         var res = await fetchWithTimeout('/auth/device/deny', {
           method: 'POST',
           headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: \`Bearer \${token}\` },
           body: new URLSearchParams({ userCode: userCode, csrf: csrf }),
           credentials: 'same-origin',
         });
+        if (deviceDenied) return;
         if (res.ok) {
           deviceDenied = true;
           var form = document.getElementById('confirm-area');
@@ -500,7 +507,10 @@ export function approvalPage(
         setStatus(res.status === 404 ? 'This code has already been used or has expired.' : 'Could not deny this sign-in. Refresh and try again.');
       } catch (err) {
         console.error('[matrix] Device denial failed', err instanceof Error ? err.message : String(err));
-        setStatus('Could not deny this sign-in. Refresh and try again.');
+        if (!deviceDenied) setStatus('Could not deny this sign-in. Refresh and try again.');
+      } finally {
+        denyInFlight = false;
+        if (denyButton && !deviceDenied) denyButton.disabled = false;
       }
     }
 

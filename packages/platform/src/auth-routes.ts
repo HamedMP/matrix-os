@@ -32,6 +32,7 @@ import type { ClerkAuth } from './clerk-auth.js';
 import { approvalPage, approvalSuccessPage } from './device-approval-page.js';
 import { deviceCodeRequestContext, registerDeviceDenyRoute } from './lifecycle/device-deny-route.js';
 import { lifecycleSwitchOpen } from './lifecycle/feature-gate.js';
+import { runtimeSelectionSourceKey } from './request-admission.js';
 import { isOwnedHeartbeatFresh } from './owned-machines/repository.js';
 import { registerSupportIdentityRoute } from './support-identity-routes.js';
 
@@ -103,6 +104,19 @@ function forwardedClientIp(c: import('hono').Context): string | null {
     .map((part) => part.trim())
     .find((part) => part.length > 0);
   return first ?? null;
+}
+
+/**
+ * The caller's address only from a verified source (trusted edge secret,
+ * Cloud Run's load balancer entry, or the direct connection), for the network
+ * shown on the approval page. Forwarding headers from anyone else are ignored,
+ * so a device-code request cannot pick the network the owner sees. Empty when
+ * no verified address exists; the page then shows no network.
+ */
+function verifiedClientIp(c: import('hono').Context): string {
+  const source = runtimeSelectionSourceKey(c, process.env.EDGE_ROUTER_SECRET);
+  const colon = source.indexOf(':');
+  return colon === -1 ? '' : source.slice(colon + 1);
 }
 
 function clientIp(c: import('hono').Context): string {
@@ -317,7 +331,7 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
       }
 
       try {
-        const issued = await flow.createDeviceCode(await deviceCodeRequestContext(body, clientIp(c), { env: process.env, flags: config.flags }));
+        const issued = await flow.createDeviceCode(await deviceCodeRequestContext(body, verifiedClientIp(c), { env: process.env, flags: config.flags }));
         const nativeRedirectUri = normalizeNativeRedirectUri(body.redirectUri);
         const verificationUrl = new URL(issued.verificationUri);
         if (nativeRedirectUri && isTrustedNativeDesktopClient(body.clientId)) {
