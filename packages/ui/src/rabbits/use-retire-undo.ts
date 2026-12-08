@@ -24,14 +24,22 @@ export function useRetireUndo(onSettled: () => void) {
     setToast((current) => current?.key === key ? null : current);
     try {
       await entry.commit();
+      // Stays hidden until the refreshed list no longer has it (see `forget`), so it never flickers back.
       onSettled();
     } catch (failure: unknown) {
       console.warn("[rabbits] retire failed", failure instanceof Error ? failure.name : "UnknownError");
       setError(`${entry.label} couldn't be retired. It's back in your rabbits.`);
-    } finally {
       setHidden((current) => current.filter((value) => value !== key));
     }
   }, [onSettled]);
+
+  /** Drops hidden keys the current list no longer contains (their retire is confirmed by a refresh). */
+  const forget = useCallback((present: ReadonlySet<string>) => {
+    setHidden((current) => {
+      const next = current.filter((key) => present.has(key) || pending.current.has(key));
+      return next.length === current.length ? current : next;
+    });
+  }, []);
 
   const retire = useCallback((key: string, label: string, commit: () => Promise<void>) => {
     if (pending.current.has(key)) return;
@@ -57,5 +65,5 @@ export function useRetireUndo(onSettled: () => void) {
     return () => { for (const key of [...entries.keys()]) void flush(key); };
   }, [flush]);
 
-  return { hidden, toast, error, retire, undo, dismissError: () => setError(null) };
+  return { hidden, toast, error, retire, undo, forget, dismissError: () => setError(null) };
 }
