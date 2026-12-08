@@ -10,6 +10,7 @@ import {
 import type { CallOptions, ClientTransport } from "./transport.js";
 import { createComputersNamespace, type ComputersNamespace } from "./computers.js";
 import { createComputerDirectory, type ComputerClient } from "./computer-client.js";
+import { createTokensNamespace, type TokensNamespace } from "./tokens.js";
 import { httpTransport, type ClientAuth } from "./transport-http.js";
 
 /** What the host surface can do. Views read it and hide what is missing (spec 2773 decision 1). */
@@ -48,6 +49,8 @@ export type MatrixClient = GatewayNamespaces & PlatformNamespaces & {
   readonly connection: ConnectionMonitor;
   readonly flags: ClientFlags;
   readonly computers: ComputersNamespace;
+  /** Access tokens; owner session only. */
+  readonly tokens: TokensNamespace;
   /** A computer by runtime slot: its namespaces, flags and connection (spec 2773 S1). */
   computer(slot: string): ComputerClient;
   describe(options?: CallOptions): Promise<SystemDescription>;
@@ -83,6 +86,7 @@ export function createMatrixClient(options: MatrixClientOptions): MatrixClient {
     flags,
     computers,
     computer,
+    tokens: createTokensNamespace({ platformUrl: options.platformUrl, auth: options.auth, ...(options.fetch ? { fetch: options.fetch } : {}) }),
     describe,
     call: <N extends GatewayCallName>(name: N, input?: unknown, callOptions?: CallOptions) =>
       callOperation(gateway, name, input, callOptions),

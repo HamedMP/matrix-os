@@ -3,7 +3,11 @@ import { bodyLimit } from "hono/body-limit";
 import {
   APP_OS_OPERATIONS, APP_OS_SCOPE_NAMES, appOsFailure, type AppOsCallName, type AppOsCallReply, type AppOsOperation, type AppOsOperationName,
 } from "@matrix-os/contracts/app-os";
-import { isPublicApiOperationName } from "@matrix-os/contracts/public-api";
+import { PUBLIC_API_BINDINGS, isPublicApiOperationName, isTokenGrantableScope, type ApiAccessClaims } from "@matrix-os/contracts/public-api";
+import { appOsScopeSatisfied, requiredAppOsScope, type AppOsScope } from "@matrix-os/contracts/app-os";
+import type { ExternalActionLog } from "./external-action-log.js";
+import { createTokenRateLimiter } from "./rate-limit.js";
+import { API_TOKEN_CLAIMS_CONTEXT_KEY } from "./token-auth.js";
 import type { AppOsAuthorization } from "../app-os/authorize.js";
 import type { createAppOsDispatch } from "../app-os/dispatch.js";
 import type { AppOsOwnerResolver } from "../app-os/owner.js";
@@ -16,10 +20,12 @@ export const PUBLIC_API_BODY_LIMIT_BYTES = 16 * 1024;
 export const PUBLIC_API_DEFAULT_TIMEOUT_MS = 10_000;
 
 /**
- * Who called. Owner sessions hold every scope. Token callers arrive in A3
- * (spec 2773 K3) and carry their own scopes and computers.
+ * Who called. Owner sessions hold every scope. Token callers (spec 2773 K3)
+ * carry their own scopes and computers, and every call they make is audited.
  */
-export type PublicApiCaller = { kind: "owner"; principal: RequestPrincipal };
+export type PublicApiCaller =
+  | { kind: "owner"; principal: RequestPrincipal }
+  | { kind: "token"; principal: RequestPrincipal; claims: ApiAccessClaims };
 
 /**
  * The dispatcher decides per app. An owner call runs as the owner, which
@@ -35,14 +41,28 @@ export interface PublicApiDeps {
   gate: FeatureGate;
   resolveOwner: AppOsOwnerResolver;
   timeoutMs?: number;
+  /** This computer's runtime slot, matched against a token's computers. */
+  runtimeSlot?: string;
+  /** The owner ids a token's subject must be one of. Empty: tokens are refused. */
+  ownerIds?: readonly string[];
+  /** The audit log; without it token calls answer `unavailable` (no unaudited outside call). */
+  auditLog?: () => Promise<ExternalActionLog | null>;
 }
 
 const CALLER_KEY = "publicApiCaller";
 const callerOf = (context: Context) => context.get(CALLER_KEY as never) as PublicApiCaller;
 
-function requireCaller(resolveOwner: AppOsOwnerResolver): MiddlewareHandler {
+function requireCaller(resolveOwner: AppOsOwnerResolver, tokens: { allowed: boolean; ownerIds: readonly string[] }): MiddlewareHandler {
   return async (context, next) => {
     context.header("Cache-Control", "no-store");
+    const claims = context.get(API_TOKEN_CLAIMS_CONTEXT_KEY as never) as ApiAccessClaims | undefined;
+    if (claims) {
+      // A token reaches only `/api/v1/<operation>`; first-party REST paths refuse it (spec 2773 security table).
+      if (!tokens.allowed || !tokens.ownerIds.includes(claims.sub)) return context.json(appOsFailure("denied"), 401);
+      context.set(CALLER_KEY as never, { kind: "token", principal: { userId: claims.sub, source: "api-token" }, claims } satisfies PublicApiCaller as never);
+      await next();
+      return;
+    }
     const owner = resolveOwner(context);
     if (!owner.ok) {
       if (owner.status === 500) return publicApiError(context, "unavailable");
@@ -78,19 +98,62 @@ async function withDeadline(work: Promise<AppOsCallReply>, timeoutMs: number): P
 }
 
 /** Validate, dispatch and project one call. Shared by `/api/v1/<op>` and `defineApiRoute` paths. */
-export function createPublicCallRunner(deps: Pick<PublicApiDeps, "dispatch" | "timeoutMs">) {
-  return async (caller: PublicApiCaller, operation: AppOsCallName, rawInput: unknown): Promise<AppOsCallReply> => {
-    const definition = APP_OS_OPERATIONS[operation];
-    const parsed = definition.input.safeParse(rawInput);
-    if (!parsed.success) return appOsFailure("invalid_request");
-    const scope = definition.scope ?? "system.read";
-    const authorization: AppOsAuthorization = { ok: true, app: OWNER_APP, scope, input: parsed.data };
+/** A short, path-free summary of what a call targets, for the activity log. */
+function targetSummary(input: unknown): string {
+  if (!input || typeof input !== "object") return "";
+  const parts = Object.entries(input as Record<string, unknown>)
+    .filter(([, value]) => typeof value === "string" || typeof value === "number" || typeof value === "boolean")
+    .slice(0, 4).map(([key, value]) => `${key}=${String(value).slice(0, 40)}`);
+  return parts.join(" ").replace(/\/(?:home|Users|root)\/[^\s]*/g, "~").slice(0, 200);
+}
+
+export function createPublicCallRunner(deps: Pick<PublicApiDeps, "dispatch" | "timeoutMs" | "runtimeSlot" | "auditLog">) {
+  const limiter = createTokenRateLimiter();
+  const runtimeSlot = deps.runtimeSlot ?? "primary";
+  const dispatch = async (caller: PublicApiCaller, operation: AppOsCallName, input: unknown, scope: AppOsScope) => {
+    const authorization: AppOsAuthorization = { ok: true, app: OWNER_APP, scope, input };
     try {
       return await withDeadline(deps.dispatch(operation, caller.principal, authorization), deps.timeoutMs ?? PUBLIC_API_DEFAULT_TIMEOUT_MS);
     } catch (error: unknown) {
       console.warn("[public-api] call failed", { operation, name: error instanceof Error ? error.name : "UnknownError" });
       return appOsFailure("unavailable");
     }
+  };
+  return async (caller: PublicApiCaller, operation: AppOsCallName, rawInput: unknown): Promise<AppOsCallReply> => {
+    const definition = APP_OS_OPERATIONS[operation];
+    const parsed = definition.input.safeParse(rawInput);
+    if (!parsed.success) return appOsFailure("invalid_request");
+    const scope = requiredAppOsScope(operation, parsed.data);
+    if (caller.kind === "owner") return dispatch(caller, operation, parsed.data, scope);
+
+    // Token: audited, scoped, per computer, rate limited (spec 2773 K3, K5).
+    const log = deps.auditLog ? await deps.auditLog().catch(() => null) : null;
+    if (!log) return appOsFailure("unavailable");
+    const entry = { tokenId: caller.claims.tid, tokenName: caller.claims.tname, operation, targetSummary: targetSummary(parsed.data), computer: runtimeSlot };
+    const binding = (PUBLIC_API_BINDINGS as Record<string, { grantableTo: readonly string[] }>)[operation];
+    const allowed = binding?.grantableTo.includes("token") === true
+      && isTokenGrantableScope(scope)
+      && appOsScopeSatisfied(caller.claims.scp as AppOsScope[], scope)
+      && (caller.claims.cmp === null || caller.claims.cmp.includes(runtimeSlot));
+    if (!allowed) {
+      await log.record(entry, "denied", "denied");
+      return appOsFailure("denied");
+    }
+    if (!limiter.take(caller.claims.tid)) {
+      await log.record(entry, "denied", "busy");
+      return appOsFailure("busy");
+    }
+    let id: string;
+    try { id = await log.record(entry, "pending"); }
+    catch (error: unknown) {
+      console.warn("[public-api] audit write failed", error instanceof Error ? error.name : "UnknownError");
+      return appOsFailure("unavailable");
+    }
+    const reply = await dispatch(caller, operation, parsed.data, scope);
+    await log.settle(id, reply.ok ? "ok" : "error", reply.ok ? null : reply.error.code).catch((error: unknown) => {
+      console.warn("[public-api] audit settle failed", error instanceof Error ? error.name : "UnknownError");
+    });
+    return reply;
   };
 }
 
@@ -123,10 +186,11 @@ export function createPublicApiRoutes(deps: PublicApiDeps): PublicApiHandle {
   const routes = new Hono();
   const gate = deps.gate.require("studio_v2_api");
 
-  routes.get("/openapi.json", gate, requireCaller(deps.resolveOwner), (context) =>
+  const ownerIds = deps.ownerIds ?? [];
+  routes.get("/openapi.json", gate, requireCaller(deps.resolveOwner, { allowed: true, ownerIds }), (context) =>
     context.json(buildOpenApiDocument({ server: "gateway", extraRoutes: extra })));
 
-  routes.post("/:operation", gate, requireCaller(deps.resolveOwner), limitBody(PUBLIC_API_BODY_LIMIT_BYTES), async (context) => {
+  routes.post("/:operation", gate, requireCaller(deps.resolveOwner, { allowed: true, ownerIds }), limitBody(PUBLIC_API_BODY_LIMIT_BYTES), async (context) => {
     const name = context.req.param("operation");
     if (!isGatewayCall(name)) return publicApiError(context, "not_found");
     const body = await readJson(context);
@@ -143,7 +207,7 @@ export function createPublicApiRoutes(deps: PublicApiDeps): PublicApiHandle {
         throw new Error(`defineApiRoute: ${route.path} must be an /api path outside ${PUBLIC_API_PREFIX}`);
       }
       extra.push({ operation, ...route });
-      app.on(route.method.toUpperCase(), route.path, gate, requireCaller(deps.resolveOwner), limitBody(PUBLIC_API_BODY_LIMIT_BYTES), async (context) => {
+      app.on(route.method.toUpperCase(), route.path, gate, requireCaller(deps.resolveOwner, { allowed: false, ownerIds }), limitBody(PUBLIC_API_BODY_LIMIT_BYTES), async (context) => {
         let input: unknown;
         if (route.method === "get") input = { ...context.req.query(), ...context.req.param() };
         else {
