@@ -1,7 +1,8 @@
 "use client";
 
-import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import { useClerk } from "@clerk/nextjs";
+import { currentAiCreditRuntimeSlot } from "@/lib/ai-credit-checkout";
 
 export interface SettingsSession {
   key: string;
@@ -9,12 +10,13 @@ export interface SettingsSession {
   token(): Promise<string>;
 }
 type HostedIdentity = { userId: string | null | undefined; sessionId: string | null | undefined };
-const Context = createContext<HostedIdentity | null>(null);
+const Context = createContext<(HostedIdentity & { runtimeSlot: string }) | null>(null);
 export const useChatDefaultsIdentity = () => useContext(Context);
 
 /** Mounted only by the managed, Clerk-authenticated shell. Native and self-hosted runtimes use their existing transport. */
 export function HostedChatDefaultsSession({ userId, sessionId, children }: HostedIdentity & { children: ReactNode }) {
-  const identity = useMemo(() => ({ userId, sessionId }), [userId, sessionId]);
+  const [runtimeSlot] = useState(currentAiCreditRuntimeSlot);
+  const identity = useMemo(() => ({ userId, sessionId, runtimeSlot }), [userId, sessionId, runtimeSlot]);
   return <Context.Provider value={identity}>{children}</Context.Provider>;
 }
 

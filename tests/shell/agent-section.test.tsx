@@ -19,9 +19,13 @@ const providerControllerState = vi.hoisted(() => ({
   refresh: vi.fn(),
   addCredit: null as null | ((source: string, packageId: "usd_5", requestId: string) => Promise<void>),
   speechClient: null as BrowserSpeechClient | null,
+  chat: null as null | { gatewayUrl: string; authorityKey: string; isCurrentAuthority: () => boolean },
+  transport: null as null | { getSnapshot(): Promise<unknown> },
 }));
+vi.mock("../../shell/src/stores/chat-context", () => ({ useChatContext: () => providerControllerState.chat }));
 
 vi.mock("@matrix-os/ui", async () => ({
+  ...await import("../../packages/ui/src/provider-projection-paths.js"),
   ...await import("../../packages/ui/src/agents-providers/provider-workflow-client.js"),
   ...await import("../../packages/ui/src/agents-providers/matrix-anthropic-connection-client.js"),
   ...await import("../../packages/ui/src/speech/browser-client.js"),
@@ -50,16 +54,19 @@ vi.mock("@matrix-os/ui", async () => ({
     );
   },
   sessionProviderSettingsSnapshotCache: undefined,
-  useProviderSettingsController: () => ({
-    snapshot: providerControllerState.snapshot,
-    selectedHarnessId: null,
-    connectionAttempt: null,
-    busy: false,
-    error: providerControllerState.error,
-    onSelectHarness: vi.fn(),
-    refresh: providerControllerState.refresh,
-    mutate: providerControllerState.mutate,
-  }),
+  useProviderSettingsController: (input: { transport: NonNullable<typeof providerControllerState.transport> }) => {
+    providerControllerState.transport = input.transport;
+    return {
+      snapshot: providerControllerState.snapshot,
+      selectedHarnessId: null,
+      connectionAttempt: null,
+      busy: false,
+      error: providerControllerState.error,
+      onSelectHarness: vi.fn(),
+      refresh: providerControllerState.refresh,
+      mutate: providerControllerState.mutate,
+    };
+  },
   ProviderSettingsTransportError: class ProviderSettingsTransportError extends Error {
     code: string;
     constructor(code: string) {
@@ -77,12 +84,28 @@ afterEach(() => {
   providerControllerState.refresh.mockReset();
   providerControllerState.addCredit = null;
   providerControllerState.speechClient = null;
+  providerControllerState.chat = null;
   window.history.replaceState({}, "", "/");
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
 describe("Canvas settings sections", () => {
+  it("uses Chat's mounted computer for the Studio route table and sign-in after shared navigation", async () => {
+    const base = window.location.origin + "/vm/design/~runtime/review";
+    providerControllerState.chat = { gatewayUrl: base, authorityKey: "owner-a", isCurrentAuthority: () => true };
+    window.history.replaceState({}, "", "/shared/project/demo");
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 503 }));
+    vi.stubGlobal("fetch", fetcher);
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    try {
+      render(<AgentSection studioRoutes />);
+      await expect(providerControllerState.transport!.getSnapshot()).rejects.toThrow();
+      expect(String(fetcher.mock.calls[0]?.[0])).toMatch(base + "/api/");
+      fireEvent.click(screen.getByRole("button", { name: "Continue in browser" }));
+      expect(open.mock.calls[0]?.[0]).toBe(base + "/api/ai/providers/login-attempts/attempt-1/authorize");
+    } finally { open.mockRestore(); }
+  });
   it("keeps provider recovery in Agents & providers", () => {
     providerControllerState.snapshot = null;
     providerControllerState.error = "Provider settings are unavailable.";

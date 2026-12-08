@@ -11,6 +11,8 @@ import { currentAiCreditRuntimeSlot, openWebAiCreditCheckout } from "@/lib/ai-cr
 import { createWebProviderWorkflowClient, createWebMatrixAnthropicClient, loadWebAiCreditHistory, openWebProviderWorkflowAuthorization } from "@/lib/provider-workflow-transport";
 import { createBrowserSpeechClient } from "@/lib/platform-speech-client";
 import { PROVIDER_SETTINGS_CHANGED_EVENT } from "@/lib/canonical-provider-setup";
+import { useChatContext } from "@/stores/chat-context";
+import { useChatDefaultsIdentity } from "./chat-defaults-session";
 
 const WebChatDefaults = lazy(() => import("./WebChatDefaults"));
 
@@ -23,23 +25,30 @@ export function AgentSection({
   automaticCreditRefreshEnabled?: boolean;
   onOpenTerminal?: (terminalSessionId: string) => void;
 }) {
-  const transport = useMemo(() => createProviderSettingsTransport(), []);
-  const identityKey = getGatewayUrl();
-  const runtimeSlot = currentAiCreditRuntimeSlot();
+  const chat = useChatContext();
+  const hosted = useChatDefaultsIdentity();
+  const mountedGateway = studioRoutes ? chat?.gatewayUrl : undefined;
+  const mountedAuthority = mountedGateway ? chat?.isCurrentAuthority : undefined;
+  const identityKey = mountedGateway ?? getGatewayUrl();
+  const runtimeSlot = mountedGateway?.match(/\/~runtime\/([^/]+)$/)?.[1]
+    ?? (mountedGateway && hosted ? hosted.runtimeSlot : currentAiCreditRuntimeSlot());
+  const isCurrent = useCallback(() => mountedAuthority ? mountedAuthority()
+    : getGatewayUrl() === identityKey && currentAiCreditRuntimeSlot() === runtimeSlot, [identityKey, mountedAuthority, runtimeSlot]);
+  const transport = useMemo(() => createProviderSettingsTransport({ gatewayUrl: identityKey }), [identityKey]);
   const onCatalogChanged = useCallback(() => {
-    if (getGatewayUrl() === identityKey && currentAiCreditRuntimeSlot() === runtimeSlot) {
+    if (isCurrent()) {
       window.dispatchEvent(new Event(PROVIDER_SETTINGS_CHANGED_EVENT));
     }
-  }, [identityKey, runtimeSlot]);
+  }, [isCurrent]);
   const speechClient = useMemo(() => createBrowserSpeechClient({ baseUrl: identityKey }), [identityKey]);
   const workflowClient = useMemo(() => createWebProviderWorkflowClient({
-    isIdentityCurrent: () => getGatewayUrl() === identityKey && currentAiCreditRuntimeSlot() === runtimeSlot,
-  }), [identityKey, runtimeSlot]);
+    gatewayUrl: identityKey, isIdentityCurrent: isCurrent,
+  }), [identityKey, isCurrent]);
   const matrixAnthropicClient = useMemo(() => createWebMatrixAnthropicClient({
-    isIdentityCurrent: () => getGatewayUrl() === identityKey && currentAiCreditRuntimeSlot() === runtimeSlot,
-  }), [identityKey, runtimeSlot]);
+    gatewayUrl: identityKey, isIdentityCurrent: isCurrent,
+  }), [identityKey, isCurrent]);
   const loadUsageHistory = useCallback((cursor: string | null, signal: AbortSignal) => loadWebAiCreditHistory({ runtimeSlot, cursor, signal,
-    isIdentityCurrent: () => getGatewayUrl() === identityKey && currentAiCreditRuntimeSlot() === runtimeSlot }), [identityKey, runtimeSlot]);
+    isIdentityCurrent: isCurrent }), [isCurrent, runtimeSlot]);
   const checkoutLifetime = useRef<AbortController | null>(null);
   useEffect(() => {
     const lifetime = new AbortController();
@@ -55,11 +64,11 @@ export function AgentSection({
       packageId, requestId, runtimeSlot,
       signal: lifetime?.signal,
       isIdentityCurrent: () => lifetime !== null && checkoutLifetime.current === lifetime
-        && getGatewayUrl() === identityKey && currentAiCreditRuntimeSlot() === runtimeSlot,
+        && isCurrent(),
     });
-  }, [identityKey, runtimeSlot]);
+  }, [isCurrent, runtimeSlot]);
   const controller = useProviderSettingsController({
-    identityKey: webProviderSettingsIdentityKey(),
+    identityKey: mountedGateway ? JSON.stringify([identityKey, runtimeSlot, chat?.authorityKey]) : webProviderSettingsIdentityKey(),
     automaticCreditRefreshEnabled,
     automaticNativeAuthRefreshEnabled: automaticCreditRefreshEnabled,
     transport,
@@ -71,12 +80,12 @@ export function AgentSection({
     // A snapshot shown from an earlier open is not authoritative yet; wait for this open's read.
     if (!automaticCreditRefreshEnabled || !controller.snapshot || controller.snapshotFromCache
       || synchronizedInitialSnapshot.current === controller.identityKey
-      || getGatewayUrl() !== identityKey || currentAiCreditRuntimeSlot() !== runtimeSlot) return;
+      || !isCurrent()) return;
     // Terminal may have signed in after an open Chat cached its catalog.
     // Notify once per Computer; catalog listeners never refresh Settings back.
     synchronizedInitialSnapshot.current = controller.identityKey;
     onCatalogChanged();
-  }, [automaticCreditRefreshEnabled, controller.snapshot, controller.snapshotFromCache, controller.identityKey, identityKey, runtimeSlot, onCatalogChanged]);
+  }, [automaticCreditRefreshEnabled, controller.snapshot, controller.snapshotFromCache, controller.identityKey, isCurrent, onCatalogChanged]);
 
   if (controller.snapshot === null) {
     const unavailable = controller.error !== null;
@@ -109,28 +118,28 @@ export function AgentSection({
         onSelectHarness={controller.onSelectHarness}
         onRefresh={() => { void controller.refresh(); }}
         onRefreshForConnection={async (receipt) => {
-          if (getGatewayUrl() !== identityKey) return null;
+          if (!isCurrent()) return null;
           const snapshot = await controller.refreshForConnection(receipt);
-          return getGatewayUrl() === identityKey ? snapshot : null;
+          return isCurrent() ? snapshot : null;
         }}
-        onMutate={(intent) => controller.mutate(intent, {
+        onMutate={(intent) => isCurrent() ? controller.mutate(intent, {
           onLoginAction: (action) => {
-            if (getGatewayUrl() !== identityKey) return;
+            if (!isCurrent()) return;
             if (action.kind === "open_terminal") {
               if (!onOpenTerminal) throw new Error("Terminal unavailable");
               onOpenTerminal(action.terminalSessionId);
             } else if (action.kind === "open_browser") {
-              if (!openProviderAuthorizationPath(action.authorizationPath)) throw new Error("Browser unavailable");
+              if (!openProviderAuthorizationPath(action.authorizationPath, identityKey)) throw new Error("Browser unavailable");
             }
           },
-        })}
-        onSetupHarness={onOpenTerminal ? (harness) => openWebProviderAgentSetup(harness, onOpenTerminal) : undefined}
+        }) : Promise.resolve(false)}
+        onSetupHarness={onOpenTerminal ? (harness) => openWebProviderAgentSetup(harness, onOpenTerminal, identityKey, isCurrent) : undefined}
         onOpenTerminal={(sessionId) => { onOpenTerminal?.(sessionId); }}
-        onOpenBrowser={openProviderAuthorizationPath}
+        onOpenBrowser={(path) => isCurrent() && openProviderAuthorizationPath(path, identityKey)}
         workflowClient={workflowClient}
         matrixAnthropicClient={matrixAnthropicClient}
         onOpenAuthorizationUrl={(url) => {
-          if (getGatewayUrl() !== identityKey || currentAiCreditRuntimeSlot() !== runtimeSlot) return;
+          if (!isCurrent()) return;
           if (!openWebProviderWorkflowAuthorization(url)) throw new Error("Browser unavailable");
         }}
         onLoadUsageHistory={loadUsageHistory}
