@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { StoreCreatorSchema, StoreIconSchema, StoreListingIdSchema, StoreSlugSchema, StoreWorksWithSchema } from "./listing.js";
+import { StoreCreatorSchema, StoreIconSchema, StoreListingIdSchema, StoreServiceIdSchema, StoreSlugSchema, StoreWorksWithSchema } from "./listing.js";
 
 export const STORE_INSTALLED_PAGE_MAX = 100;
 
@@ -12,6 +12,8 @@ export const StoreInstalledAppSchema = z.strictObject({
   creator: StoreCreatorSchema,
   icon: StoreIconSchema,
   worksWith: z.array(StoreWorksWithSchema).max(8),
+  /** Whether the app's effective access covers all declared actions, independent of connection readiness. */
+  integrationGrants: z.array(z.strictObject({ id: StoreServiceIdSchema, granted: z.boolean() })).max(8).optional(),
   launchPath: z.string().max(512),
   firstParty: z.boolean(),
 });
