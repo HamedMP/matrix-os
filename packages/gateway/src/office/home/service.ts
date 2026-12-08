@@ -21,6 +21,8 @@ import { isLexicallyDeniedFileApiPath, resolveWithinHome } from "../../path-secu
 import { decodeOfficeHomeCursor, encodeOfficeHomeCursor } from "./cursor.js";
 import { OfficeHomeError } from "./errors.js";
 import type { OfficeHomeRecord, OfficeHomeRepository } from "./repository.js";
+import type { OfficeDeadline } from "../deadline.js";
+import type { OfficeThumbnailer } from "./thumbnail.js";
 
 const STAT_CONCURRENCY = 8;
 
@@ -45,7 +47,7 @@ export interface OfficeHomeServiceOptions {
   clock?: () => Date;
   listTimeoutMs?: number;
   /** Builds a card thumbnail; without it thumbnails are `unavailable` and cards show a plain page. */
-  thumbnail?: (path: string) => Promise<OfficeThumbnail>;
+  thumbnail?: OfficeThumbnailer;
 }
 
 export interface OfficeHomeListInput { app: OfficeApp; view: OfficeHomeView; source?: OfficeSource | undefined; cursor?: string | undefined; limit: number }
@@ -165,9 +167,9 @@ export class OfficeHomeService {
     return { imported };
   }
 
-  async thumbnail(path: string): Promise<{ thumbnail: OfficeThumbnail }> {
+  async thumbnail(path: string, deadline?: OfficeDeadline): Promise<{ thumbnail: OfficeThumbnail }> {
     if (!this.options.thumbnail) throw new OfficeHomeError("unavailable");
-    return { thumbnail: await this.options.thumbnail(path) };
+    return { thumbnail: await this.options.thumbnail(path, deadline) };
   }
 
   /**

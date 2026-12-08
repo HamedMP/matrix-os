@@ -14,9 +14,11 @@ import {
   type OfficeApp, type OfficeBridgeInput, type OfficeHomeErrorCode, type OfficeSuiteApp,
 } from "@matrix-os/contracts/office-home";
 import { appFilesAllowed } from "../../app-files/access.js";
+import { OfficeDeadline } from "../deadline.js";
 import { OfficeHomeError, logOfficeHomeFailure, officeHomeErrorCodeFor } from "./errors.js";
 import { officeHomeEnabled } from "./gate.js";
 import type { OfficeHomeService } from "./service.js";
+import { OFFICE_THUMBNAIL_TIMEOUT_MS, withinThumbnailDeadline } from "./thumbnail.js";
 
 export interface OfficeHomeRouteOptions {
   /** Null without an owner database: every request answers `unavailable`. */
@@ -101,7 +103,7 @@ export function createOfficeHomeRoutes(options: OfficeHomeRouteOptions): Hono {
   return routes;
 }
 
-async function runBridge(service: OfficeHomeService, owner: string, app: OfficeApp, input: OfficeBridgeInput): Promise<unknown> {
+async function runBridge(service: OfficeHomeService, owner: string, app: OfficeApp, input: OfficeBridgeInput, deadline?: OfficeDeadline): Promise<unknown> {
   switch (input.kind) {
     case "home.list": return service.list(owner, { app, view: input.view, source: input.source, cursor: input.cursor, limit: input.limit ?? 24 });
     case "home.touch": return { item: await service.touch(owner, { app, path: input.path, source: input.source ?? "matrix_home", anchor: input.anchor, intent: input.intent, edited: input.edited, editedAt: input.editedAt }) };
@@ -109,7 +111,7 @@ async function runBridge(service: OfficeHomeService, owner: string, app: OfficeA
     case "home.remove": return service.remove(owner, { app, id: input.id, baseRevision: input.baseRevision });
     case "home.restore": return { item: await service.restore(owner, { app, id: input.id, baseRevision: input.baseRevision }) };
     case "home.import": return service.import(owner, { app, entries: input.entries });
-    case "thumbnail": return service.thumbnail(input.path);
+    case "thumbnail": return service.thumbnail(input.path, deadline);
     default: {
       const unreachable: never = input;
       void unreachable;
@@ -146,8 +148,10 @@ export function createOfficeHomeBridgeRoutes(options: OfficeHomeRouteOptions): H
       return await run(context, input.kind, async () => {
         // Admission already checked the gate and the owner; the flag is all this kind reveals.
         if (input.kind === "home.enabled") return { enabled: true };
-        if (!await appAllowed(options.homePath as string, officeApp)) throw new OfficeHomeError("forbidden");
-        return runBridge(options.service as OfficeHomeService, ownerOf(context), officeApp as OfficeApp, input);
+        const deadline = input.kind === "thumbnail" ? OfficeDeadline.after(OFFICE_THUMBNAIL_TIMEOUT_MS) : undefined;
+        const checkApp = () => appAllowed(options.homePath as string, officeApp);
+        if (!(await (deadline ? withinThumbnailDeadline(deadline, checkApp) : checkApp()))) throw new OfficeHomeError("forbidden");
+        return runBridge(options.service as OfficeHomeService, ownerOf(context), officeApp as OfficeApp, input, deadline);
       });
     } finally {
       inFlight.set(officeApp, (inFlight.get(officeApp) ?? 1) - 1);
