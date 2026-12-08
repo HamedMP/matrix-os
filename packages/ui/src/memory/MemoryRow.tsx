@@ -64,7 +64,7 @@ export function MemoryRow({ item, conflictMine, retryDraft, retryAttempt, onEdit
           <p className="text-sm" style={{ color: "var(--text-primary)" }}>{conflictMine ?? item.content}</p>
         )}
         {conflictMine !== undefined ? (
-          <div role="alert" className="mt-1 flex flex-wrap items-center gap-2 text-xs" style={{ color: "var(--warning, var(--text-secondary))" }}>
+          <div role="alert" className="mt-1 flex flex-wrap items-center gap-2 text-xs" style={{ color: "var(--studio-tint-text-needs-you, var(--warning-text, var(--text-secondary)))" }}>
             <span>{MEMORY_COPY.conflict}</span>
             <button type="button" className="underline" onClick={() => onResolveConflict("mine")}>Keep mine</button>
             <button type="button" className="underline" onClick={() => onResolveConflict("theirs")}>Use theirs</button>

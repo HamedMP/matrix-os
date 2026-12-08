@@ -51,7 +51,7 @@ export function MessageActionBar({ onFork, onRewind, onReply, onAskSide, copy, b
       {onReply ? <ActionButton label="Reply" icon={Reply} onClick={onReply} busy={false} /> : null}
       {onAskSide ? <ActionButton label="Ask on the side" shortcut="⌘⇧F" icon={BubbleChatQuestionIcon} onClick={onAskSide} busy={false} /> : null}
       {copy}
-      {error ? <span role="alert" className="ml-1 text-xs" style={{ color: "var(--danger)" }}>{error}</span> : null}
+      {error ? <span role="alert" className="ml-1 text-xs" style={{ color: "var(--studio-tint-text-failed, var(--danger-text, var(--destructive-text, var(--text-primary))))" }}>{error}</span> : null}
     </div>
   );
 }
