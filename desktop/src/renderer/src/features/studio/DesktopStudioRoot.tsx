@@ -24,6 +24,7 @@ import { useSshMachines } from "../terminal-window/use-ssh-machines";
 import type { LocalMachine, LocalTerminalFact } from "../../../../shared/local-terminals";
 import { TabErrorBoundary, TabPane } from "../mission-control/TabContent";
 import { StudioSurfaceChrome } from "./StudioSurfaceChrome";
+import { StudioTerminalPane } from "./StudioTerminalPane";
 import { matrixClientFor } from "../../lib/matrix-client";
 import { InStudioPaneContext } from "./studio-pane-context";
 import { desktopTabViews } from "./desktop-tab-views";
@@ -220,6 +221,15 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
                 <StudioSurfaceChrome fallbackTitle={tab.chatTitle ?? "New chat"} context={[data.projects.find((p) => p.slug === tab.projectSlug)?.name ?? tab.projectSlug, data.label]}>
                   <TabPane tab={tab} active={tab.id === activeTabId && !(overlayOpen && isNativeEmbedTab(tab))} visible={tab.id === activeTabId} />
                 </StudioSurfaceChrome>
+              ) : tab.kind === "terminal" && tab.sessionName ? (
+                <StudioTerminalPane
+                  title={tab.title}
+                  cwd={data.namedSessions.find((session) => session.name === tab.sessionName)?.cwd}
+                  computer={tabViews.find((view) => view.id === tab.id)?.computer ?? { name: data.label, kind: data.kind, connection }}
+                  onClose={() => closeStudioTab(tab.id)}
+                >
+                  <TabPane tab={tab} active={tab.id === activeTabId && !(overlayOpen && isNativeEmbedTab(tab))} visible={tab.id === activeTabId} />
+                </StudioTerminalPane>
               ) : (
                 <TabPane tab={tab} active={tab.id === activeTabId && !(overlayOpen && isNativeEmbedTab(tab))} visible={tab.id === activeTabId} />
               )}
