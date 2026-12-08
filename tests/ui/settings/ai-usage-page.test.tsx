@@ -26,6 +26,14 @@ describe("AiUsagePage", () => {
     expect(screen.queryByText("$0.00")).toBeNull();
   });
 
+  it("says history is still being read instead of empty", async () => {
+    render(<AiUsagePage computers={computers} timeZone="UTC" load={async () => ({
+      ...snapshot([]), history: { reports: [], coverage: { machines: [], files: 0, bytes: 0, indexedBytes: 0, oldest: null, newest: null, issues: 0, failedRoots: 0, indexedAt: NOW.toISOString(), indexing: true } },
+    })} />);
+    expect(await screen.findByText(/still being read/)).toBeTruthy();
+    expect(screen.queryByText("No AI usage yet")).toBeNull();
+  });
+
   it("says usage is unavailable, not empty, when no computer answered", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     render(<AiUsagePage computers={computers} load={async () => { throw new TypeError("offline"); }} timeZone="UTC" />);
@@ -44,9 +52,10 @@ describe("AiUsagePage", () => {
     expect(screen.getByText("Codex")).toBeTruthy();
     expect(screen.getByText("By computer")).toBeTruthy();
     expect(load).toHaveBeenCalledTimes(2);
-    fireEvent.change(screen.getByRole("combobox", { name: "Computer" }), { target: { value: "build" } });
-    expect(screen.queryByText("Claude Code")).toBeNull();
     expect(load).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole("tab", { name: "Tokens" }));
+    // Tokens view shows token shares: 1M of 3M input tokens plus output.
+    expect(screen.getByText("Claude Code").parentElement?.textContent).toMatch(/33\.\d%/);
     fireEvent.click(screen.getByRole("tab", { name: "7d" }));
     await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(4));
   });

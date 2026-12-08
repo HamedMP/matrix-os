@@ -4,6 +4,7 @@ import { agentName, money, number } from "../../ai-usage/format.js";
 import { USAGE_RANGES, type FleetComputer, type UsageRange, type UsageSnapshot } from "../../ai-usage/fleet-usage.js";
 import { SettingsEmptyCard } from "../SettingsEmptyCard.js";
 import { useFleetUsage } from "./use-fleet-usage.js";
+import { UsageSelect } from "../../ai-usage/UsageSelect.js";
 
 type View = "cost" | "tokens";
 const ALL = "all";
@@ -74,10 +75,12 @@ export function AiUsagePage({ computers, load, timeZone = Intl.DateTimeFormat().
   return (
     <div className="mx-usage">
       <div className="mx-usage-filters">
-        <select aria-label="Computer" value={computer} onChange={(event) => setComputer(event.target.value)}>
-          <option value={ALL}>All computers</option>
-          {computers.map((row) => <option key={row.id} value={row.id}>{row.label}</option>)}
-        </select>
+        <UsageSelect
+          label="Computer"
+          value={computer}
+          onChange={setComputer}
+          options={[{ value: ALL, label: "All computers" }, ...computers.map((row) => ({ value: row.id, label: row.label }))]}
+        />
         <div role="tablist" aria-label="Measure" className="mx-segmented">
           {(["cost", "tokens"] as const).map((id) => (
             <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => setView(id)}>{id === "cost" ? "Cost" : "Tokens"}</button>
@@ -97,6 +100,8 @@ export function AiUsagePage({ computers, load, timeZone = Intl.DateTimeFormat().
       ))}
       {noneAnswered ? (
         <p className="mx-settings-error" role="alert">Usage is unavailable right now. Your computers didn’t answer; try Refresh.</p>
+      ) : usage.empty && usage.incomplete ? (
+        <p className="mx-usage-stale" role="status">Usage history is still being read on this computer. Refresh in a minute.</p>
       ) : usage.empty ? (
         <SettingsEmptyCard
           title="AI usage"
@@ -114,13 +119,14 @@ export function AiUsagePage({ computers, load, timeZone = Intl.DateTimeFormat().
                 {usage.agents.map((row) => (
                   <li key={row.agent}>
                     <span>{agentName(row.agent)}</span>
-                    <span>{Math.round(row.share * 1000) / 10}% · {amount(view, row)}</span>
+                    <span>{Math.round((view === "cost" ? row.share : row.tokenShare) * 1000) / 10}% · {amount(view, row)}</span>
                   </li>
                 ))}
               </ul>
             </div>
             <Daily usage={usage} view={view} />
           </section>
+          {usage.incomplete ? <p className="mx-usage-stale" role="status">Some history is still being read, so totals may be incomplete.</p> : null}
           <h3 className="mx-settings-card__title">Totals</h3>
           <Totals usage={usage} />
           {computers.length > 1 ? (
@@ -128,7 +134,7 @@ export function AiUsagePage({ computers, load, timeZone = Intl.DateTimeFormat().
               <h3 className="mx-settings-card__title">By computer</h3>
               <ul className="mx-usage-agents">
                 {usage.computers.map((row) => (
-                  <li key={row.computerId}><span>{row.label}{row.stale ? " · stale" : ""}</span><span>{Math.round(row.share * 1000) / 10}% · {amount(view, row)}</span></li>
+                  <li key={row.computerId}><span>{row.label}{row.stale ? " · stale" : ""}</span><span>{Math.round((view === "cost" ? row.share : row.tokenShare) * 1000) / 10}% · {amount(view, row)}</span></li>
                 ))}
               </ul>
             </>

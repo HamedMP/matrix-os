@@ -5,9 +5,9 @@ import { useConnection } from "../../../stores/connection";
 import { useRuntimeComputers } from "../../../stores/runtime-computers";
 
 /**
- * Electron Desktop · AI usage across every computer this account can open
- * (spec 2792 LC-16, Figma 3g.2). Each computer is read once per range from
- * its own gateway; the Mac sync stays on the per-computer page.
+ * Electron Desktop · AI usage (spec 2792 LC-16, Figma 3g.2) on the shared
+ * page. Reads the selected computer; other computers join once a
+ * per-computer credential path exists. The Mac sync stays on the old page.
  */
 export default function AiUsageStudioPage() {
   const api = useConnection((state) => state.api);
@@ -16,15 +16,16 @@ export default function AiUsageStudioPage() {
   const listed = useRuntimeComputers((state) => state.computers);
   const refresh = useRuntimeComputers((state) => state.refresh);
   useEffect(() => { void refresh(); }, [refresh]);
-  const computers = useMemo(
-    () => (listed.length
-      ? listed.map((computer) => ({ id: computer.runtimeSlot, label: computer.label }))
-      : [{ id: runtimeSlot, label: "This computer" }]),
-    [listed, runtimeSlot],
-  );
+  // swarm-stub: computers.list from WS-2. The renderer's token is bound to the selected
+  // computer, so other computers' usage needs a per-computer credential first; until then
+  // only the selected computer is read (never its numbers under another computer's name).
+  const computers = useMemo(() => {
+    const selected = listed.find((computer) => computer.runtimeSlot === runtimeSlot);
+    return [{ id: runtimeSlot, label: selected?.label ?? "This computer" }];
+  }, [listed, runtimeSlot]);
   const load = useCallback(async (computer: { id: string }, signal: AbortSignal) => {
     if (!api) throw new Error("Usage unavailable");
-    return (await loadMatrixUsage(api.forRuntime(computer.id), owner, signal, {
+    return (await loadMatrixUsage(api, owner, signal, {
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     })).snapshot;
   }, [api, owner]);
