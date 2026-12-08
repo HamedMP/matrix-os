@@ -12,6 +12,7 @@ import { useTabs } from "@desktop/renderer/src/stores/tabs";
 import { useUi } from "@desktop/renderer/src/stores/ui";
 import { useNativeDesktopMode } from "@desktop/renderer/src/stores/native-desktop-mode";
 import { useDesktopAppDrawer } from "@desktop/renderer/src/stores/desktop-app-drawer";
+import { useRuntimeComputers } from "@desktop/renderer/src/stores/runtime-computers";
 import {
   resetDesktopIconsRuntime,
   useDesktopIcons,
@@ -99,6 +100,7 @@ beforeEach(() => {
   useUi.setState(useUi.getInitialState(), true);
   useNativeDesktopMode.setState(useNativeDesktopMode.getInitialState(), true);
   useDesktopAppDrawer.setState(useDesktopAppDrawer.getInitialState(), true);
+  useRuntimeComputers.setState(useRuntimeComputers.getInitialState(), true);
   resetDesktopIconsRuntime();
   useDesktopIcons.setState(useDesktopIcons.getInitialState(), true);
   desktopQueryClient.clear();
@@ -955,6 +957,31 @@ describe("native desktop shell", () => {
     expect(screen.getByRole("dialog", { name: "Terminal window" })).toBeTruthy();
     expect(within(screen.getByRole("navigation", { name: "Running apps" })).getByRole("button", { name: "Focus Terminal" })
       .parentElement?.querySelector("[data-taskbar-running-indicator]")).toBeTruthy();
+  });
+
+  it("gives each window one 36 px Studio identity header while studio_v2_ws9 is on", async () => {
+    const api = {
+      get: vi.fn(async (path: string) => path === "/api/ws9/flags"
+        ? { flags: { studio_v2: true, studio_v2_ws9: true, ws9_routed_browser_kill: false, ws9_file_transfer_kill: false } }
+        : {}),
+      ...boundCopies,
+    };
+    // A slot of its own: the flag cache is per computer, and earlier tests cache `primary` as off.
+    useConnection.setState({ api: api as never, runtimeSlot: "studio-header", authGeneration: 1 });
+    useRuntimeComputers.setState({ computers: [{ runtimeSlot: "studio-header", label: "Build box" }] as never });
+    render(<NativeDesktopShell overlayOpen={false} />);
+    await waitFor(() => expect(document.querySelector("[data-studio-dock]")).toBeTruthy());
+
+    fireEvent.doubleClick(screen.getByRole("button", { name: "Files" }));
+    const files = screen.getByRole("dialog", { name: "Files window" });
+    const header = within(files).getByRole("toolbar", { name: "Files window" });
+    expect(header.style.height).toBe("36px");
+    expect(within(header).getByText("Build box")).toBeTruthy();
+    expect(within(files).getAllByRole("button", { name: "Close" })).toHaveLength(1);
+    expect(files.querySelector("[data-testid='desktop-window-drag-handle']")).toBeNull();
+
+    fireEvent.click(within(header).getByRole("button", { name: "Minimize" }));
+    expect(screen.queryByRole("dialog", { name: "Files window" })).toBeNull();
   });
 
   it("keeps today's dock while studio_v2_ws9 is off", async () => {
