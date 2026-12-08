@@ -107,7 +107,7 @@ export interface InboxRowModel {
 }
 
 /** An item's UUID is local to the computer that produced it. */
-export function inboxRowKey(row: InboxRowModel): string {
+export function inboxRowKey(row: { computerId: string; item: Pick<ActivityInboxItem, "id"> }): string {
   return `${row.computerId}:${row.item.id}`;
 }
 

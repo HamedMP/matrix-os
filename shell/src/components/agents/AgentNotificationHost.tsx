@@ -1,6 +1,6 @@
 "use client";
 
-import { AgentToastCard, approvalFor, resolveOpenTarget, useAgentToasts } from "@matrix-os/ui/agents";
+import { AgentToastCard, approvalFor, inboxRowKey, resolveOpenTarget, useAgentToasts } from "@matrix-os/ui/agents";
 import { studioHost } from "@matrix-os/ui/studio";
 import { openTerminalSession } from "@/lib/terminal-session-open";
 import { ShellNotificationPortal } from "../ShellNotificationPortal";
@@ -12,14 +12,14 @@ export function AgentNotificationHost() {
   const { toasts, needsYou, dismiss } = useAgentToasts(store);
   if (toasts.length === 0) return null;
   return <ShellNotificationPortal>
-    {toasts.map((row) => <AgentToastCard key={row.item.id} row={row} needsYou={needsYou}
+    {toasts.map((row) => <AgentToastCard key={inboxRowKey(row)} row={row} needsYou={needsYou}
       approval={approvalFor(store, row, "web")}
       onOpen={() => {
         const target = resolveOpenTarget(store, row.computerId, row.item.target);
         if (target.kind === "terminal" || target.kind === "approval") openTerminalSession(`${target.workspaceId}:${target.tabId}`);
-        dismiss(row.item.id);
+        dismiss(row);
       }}
       onOpenInbox={() => studioHost.host.openTab({ kind: "builtin", computerId: "computer:primary", path: "__agents__" }, { title: "Agents", focus: true })}
-      onDismiss={() => dismiss(row.item.id)} />)}
+      onDismiss={() => dismiss(row)} />)}
   </ShellNotificationPortal>;
 }
