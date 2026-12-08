@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import React from "react";
+import React, { useState } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Hono } from "hono";
@@ -123,6 +123,40 @@ describe("Desktop folders on the real gateway", () => {
       desktopExtras: { folders: latest.desktopExtras.folders.map((folder) => ({ ...folder, name: "Theirs" })) },
     }));
     fireEvent.click(screen.getByRole("button", { name: "Rename to Mine" }));
+    expect(await screen.findByText("This folder was renamed elsewhere to “Theirs”.")).toBeTruthy();
+    expect((await saved()).desktopExtras.folders[0]?.name).toBe("Theirs");
+  });
+
+  it("keeps a rename made elsewhere while this rename field was open (Codex r2 P1)", async () => {
+    function ReloadingHarness() {
+      const [reloadKey, setReloadKey] = useState(0);
+      const extras = useDesktopExtras(client, reloadKey);
+      const folders = useDesktopFolders(extras);
+      return (
+        <div data-status={extras.status}>
+          <button type="button" onClick={() => folders.createFolder({ x: 200, y: 20 })}>New folder</button>
+          <button type="button" onClick={() => setReloadKey((key) => key + 1)}>Reload</button>
+          <DesktopFoldersLayer controller={folders} apps={apps} popoverZIndex={10} />
+        </div>
+      );
+    }
+    render(<ReloadingHarness />);
+    await waitFor(() => expect(document.querySelector("[data-status]")?.getAttribute("data-status")).toBe("ready"));
+    fireEvent.click(screen.getByRole("button", { name: "New folder" }));
+    fireEvent.keyDown(await screen.findByRole("textbox", { name: "New folder name" }), { key: "Enter" });
+    await waitFor(async () => expect((await saved()).desktopExtras.folders).toHaveLength(1));
+    fireEvent.doubleClick(await screen.findByRole("button", { name: `${NEW_FOLDER_NAME} folder, 0 apps` }));
+    fireEvent.click(await screen.findByRole("button", { name: `Rename ${NEW_FOLDER_NAME}` }));
+    const input = await screen.findByRole("textbox", { name: "Folder name" });
+    // Another surface renames it, and this Desktop picks that up while the field is still open.
+    const other = await client.load();
+    await client.update(other!, (latest) => ({
+      desktopExtras: { folders: latest.desktopExtras.folders.map((folder) => ({ ...folder, name: "Theirs" })) },
+    }));
+    fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+    await screen.findByRole("dialog", { name: "Theirs" });
+    fireEvent.change(input, { target: { value: "Mine" } });
+    fireEvent.keyDown(input, { key: "Enter" });
     expect(await screen.findByText("This folder was renamed elsewhere to “Theirs”.")).toBeTruthy();
     expect((await saved()).desktopExtras.folders[0]?.name).toBe("Theirs");
   });
