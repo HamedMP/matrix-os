@@ -36,7 +36,8 @@ function parseMatrixFlags(value: string | undefined): Record<string, boolean> {
     if (!item) continue;
     const off = item.startsWith("-");
     const name = off ? item.slice(1) : item;
-    if (name === "all") for (const flag of Object.keys(PARENTS)) values[flag] = !off;
+    // D19: `all` never turns on a kill switch (`*_kill`).
+    if (name === "all") for (const flag of Object.keys(PARENTS)) { if (!flag.endsWith("_kill")) values[flag] = !off; }
     else if (Object.hasOwn(PARENTS, name)) values[name] = !off;
   }
   return values;
