@@ -231,22 +231,24 @@ describe('device approval: what is asking, and Deny', () => {
     expect(statuses.at(-1)).toBe(429);
   });
 
-  it('makes the next poll answer access_denied, once, and refuses a later approval', async () => {
+  it('answers access_denied to every poll in the window, so a lost response cannot turn a denial into an expiry (Codex review P1)', async () => {
     const code = await newCode({ kind: 'cli' });
     const { csrf } = await page(code.userCode);
     expect((await poll(code.deviceCode)).status).toBe(428);
     const denied = await deny(code.userCode, csrf);
     expect(denied.status).toBe(200);
-    const res = await poll(code.deviceCode);
-    expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'access_denied' });
-    expect((await poll(code.deviceCode)).status).toBe(410);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const res = await poll(code.deviceCode);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: 'access_denied' });
+    }
     const approve = await app.request('/auth/device/approve', {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded', authorization: 'Bearer clerk-alice', cookie: `device_csrf=${csrf}` },
       body: new URLSearchParams({ userCode: code.userCode, csrf }).toString(),
     });
-    expect(approve.status).toBe(404);
+    // Refused: the denied code reads as expired to an approval.
+    expect([404, 410]).toContain(approve.status);
   });
 
   it('refuses Deny without the CSRF double-submit or a session, and leaves the code pending', async () => {
@@ -397,8 +399,9 @@ describe('denial during a platform rollback', () => {
     at += 1_000;
     await f.createDeviceCode(); // runs the expired-code cleanup
     expect(await f.getApprovalDetails(code.userCode)).toBeNull();
+    // Every poll in the window gets the denial, so a lost response cannot become an expiry.
     expect(await f.pollDeviceCode(code.deviceCode)).toEqual({ status: 'denied' });
-    expect(await f.pollDeviceCode(code.deviceCode)).toEqual({ status: 'expired' });
+    expect(await f.pollDeviceCode(code.deviceCode)).toEqual({ status: 'denied' });
   });
 
   it('drops an unpolled denial once the code\'s original lifetime has passed', async () => {
