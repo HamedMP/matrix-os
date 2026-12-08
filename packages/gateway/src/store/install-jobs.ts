@@ -71,6 +71,15 @@ function actionSet(caps: readonly { id: string; actions: readonly string[] }[]):
   return caps.flatMap(c => c.actions.map(a => `${c.id}.${a}`)).sort().join(",");
 }
 
+/**
+ * Whether a job was started with the permission review this request made: the same declared
+ * access, and the same services left out ("Install without"). Order is not a difference.
+ */
+function sameChoices(inputs: NonNullable<JobEntry["inputs"]>, skipped: readonly string[], declared: JobListing["worksWith"]): boolean {
+  const key = (ids: readonly string[]) => [...new Set(ids)].sort().join(",");
+  return key(inputs.skipped) === key(skipped) && actionSet(inputs.integrations) === actionSet(declared);
+}
+
 /** The downloaded version and its declared access must be the ones the owner saw in the plan. */
 function matchesPlan(signed: StoreSignedArtifact, listing: JobListing): boolean {
   return signed.version === listing.version && actionSet(signed.capabilities) === actionSet(listing.worksWith);
@@ -494,9 +503,14 @@ export function createStoreInstallJobs(options: {
       const result = await save(entries => {
         if (closed) throw new StoreError("busy");
         let pending = 0;
-        for (const { job } of entries.values()) {
+        for (const { job, inputs } of entries.values()) {
           if (terminal(job)) continue;
-          if (job.listingId === stored.listing.id && job.version === stored.listing.version) return { job, created: false };
+          if (job.listingId === stored.listing.id && job.version === stored.listing.version) {
+            // The same install only when it grants what this dialog reviewed. Another window's
+            // choices are never this one's result: `conflict`, and the owner reviews again.
+            if (!inputs || !sameChoices(inputs, skipped, stored.listing.worksWith)) throw new StoreError("conflict");
+            return { job, created: false };
+          }
           pending += 1;
         }
         if (queue.length >= MAX_QUEUED_INSTALLS || pending >= MAX_RUNNING_INSTALLS + MAX_QUEUED_INSTALLS || unsettled.size >= MAX_RETAINED_JOBS) throw new StoreError("busy");

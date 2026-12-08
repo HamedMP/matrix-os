@@ -100,6 +100,34 @@ describe.skipIf(process.platform !== "linux")("gateway store install (first-part
     expect((await waitForTerminal(app, a.id)).state).toBe("installed");
   });
 
+  it("a second Get with other permission choices never gets the running job: it is a conflict (Codex r5 P1-1)", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(r => { release = r; });
+    const real = createAppGalleryService({ homePath, catalogPath, templatePath });
+    const slow: AppGalleryService = { list: () => real.list(), install: async id => { await gate; return real.install(id); } };
+    const app = build({ gallery: slow });
+    const start = async (skipped: string[]) => {
+      const plan = StoreInstallPlanSchema.parse(await (await post(app, "/api/store/installs/plan", { listingId: "matrix:folio" })).json());
+      return post(app, "/api/store/installs", { type: "start", planId: plan.planId, planRevision: 1, skipped });
+    };
+    try {
+      const first = await start([]);
+      expect(first.status).toBe(202);
+      const running = StoreInstallJobSchema.parse(await first.json());
+      // The second window reviewed "Install without Gmail": it must not be told its install is the one that grants Gmail.
+      const other = await start(["gmail"]);
+      expect(other.status).toBe(409);
+      expect(await other.json()).toMatchObject({ error: "conflict" });
+      // The same choices are the same install.
+      const same = await start([]);
+      expect(same.status).toBe(202);
+      expect(StoreInstallJobSchema.parse(await same.json()).id).toBe(running.id);
+      release();
+      expect(await waitForTerminal(app, running.id)).toMatchObject({ state: "installed", limitedBy: [] });
+      expect(JSON.parse(await readFile(join(homePath, "system/app-capabilities.json"), "utf8")).apps.folio).toEqual({ services: { gmail: ["list_messages"] } });
+    } finally { release(); }
+  });
+
   async function startJob(app: Hono, slug: string): Promise<StoreInstallJob> {
     const plan = StoreInstallPlanSchema.parse(await (await post(app, "/api/store/installs/plan", { listingId: `matrix:${slug}` })).json());
     const res = await post(app, "/api/store/installs", { type: "start", planId: plan.planId, planRevision: 1, skipped: [] });
