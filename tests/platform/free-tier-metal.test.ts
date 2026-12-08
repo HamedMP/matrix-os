@@ -21,6 +21,9 @@ import { loadConfiguredFreeTier, type FreeTierConfig } from '../../packages/plat
 import { buildFreeEntitlement } from '../../packages/platform/src/free-tier/free-entitlement.js';
 import { addFreeTierInvite, countFreeOwners, FREE_ADMISSION_ABANDONED_AFTER_MS, getFreeTierInvite } from '../../packages/platform/src/free-tier/invites.js';
 import { createFreeRuntimeProvisioner, createFreeTierRuntime, type FreeCapacityPort } from '../../packages/platform/src/free-tier/provision-free-runtime.js';
+import { inviteNext } from '../../packages/platform/src/growth/holds-repository.js';
+import { ensureFreeRegion } from '../../packages/platform/src/growth/regions-repository.js';
+import { joinWaitlist } from '../../packages/platform/src/growth/waitlist-repository.js';
 import { resolveEffectiveBillingEntitlementForSlot } from '../../packages/platform/src/billing-entitlement-resolver.js';
 import { getRuntimeAccessDecision, loadStripePriceCatalog } from '../../packages/platform/src/billing.js';
 import { recomputeStripeSummary } from '../../packages/platform/src/billing/stripe-webhook-projection.js';
@@ -436,6 +439,22 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
     // Admission would refuse a paid owner: never offered the Free card.
     await upsertBillingEntitlement(db, paidEntitlement());
     expect(await provisioner.offerState(OWNER)).toBe('unavailable');
+  });
+
+  it('closes the Free offer when its unconsumed growth invite has expired', async () => {
+    const regionId = 'eu-de';
+    const at = new Date(NOW.getTime() - 3 * 86_400_000);
+    await ensureFreeRegion(db, { id: regionId, label: 'Europe', cap: 2 });
+    await joinWaitlist(db, { regionId, clerkUserId: OWNER, emailHmac: 'a'.repeat(64), useCase: 'coding', now: at });
+    const invitation = await inviteNext(db, { regionId, count: 1, at, invitedBy: 'ops' });
+    expect(invitation).toMatchObject({ kind: 'invited', holds: [{ clerkUserId: OWNER }] });
+    expect(await getFreeTierInvite(db, OWNER)).toMatchObject({ consumedAt: null });
+
+    const provisioner = createFreeRuntimeProvisioner({
+      db, config: { maxRuntimes: 2, inviteRequired: true }, metal: metalProvisioner(), env: {}, now: () => NOW,
+    });
+    expect(await provisioner.offerState(OWNER)).toBe('closed');
+    expect(await provisioner.isEligible(OWNER)).toBe(false);
   });
 
   // Codex review P1: the offer said `open` for every free entitlement and never

@@ -319,10 +319,7 @@ export function createFreeRuntimeProvisioner(deps: FreeRuntimeProvisionerDeps) {
           switches.admissionOpen(clerkUserId), switches.inviteRequired(clerkUserId),
         ]);
         if (!admissionOpen) return 'closed';
-        if (inviteRequired) {
-          const invite = await getFreeTierInvite(db, clerkUserId);
-          if (!invite || invite.consumedAt) return 'closed';
-        }
+        if (inviteRequired && !await hasRedeemableFreeTierInvite(db, clerkUserId)) return 'closed';
       }
       // The build claim's decision (claimFreeSlot), read without its lock.
       if (free && await countsAsFreeOwner(db, clerkUserId, at, config.maxProvisionAttempts)) return 'open';
