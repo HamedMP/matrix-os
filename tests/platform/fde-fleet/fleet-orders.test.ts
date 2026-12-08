@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import type { Kysely } from "kysely";
+import { sql, type Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { FleetBatchSchema, FleetQuoteSchema, FleetTemplateSchema } from "../../../packages/contracts/src/index.js";
+import { FleetBatchSchema, FleetQuoteSchema, FleetTemplateSchema, FleetViewSchema } from "../../../packages/contracts/src/index.js";
 import { bootstrapPlatformOrganizationDatabase } from "../../../packages/platform/src/organizations/database.js";
 import { createOrganizationMembershipProjection } from "../../../packages/platform/src/organizations/projection.js";
 import { PlatformOrganizationRepository } from "../../../packages/platform/src/organizations/repository.js";
@@ -123,5 +123,29 @@ describe("fleet templates, quotes and batches (spec 2789 D2, D3)", () => {
     const { template } = await templateAndQuote(call);
     expect((await call("POST", `/api/organizations/${home}/fleet/templates`, { name: "x", body: { ...body, skills: ["a".repeat(70_000)] } })).status).toBe(413);
     expect((await call("PATCH", `/api/organizations/${home}/fleet/templates/${template.templateId}`, { name: "n", body, revision: template.revision + 5 })).status).toBe(409);
+  });
+
+  it("D4: lists waiting computers honestly, counts nothing as healthy without computers, and maps created machines", async () => {
+    const call = await app();
+    const { quote } = await templateAndQuote(call, 3);
+    await call("POST", `/api/organizations/${customer}/fleet/batches`, { quoteId: quote.quoteId, digest: quote.digest, idempotencyKey: randomUUID() });
+    const waiting = FleetViewSchema.parse(await (await call("GET", `/api/organizations/${customer}/fleet`)).json());
+    expect(waiting.summary).toMatchObject({ computers: 0, healthy: 0, waiting: 3, version: null, needsYou: 0 });
+    expect(waiting.rows.map((row) => [row.status, row.cpuPercent])).toEqual([["waiting", null], ["waiting", null], ["waiting", null]]);
+    // One item gets a running machine that reported in just now; another failed.
+    const machineId = randomUUID();
+    await sql`INSERT INTO user_machines (machine_id, clerk_user_id, handle, runtime_slot, status, confirmed_bundle_version, last_seen_at, provisioned_at)
+      VALUES (${machineId}, ${theo}, 'acme-01', 'primary', 'running', '0.1.33', ${clock.toISOString()}, ${clock.toISOString()})`.execute(db);
+    await sql`UPDATE fleet_batch_items SET state = 'created', machine_id = ${machineId} WHERE ordinal = 0`.execute(db);
+    await sql`UPDATE fleet_batch_items SET state = 'failed' WHERE ordinal = 1`.execute(db);
+    const view = FleetViewSchema.parse(await (await call("GET", `/api/organizations/${customer}/fleet`)).json());
+    expect(view.summary).toMatchObject({ computers: 1, healthy: 1, failed: 1, waiting: 1, needsYou: 1, version: { current: "0.1.33", onCurrent: 1, other: 0 } });
+    expect(view.rows[0]).toMatchObject({ computer: "acme-01", status: "healthy", version: "0.1.33", cpuPercent: null });
+    // Two minutes of silence makes it offline, never silently healthy.
+    clock = new Date(clock.getTime() + 3 * 60_000);
+    const later = FleetViewSchema.parse(await (await call("GET", `/api/organizations/${customer}/fleet`)).json());
+    expect(later.rows[0]!.status).toBe("offline");
+    actor = theo;
+    expect((await call("GET", `/api/organizations/${customer}/fleet`)).status).toBe(403);
   });
 });
