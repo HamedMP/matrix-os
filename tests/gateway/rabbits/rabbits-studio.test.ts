@@ -89,3 +89,42 @@ describe("flags through the composer port (D25)", () => {
     expect((await app.request("/api/rabbits", { headers: { "x-test-user": OWNER } })).status).toBe(503);
   });
 });
+
+describe("lazy migrations are single-flight", () => {
+  it("runs migrations once for two concurrent first requests, and retries after a failure", async () => {
+    const { runRabbitMigrations } = await import("../../../packages/gateway/src/rabbits/migrations.js");
+    const { createRabbitHarness } = await import("./support.js");
+    let on = false;
+    let calls = 0;
+    let release: () => void = () => undefined;
+    const gateOpen = new Promise<void>((resolve) => { release = resolve; });
+    const harness = await createRabbitHarness({
+      featureGate: { isEnabled: async () => on },
+      migrate: async (db) => {
+        calls += 1;
+        await gateOpen;
+        return runRabbitMigrations(db);
+      },
+    });
+    cleanups.push(() => harness.close());
+    expect(calls).toBe(0);
+    on = true;
+    const first = harness.request("/api/rabbits");
+    const second = harness.request("/api/rabbits");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    release();
+    const [a, b] = await Promise.all([first, second]);
+    expect([a.status, b.status]).toEqual([200, 200]);
+    expect(calls).toBe(1);
+
+    // A failure clears the shared promise: the startup attempt fails, the next request retries.
+    const retry = await createRabbitHarness({
+      featureGate: { isEnabled: async () => true },
+      migrate: async (db) => { calls += 1; if (calls === 2) throw new Error("ledger busy"); return runRabbitMigrations(db); },
+    });
+    cleanups.push(() => retry.close());
+    expect(calls).toBe(2);
+    expect((await retry.request("/api/rabbits")).status).toBe(200);
+    expect(calls).toBe(3);
+  });
+});

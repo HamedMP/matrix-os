@@ -34,6 +34,8 @@ export interface StartRabbitsOptions {
   featureGate?: RabbitFeatureGate;
   /** Bot services; the hatch commit uses their managed-custom instantiation. */
   bots?: { instantiation?: { createCustom(ownerId: string, request: unknown): Promise<{ agent: { id: string }; operation: "created" | "replayed" }> } };
+  /** Test seam: replaces the schema migration step (single-flight either way). */
+  migrate?: (db: Kysely<unknown>) => Promise<unknown>;
   /** Test seam: replaces the bot instantiation behind the hatch commit. */
   hatcher?: RabbitHatcher;
   /** Called once with the runtime close; lets the host drain rabbits with bot services. */
@@ -107,7 +109,8 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
   // so a flag that turns on later needs no restart and a flag that stays off starts nothing.
   let ready: Promise<void> | null = null;
   const ensureReady = () => {
-    ready ??= runRabbitMigrations(db).then(() => { startSweeper(); }, (error: unknown) => {
+    // Single-flight: concurrent first requests share this promise; a failure clears it so the next request retries.
+    ready ??= (options.migrate ?? runRabbitMigrations)(db).then(() => { startSweeper(); }, (error: unknown) => {
       ready = null;
       console.warn("[rabbits] migrations unavailable", error instanceof Error ? error.name : "UnknownError");
       throw new RabbitError("unavailable");
