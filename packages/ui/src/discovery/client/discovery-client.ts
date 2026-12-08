@@ -8,6 +8,10 @@ import {
   SharedTranscriptListSchema,
   InterviewListSchema,
   InterviewResultsSchema,
+  IdeaListSchema,
+  IdeaSchema,
+  type IdeaInput,
+  type IdeaStatus,
   MyQuestionnaireSchema,
   QuestionnaireListSchema,
   QuestionnaireResponsesSchema,
@@ -141,6 +145,14 @@ export function createDiscoveryClient(options: DiscoveryClientOptions) {
         call(InvitationBatchResultSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/invitations`, { method: "POST", body: batch }),
       remind: (programmeId: string, interviewId: string, invitationIds: string[]) =>
         call(RemindResultSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/invitations/remind`, { method: "POST", body: { invitationIds } }),
+    },
+    ideas: {
+      list: (programmeId: string, signal?: AbortSignal) => call(IdeaListSchema, `/programmes/${enc(programmeId)}/ideas`, { signal }),
+      create: (programmeId: string, input: IdeaInput) => call(IdeaSchema, `/programmes/${enc(programmeId)}/ideas`, { method: "POST", body: input }),
+      fromFinding: (programmeId: string, findingId: string) => call(IdeaSchema, `/programmes/${enc(programmeId)}/ideas`, { method: "POST", body: { findingId } }),
+      update: (programmeId: string, id: string, baseRevision: number, input: IdeaInput) => call(IdeaSchema, `/programmes/${enc(programmeId)}/ideas/${enc(id)}`, { method: "PUT", body: { baseRevision, input } }),
+      setStatus: (programmeId: string, id: string, baseRevision: number, status: IdeaStatus, reason?: string) =>
+        call(IdeaSchema, `/programmes/${enc(programmeId)}/ideas/${enc(id)}/status`, { method: "POST", body: { baseRevision, status, ...(reason ? { reason } : {}) } }),
     },
     questionnaires: {
       templates: (signal?: AbortSignal) => call(zod.strictObject({ items: zod.array(QuestionnaireTemplateSchema).max(20) }), "/questionnaire-templates", { signal }),
