@@ -11,6 +11,8 @@ import { registerVoiceSessionWebSocket } from "./ws.js";
  */
 export type VoiceInterviewPorts = Pick<VoiceRuntime, "registerBrief" | "say" | "note" | "onInterviewAnswer" | "openForRespondent">;
 export const VOICE_INTERVIEW_PORT = defineStudioV2Port<VoiceInterviewPorts>("ws14.voice-interview");
+/** WS-2's feature gate (D25); the token is defined by WS-2, mirrored here by id and shape. */
+const FEATURE_GATE_PORT = defineStudioV2Port<{ isEnabled(flag: string): Promise<boolean> }>("public-api.featureGate");
 
 /**
  * WS-14 gateway mounts (spec 2791): `/api/voice/*` and `/ws/voice/session`. Owner
@@ -26,6 +28,7 @@ export async function startVoiceStudio(ctx: StudioV2ModuleContext): Promise<Stud
     // A configured owner id must match; local dev has a single principal.
     isOwner: (principal) => !configuredOwner || principal.userId === configuredOwner,
     preferences: createVoicePreferencesStore({ homePath: ctx.homePath }),
+    featureGate: () => ctx.ports.get(FEATURE_GATE_PORT),
   });
   // Fallible steps first, routes last: Hono cannot unmount a route if a later step throws.
   try {

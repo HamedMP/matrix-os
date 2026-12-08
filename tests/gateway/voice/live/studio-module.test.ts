@@ -69,3 +69,33 @@ describe("WS-14 Studio module start order", () => {
     }
   });
 });
+
+describe("WS-14 voice flag through WS-2's feature gate (D25)", () => {
+  it("asks the gate at request time and falls back to MATRIX_FLAGS only without it", async () => {
+    const home = await mkdtemp(join(tmpdir(), "voice-studio-"));
+    try {
+      const token = "g".repeat(48);
+      process.env.MATRIX_AUTH_TOKEN = token;
+      process.env.MATRIX_USER_ID = "owner";
+      let gateOn = false;
+      const values = new Map<string, unknown>();
+      const ports = { provide: (port: { id: string }, value: unknown) => { values.set(port.id, value); }, get: (port: { id: string }) => values.get(port.id) ?? null };
+      const app = new Hono();
+      app.use("*", authMiddleware(token));
+      const ws = createNodeWebSocket({ app });
+      // MATRIX_FLAGS says on; the gate decides once it is provided.
+      const handle = await startVoiceStudio({ app, upgradeWebSocket: ws.upgradeWebSocket, env: { NODE_ENV: "test", MATRIX_FLAGS: "all" }, homePath: home, requirePrincipal: requireRequestPrincipal, optionalPrincipal: getOptionalRequestPrincipal, ports } as never);
+      const status = async () => (await app.request("/api/voice/capabilities", { headers: { Authorization: `Bearer ${token}` } })).status;
+      expect(await status()).toBe(200);
+      values.set("public-api.featureGate", { isEnabled: async (flag: string) => flag === "studio_v2_voice" && gateOn });
+      expect(await status()).toBe(503);
+      gateOn = true;
+      expect(await status()).toBe(200);
+      values.set("public-api.featureGate", { isEnabled: async () => { throw new Error("snapshot down"); } });
+      expect(await status()).toBe(503);
+      await handle.close?.();
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+});

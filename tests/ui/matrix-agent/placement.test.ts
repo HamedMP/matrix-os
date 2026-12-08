@@ -9,8 +9,8 @@ import { forAll } from "./property";
 const VIEW = { width: 1440, height: 900 };
 
 describe("rabbit placement", () => {
-  it("starts in the bottom-right corner, not tucked", () => {
-    expect(resolveRabbitPoint(DEFAULT_RABBIT_PLACEMENT, VIEW)).toEqual({ left: 1440 - 48 - 24, top: 900 - 48 - 24, tucked: null });
+  it("starts at the bottom right, above the support launcher and onboarding card, not tucked", () => {
+    expect(resolveRabbitPoint(DEFAULT_RABBIT_PLACEMENT, VIEW)).toEqual({ left: 1440 - 48 - 24, top: 900 - 48 - 112, tucked: null });
   });
 
   it("lights a snap zone within 96 px of the nearest edge", () => {
