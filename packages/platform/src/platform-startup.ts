@@ -33,6 +33,7 @@ import {
   getContainer,
   getRunningUserMachineByHandle,
   listContainers,
+  listPlatformUsersByClerkIds,
   updateContainerStatus,
   type PlatformDB,
 } from './db.js';
@@ -137,6 +138,7 @@ import {
   type R2CapabilityGate,
 } from './r2-capability.js';
 import { bootstrapPlatformCollaboration } from './collaboration/bootstrap.js';
+import { createTeamOrg } from './team/wiring.js';
 import { bootstrapPlatformSlack } from './slack-startup.js';
 import type { PlatformCollaborationComposition } from './collaboration/wiring.js';
 import { createOwnerCustomMcpRouteOptions, getCustomMcpProjectionMachine, resolveCustomMcpUserIdForMachine } from './custom-mcp-route-registration.js';
@@ -303,6 +305,7 @@ type CreatePlatformApp = (deps: {
   internalCustomMcpApprovalRoutes?: Hono<any>;
   externalCoreMcp?: ExternalCoreMcp;
   orgMcpRoutes?: Hono<any>;
+  teamOrgRoutes?: Hono<any>;
   coreRepoRoutes?: Hono<any>;
   internalSyncRoutes?: Hono<any>;
   internalFundedAiRuntimeRoutes?: Hono<any>;
@@ -638,6 +641,7 @@ async function startPlatformServerWithCleanup(
     organizations: platformOrganizations,
     connectionsAvailable: process.env.CUSTOM_MCP_ENABLED === 'true',
     resolveActor: resolveSessionActor });
+  const teamOrg = createTeamOrg({ env: process.env, flags: serverFlags, organizations: platformOrganizations, resolveActor: resolveSessionActor, resolveMemberProfiles: async (actorIds) => new Map((await listPlatformUsersByClerkIds(db, actorIds)).map((user) => [user.clerkId, { displayName: user.displayName, emailAddress: user.email }])) });
   const slack = await bootstrapPlatformSlack({
     env: process.env, db, platformSecret, platformJwtSecret,
     clerkAuth, collaboration, customerVpsProxyDispatcher,
@@ -1394,6 +1398,7 @@ async function startPlatformServerWithCleanup(
     internalCustomMcpApprovalRoutes,
     externalCoreMcp,
     orgMcpRoutes: orgMcp.routes,
+    teamOrgRoutes: teamOrg.routes,
     coreRepoRoutes: coreRepo.routes,
     internalSyncRoutes,
     internalFundedAiRuntimeRoutes,
