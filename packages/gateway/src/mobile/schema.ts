@@ -31,6 +31,12 @@ export interface MobileActionTokensTable {
   outcome: string | null;
   outcome_decision: string | null;
   created_at: Date;
+  /**
+   * `created_at` of the delivery registration the token was minted for, copied
+   * in SQL (it is compared there, never read: a JS Date would drop microseconds).
+   * Null on rows minted before the column existed: those never claim.
+   */
+  registration_created_at: Date | null;
 }
 
 export interface MobileSchemaMigrationsTable {
@@ -109,6 +115,15 @@ export const MOBILE_MIGRATIONS: readonly MobileMigration[] = [
       await sql`ALTER TABLE mobile_action_tokens DROP CONSTRAINT IF EXISTS mobile_action_tokens_session_generation_check`.execute(trx);
       await sql`ALTER TABLE mobile_action_tokens ALTER COLUMN session_generation TYPE TEXT USING session_generation::text`.execute(trx);
       await sql`ALTER TABLE mobile_action_tokens ADD CONSTRAINT mobile_action_tokens_session_generation_text CHECK (char_length(session_generation) BETWEEN 1 AND 64)`.execute(trx);
+    },
+  },
+  {
+    // A token is bound to the delivery registration it was minted for. Tokens already
+    // outstanding stay unbound and never claim: the phone falls back to opening the app.
+    version: 4,
+    name: "action_token_registration",
+    async up(trx) {
+      await sql`ALTER TABLE mobile_action_tokens ADD COLUMN IF NOT EXISTS registration_created_at TIMESTAMPTZ NULL`.execute(trx);
     },
   },
 ];
