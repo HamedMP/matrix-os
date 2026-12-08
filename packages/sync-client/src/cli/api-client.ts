@@ -3,20 +3,30 @@ import { API_TOKEN_SECRET_PATTERN } from "@matrix-os/contracts/public-api";
 import { resolveCliProfile } from "./profiles.js";
 import { requireCliAuthToken } from "./auth-state.js";
 
+type CliApiOptions = { session?: boolean; gateway?: boolean; transport?: "cli" | "mcp" };
+export const computerArg = { type: "string", required: false, description: "Runtime slot from matrix computers ls" } as const;
+
+export class ComputerRequiredError extends MatrixClientError {
+  constructor() {
+    super("invalid_request");
+    this.message = "More than one computer is authorized. Choose one with --computer <slot>.";
+  }
+}
+
 /**
  * How generated API commands authenticate (spec 2773 M1): `MATRIX_TOKEN` (an
  * `mtx_` token, from the environment only, never argv) or the CLI profile's
  * session.
  */
-export async function cliApiClient(args: Record<string, unknown>, options: { session?: boolean } = {}) {
+export async function cliApiClient(args: Record<string, unknown>, options: CliApiOptions = {}) {
   return (await cliApiConnection(args, options)).client;
 }
 
 /** The client plus, for an `mtx_` token, the scopes it holds (null with a session: all of the owner's). */
-export async function cliApiConnection(args: Record<string, unknown>, options: { session?: boolean; transport?: "cli" | "mcp" } = {}) {
+export async function cliApiConnection(args: Record<string, unknown>, options: CliApiOptions = {}) {
   const envToken = process.env.MATRIX_TOKEN?.trim();
   const profile = await resolveCliProfile(args);
-  let auth: ClientAuth;
+  let auth: Extract<ClientAuth, { kind: "bearer" }>;
   let scopes: () => string[] | null = () => null;
   if (envToken !== undefined && !options.session) {
     if (!API_TOKEN_SECRET_PATTERN.test(envToken)) throw new MatrixClientError("unauthorized");
@@ -34,5 +44,23 @@ export async function cliApiConnection(args: Record<string, unknown>, options: {
     headers.set("x-matrix-transport", transport);
     return fetch(input, { ...init, headers, signal: init?.signal ?? AbortSignal.timeout(60_000) });
   };
-  return { client: createMatrixClient({ platformUrl: profile.platformUrl, gatewayUrl: profile.gatewayUrl, auth, fetch: tagged }), scopes };
+  const platformUrl = profile.platformUrl;
+  let gatewayUrl = profile.gatewayUrl;
+  if (options.gateway && envToken !== undefined && !options.session) {
+    const inventory = createMatrixClient({ platformUrl, auth, fetch: tagged });
+    try {
+      if (typeof args.computer === "string") {
+        gatewayUrl = new URL((await inventory.computers.get(args.computer)).gatewayPath, platformUrl).href;
+      } else {
+        const { items, nextCursor } = await inventory.computers.list({ limit: 2 });
+        if (items.length > 1 || nextCursor) throw new ComputerRequiredError();
+        if (!items[0]) throw new MatrixClientError("not_found");
+        gatewayUrl = new URL(items[0].gatewayPath, platformUrl).href;
+      }
+    } finally { inventory.dispose(); }
+  }
+  return {
+    client: createMatrixClient({ platformUrl, gatewayUrl, auth, fetch: tagged }), scopes, gatewayUrl,
+    bearer: async () => typeof auth.token === "string" ? auth.token : auth.token(),
+  };
 }

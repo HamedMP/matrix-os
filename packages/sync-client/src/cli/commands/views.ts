@@ -1,16 +1,17 @@
 import { defineCommand } from "citty";
 import { formatCliSuccess } from "../output.js";
-import { cliApiClient } from "../api-client.js";
+import { cliApiClient, computerArg } from "../api-client.js";
 import { reportApiFailure } from "./api.js";
 
 const profileArgs = {
   profile: { type: "string", required: false },
   dev: { type: "boolean", required: false, default: false },
   gateway: { type: "string", required: false },
+  computer: computerArg,
   json: { type: "boolean", required: false, default: false },
 } as const;
 
-const gatewayClient = (args: Record<string, unknown>) => cliApiClient(args);
+const gatewayClient = (args: Record<string, unknown>) => cliApiClient(args, { gateway: true });
 
 const toggle = (enabled: boolean) => defineCommand({
   meta: { name: enabled ? "enable" : "disable", description: `${enabled ? "Enable" : "Disable"} a view` },
