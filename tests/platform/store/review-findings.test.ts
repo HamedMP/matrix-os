@@ -490,8 +490,8 @@ describe('required automated Store checks', () => {
   });
 
   it.each([
-    ['dense source', 'const data=[' + '0,'.repeat(80_000) + '0];', 'dense_javascript'],
     ['hex and Unicode escapes', 'const label = "' + (String.raw`\x61\u0062`).repeat(40) + '";', 'escaped_javascript'],
+    ['Function with decoded text', 'Function(atob("cmV0dXJuIDE="))();', 'decoded_code'],
     ['evaluation of decoded text', 'eval(decodeURIComponent("%31%2b%32"));', 'decoded_code'],
   ])('fails an explicit obfuscation check for %s', (_name, text, detail) => {
     const bytes = Buffer.from(text);
@@ -499,8 +499,10 @@ describe('required automated Store checks', () => {
     expect(checks.find(row => row.checkId === 'obfuscation')).toEqual({ checkId: 'obfuscation', status: 'failed', detail });
   });
 
-  it('records an obfuscation pass for ordinary bundled JavaScript', () => {
-    const bytes = Buffer.from('const greeting="hello";console.log(greeting);');
+  it('accepts a single-line minified module over 128 KiB', () => {
+    const rows = Array.from({ length: 4_000 }, (_, i) => `{id:${i},name:"item-${i}",active:true}`);
+    const bytes = Buffer.from(`const r=[${rows.join(',')}];export{r as catalog};`);
+    expect(bytes.length).toBeGreaterThan(128 * 1024);
     const checks = runStoreChecks([{ path: 'index.html', bytes: Buffer.from('<p>App</p>') }, { path: 'app.js', bytes }], [], bytes.length);
     expect(checks.find(row => row.checkId === 'obfuscation')).toEqual({ checkId: 'obfuscation', status: 'passed', detail: 'none' });
   });

@@ -242,11 +242,10 @@ export function detectRemoteCode(text: string): boolean {
 }
 
 const APP_CODE = /\.(?:html?|[cm]?[jt]sx?|vue|svelte)$/i;
-const SCRIPT_SOURCE = /\.[cm]?[jt]sx?$/i;
-const DECODED_EVALUATION = /\b(?:eval|new\s+Function)\s*\(\s*(?:await\s+)?(?:(?:atob|decodeURI(?:Component)?|unescape|String\.(?:fromCharCode|fromCodePoint))\s*\(|Buffer\.from\s*\()/;
+const DECODED_EVALUATION = /\b(?:eval|Function)\s*\(\s*(?:await\s+)?(?:(?:atob|decodeURI(?:Component)?|unescape|String\.(?:fromCharCode|fromCodePoint))\s*\(|Buffer\.from\s*\()/;
 const ENCODED_ESCAPE = /\\(?:x[\da-f]{2}|u(?:[\da-f]{4}|\{[\da-f]{1,6}\}))/gi;
 
-/** R-RV-1 static heuristics over the bounded script files shipped in an artifact. */
+/** R-RV-1 looks for encoded code and decoders. Ordinary minification is allowed. */
 export function detectObfuscation({ path, text }: { path: string; text: string }): string | null {
   if (!APP_CODE.test(path)) return null;
   if (DECODED_EVALUATION.test(text)) return "decoded_code";
@@ -256,12 +255,6 @@ export function detectObfuscation({ path, text }: { path: string; text: string }
     escapeCount += 1;
     escapedUnits += escape.length;
     if (escapeCount >= 16 && escapedUnits / text.length > 0.6) return "escaped_javascript";
-  }
-  if (SCRIPT_SOURCE.test(path)) {
-    // At least 128 KiB on one line and less than 2% whitespace.
-    for (const [, line] of text.matchAll(/(?:^|[\r\n])([^\r\n]{131072,})/g)) {
-      if (line && (line.length - line.replace(/\s/g, "").length) / line.length < 0.02) return "dense_javascript";
-    }
   }
   return null;
 }
