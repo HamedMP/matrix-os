@@ -84,7 +84,7 @@ export class MemoryRepository {
 
   private where(owner: MemoryOwner) { return sql`owner_type = ${owner.type} AND owner_id = ${owner.ownerId}`; }
 
-  /** Serializes writes that check the pinned or active caps for one owner (count-then-write is otherwise racy). */
+  /** Serializes one owner's writes that check Pause or the pinned and active caps (check-then-write is otherwise racy). */
   private async lockOwner(tx: Transaction<unknown>, owner: MemoryOwner) {
     await sql`SELECT pg_advisory_xact_lock(hashtext(${`memory:${owner.type}:${owner.ownerId}`}))`.execute(tx);
   }
@@ -295,9 +295,13 @@ export class MemoryRepository {
 
   settings(owner: MemoryOwner): Promise<MemorySettings> { return this.settingsWithin(this.db, owner); }
 
-  /** Pause memory (R14.6). Revision-checked; the first write inserts at revision 1. */
+  /**
+   * Pause memory (R14.6). Revision-checked; the first write inserts at revision 1. Takes the owner lock every learn
+   * holds from its Pause check to its commit, so Pause is acknowledged only once no earlier learn can still commit.
+   */
   async setSettings(owner: MemoryOwner, input: { baseRevision: number; paused: boolean }): Promise<MemorySettings> {
     return this.db.transaction().execute(async (tx) => {
+      await this.lockOwner(tx, owner);
       if (input.baseRevision === 0) {
         const inserted = await sql<{ paused: boolean; revision: string }>`INSERT INTO memory_settings (owner_type, owner_id, paused, revision)
           VALUES (${owner.type}, ${owner.ownerId}, ${input.paused}, 1) ON CONFLICT DO NOTHING RETURNING paused, revision::text AS revision`.execute(tx);

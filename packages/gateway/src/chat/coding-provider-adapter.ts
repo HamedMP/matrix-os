@@ -35,6 +35,7 @@ import { createAssistantTextStreamProjector, sanitizeAssistantText } from "./saf
 import { createAssistantCredentialEmitter } from "./assistant-credential-emitter.js";
 import { CodingChatStateSchema, recoveryState, recoverCodingRun, type CodingChatState } from "./coding-run-recovery.js";
 import { recordCodexRunnerLink } from "./send-timing.js";
+import { withMatrixMcpChatRun } from "./matrix-mcp-launch.js";
 import {
   CanonicalProviderRunEventSchema,
   parseCanonicalProviderRunInput,
@@ -80,6 +81,7 @@ function permissions(
   permissionMode: string,
   providerId: "codex" | "claude" | "opencode" | "pi",
   setupDraft = false,
+  mode?: string,
 ): Pick<CreateAgentThreadRequest, "approvalPolicy" | "sandboxMode"> {
   if (setupDraft) return { approvalPolicy: "never", sandboxMode: "read_only" };
   if (providerId === "pi" || providerId === "opencode") {
@@ -88,6 +90,11 @@ function permissions(
     }
     return { approvalPolicy: "on_request", sandboxMode: "read_only" };
   }
+  if (!["full_access", "auto", "auto_accept_edits", "supervised"].includes(permissionMode)) {
+    throw new Error("Unsupported canonical coding Provider permission mode");
+  }
+  // Plan mode plans first and asks before changing anything: read-only whatever access the chat has saved.
+  if (mode === "review") return { approvalPolicy: "on_request", sandboxMode: "read_only" };
   if (permissionMode === "full_access") return { approvalPolicy: "never", sandboxMode: "full_access" };
   if (permissionMode === "auto" || permissionMode === "auto_accept_edits") {
     return { approvalPolicy: "on_failure", sandboxMode: "workspace_write" };
@@ -542,7 +549,9 @@ export function createCanonicalCodingChatProviderAdapter(options: {
       let releaseSteerRun: (() => void) | undefined;
       const browserAttempt = browsers.open(input);
       const { routine, endRoutineSource } = openRoutineSource(input, inbox);
-      const withSource = <T>(work: () => T) => routine ? routine.withContext(() => browserAttempt.withContext(work)) : browserAttempt.withContext(work);
+      // A Core MCP grant issued while this run launches is bound to this chat (memory switch, sharing).
+      const withSource = <T>(work: () => T) => withMatrixMcpChatRun({ ownerId: input.owner.ownerId, chatId: input.chatId },
+        () => routine ? routine.withContext(() => browserAttempt.withContext(work)) : browserAttempt.withContext(work));
       let sink: { dispose(): void } | undefined;
       try {
         sink = options.threads.registerEventSink((published) => {
@@ -574,7 +583,7 @@ export function createCanonicalCodingChatProviderAdapter(options: {
           mode,
           model: input.selection.model,
           modelOptions: chatModelOptions(input, options.providerId),
-          ...permissions(input.permissionMode, options.providerId, Boolean(input.context?.projectSetupDraft)),
+          ...permissions(input.permissionMode, options.providerId, Boolean(input.context?.projectSetupDraft), mode),
           attachments: attachments(input),
           clientRequestId: requestId,
         }));
@@ -616,7 +625,7 @@ export function createCanonicalCodingChatProviderAdapter(options: {
       }
     },
     async *resume(inputValue) {
-      const { input } = validate(inputValue);
+      const { input, mode } = validate(inputValue);
       const state = CodingChatStateSchema.parse(input.resumeState);
       const targetThreadId = state.conversationId;
       const inbox = new ThreadEventInbox(input.signal);
@@ -626,7 +635,9 @@ export function createCanonicalCodingChatProviderAdapter(options: {
       let restartFresh = false;
       const browserAttempt = browsers.open(input);
       const { routine, endRoutineSource } = openRoutineSource(input, inbox);
-      const withSource = <T>(work: () => T) => routine ? routine.withContext(() => browserAttempt.withContext(work)) : browserAttempt.withContext(work);
+      // A Core MCP grant issued while this run launches is bound to this chat (memory switch, sharing).
+      const withSource = <T>(work: () => T) => withMatrixMcpChatRun({ ownerId: input.owner.ownerId, chatId: input.chatId },
+        () => routine ? routine.withContext(() => browserAttempt.withContext(work)) : browserAttempt.withContext(work));
       let sink: { dispose(): void } | undefined;
       try {
         sink = options.threads.registerEventSink((published) => {
@@ -640,7 +651,7 @@ export function createCanonicalCodingChatProviderAdapter(options: {
           attachments: attachments(input),
           model: input.selection.model,
           modelOptions: chatModelOptions(input, options.providerId),
-          ...permissions(input.permissionMode, options.providerId, Boolean(input.context?.projectSetupDraft)),
+          ...permissions(input.permissionMode, options.providerId, Boolean(input.context?.projectSetupDraft), mode),
           clientRequestId: requestId,
         }));
         admittedTurnId = accepted.turnId;

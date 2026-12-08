@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { registerIntegrationReadTools, INTEGRATION_READ_INSTRUCTIONS } from "./integration-read.js";
 import { registerOwnerDataImportTools } from "./data-imports.js";
+import { registerMemoryTools } from "./memory.js";
 import { registerDocumentTools } from "./documents.js";
 import { registerChatAgentTools } from "./chat-agents.js";
 import { registerCompanyDriveTools } from "./company-drive.js";
@@ -235,5 +236,7 @@ export function createIntegrationsMcpServer(
 
     registerChatAgentTools(server, fetcher);
   }
+  // WS-5 memory tools last, so every existing surface keeps its order (spec 2783 C2).
+  if (!previewDrive) registerMemoryTools(server, fetcher, { remember: customCall || (chat && !discovery) });
   return server;
 }
