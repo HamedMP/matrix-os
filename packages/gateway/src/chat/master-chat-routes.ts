@@ -4,6 +4,7 @@ import { CanonicalChatRecordSchema, EnsureMasterChatRequestSchema, MasterChatLis
 import type { RequestPrincipal } from "../request-principal.js";
 import type { MasterChat, MasterChatRepository } from "./master-chat-repository.js";
 import { Ws5UnavailableError, ws5RouteFailure } from "./ws5-route-errors.js";
+import { ws5GateEnabled } from "./ws5-gates.js";
 
 const LABEL = "chat/master";
 
@@ -15,10 +16,12 @@ function project(master: MasterChat) {
 export function createMasterChatRoutes(options: {
   repository: MasterChatRepository | null;
   getPrincipal(context: Context): RequestPrincipal;
+  env?: Readonly<Record<string, string | undefined>>;
 }): Hono {
   const routes = new Hono();
   const owner = (context: Context) => ({ type: "personal" as const, ownerId: options.getPrincipal(context).userId });
   const repository = () => {
+    if (!ws5GateEnabled("studio_v2_chat", options.env)) throw new Ws5UnavailableError("studio_v2_chat is off");
     if (!options.repository) throw new Ws5UnavailableError("master chat repository missing");
     return options.repository;
   };
