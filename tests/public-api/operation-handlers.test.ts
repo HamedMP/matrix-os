@@ -5,20 +5,21 @@ import { unbindPublicApi } from "../../packages/gateway/src/public-api/define-ro
 import { clearOperationHandlers, registerOperationHandler } from "../../packages/gateway/src/public-api/operation-handlers";
 import { registerPublicApi } from "../../packages/gateway/src/public-api/register";
 import { createAppOsDispatch } from "../../packages/gateway/src/app-os/dispatch";
-import { operationHandlerFor } from "../../packages/gateway/src/public-api/operation-handlers";
+import { createOperationHandlerLookup } from "../../packages/gateway/src/public-api/operation-handlers";
 
 afterEach(() => { clearOperationHandlers(); unbindPublicApi(); });
 
 // Fault: a domain operation is served without validation/projection, or an unregistered one hangs instead of answering.
 describe("domain operation handlers", () => {
   it("answers unavailable until a domain registers its handler, then dispatches validated input", async () => {
-    const dispatch = createAppOsDispatch({ terminal: null, terminalOwnerIds: [], operationHandler: operationHandlerFor });
+    const dispatch = createAppOsDispatch({ terminal: null, terminalOwnerIds: [], operationHandler: createOperationHandlerLookup({ isEnabled: async () => true }) });
     const principal = { userId: "u", source: "jwt" as const };
     const authorization = { ok: true as const, app: { identity: "x", name: "x", declared: [], binding: "b" }, scope: "computers.read" as const, input: { limit: 1 } };
     expect(await dispatch("computers.list", principal, authorization)).toMatchObject({ ok: false, error: { code: "unavailable" } });
     const seen: unknown[] = [];
-    registerOperationHandler("computers.list", async (_principal, input) => {
+    registerOperationHandler("computers.list", async (_principal, input, context) => {
       seen.push(input);
+      expect(await context.isEnabled("studio_v2")).toBe(true);
       return { ok: true, result: { items: [], nextCursor: null, internal: "/secret" } };
     });
     expect(await dispatch("computers.list", principal, authorization)).toEqual({ ok: true, result: { items: [], nextCursor: null } });

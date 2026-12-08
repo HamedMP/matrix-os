@@ -3,7 +3,7 @@ import { bodyLimit } from 'hono/body-limit';
 import {
   APP_OS_OPERATIONS, appOsFailure, type AppOsCallName, type AppOsCallReply, type AppOsErrorCode, type AppOsOperation,
 } from '@matrix-os/contracts/app-os';
-import { isPublicApiOperationName, type PublicApiOperationName } from '@matrix-os/contracts/public-api';
+import { isPublicApiOperationName, type PublicApiOperationName, type StudioV2Flag } from '@matrix-os/contracts/public-api';
 import type { ClerkAuth } from '../clerk-auth.js';
 import type { PlatformDB } from '../db.js';
 import { getActiveUserMachineByHandle, getPlatformUserByHandle } from '../db.js';
@@ -27,7 +27,7 @@ function failure(c: Context, code: Exclude<AppOsErrorCode, 'approval_required'>)
   return c.json(appOsFailure(code), STATUS[code]);
 }
 
-type PlatformCall = (userId: string, input: unknown) => Promise<AppOsCallReply>;
+type PlatformCall = (userId: string, input: unknown, flags: Readonly<Record<StudioV2Flag, boolean>>) => Promise<AppOsCallReply>;
 
 export interface PlatformPublicApiDeps {
   db: PlatformDB;
@@ -94,7 +94,7 @@ export function createPlatformPublicApiRoutes(deps: PlatformPublicApiDeps): Hono
   const platformCall = async (c: Context, name: PublicApiOperationName): Promise<Response> => {
     const domain = platformOperationHandlerFor(name as AppOsCallName);
     const handler: PlatformCall | undefined = handlers[name]
-      ?? (domain ? (userId, input) => domain({ clerkUserId: userId }, input) : undefined);
+      ?? (domain ? (userId, input, flags) => domain({ clerkUserId: userId, flags }, input) : undefined);
     if (!handler) return failure(c, 'unavailable');
     const identity = await identify(c);
     if (identity === 'error') return failure(c, 'unavailable');
@@ -118,7 +118,7 @@ export function createPlatformPublicApiRoutes(deps: PlatformPublicApiDeps): Hono
     const input = operation.input.safeParse(body);
     if (!input.success) return failure(c, 'invalid_request');
     try {
-      const reply = await handler(identity.userId, input.data);
+      const reply = await handler(identity.userId, input.data, flags);
       if (!reply.ok) {
         c.header('Cache-Control', 'no-store');
         return c.json(reply, STATUS[reply.error.code]);
