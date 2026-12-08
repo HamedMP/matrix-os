@@ -137,4 +137,28 @@ export async function migrateMessagingV2(db: PlatformMigrationExecutor): Promise
     UNIQUE (app_id, team_id, event_id, approval_id)
   )`.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_slack_prompts_expiry ON slack_interaction_prompts(expires_at)`.execute(db);
+  // B3 (R-S10): per-channel routes beyond project bindings, and route-3 tool grants. A project binding
+  // stays in slack_channel_bindings; a route row overrides it only to disable the channel.
+  await sql`CREATE TABLE IF NOT EXISTS slack_channel_routes (
+    app_id TEXT NOT NULL,
+    team_id TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    route TEXT NOT NULL CHECK (route IN ('org_agent', 'disabled')),
+    who_can_ask TEXT NOT NULL DEFAULT 'members' CHECK (who_can_ask IN ('members', 'group')),
+    group_id TEXT,
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    updated_by TEXT NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (app_id, team_id, channel_id)
+  )`.execute(db);
+  await sql`CREATE TABLE IF NOT EXISTS slack_channel_grants (
+    app_id TEXT NOT NULL,
+    team_id TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    grant_id TEXT NOT NULL,
+    access TEXT NOT NULL CHECK (access IN ('read', 'write')),
+    granted_by TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (app_id, team_id, channel_id, grant_id)
+  )`.execute(db);
 }

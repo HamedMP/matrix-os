@@ -89,6 +89,14 @@ export function createSlackApi(options: { clientId: string; clientSecret: string
         text: escapeSlackText(z.string().min(1).max(35_000).parse(input.text)), parse: "none", link_names: false,
         ...(input.blocks ? { blocks: JSON.stringify(input.blocks) } : {}) }, input.token, input.signal);
     },
+    async listBotChannels(input) {
+      const result = z.object({ channels: z.array(z.object({ id: SlackChannelIdSchema, name: z.string().max(80), is_private: z.boolean().optional(),
+        is_ext_shared: z.boolean().optional() }).passthrough()).max(200), response_metadata: z.object({ next_cursor: z.string().max(1_024).optional() }).passthrough().optional() })
+        .passthrough().parse(await call("users.conversations", { types: "public_channel,private_channel", exclude_archived: true, limit: 50,
+          ...(input.cursor ? { cursor: z.string().max(512).parse(input.cursor) } : {}) }, input.token, input.signal));
+      return { channels: result.channels.map((channel) => ({ id: channel.id, name: channel.name, isPrivate: channel.is_private === true, isExtShared: channel.is_ext_shared === true })),
+        nextCursor: result.response_metadata?.next_cursor || null };
+    },
     async postEphemeral(input) {
       await call("chat.postEphemeral", { channel: SlackChannelIdSchema.parse(input.channelId), user: SlackUserIdSchema.parse(input.userId),
         text: escapeSlackText(z.string().min(1).max(3_000).parse(input.text)), parse: "none",

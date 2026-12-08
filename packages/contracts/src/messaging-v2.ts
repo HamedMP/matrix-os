@@ -169,3 +169,35 @@ export const SlackBridgeApprovalRequestSchema = z.object({
   clientRequestId: z.string().regex(/^req_[A-Za-z0-9_-]{1,128}$/),
 }).strict();
 export const SlackBridgeApprovalResultSchema = z.object({ decided: z.enum(["applied", "already_decided"]) }).strict();
+
+/** R-S10 (Figma 42.3): one row per channel the bot is in. Only ids are stored; names are cached in memory. */
+export const SlackChannelIdParamSchema = z.object({ teamId: z.string().regex(/^T[A-Z0-9]{2,63}$/), channelId: z.string().regex(/^[CG][A-Z0-9]{2,63}$/) }).strict();
+export const SlackGrantIdSchema = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/);
+export const SlackChannelGrantSchema = z.object({ grantId: SlackGrantIdSchema, access: z.enum(["read", "write"]) }).strict();
+export type SlackChannelGrant = z.infer<typeof SlackChannelGrantSchema>;
+export const SlackChannelRouteRowSchema = z.object({
+  channelId: z.string().regex(/^[CG][A-Z0-9]{2,63}$/),
+  name: z.string().max(80).nullable(),
+  isPrivate: z.boolean(),
+  /** `unbound`: no row yet, so a mention follows route 3's workspace switch. */
+  route: z.enum(["project", "org_agent", "disabled", "unbound"]),
+  whoCanAsk: z.enum(["members", "group"]),
+  grants: z.array(SlackChannelGrantSchema).max(20),
+  revision: z.number().int().min(0),
+}).strict();
+export type SlackChannelRouteRow = z.infer<typeof SlackChannelRouteRowSchema>;
+export const SlackChannelPageSchema = z.object({
+  channels: z.array(SlackChannelRouteRowSchema).max(50),
+  nextCursor: z.string().max(512).nullable(),
+  canEdit: z.boolean(),
+  checkedAt: z.string().datetime(),
+}).strict();
+export const SlackChannelPageQuerySchema = z.object({ cursor: z.string().max(512).regex(/^[A-Za-z0-9=_-]*$/).optional() }).strict();
+export const SlackChannelRouteUpdateSchema = z.object({
+  route: z.enum(["org_agent", "disabled", "unbound"]),
+  /** The group option stays hidden until WS-11 group membership lands. */
+  whoCanAsk: z.literal("members"),
+  baseRevision: z.number().int().min(0),
+}).strict();
+export const SlackChannelGrantUpdateSchema = z.object({ access: z.enum(["read", "write"]) }).strict();
+export const SLACK_CHANNELS_EMPTY = "Matrix isn't in any channel yet. Invite @Matrix to a channel in Slack first.";
