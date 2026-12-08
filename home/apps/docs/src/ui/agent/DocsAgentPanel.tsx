@@ -11,7 +11,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { AgentPanel, AskContextChip, ReviewBar, aiAccessMessage, useAiAccess } from "../../../../_shared/office-ui";
+import { AgentPanel, AskContextChip, ReviewBar, aiAccessMessage, useAiAccess, useOfficeHomeFlag, withHitstop, type OfficeHomeBridge } from "../../../../_shared/office-ui";
 import type { AiAccess, AiAccessBridge } from "../../../../_shared/office-ui";
 import type { AgentResult } from "../../../../_shared/office-ui";
 import { MAX_INSTRUCTION_CHARS, readingQuickActions } from "../../agent/index";
@@ -140,6 +140,7 @@ function logStore(message: string, error: unknown): void {
 
 export function DocsAgentPanel({ session, editor, readOnly = false, generate, assistantRequest = null, onAssistantRequestHandled, assistantSlot }: DocsAgentPanelProps) {
   const { model, access, hint } = useAssistantModel(generate);
+  const hitstop = useOfficeHomeFlag(typeof window === "undefined" ? undefined : (window.MatrixOS as OfficeHomeBridge | undefined)) === true;
   const { store, documentKey } = useAssistantStore(session, assistantSlot, model, editor, readOnly);
   const state = useSyncExternalStore(store.subscribe, store.getState);
   const hasSelection = useSyncExternalStore(editor?.subscribe ?? noSubscription, editor ? () => editor.getSnapshot().selection?.collapsed === false : noSelection) === true;
@@ -162,7 +163,7 @@ export function DocsAgentPanel({ session, editor, readOnly = false, generate, as
   const mode = MODES.find((entry) => entry.id === state.mode) ?? MODES[0]!;
   const unavailable = hint !== null;
   // Cards of another document would jump to unrelated paragraphs there.
-  const results: AgentResult[] = state.cards.filter((card) => card.documentKey === documentKey).map((card) => toResult(card, store, jump, readOnly, state.busy));
+  const results: AgentResult[] = state.cards.filter((card) => card.documentKey === documentKey).map((card) => toResult(card, store, jump, readOnly, state.busy, hitstop));
   const review = state.review;
   const reviewChanges = review !== null ? store.pendingChanges(review.cardId) : [];
 
@@ -244,7 +245,7 @@ function outcomeText(view: CardView): string {
   return parts.join(", ");
 }
 
-function toResult(card: AssistantCard, store: AssistantStore, jump: (target: JumpTarget) => void, readOnly: boolean, busy: boolean): AgentResult {
+function toResult(card: AssistantCard, store: AssistantStore, jump: (target: JumpTarget) => void, readOnly: boolean, busy: boolean, hitstop = false): AgentResult {
   if (card.type === "answer") return { id: card.id, title: card.title, status: "proposed", body: <AnswerBody segments={card.segments} notes={card.notes} onJump={jump} /> };
   const view = store.view(card.id);
   const pending = view.pending;
@@ -263,7 +264,10 @@ function toResult(card: AssistantCard, store: AssistantStore, jump: (target: Jum
         card={card}
         pendingCount={pending}
         onJump={jump}
-        onAcceptAll={() => store.acceptAll(card.id)}
+        onAcceptAll={() => (hitstop
+          // Hitstop (spec 2788 §4): a short settle, then one pulse on the card, with studio_v2_office only.
+          ? withHitstop(() => store.acceptAll(card.id), document.activeElement?.closest(".docs-agent-card"))
+          : store.acceptAll(card.id))}
         onRejectAll={() => store.rejectAll(card.id)}
         onReviewOneByOne={() => jumpTo(store.startReview(card.id), jump)}
         disabled={readOnly || busy}
