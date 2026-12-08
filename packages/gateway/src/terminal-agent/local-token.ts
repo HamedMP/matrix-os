@@ -36,6 +36,8 @@ const LOCAL_ROUTES: Array<{ methods: readonly string[]; path: RegExp }> = [
   { methods: ["GET"], path: /^\/api\/agents\/decisions\/[0-9a-f-]{36}(?:\/await)?$/ },
   // BRD-2: the agent marks a review comment addressed from its own pane.
   { methods: ["POST"], path: /^\/api\/agents\/review-comments\/[0-9a-f-]{36}\/addressed$/ },
+  // ORC-2: an agent hands its work to another from its own pane.
+  { methods: ["POST"], path: /^\/api\/agents\/handoffs$/ },
 ];
 
 export function isLocalTerminalAgentRoute(method: string, path: string): boolean {

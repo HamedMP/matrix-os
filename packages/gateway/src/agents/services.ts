@@ -13,6 +13,7 @@ import type { AgentsAnalytics } from "./analytics.js";
 import { createDecisionsService, type DecisionsService } from "./decisions-service.js";
 import { createBroadcastService, type BroadcastService } from "./broadcast-service.js";
 import { createReviewBatchesService, type ReviewBatchesService } from "./review-batches.js";
+import { createHandoffsService, type HandoffsService } from "./handoffs-service.js";
 import { createProjectTestsService, type ProjectTestsService } from "./project-tests/service.js";
 import { createRaceService, type RaceGit, type RaceService, type RaceWorktrees } from "./race/service.js";
 import { terminalAgentEnvelope } from "../terminal-agent/envelope.js";
@@ -39,6 +40,7 @@ export interface AgentOrchestrationServices {
   decisions: DecisionsService;
   broadcasts: BroadcastService;
   reviewBatches: ReviewBatchesService;
+  handoffs: HandoffsService;
   sessions: SessionsService;
   stream: AgentsStreamHub;
   close(): Promise<void>;
@@ -110,6 +112,7 @@ export async function createAgentOrchestrationServices(options: {
   });
   const broadcasts = createBroadcastService({ db, nodes, ...(options.now ? { now: options.now } : {}) });
   const reviewBatches = createReviewBatchesService({ db, nodes, spawn, ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner) });
+  const handoffs = createHandoffsService({ db, inbox, nodes, spawn, computerId: options.computerId, ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner) });
   const projectTests = createProjectTestsService({ homePath: options.homePath ?? "/nonexistent", ...(options.now ? { now: options.now } : {}) });
   const sessions = createSessionsService({ db, nodes, ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner) });
   const sources: GatewayInboxSource[] = [];
@@ -149,6 +152,7 @@ export async function createAgentOrchestrationServices(options: {
     decisions,
     broadcasts,
     reviewBatches,
+    handoffs,
     sessions,
     stream,
     async close() {

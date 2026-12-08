@@ -17,6 +17,7 @@ import { createAgentsProjectTestsRoutes } from "../agents/routes/project-tests.j
 import { createAgentsDecisionRoutes } from "../agents/routes/decisions.js";
 import { createAgentsBroadcastRoutes } from "../agents/routes/broadcast.js";
 import { createAgentsReviewRoutes } from "../agents/routes/review.js";
+import { createAgentsHandoffRoutes } from "../agents/routes/handoffs.js";
 import { createAgentsRaceRoutes } from "../agents/routes/races.js";
 import { createAgentsSessionRoutes } from "../agents/routes/sessions.js";
 import type { RaceWorktrees } from "../agents/race/service.js";
@@ -162,6 +163,7 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
     options.app.route("/api/agents", createAgentsDecisionRoutes(context));
     options.app.route("/api/agents", createAgentsBroadcastRoutes(context));
     options.app.route("/api/agents", createAgentsReviewRoutes(context));
+    options.app.route("/api/agents", createAgentsHandoffRoutes(context));
     options.app.route("/api/agents", createAgentsRaceRoutes(context));
     options.app.route("/api/agents", createAgentsSessionRoutes(context));
     registerAgentsStreamWebSocket({ app: options.app, upgradeWebSocket: options.upgradeWebSocket, context });
