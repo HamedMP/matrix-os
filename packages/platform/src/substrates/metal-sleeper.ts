@@ -9,7 +9,8 @@ import { getRuntimeAccessDecision } from '../billing.js';
 import { getRuntimeEntitlementDecisionForUser } from '../runtime-entitlement.js';
 import { resolveEffectiveBillingEntitlementForSlot } from '../billing-entitlement-resolver.js';
 import { wakeAfterSuspendAttempt, wakeOnDemandRuntime } from './substrate-wake.js';
-import { loadFreeTierIdleSleepMinutes } from '../free-tier/config.js';
+import { createFreeTierIdleSleepMinutesResolver } from '../free-tier/config.js';
+import type { ServerFeatureFlags } from '../feature-flags/server-flags.js';
 import type { OnDemandRuntimeSubstrate, RuntimeRef } from './types.js';
 import type { LifecycleRead } from './metal-lifecycle-reader.js';
 
@@ -94,8 +95,9 @@ export interface MetalSleeperDeps {
   log?: Log;
   /** Monotonic milliseconds for the sleep pass budget and for the current time within a pass. */
   elapsedMs?: () => number;
-  /** Billing catalogs for the effective-plan check (defaults to process.env). */
+  /** Billing catalogs and lifecycle capability (defaults to process.env). */
   env?: NodeJS.ProcessEnv;
+  flags?: ServerFeatureFlags;
   /** Overrides SUSPEND_WAIT_MS (tests). */
   suspendWaitMs?: number;
   /**
@@ -111,8 +113,8 @@ export interface MetalSleeperDeps {
   onSlept?: (machine: UserMachineRecord, reason: 'idle' | 'idle_guard' | 'host_asleep') => void;
   /**
    * Idle time before a free runtime sleeps (spec 2792 LC-4). Defaults to
-   * `MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES` from `env`; an invalid value throws
-   * here, at startup. The busy guard is never shorter than this.
+   * the effective platform lifecycle policy; an invalid setting throws here,
+   * at startup. The busy guard is never shorter than this.
    */
   idleSleepAfterMs?: number;
 }
@@ -166,8 +168,9 @@ type Verdict =
 export function createMetalSleeper(deps: MetalSleeperDeps): MetalSleeper {
   const { db, substrate } = deps;
   const log = deps.log ?? defaultLog;
-  const idleSleepAfterMs = deps.idleSleepAfterMs ?? loadFreeTierIdleSleepMinutes(deps.env ?? process.env) * 60_000;
-  const idleGuardAfterMs = Math.max(IDLE_GUARD_AFTER_MS, idleSleepAfterMs);
+  const resolveIdleMinutes = deps.idleSleepAfterMs === undefined
+    ? createFreeTierIdleSleepMinutesResolver({ env: deps.env ?? process.env, flags: deps.flags })
+    : undefined;
   const elapsedMs = deps.elapsedMs ?? (() => performance.now());
   // Insertion-ordered LRU of runtimes whose lifecycle is unavailable or incomplete, capped.
   const unavailableSince = new Map<string, { since: number; warnedAt: number | null }>();
@@ -201,7 +204,7 @@ export function createMetalSleeper(deps: MetalSleeperDeps): MetalSleeper {
     log('lifecycle_unavailable_alert', { machineId, code, hours: Math.floor(elapsed / HOUR_MS) });
   }
 
-  function decide(machine: UserMachineRecord, status: RuntimeLifecycleStatus, now: number): Verdict {
+  function decide(machine: UserMachineRecord, status: RuntimeLifecycleStatus, now: number, idleGuardAfterMs: number): Verdict {
     if (status.busyReasons.includes('unknown')) return { sleep: false, alert: 'busy_unknown' };
     if (!status.scheduleComplete) return { sleep: false, alert: 'schedule_incomplete' };
     let guard = false;
@@ -327,7 +330,7 @@ export function createMetalSleeper(deps: MetalSleeperDeps): MetalSleeper {
     }
   }
 
-  async function sleepOne(machine: UserMachineRecord, tickNow: Date, clock: () => Date, signal: AbortSignal): Promise<void> {
+  async function sleepOne(machine: UserMachineRecord, tickNow: Date, clock: () => Date, signal: AbortSignal, idleSleepAfterMs: number): Promise<void> {
     // Bookkeeping (alerts, the guard stamp) uses the tick time; decisions use the current time.
     const tickMs = tickNow.getTime();
     const env = deps.env ?? process.env;
@@ -382,7 +385,8 @@ export function createMetalSleeper(deps: MetalSleeperDeps): MetalSleeper {
       noteUnavailable(machine.machineId, read.code, tickMs);
       return;
     }
-    const verdict = decide(machine, read.status, nowMs);
+    const idleGuardAfterMs = Math.max(IDLE_GUARD_AFTER_MS, idleSleepAfterMs);
+    const verdict = decide(machine, read.status, nowMs, idleGuardAfterMs);
     if (verdict.alert) noteUnavailable(machine.machineId, verdict.alert, tickMs);
     else noteHealthy(machine.machineId);
     if (!verdict.sleep) return;
@@ -545,6 +549,8 @@ export function createMetalSleeper(deps: MetalSleeperDeps): MetalSleeper {
   }
 
   async function sleepIdle(now: Date, clock: () => Date, startedAt: number, signal: AbortSignal): Promise<void> {
+    const idleSleepAfterMs = resolveIdleMinutes ? (await resolveIdleMinutes()) * 60_000 : deps.idleSleepAfterMs!;
+    if (signal.aborted) return;
     const nowMs = now.getTime();
     // A running metal runtime with no awake stamp (provisioned or recovered before the sleeper ran) starts its clock now.
     await db.executor.updateTable('user_machines').set({ awake_since: now })
@@ -599,7 +605,7 @@ export function createMetalSleeper(deps: MetalSleeperDeps): MetalSleeper {
           log('sleep_skipped_flag', { machineId: machine.machineId });
           continue;
         }
-        await sleepOne(machine, now, clock, signal);
+        await sleepOne(machine, now, clock, signal, idleSleepAfterMs);
       } catch (error: unknown) {
         if (signal.aborted) return;
         log('sleep_machine_failed', { machineId: machine.machineId, code: errorCode(error) });
