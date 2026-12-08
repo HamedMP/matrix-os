@@ -13,6 +13,8 @@ import { writeUtf8FileAtomic } from "../shell/atomic-write.js";
 
 export const MAX_USER_THEMES = 200;
 export const MAX_THEME_FILE_BYTES = 16 * 1024;
+const STAGING_PREFIX = ".";
+const STALE_STAGING_MS = 60_000;
 const MAX_DIRECTORY_SCAN = 1_000;
 const THEME_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
@@ -98,24 +100,50 @@ export class TerminalThemeFiles {
       const created = TerminalThemeSchema.parse({ ...theme, name, id });
       await mkdir(this.directory, { recursive: true, mode: 0o700 });
       const target = this.path(id);
-      const staging = join(this.directory, `.${randomBytes(8).toString("hex")}.tmp`);
-      const handle = await open(staging, "wx", 0o600);
+      await this.sweepStaleStaging();
+      const staging = join(this.directory, `${STAGING_PREFIX}${randomBytes(8).toString("hex")}.tmp`);
       try {
-        await handle.writeFile(`${JSON.stringify(created, null, 2)}\n`, "utf8");
-        await handle.sync();
-      } finally {
-        await handle.close();
-      }
-      try {
+        const handle = await open(staging, "wx", 0o600);
+        try {
+          await handle.writeFile(`${JSON.stringify(created, null, 2)}\n`, "utf8");
+          await handle.sync();
+        } finally {
+          await handle.close();
+        }
         // link() is exclusive (EEXIST) and atomic: the theme appears whole or not at all.
         await link(staging, target);
       } finally {
+        // Every exit (write, sync, close or link failure) removes the staging file.
         await unlink(staging).catch((error: NodeJS.ErrnoException) => {
           if (error.code !== "ENOENT") console.warn("[terminal-themes] staging cleanup failed:", error.code);
         });
       }
       return created;
     });
+  }
+
+  /** Removes staging files a crash left behind (older than a minute). Regular files only; symlinks are skipped. */
+  private async sweepStaleStaging(): Promise<void> {
+    let names: string[];
+    try {
+      names = await readdir(this.directory);
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw error;
+    }
+    const cutoff = Date.now() - STALE_STAGING_MS;
+    for (const name of names.slice(0, MAX_DIRECTORY_SCAN)) {
+      if (!name.startsWith(STAGING_PREFIX) || !name.endsWith(".tmp")) continue;
+      const path = join(this.directory, name);
+      try {
+        const info = await lstat(path);
+        if (!info.isFile() || info.isSymbolicLink() || info.mtimeMs > cutoff) continue;
+        await unlink(path);
+      } catch (error: unknown) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== "ENOENT") console.warn("[terminal-themes] stale staging cleanup failed:", code ?? "unknown");
+      }
+    }
   }
 
   async update(id: string, input: TerminalThemeInput): Promise<TerminalTheme> {

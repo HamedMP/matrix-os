@@ -35,6 +35,7 @@ import { TerminalThemeFiles } from "../terminal-appearance/theme-files.js";
 import { createTerminalThemeRoutes } from "../terminal-appearance/theme-routes.js";
 import { BUILTIN_TERMINAL_THEME_IDS } from "@matrix-os/terminal-themes";
 import type { Kysely } from "kysely";
+import type { ServerMessage } from "./types.js";
 
 export interface ShellTerminalRouteOptions {
   app: Hono;
@@ -52,6 +53,8 @@ export interface ShellTerminalRouteOptions {
   herdrSessions?: HerdrAdapter | null;
   /** The owner database (spec 2772 B1): the terminal appearance document lives there. */
   ownerKysely?: Kysely<unknown> | null;
+  /** Sends a generic event to the owner's connected clients (main `/ws`). */
+  notifyOwner(ownerId: string, message: ServerMessage): void;
 }
 
 export function registerShellTerminalRoutes(options: ShellTerminalRouteOptions) {
@@ -199,6 +202,7 @@ export function registerShellTerminalRoutes(options: ShellTerminalRouteOptions) 
     legacy: legacyTerminalAppearance(homePath, () => shellPreferencesStore.loadGlobal()),
     getPrincipal: (c) => requireRequestPrincipal(c),
     terminalOwnerIds: terminalRuntimeOwnerIds,
+    notifyOwner: (ownerId, event) => options.notifyOwner(ownerId, event),
   }));
   app.route("/api/terminal/themes", createTerminalThemeRoutes({
     files: new TerminalThemeFiles({ homePath, reservedIds: BUILTIN_TERMINAL_THEME_IDS }),
@@ -239,6 +243,7 @@ export function registerShellTerminalRoutes(options: ShellTerminalRouteOptions) 
     verbs: terminalAgentVerbs,
     waiter: terminalWaiter,
     registry: createTerminalAgentRegistry({ homePath }),
+    projectAdmission: terminalWorkspaceProjectAdmission,
     getPrincipal: (c) => requireRequestPrincipal(c),
     terminalOwnerIds: terminalRuntimeOwnerIds,
   }));

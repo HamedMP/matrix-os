@@ -2,6 +2,9 @@ import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import { createTerminalSpawnRoutes, type TerminalSpawnDeps } from "../../packages/gateway/src/terminal/spawn-routes.js";
 import { WaitGraph } from "../../packages/gateway/src/terminal/wait-graph.js";
+import { ProjectFenceError } from "../../packages/gateway/src/collaboration/project-fence.js";
+
+const key = (n: number) => `${ref(n).workspaceId}:${ref(n).tabId}`;
 
 const ref = (n: number) => ({ workspaceId: `tws_${"0".repeat(32)}`, tabId: `tt_${String(n).padStart(32, "0")}` });
 const record = (n: number, labels: Record<string, string>, parent?: number) => ({
@@ -21,10 +24,15 @@ function setup(overrides: Partial<TerminalSpawnDeps> = {}, userId = "owner") {
       list: vi.fn(async () => [record(1, { name: "lead" }), record(2, { role: "worker", team: "a" }, 1), record(3, { role: "worker", team: "a" }, 1)] as never),
       children: vi.fn(async (parent) => (parent.tabId === ref(1).tabId ? [record(2, {}, 1), record(3, {}, 1)] : []) as never),
     },
+    projectAdmission: {
+      withProject: vi.fn(async (_owner, _project, _kind, operation) => operation()),
+      withWorkspace: vi.fn(async (_owner, _workspace, _kind, operation) => operation()),
+    },
     getPrincipal: () => ({ userId, source: "jwt" }),
     terminalOwnerIds: ["owner"],
     enabled: () => true,
     graph,
+    sleep: async () => undefined,
     ...overrides,
   };
   const app = new Hono().route("/api/terminal", createTerminalSpawnRoutes(deps));
@@ -85,7 +93,7 @@ describe("terminal spawn primitives", () => {
     const res = await post("send", { text: "rebase on main", to: { labels: { role: "worker", team: "a" } }, sender: ref(1) });
     expect(res.status).toBe(200);
     expect(deps.verbs.send).toHaveBeenCalledTimes(2);
-    expect(deps.verbs.send).toHaveBeenCalledWith(ref(2), { text: expect.stringMatching(/^<matrix from="tt_0+1 lead">rebase on main<\/matrix>$/) });
+    expect(deps.verbs.send).toHaveBeenCalledWith(ref(2), expect.objectContaining({ text: expect.stringMatching(/^<matrix from="tt_0+1 lead">rebase on main<\/matrix>$/) }));
     expect((await post("send", { text: "x", to: { labels: { role: "nobody" } } })).status).toBe(404);
   });
 
@@ -95,6 +103,161 @@ describe("terminal spawn primitives", () => {
     const res = await post("send", { text: "x", to: { labels: { role: "worker" } } });
     expect(res.status).toBe(207);
     expect(await res.json()).toMatchObject({ error: "partial", sent: [ref(2)] });
+  });
+
+  // Fault detected (review of #4093): /spawn and /send skipped the project fences the
+  // agent routes apply, so a shared or recovering project still ran and received commands.
+  it("spawn runs inside project admission and send inside workspace admission; a refused project runs nothing", async () => {
+    const { deps, post } = setup();
+    expect((await post("spawn", { name: "w", projectId: "proj-a" })).status).toBe(201);
+    expect(deps.projectAdmission.withProject).toHaveBeenCalledWith("owner", "proj-a", "run", expect.any(Function));
+    expect((await post("send", { text: "hi", to: { ref: ref(2) } })).status).toBe(200);
+    expect(deps.projectAdmission.withWorkspace).toHaveBeenCalledWith("owner", ref(2).workspaceId, "run", expect.any(Function));
+
+    const refused = setup({ projectAdmission: {
+      withProject: vi.fn(async () => { throw new ProjectFenceError("scope_required"); }),
+      withWorkspace: vi.fn(async () => { throw new ProjectFenceError("fenced"); }),
+    } });
+    const spawn = await refused.post("spawn", { name: "w", projectId: "proj-shared" });
+    expect(spawn.status).toBe(403);
+    expect(await spawn.json()).toEqual({ error: "forbidden" });
+    expect(refused.deps.agents.run).not.toHaveBeenCalled();
+    const send = await refused.post("send", { text: "hi", to: { ref: ref(2) } });
+    expect(send.status).toBe(503);
+    expect(await send.json()).toEqual({ error: "runtime_unavailable" });
+    expect(refused.deps.verbs.send).not.toHaveBeenCalled();
+  });
+
+  // Fault detected (review of #4093): the route dropped firstMessage, so a task that
+  // never arrived looked delivered.
+  it("spawn reports whether the task arrived, still 201 once the terminal exists", async () => {
+    const { post } = setup({ agents: {
+      run: vi.fn(async () => ({ ref: ref(9), tab: { id: ref(9).tabId } as never, firstMessage: { sent: false, reason: "blocked" as const } })),
+      waitChildren: vi.fn(),
+    } });
+    const res = await post("spawn", { name: "w", task: "review" });
+    expect(res.status).toBe(201);
+    expect(await res.json()).toMatchObject({ ref: ref(9), firstMessage: { sent: false, reason: "blocked" } });
+  });
+
+  // Fault detected (review of #4093): /wait ignored `until`, so an idle agent ended a
+  // wait for its exit.
+  it("a target wait returns only on a requested event", async () => {
+    const results = [{ reason: "stopped", status: "idle" }, { reason: "stopped", status: "done" }, { reason: "exited", exitCode: 0 }];
+    const wait = vi.fn(async () => results.shift() as never);
+    const { post } = setup({ waiter: { wait } });
+    const res = await post("wait", { waiter: ref(1), targets: [ref(2)], until: ["exit"], timeoutMs: 60_000 });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ kind: "target", target: ref(2), result: { reason: "exited", exitCode: 0 } });
+    expect(wait).toHaveBeenCalledTimes(3);
+
+    const blocked = setup({ waiter: { wait: vi.fn(async () => ({ reason: "stopped", status: "blocked" }) as never) } });
+    expect(await (await blocked.post("wait", { waiter: ref(1), targets: [ref(2)], until: ["needs-you"], timeoutMs: 1_000 })).json())
+      .toMatchObject({ result: { reason: "stopped", status: "blocked" } });
+  });
+
+  it("an unrequested exit drops that target; the others keep the wait open", async () => {
+    const wait = vi.fn(async (target: { tabId: string }) => (target.tabId === ref(2).tabId
+      ? { reason: "exited", exitCode: 1 }
+      : { reason: "stopped", status: "done" }) as never);
+    const { post } = setup({ waiter: { wait } });
+    expect(await (await post("wait", { waiter: ref(1), targets: [ref(2), ref(3)], until: ["done"], timeoutMs: 1_000 })).json())
+      .toEqual({ kind: "target", target: ref(3), result: { reason: "stopped", status: "done" } });
+  });
+
+  it("a children wait skips child changes the caller did not ask for and starts a new baseline", async () => {
+    const results = [
+      { reason: "changed" as const, child: ref(2), status: "idle" as const },
+      { reason: "changed" as const, child: ref(2), reported: true },
+      { reason: "changed" as const, child: ref(2), exited: true },
+    ];
+    const waitChildren = vi.fn(async () => results.shift()!);
+    const { post } = setup({ agents: { run: vi.fn(), waitChildren } });
+    const res = await post("wait", { waiter: ref(1), children: true, until: ["exit"], timeoutMs: 1_000 });
+    expect(await res.json()).toEqual({ kind: "children", result: { reason: "changed", child: ref(2), exited: true } });
+    expect(waitChildren).toHaveBeenCalledTimes(3);
+    expect(waitChildren.mock.calls.every(([, input]) => !("cursor" in (input as object)))).toBe(true);
+  });
+
+  it("a children wait checks in with its cursor so no change between check-ins is lost", async () => {
+    let clock = 0;
+    const waitChildren = vi.fn(async (_parent, input: { timeoutMs: number; cursor?: string }) => {
+      clock += input.timeoutMs;
+      return input.cursor === "wc_1" ? { reason: "changed" as const, child: ref(2), exited: true } : { reason: "timeout" as const, cursor: "wc_1" };
+    });
+    const { post } = setup({ agents: { run: vi.fn(), waitChildren }, now: () => clock });
+    const res = await post("wait", { waiter: ref(1), children: true, until: ["exit"], timeoutMs: 60_000 });
+    expect((await res.json()).result).toEqual({ reason: "changed", child: ref(2), exited: true });
+    expect(waitChildren.mock.calls.map(([, input]) => (input as { cursor?: string }).cursor)).toEqual([undefined, "wc_1"]);
+    expect(Math.max(...waitChildren.mock.calls.map(([, input]) => (input as { timeoutMs: number }).timeoutMs))).toBeLessThanOrEqual(5_000);
+  });
+
+  // Fault detected (review of #4093): the waiter refuses check-ins over 90 s, so every
+  // wait longer than that failed with 503 at once.
+  it("a ten-minute target wait checks in every 90 s or less until its deadline", async () => {
+    let clock = 0;
+    const wait = vi.fn(async (_target, input: { timeoutMs?: number }) => {
+      clock += input.timeoutMs ?? 0;
+      return { reason: "timeout", status: "working" } as never;
+    });
+    const { post, graph } = setup({ waiter: { wait }, now: () => clock });
+    const res = await post("wait", { waiter: ref(1), targets: [ref(2)], timeoutMs: 600_000 });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ kind: "target", target: ref(2), result: { reason: "timeout", status: "working" } });
+    const asked = wait.mock.calls.map(([, input]) => input.timeoutMs ?? 0);
+    expect(Math.max(...asked)).toBeLessThanOrEqual(90_000);
+    expect(asked.reduce((sum, ms) => sum + ms, 0)).toBe(600_000);
+    expect(graph.size.waits).toBe(0);
+  });
+
+  it("a long wait ends at once when the waiter shuts down", async () => {
+    const wait = vi.fn(async () => ({ reason: "shutdown" }) as never);
+    const { post } = setup({ waiter: { wait } });
+    expect(await (await post("wait", { waiter: ref(1), targets: [ref(2)], timeoutMs: 3_600_000 })).json())
+      .toEqual({ kind: "target", target: ref(2), result: { reason: "shutdown" } });
+    expect(wait).toHaveBeenCalledTimes(1);
+  });
+
+  // Fault detected (review of #4093): a children wait kept its first edges while it
+  // watched a child added later, so that child could wait on its parent with no wait_cycle.
+  it("a child added during a children wait that waits on the parent ends the parent's wait with wait_cycle", async () => {
+    let graphRef: WaitGraph | undefined;
+    const children = [[ref(2), ref(3)], [ref(2), ref(3)], [ref(2), ref(3), ref(4)]];
+    const registry = { list: vi.fn(async () => []), children: vi.fn(async () => (children.shift() ?? []).map((r) => ({ ref: r }) as never)) };
+    const waitChildren = vi.fn(async () => {
+      // Child 4 appears and, before the next check-in, waits on its parent.
+      if (waitChildren.mock.calls.length === 1) graphRef!.begin(key(4), [key(1)]);
+      return { reason: "timeout" as const, cursor: "wc_1" };
+    });
+    const { post, graph } = setup({ agents: { run: vi.fn(), waitChildren }, registry });
+    graphRef = graph;
+    const res = await post("wait", { waiter: ref(1), children: true, timeoutMs: 60_000 });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "wait_cycle", cycle: [ref(1), ref(4), ref(1)] });
+    expect(graph.size.waits).toBe(1);
+  });
+
+  // Fault detected (review of #4093): the route took 64 KiB but a terminal send takes
+  // 8 KiB with the envelope, so an accepted message failed with 503.
+  it("send refuses text over the terminal limit, envelope included, before typing anything", async () => {
+    const { deps, post } = setup();
+    expect((await post("send", { text: "x".repeat(9_000), to: { ref: ref(2) } })).status).toBe(400);
+    const res = await post("send", { text: "x".repeat(8_150), to: { ref: ref(2) }, sender: ref(1) });
+    expect(res.status).toBe(413);
+    expect(await res.json()).toEqual({ error: "invalid_request", reason: "text_too_long" });
+    expect(deps.verbs.send).not.toHaveBeenCalled();
+    expect((await post("send", { text: "x".repeat(8_000), to: { ref: ref(2) }, sender: ref(1) })).status).toBe(200);
+  });
+
+  // Fault detected (review of #4093): the contract accepted labels the registry refuses
+  // after the terminal started, so the spawn failed and the terminal was killed.
+  it("labels the registry would refuse are refused before anything starts", async () => {
+    const { deps, post } = setup();
+    for (const labels of [{ "1team": "a" }, { [`k${"a".repeat(63)}`]: "v" }, { team: "a\u0007b" }]) {
+      expect((await post("spawn", { name: "x", labels })).status).toBe(400);
+    }
+    expect(deps.agents.run).not.toHaveBeenCalled();
+    expect((await post("spawn", { name: "x", labels: { [`k${"a".repeat(62)}`]: "v".repeat(128) } })).status).toBe(201);
   });
 
   it("collaborators are refused; the flag off answers 503", async () => {

@@ -20,21 +20,27 @@ describe.skipIf(skip)("idle herdr terminals", () => {
       mode: { managed: true, expectedVersion: PINNED_HC_VERSION, startUnit: async () => undefined },
     });
     cleanups.push(async () => adapter.close());
-    let bytes = 0;
-    for (let i = 0; i < 5; i += 1) {
+    // Per attachment, so one working stream cannot hide four broken or closed ones.
+    const bytes = [0, 0, 0, 0, 0];
+    const exits: number[] = [];
+    for (let i = 0; i < bytes.length; i += 1) {
       const tab = await adapter.createTab(SESSION, { internalName: `matrix-tab-${String(i).repeat(32)}`, cwd: "", command: ["sh", "-c", "echo ready; exec cat"] });
       const attachment = await adapter.openAttachment(SESSION, {
-        paneId: tab.paneId, size: { cols: 80, rows: 24 }, onData: (data) => { bytes += data.byteLength; }, onExit: () => undefined,
+        paneId: tab.paneId, size: { cols: 80, rows: 24 },
+        onData: (data) => { bytes[i] += data.byteLength; },
+        onExit: () => { exits.push(i); },
       });
       cleanups.push(() => attachment.close());
     }
     // First paint: every terminal has drawn something.
     const deadline = Date.now() + 10_000;
-    while (bytes === 0 && Date.now() < deadline) await new Promise((done) => setTimeout(done, 100));
+    while (bytes.some((count) => count === 0) && Date.now() < deadline) await new Promise((done) => setTimeout(done, 100));
     await new Promise((done) => setTimeout(done, 1_000));
-    expect(bytes).toBeGreaterThan(0);
-    const before = bytes;
+    expect(bytes.map((count) => count > 0)).toEqual([true, true, true, true, true]);
+    const before = [...bytes];
     await new Promise((done) => setTimeout(done, IDLE_WINDOW_MS));
-    expect(bytes - before).toBe(0);
+    expect(bytes.map((count, i) => count - before[i]!)).toEqual([0, 0, 0, 0, 0]);
+    // Silence from a stream that ended is not idleness.
+    expect(exits).toEqual([]);
   }, IDLE_WINDOW_MS + 40_000);
 });

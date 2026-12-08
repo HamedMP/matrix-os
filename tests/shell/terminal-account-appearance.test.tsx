@@ -33,6 +33,44 @@ describe("account terminal appearance in the Web Terminal", () => {
     expect(screen.queryByText("legacy picker")).toBeNull();
   });
 
+  it("closing one Terminal window keeps the account look in the others; closing the last clears it", async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => (init?.method === "PATCH"
+      ? doc({ ...DEFAULT_TERMINAL_APPEARANCE, darkThemeId: "forest" }, 2)
+      : doc()));
+    vi.stubGlobal("fetch", fetchMock);
+    const first = render(<TerminalAccountAppearanceSync />);
+    const second = render(<><TerminalAccountAppearanceSync /><TerminalThemeFooterControl fallback={<span>legacy picker</span>} /></>);
+    await waitFor(() => expect(useTerminalSettings.getState().account?.themeId).toBe("matrix-night"));
+    // One owner loads the shared look.
+    expect(fetchMock.mock.calls.filter(([url, init]) => url.endsWith("/api/terminal/appearance") && (!init?.method || init.method === "GET"))).toHaveLength(1);
+    first.unmount();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Terminal theme" })).toBeTruthy());
+    expect(useTerminalSettings.getState().account?.themeId).toBe("matrix-night");
+    // The surviving window still changes the look.
+    fireEvent.click(screen.getByRole("button", { name: "Terminal theme" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Forest, dark" }));
+    await waitFor(() => expect(useTerminalSettings.getState().account?.themeId).toBe("forest"));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("http://gateway.test/api/terminal/appearance", expect.objectContaining({ method: "PATCH" })));
+    second.unmount();
+    expect(useTerminalSettings.getState().account).toBeNull();
+  });
+
+  it("the theme panel opens outside the narrow, clipped sessions sidebar", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => doc()));
+    render(
+      <>
+        <TerminalAccountAppearanceSync />
+        <aside data-testid="sidebar" style={{ width: 280, overflow: "hidden" }}>
+          <TerminalThemeFooterControl fallback={<span>legacy picker</span>} />
+        </aside>
+      </>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Terminal theme" }));
+    const panel = await screen.findByRole("dialog", { name: "Terminal theme" });
+    expect(screen.getByTestId("sidebar").contains(panel)).toBe(false);
+    expect(panel.style.zIndex).toBe("11000");
+  });
+
   it("flag off (503): the legacy picker stays and local settings are untouched", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "unavailable" }), { status: 503 })));
     const before = useTerminalSettings.getState().fontFamily;

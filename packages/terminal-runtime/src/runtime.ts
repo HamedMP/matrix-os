@@ -82,7 +82,8 @@ export interface ZellijRuntimeAdapter {
   findTabByInternalName?(
     sessionName: string,
     internalName: string,
-    options?: ZellijOperationOptions,
+    /** `includeEnded`: also find a tab whose program already exited (deletion only; restore wants live tabs). */
+    options?: ZellijOperationOptions & { includeEnded?: boolean },
   ): Promise<{ tabId: number; paneId: string } | undefined>;
   findTabsByInternalName?(
     sessionName: string,
@@ -633,9 +634,11 @@ export class TerminalRuntime {
         let zellijTabId = terminalAlreadyExited ? null : tab.zellijTabId;
         if (removeCanonicalRecord && terminalAlreadyExited) {
           if (!this.zellij.findTabByInternalName) throw new TerminalRuntimeError("unavailable");
+          // Deleting removes the ended terminal and its retained output too.
           zellijTabId = (await this.zellij.findTabByInternalName(
             workspace.zellijSessionName,
             tab.zellijTabName,
+            { includeEnded: true },
           ))?.tabId ?? null;
         }
         if (zellijTabId === null && tab.status === "starting") {
