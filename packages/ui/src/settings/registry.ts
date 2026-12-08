@@ -50,7 +50,7 @@ export interface SettingsRegistry {
   clear(): void;
 }
 
-function createSettingsRegistry(): SettingsRegistry {
+export function createSettingsRegistry(): SettingsRegistry {
   const entries = new Map<string, SettingsPage>();
   const listeners = new Set<() => void>();
   let snapshot: readonly SettingsPage[] = [];
@@ -90,10 +90,13 @@ export const registerSettingsPage = (page: SettingsPage): (() => void) => settin
 
 const GROUP_RANK = new Map<string, number>(SETTINGS_GROUPS.map((group, index) => [group.id, index]));
 
-/** Registered pages whose flag is on, in group order, then `order`, then label. */
+/**
+ * Registered pages whose flag is on, in group order, then `order`, then label.
+ * Fail closed: without a reader every flagged page is hidden.
+ */
 export function visibleSettingsPages(
   pages: readonly SettingsPage[],
-  flagOn: (flag: string) => boolean = () => true,
+  flagOn: (flag: string) => boolean = () => false,
 ): SettingsPage[] {
   return pages
     .filter((page) => !page.flag || flagOn(page.flag))
