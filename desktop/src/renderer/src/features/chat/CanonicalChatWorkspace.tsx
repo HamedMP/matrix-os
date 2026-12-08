@@ -1,4 +1,4 @@
-import { useDesktopChatBranching, useDesktopChatMemorySwitch } from "./use-desktop-chat-branching";
+import { DesktopForkProvenance, useDesktopChatBranching, useDesktopChatMemorySwitch } from "./use-desktop-chat-branching";
 import { useDesktopNotificationView } from "../../lib/notification-view";
 import { PROJECT_SETUP_COMPOSER_CLASS, projectSetupDetailPresentation, projectSetupControlsMessageId } from "@matrix-os/ui";
 import { useDesktopProjectSetup } from "../project/use-desktop-project-setup";
@@ -1101,7 +1101,7 @@ function CanonicalChatWorkspaceContent({
             setSubmissionError("Wait for the active run before retrying this message.");
             return;
           }
-          void (editingQueuedTurn || activeRun ? submitQueueAction(submission) : submit(submission, verification));
+          return editingQueuedTurn || activeRun ? submitQueueAction(submission) : submit(submission, verification);
         }}
         onAbort={activeRun ? () => void controller.cancelActiveRun() : undefined}
         busy={Boolean(activeRun) || uploadingAttachments} planApprovable={!activeRun && controller.detail?.messages.at(-1)?.role === "assistant"} memorySwitch={memorySwitch} btw={branchingActions.side ? { onBtw: branchingActions.side.onBtw, sheet: branchingActions.side.sheet((text) => setDraft(text)), reply: branchingActions.side.reply } : null}
@@ -1321,6 +1321,7 @@ function CanonicalChatWorkspaceContent({
               onModelChanged={() => setBotEventRevision(value => value + 1)} onSetup={openChatProviderSettings} onRefreshCatalog={liveCatalog.refresh} catalog={providerCatalog} catalogLoading={providerCatalogLoading} refreshKey={botEventRevision}>
             <ChatContextMenu chatId={controller.detail.record.chat.id}>
             <div className="contents">
+            <DesktopForkProvenance api={api} chatId={controller.detail.record.chat.id} onOpenChat={selectChat} />
             <SourceChatRoutines client={client.agents} chat={controller.detail.record.chat}
               projectSetup={projectSetup.draft ? { note: projectSetup.note, controls: projectSetup.renderControls, messageId: setupMessageId, compactReply: projectSetup.active && Boolean(projectSetup.draft.interview) } : undefined}
               ordinary={!directBotId && !botIdentityUnknown && !explicitSharedRoute && controller.detail.record.chat.id === routedComposerChatId}

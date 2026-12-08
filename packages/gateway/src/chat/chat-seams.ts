@@ -83,7 +83,7 @@ export function createChatSeams(options: {
   const toolCalls = async (runId: string): Promise<number> => {
     const row = await sql<{ count: string }>`SELECT count(*)::text AS count FROM chat_messages m,
       LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(m.parts) = 'array' THEN m.parts ELSE '[]'::jsonb END) part
-      WHERE m.run_id = ${runId} AND part->>'type' = 'tool_call'`.execute(options.db);
+      WHERE m.run_id = ${runId} AND part->>'type' = 'tool_request'`.execute(options.db);
     return Number(row.rows[0]?.count ?? 0);
   };
 

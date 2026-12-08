@@ -635,7 +635,7 @@ export async function createIpcServer(
         },
         async ({ query, limit, category }) => {
           const results = memoryPort
-            ? await memoryPort.recall(query, Math.min(24, limit ?? 10))
+            ? await memoryPort.recall(query, Math.min(24, limit ?? 10), category ? kernelMemoryKind(category) : undefined)
             : createMemoryStore(db).recall(query, { limit, category });
           return {
             content: [{
@@ -674,7 +674,7 @@ export async function createIpcServer(
           category: z.enum(["preference", "fact", "context", "instruction"]).optional().describe("Filter by category"),
         },
         async ({ category }) => {
-          const results = memoryPort ? await memoryPort.list(100) : createMemoryStore(db).listAll({ category });
+          const results = memoryPort ? await memoryPort.list(100, category ? kernelMemoryKind(category) : undefined) : createMemoryStore(db).listAll({ category });
           return {
             content: [{
               type: "text" as const,

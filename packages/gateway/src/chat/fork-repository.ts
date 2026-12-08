@@ -4,6 +4,7 @@ import {
   CanonicalChatIdSchema, CanonicalChatModelSelectionSchema, CanonicalForkChatRequestSchema, FORK_MAX_MESSAGES,
   FORK_MAX_PART_BYTES, forkChatTitle, type CanonicalForkChatRequest,
 } from "@matrix-os/contracts";
+import { hasGoogleContextMarker, lockGoogleContexts } from "../google-data/runtime/contexts-schema.js";
 import type { ChatDatabase } from "./database.js";
 import { ChatNotFoundError } from "./errors.js";
 import { jsonb, visibleChatMessagePredicate, type ChatOwner, type ChatRecord } from "./records.js";
@@ -15,6 +16,11 @@ export class ChatForkTooLargeError extends Error {
 /** The cut message does not exist, is not committed, or was rewound. */
 export class ChatForkTargetError extends Error {
   constructor() { super("Fork target unavailable"); this.name = "ChatForkTargetError"; }
+}
+
+/** The parent holds Google-sourced context; a copy would escape its revocation and retention records. */
+export class ChatForkGoogleContextError extends Error {
+  constructor() { super("Fork unavailable for Google context"); this.name = "ChatForkGoogleContextError"; }
 }
 
 export interface ChatForkResult {
@@ -52,12 +58,14 @@ export class ChatForkRepository {
     const result = await this.chats.withTransaction(async (scoped) => {
       const tx = scoped.kysely as Transaction<ChatDatabase>;
       await sql`SET LOCAL statement_timeout = '5s'`.execute(tx);
-      const parent = await sql<{ id: string; title: string; current_selection: unknown }>`SELECT c.id, c.title, c.current_selection
+      const parent = await sql<{ id: string; owner_id: string; title: string; current_selection: unknown }>`SELECT c.id, c.owner_id, c.title, c.current_selection
         FROM chats c WHERE c.id=${parentChatId} AND (
           (c.owner_type=${forker.type} AND c.owner_id=${forker.ownerId})
           OR EXISTS (SELECT 1 FROM chat_members m WHERE m.chat_id=c.id AND m.principal_id=${forker.ownerId}))`.execute(tx);
       const parentRow = parent.rows[0];
       if (!parentRow) throw new ChatNotFoundError(parentChatId);
+      await lockGoogleContexts(tx);
+      if (await hasGoogleContextMarker(tx, parentRow.owner_id, parentChatId)) throw new ChatForkGoogleContextError();
 
       const created = await scoped.create(forker, {
         id: newId("chat_"),

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { BtwSheet, ChatMemorySwitch, createMemoryClient, createWs5ChatClient, MemoryRememberedNotices, MessageActionBar, RewindMarker, useBtwSideChat, useChatBranching, useChatMemoryLearning, type Ws5ChatRequest } from "@matrix-os/ui";
+import { BtwSheet, ChatForkProvenance, ChatMemorySwitch, createMemoryClient, createWs5ChatClient, MemoryRememberedNotices, MessageActionBar, RewindMarker, useBtwSideChat, useChatBranching, useChatMemoryLearning, type Ws5ChatRequest } from "@matrix-os/ui";
 import type { ApiClient } from "../../lib/api";
 import type { ConversationMessagePresentation, ConversationPresentationCallbacks } from "../../components/conversation/presentation";
 import { useDesktopStudioV2Chat } from "./use-desktop-studio-v2-chat";
@@ -25,8 +25,12 @@ export function useDesktopChatBranching(api: ApiClient | null | undefined, chatI
   transcript?: { lastMessageId: string | undefined; messageCount: number }) {
   const enabled = useDesktopStudioV2Chat();
   const client = useMemo(() => (api && enabled === true ? createWs5ChatClient(desktopWs5Request(api)) : null), [api, enabled]);
-  const branching = useChatBranching({ client, chatId, ...(onTranscriptChanged ? { onTranscriptChanged } : {}) });
+  const branching = useChatBranching({ client, chatId, ...(onTranscriptChanged ? { onTranscriptChanged } : {}), ...(transcript ? { transcriptKey: transcript.messageCount } : {}) });
   const memoryClient = useMemo(() => (api && enabled === true ? createMemoryClient(desktopWs5Request(api)) : null), [api, enabled]);
+  // Notices move to whichever message is last; dismissals are held here per chat so they stay dismissed.
+  const [dismissed, setDismissed] = useState<{ chatId: string | null; ids: readonly string[] }>({ chatId, ids: [] });
+  const dismissedIds = dismissed.chatId === chatId ? dismissed.ids : [];
+  const onDismiss = (id: string) => setDismissed({ chatId, ids: [...dismissedIds.slice(-49), id] });
   const btw = useBtwSideChat(client, chatId);
   /** A3: the message the next send replies to (cleared when sent or cancelled). */
   const [reply, setReply] = useState<{ chatId: string; messageId: string; label: string } | null>(null);
@@ -46,7 +50,7 @@ export function useDesktopChatBranching(api: ApiClient | null | undefined, chatI
           {branching.rewind?.throughMessageId === message.id
             ? <RewindMarker hiddenMessages={branching.rewind.hiddenMessages} onUndo={() => { void branching.undoRewind(); }} /> : null}
           {transcript && message.id === transcript.lastMessageId
-            ? <MemoryRememberedNotices client={memoryClient} chatId={chatId} refreshKey={transcript.messageCount} /> : null}
+            ? <MemoryRememberedNotices client={memoryClient} chatId={chatId} refreshKey={transcript.messageCount} dismissed={dismissedIds} onDismiss={onDismiss} /> : null}
         </>
       ),
       renderMessageActions: (message: ConversationMessagePresentation) => message.id.startsWith("msg_") ? (
@@ -74,4 +78,11 @@ export function useDesktopChatMemorySwitch(api: ApiClient | null | undefined, ch
   const client = useMemo(() => (api && enabled ? createWs5ChatClient(desktopWs5Request(api)) : null), [api, enabled]);
   const memory = useChatMemoryLearning(client, chatId);
   return client ? <ChatMemorySwitch learning={memory.learning} shared={memory.shared} error={memory.error} onChange={(next) => { void memory.set(next); }} /> : null;
+}
+
+/** "Forked from <parent>" above a forked chat's transcript on Electron (R1). Hidden unless the flags are on. */
+export function DesktopForkProvenance({ api, chatId, onOpenChat }: { api: ApiClient | null | undefined; chatId: string | null; onOpenChat(chatId: string): void }) {
+  const enabled = useDesktopStudioV2Chat() === true;
+  const request = useMemo(() => (api && enabled ? desktopWs5Request(api) : null), [api, enabled]);
+  return request ? <ChatForkProvenance request={request} chatId={chatId} onOpenParent={onOpenChat} /> : null;
 }

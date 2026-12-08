@@ -1,16 +1,20 @@
 import { randomUUID } from "node:crypto";
 import type { KernelMemoryPort } from "@matrix-os/kernel";
 import type { ChatRepository } from "../chat/repository.js";
+import { ws5GateEnabled } from "../chat/ws5-gates.js";
 import { MemoryLearningService } from "./learning.js";
 import { createMemoryPort } from "./port.js";
 import { importLegacyKernelMemories, type LegacyKernelMemory } from "./legacy-kernel-import.js";
 import { MemoryRepository } from "./repository.js";
 
 /**
- * The kernel's memory tools on Postgres (C4), bound to the computer's owner. Without a chat database or an owner id
- * the kernel keeps its legacy store until C5 removes it.
+ * The kernel's memory tools on Postgres (C4), bound to the computer's owner. With the Studio chat flags off, without a
+ * chat database or without an owner id, the kernel keeps its shipped legacy store, so nothing changes for owners who
+ * have not turned the feature on.
  */
-export function createKernelMemoryPort(chats: ChatRepository | null, ownerId: string | undefined): KernelMemoryPort | undefined {
+export function createKernelMemoryPort(chats: ChatRepository | null, ownerId: string | undefined,
+  env: Readonly<Record<string, string | undefined>> = process.env): KernelMemoryPort | undefined {
+  if (!ws5GateEnabled("studio_v2_chat", env)) return undefined;
   if (!chats || !ownerId || !/^[A-Za-z0-9_-]{1,256}$/.test(ownerId)) return undefined;
   const owner = { type: "personal" as const, ownerId };
   const repository = new MemoryRepository(chats.kysely as never);
@@ -23,7 +27,8 @@ export function createKernelMemoryPort(chats: ChatRepository | null, ownerId: st
       if (!outcome.stored) return { stored: false, text: outcome.text };
       return { stored: true, text: outcome.state === "active" ? "Remembered." : "Saved as a suggestion for the owner to keep or dismiss in Memory." };
     },
-    recall: async (query, limit) => (await port.recall(owner, query, limit)).map(view),
+    recall: async (query, limit, kind) => (await port.recall(owner, query, kind ? 100 : limit))
+      .filter((item) => !kind || item.kind === kind).slice(0, limit).map(view),
     async forget(id) {
       try {
         const item = await repository.get(owner, id);
@@ -34,7 +39,7 @@ export function createKernelMemoryPort(chats: ChatRepository | null, ownerId: st
         return false;
       }
     },
-    list: async (limit) => (await port.list(owner, limit)).map(view),
+    list: async (limit, kind) => (await port.list(owner, kind ? 100 : limit)).filter((item) => !kind || item.kind === kind).slice(0, limit).map(view),
   };
 }
 
@@ -43,7 +48,9 @@ export function createKernelMemoryPort(chats: ChatRepository | null, ownerId: st
  * Never blocks the listener and never touches the SQLite file.
  */
 export function scheduleLegacyKernelMemoryImport(chats: ChatRepository | null, ownerId: string | undefined,
-  readLegacy: () => readonly LegacyKernelMemory[]): void {
+  readLegacy: () => readonly LegacyKernelMemory[], env: Readonly<Record<string, string | undefined>> = process.env): void {
+  // Import only once Postgres takes over (same gate as the port); before that the legacy store stays the truth.
+  if (!ws5GateEnabled("studio_v2_chat", env)) return;
   if (!chats || !ownerId || !/^[A-Za-z0-9_-]{1,256}$/.test(ownerId)) return;
   setImmediate(() => {
     void importLegacyKernelMemories(chats.kysely as never, { type: "personal", ownerId }, readLegacy).then((result) => {

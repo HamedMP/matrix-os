@@ -48,3 +48,16 @@ it("refuses a fork point outside this chat and bodies over 512 bytes", async () 
   expect((await post(`/api/chats/${chatId}/side-chat`, { forkedFromMessageId: "msg_" + "x".repeat(600) })).status).toBe(413);
   expect((await post(`/api/chats/${chatId}/side-chat`, { extra: true })).status).toBe(400);
 });
+
+// Fault: re-forking keeps answers produced from the earlier context, so the side chat still "reads past the fork".
+it("starts the side conversation over when the fork point moves", async () => {
+  await post(`/api/chats/${chatId}/side-chat`, {});
+  await post(`/api/chats/${chatId}/side-chat/turns`, { clientRequestId: "req_side_whole", text: "Summarize everything" });
+  const reforked = CanonicalSideChatSnapshotSchema.parse(await (await post(`/api/chats/${chatId}/side-chat`, { forkedFromMessageId: ids[1] })).json());
+  expect(reforked.forkedFrom).toEqual({ seq: 2, turn: 1 });
+  expect(reforked.messages).toEqual([]);
+  await post(`/api/chats/${chatId}/side-chat/turns`, { clientRequestId: "req_side_after", text: "And now?" });
+  expect(generate.mock.calls.at(-1)![0]).not.toContain("Summarize everything");
+  const same = CanonicalSideChatSnapshotSchema.parse(await (await post(`/api/chats/${chatId}/side-chat`, { forkedFromMessageId: ids[1] })).json());
+  expect(same.messages.map((m) => m.content)).toEqual(["And now?", "Side answer"]);
+});

@@ -18,7 +18,11 @@ export function estimateTokens(text: string): number {
   return Math.ceil(text.length / 4);
 }
 
-export function buildSystemPrompt(homePath: string, db?: MatrixDB): string {
+/**
+ * `memories`, when given, come from the owner's Postgres memory (MemoryPort) and replace the legacy SQLite read, so a
+ * memory the owner forgot never reaches the prompt.
+ */
+export function buildSystemPrompt(homePath: string, db?: MatrixDB, memories?: ReadonlyArray<{ content: string; kind: string }>): string {
   const sections: string[] = [];
 
   // Base system prompt
@@ -76,10 +80,10 @@ export function buildSystemPrompt(homePath: string, db?: MatrixDB): string {
   }
 
   // Relevant memories (from DB)
-  if (db) {
+  if (memories || db) {
     try {
-      const memStore = createMemoryStore(db);
-      const allMemories = memStore.listAll({ limit: 20 });
+      const allMemories = memories ? memories.slice(0, 20).map((mem) => ({ category: mem.kind, content: mem.content }))
+        : createMemoryStore(db!).listAll({ limit: 20 });
       if (allMemories.length > 0) {
         const TOKEN_CAP = 1000;
         const lines: string[] = [];
