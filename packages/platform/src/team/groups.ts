@@ -47,6 +47,14 @@ export class TeamGroups {
   }
 
   async create(input: { organizationId: string; name: string; actorId: string }): Promise<{ group: OrganizationGroup; created: boolean }> {
+    const result = await this.createRow(input);
+    if (result.created) return result;
+    // An existing team comes back with its real members, not an empty shell.
+    const existing = (await this.list(input.organizationId)).find((group) => group.groupId === result.group.groupId);
+    return { group: existing ?? result.group, created: false };
+  }
+
+  private async createRow(input: { organizationId: string; name: string; actorId: string }): Promise<{ group: OrganizationGroup; created: boolean }> {
     const name = input.name.trim();
     return this.db.transaction().execute(async (trx) => {
       // Serialize creates per organization so the 200-group cap holds under concurrency.
