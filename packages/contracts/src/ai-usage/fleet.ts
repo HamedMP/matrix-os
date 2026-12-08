@@ -18,6 +18,10 @@ export interface FleetComputerUsage {
   stale: boolean;
   /** The computer's history is still indexing or some folders could not be read. */
   incomplete?: boolean;
+  /** The time zone this computer's day buckets follow, when it sent an indexed report. */
+  dayTimeZone?: string;
+  /** The report has no session count for this range, so `summary.sessions` is not a measured zero. */
+  sessionsUnknown?: boolean;
 }
 
 export interface FleetShare {

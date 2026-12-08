@@ -53,10 +53,10 @@ describe("AiUsagePage", () => {
     expect(screen.getByText("By computer")).toBeTruthy();
     expect(load).toHaveBeenCalledTimes(2);
     expect(load).toHaveBeenCalledTimes(2);
-    fireEvent.click(screen.getByRole("tab", { name: "Tokens" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Tokens" }), { button: 0 });
     // Tokens view shows token shares: 1M of 3M input tokens plus output.
     expect(screen.getByText("Claude Code").parentElement?.textContent).toMatch(/33\.\d%/);
-    fireEvent.click(screen.getByRole("tab", { name: "7d" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "7d" }), { button: 0 });
     await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(4));
   });
 });
@@ -89,5 +89,40 @@ describe("loadFleetUsage", () => {
     expect(cache.size()).toBe(64);
     expect(cache.get("c0")).toBeUndefined();
     expect(cache.get("c99")).toBeDefined();
+  });
+});
+
+describe("indexed history: today, sessions and partial spend", () => {
+  // Greptile on #4099. Faults caught: Today picking the viewer's date against
+  // UTC day buckets, a measured-looking "0 sessions", a priced subtotal shown
+  // as the whole spend.
+  const coverage = { machines: [], files: 1, bytes: 1, indexedBytes: 1, oldest: null, newest: null, issues: 0, failedRoots: 0, indexedAt: "2026-12-08T01:00:00.000Z" };
+  const day = (dayKey: string, requests: number, unpriced = 0) => ({
+    day: dayKey, tokens: requests * 1000, input: requests * 900, cachedInput: 0, cacheWrite: 0, output: requests * 100, requests, estimatedUsd: requests * 0.5, unpriced,
+  });
+  const week = (days: ReturnType<typeof day>[]) => ({
+    id: "7", label: "7d", agent: "" as const, endDay: "2026-12-08", days: 7,
+    summary: { ...days.reduce((sum, d) => ({ ...sum, tokens: sum.tokens + d.tokens, requests: sum.requests + d.requests, unpriced: sum.unpriced + d.unpriced }), { ...day("", 0) }), sessions: 3, activeDays: days.length, daily: days, models: [] },
+  });
+  const indexed = (days: ReturnType<typeof day>[]) => ({ version: 1 as const, events: [], issues: 0, history: { timeZone: "UTC", reports: [week(days)], coverage } });
+
+  it("takes today from the report's own zone and says which zone that is", async () => {
+    const { rangeUsage } = await import("../../../packages/ui/src/ai-usage/fleet-usage.js");
+    // 01:00 UTC on Dec 8 is still Dec 7 in Los Angeles; the report's days are UTC.
+    const result = rangeUsage(indexed([day("2026-12-07", 2), day("2026-12-08", 5)]) as never, "1", "America/Los_Angeles", new Date("2026-12-08T01:00:00.000Z"));
+    expect(result.summary.requests).toBe(5);
+    expect(result.dayTimeZone).toBe("UTC");
+    expect(result.sessionsUnknown).toBe(true);
+  });
+
+  it("shows sessions as unavailable, a zone note, and a partial total", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-08T12:00:00.000Z") });
+    render(<AiUsagePage computers={[computers[0]!]} load={async () => indexed([day("2026-12-08", 4, 1)]) as never} timeZone="America/Los_Angeles" />);
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "Today" }), { button: 0 });
+    expect(await screen.findByText(/Sessions unavailable/)).toBeTruthy();
+    expect(screen.queryByText(/^0 sessions/)).toBeNull();
+    expect(screen.getByText("Days follow UTC time on this computer.")).toBeTruthy();
+    expect(screen.getByText(/Partial: 1 request has no price yet/)).toBeTruthy();
+    vi.useRealTimers();
   });
 });

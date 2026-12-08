@@ -19,22 +19,60 @@ const CACHE_MAX = 64;
 
 export interface FleetComputer { id: string; label: string }
 
-/** One summary for a range: the computer's indexed report when it has one, else its events. */
-export function summaryForRange(snapshot: UsageSnapshot, range: UsageRange, timeZone: string, now: Date): UsageSummary {
-  const endDay = usageDay(now.toISOString(), timeZone);
+export interface RangeUsage {
+  summary: UsageSummary;
+  /** Day buckets follow this zone (an indexed report's own zone). */
+  dayTimeZone?: string;
+  sessionsUnknown?: boolean;
+}
+
+/**
+ * One summary for a range: the computer's indexed report when it has one,
+ * else its events. An indexed report's days are built in its own zone, so
+ * "today" is that zone's today, and the caller is told which zone it is.
+ */
+export function rangeUsage(snapshot: UsageSnapshot, range: UsageRange, timeZone: string, now: Date): RangeUsage {
   const days = Number(range);
   if (snapshot.history && !snapshot.events.length) {
+    const reportZone = snapshot.history.timeZone ?? "UTC";
     if (range === "1") {
-      // An indexed computer keeps daily totals but no per-model detail for a single day.
+      // An indexed computer keeps daily totals but no per-model or session detail for a single day.
+      const endDay = usageDay(now.toISOString(), reportZone);
       const week = usageSelection(snapshot.history, "", "7").report;
       const today = week?.summary.daily.find((day) => day.day === endDay);
-      if (today) return { ...today, sessions: 0, activeDays: today.requests > 0 ? 1 : 0, daily: [today], models: [] };
-      return summarizeUsage([], { timeZone, endDay, days });
+      const summary = today
+        ? { ...today, sessions: 0, activeDays: today.requests > 0 ? 1 : 0, daily: [today], models: [] }
+        : summarizeUsage([], { timeZone: reportZone, endDay, days });
+      return { summary, dayTimeZone: reportZone, sessionsUnknown: Boolean(today && today.requests > 0) };
     }
     const { report } = usageSelection(snapshot.history, "", range);
-    if (report) return report.summary;
+    if (report) return { summary: report.summary, dayTimeZone: reportZone };
   }
-  return summarizeUsage(snapshot.events, { timeZone, endDay, days });
+  return { summary: summarizeUsage(snapshot.events, { timeZone, endDay: usageDay(now.toISOString(), timeZone), days }) };
+}
+
+export function summaryForRange(snapshot: UsageSnapshot, range: UsageRange, timeZone: string, now: Date): UsageSummary {
+  return rangeUsage(snapshot, range, timeZone, now).summary;
+}
+
+function rangeFields(snapshot: UsageSnapshot, range: UsageRange, timeZone: string, now: Date) {
+  const result = rangeUsage(snapshot, range, timeZone, now);
+  return {
+    summary: result.summary,
+    ...(result.dayTimeZone ? { dayTimeZone: result.dayTimeZone } : {}),
+    ...(result.sessionsUnknown ? { sessionsUnknown: true } : {}),
+  };
+}
+
+/** Honesty notes for the shown computers: sessions a report cannot count, and day buckets in another zone. */
+export function usageNotes(parts: readonly FleetComputerUsage[], computer: string | null, timeZone: string): { sessionsUnknown: boolean; dayZoneNote: string | null } {
+  const shown = parts.filter((part) => part.summary && (computer === null || part.computerId === computer));
+  const zones = [...new Set(shown.map((part) => part.dayTimeZone).filter((zone): zone is string => Boolean(zone) && zone !== timeZone))];
+  const where = zones.length === 1 && shown.length === 1 ? "this computer" : "some computers";
+  return {
+    sessionsUnknown: shown.some((part) => part.sessionsUnknown),
+    dayZoneNote: zones.length ? `Days follow ${zones.join(", ")} time on ${where}.` : null,
+  };
 }
 
 /** Indexing still running, or folders that could not be read: zero is not a confirmed zero. */
@@ -96,7 +134,7 @@ export async function loadFleetUsage(input: {
       input.cache.set(computer.id, { snapshot: result.value, observedAt });
       return {
         computerId: computer.id, label: computer.label, observedAt, stale: false,
-        summary: summaryForRange(result.value, input.range, input.timeZone, now()),
+        ...rangeFields(result.value, input.range, input.timeZone, now()),
         incomplete: historyIncomplete(result.value),
       };
     }
@@ -105,7 +143,7 @@ export async function loadFleetUsage(input: {
     return {
       computerId: computer.id, label: computer.label, stale: true,
       observedAt: cached?.observedAt ?? null,
-      summary: cached ? summaryForRange(cached.snapshot, input.range, input.timeZone, now()) : null,
+      ...(cached ? rangeFields(cached.snapshot, input.range, input.timeZone, now()) : { summary: null }),
       incomplete: cached ? historyIncomplete(cached.snapshot) : false,
     };
   });

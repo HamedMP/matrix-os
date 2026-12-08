@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { FleetComputerUsage } from "@matrix-os/contracts/ai-usage";
 import {
   createFleetUsageCache,
@@ -15,7 +15,7 @@ export function useFleetUsage(input: {
   range: UsageRange;
   timeZone: string;
 }) {
-  const cache = useRef(createFleetUsageCache());
+  const [cache] = useState(() => ({ current: createFleetUsageCache() }));
   const [parts, setParts] = useState<FleetComputerUsage[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
@@ -31,12 +31,12 @@ export function useFleetUsage(input: {
       })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [computers, load, range, timeZone, revision]);
+  }, [cache, computers, load, range, timeZone, revision]);
 
   useEffect(() => {
     const current = cache.current;
     return () => current.clear();
-  }, []);
+  }, [cache]);
 
   return { parts, loading, refresh: () => setRevision((value) => value + 1) };
 }
