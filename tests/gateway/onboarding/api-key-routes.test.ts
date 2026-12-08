@@ -31,7 +31,8 @@ describe("Settings: API key endpoints", () => {
     vi.stubEnv("CLAUDE_CODE_AUTH", "");
     root = resolve(mkdtempSync(join(tmpdir(), "settings-apikey-")));
     homePath = join(root, "home");
-    mkdirSync(join(homePath, "system"), { recursive: true });
+    // The real writer lease rejects group-writable home ancestors, even with umask 0002.
+    mkdirSync(join(homePath, "system"), { recursive: true, mode: 0o700 });
     writeFileSync(join(homePath, "system/config.json"), "{}");
     const routes = createSettingsRoutes({
       homePath,
@@ -132,7 +133,7 @@ it("legacy key replacement and status use the canonical workflow source after co
   const routes = new Hono().route("/api/settings", createSettingsRoutes({ homePath: home, channelManager: stubChannelManager() as never }));
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true }));
   try {
-    mkdirSync(join(home, "system"), { recursive: true }); writeFileSync(join(home, "system/config.json"), JSON.stringify({ kernel: { anthropicApiKey: "sk-ant-legacy" }, theme: "dark" }));
+    mkdirSync(join(home, "system"), { recursive: true, mode: 0o700 }); writeFileSync(join(home, "system/config.json"), JSON.stringify({ kernel: { anthropicApiKey: "sk-ant-legacy" }, theme: "dark" }));
     await createOwnerAnthropicKeySaver({ homePath: home })("sk-ant-workflow");
     const update = async (key: string) => routes.request("/api/settings/api-key", { method: "POST", body: JSON.stringify({ apiKey: key }), headers: { "Content-Type": "application/json" } });
     expect((await update("sk-ant-new" )).status).toBe(200);
@@ -150,7 +151,7 @@ it("legacy key writes share durable workflow admission and leave the current key
  const {mkdir,mkdtemp,rm}=await import("node:fs/promises");
  const {createNativeProviderWriterLease}=await import("../../../packages/gateway/src/ai-providers/native-provider-writer-lease.js");
  const {createOwnerAnthropicKeySaver,readOwnerAnthropicKey}=await import("../../../packages/gateway/src/ai-providers/owner-anthropic-key.js");
- const root=await mkdtemp(join(tmpdir(),"legacy-key-lease-")),home=join(root,"home");await mkdir(home);
+ const root=await mkdtemp(join(tmpdir(),"legacy-key-lease-")),home=join(root,"home");await mkdir(home,{mode:0o700});
  const routes=new Hono().route("/api/settings",createSettingsRoutes({homePath:home,channelManager:stubChannelManager() as never}));
  vi.stubGlobal("fetch",vi.fn().mockResolvedValue({ok:true}));
  let release:(()=>Promise<void>)|undefined;
