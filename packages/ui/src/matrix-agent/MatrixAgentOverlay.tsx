@@ -100,7 +100,12 @@ export function MatrixAgentBody({ port, greetingName, transcript = [], working =
   const dismissed = useMatrixAgent((snapshot) => snapshot.dismissedContext);
   const openGeneration = useMatrixAgent((snapshot) => snapshot.openGeneration);
   const [focusKey, setFocusKey] = useState(0);
-  const pick = (prompt: string) => { store.setDraft(prompt); setFocusKey((key) => key + 1); };
+  // Like a prefill, a quick start never replaces words the owner already typed.
+  const pick = (prompt: string) => {
+    const current = store.getSnapshot().draft;
+    store.setDraft(current.trim() ? `${current}\n\n${prompt}` : prompt);
+    setFocusKey((key) => key + 1);
+  };
   const hasTranscript = transcript.length > 0 || working;
   return <>
     <div className="matrix-agent-body">

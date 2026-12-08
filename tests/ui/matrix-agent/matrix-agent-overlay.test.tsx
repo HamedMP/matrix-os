@@ -61,6 +61,14 @@ describe("MatrixAgentOverlay", () => {
     } finally { trigger.remove(); }
   });
 
+  it("adds a quick start below an unsent draft instead of replacing it", () => {
+    mount(<MatrixAgentOverlay port={{ ...port, submit: undefined }} zIndex={665} greetingName="Hamed" />);
+    act(() => store.open());
+    fireEvent.change(screen.getByRole("textbox", { name: "Message Matrix" }), { target: { value: "my half-written thought" } });
+    fireEvent.click(screen.getByRole("button", { name: /Plan my week/ }));
+    expect(store.getSnapshot().draft).toMatch(/^my half-written thought\n\n/);
+  });
+
   it("leaves a removed chip out of the next turn only", async () => {
     mount();
     act(() => store.open({ context: CONTEXT }));
