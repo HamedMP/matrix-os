@@ -38,8 +38,11 @@ export function DesktopTopBarActions({ onSearch, onSupport, onTerminal, setup, i
   </nav>;
 }
 
-export function DesktopViewMenu({ mode, onModeChange, onShowDesktop, selected, tab = false, overlay }: {
-  mode: "desktop" | "canvas"; onModeChange(mode: "desktop" | "canvas"): void; onShowDesktop(): void; selected?: boolean; tab?: boolean; overlay?: MenuOverlay;
+export function DesktopViewMenu({ mode, onModeChange, onShowDesktop, onStudio, selected, tab = false, overlay }: {
+  mode: "desktop" | "canvas"; onModeChange(mode: "desktop" | "canvas"): void; onShowDesktop(): void;
+  /** Present only while Studio is available (its flags on); adds the Studio view row (Figma 8.4). */
+  onStudio?: () => void;
+  selected?: boolean; tab?: boolean; overlay?: MenuOverlay;
 }) {
   const [open, setOpen] = useState(false);
   useMenuOverlay(open, overlay);
@@ -62,6 +65,10 @@ export function DesktopViewMenu({ mode, onModeChange, onShowDesktop, selected, t
           </DropdownMenu.RadioItem>;
         })}
       </DropdownMenu.RadioGroup>
+      {onStudio ? <DropdownMenu.Item className={rowClass} onSelect={onStudio}>
+        <SquareTerminal size={14} aria-hidden="true" /><span className="flex-1">Studio view</span>
+        <kbd className="text-[11px] opacity-60">⌃⌘3</kbd>
+      </DropdownMenu.Item> : null}
     </DropdownMenu.Content></DropdownMenu.Portal>
   </DropdownMenu.Root>;
 }

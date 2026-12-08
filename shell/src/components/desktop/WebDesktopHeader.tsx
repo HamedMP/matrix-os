@@ -5,6 +5,9 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { AppWindow } from "@/hooks/useWindowManager";
 import { PanelLeft, X } from "@/lib/hugeicons";
 import { useDesktopMode } from "@/stores/desktop-mode";
+import { useWebStudioShell } from "@/stores/studio/studio-shell";
+
+const openWebStudio = () => useWebStudioShell.getState().setView("studio");
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
 
 interface WebDesktopHeaderProps {
@@ -34,6 +37,7 @@ export function WebDesktopHeader({
 }: WebDesktopHeaderProps) {
   const mode = useDesktopMode(state => state.mode);
   const setMode = useDesktopMode(state => state.setMode);
+  const studioAvailable = useWebStudioShell((state) => state.available);
   const [previewsOpen, setPreviewsOpen] = useState(false);
   useGettingStartedBlocker(previewsOpen);
   const maximizedIds = new Set(desktopMaximizedWindowIds);
@@ -68,7 +72,7 @@ export function WebDesktopHeader({
           >
             <PanelLeft className="size-3.5" aria-hidden="true" />
           </button>
-          <DesktopViewMenu tab mode={mode} selected={fullscreenWindowId === null} onShowDesktop={onShowDesktop} onModeChange={setMode} />
+          <DesktopViewMenu tab mode={mode} selected={fullscreenWindowId === null} onShowDesktop={onShowDesktop} onModeChange={setMode} onStudio={studioAvailable ? openWebStudio : undefined} />
           {leadingAction ? <div role="presentation" className="flex shrink-0 items-center border-r border-border/70 px-2">{leadingAction}</div> : null}
           {tabs.map((windowRecord, index) => (
             <DesktopTab
