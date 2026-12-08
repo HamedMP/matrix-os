@@ -106,6 +106,7 @@ export interface BrainForgetOptions {
   db: Kysely<BrainDatabase>;
   ownerId: string;
   vault: VaultService;
+  recoverFileMoves(sourceId: string): Promise<{ pending: number }>;
   google?: BrainGoogleSourcesPort;
   revokeGoogle?: BrainGoogleSourcesPort["revoke"];
   now(): Date;
@@ -207,9 +208,14 @@ export class BrainForgetWorker {
       .where((eb) => eb.or([eb("forget_lease_until", "is", null), eb("forget_lease_until", "<=", at)]))
       .returningAll().executeTakeFirst();
     if (!locked) return false;
-    let failedRevoke = false;
+    let retryReason = "unavailable";
     let removedRevision: number | undefined;
     try {
+      const { pending } = await this.options.recoverFileMoves(source.id);
+      if (pending > 0) {
+        retryReason = "move_pending";
+        throw new BrainError("unavailable");
+      }
       if (!locked.google_origin_id && !locked.google_consent_id) {
         const source = await db.selectFrom("brain_sources as s").select(sourceHasRetainedData().as("retained"))
           .where("s.id", "=", locked.id).executeTakeFirstOrThrow();
@@ -248,13 +254,13 @@ export class BrainForgetWorker {
         if (!remaining) break;
       }
       if (revoke && source.connection_id) {
-        failedRevoke = true;
+        retryReason = "access_not_revoked";
         const disconnect = google ? google.revoke.bind(google) : this.options.revokeGoogle;
         const consentId = source.google_consent_id;
         if (!disconnect || !consentId) throw new BrainError("unavailable");
         const kind = BrainSourceKindSchema.parse(source.retired_kind ?? source.kind);
         await googleCall(signal, (bounded) => disconnect({ ownerId, kind, connectionId: source.connection_id!, consentId, purpose: BRAIN_GOOGLE_PURPOSE }, bounded));
-        failedRevoke = false;
+        retryReason = "unavailable";
         // A crash during receipt cleanup must resume without re-revoking a removed grant.
         await db.updateTable("brain_sources").set({ forget_revoke: false }).where("id", "=", source.id)
           .where("revision", "=", locked.revision).execute();
@@ -270,7 +276,7 @@ export class BrainForgetWorker {
     } finally {
       await db.updateTable("brain_sources").set({
         forget_lease_until: null, forget_after: new Date(now().getTime() + RETRY_MS),
-        error_code: failedRevoke ? "access_not_revoked" : "unavailable",
+        error_code: retryReason,
       }).where("id", "=", source.id).where("revision", "=", locked.revision).execute();
       await this.options.publish(source.retired_kind ?? source.kind, removedRevision);
     }

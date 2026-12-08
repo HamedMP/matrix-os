@@ -170,6 +170,14 @@ export interface BrainSourceArtifactsTable {
 }
 
 export interface BrainDatabase {
+  brain_file_move_intents: {
+    id: Generated<string>;
+    owner_id: string;
+    from_path: string;
+    to_path: string;
+    disk_identity: string;
+    refs: ColumnType<BrainMoveRef[], string, never>;
+  };
   brain_source_artifacts: BrainSourceArtifactsTable;
   brain_source_jobs: BrainSourceJobsTable;
   brain_app_links: BrainAppLinksTable;
@@ -184,4 +192,12 @@ export interface BrainDatabase {
   brain_item_passages: BrainItemPassagesTable;
   brain_links: BrainLinksTable;
   brain_events: BrainEventsTable;
+}
+
+export interface BrainMoveRef {
+  kind: "artifact" | "capture" | "entity";
+  id: string;
+  path: string;
+  source_id: string | null;
+  identity: string;
 }

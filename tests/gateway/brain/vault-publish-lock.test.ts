@@ -1,4 +1,4 @@
-import { appendFile, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, lstat, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -46,6 +46,47 @@ describe("Brain note publication and sync", () => {
       ? service.write({ path: original, baseEtag, content: "stale draft" })
       : service.move(original, destination, baseEtag);
   }
+
+  it("records the move while the original still exists and leaves a published note in place if settlement fails", async () => {
+    const identity = await lstat(from, { bigint: true });
+    const settle = vi.fn(async () => {
+      expect(await readFile(to, "utf8")).toBe("initial");
+      await writeFile(from, "owner replacement", { flag: "wx" });
+      throw new Error("metadata offline");
+    });
+    const prepareMove = vi.fn(async () => {
+      expect(await readFile(from, "utf8")).toBe("initial");
+      await expect(lstat(to)).rejects.toMatchObject({ code: "ENOENT" });
+      return { kind: "tracked" as const, commit: vi.fn(), settle };
+    });
+
+    await expect(new VaultService({ homePath: home, prepareMove }).move(original, destination, baseEtag))
+      .rejects.toThrow("metadata offline");
+    expect(prepareMove).toHaveBeenCalledWith({
+      from: `brain/${original}`, to: `brain/${destination}`,
+      identity: { dev: String(identity.dev), ino: String(identity.ino), birthtimeNs: String(identity.birthtimeNs), kind: "file" },
+    });
+    expect(settle).toHaveBeenCalledWith({ from: `brain/${original}`, to: `brain/${destination}`, outcome: "published" });
+    expect(await readFile(from, "utf8")).toBe("owner replacement");
+    expect(await readFile(to, "utf8")).toBe("initial");
+  });
+
+  it.each(["source", "destination"])("preserves a %s replacement between intent preparation and the rename", async (location) => {
+    const settle = vi.fn();
+    const aside = join(home, "previous.md");
+    const prepareMove = vi.fn(async () => ({ kind: "tracked" as const, settle, commit: vi.fn() }));
+    const service = new VaultService({ homePath: home, prepareMove, async checkInsideVault(ownerHome, absolute, handle) {
+      await assertInsideVault(ownerHome, absolute, handle);
+      if (handle || absolute !== to) return;
+      if (location === "source") await rename(from, aside);
+      await writeFile(location === "source" ? from : to, "replacement", { flag: "wx" });
+    } });
+    await expect(service.move(original, destination, baseEtag)).rejects.toMatchObject({ code: "conflict" });
+    expect(prepareMove).toHaveBeenCalledOnce();
+    expect(settle).not.toHaveBeenCalled();
+    expect(await readFile(location === "source" ? from : to, "utf8")).toBe("replacement");
+    expect(await readFile(location === "source" ? aside : from, "utf8")).toBe("initial");
+  });
 
   it.each([12, 13])("reads through EOF or refuses the whole growing note at the %i-byte limit", async (limit) => {
     const file = await readVaultFile(home, from, limit, async (...args) => {
