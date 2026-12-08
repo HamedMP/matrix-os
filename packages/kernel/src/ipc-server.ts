@@ -19,6 +19,7 @@ import {
 } from "./ipc.js";
 import { loadSkillBody } from "./skills.js";
 import { createMemoryStore } from "./memory.js";
+import { kernelMemoryKind, type KernelMemoryPort } from "./memory-port.js";
 import { createImageClient } from "./image-gen.js";
 import { listConversationSummaries, getConversationMessages } from "./conversation-history.js";
 import { searchMemories } from "./memory-search.js";
@@ -76,6 +77,7 @@ export async function createIpcServer(
   ownerAudioTranscriber?: OwnerAudioTranscriber,
   terminalTools?: TerminalAgentKernelTools,
   documentTools?: DocumentKernelTools,
+  memoryPort?: KernelMemoryPort,
 ) {
   const { createSdkMcpServer, tool } = await import("@anthropic-ai/claude-agent-sdk");
   const transcribeOwnerAudio = homePath && ownerAudioTranscriber
@@ -607,6 +609,10 @@ export async function createIpcServer(
           category: z.enum(["preference", "fact", "context", "instruction"]).optional().describe("Memory category (default: fact)"),
         },
         async ({ content, category }) => {
+          if (memoryPort) {
+            const result = await memoryPort.remember(content, kernelMemoryKind(category));
+            return { ...(result.stored ? {} : { isError: true }), content: [{ type: "text" as const, text: result.text }] };
+          }
           const store = createMemoryStore(db);
           const id = store.remember(content, { category });
           return {
@@ -624,8 +630,9 @@ export async function createIpcServer(
           category: z.enum(["preference", "fact", "context", "instruction"]).optional().describe("Filter by category"),
         },
         async ({ query, limit, category }) => {
-          const store = createMemoryStore(db);
-          const results = store.recall(query, { limit, category });
+          const results = memoryPort
+            ? await memoryPort.recall(query, Math.min(24, limit ?? 10))
+            : createMemoryStore(db).recall(query, { limit, category });
           return {
             content: [{
               type: "text" as const,
@@ -644,6 +651,10 @@ export async function createIpcServer(
           id: z.string().describe("The memory ID to remove"),
         },
         async ({ id }) => {
+          if (memoryPort) {
+            const forgotten = await memoryPort.forget(id);
+            return { ...(forgotten ? {} : { isError: true }), content: [{ type: "text" as const, text: forgotten ? `Forgot memory: ${id}` : "That memory could not be forgotten." }] };
+          }
           const store = createMemoryStore(db);
           store.forget(id);
           return {
@@ -659,8 +670,7 @@ export async function createIpcServer(
           category: z.enum(["preference", "fact", "context", "instruction"]).optional().describe("Filter by category"),
         },
         async ({ category }) => {
-          const store = createMemoryStore(db);
-          const results = store.listAll({ category });
+          const results = memoryPort ? await memoryPort.list(100) : createMemoryStore(db).listAll({ category });
           return {
             content: [{
               type: "text" as const,

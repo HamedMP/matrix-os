@@ -251,6 +251,8 @@ export interface KernelConfig {
   terminalTools?: TerminalAgentKernelTools;
   /** Document and sheet tools over the gateway document service, provided by the gateway. */
   documentTools?: DocumentKernelTools;
+  /** WS-5 C4: Postgres memory for the remember/recall/forget/list_memories tools. */
+  memoryPort?: import("./memory-port.js").KernelMemoryPort;
 }
 
 export async function kernelOptions(config: KernelConfig) {
@@ -274,6 +276,7 @@ export async function kernelOptions(config: KernelConfig) {
     config.ownerAudioTranscriber,
     config.terminalTools,
     config.documentTools,
+    config.memoryPort,
   );
   const coreAgents = getCoreAgents(homePath);
   const customAgents = loadCustomAgents(`${homePath}/agents/custom`, homePath);
