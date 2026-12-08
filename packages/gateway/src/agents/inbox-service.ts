@@ -288,6 +288,10 @@ export function createInboxService(options: {
             row = await base.set({ state: "resolved", resolved_at: at, updated_at: at, revision: sql<number>`revision + 1` })
               .where("state", "in", OPEN_STATES).returningAll().executeTakeFirst();
             break;
+          case "nudge":
+          case "interrupt":
+            // Terminal verbs, not inbox writes: the route runs them (routes/inbox.ts).
+            throw new AgentsError("invalid_request");
           default: {
             const exhaustive: never = request;
             throw new AgentsError("invalid_request", exhaustive);

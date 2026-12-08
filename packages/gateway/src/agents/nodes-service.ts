@@ -33,6 +33,10 @@ export interface NodesService {
   /** MSG-1: every child of `parent` carrying all `labels`, at most 20, with an outcome each. */
   sendToLabelled(ownerId: string, parent: TabRef, labels: Record<string, string>, text: string): Promise<LabelSendOutcome[]>;
   stop(ownerId: string, nodeId: string): Promise<void>;
+  /** LIV-2 Nudge: ask a stalled agent for its status, in the envelope from Matrix. */
+  nudge(ref: TabRef): Promise<void>;
+  /** LIV-2 Interrupt: the terminal's interrupt key. */
+  interrupt(ref: TabRef): Promise<void>;
   notes(ownerId: string, nodeId: string): Promise<{ notes: SpaceNote[]; olderEvicted: number }>;
   appendNote(ownerId: string, nodeId: string, author: string, text: string): Promise<SpaceNote>;
 }
@@ -41,6 +45,7 @@ export function createNodesService(options: {
   db: Kysely<AgentsDatabase>;
   sendText: (ref: TabRef, text: string) => Promise<void>;
   terminate: (ref: TabRef) => Promise<void>;
+  interrupt?: (ref: TabRef) => Promise<void>;
   envelope: (from: { tabId: string; name: string }, text: string) => string;
   now?: () => Date;
   onChange?: (ownerId: string) => void;
@@ -155,6 +160,15 @@ export function createNodesService(options: {
       const row = await load(ownerId, nodeId);
       if (row.state !== "live" && row.state !== "starting") return;
       await options.terminate({ workspaceId: row.workspace_id, tabId: row.tab_id });
+    },
+
+    async nudge(ref) {
+      await options.sendText(ref, options.envelope({ tabId: "matrix", name: "watchdog" }, "No progress for a while. Reply with your status, or say what you are waiting for."));
+    },
+
+    async interrupt(ref) {
+      if (!options.interrupt) throw new AgentsError("unavailable");
+      await options.interrupt(ref);
     },
 
     async notes(ownerId, nodeId) {

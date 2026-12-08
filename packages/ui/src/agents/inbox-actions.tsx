@@ -29,6 +29,17 @@ export function useInboxActions(store: AgentsInboxStore, onOpen: InboxOpenHandle
       onOpen(row.item.target, { computerId: row.computerId, item: row.item });
       return;
     }
+    if (type === "nudge" || type === "interrupt") {
+      const client = store.clientFor(row.computerId);
+      if (!client) return;
+      try {
+        await client.inbox.act(row.item.id, { type, baseRevision: row.item.revision });
+        setNotice(type === "nudge" ? "Nudged · it was asked for its status" : "Interrupted");
+      } catch (error: unknown) {
+        setNotice(error instanceof AgentsClientError && error.code === "stale_revision" ? "This item changed: review it again" : "Something went wrong · Retry");
+      }
+      return;
+    }
     if (type !== "dismiss" && type !== "snooze") {
       // Approve, reply and friends arrive with their own layers (A2+): open the source instead.
       onOpen(row.item.target, { computerId: row.computerId, item: row.item });

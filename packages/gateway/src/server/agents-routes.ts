@@ -12,8 +12,13 @@ import { createAgentsInboxRoutes } from "../agents/routes/inbox.js";
 import { createAgentsApprovalRoutes } from "../agents/routes/approvals.js";
 import { createAgentsSpawnRoutes } from "../agents/routes/spawn.js";
 import { createAgentsNodeRoutes } from "../agents/routes/nodes.js";
+import { createAgentsWaitGraphRoutes } from "../agents/routes/wait-graph.js";
+import { createAgentsRaceRoutes } from "../agents/routes/races.js";
+import type { RaceWorktrees } from "../agents/race/service.js";
+import { createWorktreeManager } from "../worktree-manager.js";
 import type { SpawnRunner, TabRef } from "../agents/spawn-service.js";
-import type { StudioV2StartupContext, StudioV2ModuleHandle } from "./studio-v2-startup.js";
+import type { StudioV2ModuleContext, StudioV2ModuleHandle } from "./studio-v2-startup.js";
+import { AGENT_APPROVALS_PORT, createAgentApprovalsPort } from "../agents/approvals/push-port.js";
 import { isInteractiveOwnerPrincipal, hasVerifiedRuntimeBearer } from "../request-principal.js";
 import { isDirectLoopbackCaller } from "../terminal-agent/local-token.js";
 import { registerAgentsStreamWebSocket } from "../agents/routes/stream-ws.js";
@@ -57,6 +62,15 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
   const runner = options.runner ?? terminalAgents?.agents;
   const sendText = options.sendText ?? (terminalAgents ? async (ref: TabRef, text: string) => { await terminalAgents.verbs.send(ref, { text }); } : undefined);
   const terminate = options.terminate ?? (terminalAgents ? (ref: TabRef) => terminalAgents.agents.stop(ref) : undefined);
+  // Race worktrees only ever come from the worktree manager (managedWorktreePath), never from input.
+  const worktreeManager = options.homePath ? createWorktreeManager({ homePath: options.homePath }) : null;
+  const worktrees: RaceWorktrees | undefined = worktreeManager ? {
+    async create(input) {
+      const result = await worktreeManager.createWorktree({ projectSlug: input.projectSlug, branch: input.branch, createBranch: true, ...(input.baseRef ? { baseRef: input.baseRef } : {}) });
+      return result.ok ? { ok: true, id: result.worktree.id, path: result.worktree.path } : { ok: false };
+    },
+  } : undefined;
+  const interrupt = terminalAgents ? async (ref: TabRef) => { await terminalAgents.verbs.interrupt(ref); } : undefined;
   const flags = readAgentsFlags(env);
   const owners = [...new Set(options.ownerIds.map((id) => id.trim()).filter(Boolean))];
   const computerId = env.MATRIX_HANDLE?.trim() || null;
@@ -68,6 +82,8 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
       ...(options.homePath ? { homePath: options.homePath } : {}),
       ...(sendText ? { sendText } : {}),
       ...(terminate ? { terminate } : {}),
+      ...(interrupt ? { interrupt } : {}),
+      ...(worktrees ? { worktrees } : {}),
     }).catch((error: unknown) => {
       console.error("[agents] startup failed:", error instanceof Error ? error.name : "unknown_error", error instanceof Error ? error.message : "");
       return null;
@@ -82,6 +98,8 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
   options.app.route("/api/agents", createAgentsApprovalRoutes(context));
   options.app.route("/api/agents", createAgentsSpawnRoutes(context));
   options.app.route("/api/agents", createAgentsNodeRoutes(context));
+  options.app.route("/api/agents", createAgentsWaitGraphRoutes(context));
+  options.app.route("/api/agents", createAgentsRaceRoutes(context));
   registerAgentsStreamWebSocket({ app: options.app, upgradeWebSocket: options.upgradeWebSocket, context });
   return {
     services: () => ready,
@@ -111,10 +129,24 @@ export function isHumanCaller(c: Context, getPrincipal: (c: Context) => RequestP
 }
 
 /** WS-4's Studio v2 startup module (program D18): one line in STUDIO_V2_MODULES. */
-export async function startAgentsStudio(ctx: StudioV2StartupContext): Promise<StudioV2ModuleHandle> {
+export async function startAgentsStudio(ctx: StudioV2ModuleContext): Promise<StudioV2ModuleHandle> {
   const mount = mountAgentOrchestration({
     app: ctx.app, upgradeWebSocket: ctx.upgradeWebSocket, db: ctx.kysely, ownerIds: ctx.ownerIds,
     getPrincipal: ctx.requirePrincipal, homePath: ctx.homePath, terminalAgents: ctx.terminalAgents, env: ctx.env,
   });
+  // D20: WS-17 (push actions) and other surfaces decide through this port only.
+  const services = await mount.services();
+  if (services) {
+    ctx.ports.provide(AGENT_APPROVALS_PORT, createAgentApprovalsPort({
+      approvals: services.approvals, decisions: services.approvalDecisions, ownerId: services.ownerId,
+      approvalIdForItem: async (itemId) => {
+        const item = await services.inbox.get(services.ownerId, itemId).catch((error: unknown) => {
+          if ((error as { code?: unknown }).code === "not_found") return null;
+          throw error;
+        });
+        return item && item.target.kind === "approval" ? item.target.approvalId : null;
+      },
+    }));
+  }
   return { close: () => mount.close() };
 }
