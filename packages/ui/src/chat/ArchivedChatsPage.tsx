@@ -8,6 +8,7 @@ import { ChatLifecycleToast } from "./ChatArchiveFeedback.js";
 import { Tooltip } from "../Tooltip.js";
 import { resolveCanonicalChatLifecycleGroup } from "./attention-state.js";
 import "./desktop-chat.css";
+import { ARCHIVE_DELETE_HOLD_MS, ARCHIVE_RESTORE_UNDO_MS, archivedPlaceLabel, archivedRestoredSentence, type ArchivedStudioOptions } from "./archive-studio.js";
 
 export interface ChatArchiveClient {
   list(input: { lifecycle: "archived"; limit: number; cursor?: string }): Promise<CanonicalChatListResponse>;
@@ -20,8 +21,6 @@ type Selection = { version: number; rows: Row[]; retryRows: Row[] };
 const selectionAt = (selection: Selection, version: number) => selection.version === version ? selection.rows : selection.version + 1 === version ? selection.retryRows : [];
 type Project = { id?: string; slug: string; name: string };
 const MAX_ROWS = 500;
-export const ARCHIVE_RESTORE_UNDO_MS = 10_000;
-export const ARCHIVE_DELETE_HOLD_MS = 5_000;
 const requestId = () => `req_${crypto.randomUUID().replaceAll("-", "")}`;
 const archiveDate = (row: Row) => new Date(row.chat.archivedAt ?? row.chat.updatedAt);
 const recent = (row: Row) => Date.now() - archiveDate(row).getTime() < 7 * 86400_000;
@@ -279,20 +278,6 @@ function ArchiveUndoNotice({ rows, projectByRef, busy, onUndo }: { rows: readonl
   const sameDestination = rows!.every(row => archiveRestoreLocation(row, row.projectId ? projectByRef[row.projectId]?.name : undefined) === destination);
   const label = count === 1 ? `Chat restored to ${destination}` : `${count} chats restored${sameDestination ? ` to ${destination}` : ""}`;
   return <ChatLifecycleToast><span className="chat-lifecycle-label">{label}</span><Button variant="ghost" size="sm" disabled={busy} onClick={onUndo}>Undo</Button></ChatLifecycleToast>;
-}
-
-/** Studio v2 (spec 2783 B3, L11.1–L11.3): copy, place labels, Open after restore. Off when the flags are off. */
-export interface ArchivedStudioOptions { computerLabel?: string; onOpenChat?(chatId: string): void }
-
-/** "Chat · matrix-os" / "Chat · Main computer". */
-export function archivedPlaceLabel(projectName: string | undefined, computerLabel: string | undefined): string {
-  return `Chat · ${projectName ?? computerLabel ?? "this computer"}`;
-}
-
-/** L11.2: "Restored “<name>” · Back in <project> on <computer>." */
-export function archivedRestoredSentence(title: string, projectName: string | undefined, computerLabel: string | undefined): string {
-  const where = [projectName, computerLabel ? `on ${computerLabel}` : undefined].filter(Boolean).join(" ");
-  return `Restored “${title}” · Back in ${where || "your chats"}.`;
 }
 
 function StudioUndoNotice({ rows, projectByRef, studio, busy, onUndo, onDismiss }: {
