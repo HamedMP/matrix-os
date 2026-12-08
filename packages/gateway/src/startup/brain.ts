@@ -13,6 +13,8 @@ import { VaultWatcher, type VaultWatchMode } from "../brain/indexer/watcher.js";
 import { BrainSearchService } from "../brain/search/service.js";
 import { BrainLinksService } from "../brain/links-service.js";
 import { vaultRoot } from "../brain/path-policy.js";
+import { BrainCaptureService, type BrainCapturePort } from "../brain/capture-service.js";
+import { BrainDailyService } from "../brain/daily-service.js";
 
 export interface StartBrainOptions {
   app: Hono;
@@ -25,6 +27,8 @@ export interface StartBrainOptions {
 }
 
 export interface BrainHandle {
+  /** BrainCapturePort for WS-13 (Telegram/WhatsApp) and Chat; null while Brain is unavailable. */
+  capturePort: BrainCapturePort | null;
   runtime: BrainRuntime | null;
   /** Resolves once queued watcher work has been indexed (tests). */
   idle(): Promise<void>;
@@ -59,7 +63,8 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
     });
     const swept = await vault.sweepTemps();
     if (swept > 0) console.info(`[brain] removed ${swept} stray note temp files`);
-    runtime = { vault, events, index: null };
+    const captures = new BrainCaptureService({ db, vault });
+    runtime = { vault, events, index: null, capture: { captures, daily: new BrainDailyService(vault, captures), vault } };
     if (ownerId) {
       try {
         const index = new VaultIndex(db, ownerId);
@@ -116,6 +121,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
   }));
   return {
     runtime: started,
+    capturePort: started?.capture.captures ?? null,
     idle: async () => { await watcher?.idle(); },
     async close() {
       started?.events.close();
