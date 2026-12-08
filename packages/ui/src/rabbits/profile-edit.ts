@@ -28,6 +28,8 @@ export type ProfileEditAction =
   | { type: "failed"; message: string }
   | { type: "notice"; message: string }
   | { type: "retry" }
+  /** Edits kept from an earlier visit that never saved: shown again as a conflict against the current profile. */
+  | { type: "restore"; fields: RabbitProfileFields; current: RabbitProfile }
   | { type: "use_theirs" }
   | { type: "use_mine" };
 
@@ -65,6 +67,8 @@ export function profileEditReducer(state: ProfileEditState, action: ProfileEditA
       return { ...state, server: action.current, inFlight: null, conflict: action.current };
     case "failed":
       return { ...state, inFlight: null, error: action.message, held: true };
+    case "restore":
+      return { ...state, server: action.current, local: action.fields, inFlight: null, conflict: action.current, held: false };
     case "retry":
       return { ...state, error: null, held: false };
     case "notice":

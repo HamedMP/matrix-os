@@ -97,7 +97,7 @@ export function HatchFlow({ client, onHatched, onCancel, templateId }: {
           {hatch.error ? (
             <div className="matrix-rabbits-stale" role="alert">
               {hatch.error}
-              {!hatch.ready ? <> <button type="button" className="matrix-rabbit-back" onClick={() => void hatch.startOver()}>Start over</button></> : null}
+              {!hatch.ready ? <> <button type="button" className="matrix-rabbit-back" onClick={hatch.retryStart}>Try again</button></> : null}
             </div>
           ) : null}
           <AdvancedPanel payload={hatch.payload} />

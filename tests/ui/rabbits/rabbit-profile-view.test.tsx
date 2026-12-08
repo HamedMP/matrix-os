@@ -78,6 +78,20 @@ describe("RabbitProfileView (R.2)", () => {
     expect(view.update).toHaveBeenCalledTimes(1);
   });
 
+  it("brings unsaved edits back as a conflict when the profile is opened again (Codex P1)", async () => {
+    const view = client(async () => ({ ok: false, conflict: profile(9) }));
+    const first = render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    fireEvent.change(await screen.findByRole("slider", { name: "Careful to Bold" }), { target: { value: "90" } });
+    await act(async () => { vi.advanceTimersByTime(PROFILE_SAVE_DEBOUNCE_MS + 10); await Promise.resolve(); });
+    await screen.findByText(/changed somewhere else/);
+    first.unmount();
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    expect(await screen.findByText(/changed somewhere else/)).toBeTruthy();
+    expect(screen.getByRole("slider", { name: "Careful to Bold" }).getAttribute("value")).toBe("90");
+    expect(view.update).toHaveBeenCalledTimes(1);
+  });
+
   it("still saves an edit made while a save was running, after that save returns", async () => {
     let finish: () => void = () => undefined;
     const view = client((patch) => new Promise((resolve) => {

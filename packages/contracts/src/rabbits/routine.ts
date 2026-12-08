@@ -130,9 +130,11 @@ export function compileRruleSubset(rrule: string): string {
   const freq = rules.get("FREQ");
   const minute = rules.get("BYMINUTE") ?? "0";
   const hour = rules.get("BYHOUR") ?? "0";
-  const list = (value: string, max: number) => {
+  // Strict: digits separated by single commas (no empty entries), each within [min, max]; never coerced.
+  const list = (value: string, max: number, min = 0) => {
+    if (!/^\d{1,2}(,\d{1,2})*$/.test(value)) throw new RruleUnsupportedError();
     const values = value.split(",").map(Number);
-    if (values.some((entry) => !Number.isInteger(entry) || entry < 0 || entry > max)) throw new RruleUnsupportedError();
+    if (values.some((entry) => entry < min || entry > max)) throw new RruleUnsupportedError();
     return values.join(",");
   };
   if (!Number.isInteger(interval) || interval < 1) throw new RruleUnsupportedError();
@@ -151,14 +153,16 @@ export function compileRruleSubset(rrule: string): string {
       return `${list(minute, 59)} ${list(hour, 23)} * * *`;
     case "WEEKLY": {
       if (interval !== 1) throw new RruleUnsupportedError();
-      const days = (rules.get("BYDAY") ?? "").split(",").filter(Boolean);
-      if (days.length === 0 || days.some((day) => !(day in WEEKDAY))) throw new RruleUnsupportedError();
+      const byDay = rules.get("BYDAY") ?? "";
+      if (!/^[A-Z]{2}(,[A-Z]{2})*$/.test(byDay)) throw new RruleUnsupportedError();
+      const days = byDay.split(",");
+      if (days.some((day) => !(day in WEEKDAY))) throw new RruleUnsupportedError();
       return `${list(minute, 59)} ${list(hour, 23)} * * ${days.map((day) => WEEKDAY[day]).join(",")}`;
     }
     case "MONTHLY": {
       const monthDay = rules.get("BYMONTHDAY");
       if (interval !== 1 || !monthDay || monthDay.includes(",") || rules.has("BYDAY")) throw new RruleUnsupportedError();
-      return `${list(minute, 59)} ${list(hour, 23)} ${list(monthDay, 31).replace(/^0$/, "1")} * *`;
+      return `${list(minute, 59)} ${list(hour, 23)} ${list(monthDay, 31, 1)} * *`;
     }
     default:
       throw new RruleUnsupportedError();

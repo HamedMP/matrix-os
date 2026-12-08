@@ -52,6 +52,8 @@ export const HatchDraftSchema = z.object({
   updatedAt: z.iso.datetime({ offset: true }),
   expiresAt: z.iso.datetime({ offset: true }),
   hatchedRabbitId: RabbitIdSchema.nullable(),
+  /** The owner's own hatch request holding this draft; a reloaded client reuses it to finish the same rabbit. */
+  hatchRequestId: CanonicalChatRequestIdSchema.nullable().optional(),
 }).strict();
 export type HatchDraft = z.infer<typeof HatchDraftSchema>;
 

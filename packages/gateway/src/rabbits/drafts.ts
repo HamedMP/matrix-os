@@ -24,7 +24,8 @@ function toDraft(row: DraftRow): HatchDraft & { hatchRequestId: string | null } 
   };
 }
 
-export const publicDraft = ({ hatchRequestId: _hatchRequestId, ...draft }: HatchDraft & { hatchRequestId: string | null }): HatchDraft => draft;
+/** The owner's draft as the API returns it, including the claim id of an interrupted hatch (their own request). */
+export const publicDraft = (draft: HatchDraft & { hatchRequestId: string | null }): HatchDraft => draft;
 
 /**
  * Hatch drafts (FR-6): one server draft per hatch, shared by Hatch, chat-led
