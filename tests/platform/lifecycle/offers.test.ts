@@ -60,6 +60,21 @@ describe('GET /billing/offers', () => {
   });
 });
 
+describe('PostHog rollout switch', () => {
+  function fakeFlags(value: boolean | undefined) {
+    return { configured: true, evaluate: vi.fn(async () => value), onFlagChange: () => () => undefined, shutdown: async () => undefined };
+  }
+  it('answers 503 when PostHog has the switch off or unknown, even with the capability on', async () => {
+    for (const value of [false, undefined]) {
+      const flags = fakeFlags(value);
+      const res = await app({ flags, freeOfferState: async () => 'open' }).request('/billing/offers');
+      expect(res.status).toBe(503);
+      expect(flags.evaluate).toHaveBeenCalledWith('studio-v2-lifecycle', { distinctId: 'user_free' });
+    }
+    expect((await app({ flags: fakeFlags(true), freeOfferState: async () => 'open' }).request('/billing/offers')).status).toBe(200);
+  });
+});
+
 describe('lifecycle gate stub (WS-2 MATRIX_FLAGS rules)', () => {
   it('needs the whole parent chain, accepts all, and honours -name', () => {
     expect(featureGateOpen({ MATRIX_FLAGS: ' studio_v2 , studio_v2_lifecycle ' })).toBe(true);

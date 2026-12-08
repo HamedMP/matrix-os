@@ -1,6 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { BillingOffersSchema, type FreeOfferState } from '@matrix-os/contracts/lifecycle';
-import { LIFECYCLE_UNAVAILABLE, featureGateOpen } from './feature-gate.js';
+import { LIFECYCLE_UNAVAILABLE, lifecycleSwitchOpen } from './feature-gate.js';
+import type { ServerFeatureFlags } from '../feature-flags/server-flags.js';
 
 /**
  * `GET /billing/offers` (spec 2792 LC-5): which Free card this owner sees.
@@ -8,6 +9,8 @@ import { LIFECYCLE_UNAVAILABLE, featureGateOpen } from './feature-gate.js';
  */
 export interface BillingOffersRouteDeps {
   env: NodeJS.ProcessEnv;
+  /** PostHog switch `studio-v2-lifecycle`; absent behaves as unconfigured (env decides). */
+  flags?: ServerFeatureFlags;
   resolveClerkUserId(c: Context): Promise<string | null>;
   /** Absent when this deployment has no free provisioner: the offer is `unavailable`. */
   freeOfferState?: (clerkUserId: string) => Promise<FreeOfferState>;
@@ -23,8 +26,8 @@ export function createBillingOffersRoutes(deps: BillingOffersRouteDeps): Hono {
   });
 
   app.get('/offers', async (c) => {
-    if (!featureGateOpen(deps.env)) return c.json(LIFECYCLE_UNAVAILABLE, 503);
     const owner = await deps.resolveClerkUserId(c);
+    if (!await lifecycleSwitchOpen(deps, owner)) return c.json(LIFECYCLE_UNAVAILABLE, 503);
     if (!owner) return c.json({ error: 'Unauthorized' }, 401);
     let state: FreeOfferState = 'unavailable';
     if (deps.freeOfferState) {

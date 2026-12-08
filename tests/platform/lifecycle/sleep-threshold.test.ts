@@ -20,7 +20,7 @@ const NOW = new Date('2026-12-08T12:00:00.000Z');
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const IDLE: RuntimeLifecycleStatus = { busy: false, busyReasons: [], nextScheduledAt: null, scheduleComplete: true };
-const STUDIO = { MATRIX_FLAGS: 'studio_v2,studio_v2_lifecycle' };
+const STUDIO = { MATRIX_FLAGS: 'studio_v2,studio_v2_lifecycle', MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES: '360' };
 
 describe('free computer idle threshold', () => {
   let db: PlatformDB;
@@ -62,7 +62,7 @@ describe('free computer idle threshold', () => {
     return { sleeper, stop };
   }
 
-  it('keeps a computer idle 5 h 59 min awake and sleeps one idle 6 h, under Studio v2', async () => {
+  it('keeps a computer idle 5 h 59 min awake and sleeps one idle 6 h at the Studio v2 threshold', async () => {
     const almost = await seedIdle(6 * HOUR - MINUTE);
     const due = await seedIdle(6 * HOUR);
     const { sleeper, stop } = sleeperWith(STUDIO);
@@ -74,7 +74,7 @@ describe('free computer idle threshold', () => {
     expect((await getUserMachine(db, due))?.status).toBe('suspended');
   });
 
-  it('keeps today\'s 60 minutes while the lifecycle flag is off', async () => {
+  it('keeps today\'s 60 minutes when the threshold is not configured', async () => {
     const idle = await seedIdle(61 * MINUTE);
     const { sleeper } = sleeperWith({});
     await sleeper.sleepTick(NOW);
@@ -83,7 +83,7 @@ describe('free computer idle threshold', () => {
 
   it('follows an explicit MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES', async () => {
     const idle = await seedIdle(31 * MINUTE);
-    const { sleeper } = sleeperWith({ ...STUDIO, MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES: '30' });
+    const { sleeper } = sleeperWith({ MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES: '30' });
     await sleeper.sleepTick(NOW);
     expect((await getUserMachine(db, idle))?.status).toBe('suspended');
   });
@@ -95,6 +95,7 @@ describe('free computer idle threshold', () => {
     }
     expect(loadFreeTierIdleSleepMinutes({ MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES: '15' })).toBe(15);
     expect(loadFreeTierIdleSleepMinutes(STUDIO)).toBe(360);
+    expect(loadFreeTierIdleSleepMinutes({ MATRIX_FLAGS: 'all' })).toBe(60);
     expect(loadFreeTierIdleSleepMinutes({})).toBe(60);
   });
 

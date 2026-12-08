@@ -1,6 +1,8 @@
 import type { useAuth } from "@clerk/nextjs";
-import { FREE_PLAN_COPY, FREE_TIER_IDLE_SLEEP_MINUTES_STUDIO_V2, freePlanSleepSentence } from "@matrix-os/contracts/free-plan-copy";
-import { lifecycleFlagsOn } from "@matrix-os/ui/billing";
+import { FREE_PLAN_COPY } from "@matrix-os/contracts/free-plan-copy";
+import type { FeatureFlagSource } from "@matrix-os/ui/feature-flags";
+import { getShellFeatureFlagSource } from "@/lib/posthog-client";
+import { useLifecycleFlag } from "@matrix-os/ui/billing";
 import {
   MATRIX_HOSTED_BILLING_PLANS,
   MATRIX_HOSTED_BILLING_REGIONS,
@@ -115,14 +117,18 @@ export function getMatrixBillingSuccessRedirectUrl(): string {
   return new URL(MATRIX_BILLING_SUCCESS_RETURN_PATH, appOrigin).toString();
 }
 
-/** Studio v2 lifecycle UI is on only with studio_v2 + studio_v2_lifecycle (swarm-stub for WS-2 client.flags). */
-export function studioLifecycleEnabled(): boolean {
-  return lifecycleFlagsOn(process.env.NEXT_PUBLIC_MATRIX_FLAGS);
+let shellFlagSource: FeatureFlagSource | undefined | null = null;
+function shellLifecycleFlagSource(): FeatureFlagSource | undefined {
+  if (shellFlagSource === null) shellFlagSource = getShellFeatureFlagSource();
+  return shellFlagSource;
 }
 
-/** The free computer's sleep sentence: 6 h under Studio v2, today's 60 minutes otherwise (spec 2792 LC-4). */
-export function freeSleepCopy(): string {
-  return lifecycleFlagsOn(process.env.NEXT_PUBLIC_MATRIX_FLAGS)
-    ? freePlanSleepSentence(FREE_TIER_IDLE_SLEEP_MINUTES_STUDIO_V2)
-    : FREE_PLAN_COPY.sleep;
+/** Studio v2 lifecycle UI: installed capability AND the PostHog switch (repo rule; swarm-stub for WS-2 client.flags). */
+export function useStudioLifecycleEnabled(): boolean {
+  return useLifecycleFlag(shellLifecycleFlagSource(), process.env.NEXT_PUBLIC_MATRIX_FLAGS);
+}
+
+/** The free computer's sleep sentence: today's exact copy, or the threshold-free one under Studio v2 (spec 2792 LC-4). */
+export function freeSleepCopy(studioLifecycle: boolean): string {
+  return studioLifecycle ? FREE_PLAN_COPY.sleepWhenIdle : FREE_PLAN_COPY.sleep;
 }

@@ -29,7 +29,7 @@ import {
   MATRIX_BILLING_REGIONS,
   MATRIX_BILLING_SERVER_PROFILES,
   resolveMatrixServerProfile,
-  studioLifecycleEnabled,
+  useStudioLifecycleEnabled,
 } from "@/lib/billing";
 import type {
   BillingAccessIssue,
@@ -577,6 +577,7 @@ function BillingPanelInner({
   checkoutRuntimeSlot?: string;
   selectedPlan?: unknown;
 }) {
+  const studioLifecycle = useStudioLifecycleEnabled();
   const [selectedProfileOverride, setSelectedProfileOverride] = useState<string | null>(null);
   const selectedProfileSlug = selectedProfileOverride ?? preselectedFeatureSlug(selectedPlan);
   const automaticRegionSlug = useSyncExternalStore(
@@ -807,7 +808,7 @@ function BillingPanelInner({
           disabled={Boolean(activeCheckout)}
           className="min-w-0 rounded-2xl border border-[#E0E1CA] bg-[#FCFCF8] p-4 shadow-[0_2px_8px_rgba(31,45,29,0.07)] disabled:opacity-75 sm:p-5"
         >
-          {studioLifecycleEnabled() ? (
+          {studioLifecycle ? (
             <BillingStudioPlanPicker
               profiles={allowedProfiles}
               regions={allowedRegions}

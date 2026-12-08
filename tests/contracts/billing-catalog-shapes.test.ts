@@ -11,8 +11,8 @@ import { getGoldenSnapshotServerProfile } from "../../packages/platform/src/gold
 import { loadRuntimeCatalog, resolveServerType } from "../../packages/platform/src/billing.js";
 
 // Studio v2 (spec 2792 LC-3): Builder is 32 GB and Max is 64 GB in every
-// region, sold only while studio_v2_lifecycle is on. Faults caught: new
-// shapes sold with the rollout off, a region keeping 16/24 GB under Studio v2,
+// region, sold where MATRIX_RUNTIME_CATALOG=studio-v2 (infrastructure config).
+// Faults caught: new shapes sold without that config, a region keeping 16/24 GB under Studio v2,
 // a machine on either catalog losing its recovery profile.
 describe("Studio v2 hosted machine shapes", () => {
   it("resolves Builder to CCX33 (32 GB) and Max to CCX43 (64 GB) in all five regions", () => {
@@ -28,11 +28,11 @@ describe("Studio v2 hosted machine shapes", () => {
     expect(MATRIX_HOSTED_BILLING_PLANS.map((plan) => plan.monthlyUsd)).toEqual([20, 100, 200]);
   });
 
-  it("sells the new shapes only while the lifecycle flag is on", () => {
+  it("sells the new shapes only where the deployment selects the Studio v2 catalog", () => {
     expect(resolveServerType(loadRuntimeCatalog({}), "builder", "region_fsn1")).toBe("cpx42");
-    expect(resolveServerType(loadRuntimeCatalog({ MATRIX_FLAGS: "studio_v2" }), "max", "region_ash")).toBe("cpx41");
-    expect(resolveServerType(loadRuntimeCatalog({ MATRIX_FLAGS: "all" }), "builder", "region_fsn1")).toBe("ccx33");
-    expect(resolveServerType(loadRuntimeCatalog({ MATRIX_FLAGS: "all" }), "max", "region_ash")).toBe("ccx43");
+    expect(resolveServerType(loadRuntimeCatalog({ MATRIX_FLAGS: "all" }), "max", "region_ash")).toBe("cpx41");
+    expect(resolveServerType(loadRuntimeCatalog({ MATRIX_RUNTIME_CATALOG: "studio-v2" }), "builder", "region_fsn1")).toBe("ccx33");
+    expect(resolveServerType(loadRuntimeCatalog({ MATRIX_RUNTIME_CATALOG: "studio-v2" }), "max", "region_ash")).toBe("ccx43");
   });
 
   it("accepts either catalog's shape for a plan, and recovers machines on both", () => {
