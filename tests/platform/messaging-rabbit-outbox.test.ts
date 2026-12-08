@@ -17,6 +17,7 @@ import { createMessagingFeatureGate } from "../../packages/platform/src/messagin
 import { buildPlatformSyncVerificationToken, buildPlatformVerificationToken } from "../../packages/platform/src/platform-token.js";
 import { createConfiguredWhatsAppRuntime } from "../../packages/platform/src/whatsapp/startup.js";
 import { AccountDeletionRepository } from "../../packages/platform/src/account-deletion/repository.js";
+import { createClerkAuth } from "../../packages/platform/src/clerk-auth.js";
 import { createRealCollaborationTestDatabase } from "../gateway/collaboration-test-support.js";
 
 let db: PlatformDB;
@@ -246,5 +247,30 @@ describe("notify and preference routes", () => {
     expect((await put(0, "https://evil.example")).status).toBe(403);
     expect(await (await put(0)).json()).toMatchObject({ quietStart: "23:00", revision: 1 });
     expect((await put(0)).status).toBe(409);
+  });
+
+  it("writes and reads back preferences on the connection held by account deletion admission", async () => {
+    const root = db.executor;
+    const rootInserts = vi.spyOn(root, "insertInto");
+    const rootReads = vi.spyOn(root, "selectFrom");
+    const runtime = createConfiguredWhatsAppRuntime({ db,
+      clerkAuth: createClerkAuth({ verifyToken: async () => ({ sub: owner }) }),
+      env: { PLATFORM_JWT_SECRET: "j".repeat(32), ACCOUNT_DELETION_SECRET: "test-account-deletion-secret-32-bytes", MATRIX_FLAGS: "all" },
+    });
+    try {
+      const response = await runtime.routes.request("/api/messaging/rabbit/preferences", { method: "PUT",
+        headers: { "content-type": "application/json", origin: "https://app.matrix-os.com", authorization: "Bearer session" },
+        body: JSON.stringify({ voiceReplies: false, messageFirst: true, askBeforeActing: true,
+          quietStart: "23:00", quietEnd: "07:00", timezone: "Europe/Stockholm", baseRevision: 0 }),
+      });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ quietStart: "23:00", revision: 1 });
+      expect(rootInserts).not.toHaveBeenCalledWith("messaging_rabbit_preferences");
+      expect(rootReads).not.toHaveBeenCalledWith("messaging_rabbit_preferences");
+    } finally {
+      rootInserts.mockRestore();
+      rootReads.mockRestore();
+      await runtime.shutdown();
+    }
   });
 });

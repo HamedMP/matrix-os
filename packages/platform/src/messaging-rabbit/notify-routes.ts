@@ -1,6 +1,6 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import type { Transaction } from "kysely";
+import type { Kysely, Transaction } from "kysely";
 import { z } from "zod/v4";
 import { MatrixComputerHandleSchema, MessagingNotifyRequestSchema, RabbitPreferencesSchema, RabbitPreferencesUpdateSchema, SyncRuntimeSlotSchema, type MessagingErrorCode } from "@matrix-os/contracts";
 import type { PlatformDB } from "../db.js";
@@ -105,9 +105,11 @@ export function createNotifyRoutes(options: {
     if ("error" in found) return found.error;
     const input = RabbitPreferencesUpdateSchema.safeParse(await json(c));
     if (!input.success) return fail(c, "invalid", 422);
-    if (await options.outbox.updatePreferences(found.id, input.data) === "conflict") return fail(c, "conflict", 409);
+    // The account-deletion guard already holds this request's transaction.
+    const executor = options.db.executor as unknown as Kysely<RabbitOutboxDatabase>;
+    if (await options.outbox.updatePreferences(found.id, input.data, executor) === "conflict") return fail(c, "conflict", 409);
     c.header("Cache-Control", "no-store");
-    return c.json(RabbitPreferencesSchema.parse(await options.outbox.preferences(found.id)));
+    return c.json(RabbitPreferencesSchema.parse(await options.outbox.preferences(found.id, executor)));
   });
   return app;
 }

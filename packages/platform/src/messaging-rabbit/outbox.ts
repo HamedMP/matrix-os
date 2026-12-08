@@ -39,19 +39,16 @@ type EnqueueOutcome = "queued" | "duplicate" | "disabled" | "full";
  */
 export function createRabbitOutbox(db: Kysely<RabbitOutboxDatabase>, keys: RabbitOutboxKeys, now: () => Date = () => new Date()) {
   const { current: key, keyId, open } = createMessagingPayloadKeyRing(keys);
-  async function preferences(owner: string): Promise<RabbitPreferences> {
-    const row = await db.selectFrom("messaging_rabbit_preferences").selectAll().where("owner", "=", owner).executeTakeFirst();
-    if (!row) return { ...DEFAULT_RABBIT_PREFERENCES };
-    return { voiceReplies: row.voice_replies, messageFirst: row.message_first, askBeforeActing: row.ask_before_acting, quietStart: row.quiet_start,
-      quietEnd: row.quiet_end, timezone: row.timezone, revision: row.revision };
+  function preferences(owner: string, executor = db): Promise<RabbitPreferences> {
+    return preferencesIn(executor, owner);
   }
 
-  async function updatePreferences(owner: string, input: Omit<RabbitPreferences, "revision"> & { baseRevision: number }): Promise<"ok" | "conflict"> {
+  async function updatePreferences(owner: string, input: Omit<RabbitPreferences, "revision"> & { baseRevision: number }, executor = db): Promise<"ok" | "conflict"> {
     const values = { voice_replies: input.voiceReplies, message_first: input.messageFirst, ask_before_acting: input.askBeforeActing, quiet_start: input.quietStart,
       quiet_end: input.quietEnd, timezone: input.timezone, updated_at: now() };
     const written = input.baseRevision === 0
-      ? await db.insertInto("messaging_rabbit_preferences").values({ owner, ...values, revision: 1 }).onConflict((oc) => oc.column("owner").doNothing()).returning("owner").executeTakeFirst()
-      : await db.updateTable("messaging_rabbit_preferences").set({ ...values, revision: sql<number>`revision + 1` }).where("owner", "=", owner)
+      ? await executor.insertInto("messaging_rabbit_preferences").values({ owner, ...values, revision: 1 }).onConflict((oc) => oc.column("owner").doNothing()).returning("owner").executeTakeFirst()
+      : await executor.updateTable("messaging_rabbit_preferences").set({ ...values, revision: sql<number>`revision + 1` }).where("owner", "=", owner)
         .where("revision", "=", input.baseRevision).returning("owner").executeTakeFirst();
     return written ? "ok" : "conflict";
   }
