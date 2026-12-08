@@ -19,7 +19,7 @@ export function baseEvents(): CalendarEvent[] {
   ];
 }
 
-export async function setup(options: { events?: CalendarEvent[]; preferences?: Record<string, unknown>; accounts?: boolean; officeBridge?: React.ComponentProps<typeof CalendarApp>["officeBridge"] } = {}) {
+export async function setup(options: { events?: CalendarEvent[]; preferences?: Record<string, unknown>; accounts?: boolean; officeBridge?: React.ComponentProps<typeof CalendarApp>["officeBridge"]; strict?: boolean } = {}) {
   const provider = new FakeCalendarProvider([
     calendarInfo("work", { name: "Work", primary: true, color: "#3366cc" }),
     calendarInfo("family", { name: "Family", color: "#22aa55" }),
@@ -31,7 +31,8 @@ export async function setup(options: { events?: CalendarEvent[]; preferences?: R
     now: () => NOW,
     log: () => undefined,
   });
-  const utils = render(<CalendarApp store={store} now={() => NOW} officeBridge={options.officeBridge} />);
+  const app = <CalendarApp store={store} now={() => NOW} officeBridge={options.officeBridge} />;
+  const utils = render(options.strict ? <React.StrictMode>{app}</React.StrictMode> : app);
   await act(async () => {
     await store.init();
   });
