@@ -229,4 +229,11 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     expect(await readFile(join(homePath, "system/app-capabilities.json"), "utf8")).toBe(text);
     expect((await readdir(join(homePath, "system"))).filter(f => f.endsWith(".tmp"))).toEqual([]);
   });
+
+  it("an artifact with a nested matrix.json is refused, so no second app slips in (Greptile #4109)", async () => {
+    const app = build(signed({ ...GOOD, "extra/matrix.json": JSON.stringify({ name: "Extra", slug: "extra", runtime: "static", runtimeVersion: "^1.0.0", version: "1.0.0", listingTrust: "first_party" }), "extra/index.html": "<html>extra</html>" }));
+    const job = await install(app);
+    expect(job).toMatchObject({ state: "failed", errorCode: "verify_failed" });
+    expect(await readdir(homePath)).not.toContain("apps");
+  });
 });

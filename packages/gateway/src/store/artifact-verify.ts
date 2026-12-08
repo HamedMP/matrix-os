@@ -37,6 +37,9 @@ export function verifySignedArtifact(signed: StoreSignedArtifact, keyring: Store
     if (file.path.startsWith("/") || file.path.includes("\\") || parts.length > ARTIFACT_LIMITS.maxDepth || parts.some(p => p === "" || p === "." || p === ".." || p.startsWith(".")) || seen.has(file.path)) {
       throw new StoreError("invalid_request", new Error("unsafe_path"));
     }
+    // One app per listing: a nested matrix.json would be discovered as a second app without the
+    // Store's provenance, grants or review, so the whole artifact is refused.
+    if (parts.length > 1 && parts[parts.length - 1]!.toLowerCase() === "matrix.json") throw new StoreError("invalid_request", new Error("nested_manifest"));
     seen.add(file.path);
     const content = Buffer.from(file.base64, "base64");
     if (content.length > ARTIFACT_LIMITS.maxFileBytes) throw new StoreError("too_large");
