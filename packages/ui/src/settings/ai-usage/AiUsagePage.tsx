@@ -93,9 +93,10 @@ function Daily({ usage, view }: { usage: FleetUsage; view: View }) {
  * 3185:130225). Opens on Cost and 30 days. Before any run it shows the empty
  * card, never "$0.00".
  */
-export function AiUsagePage({ computers, load, timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone }: {
+export function AiUsagePage({ computers, load, onRefresh, timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone }: {
   computers: readonly FleetComputer[];
   load(computer: FleetComputer, signal: AbortSignal): Promise<UsageSnapshot>;
+  onRefresh?(): void;
   timeZone?: string;
 }) {
   const [range, setRange] = useState<UsageRange>("30");
@@ -127,7 +128,10 @@ export function AiUsagePage({ computers, load, timeZone = Intl.DateTimeFormat().
         ) : null}
         <SettingsSegmented<View> label="Measure" value={view} options={MEASURES} onChange={setView} />
         <SettingsSegmented<UsageRange> label="Range" value={range} options={USAGE_RANGES} onChange={setRange} />
-        <Button variant="ghost" size="icon" className="mx-usage-refresh" onClick={refresh} disabled={loading} aria-label="Refresh usage">↻</Button>
+        <Button variant="ghost" size="icon" className="mx-usage-refresh" onClick={() => {
+          onRefresh?.();
+          refresh();
+        }} disabled={loading} aria-label="Refresh usage">↻</Button>
       </div>
       {noneAnswered ? null : stale.map((row) => (
         <p key={row.computerId} className="mx-usage-stale" role="status">
