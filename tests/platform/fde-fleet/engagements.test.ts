@@ -81,7 +81,7 @@ describe("FDE engagement (spec 2789 D1)", () => {
     // A replayed accept changes nothing.
     expect((await (await call("POST", "/api/join/accept", { code })).json()).status).toBe("joined");
     const customers = FdeCustomerListSchema.parse(await (await call("GET", "/api/fde/customers")).json());
-    expect(customers.customers).toEqual([{ organizationId: customer, organizationName: "Acme Studio", state: "active", homeOrganizationName: "finna.ai", computerCount: 0 }]);
+    expect(customers.customers).toEqual([{ organizationId: customer, organizationName: "Acme Studio", state: "active", homeOrganizationName: "finna.ai", homeOrganizationId: home, computerCount: 0 }]);
     actor = rosa;
     const roster = TeamRosterPageSchema.parse(await (await call("GET", `/api/organizations/${customer}/team`)).json());
     expect(roster.members.find((member) => member.actorId === hamed)).toMatchObject({ role: "org:member", fde: { homeOrganizationName: "finna.ai" } });

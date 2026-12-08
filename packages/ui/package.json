@@ -18,6 +18,7 @@
     "./team": "./src/team/index.ts",
     "./growth": "./src/growth/index.ts",
     "./growth/studio": "./src/growth/register-studio.ts",
+    "./fleet": "./src/fleet/index.ts",
     "./default-organization": "./src/collaboration/default-organization.ts",
     "./feature-flags": "./src/feature-flags.ts",
     "./view-picker": "./src/view-picker/index.ts",

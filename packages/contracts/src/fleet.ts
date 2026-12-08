@@ -12,8 +12,9 @@ export const FdeEngagementSchema = z.object({
   organizationId: CollaborationOrganizationIdSchema,
   organizationName: z.string().min(1).max(200),
   state: FdeEngagementStateSchema,
-  /** The FDE's own organization ("finna.ai"), shown as "Name (FDE, finna.ai)". */
+  /** The FDE's own organization ("finna.ai"), shown as "Name (FDE, finna.ai)"; it owns the FDE's fleet templates. */
   homeOrganizationName: z.string().min(1).max(200).optional(),
+  homeOrganizationId: CollaborationOrganizationIdSchema.optional(),
   computerCount: z.number().int().nonnegative(),
 }).strict();
 
