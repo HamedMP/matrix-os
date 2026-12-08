@@ -387,38 +387,6 @@ describe("Web Mobile read limit (Greptile #4134)", () => {
   });
 });
 
-describe("an account with more computers than one list page (Greptile #4134)", () => {
-  afterEach(() => { vi.restoreAllMocks(); });
-
-  it("carries a cut computer list into the Inbox, which then never says All caught up", async () => {
-    const { listWebComputers } = await import("../../shell/src/components/mobile/studio/web-mobile-data");
-    const { inboxEmptyMessage, mergeInbox } = await import("@matrix-os/contracts/mobile");
-    const item = { handle: "alice", runtimeSlot: "primary", label: "Main", availability: "available", kind: "owned", gatewayPath: "/vm/alice", capabilities: [] };
-    const cut = vi.fn(async () => json({ items: [item], hasMore: true, limit: 20, selectedSlot: null }));
-    const listed = await listWebComputers("https://app.matrix-os.com", "https://app.matrix-os.com/vm/alice", cut as unknown as typeof fetch);
-    expect(listed.incomplete).toBe(true);
-    const states = { "alice:primary": { kind: "ok", items: [], asOf: NOW, complete: true } };
-    const merged = mergeInbox([{ id: "alice:primary", label: "Main" }], states as never, NOW, { listIncomplete: true });
-    expect(inboxEmptyMessage(merged)).toMatchObject({ caughtUp: false });
-    expect(inboxEmptyMessage(mergeInbox([{ id: "alice:primary", label: "Main" }], states as never, NOW))).toMatchObject({ caughtUp: true });
-  });
-});
-
-describe("the push prompt overlays Studio (Greptile #4134)", () => {
-  afterEach(() => cleanup());
-
-  it("sits in an overlay layer, so Studio does not move when it appears", async () => {
-    vi.spyOn(globalThis, "fetch").mockImplementation(routes());
-    useMobileShellStore.setState({ tab: "studio", openSession: null, openItem: null });
-    renderSwitch();
-    await screen.findByTestId("web-mobile-studio");
-    const overlay = screen.getByTestId("web-push-overlay");
-    // Out of the column flow: absolutely positioned over the relative content area, above the tab bar.
-    expect(overlay.parentElement).toHaveClass("relative");
-    expect(overlay).toHaveClass("absolute");
-    expect(overlay).toHaveClass("pointer-events-none");
-    vi.restoreAllMocks();
-
 describe("Web Mobile arrival from another computer (Codex P0)", () => {
   beforeEach(() => {
     mockFlag = true;
@@ -585,5 +553,39 @@ describe("Web Mobile asks again when an answered approval reopens (Codex run 3 P
     await act(async () => { await result.current.decide(reopened as never, "allow_once"); });
     expect(bodies[1]).toMatchObject({ revision: 5 });
     expect(bodies[1]!.clientRequestId).not.toBe(bodies[0]!.clientRequestId);
+  });
+});
+
+describe("an account with more computers than one list page (Greptile #4134)", () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it("carries a cut computer list into the Inbox, which then never says All caught up", async () => {
+    const { listWebComputers } = await import("../../shell/src/components/mobile/studio/web-mobile-data");
+    const { inboxEmptyMessage, mergeInbox } = await import("@matrix-os/contracts/mobile");
+    const item = { handle: "alice", runtimeSlot: "primary", label: "Main", availability: "available", kind: "owned", gatewayPath: "/vm/alice", capabilities: [] };
+    const cut = vi.fn(async () => json({ items: [item], hasMore: true, limit: 20, selectedSlot: null }));
+    const listed = await listWebComputers("https://app.matrix-os.com", "https://app.matrix-os.com/vm/alice", cut as unknown as typeof fetch);
+    expect(listed.incomplete).toBe(true);
+    const states = { "alice:primary": { kind: "ok", items: [], asOf: NOW, complete: true } };
+    const merged = mergeInbox([{ id: "alice:primary", label: "Main" }], states as never, NOW, { listIncomplete: true });
+    expect(inboxEmptyMessage(merged)).toMatchObject({ caughtUp: false });
+    expect(inboxEmptyMessage(mergeInbox([{ id: "alice:primary", label: "Main" }], states as never, NOW))).toMatchObject({ caughtUp: true });
+  });
+});
+
+describe("the push prompt overlays Studio (Greptile #4134)", () => {
+  afterEach(() => cleanup());
+
+  it("sits in an overlay layer, so Studio does not move when it appears", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(routes());
+    useMobileShellStore.setState({ tab: "studio", openSession: null, openItem: null });
+    renderSwitch();
+    await screen.findByTestId("web-mobile-studio");
+    const overlay = screen.getByTestId("web-push-overlay");
+    // Out of the column flow: absolutely positioned over the relative content area, above the tab bar.
+    expect(overlay.parentElement).toHaveClass("relative");
+    expect(overlay).toHaveClass("absolute");
+    expect(overlay).toHaveClass("pointer-events-none");
+    vi.restoreAllMocks();
   });
 });
