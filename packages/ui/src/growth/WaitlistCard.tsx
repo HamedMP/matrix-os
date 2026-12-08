@@ -95,8 +95,17 @@ function useWaitlistState(client: GrowthClient, region: string | undefined, onJo
     return () => { mounted.current = false; };
   }, []);
 
+  // Bumped on every load, so a join answered for an earlier region or client is ignored.
+  const generation = useRef(0);
+
   useEffect(() => {
     let cancelled = false;
+    generation.current += 1;
+    // A new region or client starts from nothing: never show or join the previous one.
+    setCapacity(null);
+    setEntry(null);
+    setLoadError(null);
+    setJoinError(null);
     const timer = setTimeout(() => { if (!cancelled) setShowSkeleton(true); }, SKELETON_DELAY_MS);
     Promise.all([client.getFreeCapacity(region ? { region } : {}), client.getMyWaitlist()])
       .then(([nextCapacity, mine]) => {
@@ -117,11 +126,12 @@ function useWaitlistState(client: GrowthClient, region: string | undefined, onJo
 
   const join = useCallback(async (useCase: WaitlistUseCase) => {
     if (!capacity || pending) return;
+    const startedIn = generation.current;
     setPending(true);
     setJoinError(null);
     try {
       const joined = await client.joinWaitlist({ region: capacity.region.id, useCase });
-      if (!mounted.current) return;
+      if (!mounted.current || startedIn !== generation.current) return;
       setEntry(joined);
       onJoined?.(joined);
     } catch (error: unknown) {

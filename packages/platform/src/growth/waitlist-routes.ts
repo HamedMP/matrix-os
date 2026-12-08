@@ -11,6 +11,7 @@ import {
 } from '@matrix-os/contracts/growth';
 import type { PlatformDB } from '../db.js';
 import { createBoundedRateLimiter } from '../request-admission.js';
+import { AccountDeletionAdmissionError } from '../account-deletion/admission.js';
 import { emailHmac, type GrowthConfig } from './config.js';
 import { GrowthUnavailable, type VerifiedEmailReader } from './clerk-email.js';
 import { readRegionOccupancy } from './capacity-port.js';
@@ -80,6 +81,7 @@ export function createWaitlistRoutes(deps: WaitlistRouteDeps): Hono {
 
   function handleFailure(c: Context, error: unknown): Response {
     if (error instanceof GrowthUnavailable) return growthError(c, 503, 'unavailable');
+    if (error instanceof AccountDeletionAdmissionError) return growthError(c, 409, 'forbidden');
     console.error('[growth] waitlist route failed', error instanceof Error ? error.name : 'unknown');
     return growthError(c, 503, 'capacity_unavailable');
   }
