@@ -25,6 +25,8 @@ export interface FleetTemplatesTable {
   revision: Generated<number>;
   created_by: string;
   deleted_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /** Set on a copy made by a handover (D6): the FDE-org template it came from. */
+  source_template_id: string | null;
 }
 
 export interface FleetQuotesTable {
@@ -75,7 +77,24 @@ export interface OrganizationPayersTable {
   revision: Generated<number>;
 }
 
+export interface OrganizationHandoversTable {
+  handover_id: string;
+  organization_id: string;
+  from_actor_id: string;
+  to_actor_id: string;
+  state: "prepared" | "executing" | "completed" | "failed";
+  steps: ColumnType<Record<string, { state: "done" | "failed"; count?: number; notTracked?: true }>, string, string>;
+  keep_readonly: boolean;
+  idempotency_key: string;
+  attempts: Generated<number>;
+  lease_until: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  readonly_until: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  created_at: ColumnType<Date, Date | string | undefined, Date | string>;
+  updated_at: ColumnType<Date, Date | string | undefined, Date | string>;
+}
+
 export interface FdeFleetDatabase extends TeamOrgDatabase {
+  organization_handovers: OrganizationHandoversTable;
   organization_payers: OrganizationPayersTable;
   organization_fde_engagements: OrganizationFdeEngagementsTable;
   fleet_templates: FleetTemplatesTable;
@@ -85,7 +104,7 @@ export interface FdeFleetDatabase extends TeamOrgDatabase {
 }
 
 /** Bump the generation on every DDL change: a reused generation makes a started platform refuse the new DDL. */
-export const FDE_FLEET_SCHEMA_REVISION = { generation: 4, fingerprint: "ws11-fde-fleet-d5-payers-v4" } as const;
+export const FDE_FLEET_SCHEMA_REVISION = { generation: 5, fingerprint: "ws11-fde-fleet-d6-handovers-v5" } as const;
 
 export async function bootstrapFdeFleetDatabase(db: Kysely<FdeFleetDatabase>): Promise<void> {
   await runPlatformMigration(db, (transaction) => createTables(transaction), { scope: "fde-fleet", revision: FDE_FLEET_SCHEMA_REVISION });
@@ -176,4 +195,27 @@ async function createTables(db: Transaction<FdeFleetDatabase>): Promise<void> {
       CHECK ((pending_kind IS NULL) = (pending_state IS NULL))
     )
   `.execute(db);
+  await sql`ALTER TABLE fleet_templates ADD COLUMN IF NOT EXISTS source_template_id UUID`.execute(db);
+  await sql`CREATE UNIQUE INDEX IF NOT EXISTS uq_fleet_templates_source ON fleet_templates(owner_organization_id, source_template_id) WHERE source_template_id IS NOT NULL`.execute(db);
+  await sql`
+    CREATE TABLE IF NOT EXISTS organization_handovers (
+      handover_id UUID PRIMARY KEY,
+      organization_id TEXT NOT NULL CHECK (char_length(organization_id) BETWEEN 1 AND 128),
+      from_actor_id TEXT NOT NULL CHECK (char_length(from_actor_id) BETWEEN 1 AND 128),
+      to_actor_id TEXT NOT NULL CHECK (char_length(to_actor_id) BETWEEN 1 AND 128),
+      state TEXT NOT NULL CHECK (state IN ('prepared', 'executing', 'completed', 'failed')),
+      steps JSONB NOT NULL DEFAULT '{}'::jsonb CHECK (octet_length(steps::text) <= 2048),
+      keep_readonly BOOLEAN NOT NULL,
+      idempotency_key UUID NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+      lease_until TIMESTAMPTZ,
+      readonly_until TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      UNIQUE (organization_id, idempotency_key)
+    )
+  `.execute(db);
+  await sql`CREATE UNIQUE INDEX IF NOT EXISTS uq_organization_handovers_live ON organization_handovers(organization_id) WHERE state IN ('prepared', 'executing')`.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS idx_organization_handovers_stalled ON organization_handovers(lease_until) WHERE state IN ('prepared', 'executing')`.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS idx_fde_engagements_readonly ON organization_fde_engagements(readonly_until) WHERE state = 'readonly'`.execute(db);
 }

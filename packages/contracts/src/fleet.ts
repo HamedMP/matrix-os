@@ -208,3 +208,54 @@ export type OrganizationPayer = z.infer<typeof OrganizationPayerSchema>;
 export type OrganizationPayerKind = z.infer<typeof OrganizationPayerKindSchema>;
 export type PayerChangeInput = z.infer<typeof PayerChangeInputSchema>;
 export type PayerDecisionInput = z.infer<typeof PayerDecisionInputSchema>;
+
+// ---------------------------------------------------------------------------
+// D6: handover and leave (spec 2789 R-47, frame 23.7).
+
+/** Same shape as team-org's TeamActorIdSchema (a Clerk user id), kept local to avoid a module cycle. */
+const HandoverActorIdSchema = z.string().regex(/^user_[A-Za-z0-9_-]{1,123}$/);
+
+export const HandoverStepNameSchema = z.enum(["computers", "templates", "integrations", "engagement"]);
+
+export const HandoverStepSchema = z.object({
+  step: HandoverStepNameSchema,
+  state: z.enum(["pending", "done", "failed"]),
+  /** How many things moved; absent while pending. */
+  count: z.number().int().nonnegative().optional(),
+  /** Set when Matrix cannot move this kind of thing yet (never shown as success). */
+  notTracked: z.literal(true).optional(),
+}).strict();
+
+export const HandoverSchema = z.object({
+  handoverId: z.uuid(),
+  state: z.enum(["prepared", "executing", "completed", "failed"]),
+  toActorId: HandoverActorIdSchema,
+  toName: z.string().min(1).max(200).optional(),
+  keepReadonly: z.boolean(),
+  readonlyUntil: z.iso.datetime().optional(),
+  steps: z.array(HandoverStepSchema).length(4),
+}).strict();
+
+export const HandoverPreviewSchema = z.object({
+  organizationName: z.string().min(1).max(200),
+  /** Customer admins who are not FDEs here: the only people who can take over. */
+  candidates: z.array(z.object({ actorId: HandoverActorIdSchema, name: z.string().min(1).max(200) }).strict()).max(200),
+  computers: z.number().int().nonnegative(),
+  templates: z.number().int().nonnegative(),
+  /** Null when "Move billing to the customer first" or similar blocks the handover. */
+  blockedReason: z.string().min(1).max(200).nullable(),
+  latest: HandoverSchema.nullable(),
+}).strict();
+
+export const HandoverInputSchema = z.object({
+  toActorId: HandoverActorIdSchema,
+  keepReadonly: z.boolean(),
+  /** The organization name, typed by the user (R-47); compared on the server too. */
+  confirmName: z.string().min(1).max(200),
+  idempotencyKey: z.uuid(),
+}).strict();
+
+export type Handover = z.infer<typeof HandoverSchema>;
+export type HandoverInput = z.infer<typeof HandoverInputSchema>;
+export type HandoverPreview = z.infer<typeof HandoverPreviewSchema>;
+export type HandoverStepName = z.infer<typeof HandoverStepNameSchema>;

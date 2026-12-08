@@ -49,7 +49,7 @@ export function createFleetRoutes(options: OrgAccessDeps & {
     return { actorId, organizationId };
   };
   const fleet = (context: { actorId: string; organizationId: string }, permission: "fleet.read" | "fleet.provision") =>
-    requireFleetPermission(options.db, { ...context, permission, isCurrentMember: (input) => options.projection.isCurrentMember(input) });
+    requireFleetPermission(options.db, { ...context, permission, now: (options.now ?? (() => new Date()))(), isCurrentMember: (input) => options.projection.isCurrentMember(input) });
 
   app.get("/api/organizations/:orgId/fleet/templates", async (c) => {
     const context = await preamble(c);

@@ -12,6 +12,7 @@ import { fleetPermissionsFor } from "./permissions.js";
 export async function fleetPermissionSet(db: Kysely<FdeFleetDatabase>, input: {
   organizationId: string;
   actorId: string;
+  now?: Date;
   isCurrentMember(input: { organizationId: string; actorId: string }): Promise<boolean>;
 }): Promise<ReadonlySet<FleetPermission>> {
   if (!(await input.isCurrentMember({ organizationId: input.organizationId, actorId: input.actorId }))) {
@@ -21,18 +22,22 @@ export async function fleetPermissionSet(db: Kysely<FdeFleetDatabase>, input: {
     db.selectFrom("organization_memberships").select("role")
       .where("organization_id", "=", input.organizationId).where("actor_id", "=", input.actorId).where("state", "=", "active")
       .executeTakeFirst(),
-    db.selectFrom("organization_fde_engagements").select("state")
+    db.selectFrom("organization_fde_engagements").select(["state", "readonly_until"])
       .where("organization_id", "=", input.organizationId).where("fde_actor_id", "=", input.actorId)
       .executeTakeFirst(),
   ]);
   const role = membership?.role === "org:admin" ? "org:admin" : membership ? "org:member" : null;
-  return fleetPermissionsFor({ role, engagement: engagement?.state ?? null });
+  // Read-only access ends at readonly_until (spec R-47), whether or not the sweep has run yet.
+  const lapsed = engagement?.state === "readonly" && engagement.readonly_until !== null
+    && engagement.readonly_until.getTime() <= (input.now ?? new Date()).getTime();
+  return fleetPermissionsFor({ role, engagement: lapsed ? "ended" : engagement?.state ?? null });
 }
 
 export async function requireFleetPermission(db: Kysely<FdeFleetDatabase>, input: {
   organizationId: string;
   actorId: string;
   permission: FleetPermission;
+  now?: Date;
   isCurrentMember(input: { organizationId: string; actorId: string }): Promise<boolean>;
 }): Promise<ReadonlySet<FleetPermission>> {
   const permissions = await fleetPermissionSet(db, input);

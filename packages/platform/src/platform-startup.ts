@@ -141,6 +141,7 @@ import {
 } from './r2-capability.js';
 import { bootstrapPlatformCollaboration } from './collaboration/bootstrap.js';
 import { createTeamOrg } from './team/wiring.js';
+import { createClerkStepUpResolver } from './team/step-up.js';
 import { bootstrapPlatformSlack } from './slack-startup.js';
 import type { PlatformCollaborationComposition } from './collaboration/wiring.js';
 import { createOwnerCustomMcpRouteOptions, getCustomMcpProjectionMachine, resolveCustomMcpUserIdForMachine } from './custom-mcp-route-registration.js';
@@ -649,7 +650,7 @@ async function startPlatformServerWithCleanup(
     organizations: platformOrganizations,
     connectionsAvailable: process.env.CUSTOM_MCP_ENABLED === 'true',
     resolveActor: resolveSessionActor });
-  const teamOrg = await createTeamOrg({ env: process.env, flags: serverFlags, db: db.kysely as never, startTimers: backgroundWorkersEnabled, organizations: platformOrganizations, resolveActor: resolveSessionActor, resolveMemberProfiles: async (actorIds) => new Map((await listPlatformUsersByClerkIds(db, actorIds)).map((user) => [user.clerkId, { displayName: user.displayName, emailAddress: user.email }])) });
+  const teamOrg = await createTeamOrg({ env: process.env, flags: serverFlags, db: db.kysely as never, startTimers: backgroundWorkersEnabled, organizations: platformOrganizations, resolveActor: resolveSessionActor, ...(clerkAuth ? { resolveStepUp: createClerkStepUpResolver(clerkAuth) } : {}), resolveMemberProfiles: async (actorIds) => new Map((await listPlatformUsersByClerkIds(db, actorIds)).map((user) => [user.clerkId, { displayName: user.displayName, emailAddress: user.email }])) });
   const slack = await bootstrapPlatformSlack({
     env: process.env, db, platformSecret, platformJwtSecret,
     clerkAuth, collaboration, customerVpsProxyDispatcher,
