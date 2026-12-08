@@ -173,6 +173,38 @@ export interface AgentBroadcastRecipientsTable {
   updated_at: Timestamp;
 }
 
+export interface AgentReviewBatchesTable {
+  id: string;
+  owner_id: string;
+  client_request_id: string;
+  title: string;
+  state: string;
+  revision: number;
+  created_at: Timestamp;
+}
+
+export interface AgentReviewCommentsTable {
+  id: string;
+  batch_id: string;
+  position: number;
+  kind: string;
+  path: string;
+  line: number | null;
+  end_line: number | null;
+  body: string;
+  addressed_node_id: string | null;
+  addressed_name: string | null;
+  addressed_commit: string | null;
+  addressed_at: Timestamp | null;
+}
+
+export interface AgentReviewRecipientsTable {
+  batch_id: string;
+  node_id: string;
+  name: string;
+  state: string;
+}
+
 export interface AgentDecisionsTable {
   id: string;
   owner_id: string;
@@ -268,6 +300,9 @@ export interface AgentsDatabase {
   agent_decisions: AgentDecisionsTable;
   agent_broadcasts: AgentBroadcastsTable;
   agent_broadcast_recipients: AgentBroadcastRecipientsTable;
+  agent_review_batches: AgentReviewBatchesTable;
+  agent_review_comments: AgentReviewCommentsTable;
+  agent_review_recipients: AgentReviewRecipientsTable;
   agents_schema_migrations: AgentsSchemaMigrationsTable;
 }
 
@@ -473,6 +508,42 @@ async function createBroadcasts(trx: Transaction<AgentsDatabase>): Promise<void>
   await sql`CREATE INDEX agent_broadcasts_owner ON agent_broadcasts(owner_id, created_at DESC)`.execute(trx);
 }
 
+/** BRD-2 batched review comments (C5). */
+async function createReviewBatches(trx: Transaction<AgentsDatabase>): Promise<void> {
+  await sql`CREATE TABLE agent_review_batches (
+    id uuid PRIMARY KEY,
+    owner_id text NOT NULL CHECK (char_length(owner_id) BETWEEN 1 AND 128),
+    client_request_id text NOT NULL CHECK (char_length(client_request_id) <= 64),
+    title text NOT NULL CHECK (char_length(title) BETWEEN 1 AND 120),
+    state text NOT NULL CHECK (state IN ('draft','sent')),
+    revision integer NOT NULL CHECK (revision >= 1),
+    created_at timestamptz NOT NULL,
+    UNIQUE (owner_id, client_request_id)
+  )`.execute(trx);
+  await sql`CREATE TABLE agent_review_comments (
+    id uuid PRIMARY KEY,
+    batch_id uuid NOT NULL REFERENCES agent_review_batches(id) ON DELETE CASCADE,
+    position smallint NOT NULL CHECK (position BETWEEN 0 AND 99),
+    kind text NOT NULL CHECK (kind IN ('diff','markdown')),
+    path text NOT NULL CHECK (char_length(path) BETWEEN 1 AND 1024),
+    line integer CHECK (line >= 1),
+    end_line integer CHECK (end_line >= 1),
+    body text NOT NULL CHECK (char_length(body) BETWEEN 1 AND 2000),
+    addressed_node_id text CHECK (char_length(addressed_node_id) <= 400),
+    addressed_name text CHECK (char_length(addressed_name) <= 64),
+    addressed_commit text CHECK (addressed_commit ~ '^[0-9a-f]{7,40}$'),
+    addressed_at timestamptz,
+    UNIQUE (batch_id, position)
+  )`.execute(trx);
+  await sql`CREATE TABLE agent_review_recipients (
+    batch_id uuid NOT NULL REFERENCES agent_review_batches(id) ON DELETE CASCADE,
+    node_id text NOT NULL CHECK (char_length(node_id) <= 400),
+    name text NOT NULL CHECK (char_length(name) <= 64),
+    state text NOT NULL CHECK (state IN ('delivered','failed')),
+    PRIMARY KEY (batch_id, node_id)
+  )`.execute(trx);
+}
+
 /** ORC-3 decision gates (C2). */
 async function createDecisions(trx: Transaction<AgentsDatabase>): Promise<void> {
   await sql`CREATE TABLE agent_decisions (
@@ -559,6 +630,7 @@ export const AGENTS_MIGRATIONS: readonly AgentsMigration[] = [
   // v7: C5 broadcast (review batches add their tables in a later version); applied in order even after v8.
   { version: 7, name: "broadcasts", up: createBroadcasts },
   { version: 8, name: "decisions", up: createDecisions },
+  { version: 9, name: "review_batches", up: createReviewBatches },
 ];
 
 const SCHEMA_LOCK = "matrix-agents-schema";
