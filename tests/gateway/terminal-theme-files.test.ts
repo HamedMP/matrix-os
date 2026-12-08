@@ -110,7 +110,7 @@ describe("terminal theme staging files", () => {
     await mkdir(dir, { recursive: true });
     // A directory where the theme file should go makes link() fail.
     await mkdir(join(dir, "night-owl.json"));
-    await files.create(input("Night Owl")).catch(() => undefined);
+    await expect(files.create(input("Night Owl"))).rejects.toThrow();
     expect((await readdir(dir)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
   });
 });
