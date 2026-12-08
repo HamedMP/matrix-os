@@ -178,12 +178,21 @@ export type InvitationRow = z.infer<typeof InvitationRowSchema>;
 
 export const InvitationListSchema = z.strictObject({ items: z.array(InvitationRowSchema).max(INTERVIEW_LIMITS.invitesPerProgrammeMax), counts: InvitationCountsSchema });
 
-export const InvitationBatchResultSchema = z.strictObject({ added: z.number().int().nonnegative(), alreadyInvited: z.number().int().nonnegative() });
+const count = z.number().int().nonnegative();
+/**
+ * `added` invitations are stored. `delivered` of them were accepted by an inbox or mailer;
+ * `notDelivered` were not (none is connected, or the send failed). delivered + notDelivered = added.
+ */
+export const InvitationBatchResultSchema = z.strictObject({ added: count, alreadyInvited: count, delivered: count, notDelivered: count });
+export type InvitationBatchResult = z.infer<typeof InvitationBatchResultSchema>;
 
 export const RemindRequestSchema = z.strictObject({ invitationIds: z.array(InvitationIdSchema).min(1).max(INTERVIEW_LIMITS.invitesPerRequestMax) });
+/** `reminded` reminders were recorded; `delivered` + `notDelivered` = reminded.length, as for invitations. */
 export const RemindResultSchema = z.strictObject({
   reminded: z.array(InvitationIdSchema),
   skipped: z.array(z.strictObject({ id: InvitationIdSchema, reason: z.enum(["limit", "too_soon", "not_open", "not_found"]) })),
+  delivered: count,
+  notDelivered: count,
 });
 export type RemindResult = z.infer<typeof RemindResultSchema>;
 

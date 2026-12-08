@@ -3,7 +3,11 @@ import type { Kysely } from "kysely";
 import { runDiscoveryMigrations } from "../../../packages/gateway/src/discovery/database.js";
 import { appendDiscoveryEvent, listDiscoveryEvents, pruneDiscoveryEvents } from "../../../packages/gateway/src/discovery/events.js";
 import { ProgrammeService } from "../../../packages/gateway/src/discovery/programme-service.js";
-import { PROGRAMME_LIMITS } from "../../../packages/contracts/src/discovery/index.js";
+import { InterviewService } from "../../../packages/gateway/src/discovery/interview-service.js";
+import { hostKeyFromBytes } from "../../../packages/gateway/src/discovery/host-key.js";
+import { DiscoveryError } from "../../../packages/gateway/src/discovery/errors.js";
+import { randomBytes } from "node:crypto";
+import { defaultInterviewDraft, PROGRAMME_LIMITS } from "../../../packages/contracts/src/discovery/index.js";
 import { createPostgresSchema, POSTGRES_URL, sql } from "./postgres-helpers.js";
 
 
@@ -200,4 +204,28 @@ describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: concurrency", () =>
     expect(after.items.map((e) => e.seq)).toEqual([7]);
     expect(after.gap).toBe(true);
   });
+
+  it("archives, edits and invites at the same time without a deadlock", async () => {
+    const db = connect();
+    await runDiscoveryMigrations(db);
+    const programmes = new ProgrammeService({ db: db as never, ownerId: "owner_1", host: { kind: "creator_computer", label: "x" } });
+    const pid = (await programmes.create("owner_1", { title: "P", teams: ["Ops"], weeks: 4 })).programme.id;
+    const interviews = new InterviewService({ db: db as never, hostKey: async () => hostKeyFromBytes(randomBytes(32)) });
+    const draft = { ...defaultInterviewDraft(["Ops"]), title: "How we pay suppliers", goals: ["Map the steps"], topics: [{ id: "receiving", title: "Receiving invoices", required: true, questions: [] }] };
+    const member = (i: number) => ({ kind: "member" as const, actorId: `user_${i}`, displayName: `Person ${i}`, roleLabel: "", teamLabel: "Ops" });
+    for (let round = 0; round < 12; round += 1) {
+      const created = await interviews.create(pid, "owner_1", draft);
+      const live = await interviews.publish(pid, created.id, created.revision);
+      const results = await Promise.allSettled([
+        interviews.invite(pid, live.id, { people: [member(1), member(2)], message: "", dueAt: null }),
+        round % 2 ? interviews.archive(pid, live.id, live.revision) : interviews.update(pid, live.id, live.revision, { ...draft, purpose: "Edited" }),
+        interviews.invite(pid, live.id, { people: [member(3)], message: "", dueAt: null }),
+      ]);
+      // Losing to the archive is a clean refusal; a deadlock would surface as a database error.
+      for (const result of results) {
+        if (result.status === "rejected") expect(result.reason).toBeInstanceOf(DiscoveryError);
+      }
+      expect(results[1]!.status).toBe("fulfilled");
+    }
+  }, 60_000);
 });
