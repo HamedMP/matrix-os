@@ -91,7 +91,7 @@ describe("production terminal.events SSE source", () => {
       for (const query of ["tabId=../../other", "unknown=any", `tabId=${tabId}&tabId=${tabId}`]) {
         expect((await app.request(`${path}?${query}`)).status).toBe(400);
       }
-      for (const operation of ["terminal.tab.attach", "views.events"]) {
+      for (const operation of ["terminal.tab.attach", "views.unknown"]) {
         const unsupported = await app.request(`/api/v1/stream/${operation}`);
         expect(unsupported.status).toBe(404);
         expect(await unsupported.json()).toMatchObject({ error: { code: "not_found" } });

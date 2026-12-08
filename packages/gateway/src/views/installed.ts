@@ -13,13 +13,21 @@ export function installedViewId(slug: string, contribution: string): ViewId {
   return `view:${slug}.${contribution}`;
 }
 
-function rawViewContributions(manifest: AppManifest): unknown {
-  const raw = manifest.contributes;
-  return raw && typeof raw === "object" ? (raw as { views?: unknown }).views : undefined;
+function rawViewContributions(contributes: unknown): unknown {
+  return contributes && typeof contributes === "object" ? (contributes as { views?: unknown }).views : undefined;
+}
+
+export function contributedViewIds(slug: string, contributes: unknown): ViewId[] {
+  const views = rawViewContributions(contributes);
+  if (!Array.isArray(views)) return [];
+  return views.slice(0, MAX_VIEW_CONTRIBUTIONS).flatMap((entry) => {
+    const contribution = ViewContributionSchema.safeParse(entry);
+    return contribution.success ? [installedViewId(slug, contribution.data.id)] : [];
+  });
 }
 
 export function declaresView(manifest: AppManifest, contributionId: string): boolean {
-  const views = rawViewContributions(manifest);
+  const views = rawViewContributions(manifest.contributes);
   return Array.isArray(views) && views.slice(0, MAX_VIEW_CONTRIBUTIONS).some((entry) => {
     const contribution = ViewContributionSchema.safeParse(entry);
     return contribution.success && contribution.data.id === contributionId;
@@ -36,7 +44,7 @@ export async function listInstalledViews(homePath: string): Promise<{ items: Ins
   const excluded: ViewList["excluded"] = [];
   const apps = (await listUniqueAppManifests(join(homePath, "apps"))).slice(0, MAX_APPS_SCANNED);
   for (const app of apps) {
-    const views = rawViewContributions(app.manifest);
+    const views = rawViewContributions(app.manifest.contributes);
     if (views === undefined) continue;
     if (!Array.isArray(views)) {
       excluded.push({ app: app.slug, reason: "invalid_contribution" });

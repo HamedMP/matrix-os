@@ -12,6 +12,10 @@ export const PUBLIC_SSE_STREAMS = {
     }),
     event: AppOsTerminalChangeSchema,
   },
+  "views.events": {
+    input: APP_OS_OPERATIONS["views.events"].input,
+    event: APP_OS_OPERATIONS["views.events"].event,
+  },
   "themes.events": {
     input: APP_OS_OPERATIONS["themes.events"].input,
     event: APP_OS_OPERATIONS["themes.events"].event,

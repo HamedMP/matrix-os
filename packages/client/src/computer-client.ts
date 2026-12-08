@@ -33,7 +33,11 @@ export type ComputerClient = GatewayNamespaces & {
   readonly flags: ClientFlags;
   describe(options?: CallOptions): Promise<AppOsOutput<"system.describe">>;
   call<N extends GatewayCallName>(name: N, input?: unknown, options?: CallOptions): Promise<AppOsOutput<N>>;
-  /** A `subscribe` operation with the S5 rules: resumes from its cursor, resyncs on a gap (spec 2773 S5). */
+  /**
+   * Resumes from a cursor and refetches the snapshot on a gap (spec 2773 S5).
+   * For `views.events`, use the cursor from `views.list()` for `after` and return
+   * the fresh list's cursor from `resync`.
+   */
   subscribe: SubscribeFn;
   dispose(): void;
 };

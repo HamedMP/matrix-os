@@ -48,7 +48,13 @@ describe("OpenAPI document", () => {
       } else {
         expect(item.get.responses["200"].content["text/event-stream"], name).toBeDefined();
         expect(item.get.parameters.map((p: { name: string }) => p.name), name).toContain("after");
-        expect(item["x-matrix-stream"].socket, name).toBe("/ws/app-os");
+        if (name === "views.events") {
+          expect(item.get["x-matrix-auth"]).toBe("owner-session");
+          expect(item["x-matrix-stream"]).toMatchObject({ transport: "sse", path: pathOf(name) });
+          expect(item["x-matrix-stream"].socket).toBeUndefined();
+        } else {
+          expect(item["x-matrix-stream"].socket, name).toBe("/ws/app-os");
+        }
         expect(item["x-matrix-stream"].event, name).toBeTypeOf("object");
       }
     }

@@ -17,7 +17,7 @@ import { SystemDescriptionSchema } from "#public-api/system";
 import { DOMAIN_OPERATIONS } from "#public-api/domains/index";
 import { HexColorSchema, ThemeActiveSchema, ThemeIdSchema, ThemeListSchema } from "#theme-file";
 import { ApiTokenListSchema, ExternalActionSchema } from "#public-api/tokens";
-import { StreamSubscribeInputSchema } from "#public-api/stream";
+import { StreamCursorSchema, StreamSubscribeInputSchema } from "#public-api/stream";
 import {
   ViewIdSchema, ViewInstallPreviewSchema, ViewInstallResultSchema, ViewInstallSourceSchema, ViewListSchema, ViewStateDocumentSchema, ViewStateSchema,
   ViewUninstallResultSchema,
@@ -230,7 +230,12 @@ const coreOperations = {
   "views.list": {
     since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "views.state",
     input: z.strictObject({}),
-    output: ViewListSchema,
+    output: ViewListSchema.extend({ cursor: StreamCursorSchema.optional() }),
+  },
+  "views.events": {
+    since: 1, kind: "subscribe", target: "gateway", surfaces: "all", scope: "views.state",
+    input: StreamSubscribeInputSchema,
+    event: z.strictObject({ view: ViewIdSchema, revision: z.number().int().positive() }),
   },
   "views.state.get": {
     since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "views.state",
