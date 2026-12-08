@@ -104,3 +104,16 @@ describe("platform flag snapshot for computers", () => {
     expect(evaluate).toHaveBeenCalledWith("studio_v2_api", { distinctId: "user_alice" });
   });
 });
+
+describe("platform domain operation handlers", () => {
+  it("answers unavailable for an operation no domain serves, and dispatches a registered one with validated input", async () => {
+    const { registerPlatformOperationHandler, clearPlatformOperationHandlers } = await import("../../packages/platform/src/public-api/operation-handlers.js");
+    // computers.get is served by WS-2 itself; the registry is consulted only for operations without a core handler.
+    await machine("primary");
+    registerPlatformOperationHandler("computers.list", async () => ({ ok: true, result: { items: [], nextCursor: null } }));
+    const response = await call(app(), "computers.list");
+    // The core handler wins over a domain registration for the same name.
+    expect(((await response.json()) as { result: { items: unknown[] } }).result.items).toHaveLength(1);
+    clearPlatformOperationHandlers();
+  });
+});

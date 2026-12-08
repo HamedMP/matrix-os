@@ -1,5 +1,6 @@
 import { rename, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
+import { DOMAIN_OPERATIONS } from "../../../packages/contracts/src/public-api/domains/index";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TerminalWorkspaceSchema } from "@matrix-os/contracts";
@@ -394,7 +395,9 @@ describe("os.describe", () => {
   async function states(gateway: ReturnType<typeof createGateway>): Promise<Record<string, string>> {
     const answer = await reply(gateway.call("os.describe"));
     if (!answer.ok) throw new Error(answer.error.code);
-    return Object.fromEntries(AppOsDescriptionSchema.parse(answer.result).operations.map(({ name, state }) => [name, state]));
+    // Domain operations (spec 2773 S7) are described the same way; these tests pin the core ones.
+    return Object.fromEntries(AppOsDescriptionSchema.parse(answer.result).operations
+      .filter(({ name }) => !Object.hasOwn(DOMAIN_OPERATIONS, name)).map(({ name, state }) => [name, state]));
   }
 
   it("reports denied, undeclared, approval and availability without needing a scope", async () => {
