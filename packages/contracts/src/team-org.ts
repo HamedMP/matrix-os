@@ -216,3 +216,103 @@ export const InviteRedemptionDecisionInputSchema = z.discriminatedUnion("decisio
 export type InviteLanding = z.infer<typeof InviteLandingSchema>;
 export type AcceptInviteResult = z.infer<typeof AcceptInviteResultSchema>;
 export type InviteRedemptionDecisionInput = z.infer<typeof InviteRedemptionDecisionInputSchema>;
+
+// ---------------------------------------------------------------------------
+// sharing.sharedWithMe — layer B1 (spec 2789 R-20, open question 31, for WS-10)
+// ---------------------------------------------------------------------------
+
+export const SharedWithMeKindSchema = z.enum(["app", "document"]);
+
+export const SharedWithMeInputSchema = z.object({
+  kinds: z.array(SharedWithMeKindSchema).min(1).max(2).optional(),
+  cursor: z.string().min(1).max(512).optional(),
+  limit: z.number().int().min(1).max(100).optional(),
+}).strict();
+
+export const SharedWithMeItemSchema = z.object({
+  kind: SharedWithMeKindSchema,
+  /** Creator-hosted share scope; opens through `/shared/app/<id>`. */
+  id: z.uuid(),
+  title: z.string().min(1).max(200),
+  sharedBy: z.string().min(1).max(200),
+  organizationId: CollaborationOrganizationIdSchema,
+  iconUrl: z.string().max(256).optional(),
+  openPath: z.string().regex(/^\/shared\/app\/[0-9a-f-]{36}$/),
+}).strict();
+
+export const SharedWithMePageSchema = z.object({
+  items: z.array(SharedWithMeItemSchema).max(100),
+  nextCursor: z.string().min(1).max(512).optional(),
+}).strict();
+
+export type SharedWithMeInput = z.infer<typeof SharedWithMeInputSchema>;
+export type SharedWithMeItem = z.infer<typeof SharedWithMeItemSchema>;
+export type SharedWithMePage = z.infer<typeof SharedWithMePageSchema>;
+
+// ---------------------------------------------------------------------------
+// Viewer card, access requests, removal — layer B2 (spec 2789 R-22..R-25;
+// frames L9.2, L9.3, L9.4, A.2). Creator-hosted apps: approve turns the org
+// audience on; no per-person grants (Principle VII).
+// ---------------------------------------------------------------------------
+
+export const ACCESS_REQUEST_MESSAGE_MAX = 280;
+export const ACCESS_REQUEST_TTL_MS = 14 * 24 * 60 * 60_000;
+export const ACCESS_REQUESTS_PER_APP = 200;
+
+export const AppScopeIdSchema = z.uuid();
+export const AccessRequestIdSchema = z.uuid();
+export const AccessLevelSchema = z.enum(["view", "use", "edit", "own"]);
+
+/** The viewer's first-open card. `no_access` is the one generic answer for non-members and unknown apps. */
+export const AppViewerSchema = z.discriminatedUnion("state", [
+  z.object({
+    state: z.literal("open"),
+    scopeId: AppScopeIdSchema,
+    appName: z.string().min(1).max(200),
+    sharedBy: z.string().min(1).max(200),
+    organizationName: z.string().min(1).max(200),
+    level: z.enum(["Can use", "View only", "Owner"]),
+    openPath: z.string().regex(/^\/shared\/app\/[0-9a-f-]{36}$/),
+  }).strict(),
+  z.object({
+    state: z.literal("request"),
+    scopeId: AppScopeIdSchema,
+    appName: z.string().min(1).max(200),
+    sharedBy: z.string().min(1).max(200),
+    organizationName: z.string().min(1).max(200),
+    /** Set when the owner stopped sharing (L9.4). */
+    removed: z.object({ by: z.string().min(1).max(200), at: z.iso.datetime() }).strict().optional(),
+    pendingRequest: z.object({ requestId: AccessRequestIdSchema, createdAt: z.iso.datetime() }).strict().optional(),
+  }).strict(),
+  z.object({ state: z.literal("no_access") }).strict(),
+]);
+
+export const CreateAccessRequestInputSchema = z.object({
+  level: AccessLevelSchema.default("use"),
+  message: z.string().trim().max(ACCESS_REQUEST_MESSAGE_MAX).optional(),
+}).strict();
+
+export const AccessRequestSchema = z.object({
+  requestId: AccessRequestIdSchema,
+  scopeId: AppScopeIdSchema,
+  requester: z.object({ actorId: TeamActorIdSchema, displayName: z.string().min(1).max(200) }).strict(),
+  requestedLevel: AccessLevelSchema,
+  /** Creator-hosted apps can only grant Can use (org audience on); higher levels are shown, not offered. */
+  grantableLevel: z.literal("use"),
+  message: z.string().max(ACCESS_REQUEST_MESSAGE_MAX).optional(),
+  state: z.enum(["pending", "approved", "denied", "expired"]),
+  createdAt: z.iso.datetime(),
+  expiresAt: z.iso.datetime(),
+  revision: z.number().int().positive(),
+}).strict();
+
+export const AccessRequestListSchema = z.object({ requests: z.array(AccessRequestSchema).max(ACCESS_REQUESTS_PER_APP) }).strict();
+
+export const AccessDecisionInputSchema = z.discriminatedUnion("decision", [
+  z.object({ decision: z.literal("approve"), revision: z.number().int().positive() }).strict(),
+  z.object({ decision: z.literal("deny"), revision: z.number().int().positive() }).strict(),
+]);
+
+export type AppViewer = z.infer<typeof AppViewerSchema>;
+export type AccessRequest = z.infer<typeof AccessRequestSchema>;
+export type AccessDecisionInput = z.infer<typeof AccessDecisionInputSchema>;

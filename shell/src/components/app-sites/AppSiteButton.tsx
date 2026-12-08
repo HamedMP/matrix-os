@@ -1,6 +1,6 @@
 "use client";
 import { useState, type RefObject } from "react";
-import { SharePanel, ShareTriggerLabel, createSiteEmailInvitationAdapter, isShareableAppSlug, shareEntryVisible, useShareController, SocialPreviewSection } from "@matrix-os/ui/share";
+import { SharePanel, ShareTriggerLabel, useShareDialogRequests, createSiteEmailInvitationAdapter, isShareableAppSlug, shareEntryVisible, useShareController, SocialPreviewSection } from "@matrix-os/ui/share";
 import { SHELL_Z_INDEX } from "../../lib/shell-layering";
 import { Button } from "../ui/button";
 import { AppSiteSharePopover } from "./AppSiteSharePopover";
@@ -39,6 +39,7 @@ export function AppSiteButton({
     }
     setOpen(nextOpen);
   };
+  useShareDialogRequests({ kind: "app", appSlug }, () => handleOpenChange(true)); // WS-11 sharing.openDialog (spec 2789 B1)
   if (!shareEntryVisible(allowNewSharing, share, organization.shared, open)) {
     // Reset so the popover does not reopen by itself if this default app is shared again.
     if (open) setOpen(false);

@@ -6,6 +6,7 @@
  */
 import { useOrganization } from "@clerk/nextjs";
 import { useFeatureFlag } from "@matrix-os/ui/feature-flags";
+import { configureShareAccessRequests, configureShareAudienceLayout } from "@matrix-os/ui/share";
 import type { StudioHost } from "@matrix-os/ui/studio";
 import { createFetchTeamTransport, createTeamClient, registerTeamStudioWith, type ActiveOrganization, type OrgMembershipEventSource } from "@matrix-os/ui/team";
 import { useEffect, useMemo, useState } from "react";
@@ -55,3 +56,17 @@ export function registerTeamStudio(host: StudioHost): () => void {
     },
   });
 }
+
+/** The one-audience share dialog (spec 2789 B1, L9.1) replaces the tabbed panel behind studio_v2 + studio_v2_team_org. */
+function useShareAudienceFlag(): boolean {
+  const [flags] = useState(() => getShellFeatureFlagSource());
+  const umbrella = useFeatureFlag(flags, "studio-v2");
+  const teamOrg = useFeatureFlag(flags, "studio-v2-team-org");
+  return umbrella === true && teamOrg === true;
+}
+
+configureShareAudienceLayout(useShareAudienceFlag);
+configureShareAccessRequests({
+  listMine: (appId) => client.apps.accessRequests.listMine(appId),
+  decide: (requestId, decision, revision) => client.apps.accessRequests.decide(requestId, decision, revision),
+});

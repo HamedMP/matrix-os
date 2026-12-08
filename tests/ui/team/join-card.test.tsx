@@ -2,7 +2,8 @@
 import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { deriveJoinView, JoinCard } from "../../../packages/ui/src/team/JoinCard.js";
+import { JoinCard } from "../../../packages/ui/src/team/JoinCard.js";
+import { deriveJoinView } from "../../../packages/ui/src/team/join-model.js";
 import { redactJoinCode, redactJoinCodesBeforeSend } from "../../../shell/src/components/organization/redact-join-code.js";
 
 afterEach(cleanup);

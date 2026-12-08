@@ -39,16 +39,14 @@ export function JoinPageClient({ code }: { code: string }) {
     return () => clearTimeout(timer);
   }, [result, router]);
 
-  const accept = async () => {
+  const accept = () => {
     setBusy(true);
-    try {
-      setResult(await client.join.accept(code));
-    } catch (error: unknown) {
-      console.warn("[team] invite acceptance failed", error instanceof Error ? error.name : "UnknownError");
-      setResult({ status: "failed" });
-    } finally {
-      setBusy(false);
-    }
+    void client.join.accept(code)
+      .then(setResult, (error: unknown) => {
+        console.warn("[team] invite acceptance failed", error instanceof Error ? error.name : "UnknownError");
+        setResult({ status: "failed" });
+      })
+      .finally(() => setBusy(false));
   };
 
   const primaryEmail = user?.primaryEmailAddress?.emailAddress;
@@ -66,9 +64,9 @@ export function JoinPageClient({ code }: { code: string }) {
       onSignUp={() => clerk.openSignUp({ forceRedirectUrl: returnPath, signInForceRedirectUrl: returnPath })}
       onSignIn={() => clerk.openSignIn({ forceRedirectUrl: returnPath, signUpForceRedirectUrl: returnPath })}
       onSwitchAccount={() => { void clerk.signOut({ redirectUrl: returnPath }); }}
-      onAccept={() => { void accept(); }}
+      onAccept={accept}
       onDecline={() => router.push("/")}
-      onRetry={() => { void accept(); }}
+      onRetry={accept}
       onRequestNew={async (email) => {
         try {
           await client.join.requestNew(code, email);

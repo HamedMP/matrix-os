@@ -2,35 +2,13 @@ import { useState, type CSSProperties, type ReactNode } from "react";
 import type { AcceptInviteResult, InviteLanding } from "@matrix-os/contracts";
 import { Button } from "../Button.js";
 import { parseEmailInput } from "./invite-model.js";
+import type { JoinView } from "./join-model.js";
 
 /**
  * Frames L8.3 Accept invite · new user (3186:134386), L8.4 existing user
  * (3186:134455) and L8.5 Invite expired or revoked (3186:134500). A dead
  * invite never shows an error page: it explains and offers Request a new invite.
  */
-
-export type JoinView =
-  | { kind: "loading" }
-  | { kind: "unavailable" }
-  | { kind: "dead"; reason: "expired" | "invalid"; organizationName?: string }
-  | { kind: "signed_out"; landing: Extract<InviteLanding, { state: "valid" }> }
-  | { kind: "confirm"; landing: Extract<InviteLanding, { state: "valid" }>; account: { name: string; email?: string } }
-  | { kind: "result"; result: AcceptInviteResult; organizationName: string };
-
-export function deriveJoinView(input: {
-  landing: InviteLanding | "loading" | "unavailable";
-  signedIn: boolean | null;
-  account?: { name: string; email?: string } | null;
-  result?: AcceptInviteResult | null;
-}): JoinView {
-  if (input.landing === "loading" || input.signedIn === null) return { kind: "loading" };
-  if (input.landing === "unavailable") return { kind: "unavailable" };
-  if (input.landing.state === "expired") return { kind: "dead", reason: "expired", organizationName: input.landing.organizationName };
-  if (input.landing.state === "invalid") return { kind: "dead", reason: "invalid" };
-  if (input.result) return { kind: "result", result: input.result, organizationName: input.landing.organizationName };
-  if (!input.signedIn || !input.account) return { kind: "signed_out", landing: input.landing };
-  return { kind: "confirm", landing: input.landing, account: input.account };
-}
 
 const card: CSSProperties = {
   width: "min(400px, calc(100vw - 32px))",
@@ -109,6 +87,67 @@ export interface JoinCardProps {
   onRequestNew(email: string): Promise<void>;
 }
 
+function DeadInvite({ view, onRequestNew }: { view: Extract<JoinView, { kind: "dead" }>; onRequestNew(email: string): Promise<void> }) {
+  return (
+    <Shell>
+      <h1 style={{ fontSize: 18, margin: "0 0 6px" }}>{view.reason === "expired" ? "This invite has expired" : "This invite is no longer valid"}</h1>
+      <p style={muted}>{view.reason === "expired" && view.organizationName ? `Ask someone at ${view.organizationName} for a new one, or request it here.` : "Ask the person who invited you for a new one, or request it here."}</p>
+      <RequestNewInvite onRequest={onRequestNew} />
+    </Shell>
+  );
+}
+
+function SignedOut({ view, onSignUp, onSignIn }: { view: Extract<JoinView, { kind: "signed_out" }>; onSignUp(): void; onSignIn(): void }) {
+  const sign = view.landing.maskedEmail ? ` Sign up with ${view.landing.maskedEmail}.` : "";
+  return (
+    <Shell>
+      <h1 style={{ fontSize: 18, margin: "0 0 6px" }}>Join {view.landing.organizationName}</h1>
+      <p style={muted}>{roleWords(view.landing)}{sign}</p>
+      <p style={{ ...muted, marginTop: 12 }}>You can connect your own computers later. They stay private to you.</p>
+      <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
+        <Button style={{ flex: 1 }} onClick={onSignUp}>Create account and join</Button>
+        <Button variant="secondary" onClick={onSignIn}>Sign in</Button>
+      </div>
+    </Shell>
+  );
+}
+
+function ConfirmJoin({ view, busy, onAccept, onDecline, onSwitchAccount }: { view: Extract<JoinView, { kind: "confirm" }>; busy?: boolean; onAccept(): void; onDecline(): void; onSwitchAccount?(): void }) {
+  const approval = view.landing.requiresApproval ? " An admin approves link joins." : "";
+  const email = view.account.email ? `${view.account.email} · ` : "";
+  return (
+    <Shell>
+      <h1 style={{ fontSize: 18, margin: "0 0 6px" }}>Join {view.landing.organizationName}?</h1>
+      <p style={muted}>{roleWords(view.landing)}{approval}</p>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 14, padding: 10, border: "1px solid var(--matrix-border)", borderRadius: "var(--matrix-radius-md)" }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontSize: 13 }}>{view.account.name}</div>
+          <div style={{ ...muted, fontSize: 12 }}>{email}signed in</div>
+        </div>
+        {onSwitchAccount ? <Button size="sm" variant="ghost" onClick={onSwitchAccount}>Switch</Button> : null}
+      </div>
+      <WhatChanges organizationName={view.landing.organizationName} />
+      <div style={{ display: "flex", gap: 8, marginTop: 18 }}>
+        <Button variant="secondary" style={{ flex: 1 }} onClick={onDecline}>Not now</Button>
+        <Button style={{ flex: 1 }} onClick={onAccept} disabled={busy}>Join {view.landing.organizationName}</Button>
+      </div>
+    </Shell>
+  );
+}
+
+function JoinResult({ view, busy, onRetry, onRequestNew }: { view: Extract<JoinView, { kind: "result" }>; busy?: boolean; onRetry(): void; onRequestNew(email: string): Promise<void> }) {
+  const copy = RESULT_COPY[view.result.status](view.organizationName);
+  const retry = view.result.status === "failed" || view.result.status === "pending";
+  return (
+    <Shell>
+      <h1 style={{ fontSize: 18, margin: "0 0 6px" }}>{copy.title}</h1>
+      <p role="status" style={muted}>{copy.body}</p>
+      {retry ? <div style={{ marginTop: 16 }}><Button onClick={onRetry} disabled={busy}>Try again</Button></div> : null}
+      {view.result.status === "invalid" ? <RequestNewInvite onRequest={onRequestNew} /> : null}
+    </Shell>
+  );
+}
+
 export function JoinCard({ view, onSignUp, onSignIn, busy, onAccept, onDecline, onSwitchAccount, onRetry, onRequestNew }: JoinCardProps) {
   switch (view.kind) {
     case "loading":
@@ -116,56 +155,13 @@ export function JoinCard({ view, onSignUp, onSignIn, busy, onAccept, onDecline, 
     case "unavailable":
       return <Shell><h1 style={{ fontSize: 18, margin: "0 0 6px" }}>Invites are unavailable</h1><p style={muted}>Try again in a little while.</p></Shell>;
     case "dead":
-      return (
-        <Shell>
-          <h1 style={{ fontSize: 18, margin: "0 0 6px" }}>{view.reason === "expired" ? "This invite has expired" : "This invite is no longer valid"}</h1>
-          <p style={muted}>{view.reason === "expired" && view.organizationName ? `Ask someone at ${view.organizationName} for a new one, or request it here.` : "Ask the person who invited you for a new one, or request it here."}</p>
-          <RequestNewInvite onRequest={onRequestNew} />
-        </Shell>
-      );
+      return <DeadInvite view={view} onRequestNew={onRequestNew} />;
     case "signed_out":
-      return (
-        <Shell>
-          <h1 style={{ fontSize: 18, margin: "0 0 6px" }}>Join {view.landing.organizationName}</h1>
-          <p style={muted}>{roleWords(view.landing)}{view.landing.maskedEmail ? ` Sign up with ${view.landing.maskedEmail}.` : ""}</p>
-          <p style={{ ...muted, marginTop: 12 }}>You can connect your own computers later. They stay private to you.</p>
-          <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
-            <Button style={{ flex: 1 }} onClick={onSignUp}>Create account and join</Button>
-            <Button variant="secondary" onClick={onSignIn}>Sign in</Button>
-          </div>
-        </Shell>
-      );
+      return <SignedOut view={view} onSignUp={onSignUp} onSignIn={onSignIn} />;
     case "confirm":
-      return (
-        <Shell>
-          <h1 style={{ fontSize: 18, margin: "0 0 6px" }}>Join {view.landing.organizationName}?</h1>
-          <p style={muted}>{roleWords(view.landing)}{view.landing.requiresApproval ? " An admin approves link joins." : ""}</p>
-          <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 14, padding: 10, border: "1px solid var(--matrix-border)", borderRadius: "var(--matrix-radius-md)" }}>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontSize: 13 }}>{view.account.name}</div>
-              <div style={{ ...muted, fontSize: 12 }}>{view.account.email ? `${view.account.email} · ` : ""}signed in</div>
-            </div>
-            {onSwitchAccount ? <Button size="sm" variant="ghost" onClick={onSwitchAccount}>Switch</Button> : null}
-          </div>
-          <WhatChanges organizationName={view.landing.organizationName} />
-          <div style={{ display: "flex", gap: 8, marginTop: 18 }}>
-            <Button variant="secondary" style={{ flex: 1 }} onClick={onDecline}>Not now</Button>
-            <Button style={{ flex: 1 }} onClick={onAccept} disabled={busy}>Join {view.landing.organizationName}</Button>
-          </div>
-        </Shell>
-      );
-    case "result": {
-      const copy = RESULT_COPY[view.result.status](view.organizationName);
-      const retry = view.result.status === "failed" || view.result.status === "pending";
-      return (
-        <Shell>
-          <h1 style={{ fontSize: 18, margin: "0 0 6px" }}>{copy.title}</h1>
-          <p role="status" style={muted}>{copy.body}</p>
-          {retry ? <div style={{ marginTop: 16 }}><Button onClick={onRetry} disabled={busy}>Try again</Button></div> : null}
-          {view.result.status === "invalid" ? <RequestNewInvite onRequest={onRequestNew} /> : null}
-        </Shell>
-      );
-    }
+      return <ConfirmJoin view={view} busy={busy} onAccept={onAccept} onDecline={onDecline} {...(onSwitchAccount ? { onSwitchAccount } : {})} />;
+    case "result":
+      return <JoinResult view={view} busy={busy} onRetry={onRetry} onRequestNew={onRequestNew} />;
     default: {
       const exhaustive: never = view;
       return exhaustive;
