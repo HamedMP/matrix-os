@@ -12,6 +12,8 @@ import { useBoard } from "../../stores/board";
 import { useConnection } from "../../stores/connection";
 import { useRuntimeComputers } from "../../stores/runtime-computers";
 import { useShellSessions } from "../../stores/shell-sessions";
+import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
+import { useTerminalAgentEvents } from "../../stores/terminal-agent-events";
 import { useUi } from "../../stores/ui";
 import { useStudioShell } from "../../stores/studio/studio-shell";
 import { TabErrorBoundary, TabPane } from "../mission-control/TabContent";
@@ -26,7 +28,11 @@ function useCurrentComputerData() {
   const runtimeSlot = useConnection((s) => s.runtimeSlot);
   const handle = useConnection((s) => s.handle);
   const computers = useRuntimeComputers((s) => s.computers);
-  const sessions = useShellSessions((s) => s.sessions);
+  const shells = useShellSessions((s) => s.sessions);
+  // Live agent facts arrive in their own store; merge them as the Terminals page does, so an agent that
+  // starts working or needs help shows in the sidebar at once.
+  const agentTabs = useTerminalAgentEvents((s) => s.tabs);
+  const sessions = useMemo(() => mergeTerminalAgentStatus(shells, agentTabs), [shells, agentTabs]);
   const projects = useBoard((s) => s.projects);
   useEffect(() => {
     if (!api) return;
