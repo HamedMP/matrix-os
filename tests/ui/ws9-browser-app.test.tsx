@@ -23,7 +23,7 @@ describe("WS-9 Browser tab store", () => {
   it("caps tabs at 50 and keeps the active one when the oldest gives way", () => {
     let state = EMPTY_BROWSER_TABS;
     for (let index = 0; index < 60; index += 1) {
-      state = reduceBrowserTabs(state, { kind: "open", tabId: id(index), computerId: "computer:main", mode: "streamed", url: "" });
+      state = reduceBrowserTabs(state, { kind: "open", tabId: id(index), computerId: "computer:main", mode: "routed", url: "" });
     }
     expect(state.tabs).toHaveLength(BROWSER_TABS_MAX);
     expect(state.activeTabId).toBe(id(59));
@@ -43,6 +43,32 @@ describe("WS-9 Browser tab store", () => {
     state = reduceBrowserTabs(state, { kind: "activate", tabId: id(2) });
     state = reduceBrowserTabs(state, { kind: "close", tabId: id(2) });
     expect(state.activeTabId).toBe(id(3));
+  });
+
+  // Codex r2 P1: a computer has one streamed browser, so a second streamed tab on it was
+  // another label for the same view. Until the broker gives each tab its own page, one
+  // streamed tab per computer: opening or moving to it selects the one that exists.
+  it("keeps one streamed tab per computer: a new one selects the existing tab", () => {
+    let state = reduceBrowserTabs(EMPTY_BROWSER_TABS, { kind: "open", tabId: id(1), computerId: "computer:main", mode: "streamed", url: "" });
+    state = reduceBrowserTabs(state, { kind: "open", tabId: id(2), computerId: "computer:other", mode: "streamed", url: "" });
+    state = reduceBrowserTabs(state, { kind: "open", tabId: id(3), computerId: "computer:main", mode: "streamed", url: "" });
+    expect(state.tabs.map((tab) => tab.tabId)).toEqual([id(1), id(2)]);
+    expect(state.activeTabId).toBe(id(1));
+    expect(state.lastComputerId).toBe("computer:main");
+  });
+
+  it("moving a tab to a computer that already streams merges it into that tab", () => {
+    let state = reduceBrowserTabs(EMPTY_BROWSER_TABS, { kind: "open", tabId: id(1), computerId: "computer:main", mode: "streamed", url: "" });
+    state = reduceBrowserTabs(state, { kind: "open", tabId: id(2), computerId: "computer:other", mode: "streamed", url: "" });
+    state = reduceBrowserTabs(state, { kind: "move", tabId: id(2), computerId: "computer:main", mode: "streamed" });
+    expect(state.tabs.map((tab) => tab.tabId)).toEqual([id(1)]);
+    expect(state.activeTabId).toBe(id(1));
+  });
+
+  it("still opens several routed tabs on one computer", () => {
+    let state = EMPTY_BROWSER_TABS;
+    for (const seed of [1, 2]) state = reduceBrowserTabs(state, { kind: "open", tabId: id(seed), computerId: "computer:main", mode: "routed", url: "" });
+    expect(state.tabs).toHaveLength(2);
   });
 
   it("accepts only http(s) addresses", () => {
@@ -77,7 +103,7 @@ describe("WS-9 Browser app on the web (streamed only)", () => {
     expect(screen.queryByText("stream")).toBeNull();
   });
 
-  it("keeps one stream per computer mounted across tabs, and ⌘T / close manage tabs", async () => {
+  it("keeps one stream per computer mounted, and ⌘T on a streaming computer selects its tab", async () => {
     let mounts = 0;
     function Stream() {
       React.useEffect(() => { mounts += 1; }, []);
@@ -86,11 +112,11 @@ describe("WS-9 Browser app on the web (streamed only)", () => {
     render(<BrowserApp platform="web" computers={[main]} renderStreamed={() => <Stream />} />);
     await screen.findByText("stream");
     fireEvent.keyDown(screen.getByRole("region", { name: "Browser" }), { key: "t", metaKey: true });
-    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(2));
-    fireEvent.click(screen.getAllByRole("tab")[0]!);
-    expect(mounts).toBe(1);
-    fireEvent.click(screen.getAllByRole("button", { name: /^Close / })[0]!);
+    // The computer has one streamed browser: no second label for the same page.
     expect(screen.getAllByRole("tab")).toHaveLength(1);
+    expect(mounts).toBe(1);
+    fireEvent.click(screen.getByRole("button", { name: /^Close / }));
+    expect(screen.queryAllByRole("tab")).toHaveLength(0);
   });
 
   it("opens each link another surface asks for once, in a new tab, and tells the host", async () => {
