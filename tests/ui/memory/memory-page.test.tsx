@@ -217,3 +217,33 @@ it("retries a lost Forget with the same request id and keeps Undo after a failed
   fireEvent.click(screen.getByText("Undo"));
   expect(await screen.findByText("Has a cat")).toBeTruthy();
 });
+
+// Fault: a suggested fact can never be kept or dismissed, so it is either lost or silently used.
+it("keeps or dismisses suggestions, and shows no section when there are none", async () => {
+  const keep = await memory.remember(h.owner(), { content: "Might prefer dark mode", kind: "preference", source, state: "suggested" });
+  await memory.remember(h.owner(), { content: "Might live in Oslo", kind: "fact", source, state: "suggested" });
+  render(<MemoryPage client={client()} />);
+  expect(await screen.findByText("Matrix wants to remember · 2")).toBeTruthy();
+  expect(screen.getByText("Nothing here is used until you keep it.")).toBeTruthy();
+  fireEvent.click(within((await screen.findByText("Might prefer dark mode")).closest("li")!).getByText("Keep"));
+  await waitFor(() => expect(screen.getAllByTestId("memory-row").map((row) => row.textContent)).toEqual([expect.stringContaining("Might prefer dark mode")]));
+  fireEvent.click(within(screen.getByText("Might live in Oslo").closest("li")!).getByText("Dismiss"));
+  await waitFor(() => expect(screen.queryByTestId("memory-suggestions")).toBeNull());
+  expect((await memory.list(h.owner(), { state: "suggested" })).items).toEqual([]);
+  expect((await memory.get(h.owner(), keep.item.id)).state).toBe("active");
+});
+
+// Fault: a brief failure leaves the suggestions section unavailable until the page remounts.
+it("retries suggestions after a failed load", async () => {
+  await memory.remember(h.owner(), { content: "Might prefer dark mode", kind: "preference", source, state: "suggested" });
+  const real = client();
+  let failList = true;
+  const flaky = { ...real, list: async (...args: Parameters<typeof real.list>) => {
+    if (args[0]?.state === "suggested" && failList) { failList = false; throw Object.assign(new Error("offline"), { name: "TypeError" }); }
+    return real.list(...args);
+  } };
+  render(<MemoryPage client={flaky} />);
+  fireEvent.click(await screen.findByText("Retry"));
+  expect(await screen.findByText("Might prefer dark mode")).toBeTruthy();
+  expect(screen.queryByText("Retry")).toBeNull();
+});
