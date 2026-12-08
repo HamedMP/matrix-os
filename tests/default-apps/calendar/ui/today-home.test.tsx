@@ -90,6 +90,19 @@ describe("Calendar Today home", () => {
   });
 });
 
+describe("Calendar Today home coverage (Codex P1)", () => {
+  // Fault: a hidden calendar's meetings are never read, yet Today draws that time as Free.
+  it("shows no Free time while a calendar is hidden, and says why", async () => {
+    const { store } = await setup({ officeBridge: on });
+    await settle();
+    expect(screen.getAllByText(/^Free ·/).length).toBeGreaterThan(0);
+    act(() => { store.setCalendarVisible("family", false); });
+    await settle();
+    expect(screen.queryAllByText(/^Free ·/)).toHaveLength(0);
+    expect(screen.getByText(/Free time isn't shown/)).toBeTruthy();
+  });
+});
+
 describe("Calendar Today home Upcoming", () => {
   // Fault: with the grid left in Day view, Upcoming sees only today and says nothing else is on.
   it("lists the next days even when the grid was left in Day view", async () => {
@@ -168,6 +181,17 @@ describe("Calendar H.5 empty state", () => {
     expect(screen.queryByText("Now")).toBeNull();
     fireEvent.click(within(card).getByRole("button", { name: "Connect a calendar" }));
     expect(openApp).toHaveBeenCalledWith("Settings", "settings://integrations?connect=google_calendar");
+  });
+
+  // Fault (Codex P0): no host routes the Settings link yet, so the card must name the way there itself.
+  it("names the manual path to Settings › Connect Apps, also when the host refuses to open it", async () => {
+    const openApp = vi.fn(() => { throw new Error("Invalid app launch"); });
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await setup({ accounts: false, officeBridge: { ...on, openApp } as never });
+    const card = screen.getByRole("region", { name: "Connect a calendar" });
+    expect(within(card).getByText(/Settings › Connect Apps/)).toBeTruthy();
+    fireEvent.click(within(card).getByRole("button", { name: "Connect a calendar" }));
+    expect(within(card).getByText(/Settings › Connect Apps/)).toBeTruthy();
   });
 });
 

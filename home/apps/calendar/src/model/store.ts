@@ -99,6 +99,11 @@ export interface CalendarStore extends WriteActions, ScheduleActions {
   /** Moves whole views forward (positive) or back. */
   shift(steps: number): void;
   goToToday(): void;
+  /**
+   * Turns on the spec 2788 CAL-2 rule (office flag): a draft from an agent proposal
+   * whose start has passed is refused when it is saved, not only when it is opened.
+   */
+  setProposalExpiry(enabled: boolean): void;
   setCalendarVisible(calendarId: string, visible: boolean): void;
   setPreferences(changes: PreferenceChanges): void;
   /** Resolves when every queued preference write has finished. */
@@ -165,9 +170,15 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
 
   const schedule = createScheduleActions(ctx, persistence);
   const writeLog = createWriteLog();
+  let expireProposals = false;
   const writes = createWriteActions(ctx, {
     log: writeLog,
     onProposalUsed: (id) => schedule.proposalUsed(id),
+    isProposalExpired: (id) => {
+      if (!expireProposals) return false;
+      const proposal = state.proposals.find((item) => item.id === id);
+      return proposal?.source === "agent" && instantToMs(proposal.start) <= now();
+    },
     // A series changes meetings the cache never held: every range is read again before it counts as complete.
     onSeriesChanged: () => {
       ctx.set((current) => ({ ...current, cache: markStale(current.cache) }));
@@ -463,6 +474,10 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
         workDays: preferences.workDays,
         agendaDays: preferences.agendaDays,
       }));
+    },
+
+    setProposalExpiry(enabled) {
+      expireProposals = enabled;
     },
 
     goToToday() {

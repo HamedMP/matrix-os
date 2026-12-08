@@ -76,7 +76,7 @@ export function SheetsApp({ bridge, sessionDeps, host: givenHost, download = dow
   const officeHome = bridge.officeHome;
   const host = useMemo(() => givenHost ?? new SessionHost({
     files: bridge.files, db: bridge.db ?? null, log: logFailure,
-    ...(officeHome ? { recentsMirror: (path: string) => officeHome.touch({ path, edited: false }) } : {}),
+    ...(officeHome ? { recentsMirror: (path: string, edited: boolean) => officeHome.touch({ path, intent: "open", edited }) } : {}),
     ...sessionDeps,
   }), [givenHost, bridge, sessionDeps, officeHome]);
   // `studio_v2 && studio_v2_office` (spec 2788 HOME-1): only the start view depends on it.
@@ -187,7 +187,8 @@ export function SheetsApp({ bridge, sessionDeps, host: givenHost, download = dow
           aiHint={aiAccess === "available" || aiAccess === "checking" ? null : aiAccessMessage(ai === null ? "unavailable" : aiAccess, "Sheets", "sheets")}
           onOpenLocal={openFromComputer}
           onAskRabbit={(prompt) => {
-            void run({ kind: "new" }).then(() => setRabbit({ prompt, session: host.session }));
+            // The request belongs to the workbook this create opened, never to one a racing open put in its place.
+            void run({ kind: "new", onOpened: (session) => setRabbit({ prompt, session }) });
           }}
         />
         {dialogs}
