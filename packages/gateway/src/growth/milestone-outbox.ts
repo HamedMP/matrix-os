@@ -86,14 +86,14 @@ export function createMilestoneOutbox(input: {
   let inFlight: Promise<number> | undefined;
   let closed = false;
 
-  async function trim(): Promise<void> {
+  async function trim(db: Db = input.db): Promise<void> {
     // Oldest rows go first, confirmed ones before pending; a pending completed
     // task (the activation evidence) is the last thing dropped.
     await sql`DELETE FROM growth_milestone_outbox WHERE (milestone, run_ref) IN (
       SELECT milestone, run_ref FROM growth_milestone_outbox
       ORDER BY (confirmed_at IS NULL AND milestone = 'agent_task_completed'), (confirmed_at IS NULL), created_at
       LIMIT GREATEST(0, (SELECT count(*) FROM growth_milestone_outbox) - ${MILESTONE_OUTBOX_MAX_ROWS})
-    )`.execute(input.db);
+    )`.execute(db);
   }
 
   function publish(event: MilestoneEvent): void {
@@ -104,9 +104,18 @@ export function createMilestoneOutbox(input: {
     }
   }
 
+  /** Pending reports past the 24 h window are abandoned before any delivery, client or not. */
+  async function expireStale(at: Date): Promise<void> {
+    const cutoff = new Date(at.getTime() - MILESTONE_RETRY_WINDOW_MS).toISOString();
+    const expired = await sql<{ run_ref: string }>`UPDATE growth_milestone_outbox SET failed_at = ${at.toISOString()}::timestamptz
+      WHERE confirmed_at IS NULL AND failed_at IS NULL AND created_at < ${cutoff}::timestamptz RETURNING run_ref`.execute(input.db);
+    if (expired.rows.length > 0) log(`[growth] ${expired.rows.length} milestone report(s) abandoned after 24 h`);
+  }
+
   async function deliver(): Promise<number> {
-    if (!input.platform) return 0;
     const at = now();
+    await expireStale(at);
+    if (!input.platform) return 0;
     const due = (await sql<Row>`
       SELECT milestone, run_ref, harness, occurred_at, duration_seconds, attempts, created_at, confirmed_at, first_time, activated
       FROM growth_milestone_outbox
@@ -160,11 +169,14 @@ export function createMilestoneOutbox(input: {
   return {
     async enqueue(report) {
       if (closed) return;
+      // Insert and trim commit together, so the 256-row bound always holds.
+      await input.db.transaction().execute(async (trx) => {
       await sql`INSERT INTO growth_milestone_outbox (milestone, run_ref, harness, occurred_at, duration_seconds, created_at, next_at)
         VALUES (${report.milestone}, ${report.runRef}, ${report.harness ?? null}, ${report.occurredAt}::timestamptz,
           ${report.durationSeconds ?? null}, ${now().toISOString()}::timestamptz, ${now().toISOString()}::timestamptz)
-        ON CONFLICT (milestone, run_ref) DO NOTHING`.execute(input.db);
-      await trim();
+        ON CONFLICT (milestone, run_ref) DO NOTHING`.execute(trx);
+      await trim(trx);
+      });
       void flush().catch((error: unknown) => {
         log(`[growth] milestone flush failed: ${error instanceof Error ? error.name : 'unknown'}`);
       });

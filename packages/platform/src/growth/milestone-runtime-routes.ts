@@ -1,6 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod/v4';
+import { RuntimeSlotSchema } from '../customer-vps-schema.js';
 import { MilestoneReportSchema, type MilestoneReportResponse } from '@matrix-os/contracts/growth';
 import { getRunningUserMachineByHandle, type PlatformDB } from '../db.js';
 import { buildPlatformRuntimeVerificationToken, timingSafeTokenEquals } from '../platform-token.js';
@@ -32,7 +33,12 @@ const MAX_CLOCK_SKEW_MS = 24 * 3_600_000;
 export async function authenticateRuntime(c: Context, db: PlatformDB, platformSecret: string) {
   const handle = HandleSchema.safeParse(c.req.param('handle'));
   if (!handle.success || platformSecret.length < 32) return undefined;
-  const machine = await getRunningUserMachineByHandle(db, handle.data);
+  // The slot picks the runtime when an owner runs several (as the funded AI route does); older
+  // gateways send none and mean the primary runtime.
+  const slotParam = c.req.query('runtimeSlot');
+  const slot = slotParam === undefined ? undefined : RuntimeSlotSchema.safeParse(slotParam);
+  if (slot && !slot.success) return undefined;
+  const machine = await getRunningUserMachineByHandle(db, handle.data, slot?.data);
   if (!machine || machine.provisioningClass !== 'customer') return undefined;
   const authorization = c.req.header('authorization');
   const token = authorization?.startsWith('Bearer ') ? authorization.slice(7) : undefined;
@@ -62,7 +68,7 @@ export function createMilestoneRuntimeRoutes(deps: MilestoneRouteDeps): Hono {
         const reported = Date.parse(report.data.occurredAt);
         const at = Math.abs(reported - platformNow.getTime()) > MAX_CLOCK_SKEW_MS ? platformNow : new Date(reported);
         const result = await recordMilestone(deps.db, {
-          clerkUserId: machine.clerkUserId, milestone: report.data.milestone, at,
+          clerkUserId: machine.clerkUserId, milestone: report.data.milestone, at, runRef: report.data.runRef,
           ...(report.data.harness ? { harness: report.data.harness } : {}),
           ...(report.data.durationSeconds === undefined ? {} : { durationSeconds: report.data.durationSeconds }),
         });
