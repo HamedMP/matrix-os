@@ -103,6 +103,8 @@ export interface GeminiSetupOverrides {
   voiceName?: string;
   /** Push-to-talk: the client marks each turn with activityStart/activityEnd; Gemini never ends one itself. */
   manualActivity?: boolean;
+  /** Keep `transcript` (onboarding reads it at the end). Live talk sessions bound their own copies and turn it off. */
+  recordTranscript?: boolean;
 }
 
 const DEFAULT_ONBOARDING_TOOLS = [
@@ -290,10 +292,10 @@ export function createGeminiLiveClient(
               resolve();
             }
 
-            if (event.type === "input_transcript") {
+            if (overrides?.recordTranscript !== false && event.type === "input_transcript") {
               transcript += `User: ${event.text}\n`;
             }
-            if (event.type === "output_transcript") {
+            if (overrides?.recordTranscript !== false && event.type === "output_transcript") {
               transcript += `AI: ${event.text}\n`;
             }
 

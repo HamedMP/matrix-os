@@ -7,13 +7,14 @@ import { createReplyPlayback, startMicCapture } from "./audio-io.js";
 import { createTalkController, type TalkController, type TalkDefaults, type TalkTrack, type VoiceTransport } from "./talk-controller.js";
 import { setTalkLevels } from "./talk-levels.js";
 import { talkStore } from "./talk-store.js";
+import { createListenerSet } from "../matrix-agent/listeners.js";
 
 let active: TalkController | null = null;
-const listeners = new Set<() => void>();
+const listeners = createListenerSet();
 function setActive(next: TalkController | null) {
   if (active === next) return;
   active = next;
-  for (const listener of [...listeners]) listener();
+  listeners.notify();
 }
 
 /** The active controller outside React (Studio ⌘K commands). */
@@ -23,7 +24,7 @@ export function getActiveTalkController(): TalkController | null {
 
 /** The renderer's one talk controller, for the titlebar mic and the overlay's mic. */
 export function useActiveTalkController(): TalkController | null {
-  return useSyncExternalStore((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; }, () => active, () => null);
+  return useSyncExternalStore(listeners.add, () => active, () => null);
 }
 
 const browserAudio = {

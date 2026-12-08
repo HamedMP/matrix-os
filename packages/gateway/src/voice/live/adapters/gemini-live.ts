@@ -42,7 +42,7 @@ export function createGeminiVoiceAdapter({ connection, model = DEFAULT_GEMINI_TA
     supportsSpeed: false,
     outputSampleRateHz: OUTPUT_RATE,
     async connect({ persona, emit, signal, turnMode }) {
-      const client = createClient(connection, model, { systemInstruction: TALK_SYSTEM_INSTRUCTION, tools: [], voiceName: PERSONA_VOICES[persona], manualActivity: turnMode === "push_to_talk" });
+      const client = createClient(connection, model, { systemInstruction: TALK_SYSTEM_INSTRUCTION, tools: [], voiceName: PERSONA_VOICES[persona], manualActivity: turnMode === "push_to_talk", recordTranscript: false });
       const session = bindGeminiSession(client, emit, turnMode);
       const onAbort = () => session.close();
       signal.addEventListener("abort", onAbort, { once: true });

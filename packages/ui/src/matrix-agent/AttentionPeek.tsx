@@ -43,7 +43,7 @@ export function AttentionPeek({ need, rabbit, viewport, onOpen, zIndex }: {
   if (!need || !showing) return null;
   const point = placePeek(rabbit, PEEK_SIZE, viewport, composerRects());
   if (!point) return null;
-  return <div role="status" aria-live="polite" className="matrix-agent-peek" data-testid="rabbit-peek"
+  return <div role="status" aria-live="polite" className="matrix-agent-peek ph-no-capture" data-testid="rabbit-peek"
     style={{ left: point.left, top: point.top, width: PEEK_SIZE.width, zIndex }}>
     <span className="min-w-0 flex-1 truncate">{peekText(need)}</span>
     <button type="button" className="matrix-agent-peek-open" onClick={() => { store.endPeek(need.key); onOpen?.(need.target); }}>Open</button>

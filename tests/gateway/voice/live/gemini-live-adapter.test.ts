@@ -97,6 +97,8 @@ describe("Gemini adapter review fixes", () => {
   it("turns Gemini's own turn detection off in push-to-talk only", async () => {
     const ptt = await connect("push_to_talk");
     expect(ptt.createClient).toHaveBeenCalledWith("owner-key", expect.any(String), expect.objectContaining({ manualActivity: true }));
+    // Live sessions bound their own transcript copies; the client keeps none.
+    expect(ptt.createClient).toHaveBeenCalledWith("owner-key", expect.any(String), expect.objectContaining({ recordTranscript: false }));
     const free = await connect("hands_free");
     expect(free.createClient).toHaveBeenCalledWith("owner-key", expect.any(String), expect.objectContaining({ manualActivity: false }));
     free.session.setCapture("started");

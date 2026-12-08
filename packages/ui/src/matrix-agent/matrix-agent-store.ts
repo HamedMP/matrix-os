@@ -4,6 +4,7 @@ import { createContext, createElement, useContext, useSyncExternalStore, type Re
 import type { AgentInboxModel } from "../agent-inbox-model.js";
 import { deriveRabbitAttention, IDLE_RABBIT_ATTENTION, sameAttention, type RabbitAttention } from "./rabbit-attention.js";
 import { normalizeAgentContext, type AgentContextRef } from "./context.js";
+import { createListenerSet } from "./listeners.js";
 
 /** `matrixAgent.state` for the WS-3 titlebar (interfaces.md, WS-14 A1). */
 export type MatrixAgentState = "idle" | "working" | "needs-you" | "open";
@@ -64,7 +65,7 @@ export interface MatrixAgentStore {
 }
 
 export function createMatrixAgentStore({ now = Date.now }: { now?: () => number } = {}): MatrixAgentStore {
-  const listeners = new Set<() => void>();
+  const listeners = createListenerSet();
   let snapshot: MatrixAgentSnapshot = {
     inbox: null, attention: IDLE_RABBIT_ATTENTION, open: false, surface: "overlay", draft: "", context: [], dismissedContext: [], openGeneration: 0,
     peek: null, peekedKeys: [],
@@ -72,7 +73,7 @@ export function createMatrixAgentStore({ now = Date.now }: { now?: () => number 
   const emit = (next: MatrixAgentSnapshot) => {
     if (next === snapshot) return;
     snapshot = next;
-    for (const listener of [...listeners]) listener();
+    listeners.notify();
   };
   const withAttention = (inbox: AgentInboxModel | null): RabbitAttention => {
     const attention = deriveRabbitAttention(inbox, now());
@@ -80,7 +81,7 @@ export function createMatrixAgentStore({ now = Date.now }: { now?: () => number 
     return sameAttention(attention, snapshot.attention) ? snapshot.attention : attention;
   };
   const store: MatrixAgentStore = {
-    subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    subscribe: (listener) => listeners.add(listener),
     getSnapshot: () => snapshot,
     getState() {
       if (snapshot.open) return "open";
