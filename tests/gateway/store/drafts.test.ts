@@ -97,8 +97,12 @@ describe.skipIf(process.platform !== "linux")("gateway store publish drafts and 
   it("lists only owner-built apps and refuses server apps (R-PB-1, R-PB-7)", async () => {
     await makeApp("server-app", { runtime: "node" }, { "index.js": "x" });
     await makeApp("from-store", { installed_from: { store: {} } }, { "index.html": "x" });
+    await makeApp("built-in-matrix", { listingTrust: "first_party" }, { "index.html": "x" });
+    await makeApp("starter", { listingTrust: "first_party", icon: "gallery-starter" }, { "index.html": "x" });
+    await makeApp("fork", { forked_from: { slug: "original" } }, { "index.html": "x" });
     const items = (await (await build().request("/api/store/publish/apps")).json()).items as { slug: string; blockedReason: string | null; tables: number }[];
-    expect(items.map(i => i.slug)).toEqual(["garden", "server-app"]);
+    expect(items.map(i => i.slug)).toEqual(["built-in-matrix", "garden", "server-app"]);
+    expect((await send(build(), "POST", "/api/store/drafts", { type: "create", appSlug: "built-in-matrix" })).status).toBe(201);
     expect(items.find(i => i.slug === "server-app")?.blockedReason).toBe("needs_server");
     expect((await send(build(), "POST", "/api/store/drafts", { type: "create", appSlug: "server-app" })).status).toBe(409);
   });

@@ -7,24 +7,9 @@ import { fileDelete, trashList, trashRestore } from "../trash.js";
 import { FIRST_PARTY_PUBLISHED_AT } from "./catalog-service.js";
 import { listCommunityInstalls } from "./community-installs.js";
 import { quarantinedListings } from "./kill-list.js";
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { isGalleryInstall } from "./gallery-provenance.js";
 
-/**
- * The gallery's installed flag only says a manifest with that slug exists. A Store install is the
- * gallery's own manifest in exactly apps/<id>: icon gallery-<id>, first-party, not imported.
- */
-export async function isGalleryInstall(homePath: string, id: string, launchPath: string | undefined): Promise<boolean> {
-  if (launchPath !== `apps/${id}`) return false;
-  try {
-    const manifest = JSON.parse(await readFile(join(homePath, "apps", id, "matrix.json"), "utf8")) as Record<string, unknown>;
-    return manifest.icon === `gallery-${id}` && manifest.listingTrust === "first_party" && !("installed_from" in manifest) && !("forked_from" in manifest);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR" || error instanceof SyntaxError) return false;
-    throw error;
-  }
-}
+export { isGalleryInstall } from "./gallery-provenance.js";
 
 const WorksWithListSchema = z.array(StoreWorksWithSchema).max(8);
 
