@@ -74,6 +74,47 @@ function isMissing(error: unknown) {
   return (error as NodeJS.ErrnoException).code === "ENOENT";
 }
 
+const pickString = (value: unknown, max: number) => typeof value === "string" ? value.slice(0, max) : undefined;
+
+/**
+ * The manifest written for an installed view: only fields the installer
+ * vouches for, never the repository's own trust, scope, visibility or
+ * runtime claims. `installed_from` is App OS's imported-provenance marker
+ * (app-os/trust.ts), so an installed view is never first-party, whatever the
+ * repository says. Codex P0: copying the repo's `listingTrust` let a Git view
+ * declare itself first-party.
+ */
+export function installedManifest(
+  repo: Record<string, unknown>,
+  stamp: { views: unknown[]; scopes: readonly string[]; git: string; commit: string; digest: string },
+): Record<string, unknown> {
+  const manifest: Record<string, unknown> = {
+    name: pickString(repo.name, 64),
+    slug: pickString(repo.slug, 64),
+    version: pickString(repo.version, 32),
+    runtime: "static",
+    runtimeVersion: pickString(repo.runtimeVersion, 32) ?? "^1.0.0",
+    permissions: [...stamp.scopes],
+    contributes: { views: stamp.views },
+    installed_from: { kind: "git", git: stamp.git, commit: stamp.commit, digest: stamp.digest },
+  };
+  for (const [key, max] of [["description", 280], ["author", 64], ["category", 32], ["icon", 48]] as const) {
+    const value = pickString(repo[key], max);
+    if (value) manifest[key] = value;
+  }
+  // Themes the repo contributes stay (each is validated where it is read); nothing else under contributes.
+  const themes = (repo.contributes as { themes?: unknown } | undefined)?.themes;
+  if (Array.isArray(themes)) (manifest.contributes as Record<string, unknown>).themes = themes.slice(0, 16);
+  return manifest;
+}
+
+/** Where an installed view came from; also reads the older `source` field, so earlier installs stay updatable. */
+function installedSource(manifest: Record<string, unknown>): { git: string; commit: string | null } | null {
+  const raw = (manifest.installed_from ?? manifest.source) as { git?: unknown; commit?: unknown } | undefined;
+  if (!raw || typeof raw.git !== "string") return null;
+  return { git: raw.git, commit: typeof raw.commit === "string" && /^[0-9a-f]{40}$/.test(raw.commit) ? raw.commit : null };
+}
+
 /**
  * Prebuilt-only installs of sandboxed views from Git (spec 2773 B5, coordinator
  * default until the isolated build user exists): the repo must commit its
@@ -104,12 +145,12 @@ export function createViewInstaller(options: {
       if (isMissing(error) || error instanceof SyntaxError) throw new ViewInstallError("conflict");
       throw error;
     }
-    const source = manifest.source as { git?: unknown; commit?: unknown } | undefined;
     // Only a view this installer put there; never replace an app the owner or the agent built.
-    if (!source || typeof source.git !== "string") throw new ViewInstallError("conflict");
+    const source = installedSource(manifest);
+    if (!source) throw new ViewInstallError("conflict");
     return {
       version: typeof manifest.version === "string" ? manifest.version.slice(0, 32) : "",
-      commit: typeof source.commit === "string" && /^[0-9a-f]{40}$/.test(source.commit) ? source.commit : null,
+      commit: source.commit,
       granted: Array.isArray(manifest.permissions) ? manifest.permissions.filter((scope): scope is string => typeof scope === "string") : [],
     };
   }
@@ -241,13 +282,9 @@ export function createViewInstaller(options: {
         const views = ((preview.manifest.contributes as { views: { entry: string }[] }).views).map((view) => ({
           ...view, entry: output && view.entry.startsWith(`${output}/`) ? view.entry.slice(output.length + 1) : view.entry,
         }));
-        const { build: _build, serve: _serve, ...rest } = preview.manifest;
-        const installed = {
-          ...rest, runtime: "static", permissions: [...scopes],
-          contributes: { ...(preview.manifest.contributes as object), views },
-          // Where it came from, for updates (B6): the URL, the pinned commit and the digest of what was installed.
-          source: { git: preview.git, commit: preview.public.sha, digest: preview.public.digest },
-        };
+        const installed = installedManifest(preview.manifest, {
+          views, scopes, git: preview.git, commit: preview.public.sha, digest: preview.public.digest,
+        });
         await writeFile(join(staging, "matrix.json"), `${JSON.stringify(installed, null, 2)}\n`, { flag: "wx" });
         if (exists) {
           // Swap in the new version; on any failure the old one goes back.

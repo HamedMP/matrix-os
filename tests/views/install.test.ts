@@ -60,7 +60,7 @@ describe("installing a prebuilt view (B5)", () => {
     expect(result).toEqual({ app: "agents-first", views: ["view:agents-first.main"], sha: SHA, scopes: ["terminal.list", "agents.read"] });
     const appDir = join(home, "apps", "agents-first");
     const manifest = JSON.parse(await readFile(join(appDir, "matrix.json"), "utf8"));
-    expect(manifest).toMatchObject({ runtime: "static", permissions: ["terminal.list", "agents.read"], source: { git: SOURCE.git, commit: SHA, digest: preview.digest } });
+    expect(manifest).toMatchObject({ runtime: "static", permissions: ["terminal.list", "agents.read"], installed_from: { kind: "git", git: SOURCE.git, commit: SHA, digest: preview.digest } });
     expect(manifest.build).toBeUndefined();
     expect(manifest.contributes.views[0].entry).toBe("index.html");
     expect((await readdir(appDir)).sort()).toEqual(["assets", "index.html", "matrix.json"]);
@@ -170,7 +170,7 @@ describe("installing a prebuilt view (B5)", () => {
     const update = await installer.preview(SOURCE);
     const manifestPath = join(home, "apps", "agents-first", "matrix.json");
     const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
-    await writeFile(manifestPath, JSON.stringify({ ...manifest, source: { ...manifest.source, commit: "f".repeat(40) } }));
+    await writeFile(manifestPath, JSON.stringify({ ...manifest, installed_from: { ...manifest.installed_from, commit: "f".repeat(40) } }));
     await expect(installer.commit(update.previewId, [])).rejects.toMatchObject({ code: "conflict" });
     await installer.close();
   });
