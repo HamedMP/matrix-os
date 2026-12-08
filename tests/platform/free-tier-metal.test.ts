@@ -155,7 +155,7 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
       cloudInitTemplate: template,
       sleep: async () => undefined,
       machineIdFactory: () => `6a0c4f8e-3b1d-4f2a-9c7e-1d2b3c4d5e${String(++machineSeq).padStart(2, '0')}`,
-      tokenFactory: () => ({ token: 'registration-token', hash: hashRegistrationToken('registration-token'), expiresAt: '2026-11-21T13:00:00.000Z' }),
+      tokenFactory: () => ({ token: 'registration-token', hash: hashRegistrationToken('registration-token'), expiresAt: new Date(Date.now() + 3_600_000).toISOString() }),
       postgresPasswordFactory: () => 'postgres-secret',
       log: () => {},
     });
@@ -512,11 +512,46 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
       .where('clerk_user_id', '=', OWNER).executeTakeFirstOrThrow();
     expect(hold.claimed_at).toBeTruthy();
     expect(await getBillingEntitlement(db, OWNER)).toMatchObject({ source: 'free' });
-    expect((await request(routes, FREE)).status).toBe(202);
+    const retry = await request(routes, FREE);
+    expect(retry.status).toBe(202);
+    const created = await retry.json() as { machineId: string };
+    const reopened = await request(routes, FREE);
+    expect(reopened.status).toBe(202);
+    expect(await reopened.json()).toMatchObject({ machineId: created.machineId, runtime: 'metal' });
     expect(await metalRows()).toHaveLength(1);
     expect((await getFreeTierInvite(db, OWNER))?.consumedAt).toEqual(consumed);
     expect(await db.executor.selectFrom('growth_waitlist_holds').select('revision')
       .where('clerk_user_id', '=', OWNER).executeTakeFirstOrThrow()).toEqual({ revision: hold.revision });
+  });
+
+  it('keeps a returning owner’s reservation after a conflicting machine insert and redeems it on retry', async () => {
+    const at = new Date(vi.getRealSystemTime());
+    vi.setSystemTime(at);
+    const regionId = 'eu-de';
+    await ensureFreeRegion(db, { id: regionId, label: 'Europe', cap: 1 });
+    await joinWaitlist(db, { regionId, clerkUserId: OWNER, emailHmac: 'a'.repeat(64), useCase: 'coding', now: at });
+    expect(await inviteNext(db, { regionId, count: 1, at, invitedBy: 'ops' }))
+      .toMatchObject({ kind: 'invited', holds: [{ clerkUserId: OWNER }] });
+    await db.executor.updateTable('growth_free_regions').set({ open: false }).where('region_id', '=', regionId).execute();
+    const abandoned = new Date(at.getTime() - FREE_ADMISSION_ABANDONED_AFTER_MS - 60_000);
+    await upsertBillingEntitlement(db, buildFreeEntitlement(OWNER, abandoned));
+    await insertUserMachine(db, {
+      machineId: 'other-vps', clerkUserId: 'user_other', handle: 'occupied', runtimeSlot: 'primary',
+      status: 'running', imageVersion: 'v1', provisionedAt: at.toISOString(), activationState: 'authorized',
+    });
+    const capacity = createFreeCapacityPort({ regionId });
+    const free = createFreeRuntimeProvisioner({
+      db, capacity, config: { maxRuntimes: 10, inviteRequired: true }, metal: metalProvisioner(), env: {},
+    });
+    expect(await free.provision({ clerkUserId: OWNER, handle: 'occupied' })).toMatchObject({ kind: 'provisioning_unavailable' });
+    expect(hostd.createVm).not.toHaveBeenCalled();
+    expect(await metalRows()).toHaveLength(0);
+    expect((await getFreeTierInvite(db, OWNER))?.consumedAt).toBeNull();
+    expect(await capacity.reservation(db, { clerkUserId: OWNER, at })).toBe('live');
+    expect(await free.provision({ clerkUserId: OWNER, handle: 'freeowner' })).toMatchObject({ kind: 'created' });
+    expect(hostd.createVm).toHaveBeenCalledOnce();
+    expect(await metalRows()).toHaveLength(1);
+    expect((await getFreeTierInvite(db, OWNER))?.consumedAt).toBeInstanceOf(Date);
   });
 
   // Codex review P1: the offer said `open` for every free entitlement and never

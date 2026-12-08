@@ -6,6 +6,8 @@ import { buildFreeEntitlement } from '../../packages/platform/src/free-tier/free
 import { addFreeTierInvite, getFreeTierInvite } from '../../packages/platform/src/free-tier/invites.js';
 import { createFreeTierRuntime } from '../../packages/platform/src/free-tier/provision-free-runtime.js';
 import { ensureFreeRegion } from '../../packages/platform/src/growth/regions-repository.js';
+import { inviteNext } from '../../packages/platform/src/growth/holds-repository.js';
+import { joinWaitlist } from '../../packages/platform/src/growth/waitlist-repository.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from './platform-db-test-helper.js';
 
 /**
@@ -73,6 +75,33 @@ describe('free tier admission switches', () => {
       db, config: { ...CONFIG, inviteRequired: false }, metal: { provision }, env: { ...env, MATRIX_FLAGS: 'studio_v2' },
     });
     expect(await runtime?.provisioner?.offerState(OWNER)).toBe('open');
+  });
+
+  it.each([
+    { matrixFlags: 'studio_v2,studio_v2_growth', waitlist: false, cap: 1 },
+    { matrixFlags: 'studio_v2', waitlist: false, cap: 1 },
+    { matrixFlags: 'studio_v2,studio_v2_growth', waitlist: false, cap: 3 },
+    { matrixFlags: 'studio_v2,studio_v2_growth', waitlist: true, cap: 3 },
+  ])('protects issued places under a global ceiling of one (%j)', async ({ matrixFlags, waitlist, cap }) => {
+    const regionId = 'eu-limited';
+    const at = new Date();
+    await ensureFreeRegion(db, { id: regionId, label: 'Limited', cap });
+    await joinWaitlist(db, { regionId, clerkUserId: OWNER, emailHmac: 'b'.repeat(64), useCase: 'coding', now: at });
+    expect(await inviteNext(db, { regionId, count: 1, at, invitedBy: 'ops' })).toMatchObject({ kind: 'invited' });
+    await addFreeTierInvite(db, { clerkUserId: 'user_other', invitedBy: 'ops' });
+    const runtime = createFreeTierRuntime({
+      db, config: { ...CONFIG, maxRuntimes: 1 }, metal: { provision },
+      flags: fakeFlags({ 'free-tier-enabled': true, 'free-tier-invite-required': true, 'growth-waitlist': waitlist }),
+      env: { MATRIX_FLAGS: matrixFlags, GROWTH_DEFAULT_REGION: regionId, PLATFORM_SECRET: 'test-platform-signing-value' },
+    });
+    const free = runtime?.provisioner;
+    expect.soft(await free?.offerState(OWNER)).toBe('open');
+    expect.soft(await free?.offerState('user_other')).toBe('full');
+    expect(await free?.provision({ clerkUserId: 'user_other', handle: 'other' })).toEqual({ kind: 'busy' });
+    expect((await getFreeTierInvite(db, 'user_other'))?.consumedAt).toBeNull();
+    await free?.provision({ clerkUserId: OWNER, handle: 'flagowner' });
+    expect(await admitted()).toBe(true);
+    expect((await getFreeTierInvite(db, OWNER))?.consumedAt).toBeInstanceOf(Date);
   });
 
   it.each([

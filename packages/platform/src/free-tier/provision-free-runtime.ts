@@ -449,7 +449,7 @@ export function createFreeTierRuntime(input: {
   capacity?: FreeCapacityPort;
 }): FreeTierRuntime | undefined {
   if (!input.config) return undefined;
-  const capacity = input.capacity ?? configuredGrowthCapacity(input.env ?? process.env, input.flags, input.config.maxProvisionAttempts);
+  const capacity = input.capacity ?? configuredGrowthCapacity(input.env ?? process.env, input.flags, input.config);
   const runtime = { config: input.config, ...(capacity ? { capacity } : {}) };
   if (!input.metal) {
     (input.log ?? ((message: string) => console.warn(message)))(
