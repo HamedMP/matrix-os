@@ -68,7 +68,18 @@ async function tableExists(db: ScrubDb, table: string): Promise<boolean> {
 export async function ensureSlackStorageScrubState(db: ScrubDb): Promise<void> {
   await sql`CREATE TABLE IF NOT EXISTS slack_storage_scrub (
     owner_id text PRIMARY KEY, version integer NOT NULL, completed_at timestamptz NOT NULL
+  )`.execute(db);  // The legacy cutoff is fixed by the first pass, so a retry never treats this release's requests as legacy.
+  await sql`CREATE TABLE IF NOT EXISTS slack_storage_scrub_cutoff (
+    owner_id text NOT NULL, version integer NOT NULL, started_at timestamptz NOT NULL, PRIMARY KEY (owner_id, version)
   )`.execute(db);
+}
+
+async function legacyCutoff(db: ScrubDb, ownerId: string, now: Date): Promise<Date> {
+  await sql`INSERT INTO slack_storage_scrub_cutoff (owner_id, version, started_at) VALUES (${ownerId}, ${SLACK_STORAGE_SCRUB_VERSION}, ${now})
+    ON CONFLICT (owner_id, version) DO NOTHING`.execute(db);
+  const row = await sql<{ started_at: Date | string }>`SELECT started_at FROM slack_storage_scrub_cutoff
+    WHERE owner_id = ${ownerId} AND version = ${SLACK_STORAGE_SCRUB_VERSION}`.execute(db);
+  return new Date(row.rows[0]!.started_at);
 }
 
 export async function runSlackStorageScrub(options: {
@@ -83,11 +94,11 @@ export async function runSlackStorageScrub(options: {
   const db = options.db as ScrubDb;
   const batch = Math.min(Math.max(options.batchSize ?? BATCH, 1), BATCH);
   const result: SlackStorageScrubResult = { skipped: false, inbox: 0, brain: 0, chatMessages: 0, queuedTurns: 0, previews: 0, deferred: 0, failures: 0 };
-  // Rows stored after this pass started come from this release (mention-only, scrubbed Brain): leave them.
-  const startedAt = (options.now ?? (() => new Date()))();
+  // Rows stored after the first pass started come from this release (mention-only, scrubbed Brain): leave them.
   const legacy = sql<boolean>`(position(${CHAT_MARKER_PROBE} in parts::text) > 0 OR position(${EVIDENCE_PROBE} in parts::text) > 0)`;
   const stopped = () => { if (options.signal?.aborted) { result.failures += 1; return true; } return false; };
   await ensureSlackStorageScrubState(db);
+  const startedAt = await legacyCutoff(db, options.ownerId, (options.now ?? (() => new Date()))());
   const state = await db.selectFrom("slack_storage_scrub").select("version").where("owner_id", "=", options.ownerId).executeTakeFirst();
   if (state && state.version >= SLACK_STORAGE_SCRUB_VERSION) return { ...result, skipped: true };
 
