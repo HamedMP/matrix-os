@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { clientErrorMessage, isMatrixClientError } from "@matrix-os/client";
 import type { ThemeActive, ThemeList } from "@matrix-os/contracts/theme-file";
 import { ThemeGallery } from "@matrix-os/ui/theme-gallery";
@@ -19,12 +19,20 @@ export function StudioThemesBlock({ onOpenFolder }: { onOpenFolder?: () => void 
   const [active, setActive] = useState<ThemeActive | null>(null);
   const [offline, setOffline] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const loadGeneration = useRef(0);
 
   const load = useCallback((): Promise<void> => {
+    const generation = ++loadGeneration.current;
     const client = getShellMatrixClient();
     return Promise.all([client.themes.list({}), client.themes.active()]).then(
-      ([list, current]) => { setThemes(list); setActive(current); setOffline(false); },
+      ([list, current]) => {
+        if (generation !== loadGeneration.current) return;
+        setThemes(list);
+        setActive(current);
+        setOffline(false);
+      },
       (err: unknown) => {
+        if (generation !== loadGeneration.current) return;
         console.warn("[themes] load failed", isMatrixClientError(err) ? err.code : "unknown");
         setOffline(isMatrixClientError(err) && (err.code === "offline" || err.code === "timeout"));
       },
@@ -41,7 +49,10 @@ export function StudioThemesBlock({ onOpenFolder }: { onOpenFolder?: () => void 
       // The first load ran before the stream existed: re-read once its head is known so nothing in between is missed.
       onLive: () => { void load(); },
     });
-    return () => subscription.close();
+    return () => {
+      loadGeneration.current++;
+      subscription.close();
+    };
   }, [enabled, load]);
 
   const apply = useCallback((patch: Patch) => {
