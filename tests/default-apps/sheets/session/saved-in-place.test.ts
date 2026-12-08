@@ -15,7 +15,10 @@ describe("a save in place reaches the office home", () => {
     expect(await session.save()).toMatchObject({ status: "saved" });
     session.setInputs(sheet, { row: 6, col: 0 }, [["8"]]);
     expect(await session.save()).toMatchObject({ status: "saved" });
-    expect(mirror.mock.calls.filter(([, kind]) => kind === "saved")).toEqual([["Budget.xlsx", "saved"]]);
+    const saves = mirror.mock.calls.filter(([, kind]) => kind === "saved");
+    expect(saves.map(([path, kind]) => [path, kind])).toEqual([["Budget.xlsx", "saved"]]);
+    // The write's own time goes with the report (Codex P1: a late report never outdates a newer edit).
+    expect(saves[0]![2]).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     h.clock.now += 61_000;
     session.setInputs(sheet, { row: 7, col: 0 }, [["9"]]);
     expect(await session.save()).toMatchObject({ status: "saved" });

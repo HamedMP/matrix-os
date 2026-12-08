@@ -27,7 +27,7 @@ describe("recent files mirror to the office home", () => {
     await recents.touch({ path: "Documents/a.docx", name: "a.docx" });
     await recents.touch({ path: "Documents/b.docx", name: "b.docx" }, { edited: true });
     recents.saved("Documents/b.docx");
-    expect(mirror.mock.calls).toEqual([["Documents/a.docx", "open"], ["Documents/b.docx", "saved-as"], ["Documents/b.docx", "saved"]]);
+    expect(mirror.mock.calls.map(([path, kind]) => [path, kind])).toEqual([["Documents/a.docx", "open"], ["Documents/b.docx", "saved-as"], ["Documents/b.docx", "saved"]]);
     // A save in place does not reorder or add to the recents slot.
     expect((await recents.list()).map((entry) => entry.path)).toEqual(["Documents/b.docx", "Documents/a.docx"]);
   });
@@ -115,7 +115,10 @@ describe("recent files", () => {
     expect((await session.save()).status).toBe("saved");
     session.apply([{ type: "insertText", at: { blockId: firstId(session), offset: 0 }, text: "y" }]);
     expect((await session.save()).status).toBe("saved");
-    expect(mirror.mock.calls.filter(([, kind]) => kind === "saved")).toEqual([["Documents/a.docx", "saved"]]);
+    const saves = mirror.mock.calls.filter(([, kind]) => kind === "saved");
+    expect(saves.map(([path, kind]) => [path, kind])).toEqual([["Documents/a.docx", "saved"]]);
+    // The write's own time goes with the report (Codex P1: a late report never outdates a newer edit).
+    expect(saves[0]![2]).toMatch(/^\d{4}-\d{2}-\d{2}T/);
   });
 
   // Fault (Codex P1): a save inside the minute was dropped for good, so after an Assistant edit

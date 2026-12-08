@@ -64,10 +64,13 @@ function useSiblings(path: string | null, files: Partial<Pick<MatrixOSFiles, "li
  * hidden only when its bytes equal the saved file (nothing to compare); a failed
  * read keeps it rather than hiding the one useful comparison.
  */
-async function newestIsSaved(api: FilesVersionsApi, files: Pick<MatrixOSFiles, "read"> | undefined, path: string, newest: FileVersionEntry | undefined): Promise<boolean> {
+async function newestIsSaved(api: FilesVersionsApi, files: Pick<MatrixOSFiles, "read"> | undefined, path: string, newest: FileVersionEntry | undefined, openVersion: string | null): Promise<boolean> {
   if (!newest || !files) return false;
   try {
     const [version, saved] = await Promise.all([api.read(path, newest.commit), files.read(path)]);
+    // Only while the disk still holds the file this session opened: if it was replaced since,
+    // the clean editor's baseline is older and the newest commit is a useful comparison.
+    if (openVersion === null || saved.version !== openVersion) return false;
     return sameBytes(version.bytes, saved.bytes);
   } catch (error: unknown) {
     console.warn("docs compare: the newest version could not be checked", error instanceof Error ? error.name : error);
@@ -75,7 +78,7 @@ async function newestIsSaved(api: FilesVersionsApi, files: Pick<MatrixOSFiles, "
   }
 }
 
-function useVersions(path: string | null, api: FilesVersionsApi | null, files: Pick<MatrixOSFiles, "read"> | undefined, enabled: boolean, dirty: boolean): FileVersionEntry[] {
+function useVersions(path: string | null, api: FilesVersionsApi | null, files: Pick<MatrixOSFiles, "read"> | undefined, enabled: boolean, dirty: boolean, openVersion: string | null): FileVersionEntry[] {
   const [found, setFound] = useState<{ path: string; versions: FileVersionEntry[] } | null>(null);
   useEffect(() => {
     if (!enabled || path === null || api === null) return undefined;
@@ -84,13 +87,13 @@ function useVersions(path: string | null, api: FilesVersionsApi | null, files: P
       async (reply) => {
         const newest = reply.status === "ok" ? reply.versions[0] : undefined;
         // With unsaved edits Compare uses the edited document, so even a commit equal to the file on disk is useful.
-        const saved = !dirty && await newestIsSaved(api, files, path, newest);
+        const saved = !dirty && await newestIsSaved(api, files, path, newest, openVersion);
         if (live) setFound({ path, versions: earlierVersions(reply, saved) });
       },
       (error: unknown) => console.warn("docs compare: versions are unavailable", error instanceof Error ? error.name : error),
     );
     return () => { live = false; };
-  }, [path, api, files, enabled, dirty]);
+  }, [path, api, files, enabled, dirty, openVersion]);
   return enabled && found !== null && found.path === path ? found.versions : [];
 }
 
@@ -102,10 +105,10 @@ function bridgeFiles(): Pick<MatrixOSFiles, "read"> | undefined {
 export function ComparePanel({ session, editor, pickDocument, files, setViewMode, suggestVersions }: ComparePanelProps) {
   const [state, setState] = useState<PanelState>({ status: "idle" });
   // Re-render when a document is opened or closed elsewhere.
-  const { documentKey: openKey, path: openPath, dirty: openDirty } = useSyncExternalStore(session.subscribe, session.getState);
+  const { documentKey: openKey, path: openPath, dirty: openDirty, version: openVersion } = useSyncExternalStore(session.subscribe, session.getState);
   const officeOn = useOfficeHomeFlag(hostBridge()) === true;
   const versionsApi = versionsApiOf(files ?? (hostBridge() as { files?: unknown } | undefined)?.files);
-  const versions = useVersions(openPath, versionsApi, files ?? bridgeFiles(), suggestVersions ?? officeOn, openDirty);
+  const versions = useVersions(openPath, versionsApi, files ?? bridgeFiles(), suggestVersions ?? officeOn, openDirty, openVersion);
   const siblings = useSiblings(openPath, files ?? (hostBridge() as { files?: Partial<Pick<MatrixOSFiles, "list">> } | undefined)?.files, suggestVersions ?? officeOn);
   const input = useRef<HTMLInputElement>(null);
   const log = (message: string, error: unknown) => console.warn(message, error);

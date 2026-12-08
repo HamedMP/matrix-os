@@ -42,7 +42,7 @@ export interface RecentFiles {
   /** Records that a file was opened or saved under this path; `edited` when the owner just saved it there. */
   touch(path: string, options?: { edited?: boolean }): Promise<void>;
   /** The owner saved the file in place: only the office home hears it (edit time and who); the list is unchanged. */
-  saved?(path: string): void;
+  saved?(path: string, editedAt?: string): void;
   /** Forgets a path, for a file that no longer opens. */
   remove(path: string): Promise<void>;
 }
@@ -87,7 +87,7 @@ function readEntries(payload: Payload): RecentFile[] {
 
 export function createRecentFiles(
   db: SessionDb | null | undefined,
-  options: { now?: () => number; log?: (message: string, error: unknown) => void; mirror?: (path: string, kind: RecentMirrorKind) => Promise<unknown> } = {},
+  options: { now?: () => number; log?: (message: string, error: unknown) => void; mirror?: (path: string, kind: RecentMirrorKind, editedAt?: string) => Promise<unknown> } = {},
 ): RecentFiles {
   const now = options.now ?? Date.now;
   const log = options.log ?? (() => undefined);
@@ -161,9 +161,9 @@ export function createRecentFiles(
       });
     },
 
-    saved(path: string): void {
+    saved(path: string, editedAt?: string): void {
       if (!options.mirror || !isValidFilePath(path)) return;
-      void options.mirror(path, "saved").catch((error: unknown) => log("the office home could not be updated", error));
+      void options.mirror(path, "saved", editedAt).catch((error: unknown) => log("the office home could not be updated", error));
     },
 
     remove(path: string): Promise<void> {

@@ -78,8 +78,8 @@ export function SheetsApp({ bridge, sessionDeps, host: givenHost, download = dow
   const host = useMemo(() => givenHost ?? new SessionHost({
     files: bridge.files, db: bridge.db ?? null, log: logFailure,
     ...(officeHome ? {
-      recentsMirror: (path: string, kind: "open" | "saved-as" | "saved") =>
-        officeHome.touch(kind === "saved" ? { path, intent: "save" } : { path, intent: "open", edited: kind === "saved-as" }),
+      recentsMirror: (path: string, kind: "open" | "saved-as" | "saved", editedAt?: string) =>
+        officeHome.touch(kind === "saved" ? { path, intent: "save", ...(editedAt ? { editedAt } : {}) } : { path, intent: "open", edited: kind === "saved-as" }),
     } : {}),
     ...sessionDeps,
   }), [givenHost, bridge, sessionDeps, officeHome]);

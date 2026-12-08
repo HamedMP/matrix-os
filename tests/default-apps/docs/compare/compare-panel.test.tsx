@@ -258,6 +258,21 @@ describe("Compare with earlier versions (OFF-2, WS-9 files.versions)", () => {
     await until(() => screen.queryByRole("button", { name: /Last commit/ }) !== null);
   });
 
+  // Fault (Codex P1): another window replaced the file after it was opened; the newest commit matches
+  // the new disk, not the clean editor's older baseline, yet it was hidden.
+  it("keeps the newest version when the file on disk changed after the document opened", async () => {
+    const { session, files } = await contractSession();
+    const replaced = fixture("contract-v2.docx");
+    files.put("Documents/contract.docx", replaced);
+    const versions = {
+      list: async (path: string) => ({ status: "ok" as const, path, versions: [{ commit: commit(5), message: "Saved elsewhere", date: "2026-12-07T11:00:00Z", author: "Owner" }] }),
+      read: async () => ({ bytes: replaced }),
+    };
+    expect(session.getState().dirty).toBe(false);
+    render(<ComparePanel session={session} editor={fakeEditor() as unknown as DocumentEditorController} files={{ ...files, versions } as never} suggestVersions onClose={() => undefined} />);
+    await until(() => screen.queryByRole("button", { name: /Saved elsewhere/ }) !== null);
+  });
+
   // Fault: a home without history shows an empty "Earlier versions" list as if there were none to find.
   it("shows no versions section for no_history", async () => {
     const { session, files } = await contractSession();

@@ -478,29 +478,31 @@ export class SheetSession {
   private lastSavedReport: { path: string; at: number } | null = null;
 
   /** A save inside the throttle window, sent when the window ends or the workbook is left. */
-  private pendingSavedReport: string | null = null;
+  private pendingSavedReport: { path: string; writtenAt: string } | null = null;
   private savedReportTimer: ReturnType<typeof setTimeout> | null = null;
 
   private recordSaved(path: string): void {
     const at = this.now();
+    // The write's own time travels with the report, so a late report never outdates a newer edit.
+    const writtenAt = new Date(at).toISOString();
     if (this.lastSavedReport?.path === path && at - this.lastSavedReport.at < SAVED_REPORT_INTERVAL_MS) {
       // Coalesced, not dropped: the latest save still reaches the home.
-      this.pendingSavedReport = path;
+      this.pendingSavedReport = { path, writtenAt };
       this.savedReportTimer ??= setTimeout(() => this.flushSavedReport(), SAVED_REPORT_INTERVAL_MS - (at - this.lastSavedReport.at));
       return;
     }
     this.lastSavedReport = { path, at };
-    this.recents.saved?.(path);
+    this.recents.saved?.(path, writtenAt);
   }
 
   private flushSavedReport(): void {
     if (this.savedReportTimer !== null) clearTimeout(this.savedReportTimer);
     this.savedReportTimer = null;
-    const path = this.pendingSavedReport;
+    const pending = this.pendingSavedReport;
     this.pendingSavedReport = null;
-    if (path === null) return;
-    this.lastSavedReport = { path, at: this.now() };
-    this.recents.saved?.(path);
+    if (pending === null) return;
+    this.lastSavedReport = { path: pending.path, at: this.now() };
+    this.recents.saved?.(pending.path, pending.writtenAt);
   }
 
   /** Saves under a new path, which must not exist yet, and continues there. The extension decides the format. */
