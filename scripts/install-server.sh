@@ -525,6 +525,12 @@ render_zellij_home_dropin() {
   printf '[Unit]\nConditionPathExists=\nConditionPathExists=%s/system/terminal-runtimes/%%i.json\n\n[Service]\nEnvironment=MATRIX_HOME=%s\n' "$1" "$1"
 }
 
+# Every home path in matrix-herdr-core.service, so `hc serve` starts in a self-host home (spec 2772 A1).
+render_herdr_home_dropin() {
+  printf '# Written by install-server.sh: self-host Matrix home (spec 2701 S1).\n'
+  printf '[Service]\nEnvironment=MATRIX_HOME=%s\nEnvironment=XDG_STATE_HOME=%s/.local/state\nEnvironment=XDG_CONFIG_HOME=%s/.config\nWorkingDirectory=%s\n' "$1" "$1" "$1" "$1"
+}
+
 # The scope runtime supervisor runs root:matrix on every host (as on managed
 # VPSes). Self-host only moves its Matrix home and the read-only workload roots
 # it can see behind ProtectHome=tmpfs.
@@ -1834,14 +1840,16 @@ write_run_user_dropins() {
     render_run_user_dropin "$MATRIX_RUN_USER" "$MATRIX_RUN_GROUP" >"${dir}/10-self-host-run-user.conf"
     chmod 0644 "${dir}/10-self-host-run-user.conf"
   done
-  dir=/etc/systemd/user/matrix-zellij@.service.d
-  if [ "$MATRIX_HOME_DIR" = "/home/matrix/home" ]; then
-    rm -f "${dir}/10-self-host-home.conf"
-  else
+  for unit in zellij@:zellij herdr-core:herdr; do
+    dir="/etc/systemd/user/matrix-${unit%%:*}.service.d"
+    if [ "$MATRIX_HOME_DIR" = "/home/matrix/home" ]; then
+      rm -f "${dir}/10-self-host-home.conf"
+      continue
+    fi
     install -d -o root -g root -m 0755 "$dir"
-    render_zellij_home_dropin "$MATRIX_HOME_DIR" >"${dir}/10-self-host-home.conf"
+    "render_${unit##*:}_home_dropin" "$MATRIX_HOME_DIR" >"${dir}/10-self-host-home.conf"
     chmod 0644 "${dir}/10-self-host-home.conf"
-  fi
+  done
 }
 
 write_scope_runtime_dropin() {
