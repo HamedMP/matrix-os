@@ -214,14 +214,28 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
 const NATIVE_APP_SESSION_PROXY_HEADER = "x-matrix-native-app-session";
 
 /**
- * APR-6 "human": a person in a browser session, and nothing an agent on this or another
- * machine can hold. Refused: this machine's terminals (local token over loopback),
- * delegated run bearers, and device-flow credentials, which is what `matrix login` stores
- * for the CLI. The two ways an owner reaches the gateway tell them apart:
- *  - a platform JWT presented directly carries its provenance: only `clerk-browser` with the
- *    platform's `verified_human_browser` proof counts (`clerk-device` and unlabelled tokens do not);
+ * The platform proxy sets this (and strips it from callers) to the client id when the native-app
+ * session is a trusted desktop client's unexpired device-flow token (WS-15, ENG-771).
+ */
+const VERIFIED_HUMAN_DEVICE_PROXY_HEADER = "x-matrix-verified-human-device";
+/** Native clients a person signs in to through the Clerk browser approval page. Never the CLI. */
+const TRUSTED_NATIVE_CLIENTS: ReadonlySet<unknown> = new Set(["matrix-os-desktop", "matrix-os-macos"]);
+
+/**
+ * APR-6 "human": a person in a browser session or in a trusted native desktop client
+ * (Electron Desktop), and nothing an agent on this or another machine can hold. Refused: this
+ * machine's terminals (local token over loopback), delegated run bearers, and every other
+ * device-flow credential, which is what `matrix login` stores for the CLI. The two ways an
+ * owner reaches the gateway tell them apart:
+ *  - a platform JWT presented directly carries its proof in its claims: `clerk-browser` with
+ *    `verified_human_browser`, or `clerk-device` with `verified_human_device`, a trusted native
+ *    `client` and an expiry still ahead (the verifier tolerates 30s of skew; this does not).
+ *    A plain `clerk-device` token (the CLI) and unlabelled tokens do not count;
  *  - a request the platform proxied counts unless the platform marked it as a bearer or
- *    native-app session, which is how a device-flow token arrives there.
+ *    native-app session, which is how a device-flow token arrives there. A marked one counts
+ *    only when the platform also named a trusted native client in the device header.
+ * The device header is read on the proxied path alone: the platform strips it from callers, and
+ * no other principal (direct JWT, dev, configured owner, loopback bearer, delegated run) gets there.
  * Local dev with auth off has no session, so the dev principal counts there only.
  */
 export function isHumanCaller(c: Context, getPrincipal: (c: Context) => RequestPrincipal, env: Record<string, string | undefined>): boolean {
@@ -237,10 +251,16 @@ export function isHumanCaller(c: Context, getPrincipal: (c: Context) => RequestP
   if (principal.source === "dev-default") return env.NODE_ENV !== "production";
   if (!isInteractiveOwnerPrincipal(c, principal)) return false;
   if (principal.source === "jwt") {
-    const claims = c.get(JWT_CLAIMS_CONTEXT_KEY as never) as { session_provenance?: unknown; verified_human_browser?: unknown } | undefined;
-    return claims?.session_provenance === "clerk-browser" && claims.verified_human_browser === true;
+    const claims = c.get(JWT_CLAIMS_CONTEXT_KEY as never) as {
+      session_provenance?: unknown; verified_human_browser?: unknown; verified_human_device?: unknown; client?: unknown; exp?: unknown;
+    } | undefined;
+    if (claims?.session_provenance === "clerk-browser") return claims.verified_human_browser === true;
+    return claims?.session_provenance === "clerk-device" && claims.verified_human_device === true
+      && TRUSTED_NATIVE_CLIENTS.has(claims.client)
+      && typeof claims.exp === "number" && claims.exp * 1000 > Date.now();
   }
-  return c.req.header(NATIVE_APP_SESSION_PROXY_HEADER) === undefined;
+  if (c.req.header(NATIVE_APP_SESSION_PROXY_HEADER) === undefined) return true;
+  return TRUSTED_NATIVE_CLIENTS.has(c.req.header(VERIFIED_HUMAN_DEVICE_PROXY_HEADER));
 }
 
 /** WS-4's Studio v2 startup module (program D18): one line in STUDIO_V2_MODULES. */
