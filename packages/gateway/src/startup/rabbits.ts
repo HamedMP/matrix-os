@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import type { Kysely, Transaction } from "kysely";
 import { lockChatAgentOwner } from "../chat/agent-owner-lock.js";
 import type { ChatDatabase } from "../chat/database.js";
+import type { OrganizationPrecondition } from "../collaboration/organization-precondition.js";
 import type { RequestPrincipal } from "../request-principal.js";
 import { envRabbitFeatureGate, type RabbitFeatureGate } from "../rabbits/feature-gate.js";
 import { runRabbitMigrations } from "../rabbits/migrations.js";
@@ -19,10 +20,12 @@ import { RabbitError } from "../rabbits/errors.js";
 import { BotInstantiationError, type BotInstantiation } from "../bots/instantiation.js";
 import { RabbitWarrenService } from "../rabbits/warrens.js";
 import { RabbitRelationshipService } from "../rabbits/relationships.js";
+import { registerRabbitEmployeeReads } from "../rabbits/employee-operations.js";
 
 export interface RabbitsRuntime {
   routes: Hono;
   service: RabbitService;
+  registerEmployeeReads(membership: Pick<OrganizationPrecondition, "require">): void;
   close(): Promise<void>;
 }
 
@@ -162,11 +165,19 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
     gate: requestGate,
     getPrincipal: options.getPrincipal,
   });
+  let releaseEmployeeReads: (() => void) | undefined;
   const runtime: RabbitsRuntime = {
     routes,
     service,
+    registerEmployeeReads(membership) {
+      releaseEmployeeReads ??= registerRabbitEmployeeReads({
+        membership, rabbits: service, profiles, ready: () => requestGate.isEnabled("studio_v2_rabbits"),
+      });
+    },
     close: async () => {
       closed = true;
+      releaseEmployeeReads?.();
+      releaseEmployeeReads = undefined;
       // First, so run admission refuses instead of starting a sync against a database that is going away.
       disconnectRunAdmission?.();
       if (sweepTimer) clearInterval(sweepTimer);

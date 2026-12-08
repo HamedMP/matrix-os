@@ -33,10 +33,14 @@ const registry = new Map<AppOsCallName, DomainOperationHandler>();
 export function registerOperationHandler<N extends AppOsCallName>(
   operation: N,
   handler: (principal: RequestPrincipal, input: AppOsInput<N>, context: OperationContext) => Promise<AppOsCallReply>,
-): void {
+): () => void {
   if (registry.has(operation)) throw new Error(`A handler for ${operation} is already registered`);
   if (registry.size >= MAX_HANDLERS) throw new Error("Too many operation handlers");
-  registry.set(operation, handler as DomainOperationHandler);
+  const registered = handler as DomainOperationHandler;
+  registry.set(operation, registered);
+  return () => {
+    if (registry.get(operation) === registered) registry.delete(operation);
+  };
 }
 
 /** The dispatcher's lookup, with the flag gate bound and the caller taken from each call's app. */
