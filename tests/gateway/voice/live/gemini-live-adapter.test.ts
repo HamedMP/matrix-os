@@ -26,12 +26,12 @@ function fakeClient() {
   return client;
 }
 
-async function connect(turnMode: "hands_free" | "push_to_talk" = "hands_free", { locale, model }: { locale?: string; model?: string } = {}) {
+async function connect(turnMode: "hands_free" | "push_to_talk" = "hands_free", { locale, model, interruptBySpeaking = true }: { locale?: string; model?: string; interruptBySpeaking?: boolean } = {}) {
   const client = fakeClient();
   const events: VoiceServerEvent[] = [];
   const createClient = vi.fn((_connection: GeminiLiveConnection, _model: string, _overrides?: GeminiSetupOverrides) => client);
   const adapter = createGeminiVoiceAdapter({ connection: "owner-key", createClient, ...(model ? { model } : {}) });
-  const session = await adapter.connect({ persona: "atlas", turnMode, emit: (event) => events.push(event), signal: new AbortController().signal, ...(locale ? { locale } : {}) });
+  const session = await adapter.connect({ persona: "atlas", turnMode, interruptBySpeaking, emit: (event) => events.push(event), signal: new AbortController().signal, ...(locale ? { locale } : {}) });
   // Every event must be a valid server frame once the host stamps it.
   const frames = () => events.map((event, index) => VoiceServerFrameSchema.parse({ ...event, epoch: 1, seq: index + 1 }));
   return { client, events, session, createClient, frames };
@@ -123,6 +123,42 @@ describe("Gemini adapter review fixes", () => {
     const { client, session } = await connect();
     session.close();
     expect(() => client.emit("error", new Error("socket closed early"))).not.toThrow();
+  });
+});
+
+describe("Interrupt by speaking (TK-5) on the provider", () => {
+  const setup = (connection: Awaited<ReturnType<typeof connect>>) => buildSetupMessage("m", connection.createClient.mock.calls[0]![2]!).setup.realtimeInputConfig;
+
+  it("tells the provider not to interrupt a reply for speech when the owner turned it off", async () => {
+    const off = await connect("hands_free", { interruptBySpeaking: false });
+    expect(setup(off)).toMatchObject({ activityHandling: "NO_INTERRUPTION", automaticActivityDetection: { disabled: false } });
+    const on = await connect("hands_free", { interruptBySpeaking: true });
+    expect(setup(on)).toMatchObject({ activityHandling: "START_OF_ACTIVITY_INTERRUPTS", automaticActivityDetection: { disabled: false } });
+  });
+
+  it("keeps a push-to-talk hold an interrupt either way: the hold is the owner's explicit act", async () => {
+    for (const interruptBySpeaking of [true, false]) {
+      const ptt = await connect("push_to_talk", { interruptBySpeaking });
+      expect(setup(ptt)).toEqual({ automaticActivityDetection: { disabled: true }, activityHandling: "START_OF_ACTIVITY_INTERRUPTS" });
+    }
+  });
+
+  it("still stops the reply on a tap or shortcut interrupt with speech interrupts off", async () => {
+    const { client, events, session } = await connect("hands_free", { interruptBySpeaking: false });
+    client.emit("audio", { type: "audio", data: "AAAA" });
+    const responseId = events.find((event) => event.type === "response.audio")!.responseId;
+    session.interrupt(responseId, 10);
+    expect(events.filter((event) => event.type === "interrupted")).toEqual([{ type: "interrupted", responseId }]);
+    // The provider was told not to stop, so it keeps sending this reply: none of it reaches the owner.
+    client.emit("audio", { type: "audio", data: "BBBB" });
+    client.emit("output_transcript", { type: "output_transcript", text: "still talking" });
+    expect(events.filter((event) => event.type === "response.audio")).toHaveLength(1);
+    expect(events.some((event) => event.type === "response.segment" && event.text === "still talking")).toBe(false);
+  });
+
+  it("leaves the onboarding setup message as it was", () => {
+    expect(buildSetupMessage("m").setup.realtimeInputConfig).not.toHaveProperty("activityHandling");
+    expect(buildSetupMessage("m", { manualActivity: true }).setup.realtimeInputConfig).toEqual({ automaticActivityDetection: { disabled: true } });
   });
 });
 

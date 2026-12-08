@@ -1,6 +1,6 @@
 import {
   VOICE_SESSION_LIMITS, VoiceClientFrameSchema, DEFAULT_VOICE_PERSONA,
-  type SafeVoiceErrorCode, type VoiceServerEvent, type VoiceServerFrame,
+  type SafeVoiceErrorCode, type VoiceClientFrame, type VoiceServerEvent, type VoiceServerFrame,
 } from "@matrix-os/contracts/voice-session";
 import type { VoiceMediaAdapter, VoiceMediaAdapterSession } from "./adapter.js";
 import { createFrameRateGate } from "./limits.js";
@@ -38,6 +38,8 @@ export function createVoiceSessionHost(options: {
   socket: VoiceSocket;
   adapter: VoiceMediaAdapter;
   maxSessionMs?: number;
+  /** The owner's saved "Interrupt by speaking" choice (TK-5), used when the start frame names none. On when unknown. */
+  interruptBySpeaking?: boolean;
   /** Interview mode (HR-2) with WS-7's opaque brief id; talk mode otherwise. */
   interview?: { briefId: string; onAnswer(answer: InterviewAnswer): void };
   now?: () => number;
@@ -123,18 +125,19 @@ export function createVoiceSessionHost(options: {
     }
   }
 
-  async function start(frame: { turnMode: "hands_free" | "push_to_talk"; persona?: "juniper" | "sage" | "ember" | "atlas"; locale?: string }) {
+  async function start(frame: Extract<VoiceClientFrame, { type: "start" }>) {
     started = true;
     capturing = frame.turnMode === "hands_free";
     turnModeIsPushToTalk = frame.turnMode === "push_to_talk";
     const persona = frame.persona ?? DEFAULT_VOICE_PERSONA;
+    const interruptBySpeaking = frame.interruptBySpeaking ?? options.interruptBySpeaking ?? true;
     // A cleared timer rather than AbortSignal.timeout, so the deadline also ends with the session.
     const timeout = new AbortController();
     const timer = setTimeout(() => timeout.abort(), VOICE_SESSION_LIMITS.connectTimeoutMs);
     const signal = AbortSignal.any([connectAbort.signal, timeout.signal]);
     try {
       const session = await options.adapter.connect({
-        persona, turnMode: frame.turnMode, signal, emit: (event) => {
+        persona, turnMode: frame.turnMode, interruptBySpeaking, signal, emit: (event) => {
           if (ended) return;
           // A provider failure ends the session: the client offers Retry, the registry frees the slot.
           if (event.type === "error") { send(event); end("error", WS_CLOSE_NORMAL); return; }

@@ -9,7 +9,10 @@ import { WebSocket } from "ws";
 import { VOICE_SESSION_LIMITS, VoiceServerFrameSchema, type VoiceServerFrame } from "@matrix-os/contracts/voice-session";
 import { authMiddleware } from "../../../../packages/gateway/src/auth.js";
 import { requireRequestPrincipal } from "../../../../packages/gateway/src/request-principal.js";
-import { createVoiceRuntime } from "../../../../packages/gateway/src/voice/live/runtime.js";
+import { DEFAULT_VOICE_PREFERENCES, type VoicePreferences } from "@matrix-os/contracts/voice-preferences";
+import { createVoiceRuntime, type VoiceRuntimeOptions } from "../../../../packages/gateway/src/voice/live/runtime.js";
+import type { VoiceMediaAdapter } from "../../../../packages/gateway/src/voice/live/adapter.js";
+import type { VoicePreferencesStore } from "../../../../packages/gateway/src/voice/preferences-store.js";
 import { limitInboundMessageBytes, registerVoiceSessionWebSocket } from "../../../../packages/gateway/src/voice/live/ws.js";
 
 const OWNER = "voice-owner";
@@ -27,14 +30,36 @@ afterEach(async () => {
   process.env = { ...savedEnv };
 });
 
-function runtime(env: NodeJS.ProcessEnv = ENV_ON, isOwner = true) {
-  const voice = createVoiceRuntime({ env, getPrincipal: (c) => requireRequestPrincipal(c), isOwner: () => isOwner });
+type RuntimeExtras = Pick<VoiceRuntimeOptions, "adapter" | "preferences">;
+
+function runtime(env: NodeJS.ProcessEnv = ENV_ON, isOwner = true, extras: RuntimeExtras = {}) {
+  const voice = createVoiceRuntime({ env, getPrincipal: (c) => requireRequestPrincipal(c), isOwner: () => isOwner, ...extras });
   cleanup.push(() => voice.shutdown());
   return voice;
 }
 
-async function gateway(env: NodeJS.ProcessEnv = ENV_ON, isOwner = true) {
-  const voice = runtime(env, isOwner);
+/** An adapter that records what each session was connected with. */
+function recordingAdapter() {
+  const connects: Array<Pick<Parameters<VoiceMediaAdapter["connect"]>[0], "persona" | "locale" | "turnMode" | "interruptBySpeaking">> = [];
+  const adapter: VoiceMediaAdapter = {
+    id: "mock", audioLocality: "cloud", supportsSpeed: false, outputSampleRateHz: 16000,
+    connect: async ({ persona, locale, turnMode, interruptBySpeaking }) => {
+      connects.push({ persona, locale, turnMode, interruptBySpeaking });
+      return { sendAudio: () => undefined, setCapture: () => undefined, sendText: () => undefined, interrupt: () => undefined, say: () => undefined, close: () => undefined };
+    },
+  };
+  return { adapter, connects };
+}
+
+function savedPreferences(talk: Partial<VoicePreferences["talk"]>, fail = false): VoicePreferencesStore {
+  return {
+    load: async () => { if (fail) throw new Error("disk gone"); return { ...DEFAULT_VOICE_PREFERENCES, talk: { ...DEFAULT_VOICE_PREFERENCES.talk, ...talk } }; },
+    update: async () => { throw new Error("not used"); },
+  };
+}
+
+async function gateway(env: NodeJS.ProcessEnv = ENV_ON, isOwner = true, extras: RuntimeExtras = {}) {
+  const voice = runtime(env, isOwner, extras);
   const app = new Hono();
   const ws = createNodeWebSocket({ app });
   app.use("*", authMiddleware(TOKEN));
@@ -208,6 +233,32 @@ describe("voice session routes and socket (real Hono route, real ws client)", ()
     withdraw();
     expect(await refused(late.ticket)).toEqual(invalidTicket);
     expect(voice.registry.size()).toBe(0);
+  });
+
+  it("connects the provider with the owner's saved Interrupt by speaking choice unless the start frame names one", async () => {
+    const recorded = recordingAdapter();
+    const { port } = await gateway(ENV_ON, true, { adapter: recorded.adapter, preferences: savedPreferences({ interruptBySpeaking: false }) });
+    const started = async (start: Record<string, unknown>) => {
+      const client = connect(port, (await createSession(port)).body.ticket);
+      await client.opened;
+      client.socket.send(JSON.stringify({ ...JSON.parse(START), ...start }));
+      await expect.poll(() => client.frames.some((frame) => frame.type === "ready")).toBe(true);
+      return recorded.connects.at(-1)!.interruptBySpeaking;
+    };
+    expect(await started({})).toBe(false);
+    expect(await started({ interruptBySpeaking: true })).toBe(true);
+  });
+
+  it("starts talk with speech interrupts on when the saved choice cannot be read", async () => {
+    const recorded = recordingAdapter();
+    const { port } = await gateway(ENV_ON, true, { adapter: recorded.adapter, preferences: savedPreferences({}, true) });
+    const created = await createSession(port);
+    expect(created.status).toBe(201);
+    const client = connect(port, created.body.ticket);
+    await client.opened;
+    client.socket.send(START);
+    await expect.poll(() => client.frames.some((frame) => frame.type === "ready")).toBe(true);
+    expect(recorded.connects.at(-1)!.interruptBySpeaking).toBe(true);
   });
 
   it("refuses a frame over 32 KiB from its header, before the payload is received", async () => {

@@ -126,6 +126,40 @@ describe("voice session host", () => {
   });
 });
 
+describe("Interrupt by speaking reaches the adapter (TK-5)", () => {
+  async function connectedWith(start: Record<string, unknown>, sessionDefault?: boolean) {
+    const connects: boolean[] = [];
+    const adapter: VoiceMediaAdapter = {
+      id: "mock", audioLocality: "cloud", supportsSpeed: false, outputSampleRateHz: 16000,
+      connect: async (options) => {
+        connects.push(options.interruptBySpeaking);
+        return { sendAudio: vi.fn(), setCapture: vi.fn(), sendText: vi.fn(), interrupt: vi.fn(), say: vi.fn(), close: vi.fn() };
+      },
+    };
+    const s = socket();
+    const h = createVoiceSessionHost({
+      sessionId: "vs_test", epoch: 1, ownerId: "owner", socket: s, adapter, onEnded: vi.fn(), log: () => undefined,
+      ...(sessionDefault === undefined ? {} : { interruptBySpeaking: sessionDefault }),
+    });
+    h.receive(JSON.stringify({ ...START, ...start }));
+    await vi.waitFor(() => expect(s.frames.some((frame) => frame.type === "ready")).toBe(true));
+    return connects;
+  }
+
+  it("uses the start frame's choice, then the session's saved choice, then on", async () => {
+    expect(await connectedWith({ interruptBySpeaking: false })).toEqual([false]);
+    expect(await connectedWith({ interruptBySpeaking: true }, false)).toEqual([true]);
+    expect(await connectedWith({}, false)).toEqual([false]);
+    expect(await connectedWith({})).toEqual([true]);
+  });
+
+  it("refuses a start frame whose choice is not a boolean", () => {
+    const { s, send } = host();
+    send({ ...START, interruptBySpeaking: "no" });
+    expect(s.frames.find((frame) => frame.type === "error")).toMatchObject({ code: "invalid_frame" });
+  });
+});
+
 describe("voice session registry", () => {
   function admit(registry: ReturnType<typeof createVoiceSessionRegistry>, ownerId: string, sessionId: string, now: () => number = Date.now) {
     const s = socket();

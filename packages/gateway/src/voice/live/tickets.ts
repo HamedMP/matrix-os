@@ -9,6 +9,8 @@ export interface VoiceTicketGrant {
   sessionId: string;
   epoch: number;
   request: CreateVoiceSessionRequest;
+  /** The owner's saved "Interrupt by speaking" choice when the ticket was issued; absent when unknown. */
+  interruptBySpeaking?: boolean;
   /**
    * Set only by the host-internal `openForRespondent`: the holder is an interview
    * respondent the caller authorized and need not own the computer. Never set from

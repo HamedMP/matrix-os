@@ -42,12 +42,15 @@ export function createGeminiVoiceAdapter({ connection, model = DEFAULT_GEMINI_TA
     audioLocality: "cloud",
     supportsSpeed: false,
     outputSampleRateHz: OUTPUT_RATE,
-    async connect({ persona, emit, signal, turnMode, locale }) {
+    async connect({ persona, emit, signal, turnMode, locale, interruptBySpeaking }) {
       // The saved speech language travels in the setup message only: never a URL, a header or a log line.
       const language = geminiSpeechLanguage(locale);
       const client = createClient(connection, model, {
         systemInstruction: language ? `${TALK_SYSTEM_INSTRUCTION}\n${geminiLanguageInstruction(language)}` : TALK_SYSTEM_INSTRUCTION,
         tools: [], voiceName: PERSONA_VOICES[persona], manualActivity: turnMode === "push_to_talk", recordTranscript: false,
+        // Named every time: the provider's default interrupts a reply on any speech it hears (TK-5).
+        // A push-to-talk hold is the owner's explicit act, so it interrupts whatever the choice.
+        activityHandling: interruptBySpeaking || turnMode === "push_to_talk" ? "START_OF_ACTIVITY_INTERRUPTS" : "NO_INTERRUPTION",
         ...(language && geminiModelTakesLanguageCode(model) ? { languageCode: language.code } : {}),
       });
       const session = bindGeminiSession(client, emit, turnMode);

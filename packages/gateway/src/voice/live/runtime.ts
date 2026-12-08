@@ -93,6 +93,20 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
       return false;
     }
   };
+  /**
+   * The owner's saved "Interrupt by speaking" choice (TK-5) for a new session, for a
+   * client whose start frame names none. Undefined when it cannot be read: talk still
+   * starts, with the default.
+   */
+  const savedInterruptBySpeaking = async (): Promise<boolean | undefined> => {
+    if (!options.preferences) return undefined;
+    try {
+      return (await options.preferences.load()).talk.interruptBySpeaking;
+    } catch (error: unknown) {
+      console.warn("[voice] interrupt preference unreadable:", error instanceof Error ? error.name : typeof error);
+      return undefined;
+    }
+  };
   /** Brief ids WS-7/WS-12 registered; an interview session needs one. Bounded. */
   const briefs = new Set<string>();
   /** WS-7's onboarding service (and WS-12) listen for interview answers; at most 8 listeners. */
@@ -180,10 +194,11 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
     if (parsed.data.mode === "interview" && !briefs.has(parsed.data.briefId ?? "")) return c.json({ error: "invalid_request" }, 400);
     // Supersede churn must not run up platform reservations: 10 creates a minute per owner.
     if (!limiter.take(result.principal.userId)) return c.json({ error: "session_limit_reached" }, 429);
+    const interruptBySpeaking = await savedInterruptBySpeaking();
     const sessionId = newSessionId();
     const epoch = 1;
     // Issuing a ticket reserves nothing: the platform reservation starts with the first `start` frame.
-    const ticket = tickets.issue({ ownerId: result.principal.userId, sessionId, epoch, request: parsed.data });
+    const ticket = tickets.issue({ ownerId: result.principal.userId, sessionId, epoch, request: parsed.data, ...(interruptBySpeaking === undefined ? {} : { interruptBySpeaking }) });
     return c.json(CreateVoiceSessionResponseSchema.parse({
       sessionId, ticket, wsPath: VOICE_SESSION_WS_PATH, epoch,
       limits: {
@@ -247,6 +262,7 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
         const admitted = registry.admit(() => createVoiceSessionHost({
           sessionId: grant.sessionId, epoch: grant.epoch, ownerId: grant.ownerId, socket, adapter, now,
           ...(briefId ? { interview: { briefId, onAnswer: emitAnswer } } : {}),
+          ...(grant.interruptBySpeaking === undefined ? {} : { interruptBySpeaking: grant.interruptBySpeaking }),
           onEnded: (sessionId) => registry.remove(sessionId),
         }), grant.ownerId);
         if (typeof admitted === "string") {
