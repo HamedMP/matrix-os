@@ -23,6 +23,7 @@ import {
 import { sql, type Kysely, type Selectable } from "kysely";
 import type { OrganizationInvitesTable, TeamOrgDatabase } from "./database.js";
 import type { TeamGroups } from "./groups.js";
+import { recordOrgAudit } from "./audit.js";
 import { TeamOrgError } from "./http.js";
 import { generateInviteCode, hashInviteCode, inviteLinkLabel, joinUrl } from "./invite-codes.js";
 
@@ -123,6 +124,9 @@ export class TeamInvites {
       });
       try {
         await trx.insertInto("organization_invites").values(rows.map((entry) => entry.row)).execute();
+        for (const entry of rows) {
+          await recordOrgAudit(trx, { organizationId: input.organizationId, actorId: input.actorId, action: "team.invite.created", subjectRef: entry.row.invite_id, detail: { role: entry.row.role, groups: input.groupIds.length } });
+        }
       } catch (error: unknown) {
         if (isUniqueViolation(error)) throw new TeamOrgError("conflict", "Already invited");
         throw error;
@@ -158,17 +162,22 @@ export class TeamInvites {
         created_at: now,
         expires_at: new Date(now.getTime() + input.expiresInDays * DAY_MS),
       }).execute();
+      await recordOrgAudit(trx, { organizationId: input.organizationId, actorId: input.actorId, action: "team.invite_link.created", subjectRef: inviteId, detail: { role: input.role, maxUses: input.maxUses, requireApproval: input.requireApproval, expiresInDays: input.expiresInDays } });
     });
     return { invite: await this.mustGetInvite(input.organizationId, input.organizationSlug, inviteId), url: joinUrl(this.deps.appOrigin, code) };
   }
 
   /** Revokes at once. Returns the new revision for Undo. A second revoke is a no-op. */
-  async revoke(input: { organizationId: string; inviteId: string }): Promise<{ revision: number }> {
-    const row = await this.deps.db.updateTable("organization_invites")
-      .set({ state: "revoked", revoked_at: this.now(), revision: sql`revision + 1` })
-      .where("invite_id", "=", input.inviteId).where("organization_id", "=", input.organizationId).where("state", "=", "pending")
-      .returning(["revision", "clerk_invitation_id"])
-      .executeTakeFirst();
+  async revoke(input: { organizationId: string; inviteId: string; actorId: string }): Promise<{ revision: number }> {
+    const row = await this.deps.db.transaction().execute(async (trx) => {
+      const revoked = await trx.updateTable("organization_invites")
+        .set({ state: "revoked", revoked_at: this.now(), revision: sql`revision + 1` })
+        .where("invite_id", "=", input.inviteId).where("organization_id", "=", input.organizationId).where("state", "=", "pending")
+        .returning(["revision", "clerk_invitation_id"])
+        .executeTakeFirst();
+      if (revoked) await recordOrgAudit(trx, { organizationId: input.organizationId, actorId: input.actorId, action: "team.invite.revoked", subjectRef: input.inviteId });
+      return revoked;
+    });
     if (!row) {
       const existing = await this.get(input.organizationId, input.inviteId);
       if (!existing) throw new TeamOrgError("not_found", "Invite not found");
@@ -184,7 +193,7 @@ export class TeamInvites {
   }
 
   /** Flips the same invite back to pending, once, inside the undo window and only if unused. */
-  async undoRevoke(input: { organizationId: string; organizationSlug: string; inviteId: string; revision: number }): Promise<OrganizationInvite> {
+  async undoRevoke(input: { organizationId: string; organizationSlug: string; inviteId: string; revision: number; actorId: string }): Promise<OrganizationInvite> {
     const windowStart = new Date(this.now().getTime() - TEAM_INVITE_UNDO_WINDOW_MS);
     // An email invite's Clerk copy was revoked, so it gets a fresh code and a fresh Clerk
     // invitation; a link keeps its code because people already hold it.
@@ -211,7 +220,11 @@ export class TeamInvites {
         .where("state", "=", "revoked").where("revision", "=", input.revision)
         .where("use_count", "=", 0).where("revoked_at", ">=", windowStart)
         .returningAll()
-        .executeTakeFirst();
+        .executeTakeFirst()
+        .then(async (restored) => {
+          if (restored) await recordOrgAudit(trx, { organizationId: input.organizationId, actorId: input.actorId, action: "team.invite.restored", subjectRef: input.inviteId });
+          return restored;
+        });
       });
     } catch (error: unknown) {
       // Another pending invite for the same email appeared in the meantime.
@@ -262,6 +275,7 @@ export class TeamInvites {
         if (isUniqueViolation(error)) throw new TeamOrgError("conflict", "Already invited");
         throw error;
       }
+      await recordOrgAudit(trx, { organizationId: input.organizationId, actorId: input.actorId, action: "team.invite.resent", subjectRef: replacementId, detail: { replaces: input.inviteId } });
       return old;
     });
     if (previous.clerk_invitation_id && this.deps.upstream) {

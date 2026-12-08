@@ -297,4 +297,17 @@ describe("Team groups and invites (spec 2789 A2)", () => {
       expect(upstream.revokeInvitation).toHaveBeenCalledWith(org, "orginv_late");
     });
   });
+
+  it("records who did each admin action, and an undo never erases the revoke (#4125 audit)", async () => {
+    const { call } = await app();
+    const group = OrganizationGroupSchema.parse(await (await call("POST", `/api/organizations/${org}/groups`, { name: "Ops" })).json());
+    await call("PATCH", `/api/organizations/${org}/groups/${group.groupId}`, { name: "Ops team", revision: group.revision });
+    const [invite] = CreateEmailInvitesResultSchema.parse(await (await call("POST", `/api/organizations/${org}/invites`, { emailAddresses: ["ava@northwind.test"], role: "org:member" })).json()).invites;
+    const revoked = await (await call("DELETE", `/api/organizations/${org}/invites/${invite!.inviteId}`)).json() as { revision: number };
+    await call("POST", `/api/organizations/${org}/invites/${invite!.inviteId}/undo-revoke`, { revision: revoked.revision });
+    const audit = await db.selectFrom("organization_audit").select(["actor_id", "action", "subject_ref"]).orderBy("entry_id").execute();
+    expect(audit.map((entry) => entry.action)).toEqual(["team.group.created", "team.group.renamed", "team.invite.created", "team.invite.revoked", "team.invite.restored"]);
+    expect(new Set(audit.map((entry) => entry.actor_id))).toEqual(new Set([admin]));
+    expect(JSON.stringify(audit)).not.toContain("ava@");
+  });
 });

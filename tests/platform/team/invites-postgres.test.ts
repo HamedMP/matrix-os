@@ -83,9 +83,9 @@ describe.skipIf(!connectionString)("team groups and invites on real PostgreSQL (
   it("two concurrent undos of one revoke: exactly one restores the invite", async () => {
     const service = invites();
     const [invite] = await service.createEmailInvites({ organizationId: org, organizationSlug: "race", actorId: admin, emailAddresses: ["leo@race.test"], role: "org:member", groupIds: [] });
-    const { revision } = await service.revoke({ organizationId: org, inviteId: invite!.inviteId });
+    const { revision } = await service.revoke({ organizationId: org, inviteId: invite!.inviteId, actorId: admin });
     const settled = await Promise.allSettled([1, 2].map(() =>
-      service.undoRevoke({ organizationId: org, organizationSlug: "race", inviteId: invite!.inviteId, revision })));
+      service.undoRevoke({ organizationId: org, organizationSlug: "race", inviteId: invite!.inviteId, revision, actorId: admin })));
     expect(settled.filter((result) => result.status === "fulfilled")).toHaveLength(1);
     const row = await db.selectFrom("organization_invites").select(["state", "revision"]).where("invite_id", "=", invite!.inviteId).executeTakeFirstOrThrow();
     expect(row).toEqual({ state: "pending", revision: revision + 1 });
