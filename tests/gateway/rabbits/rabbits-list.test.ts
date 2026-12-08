@@ -95,7 +95,9 @@ describe("GET /api/rabbits (A1 gallery)", () => {
       method: "POST", body: JSON.stringify({ limit: 5 }), headers: { "content-type": "application/json" }, scopes: "rabbits.read",
     });
     expect(viaOperation.status).toBe(200);
-    const withoutClock = (rabbits: typeof rest.rabbits) => rabbits.map(({ status: { asOf: _asOf, ...status }, ...rabbit }) => ({ ...rabbit, status }));
+    const withoutClock = (rabbits: typeof rest.rabbits) => rabbits.map(({ status: { asOf: _asOf, ...status }, needs, ...rabbit }) => ({
+      ...rabbit, status, needs: Object.fromEntries(Object.entries(needs ?? {}).map(([kind, { asOf: _at, ...meter }]) => [kind, meter])),
+    }));
     expect(withoutClock(RabbitListResponseSchema.parse(await viaOperation.json()).rabbits)).toEqual(withoutClock(rest.rabbits));
     const noScope = await harness.request("/api/v1/rabbits.list", {
       method: "POST", body: "{}", headers: { "content-type": "application/json" }, scopes: "agents.read",

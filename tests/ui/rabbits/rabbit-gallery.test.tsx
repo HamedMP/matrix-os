@@ -44,6 +44,15 @@ describe("RabbitGallery (R.1, R.13)", () => {
     expect(card.querySelector("meter, [role=meter]")).toBeNull();
   });
 
+  it("reads the lowest need on the card as text, blocking first", () => {
+    const meter = (value: number | null, blocking = false) => ({ value, blocking, asOf: now.toISOString() });
+    renderGallery([slice([theRabbit, rabbit({ needs: { information: meter(70), permissions: meter(10, true), budget: { ...meter(null), note: "no_daily_limit" as const }, access: meter(100) } })])]);
+    const bar = screen.getAllByRole("meter", { name: "Needs" })[0]!;
+    expect(bar.getAttribute("aria-valuetext")).toBe("Needs: Permissions 10%, blocking");
+    expect(bar.tagName).toBe("METER");
+    expect((bar as HTMLMeterElement).value).toBe(10);
+  });
+
   it("waits 150 ms before showing the loading skeleton", () => {
     vi.useFakeTimers();
     renderGallery([slice([], { state: "loading", asOf: null })]);

@@ -4,6 +4,7 @@ import {
   type RabbitLifeEvent, type RabbitMemoryItem, type RabbitProfile, type RabbitSliderKey,
 } from "@matrix-os/contracts/rabbits";
 import { RabbitAvatar } from "./RabbitAvatar.js";
+import { NeedsMeters } from "./NeedsMeters.js";
 import { RabbitStatePill } from "./RabbitStatePill.js";
 import { formatRabbitToday } from "./rabbit-format.js";
 import { avatarStatusFor } from "./rabbit-presentation.js";
@@ -150,7 +151,7 @@ export function RabbitProfileView({ client, rabbitId, onBack, onRetire }: {
           <TraitsSection profile={profile} edit={state.edit} />
           <section className="matrix-rabbit-section" aria-labelledby="rabbit-needs">
             <h2 id="rabbit-needs">Needs</h2>
-            <p className="matrix-rabbit-empty-line">Not measured yet.</p>
+            <NeedsMeters needs={profile.needs} />
           </section>
         </div>
         <div>
