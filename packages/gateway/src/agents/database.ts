@@ -154,7 +154,9 @@ async function createApprovals(trx: Transaction<AgentsDatabase>): Promise<void> 
     applied_at timestamptz,
     UNIQUE (owner_id, node_id, request_id),
     UNIQUE (owner_id, client_request_id),
-    CHECK ((state IN ('pending','expired','stale','resolved_elsewhere') AND decision IS NULL) OR (state IN ('decided','applied') AND decision IS NOT NULL))
+    -- stale: a decision nobody applied before expires_at; it keeps the decision it had.
+    CHECK ((state IN ('pending','expired','resolved_elsewhere') AND decision IS NULL)
+      OR (state IN ('decided','applied') AND decision IS NOT NULL) OR state = 'stale')
   )`.execute(trx);
   await sql`CREATE INDEX agent_approvals_pending ON agent_approvals(owner_id, hold_until) WHERE state = 'pending'`.execute(trx);
 }

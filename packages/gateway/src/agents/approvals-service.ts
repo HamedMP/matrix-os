@@ -293,6 +293,15 @@ export function createApprovalsService(options: {
           wake(row.id);
         }
       }
+      // A decision the bridge never applied (the hook died) stops being handed out: decided → stale.
+      const abandoned = await db.transaction().execute(async (trx) => {
+        const rows = await trx.updateTable("agent_approvals").set({ state: "stale", revision: sql<number>`revision + 1` })
+          .where("owner_id", "=", ownerId).where("state", "=", "decided").where("expires_at", "<=", now())
+          .returningAll().execute();
+        for (const row of rows) await event(trx, ownerId, row, "approval.expired");
+        return rows.length;
+      });
+      count += abandoned;
       if (count > 0) changed(ownerId);
       return count;
     },
