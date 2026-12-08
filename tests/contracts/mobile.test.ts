@@ -247,3 +247,24 @@ describe("store on the phone (WS-8 wire)", () => {
     expect(view.stale).toBe(true);
   });
 });
+
+describe("shared request limiter (Codex run 2 P1)", () => {
+  it("never runs more than its limit, even when a new caller arrives as a slot frees", async () => {
+    const { createRequestLimiter } = await import("../../packages/contracts/src/mobile.js");
+    const run = createRequestLimiter(6);
+    let active = 0;
+    let peak = 0;
+    const task = async () => {
+      active += 1;
+      peak = Math.max(peak, active);
+      await Promise.resolve();
+      active -= 1;
+    };
+    // Fill the six slots and queue one, then add a caller right as the first slot frees.
+    const first = Array.from({ length: 7 }, () => run(task));
+    await Promise.resolve();
+    const late = run(task);
+    await Promise.all([...first, late]);
+    expect(peak).toBeLessThanOrEqual(6);
+  });
+});
