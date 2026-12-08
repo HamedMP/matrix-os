@@ -122,8 +122,10 @@ export function useChatBranching(options: {
     } catch (cause: unknown) {
       console.warn("[chat] Undo rewind failed:", cause instanceof Error ? cause.name : "UnknownError");
       if (openChat.current !== chatId) return;
-      setRewind(null);
-      setFailure({ messageId: target.throughMessageId, text: ws5HttpStatus(cause) === 409 ? UNDO_EXPIRED : REWIND_FAILED });
+      // Only an expired Undo (409) removes the marker; a timeout or server error keeps it so Undo can be retried.
+      const expired = ws5HttpStatus(cause) === 409;
+      if (expired) setRewind(null);
+      setFailure({ messageId: target.throughMessageId, text: expired ? UNDO_EXPIRED : REWIND_FAILED });
     }
   }, [chatId, client, onTranscriptChanged, rewind]);
 
