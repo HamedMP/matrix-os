@@ -59,17 +59,30 @@ export interface OfficeThumbnailerOptions {
   timeoutMs?: number;
 }
 
-export type OfficeThumbnailer = (path: string) => Promise<OfficeThumbnail>;
+export type OfficeThumbnailer = (path: string, deadline?: OfficeDeadline) => Promise<OfficeThumbnail>;
+
+export async function withinThumbnailDeadline<T>(deadline: OfficeDeadline, work: () => Promise<T>): Promise<T> {
+  const remaining = deadline.remainingMs();
+  if (remaining <= 0) throw new OfficeHomeError("unavailable");
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const expired = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new OfficeHomeError("unavailable")), Math.ceil(remaining));
+    });
+    return await Promise.race([work(), expired]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export function createOfficeThumbnailer(options: OfficeThumbnailerOptions): OfficeThumbnailer & { cache: OfficeThumbnailCache } {
   const cache = options.cache ?? new OfficeThumbnailCache();
   const engine = () => options.engine ?? sharedOfficeEngine();
   const timeoutMs = options.timeoutMs ?? OFFICE_THUMBNAIL_TIMEOUT_MS;
-  const thumbnailer = async (path: string): Promise<OfficeThumbnail> => {
+  const thumbnailer = async (path: string, deadline = OfficeDeadline.after(timeoutMs)): Promise<OfficeThumbnail> => {
     const extension = extname(path).toLowerCase();
     const kind = DOCUMENT_EXTENSIONS.has(extension) ? "document" : SHEET_EXTENSIONS.has(extension) ? "sheet" : null;
     if (!kind) throw new OfficeHomeError("invalid_request");
-    const deadline = OfficeDeadline.after(timeoutMs);
     const checkDeadline = () => {
       if (deadline.remainingMs() <= 0) throw new OfficeHomeError("unavailable");
     };
@@ -90,14 +103,10 @@ export function createOfficeThumbnailer(options: OfficeThumbnailerOptions): Offi
       return parsed.data;
     };
 
-    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       // Filesystem calls already in progress may settle later. They still close their descriptor,
       // and the deadline checks prevent a late read from reaching the engine or cache.
-      const expired = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new OfficeHomeError("unavailable")), Math.ceil(deadline.remainingMs()));
-      });
-      return await Promise.race([build(), expired]);
+      return await withinThumbnailDeadline(deadline, build);
     } catch (error: unknown) {
       if (error instanceof OfficeHomeError) throw error;
       if (error instanceof AppFileError) {
@@ -108,8 +117,6 @@ export function createOfficeThumbnailer(options: OfficeThumbnailerOptions): Offi
       if (code === "ENOENT" || code === "ELOOP") throw new OfficeHomeError("not_found");
       console.warn("[office-home] thumbnail failed", error instanceof Error ? error.name : "UnknownError");
       throw new OfficeHomeError("unavailable");
-    } finally {
-      clearTimeout(timer);
     }
   };
   return Object.assign(thumbnailer, { cache });

@@ -13,6 +13,7 @@ import { OfficeHomeRepository } from "../../../../packages/gateway/src/office/ho
 import { OfficeHomeService } from "../../../../packages/gateway/src/office/home/service.js";
 import { createOfficeHomeBridgeRoutes, createOfficeHomeRoutes, type OfficeHomeRouteOptions } from "../../../../packages/gateway/src/office/home/routes.js";
 import { officeHomeEnabled } from "../../../../packages/gateway/src/office/home/gate.js";
+import { createOfficeThumbnailer } from "../../../../packages/gateway/src/office/home/thumbnail.js";
 
 const OWNER = "user_owner";
 let home: string;
@@ -221,6 +222,64 @@ describe("/api/bridge/office", () => {
     expect((await Promise.all(held)).map((r) => r.status)).toEqual([200, 200, 200, 200]);
     expect((await other).status).toBe(200);
     expect((await bridge({ app: "docs", input: { kind: "home.list", view: "recent" } })).status).toBe(200);
+  });
+
+  it("releases thumbnail slots when manifest admission outlives the deadline", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const manifest = Promise.withResolvers<boolean>();
+    const entered = Promise.withResolvers<void>();
+    const appAllowed = vi.fn(() => manifest.promise);
+    appAllowed.mockImplementation(() => {
+      if (appAllowed.mock.calls.length === 4) entered.resolve();
+      return manifest.promise;
+    });
+    await build({ appAllowed });
+    const statuses: number[] = [];
+    const held = Array.from({ length: 4 }, () => bridge({ app: "docs", input: { kind: "thumbnail", path: "docs/plan.docx" } })
+      .then((response) => statuses.push(response.status)));
+    try {
+      await entered.promise;
+      await vi.advanceTimersByTimeAsync(5_001);
+      expect(statuses).toEqual([503, 503, 503, 503]);
+      appAllowed.mockResolvedValueOnce(true);
+      expect((await bridge({ app: "docs", input: { kind: "home.list", view: "recent" } })).status).toBe(200);
+    } finally {
+      manifest.resolve(true);
+      await Promise.all(held);
+      vi.useRealTimers();
+    }
+  });
+
+  it("charges manifest admission against the thumbnail engine's budget", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const manifest = Promise.withResolvers<boolean>();
+    const entered = Promise.withResolvers<void>();
+    const engineStarted = Promise.withResolvers<void>();
+    const engineResult = Promise.withResolvers<never>();
+    const thumbnail = createOfficeThumbnailer({ homePath: home, engine: {
+      run: () => { engineStarted.resolve(); return engineResult.promise; },
+      close: async () => undefined,
+    } });
+    await build({
+      service: new OfficeHomeService({ homePath: home, repository: new OfficeHomeRepository(db), thumbnail }),
+      appAllowed: () => { entered.resolve(); return manifest.promise; },
+    });
+    let status: number | undefined;
+    const request = bridge({ app: "docs", input: { kind: "thumbnail", path: "docs/plan.docx" } })
+      .then((response) => { status = response.status; });
+    try {
+      await entered.promise;
+      await vi.advanceTimersByTimeAsync(4_000);
+      manifest.resolve(true);
+      await engineStarted.promise;
+      await vi.advanceTimersByTimeAsync(1_001);
+      expect(status).toBe(503);
+    } finally {
+      manifest.resolve(true);
+      engineResult.reject(new Error("engine stopped"));
+      await request;
+      vi.useRealTimers();
+    }
   });
 
   // Fault: malformed JSON leaks a parser message.
