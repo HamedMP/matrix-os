@@ -35,6 +35,8 @@ export interface GrowthTelemetry {
 export interface WaitlistRouteDeps {
   db: PlatformDB;
   config: GrowthConfig;
+  env?: NodeJS.ProcessEnv;
+  retryDefaultSeed?: () => void;
   gates: GrowthGates;
   resolveUserId: (c: Context) => Promise<string | null>;
   emails?: VerifiedEmailReader;
@@ -80,6 +82,14 @@ export function createWaitlistRoutes(deps: WaitlistRouteDeps): Hono {
     };
   }
 
+  function missingRegion(c: Context, id: string, joining = false) {
+    if (id !== deps.config.defaultRegion.id) {
+      return joining ? growthError(c, 400, 'invalid_request') : growthError(c, 404, 'not_found');
+    }
+    deps.retryDefaultSeed?.();
+    return growthError(c, 503, 'capacity_unavailable');
+  }
+
   function handleFailure(c: Context, error: unknown): Response {
     if (error instanceof GrowthUnavailable) return growthError(c, 503, 'unavailable');
     if (error instanceof AccountDeletionAdmissionError) return growthError(c, 409, 'forbidden');
@@ -98,7 +108,7 @@ export function createWaitlistRoutes(deps: WaitlistRouteDeps): Hono {
       const occupancy = await readRegionOccupancy(deps.db, {
         regionId, at, ...(deps.maxProvisionAttempts ? { maxProvisionAttempts: deps.maxProvisionAttempts } : {}),
       });
-      if (!occupancy) return growthError(c, 404, 'not_found');
+      if (!occupancy) return missingRegion(c, regionId);
       // The email is shown only on the waitlist card, so an open region skips the Clerk read.
       const [{ active, waiting }, eta, accountEmail] = await Promise.all([
         countWaitlistEntries(deps.db, regionId), regionEta(deps.db, regionId, at),
@@ -134,11 +144,11 @@ export function createWaitlistRoutes(deps: WaitlistRouteDeps): Hono {
       const email = await verifiedEmail(userId);
       if (!email) return growthError(c, 403, 'email_unverified');
       const region = await getFreeRegion(deps.db, parsed.data.region);
-      if (!region) return growthError(c, 400, 'invalid_request');
+      if (!region) return missingRegion(c, parsed.data.region, true);
       const at = now();
       const result = await joinWaitlist(deps.db, {
         regionId: region.id, clerkUserId: userId, emailHmac: emailHmac(deps.config.emailHmacKey, email),
-        useCase: parsed.data.useCase, now: at,
+        useCase: parsed.data.useCase, now: at, env: deps.env,
       });
       if (result.kind === 'waitlist_full') return growthError(c, 409, 'waitlist_full');
       const entry = await toEntry(result.entry, at);

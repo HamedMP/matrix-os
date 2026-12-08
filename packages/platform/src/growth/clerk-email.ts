@@ -1,3 +1,4 @@
+import { readBoundedHostJson } from '../speech/host-readiness.js';
 import { z } from 'zod/v4';
 
 /**
@@ -39,14 +40,8 @@ export function createClerkVerifiedEmailReader(input: { secretKey: string; fetch
         console.warn('[growth] Clerk user read failed', error instanceof Error ? error.name : 'unknown');
         throw new GrowthUnavailable();
       }
-      if (!response.ok) {
-        console.warn('[growth] Clerk user read refused', response.status);
-        throw new GrowthUnavailable();
-      }
-      const text = await response.text();
-      if (text.length > MAX_RESPONSE_BYTES) throw new GrowthUnavailable();
       let json: unknown;
-      try { json = JSON.parse(text); } catch (error: unknown) {
+      try { json = await readBoundedHostJson(response, MAX_RESPONSE_BYTES); } catch (error: unknown) {
         console.warn('[growth] Clerk user response unreadable', error instanceof Error ? error.name : 'unknown');
         throw new GrowthUnavailable();
       }

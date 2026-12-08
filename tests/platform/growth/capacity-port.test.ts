@@ -3,7 +3,8 @@ import { sql } from 'kysely';
 import type { PlatformDB } from '../../../packages/platform/src/db.js';
 import { migrateGrowth } from '../../../packages/platform/src/database/migrations/growth.js';
 import { createFreeCapacityPort, readRegionOccupancy } from '../../../packages/platform/src/growth/capacity-port.js';
-import { updateFreeRegion } from '../../../packages/platform/src/growth/regions-repository.js';
+import { ensureFreeRegion, updateFreeRegion } from '../../../packages/platform/src/growth/regions-repository.js';
+import { createScopedPlatformDbs, freeTierPostgresUrl } from '../free-tier-postgres-helper.js';
 import { admitFreeOwners, destroyTestPlatformDb, growthDb, REGION } from './growth-test-db.js';
 
 /**
@@ -13,6 +14,31 @@ import { admitFreeOwners, destroyTestPlatformDb, growthDb, REGION } from './grow
  * and a stale cap edit overwriting a newer one.
  */
 const T0 = new Date('2026-12-08T09:00:00.000Z');
+
+it.runIf(freeTierPostgresUrl)('sees a consistent offer while capacity expands and an owner is admitted', async () => {
+  const scoped = await createScopedPlatformDbs('ws16_snapshot', 2);
+  const [reader, writer] = scoped.pools;
+  try {
+    await ensureFreeRegion(writer!, { ...REGION, cap: 1 });
+    let updated = false;
+    const executor = reader!.executor.withPlugin({
+      transformQuery: ({ node }) => node,
+      async transformResult({ result }) {
+        if (!updated) {
+          updated = true;
+          await writer!.transaction(async trx => {
+            await updateFreeRegion(trx, { id: REGION.id, baseRevision: 1, patch: { cap: 2 }, updatedBy: 'ops' });
+            await admitFreeOwners(trx, 1, T0);
+          });
+        }
+        return result;
+      },
+    });
+    const port = createFreeCapacityPort({ regionId: REGION.id });
+    expect(await port.peek({ ...reader!, executor }, { clerkUserId: 'user_new', at: T0 })).toBe('ok');
+    expect(updated).toBe(true);
+  } finally { await scoped.close(); }
+});
 
 describe('free capacity port', () => {
   let db: PlatformDB;

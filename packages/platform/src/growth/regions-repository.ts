@@ -17,7 +17,7 @@ function toIso(value: unknown): string {
   return new Date(value as string).toISOString();
 }
 
-function toRegion(row: {
+export function toRegion(row: {
   region_id: string; label: string; cap: number; open: boolean; invite_mode: 'fixed' | 'auto';
   invites_per_day: number; revision: number; updated_at: string;
 }): FreeRegion {

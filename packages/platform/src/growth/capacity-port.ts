@@ -1,8 +1,8 @@
 import { sql } from 'kysely';
 import type { FreeRegionState } from '@matrix-os/contracts/growth';
 import type { PlatformDB } from '../db.js';
-import { countFreeOwners } from '../free-tier/invites.js';
-import { getFreeRegion, type FreeRegion } from './regions-repository.js';
+import { countedFreeOwners } from '../free-tier/invites.js';
+import { toRegion, type FreeRegion } from './regions-repository.js';
 
 /**
  * Region capacity for the free plan (spec 2793 R-WL-1, R-WL-5; interfaces.md
@@ -32,22 +32,17 @@ export interface RegionOccupancy {
   state: FreeRegionState;
 }
 
-/** Counts that A2 extends; kept separate so the admin page and admission agree. */
-export async function countActiveHolds(db: PlatformDB, regionId: string, at: Date): Promise<number> {
-  void db; void regionId; void at;
-  return 0;
-}
-
 export async function readRegionOccupancy(
   db: PlatformDB,
   input: { regionId: string; at: Date; maxProvisionAttempts?: number },
 ): Promise<RegionOccupancy | null> {
-  const region = await getFreeRegion(db, input.regionId);
-  if (!region) return null;
-  const [admitted, holds] = await Promise.all([
-    countFreeOwners(db, input.at, input.maxProvisionAttempts),
-    countActiveHolds(db, input.regionId, input.at),
-  ]);
+  const row = await db.executor.selectFrom('growth_free_regions').selectAll()
+    .select(countedFreeOwners(db, input.at, input.maxProvisionAttempts).select(sql<string>`count(*)`.as('n')).as('admitted'))
+    .where('region_id', '=', input.regionId).executeTakeFirst();
+  if (!row) return null;
+  const region = toRegion(row);
+  const admitted = Number(row.admitted);
+  const holds = 0;
   const state: FreeRegionState = !region.open ? 'closed' : admitted + holds >= region.cap ? 'full' : 'open';
   return { region, admitted, holds, state };
 }
