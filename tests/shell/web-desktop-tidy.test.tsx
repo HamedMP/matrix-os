@@ -34,9 +34,11 @@ function drag(name: string, dx: number, dy: number) {
 }
 
 async function tidy() {
-  fireEvent.contextMenu(screen.getByRole("button", { name: "Chat" }));
+  // Tidy up lives on the Desktop background menu (Figma 35.3), shared with Electron Desktop.
+  fireEvent.contextMenu(screen.getByRole("navigation", { name: "Desktop apps" }));
+  await screen.findByRole("menu");
   const items = screen.getAllByRole("menuitem").map((item) => item.textContent);
-  expect(items).toEqual(["Tidy up", "Remove Chat from Desktop"]);
+  expect(items).toEqual(["Tidy up", "Change background…"]);
   await act(async () => { fireEvent.click(screen.getByRole("menuitem", { name: "Tidy up" })); });
 }
 
@@ -151,25 +153,27 @@ it("puts an icon back, unsaved, when the drag is cancelled", async () => {
   expect(client.patch).not.toHaveBeenCalled();
 });
 
-it("closes the icon menu on Escape and on a press elsewhere", () => {
+it("closes the icon menu on Escape and on a press elsewhere", async () => {
   useDesktopConfigStore.getState().setDesktopIcons([CHAT, FILES]);
   render(<Surface />);
   fireEvent.contextMenu(screen.getByRole("button", { name: "Chat" }));
-  fireEvent.pointerDown(screen.getByRole("menuitem", { name: "Tidy up" }));
+  fireEvent.pointerDown(await screen.findByRole("menuitem", { name: "Open" }));
   expect(screen.getByRole("menu")).toBeTruthy();
-  fireEvent.keyDown(document.body, { key: "Escape" });
-  expect(screen.queryByRole("menu")).toBeNull();
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
   fireEvent.contextMenu(screen.getByRole("button", { name: "Chat" }));
+  await screen.findByRole("menu");
   fireEvent.pointerDown(document.body);
-  expect(screen.queryByRole("menu")).toBeNull();
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
 });
 
-it("shows one icon menu at a time", () => {
+it("shows one icon menu at a time", async () => {
   useDesktopConfigStore.getState().setDesktopIcons([CHAT, FILES]);
   render(<Surface />);
   fireEvent.contextMenu(screen.getByRole("button", { name: "Chat" }));
+  await screen.findByRole("menu");
   fireEvent.pointerDown(screen.getByRole("button", { name: "Files" }), { button: 2 });
   fireEvent.contextMenu(screen.getByRole("button", { name: "Files" }));
-  expect(screen.getAllByRole("menu")).toHaveLength(1);
-  expect(screen.getByRole("menuitem", { name: "Remove Files from Desktop" })).toBeTruthy();
+  await screen.findByRole("menuitem", { name: "Remove Files from Desktop" });
+  await waitFor(() => expect(screen.getAllByRole("menu")).toHaveLength(1));
 });
