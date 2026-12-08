@@ -56,11 +56,25 @@ export function applyStudioRootAttributes(root: HTMLElement, enabled: boolean, t
   root.setAttribute("data-studio-material", material);
 }
 
+const holders: Array<{ theme: StudioThemePreference; material: "vibrancy" | "flat" }> = [];
+
+/**
+ * Reference-counted: the gallery and Studio can both hold the attributes; they come off only when the
+ * last enabled holder unmounts (the most recent holder's theme and material apply).
+ */
 export function useStudioRootAttributes(enabled: boolean, theme: StudioThemePreference = "system", material: "vibrancy" | "flat" = "flat"): void {
   useEffect(() => {
-    if (typeof document === "undefined") return;
+    if (typeof document === "undefined" || !enabled) return;
     const root = document.documentElement;
-    applyStudioRootAttributes(root, enabled, theme, material);
-    return () => applyStudioRootAttributes(root, false);
+    const holder = { theme, material };
+    holders.push(holder);
+    applyStudioRootAttributes(root, true, theme, material);
+    return () => {
+      const index = holders.indexOf(holder);
+      if (index >= 0) holders.splice(index, 1);
+      const top = holders.at(-1);
+      if (top) applyStudioRootAttributes(root, true, top.theme, top.material);
+      else applyStudioRootAttributes(root, false);
+    };
   }, [enabled, theme, material]);
 }

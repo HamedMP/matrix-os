@@ -11,6 +11,7 @@ import { useSettingsNavigation } from "@/hooks/useSettingsNavigation";
 import { useCommandStore } from "@/stores/commands";
 import { useBrainCommand } from "@/components/brain/useBrainCommand";
 import { useDesktopMode } from "@/stores/desktop-mode";
+import { useWebStudioShell } from "@/stores/studio/studio-shell";
 import { useVocalStore } from "@/stores/vocal";
 import { useCanvasTransform } from "@/hooks/useCanvasTransform";
 import { useDesktopConfigStore } from "@/stores/desktop-config";
@@ -870,6 +871,10 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
   const launcherApps = useMemo(
     () => withMatrixStoreEntry(buildWebDesktopLauncherApps(installedApps, desktopMode), storeEnabled),
     [installedApps, desktopMode, storeEnabled],
+  const studioLauncherAvailable = useWebStudioShell((s) => s.available);
+  const launcherApps = useMemo(
+    () => buildWebDesktopLauncherApps(installedApps, desktopMode, studioLauncherAvailable),
+    [installedApps, desktopMode, studioLauncherAvailable],
   );
 
   const openLauncherDestination = useCallback((name: string, path: string) => {

@@ -13,20 +13,26 @@ import { useWindowManager } from "@/hooks/useWindowManager";
 import { useWebStudioShell } from "@/stores/studio/studio-shell";
 import { WebTabSurface } from "./WebTabSurfaces";
 import { WebAppsPage } from "./WebAppsPage";
-import { shellFlagLookup } from "./use-shell-studio-flags";
+import { Settings } from "@/components/Settings";
+import { useSettingsNavigation } from "@/hooks/useSettingsNavigation";
+import { useWebStudioStartup, type WebStudioStartupProps } from "./use-web-studio-startup";
+import { useShellFlagLookup } from "./use-shell-studio-flags";
 import { webChats, webCurrentComputer, webTabViews } from "./web-studio-model";
 
 const COMPUTER_ID = "computer:primary";
 const COMPUTER_LABEL = "Main computer";
 
-export interface WebStudioProps {
+export interface WebStudioProps extends WebStudioStartupProps {
   chat?: ChatState;
   onOpenCommandPalette?: () => void;
   onViewChange: (mode: ClientViewMode) => void;
 }
 
 /** Studio on Web Desktop for the current computer (spec 2781 A4). Shares the Web window manager with Desktop and Canvas. */
-export function WebStudio({ chat, onOpenCommandPalette, onViewChange }: WebStudioProps) {
+export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup }: WebStudioProps) {
+  useWebStudioStartup(startup);
+  const shellFlagLookup = useShellFlagLookup();
+  const { settingsOpen, settingsDefaultSection, settingsNavigationRequestId, setSettingsOpen, openSettings } = useSettingsNavigation();
   const windows = useWindowManager((s) => s.windows);
   const focusedWindowId = useWindowManager((s) => s.focusedWindowId);
   const layout = useWebStudioShell((s) => s.layout);
@@ -71,9 +77,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange }: WebStudi
       open("Files", "__file-browser__");
     },
     openSettings() {
-      onOpenCommandPalette?.();
+      // WS-15's settings registry maps page ids to sections; until then Settings opens at its default page.
+      openSettings();
     },
-  }), [chat, onOpenCommandPalette]);
+  }), [chat, openSettings]);
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     const mod = event.metaKey || event.ctrlKey;
@@ -119,7 +126,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange }: WebStudi
         rail={<Rail activeId={page ?? "studio"} isFlagOn={shellFlagLookup} onSelect={(id) => {
           if (id === "apps") setPage((current) => (current === "apps" ? null : "apps"));
           if (id === "studio") setPage(null);
-          if (id === "settings") open("Settings", "__settings__");
+          if (id === "settings") openSettings();
         }} />}
         sidebar={(
           <StudioSidebar
@@ -129,10 +136,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange }: WebStudi
             selectedKey={activeId ? `s:${COMPUTER_ID}:${activeId}` : null}
           />
         )}
-        main={page === "apps" ? (
-          <WebAppsPage onBack={() => setPage(null)} onOpen={(app) => { open(app.name, app.path); setPage(null); }} />
-        ) : (
+        main={(
           <>
+            {page === "apps" ? <div className="st-page-overlay"><WebAppsPage onBack={() => setPage(null)} onOpen={(app) => { open(app.name, app.path); setPage(null); }} /></div> : null}
             <TabBar tabs={tabs} activeId={activeId} onActivate={activate} onClose={close} onNew={newTerminal} />
             <div className="st-tab-panels">
               {windows.length === 0 ? (
@@ -164,6 +170,16 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange }: WebStudi
           />
         ) : undefined}
         statusBar={<StatusBar isFlagOn={shellFlagLookup} left={<FleetStatus health={health} />} onOpenPalette={onOpenCommandPalette} />}
+      />
+      <Settings
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        defaultSection={settingsDefaultSection}
+        navigationRequestId={settingsNavigationRequestId}
+        onOpenAgentTerminal={() => { setSettingsOpen(false); open("Terminal", "__terminal__"); }}
+        onOpenProviderTerminalSession={() => { setSettingsOpen(false); open("Terminal", "__terminal__"); }}
+        onOpenGithubDisconnectTerminal={() => { setSettingsOpen(false); open("Terminal", "__terminal__"); }}
+        onOpenImportedChat={(chatId) => { chat?.switchConversation(chatId); setSettingsOpen(false); open("Chat", "__chat__"); }}
       />
       {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={shellFlagLookup} /> : null}
     </div>

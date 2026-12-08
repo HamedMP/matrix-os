@@ -89,8 +89,10 @@ describe("Studio primitives", () => {
     const onChange = vi.fn();
     render(<PageTabs label="Project" value="overview" onChange={onChange} items={[{ id: "overview", label: "Overview" }, { id: "board", label: "Board" }]} />);
     expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => { cb(0); return 0; });
     fireEvent.keyDown(screen.getByRole("tablist", { name: "Project" }), { key: "ArrowRight" });
     expect(onChange).toHaveBeenCalledWith("board");
+    expect(document.activeElement).toHaveAccessibleName("Board");
   });
 
   it("AgentMark: every harness is a named letter tile", () => {
