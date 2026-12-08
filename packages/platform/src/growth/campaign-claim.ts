@@ -82,7 +82,7 @@ export async function claimCampaignInTransaction(
   // admission for two owners can never wait on each other.
   await lockCampaignFundingPolicy(trx);
   const campaign = await trx.executor.selectFrom('ai_funded_promotion_campaigns')
-    .select(['state', 'valid_from', 'valid_until', 'audience', 'history_backfilled'])
+    .select(['state', 'valid_from', 'valid_until', 'credit_expires_at', 'audience', 'history_backfilled'])
     .where('campaign_id', '=', input.campaignId).executeTakeFirst();
   if (!campaign) return { kind: 'not_found' };
   if (!campaign.history_backfilled || (input.requiredAudience && campaign.audience !== input.requiredAudience)) {
@@ -110,6 +110,10 @@ export async function claimCampaignInTransaction(
       }
     }
     return { kind: 'already_claimed', ledgerEntryId: existing.ledger_entry_id };
+  }
+  // Older operator edits could extend the claim window beyond the fixed award expiry.
+  if (campaign.credit_expires_at !== null && new Date(campaign.credit_expires_at).getTime() <= input.at.getTime()) {
+    return { kind: 'inactive' };
   }
   // Billing can change while a claim waits. Check the recipient under the owner
   // lock after replaying any historical receipt, before reserving new credit.
