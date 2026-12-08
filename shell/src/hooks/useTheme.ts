@@ -17,6 +17,7 @@ import {
 
 export interface Theme {
   name: string;
+  revision?: number;
   appearance?: AppearancePreferences;
   mode?: "light" | "dark";
   style?: "flat" | "neumorphic" | "macos-glass" | "winxp" | "win11";
@@ -57,13 +58,17 @@ function stringEntries(value: unknown): Record<string, string> {
   );
 }
 
+function themeRevision(value: unknown): number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0;
+}
+
 export function normalizeTheme(value: unknown, fallbackTheme: Theme = DEFAULT_THEME): Theme {
   if (!isRecord(value)) return fallbackTheme;
   if (Object.keys(value).length === 0) return fallbackTheme;
 
   if (typeof value.name === 'string' && (RETIRED_THEME_IDS as readonly string[]).includes(value.name) && !value.appearance) {
     const mode = value.mode === 'light' || value.mode === 'dark' ? value.mode : legacyThemeMode(String(stringEntries(value.colors).background ?? '#ffffff'));
-    return buildWebTheme({ ...normalizeAppearance({}), mode });
+    return { ...buildWebTheme({ ...normalizeAppearance({}), mode }), revision: themeRevision(value.revision) };
   }
   const colors = { ...fallbackTheme.colors, ...stringEntries(value.colors) };
   const savedColors = stringEntries(value.colors);
@@ -72,6 +77,7 @@ export function normalizeTheme(value: unknown, fallbackTheme: Theme = DEFAULT_TH
     if (!savedColors[key]) colors[key] = colors[fallback]!;
   }
   return {
+    revision: themeRevision(value.revision),
     ...(isRecord(value.appearance) ? { appearance: normalizeAppearance(value.appearance) } : {}),
     ...(() => { const parsed = ThemeFileSchema.safeParse(value.dataTheme); return parsed.success ? { dataTheme: parsed.data } : {}; })(),
     ...(isRecord(value.notice) && value.notice.kind === "theme_missing" && typeof value.notice.at === "string" && value.notice.at.length <= 40
@@ -273,11 +279,10 @@ export function useTheme(options: ShellCacheHookOptions = {}) {
   return useThemeState(options).theme;
 }
 
-export function saveTheme(theme: Theme): Promise<void>;
-export function saveTheme(theme: Theme, options: ShellCacheHookOptions): Promise<void>;
+export class AppearanceConflictError extends Error {}
 export async function saveTheme(
   theme: Theme,
-  options: ShellCacheHookOptions = {},
+  options: ShellCacheHookOptions & { appearancePatch?: Partial<AppearancePreferences> } = {},
 ): Promise<void> {
   const gatewayUrl = getGatewayUrl();
   if (themeWriteInFlight) throw new Error("Appearance update already in progress");
@@ -285,20 +290,23 @@ export async function saveTheme(
   themeWriteInFlight = admittedWrite;
   notifyThemeWrites();
   try {
+    const { appearancePatch } = options;
+    const body = appearancePatch ? { baseRevision: theme.revision ?? 0, appearance: appearancePatch } : theme;
     const res = await fetch(`${gatewayUrl}/api/settings/theme`, {
       signal: AbortSignal.timeout(10_000),
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(theme),
+      body: JSON.stringify(body),
     });
-    if (!res.ok) {
-      throw new Error("Failed to save theme");
-    }
-    saveShellSnapshot(options.cacheScope, { theme });
-    rememberTheme(gatewayUrl, theme);
+    if (res.status === 409) throw new AppearanceConflictError("Theme changed elsewhere");
+    if (!res.ok) throw new Error("Failed to save theme");
+    const result: unknown = await res.json?.();
+    const saved = isRecord(result) && isRecord(result.theme) ? normalizeTheme(result.theme) : theme;
+    saveShellSnapshot(options.cacheScope, { theme: saved });
+    rememberTheme(gatewayUrl, saved);
     if (typeof document !== "undefined") {
-      applyTheme(theme);
-      window.dispatchEvent(new CustomEvent("matrix-theme-saved", { detail: { gatewayUrl, theme } }));
+      applyTheme(saved);
+      window.dispatchEvent(new CustomEvent("matrix-theme-saved", { detail: { gatewayUrl, theme: saved } }));
     }
   } finally {
     if (themeWriteInFlight === admittedWrite) {
