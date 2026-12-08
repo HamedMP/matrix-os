@@ -94,6 +94,7 @@ import { DockIcon } from "./desktop/DesktopDockControls";
 import { useDesktopBootstrap } from "./desktop/useDesktopBootstrap";
 import { useDesktopChatStartup } from "./desktop/useDesktopChatStartup";
 import { DesktopWindow, hasActiveWindowInteraction } from "./desktop/DesktopWindow";
+import { useWebStudioWindowChrome } from "./desktop/use-web-studio-window-chrome";
 import { WebProjectAgentContextNavigation } from "./chat/WebProjectAgentContext";
 import { WebDesktopSurface } from "./desktop/WebDesktopSurface";
 import { appSlugFromPath } from "@matrix-os/ui/desktop";
@@ -123,6 +124,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
   } = useWebWindowPresentation();
   useCanvasTransformPersistence(GATEWAY_URL);
   const windows = useWindowManager((s) => s.windows);
+  const studioWindowChrome = useWebStudioWindowChrome();
   const wmCloseWindow = useWindowManager((s) => s.closeWindow);
   const wmMinimizeWindow = useWindowManager((s) => s.minimizeWindow);
   const wmRestoreAndFocusWindow = useWindowManager((s) => s.restoreAndFocusWindow);
@@ -1325,6 +1327,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
               onResizeInteractionChange={onResizeInteractionChange}
               onToggleFullscreen={wmToggleFullscreen}
               topInset={desktopMode === "desktop" ? 38 : 0}
+              studioChrome={studioWindowChrome}
             />
           ))}
         </div>
