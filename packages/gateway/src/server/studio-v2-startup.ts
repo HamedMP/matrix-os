@@ -54,6 +54,8 @@ export interface StudioV2StartupContext {
   officeDocuments: ReturnType<typeof createGatewayOfficeDocuments>;
   homeMirrorReadiness: ReturnType<typeof createGatewayHomeMirrorLifecycle>["readiness"];
   usageHistory: ReturnType<typeof startUsageHistory> | undefined;
+  /** Product analytics (PostHog `gateway_product`). Enums, counts and booleans only: no ids, content or paths. */
+  captureProductEvent: (event: string, properties?: Record<string, string | number | boolean | undefined>) => void;
   /** Read-only provider V3 snapshot (accounts, access sources). Never mutate providers from a module. */
   aiProviders: Pick<AiProviderService, "getSnapshot">;
 }
@@ -102,6 +104,11 @@ function createStudioV2Ports(): StudioV2Ports {
 }
 
 export type StudioV2ModuleContext = StudioV2StartupContext & { ports: StudioV2Ports };
+
+/** Provided by the composer itself, before any module starts. */
+export const PRODUCT_ANALYTICS_PORT = defineStudioV2Port<{
+  capture(event: string, properties: Record<string, string | number | boolean>): void;
+}>("gateway.productAnalytics");
 
 export interface StudioV2ModuleHandle {
   close?: () => void | Promise<void>;
@@ -211,6 +218,10 @@ export async function runStudioV2Modules(
   }
   const timeoutMs = options.startTimeoutMs ?? STUDIO_V2_MODULE_START_TIMEOUT_MS;
   const moduleCtx: StudioV2ModuleContext = { ...ctx, ports: createStudioV2Ports() };
+  if (typeof ctx.captureProductEvent === "function") {
+    const capture = ctx.captureProductEvent;
+    moduleCtx.ports.provide(PRODUCT_ANALYTICS_PORT, { capture: (event, properties) => capture(event, properties) });
+  }
   const started: string[] = [];
   const failed: string[] = [];
   const handles: Array<{ id: string; handle: StudioV2ModuleHandle }> = [];
