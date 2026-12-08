@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { sql } from "kysely";
-import { ChatMasterScopeSchema, masterChatTitle, type ChatMasterScope } from "@matrix-os/contracts";
+import { ChatMasterScopeSchema, masterChatTitle, splitMasterScope, type ChatMasterScope } from "@matrix-os/contracts";
 import { ChatNotFoundError } from "./errors.js";
 import type { ChatOwner, ChatRecord } from "./records.js";
 import type { ChatRepository } from "./repository.js";
@@ -29,7 +29,10 @@ export class MasterChatRepository {
       const existing = await sql<{ id: string }>`SELECT id FROM chats
         WHERE owner_type=${owner.type} AND owner_id=${owner.ownerId} AND master_scope=${scope}`.execute(scoped.kysely);
       if (existing.rows[0]) return existing.rows[0].id;
-      const created = await scoped.create(owner, { id: `chat_master_${key.slice(0, 24)}`, clientRequestId: `req_master_${key}`, title: masterChatTitle(scope) });
+      // A project's master chat belongs to that project, so turns get its default folder.
+      const [kind, ref] = splitMasterScope(scope);
+      const created = await scoped.create(owner, { id: `chat_master_${key.slice(0, 24)}`, clientRequestId: `req_master_${key}`, title: masterChatTitle(scope),
+        ...(kind === "project" && ref ? { projectId: ref } : {}) });
       await sql`UPDATE chats SET master_scope=${scope} WHERE id=${created.chat.id} AND master_scope IS NULL`.execute(scoped.kysely);
       return created.chat.id;
     });
