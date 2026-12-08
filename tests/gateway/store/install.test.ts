@@ -250,6 +250,41 @@ describe.skipIf(process.platform !== "linux")("gateway store install (first-part
     expect(JSON.parse(await readFile(join(homePath, "system/app-capabilities.json"), "utf8"))).toEqual(revoked);
   });
 
+  // The owner-file lock is released while the gallery copies the app in. A grant the owner sets in
+  // that window is newer than the snapshot the install took, so undoing the install never replaces it.
+  for (const outcome of ["fails", "finds the app already there"] as const) {
+    it(`a grant the owner changes while an install runs is kept when the install ${outcome}`, async () => {
+      const policyPath = join(homePath, "system/app-capabilities.json");
+      const policy = async () => JSON.parse(await readFile(policyPath, "utf8")) as { apps: Record<string, unknown> };
+      const other = { services: { slack: ["post_message"] } };
+      const real = createAppGalleryService({ homePath, catalogPath, templatePath });
+      if (outcome === "finds the app already there") await real.install("folio");
+      // What the install snapshots: the owner had allowed folio a second Gmail action by hand.
+      await mkdirP(join(homePath, "system"), { recursive: true });
+      await writeFile(policyPath, JSON.stringify({ apps: { other, folio: { services: { gmail: ["list_messages", "send_email"] } } } }));
+      let release!: () => void, entered!: () => void;
+      const gate = new Promise<void>(r => { release = r; });
+      const copying = new Promise<void>(r => { entered = r; });
+      const held: AppGalleryService = { list: () => real.list(), install: async id => {
+        entered();
+        await gate;
+        if (outcome === "fails") throw new Error("disk full");
+        return real.install(id);
+      } };
+      const app = build({ gallery: held });
+      const plan = StoreInstallPlanSchema.parse(await (await post(app, "/api/store/installs/plan", { listingId: "matrix:folio" })).json());
+      const { id } = StoreInstallJobSchema.parse(await (await post(app, "/api/store/installs", { type: "start", planId: plan.planId, planRevision: 1, skipped: [] })).json());
+      await copying;
+      expect((await policy()).apps.folio).toEqual({ services: { gmail: ["list_messages"] } });
+      // While the install is copying, the owner revokes all of folio's access.
+      await writeFile(policyPath, JSON.stringify({ apps: { other, folio: { services: {} } } }));
+      release();
+      const job = await waitForTerminal(app, id);
+      expect(job.state).toBe(outcome === "fails" ? "failed" : "installed");
+      expect(await policy()).toEqual({ apps: { other, folio: { services: {} } } });
+    });
+  }
+
   it("a Made by Matrix app never takes the slug of an uninstalled community app whose data was kept (Codex P0)", async () => {
     // What uninstalling a community app called "notes" leaves behind: no folder, its install record.
     await mkdirP(join(homePath, "data/store-installs"), { recursive: true });

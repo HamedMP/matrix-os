@@ -5,7 +5,7 @@ import { GalleryError } from "../app-gallery/filesystem.js";
 import type { StoredPlan } from "./install-plan.js";
 import type { StoreSignedArtifact } from "@matrix-os/contracts/store";
 import { verifySignedArtifact, type StoreKeyring } from "./artifact-verify.js";
-import { assertSlugNotHeldByAnotherListing, installCommunityApp, pathExists, provisionStoreAppTables, readCapabilityGrant, restoreCapabilityGrant, writeCapabilityGrants, writeFirstPartyInstallRecord, type StoreAppRegistry } from "./community-installer.js";
+import { assertSlugNotHeldByAnotherListing, installCommunityApp, pathExists, provisionStoreAppTables, readCapabilityGrant, restoreCapabilityGrant, restoreCapabilityGrantIfUnchanged, writeCapabilityGrants, writeFirstPartyInstallRecord, type StoreAppRegistry } from "./community-installer.js";
 import { withOwnerFileMutation } from "../owner-file-mutations.js";
 // From the contracts, not the gallery service: that module resolves bundled files when it loads.
 import { GALLERY_APP_TABLES } from "@matrix-os/contracts/app-gallery";
@@ -113,7 +113,7 @@ export function createStoreInstallJobs(options: { gallery: AppGalleryService; ho
         // A community app that was uninstalled with its data kept still holds this slug.
         await assertSlugNotHeldByAnotherListing(homePath, slug, stored.listing.id);
         const before = await readCapabilityGrant(homePath, slug);
-        await writeCapabilityGrants(homePath, slug, stored.listing.worksWith, skipped);
+        const written = await writeCapabilityGrants(homePath, slug, stored.listing.worksWith, skipped);
         // The install record, like a community install's: from now on this slug (and the data
         // kept under it after an uninstall) is this listing's, and no other listing installs here.
         const skip = new Set(skipped);
@@ -123,7 +123,13 @@ export function createStoreInstallJobs(options: { gallery: AppGalleryService; ho
           await restoreCapabilityGrant(homePath, slug, before).catch((restoreError: unknown) => console.warn("[store] grant rollback failed", restoreError instanceof Error ? restoreError.name : "UnknownError"));
           throw error;
         }
-        return async () => { try { await restoreCapabilityGrant(homePath, slug, before); } finally { await restoreRecord(); } };
+        // The undo runs under a later hold of the lock, after the gallery install. A grant the owner
+        // set in between (a revocation, say) is newer than `before`: it is kept, never overwritten.
+        return async () => {
+          try {
+            if (!await restoreCapabilityGrantIfUnchanged(homePath, slug, written, before)) console.warn("[store] grant changed during the install; the owner's grant is kept");
+          } finally { await restoreRecord(); }
+        };
       });
       // Named for the grant; it puts the install record back as well.
       restoreGrant = () => withOwnerFileMutation(homePath, undo);

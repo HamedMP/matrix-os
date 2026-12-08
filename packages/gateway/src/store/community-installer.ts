@@ -106,8 +106,28 @@ export async function restoreCapabilityGrant(homePath: string, slug: string, pre
   await writeAtomic(path, serializePolicy({ ...policy, apps }));
 }
 
-/** Callers hold withOwnerFileMutation(homePath): the read and the replace are one critical section. */
-export async function writeCapabilityGrants(homePath: string, slug: string, capabilities: StoreSignedArtifact["capabilities"], skipped: readonly string[]): Promise<void> {
+/** One comparable form of a grant: the order of services and of actions is not a difference. */
+function grantKey(grant: { services: Record<string, string[]> } | null): string {
+  return JSON.stringify(grant && Object.entries(grant.services).map(([service, actions]) => [service, [...actions].sort()] as const).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
+}
+
+/**
+ * Undoes a grant that was written under an earlier hold of the owner-file lock: puts `previous`
+ * back only when the entry on disk is still exactly `written`. Anything else was set by the owner
+ * after that write, is newer than `previous`, and stays; false is returned and nothing is written.
+ * Callers hold withOwnerFileMutation(homePath): the comparison and the write are one critical section.
+ */
+export async function restoreCapabilityGrantIfUnchanged(homePath: string, slug: string, written: { services: Record<string, string[]> }, previous: { services: Record<string, string[]> } | null): Promise<boolean> {
+  if (grantKey(await readCapabilityGrant(homePath, slug)) !== grantKey(written)) return false;
+  await restoreCapabilityGrant(homePath, slug, previous);
+  return true;
+}
+
+/**
+ * Returns the entry it wrote. Callers hold withOwnerFileMutation(homePath): the read and the
+ * replace are one critical section.
+ */
+export async function writeCapabilityGrants(homePath: string, slug: string, capabilities: StoreSignedArtifact["capabilities"], skipped: readonly string[]): Promise<{ services: Record<string, string[]> }> {
   const path = join(homePath, "system/app-capabilities.json");
   const skip = new Set(skipped);
   const services = Object.fromEntries(capabilities.filter(c => !skip.has(c.id) && c.actions.length > 0).map(c => [c.id, [...c.actions]]));
@@ -124,6 +144,7 @@ export async function writeCapabilityGrants(homePath: string, slug: string, capa
   const text = serializePolicy({ ...policy, apps });
   await mkdir(dirname(path), { recursive: true });
   await writeAtomic(path, text);
+  return { services };
 }
 
 /** Per-file hashes of what the Store installed, kept outside the app folder (R-MY-5 edit detection). */
