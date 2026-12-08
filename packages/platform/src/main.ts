@@ -73,6 +73,7 @@ import { createPrebillingProvisioningCoordinator } from './prebilling-provisioni
 import { loadPrebillingProvisioningConfig } from './prebilling-provisioning-config.js';
 import { createJourneyRoutes, createJourneyUserResolver } from './journey-routes.js';
 import { createGuardianInternalRoutes } from './guardian/internal-routes.js';
+import { matchRuntimeBearerForHandle } from './runtime-auth.js';
 import { createJourneyLoader } from './journey-loader.js';
 import { createJourneyProvisioner } from './journey-provisioning.js';
 import {
@@ -673,7 +674,7 @@ export function createApp(deps: {
     db, serviceToken: appEnv.GUARDIAN_SERVICE_TOKEN, platformSecret, vpsDispatcher: customerVpsProxyDispatcher, substrates,
     loadJourneyState: createJourneyLoader(journeyLoaderConfig),
     verifyInternalToken: platformSecret
-      ? (handle, token) => timingSafeTokenEquals(token, buildPlatformVerificationToken(handle, platformSecret))
+      ? async (handle, token) => (await matchRuntimeBearerForHandle(db, handle, token, platformSecret)) !== null
       : undefined,
     resolveHandleOwner: async (handle) => (await getActiveUserMachineByHandle(db, handle))?.clerkUserId ?? null,
   }));

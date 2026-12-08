@@ -11,7 +11,7 @@ import {
 } from '../../packages/platform/src/guardian/internal-routes.js';
 import { deliverGuardianMessageToVps } from '../../packages/platform/src/guardian/vps-delivery.js';
 import { startGuardianPurgeTimer } from '../../packages/platform/src/guardian/purge-timer.js';
-import { buildPlatformVerificationToken } from '../../packages/platform/src/platform-token.js';
+import { buildOwnedMachineVerificationToken, buildPlatformVerificationToken } from '../../packages/platform/src/platform-token.js';
 import { verifyGuardianMessageProof } from '../../packages/gateway/src/guardian/proof.js';
 
 /** The proof must verify with the gateway's own checker over the exact body sent. */
@@ -128,6 +128,17 @@ describe('platform/guardian internal routes', () => {
         body: JSON.stringify(incidentBody()),
       });
       expect(res.status).toBe(401);
+    });
+
+    it("awaits an asynchronous runtime-bearer check: an owned machine's token passes, a refused one gets 401", async () => {
+      const app = routes({ verifyInternalToken: async (handle, token) => token === `owned-${handle}` });
+      const send = (token: string) => app.request('/internal/guardian/incidents', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-matrix-handle': 'alice', authorization: `Bearer ${token}` },
+        body: JSON.stringify(incidentBody()),
+      });
+      expect((await send('token-for-alice')).status).toBe(401);
+      expect((await send('owned-alice')).status).toBe(200);
     });
 
     it('keeps VPS routes working without the service token', async () => {
@@ -447,10 +458,26 @@ describe('platform/guardian internal routes', () => {
 
 describe('deliverGuardianMessageToVps', () => {
   const message = { id: `gmsg_${'a'.repeat(32)}`, incidentId: 'inc-1', text: 'Hello' };
+  const ALICE_MACHINE = { handle: 'alice', machineId: 'machine-alice', runtimeSlot: 'primary', substrate: 'vps' };
+
+  it("signs with an owned machine's own runtime token, which its gateway holds as UPGRADE_TOKEN", async () => {
+    const owned = { handle: 'alice', machineId: 'machine-owned', runtimeSlot: 'owned-1', substrate: 'owned', runtimeTokenEpoch: 2 };
+    const ownedToken = buildOwnedMachineVerificationToken(owned, PLATFORM_SECRET, 2);
+    const fetchImpl = vi.fn(async (_url: string, _init: RequestInit) => new Response(null, { status: 204 }));
+    expect(await deliverGuardianMessageToVps({
+      machine: owned, upstream: { url: 'https://203.0.113.10:443/api/guardian/message', hostHeader: 'alice.matrix-os.com' }, message,
+      platformSecret: PLATFORM_SECRET, fetchImpl: fetchImpl as unknown as typeof fetch,
+    })).toBe('delivered');
+    const init = fetchImpl.mock.calls[0]![1];
+    const headers = new Headers(init.headers);
+    expect(headers.get('authorization')).toBe(`Bearer ${ownedToken}`);
+    expect(verifyGuardianMessageProof({ header: headers.get('x-matrix-guardian-proof') ?? undefined, key: ownedToken,
+      rawBody: new TextEncoder().encode(String(init.body)), nowMs: Date.now() })).toBe(true);
+  });
 
   it('maps statuses to delivered, refused and unreachable', async () => {
     const call = (status: number) => deliverGuardianMessageToVps({
-      handle: 'alice', upstream: { url: 'https://203.0.113.10:443/api/guardian/message', hostHeader: 'alice.matrix-os.com' }, message, platformSecret: PLATFORM_SECRET,
+      machine: ALICE_MACHINE, upstream: { url: 'https://203.0.113.10:443/api/guardian/message', hostHeader: 'alice.matrix-os.com' }, message, platformSecret: PLATFORM_SECRET,
       fetchImpl: async () => new Response(null, { status }),
     });
     expect(await call(200)).toBe('delivered');
@@ -461,7 +488,7 @@ describe('deliverGuardianMessageToVps', () => {
   it('does not call out without a platform secret', async () => {
     const fetchImpl = vi.fn(async () => new Response(null, { status: 200 }));
     expect(await deliverGuardianMessageToVps({
-      handle: 'alice', upstream: { url: 'https://203.0.113.10:443/api/guardian/message', hostHeader: 'alice.matrix-os.com' }, message, platformSecret: '', fetchImpl,
+      machine: ALICE_MACHINE, upstream: { url: 'https://203.0.113.10:443/api/guardian/message', hostHeader: 'alice.matrix-os.com' }, message, platformSecret: '', fetchImpl,
     })).toBe('unreachable');
     expect(fetchImpl).not.toHaveBeenCalled();
   });
