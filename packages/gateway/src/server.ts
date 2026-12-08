@@ -1263,7 +1263,7 @@ export async function createGateway(config: GatewayConfig) {
   const brainIntegrationTransport = internalIntegrationBaseUrl && internalPlatformToken
     ? createPlatformIntegrationTransport({ baseUrl: internalIntegrationBaseUrl, machineToken: internalPlatformToken })
     : integrationRoutes ? createLocalIntegrationTransport(integrationRoutes) : null;
-  let brainPurge: ((ownerId: string, connectionId: string, signal: AbortSignal) => Promise<readonly string[]>) | null = null;
+  let brainPurge: NonNullable<Parameters<typeof startBots>[0]["purgeBrainCopies"]> | null = null;
   app.route("/api/support-growth", createDraftActionRoutes({ service: draftActionService }));
 
 
@@ -1535,8 +1535,10 @@ export async function createGateway(config: GatewayConfig) {
       ...(chatUsageRuntime ? { chatAnalytics: chatUsageRuntime.classifier } : {}),
       routineCliTransport,
       googlePilot, googleCopies: ownerDatabaseServices?.googleCopies, qualifiedFundedConfig: fundedAiRuntimeConfig,
-      purgeBrainCopies: (ownerId, connectionId, signal) =>
-        brainPurge ? brainPurge(ownerId, connectionId, signal) : Promise.resolve([]),
+      purgeBrainCopies: (command, signal) => {
+        if (!brainPurge) return Promise.reject(new Error("Brain purge is not ready"));
+        return brainPurge(command, signal);
+      },
       executionAdmissionFence, pendingExecutionCount: () => canonicalChatOrchestrator?.pendingCount ?? 0,
       toolOutputKey, homePath, repository: chatRepository, agents: chatAgents, executionRoots: canonicalChatExecutionRoots,
       ...(sharedBrowserRuntime ? { sharedBrowser: sharedBrowserRuntime.broker } : {}),

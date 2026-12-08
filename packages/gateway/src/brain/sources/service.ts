@@ -9,6 +9,9 @@ import type { BrainEventBus } from "../events.js";
 import type { BrainFeatureGate } from "../flags.js";
 import type { VaultService } from "../vault-service.js";
 import type { BrainSettingsService } from "../settings-service.js";
+import { createGoogleProvenanceStore } from "../../google-data/provenance/index.js";
+import type { GoogleLocalPurgeCommand } from "../../google-data/purge-delivery/poller.js";
+import { googleContextOriginId } from "../../google-data/runtime/contexts.js";
 import { BRAIN_GOOGLE_PURPOSE, googleCall, type BrainGoogleSourcesPort } from "./google.js";
 import { claimSourceJob, releaseSourceJob, SOURCE_PHASE_MS } from "./job-leases.js";
 import { runSource } from "./worker.js";
@@ -220,13 +223,19 @@ export class BrainSourcesService {
     return pending;
   }
 
-  async purgeDelivery(ownerId: string, connectionId: string, signal: AbortSignal): Promise<string[]> {
+  async purgeDelivery(command: GoogleLocalPurgeCommand, signal: AbortSignal): Promise<string[]> {
+    const { ownerId, googleAccountId, consentId, originId } = command;
     this.assertOwner(ownerId);
+    if (originId !== googleContextOriginId(ownerId, googleAccountId, consentId)) throw new BrainError("invalid");
+    signal.throwIfAborted();
+    // Close admission for this exact consent before looking for affected sources.
+    await createGoogleProvenanceStore(this.options.db).requestPurge(ownerId, originId, `brain-origin-${originId}`);
     const connected = await this.options.db.selectFrom("brain_sources").select("kind")
       .where("scope_kind", "=", "personal").where("scope_id", "=", ownerId)
-      .where("connection_id", "=", connectionId).where("kind", "in", BrainSourceKindSchema.options).limit(2).execute();
+      .where("connection_id", "=", googleAccountId).where("google_origin_id", "=", originId)
+      .where("kind", "in", BrainSourceKindSchema.options).limit(2).execute();
     for (const { kind } of connected) this.workers.get(BrainSourceKindSchema.parse(kind))?.abort.abort();
-    return this.forget.purgeForConnection(connectionId, signal);
+    return this.forget.purgeForOrigin(googleAccountId, originId, signal);
   }
 
   async undoForget(ownerId: string, ref: BrainSourceRef, revision: number): Promise<BrainSource> {
@@ -268,7 +277,7 @@ export class BrainSourcesService {
       }).where("id", "=", row.id).where("revision", "=", revision).returning("id").executeTakeFirst();
       if (!updated) throw new BrainError("conflict");
       if (access) {
-        const job = { started_at: shared?.started_at ?? at, progressed_at: at, checkpoint: "{}", lease_until: null };
+        const job = { started_at: shared?.started_at ?? at, progressed_at: at, checkpoint: "{}", lease_until: null, retry_at: null, timeout_attempts: 0 };
         await trx.insertInto("brain_source_jobs").values({ source_id: row.id, ...job })
           .onConflict((conflict) => conflict.column("source_id").doUpdateSet({ ...job, revision: sql`brain_source_jobs.revision + 1` })).execute();
       } else {

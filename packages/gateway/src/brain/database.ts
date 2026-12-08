@@ -22,6 +22,7 @@ export interface BrainSourcesTable {
   scope_id: string;
   kind: string;
   connection_id: Nullable<string>;
+  google_origin_id: Nullable<string>;
   consent: Generated<unknown>;
   status: Generated<string>;
   cursor: Nullable<string>;
@@ -149,6 +150,8 @@ export interface BrainSourceJobsTable {
   started_at: Timestamp;
   progressed_at: Timestamp;
   lease_until: Nullable<Date>;
+  retry_at: Nullable<Date>;
+  timeout_attempts: Generated<number>;
   discovered: Generated<number>;
   revision: Generated<number>;
 }
