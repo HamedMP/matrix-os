@@ -353,8 +353,16 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
         terminal: address, cols: input.size.cols, rows: input.size.rows, history: ATTACH_HISTORY_LINES,
       }, {
         // Credit goes back only once the runtime has taken the bytes (flow control).
+        // A failing consumer must not tear down the shared core connection, which
+        // carries every other terminal: its error is logged and the credit returned.
         onData: (chunk, consumed) => {
-          try { input.onData(chunk); } finally { consumed(); }
+          try {
+            input.onData(chunk);
+          } catch (error: unknown) {
+            console.error("[terminal-runtime] terminal output consumer failed:", error instanceof Error ? error.name : "UnknownError");
+          } finally {
+            consumed();
+          }
         },
         onClose: () => {
           lease.release();
