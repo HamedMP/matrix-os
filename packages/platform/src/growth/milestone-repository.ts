@@ -1,3 +1,4 @@
+import { withAccountDeletionOwnerLock } from '../account-deletion/admission.js';
 import { sql } from 'kysely';
 import type { HarnessId, Milestone } from '@matrix-os/contracts/growth';
 import type { PlatformDB } from '../db.js';
@@ -34,11 +35,22 @@ async function upsert(
   return { firstTime: Boolean(row.first_time), count: Number(row.count) };
 }
 
+/** The owner's account is being (or was) deleted; nothing is recorded. */
+export class MilestoneOwnerDeletedError extends Error {
+  constructor() {
+    super('milestone owner deleted');
+    this.name = 'MilestoneOwnerDeletedError';
+  }
+}
+
 export async function recordMilestone(
   db: PlatformDB,
   input: { clerkUserId: string; milestone: Milestone; at: Date; harness?: HarnessId; durationSeconds?: number; runRef?: string },
 ): Promise<MilestoneRecordResult> {
-  return db.transaction(async (trx) => {
+  // Under the owner's account-deletion lock: a report authenticated just before erasure
+  // cannot write milestones or receipts back for a deleted owner.
+  return withAccountDeletionOwnerLock(db, input.clerkUserId, async (trx, admission) => {
+    if (!admission.newWorkAllowed) throw new MilestoneOwnerDeletedError();
     const at = input.at.toISOString();
     if (input.runRef) {
       // One receipt per (owner, milestone, run): a retry after a lost response
