@@ -1,5 +1,6 @@
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { listUniqueAppManifests } from "../app-runtime/app-index.js";
 import {
   BUILTIN_THEMES, MAX_THEME_FILE_BYTES, MAX_THEME_FILES, ThemeFileSchema, ThemeListSchema, deriveThemeFilePalette, validateThemeContrast,
   type ThemeFile, type ThemeList, type ThemeSummary,
@@ -42,13 +43,38 @@ export async function readThemeFile(homePath: string, slug: string): Promise<The
   }
 }
 
+export const MAX_APP_THEMES = 16;
+
+/** Themes an installed app adds in `contributes.themes` (spec 2773 T4), keyed `app:<appSlug>.<id>`. */
+export async function readAppThemes(homePath: string): Promise<{ id: string; read: ThemeFileRead }[]> {
+  const out: { id: string; read: ThemeFileRead }[] = [];
+  for (const app of (await listUniqueAppManifests(join(homePath, "apps"))).slice(0, 200)) {
+    const raw = (app.manifest as { contributes?: unknown }).contributes;
+    const themes = raw && typeof raw === "object" ? (raw as { themes?: unknown }).themes : undefined;
+    if (!Array.isArray(themes)) continue;
+    for (const entry of themes.slice(0, MAX_APP_THEMES)) {
+      const parsed = ThemeFileSchema.safeParse(entry);
+      const id = parsed.success ? parsed.data.id : (entry && typeof entry === "object" && typeof (entry as { id?: unknown }).id === "string" ? String((entry as { id: string }).id).slice(0, 48) : null);
+      if (!id || !/^[a-z0-9][a-z0-9-]{0,47}$/.test(id) || app.slug.length > 64) continue;
+      out.push({ id: `app:${app.slug}.${id}`, read: parsed.success ? { ok: true, file: parsed.data } : { ok: false, reason: "invalid" } });
+    }
+  }
+  return out;
+}
+
+export async function readAppTheme(homePath: string, themeId: string): Promise<ThemeFileRead> {
+  const found = (await readAppThemes(homePath)).find((theme) => theme.id === themeId);
+  return found ? found.read : { ok: false, reason: "missing" };
+}
+
 /** A file theme's catalog row: rejected with its failing pair and ratio when contrast fails (spec 2773 T3). */
-export function summarizeThemeFile(slug: string, read: ThemeFileRead): ThemeSummary | null {
-  const id = `file:${slug}`;
+export function summarizeThemeFile(slug: string, read: ThemeFileRead, idOverride?: string): ThemeSummary | null {
+  const id = idOverride ?? `file:${slug}`;
+  const source = id.startsWith("app:") ? "app" as const : "file" as const;
   if (!read.ok) {
     if (read.reason === "missing") return null;
     return {
-      id, name: slug, source: "file", base: "light", has: { chrome: false, terminal: false, editor: false }, status: "rejected",
+      id, name: slug, source, base: "light", has: { chrome: false, terminal: false, editor: false }, status: "rejected",
       rejection: { reason: read.reason }, preview: { background: "#ffffff", foreground: "#000000", card: "#ffffff", accent: "#000000" },
     };
   }
@@ -56,7 +82,7 @@ export function summarizeThemeFile(slug: string, read: ThemeFileRead): ThemeSumm
   const contrast = validateThemeContrast(palette);
   const preview = { background: palette.chrome.background!, foreground: palette.chrome.foreground!, card: palette.chrome.card!, accent: palette.chrome.primary! };
   return {
-    id, name: read.file.name, source: "file", base: read.file.base,
+    id, name: read.file.name, source, base: read.file.base,
     has: { chrome: true, terminal: read.file.terminal !== undefined, editor: read.file.editor !== undefined },
     status: contrast.ok ? "ok" : "rejected",
     ...(contrast.ok ? {} : { rejection: { reason: "contrast" as const, pair: contrast.pair, ratio: contrast.ratio } }),
@@ -79,6 +105,10 @@ export async function listThemes(homePath: string, options: { has?: "chrome" | "
   for (const name of names.slice(0, MAX_THEME_FILES)) {
     const slug = FILE_SLUG.exec(name)![1]!;
     const summary = summarizeThemeFile(slug, await readThemeFile(homePath, slug));
+    if (summary) items.push(summary);
+  }
+  for (const theme of await readAppThemes(homePath)) {
+    const summary = summarizeThemeFile(theme.id.slice(theme.id.indexOf(".") + 1), theme.read, theme.id);
     if (summary) items.push(summary);
   }
   const filtered = options.has ? items.filter((item) => item.has[options.has!]) : items;
