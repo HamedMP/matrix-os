@@ -316,7 +316,8 @@ fn rate_limits_are_respected() {
         }
     });
     run_for(&fixture(&platform.url), |_| busy(), 50_000);
-    assert_eq!(uptimes(&platform), vec![0, 30, 45]);
+    // A first 429 is the ordinary 10 s per-node limit, not a reason to wait long.
+    assert_eq!(uptimes(&platform), vec![0, 10, 25, 40]);
 }
 
 #[test]

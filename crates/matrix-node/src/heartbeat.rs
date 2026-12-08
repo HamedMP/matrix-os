@@ -189,6 +189,10 @@ impl Schedule {
                 MIN_GAP
             }
             Outcome::ClockSkew { .. } | Outcome::Failed(_) => self.backoff(jitter, MIN_GAP),
+            // A first 429 is usually just the per-node 10 s limit (a node
+            // restarted right after its predecessor reported): wait that
+            // out. Only a repeated one earns the long floor.
+            Outcome::RateLimited if self.failures == 0 => self.backoff(jitter, MIN_GAP),
             Outcome::RateLimited => self.backoff(jitter, RATE_LIMIT_FLOOR),
             // The caller stops on `Revoked`; this only keeps the type total.
             Outcome::Revoked => MAX_BACKOFF,
@@ -298,7 +302,8 @@ mod tests {
     #[test]
     fn rate_limits_wait_at_least_thirty_seconds() {
         let mut schedule = Schedule::new();
-        assert_eq!(schedule.next_delay(&Outcome::RateLimited, true, 0.0), Duration::from_secs(30));
+        // The first is the ordinary 10 s per-node limit; repeats wait 30 s or more.
+        assert_eq!(schedule.next_delay(&Outcome::RateLimited, true, 0.0), Duration::from_secs(10));
         assert_eq!(schedule.next_delay(&Outcome::RateLimited, true, 0.0), Duration::from_secs(30));
         assert_eq!(schedule.next_delay(&Outcome::RateLimited, true, 1.0), Duration::from_secs(60));
     }

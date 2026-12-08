@@ -48,9 +48,12 @@ impl NodePaths {
         self.state_dir.join("state.json")
     }
 
-    /// Held (with `flock`) by the one running node of this user.
+    /// Held (with `flock`) by the one running node of this user. It sits
+    /// beside the pairing it guards, not in the state directory: every
+    /// command that finds the pairing then finds this lock too, even if
+    /// its shell resolves a different state directory than the service.
     pub fn lock_file(&self) -> PathBuf {
-        self.state_dir.join("run.lock")
+        self.config_dir.join("run.lock")
     }
 }
 

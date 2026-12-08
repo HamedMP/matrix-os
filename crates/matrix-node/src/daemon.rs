@@ -83,6 +83,7 @@ pub struct RunLock {
 /// running. The kernel releases the lock when the holder exits or crashes,
 /// so there is never a stale lock to clean up.
 pub fn try_lock(paths: &NodePaths) -> Result<Option<RunLock>> {
+    fsutil::ensure_private_dir(&paths.config_dir)?;
     fsutil::ensure_private_dir(&paths.state_dir)?;
     let path = paths.lock_file();
     let file = OpenOptions::new()
@@ -311,6 +312,11 @@ impl Daemon<'_, '_> {
                     // from the top of this loop turn: refreshing reach or
                     // sampling can take seconds, and the platform's rate
                     // limit is measured between requests.
+                    // Sampling and the reach refresh above can take seconds;
+                    // ask once more whether to stop before anything leaves.
+                    if pacer.should_stop() {
+                        continue;
+                    }
                     let sent_at = pacer.now_ms();
                     let outcome =
                         heartbeat::send(&self.client, &self.identity, &self.node, &body, timestamp_ms)?;
