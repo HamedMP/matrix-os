@@ -44,6 +44,54 @@ export interface InboxScreenProps {
 
 type Segment = "needs_you" | "earlier";
 
+function inboxSubtitle(count: number, computers: number): string {
+  return `${count} need${count === 1 ? "s" : ""} you · across ${computers} ${computers === 1 ? "computer" : "computers"}`;
+}
+
+function InboxHeader({ subtitle, count, segment, onSegment, blockedRow, onOpenNotificationSettings, unsupported }: {
+  subtitle: string | undefined;
+  count: number;
+  segment: Segment;
+  onSegment: (segment: Segment) => void;
+  blockedRow: InboxScreenProps["blockedRow"];
+  onOpenNotificationSettings: InboxScreenProps["onOpenNotificationSettings"];
+  unsupported: readonly string[];
+}) {
+  return (
+    <View>
+      <MNavBar title="Inbox" subtitle={subtitle} />
+      <View style={styles.segments}>
+        <Chip testID="inbox-segment-needs-you" label={count > 0 ? `Needs you · ${count}` : "Needs you"} selected={segment === "needs_you"} onPress={() => onSegment("needs_you")} />
+        <Chip testID="inbox-segment-earlier" label="Earlier" selected={segment === "earlier"} onPress={() => onSegment("earlier")} />
+      </View>
+      {blockedRow ? (
+        <View style={styles.inset}>
+          <MBanner testID="inbox-push-blocked" tone="info" message={`${blockedRow.title}. ${blockedRow.detail}`} actionLabel={onOpenNotificationSettings ? "Settings" : undefined} onAction={onOpenNotificationSettings} />
+        </View>
+      ) : null}
+      {unsupported.length > 0 ? (
+        <View style={styles.inset}>
+          <MBanner testID="inbox-unsupported" tone="info" message={`Update Matrix on ${unsupported.join(", ")} to see its agents here.`} />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+/** Caught up only when every computer answered; otherwise what could not be checked, with Retry (M4.3). */
+function InboxListEmpty({ empty, onRetry }: { empty: { title: string; detail: string; caughtUp: boolean } | null; onRetry: () => void }) {
+  if (!empty) return <Text style={styles.note}>Nothing earlier today.</Text>;
+  return (
+    <MEmptyState
+      testID={empty.caughtUp ? "inbox-caught-up" : "inbox-cant-confirm"}
+      title={empty.title}
+      description={empty.detail}
+      actionLabel={empty.caughtUp ? undefined : "Retry"}
+      onAction={empty.caughtUp ? undefined : onRetry}
+    />
+  );
+}
+
 /** M4.1 Inbox (`3219:4018`): what needs you on every computer, oldest first; honest empty state (M4.3). */
 export function InboxScreen({ inbox, computerCount, viewOf, blockedRow, onOpenNotificationSettings }: InboxScreenProps) {
   const router = useRouter();
@@ -64,26 +112,15 @@ export function InboxScreen({ inbox, computerCount, viewOf, blockedRow, onOpenNo
   };
 
   const header = (
-    <View>
-      <MNavBar
-        title="Inbox"
-        subtitle={inbox.loading || inbox.inventoryFailed ? undefined : `${count} need${count === 1 ? "s" : ""} you · across ${computerCount} ${computerCount === 1 ? "computer" : "computers"}`}
-      />
-      <View style={styles.segments}>
-        <Chip testID="inbox-segment-needs-you" label={count > 0 ? `Needs you · ${count}` : "Needs you"} selected={segment === "needs_you"} onPress={() => setSegment("needs_you")} />
-        <Chip testID="inbox-segment-earlier" label="Earlier" selected={segment === "earlier"} onPress={() => setSegment("earlier")} />
-      </View>
-      {blockedRow ? (
-        <View style={styles.inset}>
-          <MBanner testID="inbox-push-blocked" tone="info" message={`${blockedRow.title}. ${blockedRow.detail}`} actionLabel={onOpenNotificationSettings ? "Settings" : undefined} onAction={onOpenNotificationSettings} />
-        </View>
-      ) : null}
-      {merged.unsupported.length > 0 ? (
-        <View style={styles.inset}>
-          <MBanner testID="inbox-unsupported" tone="info" message={`Update Matrix on ${merged.unsupported.join(", ")} to see its agents here.`} />
-        </View>
-      ) : null}
-    </View>
+    <InboxHeader
+      subtitle={inbox.loading || inbox.inventoryFailed ? undefined : inboxSubtitle(count, computerCount)}
+      count={count}
+      segment={segment}
+      onSegment={setSegment}
+      blockedRow={blockedRow}
+      onOpenNotificationSettings={onOpenNotificationSettings}
+      unsupported={merged.unsupported}
+    />
   );
 
   return (
@@ -99,16 +136,8 @@ export function InboxScreen({ inbox, computerCount, viewOf, blockedRow, onOpenNo
           setRefreshing(true);
           void inbox.refresh().finally(() => setRefreshing(false));
         })} />}
-        ListEmptyComponent={inbox.loading ? undefined : (segment === "needs_you" || inbox.inventoryFailed) && empty ? (
-          <MEmptyState
-            testID={empty.caughtUp ? "inbox-caught-up" : "inbox-cant-confirm"}
-            title={empty.title}
-            description={empty.detail}
-            actionLabel={empty.caughtUp ? undefined : "Retry"}
-            onAction={empty.caughtUp ? undefined : () => void inbox.refresh()}
-          />
-        ) : (
-          <Text style={styles.note}>Nothing earlier today.</Text>
+        ListEmptyComponent={inbox.loading ? undefined : (
+          <InboxListEmpty empty={(segment === "needs_you" || inbox.inventoryFailed) ? empty : null} onRetry={() => void inbox.refresh()} />
         )}
         renderItem={({ item }) => {
           const view = viewOf(item);
