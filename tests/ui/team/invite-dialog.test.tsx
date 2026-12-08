@@ -142,12 +142,35 @@ describe("Team Studio registration (D12/D13)", () => {
       expect(sidebarPanes.get("team")?.railId).toBe("team");
       expect(tabSurfaces.get("builtin:__team__")?.path).toBe("__team__");
       railItems.get("team")!.onSelect!();
-      expect(host.openTab).toHaveBeenCalledWith({ kind: "builtin", computerId: "local", path: "__team__", params: { organizationId: org } });
+      expect(host.openTab).toHaveBeenCalledWith({ kind: "builtin", computerId: "local", path: "__team__", params: { organizationId: org } }, { title: "Team" });
       studioCommands.get("team.invite")!.run();
       expect(host.openSettings).toHaveBeenCalledWith("organization");
     } finally {
       dispose();
     }
     expect(railItems.get("team")).toBeUndefined();
+  });
+
+  it("opens Team with organization guidance when the viewer has no active organization", () => {
+    const host = { openTab: vi.fn(), openSettings: vi.fn() };
+    const transport = vi.fn<TeamTransport>();
+    const dispose = registerTeamStudioWith(host, {
+      client: createTeamClient(transport), useActiveOrganization: () => null, getActiveOrganization: () => null,
+      useInviteLinksEnabled: () => false,
+    });
+    try {
+      railItems.get("team")!.onSelect!();
+      studioCommands.get("team.open")!.run();
+      studioCommands.get("team.invite")!.run();
+      const tabRef = { kind: "builtin", computerId: "local", path: "__team__" } as const;
+      expect(host.openTab.mock.calls).toEqual(Array.from({ length: 3 }, () => [tabRef, { title: "Team" }]));
+      expect(host.openSettings).not.toHaveBeenCalled();
+      const Surface = tabSurfaces.get("builtin:__team__")!.component;
+      render(<Surface tabId="team" tabRef={tabRef} active />);
+      expect(screen.getByRole("heading", { name: "Choose or join an organization" })).toBeTruthy();
+      expect(transport).not.toHaveBeenCalled();
+    } finally {
+      dispose();
+    }
   });
 });

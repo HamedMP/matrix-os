@@ -16,6 +16,7 @@ import { createInviteLinkShareSource } from "./invite-link-source.js";
 import { SharedLinksSettings } from "./SharedLinksSettings.js";
 import { registerRailItem, registerSidebarPane, registerStudioCommand, registerTabSurface, type TabSurfaceProps } from "../studio/registry/registries.js";
 import type { StudioHost } from "../studio/registry/studio-host.js";
+import { EmptyState } from "../studio/shell/EmptyState.js";
 import type { TeamClient } from "./team-client.js";
 import { TeamSettingsPanel } from "./TeamSettingsPanel.js";
 import { TeamSidebar } from "./TeamSidebar.js";
@@ -63,8 +64,9 @@ export interface TeamStudioEnvironment {
 }
 
 /** Team is platform data, not a computer's: its tab lives on the local Studio. */
-export function teamTabRef(organizationId: string) {
-  return { kind: "builtin" as const, computerId: STUDIO_LOCAL_COMPUTER_ID, path: TEAM_TAB_PATH, params: { organizationId } };
+export function teamTabRef(organizationId?: string) {
+  return { kind: "builtin" as const, computerId: STUDIO_LOCAL_COMPUTER_ID, path: TEAM_TAB_PATH,
+    ...(organizationId ? { params: { organizationId } } : {}) };
 }
 
 function readOrganizationId(ref: TabSurfaceProps["tabRef"]): string | null {
@@ -74,9 +76,11 @@ function readOrganizationId(ref: TabSurfaceProps["tabRef"]): string | null {
 
 export function registerTeamStudioWith(host: StudioHost, environment: TeamStudioEnvironment): () => void {
   const openTeam = () => {
-    const organization = environment.getActiveOrganization();
-    if (organization) host.openTab(teamTabRef(organization.organizationId));
-    else host.openSettings("organization");
+    host.openTab(teamTabRef(environment.getActiveOrganization()?.organizationId), { title: "Team" });
+  };
+  const openInvites = () => {
+    if (environment.getActiveOrganization()) host.openSettings("organization");
+    else openTeam();
   };
 
   const SidebarPane: ComponentType = () => {
@@ -86,7 +90,7 @@ export function registerTeamStudioWith(host: StudioHost, environment: TeamStudio
       <TeamSidebar
         client={environment.client}
         organizationId={organization.organizationId}
-        onOpenOverview={() => host.openTab(teamTabRef(organization.organizationId))}
+        onOpenOverview={() => host.openTab(teamTabRef(organization.organizationId), { title: "Team" })}
         {...(environment.events ? { events: environment.events(organization.organizationId) } : {})}
       />
     );
@@ -96,7 +100,8 @@ export function registerTeamStudioWith(host: StudioHost, environment: TeamStudio
     const active = environment.useActiveOrganization();
     const linksEnabled = environment.useInviteLinksEnabled();
     const organizationId = readOrganizationId(tabRef) ?? active?.organizationId ?? null;
-    if (!organizationId) return null;
+    if (!organizationId) return <EmptyState icon={Users} title="Choose or join an organization"
+      description="Switch to an organization to see its people and invites. If you have an invitation, open its link to join." />;
     return (
       <TeamSettingsPanel
         client={environment.client}
@@ -151,7 +156,7 @@ export function registerTeamStudioWith(host: StudioHost, environment: TeamStudio
     registerSidebarPane({ id: "team", railId: "team", title: "Team", component: SidebarPane, flag: TEAM_STUDIO_FLAG }),
     registerTabSurface({ id: "builtin:__team__", kind: "builtin", path: TEAM_TAB_PATH, title: "Team", icon: Users, component: TeamTab, flag: TEAM_STUDIO_FLAG }),
     registerStudioCommand({ id: "team.open", title: "Open Team", group: "Team", icon: Users, keywords: ["team", "people", "members"], flag: TEAM_STUDIO_FLAG, run: openTeam }),
-    registerStudioCommand({ id: "team.invite", title: "Invite people", group: "Team", icon: UserPlus, keywords: ["invite", "member", "organization"], flag: TEAM_STUDIO_FLAG, run: () => host.openSettings("organization") }),
+    registerStudioCommand({ id: "team.invite", title: "Invite people", group: "Team", icon: UserPlus, keywords: ["invite", "member", "organization"], flag: TEAM_STUDIO_FLAG, run: openInvites }),
   ];
   return () => {
     for (const dispose of disposers.reverse()) dispose();
