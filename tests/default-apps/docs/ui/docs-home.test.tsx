@@ -69,13 +69,16 @@ function installOfficeHome(flag: boolean | null | "absent", fake: Partial<FakeOf
     async remove({ id }: { id: string }) {
       const target = state.rows.find((r) => r.id === id);
       if (!target) throw bridgeError("not_found");
+      // Like the repository: remove and restore each bump the revision.
       state.rows = state.rows.filter((r) => r !== target);
+      target.revision += 1;
       state.removedRows.push(target);
-      return { removed: true, revision: target.revision + 1 };
+      return { removed: true, revision: target.revision };
     },
     async restore({ id }: { id: string }) {
       const target = state.removedRows.find((r) => r.id === id);
       if (!target) throw bridgeError("not_found");
+      target.revision += 1;
       state.rows.push(target);
       state.removedRows = state.removedRows.filter((r) => r !== target);
       return { item: target };
