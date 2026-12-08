@@ -33,7 +33,8 @@ import { studioV2TerminalsEnabled } from "./studio-v2-flag.js";
 import { WaitCapacityError, WaitCycleError, WaitGraph, type OpenWaitHandle } from "./wait-graph.js";
 
 const SPAWN_BODY_LIMIT = 16 * 1024;
-const WAIT_BODY_LIMIT = 1024;
+// Fits the largest valid wait: a waiter, 16 targets (~90 bytes each), `until` and `timeoutMs`.
+const WAIT_BODY_LIMIT = 4 * 1024;
 const SEND_BODY_LIMIT = 64 * 1024;
 const MAX_SEND_TARGETS = 16;
 // A target that stopped in a state the caller did not ask for is checked again this often.
