@@ -12,6 +12,7 @@ import { indexFromDisk, reconcileVault } from "../brain/indexer/reconcile.js";
 import { VaultWatcher, type VaultWatchMode } from "../brain/indexer/watcher.js";
 import { BrainSearchService } from "../brain/search/service.js";
 import { BrainLinksService } from "../brain/links-service.js";
+import { BrainGraphService } from "../brain/graph-service.js";
 import { vaultRoot } from "../brain/path-policy.js";
 import { BrainCaptureService, type BrainCapturePort } from "../brain/capture-service.js";
 import { BrainDailyService } from "../brain/daily-service.js";
@@ -132,6 +133,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
         const search = new BrainSearchService({ db, index, computerName });
         runtime.index = {
           search,
+          graph: new BrainGraphService(db, index),
           ask: new BrainAskService({ db, index, answer: options.answer ?? null }),
           links: new BrainLinksService({ db, vault, index }),
           state: () => {
