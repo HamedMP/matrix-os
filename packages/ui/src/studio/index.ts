@@ -37,3 +37,6 @@ export * from "./shell/StudioSidebar.js";
 export * from "./gallery/fixtures.js";
 export * from "./shell/ViewSwitcher.js";
 export * from "./shell/ShortcutSheet.js";
+export * from "./shell/MatrixAgentButton.js";
+export * from "./shell/ShortcutsSettingsPage.js";
+export * from "./shell/AppsLauncherGrid.js";

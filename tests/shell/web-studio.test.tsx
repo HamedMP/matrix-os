@@ -32,6 +32,7 @@ vi.mock("@/components/studio/WebTabSurfaces", async () => {
 });
 vi.mock("@/components/Settings", () => ({ Settings: ({ open, defaultSection }: { open: boolean; defaultSection?: string }) => (open ? <div><span>settings open</span><span>section:{defaultSection}</span></div> : null) }));
 vi.mock("@/components/studio/use-web-studio-startup", () => ({ useWebStudioStartup: () => undefined }));
+vi.mock("@/components/studio/WebAppsPage", () => ({ WebAppsPage: ({ onBack }: { onBack: () => void }) => <button type="button" onClick={onBack}>apps page</button> }));
 vi.mock("@/lib/posthog-client", () => ({ getShellFeatureFlagSource: () => undefined }));
 
 let WebViewHost: typeof import("../../shell/src/components/studio/WebViewHost").WebViewHost;
@@ -145,6 +146,13 @@ describe("Web Studio", () => {
     await waitFor(() => expect(useCommandStore.getState().commands.has("app:apps/notes/index.html")).toBe(true));
   });
 
+  it("the Apps rail item opens the Apps page and Back returns to the tabs", () => {
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    fireEvent.click(screen.getByRole("button", { name: "Apps" }));
+    fireEvent.click(screen.getByRole("button", { name: "apps page" }));
+    expect(screen.getByRole("region", { name: /Nothing open on/ })).toBeInTheDocument();
+  });
 
   // Fault: an unregistered or third-party view id reaching the Desktop/Canvas mode store (WS-2 launch gate).
   it("refuses an unregistered view id and falls back to Studio", async () => {

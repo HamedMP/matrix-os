@@ -4,7 +4,7 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useState } from "react
 import { MessageSquare, Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import {
-  BROWSER_RESERVED_SHORTCUTS, buildSessionTree, EmptyState, fleetHealth, FleetStatus, isTypingTarget, Rail, ShellLayout, ShortcutSheet, StatusBar,
+  BROWSER_RESERVED_SHORTCUTS, buildSessionTree, EmptyState, fleetHealth, FleetStatus, isTypingTarget, MatrixAgentButton, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
   StudioSidebar, studioHost, TabBar, Titlebar, ViewSwitcher, useStudioRootAttributes, type SidebarRow,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
@@ -19,6 +19,7 @@ import { useWebStudioIntegration } from "./use-web-studio-integration";
 import { openWebStudioApp } from "./use-web-studio-apps";
 import { WebProjectAgentContextNavigation } from "@/components/chat/WebProjectAgentContext";
 import { useShellFlagLookup } from "./use-shell-studio-flags";
+import { WebAppsPage } from "./WebAppsPage";
 import { webChats, webCurrentComputer, webTabViews } from "./web-studio-model";
 
 const COMPUTER_ID = "computer:primary";
@@ -42,6 +43,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [search, setSearch] = useState("");
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [page, setPage] = useState<"apps" | null>(null);
   useStudioRootAttributes(true);
 
   const connected = chat?.connected ?? true;
@@ -57,6 +59,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     if (focusedWindowId || !activeId || windows.some((w) => !w.minimized)) return;
     useWindowManager.getState().restoreAndFocusWindow(activeId);
   }, [activeId, focusedWindowId, windows]);
+  useEffect(() => { setActiveContext({ computerId: COMPUTER_ID, projectId: null, tabId: activeId }); }, [activeId]);
   const health = fleetHealth([{ id: COMPUTER_ID, label: COMPUTER_LABEL, connection: chip.connection }], true);
 
   const open = useCallback((name: string, path: string) => useWindowManager.getState().openWindow(name, path, 0), []);
@@ -90,6 +93,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     if (event.ctrlKey && event.metaKey && /^Digit[1-3]$/.test(event.code)) {
       event.preventDefault();
       onViewChange((["desktop", "canvas", "studio"] as const)[Number(event.code.slice(5)) - 1]!);
+    } else if (mod && event.altKey && !event.shiftKey && event.code === "KeyB") {
+      event.preventDefault();
+      const rp = useWebStudioShell.getState().layout.rightPanel;
+      setLayout({ rightPanel: { ...rp, open: !rp.open } });
     } else if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "b") {
       event.preventDefault();
       setLayout({ sidebarCollapsed: !useWebStudioShell.getState().layout.sidebarCollapsed });
@@ -122,9 +129,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         sidebarWidth={layout.sidebarWidth}
         sidebarCollapsed={layout.sidebarCollapsed}
         onSidebarWidthChange={(sidebarWidth) => setLayout({ sidebarWidth })}
-        titlebar={<Titlebar signedIn actions={<ViewSwitcher value="studio" onChange={onViewChange} />} sidebarCollapsed={layout.sidebarCollapsed} onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })} />}
-        rail={<Rail activeId="studio" isFlagOn={shellFlagLookup} onSelect={(id) => {
-          if (id === "apps") onOpenCommandPalette?.();
+        titlebar={<Titlebar signedIn agentSlot={<MatrixAgentButton context={{ computerId: COMPUTER_ID, projectId: null, tabId: activeId }} isFlagOn={shellFlagLookup} />} actions={<ViewSwitcher value="studio" onChange={onViewChange} />} sidebarCollapsed={layout.sidebarCollapsed} onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })} />}
+        rail={<Rail activeId={page ?? "studio"} isFlagOn={shellFlagLookup} onSelect={(id) => {
+          if (id === "apps") setPage((current) => (current === "apps" ? null : "apps"));
+          if (id === "studio") setPage(null);
           if (id === "settings") openSettings();
         }} />}
         sidebar={(
@@ -138,7 +146,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
           />
           </div>
         )}
-        main={(
+        main={page === "apps" ? (
+          <WebAppsPage onBack={() => setPage(null)} onOpen={(app) => { open(app.name, app.path); setPage(null); }} />
+        ) : (
           <>
             <TabBar tabs={tabs} activeId={activeId} onActivate={activate} onClose={close} onNew={newTerminal} />
             <div className="st-tab-panels">
@@ -160,6 +170,15 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             </div>
           </>
         )}
+        rightPanel={layout.rightPanel.open ? (
+          <RightPanelHost
+            tabId={layout.rightPanel.tab}
+            width={layout.rightPanel.width}
+            isFlagOn={shellFlagLookup}
+            onTabChange={(tab) => setLayout({ rightPanel: { ...layout.rightPanel, tab } })}
+            onWidthChange={(width) => setLayout({ rightPanel: { ...layout.rightPanel, width } })}
+          />
+        ) : undefined}
         statusBar={<StatusBar isFlagOn={shellFlagLookup} left={<FleetStatus health={health} />} onOpenPalette={onOpenCommandPalette} />}
       />
       <Settings
