@@ -145,7 +145,7 @@ Every lane fails on zero collected tests. Dark mode: 85.18, M17.8.
 | WS | Builds |
 |---|---|
 | **WS-4** (ENG-760) | New stack `ws4-blocks`, after the Codex review fixes and before mission-control's M layers (Hamed: next layers): **K1** `feat(agents): agent blocks projected from events` (tables, projector, harness adapters, `agents.pages/blocks` ops); **K2** `feat(agents): recursive agent page with breadcrumbs and result blocks` (`AgentPage`, `BlockList`, `ResultBlock`, `Breadcrumbs`, child-agent and approval blocks); **K3** `feat(agents): mentions, live embeds and backlinks` (refs, search, inlining with caps, `LiveEmbed`, backlinks, shared `packages/ui/src/mentions`). Backend to Codex/Antigravity via `delegate.sh`; UI by WS-4. |
-| **Brain (WS-10, 2785)** | Move link autocomplete and the backlinks pane onto `MentionPicker` / `BacklinkCard`; list agent pages in backlinks; render `[[note]]` chips with `Kind = note`. |
+| **Brain (WS-7, 2785)** | Move link autocomplete and the backlinks pane onto `MentionPicker` / `BacklinkCard`; list agent pages in backlinks; render `[[note]]` chips with `Kind = note`. |
 | **WS-5** | @ mentions of agents and results in the Chat composer through `agents.refs.search` and `MentionPicker`. |
 | **WS-17** | M17.6–M17.8: agent page on phones (M/Nav bar back = parent, M/Child card, result blocks), mention picker. |
 | **WS-14** | Overlay composer uses the same picker. |

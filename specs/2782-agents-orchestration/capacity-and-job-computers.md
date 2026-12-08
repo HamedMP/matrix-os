@@ -1,6 +1,6 @@
 # 2782 addendum: Capacity-aware jobs, safe cleanup and temporary job computers (Studio v2, WS-4)
 
-Status: Draft · Owner: Hamed · Tickets: [ENG-760](https://linear.app/matrix-os/issue/ENG-760) (WS-4), ENG-769 (WS-15), ENG-756 · Sibling of [`mission-control.md`](mission-control.md) (extends MC-6) and [`block-model.md`](block-model.md) · Design: Figma section **85** frames 85.19–85.23, band **82 · M17** frame M17.9.
+Status: Draft · Owner: Hamed · Tickets: [ENG-760](https://linear.app/matrix-os/issue/ENG-760) (WS-4), ENG-771 (WS-15), ENG-756 · Sibling of [`mission-control.md`](mission-control.md) (extends MC-6) and [`block-model.md`](block-model.md) · Design: Figma section **85** frames 85.19–85.23, band **82 · M17** frame M17.9.
 
 Source: Yuhan's feedback (2026-12-08), relayed by Hamed: "this job orchestration should include machine capacity too."
 
@@ -196,7 +196,7 @@ When the owner pays for a temporary computer for one job, they know before it ex
 | WS | Builds |
 |---|---|
 | **WS-4** (ENG-760) | `PlacementService` (estimates, placement, queue ETA, suggestions), pressure response (pause placements, hold heavy jobs), reclaim proposals and invariants, the Board placement plan, archive resume (with block model). Layer **M6** `feat(agents): capacity-aware placement, memory pressure and one-tap reclaim` and **M7** `feat(agents): resume a goal from a job-computer archive`, after M5. Backend via `delegate.sh` (Codex/Antigravity). |
-| **WS-15** (ENG-769) | Job computer catalog, quotes against `budgets`, lifecycle (create, cap, auto-shutdown, drain, destroy), archive manifest and storage through the broker, 90-day expiry with the 7-day ask, the retention contract copy; the R2 retention answer for DB dumps. |
+| **WS-15** (ENG-771) | Job computer catalog, quotes against `budgets`, lifecycle (create, cap, auto-shutdown, drain, destroy), archive manifest and storage through the broker, 90-day expiry with the 7-day ask, the retention contract copy; the R2 retention answer for DB dumps. |
 | **WS-3** | Computer health with headroom, PSI and macOS pressure, per-agent footprint sampling, pressure states in the fleet strip and the computers store. |
 | **WS-17** | M17.9: reclaim and capacity decisions on phones (Face ID for spending). |
 
