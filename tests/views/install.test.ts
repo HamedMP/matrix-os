@@ -174,4 +174,42 @@ describe("installing a prebuilt view (B5)", () => {
     await expect(installer.commit(update.previewId, [])).rejects.toMatchObject({ code: "conflict" });
     await installer.close();
   });
+
+  // E5: uninstall, then Undo restores it; an app the owner built is never removed here.
+  it("uninstalls a view it installed and Undo brings it back; expired undos are swept", async () => {
+    const home = await temp("view-home-");
+    let now = 1_000;
+    const installer = createViewInstaller({ homePath: home, fetch: fakeFetch(await fixtureRepo()), now: () => now });
+    await installer.commit((await installer.preview(SOURCE)).previewId, ["terminal.list"]);
+    invalidateAppIndexCache();
+    const removed = await installer.uninstall("view:agents-first.main");
+    expect(removed).toMatchObject({ view: "view:agents-first.main", app: "agents-first" });
+    expect(existsSync(join(home, "apps", "agents-first"))).toBe(false);
+    invalidateAppIndexCache();
+    expect((await listInstalledViews(home)).items).toEqual([]);
+    expect(await installer.undo(removed.undo.token)).toEqual({ app: "agents-first" });
+    expect(JSON.parse(await readFile(join(home, "apps", "agents-first", "matrix.json"), "utf8")).permissions).toEqual(["terminal.list"]);
+    await expect(installer.undo(removed.undo.token)).rejects.toMatchObject({ code: "expired" });
+    invalidateAppIndexCache();
+    const again = await installer.uninstall("view:agents-first.main");
+    now += 10 * 60 * 1000;
+    await expect(installer.undo(again.undo.token)).rejects.toMatchObject({ code: "expired" });
+    await installer.preview(SOURCE); // any call sweeps expired undos
+    expect(await readdir(join(home, "system", "view-trash"))).toEqual([]);
+    await installer.close();
+  });
+
+  it("refuses to uninstall an app it didn't install", async () => {
+    const home = await temp("view-home-");
+    await mkdir(join(home, "apps", "notes"), { recursive: true });
+    await writeFile(join(home, "apps", "notes", "matrix.json"), JSON.stringify({
+      name: "Notes", slug: "notes", version: "1.0.0", runtime: "static", runtimeVersion: "^1.0.0",
+      contributes: { views: [{ id: "main", title: "Notes", entry: "index.html" }] },
+    }));
+    invalidateAppIndexCache();
+    const installer = createViewInstaller({ homePath: home, fetch: fakeFetch(await fixtureRepo()) });
+    await expect(installer.uninstall("view:notes.main")).rejects.toMatchObject({ code: "refused" });
+    expect(existsSync(join(home, "apps", "notes", "matrix.json"))).toBe(true);
+    await installer.close();
+  });
 });
