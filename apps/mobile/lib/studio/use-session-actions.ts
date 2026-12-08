@@ -111,7 +111,8 @@ export function useSessionActions(ownerId: string | null | undefined, context: S
       clear();
     } catch (error: unknown) {
       console.warn("[studio] rename failed", error instanceof Error ? error.name : typeof error);
-      if (isOffline?.(session.computerId)) {
+      // A refused name (invalid, stale) is never queued: retrying it later cannot succeed.
+      if (isOffline?.(session.computerId) && !(error instanceof SessionRefusedError)) {
         // The computer is away: keep the new name on screen and send it when it is back.
         const queued = await offlineQueue.enqueue({ kind: "rename", computerId: session.computerId, sessionId: session.id, name: trimmed, baseRevision: session.revision ?? 0 });
         if (queued.ok) {

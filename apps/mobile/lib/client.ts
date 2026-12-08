@@ -17,6 +17,7 @@ import {
 import {
   createTerminalSession,
   fetchTerminalSessions,
+  isValidTerminalSessionName,
   renameTerminalSession,
   type TerminalSession,
 } from "@/lib/requests/terminals";
@@ -196,6 +197,8 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
           const entry = await knownEntry(computerId);
           const [workspaceId, tabId] = session.id.split(":");
           if (!entry || !workspaceId || !tabId || session.revision === undefined) throw new Error(COMPUTER_UNAVAILABLE);
+          // A name the computer would reject is refused here, before it can be queued or sent.
+          if (!isValidTerminalSessionName(name)) throw new SessionRefusedError();
           try {
             await deps.renameTerminal(entry.computer.baseUrl, entry.token, { workspaceId, tabId, revision: session.revision }, name);
           } catch (error: unknown) {
