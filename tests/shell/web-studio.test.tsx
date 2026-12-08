@@ -253,6 +253,22 @@ describe("Web Studio", () => {
     expect(screen.queryByRole("button", { name: "apps page" })).toBeNull();
   });
 
+  // Parity gap (Electron has it): Web Studio's empty state had no setup checklist. Facts come only from
+  // observed events: always signed in on Web, connected, a terminal opened.
+  it("the empty state shows the setup checklist, ticked from observed facts", async () => {
+    const { useWebFirstRun } = await import("../../shell/src/stores/studio/web-first-run");
+    useWebFirstRun.setState({ facts: [] });
+    useWebStudioShell.setState({ active: true });
+    const view = render(<WebViewHost />);
+    const checklist = screen.getByRole("region", { name: "Set up Matrix" });
+    expect(checklist).toHaveTextContent("2 of 5");
+    act(() => { useWindowManager.getState().openWindow("Terminal", "__terminal__", 0); });
+    expect(useWebFirstRun.getState().facts).toContain("terminal-opened");
+    act(() => { useWindowManager.getState().closeWindow(useWindowManager.getState().windows[0]!.id); });
+    view.rerender(<QueryClientProvider client={new QueryClient()}><WebViewHost /></QueryClientProvider>);
+    expect(screen.getByRole("region", { name: "Set up Matrix" })).toHaveTextContent("3 of 5");
+  });
+
   it("a corrupt stored value falls back to defaults", async () => {
     localStorage.setItem("matrix.studio.shell.v1", JSON.stringify({ state: { version: 1, active: "yes" }, version: 0 }));
     await useWebStudioShell.persist.rehydrate();

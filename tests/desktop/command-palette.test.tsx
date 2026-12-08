@@ -235,6 +235,27 @@ describe("CommandPalette", () => {
     expect(screen.queryByText("Open Terminal")).toBeNull();
   });
 
+  // Fault (parity with the Web fix, integrator bug ws3-cmdk-agents-query-ranks-game-center-first): cmdk's
+  // default fuzzy scorer ranked "Game Center" (letters a-g-e-n-t-s scattered) above "Open Agents".
+  it("ranks a whole-word match above scattered letters", async () => {
+    window.HTMLElement.prototype.scrollTo = vi.fn() as unknown as typeof window.HTMLElement.prototype.scrollTo;
+    const { registerStudioCommand, studioCommands } = await import("@matrix-os/ui/studio");
+    const { useDesktopStudioGate } = await import("../../desktop/src/renderer/src/features/studio/use-desktop-studio-flags");
+    useDesktopStudioGate.setState({ shell: true });
+    studioCommands.clear();
+    registerStudioCommand({ id: "app.game-center", title: "Game Center", group: "Apps", keywords: ["apps/games/index.html"], run: vi.fn() });
+    registerStudioCommand({ id: "agents.open", title: "Open Agents", group: "Agents", run: vi.fn() });
+    registerStudioCommand({ id: "rabbits.open", title: "Open Rabbits", group: "Rabbits", run: vi.fn() });
+    render(<CommandPalette />);
+    const input = screen.getByPlaceholderText("Type a command or search…");
+    fireEvent.change(input, { target: { value: "Agents" } });
+    try {
+      await waitFor(() => expect(document.querySelector("[cmdk-item][data-selected='true']")?.textContent).toContain("Open Agents"));
+    } finally {
+      studioCommands.clear();
+    }
+  });
+
   it("forces an app catalog retry after a previous palette load failed", async () => {
     await desktopQueryClient.fetchQuery({
       queryKey: currentAppsQueryKey(),
