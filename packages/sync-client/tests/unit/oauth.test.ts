@@ -120,7 +120,7 @@ describe("requestDeviceCode", () => {
     await expect(requestDeviceCode(config)).resolves.toEqual(validDeviceResponse);
   });
 
-  it("POSTs to /api/auth/device/code with the clientId", async () => {
+  it("POSTs to /api/auth/device/code with the clientId and the bounded client metadata", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(
         JSON.stringify({
@@ -139,11 +139,22 @@ describe("requestDeviceCode", () => {
 
     expect(fetchMock).toHaveBeenCalledWith(
       "http://localhost:9000/api/auth/device/code",
-      expect.objectContaining({
-        method: "POST",
-        body: JSON.stringify({ clientId: "matrixos-cli" }),
-      }),
+      expect.objectContaining({ method: "POST" }),
     );
+    // Spec 2792 LC-2: the approval page shows what is asking, so the CLI names
+    // itself. Bounded values only; the platform's schema refuses anything else.
+    const body = JSON.parse(fetchMock.mock.calls[0]![1].body as string) as {
+      clientId: string;
+      client: { kind: string; label: string; hostLabel?: string };
+    };
+    expect(Object.keys(body).sort()).toEqual(["client", "clientId"]);
+    expect(body.clientId).toBe("matrixos-cli");
+    expect(body.client.kind).toBe("cli");
+    expect(body.client.label).toBe("matrix login");
+    expect(Object.keys(body.client).every((key) => ["kind", "label", "hostLabel"].includes(key))).toBe(true);
+    if (body.client.hostLabel !== undefined) {
+      expect(body.client.hostLabel).toMatch(/^[\p{L}\p{N} ._:@()/+-]{1,64}$/u);
+    }
     expect(result.deviceCode).toBe("abc");
     expect(result.userCode).toBe("BCDF-GHJK");
   });
