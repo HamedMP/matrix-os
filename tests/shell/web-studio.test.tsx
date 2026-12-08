@@ -111,6 +111,19 @@ describe("Web Studio", () => {
     expect(screen.getByTestId("surface")).toHaveTextContent("apps/notes/index.html:active");
   });
 
+  // Faults: Studio's palette loses the built-ins, and their launch links do nothing (Greptile #4105).
+  it("built-ins join the palette and open their surface; Settings opens the overlay, not a tab", async () => {
+    const { useCommandStore } = await import("../../shell/src/stores/commands");
+    useWebStudioShell.setState({ active: true, pendingView: null });
+    render(<WebViewHost />);
+    await waitFor(() => expect(useCommandStore.getState().commands.has("app:__terminal__")).toBe(true));
+    act(() => { useCommandStore.getState().commands.get("app:__terminal__")!.execute(); });
+    expect(useWindowManager.getState().windows.map((w) => w.path)).toEqual(["__terminal__"]);
+    act(() => { useCommandStore.getState().commands.get("app:__settings__")!.execute(); });
+    expect(screen.getByText("settings open")).toBeInTheDocument();
+    expect(useWindowManager.getState().windows.map((w) => w.path)).toEqual(["__terminal__"]);
+  });
+
   it("Chat's provider-settings event opens Settings, and installed apps join the command palette", async () => {
     const { OPEN_PROVIDER_SETTINGS_EVENT } = await import("../../shell/src/lib/canonical-provider-setup");
     const { useCommandStore } = await import("../../shell/src/stores/commands");

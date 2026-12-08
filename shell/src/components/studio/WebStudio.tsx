@@ -31,7 +31,6 @@ export interface WebStudioProps extends WebStudioStartupProps {
 
 /** Studio on Web Desktop for the current computer (spec 2781 A4). Shares the Web window manager with Desktop and Canvas. */
 export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup }: WebStudioProps) {
-  useWebStudioStartup(startup);
   const shellFlagLookup = useShellFlagLookup();
   const { settingsOpen, settingsDefaultSection, settingsNavigationRequestId, setSettingsOpen, openSettings } = useSettingsNavigation();
   const windows = useWindowManager((s) => s.windows);
@@ -67,6 +66,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const open = useCallback((name: string, path: string) => { setPage(null); useWindowManager.getState().openWindow(name, path, 0); }, []);
   const activate = (id: string) => { setPage(null); useWindowManager.getState().restoreAndFocusWindow(id); };
   const integration = useWebStudioIntegration({ openSettings, openApp: open });
+  useWebStudioStartup({ ...startup, openSettings, open });
   const close = (id: string) => useWindowManager.getState().closeWindow(id);
 
   useEffect(() => studioHost.bind({

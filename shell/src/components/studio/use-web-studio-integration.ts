@@ -1,16 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { appsQueryOptions } from "@/api/apps";
+import { useCallback, useEffect } from "react";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { useCommandStore } from "@/stores/commands";
-import { normalizeBuiltInAppPath } from "@/lib/builtin-apps";
-import { webShellIconUrlForApp } from "@/lib/web-desktop-app-launch";
 import { enqueueTerminalLaunch, type TerminalLaunchAction } from "@/lib/terminal-launch";
 import { enqueueExistingProviderTerminal } from "@/lib/provider-terminal-session";
 import { OPEN_PROVIDER_SETTINGS_EVENT, OPEN_PROVIDER_TERMINAL_EVENT, providerTerminalSessionFromEvent } from "@/lib/canonical-provider-setup";
 import { useOpenTerminalSession } from "@/components/terminal/useOpenTerminalSession";
+import { openWebStudioApp, useWebStudioApps } from "./use-web-studio-apps";
 
 function setupTerminal() {
   return useWindowManager.getState().windows.find((w) => w.path === "__terminal__" && w.terminalPersistence === "ephemeral" && !w.sharedTerminalScopeId);
@@ -57,20 +54,16 @@ export function useWebStudioIntegration({ openSettings, openApp }: { openSetting
     };
   }, [openSettings, openExistingProviderTerminal]);
 
-  const { data = [] } = useQuery(appsQueryOptions());
-  const apps = useMemo(() => data.map((app) => {
-    const path = normalizeBuiltInAppPath(app.path.replace(/^\/files\//, ""));
-    return { name: app.name, path, iconUrl: webShellIconUrlForApp({ ...app, path }) };
-  }), [data]);
+  const apps = useWebStudioApps();
   const register = useCommandStore((s) => s.register);
   const unregister = useCommandStore((s) => s.unregister);
   useEffect(() => {
     const commands = apps.map((app) => ({
-      id: `app:${app.path}`, label: app.name, group: "Apps" as const, icon: app.iconUrl, keywords: [app.path], execute: () => openApp(app.name, app.path),
+      id: `app:${app.path}`, label: app.name, group: "Apps" as const, icon: app.iconUrl, keywords: [app.path], execute: () => openWebStudioApp(app.path, app.name, { openSettings, open: openApp }),
     }));
     if (commands.length > 0) register(commands);
     return () => unregister(apps.map((a) => `app:${a.path}`));
-  }, [apps, openApp, register, unregister]);
+  }, [apps, openApp, openSettings, register, unregister]);
 
   return { openSetupTerminal, openExistingProviderTerminal };
 }
