@@ -4,16 +4,20 @@
  */
 import {
   ChatDefaultsProjectIdSchema, ChatDefaultsSchema, UpdateChatDefaultRequestSchema,
-  type ChatDefaults, type ChatDefaultSelection,
+  type ChatDefaults, type ChatDefaultSelection, type ChatDefaultsWriteTarget,
 } from "@matrix-os/contracts";
 import type { Ws5ChatRequest } from "./ws5-chat-client.js";
 
 export interface ChatDefaultsClient {
   /** The owner's record; an owner who has set nothing reads revision 0 and no defaults. */
   get(): Promise<ChatDefaults>;
-  /** `null` clears. A stale `baseRevision` is refused with 409 and the current revision. */
-  setNewChat(baseRevision: number, selection: ChatDefaultSelection | null): Promise<ChatDefaults>;
-  setProject(projectId: string, baseRevision: number, selection: ChatDefaultSelection | null): Promise<ChatDefaults>;
+  /**
+   * `null` clears. A stale `baseRevision` is refused with 409 and the current revision. A guarded write passes
+   * `expectedTarget` (owner, machine, runtime slot); a gateway serving another owner or computer refuses it with 409
+   * `chat_unavailable` and writes nothing.
+   */
+  setNewChat(baseRevision: number, selection: ChatDefaultSelection | null, expectedTarget?: ChatDefaultsWriteTarget): Promise<ChatDefaults>;
+  setProject(projectId: string, baseRevision: number, selection: ChatDefaultSelection | null, expectedTarget?: ChatDefaultsWriteTarget): Promise<ChatDefaults>;
 }
 
 /** One listener per mounted `useChatDefaults`; past the cap the oldest stops hearing about saves. */
@@ -47,15 +51,15 @@ function notifyChatDefaultsChanged(): void {
 export function createChatDefaultsClient(request: Ws5ChatRequest): ChatDefaultsClient {
   return {
     get: async () => ChatDefaultsSchema.parse(await request("/api/chat/defaults", "GET")),
-    async setNewChat(baseRevision, selection) {
-      const body = UpdateChatDefaultRequestSchema.parse({ baseRevision, selection });
+    async setNewChat(baseRevision, selection, expectedTarget) {
+      const body = UpdateChatDefaultRequestSchema.parse({ baseRevision, selection, ...(expectedTarget ? { expectedTarget } : {}) });
       const saved = ChatDefaultsSchema.parse(await request("/api/chat/defaults/new-chat", "PUT", body));
       notifyChatDefaultsChanged();
       return saved;
     },
-    async setProject(projectId, baseRevision, selection) {
+    async setProject(projectId, baseRevision, selection, expectedTarget) {
       const id = encodeURIComponent(ChatDefaultsProjectIdSchema.parse(projectId));
-      const body = UpdateChatDefaultRequestSchema.parse({ baseRevision, selection });
+      const body = UpdateChatDefaultRequestSchema.parse({ baseRevision, selection, ...(expectedTarget ? { expectedTarget } : {}) });
       const saved = ChatDefaultsSchema.parse(await request(`/api/chat/defaults/projects/${id}`, "PUT", body));
       notifyChatDefaultsChanged();
       return saved;

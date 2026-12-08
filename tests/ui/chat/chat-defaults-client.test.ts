@@ -36,6 +36,16 @@ it("surfaces a stale revision as the transport's 409 refusal", async () => {
   expect((await client.get()).newChat).toEqual(sol);
 });
 
+// Fault (WS-15 D61 R4): the SDK drops a guarded write's target, so the gateway writes without checking the computer.
+it("sends a guarded write's target, and a gateway that cannot verify it writes nothing", async () => {
+  const client = createChatDefaultsClient(h.request);
+  const target = { ownerId: "user_ws5_owner", machineId: "machine_alpha", runtimeSlot: "primary" };
+  await expect(client.setNewChat(0, sol, target)).rejects.toMatchObject({ status: 503 });
+  await expect(client.setProject("proj_guard", 0, sol, target)).rejects.toMatchObject({ status: 503 });
+  expect(await client.get()).toEqual({ revision: 0, newChat: null, projects: {} });
+  await expect(client.setNewChat(0, sol, { ...target, extra: 1 } as never)).rejects.toThrow();
+});
+
 // Fault: a malformed project id or selection reaches the gateway, or a malformed reply reaches the composer.
 it("validates input before sending and the reply before returning it", async () => {
   const request = vi.fn(async () => ({ revision: 1, newChat: { instanceId: "../x", model: "m" }, projects: {} }));

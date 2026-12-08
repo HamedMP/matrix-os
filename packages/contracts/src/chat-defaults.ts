@@ -45,8 +45,22 @@ export type ChatDefaults = z.infer<typeof ChatDefaultsSchema>;
  * `PUT /api/chat/defaults/new-chat` and `PUT /api/chat/defaults/projects/:projectId`. `null` clears the default.
  * A stale `baseRevision` is refused with 409 and the current revision.
  */
+/**
+ * A guarded write's target (WS-15 hosted Settings): the owner and the physical computer (`runtime.machineId` and
+ * `runtime.runtimeSlot` from that computer's system info) the write is meant for. The gateway refuses it unless the
+ * authenticated owner and its own machine and slot match, before anything is written.
+ */
+export const ChatDefaultsWriteTargetSchema = z.object({
+  ownerId: z.string().min(1).max(200),
+  machineId: z.string().min(1).max(200),
+  runtimeSlot: z.string().min(1).max(64),
+}).strict();
+export type ChatDefaultsWriteTarget = z.infer<typeof ChatDefaultsWriteTargetSchema>;
+
 export const UpdateChatDefaultRequestSchema = z.object({
   baseRevision: RevisionSchema,
   selection: ChatDefaultSelectionSchema.nullable(),
+  /** Optional: unguarded writers (Electron, SDK) omit it. Older gateways' strict schema refuses it outright. */
+  expectedTarget: ChatDefaultsWriteTargetSchema.optional(),
 }).strict();
 export type UpdateChatDefaultRequest = z.infer<typeof UpdateChatDefaultRequestSchema>;

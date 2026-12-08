@@ -231,6 +231,39 @@ it("refuses an oversized body with 413", async () => {
   expect(response.status).toBe(413);
 });
 
+// Fault (WS-15 D61 R4): the hosted app-session cookie switches computers between the client's preflight and the write,
+// so a Settings save lands on another computer or owner. A guarded write names its target; the gateway checks it.
+it("writes a guarded default only on the expected owner, machine and runtime slot", async () => {
+  let identity: { machineId: string | null; runtimeSlot: string } = { machineId: "machine_alpha", runtimeSlot: "primary" };
+  const app = new Hono();
+  app.route("/", createChatDefaultsRoutes({ repository: new ChatDefaultsRepository(h.fixture.db as never),
+    getPrincipal: () => principal, env: WS5_TEST_ENV, runtimeIdentity: () => identity,
+    providerCatalog: { getCatalog: async () => chatDefaultsCatalog() } }));
+  const target = { ownerId, machineId: "machine_alpha", runtimeSlot: "primary" };
+  const selection = { instanceId: "codex_fixture", model: "gpt-5.6-sol" };
+  const put = (path: string, body: unknown) => app.request(path, { method: "PUT",
+    headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const revision = async () => ChatDefaultsSchema.parse(await (await app.request("/api/chat/defaults")).json()).revision;
+  for (const path of ["/api/chat/defaults/new-chat", "/api/chat/defaults/projects/proj_guard"]) {
+    for (const wrong of [{ ...target, ownerId: "user_someone_else" }, { ...target, machineId: "machine_beta" }, { ...target, runtimeSlot: "owned-2" }]) {
+      const before = await revision();
+      const refused = await put(path, { baseRevision: before, selection, expectedTarget: wrong });
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toMatchObject({ error: { code: "chat_unavailable" } });
+      expect(await revision()).toBe(before);
+    }
+    expect((await put(path, { baseRevision: await revision(), selection, expectedTarget: { ...target, extra: 1 } })).status).toBe(400);
+    expect((await put(path, { baseRevision: await revision(), selection, expectedTarget: target })).status).toBe(200);
+    // Unguarded writers (Electron, SDK) keep their contract.
+    expect((await put(path, { baseRevision: await revision(), selection: null })).status).toBe(200);
+  }
+  identity = { machineId: null, runtimeSlot: "primary" };
+  const before = await revision();
+  const unknown = await put("/api/chat/defaults/new-chat", { baseRevision: before, selection, expectedTarget: target });
+  expect(unknown.status).toBe(503);
+  expect(await revision()).toBe(before);
+});
+
 // Fault (D61): a direct SDK write saves a route Provider V3 does not offer, so every host skips it at resolve time and
 // Settings shows a default that can never apply.
 it("accepts only routes the owner's Provider V3 catalog offers, and fails closed without a catalog", async () => {
