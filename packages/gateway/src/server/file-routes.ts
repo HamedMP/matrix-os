@@ -318,11 +318,11 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
     });
   });
 
-  app.get("/api/files/trash", (c) => {
+  app.get("/api/files/trash", async (c): Promise<Response> => {
     const query = FilesTrashQuerySchema.safeParse(c.req.query("ext") === undefined ? {} : { ext: c.req.query("ext") });
     if (!query.success) return c.json({ error: "Invalid extension" }, 400);
     const ext = query.data.ext?.toLowerCase();
-    return readTrash(c, (result) => c.json(ext
+    return await readTrash(c, (result) => c.json(ext
       ? { entries: result.entries.filter((entry) => entry.type === "file" && entry.name.toLowerCase().endsWith(`.${ext}`)) }
       : result));
   });
