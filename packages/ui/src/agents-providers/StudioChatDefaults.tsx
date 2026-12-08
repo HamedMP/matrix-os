@@ -36,14 +36,18 @@ function writeFailureCode(error: unknown) {
 export function StudioChatDefaults({ request }: { request: Ws5ChatRequest }) {
   const client = useMemo(() => createChatDefaultsClient(request), [request]);
   const [generation, setGeneration] = useState(0);
-  const [snapshot, setSnapshot] = useState<{ defaults: ChatDefaults; catalog: CanonicalProviderCatalog } | null>(null);
+  const [snapshot, setSnapshot] = useState<{ defaults: ChatDefaults; catalog: CanonicalProviderCatalog | null } | null>(null);
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const active = useRef<AbortController | null>(null);
   const readSnapshot = useCallback(async () => {
-    const [defaults, data] = await Promise.all([client.get(), request(canonicalChatProviderCatalogPath(), "GET")]);
-    return { defaults, catalog: CanonicalProviderCatalogSchema.parse(data) };
+    const [defaults, catalog] = await Promise.all([client.get(), request(canonicalChatProviderCatalogPath(), "GET")
+      .then(data => CanonicalProviderCatalogSchema.parse(data)).catch((error: unknown) => {
+        console.warn("[settings] Chat model list unavailable", error instanceof Error ? error.name : "UnknownError");
+        return null;
+      })]);
+    return { defaults, catalog };
   }, [client, request]);
 
   useEffect(() => {
@@ -109,8 +113,7 @@ export function StudioChatDefaults({ request }: { request: Ws5ChatRequest }) {
   }
 
   function modelSelect(label: string, automaticLabel: string, stored?: ChatDefaultSelection | null, projectId?: string) {
-    if (!catalog) return null;
-    const savedChoice = stored && canonicalComposerSelectionIsRunnable(catalog, completeCanonicalComposerSelection(catalog, stored))
+    const savedChoice = stored && catalog && canonicalComposerSelectionIsRunnable(catalog, completeCanonicalComposerSelection(catalog, stored))
       ? choices.find(choice => choice.selection.instanceId === stored.instanceId && choice.selection.model === stored.model) : undefined;
     return <Select value={stored ? savedChoice?.id ?? "unavailable" : "automatic"} onValueChange={id => void save(id, projectId)} disabled={saving}>
       <SelectTrigger tone="studio" aria-label={label}><SelectValue /></SelectTrigger>
@@ -123,6 +126,8 @@ export function StudioChatDefaults({ request }: { request: Ws5ChatRequest }) {
   }
 
   return <SettingsCard title="Defaults">
+    {snapshot && !catalog && <SettingsRow label="Could not load models" control={<button type="button" className="matrix-ap-button"
+      disabled={saving} onClick={() => setGeneration(previous => previous + 1)}>Retry</button>} />}
     <SettingsRow label="New chats use" description="Used when a project has no saved model." control={snapshot
       ? modelSelect("New chats use", "Last choice on this device", snapshot.defaults.newChat)
       : loadFailed ? <button className="matrix-ap-button" type="button" onClick={() => { setMessage(""); setGeneration(previous => previous + 1); }}>Retry</button>
@@ -132,7 +137,7 @@ export function StudioChatDefaults({ request }: { request: Ws5ChatRequest }) {
       if (!activeProject) return <SettingsRow label={project.name} control={
         <button type="button" className="matrix-ap-button" disabled={saving} onClick={() => void save("automatic", project.id)}>Clear saved model</button>
       } />;
-      const recalled = entry?.source === "recall" && canonicalComposerSelectionIsRunnable(snapshot.catalog, completeCanonicalComposerSelection(snapshot.catalog, entry.selection)) ? choices.find(choice =>
+      const recalled = catalog && entry?.source === "recall" && canonicalComposerSelectionIsRunnable(catalog, completeCanonicalComposerSelection(catalog, entry.selection)) ? choices.find(choice =>
         choice.selection.instanceId === entry.selection.instanceId && choice.selection.model === entry.selection.model) : undefined;
       const description = entry?.source === "recall" ? (recalled ? `Last used ${recalled.label}` : "The last model used is unavailable.") : undefined;
       const label = `Model for ${project.name}`;

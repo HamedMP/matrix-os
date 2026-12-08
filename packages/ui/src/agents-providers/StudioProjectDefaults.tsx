@@ -25,12 +25,16 @@ export function StudioProjectDefaults({ request, saved, renderModel }: {
     listChatDefaultProjects(request).then(async projects => {
       if (!active) return;
       const activeIds = new Set(projects.map(project => project.id));
-      const archived = savedIds().some(id => !activeIds.has(id)) ? await listChatDefaultProjects(request, "archived") : [];
-      if (active) setInventory({ active: projects, archived });
+      if (active) setInventory({ active: projects, archived: [] });
+      if (savedIds().some(id => !activeIds.has(id))) {
+        const archived = await listChatDefaultProjects(request, "archived");
+        if (active) setInventory({ active: projects, archived });
+      }
     }).catch((error: unknown) => {
       if (active) {
         console.warn("[settings] Project list unavailable", error instanceof Error ? error.name : "UnknownError");
         setFailed(true);
+        setInventory(previous => previous ?? { active: [], archived: [] });
       }
     });
     return () => { active = false; };
@@ -50,10 +54,10 @@ export function StudioProjectDefaults({ request, saved, renderModel }: {
     <SettingsRow label="Remember model per project" description="New project chats recall the last model used. You can also choose a fixed model."
       control={<button type="button" className="matrix-ap-button" aria-label="Manage project models" aria-expanded={open}
         onClick={() => setOpen(previous => !previous)}>Manage</button>} />
-    {open && (failed ? <SettingsRow label="Could not load projects" control={<button type="button" className="matrix-ap-button"
-      onClick={() => setAttempt(previous => previous + 1)}>Retry</button>} />
-      : projects === null ? <p role="status">Loading projects…</p>
-      : !projects.length ? <p role="status">No projects on this computer.</p>
+    {open && failed && <SettingsRow label="Could not load projects" control={<button type="button" className="matrix-ap-button"
+      onClick={() => setAttempt(previous => previous + 1)}>Retry</button>} />}
+    {open && (projects === null ? <p role="status">Loading projects…</p>
+      : !projects.length ? !failed && <p role="status">No projects on this computer.</p>
       : <SettingsRow label="Project" control={
         <Select value={selected?.id ?? ""} onValueChange={setSelectedId}>
           <SelectTrigger aria-label="Project" tone="studio"><SelectValue placeholder="Choose a project" /></SelectTrigger>

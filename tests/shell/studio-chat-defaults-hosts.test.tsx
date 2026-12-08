@@ -102,6 +102,7 @@ it("discards a stale managed Settings choice when Clerk switches accounts before
   const reads: Headers[] = [];
   const writes = vi.fn();
   vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+    if (input.endsWith("/api/system/info")) return Response.json({ runtime: { handle: "design", runtimeSlot: "primary" } });
     if (init?.method === "PUT") writes();
     reads.push(new Headers(init?.headers));
     return Response.json(input.includes("chat-providers") ? chatDefaultsCatalog() : { revision: 0, newChat: null, projects: {} });
@@ -116,4 +117,30 @@ it("discards a stale managed Settings choice when Clerk switches accounts before
   await screen.findByText(/Could not save your choice/);
   expect(writes).not.toHaveBeenCalled();
   expect(reads.every(headers => headers.get("Authorization") === "Bearer local-fixture")).toBe(true);
+});
+
+it("saves to the computer selected by the hosted app session at an unqualified shell URL", async () => {
+  stubPointerCapture();
+  window.history.replaceState({}, "", "/?runtime=review");
+  authority.gatewayUrl = getGatewayUrl();
+  const calls: string[] = [];
+  vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+    const path = new URL(input).pathname;
+    calls.push(path);
+    if (path === "/api/system/info") {
+      expect(init?.credentials).toBe("same-origin");
+      expect(new Headers(init?.headers).has("Authorization")).toBe(false);
+      return Response.json({ runtime: { handle: "design", runtimeSlot: "review" } });
+    }
+    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer local-fixture");
+    if (path.endsWith("chat-providers")) return Response.json(chatDefaultsCatalog());
+    const selection = init?.body ? JSON.parse(String(init.body)).selection : null;
+    return Response.json({ revision: selection ? 1 : 0, newChat: selection, projects: {} });
+  });
+  render(<HostedChatDefaultsSession userId="owner_a" sessionId="session_a"><WebChatDefaults /></HostedChatDefaultsSession>);
+  await screen.findByRole("combobox");
+  await choose("New chats use", "Claude fixture · Claude Opus 5");
+  await waitFor(() => expect(screen.getByRole("combobox").textContent).toContain("Claude Opus 5"));
+  expect(calls).toEqual(["/api/system/info", "/vm/design/~runtime/review/api/chat/defaults",
+    "/vm/design/~runtime/review/api/chat-providers", "/vm/design/~runtime/review/api/chat/defaults/new-chat"]);
 });

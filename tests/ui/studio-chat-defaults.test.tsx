@@ -144,3 +144,25 @@ it("clears saved models for an archived project and a project unavailable on thi
   }
   expect(projects).toEqual({});
 });
+
+it("clears owner and project defaults by revision while both inventories are unavailable", async () => {
+  const project = { selection: opusDefault, source: "setting" };
+  let state = { ...empty, revision: 5, newChat: opusDefault as typeof opusDefault | null, projects: { proj_old: project } as Record<string, typeof project> };
+  const request = async (path: string, method: string, body?: unknown) => {
+    if (path === canonicalChatProviderCatalogPath() || path.startsWith("/api/workspace/projects")) throw new Error("offline");
+    if (method === "PUT") {
+      expect(body).toEqual({ baseRevision: state.revision, selection: null });
+      state = path.endsWith("/new-chat") ? { ...state, revision: 6, newChat: null } : { ...state, revision: 7, projects: {} };
+    }
+    return state;
+  };
+  render(<StudioChatDefaults request={request} />);
+  await screen.findByRole("combobox", { name: "New chats use" });
+  await choose("New chats use", "Last choice on this device");
+  await waitFor(() => expect(state.revision).toBe(6));
+  fireEvent.click(screen.getByRole("button", { name: "Manage project models" }));
+  await screen.findByRole("combobox", { name: "Project" });
+  await choose("Project", "Unavailable project (proj_old)");
+  fireEvent.click(screen.getByRole("button", { name: "Clear saved model" }));
+  await waitFor(() => expect(state).toEqual({ ...empty, revision: 7 }));
+});

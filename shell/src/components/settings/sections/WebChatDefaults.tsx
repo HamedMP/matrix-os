@@ -6,6 +6,7 @@ import { useChatContext } from "@/stores/chat-context";
 import { useChatDefaultsIdentity, useHostedSettingsSession, type SettingsSession } from "./chat-defaults-session";
 import { useWebStudioV2Chat } from "../../chat/use-web-studio-v2-chat";
 import { webWs5Request } from "../../chat/web-ws5-chat-client";
+import { createHostedSettingsGateway } from "./hosted-settings-gateway";
 
 export default function WebChatDefaults() {
   const enabled = useWebStudioV2Chat();
@@ -24,7 +25,8 @@ function Defaults({ session }: { session: SettingsSession | null }) {
   const request = useMemo<Ws5ChatRequest | null>(() => {
     if (!gatewayUrl || !isCurrentAuthority || typeof window === "undefined" || new URL(gatewayUrl).origin !== window.location.origin) return null;
     const current = () => isCurrentAuthority() && (!session || session.isCurrent());
-    const send = webWs5Request(async (input, init) => {
+    const target = session ? createHostedSettingsGateway(gatewayUrl) : () => gatewayUrl;
+    const fetchForSession: typeof fetch = async (input, init) => {
       const headers = new Headers(init?.headers);
       if (session) headers.set("Authorization", `Bearer ${await session.token()}`);
       if (!current()) throw new Error("Chat settings authority changed");
@@ -32,10 +34,12 @@ function Defaults({ session }: { session: SettingsSession | null }) {
         ...init, headers, credentials: "same-origin", redirect: "error",
         signal: init?.signal ?? AbortSignal.timeout(10_000),
       });
-    }, gatewayUrl);
+    };
     return async (path, method, body) => {
       if (!current()) throw new Error("Chat settings authority changed");
-      const result = await send(path, method, body);
+      const base = await target();
+      if (!current()) throw new Error("Chat settings authority changed");
+      const result = await webWs5Request(fetchForSession, base)(path, method, body);
       if (!current()) throw new Error("Chat settings authority changed");
       return result;
     };
