@@ -12,7 +12,7 @@ import { createWebProviderWorkflowClient, createWebMatrixAnthropicClient, loadWe
 import { createBrowserSpeechClient } from "@/lib/platform-speech-client";
 import { PROVIDER_SETTINGS_CHANGED_EVENT } from "@/lib/canonical-provider-setup";
 import { useChatContext } from "@/stores/chat-context";
-import { useChatDefaultsIdentity } from "./chat-defaults-session";
+import { useSettingsComputer } from "./SettingsComputerBoundary";
 
 const WebChatDefaults = lazy(() => import("./WebChatDefaults"));
 
@@ -26,27 +26,27 @@ export function AgentSection({
   onOpenTerminal?: (terminalSessionId: string) => void;
 }) {
   const chat = useChatContext();
-  const hosted = useChatDefaultsIdentity();
-  const mountedGateway = studioRoutes ? chat?.gatewayUrl : undefined;
+  const computer = useSettingsComputer();
+  const mountedGateway = studioRoutes ? computer?.gatewayUrl ?? chat?.gatewayUrl : undefined;
   const mountedAuthority = mountedGateway ? chat?.isCurrentAuthority : undefined;
   const identityKey = mountedGateway ?? getGatewayUrl();
-  const runtimeSlot = mountedGateway?.match(/\/~runtime\/([^/]+)$/)?.[1]
-    ?? (mountedGateway && hosted ? hosted.runtimeSlot : currentAiCreditRuntimeSlot());
+  const runtimeSlot = computer?.runtimeSlot ?? mountedGateway?.match(/\/~runtime\/([^/]+)$/)?.[1] ?? currentAiCreditRuntimeSlot();
   const isCurrent = useCallback(() => mountedAuthority ? mountedAuthority()
     : getGatewayUrl() === identityKey && currentAiCreditRuntimeSlot() === runtimeSlot, [identityKey, mountedAuthority, runtimeSlot]);
-  const transport = useMemo(() => createProviderSettingsTransport({ gatewayUrl: identityKey }), [identityKey]);
+  const fetcher = computer?.fetch;
+  const transport = useMemo(() => createProviderSettingsTransport({ gatewayUrl: identityKey, fetcher }), [identityKey, fetcher]);
   const onCatalogChanged = useCallback(() => {
     if (isCurrent()) {
       window.dispatchEvent(new Event(PROVIDER_SETTINGS_CHANGED_EVENT));
     }
   }, [isCurrent]);
-  const speechClient = useMemo(() => createBrowserSpeechClient({ baseUrl: identityKey }), [identityKey]);
+  const speechClient = useMemo(() => createBrowserSpeechClient({ baseUrl: identityKey, fetcher }), [identityKey, fetcher]);
   const workflowClient = useMemo(() => createWebProviderWorkflowClient({
-    gatewayUrl: identityKey, isIdentityCurrent: isCurrent,
-  }), [identityKey, isCurrent]);
+    gatewayUrl: identityKey, isIdentityCurrent: isCurrent, fetcher,
+  }), [identityKey, isCurrent, fetcher]);
   const matrixAnthropicClient = useMemo(() => createWebMatrixAnthropicClient({
-    gatewayUrl: identityKey, isIdentityCurrent: isCurrent,
-  }), [identityKey, isCurrent]);
+    gatewayUrl: identityKey, isIdentityCurrent: isCurrent, fetcher,
+  }), [identityKey, isCurrent, fetcher]);
   const loadUsageHistory = useCallback((cursor: string | null, signal: AbortSignal) => loadWebAiCreditHistory({ runtimeSlot, cursor, signal,
     isIdentityCurrent: isCurrent }), [isCurrent, runtimeSlot]);
   const checkoutLifetime = useRef<AbortController | null>(null);
@@ -60,13 +60,14 @@ export function AgentSection({
   }, [identityKey, runtimeSlot]);
   const addCredit = useCallback<AgentsProvidersViewProps["onAddCredit"]>(async (_sourceId, packageId, requestId) => {
     const lifetime = checkoutLifetime.current;
+    if (computer) await computer.verify();
     await openWebAiCreditCheckout({
       packageId, requestId, runtimeSlot,
       signal: lifetime?.signal,
       isIdentityCurrent: () => lifetime !== null && checkoutLifetime.current === lifetime
         && isCurrent(),
     });
-  }, [isCurrent, runtimeSlot]);
+  }, [computer, isCurrent, runtimeSlot]);
   const controller = useProviderSettingsController({
     identityKey: mountedGateway ? JSON.stringify([identityKey, runtimeSlot, chat?.authorityKey]) : webProviderSettingsIdentityKey(),
     automaticCreditRefreshEnabled,
@@ -133,7 +134,10 @@ export function AgentSection({
             }
           },
         }) : Promise.resolve(false)}
-        onSetupHarness={onOpenTerminal ? (harness) => openWebProviderAgentSetup(harness, onOpenTerminal, identityKey, isCurrent) : undefined}
+        onSetupHarness={onOpenTerminal ? async (harness) => {
+          if (computer) await computer.verify();
+          return openWebProviderAgentSetup(harness, onOpenTerminal, identityKey, isCurrent);
+        } : undefined}
         onOpenTerminal={(sessionId) => { onOpenTerminal?.(sessionId); }}
         onOpenBrowser={(path) => isCurrent() && openProviderAuthorizationPath(path, identityKey)}
         workflowClient={workflowClient}

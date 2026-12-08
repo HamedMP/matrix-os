@@ -6,13 +6,13 @@ import { useChatContext } from "@/stores/chat-context";
 import { useChatDefaultsIdentity, useHostedSettingsSession, type SettingsSession } from "./chat-defaults-session";
 import { useWebStudioV2Chat } from "../../chat/use-web-studio-v2-chat";
 import { webWs5Request } from "../../chat/web-ws5-chat-client";
-import { createHostedSettingsGateway } from "./hosted-settings-gateway";
+import { SettingsComputerBoundary, useSettingsComputer } from "./SettingsComputerBoundary";
 
 export default function WebChatDefaults() {
   const enabled = useWebStudioV2Chat();
   const identity = useChatDefaultsIdentity();
   if (enabled !== true) return null;
-  return identity ? <HostedDefaults {...identity} /> : <Defaults session={null} />;
+  return identity ? <SettingsComputerBoundary><HostedDefaults {...identity} /></SettingsComputerBoundary> : <Defaults session={null} />;
 }
 
 function HostedDefaults(identity: Parameters<typeof useHostedSettingsSession>[0]) {
@@ -21,11 +21,12 @@ function HostedDefaults(identity: Parameters<typeof useHostedSettingsSession>[0]
 }
 
 function Defaults({ session }: { session: SettingsSession | null }) {
-  const { gatewayUrl, authorityKey, isCurrentAuthority } = useChatContext() ?? {};
+  const { gatewayUrl: chatGateway, authorityKey, isCurrentAuthority } = useChatContext() ?? {};
+  const computer = useSettingsComputer();
+  const gatewayUrl = computer?.gatewayUrl ?? chatGateway;
   const request = useMemo<Ws5ChatRequest | null>(() => {
     if (!gatewayUrl || !isCurrentAuthority || typeof window === "undefined" || new URL(gatewayUrl).origin !== window.location.origin) return null;
     const current = () => isCurrentAuthority() && (!session || session.isCurrent());
-    const target = session ? createHostedSettingsGateway(gatewayUrl) : () => gatewayUrl;
     const fetchForSession: typeof fetch = async (input, init) => {
       const headers = new Headers(init?.headers);
       if (session) headers.set("Authorization", `Bearer ${await session.token()}`);
@@ -37,13 +38,13 @@ function Defaults({ session }: { session: SettingsSession | null }) {
     };
     return async (path, method, body) => {
       if (!current()) throw new Error("Chat settings authority changed");
-      const base = await target();
+      if (method !== "GET") await computer?.verify();
       if (!current()) throw new Error("Chat settings authority changed");
-      const result = await webWs5Request(fetchForSession, base)(path, method, body);
+      const result = await webWs5Request(fetchForSession, gatewayUrl)(path, method, body);
       if (!current()) throw new Error("Chat settings authority changed");
       return result;
     };
-  }, [gatewayUrl, isCurrentAuthority, session]);
+  }, [gatewayUrl, isCurrentAuthority, session, computer]);
   return request && (!session || session.isCurrent())
     ? <StudioChatDefaults key={JSON.stringify([gatewayUrl, authorityKey, session?.key])} request={request} /> : null;
 }

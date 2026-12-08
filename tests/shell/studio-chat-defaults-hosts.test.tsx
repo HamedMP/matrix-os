@@ -142,5 +142,25 @@ it("saves to the computer selected by the hosted app session at an unqualified s
   await choose("New chats use", "Claude fixture · Claude Opus 5");
   await waitFor(() => expect(screen.getByRole("combobox").textContent).toContain("Claude Opus 5"));
   expect(calls).toEqual(["/api/system/info", "/vm/design/~runtime/review/api/chat/defaults",
-    "/vm/design/~runtime/review/api/chat-providers", "/vm/design/~runtime/review/api/chat/defaults/new-chat"]);
+    "/vm/design/~runtime/review/api/chat-providers", "/api/system/info", "/vm/design/~runtime/review/api/chat/defaults/new-chat"]);
+});
+
+it("refuses a stale choice when the app-session computer changes under the same Clerk session", async () => {
+  stubPointerCapture();
+  authority.gatewayUrl = getGatewayUrl();
+  let slot = "review";
+  const writes = vi.fn();
+  vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+    if (input.endsWith("/api/system/info")) return Response.json({ runtime: { handle: "design", runtimeSlot: slot } });
+    if (init?.method === "PUT") writes();
+    return Response.json(input.includes("chat-providers") ? chatDefaultsCatalog() : { revision: 0, newChat: null, projects: {} });
+  });
+  render(<HostedChatDefaultsSession userId="owner_a" sessionId="session_a"><WebChatDefaults /></HostedChatDefaultsSession>);
+  await screen.findByRole("combobox");
+  slot = "primary";
+  await choose("New chats use", "Claude fixture · Claude Opus 5");
+  await screen.findByText(/Reload Settings to check the selected computer/);
+  expect(writes).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await screen.findByRole("combobox");
 });

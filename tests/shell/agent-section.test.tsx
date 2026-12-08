@@ -8,9 +8,17 @@ import { AgentSection } from "../../shell/src/components/settings/sections/Agent
 import { IdentityPersonalitySection } from "../../shell/src/components/settings/sections/IdentityPersonalitySection.js";
 import * as checkoutActions from "../../shell/src/lib/ai-credit-checkout.js";
 import type { BrowserSpeechClient } from "../../packages/ui/src/speech/browser-client.js";
+import { ensureShellSettingsPages } from "../../shell/src/components/settings/studio-settings-pages";
+import { settingsPages } from "@matrix-os/ui/settings";
+import { HostedChatDefaultsSession } from "../../shell/src/components/settings/sections/chat-defaults-session";
+import type { AccountPoolClient } from "@matrix-os/ui/ai-accounts";
 
 // This suite isolates provider workflows; analytics has its own authenticated-panel coverage.
 vi.mock("../../shell/src/components/settings/sections/ChatUsageSettings", () => ({ WebChatUsageSettings: () => null }));
+vi.mock("@matrix-os/ui/ai-accounts", async () => ({
+  ...await import("../../packages/ui/src/ai-accounts/pool-client"),
+  AccountPoolCard: ({ client }: { client: AccountPoolClient }) => <button onClick={() => void client.remove("fixture")}>Remove test account</button>,
+}));
 
 const providerControllerState = vi.hoisted(() => ({
   snapshot: {} as unknown,
@@ -91,6 +99,32 @@ afterEach(() => {
 });
 
 describe("Canvas settings sections", () => {
+  it("uses the displayed computer for checkout and pool changes despite a conflicting query slot", async () => {
+    window.history.replaceState({}, "", "/?runtime=review");
+    providerControllerState.chat = { gatewayUrl: window.location.origin, authorityKey: "owner-a", isCurrentAuthority: () => true };
+    const checkout = vi.spyOn(checkoutActions, "openWebAiCreditCheckout").mockResolvedValue();
+    let activeSlot = "primary";
+    const fetcher = vi.fn<typeof fetch>(async input => String(input).endsWith("/api/system/info")
+      ? Response.json({ runtime: { handle: "design", runtimeSlot: activeSlot } }) : new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetcher);
+    ensureShellSettingsPages();
+    const Page = await settingsPages.get("agents-providers")!.load();
+    const view = render(<HostedChatDefaultsSession userId="owner" sessionId="session">
+      <Page context={{ open: true }} />
+    </HostedChatDefaultsSession>);
+    await screen.findByText("Remove test account");
+    window.history.replaceState({}, "", "/shared/project/demo");
+    view.rerender(<HostedChatDefaultsSession userId="owner" sessionId="session"><Page context={{ open: true }} /></HostedChatDefaultsSession>);
+    await providerControllerState.addCredit!("matrix", "usd_5", crypto.randomUUID());
+    expect(checkout).toHaveBeenCalledWith(expect.objectContaining({ runtimeSlot: "primary" }));
+    fireEvent.click(screen.getByText("Remove test account"));
+    await waitFor(() => expect(fetcher).toHaveBeenCalledWith(window.location.origin + "/vm/design/~runtime/primary/api/ai/accounts/pool/fixture",
+      expect.objectContaining({ method: "DELETE" })));
+    activeSlot = "review";
+    await expect(providerControllerState.addCredit!("matrix", "usd_5", crypto.randomUUID())).rejects.toThrow();
+    expect(checkout).toHaveBeenCalledOnce();
+    await screen.findByRole("button", { name: "Retry" });
+  });
   it("uses Chat's mounted computer for the Studio route table and sign-in after shared navigation", async () => {
     const base = window.location.origin + "/vm/design/~runtime/review";
     providerControllerState.chat = { gatewayUrl: base, authorityKey: "owner-a", isCurrentAuthority: () => true };
