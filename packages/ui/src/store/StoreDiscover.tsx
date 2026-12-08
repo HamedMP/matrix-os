@@ -12,6 +12,7 @@ import {
 } from "@matrix-os/contracts/store";
 import { StoreAppRow, StoreAppTile, StoreIntegrationChip, StoreMeta, StoreAppIcon, type StoreActionProps } from "./StoreParts.js";
 import type { StoreInventory } from "./use-store-data.js";
+import { Button } from "../Button.js";
 
 const CATEGORY_ICONS: Record<StoreCategoryId, ReactNode> = {
   work: <BriefcaseBusiness size={26} />,
@@ -56,9 +57,9 @@ function Featured({ listing, inventory, iconUrl, onSelect, onGet, onOpen }: Omit
         ) : null}
         <p className="mxs-hero__actions">
           {listing.installed
-            ? <button type="button" className="mxs-btn mxs-btn--primary" onClick={() => onOpen(listing)}>Open</button>
-            : <button type="button" className="mxs-btn mxs-btn--primary" onClick={() => onGet(listing)}>Get</button>}
-          <button type="button" className="mxs-btn mxs-btn--ghost" onClick={() => onSelect(listing)}>See details</button>
+            ? <Button variant="primary" size="sm" onClick={() => onOpen(listing)}>Open</Button>
+            : <Button variant="primary" size="sm" onClick={() => onGet(listing)}>Get</Button>}
+          <Button variant="ghost" size="sm" onClick={() => onSelect(listing)}>See details</Button>
           <StoreMeta listing={listing} />
         </p>
       </div>
@@ -103,7 +104,7 @@ export function StoreDiscover(props: StoreDiscoverProps) {
       {home.offline ? (
         <div className="mxs-banner" role="status">
           You're offline · Showing the store from {new Date(home.asOf).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. Your installed apps still work. Installing needs a connection.
-          {props.onRetry ? <button type="button" className="mxs-btn mxs-btn--soft" onClick={props.onRetry}>Try again</button> : null}
+          {props.onRetry ? <Button variant="secondary" size="sm" onClick={props.onRetry}>Try again</Button> : null}
         </div>
       ) : home.stale ? <p className="mxs-stale" role="status">Showing the Store from {new Date(home.asOf).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. Some sections may be out of date.</p> : null}
       {home.featured ? <Featured listing={home.featured} {...props} /> : null}

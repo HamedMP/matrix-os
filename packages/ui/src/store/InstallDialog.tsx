@@ -13,6 +13,7 @@ import { StoreAppIcon, StoreIntegrationChip } from "./StoreParts.js";
 import { StoreRequestError, type StoreClient, type StorePort } from "./store-port.js";
 import { OrgApprovalRequest } from "./OrgApprovalRequest.js";
 import { humanizeAction, installSteps, isServiceConnected, isTerminal, joinNames, progressLines, skippedServices, type InstallStep } from "./install-model.js";
+import { Button } from "../Button.js";
 
 const JOB_POLL_MS = 400;
 
@@ -71,9 +72,9 @@ function IntegrationsStep({ plan, inventory, connect, onConnect, onSkip, onConti
                 {failed ? <p className="mxs-install-row__error" role="alert">{service.name} didn't connect. {STORE_CONNECT_FAILURE_COPY[failed]}</p> : null}
               </div>
               {state !== "connected" ? (
-                <button type="button" className="mxs-btn mxs-btn--soft" disabled={connect?.status === "connecting"} aria-busy={connect?.service === service.id && connect.status === "connecting"} onClick={() => onConnect(service.id)}>
+                <Button variant="secondary" size="sm" disabled={connect?.status === "connecting"} aria-busy={connect?.service === service.id && connect.status === "connecting"} onClick={() => onConnect(service.id)}>
                   {connect?.service === service.id && connect.status === "connecting" ? "Waiting for sign-in…" : failed ? "Try again" : `Connect ${service.name}`}
-                </button>
+                </Button>
               ) : null}
             </li>
           );
@@ -82,8 +83,8 @@ function IntegrationsStep({ plan, inventory, connect, onConnect, onSkip, onConti
       {missing.length > 0 ? <p className="mxs-muted">Without {joinNames(missing.map(s => s.name))}, the app runs in limited mode until you connect {missing.length === 1 ? "it" : "them"}.</p> : null}
       <p className="mxs-muted mxs-dialog__foot-note">Uses Matrix integrations. Revoke any time in Settings → Integrations.</p>
       <div className="mxs-dialog__actions">
-        {missing.length > 0 ? <button type="button" className="mxs-btn mxs-btn--ghost" onClick={onSkip}>Install without {joinNames(missing.map(s => s.name))}</button> : null}
-        <button type="button" className="mxs-btn mxs-btn--primary" disabled={missing.length > 0 && connect?.status === "connecting"} onClick={onContinue}>Continue</button>
+        {missing.length > 0 ? <Button variant="ghost" size="sm" onClick={onSkip}>Install without {joinNames(missing.map(s => s.name))}</Button> : null}
+        <Button variant="primary" size="sm" disabled={missing.length > 0 && connect?.status === "connecting"} onClick={onContinue}>Continue</Button>
       </div>
     </section>
   );
@@ -110,7 +111,7 @@ function PermissionsStep({ plan, inventory, onInstall, busy }: { plan: StoreInst
       ))}
       <p className="mxs-muted">Runs on {plan.computer.name}, in the sandboxed app runtime. Its data lives in your Matrix database.</p>
       <div className="mxs-dialog__actions">
-        <button type="button" className="mxs-btn mxs-btn--primary" disabled={busy} onClick={onInstall}>{plan.alreadyInstalled ? "Reinstall" : "Allow and install"}</button>
+        <Button variant="primary" size="sm" disabled={busy} onClick={onInstall}>{plan.alreadyInstalled ? "Reinstall" : "Allow and install"}</Button>
       </div>
     </section>
   );
@@ -144,9 +145,9 @@ function ProgressStep({ plan, job, onHide, onRetry, onOpen }: { plan: StoreInsta
         <p className="mxs-banner" role="note">Limited until you connect {joinNames(limitedNames(plan, job))}.</p>
       ) : null}
       <div className="mxs-dialog__actions">
-        {done ? <button type="button" className="mxs-btn mxs-btn--primary" onClick={onOpen}>Open {plan.name}</button>
-          : failed ? <button type="button" className="mxs-btn mxs-btn--primary" onClick={onRetry}>Try again</button>
-          : <><span className="mxs-muted">You can close this. It keeps installing.</span><button type="button" className="mxs-btn mxs-btn--ghost" onClick={onHide}>Hide</button></>}
+        {done ? <Button variant="primary" size="sm" onClick={onOpen}>Open {plan.name}</Button>
+          : failed ? <Button variant="primary" size="sm" onClick={onRetry}>Try again</Button>
+          : <><span className="mxs-muted">You can close this. It keeps installing.</span><Button variant="ghost" size="sm" onClick={onHide}>Hide</Button></>}
       </div>
     </section>
   );
@@ -163,7 +164,7 @@ function InstallBody({ client, planError, plan, step, steps, job, inventory, con
     return (
       <div className="mxs-error" role="alert">
         <p>{storeErrorCopy(planError)}</p>
-        <button type="button" className="mxs-btn mxs-btn--soft" onClick={onRetryPlan}>Try again</button>
+        <Button variant="secondary" size="sm" onClick={onRetryPlan}>Try again</Button>
       </div>
     );
   }
@@ -266,7 +267,7 @@ export function InstallDialog({ listing, client, port, inventory, refreshInvento
       <header className="mxs-dialog__head">
         <StoreAppIcon src={port.iconUrl(listing.icon)} name={listing.name} size={40} />
         <div><h2 className="mxs-dialog__title">Get {listing.name}</h2>{plan ? <p className="mxs-muted">Installs on {plan.computer.name}</p> : null}</div>
-        <button type="button" className="mxs-btn mxs-btn--ghost mxs-dialog__close" aria-label="Close" onClick={close}>✕</button>
+        <Button variant="ghost" size="sm" className="mxs-dialog__close" aria-label="Close" onClick={close}>✕</Button>
       </header>
       <InstallBody client={client} planError={planError} plan={plan} step={step} steps={steps} job={job} inventory={effectiveInventory} connect={connect} starting={starting}
         onRetryPlan={() => setAttempt(n => n + 1)} onConnect={startConnect} onStep={setStep} onInstall={install} onClose={close}

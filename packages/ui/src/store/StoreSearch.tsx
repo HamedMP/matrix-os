@@ -14,6 +14,7 @@ import { StoreAppIcon, StoreGetButton, StoreMeta, StoreShowMore } from "./StoreP
 import { useMorePages } from "./use-more-pages.js";
 import { useDelayedTrue } from "./use-store-data.js";
 import { orderResults, type SearchState, type StoreSearchFilters } from "./use-store-search.js";
+import { Button } from "../Button.js";
 
 const MATCH_LABEL: Record<StoreMatchField, string> = { name: "name", tagline: "tagline", description: "description", category: "category", integrations: "works with" };
 
@@ -77,13 +78,13 @@ function SearchBody({ q, state, retry, filters, inventory, iconUrl, onBuild, act
   actions: { onSelect(l: StoreListingView): void; onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void };
 }) {
   if (state.status === "loading") return skeleton ? <div className="mxs-skeleton" aria-label="Searching"><div className="mxs-skeleton__row" /><div className="mxs-skeleton__row" /></div> : <div className="mxs-pending" />;
-  if (state.status === "error") return <div className="mxs-error" role="alert"><p>{storeErrorCopy(state.code)}</p><button type="button" className="mxs-btn mxs-btn--soft" onClick={retry}>Try again</button></div>;
+  if (state.status === "error") return <div className="mxs-error" role="alert"><p>{storeErrorCopy(state.code)}</p><Button variant="secondary" size="sm" onClick={retry}>Try again</Button></div>;
   if (state.page.items.length === 0) {
     return (
       <div className="mxs-empty-state" role="status">
         <h2 id="mxs-search-title" className="mxs-page-title">Nothing matches “{q}”</h2>
         <p className="mxs-muted">No app does this yet. Matrix can build one for you.</p>
-        <button type="button" className="mxs-btn mxs-btn--primary" disabled={!prompt} onClick={() => { if (prompt) onBuild(prompt); }}>Build it with Matrix</button>
+        <Button variant="primary" size="sm" disabled={!prompt} onClick={() => { if (prompt) onBuild(prompt); }}>Build it with Matrix</Button>
       </div>
     );
   }
@@ -112,7 +113,7 @@ function SearchResults({ q, page, filters, inventory, iconUrl, onBuild, actions,
       </ul>
       <StoreShowMore more={more} />
       {state.page.match === "any" && prompt ? (
-        <p className="mxs-build-hint">Not quite it? <button type="button" className="mxs-btn mxs-btn--ghost" onClick={() => onBuild(prompt)}>Build it with Matrix</button></p>
+        <p className="mxs-build-hint">Not quite it? <Button variant="ghost" size="sm" onClick={() => onBuild(prompt)}>Build it with Matrix</Button></p>
       ) : null}
     </>
   );

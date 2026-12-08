@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { storeErrorCopy } from "@matrix-os/contracts/store";
 import { StoreRequestError, type StoreClient, type StoreUpdate } from "./store-port.js";
+import { Button } from "../Button.js";
 
 function readable(access: string): string {
   const [service = "", action = ""] = access.split(".");
@@ -42,12 +43,12 @@ export function UpdatesPanel({ client, updates, onUpdated, onRefresh }: { client
             </span>
             {update.edited ? null : confirming?.slug === update.slug ? (
               <span className="mxs-installed__confirm">
-                <button type="button" className="mxs-btn mxs-btn--primary" disabled={busy !== null || refreshing} aria-busy={refreshing || undefined} onClick={() => run(update, true)}>{refreshing ? "Checking the latest version…" : "Allow and update"}</button>
-                <button type="button" className="mxs-btn mxs-btn--ghost" onClick={() => setConfirming(null)}>Not now</button>
+                <Button variant="primary" size="sm" disabled={busy !== null || refreshing} aria-busy={refreshing || undefined} onClick={() => run(update, true)}>{refreshing ? "Checking the latest version…" : "Allow and update"}</Button>
+                <Button variant="ghost" size="sm" onClick={() => setConfirming(null)}>Not now</Button>
               </span>
             ) : (
-              <button type="button" className="mxs-btn mxs-btn--soft" disabled={busy !== null} aria-busy={busy === update.slug}
-                onClick={() => (update.newAccess.length > 0 ? setConfirming({ slug: update.slug, staleList: null }) : run(update, false))}>Update</button>
+              <Button variant="secondary" size="sm" disabled={busy !== null} aria-busy={busy === update.slug}
+                onClick={() => (update.newAccess.length > 0 ? setConfirming({ slug: update.slug, staleList: null }) : run(update, false))}>Update</Button>
             )}
           </li>
         ))}

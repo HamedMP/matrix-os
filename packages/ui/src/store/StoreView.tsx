@@ -21,6 +21,7 @@ import { useMorePages } from "./use-more-pages.js";
 import { useBackgroundInstalls } from "./use-background-installs.js";
 import { createStoreClient, type StoreClient, type StorePort } from "./store-port.js";
 import { useDelayedTrue, useStoreLoad, type Loadable, type StoreInventory } from "./use-store-data.js";
+import { Button } from "../Button.js";
 
 type Route =
   | { kind: "discover" }
@@ -51,7 +52,7 @@ function ErrorState({ code, onRetry }: { code: string; onRetry(): void }) {
   return (
     <div className="mxs-error" role="alert">
       <p>{code === "offline" ? "You're offline. Installing needs a connection." : storeErrorCopy(code)}</p>
-      <button type="button" className="mxs-btn mxs-btn--soft" onClick={onRetry}>Try again</button>
+      <Button variant="secondary" size="sm" onClick={onRetry}>Try again</Button>
     </div>
   );
 }
@@ -102,10 +103,10 @@ function ShareButton({ listing }: { listing: StoreListingView }) {
   const publisher = listing.creator.kind === "matrix" ? "matrix" : listing.creator.handle ?? "apps";
   const url = `https://app.matrix-os.com/store/${encodeURIComponent(publisher)}/${encodeURIComponent(listing.slug)}`;
   return (
-    <button type="button" className="mxs-btn mxs-btn--ghost" aria-label={`Share ${listing.name}`} onClick={async () => {
+    <Button variant="ghost" size="sm" aria-label={`Share ${listing.name}`} onClick={async () => {
       try { await navigator.clipboard.writeText(url); setCopied("copied"); }
       catch (error) { console.warn("[store] copy failed", error instanceof Error ? error.name : "UnknownError"); setCopied("failed"); }
-    }}>{copied === "copied" ? "Link copied" : copied === "failed" ? "Couldn't copy" : "Share"}</button>
+    }}>{copied === "copied" ? "Link copied" : copied === "failed" ? "Couldn't copy" : "Share"}</Button>
   );
 }
 
@@ -266,7 +267,7 @@ export function StoreView({ port, initialView = "discover" }: StoreViewProps) {
       </header>
       <div className="mxs-toolbar">
         {route.kind !== "discover" ? (
-          <button type="button" className="mxs-btn mxs-btn--ghost" onClick={() => setRoute(route.kind === "listing" ? route.from : { kind: "discover" })}>← Back</button>
+          <Button variant="ghost" size="sm" onClick={() => setRoute(route.kind === "listing" ? route.from : { kind: "discover" })}>← Back</Button>
         ) : <span />}
         <form className="mxs-searchbox" role="search" onSubmit={event => { event.preventDefault(); submitSearch(query); }}>
           <input ref={searchRef} type="search" value={query} maxLength={100} placeholder="Search apps" aria-label="Search the Matrix Store"

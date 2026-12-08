@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { StoreCreator, StoreIntegrationState, StoreListingView, StoreWorksWith } from "@matrix-os/contracts/store";
 import { storeCategoryLabel } from "@matrix-os/contracts/store";
 import { formatInstalls } from "./store-format.js";
+import { Button } from "../Button.js";
 
 const CHIP_COPY: Record<StoreIntegrationState, string> = {
   connected: "Connected",
@@ -62,9 +63,9 @@ export interface StoreActionProps {
 /** Get becomes Open once installed (R-BR-4). */
 export function StoreGetButton({ listing, onGet, onOpen }: StoreActionProps) {
   return listing.installed ? (
-    <button type="button" className="mxs-btn mxs-btn--soft" aria-label={`Open ${listing.name}`} onClick={() => onOpen(listing)}>Open</button>
+    <Button variant="secondary" size="sm" aria-label={`Open ${listing.name}`} onClick={() => onOpen(listing)}>Open</Button>
   ) : (
-    <button type="button" className="mxs-btn mxs-btn--soft" aria-label={`Get ${listing.name}`} onClick={() => onGet(listing)}>Get</button>
+    <Button variant="secondary" size="sm" aria-label={`Get ${listing.name}`} onClick={() => onGet(listing)}>Get</Button>
   );
 }
 
@@ -93,7 +94,7 @@ export function StoreShowMore({ more, label = "Show more" }: { more: { hasMore: 
   return (
     <div className="mxs-show-more">
       {more.error ? <span role="alert" className="mxs-inline-error">Couldn't load more. </span> : null}
-      <button type="button" className="mxs-btn mxs-btn--ghost" disabled={more.loading} aria-busy={more.loading || undefined} onClick={more.loadMore}>{more.loading ? "Loading…" : more.error ? "Try again" : label}</button>
+      <Button variant="ghost" size="sm" disabled={more.loading} aria-busy={more.loading || undefined} onClick={more.loadMore}>{more.loading ? "Loading…" : more.error ? "Try again" : label}</Button>
     </div>
   );
 }
