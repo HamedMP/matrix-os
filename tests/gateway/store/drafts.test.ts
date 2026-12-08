@@ -69,12 +69,11 @@ afterEach(async () => {
 });
 
 const submitted: { auth: string | null; body: StoreSubmission }[] = [];
-function build(flags = "all", withPlatform = false, options: { loseReplies?: number; rejectFirst?: number; onAccept?: (versionId: string) => void } = {}) {
+type FakeSubmissionOptions = { loseReplies?: number; rejectFirst?: number; onAccept?: (versionId: string) => void };
+function fakeSubmissionPlatform(options: FakeSubmissionOptions = {}) {
   let lose = options.loseReplies ?? 0;
   const accepted = new Map<string, { listingId: string; versionId: string; version: string; reviewRequired: boolean }>();
-  const app = new Hono();
-  app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
-  const platform = withPlatform ? createStorePlatformClient({
+  const client = createStorePlatformClient({
     url: "http://platform.test", machine: { token: "machine-token", handle: "sam" },
     fetchImpl: async (url, init) => {
       if (String(url).includes("/store/submissions")) {
@@ -90,9 +89,16 @@ function build(flags = "all", withPlatform = false, options: { loseReplies?: num
       }
       return Response.json({ items: [], nextCursor: null, asOf: new Date().toISOString(), stale: false });
     },
-  }) : null;
-  registerStoreRoutes(app, { homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: flags } as NodeJS.ProcessEnv, platform, gallery: { list: async () => [], install: async () => { throw new Error("unused"); } } });
-  return app;
+  });
+  return { client, accepted };
+}
+
+function build(flags = "all", platform: boolean | ReturnType<typeof createStorePlatformClient> = false, options: FakeSubmissionOptions = {}) {
+  const app = new Hono();
+  app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
+  const client = typeof platform === "boolean" ? (platform ? fakeSubmissionPlatform(options).client : null) : platform;
+  const storeRuntime = registerStoreRoutes(app, { homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: flags } as NodeJS.ProcessEnv, platform: client, gallery: { list: async () => [], install: async () => { throw new Error("unused"); } } });
+  return Object.assign(app, { storeRuntime });
 }
 const send = (app: Hono, method: string, path: string, body: unknown) => app.request(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 async function waitScrub(app: Hono, id: string): Promise<StorePublishDraft> {
@@ -384,9 +390,10 @@ describe.skipIf(process.platform !== "linux")("gateway store publish drafts and 
     expect(staging.length).toBeLessThanOrEqual(3);
   });
 
-  it("a submit whose reply was lost recovers the accepted version on retry, without a second version (Greptile #4109)", async () => {
+  it("a submit whose reply was lost recovers the same accepted version after a gateway restart (Greptile #4109)", async () => {
     submitted.length = 0;
-    const app = build("all", true, { loseReplies: 1 });
+    const { client, accepted } = fakeSubmissionPlatform({ loseReplies: 1 });
+    const app = build("all", client);
     const created = StorePublishDraftSchema.parse(await (await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "garden" })).json());
     await send(app, "POST", `/api/store/drafts/${created.id}/scrub`, { type: "start" });
     let draft = await waitScrub(app, created.id);
@@ -396,11 +403,21 @@ describe.skipIf(process.platform !== "linux")("gateway store publish drafts and 
     for (const group of new Set(draft.findings.map(f => f.kind))) await patch({ type: "seen", group });
     const lost = await send(app, "POST", `/api/store/drafts/${draft.id}/submit`, { type: "submit" });
     expect(lost.ok).toBe(false);
-    const retried = StorePublishDraftSchema.parse(await (await send(app, "POST", `/api/store/drafts/${draft.id}/submit`, { type: "submit" })).json());
+    expect(accepted.size).toBe(1);
+    const acceptedVersion = [...accepted.values()][0]!.versionId;
+    await app.storeRuntime.close();
+    const fresh = build("all", client);
+    try {
+      const retry = await send(fresh, "POST", `/api/store/drafts/${draft.id}/submit`, { type: "submit" });
+      expect(retry.status).toBe(200);
+      const retried = StorePublishDraftSchema.parse(await retry.json());
+      expect(retried.step).toBe("submitted");
+      expect(retried.submission?.versionId).toBe(acceptedVersion);
+      expect(accepted.size).toBe(1);
+    } finally { await fresh.storeRuntime.close(); }
     expect(submitted).toHaveLength(2);
     expect(submitted[0]!.body.requestId).toBeDefined();
     expect(submitted[1]!.body.requestId).toBe(submitted[0]!.body.requestId);
-    expect(retried.step).toBe("submitted");
   });
 
   it("checks files by their bytes, so a key in deploy.sh is found (Greptile #4174)", async () => {
