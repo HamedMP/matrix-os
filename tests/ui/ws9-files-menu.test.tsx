@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Hono } from "hono";
+import { registerFileJobRoutes } from "../../packages/gateway/src/file-jobs/routes.js";
 import { registerFileRoutes } from "../../packages/gateway/src/server/file-routes.js";
 import { registerWs9Routes } from "../../packages/gateway/src/server/ws9-routes.js";
 import {
@@ -150,5 +151,63 @@ describe("WS-9 B3 file menu on a real gateway", () => {
     } finally {
       rmSync(otherHome, { recursive: true, force: true });
     }
+  });
+});
+
+describe("WS-9 B3 file jobs in Files", () => {
+  let homePath: string;
+
+  beforeEach(() => {
+    HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.open = true; };
+    HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) { this.open = false; };
+    clearFilesListingCacheForTests();
+    homePath = mkdtempSync(join(tmpdir(), "ws9-jobs-ui-"));
+    for (const name of ["one.png", "two.png"]) writeFileSync(join(homePath, name), name);
+  });
+
+  afterEach(async () => {
+    cleanup();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    rmSync(homePath, { recursive: true, force: true });
+  });
+
+  function jobsComputer(): FilesComputer {
+    const app = new Hono();
+    registerFileRoutes(app, { homePath });
+    registerFileJobRoutes(app, { homePath, enabled: () => true, ownerOf: () => "owner-1" });
+    const provider = createGatewayFilesProvider("http://gateway.test", (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      return app.request(`${url.pathname}${url.search}`, { method: init?.method, headers: init?.headers, body: init?.body });
+    }) as typeof fetch);
+    return { id: "computer:main", name: "Main computer", kind: "cloud", status: "online", provider };
+  }
+
+  it("compresses from the menu, extracts the archive, and renames several files with a preview", async () => {
+    render(<FilesExplorer computers={[jobsComputer()]} />);
+    const row = (name: string) => waitFor(() => {
+      const element = document.querySelector(`[data-file-row='${name}']`);
+      if (!element) throw new Error("not yet");
+      return element;
+    });
+    fireEvent.contextMenu(await row("one.png"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Compress" }));
+    expect(await screen.findByText("Compressed to “one.png.zip”")).toBeTruthy();
+    fireEvent.contextMenu(await row("one.png.zip"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Extract" }));
+    // "one.png" is taken by the file itself, so the archive extracts into "one.png 2".
+    await waitFor(() => expect(existsSync(join(homePath, "one.png 2", "one.png"))).toBe(true));
+
+    // Let the listing settle after the extract (rows are reused by position) before selecting.
+    await row("one.png 2");
+    fireEvent.click(await row("two.png"));
+    fireEvent.click(await row("one.png"), { metaKey: true });
+    fireEvent.contextMenu(await row("one.png"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Rename…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Rename 2 items" });
+    fireEvent.change(within(dialog).getByLabelText("Find"), { target: { value: ".png" } });
+    fireEvent.change(within(dialog).getByLabelText("Replace with"), { target: { value: ".jpg" } });
+    expect(within(dialog).getByText("one.png → one.jpg")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Rename 2" }));
+    await waitFor(() => expect(readdirSync(homePath).filter((name) => name.endsWith(".jpg")).sort()).toEqual(["one.jpg", "two.jpg"]));
   });
 });

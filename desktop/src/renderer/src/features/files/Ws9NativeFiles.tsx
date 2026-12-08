@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { toast } from "sonner";
 import {
   FileVersionsResponseSchema,
@@ -8,11 +8,15 @@ import {
   FilesRecentsResponseSchema,
   FilesTagsResponseSchema,
   FilesVersionRestoreResponseSchema,
+  FilesJobResultSchema,
+  type FilesJobResult,
   type MatrixComputer,
 } from "@matrix-os/contracts";
 import {
   FilesExplorer,
   FilesProviderError,
+  FilesJobError,
+  filesJobErrorForStatus,
   createFilesViewPreferences,
   filesErrorForStatus,
   previewRangeHeader,
@@ -57,6 +61,16 @@ const viewPreferences = createFilesViewPreferences({
   },
 });
 
+async function nativeJob(api: ApiClient, path: string, body: unknown): Promise<FilesJobResult> {
+  try {
+    return FilesJobResultSchema.parse(await api.post<unknown>(path, body, { timeoutMs: 120_000 }));
+  } catch (error: unknown) {
+    if (error instanceof AppError && typeof error.httpStatus === "number") throw new FilesJobError(filesJobErrorForStatus(error.httpStatus));
+    if (error instanceof AppError) throw new FilesJobError("offline");
+    throw error;
+  }
+}
+
 function nativeFilesProvider(api: ApiClient): FilesProvider {
   return {
     async read(path, maxBytes, signal) {
@@ -98,6 +112,11 @@ function nativeFilesProvider(api: ApiClient): FilesProvider {
       } catch (error: unknown) {
         throw asFilesError(error);
       }
+    },
+    jobs: {
+      compress: (paths) => nativeJob(api, "/api/files/jobs/compress", { paths }).then((result) => result.path ?? ""),
+      extract: (path) => nativeJob(api, "/api/files/jobs/extract", { path }).then((result) => result.path ?? ""),
+      batchRename: (folder, renames) => nativeJob(api, "/api/files/jobs/batch-rename", { folder, renames }).then((result) => result.renamed ?? 0),
     },
     mutate: {
       async mkdir(path) { try { await api.post("/api/files/mkdir", { path }); } catch (error: unknown) { throw asFilesError(error); } },
@@ -215,18 +234,20 @@ export function Ws9NativeFiles() {
 
   // "Open in Files" and project-folder requests (chat links, Projects, Desktop menus).
   const navigation = useFilesNavigation((state) => state.request);
-  const [request, setRequest] = useState<{ id: number; location: { computerId: string; path: string } } | null>(null);
+  // The request is read during render; the effect below only clears it from the store.
+  const current = navigation !== null && navigation.runtimeSlot === activeSlot && navigation.authGeneration === authGeneration
+    && isCurrentRuntimeGeneration(navigation.generation) && !navigation.driveScopeId;
+  const request = useMemo(() => {
+    if (!navigation || !current) return null;
+    const path = navigation.project && navigation.directory === false ? navigation.path.split("/").slice(0, -1).join("/") : navigation.path;
+    return { location: { computerId: `computer:${activeSlot}`, path } };
+  }, [activeSlot, current, navigation]);
   useEffect(() => {
     if (!navigation) return;
     useFilesNavigation.getState().consume(navigation);
-    if (navigation.runtimeSlot !== activeSlot || navigation.authGeneration !== authGeneration || !isCurrentRuntimeGeneration(navigation.generation)) return;
     // Organization drives stay in today's Files until the shared explorer lists them.
-    if (navigation.driveScopeId) { toast("Organization drives are not in this Files view yet."); return; }
-    const path = navigation.project && navigation.directory === false
-      ? navigation.path.split("/").slice(0, -1).join("/")
-      : navigation.path;
-    setRequest((current) => ({ id: (current?.id ?? 0) + 1, location: { computerId: `computer:${activeSlot}`, path } }));
-  }, [activeSlot, authGeneration, navigation]);
+    if (navigation.driveScopeId) toast("Organization drives are not in this Files view yet.");
+  }, [navigation]);
 
   const initial = computers.find((computer) => computer.id === `computer:${activeSlot}`);
   return (

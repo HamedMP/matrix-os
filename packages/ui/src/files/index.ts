@@ -18,3 +18,4 @@ export * from "./use-transfer";
 export * from "./ProjectSearchPanel";
 export * from "./right-panel-tabs";
 export * from "./FilesCollections";
+export * from "./BatchRenameDialog";

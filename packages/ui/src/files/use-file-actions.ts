@@ -5,7 +5,7 @@ import type { FileEntry } from "@matrix-os/contracts";
 import type { DesktopMenuItem } from "../desktop/desktop-menu-model";
 import { buildFileMenuItems } from "./file-menu-model";
 import { joinFilePath } from "./file-presentation";
-import { FilesProviderError, type FilesComputer, type FilesTrashReceipt } from "./files-provider";
+import { FilesJobError, FilesProviderError, type FilesComputer, type FilesTrashReceipt } from "./files-provider";
 
 export const FILES_TRASH_UNDO_MS = 5_000;
 export const NEW_FILES_FOLDER_NAME = "untitled folder";
@@ -34,7 +34,22 @@ export interface FileActions {
   dismissTrashUndo: () => void;
   notice: string | null;
   dismissNotice: () => void;
+  /** Names to rename together (several selected files); null when the dialog is closed. */
+  batchRenaming: string[] | null;
+  applyBatchRename: (renames: Array<{ from: string; to: string }>) => Promise<boolean>;
+  closeBatchRename: () => void;
 }
+
+const JOB_MESSAGES: Record<FilesJobError["code"], string> = {
+  conflict: "A file with that name already exists.",
+  too_large: "That's too large to do here (256 MB or 10,000 items at most).",
+  unsafe_archive: "This archive isn't safe to extract: it points outside its folder or links elsewhere.",
+  busy: "Another job is still running. Try again in a moment.",
+  not_found: "It isn't there anymore.",
+  no_access: "You don't have access to change this.",
+  offline: "This computer is offline.",
+  unavailable: "That didn't work. Try again.",
+};
 
 function errorMessage(error: unknown, fallback: string): string {
   if (error instanceof FilesProviderError && error.code === "no_access") return "You don't have access to change this.";
@@ -76,6 +91,14 @@ export function useFileActions({ computer, folder, existingNames = [], host, ref
   const [trashUndo, setTrashUndo] = useState<{ message: string; receipts: FilesTrashReceipt[]; id: number; restore: (receipt: FilesTrashReceipt) => Promise<unknown> } | null>(null);
   const here = useCallback((current: { computerId: string; folder: string } | null) => current !== null && current.computerId === computer.id && current.folder === folder, [computer.id, folder]);
   const [notice, setNotice] = useState<string | null>(null);
+  const [batchRenaming, setBatchRenaming] = useState<{ names: string[]; computerId: string; folder: string } | null>(null);
+  const jobs = computer.provider?.jobs;
+  const runJob = useCallback(<T,>(work: Promise<T>, done: (value: T) => string) => {
+    void work.then((value) => { setNotice(done(value)); refresh(); }, (error: unknown) => {
+      console.warn("[files] Job failed:", error instanceof Error ? error.name : "UnknownError");
+      setNotice(error instanceof FilesJobError ? JOB_MESSAGES[error.code] : JOB_MESSAGES.unavailable);
+    });
+  }, [refresh]);
 
   useEffect(() => {
     if (!trashUndo) return;
@@ -186,6 +209,9 @@ export function useFileActions({ computer, folder, existingNames = [], host, ref
       ...(host.onAskAgent ? { askAgent: () => host.onAskAgent?.(computer, paths) } : {}),
       ...(host.transferItems ? host.transferItems(selected, paths) : {}),
       ...(host.tagItems ? { tags: host.tagItems(selected, paths) } : {}),
+      ...(jobs ? { compress: () => runJob(jobs.compress(paths), (archive) => `Compressed to “${archive.split("/").at(-1)}”`) } : {}),
+      ...(jobs && single?.type === "file" && /\.zip$/i.test(single.name) ? { extract: () => runJob(jobs.extract(paths[0]!), (target) => `Extracted to “${target.split("/").at(-1)}”`) } : {}),
+      ...(jobs && selected.length > 1 ? { batchRename: () => setBatchRenaming({ names: selected.map((entry) => entry.name), computerId: computer.id, folder }) } : {}),
       ...(mutate && single ? { duplicate: () => void mutate.duplicate(paths[0]!).then(refresh, (error: unknown) => fail(error, "Couldn't duplicate it.")) } : {}),
       ...(mutate && single ? { rename: () => setRenaming({ name: single.name, isNew: false, computerId: computer.id, folder }) } : {}),
       ...(single?.type === "file" && computer.provider?.versions ? { versionHistory: () => showVersions(single.name) } : {}),
@@ -197,7 +223,21 @@ export function useFileActions({ computer, folder, existingNames = [], host, ref
       },
       ...(mutate ? { trash: () => trash(selected) } : {}),
     });
-  }, [computer, fail, folder, host, mutate, open, refresh, showVersions, trash]);
+  }, [computer, fail, folder, host, jobs, mutate, open, refresh, runJob, showVersions, trash]);
+
+  const applyBatchRename = useCallback(async (renames: Array<{ from: string; to: string }>): Promise<boolean> => {
+    const current = batchRenaming;
+    if (!current || !jobs || !here(current)) return false;
+    try {
+      const renamed = await jobs.batchRename(current.folder, renames);
+      setNotice(renamed === 1 ? "Renamed 1 item" : `Renamed ${renamed} items`);
+      refresh();
+      return true;
+    } catch (error: unknown) {
+      console.warn("[files] Batch rename failed:", error instanceof Error ? error.name : "UnknownError");
+      return false;
+    }
+  }, [batchRenaming, here, jobs, refresh]);
 
   const backgroundItems: DesktopMenuItem[] = mutate
     ? [{ kind: "action", id: "new-folder", label: "New folder", shortcut: "⌘⇧N", onSelect: newFolder }]
@@ -215,5 +255,8 @@ export function useFileActions({ computer, folder, existingNames = [], host, ref
     dismissTrashUndo: () => setTrashUndo(null),
     notice,
     dismissNotice: () => setNotice(null),
+    batchRenaming: batchRenaming && here(batchRenaming) ? batchRenaming.names : null,
+    applyBatchRename,
+    closeBatchRename: () => setBatchRenaming(null),
   };
 }

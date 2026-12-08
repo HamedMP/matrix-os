@@ -58,13 +58,15 @@ export function Ws9FilesExplorer({ gatewayUrl, identity, mobile, windowId, activ
   const foreground = active ?? (focusedWindowId === windowId);
   const pendingView = useFileBrowser((state) => state.pendingView);
   const pendingFolder = useFileBrowser((state) => state.pendingFolder);
-  const [request, setRequest] = useState<{ id: number; location: { computerId: string; path: string } } | null>(null);
+  // The request is read during render; the effect below only clears it from the store.
+  const wanted = foreground && pendingView === "files" && (!pendingFolder || pendingFolder.identity === identity);
+  const request = useMemo(
+    () => wanted ? { location: { computerId: MAIN_COMPUTER_ID, path: pendingFolder?.path ?? "" } } : null,
+    [pendingFolder, wanted],
+  );
   useEffect(() => {
-    if (!foreground || pendingView !== "files") return;
-    if (pendingFolder && pendingFolder.identity !== identity) return;
-    if (!useFileBrowser.getState().consumeViewRequest("files", pendingFolder)) return;
-    setRequest((current) => ({ id: (current?.id ?? 0) + 1, location: { computerId: MAIN_COMPUTER_ID, path: pendingFolder?.path ?? "" } }));
-  }, [foreground, identity, pendingFolder, pendingView]);
+    if (wanted) useFileBrowser.getState().consumeViewRequest("files", pendingFolder);
+  }, [pendingFolder, wanted]);
   const [notice, setNotice] = useState<string | null>(null);
 
   const openInPreview = useCallback((path: string) => {
