@@ -1,6 +1,6 @@
 import { sql, type Kysely } from "kysely";
 import {
-  BRAIN_ONBOARDING_STAGES, BrainNotedChipSchema, BrainOnboardingTurnSchema,
+  BRAIN_ONBOARDING_COMPLETE_FROM, BRAIN_ONBOARDING_MOVES_INTO, BRAIN_ONBOARDING_STAGES, BrainNotedChipSchema, BrainOnboardingTurnSchema,
   type BrainNotedChip, type BrainOnboardingStage, type BrainOnboardingState,
 } from "@matrix-os/contracts/brain";
 import { z } from "zod/v4";
@@ -100,14 +100,15 @@ export class BrainOnboardingService {
   }
 
   /**
-   * `db` lets a caller include the write in its own transaction; `fromStage` makes the write apply
-   * only while the session is at that stage (checked in the UPDATE, like the revision and expiry).
+   * `db` lets a caller include the write in its own transaction; `fromStages` makes the write apply
+   * only while the session is at one of those stages (checked in the UPDATE, like the revision and expiry).
    */
   private async write(
     ownerId: string, sessionId: string, baseRevision: number,
     patch: { stage?: BrainOnboardingStage; noted?: BrainNotedChip[]; transcript?: unknown[]; status?: "completed"; notedBy?: BrainNotedBy },
-    db: Kysely<BrainDatabase> = this.db, fromStage?: BrainOnboardingStage,
+    db: Kysely<BrainDatabase> = this.db, fromStages?: readonly BrainOnboardingStage[],
   ): Promise<BrainOnboardingState> {
+    if (fromStages && fromStages.length === 0) throw new BrainOnboardingConflict(await this.get(ownerId));
     let update = db.updateTable("brain_onboarding_sessions")
       .set({
         ...(patch.stage ? { stage: patch.stage } : {}),
@@ -120,7 +121,7 @@ export class BrainOnboardingService {
       // Expiry is enforced in the write itself, so a tab left open past the limit cannot save or finish.
       .where("owner_id", "=", ownerId).where("id", "=", sessionId).where("status", "=", "active").where("revision", "=", baseRevision)
       .where("expires_at", ">", this.now());
-    if (fromStage) update = update.where("stage", "=", fromStage);
+    if (fromStages) update = update.where("stage", "in", fromStages);
     const row = await update.returningAll().executeTakeFirst();
     if (!row) {
       // Inside a caller's transaction the current session is read on that connection (read only).
@@ -137,7 +138,7 @@ export class BrainOnboardingService {
    * lets the caller commit this move together with the confirmations it stands for.
    */
   async confirmLearned(ownerId: string, sessionId: string, baseRevision: number, db: Kysely<BrainDatabase> = this.db): Promise<BrainOnboardingState> {
-    return this.write(ownerId, sessionId, baseRevision, { stage: "suggestions" }, db, "learned");
+    return this.write(ownerId, sessionId, baseRevision, { stage: "suggestions" }, db, ["learned"]);
   }
 
   private async active(ownerId: string): Promise<BrainOnboardingState> {
@@ -173,13 +174,18 @@ export class BrainOnboardingService {
     return this.write(ownerId, sessionId, baseRevision, { noted });
   }
 
-  /** Moves to a stage. Done is final and goes through `complete`. */
+  /**
+   * Moves to a stage, only from a stage the flow allows (checked in the UPDATE with the revision):
+   * a jump changes nothing and answers 409 with the current session. Done is final and goes through
+   * `complete`; leaving C5 for suggestions goes through `confirmLearned`.
+   */
   async advance(ownerId: string, sessionId: string, baseRevision: number, stage: BrainOnboardingStage): Promise<BrainOnboardingState> {
     if (stage === "done" || !BRAIN_ONBOARDING_STAGES.includes(stage)) throw new BrainError("invalid");
-    return this.write(ownerId, sessionId, baseRevision, { stage });
+    return this.write(ownerId, sessionId, baseRevision, { stage }, this.db, BRAIN_ONBOARDING_MOVES_INTO[stage]);
   }
 
+  /** Finishes the session, only after C5 was confirmed (from suggestions or hatch). */
   async complete(ownerId: string, sessionId: string, baseRevision: number): Promise<BrainOnboardingState> {
-    return this.write(ownerId, sessionId, baseRevision, { stage: "done", status: "completed" });
+    return this.write(ownerId, sessionId, baseRevision, { stage: "done", status: "completed" }, this.db, BRAIN_ONBOARDING_COMPLETE_FROM);
   }
 }
