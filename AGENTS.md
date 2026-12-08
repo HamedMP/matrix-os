@@ -6,14 +6,6 @@ Matrix OS is **Web 4**: a unified AI operating system (OS + messaging + social +
 
 Read `.specify/memory/constitution.md`: the 10 core principles. **Re-read at the start of every session and after compaction** — the constitution is the source of truth for non-negotiable rules.
 
-Key principles:
-
-1. **Data Belongs to Its Owner**: files hold identity/config/export state; user/org app data lives in owner-controlled Postgres
-2. **AI Is the Kernel**: Agent SDK V1 `query()` with `resume`, model-agnostic routing over time
-3. **Headless Core, Multi-Shell**: core works without UI, shell is one renderer
-4. **Defense in Depth (NON-NEGOTIABLE)**: auth matrix, input validation, resource limits, timeouts
-5. **TDD (NON-NEGOTIABLE)**: tests first, 99-100% coverage target
-
 ## Linear Ticket Check (all project chats and models)
 
 Applies to every LLM model, agent harness, and project chat, including new or resumed chats, new tasks in an existing chat, and sessions after compaction.
@@ -50,27 +42,17 @@ is a symlink to it, so the rules have one source of truth.
 - **Visual evidence**: follow the Live visual evidence gate under Code Review
   Pipeline for every affected surface.
 
-## Tech Stack
+## Package Manager
 
-- **Runtime**: Node.js 24+, TypeScript 5.5+ strict, ES modules
-- **AI**: Claude Agent SDK V1 `query()` + `resume`, Opus 5
-- **Frontend**: Next.js 16 (`proxy.ts` replaces middleware, Turbopack, React Compiler, `cacheComponents`), React 19
-- **Backend**: Hono (HTTP/WS gateway + channel adapters)
-- **Database**: PostgreSQL via Kysely for platform, kernel durable state, social, app, and user data.
-- **Validation**: Zod 4 (`zod/v4` import)
-- **Testing**: Vitest, `@vitest/coverage-v8`
 - **Package Manager**: pnpm (install), bun (run scripts) -- NEVER npm for installs or scripts; release automation may invoke the npm CLI only for npm OIDC trusted publication
 - **npm in install tests**: the CLI install checks (`.github/workflows/cli-install-smoke.yml`, `packages/sync-client/scripts/validate-package-runners.mjs`) run `npm install`/`npm exec` on the packed `@finnaai/matrix` tarball inside throwaway prefixes and projects, because they verify what npm users receive. That is the only other allowed npm use; never use npm to install or run this repository's own dependencies.
 
 ## SDK Decisions (Spike-Verified)
 
 - V1 `query()` with `resume`: V2 silently drops mcpServers, agents, systemPrompt
-- `createSdkMcpServer()` + `tool()` for in-process MCP tools (Zod 4 schemas)
 - `allowedTools` is auto-approve, NOT filter: use `tools`/`disallowedTools` to restrict
 - `bypassPermissions` propagates to ALL subagents: use PreToolUse hooks for access control
-- Agent SDK bundles its own claude runtime -- no separate install needed
 - `bypassPermissions` refuses root -- Docker must run as non-root user
-- Prompt caching: `cache_control: {type: "ephemeral"}` on system prompt + tools (90% savings)
 - Integration tests use haiku (<$0.10 per run)
 
 ## Development Rules
@@ -78,27 +60,25 @@ is a symlink to it, so the rules have one source of truth.
 - **Reuse the component library first**: inspect existing components before changing UI. Use the project's shadcn controls and shared `packages/ui` components; extract a shared implementation when web and Electron both need it. Avoid native controls styled to imitate library components or parallel custom versions of existing controls.
 - **TDD**: failing tests FIRST, then implement (Red -> Green -> Refactor)
 - **Test effectiveness**: follow `docs/dev/testing-effectiveness.md`. Name the user outcome and fault a test detects; exercise production code, preserve real producer/consumer boundaries, and show regression red/green evidence. Do not test local replicas, freeze invented policy, or add duplicate suites for coverage. Delete only with recorded no-protection or equivalent-retained-coverage proof. Required lanes must execute assertions, not silently skip.
-- **Conventional Commits and PR Titles**: commits and PR titles use semantic Conventional Commit style such as `feat(canvas): add workspace canvas`; never prefix PR titles with agent/tool tags like `[codex]`.
+- **Conventional Commits**: commits use Conventional Commit style; `.github/workflows/pr-title.yml` checks PR titles.
 - **Specs go in `specs/`**: NEVER `docs/plans/`. Format: `specs/{NNN}-{feature-name}/`
 - **Kysely/Postgres only**: never add alternative embedded databases or ORMs for new persistence
 - **Runtime switches use PostHog feature flags**: a new feature that can be turned on/off or rolled out uses a PostHog flag through the shared helpers (server: `resolveRuntimeSwitch` in `packages/platform/src/feature-flags/server-flags.ts`; client: `useFeatureFlag` in `packages/ui/src/feature-flags.ts`). Env vars and Secret Manager hold only secrets, infrastructure config, capacity numbers, and installed-capability gates; the effective state is env capability AND flag. Fail closed on cold start, never put secrets, limits, or PII in flags or flag calls, and migrate existing env toggles over time using the inventory in `docs/dev/feature-flags.md`.
 - **Landing-adjacent UI uses `@matrix-os/brand`**: auth, onboarding, billing, provisioning, and related shell surfaces should consume tokens/primitives from `packages/brand/` instead of ad-hoc hex values or forked brand helpers. The public site lives in the private `FinnaAI/matrix-os-site` repository.
-- **Kernel prompt**: keep under 7K tokens
-- **Spike before spec**: test undocumented SDK behavior with throwaway code first
-- **Large files are refactor debt**: aim for <500 LOC for composition entrypoints, containers, hooks, helpers, and focused tests. Treat 500-1000 LOC as a review smell that needs one clear responsibility; do not add behavior to 1000+ LOC files without an extraction plan, and split 2000+ LOC files before adding behavior. See `docs/dev/large-file-refactoring.md`.
+- **Large files are refactor debt**: follow `docs/dev/large-file-refactoring.md`; `check:patterns` fails files grown past 2000 lines.
 - After major features: run `/update-docs` to sync all documentation
 
 ## Mandatory Code Patterns
 
-These patterns were identified as recurring defects across 4+ PRs (~317 unresolved review comments). Violations are the #1 source of bugs. Full analysis: `docs/dev/pr-review-analysis.md`
+Recurring review defects; analysis in `docs/dev/pr-review-analysis.md`.
 
 **Rule → enforcer** (`bun run check:patterns`; CI Pattern Scan runs it on every PR). When a reviewer repeats a rule that nothing enforces, add the enforcer and a row here in the same change.
 
 | Rule | Enforced by `scripts/review/check-patterns.sh` |
 | --- | --- |
-| No bare/empty catch, no unread catch binding | §1 whole files in `packages/`, `shell/` `.ts`; §9 `swallowed-error`, added lines in all JS/TS |
-| `fetch()` has `signal: AbortSignal.timeout(ms)` | §2 (`packages/`, `shell/` `.ts`) |
-| No sync file I/O in request handlers | §5 |
+| No bare/empty catch, no unread catch binding; DB/timeout errors are not "not found" | §1 whole files in `packages/`, `shell/` `.ts`; §9 `swallowed-error`, added lines in all JS/TS |
+| `fetch()` has `signal: AbortSignal.timeout(ms)` (10s APIs, 30s downloads) | §2 (`packages/`, `shell/` `.ts`) |
+| No sync file I/O in request handlers (use `fs/promises`) | §5 |
 | Request-principal helpers, not `getUserIdFromContext` | §8 |
 | PR ≤ 50 files and ≤ 3000 additions (lockfile excluded) | §9 `pr-size` (CI `PR Size` job on every PR, docs-only included; default local run) |
 | Do not grow source files past 2000 lines | §9 `large-file` fails; 1000-2000 lines and test suites warn |
@@ -116,7 +96,6 @@ Exceptions go on or above the line (file-level for `large-file`): `// pattern-al
 
 ### External Calls
 
-- **Every `fetch()` to an external service MUST have `signal: AbortSignal.timeout(ms)`**. Default: 10s for APIs, 30s for file downloads. No external call may hang indefinitely.
 - **Server-side fetches of user-controlled URLs must block SSRF**. Parse the URL, resolve DNS, and reject loopback, link-local, private, multicast, documentation, and internal ranges before calling `fetch()`.
 - **Server-side fetches of user-controlled URLs must reject redirects** unless each redirected URL is revalidated. Use `redirect: "error"` for preview/health checks to avoid redirect-based SSRF.
 - **DNS preflight is not DNS pinning**. If user-controlled server-side fetch remains hostname-based after validation, document the residual DNS-rebinding risk or use a dispatcher/agent that pins the resolved address.
@@ -140,12 +119,9 @@ Exceptions go on or above the line (file-level for `large-file`): `// pattern-al
 - **Temp cleanup must be symlink-safe and recurring**. Use `lstat()` when sweeping attacker-named files, skip symlinks, schedule periodic cleanup, and clear timers on shutdown.
 - **Long-lived Postgres/Kysely resources must be destroyed on gateway shutdown**. If a repository wraps a pool or Kysely instance, add it to the close path.
 - **Only owners close shared DB pools/connections**. Transaction-scoped or dependency-injected repository wrappers must not call `pool.end()`/`destroy()` for resources they did not create.
-- **`appendFileSync`/`writeFileSync` are banned in request handlers**. Use async `fs/promises` to avoid blocking the event loop.
 
 ### Error Handling
 
-- **No bare `catch { return null }`**. Every catch must check error type -- DB connection failures and timeouts are not "not found."
-- **No `catch { }` (empty catch) or `.catch(() => {})`**. At minimum, log the error.
 - **Async store workflows must catch create/open/load failures at the orchestration boundary**. If a multi-step UI action creates data then opens/reloads it, set an error on any failed step and refresh summaries/cache when safe.
 - **Misconfiguration is not not-found**. Missing server dependencies such as `homePath`, registries, provider config, or database handles should return a generic 5xx/503-style error, not a 404 that looks like user data is missing.
 - **Do not throw raw `Response` objects from service/route helpers**. Use typed errors and one mapper so auth, validation, and server misconfiguration cannot masquerade as missing resources.
@@ -179,68 +155,14 @@ Exceptions go on or above the line (file-level for `large-file`): `// pattern-al
 - **Never use `globalThis` for cross-package communication**. Use dependency injection or typed IPC messages.
 - **Read paths for persisted UI references must reconcile stale live-resource refs**. Terminal sessions, review loops, and similar runtime refs should be marked recoverable on main read paths instead of only during explicit recovery jobs.
 
-## Setup
+## Local Development
 
-```bash
-git clone https://github.com/hamedmp/matrix-os.git && cd matrix-os
-flox activate        # provisions Node 24, pnpm 10, bun, git + runs pnpm install
-bun run dev          # local source dev only; production runs on per-user VPS host services
-```
-
-Without Flox: install Node 24+, pnpm 10, bun manually, then `pnpm install`. Full guide: `docs/dev/onboarding.md`
-
-## Project Structure
-
-| Directory | What it is |
-|-----------|------------|
-| `packages/kernel/` | AI kernel -- Agent SDK, agents, hooks, SOUL, skills |
-| `packages/gateway/` | Hono HTTP/WS gateway, channel adapters, cron |
-| `packages/platform/` | Multi-tenant orchestrator (Clerk auth, per-user VPS provisioning and routing) |
-| `packages/proxy/` | Shared API proxy, usage tracking |
-| `packages/brand/` | Shared brand tokens/primitives consumed by shell auth/onboarding/billing UI |
-| `packages/ui/` | Shared UI components |
-| `shell/` | Next.js 16 desktop shell frontend |
-| `apps/mobile/` | Expo/React Native mobile shell |
-| `home/` | File system template (copied to `~/matrixos/` on first boot) |
-| `specs/` | Architecture and feature specs |
-| `tests/` | Vitest test suites |
-
-## Running
-
-```bash
-bun run test              # unit tests
-bun run test:watch        # Vitest watch mode
-bun run test:integration  # integration tests (needs ANTHROPIC_API_KEY, uses haiku)
-bun run test:coverage     # coverage report
-bun run test:e2e          # end-to-end tests
-bun run build:shell:production  # canonical production shell build (release-parity auth/shell build)
-bun run build:desktop     # Electron desktop production build
-
-bun run dev               # local dev: gateway + proxy + shell
-bun run dev:gateway       # gateway only
-bun run dev:shell         # shell only
-bun run dev:mobile-shell  # browser shell forced into the mobile launcher/runtime
-bun run dev:proxy         # proxy only
-bun run dev:platform      # platform only
-bun run dev:kernel        # kernel package only
-bun run dev:desktop       # Electron desktop shell
-
-bun run docker            # Legacy/local Docker dev only; not production customer runtime
-bun run docker:full       # + proxy and platform
-bun run docker:all        # + observability stack
-bun run docker:multi      # + alice & bob multi-user
-bun run docker:stop       # stop containers, preserve volumes
-bun run docker:restart    # restart dev container
-bun run docker:logs       # tail dev container logs
-bun run docker:shell      # shell into container as matrixos user
-bun run docker:build      # full rebuild (no cache)
-```
+Setup: `docs/dev/onboarding.md`. Scripts: `bun run` lists them (`package.json`).
 
 **IMPORTANT**: Production Matrix OS is VPS-native: one VPS per user with host systemd services. Do not use Docker Compose, image rebuilds, or rolling container restarts as the customer runtime deployment path.
 **IMPORTANT**: Always run `pnpm install` from the repo root after adding/removing dependencies to update `pnpm-lock.yaml`. Vercel deployments fail on stale lockfiles.
-**Native mobile shell**: Expo Go is not a supported runtime. Use the Expo dev client: rebuild/install with `pnpm --filter matrix-os-mobile exec expo run:ios --device <device-udid-or-name>` after native/plugin changes, then run Metro with `pnpm --filter matrix-os-mobile exec expo start --dev-client --host lan --clear`. Full prerequisites, Clerk redirect setup, and terminal validation live in `docs/dev/mobile-shell.md`.
+**Native mobile shell**: Expo Go is not supported; use the Expo dev client per `docs/dev/mobile-shell.md`.
 **`pnpm.packageExtensions` belongs in the root `package.json`, never `pnpm-workspace.yaml`**: with `enableGlobalVirtualStore` the workspace file's `packageExtensions:` block is silently ignored, so entries there never reach the installed tree. Packages link from outside the repo and cannot resolve dependencies they do not declare, which is why `eas build` (`expo config --json`), the Metro dev server, and the mobile Jest suite each need explicit edges. Read the "Workspace Gotchas" section of `docs/dev/mobile-shell.md` before debugging any of those three as if they were product bugs.
-**Mobile sign-in factors are per account, not per instance**: Clerk offers `password` only for accounts that have one; OAuth-only signups get `email_code` and fail `strategy=password` with `strategy_for_user_invalid`. The App Review demo account must have a password set. See the "Sign-In and Auth" section of `docs/dev/mobile-shell.md` for the curl commands that show the live truth.
 
 ## Release Procedure
 
@@ -311,9 +233,8 @@ Production customer runtime ships as VPS-native host bundles. R2 stores immutabl
 - **Never mutate state in reducers**: `reduceChat` etc. must create new objects via spread, not mutate in-place. Shallow copies share refs; mutating causes streaming text duplication.
 - **Never use `meta.icon` as an iframe/app image URL**: shell icons resolve through `/icons/{slug}.png`, which falls back to shipped `.svg`/`.png` files in `home/system/icons/`; every manifest icon must have a matching shipped asset.
 - **Default apps are Vite apps**: first-party apps under `home/apps/**` should use `runtime: "vite"` with `build.output: "dist"`. Do not add plain static HTML default apps; run `node scripts/build-default-apps.mjs home/apps` before bundling.
-- **Default app manifest icons must be shipped icons**: every `home/apps/**/matrix.json` `icon` value must have a matching `.png` or `.svg` in `home/system/icons/`. Games use the shared `game-center` icon unless a concrete shipped icon exists. Keep `tests/gateway/apps.test.ts` passing so new users and VPS restores start with deterministic icons and do not fall into Gemini icon-generation loops.
+- **Default app manifest icons must be shipped icons**: every `home/apps/**/matrix.json` `icon` value must have a matching `.png` or `.svg` in `home/system/icons/`. Keep `tests/gateway/apps.test.ts` passing so new users and VPS restores start with deterministic icons and do not fall into Gemini icon-generation loops.
 - **Never cache-bust with `?t=Date.now()`**: use ETag-based `?v={etag}` only when file changes
-- **Reset `imgFailed` when `iconUrl` changes**: track prev URL with `useRef`, reset on differ
 - **Cloudflare overrides `Cache-Control`**: use `CDN-Cache-Control` header to control Cloudflare independently
 - **PostHog client traffic must stay first-party**: shell should send analytics through the same-origin `/relay` rewrite, not `/ingest`, `neo.matrix-os.com`, or direct `*.posthog.com` client hosts. Keep legacy `/ingest` rewrites only for already-shipped cached bundles.
 - **Shell replay kill switch is runtime-sensitive**: `POSTHOG_DISABLE_REPLAY=1` plus a `matrix-shell` restart disables shell replay without a rebuild; `NEXT_PUBLIC_POSTHOG_DISABLE_REPLAY` is build-time only. Keep `ph-no-capture` on terminal, chat, and file-browser surfaces, and do not enable shell console-log recording.
@@ -329,14 +250,7 @@ Production customer runtime ships as VPS-native host bundles. R2 stores immutabl
 
 ## UX Guide
 
-Read `specs/ux-guide.md`. Key rules:
-
-1. Surface-explicit: Web Desktop and Electron Desktop are defaults; Web Canvas is first-class and launcher-accessible; Web Mobile follows Native Mobile.
-2. Toggle consistency: click to open, click same spot to close. Light dismiss. Escape.
-3. No layout shift: transient panels overlay, never push content.
-4. Spatial memory: window positions persist across reloads.
-5. Progressive disclosure: clean defaults, details one click away.
-6. Empty states are onboarding: icon + headline + description + CTA.
+Read `specs/ux-guide.md` (canonical UX rules) before shell/frontend UI work.
 
 Every user-visible PR must include this surface matrix. An `N/A` requires an architectural rationale and reviewer approval.
 
@@ -354,7 +268,7 @@ A Web Desktop screenshot is not Electron Desktop evidence, and Web Mobile browse
 
 **Specs for substantial changes**: before implementing a larger PR, a functionality change, or a change to a user journey, create or update `specs/{NNN}-{feature-name}/spec.md`. Keep the goal, affected surfaces, intended behavior/journey, acceptance checks, and risks concise. Link the spec from the Linear ticket and PR body. Suggest that the developer ask affected users or stakeholders to review and approve the spec before implementation; record any requested approval and wait when the developer makes it a gate. Suggestion is required; stakeholder approval is not automatically mandatory for every PR.
 
-Every spec with endpoints/WebSockets/IPC/file I/O must include: security architecture (auth matrix, input validation, error policy), integration wiring (startup sequence, cross-package comms), failure modes (timeouts, concurrent access, crash recovery), resource management (buffer limits, file cleanup). Full checklist: `specs/quality-gates.md`
+Every spec with endpoints/WebSockets/IPC/file I/O must pass `specs/quality-gates.md` (security architecture, integration wiring, failure modes, resource management).
 
 ## Code Review Pipeline
 
@@ -556,54 +470,21 @@ Read these on demand, not every session:
 ### Canonical Matrix skill pack
 
 - `skills/matrix/` is the source of truth for Matrix-hosted coding-agent skills. Do not hand-maintain duplicate Matrix skill copies under `~/.agents/skills`, `~/.claude/skills`, `~/.codex/skills`, or `$HERMES_HOME/skills`.
-- Sync the canonical pack into Matrix, Claude Code, Codex, and Hermes discovery paths with `MATRIX_SKILL_TARGETS=matrix,claude,codex,hermes ./scripts/sync-matrix-agent-skills.sh skills/matrix`.
-- Installers for the shipped pack are `./scripts/install-agent-matrix-skills.sh` and `./scripts/install-hermes-matrix-skills.sh`. `tests/platform/matrix-agent-skills-sync.test.ts` keeps the shipped `skills/matrix/*` directories aligned with those installers.
-- Codex should read Matrix-managed skills from `~/.agents/skills`; `scripts/sync-matrix-agent-skills.sh` cleans stale Matrix-managed entries from the legacy `~/.codex/skills` path so they do not shadow the canonical location.
+- Sync and install with `scripts/sync-matrix-agent-skills.sh`, `scripts/install-agent-matrix-skills.sh` and `scripts/install-hermes-matrix-skills.sh`.
 
 ### Matrix CLI agent bootstrap
 
-- Preferred developer bootstrap commands are:
-
-```bash
-matrix login
-matrix run -it -- claude
-matrix run -it -- codex
-matrix run -it --project main -- gh auth login
-matrix shell list
-matrix shell connect --project main --tab <tab-id-or-unique-name>
-```
-
-- `matrix run -it` creates a tab in the resolved project workspace and attaches over `/ws/terminal/tab`. From a known project it defaults to that project; elsewhere it uses the reserved `main` workspace.
-- `matrix login` may stay open while the browser completes signup, trial checkout, and provisioning; approve the CLI in that same browser tab once the instance is ready. For local dev, `matrix login --profile local` or `matrix login --dev` skips the device flow and writes the local dev stub token.
+- `matrix --help` lists the bootstrap commands (`matrix login`, `matrix run -it -- <agent>`, `matrix shell list|connect`).
 - Keep auth flows separate: use browser/device approval for `matrix login`, then run `gh auth login` inside a Matrix terminal tab for GitHub browser auth. Do not ask users to upload local private SSH keys into Matrix; Matrix-managed SSH keys live on the VPS.
-- `matrix shell list` groups tabs by project. `matrix shell connect --project <project> --tab <tab>` attaches to exactly one tab; closing the local client only detaches it.
 - If `matrix run -it` or `matrix shell new` fails with `zellij_failed`, run `matrix shell list` and connect to an existing tab instead of retrying the same create path.
 
 ### Workflow skills and the matrix-dev plugin
 
 - Each workflow skill has one canonical copy in `.agents/skills/<name>/`, read by Codex directly and by Claude Code through a `.claude/skills/<name>` link. Do not add a second copy under `.claude/commands/`.
 - The `matrix-dev` plugin in `dev/matrix-dev/` ships `worktree-pr-monitor`, `monitor-stack-reviews`, `unblock-tickets`, `daily-update`, `release-notes`, `release-full-stable`, `release-matrix-stable`, `release-platform`, and `wrap-up` to engineers, with auto-update. Its `skills/` folder is generated: after editing a canonical skill run `node scripts/dev/sync-matrix-dev-plugin.mjs` and commit both. Install steps: `docs/dev/agent-plugins.md`.
-- To take one change from a worktree to a merge-ready PR, use the `worktree-pr-monitor` skill; after the merge, `wrap-up`.
-
-### Stack review monitor
-
-- For existing GitHub native stacks, use the `monitor-stack-reviews` skill (`.agents/skills/monitor-stack-reviews/`): `/monitor-stack-reviews <pr-or-range-or-branch>` in Claude Code.
-- That command owns the review gate for stack fixes: the Greptile `5/5` gate from Hard Rules, no unresolved human/Codex review blockers, the PR marked ready for review only after that review state, then CI monitoring.
-- Treat missing `gh stack`/`gh` auth, running outside the intended manual worktree, and stale Greptile reviews that fail that gate as blockers. Do not fall back to ad-hoc branch surgery or manual label churn.
-
-### Unblock tickets
-
-- To clear decisions that are waiting on an author, use the `unblock-tickets` skill in `.agents/skills/unblock-tickets/` (`/unblock-tickets [github-login | ticket-ids | pr-numbers]` in Claude Code).
-- It takes the current user's tickets from the Linear MCP server, reads the live PR, CI, Greptile, and agent-terminal state, asks one multiple-choice question per waiting item, and carries out each answer. An answer authorizes only the action named in the chosen option; every merge and review gate above still applies.
-
-### Daily update
-
-- To write a paste-ready summary of what someone shipped, started, and moved forward on a day, use the `daily-update` skill in `.agents/skills/daily-update/` (`/daily-update [date | yesterday | today] [github-login]` in Claude Code). It is read-only and posts nothing.
-
-### Wrap up
-
-- To close out a chat whose work has shipped, use the `wrap-up` skill in `.agents/skills/wrap-up/` (`/wrap-up [pr-numbers | ticket-ids] [--keep-open]` in Claude Code).
-- It checks that the chat's PRs are merged and their post-merge runs passed, removes its worktrees and branches, marks its Linear tickets Done, reports, and closes the chat's terminal. It never merges or deploys, and it leaves unmerged, uncommitted, or unpushed work untouched.
+- Workflow skills: `worktree-pr-monitor` (worktree to merge-ready PR), `monitor-stack-reviews` (existing native stacks), `unblock-tickets`, `daily-update` and `wrap-up`. Each `SKILL.md` is canonical for its steps.
+- `monitor-stack-reviews` owns the stack review gate: Greptile `5/5` per Hard Rules, no unresolved review blockers, ready for review only after that, then CI. Missing `gh stack`/`gh` auth, the wrong worktree, or a stale review is a blocker; do not fall back to ad-hoc branch surgery or manual label churn.
+- An `unblock-tickets` answer authorizes only the action named in the chosen option; every merge and review gate above still applies. `wrap-up` never merges or deploys and leaves unmerged, uncommitted or unpushed work untouched.
 
 ### Backlog
 
@@ -615,8 +496,4 @@ Five canonical roles using default label names. See `docs/agents/triage-labels.m
 
 ### Domain docs
 
-Single-context: `CONTEXT.md` + `docs/adr/` at repo root. See `docs/agents/domain.md`.
-
-<!-- SPECKIT START -->
-Current feature plan: specs/2691-email-app-invitations/plan.md
-<!-- SPECKIT END -->
+Single-context: `CONTEXT.md` at repo root. See `docs/agents/domain.md`.
