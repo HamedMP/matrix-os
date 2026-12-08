@@ -348,13 +348,81 @@ describe.skipIf(!process.env.MATRIX_TEST_POSTGRES_URL)("team groups and invites 
     }
   });
 
+  describe("access requests: an approval never settles against a share that has stopped (codex #4128 r2 P1-6)", () => {
+    const requester = "user_requester000000000000";
+    /** A request the owner approved while the share was off (`approving`), with the share now on again. */
+    async function approvingOnALiveShare() {
+      await bootstrapPlatformCollaborationDatabase(db as never);
+      const scopeId = randomUUID();
+      await sql`INSERT INTO collaboration_directory (scope_id, runtime_id, owner_id, kind, organization_id, audience, authority_generation, metadata_revision, last_event_id, updated_at, app_id, app_name, app_state)
+        VALUES (${scopeId}, 'vps:owner', ${admin}, 'app', ${org}, NULL, 1, 1, ${randomUUID()}, now(), 'expenses', 'Expenses', 'stopped')`.execute(db);
+      const access = new TeamAppAccess({ db, isCurrentMember: async () => true });
+      const request = await access.createRequest({ actorId: requester, scopeId, level: "use" });
+      const approving = await access.decide({ actorId: admin, requestId: request.requestId, decision: "approve", revision: request.revision });
+      expect(approving.state).toBe("approving");
+      await sql`UPDATE collaboration_directory SET app_state = 'active', audience = 'current_membership' WHERE scope_id = ${scopeId}`.execute(db);
+      return { access, scopeId, requestId: request.requestId };
+    }
+    const stop = (executor: Kysely<TeamOrgDatabase>, scopeId: string) =>
+      sql`UPDATE collaboration_directory SET app_state = 'stopped', audience = NULL WHERE scope_id = ${scopeId}`.execute(executor);
+    const pause = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
+    /** Opens a transaction, runs `work` in it and keeps it open until `release()`. */
+    function holdOpen(work: (trx: Kysely<TeamOrgDatabase>) => Promise<unknown>) {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      let entered!: () => void;
+      const inside = new Promise<void>((resolve) => { entered = resolve; });
+      const done = db.transaction().execute(async (trx) => { await work(trx); entered(); await gate; });
+      return { inside, release, done };
+    }
+    const state = async (requestId: string) => (await db.selectFrom("organization_access_requests").select("state").where("request_id", "=", requestId).executeTakeFirstOrThrow()).state;
+
+    it("a stop that is committing wins: the request stays approving and no approval is audited", async () => {
+      const { access, scopeId, requestId } = await approvingOnALiveShare();
+      const stopping = holdOpen((trx) => stop(trx, scopeId)); // the directory event's transaction, not yet committed
+      await stopping.inside;
+      const settling = access.settleActivations({ scopeId });
+      await Promise.race([settling, pause(400)]);
+      stopping.release();
+      await stopping.done;
+      expect(await settling).toBe(0);
+      expect(await state(requestId)).toBe("approving");
+      expect(await db.selectFrom("organization_audit").select("action").where("subject_ref", "=", scopeId).execute()).toEqual([]);
+    });
+
+    it("a settle that is waiting on the request holds the share: the stop commits only after the approval", async () => {
+      const { access, scopeId, requestId } = await approvingOnALiveShare();
+      // Another writer holds the request row, so the settle has checked the share and waits for the request.
+      const holder = holdOpen((trx) => sql`SELECT 1 FROM organization_access_requests WHERE request_id = ${requestId} FOR UPDATE`.execute(trx));
+      await holder.inside;
+      const order: string[] = [];
+      const settling = access.settleActivations({ scopeId }).then((count) => { order.push("settle"); return count; });
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        const waiting = await sql<{ waiting: number }>`SELECT count(*)::int AS waiting FROM pg_locks w WHERE NOT w.granted AND w.pid IN (
+          SELECT l.pid FROM pg_locks l JOIN pg_class c ON c.oid = l.relation JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = current_schema())`.execute(db);
+        if (waiting.rows[0]!.waiting > 0) break;
+        await pause(20);
+      }
+      const stopped = stop(db, scopeId).then(() => { order.push("stop"); });
+      await Promise.race([stopped, pause(400)]);
+      holder.release();
+      await holder.done;
+      expect(await settling).toBe(1);
+      await stopped;
+      expect(order).toEqual(["settle", "stop"]);
+      expect(await state(requestId)).toBe("approved");
+    });
+  });
+
   it("access requests: two approvals of a live share at one revision record one decision and one audit entry", async () => {
     await bootstrapPlatformCollaborationDatabase(db as never);
     const scopeId = randomUUID();
+    // Asked while the share was off; the share is on again by the time the owner approves.
     await sql`INSERT INTO collaboration_directory (scope_id, runtime_id, owner_id, kind, organization_id, audience, authority_generation, metadata_revision, last_event_id, updated_at, app_id, app_name, app_state)
-      VALUES (${scopeId}, 'vps:owner', ${admin}, 'app', ${org}, 'current_membership', 1, 1, ${randomUUID()}, now(), 'expenses', 'Expenses', 'active')`.execute(db);
+      VALUES (${scopeId}, 'vps:owner', ${admin}, 'app', ${org}, NULL, 1, 1, ${randomUUID()}, now(), 'expenses', 'Expenses', 'stopped')`.execute(db);
     const access = new TeamAppAccess({ db, isCurrentMember: async () => true });
     const request = await access.createRequest({ actorId: "user_requester000000000000", scopeId, level: "use" });
+    await sql`UPDATE collaboration_directory SET app_state = 'active', audience = 'current_membership' WHERE scope_id = ${scopeId}`.execute(db);
     const decisions = await Promise.allSettled(Array.from({ length: 4 }, () =>
       access.decide({ actorId: admin, requestId: request.requestId, decision: "approve", revision: request.revision })));
     expect(decisions.filter((result) => result.status === "fulfilled")).toHaveLength(1);
