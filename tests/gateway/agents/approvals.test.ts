@@ -58,6 +58,8 @@ describe("agent approvals", () => {
     expect(items[0]!.actions.map((action) => action.type)).toEqual(["approve", "deny", "open"]);
     // Another tab can neither raise for this one (unknown caller → 403) nor read or apply it.
     expect((await post("/api/agents/approvals", registration({ caller: { ...CALLER_A, paneId: "9" } }))).status).toBe(403);
+    const shown = await (await app().request(`/api/agents/approvals/${first.approval.id}`)).json();
+    expect(shown.approval).toMatchObject({ actionDigest: DIGEST, sessionGeneration: "gen-1", state: "pending" });
     const peek = await app().request(`/api/agents/approvals/${first.approval.id}/await?sessionName=${CALLER_B.sessionName}&paneId=2&timeoutMs=0`);
     expect(peek.status).toBe(403);
     expect((await post(`/api/agents/approvals/${first.approval.id}/applied`, { caller: CALLER_B, revision: 2 })).status).toBe(403);

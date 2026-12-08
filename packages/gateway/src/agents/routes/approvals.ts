@@ -44,6 +44,16 @@ export function createAgentsApprovalRoutes(context: AgentsRouteContext): Hono {
     }
   });
 
+  // `agents.approvals.get`: what the card shows and binds its decision to (APR-2).
+  app.get("/approvals/:approvalId", async (c) => {
+    try {
+      const services = await context.authorize(c);
+      return c.json({ approval: await services.approvals.get(services.ownerId, approvalId(c)) });
+    } catch (error: unknown) {
+      return agentsErrorResponse(c, error, "approval get");
+    }
+  });
+
   app.get("/approvals/:approvalId/await", async (c) => {
     try {
       const services = await context.authorize(c);
