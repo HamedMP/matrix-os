@@ -16,7 +16,7 @@ export function MemoryRememberedNotices({ client, chatId, refreshKey, onOpenMemo
   client: MemoryClient | null;
   chatId: string | null;
   /** Changes when the transcript changes (message count), so a fresh fact appears after the turn. */
-  refreshKey: number;
+  refreshKey: number | string;
   onOpenMemory?: () => void;
   now?: () => number;
   /** Held by a host that remounts the notices under a moving last message, so dismissals survive the move. */

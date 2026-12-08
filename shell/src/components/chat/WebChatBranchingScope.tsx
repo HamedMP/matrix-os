@@ -14,7 +14,7 @@ import { useWebStudioV2Chat } from "@/components/chat/use-web-studio-v2-chat";
  * changes layout. Without the flags, or without a canonical chat, it provides nothing and actions stay hidden.
  */
 export function WebChatBranchingScope({ chatId, refreshKey = 0, chatTitle, onSendToMain, children }: {
-  chatId: string | null | undefined; refreshKey?: number; chatTitle?: string; onSendToMain?: (text: string) => void; children: ReactNode;
+  chatId: string | null | undefined; refreshKey?: number | string; chatTitle?: string; onSendToMain?: (text: string) => void; children: ReactNode;
 }) {
   const enabled = useWebStudioV2Chat() === true && Boolean(chatId?.startsWith("chat_"));
   const branching = useChatBranching({ client: enabled ? webWs5ChatClient() : null, chatId: enabled ? chatId! : null, transcriptKey: refreshKey });
