@@ -4,6 +4,7 @@ import { invoke, onEvent } from "../../lib/operator";
 import { useConnection } from "../../stores/connection";
 import { useUi } from "../../stores/ui";
 import { readNativeEmbedBounds } from "./embed-bounds";
+import { clipToNativeViewport, registerNativeHost } from "./native-viewport";
 import { parkEmbed, takeParkedEmbed } from "./embed-parking";
 import { nativeBrowserProduct } from "../../../../shared/browser-products";
 import { DesktopAppSiteButton } from "../app-sites/DesktopAppSiteButton";
@@ -75,6 +76,8 @@ export default function EmbedHost({
   const stateRef = useRef<string>("loading");
   const lastRefreshRequestRef = useRef(refreshRequest);
   useLayoutEffect(() => { activeRef.current = active; }, [active]);
+  const intendedActiveRef = useRef(requestedActive);
+  useLayoutEffect(() => { intendedActiveRef.current = requestedActive; }, [requestedActive]);
   const [openedEmbedRevision, setOpenedEmbedRevision] = useState(0);
   const [retryRevision, setRetryRevision] = useState(0);
   const [state, setState] = useState<"loading" | "ready" | "auth-required" | "host-offline" | "access-ended" | "needs-recheck" | "failed">("loading");
@@ -101,15 +104,24 @@ export default function EmbedHost({
     return () => surfaceChromeHost.setChrome(null);
   }, [publishingChrome, surfaceChromeHost]);
 
-  const reportBounds = useCallback((): void => {
+  // D53: an intended-active view gets clipped bounds even while an overlay lease detaches it,
+  // so reattaching never shows it over a reserved Talk footer. Resolves whether main accepted.
+  const reportBounds = useCallback(async (): Promise<boolean> => {
     const id = embedIdRef.current;
     const host = hostRef.current;
-    if (!id || !host || !activeRef.current) return;
-    void invoke("embed:set-bounds", {
+    if (!id || !host || !intendedActiveRef.current) return true;
+    const result = await invoke("embed:set-bounds", {
       embedId: id,
-      bounds: readNativeEmbedBounds(host, visualScale),
+      bounds: clipToNativeViewport(readNativeEmbedBounds(host, visualScale)),
     });
+    return result.ok;
   }, [visualScale]);
+
+  useEffect(() => {
+    if (!requestedActive) return;
+    // Before the view exists, embed:open itself carries the clipped bounds.
+    return registerNativeHost(() => reportBounds());
+  }, [reportBounds, requestedActive]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -130,7 +142,7 @@ export default function EmbedHost({
       pendingStates.set(payload.embedId, payload.state);
     });
 
-    const bounds = readNativeEmbedBounds(host, visualScale);
+    const bounds = clipToNativeViewport(readNativeEmbedBounds(host, visualScale));
 
     const openRequest = kind === "hosted-shell" || kind === "code-editor"
       ? { kind, bounds, active: activeRef.current }
@@ -153,9 +165,10 @@ export default function EmbedHost({
       setOpenedEmbedRevision((revision) => revision + 1);
       setState(pendingStates.get(embedId) ?? initialState);
       pendingStates.delete(embedId);
-      // Apply the current active state (handles a tab switch mid-open).
+      // Bounds first, then the current active state (handles a tab switch mid-open), so a
+      // view is never attached at stale bounds.
+      void reportBounds();
       void invoke("embed:set-active", { embedId, active: activeRef.current });
-      if (activeRef.current) reportBounds();
     };
     if (reused) attach(reused);
     else void invoke("embed:open", openRequest)
@@ -205,8 +218,8 @@ export default function EmbedHost({
     if (!id) return;
     if (active) {
       setSnapshotDataUrl(null);
+      void reportBounds();
       void invoke("embed:set-active", { embedId: id, active: true });
-      reportBounds();
       return;
     }
     void invoke("embed:deactivate", { embedId: id }).then((result) => {
@@ -269,7 +282,12 @@ export default function EmbedHost({
 
   return (
     <div ref={setPortalContainer} data-testid="created-app-surface" className="relative isolate flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div ref={hostRef} className="ph-no-capture relative min-h-0 flex-1" style={{ background: "var(--bg-app)" }}>
+      <div
+        ref={hostRef}
+        data-native-embed-host={active ? "active" : requestedActive ? "detached" : "inactive"}
+        className="ph-no-capture relative min-h-0 flex-1"
+        style={{ background: "var(--bg-app)" }}
+      >
         {snapshotDataUrl ? (
           <img
             data-testid="embed-retained-frame"
