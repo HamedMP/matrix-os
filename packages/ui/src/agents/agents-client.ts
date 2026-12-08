@@ -5,10 +5,10 @@
  * parsed with the contract schemas, so a drifting gateway fails closed here.
  */
 import {
-  SpawnResponseSchema, NodesListResponseSchema, NotesResponseSchema, SpaceNoteSchema, AgentApprovalSchema, AgentsErrorCodeSchema, DecideApprovalResponseSchema, InboxActResponseSchema, InboxCountsSchema, InboxListResponseSchema,
+  SpawnResponseSchema, RaceResponseSchema, RacesListResponseSchema, NodesListResponseSchema, NotesResponseSchema, SpaceNoteSchema, AgentApprovalSchema, AgentsErrorCodeSchema, DecideApprovalResponseSchema, InboxActResponseSchema, InboxCountsSchema, InboxListResponseSchema,
   parseAgentsServerFrame,
   type ActivityInboxItem, type AgentsErrorCode, type AgentsServerFrame, type InboxActRequest, type InboxCounts,
-  type InboxFilter, type InboxListResponse, type AgentApproval, type SpawnRequest, type SpawnResponse, type AgentNode, type SpaceNote, type DecideApprovalRequest, type DecideApprovalResponse,
+  type InboxFilter, type InboxListResponse, type AgentApproval, type SpawnRequest, type SpawnResponse, type AgentNode, type SpaceNote, type CreateRaceRequest, type Race, type DecideApprovalRequest, type DecideApprovalResponse,
 } from "@matrix-os/contracts/agents-orchestration";
 
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -44,6 +44,12 @@ export interface AgentsClient {
     markRead(input: { itemIds?: string[]; upToSeq?: number; device: string }): Promise<{ itemIds: string[] }>;
   };
   spawn(request: SpawnRequest): Promise<SpawnResponse>;
+  races: {
+    create(request: CreateRaceRequest): Promise<Race>;
+    list(): Promise<Race[]>;
+    get(raceId: string): Promise<Race>;
+    cancel(raceId: string, baseRevision: number): Promise<Race>;
+  };
   nodes: {
     list(): Promise<AgentNode[]>;
     send(nodeId: string, text: string): Promise<void>;
@@ -130,6 +136,20 @@ export function createAgentsClient(transport: AgentsTransport): AgentsClient {
       appendNote(nodeId, text) {
         return request(`/api/agents/nodes/${encodeURIComponent(nodeId)}/notes`, { method: "POST", body: JSON.stringify({ text }) },
           (value) => SpaceNoteSchema.parse((value as { note?: unknown }).note));
+      },
+    },
+    races: {
+      async create(body) {
+        return (await request("/api/agents/races", { method: "POST", body: JSON.stringify(body) }, (value) => RaceResponseSchema.parse(value))).race;
+      },
+      list() {
+        return request("/api/agents/races", { method: "GET" }, (value) => RacesListResponseSchema.parse(value).races);
+      },
+      async get(raceId) {
+        return (await request(`/api/agents/races/${encodeURIComponent(raceId)}`, { method: "GET" }, (value) => RaceResponseSchema.parse(value))).race;
+      },
+      async cancel(raceId, baseRevision) {
+        return (await request(`/api/agents/races/${encodeURIComponent(raceId)}/cancel`, { method: "POST", body: JSON.stringify({ baseRevision }) }, (value) => RaceResponseSchema.parse(value))).race;
       },
     },
     spawn(body) {

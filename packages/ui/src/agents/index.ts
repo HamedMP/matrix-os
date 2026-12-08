@@ -17,3 +17,8 @@ export { ChildCardStrip } from "./ChildCardStrip.js";
 export { RunningTab } from "./RunningTab.js";
 export { SharedNotes } from "./SharedNotes.js";
 export { childStrip, finishedChipText, nodeAttention, nodeGroups } from "./nodes-model.js";
+export { RaceView } from "./RaceView.js";
+export { RaceLauncher } from "./RaceLauncher.js";
+export { RacesTab } from "./RacesTab.js";
+export { ComparisonBar } from "./ComparisonBar.js";
+export { formatMetric } from "./race-metrics.js";
