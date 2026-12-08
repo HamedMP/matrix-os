@@ -47,6 +47,19 @@ describe("AppViewer bridged runtime loading", () => {
       expect(result).toContain("crossorigin");
     });
 
+    it("bootstraps the talk key before any app script can inspect the document", () => {
+      const appScript = '<script id="app">/* <head> */</script>';
+      const html = '<!doctype html><!-- <head> -->' + appScript + '<html><head></head><body>App</body></html>';
+      const result = injectBridgeIntoAppHtml(html, "notes", {}, "/apps/notes/", undefined, undefined, {
+        token: "ab".repeat(16),
+        parentOrigin: "https://shell.example",
+      });
+
+      expect(result.indexOf("os:talk-key")).toBeGreaterThan(result.indexOf("Content-Security-Policy"));
+      expect(result.indexOf("os:talk-key")).toBeGreaterThan(-1);
+      expect(result.indexOf("os:talk-key")).toBeLessThan(result.indexOf(appScript));
+    });
+
     it("rejects retired Symphony API bridge routes", () => {
       expect(isAllowedBridgeFetchUrl("symphony", "/api/symphony/state")).toBe(false);
       expect(isAllowedBridgeFetchUrl("apps/symphony", "/api/symphony/service/start")).toBe(false);

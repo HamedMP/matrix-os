@@ -4,6 +4,7 @@ import { useState } from "react";
 import { TalkBar, useActiveTalkController, useTalkHost, useTalkPreferences, useTalkShortcut } from "@matrix-os/ui/voice";
 import { createFetchVoicePreferencesClient } from "@matrix-os/ui/voice-settings";
 import { getGatewayUrl } from "@/lib/gateway";
+import { subscribeToAppFrameTalkKeys } from "@/lib/app-frame-talk-keys";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
 import { capturePostHogEvent } from "@/lib/posthog-client";
 import { createShellVoiceTransport } from "./shell-voice-transport";
@@ -21,7 +22,7 @@ export function ShellTalkLayer({ surface }: { surface: WebSurface | (() => WebSu
   const saved = useTalkPreferences(preferencesClient);
   const controller = useTalkHost({ transport, surface, defaults: saved.defaults, track: capturePostHogEvent });
   // Bound only while the computer offers talk (the active controller), like the mic buttons.
-  useTalkShortcut(useActiveTalkController());
+  useTalkShortcut(useActiveTalkController(), true, subscribeToAppFrameTalkKeys);
   return <TalkBar controller={controller} zIndex={SHELL_Z_INDEX.matrixAgent} captions={saved.preferences.voice.captions}
     interruptBySpeaking={saved.preferences.talk.interruptBySpeaking} onPersonaChange={saved.setPersona} voiceNotice={saved.voiceNotice} />;
 }

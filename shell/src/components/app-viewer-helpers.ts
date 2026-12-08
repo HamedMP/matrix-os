@@ -1,6 +1,7 @@
 import { buildBridgeScript, withCredentialedAssets, type ThemeVars } from "@/lib/os-bridge";
 import { appRuntimeSlugFromIdentity, remoteBrowserSurfaceForPath, type CollaborationParticipant } from "@matrix-os/contracts";
 import { isAppDataChangeForIdentity } from "@matrix-os/contracts/app-data";
+import type { AppFrameTalkKeys } from "@/lib/app-frame-talk-keys";
 
 const LEGACY_NESTED_RUNTIME_APP_SLUGS = new Set([
   "2048",
@@ -77,8 +78,9 @@ export function injectBridgeIntoAppHtml(
   baseHref: string,
   design?: string,
   participant?: CollaborationParticipant | null,
+  talkKeys?: AppFrameTalkKeys,
 ): string {
-  const bridgeScript = buildBridgeScript(appName, themeVars, design, participant)
+  const bridgeScript = buildBridgeScript(appName, themeVars, design, participant, talkKeys)
     + `\n;if(window.MatrixOS&&window.MatrixOS.db){useDb=true;}if(typeof loadData==="function"){loadData();}\n`;
   const escapedBaseHref = baseHref.replace(/"/g, "&quot;");
   const injection = [
@@ -88,6 +90,13 @@ export function injectBridgeIntoAppHtml(
   ].join("");
 
   const rewritten = withCredentialedAssets(html);
+
+  if (talkKeys) {
+    // A matched <head> can be preceded by app scripts or be inside app-controlled text.
+    // Start the document with the trusted bootstrap, in the parser's implied head.
+    const content = rewritten.replace(/^\s*<!doctype html\s*>/i, "");
+    return `<!doctype html>${injection}${content}`;
+  }
 
   if (/<head[^>]*>/i.test(rewritten)) {
     return rewritten.replace(/<head([^>]*)>/i, `<head$1>${injection}`);

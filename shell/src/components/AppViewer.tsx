@@ -16,7 +16,7 @@ import { shellApi } from "@/api/http";
 import { useCollaborationOrganization } from "@/lib/collaboration-organization-state";
 import { useOwnerCollaborationParticipant } from "@/lib/owner-collaboration-participant";
 
-import { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from "react";
 import { useFileWatcher } from "@/hooks/useFileWatcher";
 import { useSocket } from "@/hooks/useSocket";
 import {
@@ -26,6 +26,7 @@ import {
   type BridgeHandler,
   type ThemeVars,
 } from "@/lib/os-bridge";
+import { createAppFrameTalkKeys, listenForAppFrameTalkKeys } from "@/lib/app-frame-talk-keys";
 import { getGatewayUrl } from "@/lib/gateway";
 import { openAppSession } from "@/lib/app-session";
 import { capturePostHogEvent } from "@/lib/posthog-client";
@@ -224,7 +225,7 @@ function SharedAppWebViewer({ target }: { target: CollaborativeAppDirectoryItem 
 // react-doctor-disable-next-line react-doctor/no-giant-component -- Legacy app-viewer orchestration remains one surface, while collaboration policy and transport are extracted into focused modules; this change only wires those bounded adapters.
 function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = false }: AppViewerProps) {
   const [refreshKey, setRefreshKey] = useState(0);
-  const [iframeHtml, setIframeHtml] = useState<string | null>(null);
+  const [loadedDocument, setLoadedDocument] = useState<{ html: string; token: string; slug: string; refreshKey: number } | null>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const { send, subscribe } = useSocket();
   const browserOrigin = useBrowserOrigin();
@@ -232,6 +233,11 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
   // react-doctor-disable-next-line react-doctor/no-event-handler -- pure derived value computed from the `path` prop during render, not a DOM event handler or effect-driven side effect.
   const appName = appIdentityFromPath(path);
   const slug = extractSlug(path);
+  const iframeDocument = loadedDocument?.slug === slug && loadedDocument.refreshKey === refreshKey ? loadedDocument : null;
+  useLayoutEffect(() => {
+    const frame = iframeRef.current;
+    if (frame && iframeDocument) return listenForAppFrameTalkKeys(frame, iframeDocument.token);
+  }, [iframeDocument]);
   const notifyOwnerCollaborationChanged = useCallback(() => {
     try {
       iframeRef.current?.contentWindow?.postMessage({ type: "os:collaboration-change" }, "*");
@@ -467,11 +473,11 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
     };
   }, [slug]);
 
-  // react-doctor-disable-next-line react-doctor/no-cascading-set-state, react-doctor/no-fetch-in-effect -- guarded async app-HTML load: the setIframeHtml calls live in mutually-exclusive branches (clear-on-not-ready vs set-on-success), the fetch carries AbortSignal.timeout, and the cancelled flag in cleanup prevents post-unmount writes. The HTML is bootstrapped imperatively (srcdoc injection), not server-render-able here.
+  // react-doctor-disable-next-line react-doctor/no-cascading-set-state, react-doctor/no-fetch-in-effect -- guarded async app-HTML load: the setLoadedDocument calls live in mutually-exclusive branches (clear-on-not-ready vs set-on-success), the fetch carries AbortSignal.timeout, and the cancelled flag in cleanup prevents post-unmount writes. The HTML is bootstrapped imperatively (srcdoc injection), not server-render-able here.
   useEffect(() => {
     if (!slug || !sessionReady) {
       // react-doctor-disable-next-line react-hooks-js/set-state-in-effect, react-doctor/no-adjust-state-on-prop-change -- clears the previously-loaded srcdoc when slug/session changes so a stale app's HTML is never shown while the new one loads; not derivable in render because the loaded HTML is the async result of the fetch below.
-      setIframeHtml(null);
+      setLoadedDocument(null);
       return;
     }
 
@@ -490,15 +496,21 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
           console.warn("[app-viewer] owner collaboration context unavailable", error instanceof Error ? error.name : "UnknownError");
         }
         if (!cancelled) {
-          setIframeHtml(injectBridgeIntoAppHtml(
-            html, appName, readCurrentTheme(), baseHref, readCurrentDesign(), participant ?? ownerParticipant,
-          ));
+          const talkKeys = createAppFrameTalkKeys();
+          setLoadedDocument({
+            html: injectBridgeIntoAppHtml(
+              html, appName, readCurrentTheme(), baseHref, readCurrentDesign(), participant ?? ownerParticipant, talkKeys,
+            ),
+            token: talkKeys.token,
+            slug,
+            refreshKey,
+          });
         }
       })
       .catch((err: unknown) => {
         if (cancelled) return;
         console.warn("[app-viewer] app html bootstrap failed:", slug, err instanceof Error ? err.message : String(err));
-        setIframeHtml(null);
+        setLoadedDocument(null);
       });
 
     return () => {
@@ -567,7 +579,7 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
         ref={iframeRef}
         key={refreshKey}
         src={iframeSrc}
-        srcDoc={slug && iframeHtml ? iframeHtml : undefined}
+        srcDoc={iframeDocument?.html}
         className="min-h-0 w-full flex-1 border-0"
         sandbox={APP_IFRAME_SANDBOX}
         title={path}

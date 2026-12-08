@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
-import { useActiveTalkController, useTalkHost } from "../../../packages/ui/src/voice/use-talk-host";
+import { useActiveTalkController, useTalkHost, useTalkShortcut } from "../../../packages/ui/src/voice/use-talk-host";
 import type { VoiceTransport } from "../../../packages/ui/src/voice/talk-controller";
 
 afterEach(cleanup);
@@ -29,5 +29,42 @@ describe("useTalkHost", () => {
     await waitFor(() => expect(unavailable.capabilities).toHaveBeenCalled());
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(result.current).toBeNull();
+  });
+});
+
+describe("useTalkShortcut", () => {
+  it("shares the hold across window and app keys and subscribes only when enabled", async () => {
+    type Listener = (phase: "down" | "up", source: object) => void;
+    let receive: Listener | undefined;
+    const subscribe = vi.fn((listener: Listener) => {
+      receive = listener;
+      return () => { receive = undefined; };
+    });
+    const { result, rerender } = renderHook(({ enabled }) => {
+      const controller = useTalkHost({ transport: transport("available"), surface: "web_desktop" });
+      const active = useActiveTalkController();
+      useTalkShortcut(active, enabled, subscribe);
+      return { controller, active };
+    }, { initialProps: { enabled: false } });
+    await waitFor(() => expect(result.current.active).toBe(result.current.controller));
+    const press = vi.spyOn(result.current.controller, "press").mockResolvedValue(undefined);
+    const release = vi.spyOn(result.current.controller, "release").mockImplementation(() => undefined);
+    expect(subscribe).not.toHaveBeenCalled();
+    rerender({ enabled: true });
+    await waitFor(() => expect(subscribe).toHaveBeenCalledOnce());
+
+    const frame = {};
+    receive?.("down", frame);
+    window.dispatchEvent(new KeyboardEvent("keydown", { code: "Space", ctrlKey: true, shiftKey: true }));
+    receive?.("up", {});
+    expect(press).toHaveBeenCalledOnce();
+    expect(release).not.toHaveBeenCalled();
+    receive?.("up", frame);
+    expect(release).toHaveBeenCalledOnce();
+
+    rerender({ enabled: false });
+    expect(receive).toBeUndefined();
+    window.dispatchEvent(new KeyboardEvent("keydown", { code: "Space", ctrlKey: true, shiftKey: true }));
+    expect(press).toHaveBeenCalledOnce();
   });
 });

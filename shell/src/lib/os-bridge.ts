@@ -10,6 +10,7 @@ import {
 } from "@matrix-os/contracts";
 import { APP_FILES_BRIDGE_PATH, MAX_APP_FILE_REQUEST_BYTES } from "@matrix-os/contracts/app-files";
 import { buildFilesBridgeSource } from "./os-bridge-files";
+import { buildAppFrameTalkKeyScript, type AppFrameTalkKeys } from "./app-frame-talk-keys";
 
 export type BridgeMessage =
   | { type: "os:generate"; app: string; payload: { context: string } }
@@ -220,6 +221,7 @@ export function buildBridgeScript(
   themeVars?: ThemeVars,
   design?: string,
   participant?: CollaborationParticipant | null,
+  talkKeys?: AppFrameTalkKeys,
 ): string {
   const inventoryIdentity = appName.replace(/^apps\//, "");
   const useOwnerInventory = isAppGalleryInventoryIdentity(inventoryIdentity);
@@ -235,6 +237,7 @@ export function buildBridgeScript(
 
   return `
 (function() {
+  ${talkKeys ? buildAppFrameTalkKeyScript(talkKeys) : ""}
   var app = ${JSON.stringify(appName)};
   var currentTheme = ${themeJson};
   var currentDesign = ${JSON.stringify(designId)};
