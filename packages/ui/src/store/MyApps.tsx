@@ -13,27 +13,24 @@ function codeOf(error: unknown): string {
   return error instanceof StoreRequestError ? error.code : "unknown";
 }
 
-function limitedBy(app: StoreInstalledApp, inventory: readonly StoreConnection[] | null | undefined): string[] {
-  if (!inventory) return [];
-  const states = deriveStoreIntegrationStates(app.worksWith, inventory);
-  return app.worksWith.filter((service, i) => !service.optional && states[i]?.state !== "connected").map(s => s.name);
-}
-
 function InstalledRow({ app, port, inventory, row, setRow, onUninstall }: {
   app: StoreInstalledApp; port: Pick<StorePort, "iconUrl" | "openApp">; inventory: readonly StoreConnection[] | null | undefined;
   row: RowState; setRow(row: RowState): void; onUninstall(app: StoreInstalledApp): void;
 }) {
-  const limited = limitedBy(app, inventory);
-  const states = deriveStoreIntegrationStates(app.worksWith, inventory ?? null);
+  const readiness = deriveStoreIntegrationStates(app.worksWith, inventory ?? null);
+  const states = app.worksWith.map((service, i) => app.integrationGrants?.some(grant => grant.id === service.id && !grant.granted)
+    ? "not_granted" : readiness[i]?.state ?? "unknown");
+  const limited = app.worksWith.filter((service, i) => !service.optional
+    && (states[i] === "not_granted" || (inventory && states[i] !== "connected"))).map(service => service.name);
   const mine = row?.slug === app.slug ? row : null;
   return (
     <li className="mxs-installed" aria-busy={mine?.kind === "removing"}>
       <StoreAppIcon src={port.iconUrl(app.icon)} name={app.name} size={36} />
       <span className="mxs-installed__name"><strong>{app.name}</strong><span className="mxs-meta">v{app.version} · {app.creator.name}</span></span>
       <span className="mxs-installed__chips">
-        {app.worksWith.map((service, i) => <StoreIntegrationChip key={service.id} service={service} state={states[i]?.state ?? "unknown"} />)}
+        {app.worksWith.map((service, i) => <StoreIntegrationChip key={service.id} service={service} state={states[i] ?? "unknown"} />)}
         {app.quarantined ? <span className="mxs-limited" role="note">Removed from the Matrix Store for safety · Your data is kept</span>
-          : limited.length > 0 ? <span className="mxs-limited" title={`Connect ${limited.join(", ")} to use everything`}>Limited</span> : null}
+          : limited.length > 0 ? <span className="mxs-limited" title={`Requires access to ${limited.join(", ")}`}>Limited</span> : null}
       </span>
       {mine?.kind === "removing" ? <span className="mxs-muted" role="status">Removing…</span>
         : mine?.kind === "confirm" ? (

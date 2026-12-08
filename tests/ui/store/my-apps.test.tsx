@@ -43,6 +43,19 @@ describe("My apps (79.11)", () => {
     expect(screen.getByText("Limited")).toBeTruthy();
   });
 
+  it("shows Limited and access not granted when a connected service has lost its grant", async () => {
+    const { port } = setup();
+    port.installed = async () => ({
+      items: [{ ...folio, integrationGrants: [{ id: "gmail", granted: false }] }],
+      nextCursor: null,
+      computer: { name: "Maya's Matrix" },
+    });
+    render(<MyApps client={createStoreClient(port)} port={port} inventory={[{ service: "gmail", status: "active" }]} onBrowse={() => undefined} onChanged={() => undefined} />);
+    expect(await screen.findByText("Limited")).toBeTruthy();
+    expect(screen.getByLabelText("Gmail, access not granted")).toBeTruthy();
+    expect(screen.queryByLabelText("Gmail, connected")).toBeNull();
+  });
+
   it("keeps the row as Removing… until the server confirms, then offers Undo that restores it", async () => {
     const { client, port, calls, release } = setup();
     render(<MyApps client={client} port={port} inventory={[{ service: "gmail", status: "active" }]} onBrowse={() => undefined} onChanged={() => undefined} />);

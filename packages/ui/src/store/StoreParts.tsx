@@ -4,16 +4,19 @@ import { storeCategoryLabel } from "@matrix-os/contracts/store";
 import { formatInstalls } from "./store-format.js";
 import { Button } from "../Button.js";
 
-const CHIP_COPY: Record<StoreIntegrationState, string> = {
+type ChipState = StoreIntegrationState | "not_granted";
+
+const CHIP_COPY: Record<ChipState, string> = {
   connected: "Connected",
   needs_connecting: "Needs connecting",
   optional: "Optional",
   failed: "Didn't connect",
   unknown: "Status unknown",
+  not_granted: "Access not granted",
 };
 
 /** R-UI-2/R-UI-3: a state is never colour alone; the text label and accessible name carry it. */
-export function StoreIntegrationChip({ service, state }: { service: Pick<StoreWorksWith, "name">; state: StoreIntegrationState }) {
+export function StoreIntegrationChip({ service, state }: { service: Pick<StoreWorksWith, "name">; state: ChipState }) {
   return (
     <span className="mxs-chip" data-state={state} aria-label={`${service.name}, ${CHIP_COPY[state].toLowerCase()}`}>
       <span className="mxs-chip__name">{service.name}</span>

@@ -7,6 +7,7 @@ import { fileDelete, trashList, trashRestore } from "../trash.js";
 import { FIRST_PARTY_PUBLISHED_AT } from "./catalog-service.js";
 import { listCommunityInstalls } from "./community-installs.js";
 import { quarantinedListings } from "./kill-list.js";
+import { appCapabilityActionAllowed, readAppCapabilityAccess } from "../app-capabilities/policy.js";
 import { isGalleryInstall } from "./gallery-provenance.js";
 
 export { isGalleryInstall } from "./gallery-provenance.js";
@@ -50,13 +51,24 @@ export function createStoreInstalled(options: {
     const verified: typeof apps = [];
     for (const app of apps) if (app.installed && await isGalleryInstall(options.homePath, app.id, app.launchPath)) verified.push(app);
     const killed = await quarantinedListings(options.homePath);
-    return [...community, ...verified.map(app => {
+    const installed: StoreInstalledApp[] = [...community, ...verified.map(app => {
       const listing = firstPartyListingFromGalleryApp(app, FIRST_PARTY_PUBLISHED_AT);
       return {
         slug: app.id, listingId: listing.id, name: app.installedName ?? app.name, version: listing.version, creator: listing.creator,
         icon: listing.icon, worksWith: listing.worksWith, launchPath: app.launchPath!, firstParty: true,
       };
-    })].map(app => (killed.has(app.listingId) ? { ...app, quarantined: true } : app));
+    })];
+    for (const app of installed) {
+      if (killed.has(app.listingId)) app.quarantined = true;
+      const access = app.worksWith.some(service => service.actions.length > 0)
+        ? await readAppCapabilityAccess(options.homePath, app.slug)
+        : null;
+      app.integrationGrants = app.worksWith.map(service => ({
+        id: service.id,
+        granted: service.actions.every(action => appCapabilityActionAllowed(access, service.id, action)),
+      }));
+    }
+    return installed;
   }
   return {
     list,

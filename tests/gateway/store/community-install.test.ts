@@ -646,6 +646,22 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     });
   });
 
+  it("My apps shows when an explicit grant no longer covers every declared action", async () => {
+    const capabilities = [{ id: "google_calendar", name: "Google Calendar", optional: false, actions: ["list_events", "create_event"] }];
+    const app = build(signed(GOOD, { capabilities }));
+    currentListing = { ...listing, worksWith: capabilities };
+    expect((await install(app)).state).toBe("installed");
+    const mine = async () => StoreInstalledPageSchema.parse(await (await app.request("/api/store/installed")).json()).items[0];
+    expect(await mine()).toMatchObject({ integrationGrants: [{ id: "google_calendar", granted: true }] });
+    await writeFile(join(homePath, "system/app-capabilities.json"), JSON.stringify({
+      apps: { garden: { services: { google_calendar: ["list_events"] } } },
+    }));
+    expect(await mine()).toMatchObject({
+      worksWith: capabilities,
+      integrationGrants: [{ id: "google_calendar", granted: false }],
+    });
+  });
+
   it("My apps shows a community app's declared integrations, skipped ones included (Codex P1)", async () => {
     let live = signed(GOOD);
     const app = build(() => live);
