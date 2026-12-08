@@ -105,7 +105,7 @@ function InterviewDetail({ client, programme, interview, isAdmin, now, changeSeq
         <span className="mdisc-muted">/</span>
         <h3>{interview.draft.title || "Untitled interview"}</h3>
         <span className="mdisc-muted">{STATUS_LABEL[interview.status]} · {interview.draft.interviewer.maxMinutes} min · {interview.draft.interviewer.name}</span>
-        {isAdmin ? <button type="button" className="mdisc-button mdisc-push" onClick={onEdit}><Pencil size={14} aria-hidden="true" /> Edit</button> : null}
+        {isAdmin && interview.status !== "archived" ? <button type="button" className="mdisc-button mdisc-push" onClick={onEdit}><Pencil size={14} aria-hidden="true" /> Edit</button> : null}
       </header>
       <div className="mdisc-tabs" role="tablist" aria-label="Interview">
         {TABS.map((t) => <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}>{t.label}</button>)}

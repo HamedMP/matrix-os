@@ -112,6 +112,18 @@ describe("Interviews: plan, publish and invite (78.2, 78.3)", () => {
     expect((screen.getByLabelText("Email addresses") as HTMLTextAreaElement).value).toBe("");
   });
 
+  it("offers no Edit on an archived interview", async () => {
+    const draft = { ...defaultInterviewDraft(["Finance"]), title: "Old process", goals: ["Map it"], topics: [{ id: "receiving", title: "Receiving", required: true, questions: [] }] };
+    const created = await runtime.interviews!.create(pid, "owner_1", draft);
+    const published = await runtime.interviews!.publish(pid, created.id, 1);
+    await runtime.interviews!.archive(pid, created.id, published.revision);
+    render(<DiscoverApp client={client()} pollMs={60_000} />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Interviews/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Old process/ }));
+    await screen.findByRole("button", { name: "Interviews" });
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+  });
+
   it("does not fire N while typing in a field", async () => {
     render(<DiscoverApp client={client()} pollMs={60_000} />);
     fireEvent.click(await screen.findByRole("button", { name: /^Interviews/ }));
