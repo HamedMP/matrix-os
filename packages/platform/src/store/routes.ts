@@ -228,7 +228,7 @@ export function createStoreMachineRoutes(options: { db: PlatformDB | null; platf
  * Operator review queue, mounted at `/admin/store` behind the platform admin bearer. The Clerk
  * reviewer console with the `STORE_REVIEWER_USER_IDS` allowlist (spec 2786 Q2) replaces it.
  */
-export function createStoreAdminRoutes(options: { db: PlatformDB | null }): Hono {
+export function createStoreAdminRoutes(options: { db: PlatformDB | null; signer: StoreSigner | null }): Hono {
   const app = new Hono();
   app.use('*', bodyLimit({ maxSize: 16 * 1024, onError: c => c.json({ error: 'too_large' }, 413) }));
   app.get('/reviews', async c => {
@@ -243,7 +243,7 @@ export function createStoreAdminRoutes(options: { db: PlatformDB | null }): Hono
       const versionId = z.uuid().safeParse(c.req.param('versionId'));
       const body = StoreReviewDecisionSchema.safeParse(await readJson(c));
       if (!versionId.success || !body.success) throw new StoreError('invalid_request');
-      return c.json(await decideStoreReview(options.db, { versionId: versionId.data, baseRevision: body.data.baseRevision, reviewerId: 'operator', decision: body.data.decision, ruleId: body.data.ruleId, message: body.data.message }));
+      return c.json(await decideStoreReview(options.db, { versionId: versionId.data, baseRevision: body.data.baseRevision, reviewerId: 'operator', signer: options.signer, decision: body.data.decision, ruleId: body.data.ruleId, message: body.data.message }));
     } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
   });
   // Quarantine or release a listing; computers pick it up from the signed kill list.

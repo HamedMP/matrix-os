@@ -5,6 +5,7 @@ import type { PlatformDB } from '../db.js';
 import type { StoreArtifactStore } from './artifact-store.js';
 import { resolveOrgRole } from './org-store.js';
 import { recordStoreDelivery } from './ratings-repository.js';
+import type { StoreSigner } from './signing.js';
 
 export function decodeArtifact(bytes: Uint8Array): StoreArtifact {
   let parsed: unknown;
@@ -150,19 +151,32 @@ export async function reviewQueue(db: PlatformDB, limit = 20) {
  * A review decision is one transition under a revision check: the version state, the listing's
  * live pointer and the review row commit together (R-RV-2).
  */
-export async function decideStoreReview(db: PlatformDB, input: { versionId: string; baseRevision: number; reviewerId: string; decision: 'approved' | 'rejected' | 'changes_requested'; ruleId: string | null; message: string; now?: Date }): Promise<{ state: string }> {
+export async function decideStoreReview(db: PlatformDB, input: { versionId: string; baseRevision: number; reviewerId: string; decision: 'approved' | 'rejected' | 'changes_requested'; ruleId: string | null; message: string; signer: StoreSigner | null; now?: Date }): Promise<{ state: string }> {
   const now = (input.now ?? new Date()).toISOString();
-  return db.transaction(async trx => {
-    const state = input.decision === 'approved' ? 'live' : 'rejected';
+  const signerUnavailable = input.decision === 'approved' && !input.signer;
+  const result = await db.transaction(async trx => {
+    const state = signerUnavailable ? 'in_review' : input.decision === 'approved' ? 'live' : 'rejected';
     const updated = await trx.executor.updateTable('store_listing_versions')
-      .set({ state, decided_at: now, revision: sql`revision + 1` })
+      .set({ state, ...(signerUnavailable ? {} : { decided_at: now }), revision: sql`revision + 1` })
       .where('id', '=', input.versionId).where('state', '=', 'in_review').where('revision', '=', input.baseRevision)
       .returning(['listing_id']).executeTakeFirst();
     if (!updated) throw new StoreError('conflict');
+    if (signerUnavailable) {
+      const check = { status: 'skipped' as const, detail_code: 'signer_unavailable', ran_at: now };
+      await trx.executor.insertInto('store_checks').values({ version_id: input.versionId, check_id: 'signer', ...check })
+        .onConflict(oc => oc.columns(['version_id', 'check_id']).doUpdateSet(check)).execute();
+      return { state };
+    }
     await trx.executor.insertInto('store_reviews').values({ id: randomUUID(), version_id: input.versionId, reviewer_id: input.reviewerId, decision: input.decision, rule_id: input.ruleId, message: input.message, created_at: now }).execute();
-    if (state === 'live' && !await goLive(trx, updated.listing_id, input.versionId, now)) throw new StoreError('conflict');
+    if (state === 'live') {
+      if (!await goLive(trx, updated.listing_id, input.versionId, now)) throw new StoreError('conflict');
+      await trx.executor.updateTable('store_checks').set({ status: 'passed', detail_code: 'signer_available', ran_at: now })
+        .where('version_id', '=', input.versionId).where('check_id', '=', 'signer').execute();
+    }
     return { state };
   });
+  if (signerUnavailable) throw new StoreError('unavailable');
+  return result;
 }
 
 /**

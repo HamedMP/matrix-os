@@ -7,6 +7,7 @@ import type { PlatformDB } from '../../../packages/platform/src/db.js';
 import type { ServerFeatureFlags } from '../../../packages/platform/src/feature-flags/server-flags.js';
 import { createStoreAdminRoutes } from '../../../packages/platform/src/store/routes.js';
 import { mountMatrixStore } from '../../../packages/platform/src/store/mount.js';
+import { resolveStoreSigner } from '../../../packages/platform/src/store/signing.js';
 import { seedFirstPartyListings } from '../../../packages/platform/src/store/seed-first-party.js';
 import { resolveStoreSigner } from '../../../packages/platform/src/store/signing.js';
 import catalogJson from '../../../home/system/app-gallery.json' with { type: 'json' };
@@ -22,8 +23,9 @@ afterAll(async () => { await destroyTestPlatformDb(db); });
 function apps(flagValue: boolean | undefined = true) {
   const flags: ServerFeatureFlags = { configured: true, evaluate: async () => flagValue, onFlagChange: () => () => undefined, shutdown: async () => undefined };
   const app = new Hono();
-  const stop = mountMatrixStore(app, { db, platformSecret: 's'.repeat(40), env: {} as NodeJS.ProcessEnv, featureFlags: flags });
-  app.route('/admin/store', createStoreAdminRoutes({ db }));
+  const signer = resolveStoreSigner({ NODE_ENV: 'test' });
+  const stop = mountMatrixStore(app, { db, platformSecret: 's'.repeat(40), env: {} as NodeJS.ProcessEnv, signer, featureFlags: flags });
+  app.route('/admin/store', createStoreAdminRoutes({ db, signer }));
   return { app, stop };
 }
 const post = (app: Hono, path: string, body: unknown) => app.request(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });

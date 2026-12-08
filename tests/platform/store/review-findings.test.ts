@@ -19,6 +19,7 @@ import { createTestPlatformDb, destroyTestPlatformDb } from '../platform-db-test
 /** A fake private-key header assembled at runtime so no key-shaped literal is committed. */
 const PEM_HEADER = ['-----BEGIN', 'PRIVATE KEY-----'].join(' ');
 let db: PlatformDB;
+const testSigner = resolveStoreSigner({ NODE_ENV: 'test' })!;
 const artifacts = memoryArtifacts(64);
 
 function submission(slug: string, files: Record<string, string>, overrides: Partial<StoreSubmission> = {}, integrations: StoreSubmission['listing']['integrations'] = []): StoreSubmission {
@@ -30,7 +31,7 @@ function submission(slug: string, files: Record<string, string>, overrides: Part
   };
 }
 const ok = { 'index.html': '<html>ok</html>' };
-async function drain(versionId: string) { for (let i = 0; i < 20 && (await runChecksOnce(db, artifacts)) !== versionId; i += 1) { /* next queued */ } }
+async function drain(versionId: string) { for (let i = 0; i < 20 && (await runChecksOnce(db, artifacts, testSigner)) !== versionId; i += 1) { /* next queued */ } }
 async function state(versionId: string) { return (await db.executor.selectFrom('store_listing_versions').select('state').where('id', '=', versionId).executeTakeFirstOrThrow()).state; }
 
 beforeAll(async () => { ({ db } = await createTestPlatformDb({ serializeTransactions: true })); }, 60_000);
@@ -90,7 +91,7 @@ describe('Greptile #4108 regressions', () => {
     await eraseOwnerPlatformData(db, 'user_gone');
     expect(await state(v2.versionId)).toBe('withdrawn');
     const rev = (await db.executor.selectFrom('store_listing_versions').select('revision').where('id', '=', v2.versionId).executeTakeFirstOrThrow()).revision;
-    await expect(decideStoreReview(db, { versionId: v2.versionId, baseRevision: rev, reviewerId: 'r', decision: 'approved', ruleId: null, message: '' })).rejects.toMatchObject({ code: 'conflict' });
+    await expect(decideStoreReview(db, { versionId: v2.versionId, baseRevision: rev, reviewerId: 'r', signer: testSigner, decision: 'approved', ruleId: null, message: '' })).rejects.toMatchObject({ code: 'conflict' });
     expect((await db.executor.selectFrom('store_listings').select('status').where('id', '=', v1.listingId).executeTakeFirstOrThrow()).status).toBe('removed');
   });
 
@@ -110,7 +111,7 @@ describe('Greptile #4108 regressions', () => {
     expect(await createStoreSwitch(flags(undefined))()).toBe(false);
     expect(await createStoreSwitch(flags(true))()).toBe(true);
     const app = new Hono();
-    const stop = mountMatrixStore(app, { db, platformSecret: 's'.repeat(40), env: {} as NodeJS.ProcessEnv, featureFlags: flags(false) });
+    const stop = mountMatrixStore(app, { db, platformSecret: 's'.repeat(40), env: {} as NodeJS.ProcessEnv, signer: testSigner, featureFlags: flags(false) });
     expect((await app.request('/api/store/v2/catalog')).status).toBe(503);
     expect(await (await app.request('/internal/containers/h/store/submissions', { method: 'POST' })).json()).toEqual({ error: 'paused' });
     await stop();
@@ -249,7 +250,7 @@ describe('artifact objects follow accepted submissions (Codex P1)', () => {
     const orphan = 'c'.repeat(64);
     await store.put(orphan, Buffer.from('never referenced'));
     clock += 25 * HOUR;
-    const worker = createStoreChecksWorker({ db, artifacts: store, intervalMs: 5, now: () => clock });
+    const worker = createStoreChecksWorker({ db, artifacts: store, signer: testSigner, intervalMs: 5, now: () => clock });
     for (let i = 0; i < 200 && await store.get(orphan); i += 1) await new Promise(r => setTimeout(r, 10));
     await worker.stop();
     expect(await store.get(orphan)).toBeNull();
@@ -281,7 +282,7 @@ describe('a checks worker that lost its claim writes nothing (Codex P1)', () => 
   }
   const checksOf = (versionId: string) => db.executor.selectFrom('store_checks').select(['check_id', 'status', 'detail_code']).where('version_id', '=', versionId).orderBy('check_id').execute();
   async function queued(slug: string) {
-    for (let i = 0; i < 50 && await runChecksOnce(db, artifacts); i += 1) { /* earlier tests' versions */ }
+    for (let i = 0; i < 50 && await runChecksOnce(db, artifacts, testSigner); i += 1) { /* earlier tests' versions */ }
     const sub = submission(slug, ok, { visibility: 'link' });
     const { versionId } = await submitStoreVersion(db, artifacts, { ownerId: `user_${slug}`, handle: slug, submission: sub });
     return { versionId, bytes: Buffer.from(sub.artifact.base64, 'base64') };
@@ -291,9 +292,9 @@ describe('a checks worker that lost its claim writes nothing (Codex P1)', () => 
     const { versionId } = await queued('fence-done');
     // The first worker reads an object store that has lost the artifact, and stalls past its lease.
     const stale = slowStore(null);
-    const first = runChecksOnce(db, stale.store, () => new Date(T0));
+    const first = runChecksOnce(db, stale.store, testSigner, () => new Date(T0));
     await stale.reading;
-    expect(await runChecksOnce(db, artifacts, () => new Date(T0 + 3 * 60_000))).toBe(versionId);
+    expect(await runChecksOnce(db, artifacts, testSigner, () => new Date(T0 + 3 * 60_000))).toBe(versionId);
     expect(await state(versionId)).toBe('live');
     const finished = await checksOf(versionId);
     expect(finished).toHaveLength(6);
@@ -306,10 +307,10 @@ describe('a checks worker that lost its claim writes nothing (Codex P1)', () => 
   it('a worker whose lease was taken over writes nothing while the new holder is still working', async () => {
     const { versionId, bytes } = await queued('fence-running');
     const stale = slowStore(null);
-    const first = runChecksOnce(db, stale.store, () => new Date(T0));
+    const first = runChecksOnce(db, stale.store, testSigner, () => new Date(T0));
     await stale.reading;
     const holder = slowStore(bytes);
-    const second = runChecksOnce(db, holder.store, () => new Date(T0 + 3 * 60_000));
+    const second = runChecksOnce(db, holder.store, testSigner, () => new Date(T0 + 3 * 60_000));
     await holder.reading;
     stale.release();
     expect(await first).toBeNull();

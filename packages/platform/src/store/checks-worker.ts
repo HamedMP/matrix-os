@@ -9,6 +9,7 @@ import {
 } from '@matrix-os/contracts/store';
 import type { PlatformDB } from '../db.js';
 import { sweepOrphanArtifacts, type StoreArtifactStore } from './artifact-store.js';
+import type { StoreSigner } from './signing.js';
 import { decodeArtifact, goLive } from './submissions.js';
 
 export const CHECK_LEASE_MS = 2 * 60_000;
@@ -59,7 +60,7 @@ export function runStoreChecks(files: { path: string; bytes: Buffer }[], declare
  * transition in one transaction. Zero check rows never moves a version forward. Returns the
  * version it decided, or null when there was nothing to claim or its claim was superseded.
  */
-export async function runChecksOnce(db: PlatformDB, artifacts: StoreArtifactStore, now: () => Date = () => new Date()): Promise<string | null> {
+export async function runChecksOnce(db: PlatformDB, artifacts: StoreArtifactStore, signer: StoreSigner | null, now: () => Date = () => new Date()): Promise<string | null> {
   const claimed = await db.transaction(async trx => {
     const row = await sql<{ id: string; artifact_sha256: string | null; capabilities: unknown; review_required: boolean; listing_id: string; revision: number }>`
       SELECT id, artifact_sha256, capabilities, review_required, listing_id, revision FROM store_listing_versions
@@ -88,7 +89,8 @@ export async function runChecksOnce(db: PlatformDB, artifacts: StoreArtifactStor
   return db.transaction(async trx => {
     // StorePublish.tla LiveOnlyAfterChecks: every check ran and passed; a skipped check never goes live.
     const passed = rows.length > 0 && rows.every(r => r.status === 'passed');
-    const next = !passed ? 'rejected' : claimed.review_required ? 'in_review' : 'live';
+    const next = !passed ? 'rejected' : claimed.review_required || !signer ? 'in_review' : 'live';
+    if (passed && !signer) rows.push({ checkId: 'signer', status: 'skipped', detail: 'signer_unavailable' });
     // The fence comes first and takes the row lock: a worker whose claim was superseded (its lease
     // expired and another worker claimed, finished, or the version was withdrawn) matches no row
     // and writes nothing, neither check rows nor state.
@@ -118,7 +120,7 @@ const ORPHAN_SWEEP_NEXT_PAGE_MS = 60_000;
  * the lease. `enabled` is the Store rollout switch: while it is closed the worker idles. The same
  * loop runs the orphan artifact sweep (one bounded page, hourly), so stop() waits for it too.
  */
-export function createStoreChecksWorker(options: { db: PlatformDB; artifacts: StoreArtifactStore; intervalMs?: number; sweepEveryMs?: number; enabled?: () => Promise<boolean>; now?: () => number }) {
+export function createStoreChecksWorker(options: { db: PlatformDB; artifacts: StoreArtifactStore; signer: StoreSigner | null; intervalMs?: number; sweepEveryMs?: number; enabled?: () => Promise<boolean>; now?: () => number }) {
   const clock = options.now ?? Date.now;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let stopped = false;
@@ -141,7 +143,7 @@ export function createStoreChecksWorker(options: { db: PlatformDB; artifacts: St
   const tick = () => {
     if (stopped) return;
     inFlight = (options.enabled ? options.enabled() : Promise.resolve(true))
-      .then(async open => { if (!open) return; await runChecksOnce(options.db, options.artifacts); await sweep(); })
+      .then(async open => { if (!open) return; await runChecksOnce(options.db, options.artifacts, options.signer); await sweep(); })
       .catch((error: unknown) => console.warn('[store] checks pass failed', error instanceof Error ? error.name : 'UnknownError'))
       .finally(() => { if (!stopped) timer = setTimeout(tick, options.intervalMs ?? 15_000); });
   };

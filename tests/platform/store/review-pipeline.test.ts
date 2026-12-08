@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Hono } from 'hono';
@@ -16,6 +16,7 @@ import { createTestPlatformDb, destroyTestPlatformDb } from '../platform-db-test
 /** A fake key in the Anthropic key shape, assembled at runtime so no key-shaped literal is committed. */
 const FAKE_KEY = ['sk', 'ant', 'api03', 'abcdefghijklmnopqrstuvwxyz0123'].join('-');
 let db: PlatformDB;
+const testSigner = resolveStoreSigner({ NODE_ENV: 'test' })!;
 const artifacts = memoryArtifacts();
 
 function submission(slug: string, files: Record<string, string>, overrides: Partial<StoreSubmission> = {}): StoreSubmission {
@@ -38,15 +39,15 @@ describe('platform store review pipeline (S-B4, R-RV-1..3)', () => {
   it('a public first publish passes checks, waits for human review, then goes live and is listed', async () => {
     const { versionId, reviewRequired, listingId } = await submitStoreVersion(db, artifacts, { ownerId: 'user_sam', handle: 'sam', submission: submission('garden', goodFiles) });
     expect(reviewRequired).toBe(true);
-    expect(await runChecksOnce(db, artifacts)).toBe(versionId);
+    expect(await runChecksOnce(db, artifacts, testSigner)).toBe(versionId);
     let [mine] = await listPublisherListings(db, 'user_sam');
     expect(mine?.latest?.state).toBe('in_review');
     expect(mine?.latest?.checks.length).toBe(6);
     expect(mine?.latest?.checks.every(c => c.status === 'passed')).toBe(true);
     const v = await db.executor.selectFrom('store_listing_versions').select('revision').where('id', '=', versionId).executeTakeFirstOrThrow();
-    await expect(decideStoreReview(db, { versionId, baseRevision: v.revision - 1, reviewerId: 'r', decision: 'approved', ruleId: null, message: '' })).rejects.toMatchObject({ code: 'conflict' });
-    expect(await decideStoreReview(db, { versionId, baseRevision: v.revision, reviewerId: 'r', decision: 'approved', ruleId: null, message: '' })).toEqual({ state: 'live' });
-    await expect(decideStoreReview(db, { versionId, baseRevision: v.revision + 1, reviewerId: 'r', decision: 'rejected', ruleId: null, message: '' })).rejects.toMatchObject({ code: 'conflict' });
+    await expect(decideStoreReview(db, { versionId, baseRevision: v.revision - 1, reviewerId: 'r', signer: testSigner, decision: 'approved', ruleId: null, message: '' })).rejects.toMatchObject({ code: 'conflict' });
+    expect(await decideStoreReview(db, { versionId, baseRevision: v.revision, reviewerId: 'r', signer: testSigner, decision: 'approved', ruleId: null, message: '' })).toEqual({ state: 'live' });
+    await expect(decideStoreReview(db, { versionId, baseRevision: v.revision + 1, reviewerId: 'r', signer: testSigner, decision: 'rejected', ruleId: null, message: '' })).rejects.toMatchObject({ code: 'conflict' });
     [mine] = await listPublisherListings(db, 'user_sam');
     expect(mine).toMatchObject({ status: 'live', latest: { state: 'live', review: { decision: 'approved' } } });
     const hono = new Hono();
@@ -73,10 +74,10 @@ describe('platform store review pipeline (S-B4, R-RV-1..3)', () => {
     const signer = resolveStoreSigner({ NODE_ENV: 'test' })!;
     const submitted = submission('garden-object-store', goodFiles);
     const { versionId, listingId } = await submitStoreVersion(db, backed, { ownerId: 'user_obj', handle: 'obj', submission: submitted });
-    expect(await runChecksOnce(db, backed)).toBe(versionId);
+    expect(await runChecksOnce(db, backed, testSigner)).toBe(versionId);
     const version = await db.executor.selectFrom('store_listing_versions').select(['state', 'revision']).where('id', '=', versionId).executeTakeFirstOrThrow();
     expect(version.state).toBe('in_review');
-    expect(await decideStoreReview(db, { versionId, baseRevision: version.revision, reviewerId: 'r', decision: 'approved', ruleId: null, message: '' })).toEqual({ state: 'live' });
+    expect(await decideStoreReview(db, { versionId, baseRevision: version.revision, reviewerId: 'r', signer: testSigner, decision: 'approved', ruleId: null, message: '' })).toEqual({ state: 'live' });
 
     const served = StoreSignedArtifactSchema.parse(await signedArtifactFor(db, backed, signer, listingId, 'user_reader'));
     expect(served).toMatchObject({ versionId, artifactSha256: submitted.artifact.sha256, reviewState: 'live' });
@@ -87,14 +88,58 @@ describe('platform store review pipeline (S-B4, R-RV-1..3)', () => {
   it('a link-only listing with automated checks passing goes live without human review', async () => {
     const { versionId, reviewRequired } = await submitStoreVersion(db, artifacts, { ownerId: 'user_sam', handle: 'sam', submission: submission('notes-two', goodFiles, { visibility: 'link' }) });
     expect(reviewRequired).toBe(false);
-    await runChecksOnce(db, artifacts);
+    await runChecksOnce(db, artifacts, testSigner);
     const row = await db.executor.selectFrom('store_listing_versions').select('state').where('id', '=', versionId).executeTakeFirstOrThrow();
     expect(row.state).toBe('live');
   });
 
+  it('does not use a valid PEM with the wrong signing algorithm', () => {
+    const key = generateKeyPairSync('ed448').privateKey.export({ type: 'pkcs8', format: 'pem' });
+    expect(resolveStoreSigner({ NODE_ENV: 'production', STORE_SIGNING_KEY: key.toString(), STORE_SIGNING_KEY_ID: 'test-key' })).toBeNull();
+  });
+
+  it('holds a passing link version in review when production has no signer', async () => {
+    const signer = resolveStoreSigner({ NODE_ENV: 'production' });
+    const { versionId } = await submitStoreVersion(db, artifacts, {
+      ownerId: 'user_unsigned', handle: 'unsigned', submission: submission('unsigned-link', goodFiles, { visibility: 'link' }),
+    });
+    expect(await runChecksOnce(db, artifacts, signer)).toBe(versionId);
+    const [mine] = await listPublisherListings(db, 'user_unsigned');
+    expect(mine).toMatchObject({ status: 'draft', latest: { state: 'in_review', checks: expect.arrayContaining([
+      { checkId: 'signer', status: 'skipped', detail: 'signer_unavailable' },
+    ]) } });
+  });
+
+  it('refuses operator approval if the signer is unavailable at decision time', async () => {
+    const { versionId } = await submitStoreVersion(db, artifacts, {
+      ownerId: 'user_review_signer', handle: 'signer', submission: submission('unsigned-public', goodFiles),
+    });
+    expect(await runChecksOnce(db, artifacts, testSigner)).toBe(versionId);
+    const row = () => db.executor.selectFrom('store_listing_versions').select(['state', 'revision']).where('id', '=', versionId).executeTakeFirstOrThrow();
+    const decide = async (signer: ReturnType<typeof resolveStoreSigner>) => {
+      const hono = new Hono();
+      hono.route('/admin/store', createStoreAdminRoutes({ db, signer }));
+      return hono.request(`/admin/store/reviews/${versionId}/decision`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ type: 'decide', baseRevision: (await row()).revision, decision: 'approved', ruleId: null, message: '' }),
+      });
+    };
+    const refused = await decide(resolveStoreSigner({ NODE_ENV: 'production' }));
+    expect(refused.status).toBe(503);
+    expect(await refused.json()).toEqual({ error: 'unavailable' });
+    expect((await row()).state).toBe('in_review');
+    const [mine] = await listPublisherListings(db, 'user_review_signer');
+    expect(mine?.latest).toMatchObject({ review: null, checks: expect.arrayContaining([
+      { checkId: 'signer', status: 'skipped', detail: 'signer_unavailable' },
+    ]) });
+    const retried = await decide(resolveStoreSigner({ NODE_ENV: 'test' }));
+    expect(await retried.json()).toEqual({ state: 'live' });
+    expect((await row()).state).toBe('live');
+  });
+
   it('a restored secret fails the server rescan and the version is rejected, never live', async () => {
     const { versionId } = await submitStoreVersion(db, artifacts, { ownerId: 'user_eve', handle: 'eve', submission: submission('leaky', { ...goodFiles, 'src/key.ts': `const k = '${FAKE_KEY}';` }) });
-    await runChecksOnce(db, artifacts);
+    await runChecksOnce(db, artifacts, testSigner);
     const checks = await db.executor.selectFrom('store_checks').selectAll().where('version_id', '=', versionId).execute();
     expect(checks.find(c => c.check_id === 'secret_rescan')?.status).toBe('failed');
     expect((await db.executor.selectFrom('store_listing_versions').select('state').where('id', '=', versionId).executeTakeFirstOrThrow()).state).toBe('rejected');
@@ -102,7 +147,7 @@ describe('platform store review pipeline (S-B4, R-RV-1..3)', () => {
 
   it('code calling an undeclared integration fails the capabilities check', async () => {
     const { versionId } = await submitStoreVersion(db, artifacts, { ownerId: 'user_eve', handle: 'eve', submission: submission('sneaky', { ...goodFiles, 'src/mail.ts': "callIntegration('gmail', 'send_email', {})" }) });
-    await runChecksOnce(db, artifacts);
+    await runChecksOnce(db, artifacts, testSigner);
     const check = await db.executor.selectFrom('store_checks').selectAll().where('version_id', '=', versionId).where('check_id', '=', 'capabilities').executeTakeFirstOrThrow();
     expect(check).toMatchObject({ status: 'failed', detail_code: 'undeclared_integration' });
   });
@@ -110,15 +155,15 @@ describe('platform store review pipeline (S-B4, R-RV-1..3)', () => {
   it('a missing artifact is a failed check, so zero passing checks never moves a version to live', async () => {
     const empty = memoryArtifacts();
     const { versionId } = await submitStoreVersion(db, empty, { ownerId: 'user_eve', handle: 'eve', submission: submission('ghost', goodFiles, { visibility: 'link' }) });
-    await runChecksOnce(db, memoryArtifacts());
+    await runChecksOnce(db, memoryArtifacts(), testSigner);
     expect((await db.executor.selectFrom('store_listing_versions').select('state').where('id', '=', versionId).executeTakeFirstOrThrow()).state).toBe('rejected');
   });
 
   it('a claimed version is not reclaimed until its lease expires', async () => {
     const { versionId } = await submitStoreVersion(db, artifacts, { ownerId: 'user_ann', handle: 'ann', submission: submission('leased', goodFiles, { visibility: 'link' }) });
     await db.executor.updateTable('store_listing_versions').set({ lease_until: new Date(Date.now() + 60_000).toISOString() }).where('id', '=', versionId).execute();
-    expect(await runChecksOnce(db, artifacts)).toBeNull();
-    expect(await runChecksOnce(db, artifacts, () => new Date(Date.now() + 3 * 60_000))).toBe(versionId);
+    expect(await runChecksOnce(db, artifacts, testSigner)).toBeNull();
+    expect(await runChecksOnce(db, artifacts, testSigner, () => new Date(Date.now() + 3 * 60_000))).toBe(versionId);
   });
 
   it('a second submission while one is pending is a conflict; a bad sha is refused', async () => {
@@ -130,7 +175,7 @@ describe('platform store review pipeline (S-B4, R-RV-1..3)', () => {
 
   it('the operator review routes validate ids and bodies', async () => {
     const hono = new Hono();
-    hono.route('/admin/store', createStoreAdminRoutes({ db }));
+    hono.route('/admin/store', createStoreAdminRoutes({ db, signer: testSigner }));
     expect((await hono.request('/admin/store/reviews')).status).toBe(200);
     expect((await hono.request('/admin/store/reviews/not-a-uuid/decision', { method: 'POST', body: '{}' })).status).toBe(400);
   });
@@ -140,7 +185,7 @@ describe('platform store review pipeline (S-B4, R-RV-1..3)', () => {
     const { versionId, listingId } = await submitStoreVersion(db, artifacts, { ownerId: 'user_kim', handle: 'kim', submission: submission('signed-app', goodFiles, { visibility: 'link' }) });
     await expect(signedArtifactFor(db, artifacts, signer, listingId, 'user_kim')).rejects.toMatchObject({ code: 'not_found' });
     // Earlier tests leave other versions queued; drain until this one is checked.
-    for (let i = 0; i < 10 && (await runChecksOnce(db, artifacts)) !== versionId; i += 1) { /* next queued version */ }
+    for (let i = 0; i < 10 && (await runChecksOnce(db, artifacts, testSigner)) !== versionId; i += 1) { /* next queued version */ }
     // Link-only: the publisher's own computer installs it; another account's computer does not.
     await expect(signedArtifactFor(db, artifacts, signer, listingId, 'user_maya')).rejects.toMatchObject({ code: 'not_found' });
     const served = StoreSignedArtifactSchema.parse(await signedArtifactFor(db, artifacts, signer, listingId, 'user_kim'));
