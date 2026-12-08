@@ -208,6 +208,15 @@ describe("Web Studio", () => {
     expect(useWindowManager.getState().windows.map((w) => w.path)).toContain("__file-browser__");
   });
 
+  it("the Apps page keeps the tabs mounted underneath", () => {
+    useWindowManager.setState({ windows: [{ id: "w1", title: "Notes", path: "apps/notes/index.html", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: "w1" });
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    fireEvent.click(screen.getByRole("button", { name: "Apps" }));
+    expect(screen.getByRole("button", { name: "apps page" })).toBeInTheDocument();
+    expect(screen.getByTestId("surface")).toHaveTextContent("apps/notes/index.html:active");
+  });
+
   it("a corrupt stored value falls back to defaults", async () => {
     localStorage.setItem("matrix.studio.shell.v1", JSON.stringify({ state: { version: 1, active: "yes" }, version: 0 }));
     await useWebStudioShell.persist.rehydrate();

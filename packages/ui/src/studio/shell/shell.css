@@ -140,8 +140,11 @@
 /* Right panel host `3097:51487` */
 .st-right-panel {
   width: var(--st-right-w, 300px); flex: none; display: flex; flex-direction: column; background: var(--studio-surface-base);
-  border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-lg); overflow: hidden; position: relative;
+  border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-lg); position: relative;
 }
+/* The panel itself does not clip, so the resize guide stays visible while widening past the old edge. */
+.st-right-panel > .st-right-panel-tabs { border-top-left-radius: var(--studio-radius-lg); border-top-right-radius: var(--studio-radius-lg); }
+.st-right-panel > .st-right-panel-body { overflow: auto; border-bottom-left-radius: var(--studio-radius-lg); border-bottom-right-radius: var(--studio-radius-lg); }
 .st-right-panel-tabs { display: flex; align-items: center; gap: 2px; height: 36px; padding: 0 6px; border-bottom: 1px solid var(--studio-border-default); }
 .st-right-panel-body { flex: 1; min-height: 0; overflow: auto; position: relative; }
 
@@ -247,3 +250,7 @@
 .st-right-panel-resize { position: absolute; left: -4px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 3; }
 .st-right-panel-resize:hover, .st-right-panel-resize[data-dragging="true"] { background: color-mix(in srgb, var(--studio-ring) 35%, transparent); }
 .st-right-panel-ghost { position: absolute; top: 0; bottom: 0; right: 0; border-left: 2px solid var(--studio-ring); pointer-events: none; z-index: 5; }
+/* Full pages over the tab panels: tabs stay mounted (and keep unsaved state) underneath */
+.st-page-overlay { position: absolute; inset: 0; z-index: 7; display: flex; background: var(--studio-surface-base); }
+.st-page-overlay > .st-full-page { border: 0; border-radius: 0; }
+.st-main-card { position: relative; }

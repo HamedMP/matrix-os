@@ -28,6 +28,8 @@ export const registerTopBarAgent = (agent: TopBarAgent) => {
 };
 
 let activeContext: ActiveContext = { computerId: null, projectId: null, tabId: null };
+/** Bounded: past 64 subscribers the oldest is dropped (a leaked subscriber must not grow this forever). */
+const MAX_CONTEXT_LISTENERS = 64;
 const contextListeners = new Set<() => void>();
 
 /** Hosts publish the focused project, tab and computer; WS-14 reads it with `useActiveContext()`. */
@@ -42,6 +44,11 @@ export function getActiveContext(): ActiveContext {
 }
 
 export function subscribeActiveContext(listener: () => void): () => void {
+  if (contextListeners.size >= MAX_CONTEXT_LISTENERS) {
+    const oldest = contextListeners.values().next().value;
+    if (oldest) contextListeners.delete(oldest);
+    console.warn("[studio] active-context subscribers past the cap; dropped the oldest");
+  }
   contextListeners.add(listener);
   return () => contextListeners.delete(listener);
 }

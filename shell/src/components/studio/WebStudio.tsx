@@ -146,10 +146,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
           />
           </div>
         )}
-        main={page === "apps" ? (
-          <WebAppsPage onBack={() => setPage(null)} onOpen={(app) => { open(app.name, app.path); setPage(null); }} />
-        ) : (
+        main={(
           <>
+            {page === "apps" ? <div className="st-page-overlay"><WebAppsPage onBack={() => setPage(null)} onOpen={(app) => { open(app.name, app.path); setPage(null); }} /></div> : null}
             <TabBar tabs={tabs} activeId={activeId} onActivate={activate} onClose={close} onNew={newTerminal} />
             <div className="st-tab-panels">
               {windows.length === 0 ? (
