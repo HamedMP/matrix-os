@@ -7,7 +7,7 @@ import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StoreError, StoreInstallJobSchema, StoreInstallPlanSchema, StoreInstalledPageSchema, storeSignaturePayload, type StoreInstallJob, type StoreListing, type StoreSignedArtifact } from "../../../packages/contracts/src/store/index.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
-import { createStorePlatformClient } from "../../../packages/gateway/src/store/platform-client.js";
+import { createStorePlatformClient, type InstallableListing } from "../../../packages/gateway/src/store/platform-client.js";
 import { AppManifestSchema } from "../../../packages/gateway/src/app-runtime/manifest-schema.js";
 import { registerStoreRoutes, type StoreRuntime } from "../../../packages/gateway/src/store/routes.js";
 import { verifySignedArtifact } from "../../../packages/gateway/src/store/artifact-verify.js";
@@ -65,7 +65,7 @@ beforeEach(async () => {
 });
 afterEach(async () => { orgGate = null; await rm(root, { recursive: true, force: true }); });
 
-let currentListing: StoreListing;
+let currentListing: InstallableListing;
 /** The Store of the last build(): one gateway process. */
 let runtime: StoreRuntime;
 let orgGate: { decision: "instant" | "approval_required"; risk: "low" | "broad"; reasons: string[] } | null = null;
@@ -86,7 +86,7 @@ function build(artifact: StoreSignedArtifact | (() => StoreSignedArtifact)) {
       return Response.json({ items: [], nextCursor: null, asOf: new Date().toISOString(), stale: false });
     },
   });
-  runtime = registerStoreRoutes(app, { homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: "all", NODE_ENV: "production", MATRIX_STORE_PUBLIC_KEYS: JSON.stringify({ "test-key": PEM }) } as NodeJS.ProcessEnv, platform, appRegistry, gallery: { list: async () => [], install: async () => { throw new Error("unused"); } } });
+  runtime = registerStoreRoutes(app, { homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: "all", NODE_ENV: "production", MATRIX_STORE_PUBLIC_KEYS: JSON.stringify({ "test-key": PEM }) } as NodeJS.ProcessEnv, platform, appRegistry, computer: () => ({ name: "Test", version: "2026.12.1" }), gallery: { list: async () => [], install: async () => { throw new Error("unused"); } } });
   return app;
 }
 const post = (app: Hono, path: string, body: unknown) => app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -101,6 +101,18 @@ async function install(app: Hono, skipped: string[] = [], listingId = LISTING_ID
 }
 
 describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, R-IN-9b)", () => {
+  it("requires the listing's minimum Matrix version before starting an install", async () => {
+    const app = build(signed(GOOD));
+    currentListing = { ...listing, minMatrixVersion: "2026.12.2" };
+    const planned = await post(app, "/api/store/installs/plan", { listingId: LISTING_ID });
+    expect(planned.status).toBe(200);
+    const plan = StoreInstallPlanSchema.parse(await planned.json());
+    expect(plan.incompatible).toEqual({ minVersion: "2026.12.2", currentVersion: "2026.12.1" });
+    const res = await post(app, "/api/store/installs", { type: "start", planId: plan.planId, planRevision: 1, skipped: [] });
+    expect(await res.json()).toEqual({ error: "incompatible" });
+    expect(await readdir(homePath)).not.toContain("apps");
+  });
+
   it("verifies, stages, grants only declared unskipped actions, stamps provenance and publishes the app", async () => {
     const app = build(signed(GOOD));
     const job = await install(app, ["gmail"]);

@@ -17,7 +17,7 @@ import {
 import type { AppGalleryService } from "../app-gallery/service.js";
 import { StoreCatalogCache } from "./catalog-cache.js";
 import { listCommunityInstalls } from "./community-installs.js";
-import type { StorePlatformClient } from "./platform-client.js";
+import type { InstallableListing, StorePlatformClient } from "./platform-client.js";
 
 /** Offset cursor for the bundled catalog when no platform is configured (`local.<offset>`). */
 function decodeLocalCursor(value: string | undefined): number {
@@ -61,7 +61,7 @@ const NEW_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 export interface StoreCatalogService {
   home(): Promise<StoreHome>;
   list(query: StoreCatalogQuery): Promise<Omit<StoreCatalogPage, "items"> & { items: StoreListingView[] }>;
-  listing(id: string): Promise<StoreListingView>;
+  listing(id: string): Promise<StoreListingView & Pick<InstallableListing, "minMatrixVersion">>;
   search(query: StoreSearchQuery): Promise<StoreSearchPage>;
 }
 

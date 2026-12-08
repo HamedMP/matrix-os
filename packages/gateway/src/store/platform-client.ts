@@ -1,13 +1,19 @@
 import { z } from "zod/v4";
-import { StoreCatalogPageSchema, StoreError, StoreListingSchema, StoreSearchPageSchema, StoreReviewPageSchema, StorePublisherListingSchema, StoreSignedArtifactSchema, StoreOrgStoreSchema, StoreOrgMembershipSchema, type StoreOrgStore, type StoreOrgAction, StoreKeyringSchema, type StoreSignedArtifact, type StorePublisherListing, type StoreSubmission, StoreRatingSummarySchema, type StoreReviewPage, type StoreRatingSet, type StoreCatalogPage, type StoreCatalogQuery, type StoreListing, type StoreSearchPage, type StoreSearchQuery, StoreKillListSchema, type StoreKillList } from "@matrix-os/contracts/store";
+import { StoreCatalogPageSchema, StoreError, StoreListingSchema, StoreSearchPageSchema, StoreReviewPageSchema, StorePublisherListingSchema, StoreSignedArtifactSchema, StoreOrgStoreSchema, StoreOrgMembershipSchema, type StoreOrgStore, type StoreOrgAction, StoreKeyringSchema, type StoreSignedArtifact, type StorePublisherListing, type StoreSubmission, StoreRatingSummarySchema, type StoreReviewPage, type StoreRatingSet, type StoreCatalogPage, type StoreCatalogQuery, type StoreSearchPage, type StoreSearchQuery, StoreKillListSchema, type StoreKillList } from "@matrix-os/contracts/store";
 
 export const STORE_PLATFORM_TIMEOUT_MS = 5_000;
 const MAX_RESPONSE_BYTES = 512 * 1024;
 const MAX_ARTIFACT_RESPONSE_BYTES = 12 * 1024 * 1024;
 
+// Older platform versions omit this field. The minimum applies to the live listing version.
+const InstallableListingSchema = StoreListingSchema.extend({
+  minMatrixVersion: z.string().regex(/^\d{1,4}\.\d{1,4}\.\d{1,4}$/).nullish(),
+});
+export type InstallableListing = z.infer<typeof InstallableListingSchema>;
+
 export interface StorePlatformClient {
   catalog(query: StoreCatalogQuery): Promise<StoreCatalogPage>;
-  listing(id: string): Promise<StoreListing | null>;
+  listing(id: string): Promise<InstallableListing | null>;
   search?(query: StoreSearchQuery): Promise<StoreSearchPage>;
   reviews?(id: string, cursor?: string): Promise<StoreReviewPage>;
   /** Machine-bound calls: need the computer's runtime credential; absent credentials are `unavailable`. */
@@ -191,7 +197,7 @@ export function createStorePlatformClient(options: StorePlatformClientOptions): 
     async listing(id) {
       const body = await get(`/api/store/v2/listings/${encodeURIComponent(id)}`, {}, true);
       if (body === null) return null;
-      const parsed = StoreListingSchema.safeParse(body);
+      const parsed = InstallableListingSchema.safeParse(body);
       if (!parsed.success) throw new StoreError("unavailable", parsed.error);
       return parsed.data;
     },

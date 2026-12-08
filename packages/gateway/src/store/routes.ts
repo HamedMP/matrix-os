@@ -158,7 +158,8 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     try {
       const id = StoreListingIdSchema.safeParse(c.req.param("id"));
       if (!id.success) throw new StoreError("invalid_request");
-      return c.json(await catalog.listing(id.data));
+      const { minMatrixVersion: _minimum, ...listing } = await catalog.listing(id.data);
+      return c.json(listing);
     } catch (error) { return mapStoreError(c, error); }
   });
 
@@ -238,7 +239,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
       const body = StoreInstallPlanRequestSchema.safeParse(await readBody(c));
       if (!body.success) throw new StoreError("invalid_request");
       const listing = await catalog.listing(body.data.listingId);
-      return c.json(plans.create(listing, null, await orgGateFor(listing.id)));
+      return c.json(plans.create(listing, listing.minMatrixVersion ?? null, await orgGateFor(listing.id)));
     } catch (error) { return mapStoreError(c, error); }
   });
 
