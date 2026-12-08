@@ -61,9 +61,16 @@ export function createChatSeams(options: {
   };
 
   const toolCalls = async (runId: string): Promise<number> => {
-    const row = await sql<{ count: string }>`SELECT count(*)::text AS count FROM chat_messages m,
-      LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(m.parts) = 'array' THEN m.parts ELSE '[]'::jsonb END) part
-      WHERE m.run_id = ${runId} AND part->>'type' = 'tool_request'`.execute(options.db);
+    // Live adapters journal tools as run activities; imported chats keep legacy tool_request parts. A tool is
+    // counted once however many times its activity is updated; phases, reasoning and plans are not tools.
+    const row = await sql<{ count: string }>`SELECT count(*)::text AS count FROM (
+      SELECT coalesce(e.event->>'activityId', e.event->>'toolCallId') AS id FROM chat_run_events e
+        WHERE e.run_id = ${runId} AND ((e.event->>'type' = 'agent.activity' AND e.event->>'kind' NOT IN ('phase', 'reasoning', 'plan'))
+          OR e.event->>'type' = 'tool.progress')
+      UNION
+      SELECT part->>'toolCallId' FROM chat_messages m,
+        LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(m.parts) = 'array' THEN m.parts ELSE '[]'::jsonb END) part
+        WHERE m.run_id = ${runId} AND part->>'type' = 'tool_request') tools WHERE id IS NOT NULL`.execute(options.db);
     return Number(row.rows[0]?.count ?? 0);
   };
 
