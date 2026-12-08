@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useReducer } from "react";
 import { useMatrixAgent, useMatrixAgentStore } from "./matrix-agent-store.js";
 import type { AgentInboxTarget } from "../agent-inbox-model.js";
 import type { RabbitNeed } from "./rabbit-attention.js";
@@ -22,6 +22,8 @@ function composerRects(): Rect[] {
  * "fix-ci needs you · approve the test run?  Open" (18.5 peek 3084:32621). Shows once
  * per new item, hides after 6 s, and never covers a composer.
  */
+const PEEK_REPLACE_MS = 250;
+
 export function AttentionPeek({ need, rabbit, viewport, onOpen, zIndex }: {
   need: RabbitNeed | null; rabbit: Rect; viewport: Size; zIndex: number;
   onOpen?: (target: AgentInboxTarget | undefined) => void;
@@ -40,6 +42,14 @@ export function AttentionPeek({ need, rabbit, viewport, onOpen, zIndex }: {
     const timer = setTimeout(() => store.endPeek(showing.key), Math.max(0, showing.until - Date.now()));
     return () => clearTimeout(timer);
   }, [showing, store]);
+  // Composers move and grow while the peek shows (a dragged Chat window, a long draft):
+  // place it again a few times a second so it never ends up over one.
+  const [, replace] = useReducer((tick: number) => tick + 1, 0);
+  useEffect(() => {
+    if (!showing) return;
+    const interval = setInterval(replace, PEEK_REPLACE_MS);
+    return () => clearInterval(interval);
+  }, [showing]);
   if (!need || !showing) return null;
   const point = placePeek(rabbit, PEEK_SIZE, viewport, composerRects());
   if (!point) return null;

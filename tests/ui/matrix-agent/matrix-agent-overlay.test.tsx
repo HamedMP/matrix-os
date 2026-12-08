@@ -70,6 +70,21 @@ describe("MatrixAgentOverlay", () => {
     expect(store.getSnapshot()).toMatchObject({ draft: "second, typed while sending", dismissedContext: [] });
   });
 
+  it("never sends the same turn twice after closing and reopening mid-send", async () => {
+    let resolve: (value: boolean) => void = () => undefined;
+    port.submit.mockImplementationOnce(() => new Promise<boolean>((done) => { resolve = done; }));
+    mount();
+    act(() => store.open());
+    fireEvent.change(screen.getByRole("textbox", { name: "Message Matrix" }), { target: { value: "plan my week" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    act(() => store.close());
+    act(() => store.open());
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Message Matrix" }), { key: "Enter" });
+    expect(port.submit).toHaveBeenCalledTimes(1);
+    await act(async () => { resolve(true); });
+  });
+
   it("keeps the draft when the send fails", async () => {
     port.submit.mockResolvedValueOnce(false);
     mount();
