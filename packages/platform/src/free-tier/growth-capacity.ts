@@ -10,17 +10,21 @@ import type { FreeCapacityPort } from './provision-free-runtime.js';
 
 export function configuredGrowthCapacity(
   env: NodeJS.ProcessEnv, flags: ServerFeatureFlags | undefined, config: FreeTierConfig,
-): FreeCapacityPort | undefined {
+): FreeCapacityPort {
   const gates = createGrowthGates({ env, flags });
   const loaded = loadGrowthConfig(env);
   const configuredRegion = GrowthRegionIdSchema.safeParse(env.GROWTH_DEFAULT_REGION || DEFAULT_FREE_REGION_ID);
-  if (!configuredRegion.success) return undefined;
-  const region = { regionId: configuredRegion.data, maxProvisionAttempts: config.maxProvisionAttempts };
+  const region = { regionId: configuredRegion.data ?? DEFAULT_FREE_REGION_ID, maxProvisionAttempts: config.maxProvisionAttempts };
   const port = createFreeCapacityPort(region);
+  // With no valid local region, identify bound grants for refusal and keep standalone grants eligible.
+  const reservation: FreeCapacityPort['reservation'] = async (db, owner) => {
+    const state = await port.reservation(db, owner);
+    return !configuredRegion.success && state === 'live' ? 'invalid' : state;
+  };
   // Outside rollout, ordinary admission continues while there is room beyond issued places.
   async function ordinaryRoom(db: PlatformDB, owner: { clerkUserId: string; at: Date }, lockRegion: boolean): Promise<'ok' | 'busy'> {
     const enforceRegionalCap = loaded.ok && await gates.enabled('waitlist', owner.clerkUserId);
-    const occupancy = await readRegionOccupancy(db, { ...region, at: owner.at, lockRegion });
+    const occupancy = configuredRegion.success ? await readRegionOccupancy(db, { ...region, at: owner.at, lockRegion }) : null;
     if (enforceRegionalCap && occupancy && occupancy.state !== 'open') return 'busy';
     if (occupancy && occupancy.holds > 0 && occupancy.admitted + occupancy.holds >= occupancy.region.cap) return 'busy';
     const globalHolds = await countActiveHolds(db, { at: owner.at, maxProvisionAttempts: config.maxProvisionAttempts });
@@ -30,9 +34,11 @@ export function configuredGrowthCapacity(
   }
   return {
     ...port,
+    reservation,
+    redeemReservation: configuredRegion.success ? port.redeemReservation : async () => 'invalid',
     admit: (trx, owner) => ordinaryRoom(trx, owner, true),
     async peek(db, owner) {
-      if (await port.reservation(db, owner) === 'live') return 'ok';
+      if (await reservation(db, owner) === 'live') return 'ok';
       return ordinaryRoom(db, owner, false);
     },
   };

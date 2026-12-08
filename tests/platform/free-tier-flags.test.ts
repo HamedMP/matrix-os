@@ -108,30 +108,51 @@ describe('free tier admission switches', () => {
     expect((await getFreeTierInvite(db, OWNER))?.consumedAt).toBeInstanceOf(Date);
   });
 
-  it.each([true, false])('reserves the last global place for a holder in a different region (local region seeded: %s)', async (seedLocal) => {
+  function regionalRuntime(regionId: string, maxRuntimes: number) {
+    return createFreeTierRuntime({
+      db, config: { ...CONFIG, maxRuntimes }, metal: { provision },
+      flags: fakeFlags({ 'free-tier-enabled': true, 'free-tier-invite-required': true, 'growth-waitlist': false }),
+      env: { MATRIX_FLAGS: 'studio_v2,studio_v2_growth', GROWTH_DEFAULT_REGION: regionId, PLATFORM_SECRET: 'test-platform-signing-value' },
+    })?.provisioner;
+  }
+
+  it.each([
+    { localRegion: 'eu-local', seedLocal: true },
+    { localRegion: 'eu-local', seedLocal: false },
+    { localRegion: 'Europe!', seedLocal: false },
+  ])('reserves the last global place for a holder in a different region (%j)', async ({ localRegion, seedLocal }) => {
     const at = new Date();
-    const localRegion = 'eu-local';
     const heldRegion = 'eu-remote';
     await ensureFreeRegion(db, { id: heldRegion, label: heldRegion, cap: 3 });
     if (seedLocal) await ensureFreeRegion(db, { id: localRegion, label: localRegion, cap: 3 });
     await joinWaitlist(db, { regionId: heldRegion, clerkUserId: OWNER, emailHmac: 'b'.repeat(64), useCase: 'coding', now: at });
     expect(await inviteNext(db, { regionId: heldRegion, count: 1, at, invitedBy: 'ops' })).toMatchObject({ kind: 'invited' });
     await addFreeTierInvite(db, { clerkUserId: 'user_other', invitedBy: 'ops' });
-    function runtime(regionId: string) {
-      return createFreeTierRuntime({
-        db, config: { ...CONFIG, maxRuntimes: 1 }, metal: { provision },
-        flags: fakeFlags({ 'free-tier-enabled': true, 'free-tier-invite-required': true, 'growth-waitlist': false }),
-        env: { MATRIX_FLAGS: 'studio_v2,studio_v2_growth', GROWTH_DEFAULT_REGION: regionId, PLATFORM_SECRET: 'test-platform-signing-value' },
-      })?.provisioner;
-    }
-    const local = runtime(localRegion);
+    const local = regionalRuntime(localRegion, 1);
     expect.soft(await local?.offerState('user_other')).toBe('full');
     expect(await local?.provision({ clerkUserId: 'user_other', handle: 'other' })).toEqual({ kind: 'busy' });
     expect((await getFreeTierInvite(db, 'user_other'))?.consumedAt).toBeNull();
-    const remote = runtime(heldRegion);
+    const remote = regionalRuntime(heldRegion, 1);
     expect(await remote?.offerState(OWNER)).toBe('open');
     await remote?.provision({ clerkUserId: OWNER, handle: 'flagowner' });
     expect(await admitted()).toBe(true);
+  });
+
+  it.each(['eu-local', 'Europe!'])('keeps a staff grant bound to its own region when another region has room (%s)', async localRegion => {
+    const at = new Date();
+    const heldRegion = 'eu-de';
+    await ensureFreeRegion(db, { id: heldRegion, label: heldRegion, cap: 3 });
+    await addFreeTierInvite(db, { clerkUserId: OWNER, invitedBy: 'ops' });
+    await joinWaitlist(db, { regionId: heldRegion, clerkUserId: OWNER, emailHmac: 'b'.repeat(64), useCase: 'coding', now: at });
+    expect(await inviteNext(db, { regionId: heldRegion, count: 1, at, invitedBy: 'ops' })).toMatchObject({ kind: 'invited' });
+    const local = regionalRuntime(localRegion, 2);
+    expect.soft(await local?.offerState(OWNER)).toBe('closed');
+    expect(await local?.provision({ clerkUserId: OWNER, handle: 'flagowner' })).toEqual({ kind: 'waitlisted' });
+    expect((await getFreeTierInvite(db, OWNER))?.consumedAt).toBeNull();
+    await addFreeTierInvite(db, { clerkUserId: 'user_other', invitedBy: 'ops' });
+    expect(await local?.offerState('user_other')).toBe('open');
+    await local?.provision({ clerkUserId: 'user_other', handle: 'other' });
+    expect((await getFreeTierInvite(db, 'user_other'))?.consumedAt).toBeInstanceOf(Date);
   });
 
   it.each([
