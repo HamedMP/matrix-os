@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { sql } from "kysely";
+import { sql, type Kysely } from "kysely";
 import { ChatRepository } from "../../../packages/gateway/src/chat/repository.js";
 import { MemoryRepository } from "../../../packages/gateway/src/memory/repository.js";
 import { createRealCollaborationTestDatabase } from "../collaboration-test-support.js";
@@ -35,4 +35,25 @@ it("stores one live row when the same fact is learned concurrently", async () =>
 it("applies a pause that commits first: a concurrent remember after it stores nothing", async () => {
   await memory.setSettings(owner, { baseRevision: 0, paused: true });
   await expect(memory.remember(owner, { content: "Late fact", kind: "fact", source, state: "active" })).rejects.toMatchObject({ reason: "paused" });
+});
+
+// Fault: Pause is acknowledged while a learn that already passed its Pause check commits after it.
+it("acknowledges Pause only after an in-flight learn has committed, and refuses every later one", async () => {
+  let learned!: () => void;
+  let finish!: () => void;
+  const pastPauseCheck = new Promise<void>((resolve) => { learned = resolve; });
+  const hold = new Promise<void>((resolve) => { finish = resolve; });
+  const learner = (fixture.db as never as Kysely<unknown>).transaction().execute(async (tx) => {
+    await memory.remember(owner, { content: "Learned during the race", kind: "fact", source, state: "active" }, tx);
+    learned();
+    await hold;
+  });
+  await pastPauseCheck;
+  const pause = memory.setSettings(owner, { baseRevision: 0, paused: true });
+  const early = await Promise.race([pause.then(() => "acknowledged"), new Promise<string>((resolve) => setTimeout(() => resolve("waiting"), 750))]);
+  finish();
+  await learner;
+  expect(await pause).toMatchObject({ paused: true });
+  expect(early).toBe("waiting");
+  await expect(memory.remember(owner, { content: "After pause", kind: "fact", source, state: "active" })).rejects.toMatchObject({ reason: "paused" });
 });

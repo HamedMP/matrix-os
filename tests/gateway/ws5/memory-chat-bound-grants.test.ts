@@ -87,11 +87,11 @@ async function canonicalRunGrant(kind: "start" | "resume", scope: "call" | "disc
 it.each(["start", "resume"] as const)("honours the chat's memory switch for a canonical coding run (%s)", async (kind) => {
   const token = await canonicalRunGrant(kind);
   const call = gateway();
-  await learning.setChatLearning(h.owner(), chatId, "off");
+  await learning.setChatLearning(h.owner(), chatId, "off", 0);
   const off = await call(token, "/api/memory/remember", { content: "I prefer short answers", kind: "preference" });
   expect(off).toMatchObject({ stored: false, reason: "chat_off" });
   expect((await memory.list(h.owner(), { includeSuggested: true })).items).toEqual([]);
-  await learning.setChatLearning(h.owner(), chatId, "on");
+  await learning.setChatLearning(h.owner(), chatId, "on", 1);
   // Sourced to the chat, so the chat shows its "Remembered" notice, and grounded in what the owner said there.
   const on = await call(token, "/api/memory/remember", { content: "I prefer short answers", kind: "preference" });
   expect(on).toMatchObject({ stored: true, state: "active", item: { source: { kind: "chat", ref: chatId, label: "Refactor the parser" } } });
@@ -120,7 +120,7 @@ it("stores nothing for a bound grant whose chat no longer exists", async () => {
 // Fault: tightening the chat binding stops a Codex workspace session (no chat at all) from offering memories.
 it("keeps a Core session issued outside any chat run standalone", async () => {
   const session = registry.issue({ owner, runId: "codex_ws_session_1", scope: "call" })!;
-  await learning.setChatLearning(h.owner(), chatId, "off");
+  await learning.setChatLearning(h.owner(), chatId, "off", 0);
   const offered = await gateway()(session.token, "/api/memory/remember", { content: "Prefers tabs over spaces", kind: "preference" });
   expect(offered).toMatchObject({ stored: true, state: "suggested", item: { source: { kind: "app" } } });
 });
