@@ -202,6 +202,9 @@ export const BRAIN_MIGRATIONS: readonly BrainMigration[] = [
             setweight(to_tsvector('english', coalesce(search_text, body, '')), 'B')
           ) STORED;
           CREATE INDEX brain_items_search ON brain_items USING gin (search) WHERE deleted_at IS NULL;
+          -- Notes indexed before this step stopped at the 64 KiB preview: blank their hash so the next
+          -- reconcile re-reads them and fills search_text (reindexing is keyed on the content hash).
+          UPDATE brain_items SET content_hash = '' WHERE octet_length(body) >= 65000 AND deleted_at IS NULL;
         END IF;
       END $$`.execute(trx);
     },
