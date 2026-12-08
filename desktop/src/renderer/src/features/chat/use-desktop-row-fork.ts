@@ -6,27 +6,58 @@ import { desktopWs5Request } from "./use-desktop-chat-branching";
 import { createDesktopFeatureFlagSource } from "../support/desktop-feature-flags";
 
 /**
+ * Forks a whole chat through its latest reply and resolves with the fork's record; rejects on failure. Null when the
+ * flags are off. A retry for the same chat reuses its request id until a fork settles.
+ */
+function useWholeChatFork(api: ApiClient | null | undefined) {
+  const [flagSource] = useState(createDesktopFeatureFlagSource);
+  const enabled = useStudioV2Chat(flagSource) === true;
+  const client = useMemo(() => (api && enabled ? createWs5ChatClient(desktopWs5Request(api)) : null), [api, enabled]);
+  return useMemo(() => (client ? async (chatId: string): Promise<CanonicalChatRecord> => {
+    const result = await client.fork(chatId, { clientRequestId: wholeChatForkRequestId(chatId) });
+    wholeChatForkSettled(chatId);
+    return result.record;
+  } : null), [client]);
+}
+
+/**
  * Electron Desktop row menu Fork (L10.1, WS-5 B2), for this computer's own rail: forks the whole chat through its
  * latest reply and opens the fork. `fork` is null when the flags are off; a failure gives allowlisted copy.
  */
 export function useDesktopRowFork(api: ApiClient | null | undefined, open: (record: CanonicalChatRecord) => void) {
-  const [flagSource] = useState(createDesktopFeatureFlagSource);
-  const enabled = useStudioV2Chat(flagSource) === true;
-  const client = useMemo(() => (api && enabled ? createWs5ChatClient(desktopWs5Request(api)) : null), [api, enabled]);
+  const forkWhole = useWholeChatFork(api);
   const [error, setError] = useState<string | null>(null);
   const opener = useRef(open);
   opener.current = open;
   const run = useCallback((record: { chat: { id: string } }) => {
-    if (!client) return;
+    if (!forkWhole) return;
     setError(null);
-    const chatId = record.chat.id;
-    void client.fork(chatId, { clientRequestId: wholeChatForkRequestId(chatId) }).then((result) => {
-      wholeChatForkSettled(chatId);
-      opener.current(result.record);
-    }).catch((cause: unknown) => {
+    void forkWhole(record.chat.id).then((fork) => { opener.current(fork); }).catch((cause: unknown) => {
       console.warn("[chat] Row fork failed:", cause instanceof Error ? cause.name : "UnknownError");
       setError(forkErrorCopy(cause));
     });
-  }, [client]);
-  return useMemo(() => ({ fork: client ? run : null, error }), [client, run, error]);
+  }, [forkWhole]);
+  return useMemo(() => ({ fork: forkWhole ? run : null, error }), [forkWhole, run, error]);
+}
+
+/**
+ * "Fork with another model" recovery on Electron (spec 2783 R1): forks the chat as it is loaded when the owner clicks
+ * (not as it was when the notice first rendered) and opens the fork. The action rejects on failure, so the notice
+ * shows its error and keeps the action. Null when the flags are off.
+ */
+export function useDesktopRecoveryFork(
+  api: ApiClient | null | undefined,
+  detail: { record: CanonicalChatRecord } | null | undefined,
+  open: (record: CanonicalChatRecord) => void,
+): (() => Promise<void>) | null {
+  const forkWhole = useWholeChatFork(api);
+  const latest = useRef(detail);
+  latest.current = detail;
+  const opener = useRef(open);
+  opener.current = open;
+  return useMemo(() => (forkWhole ? async () => {
+    const current = latest.current;
+    if (!current) throw new Error("ChatUnavailable");
+    opener.current(await forkWhole(current.record.chat.id));
+  } : null), [forkWhole]);
 }
