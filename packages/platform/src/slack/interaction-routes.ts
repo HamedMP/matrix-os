@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import type { Kysely } from "kysely";
+import { sql, type Kysely } from "kysely";
 import { z } from "zod/v4";
 import { SLACK_ACTION_ID, SLACK_PROMPT_COPY } from "@matrix-os/contracts";
 import { authorizeSlackDestination } from "./destination-authority.js";
@@ -11,11 +11,14 @@ import type { SlackAppRouteOptions } from "./routes.js";
 import { SLACK_ROUTES_FLAG, type MessagingFeatureGate } from "../messaging-rabbit/feature-gate.js";
 import { hashSlackActionToken, promptBlocks, type SlackProgressDatabase } from "./progress-routes.js";
 
+export class SlackDecisionAuthorityRevoked extends Error {}
+
 export type SlackDecision = "approve" | "decline" | "opt_in" | "skip";
 export interface SlackDecisionRelay {
   /** Deliver one decision to the owner computer's canonical approval writer; "already_decided" when another surface won (R-X3). */
   (input: { appId: string; teamId: string; eventId: string; ownerId: string; chatId: string; runId: string; approvalId: string;
-    decision: SlackDecision; destination: SlackReplyDestination; signal: AbortSignal }): Promise<"applied" | "already_decided">;
+    decision: SlackDecision; destination: SlackReplyDestination; signal: AbortSignal;
+    verifyAuthority: () => Promise<boolean> }): Promise<"applied" | "already_decided">;
 }
 
 const PayloadSchema = z.object({
@@ -83,6 +86,13 @@ export function createSlackInteractionRoutes(options: SlackAppRouteOptions & { d
     return Boolean(settled);
   }
 
+  async function getLinkGeneration(destination: SlackReplyDestination): Promise<string | null> {
+    const found = await sql<{ generation: string }>`SELECT created_at::text AS generation FROM slack_employee_links
+      WHERE app_id = ${destination.appId} AND team_id = ${destination.teamId}
+        AND slack_user_id = ${destination.slackUserId} AND actor_id = ${destination.actorId} AND organization_id = ${destination.organizationId}`.execute(options.db);
+    return found.rows[0]?.generation ?? null;
+  }
+
   /**
    * Relay one claimed decision. `actionToken` is the clicked button's token; recovery has only its hash,
    * so buttons it restores carry a new token.
@@ -90,23 +100,51 @@ export function createSlackInteractionRoutes(options: SlackAppRouteOptions & { d
   async function relayClaim(prompt: Prompt, claimToken: string, decision: SlackDecision, actionToken: string | null): Promise<void> {
     const key = { appId: prompt.app_id, teamId: prompt.team_id, eventId: prompt.event_id };
     let token: string | null = null;
+    let edited = false;
     let outcome: "applied" | "already_decided" | "failed" | "denied";
     try {
-      // Live fence, immediately before the relay: active installation of the same generation, the requester's
-      // current link to the same Matrix account and organization, current membership, and (for a channel)
-      // the same approved binding. An unlink or uninstall after the prompt was posted ends here.
       const live = await authorizeSlackDestination(options, key, prompt.owner_id);
       const installed = live?.installed ?? await options.repository.getInstallation(key.appId, key.teamId);
       if (installed?.state === "active") token = decryptSlackToken(installed.encryptedBotToken, options.config.tokenEncryptionKey, `${key.appId}:${key.teamId}`);
       if (!live || live.destination.slackUserId !== prompt.requester_slack_user) outcome = "denied";
       else {
-        if (token) await edit({ token, channelId: prompt.channel_id, ts: prompt.message_ts, text: SLACK_PROMPT_COPY.working });
-        outcome = await options.relayDecision({ destination: live.destination, ...key, ownerId: prompt.owner_id, chatId: prompt.chat_id, runId: prompt.run_id,
-          approvalId: prompt.approval_id, decision, signal: AbortSignal.timeout(RELAY_TIMEOUT_MS) });
+        const { destination } = live;
+        const linkGeneration = await getLinkGeneration(destination);
+        if (!linkGeneration) throw new SlackDecisionAuthorityRevoked();
+        if (token) {
+          await edit({ token, channelId: prompt.channel_id, ts: prompt.message_ts, text: SLACK_PROMPT_COPY.working });
+          edited = true;
+        }
+        const verifyAuthority = async () => {
+          if (!await options.isCurrentMember({ actorId: destination.actorId, organizationId: destination.organizationId })) return false;
+          // Name the same claim, link incarnation, receipt, installation and binding in one live read.
+          const at = now();
+          const checked = await sql<{ authorized: boolean }>`SELECT EXISTS (
+            SELECT 1 FROM slack_interaction_prompts p
+            JOIN slack_employee_links l ON l.app_id = p.app_id AND l.team_id = p.team_id AND l.slack_user_id = p.requester_slack_user
+            JOIN slack_installations i ON i.app_id = p.app_id AND i.team_id = p.team_id
+            JOIN slack_event_receipts r ON r.app_id = p.app_id AND r.team_id = p.team_id AND r.event_id = p.event_id
+            WHERE p.token_hash = ${prompt.token_hash} AND p.state = 'deciding' AND p.claim_token = ${claimToken}
+              AND p.lease_until > ${at} AND p.expires_at > ${at}
+              AND l.actor_id = ${destination.actorId} AND l.organization_id = ${destination.organizationId} AND l.created_at = ${linkGeneration}
+              AND i.state = 'active' AND i.generation = ${destination.installationGeneration} AND i.organization_id = l.organization_id
+              AND r.state = 'completed' AND r.expires_at > ${at} AND r.destination_owner_id = ${prompt.owner_id}
+              AND r.destination_runtime_id = ${destination.runtimeId ?? null} AND r.actor_id = l.actor_id
+              AND r.slack_user_id = l.slack_user_id AND r.organization_id = l.organization_id AND r.installation_generation = i.generation
+              AND r.channel_id = ${destination.channelId} AND r.scope_id IS NOT DISTINCT FROM ${destination.scopeId}::uuid
+              AND (r.scope_id IS NULL OR EXISTS (SELECT 1 FROM slack_channel_bindings b
+                WHERE b.app_id = r.app_id AND b.team_id = r.team_id AND b.channel_id = r.channel_id
+                  AND b.organization_id = r.organization_id AND b.scope_id = r.scope_id AND b.approved_output))
+          ) AS authorized`.execute(options.db);
+          return checked.rows[0]?.authorized === true;
+        };
+        if (!await verifyAuthority()) throw new SlackDecisionAuthorityRevoked();
+        outcome = await options.relayDecision({ destination, ...key, ownerId: prompt.owner_id, chatId: prompt.chat_id, runId: prompt.run_id,
+          approvalId: prompt.approval_id, decision, signal: AbortSignal.timeout(RELAY_TIMEOUT_MS), verifyAuthority });
       }
     } catch (error: unknown) {
-      console.warn("[slack] decision relay failed", error instanceof Error ? error.name : "UnknownError");
-      outcome = "failed";
+      outcome = error instanceof SlackDecisionAuthorityRevoked ? "denied" : "failed";
+      if (outcome === "failed") console.warn("[slack] decision relay failed", error instanceof Error ? error.name : "UnknownError");
     }
     if (outcome === "applied" || outcome === "already_decided") {
       if (!await settle(prompt, claimToken, { state: "decided" }) || !token) return;
@@ -121,7 +159,7 @@ export function createSlackInteractionRoutes(options: SlackAppRouteOptions & { d
     const copy = outcome === "denied" ? SLACK_PROMPT_COPY.denied : SLACK_PROMPT_COPY.relayFailed;
     if (outcome === "denied") await ephemeral(token, prompt.channel_id, prompt.requester_slack_user, copy);
     // A click denied before the relay left the posted buttons as they were.
-    if (outcome === "failed" || !actionToken) {
+    if (outcome === "failed" || edited || !actionToken) {
       await edit({ token, channelId: prompt.channel_id, ts: prompt.message_ts, text: copy, blocks: promptBlocks(copy, prompt.kind, restoreToken) });
     }
   }
