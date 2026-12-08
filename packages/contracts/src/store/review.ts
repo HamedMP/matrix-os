@@ -25,12 +25,18 @@ export const StoreArtifactSchema = z.strictObject({
 export type StoreArtifact = z.infer<typeof StoreArtifactSchema>;
 
 /** Per-file limits of an artifact. The platform's checks and the computer's verifier share them. */
-export const STORE_ARTIFACT_LIMITS = { maxFiles: STORE_ARTIFACT_MAX_FILES, maxFileBytes: 5 * 1024 * 1024, maxDepth: 16 } as const;
+export const STORE_ARTIFACT_LIMITS = {
+  maxFiles: STORE_ARTIFACT_MAX_FILES,
+  maxFileBytes: 5 * 1024 * 1024,
+  // Leave room under the runtime's 1 MiB read limit for install metadata.
+  maxManifestBytes: 64 * 1024,
+  maxDepth: 16,
+} as const;
 
 export type StoreArtifactProblem =
-  | { check: "manifest"; detail: "unsafe_path" | "duplicate_path" | "nested_manifest" | "invalid_manifest" | "invalid_build" | "missing_built_entry" | "missing_index_html" }
+  | { check: "manifest"; detail: "unsafe_path" | "duplicate_path" | "nested_manifest" | "path_conflict" | "invalid_manifest" | "invalid_storage" | "invalid_build" | "missing_built_entry" | "missing_index_html" }
   | { check: "runtime"; detail: "needs_server" }
-  | { check: "size"; detail: "too_many_files" | "file_too_large" | "too_large" };
+  | { check: "size"; detail: "too_many_files" | "file_too_large" | "manifest_too_large" | "too_large" };
 
 export type StoreArtifactValidation =
   | { ok: true; manifest: Record<string, unknown>; runtime: "static" | "vite"; entry: string }
@@ -77,6 +83,30 @@ const CommunityRuntimeManifestSchema = z.object({
   distributionStatus: z.never().optional(),
 });
 
+const StorageIdentifierSchema = z.string().regex(/^[a-z][a-z0-9_-]{0,62}$/);
+const StoreStorageTableSchema = z.object({
+  columns: z.record(StorageIdentifierSchema, z.string()),
+  indexes: z.array(StorageIdentifierSchema).optional(),
+  uniqueIndexes: z.array(StorageIdentifierSchema).optional(),
+}).superRefine((table, ctx) => {
+  for (const kind of ["indexes", "uniqueIndexes"] as const) {
+    for (const [index, column] of (table[kind] ?? []).entries()) {
+      if (!Object.hasOwn(table.columns, column)) {
+        ctx.addIssue({ code: "custom", path: [kind, index], message: "Index column must be declared in columns" });
+      }
+    }
+  }
+});
+const StoreStorageSchema = z.object({
+  tables: z.record(StorageIdentifierSchema, StoreStorageTableSchema)
+    .refine(tables => Object.keys(tables).length <= 32).default({}),
+}).optional();
+
+/** Validate an optional Store storage declaration before review or database provisioning. */
+export function validateStoreStorage(storage: unknown) {
+  return StoreStorageSchema.safeParse(storage);
+}
+
 /**
  * The one definition of an installable artifact, used by the platform's automated checks and by
  * the computer's verifier, so a version never goes live that a computer then refuses. Pure.
@@ -102,9 +132,17 @@ export function validateStoreArtifact(files: readonly { path: string; bytes: Uin
     if (totalBytes > STORE_ARTIFACT_MAX_BYTES) return { ok: false, check: "size", detail: "too_large" };
     paths.add(file.path);
   }
+  // Installation always writes a root manifest, including when the artifact omits it.
+  paths.add("matrix.json");
+  for (const path of paths) {
+    for (let slash = path.indexOf("/"); slash !== -1; slash = path.indexOf("/", slash + 1)) {
+      if (paths.has(path.slice(0, slash))) return { ok: false, check: "manifest", detail: "path_conflict" };
+    }
+  }
   let manifest: Record<string, unknown> = {};
   const manifestFile = files.find(f => f.path === "matrix.json");
   if (manifestFile) {
+    if (manifestFile.bytes.length > STORE_ARTIFACT_LIMITS.maxManifestBytes) return { ok: false, check: "size", detail: "manifest_too_large" };
     let parsed: unknown;
     try { parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(manifestFile.bytes)); }
     catch (error) {
@@ -114,7 +152,16 @@ export function validateStoreArtifact(files: readonly { path: string; bytes: Uin
     }
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return { ok: false, check: "manifest", detail: "invalid_manifest" };
     manifest = parsed as Record<string, unknown>;
+    try {
+      if (new TextEncoder().encode(JSON.stringify(manifest)).length > STORE_ARTIFACT_LIMITS.maxManifestBytes) {
+        return { ok: false, check: "size", detail: "manifest_too_large" };
+      }
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      return { ok: false, check: "manifest", detail: "invalid_manifest" };
+    }
   }
+  if (!validateStoreStorage(manifest.storage).success) return { ok: false, check: "manifest", detail: "invalid_storage" };
   const runtime = manifest.runtime === undefined ? "static" : manifest.runtime;
   if (runtime !== "static" && runtime !== "vite") return { ok: false, check: "runtime", detail: "needs_server" };
   const parsed = CommunityRuntimeManifestSchema.safeParse(manifest);
