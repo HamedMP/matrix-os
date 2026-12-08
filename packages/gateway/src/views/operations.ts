@@ -38,7 +38,8 @@ export function registerViewOperations(deps: { kysely: () => Kysely<any> | null;
       disabled: async () => repository ? repository.disabled(principal.userId) : new Set(),
       // MATRIX_THIRD_PARTY_VIEWS=off (or the flag off) hides sandboxed views; built-in and first-party ones stay.
       ...(deps.homePath && third ? { installed: () => listInstalledViews(deps.homePath!) } : {}),
-      ...(deps.killList ? { killed: () => deps.killList!.killed() } : {}),
+      // Only installed views can be killed, so there is nothing to check without them.
+      ...(deps.homePath && third && deps.killList ? { killed: () => deps.killList!.killed() } : {}),
     }) };
   });
 
