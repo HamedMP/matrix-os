@@ -385,7 +385,7 @@ Checked against `get_metadata` on 3187:148388 on 2026-12-07: the section has 74 
 - `store_install_events(id, listing_id, version_id, source search|category|made_for_you|link|org|other, day date)`. It stores no user id; the daily aggregates come from this table.
 - `org_store_policies(org_id PK, install_policy low_risk_instant|admin_all|anything, revision)`
 - `org_store_requests(id, org_id, requester_clerk_id, listing_id, version_id, reason, status pending|approved|declined|expired, decided_by, revision, created_at)`, with `UNIQUE(org_id, requester_clerk_id, listing_id) WHERE status='pending'`
-- `org_store_listing_approvals(org_id, listing_id, enabled, revision)`
+- `org_store_listing_approvals(org_id, listing_id, reviewed_version_id, reviewed_capabilities_digest, enabled, revision)`. The install gate requires both the immutable version and its canonical capability digest to match. An old enabled approval cannot authorize a replacement version
 - `store_scrub_usage(owner_clerk_id, day, tokens_in, tokens_out, microusd)`, with `PK(owner_clerk_id, day)`
 - `store_reports(id, listing_id, version_id, reporter_clerk_id, reason, step_code NULL, note, day date, created_at)`, with `UNIQUE(listing_id, reporter_clerk_id, day)` written with `ON CONFLICT DO NOTHING` so one person cannot flood a listing (S-A5)
 

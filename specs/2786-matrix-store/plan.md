@@ -274,7 +274,7 @@ Cross-workstream changes go through a contract PR in WS-2 owned by the coordinat
 
 - Gateway:
   - `packages/gateway/src/store/{installed,updates-poller,uninstall,pending-drops,kill-list,limited-mode,platform-changes}.ts`
-  - `packages/gateway/src/app-capabilities/policy.ts`, an additive export `readLimitedServices(homePath, app)` (coordinate with the owner of 2732)
+  - `packages/gateway/src/app-capabilities/policy.ts`, an additive export `readLimitedServices(homePath, app)` and an owner-session grant mutation over the same store as R-IN-7 (coordinate with the owner of 2732). Load the installed manifest and accept only explicitly approved declared actions for the requested service on that installation
 - Platform: `packages/platform/src/store/{updates-routes,kill-routes,changes-routes}.ts`
 - Client: `packages/client/src/store/installed.ts`
 - UI: `packages/ui/src/store/{MyApps,UpdatesPanel,InstalledTable,LimitedModeBanner,UninstallDialog}.tsx`
@@ -284,7 +284,7 @@ Cross-workstream changes go through a contract PR in WS-2 owned by the coordinat
 
 - `tests/gateway/store/limited-mode.test.ts`:
   - limited mode is derived on every open;
-  - connecting clears it without a reinstall;
+  - connecting a previously skipped service keeps its action denied. Declining consent keeps it denied. Explicit owner approval enables the selected action without a reinstall, leaves other app grants unchanged, and rejects collaborator and foreign-app attempts;
   - `MatrixOS.integrations` returns `approval_required` and never an empty success.
 - `tests/gateway/store/updates.test.ts`:
   - updates with no new permissions auto-install;
@@ -553,7 +553,7 @@ Ships one host-bundle release after S-R1, so the previous bundle never reads a d
 - `tests/platform/store/org-gate.test.ts`:
   - `low_risk_instant` lets low-risk apps through and holds broad ones;
   - pending requests are unique, and more than 200 pending per org answer `busy`;
-  - a request approved after its original install plan expires gets a fresh plan for the approved listing version. Changed capabilities or listing version require renewed approval;
+  - a request approved after its original install plan expires gets a fresh plan for the approved listing version. Changed capabilities or listing version require renewed approval. Send the replacement version through the real gateway install endpoint and verify a listing toggle for the old version cannot start it;
   - requests expire after 14 days.
 - `tests/contracts/store/risk.test.ts`: the broad-scope table.
 

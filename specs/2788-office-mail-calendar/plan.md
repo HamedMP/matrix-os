@@ -71,6 +71,7 @@ Test boundaries used throughout:
   - the 501st unpinned row evicts the oldest and keeps pinned rows;
   - `pin` with a stale `baseRevision` gives `conflict`;
   - remove a pinned item, then `touch` another file within 5 s, then `restore`: the removed row survived the touch's cleanup and comes back pinned at its previous position (same `opened_at`); a `restore` with a stale `baseRevision` gives `conflict`; a removed row older than 30 s is deleted by the next `touch`;
+  - through the real restore route, the owner's `office:read` token receives 403 without changing the removed row. A token with `office:write` for that same owner can restore it;
   - keyset pages never repeat or skip;
   - `import` twice inserts once;
   - migrations apply once under concurrent boots.
@@ -279,9 +280,10 @@ A working slice on its own: Chat agents and the bridge can list and read threads
 - `home/apps/mail/src/ui/compose/*` without the agent review parts; `ui/{AttachmentChips,DraftChips,FallbackComposer}.tsx`, `ui/attachments.ts`
 - `home/apps/_shared/office-accounts/mail/drafts.ts`
 - `gmail-compose.ts` and `gmail-mime.ts`: `create_html_draft`, `create_reply_draft`, `update_draft`, `delete_draft`, one `hooks.ts` line each
+- Gateway Mail attachment upload route, platform internal stage/read handler, and cleanup. Keep bytes outside the JSON bridge and resolve staged references inside the provider action.
 
 **Tests written first:**
-- `tests/default-apps/mail/compose/{attachments,recipients,compose-body,paste-and-signature}.test.ts`: attachments total at most 10 MiB. Exercise a file above the capability bridge body limit through Web and Electron upload-to-draft wiring, and refuse expired or wrong-owner attachment references. The Reply-To header is respected.
+- `tests/default-apps/mail/compose/{attachments,recipients,compose-body,paste-and-signature}.test.ts`: attachments total at most 10 MiB. Exercise a file above the JSON bridge limit through the real Web and Electron upload route, the authenticated platform attachment handler and a provider stub that checks the exact draft attachment bytes. Refuse expired, wrong-owner and wrong-installation references without creating a provider draft. The Reply-To header is respected.
 - `tests/integrations/gmail-mime.test.ts`: header injection is refused; the size is counted the way the bridge counts it.
 - "Draft saved" appears only after the provider confirmed the save.
 
