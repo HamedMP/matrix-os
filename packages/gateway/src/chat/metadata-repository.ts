@@ -6,7 +6,7 @@ import { sql, type Kysely, type Transaction, type Selectable } from "kysely";
 import { z } from "zod/v4";
 import type { ChatDatabase, ChatsTable, ChatRunsTable } from "./database.js";
 import { ChatBusyError, ChatBulkArchiveLimitError, ChatConflictError, ChatNotFoundError, ChatProviderInstanceLockedError } from "./errors.js";
-import { jsonb, type ChatOwner, type ChatRecord, type ChatOutboxEventType } from "./records.js";
+import { jsonb, visibleChatMessagePredicate, type ChatOwner, type ChatRecord, type ChatOutboxEventType } from "./records.js";
 import type { ChatListCursor, ChatListPage, UpdateChatInput } from "./repository.js";
 import { unreadChatPredicate } from "./read-state-repository.js";
 type Executor = Kysely<ChatDatabase> | Transaction<ChatDatabase>;
@@ -131,6 +131,7 @@ export async function searchChats(
         SELECT 1 FROM chat_messages
         WHERE chat_messages.chat_id = chats.id AND chat_messages.state = 'committed'
           AND to_tsvector('simple', chat_messages.search_text) @@ plainto_tsquery('simple', ${searchText})
+          AND ${visibleChatMessagePredicate()}
       )
     )`);
   if (lifecycle) query = query.where("chats.lifecycle", "=", lifecycle);
