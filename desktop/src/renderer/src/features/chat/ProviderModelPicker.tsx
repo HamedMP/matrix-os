@@ -40,6 +40,7 @@ export function ProviderModelPicker({ catalog, selection, instanceLocked, disabl
     triggerIcon={selectedInstance ? <ProviderDriverGlyph kind={isManagedPiBotRoute({ instanceId: selectedInstance.id, driverKind: selectedInstance.driverKind }) || isChatgptPlanChatRoute({ instanceId: selectedInstance.id, driverKind: selectedInstance.driverKind }) || (isMatrixAnthropicChatRoute({ instanceId: selectedInstance.id, driverKind: selectedInstance.driverKind }) || isMatrixOpenAiChatRoute({ instanceId: selectedInstance.id, driverKind: selectedInstance.driverKind })) ? "kernel" : selectedInstance.driverKind} /> : <Cpu size={15} />}
     lockedInstanceId={instanceLocked ? selection?.instanceId : undefined}
     disabled={disabled} loading={loading} menuSide={menuSide} openRequest={openRequest} menuZIndex={DESKTOP_Z_INDEX.popover}
+    settingsInMenu={Boolean(studio)}
     {...(studio && selectedModel ? { compactLabel: { model: selectedModel.displayName, ...(studio.effortLabel ? { effort: studio.effortLabel } : {}) } } : {})}
     {...(studio?.menuFooter ? { menuFooter: studio.menuFooter } : {})}
     renderDriverIcon={(kind) => <ProviderDriverGlyph kind={kind} size={17} />}

@@ -10,8 +10,10 @@ import type {
 import { ChatFollowUpEditor, useChatFollowUpDraft, ChatComposerAttachButton, ChatComposerOptionControls, ChatSpeechInputButton, ChatSpeechQuotaStatus, chatPermissionModeLabel, platformSpeechControlState, type ChatComposerOptionControl } from "@matrix-os/ui";
 import { useDesktopPlanMode } from "./use-desktop-plan-mode";
 import { ChatEffortControl, findEffortOption, parseBtwCommand, ReplyChip } from "@matrix-os/ui";
+import { Button, ChatComposerSelect, ComposerContextRow } from "@matrix-os/ui";
 import { useDesktopStudioV2Chat } from "./use-desktop-studio-v2-chat";
 import * as Popover from "@radix-ui/react-popover";
+import { AtSign } from "lucide-react";
 import { Box, SquareTerminal } from "@renderer/lib/hugeicons";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { PromptInput } from "./elements/prompt-input";
@@ -32,8 +34,12 @@ import {
 } from "./composer-reference-tokens";
 import { useConnectedDesktopSpeechInput } from "./DesktopSpeechInputControl";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
+import { useConnection } from "../../stores/connection";
+import { useRuntimeComputers } from "../../stores/runtime-computers";
 
 export type { ComposerReferenceToken, SharedChatComposerSubmission } from "./composer-reference-tokens";
+
+const DEFAULT_PLACEHOLDER = "How can I help you today?";
 
 export function supportsNativeFileAttachments(
   instance: CanonicalProviderInstanceDescriptor | undefined,
@@ -118,7 +124,7 @@ export function SharedChatComposer({
   busy,
   submitWhileBusy = false,
   disabled = false,
-  placeholder = "How can I help you today?",
+  placeholder = DEFAULT_PLACEHOLDER,
   ariaLabel = "Message chat",
   catalog,
   selection,
@@ -134,6 +140,7 @@ export function SharedChatComposer({
   onNewChat,
   attachments,
   leadingControls,
+  studioBranch,
   footer,
   runActions,
   canSubmit,
@@ -189,6 +196,7 @@ export function SharedChatComposer({
   providerCatalogLoading?: boolean;
   attachments?: ReactNode;
   leadingControls?: ReactNode;
+  studioBranch?: string;
   footer?: ReactNode;
   runActions?: ReactNode;
   canSubmit?: boolean;
@@ -215,8 +223,15 @@ export function SharedChatComposer({
   const speechDraft = useConnectedDesktopSpeechInput(speech);
   const speechActive = speechDraft ? platformSpeechControlState(speechDraft).active : false;
   const studioChat = useDesktopStudioV2Chat() === true;
+  const runtimeSlot = useConnection((state) => state.runtimeSlot);
+  const computerLabel = useRuntimeComputers((state) => studioChat
+    ? state.computers.find((computer) => computer.runtimeSlot === runtimeSlot)?.label
+    : undefined);
+  const composerPlaceholder = studioChat && placeholder === DEFAULT_PLACEHOLDER
+    ? "Ask anything. @ files, / commands"
+    : placeholder;
   const currentValue = useRef(value);
-  currentValue.current = value;
+  useLayoutEffect(() => { currentValue.current = value; });
   const submitOrBtw = (submission: SharedChatComposerSubmission) => {
     const question = btw ? parseBtwCommand(submission.text) : null;
     if (btw && question !== null) { btw.onBtw(question); onChange(""); return; }
@@ -267,6 +282,17 @@ export function SharedChatComposer({
   const suggestionDismissed = suggestionKey !== null && suggestionKey === dismissedSuggestionKey;
   const slashMenuOpen = slashQuery !== null && !suggestionDismissed;
   const resourceMenuOpen = resourceQuery !== null && !suggestionDismissed;
+  const openResourcePicker = () => {
+    setDismissedSuggestionKey(null);
+    if (resourceQuery !== null) {
+      editorRef.current?.focus();
+      return;
+    }
+    const trigger = valueBeforeCursor && !/\s$/.test(valueBeforeCursor) ? " @" : "@";
+    if (maxLength === undefined || value.length + trigger.length <= maxLength) {
+      editorRef.current?.insertText(trigger, cursor);
+    }
+  };
   useEffect(() => {
     if (suggestionKey === null) setDismissedSuggestionKey(null);
   }, [suggestionKey]);
@@ -457,6 +483,14 @@ export function SharedChatComposer({
     ...(effortOption && selection ? { menuFooter: <ChatEffortControl value={effortValue} options={effortChoices}
       onChange={(next) => onSelectionChange(updateCanonicalComposerOption(catalog, selection, effortOption.id, next))} /> } : {}),
   } : undefined;
+  const permissionControl: ChatComposerOptionControl | undefined = selection ? {
+    id: "permission-mode",
+    label: "Permission mode",
+    value: selection.permissionMode,
+    options: (instance?.supports.permissionModes ?? []).map((mode) => ({ value: mode, label: chatPermissionModeLabel(mode) })),
+    openRequest: permissionModeRequest,
+    onChange: (permissionMode) => onSelectionChange({ ...selection, permissionMode }),
+  } : undefined;
   const optionControls: ChatComposerOptionControl[] = selection ? [
     ...composerOptions.flatMap((option) => option.kind === "enum" && option.id !== effortOption?.id ? [{
       id: option.id,
@@ -465,14 +499,7 @@ export function SharedChatComposer({
       options: (option.values ?? []).map((candidate) => ({ value: candidate.value, label: candidate.label })),
       onChange: (next: string) => onSelectionChange(updateCanonicalComposerOption(catalog, selection, option.id, next)),
     }] : []),
-    {
-      id: "permission-mode",
-      label: "Permission mode",
-      value: selection.permissionMode,
-      options: (instance?.supports.permissionModes ?? []).map((mode) => ({ value: mode, label: chatPermissionModeLabel(mode) })),
-      openRequest: permissionModeRequest,
-      onChange: (permissionMode: string) => onSelectionChange({ ...selection, permissionMode }),
-    },
+    ...(!studioChat && permissionControl ? [permissionControl] : []),
   ] : [];
   const showResourceSuggestions = resourceMenuOpen && (canAttach || filteredResources.length > 0 || filteredMentionActions.length > 0);
   const suggestionMenuOpen = slashMenuOpen || showResourceSuggestions;
@@ -511,7 +538,7 @@ export function SharedChatComposer({
     };
   }, [searchingWithoutMenu]);
   const composer = (
-    <Popover.Anchor ref={anchorRef} className="matrix-chat-composer relative @container/chat-composer" data-slot="shared-chat-composer" data-project-setup-answer={setupAnswer || undefined}>
+    <Popover.Anchor ref={anchorRef} className="matrix-chat-composer relative @container/chat-composer" data-slot="shared-chat-composer" data-project-setup-answer={setupAnswer || undefined} data-studio-chat={studioChat || undefined}>
       {slashMenuOpen ? (
         <SuggestionMenu label="Skills and commands" menuSide={menuSide} anchorRef={anchorRef}>
           <p className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-[0.14em]" style={{ color: "var(--text-tertiary)" }}>
@@ -569,7 +596,7 @@ export function SharedChatComposer({
         focusRequestId={focusRequestId}
         layout={layout}
         maxLength={maxLength}
-        placeholder={placeholder}
+        placeholder={composerPlaceholder}
         ariaLabel={ariaLabel}
         editor={(
           <ChatFollowUpEditor suggestion={suggestion}>
@@ -584,7 +611,7 @@ export function SharedChatComposer({
                 onReferenceTokensChange?.(nextTokens);
               }}
               onKeyDown={onSuggestionKeyDown}
-              placeholder={suggestion ? "" : placeholder}
+              placeholder={suggestion ? "" : composerPlaceholder}
               ariaLabel={ariaLabel}
               disabled={disabled}
               maxLength={maxLength}
@@ -602,17 +629,22 @@ export function SharedChatComposer({
             {attachments ? <ComposerReferenceTokenRow tokens={[]} attachments={attachments} /> : null}
           </>
         ) : null}
-        footer={<>{footer}{btw?.sheet}</>}
+        footer={footer || btw?.sheet ? <>{footer}{btw?.sheet}</> : undefined}
         status={speechDraft ? <ChatSpeechQuotaStatus speech={speechDraft} /> : undefined}
         controls={(
           <>
-            {canAttach ? <ChatComposerAttachButton disabled={disabled} onClick={() => onAttach?.()} /> : null}
-            {leadingControls}
+            {canAttach || (studioChat && onAttach) ? <ChatComposerAttachButton studio={studioChat} disabled={disabled || !canAttach}
+              title={canAttach ? undefined : selection ? "Attachments are unavailable in this chat" : "Choose a model to attach files"}
+              onClick={() => onAttach?.()} /> : null}
+            {studioChat && !setupAnswer ? <Button type="button" tone="studio" variant="ghost" size="icon" aria-label="Add context" title="Add context"
+              className="size-7 px-0" disabled={disabled || !(canAttach || availableResources.length || resourceSearch || mentionActions?.length)}
+              onClick={openResourcePicker}><AtSign size={15} aria-hidden /></Button> : null}
+            {studioChat ? null : leadingControls}
           </>
         )}
         trailingControls={(
           <>
-            {speechDraft ? <ChatSpeechInputButton speech={speechDraft} disabled={disabled || busy} /> : null}
+            {!studioChat && speechDraft ? <ChatSpeechInputButton speech={speechDraft} disabled={disabled || busy} /> : null}
             {runActions}
             {automaticRouting ? botControls : <ProviderModelPicker
               catalog={catalog}
@@ -631,9 +663,15 @@ export function SharedChatComposer({
             <ChatComposerOptionControls controls={optionControls} openRequest={permissionModeRequest} menuSide={menuSide} />
             {planControl}
             {memorySwitch}
+            {studioChat && speechDraft ? <ChatSpeechInputButton speech={speechDraft} disabled={disabled || busy} /> : null}
           </>
         )}
       />
+      {studioChat ? <ComposerContextRow branch={studioBranch} computerLabel={computerLabel} projectControl={leadingControls}
+        permissionLabel={permissionControl && chatPermissionModeLabel(permissionControl.value)}
+        permissionControl={permissionControl && permissionControl.options.length > 1 ? <ChatComposerSelect
+          openRequest={permissionControl.openRequest} label={permissionControl.label} value={permissionControl.value}
+          options={permissionControl.options} menuSide={menuSide} onChange={permissionControl.onChange} /> : undefined} /> : null}
     </Popover.Anchor>
   );
   return (

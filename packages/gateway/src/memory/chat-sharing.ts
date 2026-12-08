@@ -26,14 +26,16 @@ export async function chatSharedThroughScope(executor: Executor, owner: MemoryOw
  * in its prompt (resolved at dispatch) or from `memory_recall`. Callers hold the chat row lock that admission and
  * retry also take, so no run can start between this check and the commit. Queued turns are not counted: they resolve
  * memory when they are dispatched, after the chat is shared. Forgotten rows count, because the run may have read the
- * memory before it was forgotten.
+ * memory before it was forgotten. So do rows edited out of Private after the run started: the run may hold the
+ * text they had while private.
  */
 export async function chatHasLivePrivateMemoryRun(executor: Executor, owner: MemoryOwner, chatId: string): Promise<boolean> {
   if (!await tableExists(executor, "memory_items")) return false;
   const live = await sql`SELECT 1 FROM chat_runs run
     WHERE run.chat_id = ${chatId} AND run.status IN ('accepted', 'running', 'waiting_for_approval', 'waiting_for_input')
       AND EXISTS (SELECT 1 FROM memory_items item
-        WHERE item.owner_type = ${owner.type} AND item.owner_id = ${owner.ownerId} AND item.scope = 'private')
+        WHERE item.owner_type = ${owner.type} AND item.owner_id = ${owner.ownerId}
+          AND (item.scope = 'private' OR item.left_private_at >= run.created_at))
     LIMIT 1`.execute(executor);
   return live.rows.length > 0;
 }

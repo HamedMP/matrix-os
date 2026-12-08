@@ -10,6 +10,7 @@ export const MEMORY_CONTEXT_MAX_ITEMS = 24;
 export const MEMORY_CONTEXT_MAX_CHARS = 8_000;
 
 export type ChatMemoryContext = NonNullable<ChatRunContext["memory"]>;
+export type ChatMemoryForRun = { memory: ChatMemoryContext; recordUsage(): void };
 type ChatScope = { chatId: string; projectId?: string; shared: boolean };
 
 export interface ChatMemoryContextSource {
@@ -17,11 +18,12 @@ export interface ChatMemoryContextSource {
    * Memories for a run of this chat that is being dispatched now, with the chat's project and sharing read now.
    * Sharing is effective sharing: the chat's own binding or its published project. The result is for one provider
    * call and must not be stored on the run: a queued or retried run asks again, so a memory forgotten, edited or
-   * moved out of scope since is never sent. Usage is recorded here unless `recordUsage` is false, never blocking.
+   * moved out of scope since is never sent. Call `recordUsage` after the final dispatch context accepts the memory.
    */
-  forRun(owner: MemoryOwner, chatId: string, options?: { recordUsage?: boolean }): Promise<ChatMemoryContext | undefined>;
+  forRun(owner: MemoryOwner, chatId: string): Promise<ChatMemoryForRun | undefined>;
   /** The same selection for a stated scope, with no usage recorded. */
   forChat(owner: MemoryOwner, chat: ChatScope): Promise<ChatMemoryContext | undefined>;
+  recordUsage(memoryIds: readonly string[], chatId: string): void;
   close(): Promise<void>;
 }
 
@@ -48,7 +50,7 @@ export function createChatMemoryContextSource(db: Kysely<unknown>, env: Readonly
       context: { items, truncated: items.length < eligible.length || eligible.length === 100 } };
   };
   return {
-    async forRun(owner, chatId, options) {
+    async forRun(owner, chatId) {
       if (!ws5GateEnabled("studio_v2_chat", env)) return undefined;
       const row = await sql<{ collaboration: unknown; project_id: string | null }>`SELECT collaboration, project_id FROM chats
         WHERE id = ${chatId} AND owner_type = ${owner.type} AND owner_id = ${owner.ownerId}`.execute(db);
@@ -56,12 +58,14 @@ export function createChatMemoryContextSource(db: Kysely<unknown>, env: Readonly
       if (!chat) return undefined;
       const shared = chat.collaboration !== null || await chatSharedThroughScope(db, owner, chatId);
       const selected = await select(owner, { chatId, ...(chat.project_id ? { projectId: chat.project_id } : {}), shared });
-      if (selected && options?.recordUsage !== false) {
-        usage.enqueue(selected.ids, chatId);
-      }
-      return selected?.context;
+      if (!selected) return undefined;
+      return {
+        memory: selected.context,
+        recordUsage: () => usage.enqueue(selected.ids, chatId),
+      };
     },
     forChat: async (owner, chat) => (await select(owner, chat))?.context,
+    recordUsage: usage.enqueue,
     close: usage.close,
   };
 }

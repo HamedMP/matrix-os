@@ -122,7 +122,10 @@ export function registerCollaborationChatRoutes(options: CollaborationChatRouteO
   app.route("/", createBrowserGrantRoutes({ control: options.browserApprovals, getPrincipal: c => requireRequestPrincipal(c) }));
   // Ahead of the canonical routes so their `/api/chats/*` wire-version middleware never applies to it.
   app.route("/", createAgentThreadChatRoutes({ database: chatRepository?.kysely ?? null, getPrincipal: c => requireRequestPrincipal(c) }));
-  registerWs5ChatRoutes({ app, chatRepository, orchestrator: canonicalChatOrchestrator, getPrincipal: c => requireRequestPrincipal(c) });
+  registerWs5ChatRoutes({
+    app, chatRepository, orchestrator: canonicalChatOrchestrator, getPrincipal: requireRequestPrincipal,
+    recordMemoryUsage: canonicalChatRuntime?.recordMemoryUsage,
+  });
   const homePath = options.homePath;
   app.route("/", createProjectSetupRoutes({
     service: chatRepository && canonicalChatExecutionRoots && homePath

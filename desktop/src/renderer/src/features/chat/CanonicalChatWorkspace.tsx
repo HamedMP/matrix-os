@@ -586,7 +586,7 @@ function CanonicalChatWorkspaceContent({
   const recoverInForkRef = useRef<(chatId: string, title: string) => void>(() => undefined);
   const recoveryFork = useDesktopRecoveryFork(api, controller.detail, (record) => recoverInForkRef.current(record.chat.id, record.chat.title));
   const recoveryForkRef = useRef(recoveryFork);
-  recoveryForkRef.current = recoveryFork;
+  useLayoutEffect(() => { recoveryForkRef.current = recoveryFork; });
   const performTranscriptAction = useCallback(async (action: ConversationActionPresentation) => {
     if (action.kind === "retry") {
       const admitted = await retryTurn(action.turnId);
@@ -1150,6 +1150,7 @@ function CanonicalChatWorkspaceContent({
           ? "Edit queued message…"
           : globalView === "conversation" ? "Reply to chat…" : "How can I help you today?")}
         ariaLabel={globalView === "conversation" ? "Reply to chat" : "Start a chat"}
+        studioBranch={globalView === "draft" && draftProjectId ? projects.find((project) => project.id === draftProjectId || project.slug === draftProjectId)?.defaultBranch : undefined}
         leadingControls={(
           <ConversationContextPicker
             context={context}
@@ -1420,7 +1421,7 @@ function CanonicalChatWorkspaceContent({
             Loading chat…
           </div>
         ) : (
-          <CanonicalNewChatContent projectId={projectId} showWelcome={projectId === null || globalView === "draft"} workspaceLayout={workspaceLayout} composer={renderComposer()} onSelect={setDraft}
+          <CanonicalNewChatContent projectId={projectId} draftProjectName={context?.projectName} onStartWithoutProject={() => setDraftProjectId(null)} showWelcome={projectId === null || globalView === "draft"} workspaceLayout={workspaceLayout} composer={renderComposer()} onSelect={setDraft}
             pending={shownTranscript?.kind === "draft" ? { turns: transcript, copyText } : undefined} />
         )}
         </>}

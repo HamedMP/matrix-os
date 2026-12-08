@@ -42,6 +42,52 @@
 .matrix-chat-composer [data-slot="prompt-input-send"]:disabled { background: transparent !important; }
 .matrix-chat-composer .prompt-card[data-layout="narrow"] { min-height: 114px; }
 
+[data-studio-v2] :is([data-slot="shared-chat-surface"], .matrix-chat-composer-menu) {
+  --bg-app: var(--studio-surface-base);
+  --bg-surface: var(--studio-surface-raised);
+  --bg-overlay: var(--studio-surface-raised);
+  --bg-raised: var(--studio-surface-raised);
+  --bg-sunken: var(--studio-surface-sunken);
+  --bg-hover: var(--studio-surface-hover);
+  --bg-active: var(--studio-surface-hover);
+  --bg-selected: var(--studio-surface-hover);
+  --border-default: var(--studio-border-default);
+  --border-subtle: var(--studio-border-default);
+  --text-primary: var(--studio-text-primary);
+  --text-secondary: var(--studio-text-muted);
+  --text-tertiary: var(--studio-text-muted);
+  --accent: var(--studio-action-primary);
+  --text-on-accent: var(--studio-action-primary-fg);
+  --composer-focus: var(--studio-ring);
+  --composer-focus-ring: color-mix(in srgb, var(--studio-ring) 32%, transparent);
+}
+[data-studio-v2] [data-slot="shared-chat-surface"] {
+  background: var(--bg-app);
+  color: var(--text-primary);
+}
+.matrix-chat-composer[data-studio-chat] {
+  --chat-prompt-surface: var(--studio-surface-raised, var(--bg-app));
+}
+.matrix-chat-composer[data-studio-chat] .prompt-card {
+  min-height: 0;
+  border-color: var(--studio-border-default, var(--border-subtle));
+  border-radius: var(--studio-radius-xl, 16px);
+  box-shadow: none;
+}
+.matrix-chat-composer[data-studio-chat] .prompt-card:focus-within {
+  border-color: var(--composer-focus, var(--accent));
+  box-shadow: 0 0 0 2px var(--composer-focus-ring, var(--accent-muted));
+}
+.matrix-chat-composer[data-studio-chat] [data-slot="prompt-input-content"] { min-height: 44px; padding: 12px 14px 6px; }
+.matrix-chat-composer[data-studio-chat] [data-slot="prompt-input-placeholder"] { inset: 12px 14px auto; }
+.matrix-chat-composer[data-studio-chat] [data-slot="prompt-input-toolbar"] { min-height: 38px; padding: 0 10px 8px; }
+.matrix-chat-composer[data-studio-chat] [data-slot="prompt-input-send"] { width: 28px; height: 28px; border: 0; border-radius: 50%; }
+.matrix-chat-composer[data-studio-chat] [data-slot="prompt-input-send"]:disabled {
+  background: var(--studio-border-strong, var(--border-default)) !important;
+  color: var(--chat-prompt-surface) !important;
+  opacity: 1;
+}
+
 /* Setup answers share the Chat composer with less vertical chrome. Keep room
    for multiline drafts and let the existing control rows wrap on narrow panes. */
 .matrix-chat-composer[data-project-setup-answer] .prompt-card { min-height: 0; }

@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { sql } from "kysely";
 import { ChatMasterScopeSchema, masterChatTitle, splitMasterScope, type ChatMasterScope } from "@matrix-os/contracts";
 import { ChatNotFoundError } from "./errors.js";
@@ -31,7 +31,8 @@ export class MasterChatRepository {
       if (existing.rows[0]) return existing.rows[0].id;
       // A project's master chat belongs to that project, so turns get its default folder.
       const [kind, ref] = splitMasterScope(scope);
-      const created = await scoped.create(owner, { id: `chat_master_${key.slice(0, 24)}`, clientRequestId: `req_master_${key}`, title: masterChatTitle(scope),
+      // The request key coordinates concurrent ensures. Each new incarnation needs its own deletion identity.
+      const created = await scoped.create(owner, { id: `chat_master_${randomUUID().replaceAll("-", "")}`, clientRequestId: `req_master_${key}`, title: masterChatTitle(scope),
         ...(kind === "project" && ref ? { projectId: ref } : {}) });
       await sql`UPDATE chats SET master_scope=${scope} WHERE id=${created.chat.id} AND master_scope IS NULL`.execute(scoped.kysely);
       return created.chat.id;

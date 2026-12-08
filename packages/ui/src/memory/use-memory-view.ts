@@ -60,6 +60,8 @@ export function useMemoryView(client: MemoryClient) {
   const generation = useRef(0);
   /** A Forget keeps its request id until its outcome is known, so a retry after a lost response is recognized. */
   const forgetIds = useRef(new Map<string, string>());
+  /** The latest save per row: an older save's late response never overwrites a newer save or its conflict. */
+  const pendingSaves = useRef(new Map<string, symbol>());
 
   useEffect(() => {
     const current = ++generation.current;
@@ -125,31 +127,48 @@ export function useMemoryView(client: MemoryClient) {
     }
   }, [client, tab, query, page?.nextCursor, loadingMore]);
 
+  /** The server's current version of one memory, read by id (any page); null when it no longer exists. */
   const fetchTheirs = useCallback(async (id: string): Promise<MemoryItem | null> => {
-    const fresh = await client.list({ tab: "all", limit: 100 });
-    return fresh.items.find((row) => row.id === id) ?? null;
+    try {
+      return await client.get(id);
+    } catch (cause: unknown) {
+      if (ws5HttpStatus(cause) === 404) return null;
+      throw cause;
+    }
   }, [client]);
 
   const edit = useCallback(async (item: MemoryItem, content: string) => {
     setActionError(null);
+    const saves = pendingSaves.current;
+    const token = Symbol();
+    saves.delete(item.id);
+    saves.set(item.id, token);
+    if (saves.size > MAX_PENDING_ROWS) saves.delete(saves.keys().next().value!);
+    const latest = () => saves.get(item.id) === token;
     // Only this row's pending state: another row's failed draft or open conflict stays as it is.
     setFailedEdits((rows) => withoutRow(rows, item.id));
     replaceItem({ ...item, content });
     try {
-      replaceItem(await client.update(item.id, { baseRevision: item.revision, content }));
+      const saved = await client.update(item.id, { baseRevision: item.revision, content });
+      if (!latest()) return;
+      replaceItem(saved);
       setConflicts((rows) => withoutRow(rows, item.id));
     } catch (cause: unknown) {
+      if (!latest()) return;
       if (isRevisionConflict(cause)) {
         const theirs = await fetchTheirs(item.id).catch((reason: unknown) => {
           console.warn("[memory] Conflict reload failed:", reason instanceof Error ? reason.name : "UnknownError");
           return null;
         });
+        if (!latest()) return;
         if (theirs) { setConflicts((rows) => withRow(rows, item.id, { id: item.id, mine: content, theirs })); return; }
       }
       // Show the saved row again and reopen the owner's text, so the same text can be saved again.
       replaceItem(item);
       setFailedEdits((rows) => withRow(rows, item.id, { id: item.id, content, attempt: (rows[item.id]?.attempt ?? 0) + 1 }));
       setActionError(memoryErrorCode(cause) === "duplicate" ? MEMORY_COPY.duplicate : MEMORY_COPY.saveFailed);
+    } finally {
+      if (latest()) saves.delete(item.id);
     }
   }, [client, fetchTheirs, replaceItem]);
 
