@@ -153,4 +153,11 @@ describe("viewer card and access requests (spec 2789 B2)", () => {
     expect((await call("GET", "/api/team/access-requests?appId=bad id")).status).toBe(422);
     expect((await call("GET", "/api/team/access-requests?appId=expenses&extra=1")).status).toBe(422);
   });
+
+  it("never offers the owner an Open link the shared route would refuse (#4127)", async () => {
+    await stopSharing();
+    const call = await app();
+    actor = owner;
+    expect(await (await call("GET", `/api/team/apps/${scopeId}/viewer`)).json()).toEqual({ state: "owner", scopeId, appName: "Expense approvals", organizationName: "Northwind" });
+  });
 });
