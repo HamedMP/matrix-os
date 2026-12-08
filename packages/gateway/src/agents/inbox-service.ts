@@ -70,6 +70,9 @@ export interface InboxChange {
 export interface InboxService {
   /** A source reports a condition. Idempotent on `(source, sourceRef)`; returns null when nothing changed. */
   upsert(ownerId: string, input: InboxSourceUpsert): Promise<ActivityInboxItem | null>;
+  /** The same upsert inside a caller's transaction; the caller notifies after commit. */
+  upsertIn(trx: Transaction<AgentsDatabase>, ownerId: string, input: InboxSourceUpsert): Promise<ActivityInboxItem | null>;
+  resolveIn(trx: Transaction<AgentsDatabase>, ownerId: string, source: string, sourceRef: string): Promise<ActivityInboxItem | null>;
   /** A source reports the condition cleared. Returns null when there was no open item. */
   resolveBySource(ownerId: string, source: string, sourceRef: string): Promise<ActivityInboxItem | null>;
   list(ownerId: string, query: InboxListQuery): Promise<InboxListResponse>;
@@ -134,66 +137,72 @@ export function createInboxService(options: {
     }
   }
 
-  return {
-    async upsert(ownerId, rawInput) {
+  async function upsertIn(trx: Transaction<AgentsDatabase>, ownerId: string, rawInput: InboxSourceUpsert): Promise<ActivityInboxItem | null> {
       const input = InboxSourceUpsertSchema.parse(rawInput);
       const at = now();
-      const result = await db.transaction().execute(async (trx) => {
         const existing = await trx.selectFrom("agent_inbox_items").select(["id", "state"])
-          .where("owner_id", "=", ownerId).where("source", "=", input.source).where("source_ref", "=", input.sourceRef)
-          .executeTakeFirst();
-        const reopening = !existing || !(OPEN_STATES as readonly string[]).includes(existing.state);
-        if (reopening && (await openCount(trx, ownerId)) >= hardCap) {
-          console.warn("[agents] inbox hard cap reached; source item rejected", input.source);
-          throw new AgentsError("rate_limited");
-        }
-        const target = JSON.stringify(input.target);
-        const actions = JSON.stringify(input.actions ?? [{ type: "open", label: "Open" }, { type: "dismiss", label: "Dismiss" }]);
-        const replies = JSON.stringify(input.suggestedReplies ?? []);
-        // INSERT … ON CONFLICT, never check-then-insert. The WHERE skips no-op updates, so a
-        // source that re-reports the same condition writes nothing and emits no event. A
-        // dismissed or snoozed item stays so while the source repeats the same condition.
-        const row = await trx.insertInto("agent_inbox_items").values({
-          id: randomUUID(), owner_id: ownerId, source: input.source, source_ref: input.sourceRef,
-          kind: input.kind, state: "open", revision: 1, title: input.title, preview: input.preview ?? null,
-          harness: input.harness ?? null, computer_id: input.computerId ?? null, target, actions, suggested_replies: replies,
-          read_at: null, read_device: null, snoozed_until: null, last_seq: 0, created_at: at, updated_at: at, resolved_at: null,
-        }).onConflict((conflict) => conflict.columns(["owner_id", "source", "source_ref"]).doUpdateSet({
-          kind: sql`EXCLUDED.kind`, title: sql`EXCLUDED.title`, preview: sql`EXCLUDED.preview`,
-          harness: sql`EXCLUDED.harness`, computer_id: sql`EXCLUDED.computer_id`, target: sql`EXCLUDED.target`,
-          actions: sql`EXCLUDED.actions`, suggested_replies: sql`EXCLUDED.suggested_replies`,
-          state: sql`CASE WHEN agent_inbox_items.state IN ('dismissed','snoozed')
-            AND agent_inbox_items.kind = EXCLUDED.kind AND agent_inbox_items.preview IS NOT DISTINCT FROM EXCLUDED.preview
-            THEN agent_inbox_items.state ELSE 'open' END`,
-          read_at: sql`CASE WHEN agent_inbox_items.kind = EXCLUDED.kind AND agent_inbox_items.preview IS NOT DISTINCT FROM EXCLUDED.preview
-            THEN agent_inbox_items.read_at ELSE NULL END`,
-          resolved_at: sql`CASE WHEN agent_inbox_items.state IN ('dismissed','snoozed')
-            AND agent_inbox_items.kind = EXCLUDED.kind AND agent_inbox_items.preview IS NOT DISTINCT FROM EXCLUDED.preview
-            THEN agent_inbox_items.resolved_at ELSE NULL END`,
-          revision: sql`agent_inbox_items.revision + 1`,
-          updated_at: sql`EXCLUDED.updated_at`,
-        }).where(sql<boolean>`(agent_inbox_items.kind, agent_inbox_items.title, agent_inbox_items.preview, agent_inbox_items.harness,
-            agent_inbox_items.computer_id, agent_inbox_items.target, agent_inbox_items.actions, agent_inbox_items.suggested_replies)
-          IS DISTINCT FROM (EXCLUDED.kind, EXCLUDED.title, EXCLUDED.preview, EXCLUDED.harness, EXCLUDED.computer_id,
-            EXCLUDED.target, EXCLUDED.actions, EXCLUDED.suggested_replies)
-          OR agent_inbox_items.state IN ('resolved','expired')`))
-          .returningAll().executeTakeFirst();
-        if (!row) return null;
-        if (reopening) await enforceSoftCap(trx, ownerId);
-        return writeEvent(trx, ownerId, row, "inbox.item.upserted");
-      });
+        .where("owner_id", "=", ownerId).where("source", "=", input.source).where("source_ref", "=", input.sourceRef)
+        .executeTakeFirst();
+      const reopening = !existing || !(OPEN_STATES as readonly string[]).includes(existing.state);
+      if (reopening && (await openCount(trx, ownerId)) >= hardCap) {
+        console.warn("[agents] inbox hard cap reached; source item rejected", input.source);
+        throw new AgentsError("rate_limited");
+      }
+      const target = JSON.stringify(input.target);
+      const actions = JSON.stringify(input.actions ?? [{ type: "open", label: "Open" }, { type: "dismiss", label: "Dismiss" }]);
+      const replies = JSON.stringify(input.suggestedReplies ?? []);
+      // INSERT … ON CONFLICT, never check-then-insert. The WHERE skips no-op updates, so a
+      // source that re-reports the same condition writes nothing and emits no event. A
+      // dismissed or snoozed item stays so while the source repeats the same condition.
+      const row = await trx.insertInto("agent_inbox_items").values({
+        id: randomUUID(), owner_id: ownerId, source: input.source, source_ref: input.sourceRef,
+        kind: input.kind, state: "open", revision: 1, title: input.title, preview: input.preview ?? null,
+        harness: input.harness ?? null, computer_id: input.computerId ?? null, target, actions, suggested_replies: replies,
+        read_at: null, read_device: null, snoozed_until: null, last_seq: 0, created_at: at, updated_at: at, resolved_at: null,
+      }).onConflict((conflict) => conflict.columns(["owner_id", "source", "source_ref"]).doUpdateSet({
+        kind: sql`EXCLUDED.kind`, title: sql`EXCLUDED.title`, preview: sql`EXCLUDED.preview`,
+        harness: sql`EXCLUDED.harness`, computer_id: sql`EXCLUDED.computer_id`, target: sql`EXCLUDED.target`,
+        actions: sql`EXCLUDED.actions`, suggested_replies: sql`EXCLUDED.suggested_replies`,
+        state: sql`CASE WHEN agent_inbox_items.state IN ('dismissed','snoozed')
+          AND agent_inbox_items.kind = EXCLUDED.kind AND agent_inbox_items.preview IS NOT DISTINCT FROM EXCLUDED.preview
+          THEN agent_inbox_items.state ELSE 'open' END`,
+        read_at: sql`CASE WHEN agent_inbox_items.kind = EXCLUDED.kind AND agent_inbox_items.preview IS NOT DISTINCT FROM EXCLUDED.preview
+          THEN agent_inbox_items.read_at ELSE NULL END`,
+        resolved_at: sql`CASE WHEN agent_inbox_items.state IN ('dismissed','snoozed')
+          AND agent_inbox_items.kind = EXCLUDED.kind AND agent_inbox_items.preview IS NOT DISTINCT FROM EXCLUDED.preview
+          THEN agent_inbox_items.resolved_at ELSE NULL END`,
+        revision: sql`agent_inbox_items.revision + 1`,
+        updated_at: sql`EXCLUDED.updated_at`,
+      }).where(sql<boolean>`(agent_inbox_items.kind, agent_inbox_items.title, agent_inbox_items.preview, agent_inbox_items.harness,
+          agent_inbox_items.computer_id, agent_inbox_items.target, agent_inbox_items.actions, agent_inbox_items.suggested_replies)
+        IS DISTINCT FROM (EXCLUDED.kind, EXCLUDED.title, EXCLUDED.preview, EXCLUDED.harness, EXCLUDED.computer_id,
+          EXCLUDED.target, EXCLUDED.actions, EXCLUDED.suggested_replies)
+        OR agent_inbox_items.state IN ('resolved','expired')`))
+        .returningAll().executeTakeFirst();
+      if (!row) return null;
+      if (reopening) await enforceSoftCap(trx, ownerId);
+      return writeEvent(trx, ownerId, row, "inbox.item.upserted");
+  }
+
+  async function resolveIn(trx: Transaction<AgentsDatabase>, ownerId: string, source: string, sourceRef: string): Promise<ActivityInboxItem | null> {
+    const row = await trx.updateTable("agent_inbox_items")
+      .set({ state: "resolved", resolved_at: now(), updated_at: now(), revision: sql<number>`revision + 1` })
+      .where("owner_id", "=", ownerId).where("source", "=", source).where("source_ref", "=", sourceRef)
+      .where("state", "in", OPEN_STATES).returningAll().executeTakeFirst();
+    return row ? writeEvent(trx, ownerId, row, "inbox.item.resolved") : null;
+  }
+
+  return {
+    async upsert(ownerId, rawInput) {
+      const result = await db.transaction().execute((trx) => upsertIn(trx, ownerId, rawInput));
       if (result) changed(ownerId, result.seq);
       return result;
     },
+    upsertIn,
+    resolveIn,
 
     async resolveBySource(ownerId, source, sourceRef) {
-      const result = await db.transaction().execute(async (trx) => {
-        const row = await trx.updateTable("agent_inbox_items")
-          .set({ state: "resolved", resolved_at: now(), updated_at: now(), revision: sql<number>`revision + 1` })
-          .where("owner_id", "=", ownerId).where("source", "=", source).where("source_ref", "=", sourceRef)
-          .where("state", "in", OPEN_STATES).returningAll().executeTakeFirst();
-        return row ? writeEvent(trx, ownerId, row, "inbox.item.resolved") : null;
-      });
+      const result = await db.transaction().execute((trx) => resolveIn(trx, ownerId, source, sourceRef));
       if (result) changed(ownerId, result.seq);
       return result;
     },

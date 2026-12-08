@@ -3,9 +3,15 @@ import type { RequestPrincipal } from "../../request-principal.js";
 import { AgentsError } from "../errors.js";
 import type { AgentOrchestrationServices } from "../services.js";
 
+export interface TerminalCallerInput { sessionName: string; paneId: string }
+
 export interface AgentsRouteContext {
   /** Gate, principal and services in one step; throws a typed `AgentsError`. */
   authorize(c: Context): Promise<AgentOrchestrationServices>;
+  /** The tab a terminal caller runs in; 403 when it is not one of the owner's tabs (APR-1a). */
+  callerTab(caller: TerminalCallerInput): Promise<{ workspaceId: string; tabId: string }>;
+  /** An interactive owner session (APR-6): never the local terminal token, an agent bearer or a CLI token. */
+  isHuman(c: Context): boolean;
 }
 
 /**
@@ -18,8 +24,24 @@ export function createAgentsRouteContext(options: {
   services: () => Promise<AgentOrchestrationServices | null>;
   getPrincipal: (c: Context) => RequestPrincipal;
   ownerIds: readonly string[];
+  resolveCaller?: (caller: TerminalCallerInput) => Promise<{ workspaceId: string; tabId: string } | undefined>;
+  isHuman?: (c: Context) => boolean;
 }): AgentsRouteContext {
   return {
+    async callerTab(caller) {
+      let ref: { workspaceId: string; tabId: string } | undefined;
+      try {
+        ref = await options.resolveCaller?.(caller);
+      } catch (error: unknown) {
+        console.warn("[agents] caller resolution failed:", error instanceof Error ? error.name : "unknown_error");
+        throw new AgentsError("unavailable");
+      }
+      if (!ref) throw new AgentsError("forbidden");
+      return { workspaceId: ref.workspaceId, tabId: ref.tabId };
+    },
+    isHuman(c) {
+      return options.isHuman?.(c) ?? false;
+    },
     async authorize(c) {
       // featureGate contract (WS-2): a disabled gate answers 503 `unavailable`, never 404.
       if (!options.enabled) throw new AgentsError("unavailable");

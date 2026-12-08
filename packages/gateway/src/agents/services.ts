@@ -2,6 +2,7 @@ import type { Kysely } from "kysely";
 import type { TerminalEventHub } from "../terminal-agent/events.js";
 import { bootstrapAgentsDatabase, type AgentsDatabase } from "./database.js";
 import { createInboxService, type InboxService } from "./inbox-service.js";
+import { createApprovalsService, type ApprovalsService } from "./approvals-service.js";
 import { createAgentsStreamHub, type AgentsStreamHub } from "./stream-hub.js";
 import { createTerminalStatusInboxSource } from "./sources/terminal-status.js";
 import type { GatewayInboxSource } from "./sources/types.js";
@@ -12,6 +13,7 @@ export interface AgentOrchestrationServices {
   ownerId: string;
   computerId: string | null;
   inbox: InboxService;
+  approvals: ApprovalsService;
   stream: AgentsStreamHub;
   close(): Promise<void>;
 }
@@ -35,6 +37,9 @@ export async function createAgentOrchestrationServices(options: {
   await bootstrapAgentsDatabase(db);
   const stream = createAgentsStreamHub({ db, ...(options.now ? { now: () => options.now!().getTime() } : {}) });
   const inbox = createInboxService({ db, ...(options.now ? { now: options.now } : {}), onChange: (change) => stream.notify(change.ownerId) });
+  const approvals = createApprovalsService({
+    db, inbox, computerId: options.computerId, ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner),
+  });
   const sources: GatewayInboxSource[] = [];
   if (options.terminalEvents) {
     sources.push(createTerminalStatusInboxSource({ hub: options.terminalEvents, inbox, ownerId, computerId: options.computerId }));
@@ -48,18 +53,28 @@ export async function createAgentOrchestrationServices(options: {
     });
   }, MAINTENANCE_MS);
   maintenance.unref?.();
+  // Holds pass even when no bridge polls (a killed hook): expire them so nothing waits forever (LIV).
+  const holdSweep = setInterval(() => {
+    void approvals.sweep(ownerId).catch((error: unknown) => {
+      console.warn("[agents] approval sweep failed:", error instanceof Error ? error.name : "unknown_error");
+    });
+  }, 5_000);
+  holdSweep.unref?.();
 
   let closed = false;
   return {
     ownerId,
     computerId: options.computerId,
     inbox,
+    approvals,
     stream,
     async close() {
       if (closed) return;
       closed = true;
       stream.shutdown();
       clearInterval(maintenance);
+      clearInterval(holdSweep);
+      approvals.close();
       await Promise.all(sources.map((source) => source.close()));
       await stream.settled(ownerId);
     },

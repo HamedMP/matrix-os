@@ -8,6 +8,9 @@ import { readAgentsFlags } from "../agents/flags.js";
 import { createAgentOrchestrationServices, type AgentOrchestrationServices } from "../agents/services.js";
 import { createAgentsRouteContext } from "../agents/routes/context.js";
 import { createAgentsInboxRoutes } from "../agents/routes/inbox.js";
+import { createAgentsApprovalRoutes } from "../agents/routes/approvals.js";
+import { isInteractiveOwnerPrincipal, hasVerifiedRuntimeBearer } from "../request-principal.js";
+import { isDirectLoopbackCaller } from "../terminal-agent/local-token.js";
 import { registerAgentsStreamWebSocket } from "../agents/routes/stream-ws.js";
 
 export interface AgentOrchestrationMount {
@@ -28,6 +31,8 @@ export function mountAgentOrchestration(options: {
   ownerIds: readonly string[];
   getPrincipal: (c: Context) => RequestPrincipal;
   terminalEvents?: TerminalEventHub;
+  /** Resolves a terminal caller (zellij session + pane) to the owner's tab. */
+  resolveCaller?: (caller: { sessionName: string; paneId: string }) => Promise<{ workspaceId: string; tabId: string } | undefined>;
   env?: Record<string, string | undefined>;
 }): AgentOrchestrationMount {
   const env = options.env ?? process.env;
@@ -45,8 +50,11 @@ export function mountAgentOrchestration(options: {
     : Promise.resolve(null);
   const context = createAgentsRouteContext({
     enabled: flags.enabled, services: () => ready, getPrincipal: options.getPrincipal, ownerIds: owners,
+    ...(options.resolveCaller ? { resolveCaller: options.resolveCaller } : {}),
+    isHuman: (c) => isHumanCaller(c, options.getPrincipal, env),
   });
   options.app.route("/api/agents", createAgentsInboxRoutes(context));
+  options.app.route("/api/agents", createAgentsApprovalRoutes(context));
   registerAgentsStreamWebSocket({ app: options.app, upgradeWebSocket: options.upgradeWebSocket, context });
   return {
     services: () => ready,
@@ -54,4 +62,23 @@ export function mountAgentOrchestration(options: {
       await (await ready)?.close();
     },
   };
+}
+
+/**
+ * APR-6 "human": an interactive owner session (Clerk JWT or platform-verified browser),
+ * never a delegated agent bearer and never a call from this machine's own terminals.
+ * Local dev with auth off has no session, so the dev principal counts there only.
+ */
+export function isHumanCaller(c: Context, getPrincipal: (c: Context) => RequestPrincipal, env: Record<string, string | undefined>): boolean {
+  let principal: RequestPrincipal;
+  try {
+    principal = getPrincipal(c);
+  } catch (error: unknown) {
+    console.warn("[agents] principal unavailable:", error instanceof Error ? error.name : "unknown_error");
+    return false;
+  }
+  const remoteAddress = (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming?.socket?.remoteAddress;
+  if (isDirectLoopbackCaller(remoteAddress, (name) => c.req.header(name)) && hasVerifiedRuntimeBearer(c)) return false;
+  if (isInteractiveOwnerPrincipal(c, principal)) return true;
+  return principal.source === "dev-default" && env.NODE_ENV !== "production";
 }
