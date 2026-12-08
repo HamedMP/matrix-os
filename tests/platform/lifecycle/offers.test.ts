@@ -27,8 +27,15 @@ describe('GET /billing/offers', () => {
     for (const state of ['open', 'full', 'closed'] as const) {
       const res = await app({ freeOfferState: async () => state }).request('/billing/offers');
       expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ free: { state, region: 'eu' }, observedAt: AT.toISOString() });
+      expect(await res.json()).toEqual({ free: { state, region: 'eu' }, catalog: 'current', observedAt: AT.toISOString() });
     }
+  });
+
+  it('reports the catalog checkout sells, so plan cards never promise more memory', async () => {
+    const v2 = await app({ env: { ...ON, MATRIX_RUNTIME_CATALOG: 'studio-v2' } }).request('/billing/offers');
+    expect((await v2.json()).catalog).toBe('studio-v2');
+    const override = await app({ env: { ...ON, MATRIX_RUNTIME_CATALOG: 'studio-v2', MATRIX_RUNTIME_CATALOG_JSON: '{}' } }).request('/billing/offers');
+    expect((await override.json()).catalog).toBe('current');
   });
 
   it('is unavailable, not an error, when there is no free provisioner or the read fails', async () => {

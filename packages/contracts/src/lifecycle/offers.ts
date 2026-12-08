@@ -16,8 +16,13 @@ export const FreeOfferSchema = z.object({
 }).strict();
 export type FreeOffer = z.infer<typeof FreeOfferSchema>;
 
+/** Which machine catalog checkout sells here; plan cards show this one, so they never promise more memory than checkout delivers. */
+export const MACHINE_CATALOGS = ["current", "studio-v2"] as const;
+export type MachineCatalog = (typeof MACHINE_CATALOGS)[number];
+
 export const BillingOffersSchema = z.object({
   free: FreeOfferSchema,
+  catalog: z.enum(MACHINE_CATALOGS),
   observedAt: z.iso.datetime(),
 }).strict();
 export type BillingOffers = z.infer<typeof BillingOffersSchema>;

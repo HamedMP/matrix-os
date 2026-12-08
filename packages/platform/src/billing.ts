@@ -240,6 +240,11 @@ const DEFAULT_RUNTIME_CATALOG: RuntimeCatalog = runtimeCatalogFrom(MATRIX_HOSTED
  */
 const STUDIO_V2_RUNTIME_CATALOG: RuntimeCatalog = runtimeCatalogFrom(MATRIX_STUDIO_V2_MACHINE_PROFILES);
 
+/** The catalog checkout sells on this deployment (spec 2792 LC-3); `/billing/offers` reports it to the plan cards. */
+export function selectedMachineCatalog(env: NodeJS.ProcessEnv): 'current' | 'studio-v2' {
+  return env.MATRIX_RUNTIME_CATALOG?.trim() === 'studio-v2' && !env.MATRIX_RUNTIME_CATALOG_JSON ? 'studio-v2' : 'current';
+}
+
 export function loadRuntimeCatalog(env: NodeJS.ProcessEnv): RuntimeCatalog {
   const raw = env.MATRIX_RUNTIME_CATALOG_JSON;
   if (!raw) return env.MATRIX_RUNTIME_CATALOG?.trim() === 'studio-v2' ? STUDIO_V2_RUNTIME_CATALOG : DEFAULT_RUNTIME_CATALOG;

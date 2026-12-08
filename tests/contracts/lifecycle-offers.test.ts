@@ -9,9 +9,10 @@ describe("BillingOffersSchema", () => {
   it("round-trips every valid offer", () => {
     fc.assert(fc.property(
       fc.constantFrom(...FREE_OFFER_STATES),
+      fc.constantFrom("current" as const, "studio-v2" as const),
       fc.date({ min: new Date("2020-01-01"), max: new Date("2040-01-01"), noInvalidDate: true }),
-      (state, at) => {
-        const value = { free: { state, region: "eu" as const }, observedAt: at.toISOString() };
+      (state, catalog, at) => {
+        const value = { free: { state, region: "eu" as const }, catalog, observedAt: at.toISOString() };
         expect(BillingOffersSchema.parse(JSON.parse(JSON.stringify(value)))).toEqual(value);
       },
     ));
@@ -19,7 +20,8 @@ describe("BillingOffersSchema", () => {
 
   it("refuses unknown states and extra fields", () => {
     const observedAt = new Date().toISOString();
-    expect(BillingOffersSchema.safeParse({ free: { state: "maybe", region: "eu" }, observedAt }).success).toBe(false);
+    expect(BillingOffersSchema.safeParse({ free: { state: "maybe", region: "eu" }, catalog: "current", observedAt }).success).toBe(false);
+    expect(BillingOffersSchema.safeParse({ free: { state: "open", region: "eu" }, catalog: "bigger", observedAt }).success).toBe(false);
     expect(BillingOffersSchema.safeParse({ free: { state: "open", region: "eu", note: "x" }, observedAt }).success).toBe(false);
   });
 });
