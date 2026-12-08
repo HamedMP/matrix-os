@@ -288,6 +288,7 @@ import { registerTerminalSockets } from "./server/terminal-sockets.js";
 import { mountAgentOrchestration, type AgentOrchestrationMount } from "./server/agents-routes.js";
 import { createLocalTerminalAgentToken, type LocalTerminalAgentToken } from "./terminal-agent/local-token.js";
 import { createTerminalAgentServices, type TerminalAgentServices } from "./terminal-agent/services.js";
+import { registerGrowth, type GatewayGrowth } from "./growth/register.js";
 import { createHerdrSessionsFromEnv } from "./herdr/register.js";
 import { createTerminalWorkspaceProjectAdmission } from "./shell/workspace-routes.js";
 import type { GatewayConfig, ServerMessage } from "./server/types.js";
@@ -344,6 +345,7 @@ export async function createGateway(config: GatewayConfig) {
   // then must still be able to run shutdown.
   let terminalAgentServices: TerminalAgentServices | null = null;
   let agentOrchestration: AgentOrchestrationMount | null = null;
+  let growthRuntime: GatewayGrowth | null = null;
   const herdrSessions = createHerdrSessionsFromEnv(process.env); // Owner's herdr-core (spec 2701); null unless MATRIX_HERDR=on.
   let herdrViewers: ReturnType<typeof registerTerminalSockets> | null = null;
   // Lets `matrix shell …` inside this machine's terminals call the gateway (spec 2692).
@@ -855,6 +857,7 @@ export async function createGateway(config: GatewayConfig) {
     ...(herdrSessions ? { herdr: herdrSessions } : {}),
   });
   terminalAgentServices = terminalAgents;
+  growthRuntime = await registerGrowth({ app, db: chatRepository?.kysely ?? null });
   herdrSessions?.start();
   try {
     localTerminalAgentToken = await createLocalTerminalAgentToken({ homePath });
@@ -1948,6 +1951,7 @@ export async function createGateway(config: GatewayConfig) {
       herdrViewers?.drain();
       await appOs.close();
       await agentOrchestration?.close();
+      await growthRuntime?.close();
       await terminalAgentServices?.close();
       await herdrSessions?.close();
       await localTerminalAgentToken?.close();

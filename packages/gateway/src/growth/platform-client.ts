@@ -1,0 +1,76 @@
+import {
+  MilestoneReportResponseSchema,
+  type MilestoneReport,
+  type MilestoneReportResponse,
+} from '@matrix-os/contracts/growth';
+
+/**
+ * Gateway → platform growth calls (spec 2793 §8, §10): runtime bearer (the
+ * funded AI runtime verification token), 5 s timeout, bounded response,
+ * contract-parsed. Errors carry no platform detail.
+ */
+export interface GrowthPlatformClient {
+  reportMilestone(report: MilestoneReport): Promise<MilestoneReportResponse>;
+}
+
+export class GrowthPlatformError extends Error {
+  constructor(readonly kind: 'unavailable' | 'refused' | 'invalid_response', readonly status = 0) {
+    super(kind);
+    this.name = 'GrowthPlatformError';
+  }
+}
+
+export const GROWTH_PLATFORM_TIMEOUT_MS = 5_000;
+const MAX_RESPONSE_BYTES = 16 * 1024;
+const HANDLE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const TOKEN = /^[A-Za-z0-9._~+/=-]{32,512}$/;
+
+export function loadGrowthPlatformClient(env: NodeJS.ProcessEnv, fetchImpl: typeof fetch = fetch): GrowthPlatformClient | undefined {
+  const origin = env.PLATFORM_INTERNAL_URL;
+  const handle = env.MATRIX_HANDLE;
+  const token = env.MATRIX_GROWTH_RUNTIME_TOKEN ?? env.MATRIX_FUNDED_AI_RUNTIME_TOKEN;
+  if (!origin || !handle || !token || !HANDLE.test(handle) || !TOKEN.test(token)) return undefined;
+  let base: URL;
+  try {
+    base = new URL(`/internal/growth/runtimes/${encodeURIComponent(handle)}/`, origin);
+  } catch (error: unknown) {
+    void error;
+    return undefined;
+  }
+  if (base.protocol !== 'https:' && base.protocol !== 'http:') return undefined;
+  return createGrowthPlatformClient({ base: base.toString(), token, fetchImpl });
+}
+
+export function createGrowthPlatformClient(input: { base: string; token: string; fetchImpl?: typeof fetch }): GrowthPlatformClient {
+  const doFetch = input.fetchImpl ?? fetch;
+  return {
+    async reportMilestone(report) {
+      let response: Response;
+      try {
+        response = await doFetch(new URL('milestones', input.base), {
+          method: 'POST',
+          headers: { authorization: `Bearer ${input.token}`, 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify(report),
+          signal: AbortSignal.timeout(GROWTH_PLATFORM_TIMEOUT_MS),
+        });
+      } catch (error: unknown) {
+        void error;
+        throw new GrowthPlatformError('unavailable');
+      }
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new GrowthPlatformError(response.status >= 500 || response.status === 429 ? 'unavailable' : 'refused', response.status);
+      }
+      const text = await response.text();
+      if (text.length > MAX_RESPONSE_BYTES) throw new GrowthPlatformError('invalid_response');
+      let json: unknown;
+      try { json = JSON.parse(text); } catch (error: unknown) {
+        void error;
+        throw new GrowthPlatformError('invalid_response');
+      }
+      const parsed = MilestoneReportResponseSchema.safeParse(json);
+      if (!parsed.success) throw new GrowthPlatformError('invalid_response');
+      return parsed.data;
+    },
+  };
+}

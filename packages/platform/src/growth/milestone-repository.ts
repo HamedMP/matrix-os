@@ -1,0 +1,69 @@
+import { sql } from 'kysely';
+import type { HarnessId, Milestone } from '@matrix-os/contracts/growth';
+import type { PlatformDB } from '../db.js';
+
+/**
+ * Owner milestones (spec 2793 R-ACT-3). `firstTime` is decided by a single
+ * `INSERT … ON CONFLICT … RETURNING (xmax = 0)`, so exactly one of any number
+ * of concurrent reports sees it. The first completed task also records
+ * `activated` in the same transaction; that report alone returns `activated`.
+ * Later reports only move `last_at` and the count.
+ */
+export interface MilestoneRecordResult {
+  firstTime: boolean;
+  activated: boolean;
+  count: number;
+}
+
+async function upsert(
+  trx: PlatformDB,
+  input: { clerkUserId: string; milestone: Milestone; at: string; harness?: HarnessId; durationSeconds?: number },
+): Promise<{ firstTime: boolean; count: number }> {
+  const result = await sql<{ first_time: boolean; count: number }>`
+    INSERT INTO growth_owner_milestones (clerk_user_id, milestone, first_at, last_at, count, harness, first_duration_seconds)
+    VALUES (${input.clerkUserId}, ${input.milestone}, ${input.at}::timestamptz, ${input.at}::timestamptz, 1,
+      ${input.harness ?? null}, ${input.durationSeconds ?? null})
+    ON CONFLICT (clerk_user_id, milestone) DO UPDATE SET
+      last_at = GREATEST(growth_owner_milestones.last_at, EXCLUDED.last_at),
+      count = growth_owner_milestones.count + 1
+    RETURNING (xmax = 0) AS first_time, count
+  `.execute(trx.executor);
+  const row = result.rows[0]!;
+  return { firstTime: Boolean(row.first_time), count: Number(row.count) };
+}
+
+export async function recordMilestone(
+  db: PlatformDB,
+  input: { clerkUserId: string; milestone: Milestone; at: Date; harness?: HarnessId; durationSeconds?: number },
+): Promise<MilestoneRecordResult> {
+  return db.transaction(async (trx) => {
+    const at = input.at.toISOString();
+    const recorded = await upsert(trx, { ...input, at });
+    let activated = false;
+    if (input.milestone === 'agent_task_completed' && recorded.firstTime) {
+      activated = (await upsert(trx, {
+        clerkUserId: input.clerkUserId, milestone: 'activated', at,
+        ...(input.harness ? { harness: input.harness } : {}),
+        ...(input.durationSeconds === undefined ? {} : { durationSeconds: input.durationSeconds }),
+      })).firstTime;
+    }
+    return { ...recorded, activated };
+  });
+}
+
+export interface OwnerMilestone {
+  milestone: Milestone;
+  firstAt: string;
+  lastAt: string;
+  count: number;
+  harness: HarnessId | null;
+}
+
+export async function listOwnerMilestones(db: PlatformDB, clerkUserId: string): Promise<OwnerMilestone[]> {
+  const rows = await db.executor.selectFrom('growth_owner_milestones').selectAll()
+    .where('clerk_user_id', '=', clerkUserId).orderBy('first_at').limit(32).execute();
+  return rows.map((row) => ({
+    milestone: row.milestone as Milestone, firstAt: new Date(row.first_at).toISOString(),
+    lastAt: new Date(row.last_at).toISOString(), count: Number(row.count), harness: row.harness as HarnessId | null,
+  }));
+}

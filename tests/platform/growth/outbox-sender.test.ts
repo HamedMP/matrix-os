@@ -11,7 +11,8 @@ import { destroyTestPlatformDb, growthDb, REGION } from './growth-test-db.js';
  * the 10 s timeout, unbounded retries, the address reaching logs, a send for a
  * hold that was already claimed, and a failed email invalidating the hold.
  */
-const T0 = new Date('2026-12-08T09:00:00.000Z');
+// Relative to the real clock: claims commit against the database clock.
+const T0 = new Date(Math.floor(Date.now() / 1000) * 1000);
 const ADDRESS = 'ava@example.com';
 
 describe('invite outbox sender', () => {

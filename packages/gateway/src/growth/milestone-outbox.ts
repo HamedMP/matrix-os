@@ -1,0 +1,213 @@
+import { sql, type Kysely } from 'kysely';
+import {
+  MilestoneEventSchema,
+  type HarnessId,
+  type MilestoneEvent,
+  type MilestoneReport,
+} from '@matrix-os/contracts/growth';
+import { GrowthPlatformError, type GrowthPlatformClient } from './platform-client.js';
+
+/**
+ * Durable gateway outbox for milestone reports (spec 2793 §6, §10, §11), in the
+ * owner database next to the Chat tables. At most 256 rows; `(milestone,
+ * run_ref)` dedupes retries. Unconfirmed rows retry with exponential backoff
+ * for up to 24 h (the platform may be unreachable); a confirmed report is
+ * published to listeners (the celebration), so the celebration only ever
+ * follows a platform `firstTime`. Survives a gateway restart.
+ */
+export const MILESTONE_OUTBOX_MAX_ROWS = 256;
+export const MILESTONE_RETRY_WINDOW_MS = 24 * 3_600_000;
+const BACKOFF_BASE_MS = 5_000;
+const BACKOFF_MAX_MS = 3_600_000;
+const BATCH = 10;
+const MAX_LISTENERS = 64;
+export const MILESTONE_POLL_MS = 10_000;
+
+type Db = Kysely<any>;
+
+export async function bootstrapGrowthMilestones(db: Db): Promise<void> {
+  await sql`CREATE TABLE IF NOT EXISTS growth_milestone_outbox (
+    milestone TEXT NOT NULL,
+    run_ref TEXT NOT NULL CHECK (run_ref ~ '^[A-Za-z0-9_-]{1,64}$'),
+    harness TEXT,
+    occurred_at TIMESTAMPTZ NOT NULL,
+    duration_seconds INTEGER,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    confirmed_at TIMESTAMPTZ,
+    failed_at TIMESTAMPTZ,
+    first_time BOOLEAN,
+    activated BOOLEAN,
+    PRIMARY KEY (milestone, run_ref)
+  )`.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS growth_milestone_outbox_due ON growth_milestone_outbox (next_at)
+    WHERE confirmed_at IS NULL AND failed_at IS NULL`.execute(db);
+}
+
+type Row = {
+  milestone: string; run_ref: string; harness: string | null; occurred_at: string | Date; duration_seconds: number | null;
+  attempts: number; created_at: string | Date; confirmed_at: string | Date | null; first_time: boolean | null; activated: boolean | null;
+};
+
+const iso = (value: string | Date) => new Date(value).toISOString();
+
+function toEvent(row: Row): MilestoneEvent | null {
+  const parsed = MilestoneEventSchema.safeParse({
+    milestone: row.milestone, runRef: row.run_ref, ...(row.harness ? { harness: row.harness } : {}),
+    firstTime: Boolean(row.first_time), activated: Boolean(row.activated), occurredAt: iso(row.occurred_at),
+    confirmedAt: iso(row.confirmed_at!), ...(row.duration_seconds === null ? {} : { durationSeconds: row.duration_seconds }),
+  });
+  return parsed.success ? parsed.data : null;
+}
+
+export interface MilestoneOutbox {
+  enqueue(report: MilestoneReport): Promise<void>;
+  /** One delivery pass; returns how many were confirmed. */
+  flush(): Promise<number>;
+  list(): Promise<{ milestones: MilestoneEvent[]; pending: number }>;
+  /** Confirmed milestones, as they are confirmed. */
+  onConfirmed(listener: (event: MilestoneEvent) => void): () => void;
+  start(): void;
+  close(): Promise<void>;
+}
+
+export function createMilestoneOutbox(input: {
+  db: Db;
+  platform: GrowthPlatformClient | undefined;
+  now?: () => Date;
+  log?: (message: string) => void;
+  pollMs?: number;
+}): MilestoneOutbox {
+  const now = input.now ?? (() => new Date());
+  const log = input.log ?? ((message: string) => console.warn(message));
+  const listeners = new Set<(event: MilestoneEvent) => void>();
+  let timer: NodeJS.Timeout | undefined;
+  let inFlight: Promise<number> | undefined;
+  let closed = false;
+
+  async function trim(): Promise<void> {
+    // Oldest rows go first, confirmed ones before pending; a pending completed
+    // task (the activation evidence) is the last thing dropped.
+    await sql`DELETE FROM growth_milestone_outbox WHERE (milestone, run_ref) IN (
+      SELECT milestone, run_ref FROM growth_milestone_outbox
+      ORDER BY (confirmed_at IS NULL AND milestone = 'agent_task_completed'), (confirmed_at IS NULL), created_at
+      LIMIT GREATEST(0, (SELECT count(*) FROM growth_milestone_outbox) - ${MILESTONE_OUTBOX_MAX_ROWS})
+    )`.execute(input.db);
+  }
+
+  function publish(event: MilestoneEvent): void {
+    for (const listener of listeners) {
+      try { listener(event); } catch (error: unknown) {
+        log(`[growth] milestone listener failed: ${error instanceof Error ? error.name : 'unknown'}`);
+      }
+    }
+  }
+
+  async function deliver(): Promise<number> {
+    if (!input.platform) return 0;
+    const at = now();
+    const due = (await sql<Row>`
+      SELECT milestone, run_ref, harness, occurred_at, duration_seconds, attempts, created_at, confirmed_at, first_time, activated
+      FROM growth_milestone_outbox
+      WHERE confirmed_at IS NULL AND failed_at IS NULL AND next_at <= ${at.toISOString()}::timestamptz
+      ORDER BY next_at LIMIT ${BATCH}
+    `.execute(input.db)).rows;
+    let confirmed = 0;
+    for (const row of due) {
+      if (closed) break;
+      const report: MilestoneReport = {
+        milestone: row.milestone as MilestoneReport['milestone'], runRef: row.run_ref,
+        ...(row.harness ? { harness: row.harness as HarnessId } : {}), occurredAt: iso(row.occurred_at),
+        ...(row.duration_seconds === null ? {} : { durationSeconds: row.duration_seconds }),
+      };
+      try {
+        const result = await input.platform.reportMilestone(report);
+        const done = (await sql<Row>`
+          UPDATE growth_milestone_outbox SET confirmed_at = ${now().toISOString()}::timestamptz,
+            first_time = ${result.firstTime}, activated = ${result.activated}, attempts = attempts + 1
+          WHERE milestone = ${row.milestone} AND run_ref = ${row.run_ref} AND confirmed_at IS NULL
+          RETURNING milestone, run_ref, harness, occurred_at, duration_seconds, attempts, created_at, confirmed_at, first_time, activated
+        `.execute(input.db)).rows[0];
+        if (done) {
+          confirmed += 1;
+          const event = toEvent(done);
+          if (event) publish(event);
+        }
+      } catch (error: unknown) {
+        const kind = error instanceof GrowthPlatformError ? error.kind : 'unavailable';
+        const attempts = row.attempts + 1;
+        const expired = now().getTime() - new Date(row.created_at).getTime() > MILESTONE_RETRY_WINDOW_MS;
+        // A refused report (gate off, bad request) is not retried forever either.
+        const giveUp = expired || kind === 'invalid_response' || (kind === 'refused' && attempts >= 5);
+        const backoff = Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** Math.min(attempts, 20));
+        await sql`UPDATE growth_milestone_outbox SET attempts = ${attempts},
+            next_at = ${new Date(now().getTime() + backoff).toISOString()}::timestamptz,
+            failed_at = ${giveUp ? now().toISOString() : null}::timestamptz
+          WHERE milestone = ${row.milestone} AND run_ref = ${row.run_ref}`.execute(input.db);
+        if (giveUp) log(`[growth] milestone report abandoned (${kind})`);
+      }
+    }
+    return confirmed;
+  }
+
+  function flush(): Promise<number> {
+    // Single-flight within the gateway; the primary key dedupes across restarts.
+    inFlight ??= deliver().finally(() => { inFlight = undefined; });
+    return inFlight;
+  }
+
+  return {
+    async enqueue(report) {
+      if (closed) return;
+      await sql`INSERT INTO growth_milestone_outbox (milestone, run_ref, harness, occurred_at, duration_seconds, created_at, next_at)
+        VALUES (${report.milestone}, ${report.runRef}, ${report.harness ?? null}, ${report.occurredAt}::timestamptz,
+          ${report.durationSeconds ?? null}, ${now().toISOString()}::timestamptz, ${now().toISOString()}::timestamptz)
+        ON CONFLICT (milestone, run_ref) DO NOTHING`.execute(input.db);
+      await trim();
+      void flush().catch((error: unknown) => {
+        log(`[growth] milestone flush failed: ${error instanceof Error ? error.name : 'unknown'}`);
+      });
+    },
+    flush,
+    async list() {
+      const rows = (await sql<Row>`
+        SELECT milestone, run_ref, harness, occurred_at, duration_seconds, attempts, created_at, confirmed_at, first_time, activated
+        FROM growth_milestone_outbox WHERE confirmed_at IS NOT NULL ORDER BY confirmed_at DESC LIMIT 64
+      `.execute(input.db)).rows;
+      const pending = (await sql<{ count: string }>`
+        SELECT count(*) AS count FROM growth_milestone_outbox WHERE confirmed_at IS NULL AND failed_at IS NULL
+      `.execute(input.db)).rows[0];
+      return {
+        milestones: rows.map(toEvent).filter((event): event is MilestoneEvent => event !== null),
+        pending: Math.min(MILESTONE_OUTBOX_MAX_ROWS, Number(pending?.count ?? 0)),
+      };
+    },
+    onConfirmed(listener) {
+      if (listeners.size >= MAX_LISTENERS) {
+        log('[growth] milestone listener refused: too many listeners');
+        return () => {};
+      }
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    start() {
+      if (timer || closed) return;
+      timer = setInterval(() => {
+        void flush().catch((error: unknown) => {
+          log(`[growth] milestone flush failed: ${error instanceof Error ? error.name : 'unknown'}`);
+        });
+      }, input.pollMs ?? MILESTONE_POLL_MS);
+      timer.unref?.();
+    },
+    async close() {
+      closed = true;
+      if (timer) clearInterval(timer);
+      timer = undefined;
+      listeners.clear();
+      await inFlight?.catch((error: unknown) => {
+        log(`[growth] milestone flush failed during shutdown: ${error instanceof Error ? error.name : 'unknown'}`);
+      });
+    },
+  };
+}
