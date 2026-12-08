@@ -10,6 +10,8 @@ import { SettingsSegmented } from "../SettingsSegmented.js";
 
 type View = "cost" | "tokens";
 const ALL = "all";
+const LOCAL = "$local";
+const LOCAL_SCAN = [{ id: LOCAL, label: "Recent local scan (partial)" }] as const;
 const MEASURES: ReadonlyArray<{ id: View; label: string }> = [{ id: "cost", label: "Cost" }, { id: "tokens", label: "Tokens" }];
 const lastSeen = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
 
@@ -95,26 +97,38 @@ function Daily({ usage, view }: { usage: FleetUsage; view: View }) {
  * 3185:130225). Opens on Cost and 30 days. Before any run it shows the empty
  * card, never "$0.00".
  */
-export function AiUsagePage({ computers, load, onRefresh, timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone }: {
+export function AiUsagePage({ computers, load, loadLocal, onRefresh, timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone }: {
   computers: readonly FleetComputer[];
   load(computer: FleetComputer, signal: AbortSignal): Promise<UsageSnapshot>;
+  loadLocal?(computer: FleetComputer, signal: AbortSignal): Promise<UsageSnapshot>;
   onRefresh?(): void;
   timeZone?: string;
 }) {
   const [range, setRange] = useState<UsageRange>("30");
   const [view, setView] = useState<View>("cost");
   const [computer, setComputer] = useState<string>(ALL);
-  const { parts, loading, refresh } = useFleetUsage({ computers, load, range, timeZone });
+  const isLocal = computer === LOCAL && loadLocal !== undefined;
+  const { parts, loading, refresh } = useFleetUsage({
+    computers: isLocal ? LOCAL_SCAN : computers,
+    load: isLocal ? loadLocal : load,
+    // Let the native scan finish within its own 60-second deadline.
+    timeoutMs: isLocal ? 65_000 : undefined,
+    range,
+    timeZone,
+  });
+  const matrixOptions = computers.length > 1
+    ? [{ value: ALL, label: "All computers" }, ...computers.map((row) => ({ value: row.id, label: row.label }))]
+    : [{ value: ALL, label: `Matrix history · ${computers[0]?.label ?? "This computer"}` }];
 
   return (
     <div className="mx-usage">
       <div className="mx-usage-filters">
-        {computers.length > 1 ? (
+        {loadLocal || computers.length > 1 ? (
           <UsageSelect
-            label="Computer"
+            label={loadLocal ? "Usage source" : "Computer"}
             value={computer}
             onChange={setComputer}
-            options={[{ value: ALL, label: "All computers" }, ...computers.map((row) => ({ value: row.id, label: row.label }))]}
+            options={loadLocal ? [...matrixOptions, { value: LOCAL, label: LOCAL_SCAN[0].label }] : matrixOptions}
           />
         ) : computers[0] ? (
           // One computer is all the host can read today: name it, never claim "All computers".
@@ -123,12 +137,12 @@ export function AiUsagePage({ computers, load, onRefresh, timeZone = Intl.DateTi
         <SettingsSegmented<View> label="Measure" value={view} options={MEASURES} onChange={setView} />
         <SettingsSegmented<UsageRange> label="Range" value={range} options={USAGE_RANGES} onChange={setRange} />
         <Button variant="ghost" size="icon" className="mx-usage-refresh" onClick={() => {
-          onRefresh?.();
+          if (!isLocal) onRefresh?.();
           refresh();
         }} disabled={loading} aria-label="Refresh usage">↻</Button>
       </div>
       {parts ? (
-        <UsageResults parts={parts} computer={computer} view={view} timeZone={timeZone} showComputers={computers.length > 1} />
+        <UsageResults parts={parts} computer={computer} view={view} timeZone={timeZone} showComputers={!isLocal && computers.length > 1} />
       ) : loading ? (
         <div className="mx-settings-skeleton" aria-busy="true" aria-label="Loading AI usage" />
       ) : null}
