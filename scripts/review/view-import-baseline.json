@@ -74,6 +74,7 @@
     "packages/ui/src/organization-mcp/client.ts": 1,
     "packages/ui/src/owned-computers/owned-computers-model.ts": 1,
     "packages/ui/src/private-network/client.ts": 1,
+    "packages/ui/src/project-board/http-client.ts": 1,
     "packages/ui/src/provider-projection-paths.ts": 4,
     "packages/ui/src/share/use-collaborative-handoff.ts": 1,
     "packages/ui/src/share/use-seen-shared-apps.ts": 1,

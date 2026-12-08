@@ -151,10 +151,18 @@ const EXCLUSION_COPY: Record<ViewList["excluded"][number]["reason"], string> = {
 /** Codex P2: an app whose view was refused shows why, instead of the list just looking empty. */
 function ExcludedViews({ excluded }: { excluded: ViewList["excluded"] }) {
   if (excluded.length === 0) return null;
+  // One line per app and reason, with a count when an app has several refused views.
+  const grouped = new Map<string, { app: string; reason: ViewList["excluded"][number]["reason"]; count: number }>();
+  for (const entry of excluded) {
+    const key = `${entry.app}:${entry.reason}`;
+    const seen = grouped.get(key);
+    if (seen) seen.count += 1;
+    else grouped.set(key, { ...entry, count: 1 });
+  }
   return (
     <ul aria-label="Views not shown" className="px-4 py-3 text-[12px]" style={{ borderTop: `1px solid ${LINE}`, color: SECONDARY }}>
-      {excluded.slice(0, 20).map((entry, index) => (
-        <li key={`${entry.app}:${entry.reason}:${index}`}>{entry.app}: not shown, because {EXCLUSION_COPY[entry.reason]}.</li>
+      {[...grouped].slice(0, 20).map(([key, entry]) => (
+        <li key={key}>{entry.app}: {entry.count > 1 ? `${entry.count} views` : "not shown"}{entry.count > 1 ? " not shown" : ""}, because {EXCLUSION_COPY[entry.reason]}.</li>
       ))}
     </ul>
   );
