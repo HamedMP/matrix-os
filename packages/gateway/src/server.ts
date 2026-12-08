@@ -133,7 +133,6 @@ import { createProductionJevInboxRuntime } from "./jev/inbox-production.js";
 import { createJevService } from "./jev/service.js";
 import { createHeartbeatRunner, readHeartbeatConfig, type HeartbeatRunner } from "./heartbeat/runner.js";
 import { createInteractionLogger, type InteractionLogger } from "./logger.js";
-import { extractMemoriesLocal } from "./memory-extractor.js";
 import type { ReadinessResponse } from "./onboarding/activation-contracts.js";
 import { createCodingAgentFilePreviewWiring } from "./coding-agents/file-preview-wiring.js";
 import { createAdminControlRoutes } from "./onboarding/admin-control-routes.js";
@@ -1013,18 +1012,6 @@ export async function createGateway(config: GatewayConfig) {
           }));
         const summary = summarizeConversation({ id: conv.id, messages: summaryMessages });
         if (summary) saveSummary(homePath, sid, summary);
-
-        const candidates = extractMemoriesLocal(summaryMessages);
-        if (candidates.length > 0) {
-          try {
-            const memStore = createMemoryStore(dispatcher.db);
-            for (const c of candidates) {
-              memStore.remember(c.content, { source: sid, category: c.category });
-            }
-          } catch (err: unknown) {
-            logBestEffortFailure("Memory extraction failed", err);
-          }
-        }
       }
     } catch (err: unknown) {
       logBestEffortFailure(`Summary finalization failed for session ${sid}`, err);
