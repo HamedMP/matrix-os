@@ -127,7 +127,10 @@ export class OfficeHomeRepository {
     if (left() <= 0) throw new OfficeHomeError("unavailable");
     try {
       return await this.db.transaction().execute(async (trx) => {
-        const statementMs = Math.max(1, Math.ceil(Math.min(OFFICE_HOME_STATEMENT_TIMEOUT_MS, left())));
+        // The wait for a connection is charged too: a budget spent in it sends no statement.
+        const remaining = left();
+        if (remaining <= 0) throw new OfficeHomeError("unavailable");
+        const statementMs = Math.max(1, Math.ceil(Math.min(OFFICE_HOME_STATEMENT_TIMEOUT_MS, remaining)));
         await sql`SELECT set_config('lock_timeout', ${sql.lit(String(Math.min(OFFICE_HOME_LOCK_TIMEOUT_MS, statementMs)))}, true),
           set_config('statement_timeout', ${sql.lit(String(statementMs))}, true)`.execute(trx);
         const result = await work(trx);

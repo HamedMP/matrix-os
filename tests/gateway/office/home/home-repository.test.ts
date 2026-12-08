@@ -437,6 +437,57 @@ describe("OfficeHomeRepository", () => {
     await expect(repo.pin(OWNER, "sheets", row.id, true, row.revision)).rejects.toMatchObject({ code: "not_found" });
   });
 
+  // Fault (Codex r9 P1 1): the budget was read before the connection was checked out, so a removal that
+  // waited for a connection past its deadline still ran its statements behind a caller told it failed.
+  it("sends no statement for a write whose budget ran out while it waited for a connection", async () => {
+    const statements: string[] = [];
+    let checkedOut = false;
+    const logged = new Kysely<OfficeHomeDatabase>({ dialect: (await createTestPGlite()).dialect, log: (event) => {
+      statements.push(event.query.sql);
+      if (/^begin$/i.test(event.query.sql)) checkedOut = true;
+    } });
+    try {
+      await bootstrapOfficeHomeDatabase(logged);
+      const bounded = new OfficeHomeRepository(logged, clock);
+      const row = await bounded.touch({ ownerId: OWNER, app: "docs", path: "docs/a.docx", source: "matrix_home", edited: false });
+      const budget = { remainingMs: () => (checkedOut ? 0 : 1_000) };
+      for (const write of [
+        () => bounded.remove(OWNER, "docs", row.id, row.revision, budget),
+        () => bounded.pin(OWNER, "docs", row.id, true, row.revision, budget),
+        () => bounded.touch({ ownerId: OWNER, app: "docs", path: "docs/a.docx", source: "matrix_home", intent: "save" }, budget),
+      ]) {
+        statements.length = 0; checkedOut = false;
+        await expect(write()).rejects.toMatchObject({ code: "unavailable" });
+        expect(statements.filter((statement) => !/^(begin|rollback)$/i.test(statement))).toEqual([]);
+      }
+      expect((await bounded.page(OWNER, "docs", "recent", { limit: 1 })).records[0]).toMatchObject({ pinnedAt: null, revision: row.revision });
+    } finally {
+      await logged.destroy();
+    }
+  });
+
+  // Fault (Codex r9 P1 1): a client told `unavailable` recovers its Undo by restoring at baseRevision + 1;
+  // any other revision after a remove (a sweep that bumps it, a double bump) loses that Undo.
+  it("leaves a removed row at exactly baseRevision + 1, whatever the retention sweep does beside it", async () => {
+    const [old, row] = [await touch("docs/old.docx"), await touch("docs/a.docx")];
+    const oldPinned = await repo.pin(OWNER, "docs", old.id, true, old.revision);
+    const oldRemoved = await repo.remove(OWNER, "docs", old.id, oldPinned.revision);
+    expect(oldRemoved).toBe(oldPinned.revision + 1);
+    const pinned = await repo.pin(OWNER, "docs", row.id, true, row.revision);
+    // Not removed yet: the recovery restore says so instead of succeeding.
+    await expect(repo.restore(OWNER, "docs", row.id, pinned.revision + 1)).rejects.toMatchObject({ code: "conflict" });
+    // The sweep in this remove frees the older removal's pin; neither revision moves for it.
+    tick += 60;
+    const revision = await repo.remove(OWNER, "docs", row.id, pinned.revision);
+    expect(revision).toBe(pinned.revision + 1);
+    const stored = await db.selectFrom("office_home_items").select(["id", "revision", "pinned_at"]).where("id", "in", [old.id, row.id]).execute();
+    const kept = (id: string) => stored.filter((r) => r.id === id).map((r) => [Number(r.revision), r.pinned_at === null]);
+    expect(kept(row.id)).toEqual([[pinned.revision + 1, false]]);
+    expect(kept(old.id)).toEqual([[oldRemoved, true]]);
+    const restored = await repo.restore(OWNER, "docs", row.id, pinned.revision + 1);
+    expect(restored).toMatchObject({ revision: pinned.revision + 2, pinnedAt: pinned.pinnedAt });
+  });
+
   // Fault (Codex r9 P1 5): pages of Pinned read around a pin swap had the same count, so a client could
   // not tell that the list it was paging had changed.
   it("gives the pinned list a version that changes with every change of its rows or order, and with nothing else", async () => {
