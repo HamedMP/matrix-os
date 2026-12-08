@@ -55,7 +55,7 @@ export function registerMobileRoutes(app: Hono, deps: MobileRouteDeps): void {
 
   app.put(MOBILE_CAPABILITIES_PATH, bodyLimit({ maxSize: 2 * 1024, onError: (c) => fail(c, 400, "invalid_request") }), async (c) => {
     if (deps.isClosed()) return fail(c, 503, "unavailable");
-    if (!deps.gate.isEnabled("studio_v2_mobile")) return fail(c, 503, "unavailable");
+    if (!await deps.gate.isEnabled("studio_v2_mobile")) return fail(c, 503, "unavailable");
     let principal;
     try {
       principal = requireRequestPrincipal(c);
@@ -94,7 +94,7 @@ export function registerMobileRoutes(app: Hono, deps: MobileRouteDeps): void {
   // Public path (auth.ts): authenticated here by the action token plus the device proof.
   app.post(MOBILE_ACTIONS_PATH, bodyLimit({ maxSize: 1024, onError: (c) => fail(c, 400, "invalid_request") }), async (c) => {
     if (deps.isClosed()) return fail(c, 503, "unavailable");
-    if (!deps.gate.isEnabled("ws17_push_actions")) return fail(c, 503, "unavailable");
+    if (!await deps.gate.isEnabled("ws17_push_actions")) return fail(c, 503, "unavailable");
     const parsed = MobileActionRequestSchema.safeParse(await readJson(c));
     if (!parsed.success) return fail(c, 400, "invalid_request");
     const request = parsed.data;

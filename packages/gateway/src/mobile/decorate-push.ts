@@ -53,7 +53,7 @@ export function createPushDecorator(deps: DecoratePushDeps) {
     const plain: PushDecoration = deps.threadId ? { threadId: deps.threadId } : {};
     const facts = input.approval;
     if (!facts || !facts.humanDecidable || facts.diffLines > MOBILE_ACTION_MAX_DIFF_LINES) return plain;
-    if (!deps.gate.isEnabled("ws17_push_actions")) return plain;
+    if (!await deps.gate.isEnabled("ws17_push_actions")) return plain;
     const deviceTokenHash = sha256Hex(input.pushToken);
     const device = await deps.devices.get(deviceTokenHash);
     if (!device || device.ownerId !== input.ownerId || !device.capabilities.includes("actions_v1")) return plain;
