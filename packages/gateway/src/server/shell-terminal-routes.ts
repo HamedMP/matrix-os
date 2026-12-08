@@ -31,6 +31,9 @@ import { createTerminalSpawnRoutes } from "../terminal/spawn-routes.js";
 import { createTerminalAgentRegistry } from "../terminal-agent/registry.js";
 import { TerminalAppearanceRepository } from "../terminal-appearance/repository.js";
 import { createTerminalAppearanceRoutes, legacyTerminalAppearance } from "../terminal-appearance/routes.js";
+import { TerminalThemeFiles } from "../terminal-appearance/theme-files.js";
+import { createTerminalThemeRoutes } from "../terminal-appearance/theme-routes.js";
+import { BUILTIN_TERMINAL_THEME_IDS } from "@matrix-os/terminal-themes";
 import type { Kysely } from "kysely";
 
 export interface ShellTerminalRouteOptions {
@@ -194,6 +197,11 @@ export function registerShellTerminalRoutes(options: ShellTerminalRouteOptions) 
   app.route("/api/terminal/appearance", createTerminalAppearanceRoutes({
     repository: options.ownerKysely ? new TerminalAppearanceRepository(options.ownerKysely) : null,
     legacy: legacyTerminalAppearance(homePath, () => shellPreferencesStore.loadGlobal()),
+    getPrincipal: (c) => requireRequestPrincipal(c),
+    terminalOwnerIds: terminalRuntimeOwnerIds,
+  }));
+  app.route("/api/terminal/themes", createTerminalThemeRoutes({
+    files: new TerminalThemeFiles({ homePath, reservedIds: BUILTIN_TERMINAL_THEME_IDS }),
     getPrincipal: (c) => requireRequestPrincipal(c),
     terminalOwnerIds: terminalRuntimeOwnerIds,
   }));
