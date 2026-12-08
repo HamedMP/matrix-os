@@ -809,6 +809,9 @@ importers:
       '@matrix-os/terminal-runtime':
         specifier: workspace:*
         version: link:../terminal-runtime
+      '@matrix-os/terminal-themes':
+        specifier: workspace:*
+        version: link:../terminal-themes
       '@pipedream/sdk':
         specifier: ^2.4.3
         version: 2.4.3
