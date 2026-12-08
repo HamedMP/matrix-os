@@ -40,7 +40,7 @@ describe("action token store follows the TLA+ model (model-based property)", () 
     await fc.assert(fc.asyncProperty(fc.array(command, { maxLength: 12 }), async (commands) => {
       let clock = 1_000_000;
       const store = createActionTokenStore({ db, now: () => clock });
-      const { tokenHash } = await store.mint({ ownerId: "u", deviceTokenHash: "e".repeat(64), approval: { approvalId: "a", revision: 1, actionDigest: "d".repeat(64), sessionGeneration: 1 }, allowed: ["approve", "deny"], expiresAt: clock + 1_000 });
+      const { tokenHash } = await store.mint({ ownerId: "u", deviceTokenHash: "e".repeat(64), approval: { approvalId: "a", revision: 1, actionDigest: "d".repeat(64), sessionGeneration: "1" }, allowed: ["approve", "deny"], expiresAt: clock + 1_000 });
       const model: Model = { claimed: null, outcome: null, expired: false };
       for (const c of commands) {
         if (c.op === "expire") {

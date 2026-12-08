@@ -16,7 +16,7 @@ import {
   requireRequestPrincipal,
 } from "../request-principal.js";
 import type { ActionTokenStore, DeviceStore } from "./action-tokens.js";
-import type { ApprovalDecisionPort } from "./approval-port.js";
+import { staleDecisionOf, type ApprovalDecisionPort } from "./approval-port.js";
 import { base64UrlToBuffer, clientRequestIdForToken, sha256Hex, verifyDeviceProof } from "./device-proof.js";
 import type { MobileFeatureGate } from "./feature-gate.js";
 import type { RateLimiter } from "./rate-limit.js";
@@ -125,21 +125,27 @@ export function registerMobileRoutes(app: Hono, deps: MobileRouteDeps): void {
       if (claim.kind === "settled") return c.json(claim.result satisfies MobileActionResult);
       // The other button holds the claim and has not applied: retryable, never a guessed winner.
       if (claim.kind === "in_flight") return fail(c, 503, "unavailable");
-      // Step 2, outside any transaction. WS-4 dedupes on clientRequestId, so a retry after a crash applies once.
-      const decided = await port.decide({
-        approvalId: row.approval.approvalId,
-        revision: row.approval.revision,
-        decision: request.decision === "approve" ? "allow_once" : "deny",
-        actionDigest: row.approval.actionDigest,
-        sessionGeneration: row.approval.sessionGeneration,
-        clientRequestId: clientRequestIdForToken(tokenHash),
-        actor: { kind: "human", via: "mobile_action" },
-      });
-      // Another surface may have decided first: report what actually won, when the port says.
-      const won = decided.decision === undefined ? undefined : decided.decision === "deny" ? "deny" as const : "approve" as const;
-      const result: MobileActionResult = decided.outcome === "expired" ? { result: "expired" }
-        : decided.outcome === "applied" ? { result: "applied" }
-          : won ? { result: "already_decided", decision: won } : { result: "already_decided" };
+      // Step 2, outside any transaction. WS-4 replays the same clientRequestId, so a retry after a crash applies once.
+      let result: MobileActionResult;
+      try {
+        const decided = await port.decide({
+          approvalId: row.approval.approvalId,
+          revision: row.approval.revision,
+          decision: request.decision === "approve" ? "allow_once" : "deny",
+          actionDigest: row.approval.actionDigest,
+          sessionGeneration: row.approval.sessionGeneration,
+          clientRequestId: clientRequestIdForToken(tokenHash),
+          actor: { kind: "human", via: "mobile_action", device: "phone" },
+        });
+        const standing = decided.outcome === "deny" ? "deny" as const : "approve" as const;
+        result = standing === request.decision ? { result: "applied" } : { result: "already_decided", decision: standing };
+      } catch (error: unknown) {
+        const stale = staleDecisionOf(error);
+        if (!stale.stale) throw error;
+        // Another surface answered first: the token is used up and the phone hears what won.
+        const won = stale.decision === null ? undefined : stale.decision === "deny" ? "deny" as const : "approve" as const;
+        result = stale.expired ? { result: "expired" } : won ? { result: "already_decided", decision: won } : { result: "already_decided" };
+      }
       await deps.tokens.consume(tokenHash, result);
       return c.json(result);
     } catch (error: unknown) {

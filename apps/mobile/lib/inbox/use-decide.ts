@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { Platform } from "react-native";
 
 import { useMobileClient } from "@/lib/client";
 import type { ApprovalOption } from "@/lib/inbox/contract";
@@ -6,6 +7,9 @@ import { HITSTOP_MS, decisionRequest, viewForResult, type DecisionView } from "@
 import type { MergedInboxItem } from "@/lib/inbox/model";
 import { successHaptic } from "@/lib/haptics";
 import { useReduceMotion } from "@/lib/use-reduce-motion";
+
+/** "Already answered on iPhone" on other surfaces. */
+const DEVICE_LABEL = Platform.OS === "ios" ? "iPhone" : Platform.OS === "android" ? "Android phone" : "phone";
 
 function newClientRequestId(): string {
   const random = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto?.randomUUID;
@@ -80,7 +84,7 @@ export function useDecide(onSettled?: () => void) {
       const approvalId = item.approval?.approvalId;
       if (!approvalId) throw new Error("Not an approval");
       const [result] = await Promise.all([
-        client.computer(item.computerId).agents.approvals.decide(approvalId, decisionRequest(item, option, requestId)),
+        client.computer(item.computerId).agents.approvals.decide(approvalId, decisionRequest(item, option, requestId, DEVICE_LABEL)),
         settle,
       ]);
       const view = viewForResult(option, result);
@@ -100,11 +104,12 @@ export function useDecide(onSettled?: () => void) {
     const key = `${item.computerId}/${item.id}`;
     const view = views[key];
     const approvalId = decided[key]?.approval?.approvalId ?? item.approval?.approvalId;
-    if (!view || view.phase !== "applied" || !view.decisionId || view.undo !== "available" || !approvalId) return "failed";
+    if (!view || view.phase !== "applied" || !view.decisionId || !view.revision || view.undo !== "available" || !approvalId) return "failed";
     const decisionId = view.decisionId;
+    const revision = view.revision;
     setViews((current) => ({ ...current, [key]: { ...view, undo: "undoing" } }));
     try {
-      const result = await client.computer(item.computerId).agents.approvals.revoke(approvalId, { decisionId });
+      const result = await client.computer(item.computerId).agents.approvals.revoke(approvalId, { decisionId, revision, device: DEVICE_LABEL });
       if (result.outcome === "revoked") {
         // The approval is pending again; a new decision gets a new clientRequestId.
         requestIds.delete(key);
