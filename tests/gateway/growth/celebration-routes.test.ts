@@ -47,6 +47,27 @@ describe('gateway growth routes', () => {
     expect(growth.milestones).toBeUndefined();
   });
 
+  it('reads the WS-2 feature gate port lazily: off answers 503 even with MATRIX_FLAGS on, on serves', async () => {
+    let on = false;
+    const hono = new Hono();
+    hono.use('*', async (c, next) => {
+      c.set(AUTH_CONTEXT_READY_CONTEXT_KEY as never, true as never);
+      c.set(PLATFORM_USER_ID_CONTEXT_KEY as never, 'user_ava' as never);
+      await next();
+    });
+    growth = await registerGrowth({ app: hono, db, env: { MATRIX_FLAGS: 'all' }, platform, log: () => {},
+      featureGate: () => ({ isEnabled: async (flag: string) => flag === 'studio_v2_growth' && on }) });
+    expect((await hono.request('/api/growth/celebration')).status).toBe(503);
+    on = true;
+    expect((await hono.request('/api/growth/celebration')).status).toBe(200);
+  });
+
+  it('falls back to MATRIX_FLAGS only when no port is provided', async () => {
+    const hono = new Hono();
+    growth = await registerGrowth({ app: hono, db, env: { MATRIX_FLAGS: 'studio_v2' }, platform, log: () => {}, featureGate: () => null });
+    expect((await hono.request('/api/growth/enabled')).status).toBe(503);
+  });
+
   it('refuses a request without an owner principal outside local development', async () => {
     vi.stubEnv('NODE_ENV', 'production');
     vi.stubEnv('MATRIX_AUTH_TOKEN', 'x'.repeat(32));

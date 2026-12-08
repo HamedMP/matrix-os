@@ -1,8 +1,8 @@
-import type { Hono } from 'hono';
+import type { Context, Hono, Next } from 'hono';
 import type { Kysely } from 'kysely';
 import { GROWTH_ERROR_MESSAGES, type MilestoneList } from '@matrix-os/contracts/growth';
 import { requireRequestPrincipal } from '../request-principal.js';
-import { growthUmbrellaOn } from './flags.js';
+import { createGrowthGate, growthUmbrellaOn, type FeatureGatePort } from './flags.js';
 import { bootstrapGrowthMilestones, createMilestoneOutbox, type MilestoneOutbox } from './milestone-outbox.js';
 import { loadGrowthPlatformClient, type GrowthPlatformClient } from './platform-client.js';
 import { attachActivationDetector, createActivationDetector } from './activation-detector.js';
@@ -11,7 +11,7 @@ import { registerRunShareRoutes } from './run-share-routes.js';
 import { FirstRunStartRequestSchema, type FirstRunStartResponse } from '@matrix-os/contracts/growth';
 import type { TerminalAgentServices } from '../terminal-agent/services.js';
 import { bodyLimit } from 'hono/body-limit';
-import type { StudioV2ModuleHandle, StudioV2StartupContext } from '../server/studio-v2-startup.js';
+import { defineStudioV2Port, type StudioV2ModuleContext, type StudioV2ModuleHandle } from '../server/studio-v2-startup.js';
 
 /**
  * WS-16 gateway composition (spec 2793 §9): one call from `server.ts`, one
@@ -32,6 +32,8 @@ export interface RegisterGrowthOptions {
   /** Terminal agent services: the activation detector subscribes to their event hub (B2); Start opens tabs (B3). */
   terminals?: Pick<TerminalAgentServices, 'events' | 'status' | 'inputActivity'> & Partial<Pick<TerminalAgentServices, 'agents' | 'verbs'>> | null;
   homePath?: string;
+  /** D25: the WS-2 feature gate port, read lazily per request; absent means the MATRIX_FLAGS stub. */
+  featureGate?: () => FeatureGatePort | null;
   log?: (message: string) => void;
 }
 
@@ -42,7 +44,10 @@ function unavailable() {
 export async function registerGrowth(options: RegisterGrowthOptions): Promise<GatewayGrowth> {
   const env = options.env ?? process.env;
   const log = options.log ?? ((message: string) => console.warn(message));
-  if (!growthUmbrellaOn(env) || !options.db) return { async close() {} };
+  // Without the WS-2 port, an env umbrella that is off keeps today's behaviour: nothing mounted.
+  // With the port, routes mount and every request asks the gate (off answers 503).
+  if (!options.db || (!options.featureGate && !growthUmbrellaOn(env))) return { async close() {} };
+  const growthEnabled = createGrowthGate({ env, ...(options.featureGate ? { port: options.featureGate } : {}), log });
   try {
     await bootstrapGrowthMilestones(options.db);
     await bootstrapFirstRun(options.db);
@@ -62,7 +67,7 @@ export async function registerGrowth(options: RegisterGrowthOptions): Promise<Ga
   milestones.start();
   const detach = options.terminals ? attachActivationDetector(options.terminals.events, createActivationDetector({
     report: (report, tab) => {
-      void milestones.enqueue(report, tab).catch((error: unknown) => {
+      void growthEnabled().then((on) => (on ? milestones.enqueue(report, tab) : undefined)).catch((error: unknown) => {
         log(`[growth] milestone enqueue failed: ${error instanceof Error ? error.name : 'unknown'}`);
       });
     },
@@ -71,6 +76,12 @@ export async function registerGrowth(options: RegisterGrowthOptions): Promise<Ga
       lastInputAt: (ref) => options.terminals?.inputActivity.lastInputAt(ref),
     },
   }), log) : undefined;
+
+  const gated = async (c: Context, next: Next) => {
+    if (!await growthEnabled()) return c.json(unavailable(), 503);
+    await next();
+  };
+  for (const path of ['/api/growth/*', '/api/agent-runs/*', '/api/run-shares/*']) options.app.use(path, gated);
 
   const owner = (c: Parameters<typeof requireRequestPrincipal>[0]) => {
     try {
@@ -200,10 +211,13 @@ export async function registerGrowth(options: RegisterGrowthOptions): Promise<Ga
   };
 }
 
+const FEATURE_GATE_PORT = defineStudioV2Port<FeatureGatePort>('public-api.featureGate');
+
 /** Studio v2 composer entry (D18): mounts growth from `STUDIO_V2_MODULES`, closed in reverse order. */
-export async function startGrowthStudio(ctx: StudioV2StartupContext): Promise<StudioV2ModuleHandle> {
+export async function startGrowthStudio(ctx: StudioV2ModuleContext): Promise<StudioV2ModuleHandle> {
   const growth = await registerGrowth({
     app: ctx.app, db: ctx.chatKysely, env: ctx.env as NodeJS.ProcessEnv, terminals: ctx.terminalAgents, homePath: ctx.homePath,
+    featureGate: () => ctx.ports.get(FEATURE_GATE_PORT),
   });
   return { close: () => growth.close() };
 }
