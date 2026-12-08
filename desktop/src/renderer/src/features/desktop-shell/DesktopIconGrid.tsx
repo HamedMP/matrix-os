@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   DESKTOP_ICON_TILE_PX,
   DesktopContextMenu,
@@ -25,6 +25,8 @@ export default function DesktopIconGrid({
   onRemove,
   menuItemsFor,
   iconSize = "m",
+  onDragAt,
+  children,
 }: {
   destinations: DesktopDestination[];
   placements: DesktopIconPlacement[];
@@ -33,6 +35,10 @@ export default function DesktopIconGrid({
   /** The shared D-1 app menu; without it the icon offers Open and Remove. */
   menuItemsFor?: (destination: DesktopDestination) => DesktopMenuItem[];
   iconSize?: DesktopIconSize;
+  /** Where the dragged icon is now, or null when the drag ends (folder drag-over). */
+  onDragAt?: (point: { x: number; y: number } | null) => void;
+  /** Extra layers on the same grid, such as folders. */
+  children?: ReactNode;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const layerRef = useRef<HTMLElement>(null);
@@ -81,6 +87,7 @@ export default function DesktopIconGrid({
               const move = (moveEvent: PointerEvent) => {
                 target.style.left = `${Math.max(0, placement.x + moveEvent.clientX - startX)}px`;
                 target.style.top = `${Math.max(0, placement.y + moveEvent.clientY - startY)}px`;
+                onDragAt?.({ x: placement.x + moveEvent.clientX - startX, y: placement.y + moveEvent.clientY - startY });
               };
               const up = (upEvent: PointerEvent) => {
                 target.removeEventListener("pointermove", move);
@@ -90,6 +97,7 @@ export default function DesktopIconGrid({
                 // React writes the new position; a drop that changes nothing must not leave the dragged one.
                 target.style.left = `${placement.x}px`;
                 target.style.top = `${placement.y}px`;
+                onDragAt?.(null);
                 if (Math.abs(dx) + Math.abs(dy) > 3) {
                   onMove(placement.path, Math.max(0, placement.x + dx), Math.max(0, placement.y + dy));
                 }
@@ -139,6 +147,7 @@ export default function DesktopIconGrid({
           </DesktopContextMenu>
         );
       })}
+      {children}
     </nav>
   );
 }
