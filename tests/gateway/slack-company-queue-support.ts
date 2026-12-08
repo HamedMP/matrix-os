@@ -6,7 +6,8 @@ import { collaborationActors as actors, collaborationExecutionEligibility, type 
 
 /** Seed the production queue and, for upgrade tests, the matching prior-writer receipt. */
 export async function enqueueSlackCompanyPrompt(fixture: CollaborationTestDatabase, text: string, legacySlackMention?: string) {
-  const chatId = "chat_slack_prompt_claim", scopeId = "60000000-0000-4000-8000-000000000001";
+  const chatId = legacySlackMention === undefined ? "chat_shared_prompt_claim" : "chat_slack_" + "bea1".repeat(10);
+  const scopeId = "60000000-0000-4000-8000-000000000001";
   const now = "2026-09-30T11:00:00.000Z";
   const repository = new ChatRepository(fixture.db);
   const clientRequestId = "60000000-0000-5000-a000-000000000002";

@@ -41,25 +41,39 @@ export async function sanitizeSlackSharedRetryParts(input: {
     throw new Error("Slack retry scope unavailable");
   }
   const [part] = parts;
-  if (!hasSlackMarker(parts) || part?.type !== "text"
-    || !row.actor_request_id || !/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-a[0-9a-f]{3}-[0-9a-f]{12}$/.test(row.actor_request_id)
-  ) return parts;
+  if (!hasSlackMarker(parts) || part?.type !== "text" || !row.actor_request_id) return parts;
+  const slackChat = /^chat_slack_[0-9a-f]{40}$/.test(row.chat_id);
+  const slackId = /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-a[0-9a-f]{3}-[0-9a-f]{12}$/.test(row.actor_request_id);
+  if (!slackChat && !slackId) return parts;
 
-  const table = await sql<{ present: boolean }>`SELECT to_regclass('slack_company_inbox') IS NOT NULL AS present`.execute(db);
-  const receipt = table.rows[0]?.present && await sql<{ queued_turn_id: string | null; request_text: string | null; expected_revision: string | null; event_text: string | null; verified_hash: string | null }>`
+  const tables = await sql<{ inbox: boolean; commands: boolean }>`SELECT to_regclass('slack_company_inbox') IS NOT NULL AS inbox,
+    to_regclass('chat_collaboration_commands') IS NOT NULL AS commands`.execute(db);
+  let deletedParent: string | null = null;
+  if (!slackId) {
+    // ON DELETE SET NULL clears the queue edge, but the committed retry command
+    // keeps the original target ID. A Matrix-created request has no such command.
+    const command = tables.rows[0]?.commands && await sql<{ target_request_id: string }>`SELECT target_request_id FROM chat_collaboration_commands
+      WHERE scope_id = ${input.scopeId}::uuid AND actor_id = ${row.requesting_actor_id} AND client_request_id::text = ${row.actor_request_id}
+        AND chat_id = ${input.chatId} AND kind = 'retry' AND state = 'completed' AND result_ref->'request'->>'id' = ${row.id}`.execute(db);
+    if (!command || !command.rows[0]?.target_request_id) return parts;
+    deletedParent = command.rows[0].target_request_id;
+  }
+
+  const receipt = tables.rows[0]?.inbox && await sql<{ queued_turn_id: string | null; request_text: string | null; expected_revision: string | null; event_text: string | null; verified_hash: string | null }>`
     SELECT queued_turn_id, request_text, expected_revision, envelope->'event'->>'text' AS event_text,
       to_jsonb(i)->>'verified_request_sha256' AS verified_hash
-    FROM slack_company_inbox i WHERE id = ${row.actor_request_id}::uuid
+    FROM slack_company_inbox i WHERE ${deletedParent ? sql`queued_turn_id = ${deletedParent}` : sql`id = ${row.actor_request_id}::uuid`}
       AND owner_id = ${ownerId} AND chat_id = ${row.chat_id} AND scope_id = ${row.collaboration_scope_id}::uuid
-      AND envelope->>'actorId' = ${row.requesting_actor_id}`.execute(db);
+      AND envelope->>'actorId' = ${row.requesting_actor_id} LIMIT 2`.execute(db);
   const proof = receipt && receipt.rows[0];
   if (!proof || proof.event_text === null) {
-    if (/^chat_slack_[0-9a-f]{40}$/.test(row.chat_id)) throw new Error("Slack receipt unavailable");
+    if (slackChat) throw new Error("Slack receipt unavailable");
     return parts;
   }
   // Claim can race the Slack worker's acceptance write. Before that write, the exact
   // pinned payload hash proves which request the queue admitted.
-  if (proof.queued_turn_id !== row.id && (proof.queued_turn_id !== null || proof.expected_revision === null
+  if (receipt.rows.length !== 1) throw new Error("Slack receipt binding unavailable");
+  if (proof.queued_turn_id !== (deletedParent ?? row.id) && (proof.queued_turn_id !== null || proof.expected_revision === null
     || proof.request_text === null || row.payload_hash !== slackIdentity({
       clientRequestId: row.actor_request_id, expectedRevision: proof.expected_revision, text: proof.request_text,
     }))) throw new Error("Slack receipt binding unavailable");

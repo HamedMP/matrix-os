@@ -69,9 +69,10 @@ type ScrubDb = Kysely<any>; // eslint-disable-line @typescript-eslint/no-explici
 const slackChatShape = sql`q.chat_id ~ '^chat_slack_[0-9a-f]{40}$'`;
 
 /** Match the accepted Slack receipt at the root of the canonical Chat retry chain. */
-function requestOrigin(hasInbox: boolean) {
+function requestOrigin(hasInbox: boolean, hasCommands: boolean) {
+  const recordedRetry = hasCommands ? sql`cmd.target_request_id IS NOT NULL` : sql`FALSE`;
   const historicalRoot = sql`(${slackChatShape}
-    AND a.actor_request_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-a[0-9a-f]{3}-[0-9a-f]{12}$')`;
+    AND (a.actor_request_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-a[0-9a-f]{3}-[0-9a-f]{12}$' OR ${recordedRetry}))`;
   // Walk only the candidate's chain using the parent's primary key. UNION terminates even
   // for damaged cyclic links. The canonical retry copies parts inside this same scope.
   return sql`LEFT JOIN LATERAL (
@@ -87,7 +88,11 @@ function requestOrigin(hasInbox: boolean) {
       ${hasInbox ? sql`i.owner_id, i.created_at, to_jsonb(i)->>'verified_request_sha256' AS verified_hash`
         : sql`NULL::text AS owner_id, NULL::timestamptz AS created_at, NULL::text AS verified_hash`}
     FROM ancestors a
-    ${hasInbox ? sql`LEFT JOIN slack_company_inbox i ON i.queued_turn_id = a.id AND i.id::text = a.actor_request_id
+    ${hasCommands ? sql`LEFT JOIN chat_collaboration_commands cmd ON a.retry_of_queued_turn_id IS NULL AND ${slackChatShape}
+      AND cmd.scope_id = q.collaboration_scope_id AND cmd.actor_id = q.requesting_actor_id AND cmd.client_request_id::text = a.actor_request_id
+      AND cmd.chat_id = q.chat_id AND cmd.kind = 'retry' AND cmd.state = 'completed' AND cmd.result_ref->'request'->>'id' = a.id` : sql``}
+    ${hasInbox ? sql`LEFT JOIN slack_company_inbox i ON ((i.queued_turn_id = a.id AND i.id::text = a.actor_request_id)
+      ${hasCommands ? sql`OR i.queued_turn_id = cmd.target_request_id` : sql``})
       AND i.chat_id = q.chat_id AND i.scope_id = q.collaboration_scope_id AND i.envelope->>'actorId' = q.requesting_actor_id` : sql``}
     WHERE a.retry_of_queued_turn_id IS NULL AND ${hasInbox ? sql`(i.id IS NOT NULL OR ${historicalRoot})` : historicalRoot}
   ) origin ON true`;
@@ -157,6 +162,7 @@ export async function runSlackStorageScrub(options: {
   }
 
   const hasInbox = await tableExists(db, "slack_company_inbox");
+  const hasCommands = await tableExists(db, "chat_collaboration_commands");
   if (hasInbox) {
     let after = "00000000-0000-0000-0000-000000000000";
     for (;;) {
@@ -227,7 +233,7 @@ export async function runSlackStorageScrub(options: {
         }>`SELECT ${isMessage ? sql`m.id, m.chat_id, m.parts, m.byte_count, m.seq` : sql`q.id, q.chat_id, q.parts, NULL AS byte_count, NULL AS seq`},
           origin.event_text, origin.verified_hash
           FROM chat_queued_turns q ${isMessage ? sql`JOIN chat_messages m ON ${verifiedMessage(sql.ref("m"))}` : sql``}
-          ${requestOrigin(true)}
+          ${requestOrigin(true, hasCommands)}
           WHERE origin.owner_id = ${options.ownerId} AND origin.created_at <= ${startedAt} AND ${sql.ref(isMessage ? "m.id" : "q.id")} > ${after}
             AND ${marker(sql.ref(isMessage ? "m" : "q"))}
           ORDER BY ${sql.ref(isMessage ? "m.id" : "q.id")} LIMIT ${batch}`.execute(db);
@@ -337,7 +343,7 @@ export async function auditSlackStoredContext(input: Kysely<unknown>, ownerId?: 
   const hasMessages = hasQueue && await tableExists(db, "chat_messages");
   // Missing receipts, broken chains and ordinary Matrix retries can look alike inside
   // a Slack Chat. Inventory unresolved retry candidates without changing their text.
-  const origin = requestOrigin(hasInbox);
+  const origin = requestOrigin(hasInbox, await tableExists(db, "chat_collaboration_commands"));
   const candidate = sql`(origin.root_id IS NOT NULL OR (q.retry_of_queued_turn_id IS NOT NULL AND ${slackChatShape}))`;
   const messages = hasMessages
     ? await countCandidates(sql`SELECT m.id, m.parts->0->>'text' AS text, origin.event_text, origin.verified_hash,
