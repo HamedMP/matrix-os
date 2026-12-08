@@ -244,6 +244,27 @@ describe("scoped tokens through the platform runtime proxy", () => {
     expect(unsubscribe).toHaveBeenCalledOnce();
   });
 
+  it("keeps the internal API namespace out of both owner-session proxies", async () => {
+    await provision("alice-build", "build", BUILD);
+    const target = platform();
+    const upstream = vi.fn(async () => new Response(null, { status: 200 }));
+    vi.stubGlobal("fetch", upstream);
+    const send = (path: string, method: string) => target.fetch(new Request(`https://${HOST}${path}`, {
+      method, headers: ownerHeaders,
+    }));
+
+    for (const prefix of ["", "/vm/alice-build"]) {
+      for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
+        expect.soft((await send(`${prefix}/api/internal/fixture`, method)).status, `${method} ${prefix}`).toBe(404);
+      }
+      for (const path of ["//api/internal", "/%2Fapi%2Finternal/fixture", "/api/./internal/fixture", "/api/%252Finternal/fixture"]) {
+        expect.soft((await send(`${prefix}${path}`, "POST")).status, `${prefix}${path}`).toBe(404);
+      }
+    }
+    expect(upstream).not.toHaveBeenCalled();
+    expect((await send("/api/internal-facing", "GET")).status).toBe(200);
+  });
+
   it.each(["/vm/alice-build", ""])("extends only the install preview deadline on route prefix %j", async (prefix) => {
     await provision("alice-build", "build", BUILD);
     const target = platform();

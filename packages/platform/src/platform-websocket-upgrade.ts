@@ -37,6 +37,7 @@ import { EDGE_SECRET_HEADER } from './session-routing-proxy.js';
 import {
   buildExplicitVmWebSocketUpstreamPath,
   hasExplicitVmNativeAppStreamCapability,
+  isInternalRuntimeApiPath,
   isNativeAppStreamPath,
   readExplicitVmWebSocketRoute,
   resolveAppDomainIdentity,
@@ -176,7 +177,7 @@ export function registerPlatformWebSocketUpgradeHandler(
       env.EDGE_ROUTER_SECRET,
       path,
     );
-    if (!isSessionRoutedHost(host)) {
+    if (!isSessionRoutedHost(host) || isInternalRuntimeApiPath(path.split('?', 1)[0] ?? '/')) {
       refuse(404);
       return;
     }
