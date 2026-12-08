@@ -8,6 +8,7 @@ import type {
   CanonicalProviderSetupAction,
 } from "@matrix-os/contracts";
 import { ChatFollowUpEditor, useChatFollowUpDraft, ChatComposerAttachButton, ChatComposerOptionControls, ChatSpeechInputButton, ChatSpeechQuotaStatus, chatPermissionModeLabel, platformSpeechControlState, type ChatComposerOptionControl } from "@matrix-os/ui";
+import { useDesktopPlanMode } from "./use-desktop-plan-mode";
 import * as Popover from "@radix-ui/react-popover";
 import { Box, SquareTerminal } from "@renderer/lib/hugeicons";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
@@ -141,6 +142,7 @@ export function SharedChatComposer({
   menuSide = "top",
   layout = "default",
   speech,
+  planApprovable = false,
 }: {
   permissionModeRequest?: number;
   /** Bumping this opens the model and provider picker. */
@@ -191,6 +193,8 @@ export function SharedChatComposer({
   menuSide?: "top" | "bottom";
   layout?: "default" | "narrow";
   speech?: { scopeKey: string; onDraft: (text: string) => void };
+  /** WS-5 Plan mode: a plan reply is waiting for approval (last message is the agent's, no run active). */
+  planApprovable?: boolean;
 }) {
   const [dismissedSuggestionKey, setDismissedSuggestionKey] = useState<string | null>(null);
   const anchorRef = useRef<HTMLDivElement>(null);
@@ -198,6 +202,7 @@ export function SharedChatComposer({
   const [cursor, setCursor] = useState(value.length);
   const speechDraft = useConnectedDesktopSpeechInput(speech);
   const speechActive = speechDraft ? platformSpeechControlState(speechDraft).active : false;
+  const planControl = useDesktopPlanMode({ catalog, selection, onSelectionChange, onSubmit, canApprove: planApprovable && !busy, draftEmpty: !value.trim() });
   const lastEditorValueRef = useRef(value);
   const lastObservedValueRef = useRef(value);
   useEffect(() => {
@@ -581,6 +586,7 @@ export function SharedChatComposer({
               onChange={onSelectionChange}
             />}
             <ChatComposerOptionControls controls={optionControls} openRequest={permissionModeRequest} menuSide={menuSide} />
+            {planControl}
           </>
         )}
       />
