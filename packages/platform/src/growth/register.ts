@@ -8,6 +8,8 @@ import { createGrowthGates } from './flags.js';
 import { ensureFreeRegion } from './regions-repository.js';
 import { createWaitlistRoutes, type GrowthTelemetry } from './waitlist-routes.js';
 import { createClaimRoutes } from './claim-routes.js';
+import { createCampaignOperatorRoutes } from './campaign-operator-routes.js';
+import { seedFigmaFreeAiPolicy } from './campaign-seed.js';
 import { releaseExpiredHolds } from './holds-repository.js';
 import { paceInvites } from './invite-pacer.js';
 import { sendDueInvites } from './outbox-sender.js';
@@ -56,6 +58,14 @@ export function registerGrowthRoutes(app: Hono<any>, deps: RegisterGrowthDeps): 
     ...(telemetry ? { telemetry } : {}),
     ...(maxProvisionAttempts ? { maxProvisionAttempts } : {}),
   }));
+  if (deps.env.PLATFORM_SECRET) {
+    app.route('/internal/ai-funded', createCampaignOperatorRoutes({ db: deps.db, operatorSecret: deps.env.PLATFORM_SECRET, gates }));
+  }
+  void gates.enabled('starterCampaigns', 'matrix-platform').then(async (on) => {
+    if (on) await seedFigmaFreeAiPolicy(deps.db, new Date());
+  }).catch((error: unknown) => {
+    log(`[growth] campaign seed failed: ${error instanceof Error ? error.name : 'unknown'}`);
+  });
   app.route('/', createClaimRoutes({
     db: deps.db, gates, resolveUserId: deps.resolveUserId, sleepAfterMinutes: config.sleepAfterMinutes,
     ...(telemetry ? { telemetry } : {}),

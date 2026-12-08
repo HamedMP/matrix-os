@@ -3,3 +3,4 @@ export * from "#growth/capacity";
 export * from "#growth/waitlist";
 export * from "#growth/errors";
 export * from "#growth/holds";
+export * from "#growth/campaigns";
