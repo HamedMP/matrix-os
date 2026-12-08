@@ -57,6 +57,7 @@ export default defineConfig({
       "@matrix-os/ui/appearance": path.resolve(__dirname, "packages/ui/src/appearance/index.ts"),
       "@matrix-os/ui/shortcuts": path.resolve(__dirname, "packages/ui/src/shortcuts/index.ts"),
       "@matrix-os/ui/collaborative-app-sharing": path.resolve(__dirname, "packages/ui/src/collaboration/collaborative-app-sharing.ts"),
+      "@matrix-os/ui/growth/studio": path.resolve(__dirname, "packages/ui/src/growth/register-studio.ts"),
       "@matrix-os/ui/growth": path.resolve(__dirname, "packages/ui/src/growth/index.ts"),
       "@matrix-os/ui/feature-flags": path.resolve(__dirname, "packages/ui/src/feature-flags.ts"),
       "@matrix-os/ui/team": path.resolve(__dirname, "packages/ui/src/team/index.ts"),
