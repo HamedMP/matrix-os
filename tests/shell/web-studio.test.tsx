@@ -218,6 +218,22 @@ describe("Web Studio", () => {
     expect(screen.getByTestId("surface")).toHaveTextContent("apps/notes/index.html:active");
   });
 
+  // Fault (Greptile #4106): selecting a sidebar session or opening a terminal from the sidebar left Apps covering it.
+  it("a sidebar session click and the sidebar's New terminal both close the Apps page", () => {
+    useWindowManager.setState({ windows: [
+      { id: "t1", title: "api", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 },
+      { id: "w1", title: "Notes", path: "apps/notes/index.html", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 2 },
+    ], focusedWindowId: "w1" });
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    fireEvent.click(screen.getByRole("button", { name: "Apps" }));
+    fireEvent.click(screen.getAllByRole("treeitem").find((row) => row.textContent?.includes("api"))!);
+    expect(screen.queryByRole("button", { name: "apps page" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Apps" }));
+    fireEvent.click(screen.getByRole("button", { name: "New…" }));
+    expect(screen.queryByRole("button", { name: "apps page" })).toBeNull();
+  });
+
   // Fault: the palette focusing an already-open app left the Apps page covering it.
   it("any focus change (e.g. the palette focusing an open app) closes the Apps page", () => {
     useWindowManager.setState({ windows: [
