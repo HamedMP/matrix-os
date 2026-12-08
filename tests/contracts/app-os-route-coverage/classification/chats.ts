@@ -94,7 +94,6 @@ export const CHATS_ROUTES: ClassificationGroup[] = [
     "GET /api/coding-agents/files/read",
     "GET /api/coding-agents/files/search",
     "POST /api/coding-agents/files/write",
-    "GET PUT PATCH /api/coding-agents/notification-preferences",
     "POST /api/coding-agents/projects",
     "GET /api/coding-agents/projects/:p/workspace",
     "GET /api/coding-agents/reviews",

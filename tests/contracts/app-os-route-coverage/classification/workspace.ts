@@ -64,6 +64,7 @@ export const WORKSPACE_ROUTES: ClassificationGroup[] = [
     "DELETE /api/apps/:p/site/submissions/:p",
     "GET /api/apps/:p/site/submissions/export",
   ]),
+  notForApps("Changes how the owner's public site looks where its link is shared", ["GET PATCH /api/apps/:p/site/social"]),
   notForApps("Installing apps stays with the App Gallery, under its own host rule", [
     "GET /api/app-gallery",
     "POST /api/app-gallery/:p/install",
@@ -130,7 +131,7 @@ export const WORKSPACE_ROUTES: ClassificationGroup[] = [
     "GET /api/projects/:p/prs",
     "GET POST /api/projects/:p/setup",
     "GET POST /api/projects/:p/tasks",
-    "PATCH DELETE /api/projects/:p/tasks/:p",
+    "GET PATCH DELETE /api/projects/:p/tasks/:p",
     "GET POST /api/projects/:p/worktrees",
     "POST /api/projects/clone",
     "GET PATCH DELETE /api/projects/matrix-os",
