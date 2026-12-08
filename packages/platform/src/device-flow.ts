@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import type { DeviceApprovalDetails, DeviceClientMetadata } from '@matrix-os/contracts/lifecycle';
 import type { PlatformDB } from './db.js';
 
 // RFC 8628 §6.1 example alphabet: 20-char consonants only.
@@ -55,6 +56,8 @@ export class DeviceApprovalError extends Error {
 
 export type DevicePollResult =
   | { status: 'pending' }
+  /** The owner pressed Deny on the approval page (spec 2792 LC-2); the code is gone. */
+  | { status: 'denied' }
   | { status: 'slow_down' }
   | { status: 'expired' }
   | {
@@ -83,8 +86,19 @@ export interface DeviceFlowConfig {
   issueToken?: (input: IssueTokenInput) => Promise<IssuedToken>;
 }
 
+/** Recorded with a new code so the approval page can say what is asking (LC-2). */
+export interface DeviceCodeRequestContext {
+  client?: DeviceClientMetadata;
+  /** Already reduced to IPv4 /24 or IPv6 /48 by the caller. */
+  ipPrefix?: string | null;
+}
+
 export interface DeviceFlow {
-  createDeviceCode(): Promise<DeviceCodeIssue>;
+  createDeviceCode(context?: DeviceCodeRequestContext): Promise<DeviceCodeIssue>;
+  /** What the approval page shows; null for an unknown, expired, denied or approved code. */
+  getApprovalDetails(userCode: string): Promise<DeviceApprovalDetails | null>;
+  /** Marks a pending code denied; the next poll answers `denied`. False when nothing pending matched. */
+  denyDeviceCode(userCode: string): Promise<boolean>;
   pollDeviceCode(deviceCode: string): Promise<DevicePollResult>;
   approveDeviceCode(userCode: string, clerkUserId: string, runtimeSlot?: string): Promise<void>;
 }
@@ -145,7 +159,7 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
   }
 
   return {
-    async createDeviceCode(): Promise<DeviceCodeIssue> {
+    async createDeviceCode(context: DeviceCodeRequestContext = {}): Promise<DeviceCodeIssue> {
       const ts = now();
       await gcExpired(ts);
 
@@ -165,6 +179,12 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
               expires_at: ts + expiresInSec * 1000,
               last_polled_at: null,
               created_at: ts,
+              ...(context.client ? {
+                client_kind: context.client.kind,
+                client_label: context.client.label ?? null,
+                client_host_label: context.client.hostLabel ?? null,
+              } : {}),
+              ...(context.ipPrefix ? { request_ip_prefix: context.ipPrefix } : {}),
             })
             .execute();
 
@@ -219,6 +239,14 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
               .execute();
           }
           return { status: 'expired' } as const;
+        }
+
+        if (row.denied_at != null) {
+          await trx.executor
+            .deleteFrom('device_codes')
+            .where('device_code', '=', deviceCode)
+            .execute();
+          return { status: 'denied' } as const;
         }
 
         if (row.last_polled_at && ts - row.last_polled_at < intervalSec * 1000) {
@@ -342,6 +370,44 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
       return issuePromise;
     },
 
+    async getApprovalDetails(userCode: string): Promise<DeviceApprovalDetails | null> {
+      const normalized = normalizeUserCode(userCode);
+      if (normalized.length !== USER_CODE_LENGTH) return null;
+      await config.db.ready;
+      const row = await config.db.executor
+        .selectFrom('device_codes')
+        .selectAll()
+        .where('user_code', '=', normalized)
+        .executeTakeFirst();
+      if (!row || row.expires_at < now() || row.denied_at != null || row.clerk_user_id) return null;
+      const kind = row.client_kind;
+      return {
+        clientKind: kind === 'cli' || kind === 'electron_desktop' || kind === 'native_mobile' ? kind : null,
+        clientLabel: row.client_label ?? null,
+        hostLabel: row.client_host_label ?? null,
+        requestedAt: new Date(row.created_at).toISOString(),
+        ipPrefix: row.request_ip_prefix ?? null,
+      };
+    },
+
+    async denyDeviceCode(userCode: string): Promise<boolean> {
+      const normalized = normalizeUserCode(userCode);
+      if (normalized.length !== USER_CODE_LENGTH) return false;
+      const ts = now();
+      await config.db.ready;
+      // One statement: only a pending, unexpired, unapproved code is denied.
+      const denied = await config.db.executor
+        .updateTable('device_codes')
+        .set({ denied_at: ts })
+        .where('user_code', '=', normalized)
+        .where('clerk_user_id', 'is', null)
+        .where('denied_at', 'is', null)
+        .where('expires_at', '>=', ts)
+        .returning('device_code')
+        .executeTakeFirst();
+      return Boolean(denied);
+    },
+
     async approveDeviceCode(
       userCode: string,
       clerkUserId: string,
@@ -366,6 +432,8 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
             .execute();
           throw new Error('Expired user_code');
         }
+        // A denied code cannot be approved afterwards; the client gets a new code.
+        if (row.denied_at != null) throw new Error('Expired user_code');
         if (row.clerk_user_id) {
           const sameBinding = row.clerk_user_id === clerkUserId
             && row.runtime_slot === (runtimeSlot ?? null)
@@ -393,6 +461,7 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
           })
           .where('user_code', '=', normalized)
           .where('clerk_user_id', 'is', null)
+          .where('denied_at', 'is', null)
           .returning(['clerk_user_id', 'runtime_slot', 'runtime_handle'])
           .executeTakeFirst();
         if (updated) return;

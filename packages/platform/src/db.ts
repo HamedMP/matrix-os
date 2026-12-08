@@ -715,6 +715,12 @@ interface DeviceCodesTable {
   expires_at: number;
   last_polled_at: number | null;
   created_at: number;
+  /** Spec 2792 LC-2 (lifecycle migration); null on codes from older clients. */
+  client_kind?: string | null;
+  client_label?: string | null;
+  client_host_label?: string | null;
+  request_ip_prefix?: string | null;
+  denied_at?: number | null;
 }
 
 interface MatrixUsersTable {

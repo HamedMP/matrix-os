@@ -30,6 +30,8 @@ import {
 } from './db.js';
 import type { ClerkAuth } from './clerk-auth.js';
 import { approvalPage, approvalSuccessPage } from './device-approval-page.js';
+import { deviceCodeRequestContext, registerDeviceDenyRoute } from './lifecycle/device-deny-route.js';
+import { featureGateOpen } from './lifecycle/feature-gate.js';
 import { isOwnedHeartbeatFresh } from './owned-machines/repository.js';
 import { registerSupportIdentityRoute } from './support-identity-routes.js';
 
@@ -313,7 +315,7 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
       }
 
       try {
-        const issued = await flow.createDeviceCode();
+        const issued = await flow.createDeviceCode(deviceCodeRequestContext(body, clientIp(c), process.env));
         const nativeRedirectUri = normalizeNativeRedirectUri(body.redirectUri);
         const verificationUrl = new URL(issued.verificationUri);
         if (nativeRedirectUri && isTrustedNativeDesktopClient(body.clientId)) {
@@ -372,6 +374,9 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
           case 'expired':
             captureAuthEvent("cli_device_token_expired");
             return c.json({ error: 'expired_token' }, 410);
+          case 'denied':
+            captureAuthEvent("cli_device_token_denied");
+            return c.json({ error: 'access_denied' }, 400);
           case 'approved':
             captureAuthEvent("cli_device_token_issued");
             return c.json({
@@ -397,7 +402,7 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
   );
 
   // GET /auth/device?user_code=ABCD-EFGH -- public; renders approval HTML.
-  app.get('/auth/device', (c) => {
+  app.get('/auth/device', async (c) => {
     const userCodeRaw = c.req.query('user_code') ?? '';
     const nativeRedirectUri = verifiedNativeRedirectUri(
       config.jwtSecret,
@@ -421,6 +426,15 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
       `device_csrf=${csrf}; Path=/auth/device; Max-Age=900; HttpOnly; SameSite=Strict${secure}`,
     );
     applyNoFrameHeaders(c, scriptNonce, { allowClerkCaptcha: true });
+    // Studio v2 (spec 2792 LC-2): show what is asking, and offer Deny.
+    let details = null;
+    if (featureGateOpen(process.env)) {
+      try {
+        details = await flow.getApprovalDetails(userCodeRaw);
+      } catch (err: unknown) {
+        console.error('[auth/device] approval details failed:', err instanceof Error ? err.name : typeof err);
+      }
+    }
     return c.html(approvalPage(
       userCodeRaw,
       csrf,
@@ -428,6 +442,7 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
       scriptNonce,
       nativeRedirectUri,
       nativeRedirectSig,
+      details,
     ));
   });
 
@@ -528,6 +543,7 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
     },
   );
 
+  registerDeviceDenyRoute(app, { flow, clerkAuth: config.clerkAuth, env: process.env, readCsrfCookie, csrfMatches: csrfCookieMatchesForm, allowIp: (c) => rateLimit.check(clientIp(c)) });
   registerSupportIdentityRoute(app, config);
 
   // GET /api/me -- authed via sync JWT. Returns handle + gatewayUrl.

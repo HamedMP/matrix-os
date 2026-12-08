@@ -1,5 +1,6 @@
 import { desktopFonts, desktopPalette } from '@matrix-os/brand/tokens';
 import { rabbitMarkSvg } from '@matrix-os/brand/marks';
+import { DEVICE_CLIENT_KIND_LABELS, type DeviceApprovalDetails } from '@matrix-os/contracts/lifecycle';
 
 const BRICOLAGE_FONT_LINKS = `<link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -35,6 +36,7 @@ export function approvalPage(
   scriptNonce: string,
   nativeRedirectUri: string | null,
   nativeRedirectSig: string | null,
+  details: DeviceApprovalDetails | null = null,
 ): string {
   // Renders an HTML page that lets a Clerk-authenticated user confirm the
   // device pairing. The Clerk widget is loaded for sign-in if needed; once a
@@ -450,7 +452,37 @@ export function approvalPage(
       });
     }
 
+    async function submitDenial() {
+      if (!window.Clerk) return;
+      setStatus('');
+      var token = await clerkTokenOrNull();
+      if (!token) {
+        showAuth();
+        return;
+      }
+      try {
+        var res = await fetchWithTimeout('/auth/device/deny', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: \`Bearer \${token}\` },
+          body: new URLSearchParams({ userCode: userCode, csrf: csrf }),
+          credentials: 'same-origin',
+        });
+        if (res.ok) {
+          var form = document.getElementById('confirm-area');
+          if (form) form.style.display = 'none';
+          setStatus('Sign-in denied. Nothing was connected.');
+          return;
+        }
+        setStatus(res.status === 404 ? 'This code has already been used or has expired.' : 'Could not deny this sign-in. Refresh and try again.');
+      } catch (err) {
+        console.error('[matrix] Device denial failed', err instanceof Error ? err.message : String(err));
+        setStatus('Could not deny this sign-in. Refresh and try again.');
+      }
+    }
+
     document.addEventListener('DOMContentLoaded', function() {
+      var denyButton = document.getElementById('deny-button');
+      if (denyButton) denyButton.addEventListener('click', submitDenial);
       var form = document.getElementById('confirm-area');
       var clerkScript = document.getElementById('clerk-script');
       if (form) form.addEventListener('submit', submitApproval);
@@ -698,6 +730,13 @@ export function approvalPage(
       text-overflow: ellipsis;
       white-space: nowrap;
     }
+    .device-details { display: grid; gap: 6px; margin: 14px 0 4px; padding: 12px 14px; border: 1px solid rgba(14,52,34,.16); border-radius: 14px; }
+    .device-detail { display: flex; justify-content: space-between; gap: 12px; font-size: 0.86rem; }
+    .device-detail dt { color: var(--forest); font-weight: 700; }
+    .device-detail dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+    .device-details-note { margin: 0 0 10px; font-size: 0.8rem; opacity: .75; }
+    .deny-button { margin-top: 8px; width: 100%; min-height: 44px; border-radius: 14px; border: 1px solid rgba(14,52,34,.28); background: transparent; color: var(--forest); font: inherit; font-weight: 700; cursor: pointer; }
+    .deny-button:focus-visible { outline: 3px solid var(--gold, #f1c379); outline-offset: 3px; }
     .computer-field { display: grid; gap: 7px; margin: 14px 0; }
     .computer-field label { color: var(--forest); font-size: 0.82rem; font-weight: 700; }
     .computer-field select {
@@ -768,11 +807,13 @@ export function approvalPage(
             <div id="identity-email" class="identity-meta"></div>
           </div>
         </div>
+        ${deviceDetailsHtml(details, escapedCode)}
         <div id="computer-field" class="computer-field" hidden>
           <label for="computer-select">Computer</label>
           <select id="computer-select" name="runtimeSlot" aria-label="Computer"></select>
         </div>
         <button id="confirm-button" type="submit" disabled>Approve and connect</button>
+        ${details ? '<button id="deny-button" class="deny-button" type="button">Deny</button>' : ''}
       </form>
       <p id="status" class="status" role="status" aria-live="polite">${publishableKey ? '' : 'Sign-in is unavailable. Refresh and try again.'}</p>
     </section>
@@ -781,6 +822,27 @@ export function approvalPage(
   ${clerkScript}
 </body>
 </html>`;
+}
+
+/**
+ * What is asking to sign in (spec 2792 LC-2, Figma L2.5 3182:121248): the
+ * code to compare with the terminal, the client kind, the command, the
+ * computer, when it asked, and a coarse network prefix. Every value is
+ * escaped; absent values are left out rather than guessed.
+ */
+export function deviceDetailsHtml(details: DeviceApprovalDetails | null, escapedCode: string): string {
+  if (!details) return '';
+  const rows: Array<[string, string]> = [['Code', escapedCode]];
+  if (details.clientKind) rows.push(['Client', DEVICE_CLIENT_KIND_LABELS[details.clientKind]]);
+  if (details.clientLabel) rows.push(['Command', details.clientLabel]);
+  if (details.hostLabel) rows.push(['Computer', details.hostLabel]);
+  rows.push(['Requested', `${details.requestedAt.slice(0, 16).replace('T', ' ')} UTC`]);
+  if (details.ipPrefix) rows.push(['Network', details.ipPrefix]);
+  const items = rows
+    .map(([label, value]) => `<div class="device-detail"><dt>${escapeHtmlAttr(label)}</dt><dd>${escapeHtmlAttr(value)}</dd></div>`)
+    .join('');
+  return `<dl id="device-details" class="device-details" aria-label="What is asking to sign in">${items}</dl>
+        <p class="device-details-note">Only approve if this matches what you just ran.</p>`;
 }
 
 export function approvalSuccessPage(nativeRedirectUri: string | null = null): string {
