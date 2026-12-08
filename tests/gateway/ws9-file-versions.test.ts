@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Hono } from "hono";
@@ -132,6 +132,44 @@ describe("WS-9 B2 file versions", () => {
     } finally {
       rmSync(outside, { recursive: true, force: true });
     }
+  });
+
+  // Detects: the parent folder swapped for a link out of the home between the path check and the write.
+  it("refuses a restore whose parent folder was replaced by a symlink while it ran", async () => {
+    git(homePath, "init", "-q");
+    mkdirSync(join(homePath, "docs"));
+    writeFileSync(join(homePath, "docs/notes.md"), "first\n");
+    git(homePath, "add", "docs/notes.md");
+    git(homePath, "commit", "-q", "-m", "first");
+    const first = git(homePath, "rev-parse", "HEAD");
+    const outside = mkdtempSync(join(tmpdir(), "ws9-outside-"));
+    try {
+      // The swap happens inside the restore: its "save the current version" commit runs this hook.
+      writeFileSync(join(homePath, ".git/hooks/pre-commit"), `#!/bin/sh\nmv "${homePath}/docs" "${homePath}/docs.real" && ln -s "${outside}" "${homePath}/docs"\n`, { mode: 0o755 });
+      writeFileSync(join(homePath, "docs/notes.md"), "unsaved draft\n");
+      const response = await restore("docs/notes.md", first);
+      expect(response.status).toBe(400);
+      expect(lstatSync(join(homePath, "docs")).isSymbolicLink()).toBe(true);
+      expect(readdirSync(outside)).toEqual([]);
+      expect(readdirSync(join(homePath, "docs.real"))).toEqual(["notes.md"]);
+      expect(readFileSync(join(homePath, "docs.real/notes.md"), "utf8")).toBe("unsaved draft\n");
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("restores a file in a subfolder and leaves no temp file behind", async () => {
+    git(homePath, "init", "-q");
+    mkdirSync(join(homePath, "docs"));
+    writeFileSync(join(homePath, "docs/notes.md"), "first\n");
+    git(homePath, "add", "docs/notes.md");
+    git(homePath, "commit", "-q", "-m", "first");
+    const first = git(homePath, "rev-parse", "HEAD");
+    writeFileSync(join(homePath, "docs/notes.md"), "second\n");
+    git(homePath, "commit", "-q", "-am", "second");
+    expect((await restore("docs/notes.md", first)).status).toBe(200);
+    expect(readFileSync(join(homePath, "docs/notes.md"), "utf8")).toBe("first\n");
+    expect(readdirSync(join(homePath, "docs"))).toEqual(["notes.md"]);
   });
 
   // Detects: a filename with git pathspec syntax matching other files' history, or staging them on restore.
