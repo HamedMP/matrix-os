@@ -63,8 +63,21 @@ export function createGoogleRequestLedger<DB>(db: Kysely<DB>, options: { now?: (
           consumed_at TIMESTAMPTZ NOT NULL,expires_at TIMESTAMPTZ NOT NULL,retained_until TIMESTAMPTZ NOT NULL)`.execute(tx);
         await sql`CREATE INDEX IF NOT EXISTS google_processing_request_owner ON google_processing_requests(owner_id)`.execute(tx);
         await sql`CREATE INDEX IF NOT EXISTS google_processing_request_expiry ON google_processing_requests(retained_until)`.execute(tx);
+        await sql`CREATE TABLE IF NOT EXISTS gmail_draft_locks (
+          lock_key TEXT PRIMARY KEY CHECK(lock_key~'^[a-f0-9]{64}$'),holder UUID NOT NULL,expires_at TIMESTAMPTZ NOT NULL)`.execute(tx);
       }));
       await cleanup();
+    },
+    /** One atomic statement on the database clock: take a free or expired lease. A crashed holder's lease
+     * expires by itself, and each attempt sweeps leases that expired over an hour ago, so the table stays small. */
+    async acquireDraftLock(key: string, holder: string, leaseMs: number): Promise<boolean> {
+      return guarded(async () => (await sql`WITH swept AS (DELETE FROM gmail_draft_locks WHERE expires_at<now()-interval '1 hour')
+        INSERT INTO gmail_draft_locks(lock_key,holder,expires_at) VALUES(${key},${holder},now()+${leaseMs}*interval '1 millisecond')
+        ON CONFLICT(lock_key) DO UPDATE SET holder=EXCLUDED.holder,expires_at=EXCLUDED.expires_at
+        WHERE gmail_draft_locks.expires_at<=now() RETURNING holder`.execute(db)).rows.length === 1);
+    },
+    async releaseDraftLock(key: string, holder: string): Promise<void> {
+      await guarded(() => sql`DELETE FROM gmail_draft_locks WHERE lock_key=${key} AND holder=${holder}`.execute(db));
     },
     async consume(value: unknown): Promise<void> {
       return guarded(async () => {

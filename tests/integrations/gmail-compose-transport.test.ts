@@ -27,8 +27,8 @@ const CASES: Array<{ action: string; params: Record<string, unknown>; method: st
   { action: "create_html_draft", params: draft, method: "POST", path: "/drafts" },
   { action: "create_reply_draft", params: { ...draft, threadId: "t1", inReplyTo: "<m1@example.com>" }, method: "POST", path: "/drafts" },
   { action: "update_draft", params: { ...draft, draftId: "r1", expectedMessageId: "m1" }, method: "PUT", path: "/drafts/r1" },
-  { action: "delete_draft", params: { draftId: "r1", expectedMessageId: "m1" }, method: "DELETE", path: "/drafts/r1" },
-  { action: "send_draft", params: { draftId: "r1", expectedMessageId: "m1" }, method: "POST", path: "/drafts/send" },
+  { action: "delete_draft", params: { draftId: "r1", expectedMessageId: "m1" }, method: "POST", path: "/messages/m1/trash" },
+  { action: "send_draft", params: { ...draft, draftId: "r1", expectedMessageId: "m1" }, method: "POST", path: "/drafts/send" },
   { action: "batch_modify", params: { messageIds: ["m1", "m2"], addLabelIds: ["TRASH"] }, method: "POST", path: "/messages/batchModify" },
 ];
 
@@ -73,6 +73,7 @@ function run(pipedream: PipedreamConnectClient, accountId: string, action: strin
     pipedream, externalUserId: "owner", connection: { pipedream_account_id: accountId },
     def: { id: "gmail", actions: {} } as never, actionDef: actionDef(action), serviceId: "gmail", actionId: action, params,
     beforeSend: async () => undefined,
+    draftLocks: { acquireDraftLock: async () => true, releaseDraftLock: async () => undefined },
   });
 }
 
@@ -107,15 +108,15 @@ describe.each([
 ] as const)("Gmail's empty replies through the %s transport", (_name, account, transport) => {
   it.each([
     ["batch_modify", { messageIds: ["m1"], removeLabelIds: ["UNREAD"] }],
-    ["delete_draft", { draftId: "r1", expectedMessageId: "m1" }],
   ] as const)("%s succeeds on an empty 204", async (action, params) => {
     const { client, fetcher } = transport();
     await expect(run(client, account, action, params)).resolves.toEqual({ data: {} });
-    expect(fetcher).toHaveBeenCalledTimes(action === "delete_draft" ? 2 : 1);
+    expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
   it.each([
-    ["send_draft", { draftId: "r1", expectedMessageId: "m1" }],
+    ["send_draft", { ...draft, draftId: "r1", expectedMessageId: "m1" }],
+    ["delete_draft", { draftId: "r1", expectedMessageId: "m1" }],
     ["create_html_draft", draft],
     ["update_draft", { ...draft, draftId: "r1", expectedMessageId: "m1" }],
   ] as const)("%s does not take an empty 204 for success", async (action, params) => {
@@ -153,7 +154,9 @@ describe("Gmail transports still refuse what Mail does not need", () => {
     ["DELETE", `${BASE}/drafts/r1?fields=id`, undefined],
     ["GET", `${BASE}/labels/inbox`, undefined],
     ["GET", `${BASE}/threads?includeSpamTrash=false`, undefined],
-    ["POST", `${BASE}/messages/m1/trash`, {}],
+    // A draft is never deleted for good; discard trashes its message, and only with an empty body.
+    ["DELETE", `${BASE}/drafts/r1`, undefined],
+    ["POST", `${BASE}/messages/m1/trash`, { ids: ["m2"] }],
     ["POST", `${BASE}/drafts/send/extra`, { id: "r1" }],
     // "send" is the send endpoint, never a draft id: no PUT or DELETE may address it.
     ["PUT", `${BASE}/drafts/send`, { message: { raw: "YQ" } }],
@@ -204,7 +207,7 @@ describe("Gmail transports still refuse what Mail does not need", () => {
   // Fault: a body the reviewed actions never build gets through, e.g. sending content that was never a stored draft.
   it.each<[string, string, Record<string, unknown>]>([
     ["POST", "drafts/send", { message: { raw: "YQ" } }],
-    ["POST", "drafts/send", { id: "r1", message: { raw: "YQ" } }],
+    ["POST", "drafts/send", { id: "r1" }],
     ["PUT", "drafts/r1", { id: "r2", message: { raw: "YQ" } }],
     ["PUT", "drafts/r1", { message: { raw: "YQ", labelIds: ["INBOX"] } }],
     ["PUT", "drafts/r1", { message: { raw: "YQ", threadId: "t/1" } }],

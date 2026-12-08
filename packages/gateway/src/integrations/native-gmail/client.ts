@@ -5,13 +5,8 @@ import type { PipedreamConnectClient } from '../pipedream.js';
 import { BoundedGmailReadSchema } from '../pipedream-bounded-get.js';
 import { BoundedGmailLabelsSchema } from '../pipedream-bounded-labels.js';
 import { createReadCoalescer, proxyReadKey } from '../read-coalescer.js';
-import { createNativeGmailRequest, draftPath, isNativeGmailAccount, NativeGmailRequestError, type GmailTokenSource, type NativeGmailRequest } from './request.js';
+import { createNativeGmailRequest, isNativeGmailAccount, NativeGmailRequestError, type GmailTokenSource, type NativeGmailRequest } from './request.js';
 import { assertMessageTextUnchanged, messageTextPreflightFields, messageTextShape, projectMessageText } from './message-text.js';
-
-function nativeDraftDelete(url: string): boolean {
-  try { return draftPath.test(new URL(url).pathname); }
-  catch (error) { if (error instanceof TypeError) return false; throw error; }
-}
 
 /** Select by persisted native account identity, never service name or caller-controlled URL. */
 export function createNativeGmailClient(options: { legacy: PipedreamConnectClient; oauth: GmailTokenSource; fetcher?: typeof fetch }): PipedreamConnectClient {
@@ -44,10 +39,7 @@ export function createNativeGmailClient(options: { legacy: PipedreamConnectClien
     proxyPost: (input, beforeSend, signal) => isNativeGmailAccount(input.accountId) ? request(input, 'POST', undefined, signal, beforeSend) : legacy.proxyPost(input, ...control(beforeSend, signal)),
     proxyPut: (input, beforeSend, signal) => isNativeGmailAccount(input.accountId) ? request(input, 'PUT', undefined, signal, beforeSend) : legacy.proxyPut(input, ...control(beforeSend, signal)),
     proxyPatch: (input, beforeSend, signal) => isNativeGmailAccount(input.accountId) ? request(input, 'PATCH', undefined, signal, beforeSend) : legacy.proxyPatch(input, ...control(beforeSend, signal)),
-    // Native deletes are drafts only; label deletes go through deleteUnusedGmailLabel, which checks the label is unused.
-    proxyDelete: (input, beforeSend, signal) => isNativeGmailAccount(input.accountId)
-      ? (nativeDraftDelete(input.url) ? request(input, 'DELETE', undefined, signal, beforeSend) : Promise.reject(new NativeGmailRequestError()))
-      : legacy.proxyDelete(input, ...control(beforeSend, signal)),
+    proxyDelete: (input, beforeSend, signal) => isNativeGmailAccount(input.accountId) ? Promise.reject(new NativeGmailRequestError()) : legacy.proxyDelete(input, ...control(beforeSend, signal)),
     callAction: (input, beforeSend, signal) => isNativeGmailAccount(input.accountId) ? request(input, 'POST', undefined, signal, beforeSend) : legacy.callAction(input, ...control(beforeSend, signal)),
     boundedGmailGet: async (raw, signal, beforeSend) => {
       const input = BoundedGmailReadSchema.parse(raw);

@@ -25,9 +25,9 @@ export interface NativeGmailRequest {
 }
 const identity = z.string().min(1).max(160).regex(/^[A-Za-z0-9_.:@-]+$/);
 const readPath = /^\/gmail\/v1\/users\/me\/(?:profile|labels|labels\/Label_[A-Za-z0-9_-]{1,122}|labels\/[A-Z][A-Z0-9_]{1,63}|drafts|history|messages|threads|messages\/[A-Za-z0-9_-]{1,128}|threads\/[A-Za-z0-9_-]{1,128}|messages\/[A-Za-z0-9_-]{1,128}\/attachments\/[A-Za-z0-9_-]{1,2048})$/;
-const writePath = /^\/gmail\/v1\/users\/me\/(?:labels|drafts|drafts\/send|messages\/send|messages\/batchModify|messages\/[A-Za-z0-9_-]{1,128}\/modify)$/;
-/** One stored draft: replaced with PUT or discarded with DELETE (the Mail app's draft lifecycle). Draft ids never
- * reach sent or received mail; `send` is the send endpoint, not a draft. */
+const writePath = /^\/gmail\/v1\/users\/me\/(?:labels|drafts|drafts\/send|messages\/send|messages\/batchModify|messages\/[A-Za-z0-9_-]{1,128}\/(?:modify|trash))$/;
+/** One stored draft: read for its version and replaced with PUT. It is never deleted for good; discard moves
+ * its message to Trash. `send` is the send endpoint, not a draft. */
 export const draftPath = /^\/gmail\/v1\/users\/me\/drafts\/(?!send$)[A-Za-z0-9_-]{1,128}$/;
 export const GMAIL_DRAFT_VERSION_FIELDS = 'id,message(id)';
 const threadListPath = '/gmail/v1/users/me/threads';
@@ -40,7 +40,7 @@ function allowedPath(method: string, pathname: string, nativeLabelCleanup: boole
   if (method === 'GET') return readPath.test(pathname) || draftPath.test(pathname);
   if (method === 'POST') return writePath.test(pathname);
   if (method === 'PUT') return draftPath.test(pathname);
-  if (method === 'DELETE') return draftPath.test(pathname) || nativeLabelCleanup && deleteLabelPath.test(pathname);
+  if (method === 'DELETE') return nativeLabelCleanup && deleteLabelPath.test(pathname);
   return false;
 }
 

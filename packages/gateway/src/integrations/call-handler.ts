@@ -202,6 +202,7 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
         params,
         beforeSend: lease?.beforeSend,
         signal: c.req.raw.signal,
+        draftLocks: db.googleData?.requestLedger,
       });
 
       return await integrationActionSuccess(c, { db, connectionId: connection.id, service, action, data, summary, risk: actionDef.risk, beforeRelease: lease?.release });

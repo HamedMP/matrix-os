@@ -13,7 +13,7 @@ const inputSchema = z.strictObject({
   headers: z.record(z.string(), z.string()).optional(), body: z.record(z.string(), z.unknown()).optional(),
 });
 const mailRead = /^\/gmail\/v1\/users\/me\/(?:threads(?:\/[^/]+)?|labels\/[^/]+|drafts)$/;
-const mailWrite = /^\/gmail\/v1\/users\/me\/(?:drafts(?:\/send)?|messages\/batchModify)$/;
+const mailWrite = /^\/gmail\/v1\/users\/me\/(?:drafts(?:\/send)?|messages\/batchModify|messages\/[^/]+\/trash)$/;
 
 /** The Mail API routes use bounded transport even under legacy connection consent. */
 export function isGuardedLegacyGmailRequest(url: string, method: string): boolean {
@@ -21,7 +21,7 @@ export function isGuardedLegacyGmailRequest(url: string, method: string): boolea
   if (target?.origin !== "https://gmail.googleapis.com") return false;
   if (method === "GET") return mailRead.test(target.pathname) || draftPath.test(target.pathname);
   if (method === "POST") return mailWrite.test(target.pathname);
-  return (method === "PUT" || method === "DELETE") && draftPath.test(target.pathname);
+  return method === "PUT" && draftPath.test(target.pathname);
 }
 
 /** Only guarded, reviewed Gmail API paths use this raw transport. No retries, SDK proxy or shared read admission.
@@ -48,7 +48,7 @@ export function createGuardedPipedreamGmailRequest(options: {
           signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
           headers: { Authorization: `Bearer ${token}`, "x-pd-environment": environment, "x-pd-proxy-accept": "application/json",
             ...(body ? { "Content-Type": "application/json", "x-pd-proxy-content-type": "application/json" } : {}) } });
-        // drafts.delete and messages.batchModify answer 204 with no body, exactly as on the native path.
+        // messages.batchModify answers 204 with no body, exactly as on the native path.
         if (emptyGmailReply(response, target, method, signal)) return {};
         return readGmailResponse(response, target, target.pathname.includes("/attachments/") ? 1400 * 1024 : 2 * 1024 * 1024, signal);
       }, 10_000, parentSignal);

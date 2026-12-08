@@ -7,7 +7,7 @@ import { validateActionParams } from "./parameter-validation.js";
 import { BoundedPipedreamReadError } from "./pipedream-bounded-get.js";
 import { DriveContentError } from "./drive-content.js";
 import { executeCatalogBoundAction } from "./catalog-bound-action.js";
-import { withGmailDraftVersion } from "./gmail-draft-version.js";
+import { withGmailDraftVersion, type GmailDraftLocks } from "./gmail-draft-version.js";
 
 export class IntegrationActionNotImplementedError extends Error {
   readonly serviceId: string;
@@ -36,6 +36,8 @@ export async function executeIntegrationAction(opts: {
   params?: Record<string, unknown>;
   beforeSend?: BeforeGmailSend;
   signal?: AbortSignal;
+  /** Required for Gmail draft mutations; without it they are refused. */
+  draftLocks?: GmailDraftLocks;
 }): Promise<{ data: unknown; summary?: string }> {
   const { pipedream, externalUserId, connection, def, actionDef, serviceId, actionId, params } = opts;
   const beforeSend = serviceId === "gmail" ? opts.beforeSend : undefined;
@@ -135,7 +137,7 @@ export async function executeIntegrationAction(opts: {
       }
     };
     if (serviceId === "gmail" && (actionId === "update_draft" || actionId === "send_draft" || actionId === "delete_draft")) {
-      return { data: await withGmailDraftVersion(pipedream, { externalUserId, accountId }, params ?? {}, control, dispatch) };
+      return { data: await withGmailDraftVersion(pipedream, { externalUserId, accountId }, params ?? {}, control, dispatch, opts.draftLocks) };
     }
     return { data: await dispatch() };
   }

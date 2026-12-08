@@ -105,6 +105,7 @@ const draftBases: Record<string, z.ZodType> = {
     references: threadingShape.references,
   }).refine(withinRecipientLimit),
 };
+draftBases.send_draft = draftBases.update_draft!;
 const createHtmlDraftSchema = draftBases.create_html_draft!.refine(draftFits);
 const createReplyDraftSchema = draftBases.create_reply_draft!.refine(draftFits);
 const updateDraftSchema = draftBases.update_draft!.refine(draftFits);
@@ -160,6 +161,14 @@ const threadingParams: Record<string, ActionParam> = {
   threadId: idParam("Thread the reply belongs to"),
   inReplyTo: { type: "string", required: true, maxLength: 997, description: "Message-ID header of the message being answered, in angle brackets" },
   references: { type: "array", description: "Up to 20 Message-ID headers of the thread, oldest first" },
+};
+/** Saving and sending a stored draft take the same whole content. */
+const storedDraftParams: Record<string, ActionParam> = {
+  ...versionedDraftParams,
+  ...draftParams,
+  threadId: { ...threadingParams.threadId!, required: false },
+  inReplyTo: { ...threadingParams.inReplyTo!, required: false },
+  references: threadingParams.references!,
 };
 const pagingParams: Record<string, ActionParam> = {
   query: { type: "string", maxLength: 4096, description: "Gmail search query" },
@@ -292,29 +301,26 @@ const GMAIL_WRITES: Record<string, ServiceAction> = {
   update_draft: {
     description: "Replace the whole content of an unsent draft, attachments included. Requires the message id captured when editing began. Nothing is sent",
     risk: "write",
-    params: {
-      ...versionedDraftParams,
-      ...draftParams,
-      threadId: { ...threadingParams.threadId!, required: false },
-      inReplyTo: { ...threadingParams.inReplyTo!, required: false },
-      references: threadingParams.references!,
-    },
+    params: storedDraftParams,
     paramsSchema: updateDraftSchema,
     directApi: { method: "PUT", url: (p) => `${BASE}/drafts/${pathId(p.draftId)}`, mapBody: draftResource },
   },
   delete_draft: {
-    description: "Permanently discard an unsent draft. Draft ids cannot reach received or sent mail",
+    // Trashing the observed message is conditional at the provider: once the draft is edited in Gmail that
+    // message id is gone, the request finds nothing, and the newer draft is untouched.
+    description: "Discard an unsent draft by moving the version last observed to Trash, where it stays recoverable",
     risk: "write",
     params: versionedDraftParams,
     paramsSchema: versionedDraftSchema,
-    directApi: { method: "DELETE", url: (p) => `${BASE}/drafts/${pathId(p.draftId)}` },
+    directApi: { method: "POST", url: (p) => `${BASE}/messages/${pathId(p.expectedMessageId)}/trash`, mapBody: () => ({}) },
   },
   send_draft: {
-    description: "Send a stored draft using its draft id and last observed message id",
+    // The message sent is built from these parameters, so an edit made in Gmail is never sent unseen.
+    description: "Send a stored draft as exactly the content given here. Requires the draft id and its last observed message id",
     risk: "write",
-    params: versionedDraftParams,
-    paramsSchema: versionedDraftSchema,
-    directApi: { method: "POST", url: `${BASE}/drafts/send`, mapBody: (p) => ({ id: gmailId.parse(p.draftId) }) },
+    params: storedDraftParams,
+    paramsSchema: updateDraftSchema,
+    directApi: { method: "POST", url: `${BASE}/drafts/send`, mapBody: (p) => ({ id: gmailId.parse(p.draftId), ...draftResource(p) }) },
   },
   batch_modify: {
     description: "Add or remove labels on up to 100 messages (archive, read state, star, move to trash or spam). DRAFT and SENT cannot change",

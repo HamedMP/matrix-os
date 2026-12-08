@@ -353,7 +353,7 @@ export async function createPipedreamClient(
 
     async proxyDelete(opts, beforeSend, parentSignal) {
       assertLegacyAccountId(opts.accountId);
-      if (beforeSend || isGuardedLegacyGmailRequest(opts.url, "DELETE")) return guardedGmail(opts, "DELETE", beforeSend, parentSignal);
+      if (beforeSend) return guardedGmail(opts, "DELETE", beforeSend, parentSignal);
       // Pipedream's ProxyDeleteRequest accepts URL + query params (no body),
       // matching standard REST DELETE semantics. If a target API needs a
       // DELETE-with-body (rare; e.g. some Elasticsearch endpoints), use

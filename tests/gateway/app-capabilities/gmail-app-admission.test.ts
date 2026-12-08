@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { registerAppIntegrationCapabilities } from "../../../packages/gateway/src/server/app-capabilities.js";
 import { createBotIntegrationClient, createPlatformIntegrationTransport } from "../../../packages/gateway/src/bots/integration-client.js";
 import { createGoogleCollectionAdmissionForPlatform } from "../../../packages/gateway/src/google-data/register-collection-admission.js";
+import { withGmailDraftVersion } from "../../../packages/gateway/src/integrations/gmail-draft-version.js";
+import type { PipedreamConnectClient } from "../../../packages/gateway/src/integrations/pipedream.js";
 import { createNativeGmailRuntime } from "../../../packages/gateway/src/integrations/native-gmail/runtime.js";
 import { createPipedreamClient } from "../../../packages/gateway/src/integrations/pipedream.js";
 import { createIntegrationRoutes } from "../../../packages/gateway/src/integrations/routes.js";
@@ -36,6 +38,7 @@ const threadParams = { threadId: "thread1" };
 const threads = { threads: [{ id: "thread1" }] };
 const draftParams = { subject: "Re: Mail", bodyText: "Hi", bodyHtml: "<p>Hi</p>" };
 const observedDraft = { draftId: "draft1", expectedMessageId: "message2" };
+const reviewedDraft = { ...draftParams, ...observedDraft };
 const mailActions = ["list_threads_query", "get_thread", "delete_draft", "create_html_draft",
   "send_draft", "update_draft", "create_reply_draft", "batch_modify", "list_drafts", "list_messages", "search", "list_threads", "list_history"];
 const gmailClientId = "fixture.gmail-client.apps.googleusercontent.com";
@@ -117,7 +120,6 @@ async function fixture(options: {
   const consume = vi.spyOn(data.requestLedger, "consume");
   const revalidate = vi.spyOn(data.authority, "revalidate");
   const fetchGmail = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
-    if (init?.method === "DELETE") return new Response(null, { status: 204 });
     if (new URL(String(url)).pathname.endsWith("/drafts/draft1")) return Response.json(draftWithAttachment);
     return Response.json(threads);
   });
@@ -171,7 +173,7 @@ async function fixture(options: {
       authorization: `Bearer ${machineToken}`, ...delegatedIntegrationHeaders(ownerId, machineToken) },
       body: JSON.stringify({ app: "mail", input: { kind: "integrations.call", service: "gmail", action, params, label: "Inbox", ...extra } }) });
   const chatSendDraft = () => client.call(ownerId, { service: "gmail", action: "send_draft", label: "Inbox",
-    connectionId: account.id, params: observedDraft, read: false, processingClaim: {
+    connectionId: account.id, params: reviewedDraft, read: false, processingClaim: {
       ownerId, googleAccountId: account.id, runId: "run-fixture", runtimeHandle: `runtime_${"a".repeat(32)}`,
       executionGeneration: "1", purposeId: profile.input.purposeId, profileId: profile.id, profileRevision: profile.revision,
       routeDigest: routeDigest({ ...profile.input.binding, model: "none" }), consentId: consent!.id,
@@ -185,7 +187,7 @@ async function fixture(options: {
 describe("native Gmail through the app capability route", () => {
   it.each([
     ["list_threads_query", { labelIds: ["INBOX"] }, "/read-call", "GET"],
-    ["delete_draft", observedDraft, "/call", "DELETE"],
+    ["delete_draft", observedDraft, "/call", "POST"],
   ])("admits %s once and checks the lease before sending and after completion", async (action, params, path, method) => {
     const f = await fixture({ consentAttachments: false });
     const response = await f.call(action, params);
@@ -193,8 +195,10 @@ describe("native Gmail through the app capability route", () => {
     expect(await response.json()).toMatchObject({ service: "gmail", action, ...(method === "GET" ? { data: threads } : {}) });
     expect(f.admit).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.objectContaining({ id: f.account.id }), path);
     expect(f.consume).toHaveBeenCalledOnce();
-    const methods = method === "DELETE" ? ["GET", "DELETE"] : ["GET"];
+    const methods = method === "POST" ? ["GET", "POST"] : ["GET"];
     expect(f.fetchGmail.mock.calls.map(([, init]) => init?.method)).toEqual(methods);
+    // Discard moves the exact version the owner saw to Trash; nothing is deleted for good.
+    if (method === "POST") expect(String(f.fetchGmail.mock.calls[1]![0])).toMatch(/\/messages\/message2\/trash$/);
     expect(f.revalidate).toHaveBeenCalledTimes(methods.length + 2);
     expect(f.revalidate.mock.calls[0]?.[0]).toMatchObject({ ownerId, googleAccountId: f.account.id, dataKinds: textKinds });
     f.fetchGmail.mock.invocationCallOrder.forEach((providerSend, index) => {
@@ -422,7 +426,7 @@ describe("native Gmail through the app capability route", () => {
 
   it.each([
     ["get_thread", threadParams, "/read-call"],
-    ["send_draft", observedDraft, "/call"],
+    ["send_draft", reviewedDraft, "/call"],
     ["delete_draft", observedDraft, "/call"],
   ] as const)("requires native collection admission for %s on both mounted routes", async (action, params, path) => {
     const f = await fixture({ consent: false });
@@ -448,7 +452,7 @@ describe("native Gmail through the app capability route", () => {
   it.each(["app", "chat"] as const)("refuses to send a stored draft with an attachment under text-only %s consent", async surface => {
     const f = await fixture({ consentAttachments: false, ...(surface === "chat" ? { attachments: false, purpose: "mail-assistance" } : {}) });
     f.fetchGmail.mockResolvedValueOnce(Response.json(draftWithAttachment.message));
-    if (surface === "app") expect.soft((await f.call("send_draft", observedDraft)).status).toBe(502);
+    if (surface === "app") expect.soft((await f.call("send_draft", reviewedDraft)).status).toBe(502);
     else await expect.soft(f.chatSendDraft()).rejects.toMatchObject({ code: "unavailable" });
     expect(f.fetchGmail).not.toHaveBeenCalled();
     expect(f.token).not.toHaveBeenCalled();
@@ -483,10 +487,25 @@ describe("native Gmail through the app capability route", () => {
     expect.soft(versionless.status).toBe(400);
     expect.soft(f.fetchGmail).not.toHaveBeenCalled();
     f.fetchGmail.mockClear();
-    const stale = await f.call(action, { ...observedDraft, expectedMessageId: "message1" });
+    const draft = action === "send_draft" ? reviewedDraft : observedDraft;
+    const stale = await f.call(action, { ...draft, expectedMessageId: "message1" });
     expect.soft(stale.status).toBe(412);
     expect.soft(await stale.json()).toMatchObject({ code: "conflict" });
     expect(f.fetchGmail.mock.calls.map(([, init]) => init?.method)).toEqual(["GET"]);
+    // A version replaced in Gmail after the check is gone when the mutation arrives: nothing is sent or trashed.
+    f.fetchGmail.mockImplementation(async (_url, init) => init?.method === "GET" ? Response.json(draftWithAttachment) : new Response(null, { status: 404 }));
+    const raced = await f.call(action, draft);
+    expect.soft(raced.status).toBe(412);
+  });
+
+  it("sends the exact content the owner reviewed, never the stored draft as Gmail last had it", async () => {
+    const f = await fixture();
+    expect((await f.call("send_draft", reviewedDraft)).status).toBe(200);
+    const [url, init] = f.fetchGmail.mock.calls.at(-1)!;
+    expect(String(url)).toMatch(/\/drafts\/send$/);
+    const body = JSON.parse(String(init?.body));
+    expect(body.id).toBe("draft1");
+    expect(Buffer.from(body.message.raw, "base64url").toString()).toContain("Subject: Re: Mail\r\n");
   });
 
   it("serializes two saves of the same draft through preflight and replacement", async () => {
@@ -523,6 +542,20 @@ describe("native Gmail through the app capability route", () => {
     expect(f.fetchGmail.mock.calls.map(([, init]) => init?.method)).toEqual(["GET", "PUT", "GET"]);
   });
 
+  it("serializes draft mutations across platform instances that share only the database", async () => {
+    vi.resetModules();
+    const other = await import("../../../packages/gateway/src/integrations/gmail-draft-version.js");
+    let version = observedDraft.expectedMessageId, writes = 0;
+    const client = { proxyGet: async () => ({ id: observedDraft.draftId, message: { id: version } }) } as unknown as PipedreamConnectClient;
+    const save = (run: typeof withGmailDraftVersion) => run(client, { externalUserId: handle, accountId: "apn_fixture" }, observedDraft, [], async () => {
+      await new Promise(resolve => setTimeout(resolve, 50));
+      version = `message${3 + writes++}`;
+    }, db.googleData!.requestLedger);
+    const results = await Promise.allSettled([save(withGmailDraftVersion), save(other.withGmailDraftVersion)]);
+    expect.soft(writes).toBe(1);
+    expect(results.map(result => result.status === "rejected" ? result.reason.statusCode : "saved").sort()).toEqual([412, "saved"]);
+  });
+
   it("withholds the result when the app grant changes after signing but before provider dispatch", async () => {
     const f = await fixture();
     f.token.mockImplementationOnce(async () => {
@@ -556,11 +589,10 @@ describe("native Gmail through the app capability route", () => {
       await setGrant({ gmail: ["get_thread"] });
       return Response.json(draftWithAttachment.message);
     });
-    const response = await f.call("send_draft", observedDraft);
+    const response = await f.call("send_draft", reviewedDraft);
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ service: "gmail", action: "send_draft", data: { status: "completed", resultWithheld: true } });
-    expect(f.fetchGmail).toHaveBeenLastCalledWith(expect.stringMatching(/\/drafts\/send$/),
-      expect.objectContaining({ method: "POST", body: JSON.stringify({ id: "draft1" }) }));
+    expect(f.fetchGmail).toHaveBeenLastCalledWith(expect.stringMatching(/\/drafts\/send$/), expect.objectContaining({ method: "POST" }));
   });
 
   it("refuses an old reviewed profile on the same connection under a different active OAuth client", async () => {
@@ -571,7 +603,6 @@ describe("native Gmail through the app capability route", () => {
   });
 
   it.each([
-    ["delete_draft", observedDraft, "DELETE"],
     ["batch_modify", { messageIds: ["message1"], removeLabelIds: ["INBOX"] }, "POST"],
   ])("returns an explicit result on a bodyless legacy %s success", async (action, params, method) => {
     const f = await fixture({ legacy: true, consent: false });
@@ -605,13 +636,10 @@ describe("native Gmail through the app capability route", () => {
     expect(f.admit).not.toHaveBeenCalled();
   });
 
-  it("refuses replacement content at the native send-draft transport before token lookup", async () => {
+  it.each([["send", { id: "draft1" }], ["", undefined]])("refuses a stored draft at the native transport without reviewed content or permanently (%s)", async (path, body) => {
     const f = await fixture();
-    await expect.soft(f.pipedream.proxyPost({
-      externalUserId: handle, accountId: f.account.pipedream_account_id,
-      url: `${gmailEndpoint}gmail/v1/users/me/drafts/send`,
-      body: { id: "draft1", message: { raw: "Zml4dHVyZQ" } },
-    })).rejects.toThrow("Gmail request unavailable");
+    const request = { externalUserId: handle, accountId: f.account.pipedream_account_id, url: `${gmailEndpoint}gmail/v1/users/me/drafts/${path || "draft1"}` };
+    await expect.soft(body ? f.pipedream.proxyPost({ ...request, body }) : f.pipedream.proxyDelete(request)).rejects.toThrow("Gmail request unavailable");
     expect(f.token).not.toHaveBeenCalled();
     expect(f.fetchGmail).not.toHaveBeenCalled();
   });

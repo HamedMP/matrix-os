@@ -11,7 +11,8 @@ const modify = z.strictObject({ addLabelIds: labels, removeLabelIds: labels })
 const gmailId = z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/);
 const draft = z.strictObject({ message: z.strictObject({ raw, threadId: gmailId.optional() }) });
 const sendMessage = z.strictObject({ raw });
-const sendDraft = z.strictObject({ id: gmailId });
+// A stored draft is sent only with the content its owner reviewed, never as Gmail last stored it.
+const sendDraft = draft.extend({ id: gmailId });
 const labelName = z.string().min(1).max(100).regex(/^[^\x00-\x1f\x7f]+$/).refine(name => name.trim().length > 0);
 const createLabel = z.strictObject({ name: labelName });
 const createVisibleLabel = createLabel.extend({
@@ -37,6 +38,7 @@ export function encodeGmailRequestBody(target: URL, method: string, body: unknow
       : path.endsWith("/drafts/send") ? sendDraft
         : path.endsWith("/messages/batchModify") ? batchModify
           : path.endsWith("/modify") ? modify
+            : path.endsWith("/trash") ? z.strictObject({})
             : native ? nativeCreateLabel : createLabel;
   return requestBytes.parse(JSON.stringify(schema.parse(body)));
 }

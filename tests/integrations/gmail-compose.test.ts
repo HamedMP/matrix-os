@@ -21,7 +21,8 @@ function fakeClient() {
 }
 function run(actionId: string, params: Record<string, unknown>, pipedream: PipedreamConnectClient) {
   return executeIntegrationAction({ pipedream, externalUserId: "owner", connection: { pipedream_account_id: "account" },
-    def: { id: "gmail", actions } as unknown as ServiceDefinition, actionDef: actions[actionId]!, serviceId: "gmail", actionId, params });
+    def: { id: "gmail", actions } as unknown as ServiceDefinition, actionDef: actions[actionId]!, serviceId: "gmail", actionId, params,
+    draftLocks: { acquireDraftLock: async () => true, releaseDraftLock: async () => undefined } });
 }
 const identity = { externalUserId: "owner", accountId: "account" };
 
@@ -42,8 +43,7 @@ describe("gmail compose and triage action maps", () => {
   });
 
   it.each([
-    ["send_draft", { draftId: "r-123_A", expectedMessageId: "m1" }, "proxyPost", { url: `${BASE}/drafts/send`, body: { id: "r-123_A" } }],
-    ["delete_draft", { draftId: "r-123_A", expectedMessageId: "m1" }, "proxyDelete", { url: `${BASE}/drafts/r-123_A`, params: undefined }],
+    ["delete_draft", { draftId: "r-123_A", expectedMessageId: "m1" }, "proxyPost", { url: `${BASE}/messages/m1/trash`, body: {} }],
     ["batch_modify", { messageIds: ["m1", "m2"], addLabelIds: ["TRASH"], removeLabelIds: ["INBOX", "UNREAD"] }, "proxyPost",
       { url: `${BASE}/messages/batchModify`, body: { ids: ["m1", "m2"], addLabelIds: ["TRASH"], removeLabelIds: ["INBOX", "UNREAD"] } }],
     ["batch_modify", { messageIds: ["m1"], removeLabelIds: ["UNREAD"] }, "proxyPost",
@@ -100,14 +100,16 @@ describe("gmail draft writes build MIME from validated parameters", () => {
     ["create_reply_draft", reply, "proxyPost", `${BASE}/drafts`, "thread_9", { ...draft, inReplyTo: reply.inReplyTo, references: reply.references }],
     ["update_draft", { ...reply, draftId: "r-55", expectedMessageId: "m-55" }, "proxyPut", `${BASE}/drafts/r-55`, "thread_9", { ...draft, inReplyTo: reply.inReplyTo, references: reply.references }],
     ["update_draft", { draftId: "r-55", expectedMessageId: "m-55", subject: "New", bodyHtml: "<b>x</b>", bodyText: "x" }, "proxyPut", `${BASE}/drafts/r-55`, undefined, { subject: "New", bodyHtml: "<b>x</b>", bodyText: "x" }],
+    ["send_draft", { ...reply, draftId: "r-55", expectedMessageId: "m-55" }, "proxyPost", `${BASE}/drafts/send`, "thread_9", { ...draft, inReplyTo: reply.inReplyTo, references: reply.references }],
   ] as [string, Record<string, unknown>, "proxyPost" | "proxyPut", string, string | undefined, MimeMessageInput][])(
     "%s sends the exact draft resource", async (actionId, params, method, url, threadId, mime) => {
       const { client, calls, pipedream } = fakeClient();
-      if (method === "proxyPut") client.proxyGet.mockResolvedValueOnce({ id: "r-55", message: { id: "m-55" } });
+      const stored = "draftId" in params;
+      if (stored) client.proxyGet.mockResolvedValueOnce({ id: "r-55", message: { id: "m-55" } });
       await run(actionId, params, pipedream);
-      expect(calls()).toBe(method === "proxyPut" ? 2 : 1);
-      expect(client[method]).toHaveBeenCalledWith({ ...identity, url,
-        body: { message: { raw: expect.stringMatching(/^[A-Za-z0-9_-]+$/), ...(threadId ? { threadId } : {}) } } });
+      expect(calls()).toBe(stored ? 2 : 1);
+      expect(client[method]).toHaveBeenCalledWith({ ...identity, url, body: { ...(actionId === "send_draft" ? { id: "r-55" } : {}),
+        message: { raw: expect.stringMatching(/^[A-Za-z0-9_-]+$/), ...(threadId ? { threadId } : {}) } } });
       const call = client[method].mock.calls[0]![0] as { body: { message: { raw: string } } };
       const decoded = Buffer.from(call.body.message.raw, "base64url").toString("utf8");
       expect(normalise(decoded)).toBe(expectedMime(mime));
@@ -130,7 +132,7 @@ describe("gmail draft writes build MIME from validated parameters", () => {
 const injection = ["", "../x", "?q", "\n", "x\n", "a/b", "a%2Fb", "a#b", "a b", "x".repeat(129)];
 const idParams: [string, string, Record<string, unknown>][] = [
   ["update_draft", "draftId", { draftId: "d", expectedMessageId: "m", subject: "", bodyHtml: "", bodyText: "" }],
-  ["delete_draft", "draftId", { draftId: "d", expectedMessageId: "m" }],
+  ["delete_draft", "expectedMessageId", { draftId: "d", expectedMessageId: "m" }],
   ["get_thread", "threadId", { threadId: "t" }],
   ["get_label", "labelId", { labelId: "l" }],
 ];
@@ -152,7 +154,8 @@ describe("gmail compose and triage parameter validation", () => {
 
   it("rejects unsafe ids in bodies and query strings too", () => {
     for (const value of injection) {
-      expect(writes.send_draft!.paramsSchema!.safeParse({ draftId: value, expectedMessageId: "m" }).success).toBe(false);
+      expect(writes.send_draft!.paramsSchema!.safeParse({ ...draft, draftId: value, expectedMessageId: "m" }).success).toBe(false);
+      expect(writes.send_draft!.paramsSchema!.safeParse({ ...draft, draftId: "d", expectedMessageId: "m" }).success).toBe(true);
       expect(writes.create_reply_draft!.paramsSchema!.safeParse({ ...reply, threadId: value }).success).toBe(false);
       expect(writes.batch_modify!.paramsSchema!.safeParse({ messageIds: [value], addLabelIds: ["STARRED"] }).success).toBe(false);
       expect(writes.batch_modify!.paramsSchema!.safeParse({ messageIds: ["m"], addLabelIds: [value] }).success).toBe(false);
@@ -202,7 +205,7 @@ describe("gmail compose and triage parameter validation", () => {
     ["update_draft", { draftId: "d", expectedMessageId: "m", bodyHtml: "", bodyText: "" }],
     ["update_draft", { draftId: "d", expectedMessageId: "m", subject: "", bodyHtml: "", bodyText: "", inReplyTo: "<a@b>\n" }],
     ["send_draft", {}],
-    ["send_draft", { draftId: "d", raw: "U3ViamVjdDogaGk" }],
+    ["send_draft", { draftId: "d", expectedMessageId: "m" }],
     ["delete_draft", { draftId: "d", messageId: "m" }],
     ["batch_modify", { messageIds: ["m"] }],
     ["batch_modify", { messageIds: ["m"], addLabelIds: [], removeLabelIds: [] }],
