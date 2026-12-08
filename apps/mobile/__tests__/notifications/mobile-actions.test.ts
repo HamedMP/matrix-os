@@ -1,0 +1,79 @@
+import { createHmac, createHash } from "node:crypto";
+
+import { mobileActionProofMessage } from "@matrix-os/contracts/mobile";
+
+import {
+  DEVICE_SECRET_KEY,
+  deviceProof,
+  mobileActionUrl,
+  outcomeNotice,
+  parsePushAction,
+  submitPushAction,
+} from "../../lib/notifications/mobile-actions";
+
+const mockStore = new Map<string, string>();
+jest.mock("expo-crypto", () => ({ getRandomValues: (array: Uint8Array) => require("node:crypto").getRandomValues(array) }));
+
+const SECRET = Buffer.alloc(32, 9);
+const TOKEN = "A".repeat(43);
+
+describe("push actions on the phone (MB-I7)", () => {
+  beforeEach(() => {
+    mockStore.clear();
+    const secureStore = jest.requireMock("expo-secure-store");
+    secureStore.getItemAsync.mockImplementation(async (key: string) => mockStore.get(key) ?? null);
+    secureStore.setItemAsync.mockImplementation(async (key: string, value: string) => { mockStore.set(key, value); });
+  });
+
+  it("computes the same proof as the gateway's node:crypto HMAC", () => {
+    const tokenHash = createHash("sha256").update(TOKEN).digest("hex");
+    const expected = createHmac("sha256", SECRET).update(mobileActionProofMessage(tokenHash, "approve", "id-1", 42)).digest("base64url");
+    expect(deviceProof(SECRET.toString("base64url"), TOKEN, "approve", "id-1", 42)).toBe(expected);
+  });
+
+  it("reads only a well-formed action block with its computer", () => {
+    const action = { v: 1, approvalId: "apr_1", revision: 2, actionToken: TOKEN, diffLines: 3 };
+    expect(parsePushAction({ v: 1, notificationId: "n", handle: "alice", runtimeSlot: "mac", mobileAction: action })).toEqual({ handle: "alice", runtimeSlot: "mac", action });
+    expect(parsePushAction({ handle: "alice", mobileAction: { ...action, actionToken: "short" } })).toBeNull();
+    expect(parsePushAction({ handle: "../etc", mobileAction: action })).toBeNull();
+    expect(parsePushAction(null)).toBeNull();
+  });
+
+  it("posts to the computer's /vm path with the proof and maps the result", async () => {
+    mockStore.set(DEVICE_SECRET_KEY, SECRET.toString("base64url"));
+    const fetchImpl = jest.fn(async () => new Response(JSON.stringify({ result: "applied" }), { status: 200 }));
+    const data = { handle: "alice", runtimeSlot: "mac", action: { v: 1 as const, approvalId: "a", revision: 1, actionToken: TOKEN, diffLines: 1 } };
+    await expect(submitPushAction(data, "approve", { fetchImpl: fetchImpl as unknown as typeof fetch, now: () => 7 })).resolves.toEqual({ result: "applied" });
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://app.matrix-os.com/vm/alice/api/mobile/actions?runtime=mac");
+    const body = JSON.parse(String(init.body));
+    expect(body.proof).toBe(deviceProof(SECRET.toString("base64url"), TOKEN, "approve", body.clientRequestId, 7));
+    expect((init.headers as Record<string, string>).Authorization).toBeUndefined();
+  });
+
+  it("turns any failure into the local notice, never a crash", async () => {
+    const data = { handle: "alice", runtimeSlot: null, action: { v: 1 as const, approvalId: "a", revision: 1, actionToken: TOKEN, diffLines: 1 } };
+    await expect(submitPushAction(data, "deny")).resolves.toEqual({ result: "failed" });
+    mockStore.set(DEVICE_SECRET_KEY, SECRET.toString("base64url"));
+    const failing = jest.fn(async () => new Response("{}", { status: 503 }));
+    await expect(submitPushAction(data, "deny", { fetchImpl: failing as unknown as typeof fetch })).resolves.toEqual({ result: "failed" });
+    expect(outcomeNotice({ result: "failed" })).toBe("Couldn't apply. Open Matrix.");
+    expect(outcomeNotice({ result: "applied" })).toBeNull();
+    expect(outcomeNotice({ result: "already_decided", decision: "deny" })).toBe("Already answered elsewhere · Denied");
+    expect(mobileActionUrl("alice", "primary")).toBe("https://app.matrix-os.com/vm/alice/api/mobile/actions");
+  });
+});
+
+import { parseNotificationAlert } from "../../lib/notifications/wire";
+
+describe("decorated pushes still route on a default tap", () => {
+  it("parses an alert that carries the mobileAction block", () => {
+    const alert = {
+      v: 1, notificationId: "11111111-2222-4333-8444-555555555555", handle: "alice", runtimeSlot: "primary",
+      target: { type: "chat", chatId: "chat_attention" },
+      mobileAction: { v: 1, approvalId: "apr_1", revision: 1, actionToken: "A".repeat(43), diffLines: 3 },
+    };
+    expect(parseNotificationAlert(alert)).toMatchObject({ notificationId: alert.notificationId });
+    expect(parseNotificationAlert({ ...alert, mobileAction: { bogus: true } })).toBeNull();
+  });
+});

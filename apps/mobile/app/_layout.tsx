@@ -45,6 +45,7 @@ import { authenticateBiometric } from "@/lib/auth";
 import { NativeNotificationSync } from "@/components/NativeNotificationSync";
 import { NotificationRouter } from "@/components/NotificationRouter";
 import { PushRegistrationSync } from "@/components/PushRegistrationSync";
+import { MobileActionResponder } from "@/components/MobileActionResponder";
 import { AppStatusBar } from "@/components/AppStatusBar";
 import { StartupLoading, StartupScreen } from "@/components/StartupScreen";
 import { NativeBuildBoundary } from "@/components/NativeBuildBoundary";
@@ -417,6 +418,7 @@ function GatewayShell() {
               <ToastHost />
               <NotificationRouter connected={gateway !== null} selectedGatewayUrl={gateway?.url} setGateway={setGateway} />
               <PushRegistrationSync />
+              <MobileActionResponder />
               <NativeNotificationSync />
               <OtaUpdatePrompt />
               <AnalyticsScreenTracker />
