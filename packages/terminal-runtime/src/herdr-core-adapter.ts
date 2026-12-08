@@ -12,7 +12,13 @@ import { StringDecoder } from "node:string_decoder";
 import { z } from "zod/v4";
 import { HcCallError, type HcConnection, type HcSocket, type HcStream } from "@matrix-os/herdr-core-client/client";
 import { TerminalRuntimeError } from "./errors.js";
-import { connectHerdrCore, type HerdrCoreMode } from "./herdr-core-service.js";
+import {
+  connectHerdrCore,
+  ensureHerdrCore,
+  HerdrCoreUnavailableError,
+  type EnsureHerdrCoreOptions,
+  type HerdrCoreMode,
+} from "./herdr-core-service.js";
 import {
   HERDR_LABEL,
   herdrAddressFromPaneId,
@@ -23,6 +29,7 @@ import {
   matrixTabLabels,
   MATRIX_OWNER_VALUE,
 } from "./herdr-labels.js";
+import { HC_STREAMS_PER_CONNECTION, HcStreamPool, type HcStreamLease } from "./herdr-stream-pool.js";
 import type { HerdrStatusFact } from "./agent-status.js";
 import type { ZellijAttachment, ZellijObserver, ZellijObserverEvent, ZellijRuntimeAdapter } from "./runtime.js";
 
@@ -105,12 +112,18 @@ export interface HerdrCoreRuntimeAdapterOptions {
 export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
   private connecting: Promise<HcConnection> | null = null;
   private current: HcConnection | null = null;
-  /** Open attachments by address, so input without a viewer reuses one. Bounded by MAX_OPEN_STREAMS. */
+  /** Open attachments by address, so input without a viewer reuses one. Bounded by the pool's MAX_OPEN_STREAMS. */
   private readonly streams = new Map<string, HcStream>();
+  /** Attachments spread over connections, since one connection carries only 32 streams. */
+  private readonly attachPool: HcStreamPool;
   private readonly timeoutMs: number;
 
   constructor(private readonly options: HerdrCoreRuntimeAdapterOptions) {
     this.timeoutMs = options.callTimeoutMs ?? CALL_TIMEOUT_MS;
+    this.attachPool = new HcStreamPool({
+      dial: () => this.dial(),
+      maxConnections: Math.ceil(MAX_OPEN_STREAMS / HC_STREAMS_PER_CONNECTION),
+    });
   }
 
   private openSocket(path: string): HcSocket {
@@ -120,14 +133,30 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
     return socket;
   }
 
-  private async connection(): Promise<HcConnection> {
-    if (this.current) return this.current;
-    this.connecting ??= connectHerdrCore({
+  /**
+   * Dials the core. A managed core that is not listening is started first, so
+   * restore and terminal creation never wait on a status poll; the owner's own
+   * core (self-host) is never started.
+   */
+  private async dial(): Promise<HcConnection> {
+    const options: EnsureHerdrCoreOptions = {
       socketPath: this.options.socketPath,
       mode: this.options.mode,
       openSocket: (path) => this.openSocket(path),
       timeoutMs: this.timeoutMs,
-    }).then((connection) => {
+    };
+    try {
+      return await connectHerdrCore(options);
+    } catch (error: unknown) {
+      if (!this.options.mode.managed || !(error instanceof HerdrCoreUnavailableError) || error.reason !== "not_running") throw error;
+    }
+    await ensureHerdrCore(options);
+    return connectHerdrCore(options);
+  }
+
+  private async connection(): Promise<HcConnection> {
+    if (this.current) return this.current;
+    this.connecting ??= this.dial().then((connection) => {
       this.current = connection;
       connection.onDisconnect(() => {
         if (this.current === connection) this.current = null;
@@ -137,6 +166,16 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
     try {
       return await this.connecting;
     } catch (error: unknown) {
+      console.warn("[terminal-runtime] herdr-core connect failed:", error instanceof Error ? error.name : "UnknownError");
+      throw new TerminalRuntimeError("unavailable");
+    }
+  }
+
+  private async leaseStream(): Promise<HcStreamLease> {
+    try {
+      return await this.attachPool.lease();
+    } catch (error: unknown) {
+      if (error instanceof TerminalRuntimeError) throw error;
       console.warn("[terminal-runtime] herdr-core connect failed:", error instanceof Error ? error.name : "UnknownError");
       throw new TerminalRuntimeError("unavailable");
     }
@@ -175,7 +214,7 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
     return resolved;
   }
 
-  /** Workspaces are labels; there is nothing to start beyond the core itself. */
+  /** Workspaces are labels; there is nothing to start beyond the core itself (see `dial`). */
   async ensureSession(): Promise<void> {
     await this.connection();
   }
@@ -201,9 +240,11 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
     return located;
   }
 
-  async findTabByInternalName(sessionName: string, internalName: string): Promise<{ tabId: number; paneId: string } | undefined> {
-    const [live] = (await this.listWorkspace(sessionName, { [HERDR_LABEL.tab]: internalName })).filter((terminal) => !isFinished(terminal));
-    return live ? locate(live) : undefined;
+  /** The tab's live terminal; with `includeEnded`, a finished one too (live first), so deletion can remove it. */
+  async findTabByInternalName(sessionName: string, internalName: string, options: { includeEnded?: boolean } = {}): Promise<{ tabId: number; paneId: string } | undefined> {
+    const listed = await this.listWorkspace(sessionName, { [HERDR_LABEL.tab]: internalName }, options.includeEnded === true);
+    const found = listed.find((terminal) => !isFinished(terminal)) ?? (options.includeEnded ? listed[0] : undefined);
+    return found ? locate(found) : undefined;
   }
 
   /** Read-only lookup for archiving ended tabs; herdr lookups never change state. */
@@ -262,12 +303,11 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
     onExit: (exitCode: number | null) => void;
   }): Promise<ZellijAttachment> {
     const address = requireAddress(input.paneId);
-    if (this.streams.size >= MAX_OPEN_STREAMS && !this.streams.has(address)) throw new TerminalRuntimeError("capacity");
-    const connection = await this.connection();
+    const lease = await this.leaseStream();
     let closedByUs = false;
     let stream: HcStream;
     try {
-      stream = await connection.attach({
+      stream = await lease.connection.attach({
         terminal: address, cols: input.size.cols, rows: input.size.rows, history: ATTACH_HISTORY_LINES,
       }, {
         // Credit goes back only once the runtime has taken the bytes (flow control).
@@ -283,6 +323,7 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
           }
         },
         onClose: () => {
+          lease.release();
           if (this.streams.get(address) === stream) this.streams.delete(address);
           if (closedByUs) return;
           void this.exitCode(address).then(input.onExit, (error: unknown) => {
@@ -292,6 +333,7 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
         },
       });
     } catch (error: unknown) {
+      lease.release();
       if (notFound(error)) throw new TerminalRuntimeError("not_found");
       if (error instanceof TerminalRuntimeError) throw error;
       console.warn("[terminal-runtime] herdr-core attach failed:", error instanceof Error ? error.name : "UnknownError");
@@ -305,6 +347,7 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
         closedByUs = true;
         if (this.streams.get(address) === stream) this.streams.delete(address);
         stream.close();
+        lease.release();
       },
     };
   }
@@ -320,14 +363,18 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
     const open = this.streams.get(address);
     if (open) { open.write(Buffer.from(data)); return; }
     // No viewer: attach at the terminal's own size so input never resizes it.
-    const connection = await this.connection();
     const terminal = TerminalSchema.parse(await this.call("terminal.get", { terminal: address }));
     if (!isMatrixTerminal(terminal.labels)) throw new TerminalRuntimeError("not_found");
-    const stream = await connection.attach({
-      terminal: address, cols: terminal.cols || 80, rows: terminal.rows || 24, history: 0,
-    }, { onData: (_chunk, consumed) => consumed(), onClose: () => undefined });
-    stream.write(Buffer.from(data));
-    stream.close();
+    const lease = await this.leaseStream();
+    try {
+      const stream = await lease.connection.attach({
+        terminal: address, cols: terminal.cols || 80, rows: terminal.rows || 24, history: 0,
+      }, { onData: (_chunk, consumed) => consumed(), onClose: () => undefined });
+      stream.write(Buffer.from(data));
+      stream.close();
+    } finally {
+      lease.release();
+    }
   }
 
   async dumpPaneText(_sessionName: string, paneId: string, full: boolean): Promise<string> {
@@ -376,6 +423,7 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
   close(): void {
     for (const stream of this.streams.values()) stream.close();
     this.streams.clear();
+    this.attachPool.close();
     this.current?.close();
     this.current = null;
   }

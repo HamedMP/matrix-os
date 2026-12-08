@@ -78,13 +78,18 @@ export const TerminalDirectoryEntrySchema = z.object({
 }).strict();
 export type TerminalDirectoryEntry = z.infer<typeof TerminalDirectoryEntrySchema>;
 
+/** The most terminals one computer's directory lists. */
+export const TERMINAL_DIRECTORY_MAX_ENTRIES = 10_000;
+/** The most entries one directory page carries. */
+export const TERMINAL_DIRECTORY_PAGE_MAX = 200;
+
 export const TerminalDirectoryQuerySchema = z.object({
   cursor: z.string().regex(/^[0-9]{1,6}$/).optional(),
-  limit: z.coerce.number().int().min(1).max(200).default(100),
+  limit: z.coerce.number().int().min(1).max(TERMINAL_DIRECTORY_PAGE_MAX).default(100),
 }).strict();
 
 export const TerminalDirectoryPageSchema = z.object({
-  entries: z.array(TerminalDirectoryEntrySchema).max(200),
+  entries: z.array(TerminalDirectoryEntrySchema).max(TERMINAL_DIRECTORY_PAGE_MAX),
   nextCursor: z.string().regex(/^[0-9]{1,6}$/).nullable(),
   observedAt: z.string().datetime(),
 }).strict();
@@ -97,6 +102,8 @@ export const TerminalSearchQuerySchema = z.object({
   cursor: z.string().regex(/^[0-9]{1,6}$/).optional(),
   since: z.string().datetime().optional(),
   agentsOnly: z.enum(["true", "false"]).transform((value) => value === "true").optional(),
+  /** The slug the client calls this computer, so `<computer>:<space>/<n>` matches. */
+  computer: TerminalComputerSlugSchema.optional(),
 }).strict();
 export type TerminalSearchQuery = z.infer<typeof TerminalSearchQuerySchema>;
 
@@ -123,12 +130,14 @@ export type TerminalSearchResult = z.infer<typeof TerminalSearchResultSchema>;
 /**
  * The search header (3c.5): never "No matches" when nothing was searched.
  * `searched` counts computers that answered; `total` all computers asked.
+ * `incomplete` marks answers that left terminals unread or matches unread.
  */
-export function terminalSearchHeader(input: { matches: number; searched: number; total: number }): string {
+export function terminalSearchHeader(input: { matches: number; searched: number; total: number; incomplete?: boolean }): string {
   if (input.searched === 0) return "No computers reachable · Retry";
+  const tail = input.incomplete ? " · Incomplete results" : "";
   if (input.matches === 0) {
-    return input.searched < input.total ? `No matches · Searched ${input.searched} of ${input.total} computers` : "No matches";
+    return input.searched < input.total ? `No matches · Searched ${input.searched} of ${input.total} computers${tail}` : `No matches${tail}`;
   }
   const head = `${input.matches} ${input.matches === 1 ? "match" : "matches"} · ${input.searched} ${input.searched === 1 ? "computer" : "computers"}`;
-  return input.searched < input.total ? `${head} · Searched ${input.searched} of ${input.total} computers` : head;
+  return input.searched < input.total ? `${head} · Searched ${input.searched} of ${input.total} computers${tail}` : `${head}${tail}`;
 }

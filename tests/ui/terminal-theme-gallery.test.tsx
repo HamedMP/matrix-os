@@ -116,6 +116,54 @@ describe("useTerminalAppearance", () => {
     await waitFor(() => expect(result.current.state).toMatchObject({ revision: 4, conflict: false, appearance: { padding: 20 } }));
   });
 
+  it("two quick changes are written in order, each on the revision the previous write returned", async () => {
+    const bodies: Array<{ baseRevision: number; patch: Record<string, unknown> }> = [];
+    let revision = 1;
+    let current = { ...DEFAULT_TERMINAL_APPEARANCE };
+    let releaseFirst!: () => void;
+    const firstHeld = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    const request = vi.fn(async (_path: string, init?: { method?: string; body?: string }) => {
+      if (init?.method !== "PATCH") return new Response(JSON.stringify({ revision, appearance: current, updatedAt: "2026-12-08T01:00:00.000Z" }), { status: 200 });
+      const body = JSON.parse(init.body!) as { baseRevision: number; patch: Record<string, unknown> };
+      bodies.push(body);
+      if (bodies.length === 1) await firstHeld;
+      if (body.baseRevision !== revision) return new Response(JSON.stringify({ error: "terminal_appearance_conflict", latestRevision: revision }), { status: 409 });
+      revision += 1;
+      current = { ...current, ...body.patch } as typeof current;
+      return new Response(JSON.stringify({ revision, appearance: current, updatedAt: "2026-12-08T01:00:00.000Z" }), { status: 200 });
+    });
+    const { result } = renderHook(() => useTerminalAppearance(request));
+    await waitFor(() => expect(result.current.state.status).toBe("ready"));
+    act(() => result.current.update({ padding: 20 }));
+    act(() => result.current.update({ bell: "off" }));
+    // Both edits show at once, before any answer.
+    expect(result.current.state).toMatchObject({ appearance: { padding: 20, bell: "off" } });
+    releaseFirst();
+    await waitFor(() => expect(result.current.state).toMatchObject({ revision: 3, saving: false, conflict: false }));
+    expect(bodies.map((body) => body.baseRevision)).toEqual([1, 2]);
+    expect(bodies[1]!.patch).toEqual({ bell: "off" });
+    expect(result.current.state).toMatchObject({ appearance: { padding: 20, bell: "off" } });
+  });
+
+  it("a failed save keeps every unsaved edit and the next change sends them all", async () => {
+    let fail = true;
+    const sent: Array<Record<string, unknown>> = [];
+    const request = vi.fn(async (_path: string, init?: { method?: string; body?: string }) => {
+      if (init?.method !== "PATCH") return new Response(JSON.stringify(doc(1)), { status: 200 });
+      sent.push((JSON.parse(init.body!) as { patch: Record<string, unknown> }).patch);
+      if (fail) throw new TypeError("network down");
+      return new Response(JSON.stringify(doc(2, 20)), { status: 200 });
+    });
+    const { result } = renderHook(() => useTerminalAppearance(request));
+    await waitFor(() => expect(result.current.state.status).toBe("ready"));
+    act(() => result.current.update({ padding: 20 }));
+    await waitFor(() => expect(result.current.state).toMatchObject({ error: true, saving: false, appearance: { padding: 20 } }));
+    fail = false;
+    act(() => result.current.update({ bell: "off" }));
+    await waitFor(() => expect(result.current.state).toMatchObject({ error: false, saving: false }));
+    expect(sent.at(-1)).toEqual({ padding: 20, bell: "off" });
+  });
+
   it("is unavailable while the flag is off (503), so the legacy picker stays", async () => {
     const request = vi.fn(async () => new Response(JSON.stringify({ error: "unavailable" }), { status: 503 }));
     const { result } = renderHook(() => useTerminalAppearance(request));

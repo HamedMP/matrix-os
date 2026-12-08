@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
@@ -84,6 +84,34 @@ describe("terminal theme files", () => {
     expect((await files.update(created.id, { ...input("Mine"), background: "#101010" })).background).toBe("#101010");
     await files.remove(created.id);
     await expect(files.remove(created.id)).rejects.toThrow("not found");
+  });
+});
+
+// Fault detected (review of #4092): a failed write or a crash left staging files behind for good.
+describe("terminal theme staging files", () => {
+  it("a create removes stale staging files, skips symlinks and fresh ones, and leaves none of its own", async () => {
+    const { homePath, files } = await store();
+    const dir = join(homePath, "system", "terminal-themes");
+    await mkdir(dir, { recursive: true });
+    const stale = join(dir, ".deadbeef.tmp");
+    await writeFile(stale, "{");
+    const old = new Date(Date.now() - 5 * 60_000);
+    await utimes(stale, old, old);
+    await writeFile(join(dir, ".fresh0000.tmp"), "{");
+    await writeFile(join(homePath, "outside.txt"), "keep");
+    await symlink(join(homePath, "outside.txt"), join(dir, ".link0000.tmp"));
+    await files.create(input("Night Owl"));
+    expect((await readdir(dir)).sort()).toEqual([".fresh0000.tmp", ".link0000.tmp", "night-owl.json"]);
+  });
+
+  it("a failed link removes its staging file", async () => {
+    const { homePath, files } = await store();
+    const dir = join(homePath, "system", "terminal-themes");
+    await mkdir(dir, { recursive: true });
+    // A directory where the theme file should go makes link() fail.
+    await mkdir(join(dir, "night-owl.json"));
+    await files.create(input("Night Owl")).catch(() => undefined);
+    expect((await readdir(dir)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
   });
 });
 

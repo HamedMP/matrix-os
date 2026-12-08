@@ -19,9 +19,11 @@ function localComputer(): SearchComputer {
     slug: LOCAL_COMPUTER_SLUG,
     label: "This computer",
     async search(query, signal, filters) {
-      const params = new URLSearchParams({ q: query, limit: "50" });
+      // `computer` lets the full address `main:<space>/<n>` match (spec 2772 API table).
+      const params = new URLSearchParams({ q: query, limit: "50", computer: LOCAL_COMPUTER_SLUG });
       if (filters?.since) params.set("since", filters.since);
       if (filters?.agentsOnly) params.set("agentsOnly", "true");
+      if (filters?.cursor) params.set("cursor", filters.cursor);
       const response = await fetch(`${getGatewayUrl()}/api/terminal/search?${params.toString()}`, {
         signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
       });
@@ -72,10 +74,16 @@ export function TerminalQuickSearch({ containerRef }: { containerRef: RefObject<
   }, [available, containerRef]);
 
   if (!open) return null;
-  const onOpen = ({ hit }: { hit: TerminalSearchHit }) => {
+  // ⌘Enter (split) and "open at line" travel with the request; only this Terminal app handles it.
+  const onOpen = ({ hit, split, line }: { hit: TerminalSearchHit; split?: boolean; line?: number }) => {
     setOpen(null);
-    const detail: TerminalAddressOpenDetail = { sessionId: terminalRefKey(hit.entry.ref), entry: hit.entry };
-    window.dispatchEvent(new CustomEvent<TerminalAddressOpenDetail>(TERMINAL_ADDRESS_OPEN_EVENT, { detail }));
+    const detail: TerminalAddressOpenDetail = {
+      sessionId: terminalRefKey(hit.entry.ref),
+      entry: hit.entry,
+      ...(split ? { split: true } : {}),
+      ...(line !== undefined && hit.line.trim() ? { revealLine: hit.line } : {}),
+    };
+    containerRef.current?.dispatchEvent(new CustomEvent<TerminalAddressOpenDetail>(TERMINAL_ADDRESS_OPEN_EVENT, { detail, bubbles: true }));
   };
   return (
     <div className="absolute inset-0 flex items-start justify-center pt-16" style={{ background: "rgba(0,0,0,0.35)", zIndex: 30 }}>

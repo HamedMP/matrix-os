@@ -37,9 +37,9 @@ describe.skipIf(skip)("herdr adapter across a core restart", () => {
     const core = await createScratchCore(hc!);
     cores.push(core);
     const first = await core.start();
+    // The owner's own core (self-host): Matrix never starts it, so a dead core stays down.
     const adapter = new HerdrCoreRuntimeAdapter({
-      socketPath: core.socketPath, homePath: core.root,
-      mode: { managed: true, expectedVersion: PINNED_HC_VERSION, startUnit: async () => undefined },
+      socketPath: core.socketPath, homePath: core.root, mode: { managed: false },
     });
     try {
       const tab = await adapter.createTab(SESSION, { internalName: "matrix-tab-a", cwd: "" });
@@ -49,6 +49,31 @@ describe.skipIf(skip)("herdr adapter across a core restart", () => {
       await core.start();
       // The terminal lived on in its holder; the new core lists it again.
       await expect(adapter.findTabByInternalName(SESSION, "matrix-tab-a")).resolves.toEqual(tab);
+    } finally {
+      adapter.close();
+    }
+  }, 40_000);
+});
+
+describe.skipIf(skip)("herdr adapter on a managed core that is not running", () => {
+  it("starts the core's unit on first use, so terminals work without a status poll", async () => {
+    const core = await createScratchCore(hc!);
+    cores.push(core);
+    let starts = 0;
+    const adapter = new HerdrCoreRuntimeAdapter({
+      socketPath: core.socketPath, homePath: core.root,
+      mode: { managed: true, expectedVersion: PINNED_HC_VERSION, startUnit: async () => { starts += 1; await core.start(); } },
+    });
+    try {
+      // Restore and creation run concurrently on boot: one start serves both.
+      const [, tab] = await Promise.all([
+        adapter.findTabsByInternalName(SESSION, ["matrix-tab-a"]),
+        adapter.createTab(SESSION, { internalName: "matrix-tab-a", cwd: "" }),
+      ]);
+      const listed = await core.hcJson(["ls"]) as { terminals: Array<{ address: string }> };
+      expect(listed.terminals).toHaveLength(1);
+      await expect(adapter.findTabByInternalName(SESSION, "matrix-tab-a")).resolves.toEqual(tab);
+      expect(starts).toBe(1);
     } finally {
       adapter.close();
     }

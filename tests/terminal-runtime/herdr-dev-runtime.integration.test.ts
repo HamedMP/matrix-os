@@ -93,4 +93,33 @@ describe.skipIf(skip)("herdr dev runtime end to end", () => {
     await client.terminateTab(ref, tab.incarnation);
     await until(async () => ((await core.hcJson(["ls"])) as { terminals: unknown[] }).terminals.length === 0, "terminal ended");
   }, 90_000);
+
+  it("deleting a tab whose program already exited removes its finished terminal from the core", async () => {
+    const core = await createScratchCore(hc!);
+    cleanups.push(() => core.dispose());
+    const { client } = await startDevRuntime(core);
+    const workspace = await client.ensureWorkspace();
+    const tab = await client.createTab(workspace.id, { name: "short", cwd: "" });
+    const ref = { workspaceId: workspace.id, tabId: tab.id };
+    let attached = false;
+    const stream = client.attach({
+      ref, viewerId: "test-viewer", mode: "hard", size: { cols: 100, rows: 30 },
+      onFrame: (frame) => { if (frame.type === "attached") attached = true; },
+      onClose: () => undefined,
+      onError: () => undefined,
+    });
+    cleanups.push(async () => stream.close());
+    await until(async () => attached, "attached");
+    stream.send({ type: "input", terminalRef: ref, data: "exit 3\r" });
+    await until(async () => {
+      const current = (await client.listWorkspaces()).find((w) => w.id === workspace.id)?.tabs.find((t) => t.id === tab.id);
+      return current?.status === "exited";
+    }, "tab exited");
+    // The core keeps a finished terminal and its output until it is removed.
+    expect(((await core.hcJson(["ls", "--all"])) as { terminals: unknown[] }).terminals).toHaveLength(1);
+
+    stream.close();
+    await client.deleteTab(ref);
+    await until(async () => ((await core.hcJson(["ls", "--all"])) as { terminals: unknown[] }).terminals.length === 0, "finished terminal removed");
+  }, 90_000);
 });

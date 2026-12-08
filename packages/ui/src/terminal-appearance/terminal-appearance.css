@@ -35,9 +35,7 @@
 .matrix-terminal-settings-row { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 14px; font-size: 13px; }
 .matrix-terminal-settings-row + .matrix-terminal-settings-row { border-top: 1px solid var(--matrix-border); }
 .matrix-terminal-settings-row__label { flex: 1 1 auto; }
-.matrix-terminal-settings-row select {
-  min-width: 160px; padding: 4px 8px; border: 1px solid var(--matrix-input); border-radius: 8px; background: var(--matrix-card); color: var(--matrix-fg); font: inherit;
-}
+.matrix-terminal-settings-row .matrix-terminal-select { min-width: 160px; }
 .matrix-terminal-segmented { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--matrix-secondary); }
 .matrix-terminal-segmented button { padding: 4px 10px; border: 0; border-radius: 6px; background: none; color: var(--matrix-muted-fg); font: inherit; font-size: 12px; cursor: pointer; }
 .matrix-terminal-segmented button[aria-checked="true"] { background: var(--matrix-card); color: var(--matrix-fg); box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); }

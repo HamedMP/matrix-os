@@ -2,7 +2,7 @@
 // the appearance document, the owner's themes, the resolved look for the app's
 // mode, and save/import. Shared by the Web Terminal and Electron Desktop so the
 // two never derive the look differently.
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { TerminalAppearancePatch } from "@matrix-os/contracts/terminal-appearance";
 import type { TerminalTheme } from "@matrix-os/contracts/terminal-themes";
 import { BUILTIN_TERMINAL_THEMES, resolveTerminalTheme, type AppColorMode, type ImportedTheme } from "@matrix-os/terminal-themes";
@@ -56,22 +56,52 @@ export function useTerminalLooks(request: AppearanceRequest, mode: AppColorMode)
     [state, mode, userThemes],
   );
 
+  // Another window may select a theme this one has not loaded yet: fetch the list again once per unknown id.
+  const missingId = useMemo(() => {
+    if (state.status !== "ready") return null;
+    const known = new Set(themes.map((theme) => theme.id));
+    const { lightThemeId, darkThemeId, pinnedThemeId } = state.appearance;
+    return [lightThemeId, darkThemeId, pinnedThemeId].find((id) => !known.has(id)) ?? null;
+  }, [state, themes]);
+  const triedMissing = useRef(new Set<string>());
+  useEffect(() => {
+    if (!missingId || triedMissing.current.has(missingId)) return;
+    if (triedMissing.current.size >= 64) triedMissing.current.clear();
+    triedMissing.current.add(missingId);
+    const controller = new AbortController();
+    void reloadThemes(controller.signal);
+    return () => controller.abort();
+  }, [missingId, reloadThemes]);
+
+  /** Never rejects: a failed save resolves null and the editor stays open. */
   const saveTheme = useCallback(async (save: PaletteSave): Promise<TerminalTheme | null> => {
-    if (save.kind === "update") {
-      const updated = await updateTerminalTheme(request, save.id, save.draft);
+    try {
+      if (save.kind === "update") {
+        const updated = await updateTerminalTheme(request, save.id, save.draft);
+        await reloadThemes();
+        return updated;
+      }
+      const result = await createTerminalThemes(request, [save.draft]);
       await reloadThemes();
-      return updated;
+      return "imported" in result ? result.imported[0] ?? null : null;
+    } catch (error: unknown) {
+      console.warn("[terminal-appearance] theme save failed", error instanceof Error ? error.name : "unknown_error");
+      return null;
     }
-    const result = await createTerminalThemes(request, [save.draft]);
-    await reloadThemes();
-    return "imported" in result ? result.imported[0] ?? null : null;
   }, [request, reloadThemes]);
 
   const importThemes = useCallback(async (drafts: ImportedTheme[]): Promise<ImportOutcome> => {
     const outcome: ImportOutcome = { imported: 0, skipped: [] };
     // The route takes 50 per request; bigger imports go in order and stop on a full store.
     for (let start = 0; start < drafts.length; start += IMPORT_BATCH) {
-      const result = await createTerminalThemes(request, drafts.slice(start, start + IMPORT_BATCH));
+      let result: Awaited<ReturnType<typeof createTerminalThemes>>;
+      try {
+        result = await createTerminalThemes(request, drafts.slice(start, start + IMPORT_BATCH));
+      } catch (error: unknown) {
+        console.warn("[terminal-appearance] theme import failed", error instanceof Error ? error.name : "unknown_error");
+        outcome.skipped.push(...drafts.slice(start).map((draft) => ({ name: draft.name, reason: "unavailable" })));
+        break;
+      }
       if ("error" in result) {
         outcome.skipped.push(...drafts.slice(start).map((draft) => ({ name: draft.name, reason: result.error })));
         break;

@@ -137,4 +137,29 @@ describe.skipIf(skip)("HerdrCoreRuntimeAdapter on a real core", () => {
     const listed = await core.hcJson(["ls"]) as Listed;
     expect(listed.terminals.map((t) => t.address)).toContain(herdrAddressFromPaneId(other.paneId));
   }, 30_000);
+
+  it("attaches past one client connection's 32 streams, and input still reaches an unattached terminal", async () => {
+    const { adapter } = await setup();
+    const count = 40;
+    const received: string[] = [];
+    const tabs = [];
+    for (let i = 0; i < count; i += 1) {
+      const tab = await adapter.createTab(SESSION, {
+        internalName: `matrix-tab-${String(i).padStart(32, "0")}`, cwd: "", command: ["cat"],
+      });
+      tabs.push(tab);
+      received.push("");
+      const attachment = await adapter.openAttachment(SESSION, {
+        paneId: tab.paneId, size: { cols: 80, rows: 24 },
+        onData: (data) => { received[i] += new TextDecoder().decode(data); },
+        onExit: () => undefined,
+      });
+      cleanups.push(() => attachment.close());
+      await attachment.write(new TextEncoder().encode(`echo-${i}\r`));
+    }
+    await until(async () => received.every((text, i) => text.includes(`echo-${i}`)), "every attachment echoes its own input");
+    const spare = await adapter.createTab(SESSION, { internalName: `matrix-tab-${"f".repeat(32)}`, cwd: "", command: ["cat"] });
+    await adapter.writeToPane(SESSION, spare.paneId, new TextEncoder().encode("spare-input\r"));
+    await until(async () => (await adapter.dumpPaneText(SESSION, spare.paneId, false)).includes("spare-input"), "unattached input");
+  }, 60_000);
 });
