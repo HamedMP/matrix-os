@@ -67,13 +67,13 @@ export function MemoryPage({ client }: { client: MemoryClient }) {
         ) : (
           <ul aria-label="Memories">
             {items.map((item) => (
-              <MemoryRow key={view.failedEdit?.id === item.id ? `${item.id}:retry${view.failedEdit.attempt}` : item.id} item={item}
-                {...(view.conflict?.id === item.id ? { conflictMine: view.conflict.mine } : {})}
-                {...(view.failedEdit?.id === item.id ? { retryDraft: view.failedEdit.content } : {})}
+              <MemoryRow key={view.failedEdits[item.id] ? `${item.id}:retry${view.failedEdits[item.id]!.attempt}` : item.id} item={item}
+                {...(view.conflicts[item.id] ? { conflictMine: view.conflicts[item.id]!.mine } : {})}
+                {...(view.failedEdits[item.id] ? { retryDraft: view.failedEdits[item.id]!.content } : {})}
                 onEdit={(row, content) => void view.edit(row, content)}
                 onTogglePin={(row) => void view.togglePin(row)}
                 onForget={setForgetting}
-                onResolveConflict={(choice) => void view.resolveConflict(choice)} />
+                onResolveConflict={(choice) => void view.resolveConflict(item.id, choice)} />
             ))}
           </ul>
         )}
