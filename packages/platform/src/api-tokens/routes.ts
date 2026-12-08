@@ -10,6 +10,10 @@ import type { PlatformFeatureGate } from '../public-api/feature-gate.js';
 import { issueApiAccessJwt } from './exchange.js';
 import { createApiTokenRepository, TokenLimitError } from './repository.js';
 import { isWellFormedTokenSecret } from './secret.js';
+import { createBoundedRateLimiter, runtimeSelectionSourceKey } from '../request-admission.js';
+
+/** Exchanges per source address per minute, ahead of the per-token budget (well-formed fake secrets are cheap to make). */
+const EXCHANGES_PER_SOURCE_PER_MINUTE = 60;
 
 export const TOKEN_ROUTE_BODY_LIMIT = 8 * 1024;
 const EXCHANGES_PER_MINUTE = 30;
@@ -31,6 +35,8 @@ export interface ApiTokenRouteDeps {
   now?: () => number;
   /** Tells the owner's computers about a revoke (K4); best effort, never awaited by the request. */
   pushRevocation?: (owner: string, tokenId: string) => Promise<unknown>;
+  /** The edge secret that makes forwarded client addresses trustworthy. */
+  edgeSecret?: string;
 }
 
 /**
@@ -46,6 +52,7 @@ export function createApiTokenRoutes(deps: ApiTokenRouteDeps): Hono {
   const now = deps.now ?? Date.now;
   /** Exchange attempts per token hash prefix, LRU-capped. */
   const exchanges = new Map<string, { since: number; count: number }>();
+  const sourceLimiter = createBoundedRateLimiter(EXCHANGES_PER_SOURCE_PER_MINUTE);
   const limit = bodyLimit({ maxSize: TOKEN_ROUTE_BODY_LIMIT, onError: (c) => fail(c, 413, 'Too large') });
 
   async function owner(c: Context): Promise<string | Response> {
@@ -109,7 +116,8 @@ export function createApiTokenRoutes(deps: ApiTokenRouteDeps): Hono {
     try {
       const result = await repository.revoke(who, id, 'owner');
       if (result === 'not_found') return fail(c, 404, 'Not found');
-      if (result === 'revoked' && deps.pushRevocation) {
+      // A second revoke pushes again: the push is idempotent and an earlier one may have missed computers.
+      if (deps.pushRevocation) {
         void deps.pushRevocation(who, id).catch((err: unknown) => deps.logRouteError('/api/tokens revoke push', err));
       }
       c.header('Cache-Control', 'no-store');
@@ -121,6 +129,10 @@ export function createApiTokenRoutes(deps: ApiTokenRouteDeps): Hono {
   });
 
   routes.post('/api/tokens/exchange', limit, async (c) => {
+    if (!sourceLimiter.check(runtimeSelectionSourceKey(c, deps.edgeSecret))) {
+      c.header('Retry-After', '60');
+      return fail(c, 429, 'Too many requests');
+    }
     let body: unknown;
     try { body = await c.req.json(); }
     catch (err: unknown) {
