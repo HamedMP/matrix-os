@@ -34,6 +34,7 @@ export interface BrainSourcesTable {
   forget_after: Nullable<Date>;
   forget_previous_status: Nullable<string>;
   forget_lease_until: Nullable<Date>;
+  forget_revoke: Generated<boolean>;
   revision: Generated<number>;
   created_at: Generated<Date>;
 }
@@ -128,6 +129,7 @@ export interface BrainEntitiesTable {
   data: ColumnType<unknown, string, string>;
   evidence: ColumnType<unknown, string | undefined, string>;
   note_path: Nullable<string>;
+  google_source_id: Nullable<string>;
   owner_edited: Generated<boolean>;
   revision: Generated<number>;
   created_at: Generated<Date>;
@@ -157,6 +159,8 @@ export interface BrainSourceArtifactsTable {
   kind: "app" | "note" | "reminder";
   ref: string;
   app: Nullable<"brain-people" | "brain-subscriptions">;
+  write_until: Nullable<Date>;
+  name_key: Nullable<string>;
 }
 
 export interface BrainDatabase {

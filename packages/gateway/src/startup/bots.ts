@@ -191,6 +191,7 @@ export async function startBots(options: {
   configuredOwnerIds?: readonly string[];
   googlePilot?: GoogleDataPilotConfig;
   googleCopies?: GooglePilotStorage;
+  purgeBrainCopies?: (ownerId: string, connectionId: string, signal: AbortSignal) => Promise<readonly string[]>;
   executionAdmissionFence?: ExecutionAdmissionFence;
   pendingExecutionCount?: () => number;
   qualifiedFundedConfig?: FundedAiRuntimeConfig;
@@ -430,7 +431,13 @@ export async function startBots(options: {
     fence: options.executionAdmissionFence!, pendingCount: options.pendingExecutionCount! }) : undefined;
   startupDrain.push(async () => { await copyLifecycle?.close(); });
   const purgeDelivery = copyLifecycle ? createGooglePurgeDeliveryPoller({ ownerId: options.runtimeOwnerId!,
-    transport: options.integrations!, purgeAccount: copyLifecycle.purgeAccount, lifetime: lifetime.signal }) : undefined;
+    transport: options.integrations!, lifetime: lifetime.signal,
+    async purgeAccount(command, signal) {
+      const brainRequests = await options.purgeBrainCopies?.(command.ownerId, command.googleAccountId, signal) ?? [];
+      const receipt = await copyLifecycle.purgeAccount(command, signal);
+      return { ...receipt, requestIds: [...new Set([...receipt.requestIds, ...brainRequests])] };
+    },
+  }) : undefined;
   startupDrain.push(async () => { await purgeDelivery?.close(); });
   let brokerTool: import('../bots/broker-actions.js').BotBrokerActions['callTool'] = async () => { throw new Error('Bot broker not registered'); };
   const jevTools = options.jev ? createBotJevTools({ agents: options.agents, recipes, workflow: options.jev,

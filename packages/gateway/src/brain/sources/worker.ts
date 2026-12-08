@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { sql, type Kysely, type Selectable } from "kysely";
 import { z } from "zod/v4";
 import { BrainSourceScopesSchema, type BrainSourceErrorSchema } from "@matrix-os/contracts/brain";
@@ -9,6 +8,7 @@ import { SNIPPET_MAX_CHARS, type SourceDoc } from "../extract/types.js";
 import { calendarStep } from "./calendar-source.js";
 import { frequentContactAddresses, gmailStep, GmailCursorSchema } from "./gmail-source.js";
 import { googleCall, type BrainGoogleConnection, type BrainGoogleSourcesPort, BRAIN_GOOGLE_PURPOSE } from "./google.js";
+import { brainCopyHash, googleBinding, registerBrainCopy, type BrainGoogleBinding } from "./provenance.js";
 import { leaseUntil, releaseSourceJob, SOURCE_PHASE_MS, SOURCE_WATCHDOG_MS, type SourceJob } from "./job-leases.js";
 
 export const SOURCE_MAX_ITEMS = 3_000;
@@ -38,20 +38,27 @@ function sourceDoc(row: { id: string; source_doc: unknown }): SourceDoc {
   return { ...(row.source_doc as SourceDoc), itemId: row.id };
 }
 
-async function writeItems(db: Kysely<BrainDatabase>, source: SourceRow, docs: readonly SourceDoc[]) {
+async function writeItems(
+  db: Kysely<BrainDatabase>, source: SourceRow, docs: readonly SourceDoc[], binding: BrainGoogleBinding, signal: AbortSignal,
+) {
   if (!docs.length) return;
-  await db.insertInto("brain_items").values(docs.map((doc) => {
+  const written = await db.insertInto("brain_items").values([...new Map(docs.map((doc) => [doc.itemId, doc])).values()].map((doc) => {
     const body = doc.snippet.slice(0, SNIPPET_MAX_CHARS);
     const value = JSON.stringify({ ...doc, snippet: body });
     return {
       source_id: source.id, scope_id: source.scope_id, external_id: doc.itemId,
       kind: doc.kind, title: doc.subject, body, occurred_at: doc.date, google_origin: true, source_doc: value,
-      content_hash: createHash("sha256").update(value).digest("hex"),
+      content_hash: brainCopyHash(value),
     };
   })).onConflict((conflict) => conflict.columns(["source_id", "external_id"]).doUpdateSet({
     kind: sql`excluded.kind`, title: sql`excluded.title`, body: sql`excluded.body`, occurred_at: sql`excluded.occurred_at`,
     google_origin: true, source_doc: sql`excluded.source_doc`, content_hash: sql`excluded.content_hash`, deleted_at: null, updated_at: sql`now()`,
-  }).where(sql<boolean>`brain_items.content_hash IS DISTINCT FROM excluded.content_hash OR brain_items.deleted_at IS NOT NULL`)).execute();
+  }).where(sql<boolean>`brain_items.content_hash IS DISTINCT FROM excluded.content_hash OR brain_items.deleted_at IS NOT NULL`))
+    .returning(["id", "content_hash"]).execute();
+  for (const { id, content_hash } of written) {
+    signal.throwIfAborted();
+    await registerBrainCopy(db, source.scope_id, "item", id, content_hash, [binding]);
+  }
 }
 
 /** The lease revision is bumped in the same commit as the items, discoveries and resume cursor. */
@@ -60,25 +67,30 @@ async function commit(worker: Worker, job: SourceJob, checkpoint: Checkpoint, do
   const { db, now, source, signal } = worker;
   return db.transaction().execute(async (trx) => {
     const at = now();
-    const settings = await trx.selectFrom("brain_settings").select("paused_at").where("owner_id", "=", source.scope_id).forShare().executeTakeFirst();
+    const settings = await trx.selectFrom("brain_settings").select("paused_at").where("owner_id", "=", source.scope_id).executeTakeFirst();
     if (signal.aborted || settings?.paused_at) return undefined;
-    const current = await trx.selectFrom("brain_sources").select(["status", "revision"]).where("id", "=", source.id).forUpdate().executeTakeFirst();
+    const current = await trx.selectFrom("brain_sources").select(["status", "revision", "item_count"]).where("id", "=", source.id).forUpdate().executeTakeFirst();
     if (current?.revision !== source.revision || !["queued", "running"].includes(current.status)) return undefined;
     const held = await trx.updateTable("brain_source_jobs").set({
       revision: sql`revision + 1`, progressed_at: at, lease_until: status === "running" ? leaseUntil(at) : null,
     }).where("source_id", "=", source.id).where("revision", "=", job.revision).where("lease_until", ">", at).returningAll().executeTakeFirst();
     if (!held) return undefined;
-    await writeItems(trx, source, docs);
+    const binding = connection && googleBinding(connection);
+    if (docs.length && !binding) throw new Error("Missing Google provenance");
+    const admitted = docs.slice(0, Math.max(0, SOURCE_MAX_ITEMS - current.item_count));
+    if (binding) await writeItems(trx, source, admitted, binding, signal);
     const itemCount = Number((await trx.selectFrom("brain_items").select((eb) => eb.fn.countAll().as("count"))
       .where("source_id", "=", source.id).where("deleted_at", "is", null).executeTakeFirstOrThrow()).count);
     const finalStatus = status === "running" && itemCount >= SOURCE_MAX_ITEMS ? "partial" : status;
     let discovered = held.discovered;
-    checkpoint.pending += docs.length;
-    if (finalStatus === "partial" || (connection && (finalStatus !== "running" || checkpoint.pending >= EXTRACT_EVERY))) {
+    checkpoint.pending += admitted.length;
+    if (finalStatus === "partial" || (connection && (finalStatus === "complete" || finalStatus === "slow" || checkpoint.pending >= EXTRACT_EVERY))) {
       const rows = await trx.selectFrom("brain_items").select(["id", "source_doc"])
         .where("source_id", "=", source.id).where("deleted_at", "is", null).where("source_doc", "is not", null)
         .orderBy("occurred_at", "desc").limit(SOURCE_MAX_ITEMS).execute();
-      const counts = await runBrainExtraction(new BrainEntityRepository(trx, null), source.scope_id, rows.map(sourceDoc), { ownAddresses: connection?.ownAddresses });
+      const counts = await runBrainExtraction(new BrainEntityRepository(trx, null), source.scope_id, rows.map(sourceDoc), {
+        ownAddresses: connection?.ownAddresses, googleSourceId: source.id, signal,
+      });
       discovered = counts.person + counts.subscription + counts.important_date + counts.recurring;
       checkpoint.pending = 0;
     }
@@ -89,6 +101,9 @@ async function commit(worker: Worker, job: SourceJob, checkpoint: Checkpoint, do
       status: finalStatus, error_code: error, item_count: itemCount,
       ...(finalStatus === "complete" ? { last_sync_at: at, cursor: checkpoint.historyId ?? source.cursor } : {}),
     }).where("id", "=", source.id).where("revision", "=", source.revision).execute();
+    const paused = (await trx.selectFrom("brain_settings").select("paused_at").where("owner_id", "=", source.scope_id).executeTakeFirst())?.paused_at;
+    if (paused) throw new DOMException("Source paused", "AbortError");
+    signal.throwIfAborted();
     return { ...held, lease_until: finalStatus === "running" ? held.lease_until : null, discovered };
   });
 }
@@ -111,7 +126,7 @@ export async function runSource(worker: Worker, initial: SourceJob): Promise<voi
       return;
     }
     connection = await resolve();
-    if (!connection?.accessGranted || connection.connectionId !== source.connection_id) {
+    if (!connection?.accessGranted || connection.connectionId !== source.connection_id || !googleBinding(connection)) {
       connection = null;
       status = "not_connected";
       return;
@@ -154,7 +169,7 @@ export async function runSource(worker: Worker, initial: SourceJob): Promise<voi
       if (!job.lease_until) return;
     }
   } catch (caught: unknown) {
-    if (signal.aborted) return;
+    if (signal.aborted || (caught instanceof DOMException && caught.name === "AbortError")) return;
     const timedOut = caught instanceof DOMException && caught.name === "TimeoutError";
     status = now().getTime() >= started + SOURCE_PHASE_MS ? "partial"
       : now().getTime() - job.progressed_at.getTime() >= SOURCE_WATCHDOG_MS ? "slow" : "failed";

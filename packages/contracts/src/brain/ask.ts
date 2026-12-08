@@ -24,7 +24,7 @@ export const BrainAskSourceSchema = z.object({
   /** The number the answer cites as [n]. */
   n: z.number().int().positive(),
   itemId: z.string(),
-  type: z.enum(["note"]),
+  type: z.enum(["note", "email", "calendar"]),
   title: z.string(),
   path: BrainNotePathSchema.nullable(),
   excerpt: z.string().max(BRAIN_ASK_SNIPPET_MAX_CHARS),

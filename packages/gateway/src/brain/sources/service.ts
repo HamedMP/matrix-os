@@ -22,6 +22,7 @@ export interface BrainSourcesOptions {
   db: Kysely<BrainDatabase>;
   ownerId: string;
   google?: BrainGoogleSourcesPort;
+  revokeGoogle?: BrainGoogleSourcesPort["revoke"];
   flags: BrainFeatureGate;
   settings: BrainSettingsService;
   ingestKilled(): boolean;
@@ -143,7 +144,8 @@ export class BrainSourcesService {
   }
 
   private state(kind: BrainSourceKind, row?: SourceRow): BrainSource {
-    const status = BrainSourceStatusSchema.safeParse(row?.status).data ?? "not_connected";
+    const stored = BrainSourceStatusSchema.safeParse(row?.status).data ?? "not_connected";
+    const status = !this.options.google && !stored.startsWith("forget") ? "not_connected" : stored;
     const paused = this.options.settings.isPausedCached() || this.options.ingestKilled();
     return {
       id: row?.id ?? null, kind, status: paused && JOB_STATES.includes(status) ? "paused" : status,
@@ -216,6 +218,15 @@ export class BrainSourcesService {
     this.workers.get(BrainSourceKindSchema.parse(row.kind))?.abort.abort();
     this.forget.wake();
     return pending;
+  }
+
+  async purgeDelivery(ownerId: string, connectionId: string, signal: AbortSignal): Promise<string[]> {
+    this.assertOwner(ownerId);
+    const connected = await this.options.db.selectFrom("brain_sources").select("kind")
+      .where("scope_kind", "=", "personal").where("scope_id", "=", ownerId)
+      .where("connection_id", "=", connectionId).where("kind", "in", BrainSourceKindSchema.options).limit(2).execute();
+    for (const { kind } of connected) this.workers.get(BrainSourceKindSchema.parse(kind))?.abort.abort();
+    return this.forget.purgeForConnection(connectionId, signal);
   }
 
   async undoForget(ownerId: string, ref: BrainSourceRef, revision: number): Promise<BrainSource> {
