@@ -7,10 +7,10 @@
 import { randomRequestId } from "./request-id.js";
 import {
   AgentNodeSchema, ArchivedSessionsResponseSchema, RaceBenchmarkSchema, WaitGraphSchema,
-  ProjectCiSchema, ProjectTestsStateSchema, RunProjectTestsResponseSchema, DecisionResponseSchema, SpawnResponseSchema, RaceResponseSchema, RacesListResponseSchema, NodesListResponseSchema, NotesResponseSchema, SpaceNoteSchema, AgentApprovalSchema, AgentsErrorCodeSchema, DecideApprovalResponseSchema, InboxActResponseSchema, InboxCountsSchema, InboxListResponseSchema,
+  ProjectCiSchema, ProjectTestsStateSchema, RunProjectTestsResponseSchema, DecisionResponseSchema, BroadcastResponseSchema, SpawnResponseSchema, RaceResponseSchema, RacesListResponseSchema, NodesListResponseSchema, NotesResponseSchema, SpaceNoteSchema, AgentApprovalSchema, AgentsErrorCodeSchema, DecideApprovalResponseSchema, InboxActResponseSchema, InboxCountsSchema, InboxListResponseSchema,
   parseAgentsServerFrame,
   type ActivityInboxItem, type AgentsErrorCode, type AgentsServerFrame, type InboxActRequest, type InboxCounts,
-  type InboxFilter, type InboxListResponse, type AgentApproval, type SpawnRequest, type SpawnResponse, type AgentNode, type SpaceNote, type CreateRaceRequest, type Race, type RaceBenchmark, type WaitGraph, type ProjectCi, type ProjectTestRun, type ProjectTestsState, type ChooseDecisionRequest, type DecisionGate, type DecideApprovalRequest, type DecideApprovalResponse,
+  type InboxFilter, type InboxListResponse, type AgentApproval, type SpawnRequest, type SpawnResponse, type AgentNode, type SpaceNote, type CreateRaceRequest, type Race, type RaceBenchmark, type WaitGraph, type ProjectCi, type ProjectTestRun, type ProjectTestsState, type ChooseDecisionRequest, type DecisionGate, type Broadcast, type BroadcastRequest, type DecideApprovalRequest, type DecideApprovalResponse,
 } from "@matrix-os/contracts/agents-orchestration";
 
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -47,6 +47,11 @@ export interface AgentsClient {
     markRead(input: { itemIds?: string[]; upToSeq?: number; device: string }): Promise<{ itemIds: string[] }>;
   };
   spawn(request: SpawnRequest): Promise<SpawnResponse>;
+  /** BRD-1 broadcast to many agents. */
+  broadcasts: {
+    send(request: BroadcastRequest): Promise<Broadcast>;
+    sendAgain(broadcastId: string, nodeIds: string[]): Promise<Broadcast>;
+  };
   /** ORC-3 decision gates. */
   decisions: {
     get(decisionId: string): Promise<DecisionGate>;
@@ -172,6 +177,14 @@ export function createAgentsClient(transport: AgentsTransport): AgentsClient {
       appendNote(nodeId, text) {
         return request(`/api/agents/nodes/${encodeURIComponent(nodeId)}/notes`, { method: "POST", body: JSON.stringify({ text }) },
           (value) => SpaceNoteSchema.parse((value as { note?: unknown }).note));
+      },
+    },
+    broadcasts: {
+      async send(body) {
+        return (await request("/api/agents/broadcasts", { method: "POST", body: JSON.stringify(body) }, (value) => BroadcastResponseSchema.parse(value))).broadcast;
+      },
+      async sendAgain(broadcastId, nodeIds) {
+        return (await request(`/api/agents/broadcasts/${encodeURIComponent(broadcastId)}/send-again`, { method: "POST", body: JSON.stringify({ nodeIds }) }, (value) => BroadcastResponseSchema.parse(value))).broadcast;
       },
     },
     decisions: {
