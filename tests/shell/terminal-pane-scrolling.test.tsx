@@ -1236,6 +1236,37 @@ describe("TerminalPane scrolling", () => {
     expect(viewport.style.filter).toBe("brightness(1.4)");
   });
 
+  it("returns a terminal to the legacy line height, scrollback and Option-as-Meta when the account look goes away", async () => {
+    terminalSettingsState.account = {
+      themeId: "forest", xtermTheme: getTerminalThemePreset("dark"), fontFamily: "Fira Code", fontSize: 15, ligatures: false,
+      cursorStyle: "underline", cursorBlink: false, lineHeight: 1.5, scrollback: 20_000, optionAsMeta: false, padding: 6, bell: "off",
+    };
+    const pane = () => (
+      <TerminalPane
+        paneId="pane-account-look-gone"
+        cwd=""
+        theme={theme}
+        isFocused={false}
+        isClosing={false}
+        shouldCacheOnUnmount={() => false}
+        shouldDestroyOnUnmount={() => false}
+        onFocus={() => {}}
+      />
+    );
+    const { rerender } = render(pane());
+    await waitFor(() => expect(createdTerminals).toHaveLength(1));
+    const terminal = createdTerminals[0];
+    await waitFor(() => expect(vi.mocked(applyTerminalAppearance)).toHaveBeenCalledWith(
+      terminal, expect.anything(), expect.objectContaining({ lineHeight: 1.5, scrollback: 20_000, macOptionIsMeta: false }),
+    ));
+
+    // The flag turned off or the account route became unavailable: the legacy picker shows again.
+    terminalSettingsState.account = null;
+    rerender(pane());
+    await waitFor(() => expect(vi.mocked(applyTerminalAppearance).mock.calls.at(-1)?.[2])
+      .toMatchObject({ lineHeight: 1, scrollback: 10_000, macOptionIsMeta: true, padding: 0 }));
+  });
+
   it("applies scroll surface and options to cached xterm instances on restore", async () => {
     const cached = createCachedTerminal();
     const fitAddon = { fit: vi.fn() };
