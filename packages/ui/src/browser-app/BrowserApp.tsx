@@ -6,6 +6,9 @@ import { fileBrowserPath, fileBrowserUrl, normalizeBrowserUrl, type BrowserTab, 
 import type { FilesProvider } from "../files/files-provider";
 import { FileDirectoryView } from "./FileDirectoryView";
 import { NetworkPanel, type BrowserNetworkEntry } from "./NetworkPanel";
+import { AgentTabBanner } from "./AgentTabBanner";
+import type { BrowserAgentTabsClient } from "./agent-tabs-client";
+import { useAgentTabs } from "./use-agent-tabs";
 import { browserTabTitle, EMPTY_BROWSER_TABS, newBrowserTabId, parseBrowserTabs, reduceBrowserTabs } from "./tab-store";
 import { Input } from "../Input";
 
@@ -35,6 +38,8 @@ export interface BrowserAppProps {
    * `reload` counts this tab's Reload clicks: a new value asks the page to reload in place.
    */
   renderPage?: (tab: BrowserTab, computer: BrowserComputer | undefined, active: boolean, reload: number) => ReactNode;
+  /** C4: a computer's agent-tabs client (stable per computer), so its streamed view shows the Agent banner; null when none. */
+  agentTabsFor?: (computer: BrowserComputer) => BrowserAgentTabsClient | null;
   /** Electron: the state of a computer's route, so a routed tab can say it lost its route. */
   routeState?: (computer: BrowserComputer) => "connected" | "reconnecting" | "lost" | undefined;
   persistence?: BrowserAppPersistence;
@@ -161,6 +166,22 @@ const iconButton = "rounded p-1 hover:bg-[var(--bg-hover,rgba(0,0,0,.06))] disab
  * Desktop: a tab strip mixing computers with via chips, a URL bar and the
  * new-tab page. On the web every tab is streamed (PE-1).
  */
+/** C4: the computer's agent tabs above its streamed view (the broker's phase is shared by its tabs). */
+function StreamedAgentBanner({ computer, client }: { computer: BrowserComputer; client: BrowserAgentTabsClient | null }) {
+  const agentTabs = useAgentTabs(client);
+  const first = agentTabs.tabs[0];
+  if (!first) return null;
+  return (
+    <AgentTabBanner
+      phase={first.phase}
+      computerName={computer.name}
+      busy={agentTabs.busy}
+      onTakeControl={() => agentTabs.takeControl(first.tabId)}
+      onHandBack={() => agentTabs.handBack(first.tabId)}
+    />
+  );
+}
+
 /** A routed tab whose route dropped: it never falls back to another network on its own; the user chooses. */
 function RouteLostBar({ computer, state, thisMac, onRetry, onOpenOn }: {
   computer: BrowserComputer;
@@ -211,7 +232,7 @@ function AddressBar({ tab, onNavigate }: { tab: BrowserTab; onNavigate: (url: st
   );
 }
 
-export function BrowserApp({ computers, platform, renderStreamed, renderPage, routeState, persistence, filesFor, routedTools, onTabClosed, navigationRequest, onNavigationHandled, initialUrl, active = true }: BrowserAppProps) {
+export function BrowserApp({ computers, platform, renderStreamed, renderPage, routeState, agentTabsFor, persistence, filesFor, routedTools, onTabClosed, navigationRequest, onNavigationHandled, initialUrl, active = true }: BrowserAppProps) {
   const [state, dispatch] = useReducer(reduceBrowserTabs, undefined, () => persistence ? parseBrowserTabs(persistence.load()) : EMPTY_BROWSER_TABS);
   /** Reload clicks per tab id (bounded by the tab cap; closed tabs' entries are harmless and few). */
   const [reloads, setReloads] = useState<Record<string, number>>({});
@@ -359,6 +380,9 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, ro
           onRetry={() => setReloads((current) => ({ ...current, [tab.tabId]: (current[tab.tabId] ?? 0) + 1 }))}
           onOpenOn={(mac) => dispatch({ kind: "move", tabId: tab.tabId, computerId: mac.id, mode: "this_mac" })}
         />
+      ) : null}
+      {tab?.mode === "streamed" && computer?.streamed && agentTabsFor ? (
+        <StreamedAgentBanner key={computer.id} computer={computer} client={agentTabsFor(computer)} />
       ) : null}
       <div className="relative min-h-0 flex-1">
         {tab === null ? (
