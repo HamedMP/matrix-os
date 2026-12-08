@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { formatMicrousd, type SlackSpendPage, type SlackSpendRow } from "@matrix-os/contracts";
 import type { MessagingClient } from "../messaging-client.js";
+import { Button } from "../../Button.js";
 
 /**
  * Spec 2795 B6 (R-S11), Figma 42.4 (3141:88506): spend by requester for a month (the current month and
@@ -50,6 +51,16 @@ export function SlackSpendTable({ client, teamId }: { client: MessagingClient; t
   }, [client, teamId]);
   useEffect(() => { void load(); }, [load]);
 
+  const more = async () => {
+    if (!page?.nextCursor) return;
+    try {
+      const next = await client.slack.spend.list(teamId, page.month, page.nextCursor);
+      setPage({ ...page, rows: [...page.rows, ...next.rows], nextCursor: next.nextCursor });
+    } catch (error: unknown) {
+      console.warn("[messaging] more Slack spend unavailable", error instanceof Error ? error.name : "UnknownError");
+      setNotice("Couldn't load more people. Try again.");
+    }
+  };
   const save = async (run: () => Promise<"ok" | "conflict">) => {
     setNotice(null);
     try {
@@ -62,7 +73,7 @@ export function SlackSpendTable({ client, teamId }: { client: MessagingClient; t
     }
   };
 
-  if (failed) return <div role="alert"><p style={{ fontSize: 13 }}>Spend is unavailable right now.</p><button type="button" onClick={() => void load(page?.month)}>Try again</button></div>;
+  if (failed) return <div role="alert"><p style={{ fontSize: 13 }}>Spend is unavailable right now.</p><Button size="sm" variant="secondary" type="button" onClick={() => void load(page?.month)}>Try again</Button></div>;
   if (!page) return <p style={{ fontSize: 13 }} aria-busy="true">Loading spend…</p>;
   return (
     <section aria-label="Slack spend">
@@ -98,6 +109,7 @@ export function SlackSpendTable({ client, teamId }: { client: MessagingClient; t
           ))}
         </div>
       )}
+      {page.nextCursor ? <Button size="sm" variant="secondary" type="button" onClick={() => void more()} style={{ marginBottom: 16 }}>Load more people</Button> : null}
       <h4 style={{ fontSize: 14, fontWeight: 600, margin: "0 0 8px" }}>Caps</h4>
       <div style={box}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px 14px", fontSize: 13 }}>

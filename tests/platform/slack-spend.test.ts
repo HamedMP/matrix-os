@@ -41,6 +41,15 @@ describe("Slack spend per requester (R-S11)", () => {
     expect(page.rows).toEqual([expect.objectContaining({ actorId: "user_theo", requests: 2, spendMicrousd: 19_500_000, reservedMicrousd: 2_000_000, capMicrousd: 20_000_000 })]);
   });
 
+  it("keeps an unknown-cost request counted against the cap instead of settling it at $0", async () => {
+    await spend.reserve(key("Ev1"));
+    expect(await spend.settle(key("Ev1"), null)).toEqual({ status: "settled", microusd: null, capMicrousd: 20_000_000 });
+    expect((await spend.list("org_1", "2026-12", undefined)).rows[0]).toMatchObject({ reservedMicrousd: 2_000_000, spendMicrousd: 0 });
+    // The real cost can still settle it later.
+    expect(await spend.settle(key("Ev1"), 40_000)).toMatchObject({ microusd: 40_000 });
+    expect((await spend.list("org_1", "2026-12", undefined)).rows[0]).toMatchObject({ reservedMicrousd: 0, spendMicrousd: 40_000 });
+  });
+
   it("releases a leaked reservation after 24 hours", async () => {
     await spend.reserve(key("Ev1"));
     clock = new Date(clock.getTime() + 24 * 3_600_000 + 1);
