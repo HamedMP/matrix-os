@@ -13,6 +13,7 @@ import { createAgentsApprovalRoutes } from "../agents/routes/approvals.js";
 import { createAgentsSpawnRoutes } from "../agents/routes/spawn.js";
 import { createAgentsNodeRoutes } from "../agents/routes/nodes.js";
 import type { SpawnRunner, TabRef } from "../agents/spawn-service.js";
+import type { StudioV2StartupContext, StudioV2ModuleHandle } from "./studio-v2-startup.js";
 import { isInteractiveOwnerPrincipal, hasVerifiedRuntimeBearer } from "../request-principal.js";
 import { isDirectLoopbackCaller } from "../terminal-agent/local-token.js";
 import { registerAgentsStreamWebSocket } from "../agents/routes/stream-ws.js";
@@ -107,4 +108,13 @@ export function isHumanCaller(c: Context, getPrincipal: (c: Context) => RequestP
   if (isDirectLoopbackCaller(remoteAddress, (name) => c.req.header(name)) && hasVerifiedRuntimeBearer(c)) return false;
   if (isInteractiveOwnerPrincipal(c, principal)) return true;
   return principal.source === "dev-default" && env.NODE_ENV !== "production";
+}
+
+/** WS-4's Studio v2 startup module (program D18): one line in STUDIO_V2_MODULES. */
+export async function startAgentsStudio(ctx: StudioV2StartupContext): Promise<StudioV2ModuleHandle> {
+  const mount = mountAgentOrchestration({
+    app: ctx.app, upgradeWebSocket: ctx.upgradeWebSocket, db: ctx.kysely, ownerIds: ctx.ownerIds,
+    getPrincipal: ctx.requirePrincipal, homePath: ctx.homePath, terminalAgents: ctx.terminalAgents, env: ctx.env,
+  });
+  return { close: () => mount.close() };
 }
