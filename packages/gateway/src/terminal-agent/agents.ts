@@ -52,6 +52,8 @@ export type TerminalCaller = z.infer<typeof TerminalCallerSchema>;
 export const TerminalLabelsSchema = z.record(TerminalLabelKeySchema, TerminalLabelValueSchema)
   .refine((labels) => Object.keys(labels).length <= MAX_TERMINAL_LABELS, { message: "Too many labels" });
 
+type FirstMessageAdmission = (send: () => Promise<TerminalFirstMessage>) => Promise<TerminalFirstMessage>;
+
 export interface TerminalRunInput {
   projectId?: string;
   name: string;
@@ -148,7 +150,9 @@ export function createTerminalAgents(options: {
   }
 
   /** Wait until a just-started agent can take input, then send its first message once. */
-  async function deliverFirstMessage(ref: TerminalRef, text: string, readyTimeoutMs: number): Promise<TerminalFirstMessage> {
+  async function deliverFirstMessage(
+    ref: TerminalRef, text: string, readyTimeoutMs: number, admit: FirstMessageAdmission = (send) => send(),
+  ): Promise<TerminalFirstMessage> {
     const started = now();
     let screen = "";
     let screenSince = now();
@@ -180,9 +184,13 @@ export function createTerminalAgents(options: {
       const settled = current.trim() !== "" && now() - screenSince >= SCREEN_SETTLE_MS;
       if (status === "idle" || status === "done" || (status === undefined && settled)) {
         try {
-          // The send's wait for a person's draft must also fit inside the launch deadline.
-          await options.verbs.send(ref, { text, maxHoldMs: Math.max(0, readyTimeoutMs - (now() - started)) });
-          return { sent: true };
+          return await admit(async () => {
+            // Admission and the wait for a person's draft both count toward the launch deadline.
+            const remaining = readyTimeoutMs - (now() - started);
+            if (remaining <= 0) return { sent: false, reason: "not_ready" };
+            await options.verbs.send(ref, { text, maxHoldMs: remaining });
+            return { sent: true };
+          });
         } catch (error: unknown) {
           if (error instanceof TerminalAgentVerbError) {
             return { sent: false, reason: error.code === "blocked" ? "blocked" : error.code === "finished" ? "finished" : "failed" };
@@ -301,7 +309,7 @@ export function createTerminalAgents(options: {
   }
 
   return {
-    async run(input: TerminalRunInput): Promise<TerminalRunResult> {
+    async run(input: TerminalRunInput, admitFirstMessage?: FirstMessageAdmission): Promise<TerminalRunResult> {
       const template = input.template ? await options.templates.get(input.template) : undefined;
       if (input.template && !template) throw new TerminalAgentVerbError("not_found");
       if (input.template && input.argv) throw new TerminalAgentVerbError("invalid_request");
@@ -359,7 +367,7 @@ export function createTerminalAgents(options: {
       const readyTimeoutMs = Math.min(READY_TIMEOUT_MS, Math.max(1_000, input.readyTimeoutMs ?? READY_TIMEOUT_MS));
       // The helper is running and registered: from here on a failure is reported in
       // `firstMessage`, never as a failed run that a caller would retry.
-      const firstMessage = await deliverFirstMessage(ref, wrapped, readyTimeoutMs).catch((error: unknown): TerminalFirstMessage => {
+      const firstMessage = await deliverFirstMessage(ref, wrapped, readyTimeoutMs, admitFirstMessage).catch((error: unknown): TerminalFirstMessage => {
         // Send failures are handled inside; this is a readiness check, so nothing was sent.
         console.warn("[gateway] terminal readiness check failed", error instanceof Error ? error.name : "unknown_error");
         return { sent: false, reason: "not_ready" };

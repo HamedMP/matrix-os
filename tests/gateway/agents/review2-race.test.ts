@@ -83,24 +83,34 @@ describe("round 2 P0-3: the project fence follows the folder", () => {
     await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
   });
 
-  async function terminalServices(fenced: string[] = []) {
+  async function terminalServices(fenced: string[] = [], readiness?: Promise<void>) {
     const home = await projectHome();
     roots.push(home);
     const created: Array<{ workspace: string; cwd: string }> = [];
     const ensured: Array<string | undefined> = [];
+    const writes: string[] = [];
+    const tabId = `tt_${"0".repeat(31)}1`;
     const runtime = {
-      listWorkspaces: async () => [],
+      listWorkspaces: async () => readiness && created[0] ? [{
+        id: PROJECT_WORKSPACE, scope: "project", projectId: "proj_site1",
+        tabs: [{ id: tabId, name: "racer", cwd: created[0].cwd, status: "running", accessScope: "owner" }],
+      }] : [],
       getSnapshot: async () => undefined,
-      writeInput: async () => undefined,
-      listAgentStatuses: async () => [],
+      writeInput: async (_ref: TabRef, text: string) => { writes.push(text); },
+      listAgentStatuses: async () => {
+        if (!readiness || !created[0]) return [];
+        await readiness;
+        return [{ ref: { workspaceId: PROJECT_WORKSPACE, tabId }, status: "idle", reportedAt: new Date().toISOString() }];
+      },
       ensureWorkspace: async (input: { projectId?: string } = {}) => { ensured.push(input.projectId); return { id: input.projectId ? PROJECT_WORKSPACE : MAIN_WORKSPACE }; },
       createTab: async (workspace: string, input: { cwd: string }) => { created.push({ workspace, cwd: input.cwd }); return { id: `tt_${String(created.length).padStart(32, "0")}`, incarnation: `ti_${"a".repeat(32)}` }; },
       terminateTab: async () => undefined,
     };
-    const admission = queueingAdmission(new Set(fenced));
+    const fencedProjects = new Set(fenced);
+    const admission = queueingAdmission(fencedProjects);
     const built = createTerminalAgentServices({ runtime: runtime as never, homePath: home, terminalOwnerIds: ["user_owner"], projectAdmission: admission as never });
     closers.push(() => built.close());
-    return { home, built, created, ensured, admission };
+    return { home, built, created, ensured, admission, fencedProjects, writes };
   }
   const launch = (cwd: string, projectId?: string) => ({ name: "racer", cwd, argv: ["claude"], noParent: true, ...(projectId ? { projectId } : {}) });
 
@@ -130,6 +140,25 @@ describe("round 2 P0-3: the project fence follows the folder", () => {
     expect(admission.calls).toEqual([{ projectId: "proj_site1", kind: "run" }]);
     await expect(built.admitted.run(launch(join(home, "code/notes"), "site"))).rejects.toMatchObject({ code: "invalid_request" });
     expect(created).toHaveLength(1);
+  });
+
+  it("checks the project fence again before sending a delayed first task", async () => {
+    const ready = deferred();
+    const started = deferred();
+    const { home, built, admission, fencedProjects, writes } = await terminalServices([], ready.promise);
+    const running = built.admitted.run({
+      ...launch(join(home, "projects/site/repo")), task: "Review the changes", onStarted: started.resolve,
+    });
+    try {
+      await started.promise;
+      await admission.withProject("user_owner", "proj_site1", "write", async () => { fencedProjects.add("proj_site1"); });
+      ready.resolve();
+      expect((await running).firstMessage).toEqual({ sent: false, reason: "failed" });
+      expect(writes).toEqual([]);
+    } finally {
+      ready.resolve();
+      await running;
+    }
   });
 
   it("worktree operations and test runs are admitted by project and by folder", async () => {

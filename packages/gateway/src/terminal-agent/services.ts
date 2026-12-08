@@ -197,8 +197,8 @@ export function createTerminalAgentServices(options: {
       const labels = tagged ? { ...input.labels, [SPAWN_REQUEST_LABEL]: requestId } : input.labels;
       // The authoritative project: a folder inside a project is fenced with it even when the caller names none.
       const projectId = await launchProjects.forLaunch(input.projectId, input.cwd);
-      // Admitted until the tab exists. The wait for the agent and its first message (up to a minute)
-      // runs outside, so several launches in one project (a race) do not queue behind each other.
+      // Release admission once the tab exists so other racers can boot in parallel.
+      // The eventual send takes its own admission against the same project.
       let launched!: Promise<TerminalRunResult>;
       await admitProject(projectId, "run", async () => {
         let tabId: string | undefined;
@@ -219,7 +219,7 @@ export function createTerminalAgentServices(options: {
                 started();
               }
             },
-          });
+          }, (send) => options.projectAdmission.withProject(ownerId(), projectId, "run", send));
           launched.then(() => started(), failed);
         });
       });
