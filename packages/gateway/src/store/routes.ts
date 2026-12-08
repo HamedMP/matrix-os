@@ -1,7 +1,7 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod/v4";
 import { bodyLimit } from "hono/body-limit";
-import { StoreCatalogQuerySchema, StoreError, StoreInstallPlanRequestSchema, StoreInstallStartSchema, StoreListingIdSchema, StoreRatingSetSchema, StoreRestoreSchema, StoreSlugSchema, StoreUninstallSchema, StoreSearchQuerySchema, storeErrorStatus } from "@matrix-os/contracts/store";
+import { StoreCatalogQuerySchema, StoreError, StoreInstallPlanRequestSchema, StoreInstallStartSchema, StoreListingIdSchema, StoreDraftPatchSchema, StoreDraftIdSchema, StoreRatingSetSchema, StoreRestoreSchema, StoreSlugSchema, StoreUninstallSchema, StoreSearchQuerySchema, storeErrorStatus } from "@matrix-os/contracts/store";
 import { isRequestPrincipalError, mapRequestPrincipalError, requireRequestPrincipal } from "../request-principal.js";
 import type { AppGalleryService } from "../app-gallery/service.js";
 import { GalleryError } from "../app-gallery/filesystem.js";
@@ -10,6 +10,7 @@ import { createStorePlatformClient, type StorePlatformClient } from "./platform-
 import { isStoreEnabled, isStoreFlagEnabled } from "./feature-gate.js";
 import { createStoreInstallPlans } from "./install-plan.js";
 import { createStoreInstalled } from "./installed.js";
+import { createStoreDrafts, type StoreDrafts } from "./drafts.js";
 import { createStoreInstallJobs, type StoreInstallJobs } from "./install-jobs.js";
 
 export interface StoreRouteOptions {
@@ -24,7 +25,7 @@ export interface StoreRouteOptions {
   computer?: () => { name: string; version: string };
 }
 
-export interface StoreRuntime { catalog: StoreCatalogService; gallery: AppGalleryService; jobs: StoreInstallJobs }
+export interface StoreRuntime { catalog: StoreCatalogService; gallery: AppGalleryService; jobs: StoreInstallJobs; drafts: StoreDrafts }
 
 function platformFromEnv(env: NodeJS.ProcessEnv): StorePlatformClient | null {
   const url = env.PLATFORM_INTERNAL_URL;
@@ -213,7 +214,66 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     } catch (error) { return mapStoreError(c, error); }
   });
 
-  return { catalog, gallery, jobs };
+  // ── Publishing (S-B1..S-B3): drafts, privacy check, findings ──
+  const drafts = createStoreDrafts({ homePath: options.homePath });
+  const draftBody = bodyLimit({ maxSize: 64 * 1024, onError: c => c.json({ error: "too_large" }, 413) });
+  const requirePublishSwitch = () => { if (!isStoreFlagEnabled("matrix_store_publish", env)) throw new StoreError("paused"); };
+  const draftId = (c: Context) => { const id = StoreDraftIdSchema.safeParse(c.req.param("id")); if (!id.success) throw new StoreError("invalid_request"); return id.data; };
+  const CreateDraftSchema = z.strictObject({ type: z.literal("create"), appSlug: StoreSlugSchema });
+  const ActionSchema = (type: string) => z.strictObject({ type: z.literal(type) });
+
+  app.get("/api/store/publish/apps", async c => {
+    try { return c.json({ items: await drafts.apps() }); }
+    catch (error) { return mapStoreError(c, error); }
+  });
+  app.post("/api/store/drafts", smallBody, async c => {
+    try {
+      requirePublishSwitch();
+      const body = CreateDraftSchema.safeParse(await readBody(c));
+      if (!body.success) throw new StoreError("invalid_request");
+      return c.json(await drafts.create(body.data.appSlug), 201);
+    } catch (error) { return mapStoreError(c, error); }
+  });
+  app.get("/api/store/drafts/:id", async c => {
+    try { return c.json(await drafts.get(draftId(c))); }
+    catch (error) { return mapStoreError(c, error); }
+  });
+  app.patch("/api/store/drafts/:id", draftBody, async c => {
+    try {
+      requirePublishSwitch();
+      const id = draftId(c);
+      const body = StoreDraftPatchSchema.safeParse(await readBody(c));
+      if (!body.success) throw new StoreError("invalid_request");
+      return c.json(await drafts.patch(id, body.data));
+    } catch (error) { return mapStoreError(c, error); }
+  });
+  app.post("/api/store/drafts/:id/scrub", smallBody, async c => {
+    try {
+      requirePublishSwitch();
+      const id = draftId(c);
+      if (!ActionSchema("start").safeParse(await readBody(c)).success) throw new StoreError("invalid_request");
+      return c.json(await drafts.startScrub(id), 202);
+    } catch (error) { return mapStoreError(c, error); }
+  });
+  app.post("/api/store/drafts/:id/refresh", smallBody, async c => {
+    try {
+      requirePublishSwitch();
+      const id = draftId(c);
+      if (!ActionSchema("refresh").safeParse(await readBody(c)).success) throw new StoreError("invalid_request");
+      return c.json(await drafts.refresh(id));
+    } catch (error) { return mapStoreError(c, error); }
+  });
+  app.delete("/api/store/drafts/:id", smallBody, async c => {
+    try {
+      requirePublishSwitch();
+      const id = draftId(c);
+      if (!ActionSchema("discard").safeParse(await readBody(c)).success) throw new StoreError("invalid_request");
+      await drafts.discard(id);
+      return c.json({ discarded: true });
+    } catch (error) { return mapStoreError(c, error); }
+  });
+
+  return { catalog, gallery, jobs, drafts };
 }
 
 export const StoreFlagsResponseSchema = z.strictObject({ enabled: z.boolean() });

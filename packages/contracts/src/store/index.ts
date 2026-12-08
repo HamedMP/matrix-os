@@ -6,3 +6,6 @@ export * from "./install.js";
 export * from "./search.js";
 export * from "./ratings.js";
 export * from "./installed.js";
+export * from "./scrub.js";
+export * from "./capabilities.js";
+export * from "./publish.js";
