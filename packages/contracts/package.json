@@ -11,7 +11,6 @@
     "./collaboration": "./src/collaboration.ts",
     "./collaboration-direct": "./src/collaboration-direct.ts",
     "./codex-chat-import": "./src/codex-chat-import.ts",
-    "./codex-chat-import-client": "./src/codex-chat-import-client.ts",
     "./local-chat-import": "./src/local-chat-import/index.ts",
     "./bots": "./src/bots/index.ts",
     "./mac-verification-terminal": "./src/mac-verification-terminal.ts",

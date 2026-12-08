@@ -21,10 +21,8 @@ import type { GmailAccountRow } from "../chat/jev-recipe-authority.js";
 import { createManagedCreditOwnerAuthorization } from "../ai-providers/provider-managed-credit-authorization.js";
 import { createProviderSettingsRoutes } from "../ai-providers/provider-settings-routes.js";
 import { createChatAgentRoutes } from "../chat/agent-routes.js";
-import { createCodexChatImportRoutes } from "../chat/codex-import-routes.js";
 import { registerLocalChatImports } from "../chat/local-import/runtime.js";
 import type { R2Client } from "../sync/r2-client.js";
-import { CodexChatImporter } from "../chat/codex-importer.js";
 import { createBotContinuationAdmitter } from "../bots/continuations.js";
 import { createBotRoutes } from "../bots/routes.js";
 import type { BotServices } from "../startup/bots.js";
@@ -110,10 +108,6 @@ export function registerCollaborationChatRoutes(options: CollaborationChatRouteO
     getPrincipal: (c) => requireRequestPrincipal(c),
   }));
   registerOwnerCollaborationRoutes({ app, upgradeWebSocket, gatewayCollaboration, collaborationFailClosedReason });
-  app.route("/", createCodexChatImportRoutes({
-    importer: chatRepository ? new CodexChatImporter(chatRepository) : null,
-    getPrincipal: (c) => requireRequestPrincipal(c),
-  }));
   const localImports = registerLocalChatImports({ app, repository: chatRepository, storage: options.syncR2,
     runtimeOwnerId: options.runtimeOwnerId, runtimeSlot: options.runtimeSlot, getPrincipal: c => requireRequestPrincipal(c) });
   app.route("/", createSideChatRoutes({
