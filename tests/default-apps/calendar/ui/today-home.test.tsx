@@ -101,6 +101,17 @@ describe("Calendar Today home coverage (Codex P1)", () => {
     expect(screen.queryAllByText(/^Free ·/)).toHaveLength(0);
     expect(screen.getByText(/Free time isn't shown/)).toBeTruthy();
   });
+
+  // Fault (Codex P1): with a calendar hidden, To approve still read "no clash" for a proposal.
+  it("says a proposal's clashes couldn't be checked while a calendar is hidden", async () => {
+    const { store } = await setup({ officeBridge: on });
+    act(() => { store.receiveProposals([proposal]); });
+    await settle();
+    expect(screen.queryByText("Couldn't check clashes for this day.")).toBeNull();
+    act(() => { store.setCalendarVisible("family", false); });
+    await settle();
+    expect(screen.getByText("Couldn't check clashes for this day.")).toBeTruthy();
+  });
 });
 
 describe("Calendar Today home Upcoming", () => {

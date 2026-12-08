@@ -117,7 +117,9 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
   // An account counts as checked only when every one of its calendars is shown and its events loaded.
   const unchecked = useMemo(() => uncheckedAccounts({ accounts: state.accounts, calendars: state.calendars, unreadAccounts: state.unreadAccounts, eventsStatus: state.eventsStatus }),
     [state.accounts, state.calendars, state.unreadAccounts, state.eventsStatus]);
-  const answered = rangeHasToday && state.accountsStatus === "ready" && state.eventsStatus === "ready" && unchecked.length === 0;
+  // Accounts past the connection cap were never read at all (`accountsOmitted`): nothing is vouched for.
+  const allCovered = unchecked.length === 0 && !state.accountsOmitted;
+  const answered = rangeHasToday && state.accountsStatus === "ready" && state.eventsStatus === "ready" && allCovered;
   const timeline = useMemo(() => todayTimeline({ events: state.events, proposals: state.proposals, timeZone: state.timeZone, now, allAccountsAnswered: answered }),
     [state.events, state.proposals, state.timeZone, now, answered]);
   const upcomingEvents = useUpcomingEvents(readEvents, state, now);
@@ -128,9 +130,10 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
     const seen = new Set(state.events.map((event) => event.id));
     return [...state.events, ...upcomingEvents.filter((event) => !seen.has(event.id))];
   }, [state.events, upcomingEvents]);
-  const checkedUntil = Array.isArray(upcomingEvents)
-    ? dayStartMs(addDays(dayKeyAt(now, state.timeZone), 1 + UPCOMING_DAYS), state.timeZone)
-    : rangeHasToday && state.eventsStatus === "ready" ? instantToMs(state.range.end) : now;
+  // With an account unchecked (hidden calendar, unread, or past the cap) no proposal's clashes are vouched for.
+  const checkedUntil = !allCovered ? now
+    : Array.isArray(upcomingEvents) ? dayStartMs(addDays(dayKeyAt(now, state.timeZone), 1 + UPCOMING_DAYS), state.timeZone)
+      : rangeHasToday && state.eventsStatus === "ready" ? instantToMs(state.range.end) : now;
   const approvals = useMemo(() => toApprove(state.proposals, clashEvents, now, state.timeZone, checkedUntil).filter((item) => !declining.includes(item.proposal.id)),
     [state.proposals, clashEvents, now, state.timeZone, checkedUntil, declining]);
   const next = useMemo(() => upcoming(Array.isArray(upcomingEvents) ? upcomingEvents : [], state.proposals, state.timeZone, now), [upcomingEvents, state.proposals, state.timeZone, now]);
@@ -211,6 +214,9 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
           )}
           {!answered && state.eventsStatus === "ready" && unchecked.length > 0 && (
             <p className="oui-home__muted">Free time isn't shown: {unchecked.length === 1 ? "one account" : `${unchecked.length} accounts`} couldn't be fully checked (a calendar is hidden or couldn't be read).</p>
+          )}
+          {!answered && state.eventsStatus === "ready" && unchecked.length === 0 && state.accountsOmitted && (
+            <p className="oui-home__muted">Free time isn't shown: some connected accounts are past the limit Calendar reads.</p>
           )}
         </section>
         <div className="cal-home__side">
