@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { AppState } from "react-native";
 
 import { useMobileClient } from "@/lib/client";
 import {
@@ -53,6 +54,20 @@ export function useSessionConnection(computerId: string, sessionId: string, surf
   const connection = useRef<MobileTerminalConnection | null>(null);
   const grid = useRef({ cols: 80, rows: 24 });
   const wantsControl = mode.wantsControl;
+  // A locked phone or another app: the socket and its writer lease go at once, not when the OS
+  // drops them. Coming back attaches watching, like any reconnect (Codex run 3 P1-4).
+  const [foreground, setForeground] = useState(() => AppState.currentState !== "background");
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "background") {
+        dispatch({ type: "release-control" });
+        setForeground(false);
+      } else if (state === "active") {
+        setForeground(true);
+      }
+    });
+    return () => subscription.remove();
+  }, []);
 
   const onFrame = useCallback((frame: TerminalServerFrame) => {
     const view = surface.current;
@@ -99,7 +114,7 @@ export function useSessionConnection(computerId: string, sessionId: string, surf
   // An ended terminal is not attached again until Restart or Retry (Greptile #4132).
   const ended = mode.phase === "ended";
   useEffect(() => {
-    if (ended) return;
+    if (ended || !foreground) return;
     let active = true;
     const timeout = setTimeout(() => {
       if (active) dispatch({ type: "socket-failed" });
@@ -148,7 +163,7 @@ export function useSessionConnection(computerId: string, sessionId: string, surf
       connection.current?.detach();
       connection.current = null;
     };
-  }, [client, computerId, sessionId, wantsControl, attempt, onFrame, ended]);
+  }, [client, computerId, sessionId, wantsControl, attempt, onFrame, ended, foreground]);
 
   // A key the open socket refused is retried on that same socket, in order. Keys typed while the
   // socket was down never reach here: every attach drops them before the session controls again.

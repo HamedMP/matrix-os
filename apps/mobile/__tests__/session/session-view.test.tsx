@@ -304,3 +304,55 @@ describe("an ended session stays put (Greptile #4132)", () => {
     expect(mockConnect.mock.calls.length).toBe(attempts);
   });
 });
+
+describe("a backgrounded session lets go of the computer (Codex run 3 P1-4)", () => {
+  beforeEach(() => {
+    sockets.length = 0;
+    mockConnect.mockClear();
+  });
+  afterEach(() => {
+    cleanup();
+    jest.restoreAllMocks();
+  });
+
+  it("closes the socket when the app goes to the background and reattaches watching when it comes back", async () => {
+    const { AppState } = jest.requireActual("react-native");
+    const listeners: Array<(state: string) => void> = [];
+    jest.spyOn(AppState, "addEventListener").mockImplementation(((_type: string, listener: (state: string) => void) => {
+      listeners.push(listener);
+      return { remove: () => { listeners.splice(listeners.indexOf(listener), 1); } };
+    }) as never);
+    renderView();
+    await act(async () => undefined);
+    await attach("observer");
+    await takeControl();
+    expect(last().options.ownership).toBe("exclusive");
+    const writer = last();
+    await act(async () => { for (const listener of [...listeners]) listener("background"); });
+    expect(writer.open).toBe(false);
+    const attempts = mockConnect.mock.calls.length;
+    // Still in the background: no new socket.
+    await act(async () => undefined);
+    expect(mockConnect.mock.calls.length).toBe(attempts);
+    await act(async () => { for (const listener of [...listeners]) listener("active"); });
+    expect(mockConnect.mock.calls.length).toBe(attempts + 1);
+    expect(last().options.ownership).toBe("observe");
+    await attach("observer");
+    expect(screen.getByTestId("session-take-control")).toBeTruthy();
+  });
+
+  it("keeps the socket through a brief inactive state (the app switcher, a system sheet)", async () => {
+    const { AppState } = jest.requireActual("react-native");
+    const listeners: Array<(state: string) => void> = [];
+    jest.spyOn(AppState, "addEventListener").mockImplementation(((_type: string, listener: (state: string) => void) => {
+      listeners.push(listener);
+      return { remove: () => undefined };
+    }) as never);
+    renderView();
+    await act(async () => undefined);
+    await attach("observer");
+    await act(async () => { for (const listener of [...listeners]) listener("inactive"); });
+    expect(last().open).toBe(true);
+    expect(mockConnect).toHaveBeenCalledTimes(1);
+  });
+});
