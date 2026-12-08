@@ -70,6 +70,19 @@ describe('free daily cap and starter credit', () => {
     await expect(h.spend(await h.credential(identity), 900_000)).resolves.toBeUndefined();
   });
 
+  it('does not count a reservation that expired before it started, but keeps one that started with unknown usage', async () => {
+    await seedFigmaFreeAiPolicy(db, DAY);
+    const h = fundedHarness(db, clock);
+    const credential = await h.credential(await addRuntime(db, 'user_free', 'free', DAY));
+    await h.authorize(credential, 900_000);
+    expect(await readOwnerPromotionalSpendToday(db.executor, 'user_free', DAY)).toBe(900_000);
+    await db.executor.updateTable('ai_funded_usage_reservations').set({ status: 'expired' }).where('owner_id', '=', 'user_free').execute();
+    expect(await readOwnerPromotionalSpendToday(db.executor, 'user_free', DAY)).toBe(0);
+    await expect(h.authorize(credential, 900_000)).resolves.toBeDefined();
+    await db.executor.updateTable('ai_funded_usage_reservations').set({ status: 'expired', started_at: DAY.toISOString() }).where('owner_id', '=', 'user_free').execute();
+    expect(await readOwnerPromotionalSpendToday(db.executor, 'user_free', DAY)).toBe(1_800_000);
+  });
+
   it('changes nothing while the switch is off, even with the policy saved', async () => {
     await seedFigmaFreeAiPolicy(db, DAY);
     setFreeAiPolicyGate(async () => false);
