@@ -109,3 +109,27 @@ describe("push permission timing (MB-A7, 83.10)", () => {
     expect(pushBlockedRow("granted", "web")).toBeNull();
   });
 });
+
+import { childStrip, finishedChip, spawnTargets, SpawnRequestSchema, type AgentNode } from "../../packages/contracts/src/mobile.js";
+
+describe("steer, spawn and children (MB-V4..V6)", () => {
+  const node = (id: string, status: AgentNode["status"], startedAt = 0): AgentNode => ({ id, name: id, status, where: { label: "Main" }, startedAt });
+  it("puts needs-you children first, caps at 6 and folds finished ones", () => {
+    const strip = childStrip([node("a", "working", 1), node("b", "needs_you", 2), node("c", "done"), ...Array.from({ length: 6 }, (_, i) => node(`w${i}`, "working", 10 + i))]);
+    expect(strip.cards[0]!.id).toBe("b");
+    expect(strip.cards).toHaveLength(6);
+    expect(strip.more).toBe(2);
+    expect(finishedChip(strip.finished)).toBe("1 finished · c done");
+    expect(finishedChip([])).toBeNull();
+  });
+  it("offers another computer only when one is online", () => {
+    expect(spawnTargets(1).find((t) => t.target === "computer")).toMatchObject({ disabled: true });
+    expect(spawnTargets(2).find((t) => t.target === "computer")).toMatchObject({ disabled: false });
+  });
+  it("spawn requests stay in the background and are idempotent by clientRequestId", () => {
+    const ok = { target: "tab", harness: "claude", name: "docs", background: true, clientRequestId: "00000000-0000-4000-8000-000000000001" };
+    expect(SpawnRequestSchema.safeParse(ok).success).toBe(true);
+    expect(SpawnRequestSchema.safeParse({ ...ok, background: false }).success).toBe(false);
+    expect(SpawnRequestSchema.safeParse({ ...ok, target: "split_right" }).success).toBe(false);
+  });
+});

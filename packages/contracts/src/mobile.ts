@@ -797,3 +797,76 @@ export function pushBlockedRow(permission: PushPermission, surface: "native" | "
   }
   return null;
 }
+
+// ---------------------------------------------------------------------------
+// Steer, spawn and children (MB-V4..V6, M3.7-M3.10).
+// swarm-stub: WS-4 agents.spawn / agents.nodes.{children,send} shapes (spec 2782 SPN-1, SPN-6..8).
+// ---------------------------------------------------------------------------
+
+export const SpawnTargetSchema = z.enum(["split_below", "tab", "space", "computer"]);
+export type SpawnTarget = z.infer<typeof SpawnTargetSchema>;
+export const SPAWN_HARNESSES = ["claude", "codex", "opencode", "pi"] as const;
+
+export const AgentNodeSchema = z.object({
+  id: z.string().min(1).max(128),
+  name: z.string().min(1).max(120),
+  status: z.enum(["working", "needs_you", "done", "failed", "idle"]),
+  harness: z.string().max(40).optional(),
+  where: z.object({ computerId: z.string().max(130).optional(), label: z.string().max(80) }),
+  sessionRef: z.string().max(260).optional(),
+  lastLine: z.string().max(200).optional(),
+  /** The inbox item a blocked child waits on (answer in the parent or the Inbox, MB-V6). */
+  inboxItemId: z.string().max(128).optional(),
+  startedAt: z.number().int(),
+});
+export type AgentNode = z.infer<typeof AgentNodeSchema>;
+
+export const NodeChildrenResponseSchema = z.object({ children: z.array(AgentNodeSchema).max(200) });
+export type NodeChildrenResponse = z.infer<typeof NodeChildrenResponseSchema>;
+
+export const SpawnRequestSchema = z.object({
+  target: SpawnTargetSchema,
+  computerId: z.string().max(130).optional(),
+  harness: z.enum(SPAWN_HARNESSES),
+  task: z.string().max(4_000).optional(),
+  name: z.string().min(1).max(120),
+  parentNodeId: z.string().max(128).optional(),
+  background: z.literal(true),
+  clientRequestId: z.string().uuid(),
+}).strict();
+export type SpawnRequest = z.infer<typeof SpawnRequestSchema>;
+export const SpawnResultSchema = z.object({ nodeId: z.string().min(1).max(128), sessionRef: z.string().max(260).optional() });
+export type SpawnResult = z.infer<typeof SpawnResultSchema>;
+
+/** Steer: "now" is read at the next step, "queue" after the current tool call; never kills the run. */
+export const NodeSendRequestSchema = z.object({
+  text: z.string().min(1).max(4_000),
+  mode: z.enum(["now", "queue"]),
+  clientRequestId: z.string().uuid(),
+}).strict();
+export type NodeSendRequest = z.infer<typeof NodeSendRequestSchema>;
+
+/** Children strip (SPN-6, SPN-7): live first, finished folded into one chip; at most 6 cards, the rest "+N". */
+export function childStrip(children: readonly AgentNode[]): { cards: AgentNode[]; more: number; finished: AgentNode[] } {
+  const live = children.filter((child) => child.status !== "done" && child.status !== "failed");
+  const finished = children.filter((child) => child.status === "done" || child.status === "failed");
+  const order = { needs_you: 0, working: 1, idle: 2, failed: 3, done: 4 } as const;
+  const sorted = [...live].sort((a, b) => order[a.status] - order[b.status] || a.startedAt - b.startedAt);
+  return { cards: sorted.slice(0, 6), more: Math.max(0, sorted.length - 6), finished };
+}
+
+export function finishedChip(finished: readonly AgentNode[]): string | null {
+  if (finished.length === 0) return null;
+  const parts = finished.slice(0, 2).map((child) => `${child.name} ${child.status === "failed" ? "failed" : "done"}`);
+  return `${finished.length} finished · ${parts.join(" · ")}${finished.length > 2 ? " · …" : ""}`;
+}
+
+/** Spawn targets offered on a phone: a split renders stacked (MB-V3); another computer needs one online. */
+export function spawnTargets(onlineComputers: number): { target: SpawnTarget; label: string; disabled: boolean; reason?: string }[] {
+  return [
+    { target: "tab", label: "New tab", disabled: false },
+    { target: "split_below", label: "Split (stacked on a phone)", disabled: false },
+    { target: "space", label: "New space", disabled: false },
+    { target: "computer", label: "Another computer", disabled: onlineComputers < 2, reason: onlineComputers < 2 ? "No other computer is online" : undefined },
+  ];
+}
