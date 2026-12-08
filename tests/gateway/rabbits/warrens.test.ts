@@ -1,3 +1,4 @@
+import { sql } from "kysely";
 import { afterEach, describe, expect, it } from "vitest";
 import { WarrenListResponseSchema, WarrenResponseSchema, WarrenCardSchema, WARREN_CAPS } from "../../../packages/contracts/src/rabbits/index.js";
 import { RabbitWarrenService } from "../../../packages/gateway/src/rabbits/warrens.js";
@@ -62,6 +63,10 @@ describe("warrens (FR-20, R.6)", () => {
     expect(board.cards.filter((card) => card.column === "done_today")).toHaveLength(WARREN_CAPS.doneTodayShown);
     const reopen = await send(harness, "PATCH", `/api/rabbits/warrens/${warren.warrenId}/cards/${finished[0]!.cardId}`, { baseRevision: finished[0]!.revision, column: "up_next" });
     expect(reopen.status).toBe(429);
+    // Done cards older than 30 days are pruned before the total cap, so they never block new work.
+    await sql`UPDATE rabbit_warren_cards SET done_at = now() - interval '31 days' WHERE col = 'done_today'`.execute(harness.db);
+    expect((await service.addCard(OWNER, warren.warrenId, { title: "Fresh done", column: "done_today" })).title).toBe("Fresh done");
+    expect(Number((await sql<{ count: string | number }>`SELECT count(*) AS count FROM rabbit_warren_cards WHERE col = 'done_today'`.execute(harness.db)).rows[0]!.count)).toBe(1);
   });
 
 });
