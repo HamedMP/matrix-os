@@ -98,7 +98,7 @@ describe("/api/discovery interviews and invitations", () => {
     expect(sent).toEqual([]);
   });
 
-  it("reports how many invitations and reminders were actually handed to a mailer or inbox", async () => {
+  it("reports invitation delivery and skips reminders without a channel without spending attempts", async () => {
     const interview = await published();
     const member = { kind: "member" as const, actorId: "user_9", displayName: "Maya Lind", roleLabel: "Finance lead", teamLabel: "Finance" };
     const invite = (people: unknown[]) => app.request(req(`${base()}/${interview.id}/invitations`, { method: "POST", body: { people } }));
@@ -120,8 +120,30 @@ describe("/api/discovery interviews and invitations", () => {
     clock = new Date("2026-12-09T09:00:01.000Z");
     const ids = (await handle.db.selectFrom("discovery_invitations").select("id").execute()).map((row) => row.id);
     const reminded = RemindResultSchema.parse(await silent.remind(pid, interview.id, ids));
-    expect(reminded.reminded).toHaveLength(5);
-    expect({ delivered: reminded.delivered, notDelivered: reminded.notDelivered }).toEqual({ delivered: 0, notDelivered: 5 });
+    expect(reminded).toEqual({ reminded: [], skipped: ids.map((id) => ({ id, reason: "no_channel" })), delivered: 0, notDelivered: 0 });
+    const list = await silent.invitations(pid, interview.id);
+    expect(list.items.map((row) => [row.remindCount, row.lastRemindedAt])).toEqual(ids.map(() => [0, null]));
+  });
+
+  it("allows an immediate reminder retry when the adapter rejects delivery", async () => {
+    const interview = await published();
+    const key = hostKeyFromBytes(randomBytes(32));
+    let rejectDelivery = false;
+    const service = new InterviewService({
+      db: handle.db as never, hostKey: async () => key, now: () => clock, warn: () => undefined,
+      mailer: { sendInvite: async () => { if (rejectDelivery) throw new Error("smtp down"); } },
+    });
+    await service.invite(pid, interview.id, { people: [person(1)], message: "", dueAt: null });
+    const [row] = (await service.invitations(pid, interview.id)).items;
+    clock = new Date("2026-12-09T09:00:00.000Z");
+    rejectDelivery = true;
+    expect(RemindResultSchema.parse(await service.remind(pid, interview.id, [row!.id]))).toEqual({
+      reminded: [], skipped: [{ id: row!.id, reason: "delivery_failed" }], delivered: 0, notDelivered: 1,
+    });
+    expect((await service.invitations(pid, interview.id)).items[0]).toMatchObject({ remindCount: 0, lastRemindedAt: null });
+    rejectDelivery = false;
+    expect(await service.remind(pid, interview.id, [row!.id])).toMatchObject({ reminded: [row!.id], delivered: 1 });
+    expect((await service.invitations(pid, interview.id)).items[0]).toMatchObject({ remindCount: 1, lastRemindedAt: clock.toISOString() });
   });
 
   it("reminds at most twice per person, 24 h apart, and once under a double click", async () => {
@@ -207,7 +229,7 @@ describe("/api/discovery interviews and invitations", () => {
     const interview = await published();
     await app.request(req(`${base()}/${interview.id}/invitations`, { method: "POST", body: { people: [person(1)] } }));
     clock = new Date("2026-12-09T10:00:00.000Z");
-    const broken = new InterviewService({ db: handle.db as never, hostKey: async () => { throw new Error("key unavailable"); }, now: () => clock });
+    const broken = new InterviewService({ db: handle.db as never, hostKey: async () => { throw new Error("key unavailable"); }, now: () => clock, mailer: { sendInvite: async () => undefined } });
     const [row] = await handle.db.selectFrom("discovery_invitations").select(["id"]).execute();
     await expect(broken.remind(pid, interview.id, [row.id])).rejects.toThrow();
     const after = await handle.db.selectFrom("discovery_invitations").select(["remind_count", "last_reminded_at"]).where("id", "=", row.id).executeTakeFirstOrThrow();

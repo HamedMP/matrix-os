@@ -11,7 +11,6 @@ import {
   type InvitationBatchResult,
   type InvitationCounts,
   type InvitationRow,
-  type InvitationStatus,
   type RemindResult,
 } from "@matrix-os/contracts/discovery";
 import type { DiscoveryDb, DiscoveryInterviewsTable, DiscoveryTrx } from "./database.js";
@@ -43,6 +42,8 @@ export interface InterviewServiceOptions {
 }
 
 const EMPTY_COUNTS: InvitationCounts = { invited: 0, in_progress: 0, done: 0, declined: 0, abandoned: 0, expired: 0 };
+// An interrupted gateway leaves a reclaimable reservation, with no attempt spent.
+const REMINDER_CLAIM_MS = 5 * 60_000;
 const iso = (value: Date | string) => new Date(value).toISOString();
 const isoOrNull = (value: Date | string | null) => (value ? iso(value) : null);
 const dateOnly = (value: Date | string | null): string | null => {
@@ -52,6 +53,7 @@ const dateOnly = (value: Date | string | null): string | null => {
 };
 
 type InterviewRow = Selectable<DiscoveryInterviewsTable>;
+type InvitationRecipient = { kind: "member" | "external"; actorId: string | null; email: string | null };
 
 /**
  * Serialises writers of one programme. Every Discover write that also locks an interview,
@@ -306,7 +308,7 @@ export class InterviewService {
     programmeId: string,
     interviewId: string,
     invitationId: string,
-    person: { kind: "member" | "external"; actorId: string | null; email: string | null },
+    person: InvitationRecipient,
     reminder: boolean,
   ): Promise<boolean> {
     try {
@@ -356,59 +358,87 @@ export class InterviewService {
   /** ≤2 reminders per person, ≥24 h apart, enforced in the UPDATE so concurrent clicks remind once. */
   async remind(programmeId: string, interviewId: string, invitationIds: string[]): Promise<RemindResult> {
     await this.row(programmeId, interviewId);
-    // Prepare what sending needs before claiming any reminder: if the key cannot load, nothing is spent.
-    const external = await this.options.db.selectFrom("discovery_invitations as i").innerJoin("discovery_participants as p", "p.id", "i.participant_id")
-      .select("i.id").where("i.interview_id", "=", interviewId).where("i.id", "in", invitationIds).where("p.email_enc", "is not", null).limit(1).executeTakeFirst();
-    const preparedKey = external ? await this.options.hostKey() : null;
+    const candidates = await this.options.db.selectFrom("discovery_invitations as i")
+      .innerJoin("discovery_participants as p", "p.id", "i.participant_id")
+      .select(["i.id", "i.status", "i.remind_count", "i.last_reminded_at", "i.invited_at", "p.kind", "p.actor_id", "p.email_enc"])
+      .where("i.interview_id", "=", interviewId).where("i.id", "in", invitationIds).execute();
+    const byId = new Map(candidates.map((row) => [row.id, row]));
+    const targets = new Map<string, InvitationRecipient>();
+    const skipped: RemindResult["skipped"] = [];
+    let notDelivered = 0;
+    let key: DiscoveryHostKey | null = null;
     const at = this.now();
+    for (const id of new Set(invitationIds)) {
+      const row = byId.get(id);
+      if (!row) {
+        skipped.push({ id, reason: "not_found" });
+        continue;
+      }
+      const reason = remindEligibility({ status: row.status, remindCount: row.remind_count, lastRemindedAt: isoOrNull(row.last_reminded_at), invitedAt: iso(row.invited_at) }, at);
+      if (reason !== "ok") {
+        skipped.push({ id, reason });
+      } else if (row.kind === "member" && row.actor_id && this.options.inbox) {
+        targets.set(id, { kind: "member", actorId: row.actor_id, email: null });
+      } else if (row.kind === "external" && row.email_enc && this.options.mailer) {
+        key ??= await this.options.hostKey();
+        try {
+          targets.set(id, { kind: "external", actorId: null, email: key.decrypt(row.email_enc) });
+        } catch (error: unknown) {
+          this.warn("discovery_email_decrypt_failed", error);
+          skipped.push({ id, reason: "delivery_failed" });
+          notDelivered += 1;
+        }
+      } else {
+        skipped.push({ id, reason: "no_channel" });
+      }
+    }
+    if (!targets.size) return { reminded: [], skipped, delivered: 0, notDelivered };
+
+    const claimedAt = this.now();
+    const staleClaim = new Date(claimedAt.getTime() - REMINDER_CLAIM_MS);
     const cutoff = new Date(at.getTime() - INTERVIEW_LIMITS.remindMinGapMs);
-    const reminded = await this.options.db.transaction().execute(async (trx) => {
+    const claimed = await this.options.db.transaction().execute(async (trx) => {
       await lockDiscoveryProgramme(trx, programmeId);
-      const rows = await trx
-        .updateTable("discovery_invitations")
-        .set((eb) => ({ remind_count: eb("remind_count", "+", 1) as never, last_reminded_at: at, updated_at: at }))
+      return trx.updateTable("discovery_invitations").set({ reminder_claimed_at: claimedAt })
         .where("interview_id", "=", interviewId)
-        .where("id", "in", invitationIds)
+        .where("id", "in", [...targets.keys()])
         .where("status", "in", ["invited", "in_progress", "abandoned"])
         .where("remind_count", "<", INTERVIEW_LIMITS.remindMaxPerPerson)
-        .where((eb) => eb.or([eb.and([eb("last_reminded_at", "is", null), eb("invited_at", "<=", cutoff)]), eb("last_reminded_at", "<=", cutoff)]))
-        .returning(["id", "participant_id"])
-        .execute();
-      if (rows.length) await appendDiscoveryEvent(trx, programmeId, "invitation.changed", { interviewId, reminded: rows.length }, at);
-      return rows;
+        .where((eb) => eb(eb.fn.coalesce("last_reminded_at", "invited_at"), "<=", cutoff))
+        .where((eb) => eb.or([eb("reminder_claimed_at", "is", null), eb("reminder_claimed_at", "<", staleClaim)]))
+        .returning("id").execute();
     });
-    const remindedIds = new Set(reminded.map((row) => row.id));
-    const others = invitationIds.filter((id) => !remindedIds.has(id));
-    const current = others.length
-      ? await this.options.db.selectFrom("discovery_invitations").select(["id", "status", "remind_count", "last_reminded_at", "invited_at"]).where("interview_id", "=", interviewId).where("id", "in", others).execute()
-      : [];
-    const byId = new Map(current.map((row) => [row.id, row]));
-    const skipped = others.map((id) => {
-      const row = byId.get(id);
-      if (!row) return { id, reason: "not_found" as const };
-      const reason = remindEligibility({ status: row.status as InvitationStatus, remindCount: row.remind_count, lastRemindedAt: isoOrNull(row.last_reminded_at), invitedAt: iso(row.invited_at) }, at);
-      return { id, reason: reason === "ok" ? ("too_soon" as const) : reason };
-    });
-    let delivered = 0;
-    if (reminded.length) {
-      const people = await this.options.db.selectFrom("discovery_participants").select(["id", "kind", "actor_id", "email_enc"]).where("id", "in", reminded.map((row) => row.participant_id)).execute();
-      const key = preparedKey;
-      const byParticipant = new Map(people.map((p) => [p.id, p]));
-      const accepted = await Promise.all(reminded.map((row) => {
-        const person = byParticipant.get(row.participant_id)!;
-        let email: string | null = null;
-        if (person.email_enc && key) {
-          try {
-            email = key.decrypt(person.email_enc);
-          } catch (error: unknown) {
-            this.warn("discovery_email_decrypt_failed", error);
-          }
-        }
-        return this.deliver(programmeId, interviewId, row.id, { kind: person.kind, actorId: person.actor_id, email }, true);
-      }));
-      delivered = accepted.filter(Boolean).length;
+    const claimedIds = new Set(claimed.map((row) => row.id));
+    for (const id of targets.keys()) {
+      if (!claimedIds.has(id)) skipped.push({ id, reason: "in_flight" });
     }
-    return { reminded: [...remindedIds], skipped, delivered, notDelivered: reminded.length - delivered };
+    if (!claimed.length) return { reminded: [], skipped, delivered: 0, notDelivered };
+
+    // Send outside the transaction. Only the owner of the reservation can settle it.
+    const outcomes = await Promise.all(claimed.map(async ({ id }) => ({
+      id, accepted: await this.deliver(programmeId, interviewId, id, targets.get(id)!, true),
+    })));
+    const accepted = outcomes.filter((row) => row.accepted).map((row) => row.id);
+    const rejected = outcomes.filter((row) => !row.accepted).map((row) => row.id);
+    const completedAt = this.now();
+    const reminded = await this.options.db.transaction().execute(async (trx) => {
+      await lockDiscoveryProgramme(trx, programmeId);
+      const settle = trx.updateTable("discovery_invitations").where("reminder_claimed_at", "=", claimedAt);
+      if (rejected.length) {
+        await settle.where("id", "in", rejected).set({ reminder_claimed_at: null }).execute();
+      }
+      if (!accepted.length) return [];
+      const rows = await settle.where("id", "in", accepted)
+        .set((eb) => ({ reminder_claimed_at: null, remind_count: eb("remind_count", "+", 1) as never, last_reminded_at: completedAt, updated_at: completedAt }))
+        .returning("id").execute();
+      if (rows.length) await appendDiscoveryEvent(trx, programmeId, "invitation.changed", { interviewId, reminded: rows.length }, completedAt);
+      return rows.map((row) => row.id);
+    });
+    for (const id of rejected) skipped.push({ id, reason: "delivery_failed" });
+    for (const id of accepted) {
+      if (!reminded.includes(id)) skipped.push({ id, reason: "in_flight" });
+    }
+    return { reminded, skipped, delivered: reminded.length, notDelivered: notDelivered + rejected.length };
   }
 
   /** Overview source: done of invited, per team (R2 coverage). */
