@@ -72,8 +72,16 @@ export class BrainOnboardingService {
     return started;
   }
 
-  private async write(ownerId: string, sessionId: string, baseRevision: number, patch: { stage?: BrainOnboardingStage; noted?: BrainNotedChip[]; transcript?: unknown[]; status?: "completed" }): Promise<BrainOnboardingState> {
-    const row = await this.db.updateTable("brain_onboarding_sessions")
+  /**
+   * `db` lets a caller include the write in its own transaction; `fromStage` makes the write apply
+   * only while the session is at that stage (checked in the UPDATE, like the revision and expiry).
+   */
+  private async write(
+    ownerId: string, sessionId: string, baseRevision: number,
+    patch: { stage?: BrainOnboardingStage; noted?: BrainNotedChip[]; transcript?: unknown[]; status?: "completed" },
+    db: Kysely<BrainDatabase> = this.db, fromStage?: BrainOnboardingStage,
+  ): Promise<BrainOnboardingState> {
+    let update = db.updateTable("brain_onboarding_sessions")
       .set({
         ...(patch.stage ? { stage: patch.stage } : {}),
         ...(patch.noted ? { noted: JSON.stringify(patch.noted) } : {}),
@@ -83,10 +91,25 @@ export class BrainOnboardingService {
       })
       // Expiry is enforced in the write itself, so a tab left open past the limit cannot save or finish.
       .where("owner_id", "=", ownerId).where("id", "=", sessionId).where("status", "=", "active").where("revision", "=", baseRevision)
-      .where("expires_at", ">", this.now())
-      .returningAll().executeTakeFirst();
-    if (!row) throw new BrainOnboardingConflict(await this.get(ownerId));
+      .where("expires_at", ">", this.now());
+    if (fromStage) update = update.where("stage", "=", fromStage);
+    const row = await update.returningAll().executeTakeFirst();
+    if (!row) {
+      // Inside a caller's transaction the current session is read on that connection (read only).
+      const current = await db.selectFrom("brain_onboarding_sessions").selectAll()
+        .where("owner_id", "=", ownerId).where("status", "=", "active").where("expires_at", ">", this.now()).executeTakeFirst();
+      throw new BrainOnboardingConflict(current ? toState(current as unknown as Record<string, unknown>) : null);
+    }
     return toState(row as unknown as Record<string, unknown>);
+  }
+
+  /**
+   * C5 "Looks right": moves `learned` → `suggestions`. The revision, the stage and the expiry are all
+   * checked in the UPDATE, so a stale tab or a session at another stage changes nothing (409). `db`
+   * lets the caller commit this move together with the confirmations it stands for.
+   */
+  async confirmLearned(ownerId: string, sessionId: string, baseRevision: number, db: Kysely<BrainDatabase> = this.db): Promise<BrainOnboardingState> {
+    return this.write(ownerId, sessionId, baseRevision, { stage: "suggestions" }, db, "learned");
   }
 
   private async active(ownerId: string): Promise<BrainOnboardingState> {

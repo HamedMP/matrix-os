@@ -272,6 +272,8 @@ describe("Greptile #4207 store and route fixes", () => {
       const learned = await toLearned(h);
       const stale = await h.request("/onboarding/learned/confirm", { method: "POST", body: json({ sessionId: learned.id, baseRevision: learned.revision - 1 }) });
       expect(stale.status).toBe(409);
+      // One transaction: the stale attempt changed nothing.
+      expect((await repo.list(OWNER))[0]!.status).toBe("candidate");
       const retry = await h.request("/onboarding/learned/confirm", { method: "POST", body: json({ sessionId: learned.id, baseRevision: learned.revision }) });
       expect(retry.status).toBe(200);
       expect((await repo.list(OWNER))[0]!.status).toBe("confirmed");
