@@ -1482,6 +1482,7 @@ export type {
 
 export { resolveChatMessageLink, resolveChatAppReference } from "#chat-links";
 export * from "#messaging-settings";
+export * from "#messaging-v2";
 export { ShareSnapshotSchema, ShareTokenSchema, shareHtml, isPublicShareLink, type ShareSnapshot } from "#chat-sharing";
 export * from "#terminal-keyboard";
 
