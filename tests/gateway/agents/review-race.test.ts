@@ -123,16 +123,19 @@ describe("race review findings", () => {
       const gate = deferred();
       worktreeGate = gate.promise;
       const race = (await (await create()).json()).race;
-      await settle();
-      const cancelled = await services.races.cancel(OWNER, race.id, race.revision);
-      expect(cancelled.state).toBe("cancelled");
-      gate.resolve();
-      await settle(80);
+      try {
+        await expect.poll(() => created.length).toBe(1);
+        const cancelled = await services.races.cancel(OWNER, race.id, race.revision);
+        expect(cancelled.state).toBe("cancelled");
+      } finally {
+        gate.resolve();
+      }
+      await expect.poll(() => removed).toEqual([{ worktreeId: "wt_1".padEnd(16, "x") }]);
       expect(launches).toBe(0);
       const fresh = await services.races.get(OWNER, race.id);
       expect(fresh.entries.map((entry) => entry.state)).toEqual(["pending", "pending"]);
-      // The unused worktrees were empty: they go, nothing is left behind.
-      expect(removed).toHaveLength(2);
+      // The first checkout is cleaned up and cancellation prevents the second checkout.
+      expect(created).toHaveLength(1);
     });
 
     it("an agent whose registration loses to cancellation is stopped, never left running", async () => {
@@ -375,11 +378,11 @@ describe("race review findings", () => {
     it("uses the project's default branch when the request names no base", async () => {
       await boot({ defaultBaseRef: "develop" });
       const race = (await (await create()).json()).race;
-      await settle();
       expect(race.baseRef).toBe("develop");
-      expect(created.map((entry) => entry.baseRef)).toEqual(["develop", "develop"]);
+      await expect.poll(() => created.map((entry) => entry.baseRef)).toEqual(["develop", BASE]);
       const explicit = (await (await create({ baseRef: "release/2" })).json()).race;
       expect(explicit.baseRef).toBe("release/2");
+      await expect.poll(() => created.slice(2).map((entry) => entry.baseRef)).toEqual(["release/2", BASE]);
     });
 
     it("refuses a per-entry model it cannot apply, and another computer fails only its own entry", async () => {
