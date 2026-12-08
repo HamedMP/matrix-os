@@ -362,3 +362,12 @@ The gates per layer: `typecheck`, `check:patterns`, `test`, react-doctor (when `
 - **Size:** each layer is planned at 18–40 files and 1,200–2,600 additions. `bun run check:patterns` runs the PR-size check before each push; split a layer that projects more than 50 files or 3,000 additions (A1 and C1 are the likeliest; split A1 into contract+platform and UI+mount, C1 into gateway scrub and platform page).
 - **Stacks:** five native stacks, each at most 6 layers (A 6, B 4, C 3, D 4, E 2). All share ENG-772; each PR body links the ticket and its stack.
 - **Pre-merge decisions:** Q1 before A3 is switched on in production; Q4 and Q17 before C2; Q14 before live invite email; Q15 before the phone resume ships; Q18 before D4; Q19 before E1's scope change.
+
+## Public docs deliverable
+
+Required by the constitution (documentation-driven development) and the 2780 quality bar §7.
+
+- **What:** a separate PR in `FinnaAI/matrix-os-site` under `content/docs/` covering free AI credit, chat import, share pages, referrals, and the Gmail connection. Copy follows the shipped UI; no provider names or internal paths.
+- **Owner:** the WS-16 builder (ENG-772), reviewed by Hamed. ENG-702 (website) does not cover it.
+- **When:** drafted with the last user-visible layer of each stack, merged before `studio_v2_growth` passes internal rollout.
+- **Done when:** the pages are live on matrix-os.com/docs and the site PR is linked from ENG-772 and from that last layer's PR body.
