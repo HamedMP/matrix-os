@@ -19,6 +19,7 @@ import DesktopTaskbar from "./DesktopTaskbar";
 import StudioDock from "./StudioDock";
 import { studioDockPinsFrom } from "./studio-dock-pins";
 import { useNativeWs9Flags } from "./use-native-ws9-flags";
+import { useActiveComputerLabel } from "./use-active-computer-label";
 import { NATIVE_DESKTOP_LAYOUT } from "../../design/layering";
 import DesktopBackground from "./DesktopBackground";
 import DesktopLaunchpad from "./DesktopLaunchpad";
@@ -339,6 +340,11 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
     return [...fixed, ...generated];
   }, [installedApps, openRoot, openTab, platformHost, runtimeSlot, storeEnabled]);
   const ws9Flags = useNativeWs9Flags();
+  const computerLabel = useActiveComputerLabel();
+  const studioChrome = useMemo(
+    () => (ws9Flags?.studio_v2_ws9 ? { subtitle: computerLabel } : undefined),
+    [computerLabel, ws9Flags?.studio_v2_ws9],
+  );
   const studioDockPins = useMemo(
     () => (ws9Flags?.studio_v2_ws9 ? studioDockPinsFrom(destinations) : null),
     [destinations, ws9Flags?.studio_v2_ws9],
@@ -560,6 +566,7 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
               onMinimize={() => minimizeApp(tab.id)}
               onMaximize={() => maximizeApp(tab.id)}
               onBoundsChange={(bounds) => moveAppWindow(tab.id, bounds)}
+              studioChrome={studioChrome}
             />
           );
           })}
