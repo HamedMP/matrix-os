@@ -32,6 +32,8 @@ export interface BrainSourcesTable {
   error_code: Nullable<string>;
   owner_member_id: Nullable<string>;
   forget_after: Nullable<Date>;
+  forget_previous_status: Nullable<string>;
+  forget_lease_until: Nullable<Date>;
   revision: Generated<number>;
   created_at: Generated<Date>;
 }
@@ -149,7 +151,16 @@ export interface BrainSourceJobsTable {
   revision: Generated<number>;
 }
 
+export interface BrainSourceArtifactsTable {
+  id: Generated<string>;
+  source_id: string;
+  kind: "app" | "note" | "reminder";
+  ref: string;
+  app: Nullable<"brain-people" | "brain-subscriptions">;
+}
+
 export interface BrainDatabase {
+  brain_source_artifacts: BrainSourceArtifactsTable;
   brain_source_jobs: BrainSourceJobsTable;
   brain_app_links: BrainAppLinksTable;
   brain_entities: BrainEntitiesTable;

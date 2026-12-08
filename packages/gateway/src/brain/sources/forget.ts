@@ -1,0 +1,226 @@
+import { sql, type Kysely, type Selectable } from "kysely";
+import { BrainSourceKindSchema, type BrainForgetCounts } from "@matrix-os/contracts/brain";
+import type { BrainDatabase, BrainSourcesTable } from "../database.js";
+import { BrainError } from "../errors.js";
+import { BrainNoteConflict, type VaultService } from "../vault-service.js";
+import { appNameKey, type AppSlug } from "../onboarding/seed-apps.js";
+import { BRAIN_GOOGLE_PURPOSE, googleCall, type BrainGoogleSourcesPort } from "./google.js";
+
+export const FORGET_BATCH = 1_000;
+export const FORGET_UNDO_MS = 5_000;
+const LEASE_MS = 30_000;
+const RETRY_MS = 5_000;
+const NOTE_BATCH = 25;
+type Source = Selectable<BrainSourcesTable>;
+const apps = { "brain-people": "people", "brain-subscriptions": "subscriptions" } as const;
+
+function learnedFrom(sourceId: string) {
+  return sql<boolean>`EXISTS (
+    SELECT 1 FROM jsonb_array_elements(brain_entities.evidence) AS evidence
+    JOIN brain_items AS i ON i.id::text = evidence->>'itemId'
+    WHERE i.source_id = ${sourceId}
+  )`;
+}
+
+async function hasApp(db: Kysely<BrainDatabase>, app: AppSlug): Promise<boolean> {
+  const found = await sql<{ found: boolean }>`SELECT EXISTS (
+    SELECT 1 FROM information_schema.columns WHERE table_schema = ${app} AND table_name = ${apps[app]} AND column_name = 'id'
+  ) AS found`.execute(db);
+  return found.rows[0]?.found === true;
+}
+
+export async function forgetCounts(db: Kysely<BrainDatabase>, source: Source): Promise<BrainForgetCounts> {
+  return db.transaction().setIsolationLevel("repeatable read").execute(async (trx) => {
+    const { id, scope_id: ownerId } = source;
+    const items = await trx.selectFrom("brain_items").select((eb) => eb.fn.countAll().as("count"))
+      .where("source_id", "=", id).executeTakeFirstOrThrow();
+    const entities = await trx.selectFrom("brain_entities").select(["kind", sql<string>`count(*)`.as("count")])
+      .where("owner_id", "=", ownerId).where(learnedFrom(id)).groupBy("kind").execute();
+    const count = (kind: string) => Number(entities.find((row) => row.kind === kind)?.count ?? 0);
+    let appRows = 0;
+    for (const app of Object.keys(apps) as AppSlug[]) {
+      if (!(await hasApp(trx, app))) continue;
+      const rows = await sql<{ count: string }>`SELECT count(*) FROM ${sql.table(`${app}.${apps[app]}`)} AS app_row
+        JOIN brain_source_artifacts AS a ON a.ref = app_row.id::text
+        WHERE a.source_id = ${id} AND a.kind = 'app' AND a.app = ${app}`.execute(trx);
+      appRows += Number(rows.rows[0]?.count ?? 0);
+    }
+    const reminders = await trx.selectFrom("brain_source_artifacts").select((eb) => eb.fn.countAll().as("count"))
+      .where("source_id", "=", id).where("kind", "=", "reminder").executeTakeFirstOrThrow();
+    const grant = await trx.selectFrom("brain_sources").select("connection_id").where("id", "=", id).executeTakeFirst();
+    return {
+      items: Number(items.count), people: count("person"), subscriptions: count("subscription"),
+      dates: count("important_date") + count("recurring"), appRows, reminders: Number(reminders.count),
+      accessGrant: grant?.connection_id ? 1 : 0,
+    };
+  });
+}
+
+export async function scrubDerivedNote(vault: VaultService, path: string, sourceId: string): Promise<void> {
+  // Source IDs are DB UUIDs. Stop before a second opener if a closing fence is missing.
+  const open = `<!-- matrix:derived source=${sourceId} -->`;
+  const close = "<!-- /matrix:derived -->";
+  const fence = new RegExp(`${open}(?:(?!<!-- matrix:derived)[\\s\\S])*?${close}(?:\\r?\\n)?`, "g");
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const current = await vault.read(path);
+      const content = current.content.replace(fence, "");
+      if (content !== current.content) await vault.write({ path, content, baseEtag: current.etag });
+      return;
+    } catch (error: unknown) {
+      if (error instanceof BrainError && error.code === "not_found") return;
+      if (!(error instanceof BrainNoteConflict) || attempt === 2) throw error;
+    }
+  }
+}
+
+export interface BrainForgetOptions {
+  db: Kysely<BrainDatabase>;
+  ownerId: string;
+  vault: VaultService;
+  google?: BrainGoogleSourcesPort;
+  now(): Date;
+  publish(kind: Source["kind"]): Promise<void>;
+}
+
+export class BrainForgetWorker {
+  private timer?: ReturnType<typeof setInterval>;
+  private pending?: Promise<void>;
+  private readonly lifetime = new AbortController();
+  constructor(private readonly options: BrainForgetOptions) {}
+
+  start(): void {
+    this.timer = setInterval(() => this.wake(), 500);
+    this.timer.unref();
+    this.wake();
+  }
+
+  wake(): void {
+    if (this.pending || this.lifetime.signal.aborted) return;
+    this.pending = this.runDue().catch((error: unknown) => {
+      if (!this.lifetime.signal.aborted) console.warn("[brain] source forget worker failed:", error instanceof Error ? error.name : typeof error);
+    }).finally(() => { this.pending = undefined; });
+  }
+
+  async close(): Promise<void> {
+    this.lifetime.abort();
+    clearInterval(this.timer);
+    await this.pending;
+  }
+
+  async begin(source: Source, revision: number): Promise<{ revision: number; undoUntil: string }> {
+    if (!source.connection_id || source.status.startsWith("forget")) throw new BrainError("conflict");
+    const undoUntil = new Date(this.options.now().getTime() + FORGET_UNDO_MS);
+    const started = await this.options.db.updateTable("brain_sources").set({
+      status: "forget_pending", forget_after: undoUntil, forget_previous_status: source.status,
+      revision: sql`revision + 1`, error_code: null,
+    }).where("id", "=", source.id).where("revision", "=", revision).returning("revision").executeTakeFirst();
+    if (!started) throw new BrainError("conflict");
+    await this.options.publish(source.kind);
+    return { revision: started.revision, undoUntil: undoUntil.toISOString() };
+  }
+
+  async undo(source: Source, revision: number): Promise<void> {
+    const restored = await this.options.db.updateTable("brain_sources").set({
+      status: sql`coalesce(forget_previous_status, 'consent_required')`, forget_after: null, forget_previous_status: null,
+      revision: sql`revision + 1`,
+    }).where("id", "=", source.id).where("status", "=", "forget_pending").where("revision", "=", revision)
+      .where("forget_after", ">", this.options.now()).returning("id").executeTakeFirst();
+    if (!restored) throw new BrainError("conflict");
+    await this.options.publish(source.kind);
+  }
+
+  private async runDue(): Promise<void> {
+    const { db, now, ownerId } = this.options;
+    const at = now();
+    const due = await db.selectFrom("brain_sources").selectAll()
+      .where("scope_kind", "=", "personal").where("scope_id", "=", ownerId)
+      .where("kind", "in", BrainSourceKindSchema.options)
+      .where("status", "in", ["forget_pending", "forgetting"]).where("forget_after", "<=", at)
+      .where((eb) => eb.or([eb("forget_lease_until", "is", null), eb("forget_lease_until", "<=", at)]))
+      .orderBy("forget_after").limit(2).execute();
+    for (const source of due) {
+      this.lifetime.signal.throwIfAborted();
+      await this.purge(source, this.lifetime.signal, true);
+    }
+  }
+
+  private async purge(source: Source, signal: AbortSignal, revoke: boolean): Promise<boolean> {
+    const { db, now, ownerId, google, vault } = this.options;
+    const at = now();
+    const locked = await db.updateTable("brain_sources").set({
+      status: "forgetting", forget_after: at, forget_lease_until: new Date(at.getTime() + LEASE_MS),
+      revision: sql`revision + 1`, error_code: null,
+    }).where("id", "=", source.id).where("revision", "=", source.revision)
+      .where((eb) => eb.or([eb("forget_lease_until", "is", null), eb("forget_lease_until", "<=", at)]))
+      .returningAll().executeTakeFirst();
+    if (!locked) return false;
+    let failedRevoke = false;
+    try {
+      for (;;) {
+        signal.throwIfAborted();
+        const notes = await db.selectFrom("brain_source_artifacts").select(["id", "ref"]).where("source_id", "=", source.id)
+          .where("kind", "=", "note").orderBy("id").limit(NOTE_BATCH).execute();
+        for (const note of notes) {
+          signal.throwIfAborted();
+          await scrubDerivedNote(vault, note.ref, source.id);
+        }
+        const remaining = await db.transaction().execute(async (trx) => {
+          signal.throwIfAborted();
+          const at = now();
+          const held = await trx.updateTable("brain_sources").set({ forget_lease_until: new Date(at.getTime() + LEASE_MS) })
+            .where("id", "=", source.id).where("revision", "=", locked.revision).where("forget_lease_until", ">", at)
+            .returning("id").executeTakeFirst();
+          if (!held) throw new BrainError("conflict");
+          if (notes.length) {
+            await trx.deleteFrom("brain_items").where("scope_id", "=", ownerId).where("google_origin", "=", true)
+              .where("path", "in", notes.map((row) => row.ref)).execute();
+            await trx.deleteFrom("brain_source_artifacts").where("id", "in", notes.map((row) => row.id)).execute();
+            return true;
+          }
+          return this.batch(trx, locked);
+        });
+        if (!remaining) break;
+      }
+      if (revoke && source.connection_id) {
+        failedRevoke = true;
+        if (!google) throw new BrainError("unavailable");
+        const kind = BrainSourceKindSchema.parse(source.kind);
+        await googleCall(signal, (bounded) => google.revoke({ ownerId, kind, connectionId: source.connection_id!, purpose: BRAIN_GOOGLE_PURPOSE }, bounded));
+        failedRevoke = false;
+      }
+      const removed = await db.deleteFrom("brain_sources").where("id", "=", source.id)
+        .where("revision", "=", locked.revision).returning("id").executeTakeFirst();
+      return Boolean(removed);
+    } finally {
+      await db.updateTable("brain_sources").set({
+        forget_lease_until: null, forget_after: new Date(now().getTime() + RETRY_MS),
+        error_code: failedRevoke ? "access_not_revoked" : "unavailable",
+      }).where("id", "=", source.id).where("revision", "=", locked.revision).execute();
+      await this.options.publish(source.kind);
+    }
+  }
+
+  private async batch(trx: Kysely<BrainDatabase>, source: Source): Promise<boolean> {
+    const artifacts = await trx.selectFrom("brain_source_artifacts").selectAll().where("source_id", "=", source.id)
+      .where("kind", "in", ["app", "reminder"]).orderBy("id").limit(FORGET_BATCH).execute();
+    if (artifacts.length) {
+      for (const app of Object.keys(apps) as AppSlug[]) {
+        const ids = artifacts.filter((row) => row.kind === "app" && row.app === app).map((row) => row.ref);
+        if (!ids.length || !(await hasApp(trx, app))) continue;
+        const removed = await sql<{ name: string }>`DELETE FROM ${sql.table(`${app}.${apps[app]}`)}
+          WHERE id::text = ANY(${ids}::text[]) RETURNING name`.execute(trx);
+        const names = removed.rows.map(({ name }) => appNameKey(name));
+        if (names.length) await trx.deleteFrom("brain_app_links").where("app", "=", app).where("name_key", "in", names).execute();
+      }
+      await trx.deleteFrom("brain_source_artifacts").where("id", "in", artifacts.map((row) => row.id)).execute();
+      return true;
+    }
+    const entities = await trx.deleteFrom("brain_entities").where("id", "in", trx.selectFrom("brain_entities").select("id")
+      .where("owner_id", "=", source.scope_id).where(learnedFrom(source.id)).orderBy("id").limit(FORGET_BATCH)).executeTakeFirst();
+    if (entities.numDeletedRows > 0) return true;
+    const items = await trx.deleteFrom("brain_items").where("id", "in", trx.selectFrom("brain_items").select("id")
+      .where("source_id", "=", source.id).orderBy("id").limit(FORGET_BATCH)).executeTakeFirst();
+    return items.numDeletedRows > 0;
+  }
+}
