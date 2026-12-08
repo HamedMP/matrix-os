@@ -178,6 +178,25 @@ describe("member text interviews: consent, answer, review and share", () => {
     }
   });
 
+  it("expires unshared content after the idle window and marks the invitation expired", async () => {
+    const session = await begin();
+    await answer(session.id, session.revision, "By email");
+    const sessions = new SessionService({ db: handle.db as never, interviews: runtime.interviews!, now: () => clock });
+    expect(await sessions.sweepExpired(new Date(clock.getTime() + 29 * 86_400_000))).toBe(0);
+    expect(await sessions.sweepExpired(new Date(clock.getTime() + 31 * 86_400_000))).toBe(1);
+    expect(await handle.db.selectFrom("discovery_transcript_segments").selectAll().where("session_id", "=", session.id).execute()).toEqual([]);
+    expect((await handle.db.selectFrom("discovery_interview_sessions").select("state").where("id", "=", session.id).executeTakeFirstOrThrow()).state).toBe("deleted");
+    expect((await handle.db.selectFrom("discovery_invitations").select("status").executeTakeFirstOrThrow()).status).toBe("expired");
+  });
+
+  it("never expires shared transcripts", async () => {
+    let session = await begin();
+    for (const text of ["By email", "The clerk", "None"]) session = RespondentSessionSchema.parse(await (await answer(session.id, session.revision, text)).json());
+    await app.request(req(`/api/discovery/sessions/${session.id}/share`, { method: "POST", actor: "member:jonas", body: { baseRevision: session.revision, showName: false, keepAudio: false } }));
+    const sessions = new SessionService({ db: handle.db as never, interviews: runtime.interviews!, now: () => clock });
+    expect(await sessions.sweepExpired(new Date(clock.getTime() + 400 * 86_400_000))).toBe(0);
+  });
+
   it("derives every write's allowed source states from the one transition table", () => {
     for (const to of SESSION_STATES) {
       for (const from of sourcesFor(to)) expect(SESSION_TRANSITIONS[from]).toContain(to);
