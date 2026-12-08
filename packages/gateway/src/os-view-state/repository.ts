@@ -371,9 +371,15 @@ export class OsViewStateRepository {
     const normalized = request.v1 ? normalizeCachedLegacyMigration(current, request.v1) : null;
     const currentDocument = OsViewDocumentSchema.parse(parseJson(current.document, createDefaultOsViewDocument()));
     const document: OsViewDocument = normalized ? mergeOsViewStatePatch(currentDocument, normalized.patch) : currentDocument;
-    const extras = request.desktopExtras
-      ? mergeDesktopExtrasPatch(parseStoredDesktopExtras(parseJson(current.desktop_extras, {})), request.desktopExtras)
-      : null;
+    let extras = null;
+    if (request.desktopExtras) {
+      try {
+        extras = mergeDesktopExtrasPatch(parseStoredDesktopExtras(parseJson(current.desktop_extras, {})), request.desktopExtras);
+      } catch (error: unknown) {
+        if (error instanceof Error && error.name === "ZodError") throw new DesktopExtrasLimitError();
+        throw error;
+      }
+    }
     const nextMutationIds = [...recentIds, request.mutationId].slice(-RECENT_MUTATION_LIMIT);
     // The owner document is deliberately one aggregate with one revision:
     // apps and presentation geometry have cross-field invariants and must be

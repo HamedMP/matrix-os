@@ -18,6 +18,7 @@ import type { Watcher } from "../watcher.js";
 import type { createFundedAiServices } from "./funded-ai-services.js";
 import type { ServerMessage } from "./types.js";
 import { startBrainStudio } from "../startup/brain.js";
+import { startDesktopFilesStudio } from "./ws9-routes.js";
 
 import { startVoiceStudio } from "../voice/live/studio.js";
 import { startLifecycleStudio } from "../lifecycle/register.js";
@@ -144,6 +145,7 @@ export interface StudioV2Module {
 export const STUDIO_V2_MODULES: readonly StudioV2Module[] = [
   // ws<N>: { id: "ws<N>-<area>", start: start<Area>Studio },
   { id: "ws7-brain", start: startBrainStudio },
+  { id: "ws9-desktop-files", start: startDesktopFilesStudio },
   { id: "ws14-voice", start: startVoiceStudio },
   { id: "ws15-lifecycle", start: startLifecycleStudio },
 ];
