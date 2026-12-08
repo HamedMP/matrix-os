@@ -1,45 +1,9 @@
 import { useEffect, useState } from "react";
 import { AppState } from "react-native";
 
-/** Nothing changes for this long after a missed heartbeat (spec 2794 MB-S4, quality bar §8 coyote time). */
-export const RECONNECTING_AFTER_MS = 800;
-/** Offline shows only after this long. */
-export const OFFLINE_AFTER_MS = 5_000;
-/** No Reconnecting state for this long after the app returns to the foreground. */
-export const FOREGROUND_GRACE_MS = 800;
+import { connectionView, nextConnectionChange, type ConnectionFacts, type ConnectionView } from "@matrix-os/contracts/mobile";
 
-export type ConnectionView = "connected" | "reconnecting" | "offline" | "asleep";
-
-export interface ConnectionFacts {
-  /** When the current failure streak started; null while the computer answers. */
-  failingSince: number | null;
-  /** A sleeping free computer is never "offline". */
-  asleep?: boolean;
-  /** When the app last came to the foreground. */
-  foregroundedAt?: number | null;
-}
-
-export function connectionView(facts: ConnectionFacts, now: number): ConnectionView {
-  if (facts.asleep) return "asleep";
-  if (facts.failingSince === null) return "connected";
-  const since = Math.max(facts.failingSince, facts.foregroundedAt ?? Number.NEGATIVE_INFINITY);
-  const elapsed = now - since;
-  if (facts.foregroundedAt != null && now - facts.foregroundedAt < FOREGROUND_GRACE_MS) return "connected";
-  if (elapsed < RECONNECTING_AFTER_MS) return "connected";
-  if (now - facts.failingSince < OFFLINE_AFTER_MS) return "reconnecting";
-  return "offline";
-}
-
-/** The next time `connectionView` can change, so a hook wakes once instead of polling. */
-export function nextConnectionChange(facts: ConnectionFacts, now: number): number | null {
-  if (facts.asleep || facts.failingSince === null) return null;
-  const candidates = [
-    facts.failingSince + RECONNECTING_AFTER_MS,
-    facts.failingSince + OFFLINE_AFTER_MS,
-    facts.foregroundedAt != null ? facts.foregroundedAt + FOREGROUND_GRACE_MS : Number.NaN,
-  ].filter((at) => Number.isFinite(at) && at > now);
-  return candidates.length > 0 ? Math.min(...candidates) : null;
-}
+export { FOREGROUND_GRACE_MS, OFFLINE_AFTER_MS, RECONNECTING_AFTER_MS, connectionView, nextConnectionChange, type ConnectionFacts, type ConnectionView } from "@matrix-os/contracts/mobile";
 
 let lastForegroundAt: number | null = null;
 
