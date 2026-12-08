@@ -220,3 +220,10 @@
 .mxs-strike { text-decoration: line-through; color: var(--mxs-muted); }
 .mxs-blocked-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px !important; }
 @media (max-width: 760px) { .mxs-publish-grid { grid-template-columns: 1fr; } .mxs-count-tiles { grid-template-columns: repeat(2, 1fr); } .mxs-finding { grid-template-columns: 1fr; } }
+.mxs-timeline { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 10px; border-left: 2px solid var(--mxs-border); padding-left: 14px !important; }
+.mxs-timeline li { position: relative; }
+.mxs-timeline li::before { content: ""; position: absolute; left: -20px; top: 4px; width: 10px; height: 10px; border-radius: 999px; background: var(--mxs-border); }
+.mxs-timeline li[data-state="done"]::before { background: var(--mxs-success); }
+.mxs-timeline li[data-state="current"]::before { background: var(--mxs-accent); }
+.mxs-timeline li[data-state="failed"]::before { background: var(--mxs-danger); }
+.mxs-timeline li[data-state="pending"] strong, .mxs-timeline li[data-state="skipped"] strong { color: var(--mxs-muted); font-weight: 500; }

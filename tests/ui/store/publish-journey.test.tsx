@@ -8,6 +8,7 @@ import { Hono } from "hono";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import { registerStoreRoutes } from "../../../packages/gateway/src/store/routes.js";
+import { createStorePlatformClient } from "../../../packages/gateway/src/store/platform-client.js";
 import { Publishing } from "../../../packages/ui/src/store/Publishing.js";
 import { createStoreClient, storeRequestErrorFromBody, type StorePort } from "../../../packages/ui/src/store/store-port.js";
 
@@ -36,7 +37,20 @@ afterEach(async () => { cleanup(); await rm(root, { recursive: true, force: true
 function client() {
   const app = new Hono();
   app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
-  registerStoreRoutes(app, { homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: "all" } as NodeJS.ProcessEnv, platform: null, gallery: { list: async () => [], install: async () => { throw new Error("unused"); } } });
+  let versionId = "";
+  const platform = createStorePlatformClient({
+    url: "http://platform.test", machine: { token: "t", handle: "sam" },
+    fetchImpl: async url => {
+      if (String(url).includes("/store/submissions")) { versionId = crypto.randomUUID(); return Response.json({ listingId: "abc:garden", versionId, version: "1.0.0", reviewRequired: true }, { status: 201 }); }
+      if (String(url).includes("/store/publisher/listings")) {
+        return Response.json({ items: versionId ? [{ listingId: "abc:garden", slug: "garden", name: "Garden Planner", visibility: "link", status: "draft", installCount: 0, rating: { average: 0, count: 0 },
+          latest: { versionId, version: "1.0.0", state: "in_review", reviewRequired: true, submittedAt: new Date().toISOString(), decidedAt: null,
+            checks: ["manifest", "runtime", "secret_rescan", "capabilities", "remote_code", "size"].map(checkId => ({ checkId, status: "passed", detail: "ok" })), review: null } }] : [] });
+      }
+      return Response.json({ items: [], nextCursor: null, asOf: new Date().toISOString(), stale: false });
+    },
+  });
+  registerStoreRoutes(app, { homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: "all" } as NodeJS.ProcessEnv, platform, gallery: { list: async () => [], install: async () => { throw new Error("unused"); } } });
   const call = async (path: string, init?: RequestInit) => {
     const res = await app.request(path, init);
     const body = await res.json();
@@ -49,12 +63,13 @@ function client() {
     draftCreate: (appSlug: string) => call("/api/store/drafts", json("POST", { type: "create", appSlug })),
     draftGet: (id: string) => call(`/api/store/drafts/${id}`),
     draftPatch: (id: string, patch: unknown) => call(`/api/store/drafts/${id}`, json("PATCH", patch)),
-    draftAction: (id: string, action: string) => action === "discard" ? call(`/api/store/drafts/${id}`, json("DELETE", { type: "discard" })) : call(`/api/store/drafts/${id}/${action}`, json("POST", { type: action === "scrub" ? "start" : "refresh" })),
+    draftAction: (id: string, action: string) => action === "discard" ? call(`/api/store/drafts/${id}`, json("DELETE", { type: "discard" })) : call(`/api/store/drafts/${id}/${action}`, json("POST", { type: action === "scrub" ? "start" : action })),
+    publisherListings: () => call("/api/store/publisher/listings"),
   } as unknown as StorePort;
   return createStoreClient(port);
 }
 
-describe.skipIf(process.platform !== "linux")("Publishing journey (79.12 → 79.17, 79.23)", () => {
+describe.skipIf(process.platform !== "linux")("Publishing journey (79.12 → 79.18, 79.23)", () => {
   it("Sam publishes Garden Planner: details, integrations, privacy check, review with a blocked key, visibility", async () => {
     render(<Publishing client={client()} />);
     expect(await screen.findByText("Free to publish")).toBeTruthy();
@@ -86,6 +101,12 @@ describe.skipIf(process.platform !== "linux")("Publishing journey (79.12 → 79.
     expect(await screen.findByRole("heading", { name: "Ready to submit" })).toBeTruthy();
     expect(screen.getByText("Visibility: Anyone with the link")).toBeTruthy();
     expect(screen.getByText(/Privacy check: 1 removed · 0 kept · \d+ files checked/)).toBeTruthy();
-    expect(screen.queryByText(/Submitted|In review|Live/)).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Submitted" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Submit for review" }));
+    expect(await screen.findByRole("heading", { name: "Submitted" })).toBeTruthy();
+    expect(await screen.findByText("Automatic checks passed")).toBeTruthy();
+    expect(screen.getByText(/6 checks passed/)).toBeTruthy();
+    expect(screen.getByText(/Usually within 1 business day/)).toBeTruthy();
+    expect(screen.queryByText("Live in the Matrix Store")).toBeNull();
   }, 20_000);
 });

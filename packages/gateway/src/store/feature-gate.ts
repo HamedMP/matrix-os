@@ -24,7 +24,8 @@ export function parseMatrixFlags(value: string | undefined): Partial<Record<Stor
     if (!item) continue;
     const off = item.startsWith("-");
     const name = off ? item.slice(1) : item;
-    if (name === "all") for (const flag of STORE_FLAG_NAMES) values[flag] = !off;
+    // D19: "all" never turns on a kill switch; those need their explicit name.
+    if (name === "all") { for (const flag of STORE_FLAG_NAMES) if (!flag.endsWith("_kill")) values[flag] = !off; }
     else if (Object.hasOwn(STORE_FLAG_PARENTS, name)) values[name as StoreFlag] = !off;
   }
   return values;

@@ -56,6 +56,7 @@ function setup(options: { connectResult?: "connected" | StoreConnectFailure; fai
     setRating: async () => ({ average: 5, count: 1 }),
     installed: () => call("/api/store/installed"),
     publishApps: async () => ({ items: [] }),
+    publisherListings: async () => ({ items: [], available: false }),
     draftCreate: async () => { throw new Error("unused"); },
     draftGet: async () => { throw new Error("unused"); },
     draftPatch: async () => { throw new Error("unused"); },

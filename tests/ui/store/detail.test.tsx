@@ -26,6 +26,7 @@ function port(overrides: Partial<StorePort> = {}): StorePort & { ratings: unknow
     reviews: async () => ({ rating: { average: 0, count: 0 }, items: [], nextCursor: null }),
     installed: async () => ({ items: [], nextCursor: null, computer: { name: "Maya's Matrix" } }),
     publishApps: async () => ({ items: [] }),
+    publisherListings: async () => ({ items: [], available: false }),
     draftCreate: async () => { throw new Error("unused"); },
     draftGet: async () => { throw new Error("unused"); },
     draftPatch: async () => { throw new Error("unused"); },

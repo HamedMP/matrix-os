@@ -47,7 +47,8 @@ export function createWebStorePort(openApp: (path: string, name: string) => void
     draftPatch: (id, patch: StoreDraftPatch) => getJson(`/api/store/drafts/${encodeURIComponent(id)}`, new AbortController().signal, { method: "PATCH", body: JSON.stringify(patch) }),
     draftAction: (id, action) => action === "discard"
       ? getJson(`/api/store/drafts/${encodeURIComponent(id)}`, new AbortController().signal, { method: "DELETE", body: JSON.stringify({ type: "discard" }) })
-      : getJson(`/api/store/drafts/${encodeURIComponent(id)}/${action}`, new AbortController().signal, { method: "POST", body: JSON.stringify({ type: action === "scrub" ? "start" : "refresh" }) }),
+      : getJson(`/api/store/drafts/${encodeURIComponent(id)}/${action}`, new AbortController().signal, { method: "POST", body: JSON.stringify({ type: action === "scrub" ? "start" : action }) }),
+    publisherListings: signal => getJson("/api/store/publisher/listings", signal),
     uninstall: slug => getJson(`/api/store/installed/${encodeURIComponent(slug)}`, new AbortController().signal, { method: "DELETE", body: JSON.stringify({ type: "uninstall", data: "keep" }) }),
     restore: (slug, undo) => getJson(`/api/store/installed/${encodeURIComponent(slug)}/restore`, new AbortController().signal, { method: "POST", body: JSON.stringify({ type: "restore", ...undo }) }),
     reviews: (id, cursor, signal) => getJson(`/api/store/listings/${encodeURIComponent(id)}/reviews${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`, signal),

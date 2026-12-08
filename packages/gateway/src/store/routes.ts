@@ -263,6 +263,24 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
       return c.json(await drafts.refresh(id));
     } catch (error) { return mapStoreError(c, error); }
   });
+  app.post("/api/store/drafts/:id/submit", smallBody, async c => {
+    try {
+      requirePublishSwitch();
+      const id = draftId(c);
+      if (!ActionSchema("submit").safeParse(await readBody(c)).success) throw new StoreError("invalid_request");
+      const submit = platform?.submit;
+      if (!submit) throw new StoreError("unavailable");
+      return c.json(await drafts.submit(id, submission => submit(submission)));
+    } catch (error) { return mapStoreError(c, error); }
+  });
+
+  app.get("/api/store/publisher/listings", async c => {
+    try {
+      if (!platform?.publisherListings) return c.json({ items: [] , available: false });
+      return c.json({ items: await platform.publisherListings(), available: true });
+    } catch (error) { return mapStoreError(c, error); }
+  });
+
   app.delete("/api/store/drafts/:id", smallBody, async c => {
     try {
       requirePublishSwitch();

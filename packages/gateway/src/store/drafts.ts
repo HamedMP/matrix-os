@@ -1,7 +1,8 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, open as openFile, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  STORE_ARTIFACT_MAX_BYTES,
   STORE_SCRUB_CHUNK_BYTES,
   StoreError,
   analyzeAppCapabilities,
@@ -11,6 +12,7 @@ import {
   type StorePublishDraft,
   type StoreScanHit,
   type StoreScrubStatus,
+  type StoreSubmission,
 } from "@matrix-os/contracts/store";
 import { makeCleanCopy, type CleanFile } from "./clean-copy.js";
 import { listPublishableApps } from "./publishable-apps.js";
@@ -24,6 +26,7 @@ interface StoredDraft {
   listing: StorePublishDraft["listing"]; analysis: StorePublishDraft["analysis"];
   scrub: StoreScrubStatus; state: ScrubState; files: CleanFile[];
   visibility: StorePublishDraft["visibility"]; autoUpdate: boolean; updatedAt: string; tables: number;
+  submission?: StorePublishDraft["submission"];
 }
 
 function idleScrub(filesTotal: number): StoreScrubStatus {
@@ -87,7 +90,7 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
     return {
       id: draft.id, appSlug: draft.appSlug, revision: draft.revision, step: draft.step, listing: draft.listing, analysis: draft.analysis,
       scrub: draft.scrub, findings: draft.state.findings.slice(0, 1000), seenGroups: draft.state.seenGroups, excludedFiles: draft.state.excluded,
-      visibility: draft.visibility, autoUpdate: draft.autoUpdate, canSubmit: submitGuard(draft.state), updatedAt: draft.updatedAt,
+      visibility: draft.visibility, autoUpdate: draft.autoUpdate, submission: draft.submission ?? null, canSubmit: submitGuard(draft.state), updatedAt: draft.updatedAt,
     };
   }
 
@@ -242,6 +245,48 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
         if (activeScrub === id) throw new StoreError("busy");
         await rm(join(root, id), { recursive: true, force: true });
         cache.delete(id);
+      });
+    },
+    /**
+     * R-RV-1: re-checks the submit guard under the draft lock, then builds the artifact from the
+     * clean copy minus left-out files. The network call happens outside the lock; the draft records
+     * the platform's answer afterwards.
+     */
+    async submit(id: string, send: (submission: StoreSubmission) => Promise<{ listingId: string; versionId: string; version: string }>): Promise<StorePublishDraft> {
+      const prepared = await withLock(id, async () => {
+        const draft = await get(id);
+        if (draft.submission) throw new StoreError("conflict");
+        if (!submitGuard(draft.state).ok) throw new StoreError("conflict");
+        const excluded = new Set(draft.state.excluded);
+        const files: { path: string; base64: string }[] = [];
+        let total = 0;
+        for (const file of draft.files) {
+          if (excluded.has(file.path)) continue;
+          const bytes = await readFile(join(root, draft.id, "clean", file.path));
+          // The bytes sent must be the bytes the scrub checked.
+          if (createHash("sha256").update(bytes).digest("hex") !== draft.state.files[file.path]?.scannedSha) throw new StoreError("conflict");
+          total += bytes.length;
+          if (total > STORE_ARTIFACT_MAX_BYTES) throw new StoreError("too_large");
+          files.push({ path: file.path, base64: bytes.toString("base64") });
+        }
+        const artifact = Buffer.from(JSON.stringify({ format: "matrix-store-artifact/1", files }));
+        if (artifact.length > STORE_ARTIFACT_MAX_BYTES) throw new StoreError("too_large");
+        const findings = draft.state.findings.filter(f => !excluded.has(f.file));
+        const submission: StoreSubmission = {
+          appSlug: draft.appSlug,
+          listing: { ...draft.listing, integrations: draft.listing.integrations.map(i => ({ ...i, name: i.service.split("_").map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(" ").slice(0, 60) })) },
+          visibility: draft.visibility, autoUpdate: draft.autoUpdate,
+          scrubSummary: { removed: findings.filter(f => f.state === "removed").length, kept: findings.filter(f => f.state === "kept").length, filesChecked: Math.max(1, draft.scrub.filesChecked), findingHashes: findings.map(f => f.id).slice(0, 1000) },
+          artifact: { sha256: createHash("sha256").update(artifact).digest("hex"), base64: artifact.toString("base64") },
+        };
+        return { submission, revision: draft.revision };
+      });
+      const accepted = await send(prepared.submission);
+      return withLock(id, async () => {
+        const draft = await get(id);
+        const next = { ...draft, revision: draft.revision + 1, step: "submitted" as const, submission: { listingId: accepted.listingId, versionId: accepted.versionId, version: accepted.version, submittedAt: new Date(now()).toISOString() }, updatedAt: new Date(now()).toISOString() };
+        await persist(next);
+        return view(next);
       });
     },
     close(): void { closed = true; },

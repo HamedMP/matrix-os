@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { StorePublishDraftSchema, type StorePublishDraft } from "../../../packages/contracts/src/store/index.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import { registerStoreRoutes } from "../../../packages/gateway/src/store/routes.js";
+import { createStorePlatformClient } from "../../../packages/gateway/src/store/platform-client.js";
+import { StoreSubmissionSchema, type StoreSubmission } from "../../../packages/contracts/src/store/index.js";
 
 /** A fake key in the Stripe live-key shape, assembled at runtime so no key-shaped literal is committed. */
 const FAKE_STRIPE = ["sk", "live", "51HxyzABCDEFGHIJKLMNOPQRS"].join("_");
@@ -32,10 +34,21 @@ beforeEach(async () => {
 });
 afterEach(async () => { await rm(root, { recursive: true, force: true }); });
 
-function build(flags = "all") {
+const submitted: { auth: string | null; body: StoreSubmission }[] = [];
+function build(flags = "all", withPlatform = false) {
   const app = new Hono();
   app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
-  registerStoreRoutes(app, { homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: flags } as NodeJS.ProcessEnv, platform: null, gallery: { list: async () => [], install: async () => { throw new Error("unused"); } } });
+  const platform = withPlatform ? createStorePlatformClient({
+    url: "http://platform.test", machine: { token: "machine-token", handle: "sam" },
+    fetchImpl: async (url, init) => {
+      if (String(url).includes("/store/submissions")) {
+        submitted.push({ auth: new Headers(init?.headers).get("authorization"), body: StoreSubmissionSchema.parse(JSON.parse(String(init?.body))) });
+        return Response.json({ listingId: "abc:garden", versionId: crypto.randomUUID(), version: "1.0.0", reviewRequired: true }, { status: 201 });
+      }
+      return Response.json({ items: [], nextCursor: null, asOf: new Date().toISOString(), stale: false });
+    },
+  }) : null;
+  registerStoreRoutes(app, { homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: flags } as NodeJS.ProcessEnv, platform, gallery: { list: async () => [], install: async () => { throw new Error("unused"); } } });
   return app;
 }
 const send = (app: Hono, method: string, path: string, body: unknown) => app.request(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -127,5 +140,38 @@ describe.skipIf(process.platform !== "linux")("gateway store publish drafts and 
     const paused = await send(build("all,-matrix_store_publish"), "POST", "/api/store/drafts", { type: "create", appSlug: "garden" });
     expect(paused.status).toBe(503);
     expect(await paused.json()).toEqual({ error: "paused" });
+  });
+
+  it("submit refuses until the guard passes, then sends only the checked bytes minus left-out files with the machine credential", async () => {
+    submitted.length = 0;
+    const app = build("all", true);
+    const created = StorePublishDraftSchema.parse(await (await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "garden" })).json());
+    expect((await send(app, "POST", `/api/store/drafts/${created.id}/submit`, { type: "submit" })).status).toBe(409);
+    await send(app, "POST", `/api/store/drafts/${created.id}/scrub`, { type: "start" });
+    let draft = await waitScrub(app, created.id);
+    const patch = async (body: Record<string, unknown>) => { draft = StorePublishDraftSchema.parse(await (await send(app, "PATCH", `/api/store/drafts/${draft.id}`, { baseRevision: draft.revision, ...body })).json()); };
+    for (const f of draft.findings.filter(x => x.state === "unseen")) await patch({ type: "decide", findingId: f.id, decision: "removed" });
+    await patch({ type: "leave_out", file: "dist/assets/index.js" });
+    for (const group of new Set(draft.findings.map(f => f.kind))) await patch({ type: "seen", group });
+    const res = await send(app, "POST", `/api/store/drafts/${draft.id}/submit`, { type: "submit" });
+    expect(res.status).toBe(200);
+    expect(StorePublishDraftSchema.parse(await res.json())).toMatchObject({ step: "submitted", submission: { listingId: "abc:garden", version: "1.0.0" } });
+    expect(submitted).toHaveLength(1);
+    const sent = submitted[0]!;
+    expect(sent.auth).toBe("Bearer machine-token");
+    const bytes = Buffer.from(sent.body.artifact.base64, "base64");
+    expect(createHash("sha256").update(bytes).digest("hex")).toBe(sent.body.artifact.sha256);
+    const paths = (JSON.parse(bytes.toString("utf8")) as { files: { path: string }[] }).files.map(f => f.path);
+    expect(paths).not.toContain("dist/assets/index.js");
+    expect(paths.some(p => p.startsWith("node_modules") || p.startsWith("."))).toBe(false);
+    expect(JSON.stringify(sent.body.scrubSummary)).not.toContain("@");
+    expect((await send(app, "POST", `/api/store/drafts/${draft.id}/submit`, { type: "submit" })).status).toBe(409);
+  });
+
+  it("without a platform the submit answers unavailable, never a fake success", async () => {
+    const app = build();
+    const created = StorePublishDraftSchema.parse(await (await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "garden" })).json());
+    expect((await send(app, "POST", `/api/store/drafts/${created.id}/submit`, { type: "submit" })).status).toBe(503);
+    expect(await (await app.request("/api/store/publisher/listings")).json()).toEqual({ items: [], available: false });
   });
 });
