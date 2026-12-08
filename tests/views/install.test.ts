@@ -106,9 +106,10 @@ describe("installing a prebuilt view (B5)", () => {
     await expect(installer.commit(first.previewId, ["memory.write"])).rejects.toMatchObject({ code: "invalid" });
     now += 10 * 60 * 1000;
     await expect(installer.commit(first.previewId, [])).rejects.toMatchObject({ code: "expired" });
+    // Two fresh previews race: the second install finds the slot taken.
     const second = await installer.preview(SOURCE);
-    await installer.commit(second.previewId, []);
     const third = await installer.preview(SOURCE);
+    await installer.commit(second.previewId, []);
     await expect(installer.commit(third.previewId, [])).rejects.toMatchObject({ code: "conflict" });
     expect((await readdir(join(home, "apps"))).filter((name) => name.includes("installing"))).toEqual([]);
     await installer.close();
@@ -125,5 +126,52 @@ describe("installing a prebuilt view (B5)", () => {
     const error = await client.views.install.preview({ source: SOURCE }).catch((e: unknown) => e);
     expect(isMatrixClientError(error) && error.code).toBe("unavailable");
     api.close();
+  });
+
+  it("installs the shipped example view as it is", async () => {
+    const home = await temp("view-home-");
+    const installer = createViewInstaller({ homePath: home, fetch: fakeFetch(join(process.cwd(), "examples/views/agents-first")) });
+    const preview = await installer.preview({ git: "https://github.com/acme/agents-first" });
+    expect(preview).toMatchObject({ app: "agents-first", views: [{ id: "view:agents-first.main" }], permissions: [{ scope: "terminal.list", risky: false }] });
+    await installer.commit(preview.previewId, ["terminal.list"]);
+    expect((await readdir(join(home, "apps", "agents-first"))).sort()).toEqual(["README.md", "app.js", "index.html", "matrix.json"]);
+    await installer.close();
+  });
+
+  // B6: a new scope is never applied silently.
+  it("updates a view it installed, keeping granted scopes and leaving new ones off", async () => {
+    const home = await temp("view-home-");
+    const v1 = await fixtureRepo({ manifest: { permissions: ["terminal.list"] } });
+    const first = createViewInstaller({ homePath: home, fetch: fakeFetch(v1) });
+    await first.commit((await first.preview(SOURCE)).previewId, ["terminal.list"]);
+    const v2 = await fixtureRepo({ manifest: { version: "2.0.0", permissions: ["terminal.list", "agents.read"] } });
+    const second = createViewInstaller({ homePath: home, fetch: fakeFetch(v2) });
+    const preview = await second.preview(SOURCE);
+    expect(preview.update).toEqual({ fromVersion: "1.0.0", fromCommit: SHA });
+    expect(preview.permissions).toEqual([
+      expect.objectContaining({ scope: "terminal.list", granted: true }), expect.objectContaining({ scope: "agents.read", granted: false }),
+    ]);
+    const { initialScopes } = await import("../../packages/ui/src/views-plugins/model");
+    await second.commit(preview.previewId, initialScopes(preview));
+    const manifest = JSON.parse(await readFile(join(home, "apps", "agents-first", "matrix.json"), "utf8"));
+    expect(manifest).toMatchObject({ version: "2.0.0", permissions: ["terminal.list"] });
+    expect((await readdir(join(home, "apps"))).filter((name) => name.startsWith("."))).toEqual([]);
+    await first.close(); await second.close();
+  });
+
+  it("never replaces an app it didn't install, nor a version that changed after the preview", async () => {
+    const home = await temp("view-home-");
+    await mkdir(join(home, "apps", "agents-first"), { recursive: true });
+    await writeFile(join(home, "apps", "agents-first", "matrix.json"), JSON.stringify({ name: "Mine", slug: "agents-first", version: "1.0.0", runtime: "static", runtimeVersion: "^1.0.0" }));
+    const installer = createViewInstaller({ homePath: home, fetch: fakeFetch(await fixtureRepo()) });
+    await expect(installer.preview(SOURCE)).rejects.toMatchObject({ code: "conflict" });
+    await rm(join(home, "apps", "agents-first"), { recursive: true });
+    await installer.commit((await installer.preview(SOURCE)).previewId, []);
+    const update = await installer.preview(SOURCE);
+    const manifestPath = join(home, "apps", "agents-first", "matrix.json");
+    const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+    await writeFile(manifestPath, JSON.stringify({ ...manifest, source: { ...manifest.source, commit: "f".repeat(40) } }));
+    await expect(installer.commit(update.previewId, [])).rejects.toMatchObject({ code: "conflict" });
+    await installer.close();
   });
 });

@@ -250,6 +250,12 @@ const coreOperations = {
     input: z.strictObject({ view: ViewIdSchema }),
     output: z.object({ view: ViewIdSchema, enabled: z.boolean() }),
   },
+  /** B5 watchdog: the view host reports that a view crashed or stopped answering; the third in 10 minutes marks it crashed. */
+  "views.crash.report": {
+    since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "views.install",
+    input: z.strictObject({ view: ViewIdSchema }),
+    output: z.object({ view: ViewIdSchema, crashed: z.boolean() }),
+  },
   /** B5: fetch a prebuilt view from an allowlisted Git host and show what it would get. Nothing is installed. */
   "views.install.preview": {
     since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "views.install",
