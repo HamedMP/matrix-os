@@ -571,7 +571,7 @@ export class TerminalRuntime {
             // The program ended while nobody observed it. An engine that keeps finished
             // terminals still has its exit code; none at all means the terminal was lost.
             const ended = this.zellij.endedTabExit
-              ? await sessionScoped(() => this.zellij.endedTabExit!(workspace.zellijSessionName, tab.zellijTabName))
+              ? await sessionScoped(() => this.zellij.endedTabExit!(session, tab.zellijTabName))
               : null;
             checkDeadline();
             if (ended === undefined) {

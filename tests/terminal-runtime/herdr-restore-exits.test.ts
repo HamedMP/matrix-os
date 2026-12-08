@@ -9,6 +9,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createEngineRoutingAdapter } from "../../packages/terminal-runtime/src/engine-routing-adapter.js";
 import { TerminalRuntimeError } from "../../packages/terminal-runtime/src/errors.js";
 import { TerminalRuntime, type ZellijAttachment, type ZellijObserver, type ZellijRuntimeAdapter } from "../../packages/terminal-runtime/src/runtime.js";
 import { TerminalWorkspaceStore } from "../../packages/terminal-runtime/src/workspace-store.js";
@@ -93,6 +94,31 @@ describe("herdr tabs across a runtime restart", () => {
     expect(tabs.get(exited!.id)).toMatchObject({ status: "exited", exitCode: 3 });
     expect(tabs.get(lost!.id)).toMatchObject({ status: "exited", exitCode: null });
     expect(second.runtime.lostTerminals()).toBe(1);
+  });
+
+  it("restores finished and lost migrated tabs through their own engine", async () => {
+    const homePath = await home();
+    const store = new TerminalWorkspaceStore({ homePath });
+    const workspace = await store.ensureWorkspace({});
+    const herdr = new FakeHerdr();
+    const zellij = new FakeHerdr();
+    zellij.endedTabExit = async () => ({ exitCode: null });
+    for (const name of ["finished", "lost"]) {
+      const tab = await store.createTab(workspace.id, { name, cwd: "" });
+      const ref = { workspaceId: workspace.id, tabId: tab.id };
+      await store.activateTab(ref, { tabId: 7, paneId: "terminal_7" });
+      const saved = (await store.getRuntimeWorkspace(workspace.id))!.tabs[tab.id]!;
+      await store.commitEngineMove(ref, saved, { engine: "herdr", tabId: 1, paneId: "terminal_1", cwd: "" }, () => undefined);
+      if (name === "finished") herdr.finished.set(saved.zellijTabName, 23);
+    }
+    const runtime = new TerminalRuntime({ store: new TerminalWorkspaceStore({ homePath }), zellij: createEngineRoutingAdapter({ zellij, herdr }) });
+    runtimes.push(runtime);
+    await runtime.restoreAll();
+    const [restored] = await runtime.listWorkspaces();
+    expect(restored!.tabs).toMatchObject([
+      { name: "finished", status: "exited", exitCode: 23 }, { name: "lost", status: "exited", exitCode: null },
+    ]);
+    expect(runtime.lostTerminals()).toBe(1);
   });
 
   it("names the tab when it closes or deletes it, and keeps the record when removal fails", async () => {
