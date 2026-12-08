@@ -520,6 +520,9 @@ importers:
       '@matrix-os/herdr-core-client':
         specifier: workspace:*
         version: link:../packages/herdr-core-client
+      '@matrix-os/terminal-themes':
+        specifier: workspace:*
+        version: link:../packages/terminal-themes
       '@matrix-os/ui':
         specifier: workspace:*
         version: link:../packages/ui
