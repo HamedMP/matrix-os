@@ -44,6 +44,8 @@ export interface DirectoryEventInput {
     name?: string;
     thumbnail?: { base64: string; contentType: "image/png"; sha256: string };
     iconSha256?: string;
+    /** Display only: what members can do with an active share (the viewer card's level). */
+    access?: "full" | "read_only";
   };
   /** A shared project's Chat route: same home, owner and organization as the project, no recipients of its own. */
   parentScopeId?: string;
@@ -170,6 +172,8 @@ export class PlatformCollaborationRepository {
       if (input.parentScopeId) await requireProjectChatParent(trx, input);
       const appIconSha256 = thumbnail?.sha256 ?? null;
       const appName = input.app?.name ?? null;
+      // Only an active share has member access; an event that says nothing clears the last claim.
+      const appAccess = input.app?.state === "active" ? input.app.access ?? null : null;
 
       // The pre-read cannot fence a concurrent event: FOR UPDATE locks nothing while the row is
       // still absent, so two first-writers both pass the guard above and the loser's unconditional
@@ -190,6 +194,7 @@ export class PlatformCollaborationRepository {
         app_build_id: input.app?.buildId ?? null,
         app_share_revision: input.app?.shareRevision ?? null,
         app_state: input.app?.state ?? null,
+        app_access: appAccess,
         app_name: appName,
         app_icon_sha256: appIconSha256,
         app_icon_bytes: thumbnail ? Buffer.from(thumbnail.bytes) : null,
@@ -211,6 +216,7 @@ export class PlatformCollaborationRepository {
         app_build_id: input.app?.buildId ?? null,
         app_share_revision: input.app?.shareRevision ?? null,
         app_state: input.app?.state ?? null,
+        app_access: appAccess,
         app_name: appName,
         app_icon_sha256: appIconSha256,
         app_icon_bytes: thumbnail ? Buffer.from(thumbnail.bytes) : null,

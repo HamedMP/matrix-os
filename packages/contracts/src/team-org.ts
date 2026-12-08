@@ -272,7 +272,11 @@ export const AppViewerSchema = z.discriminatedUnion("state", [
     appName: z.string().min(1).max(200),
     sharedBy: z.string().min(1).max(200),
     organizationName: z.string().min(1).max(200),
-    level: z.enum(["Can use", "View only", "Owner"]),
+    /**
+     * What the viewer can do, from the share's readiness on the owner's computer (`ready`: Can use,
+     * `blocked`: View only). Absent while that computer has not published it; never assume Can use.
+     */
+    level: z.enum(["Can use", "View only", "Owner"]).optional(),
     openPath: z.string().regex(/^\/shared\/app\/[0-9a-f-]{36}$/),
   }).strict(),
   z.object({
