@@ -8,3 +8,4 @@ import "@/components/store/web-store-surface";
 import "@/components/discovery/discover-builtin";
 
 export {};
+import "../browser-app/register";

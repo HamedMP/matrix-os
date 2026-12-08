@@ -76,7 +76,8 @@
     "./settings": "./src/settings/index.ts",
     "./settings.css": "./src/settings/settings.css",
     "./files-explorer": "./src/files/index.ts",
-    "./brain-studio": "./src/brain/studio-registration.ts"
+    "./brain-studio": "./src/brain/studio-registration.ts",
+    "./browser-app": "./src/browser-app/index.ts"
   },
   "dependencies": {
     "@matrix-os/client": "workspace:*",
