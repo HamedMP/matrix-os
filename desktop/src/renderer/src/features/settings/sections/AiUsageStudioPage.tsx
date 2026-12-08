@@ -1,18 +1,21 @@
 import { useCallback, useEffect, useMemo } from "react";
 import { AiUsagePage } from "@matrix-os/ui/settings";
-import { loadMatrixUsage } from "../../../lib/ai-usage-history";
+import { loadDesktopUsage } from "../../../lib/ai-usage-history";
+import { invoke } from "../../../lib/operator";
 import { useConnection } from "../../../stores/connection";
 import { useRuntimeComputers } from "../../../stores/runtime-computers";
 
 /**
  * Electron Desktop · AI usage (spec 2792 LC-16, Figma 3g.2) on the shared
- * page. Reads the selected computer; other computers join once a
- * per-computer credential path exists. The Mac sync stays on the old page.
+ * page. Reads the selected computer, after syncing this Mac's usage into it
+ * (the same flow as today's page), so runs made on the Mac are counted once.
+ * Other computers join once a per-computer credential path exists.
  */
 export default function AiUsageStudioPage() {
   const api = useConnection((state) => state.api);
   const owner = useConnection((state) => state.userId);
   const runtimeSlot = useConnection((state) => state.runtimeSlot);
+  const authGeneration = useConnection((state) => state.authGeneration);
   const listed = useRuntimeComputers((state) => state.computers);
   const refresh = useRuntimeComputers((state) => state.refresh);
   useEffect(() => { void refresh(); }, [refresh]);
@@ -23,11 +26,15 @@ export default function AiUsageStudioPage() {
     const selected = listed.find((computer) => computer.runtimeSlot === runtimeSlot);
     return [{ id: runtimeSlot, label: selected?.label ?? "This computer" }];
   }, [listed, runtimeSlot]);
-  const load = useCallback(async (computer: { id: string }, signal: AbortSignal) => {
+  const load = useCallback(async (_computer: { id: string }, signal: AbortSignal) => {
     if (!api) throw new Error("Usage unavailable");
-    return (await loadMatrixUsage(api, owner, signal, {
+    return (await loadDesktopUsage({
+      sync: () => invoke("runtime:ai-usage-sync", { runtimeSlot, authGeneration, force: false }),
+      api: api.forRuntime(runtimeSlot),
+      owner,
+      signal,
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     })).snapshot;
-  }, [api, owner]);
+  }, [api, owner, runtimeSlot, authGeneration]);
   return <AiUsagePage computers={computers} load={load} />;
 }
