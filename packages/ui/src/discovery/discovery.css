@@ -115,7 +115,12 @@
 .mdisc-error { margin: 0; color: var(--mdisc-danger); }
 
 @media (max-width: 900px) {
-  .mdisc-aside { display: none; }
+  /* Narrow windows keep navigation as a compact, scrollable bar above the content. */
+  .mdisc-root { flex-direction: column; }
+  .mdisc-aside { width: auto; display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-right: 0; border-bottom: 1px solid var(--mdisc-border); overflow-x: auto; overflow-y: hidden; }
+  .mdisc-aside .mdisc-nav-title { display: none; }
+  .mdisc-aside .mdisc-nav ul { display: flex; gap: 2px; }
+  .mdisc-aside .mdisc-nav-item { white-space: nowrap; width: auto; }
   .mdisc-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mdisc-row, .mdisc-paths { grid-template-columns: 1fr; }
   .mdisc-opp { grid-template-columns: 20px 1fr auto; }

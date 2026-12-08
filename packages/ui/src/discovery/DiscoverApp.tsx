@@ -11,6 +11,7 @@ import { DiscoverySidebarGroup } from "./sidebar/DiscoverySidebarGroup.js";
 import { InterviewsView } from "./interviews/InterviewsView.js";
 import type { FirstDiscoveryPath } from "./home/FirstDiscovery.js";
 import { useDelayedFlag, useDiscovery } from "./use-discovery.js";
+import { DiscoverScopeContext } from "./use-shortcut.js";
 
 const VIEW_EMPTY: Partial<Record<DiscoveryView, EmptyTileKind>> = {
   interviews: "interviews",
@@ -57,6 +58,7 @@ function DiscoverWorkspace({ state, client, captureAvailable, hideNav, now }: { 
   const [view, setView] = useState<DiscoveryView>("programmes");
   const [creating, setCreating] = useState(false);
   const afterCreate = useRef<DiscoveryView>("programmes");
+  const rootRef = useRef<HTMLDivElement>(null);
   const status = state.status!;
   const isAdmin = status.role === "admin";
   const programme = state.programmes.find((p) => p.id === state.selectedId) ?? null;
@@ -66,7 +68,8 @@ function DiscoverWorkspace({ state, client, captureAvailable, hideNav, now }: { 
   };
 
   return (
-    <div className="mdisc-root">
+    <DiscoverScopeContext value={rootRef}>
+    <div className="mdisc-root" ref={rootRef} tabIndex={-1}>
       {hideNav ? null : (
         <aside className="mdisc-aside">
           <DiscoverySidebarGroup title="Discovery" counts={status.counts} active={view} onSelect={setView} />
@@ -81,6 +84,7 @@ function DiscoverWorkspace({ state, client, captureAvailable, hideNav, now }: { 
       </main>
       {creating ? <CreateProgramme state={state} hostLabel={status.host.label} onDone={() => { setCreating(false); setView(afterCreate.current); afterCreate.current = "programmes"; }} onCancel={() => setCreating(false)} /> : null}
     </div>
+    </DiscoverScopeContext>
   );
 }
 
@@ -106,7 +110,7 @@ function ViewContent({ view, state, client, programme, isAdmin, captureAvailable
     }
     return state.overviewError ? <EmptyState title="Home could not load" body={state.overviewError} /> : null;
   }
-  if (view === "interviews") return <InterviewsView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} now={now} />;
+  if (view === "interviews") return <InterviewsView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} now={now} changeSeq={state.changeSeq} />;
   const empty = VIEW_EMPTY[view];
   if (empty) return <div className="mdisc-tile-wrap"><EmptyTile kind={empty} /></div>;
   return <EmptyState title={DISCOVERY_VIEW_LABELS[view]} body="Nothing here yet for this programme." />;

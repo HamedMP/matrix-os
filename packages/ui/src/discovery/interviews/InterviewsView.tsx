@@ -15,7 +15,8 @@ const STATUS_LABEL = { draft: "Draft", published: "Published", archived: "Archiv
 const TABS = [{ id: "invite", label: "Invite" }, { id: "responses", label: "Responses" }, { id: "results", label: "Results" }] as const;
 
 /** Interviews for one programme: list, 78.2 create/edit, 78.3 invite. `N` starts a new interview. */
-export function InterviewsView({ client, programme, isAdmin, now }: { client: DiscoveryClient; programme: Programme; isAdmin: boolean; now: () => number }) {
+/** `changeSeq` bumps when the programme's events report changes: the list (never an open draft) reloads. */
+export function InterviewsView({ client, programme, isAdmin, now, changeSeq = 0 }: { client: DiscoveryClient; programme: Programme; isAdmin: boolean; now: () => number; changeSeq?: number }) {
   const [items, setItems] = useState<Interview[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState<Mode>({ kind: "list" });
@@ -34,7 +35,7 @@ export function InterviewsView({ client, programme, isAdmin, now }: { client: Di
     const controller = new AbortController();
     void load(controller.signal);
     return () => controller.abort();
-  }, [load]);
+  }, [load, changeSeq]);
 
   const startNew = useCallback(() => { if (isAdmin) setMode({ kind: "edit", interview: null }); }, [isAdmin]);
   useSingleKeyShortcut("n", startNew, mode.kind === "list" && isAdmin);
@@ -58,7 +59,7 @@ export function InterviewsView({ client, programme, isAdmin, now }: { client: Di
   if (mode.kind === "detail") {
     const interview = items?.find((item) => item.id === mode.interviewId);
     if (!interview) return null;
-    return <InterviewDetail client={client} programme={programme} interview={interview} isAdmin={isAdmin} now={now} onBack={() => { setMode({ kind: "list" }); void load(); }} onEdit={() => setMode({ kind: "edit", interview })} />;
+    return <InterviewDetail client={client} programme={programme} interview={interview} isAdmin={isAdmin} now={now} changeSeq={changeSeq} onBack={() => { setMode({ kind: "list" }); void load(); }} onEdit={() => setMode({ kind: "edit", interview })} />;
   }
 
   if (error) return <p className="mdisc-error" role="alert">{error}</p>;
@@ -92,7 +93,8 @@ function InterviewList({ items, isAdmin, onNew, onOpen }: { items: Interview[]; 
   );
 }
 
-function InterviewDetail({ client, programme, interview, isAdmin, now, onBack, onEdit }: {
+function InterviewDetail({ client, programme, interview, isAdmin, now, changeSeq, onBack, onEdit }: {
+  changeSeq: number;
   client: DiscoveryClient; programme: Programme; interview: Interview; isAdmin: boolean; now: () => number; onBack: () => void; onEdit: () => void;
 }) {
   const [tab, setTab] = useState<"invite" | "responses" | "results">("invite");
@@ -111,7 +113,7 @@ function InterviewDetail({ client, programme, interview, isAdmin, now, onBack, o
       {tab !== "invite" ? (
         <div className="mdisc-tile-wrap"><EmptyTile kind={tab === "responses" ? "responses" : "interviews"} /></div>
       ) : isAdmin ? (
-        <InviteManager client={client} programmeId={programme.id} interview={interview} teams={programme.teams} now={now} />
+        <InviteManager client={client} programmeId={programme.id} interview={interview} teams={programme.teams} now={now} changeSeq={changeSeq} />
       ) : (
         <p className="mdisc-muted">Only programme admins manage invitations.</p>
       )}
