@@ -616,6 +616,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
           clientRequestId: draftRequestId ?? options.clientRequestId ?? requestId(), baseRevision: record.chat.revision,
           parts, selection, interactionMode: options.interactionMode!, permissionMode: options.permissionMode!,
           ...(projectSkillProjectId ? { executionRoot: { kind: "project" as const, projectId: projectSkillProjectId } } : {}),
+          ...(options.replyToMessageId ? { replyTo: { messageId: options.replyToMessageId } } : {}),
         };
         const requestScope = record.chat.id;
         let operation = record.activeRun && (options.resources?.length || projectSkillProjectId) ? "queue" as const : "send" as const;

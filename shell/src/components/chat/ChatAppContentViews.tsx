@@ -1,6 +1,6 @@
 import type React from "react";
 import type { ChatAgentDraftRequest } from "@matrix-os/ui";
-import { ChatComposerColumn, ChatNewChatContent, ChatAttachments } from "@matrix-os/ui";
+import { ChatComposerColumn, ChatNewChatContent, ChatAttachments, ComposerContextRow, chatPermissionModeLabel } from "@matrix-os/ui";
 import { ChatInput } from "./ChatInput";
 import { ChatProviderOnboarding } from "../chat-provider-onboarding";
 import type { ChatMessage } from "@/lib/chat";
@@ -12,6 +12,7 @@ import { Task } from "@/components/ai-elements/task";
 import { extractThinking } from "@/components/ai-elements/reasoning-utils";
 import { parsePlan } from "@/components/ai-elements/plan-utils";
 import { parseTask } from "@/components/ai-elements/task-utils";
+import { useWebStudioV2Chat } from "@/components/chat/use-web-studio-v2-chat";
 // The Matrix glyph Electron Desktop shows on a new Chat, drawn from the shipped logo.
 const NEW_CHAT_LOGO_STYLE = {
   width: Math.round((28 * 510) / 660),
@@ -68,6 +69,7 @@ export function EmptyState({
   projectHome?: React.ReactNode;
 }) {
   const layout = mobile ? "narrow" : "wide";
+  const studio = useWebStudioV2Chat() === true;
   const input = (
     <ChatInput
       key={composerKey}
@@ -100,6 +102,8 @@ export function EmptyState({
       wrapHero={(children) => <ChatProviderOnboarding>{children}</ChatProviderOnboarding>}
       onSelect={(prompt) => composerProps.composer.setText(prompt)}
       composer={input}
+      {...(studio ? { studio: { contextRow: <ComposerContextRow
+        {...(composerProps.permissionMode ? { permissionLabel: chatPermissionModeLabel(composerProps.permissionMode) } : {})} /> } } : {})}
     />
   );
 }

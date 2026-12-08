@@ -4,6 +4,7 @@
  * the module exports `register<Name>Studio(host: StudioHost)` and is called below with the shared host
  * (`host.openTab(ref)`, `host.openSettings(pageId)`; program D13).
  */
+import { registerChatMemoryStudio } from "./memory/register-chat-memory-studio";
 import { registerStudioBuiltins, studioHost } from "@matrix-os/ui/studio";
 import { registerSettingsPage } from "@matrix-os/ui/settings";
 import { registerTerminalSettings } from "@matrix-os/ui/terminal-appearance"; // WS-1 Settings → Terminal (request ws1-settings-terminal-page)
@@ -31,6 +32,7 @@ registerAgentsStudio(host);
 registerRabbitsDesktopStudio(host); // WS-6
 registerDiscoveryDesktopStudio(host);
 registerVoiceStudio(host);
+registerChatMemoryStudio(host);
 void host;
 registerBrainStudio(host);
 registerStoreStudio(host);

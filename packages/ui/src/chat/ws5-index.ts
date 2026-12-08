@@ -6,7 +6,7 @@ export { masterChatSeesItems, type MasterChatSees } from "./master-chat-sees.js"
 export { MessageActionBar, type MessageActionBarProps } from "./MessageActionBar.js";
 export { ForkProvenanceBanner } from "./ForkProvenanceBanner.js";
 export { useChatBranching, FORK_FAILED, FORK_TOO_LARGE } from "./use-chat-branching.js";
-export { useStudioV2Chat, STUDIO_V2_FLAG, STUDIO_V2_CHAT_FLAG } from "./studio-v2-chat-flag.js";
+export { useStudioV2Chat, parseStudioFlagList, STUDIO_V2_FLAG, STUDIO_V2_CHAT_FLAG } from "./studio-v2-chat-flag.js";
 export { RewindMarker } from "./RewindMarker.js";
 export { REWIND_FAILED, REWIND_BUSY, REWIND_CHANGED, UNDO_EXPIRED } from "./use-chat-branching.js";
 export { PlanModeControl } from "./composer/PlanModeControl.js";
@@ -17,3 +17,6 @@ export { chatMenuItems, type ChatMenuHandlers, type ChatMenuKind } from "./chat-
 export { MemoryRememberedNotices, REMEMBERED_NOTICE_WINDOW_MS } from "./MemoryRememberedNotices.js";
 export { BtwSheet } from "./BtwSheet.js";
 export { useBtwSideChat, parseBtwCommand, BTW_FAILED } from "./use-btw-side-chat.js";
+export { ComposerContextRow } from "./composer/ComposerContextRow.js";
+export { STUDIO_NEW_CHAT_STARTERS, type ChatNewChatStudio } from "./new-chat/studio-starters.js";
+export { ReplyChip } from "./composer/ReplyChip.js";

@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { BtwSheet, createMemoryClient, MemoryRememberedNotices, useBtwSideChat, useChatBranching, useStudioV2Chat } from "@matrix-os/ui";
+import { BtwSheet, createMemoryClient, MemoryRememberedNotices, ReplyChip, useBtwSideChat, useChatBranching } from "@matrix-os/ui";
+import { setWebReplyTarget, useWebReplyTarget } from "./web-reply-target";
 import { listenForBtw } from "./web-btw-requests";
 import { getGatewayUrl } from "@/lib/gateway";
-import { getShellFeatureFlagSource } from "@/lib/posthog-client";
 import { webWs5ChatClient, webWs5Request } from "./web-ws5-chat-client";
 import { WebChatBranchingContext } from "./web-chat-branching-context";
+import { useWebStudioV2Chat } from "@/components/chat/use-web-studio-v2-chat";
 
 /**
  * Holds fork/rewind state for the open Web chat (WS-5 A1/A2). Renders a `display: contents` wrapper, so it never
@@ -15,12 +16,12 @@ import { WebChatBranchingContext } from "./web-chat-branching-context";
 export function WebChatBranchingScope({ chatId, refreshKey = 0, chatTitle, onSendToMain, children }: {
   chatId: string | null | undefined; refreshKey?: number; chatTitle?: string; onSendToMain?: (text: string) => void; children: ReactNode;
 }) {
-  const [flagSource] = useState(() => getShellFeatureFlagSource());
-  const enabled = useStudioV2Chat(flagSource) === true && Boolean(chatId?.startsWith("chat_"));
+  const enabled = useWebStudioV2Chat() === true && Boolean(chatId?.startsWith("chat_"));
   const branching = useChatBranching({ client: enabled ? webWs5ChatClient() : null, chatId: enabled ? chatId! : null });
   const [memoryClient] = useState(() => createMemoryClient(webWs5Request()));
   const btw = useBtwSideChat(enabled ? webWs5ChatClient() : null, enabled ? chatId! : null);
   const askBtw = btw.ask;
+  const replyTarget = useWebReplyTarget(enabled ? chatId : null);
   // Subscribing to the composer's /btw requests for this chat is an external-store subscription.
   useEffect(() => (enabled && chatId ? listenForBtw(chatId, (question) => { void askBtw(question); }) : undefined), [askBtw, chatId, enabled]);
   return (
@@ -29,6 +30,7 @@ export function WebChatBranchingScope({ chatId, refreshKey = 0, chatTitle, onSen
         {children}
         <MemoryRememberedNotices client={enabled ? memoryClient : null} chatId={enabled ? chatId! : null} refreshKey={refreshKey}
           onOpenMemory={() => { window.open(`${getGatewayUrl()}/memory`, "_blank", "noopener"); }} />
+        {enabled && replyTarget ? <ReplyChip label={replyTarget.label} onClear={() => setWebReplyTarget(chatId!, null)} /> : null}
         {enabled ? <BtwSheet open={btw.open} asking={btw.asking} error={btw.error} revision={btw.revision} chatId={chatId!}
           {...(chatTitle ? { chatTitle } : {})} client={btw.panelClient} onClose={btw.close} onSendToMain={(text) => onSendToMain?.(text)} /> : null}
       </div>

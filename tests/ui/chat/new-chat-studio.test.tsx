@@ -1,0 +1,38 @@
+// @vitest-environment jsdom
+import React from "react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { ChatNewChatContent } from "../../../packages/ui/src/chat/new-chat/ChatNewChatContent.js";
+import { ComposerContextRow } from "../../../packages/ui/src/chat/composer/ComposerContextRow.js";
+
+afterEach(cleanup);
+const composer = <textarea aria-label="Message" />;
+
+// Fault: the Studio empty state drifts from 3b.2 (question, escape hatch, three starters) or loses the composer.
+it("asks one question about the project, offers a chat without a project, and three starters", () => {
+  const onSelect = vi.fn();
+  const onStartWithoutProject = vi.fn();
+  render(<ChatNewChatContent logo={null} layout="wide" composer={composer} onSelect={onSelect}
+    studio={{ projectName: "matrix-os", onStartWithoutProject, contextRow: <ComposerContextRow projectName="matrix-os" branch="fix-ci" permissionLabel="Ask before commands" /> }} />);
+  expect(screen.getByRole("heading").textContent).toBe("What should we build in matrix-os?");
+  fireEvent.click(screen.getByText("or start a chat without a project"));
+  expect(onStartWithoutProject).toHaveBeenCalledOnce();
+  expect(screen.getByLabelText("Message")).toBeTruthy();
+  expect(screen.getByTestId("composer-context-row").textContent).toBe("matrix-osfix-ciAsk before commands");
+  const starters = Array.from(document.querySelectorAll('[data-slot="chat-studio-starters"] button')).map((b) => b.textContent);
+  expect(starters).toEqual(["Fix failing tests", "Explain this repo", "Review my last PR"]);
+  fireEvent.click(screen.getByText("Review my last PR"));
+  expect(onSelect).toHaveBeenCalledWith("Review my last PR");
+});
+
+it("keeps the shipped screen without Studio, and a generic question without a project", () => {
+  render(<ChatNewChatContent logo={null} layout="wide" composer={composer} onSelect={vi.fn()} />);
+  expect(screen.getByRole("heading").textContent).toBe("What should we build today?");
+  cleanup();
+  render(<ChatNewChatContent logo={null} layout="wide" composer={composer} onSelect={vi.fn()} studio={{}} />);
+  expect(screen.getByRole("heading").textContent).toBe("What should we build?");
+  expect(screen.queryByText("or start a chat without a project")).toBeNull();
+  cleanup();
+  const { container } = render(<ComposerContextRow />);
+  expect(container.innerHTML).toBe("");
+});
