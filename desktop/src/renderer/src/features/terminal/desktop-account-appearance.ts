@@ -64,10 +64,18 @@ export function useDesktopAccountTerminalAppearance(api: AccountApi | null): voi
   const mode = useAppearance((s) => s.resolvedMode);
   const looks = useTerminalLooks(request, mode === "light" ? "light" : "dark");
   const setAccount = useTerminalAppearance((s) => s.setAccount);
-  const { look } = looks;
+  const { look, state } = looks;
+  const appearance = state.status === "ready" ? state.appearance : null;
   useEffect(() => {
-    setAccount(look ? { themeId: look.id, xtermTheme: xtermTheme(look) } : null);
-  }, [look, setAccount]);
+    setAccount(look && appearance ? {
+      themeId: look.id,
+      xtermTheme: xtermTheme(look),
+      font: appearance.font,
+      cursor: appearance.cursor,
+      scrollback: appearance.scrollbackLines,
+      optionAsMeta: appearance.optionAsMeta,
+    } : null);
+  }, [look, appearance, setAccount]);
   useEffect(() => () => setAccount(null), [setAccount]);
   useEffect(() => { publish(looks); }, [looks]);
   useEffect(() => () => publish(null), []);

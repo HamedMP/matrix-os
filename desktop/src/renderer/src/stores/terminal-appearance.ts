@@ -14,6 +14,11 @@ import {
 export interface DesktopAccountTerminalLook {
   themeId: string;
   xtermTheme: ReturnType<typeof import("@matrix-os/terminal-themes").xtermTheme>;
+  /** Font, cursor and behavior from the account (spec 2772 T5); absent keeps the desktop defaults. */
+  font?: { family: string; size: number; lineHeight: number; ligatures: boolean };
+  cursor?: { style: "bar" | "block" | "underline"; blink: boolean };
+  scrollback?: number;
+  optionAsMeta?: boolean;
 }
 
 interface TerminalAppearanceState {
