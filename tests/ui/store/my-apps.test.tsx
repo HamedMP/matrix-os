@@ -198,6 +198,20 @@ describe("My apps (79.11)", () => {
     expect(await screen.findByText("Updates available")).toBeTruthy();
   });
 
+  it("apps the Store could not check are named as such next to the updates it did find, and can be checked again (Codex P1-11)", async () => {
+    let unchecked: number | undefined = 3;
+    const port = { installed: async () => ({ items: [folio], nextCursor: null, computer: { name: "Maya's Matrix" } }), iconUrl: () => "", openApp: vi.fn(),
+      updates: async () => ({ items: [{ slug: "folio", name: "Folio", fromVersion: "1.0.0", toVersion: "1.1.0", edited: false, newAccess: [] }], ...(unchecked ? { unchecked } : {}) }) } as unknown as StorePort;
+    render(<MyApps client={createStoreClient(port)} port={port} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
+    expect(await screen.findByText("Updates available")).toBeTruthy();
+    const note = screen.getByText(/Couldn't check 3 apps for updates\./);
+    expect(note.getAttribute("role")).toBe("status");
+    unchecked = undefined;
+    fireEvent.click(within(note).getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(screen.queryByText(/Couldn't check/)).toBeNull());
+    expect(screen.getByText("Updates available")).toBeTruthy();
+  });
+
   it("when a newer release adds access mid-update, the page shows it before offering Allow (Greptile #4111)", async () => {
     let list = [{ slug: "folio", name: "Folio", fromVersion: "1.0.0", toVersion: "1.1.0", edited: false, newAccess: [] as string[] }];
     const calls: string[] = [];

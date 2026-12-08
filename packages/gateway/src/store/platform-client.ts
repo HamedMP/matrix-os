@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createStoreStateFile } from "./staging.js";
 import { z } from "zod/v4";
-import { STORE_ARTIFACT_HTTP_MAX_BYTES, StoreCatalogPageSchema, StoreError, StoreListingDetailSchema, StoreListingIdSchema, StoreSearchPageSchema, StoreReviewPageSchema, StorePublisherListingSchema, StoreSignedArtifactSchema, StoreOrgStoreSchema, StoreOrgMembershipSchema, type StoreOrgStore, type StoreOrgAction, StoreKeyringSchema, type StoreSignedArtifact, type StorePublisherListing, type StoreSubmission, StoreRatingSummarySchema, type StoreReviewPage, type StoreRatingSet, type StoreCatalogPage, type StoreCatalogQuery, type StoreSearchPage, type StoreSearchQuery, StoreKillListSchema, type StoreKillList, type StoreListingDetail } from "@matrix-os/contracts/store";
+import { STORE_ARTIFACT_HTTP_MAX_BYTES, StoreCatalogPageSchema, StoreError, StoreListingDetailSchema, StoreListingIdSchema, StoreSearchPageSchema, StoreReviewPageSchema, StorePublisherListingSchema, StoreSignedArtifactSchema, StoreOrgStoreSchema, StoreOrgMembershipSchema, type StoreOrgStore, type StoreOrgAction, StoreKeyringSchema, type StoreSignedArtifact, type StorePublisherListing, type StoreSubmission, StoreRatingSummarySchema, type StoreReviewPage, type StoreRatingSet, type StoreCatalogPage, type StoreCatalogQuery, type StoreSearchPage, type StoreSearchQuery, StoreKillListSchema, type StoreKillList, type StoreListingDetail, StoreListingLookupSchema, type StoreListingRelease } from "@matrix-os/contracts/store";
 
 export const STORE_PLATFORM_TIMEOUT_MS = 5_000;
 const MAX_RESPONSE_BYTES = 512 * 1024;
@@ -22,6 +22,11 @@ export interface StorePlatformClient {
   submit?(submission: StoreSubmission): Promise<{ listingId: string; versionId: string; version: string; reviewRequired: boolean }>;
   publisherListings?(): Promise<StorePublisherListing[]>;
   artifact?(listingId: string, signal?: AbortSignal): Promise<StoreSignedArtifact>;
+  /**
+   * The live releases of up to 50 listings in one machine-bound request (update checks). A listing
+   * that is not live and public has no entry in the answer.
+   */
+  lookup?(listingIds: readonly string[], signal?: AbortSignal): Promise<StoreListingRelease[]>;
   keys?(): Promise<{ id: string; publicKeyPem: string }[]>;
   /** The signed kill list (public); the gateway verifies it before trusting it. */
   killList?(): Promise<StoreKillList>;
@@ -136,6 +141,14 @@ export function createStorePlatformClient(options: StorePlatformClientOptions): 
       const parsed = StoreSignedArtifactSchema.safeParse(body);
       if (!parsed.success) throw new StoreError("unavailable", parsed.error);
       return parsed.data;
+    },
+    async lookup(listingIds, signal) {
+      const machine = options.machine;
+      if (!machine) throw new StoreError("unavailable");
+      const body = await get(`/internal/containers/${encodeURIComponent(machine.handle)}/store/listings/lookup`, { runtimeSlot: machine.runtimeSlot }, false, { method: "POST", body: { type: "lookup", ids: listingIds } }, signal);
+      const parsed = StoreListingLookupSchema.safeParse(body);
+      if (!parsed.success) throw new StoreError("unavailable", parsed.error);
+      return parsed.data.items;
     },
     async killList() {
       const parsed = StoreKillListSchema.safeParse(await get("/api/store/v2/kill-list", {}, false));

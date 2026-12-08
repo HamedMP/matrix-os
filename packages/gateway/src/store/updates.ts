@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { isFirstPartyListingId, STORE_UPDATES_PAGE_MAX, StoreError, type StoreUpdate, type StoreUpdatesPage } from "@matrix-os/contracts/store";
+import { isFirstPartyListingId, STORE_LISTING_LOOKUP_MAX, STORE_UPDATES_PAGE_MAX, StoreError, type StoreListingRelease, type StoreUpdate, type StoreUpdatesPage } from "@matrix-os/contracts/store";
 import { verifySignedArtifact, type StoreKeyring } from "./artifact-verify.js";
 import { installCommunityApp, readCapabilityGrant, readInstallRecord as readRecord, replaceWithTrash, type CapabilityGrant, type InstallRecord, type StoreAppRegistry } from "./community-installer.js";
 import { scanCommunityInstallBatches, type CommunityInstall } from "./community-installs.js";
@@ -123,38 +123,64 @@ export function createStoreUpdates(options: { homePath: string; platform: StoreP
         controller.abort(error);
       }, UPDATE_CHECK_TIMEOUT_MS).unref();
 
-      async function checkBatch(client: StorePlatformClient, apps: CommunityInstall[]): Promise<StoreUpdate[]> {
+      /**
+       * One request to the platform for the batch's live releases, never one public listing read
+       * per app (that runs into the catalog's rate limit). A batch the platform refuses or fails
+       * is `null`: its apps are not known to be up to date, and other batches are still reported.
+       */
+      async function liveReleases(lookup: NonNullable<StorePlatformClient["lookup"]>, apps: CommunityInstall[]): Promise<Map<string, StoreListingRelease> | null> {
+        try {
+          return new Map((await lookup(apps.map(app => app.listingId), signal)).map(release => [release.id, release]));
+        } catch (error) {
+          // The shared deadline fails the whole check; so does anything that is not a Store answer.
+          signal.throwIfAborted();
+          if (!(error instanceof StoreError)) throw error;
+          console.warn("[store] update check batch failed", error.code);
+          return null;
+        }
+      }
+
+      async function checkBatch(lookup: NonNullable<StorePlatformClient["lookup"]>, apps: CommunityInstall[]): Promise<{ updates: StoreUpdate[]; unchecked: number }> {
+        const releases = await liveReleases(lookup, apps);
+        signal.throwIfAborted();
+        if (!releases) return { updates: [], unchecked: apps.length };
         const updates: Array<StoreUpdate | undefined> = new Array(apps.length);
         let cursor = 0;
         async function worker(): Promise<void> {
           while (!signal.aborted && cursor < apps.length) {
             const index = cursor++;
             const app = apps[index]!;
+            // No entry: the listing is not live and public any more, so there is no release to offer.
+            const release = releases.get(app.listingId);
+            if (!release) continue;
             const record = await readRecord(homePath, app.slug);
             signal.throwIfAborted();
-            if (!record) continue;
-            const listing = await client.listing(app.listingId, signal);
-            signal.throwIfAborted();
-            if (!listing || listing.version === record.version) continue;
+            if (!record || release.version === record.version) continue;
             updates[index] = {
-              slug: app.slug, name: app.name, fromVersion: record.version, toVersion: listing.version,
+              slug: app.slug, name: app.name, fromVersion: record.version, toVersion: release.version,
               edited: await isEdited(homePath, app.slug, record, signal),
-              newAccess: newAccess(await readCapabilityGrant(homePath, app.slug), listing.worksWith),
+              newAccess: newAccess(await readCapabilityGrant(homePath, app.slug), release.worksWith),
             };
           }
         }
         await Promise.all(Array.from({ length: Math.min(UPDATE_CHECK_CONCURRENCY, apps.length) }, worker));
         signal.throwIfAborted();
-        return updates.filter(item => item !== undefined);
+        return { updates: updates.filter(item => item !== undefined), unchecked: 0 };
       }
 
       async function checkAll(): Promise<StoreUpdatesPage> {
         const items: StoreUpdate[] = [];
         let incomplete = false;
+        let unchecked = 0;
         for await (const batch of scanCommunityInstallBatches(homePath, signal)) {
           signal.throwIfAborted();
-          if (!platform) throw new StoreError("unavailable");
-          items.push(...await checkBatch(platform, batch));
+          if (!platform?.lookup) throw new StoreError("unavailable");
+          const lookup = platform.lookup.bind(platform);
+          for (let start = 0; start < batch.length; start += STORE_LISTING_LOOKUP_MAX) {
+            const checked = await checkBatch(lookup, batch.slice(start, start + STORE_LISTING_LOOKUP_MAX));
+            items.push(...checked.updates);
+            unchecked += checked.unchecked;
+          }
           items.sort((a, b) => a.slug.localeCompare(b.slug));
           if (items.length > STORE_UPDATES_PAGE_MAX) {
             items.length = STORE_UPDATES_PAGE_MAX;
@@ -162,7 +188,7 @@ export function createStoreUpdates(options: { homePath: string; platform: StoreP
           }
         }
         signal.throwIfAborted();
-        return incomplete ? { items, incomplete: true } : { items };
+        return { items, ...(incomplete ? { incomplete: true as const } : {}), ...(unchecked > 0 ? { unchecked } : {}) };
       }
 
       try { return await Promise.race([checkAll(), deadline.promise]); }

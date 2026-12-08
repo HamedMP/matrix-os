@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { StoreCreatorSchema, StoreIconSchema, StoreListingIdSchema, StoreServiceIdSchema, StoreSlugSchema, StoreWorksWithSchema } from "./listing.js";
+import { StoreCreatorSchema, StoreIconSchema, StoreListingIdSchema, StoreServiceIdSchema, StoreSlugSchema, StoreVersionNumberSchema, StoreWorksWithSchema } from "./listing.js";
 
 export const STORE_INSTALLED_PAGE_MAX = 100;
 
@@ -44,8 +44,33 @@ export const StoreUpdatesPageSchema = z.strictObject({
   items: z.array(StoreUpdateSchema).max(STORE_UPDATES_PAGE_MAX),
   /** Present when additional updates exist beyond the response limit. */
   incomplete: z.literal(true).optional(),
+  /** Installed apps whose live release could not be read this time: not known to be up to date. */
+  unchecked: z.number().int().min(1).max(100_000).optional(),
 });
 export type StoreUpdatesPage = z.infer<typeof StoreUpdatesPageSchema>;
+
+/** How many listings one update-check lookup may name: one scan batch of installed apps. */
+export const STORE_LISTING_LOOKUP_MAX = 50;
+
+/** A computer asks for the live releases of the listings it has installed, in one request. */
+export const StoreListingLookupRequestSchema = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("lookup"), ids: z.array(StoreListingIdSchema).min(1).max(STORE_LISTING_LOOKUP_MAX) }),
+]);
+export type StoreListingLookupRequest = z.infer<typeof StoreListingLookupRequestSchema>;
+
+/** What an update check needs from a listing's live release. */
+export const StoreListingReleaseSchema = z.strictObject({
+  id: StoreListingIdSchema,
+  version: StoreVersionNumberSchema,
+  worksWith: z.array(StoreWorksWithSchema).max(8),
+});
+export type StoreListingRelease = z.infer<typeof StoreListingReleaseSchema>;
+
+/** A listing that is not live and public has no entry: there is no release to offer. */
+export const StoreListingLookupSchema = z.strictObject({
+  items: z.array(StoreListingReleaseSchema).max(STORE_LISTING_LOOKUP_MAX),
+});
+export type StoreListingLookup = z.infer<typeof StoreListingLookupSchema>;
 
 /** DELETE body (DELETE is a mutating endpoint: body-limited and validated). Data deletion lands with store_pending_drops. */
 export const StoreUninstallSchema = z.discriminatedUnion("type", [

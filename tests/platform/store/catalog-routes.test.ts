@@ -3,8 +3,10 @@ import { Hono } from 'hono';
 import catalogJson from '../../../home/system/app-gallery.json' with { type: 'json' };
 import { AppGalleryCatalogSchema } from '../../../packages/contracts/src/app-gallery.js';
 import { StoreCatalogPageSchema, StoreListingSchema } from '../../../packages/contracts/src/store/index.js';
-import type { PlatformDB } from '../../../packages/platform/src/db.js';
-import { createStorePermalinkRoutes, createStoreRoutes } from '../../../packages/platform/src/store/routes.js';
+import { insertUserMachine, type PlatformDB } from '../../../packages/platform/src/db.js';
+import { buildPlatformSyncVerificationToken } from '../../../packages/platform/src/platform-token.js';
+import { createStoreMachineRoutes, createStorePermalinkRoutes, createStoreRoutes } from '../../../packages/platform/src/store/routes.js';
+import { createStorePlatformClient } from '../../../packages/gateway/src/store/platform-client.js';
 import { seedFirstPartyListings } from '../../../packages/platform/src/store/seed-first-party.js';
 import { eraseOwnerPlatformData } from '../../../packages/platform/src/account-deletion/cleanup-data.js';
 import { createStoreApi } from '../../../packages/platform/src/store-api.js';
@@ -181,6 +183,50 @@ describe('platform store account deletion', () => {
     expect(publisher.owner_clerk_id).toBeNull();
     const statuses = await db.executor.selectFrom('store_listings').select(['id', 'status']).where('publisher_id', '=', 'pub-owner').orderBy('id').execute();
     expect(statuses).toEqual([{ id: 'owner-org', status: 'removed' }, { id: 'owner-public', status: 'live' }]);
+  });
+});
+
+describe('platform store release lookup for update checks (Codex P1-11)', () => {
+  const machine = { handle: 'lookup-computer', machineId: '4bad2c15-4f4a-4bfc-9815-e6f039965521', runtimeSlot: 'primary' };
+  const platformSecret = 'release-lookup-test-secret'.repeat(2);
+  function platform() {
+    const hono = new Hono();
+    // One read a minute per source: the public catalog's limit, shrunk so the test reaches it.
+    hono.route('/api/store/v2', createStoreRoutes({ db, sourceKey: () => 'one-computer', ratePerMinute: 1 }));
+    hono.route('/internal/containers/:handle/store', createStoreMachineRoutes({ db, platformSecret }));
+    const client = createStorePlatformClient({
+      url: 'https://platform.example', machine: { ...machine, token: buildPlatformSyncVerificationToken(machine, platformSecret, 1) },
+      fetchImpl: async (target, init) => hono.request(new Request(target, init)),
+    });
+    return { hono, client };
+  }
+
+  it('one machine-authenticated request answers for a batch of listings, with live public releases only', async () => {
+    await insertUserMachine(db, { ...machine, clerkUserId: 'user_lookup', status: 'running', provisionedAt: new Date().toISOString() });
+    const { hono, client } = platform();
+    const installedListings = ['pub-live', 'org-live', 'link-live', 'draft-one', 'never-published', 'pub-live'];
+    expect(await client.lookup!(installedListings)).toEqual([{ id: 'pub-live', version: '1.0.0', worksWith: [] }]);
+
+    // The public catalog allows this source one read a minute; update checks are not catalog reads.
+    expect((await client.listing('pub-live'))?.id).toBe('pub-live');
+    await expect(client.listing('pub-live')).rejects.toMatchObject({ code: 'unavailable' });
+    for (let check = 0; check < 3; check += 1) expect(await client.lookup!(installedListings)).toHaveLength(1);
+
+    const lookup = (body: unknown, bearer?: string) => hono.request(`/internal/containers/${machine.handle}/store/listings/lookup`, {
+      method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json', ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) },
+    });
+    const token = buildPlatformSyncVerificationToken(machine, platformSecret, 1);
+    expect((await lookup({ type: 'lookup', ids: ['pub-live'] })).status).toBe(403);
+    expect((await lookup({ type: 'lookup', ids: ['pub-live'] }, 'forged')).status).toBe(403);
+    // Bounded and validated at the boundary: at most 50 well-formed ids.
+    const fifty = Array.from({ length: 50 }, (_, index) => `listing-${index}`);
+    expect((await lookup({ type: 'lookup', ids: fifty }, token)).status).toBe(200);
+    for (const body of [{ type: 'lookup', ids: [...fifty, 'one-more'] }, { type: 'lookup', ids: [] }, { type: 'lookup', ids: ['../etc'] }, { ids: ['pub-live'] }, { type: 'lookup', ids: ['pub-live'], extra: true }]) {
+      const refused = await lookup(body, token);
+      expect(refused.status, JSON.stringify(body).slice(0, 60)).toBe(400);
+      expect(await refused.json()).toEqual({ error: 'invalid_request' });
+    }
+    expect((await lookup({ type: 'lookup', ids: ['x'.repeat(40 * 1024)] }, token)).status).toBe(413);
   });
 });
 

@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod/v4';
-import { STORE_ARTIFACT_HTTP_MAX_BYTES, StorePlatformCatalogQuerySchema, StoreError, StoreOrgActionSchema, StoreOrgIdSchema, StoreInstallRecordSchema, StoreKillActionSchema, StoreReviewDecisionSchema, StoreSubmissionSchema, StoreListingIdSchema, StoreRatingSetSchema, StoreSearchQuerySchema, storeErrorStatus } from '@matrix-os/contracts/store';
+import { STORE_ARTIFACT_HTTP_MAX_BYTES, StorePlatformCatalogQuerySchema, StoreError, StoreOrgActionSchema, StoreOrgIdSchema, StoreInstallRecordSchema, StoreKillActionSchema, StoreReviewDecisionSchema, StoreSubmissionSchema, StoreListingIdSchema, StoreListingLookupRequestSchema, StoreRatingSetSchema, StoreSearchQuerySchema, storeErrorStatus } from '@matrix-os/contracts/store';
 import { authenticateStoreMachine, type StoreMachine } from './machine-auth.js';
 import { listStoreReviews, recordStoreInstall, recordStoreUninstall, setStoreRating } from './ratings-repository.js';
 import type { StoreArtifactStore } from './artifact-store.js';
@@ -13,7 +13,7 @@ import { applyKillAction, signedKillList } from './kill-list.js';
 import type { PlatformDB } from '../db.js';
 import { appOrigin } from '../origins.js';
 import { createBoundedRateLimiter, runtimeSelectionSourceKey } from '../request-admission.js';
-import { getPublicListing, listPublicCatalog } from './catalog-repository.js';
+import { getPublicListing, listPublicCatalog, lookupPublicReleases } from './catalog-repository.js';
 
 export interface StoreRoutesOptions {
   db: PlatformDB | null;
@@ -228,6 +228,16 @@ export function createStoreMachineRoutes(options: { db: PlatformDB | null; platf
       if (!id.success) throw new StoreError('invalid_request');
       if (!options.artifacts || !options.signer) throw new StoreError('unavailable');
       return c.json(await signedArtifactFor(options.db!, options.artifacts, options.signer, id.data, machine.ownerId, { machineId: machine.machineId }));
+    } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
+  });
+
+  // Update checks: one request names a batch of installed listings (at most 50), instead of one
+  // public listing read per app, which runs into the catalog's per-source rate limit.
+  app.post('/listings/lookup', async c => {
+    try {
+      const body = StoreListingLookupRequestSchema.safeParse(await readJson(c));
+      if (!body.success) throw new StoreError('invalid_request');
+      return c.json({ items: await lookupPublicReleases(options.db!, body.data.ids) });
     } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
   });
 

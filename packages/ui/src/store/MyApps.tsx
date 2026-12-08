@@ -143,6 +143,10 @@ function AppUpdates({ state, client, onUpdated, onRefresh }: {
   return (
     <>
       {state.value.incomplete ? <p className="mxs-muted" role="status">More updates are available.</p> : null}
+      {/* Not an empty success: these apps are not known to be up to date. */}
+      {state.value.unchecked ? (
+        <p className="mxs-muted" role="status">Couldn't check {state.value.unchecked} app{state.value.unchecked === 1 ? "" : "s"} for updates. <Button variant="ghost" size="sm" onClick={onRefresh}>Check again</Button></p>
+      ) : null}
       <UpdatesPanel client={client} updates={state.value.items} onUpdated={onUpdated} onRefresh={onRefresh} />
     </>
   );

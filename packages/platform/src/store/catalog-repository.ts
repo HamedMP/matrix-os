@@ -6,8 +6,10 @@ import {
   StoreError,
   StoreListingDetailSchema,
   StoreListingIdSchema,
+  StoreListingReleaseSchema,
   StoreListingSchema,
   type StoreCatalogPage,
+  type StoreListingRelease,
   type StorePlatformCatalogQuery,
   type StoreListing,
   type StoreListingDetail,
@@ -121,6 +123,22 @@ export async function listPublicCatalog(db: PlatformDB, query: StorePlatformCata
     asOf: now().toISOString(),
     stale: false,
   };
+}
+
+/**
+ * The live releases of the named listings, for a computer's update check: one query for a batch of
+ * installed apps. Only live public listings answer (the same rows as the catalog); any other id
+ * has no entry. A row that does not validate is dropped and logged, never served.
+ */
+export async function lookupPublicReleases(db: PlatformDB, ids: readonly string[]): Promise<StoreListingRelease[]> {
+  const rows = await publicListingsQuery(db).where('l.id', 'in', [...new Set(ids)]).orderBy('l.id', 'asc').execute();
+  const releases: StoreListingRelease[] = [];
+  for (const row of rows) {
+    const parsed = StoreListingReleaseSchema.safeParse({ id: row.id, version: row.version, worksWith: json(row.works_with) });
+    if (parsed.success) releases.push(parsed.data);
+    else console.warn('[store] dropped an invalid listing row', row.id);
+  }
+  return releases;
 }
 
 export async function getPublicListing(db: PlatformDB, id: string): Promise<StoreListingDetail | null> {
