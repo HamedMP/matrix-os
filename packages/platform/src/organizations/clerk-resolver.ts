@@ -175,8 +175,11 @@ export class ClerkOrganizationUpstreamClient implements ClerkOrganizationUpstrea
     return { invitationId: body.id };
   }
 
-  /** Adds a member directly (link invites, spec 2789 R-17). An existing membership is success. */
-  async createMembership(organizationId: string, actorId: string, role: OrganizationManagementRole): Promise<void> {
+  /**
+   * Adds a member directly (link invites, spec 2789 R-17). An existing membership is success, and
+   * `created` is true only when this call made it, so a caller undoes nothing it did not create.
+   */
+  async createMembership(organizationId: string, actorId: string, role: OrganizationManagementRole): Promise<{ created: boolean }> {
     const id = ClerkOrganizationIdSchema.parse(organizationId);
     const response = await this.fetchImpl(`${CLERK_API_BASE}/organizations/${encodeURIComponent(id)}/memberships`, {
       method: "POST",
@@ -186,11 +189,25 @@ export class ClerkOrganizationUpstreamClient implements ClerkOrganizationUpstrea
       redirect: "error",
     });
     await response.body?.cancel();
-    if (response.ok) return;
+    if (response.ok) return { created: true };
     // A 422 counts as success only when Clerk confirms the membership exists (a retried accept);
     // any other 422 is a failure the caller retries.
-    if (response.status === 422 && await this.hasMembership(id, actorId)) return;
+    if (response.status === 422 && await this.hasMembership(id, actorId)) return { created: false };
     throw new Error(`Clerk upstream responded ${response.status}`);
+  }
+
+  /** Undoes `createMembership`. A membership that is already gone (404) is success. */
+  async removeMembership(organizationId: string, actorId: string): Promise<void> {
+    const id = ClerkOrganizationIdSchema.parse(organizationId);
+    const actor = ClerkActorIdSchema.parse(actorId);
+    const response = await this.fetchImpl(`${CLERK_API_BASE}/organizations/${encodeURIComponent(id)}/memberships/${encodeURIComponent(actor)}`, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${this.options.secretKey}`, accept: "application/json" },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      redirect: "error",
+    });
+    await response.body?.cancel();
+    if (!response.ok && response.status !== 404) throw new Error(`Clerk upstream responded ${response.status}`);
   }
 
   private async hasMembership(organizationId: string, actorId: string): Promise<boolean> {

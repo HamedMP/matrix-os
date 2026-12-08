@@ -1,7 +1,8 @@
 /**
  * WS-11 platform composition (spec 2789 §10). Bootstraps the team-org tables,
  * builds the Team routes over the organization projection that collaboration
- * bootstrap owns, and runs the invite expiry sweeper. Without the projection
+ * bootstrap owns, and runs the invite sweeper (expiry, stuck joins, webhook-first
+ * email invites, queued Clerk cleanups). Without the projection
  * (collaboration fail-closed) every Team route answers 503, because missing
  * configuration is not "not found". Shutdown clears the sweeper and waits for
  * an in-flight tick (5 s cap) before the pool owner closes the pool.
@@ -13,6 +14,7 @@ import { createOrgOwnership, type OrgOwnership } from "../organizations/ownershi
 import type { PlatformOrganizations } from "../organizations/wiring.js";
 import { ClerkOrganizationUpstreamClient } from "../organizations/clerk-resolver.js";
 import type { ServerFeatureFlags } from "../feature-flags/server-flags.js";
+import { ClerkCleanups } from "./clerk-cleanups.js";
 import { bootstrapTeamOrgDatabase, type TeamOrgDatabase } from "./database.js";
 import { createTeamOrgGate, type TeamOrgGate } from "./feature-gate.js";
 import { TeamGroups } from "./groups.js";
@@ -35,6 +37,7 @@ export interface TeamOrgComposition {
   invites: TeamInvites | null;
   groups: TeamGroups | null;
   join: TeamJoin | null;
+  cleanups: ClerkCleanups | null;
   shutdown(): Promise<void>;
 }
 
@@ -79,6 +82,7 @@ export async function createTeamOrg(options: {
   let groups: TeamGroups | null = null;
   let invites: TeamInvites | null = null;
   let join: TeamJoin | null = null;
+  let cleanups: ClerkCleanups | null = null;
   if (options.db) {
     await bootstrapTeamOrgDatabase(options.db);
     const now = options.now ?? (() => new Date());
@@ -86,12 +90,23 @@ export async function createTeamOrg(options: {
     const clerk = options.env.CLERK_SECRET_KEY ? new ClerkOrganizationUpstreamClient({ secretKey: options.env.CLERK_SECRET_KEY, now }) : undefined;
     const upstream = options.inviteUpstream ?? clerk;
     const joinUpstream = options.joinUpstream ?? clerk;
-    invites = new TeamInvites({ db: options.db, groups, appOrigin: resolveAppOrigin(options.env), now, ...(upstream ? { upstream } : {}) });
+    cleanups = new ClerkCleanups({
+      db: options.db,
+      now,
+      upstream: {
+        ...(upstream ? { revokeInvitation: (organizationId: string, invitationId: string) => upstream.revokeInvitation(organizationId, invitationId) } : {}),
+        ...(joinUpstream ? { removeMembership: (organizationId: string, actorId: string) => joinUpstream.removeMembership(organizationId, actorId) } : {}),
+      },
+    });
+    invites = new TeamInvites({ db: options.db, groups, cleanups, appOrigin: resolveAppOrigin(options.env), now, ...(upstream ? { upstream } : {}) });
     const resolveProfiles = options.resolveMemberProfiles;
     join = new TeamJoin({
       db: options.db,
       now,
+      cleanups,
+      linksEnabled: (subjectId: string) => gate.isEnabled("team_invite_links", subjectId),
       ...(joinUpstream ? { upstream: joinUpstream } : {}),
+      ...(resolveProfiles ? { resolveProfiles } : {}),
       ...(resolveProfiles ? { resolveInviterName: async (actorId: string) => (await resolveProfiles([actorId])).get(actorId)?.displayName ?? null } : {}),
       ...(organizations ? { reconcileOrganization: async (organizationId: string) => { await organizations.projection.reconcile(organizationId); } } : {}),
     });
@@ -115,12 +130,13 @@ export async function createTeamOrg(options: {
 
   let sweepTimer: ReturnType<typeof setInterval> | undefined;
   let sweeping: Promise<unknown> | undefined;
-  if (options.startTimers && invites && join) {
+  if (options.startTimers && invites && join && cleanups) {
     const sweeper = invites;
     const joiner = join;
+    const cleaner = cleanups;
     sweepTimer = setInterval(() => {
       if (sweeping) return;
-      sweeping = Promise.all([sweeper.expireDue(), joiner.retryAwaitingUpstream()])
+      sweeping = Promise.all([sweeper.expireDue(), joiner.retryAwaitingUpstream(), joiner.settleProjectedEmailInvites(), cleaner.run()])
         .catch((error: unknown) => console.warn("[team] invite expiry sweep failed", error instanceof Error ? error.name : "UnknownError"))
         .finally(() => { sweeping = undefined; });
     }, INVITE_SWEEP_INTERVAL_MS);
@@ -134,6 +150,7 @@ export async function createTeamOrg(options: {
     invites,
     groups,
     join,
+    cleanups,
     async shutdown() {
       if (sweepTimer) clearInterval(sweepTimer);
       sweepTimer = undefined;
