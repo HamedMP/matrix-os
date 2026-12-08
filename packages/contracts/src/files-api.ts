@@ -52,7 +52,13 @@ export type FileEntry = z.infer<typeof FileEntrySchema>;
 export type FilesListPage = z.infer<typeof FilesListPageSchema>;
 export type FilesListQuery = z.infer<typeof FilesListQuerySchema>;
 
-const CursorPayloadSchema = z.object({ v: z.literal(2), p: z.string().regex(/^[0-9a-f]{16}$/), offset: z.number().int().min(0).max(10_000_000) }).strict();
+const CursorPayloadSchema = z.object({
+  v: z.literal(3),
+  p: z.string().regex(/^[0-9a-f]{16}$/),
+  /** Names the listing this cursor pages through, so two clients paging one folder never share an order. */
+  s: z.string().regex(/^[0-9a-f]{16}$/),
+  offset: z.number().int().min(0).max(10_000_000),
+}).strict();
 
 /**
  * A short digest of the folder path (two FNV-1a 32-bit hashes over its UTF-8
@@ -87,12 +93,12 @@ function fromBase64Url(value: string): string | null {
   }
 }
 
-export function encodeFilesListCursor(path: string, offset: number): string {
-  return toBase64Url(JSON.stringify({ v: 2, p: pathDigest(path), offset }));
+export function encodeFilesListCursor(path: string, offset: number, snapshot: string): string {
+  return toBase64Url(JSON.stringify({ v: 3, p: pathDigest(path), s: snapshot, offset }));
 }
 
-/** The offset a cursor names, or null when it is malformed or was minted for another folder. */
-export function decodeFilesListCursor(cursor: string, path: string): number | null {
+/** The snapshot and offset a cursor names, or null when it is malformed or was minted for another folder. */
+export function decodeFilesListCursor(cursor: string, path: string): { offset: number; snapshot: string } | null {
   const text = fromBase64Url(cursor);
   if (text === null) return null;
   let raw: unknown;
@@ -104,7 +110,7 @@ export function decodeFilesListCursor(cursor: string, path: string): number | nu
   }
   const parsed = CursorPayloadSchema.safeParse(raw);
   if (!parsed.success || parsed.data.p !== pathDigest(path)) return null;
-  return parsed.data.offset;
+  return { offset: parsed.data.offset, snapshot: parsed.data.s };
 }
 
 /** F-6 versions (`files.versions.list|read|restore`, consumed by WS-10 Compare). */

@@ -1,10 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Hono } from "hono";
 import { FilesListPageSchema, encodeFilesListCursor } from "@matrix-os/contracts";
 import { registerFileRoutes } from "../../packages/gateway/src/server/file-routes.js";
+import { FilesListingChangedError, createGatewayFilesProvider, listWholeFolder } from "../../packages/ui/src/files/files-provider.js";
 
 describe("WS-9 B1 file routes: validation, bounded bodies, paging", () => {
   let homePath: string;
@@ -79,8 +80,79 @@ describe("WS-9 B1 file routes: validation, bounded bodies, paging", () => {
 
   it("refuses a tampered cursor and a cursor minted for another folder", async () => {
     expect((await app.request("/api/files/list?path=docs&cursor=%%%")).status).toBe(400);
-    expect((await app.request(`/api/files/list?path=docs&cursor=${encodeFilesListCursor("many", 0)}`)).status).toBe(400);
+    expect((await app.request(`/api/files/list?path=docs&cursor=${encodeFilesListCursor("many", 0, "0123456789abcdef")}`)).status).toBe(400);
     expect((await app.request("/api/files/list?path=docs&limit=501")).status).toBe(400);
+  });
+
+  const manyFiles = (count: number) => {
+    mkdirSync(join(homePath, "many"));
+    for (let index = 0; index < count; index += 1) writeFileSync(join(homePath, "many", `f${String(index).padStart(5, "0")}.txt`), "");
+  };
+  const listPage = async (cursor?: string | null) => {
+    const response = await app.request(`/api/files/list?${new URLSearchParams({ path: "many", limit: "500", ...(cursor ? { cursor } : {}) })}`);
+    return { status: response.status, body: await response.json() as { entries?: Array<{ name: string }>; nextCursor?: string | null; error?: string } };
+  };
+
+  it("keeps a paging client on its own snapshot while another client refreshes page one", async () => {
+    manyFiles(1_203);
+    const first = await listPage();
+    const names = first.body.entries!.map((entry) => entry.name);
+    // The folder changes and a second window loads its first page before the first window asks for page two.
+    writeFileSync(join(homePath, "many", "a-new-first.txt"), "");
+    const other = await listPage();
+    expect(other.body.entries![0]!.name).toBe("a-new-first.txt");
+    let cursor = first.body.nextCursor;
+    while (cursor) {
+      const page = await listPage(cursor);
+      expect(page.status).toBe(200);
+      names.push(...page.body.entries!.map((entry) => entry.name));
+      cursor = page.body.nextCursor;
+    }
+    // Nothing repeated, nothing left out: exactly the folder as the first window first saw it.
+    expect(names).toHaveLength(1_203);
+    expect(new Set(names).size).toBe(1_203);
+    expect(names).not.toContain("a-new-first.txt");
+  });
+
+  it("answers 409 for a cursor whose snapshot expired, and for one pushed out by newer listings", async () => {
+    manyFiles(600);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const first = await listPage();
+      vi.setSystemTime(Date.now() + 16_000);
+      const late = await listPage(first.body.nextCursor);
+      expect(late.status).toBe(409);
+      expect(late.body).toEqual({ error: "Listing changed" });
+
+      const oldest = await listPage();
+      for (let client = 0; client < 16; client += 1) expect((await listPage()).status).toBe(200);
+      expect((await listPage(oldest.body.nextCursor)).status).toBe(409);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("lets the client pager restart once from page one after a 409, and fail on a second", async () => {
+    manyFiles(1_203);
+    let expire = 1;
+    const provider = createGatewayFilesProvider("http://gateway.test", (async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      // The snapshot behind the first cursor is gone by the time page two is asked for.
+      if (url.searchParams.has("cursor") && expire > 0) {
+        expire -= 1;
+        return app.request(`${url.pathname}?${new URLSearchParams({ path: "many", limit: "500", cursor: encodeFilesListCursor("many", 500, "0123456789abcdef") })}`);
+      }
+      return app.request(`${url.pathname}${url.search}`);
+    }) as typeof fetch);
+    const partials: number[] = [];
+    const listing = await listWholeFolder(provider, "many", { max: 10_000, onPartial: (entries) => partials.push(entries.length) });
+    expect(listing.entries).toHaveLength(1_203);
+    expect(new Set(listing.entries.map((entry) => entry.name)).size).toBe(1_203);
+    expect(listing.truncated).toBe(false);
+    expect(partials).toEqual([500, 500, 1_000]);
+
+    expire = 2;
+    await expect(listWholeFolder(provider, "many", { max: 10_000 })).rejects.toBeInstanceOf(FilesListingChangedError);
   });
 
   it("keeps the unpaged list shape for existing clients", async () => {

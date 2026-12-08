@@ -178,7 +178,7 @@ describe("WS-9 B1 FilesExplorer on a real gateway", () => {
 describe("WS-9 list cursors", () => {
   it("stay under the 512-character limit for a long folder path", () => {
     const path = Array.from({ length: 40 }, (_, index) => `folder-${index}`).join("/").padEnd(400, "x");
-    const cursor = encodeFilesListCursor(path, 500);
+    const cursor = encodeFilesListCursor(path, 10_000_000, "0123456789abcdef");
     expect(FilesListQuerySchema.safeParse({ path, cursor }).success).toBe(true);
   });
 });

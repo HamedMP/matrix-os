@@ -32,6 +32,46 @@ export class FilesProviderError extends Error {
   }
 }
 
+/**
+ * The computer no longer has the listing a cursor was paging through (it
+ * expired, or the folder was listed afresh too many times since). The pages
+ * read so far may not line up with a new listing, so paging starts over.
+ */
+export class FilesListingChangedError extends FilesProviderError {
+  constructor() {
+    super("unavailable");
+    this.name = "FilesListingChangedError";
+  }
+}
+
+/**
+ * Reads a folder page by page, up to `max` entries. When the computer answers
+ * that the listing changed under the cursor, it starts again from page one,
+ * once; a second time is an error like any other.
+ */
+export async function listWholeFolder(
+  provider: Pick<FilesProvider, "list">,
+  path: string,
+  options: { max: number; signal?: AbortSignal; onPartial?: (entries: FileEntry[]) => void },
+): Promise<{ entries: FileEntry[]; truncated: boolean }> {
+  for (let attempt = 0; ; attempt += 1) {
+    const collected: FileEntry[] = [];
+    let cursor: string | undefined;
+    try {
+      do {
+        const page = await provider.list(path, { cursor, signal: options.signal });
+        if (options.signal?.aborted) throw new DOMException("Cancelled", "AbortError");
+        collected.push(...page.entries);
+        cursor = page.nextCursor ?? undefined;
+        if (cursor && collected.length < options.max) options.onPartial?.(collected);
+      } while (cursor && collected.length < options.max);
+      return { entries: collected.slice(0, options.max), truncated: Boolean(cursor) || collected.length > options.max };
+    } catch (error: unknown) {
+      if (!(error instanceof FilesListingChangedError) || attempt > 0) throw error;
+    }
+  }
+}
+
 export interface FilesListOptions {
   cursor?: string;
   limit?: number;
@@ -167,6 +207,7 @@ export function createGatewayFilesProvider(
         if (options.signal?.aborted) throw error;
         throw new FilesProviderError("offline");
       }
+      if (response.status === 409 && options.cursor) throw new FilesListingChangedError();
       if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
       return FilesListPageSchema.parse(await response.json());
     },
