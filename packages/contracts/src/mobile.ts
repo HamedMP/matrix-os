@@ -152,13 +152,16 @@ export function createRequestLimiter(limit: number) {
   let active = 0;
   const queue: (() => void)[] = [];
   return async function run<T>(task: () => Promise<T>): Promise<T> {
+    // A freed slot passes straight to the oldest waiter (active is not decremented), so a caller
+    // arriving between the release and the waiter's resume cannot take the same slot.
     if (active >= limit) await new Promise<void>((resolve) => queue.push(resolve));
-    active += 1;
+    else active += 1;
     try {
       return await task();
     } finally {
-      active -= 1;
-      queue.shift()?.();
+      const next = queue.shift();
+      if (next) next();
+      else active -= 1;
     }
   };
 }
