@@ -37,7 +37,7 @@ import { evaluateFundedPriority, findConflictingActiveReservation, type FundedBi
 import { loadLockedFundingSources, reconcileExpiredPromotionalCredit } from "./ai-funded-reservation-sources.js";
 import { previewRuntimeOperationBusy } from "./preview-runtime-admission.js";
 import { isBoundedPreviewProvisioningClass } from "./preview-runtime-access.js";
-import { enforceFreeOwnerDailyCap } from "./growth/free-ai-policy.js";
+import { enforceFreeOwnerDailyCap, getLiveFreeAiPolicy } from "./growth/free-ai-policy.js";
 import {
   admitFreeDailySpend, assertFreeModel, grantFreeDailyAllowance, raiseEarlierFreeBudgetDefault, replaceRetiredFreeModelDefault, utcDayStart, type FreeAllowanceGrant, type FreeFundingConfig,
 } from "./free-tier/funded-policy.js";
@@ -192,7 +192,10 @@ export function createFundedAuthorize(deps: FundedAuthorizeDependencies) {
           { budgetMicrousd: exactInteger(runtime.monthly_budget_microusd), revision: runtimeModels.revision,
             systemDefault: runtime.uses_free_model_default }, checkedAt)
         : { budgetMicrousd: exactInteger(runtime.monthly_budget_microusd), revision: runtime.revision };
-      if (freeFunding) await grantFreeDailyAllowance(trx, identity, checked, freeFunding.grantCreditInTransaction);
+      const freeAiPolicy = freeFunding ? await getLiveFreeAiPolicy(trx.executor, identity.ownerId) : null;
+      if (freeFunding && freeAiPolicy) {
+        await grantFreeDailyAllowance(trx, identity, checked, freeFunding.grantCreditInTransaction, freeAiPolicy);
+      }
       const balance = await trx.executor.updateTable("ai_funded_runtime_balances").set({
         ...advanceMonthWindow(utcMonthStart(checked)),
         updated_at: checkedAt,
@@ -331,7 +334,11 @@ export function createFundedAuthorize(deps: FundedAuthorizeDependencies) {
       // The balance update changes aggregate holds. The underlying grants and
       // existing source allocations remain locked until the new hold is inserted.
       const fundingSources = sourceAvailability.allocate(holdMicrousd);
-      if (free) await enforceFreeOwnerDailyCap(trx.executor, { ownerId: identity.ownerId, promotionalMicrousd: fundingSources.promotionalReservedMicrousd, addonBalanceMicrousd: exactInteger(reserved.addon_balance_microusd), at: reservedAt });
+      if (freeAiPolicy) await enforceFreeOwnerDailyCap(trx.executor, {
+        ownerId: identity.ownerId, promotionalMicrousd: fundingSources.promotionalReservedMicrousd,
+        addonBalanceMicrousd: exactInteger(reserved.addon_balance_microusd), at: reservedAt,
+        dailyOwnerCapMicrousd: freeAiPolicy.dailyOwnerCapMicrousd,
+      });
 
       const reservationId = FundedReferenceSchema.parse(deps.reservationIdFactory());
       const expiresAt = new Date(reservedAt.getTime() + deps.reservationTtlMs).toISOString();

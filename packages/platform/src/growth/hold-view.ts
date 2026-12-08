@@ -3,7 +3,7 @@ import type { PlatformDB } from '../db.js';
 import { IDLE_SLEEP_AFTER_MS } from '../substrates/metal-sleeper.js';
 import { getCampaign } from './campaign-repository.js';
 import type { GrowthGates } from './flags.js';
-import { getFreeAiPolicy } from './free-ai-policy.js';
+import { getLiveFreeAiPolicy } from './free-ai-policy.js';
 
 /** Shared projection for the claim link and the in-app hold. */
 export async function projectHoldView(input: {
@@ -21,8 +21,7 @@ export async function projectHoldView(input: {
     region, state: hold.state, expiresAt: hold.expiresAt, serverNow,
     sleepAfterMinutes: input.sleepAfterMinutes ?? IDLE_SLEEP_AFTER_MS / 60_000,
   };
-  if (!await gates.enabled('starterCampaigns', clerkUserId)) return view;
-  const { starterCampaignId } = await getFreeAiPolicy(db.executor);
+  const { starterCampaignId } = await getLiveFreeAiPolicy(db.executor, clerkUserId, gates);
   if (!starterCampaignId) return view;
   const campaign = await getCampaign(db, starterCampaignId);
   if (campaign?.audience === 'free' && campaign.state === 'active'
