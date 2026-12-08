@@ -55,3 +55,37 @@ describe("ws6-rabbits Studio v2 module", () => {
     }
   });
 });
+
+describe("flags through the composer port (D25)", () => {
+  it("asks WS-2's gate at request time, migrating on the first enabled request, with no restart", async () => {
+    const { defineStudioV2Port } = await import("../../../packages/gateway/src/server/studio-v2-startup.js");
+    const database = await createBotStateDatabase();
+    const home = await mkdtemp(join(tmpdir(), "matrix-rabbits-port-"));
+    await new ChatAgentStore({ homePath: home, db: database.db as never }).bootstrap();
+    cleanups.push(async () => { await database.destroy(); await rm(home, { recursive: true, force: true }); });
+    let on = false;
+    const app = new Hono();
+    const gatePort = defineStudioV2Port<{ isEnabled(flag: string): Promise<boolean> }>("public-api.featureGate");
+    // A provider module that runs first, like WS-2's.
+    const provider = { id: "ws2-test-gate", start: async (ctx: { ports: { provide(port: unknown, value: unknown): void } }) => {
+      ctx.ports.provide(gatePort, { isEnabled: async (flag: string) => on && (flag === "studio_v2" || flag === "studio_v2_rabbits") });
+    } };
+    const rabbitsModule = STUDIO_V2_MODULES.find((entry) => entry.id === "ws6-rabbits")!;
+    // The env says off; the port must win anyway.
+    const started = await runStudioV2Modules(context(app, { chatKysely: database.db as never, homePath: home, env: {} }), [provider as never, rabbitsModule], { log: () => undefined });
+    expect((await app.request("/api/rabbits", { headers: { "x-test-user": OWNER } })).status).toBe(503);
+    on = true;
+    const response = await app.request("/api/rabbits", { headers: { "x-test-user": OWNER } });
+    expect(response.status).toBe(200);
+    await started.close();
+  });
+
+  it("falls back to the env stub, failing closed, when no port is provided", async () => {
+    const app = new Hono();
+    const database = await createBotStateDatabase();
+    cleanups.push(async () => { await database.destroy(); });
+    const rabbitsModule = STUDIO_V2_MODULES.find((entry) => entry.id === "ws6-rabbits")!;
+    await runStudioV2Modules(context(app, { chatKysely: database.db as never, env: {} }), [rabbitsModule], { log: () => undefined });
+    expect((await app.request("/api/rabbits", { headers: { "x-test-user": OWNER } })).status).toBe(503);
+  });
+});
