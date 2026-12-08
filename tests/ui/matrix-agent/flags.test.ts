@@ -24,3 +24,24 @@ describe("WS-14 flag stub (mirrors WS-2 parseMatrixFlagsEnv)", () => {
     expect(resolveVoiceFlag("studio_v2_voice", [parseMatrixFlags("-studio_v2_voice"), parseMatrixFlags("all")], {})).toBe(false);
   });
 });
+
+import { createVoiceFlagStore } from "../../../packages/ui/src/matrix-agent/flags";
+
+describe("shared voice flag store", () => {
+  it("opens one PostHog subscription per flag however many readers there are", () => {
+    const listeners = new Map<string, (enabled: boolean | undefined) => void>();
+    const subscribe = (key: string, listener: (enabled: boolean | undefined) => void) => { listeners.set(key, listener); return () => listeners.delete(key); };
+    let subscriptions = 0;
+    const store = createVoiceFlagStore({ subscribe: (key, listener) => { subscriptions += 1; return subscribe(key, listener); } });
+    const offs = Array.from({ length: 6 }, () => store.subscribe(() => undefined));
+    expect(subscriptions).toBe(3);
+    expect(store.getSnapshot().voice).toBe(false);
+    listeners.get("studio_v2")?.(true);
+    listeners.get("studio_v2_voice")?.(true);
+    expect(store.getSnapshot().voice).toBe(true);
+    listeners.get("studio_v2")?.(false);
+    expect(store.getSnapshot().voice).toBe(false);
+    for (const off of offs) off();
+    expect(listeners.size).toBe(0);
+  });
+});

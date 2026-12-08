@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useMatrixAgent, useMatrixAgentStore } from "./matrix-agent-store.js";
 import { rabbitAriaLabel } from "./rabbit-attention.js";
@@ -24,6 +24,18 @@ export function MobileRabbitFab({ zIndex, onHoldStart, onHoldEnd, bottomClearanc
   const open = useMatrixAgent((snapshot) => snapshot.open);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const holding = useRef(false);
+  const holdEnd = useRef(onHoldEnd);
+  useEffect(() => { holdEnd.current = onHoldEnd; }, [onHoldEnd]);
+  // Leaving (unmount or the sheet opening) cancels a pending hold and ends an active one.
+  useEffect(() => {
+    if (!open) return;
+    if (timer.current) { clearTimeout(timer.current); timer.current = null; }
+    if (holding.current) { holding.current = false; holdEnd.current?.(); }
+  }, [open]);
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current);
+    if (holding.current) { holding.current = false; holdEnd.current?.(); }
+  }, []);
   if (open || typeof document === "undefined") return null;
   const clear = () => { if (timer.current) clearTimeout(timer.current); timer.current = null; };
   return createPortal(<button type="button" aria-label={rabbitAriaLabel(attention)} data-state={attention.state} data-testid="mobile-rabbit"

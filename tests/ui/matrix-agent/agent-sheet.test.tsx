@@ -44,6 +44,17 @@ describe("Web Mobile rabbit and agent sheet", () => {
     expect(store.getSnapshot().open).toBe(false);
   });
 
+  it("never starts talk after the rabbit goes away mid-press", () => {
+    vi.useFakeTimers();
+    const store = createMatrixAgentStore({ now: () => NOW });
+    const hold = { start: vi.fn(), end: vi.fn() };
+    const view = render(<MatrixAgentStoreProvider store={store}><MobileRabbitFab zIndex={665} onHoldStart={hold.start} onHoldEnd={hold.end} /></MatrixAgentStoreProvider>);
+    fireEvent.pointerDown(screen.getByTestId("mobile-rabbit"));
+    view.unmount();
+    act(() => { vi.advanceTimersByTime(HOLD_TO_TALK_MS + 50); });
+    expect(hold.start).not.toHaveBeenCalled();
+  });
+
   it("badges the needs-you count like the desktop rabbit", () => {
     const { store } = mount();
     act(() => store.setInbox({ items: [{ key: "n", group: "needs", pill: "Approval", avatar: "claude", title: "fix-ci", subline: [], at: new Date(NOW).toISOString() }], counts: { all: 1, needs: 1, running: 0, done: 0 }, truncated: false }));

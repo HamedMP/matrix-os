@@ -9,6 +9,9 @@ import { useConnection } from "../../stores/connection";
 import { useNativeDesktopMode } from "../../stores/native-desktop-mode";
 import { useTerminalAgentEvents } from "../../stores/terminal-agent-events";
 import { useHermesChat } from "../../stores/hermes-chat";
+import { useUi } from "../../stores/ui";
+import { talkStore, useTalk } from "@matrix-os/ui/voice";
+import { useMatrixAgent } from "@matrix-os/ui/matrix-agent";
 import { openProviderSettings } from "../settings/open-provider-settings";
 import { desktopMatrixAgentPort, overlayTranscript } from "./desktop-matrix-agent-port";
 import { useActiveTalkController } from "@matrix-os/ui/voice";
@@ -43,6 +46,17 @@ function EnabledHost({ generation, runtimeSlot }: { generation: number; runtimeS
   }, [generation, runtimeSlot]);
   useMatrixAgentInboxFeed({ load, terminalTabs });
   useMatrixAgentShortcut();
+  // Owner-specific state never crosses an account or computer switch (this host is keyed to it).
+  useEffect(() => () => { matrixAgentStore.reset(); talkStore.dispatch({ type: "close" }); }, []);
+  // Native app and browser views paint above the renderer; hold the overlay lease while
+  // the agent or the talk bar must show above them.
+  const agentOpen = useMatrixAgent((snapshot) => snapshot.open);
+  const talkOpen = useTalk((state) => state.open);
+  useEffect(() => {
+    if (!agentOpen && !talkOpen) return;
+    useUi.getState().acquireRendererOverlay();
+    return () => useUi.getState().releaseRendererOverlay();
+  }, [agentOpen, talkOpen]);
   useEffect(() => {
     // On macOS the main process takes Cmd+J before the page and announces agent.toggle.
     const onShortcut = (event: Event) => {

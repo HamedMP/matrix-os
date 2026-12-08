@@ -371,7 +371,8 @@
   border: 1px solid var(--border-subtle, rgba(0, 0, 0, 0.1));
   padding: 3px 10px;
 }
-.matrix-talk-chip select { border: 0; background: transparent; font-weight: 500; outline: none; }
+.matrix-talk-chip .voice-settings-select { min-width: 0; height: 22px; border: 0; padding: 0 2px; box-shadow: none; font-weight: 500; }
+.matrix-talk-notice { border-radius: 999px; padding: 3px 8px; background: #fbecea; color: #9f3f2c; font-size: 11px; }
 .matrix-talk-icon { display: inline-flex; width: 26px; height: 26px; align-items: center; justify-content: center; border-radius: 999px; color: var(--text-secondary, #5c5a4f); }
 .matrix-talk-icon:hover { background: rgba(0, 0, 0, 0.05); }
 .matrix-talk-icon:focus-visible, .matrix-talk-chip:focus-within { outline: 2px solid #3ba55d; outline-offset: 1px; }

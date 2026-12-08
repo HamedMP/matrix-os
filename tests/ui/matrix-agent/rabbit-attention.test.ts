@@ -34,6 +34,12 @@ describe("deriveRabbitAttention", () => {
     expect(attention.topNeed?.title).toBe("fix-ci");
   });
 
+  it("counts needs the bounded display list left out", () => {
+    const items = Array.from({ length: 30 }, (_, index) => item("needs", `n${index}`));
+    const attention = deriveRabbitAttention({ items, counts: { all: 45, needs: 45, running: 0, done: 0 }, truncated: true }, NOW);
+    expect(attention.needsCount).toBe(45);
+  });
+
   it("is working when agents run and nothing needs you", () => {
     const attention = deriveRabbitAttention(model([item("running", "docs-sync"), item("done", "old")]), NOW);
     expect(attention).toMatchObject({ state: "working", needsCount: 0, runningCount: 1, topNeed: null });

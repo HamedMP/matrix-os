@@ -55,6 +55,19 @@ describe("MatrixAgentOverlay", () => {
     expect(screen.getByRole("button", { name: "Remove fix-ci · claude from this message" })).toBeInTheDocument();
   });
 
+  it("brings removed chips back after a send even when the owner kept typing", async () => {
+    let resolve: (value: boolean) => void = () => undefined;
+    port.submit.mockImplementationOnce(() => new Promise<boolean>((done) => { resolve = done; }));
+    mount();
+    act(() => store.open({ context: CONTEXT }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove fix-ci · claude from this message" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Message Matrix" }), { target: { value: "first" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Message Matrix" }), { target: { value: "second, typed while sending" } });
+    await act(async () => { resolve(true); });
+    expect(store.getSnapshot()).toMatchObject({ draft: "second, typed while sending", dismissedContext: [] });
+  });
+
   it("keeps the draft when the send fails", async () => {
     port.submit.mockResolvedValueOnce(false);
     mount();

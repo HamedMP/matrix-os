@@ -18,9 +18,15 @@ export class VoicePreferencesUnavailableError extends Error {
   constructor(options?: ErrorOptions) { super("Voice preferences unavailable", options); this.name = "VoicePreferencesUnavailableError"; }
 }
 
-function serialize(preferences: VoicePreferences, unknown: Record<string, unknown>): string {
-  // Unknown fields a newer client wrote are kept, after the known ones.
-  return `${JSON.stringify({ ...unknown, ...preferences }, null, 2)}\n`;
+type StoredExtras = Pick<ReturnType<typeof readStoredVoicePreferences>, "unknown" | "unknownInSections">;
+
+function serialize(preferences: VoicePreferences, extras: StoredExtras): string {
+  // Fields a newer client wrote are kept, at the top level and inside each section.
+  const document: Record<string, unknown> = { ...extras.unknown, ...preferences };
+  for (const [section, extra] of Object.entries(extras.unknownInSections)) {
+    document[section] = { ...extra, ...(preferences[section as keyof typeof extras.unknownInSections] as object) };
+  }
+  return `${JSON.stringify(document, null, 2)}\n`;
 }
 
 /**
@@ -29,7 +35,7 @@ function serialize(preferences: VoicePreferences, unknown: Record<string, unknow
  * revision is a conflict, never a lost update.
  */
 export function createVoicePreferencesStore({ homePath }: { homePath: string }) {
-  async function locked<T>(operation: (current: VoicePreferences, unknown: Record<string, unknown>, write: (next: VoicePreferences) => Promise<void>) => Promise<T>): Promise<T> {
+  async function locked<T>(operation: (current: VoicePreferences, extras: StoredExtras, write: (next: VoicePreferences) => Promise<void>) => Promise<T>): Promise<T> {
     try {
       const home = await realpath(homePath);
       return await withOwnerFileMutation(home, async () => {
@@ -44,8 +50,8 @@ export function createVoicePreferencesStore({ homePath }: { homePath: string }) 
               console.warn("[voice] preferences file unreadable; using defaults:", error instanceof Error ? error.name : typeof error);
             }
           }
-          const { preferences, unknown } = readStoredVoicePreferences(parsed);
-          return { value: await operation(preferences, unknown, (next) => dir.writeAtomic(VOICE_PREFERENCES_FILE, serialize(next, unknown), 0o600)) };
+          const { preferences, ...extras } = readStoredVoicePreferences(parsed);
+          return { value: await operation(preferences, extras, (next) => dir.writeAtomic(VOICE_PREFERENCES_FILE, serialize(next, extras), 0o600)) };
         });
         if (result === null) throw new VoicePreferencesUnavailableError();
         return result.value;
@@ -59,7 +65,7 @@ export function createVoicePreferencesStore({ homePath }: { homePath: string }) 
   return {
     load: () => locked(async (current) => current),
     update(patch: VoicePreferencesPatch, baseRevision: number): Promise<VoicePreferences> {
-      return locked(async (current, _unknown, write) => {
+      return locked(async (current, _extras, write) => {
         if (current.revision !== baseRevision) throw new VoicePreferencesConflictError(current);
         if (current.revision === Number.MAX_SAFE_INTEGER) throw new VoicePreferencesUnavailableError();
         const next = { ...applyVoicePreferencesPatch(current, patch), revision: current.revision + 1 };

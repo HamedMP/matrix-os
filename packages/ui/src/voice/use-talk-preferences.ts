@@ -9,7 +9,9 @@ import type { TalkDefaults } from "./talk-controller.js";
 
 /** The saved talk settings for the talk layer: defaults for each new session, captions, and the voice pick. */
 export function useTalkPreferences(client: VoicePreferencesClient) {
-  const { state, edit } = useVoicePreferences(client);
+  const { state, edit, useMine: keepMine, retry } = useVoicePreferences(client);
+  // A voice pick made in the talk bar is the owner's latest word: on a conflict it wins.
+  useEffect(() => { if (state.conflict) keepMine(); }, [state.conflict, keepMine]);
   const preferences: VoicePreferences = state.shown ?? DEFAULT_VOICE_PREFERENCES;
   const latest = useRef(preferences);
   useEffect(() => { latest.current = preferences; }, [preferences]);
@@ -17,5 +19,6 @@ export function useTalkPreferences(client: VoicePreferencesClient) {
     turnMode: latest.current.talk.turnMode, persona: latest.current.voice.persona, interruptBySpeaking: latest.current.talk.interruptBySpeaking,
   }), []);
   const setPersona = useCallback((persona: VoicePersonaId) => { if (state.shown) edit({ voice: { persona } }); }, [edit, state.shown]);
-  return { preferences, defaults, setPersona };
+  const voiceNotice = state.saveFailed ? { message: "Voice not saved · Try again", retry } : null;
+  return { preferences, defaults, setPersona, voiceNotice };
 }

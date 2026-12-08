@@ -16,5 +16,5 @@ export function ShellTalkLayer({ surface }: { surface: "web_desktop" | "web_canv
   const controller = useTalkHost({ transport, surface, defaults: saved.defaults, track: capturePostHogEvent });
   useTalkShortcut(controller);
   return <TalkBar controller={controller} zIndex={SHELL_Z_INDEX.matrixAgent} captions={saved.preferences.voice.captions}
-    interruptBySpeaking={saved.preferences.talk.interruptBySpeaking} onPersonaChange={saved.setPersona} />;
+    interruptBySpeaking={saved.preferences.talk.interruptBySpeaking} onPersonaChange={saved.setPersona} voiceNotice={saved.voiceNotice} />;
 }

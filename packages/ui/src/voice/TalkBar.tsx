@@ -8,6 +8,7 @@ import { useTalk } from "./talk-store.js";
 import { useTalkLevels } from "./talk-levels.js";
 import type { TalkController } from "./talk-controller.js";
 import { ActionChips, ConfirmationCard } from "./ActionCard.js";
+import { Choice } from "../voice-settings/controls.js";
 import { talkStore } from "./talk-store.js";
 
 const expireConfirmation = (confirmationId: string) => talkStore.dispatch({ type: "confirmation_expired", confirmationId });
@@ -45,12 +46,14 @@ function Captions({ captions, interruptHint }: { captions: readonly TalkCaption[
  * Talk mode (Figma 24.1, 24.2): the orb, the state, the voice picker, Pause and close,
  * with live captions of both sides above it.
  */
-export function TalkBar({ controller, zIndex, interruptBySpeaking = true, captions: showCaptions = true, onPersonaChange }: {
+export function TalkBar({ controller, zIndex, interruptBySpeaking = true, captions: showCaptions = true, onPersonaChange, voiceNotice }: {
   controller: TalkController; zIndex: number; interruptBySpeaking?: boolean;
   /** Settings · Voice "Captions". */
   captions?: boolean;
   /** Saves the pick as a preference; it applies from the next session's first reply. */
   onPersonaChange?: (persona: VoicePersonaId) => void;
+  /** Shown when the voice pick could not be saved, with a retry. */
+  voiceNotice?: { message: string; retry: () => void } | null;
 }) {
   const open = useTalk((state) => state.open);
   const phase = useTalk((state) => state.phase);
@@ -73,12 +76,12 @@ export function TalkBar({ controller, zIndex, interruptBySpeaking = true, captio
       {failed ? <MicOff size={15} aria-hidden="true" /> : <Waveform />}
       <span className="matrix-talk-state" role="status" data-state={phase}>{label}</span>
       {failed && error?.retryable ? <button type="button" className="matrix-talk-chip" onClick={() => { void controller.start(undefined, persona); }}>Try again</button> : null}
-      <label className="matrix-talk-chip">
-        <span>Voice:</span>
-        <select aria-label="Voice" value={persona} onChange={(event) => { const next = event.target.value as VoicePersonaId; controller.setPersona(next); onPersonaChange?.(next); }}>
-          {VOICE_PERSONAS.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
-        </select>
-      </label>
+      <span className="matrix-talk-chip">
+        <span aria-hidden="true">Voice:</span>
+        <Choice label="Voice" value={persona} onChange={(next: VoicePersonaId) => { controller.setPersona(next); onPersonaChange?.(next); }}
+          options={VOICE_PERSONAS.map((option) => ({ value: option.id, label: option.label }))} />
+      </span>
+      {voiceNotice ? <button type="button" className="matrix-talk-notice" onClick={voiceNotice.retry}>{voiceNotice.message}</button> : null}
       {failed ? null : <button type="button" className="matrix-talk-icon" aria-label={paused ? "Resume" : "Pause"} onClick={() => { void (paused ? controller.resume() : controller.pause()); }}>
         {paused ? <Play size={14} aria-hidden="true" /> : <Pause size={14} aria-hidden="true" />}
       </button>}
