@@ -311,7 +311,10 @@ export function createAgentsInboxStore(options: {
       update(computerId, (state) => applyInboxItem(state, { ...item, state: optimisticState, revision: item.revision }, null, now()));
       try {
         const next = await computer.client.inbox.act(item.id, request);
-        update(computerId, (state) => applyInboxItem(state, next, null, now()));
+        // A reply older than what the stream already delivered must not bring a removed card back.
+        if ((streamRevisions.get(revisionKey(computerId, item.id)) ?? 0) <= next.revision) {
+          update(computerId, (state) => applyInboxItem(state, next, null, now()));
+        }
         capture("agents_inbox_action", { kind: item.kind, action: request.type, latency_ms: Math.max(0, now() - started) });
         return next;
       } catch (error: unknown) {

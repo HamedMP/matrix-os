@@ -53,4 +53,23 @@ describe("inbox store: failed action after the stream confirmed it", () => {
     expect(h.store.getSnapshot()[0]!.items.a).toMatchObject({ state: "open", revision: 1 });
     h.store.stop();
   });
+
+  // Fault detected (Codex round 4 P1-7): a reopen reply at revision 2 arrived after the stream had
+  // dismissed the item at revision 3; the dismissal removed the row, so the reply reinserted it.
+  it("ignores a successful reply older than what the stream already delivered", async () => {
+    let succeed!: (value: ActivityInboxItem) => void;
+    const h = harness(() => new Promise((resolve) => { succeed = resolve; }));
+    h.store.start();
+    await h.ready();
+    await vi.waitFor(() => expect(h.store.getSnapshot()[0]!.items.a).toBeDefined());
+    const acting = h.store.act("main", item(), { type: "snooze", baseRevision: 1 } as never);
+    h.frame({
+      type: "event", seq: 3,
+      event: { type: "inbox.item.resolved", subjectKind: "inbox_item", subjectId: "a", revision: 3, at: "2026-12-08T10:02:00.000Z", payload: { item: item({ state: "dismissed", revision: 3, seq: 3 }) } },
+    } as unknown as AgentsServerFrame);
+    succeed(item({ state: "open", revision: 2 }));
+    await acting;
+    expect(h.store.getSnapshot()[0]!.items.a).toBeUndefined();
+    h.store.stop();
+  });
 });
