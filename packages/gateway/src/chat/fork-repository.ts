@@ -119,9 +119,14 @@ export class ChatForkRepository {
       if (!receipt.rows[0]) throw new ChatForkRequestMismatchError();
 
       const rewoundFilter = (await hasRewoundColumn(tx)) ? sql`AND rewound_by IS NULL` : sql``;
-      const cut = await sql<{ seq: string }>`SELECT seq::text AS seq FROM chat_messages
-        WHERE chat_id=${parentChatId} AND id=${request.throughMessageId} AND state='committed' ${rewoundFilter}`.execute(tx);
+      const cut = request.throughMessageId
+        ? await sql<{ seq: string; id: string }>`SELECT seq::text AS seq, id FROM chat_messages
+          WHERE chat_id=${parentChatId} AND id=${request.throughMessageId} AND state='committed' ${rewoundFilter}`.execute(tx)
+        : await sql<{ seq: string; id: string }>`SELECT seq::text AS seq, id FROM chat_messages
+          WHERE chat_id=${parentChatId} AND state='committed' ${rewoundFilter} AND ${visibleChatMessagePredicate()}
+          ORDER BY chat_messages.seq DESC LIMIT 1`.execute(tx);
       if (!cut.rows[0]) throw new ChatForkTargetError();
+      const throughMessageId = cut.rows[0].id;
       const totals = await sql<{ count: string; bytes: string }>`SELECT count(*)::text AS count, COALESCE(sum(byte_count),0)::text AS bytes
         FROM chat_messages WHERE chat_id=${parentChatId} AND state='committed' AND seq <= ${cut.rows[0].seq}::bigint
         ${rewoundFilter} AND ${visibleChatMessagePredicate()}`.execute(tx);
@@ -133,7 +138,7 @@ export class ChatForkRepository {
         WHERE owner_type=${forker.type} AND owner_id=${forker.ownerId} AND client_request_id=${request.clientRequestId}`.execute(tx);
       const selection = request.selection ?? CanonicalChatModelSelectionSchema.safeParse(parseJsonValue(parentRow.current_selection)).data;
       await sql`UPDATE chats SET
-          fork_provenance=${jsonb({ parentChatId, throughMessageId: request.throughMessageId })},
+          fork_provenance=${jsonb({ parentChatId, throughMessageId })},
           message_count=${copied.count}, last_message_preview=${copied.preview},
           current_selection=${selection ? jsonb(selection) : null},
           revision=revision+1, updated_at=now()

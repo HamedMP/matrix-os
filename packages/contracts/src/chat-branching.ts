@@ -5,7 +5,8 @@ import { CanonicalChatRecordSchema } from "#canonical-chat-api";
 /** Spec 2783 Stack A: fork, rewind and their Undo. Every schema is strict. */
 export const CanonicalForkChatRequestSchema = z.object({
   clientRequestId: CanonicalChatRequestIdSchema,
-  throughMessageId: CanonicalChatMessageIdSchema,
+  /** Omitted (row menu Fork): through the latest committed, visible message. */
+  throughMessageId: CanonicalChatMessageIdSchema.optional(),
   selection: CanonicalChatModelSelectionSchema.optional(),
   title: z.string().trim().min(1).max(200).optional(),
 }).strict();
