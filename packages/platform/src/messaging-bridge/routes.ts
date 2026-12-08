@@ -83,7 +83,9 @@ export function createMessagingBridgeRoutes(deps: MessagingBridgeRouteDeps): { r
   const stopSweeper = logins
     ? startLoginSweeper(async () => {
       try {
-        cancelAbandoned(await logins.sweep(now()));
+        const expired = await logins.sweep(now());
+        for (const login of expired) if (login.logoutUnconfirmed) log.error("[messaging-bridge] gave up logging out a cancelled login", { network: login.network });
+        cancelAbandoned(expired);
         for (const login of await logins.unconfirmedCancels(now())) await finishCancel(login.network, login.ownerId, login.processId, login.userId);
       } catch (error: unknown) {
         log.warn("[messaging-bridge] login sweep failed", describeForLog(error));
@@ -182,7 +184,7 @@ export function createMessagingBridgeRoutes(deps: MessagingBridgeRouteDeps): { r
       const evidence = "vanished" in result ? { candidates: result.vanished } : ended?.step.type === "complete" ? { loginId: ended.step.loginId } : {};
       const settled = await logins!.settle(processId, ownerId, network, now(), revision, evidence);
       if (settled.outcome === "cancelled") {
-        await logoutCancelled(network, userId, settled.logout);
+        await logoutCancelled(network, ownerId, processId, userId, settled.logout);
         throw new MessagingBridgeHttpError("conflict", { stage: "login_step", network, write: "cancelled" });
       }
       if (settled.outcome === "stale") throw new MessagingBridgeHttpError("conflict", { stage: "login_step", network, write: "stale" });
@@ -206,11 +208,17 @@ export function createMessagingBridgeRoutes(deps: MessagingBridgeRouteDeps): { r
     }
   }
 
-  async function logoutCancelled(network: MessagingBridgeNetwork, userId: string, loginId: string | undefined) {
+  /** Logs out a cancelled process's login; until that succeeds its row stays `cancelling` for the sweeper. */
+  async function logoutCancelled(network: MessagingBridgeNetwork, ownerId: string, processId: string, userId: string, loginId: string | undefined) {
     if (loginId === undefined) return;
-    await adapter!.logout(network, userId, loginId).catch((error: unknown) => {
+    try {
+      await adapter!.logout(network, userId, loginId);
+    } catch (error: unknown) {
+      if (!(error instanceof MessagingBridgeHttpError)) throw error;
       log.warn("[messaging-bridge] logout of a cancelled login failed", { network, ...describeForLog(error) });
-    });
+      return;
+    }
+    await logins!.settle(processId, ownerId, network, now(), "cancel", { candidates: [] });
   }
 
   /** Stops a cancelled process and logs out the login it produced; an unconfirmed one stays for the sweeper. */
@@ -220,7 +228,7 @@ export function createMessagingBridgeRoutes(deps: MessagingBridgeRouteDeps): { r
       const candidates = stopped ? [] : await linkedLoginIds(network, userId);
       if (candidates === undefined) return;
       const settled = await logins!.settle(processId, ownerId, network, now(), "cancel", { candidates });
-      if (settled.outcome === "cancelled") await logoutCancelled(network, userId, settled.logout);
+      if (settled.outcome === "cancelled") await logoutCancelled(network, ownerId, processId, userId, settled.logout);
     } catch (error: unknown) {
       if (!(error instanceof MessagingBridgeHttpError)) throw error;
       log.warn("[messaging-bridge] login cancel failed", { network, ...describeForLog(error) });

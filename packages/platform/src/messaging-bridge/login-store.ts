@@ -102,6 +102,8 @@ export interface AbandonedLogin {
   processId: string;
   network: MessagingBridgeNetwork;
   userId: string;
+  /** Expired before the logout of the login its cancel attributed was confirmed. */
+  logoutUnconfirmed?: true;
 }
 
 const PendingNativeStepSchema = z.object({
@@ -169,11 +171,11 @@ class PendingStepCipher {
   }
 }
 
-function abandoned(rows: Array<{ network: string; process_id: string; matrix_user_id: string }>): AbandonedLogin[] {
+function abandoned(rows: Array<{ network: string; process_id: string; matrix_user_id: string; state?: string; login_ref?: string | null }>): AbandonedLogin[] {
   const out: AbandonedLogin[] = [];
   for (const row of rows) {
     const network = MessagingBridgeNetworkSchema.safeParse(row.network);
-    if (network.success) out.push({ processId: row.process_id, network: network.data, userId: row.matrix_user_id });
+    if (network.success) out.push({ processId: row.process_id, network: network.data, userId: row.matrix_user_id, ...(row.state === "cancelling" && row.login_ref ? { logoutUnconfirmed: true as const } : {}) });
   }
   return out;
 }
@@ -211,10 +213,11 @@ export interface MessagingBridgeLoginStore {
    * Ends a process: `fence` is the lease revision of a step, or "cancel" once the bridge stopped it.
    * A vanished process is credited a login only when exactly one is new since it started, unclaimed
    * by another process, and no other process of the owner on the network is still running.
-   * A cancelled process yields the login to log out, never one that predates it or another process claimed.
+   * A cancelled process yields the login to log out, never one that predates it or another process claimed;
+   * it stays `cancelling` until a later settle no longer finds that login (`{ candidates: [] }` once logged out).
    */
   settle(processId: string, ownerId: string, network: MessagingBridgeNetwork, at: number, fence: number | "cancel", evidence: LoginEvidence): Promise<SettledLogin>;
-  /** Cancels the bridge has not confirmed yet, for the sweeper to retry. */
+  /** Cancels the bridge, or the logout of their login, has not confirmed yet, for the sweeper to retry. */
   unconfirmedCancels(at: number): Promise<UnconfirmedCancel[]>;
   /** Claims a bounded batch of expired processes and prunes old start records. */
   sweep(at: number): Promise<AbandonedLogin[]>;
@@ -368,7 +371,8 @@ export function createMessagingBridgeLoginStore(db: Kysely<MessagingBridgeLoginD
           if (own.login_ref) loginId = evidence.candidates.find(id => refOf(network, id) === own.login_ref);
           else {
             const fresh = evidence.candidates.filter(id => !live.has(refOf(network, id)));
-            const running = others.some(row => row.state === "pending" || row.state === "cancelling");
+            // A cancelling process holding a login already ended; only its logout is pending.
+            const running = others.some(row => row.state === "pending" || (row.state === "cancelling" && !row.login_ref));
             if (fresh.length === 1 && !running) loginId = fresh[0];
           }
         }
@@ -390,9 +394,17 @@ export function createMessagingBridgeLoginStore(db: Kysely<MessagingBridgeLoginD
           return { outcome: "done", loginId: loginId! };
         }
         const logout = ref !== null && !excluded.has(ref) && !(own.state === "cancelled" && own.login_ref === ref) ? loginId : undefined;
-        if (logout !== undefined) await claim(ref!);
-        await update.set({ state: "cancelled", login_ref: logout !== undefined ? ref : own.login_ref, revision: sql<number>`revision + 1` }).execute();
-        return { outcome: "cancelled", ...(logout !== undefined ? { logout } : {}) };
+        if (logout === undefined) {
+          await update.set({ state: "cancelled", revision: sql<number>`revision + 1` }).execute();
+          return { outcome: "cancelled" };
+        }
+        // Stays `cancelling` with the login attributed until the logout is confirmed; a newly attributed one gets a full retry window.
+        await claim(ref!);
+        await update.set({
+          state: "cancelling", login_ref: ref, revision: sql<number>`revision + 1`,
+          ...(own.login_ref === ref ? {} : { expires_at: new Date(at + LOGIN_MARKER_TTL_MS) }),
+        }).execute();
+        return { outcome: "cancelled", logout };
       });
     },
 
@@ -418,7 +430,7 @@ export function createMessagingBridgeLoginStore(db: Kysely<MessagingBridgeLoginD
             .where("expires_at", "<=", now)
             .limit(SWEEP_BATCH)
             .$asTuple("network", "process_id")))
-        .returning(["network", "process_id", "matrix_user_id", "state"])
+        .returning(["network", "process_id", "matrix_user_id", "state", "login_ref"])
         .execute();
       await db.deleteFrom("messaging_bridge_login_starts")
         .where("started_at", "<=", new Date(at - LOGIN_START_WINDOW_MS))

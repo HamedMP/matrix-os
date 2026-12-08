@@ -1,3 +1,4 @@
+import { sql } from "kysely";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlatformDB } from "../../../packages/platform/src/db.js";
 import { createTestPlatformDb, destroyTestPlatformDb } from "../native-platform-db-test-helper.js";
@@ -119,6 +120,90 @@ describe("messaging bridge platform routes: which login a process produced", () 
       vi.useRealTimers();
     }
   });
+
+  /** Runs `body` with the sweeper's interval faked; `sweep()` starts one sweep. */
+  async function withSweeps(body: (sweep: () => Promise<void>) => Promise<void>) {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      await body(async () => {
+        await new Promise(resolve => setTimeout(resolve, 100));
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+  /** `cancelling` is retried by the sweeper; `cancelled` is settled. */
+  const loginState = async (id: string) => (await sql<{ state: string }>`SELECT state FROM messaging_bridge_logins WHERE process_id = ${id}`.execute(db.kysely)).rows[0]?.state;
+  const failed = () => json({ errcode: "M_UNKNOWN", error: "down" }, 502);
+
+  it("keeps a link that completes during its cancel pending until a sweep logs it out", () => withSweeps(async (sweep) => {
+    const { call, host } = await instance();
+    host.on("POST", route("whatsapp", "/login/start/qr"), () => json({ login_id: "wa1", ...QR_STEP }));
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    host.on("POST", route("whatsapp", `/login/step/wa1/${QR_STEP.step_id}/display_and_wait`), async () => (await held, json(complete("wa1", "15550100"))));
+    host.on("POST", route("whatsapp", "/login/cancel/wa1"), () => gone());
+    let linked: string[] = [];
+    host.on("GET", route("whatsapp", "/whoami"), () => whoami(...linked));
+    let bridgeUp = false;
+    host.on("POST", route("whatsapp", "/logout/15550100"), () => bridgeUp ? json({}) : failed());
+    await call("/whatsapp/login/start", { method: "POST", body: { flowId: "qr" } });
+    const step = call("/whatsapp/login/step", { method: "POST", body: { loginProcessId: "wa1", stepId: QR_STEP.step_id } });
+    await vi.waitFor(() => expect(host.requests.some(request => request.url.pathname.includes("/login/step/wa1/"))).toBe(true));
+    await call("/whatsapp/login/cancel", { method: "POST", body: { loginProcessId: "wa1" } });
+    linked = ["15550100"];
+    release();
+    expect((await step).status).toBe(409);
+    expect(logouts(host)).toEqual(["15550100"]);
+    expect(await loginState("wa1")).toBe("cancelling");
+
+    bridgeUp = true;
+    await sweep();
+    await vi.waitFor(async () => expect(await loginState("wa1")).toBe("cancelled"));
+    expect(logouts(host)).toEqual(["15550100", "15550100"]);
+  }));
+
+  it("retries a failed cancel logout for that attempt's login only, and settles once the bridge no longer lists it", () => withSweeps(async (sweep) => {
+    const { call, host } = await instance({ stepWaitMs: 20 });
+    host.on("POST", route("whatsapp", "/login/start/qr"), () => json({ login_id: "wa1", ...QR_STEP }));
+    host.on("POST", route("whatsapp", `/login/step/wa1/${QR_STEP.step_id}/display_and_wait`), (_request, signal) => waitForAbort(signal));
+    host.on("POST", route("whatsapp", "/login/cancel/wa1"), () => gone());
+    let linked = ["15550100"];
+    host.on("GET", route("whatsapp", "/whoami"), () => whoami(...linked));
+    host.on("POST", route("whatsapp", "/logout/15550100"), failed);
+    host.on("POST", route("whatsapp", "/logout/15550199"), () => json({}));
+    await call("/whatsapp/login/start", { method: "POST", body: { flowId: "qr" } });
+    await call("/whatsapp/login/step", { method: "POST", body: { loginProcessId: "wa1", stepId: QR_STEP.step_id } });
+    await call("/whatsapp/login/cancel", { method: "POST", body: { loginProcessId: "wa1" } });
+    await sweep();
+    await vi.waitFor(() => expect(logouts(host)).toEqual(["15550100", "15550100"]));
+
+    // That account went away and an unrelated one is linked now.
+    linked = ["15550199"];
+    await sweep();
+    await vi.waitFor(async () => expect(await loginState("wa1")).toBe("cancelled"));
+    expect(logouts(host)).toEqual(["15550100", "15550100"]);
+  }));
+
+  it("stops retrying a cancel logout that never succeeds once its marker expires, and logs it", () => withSweeps(async (sweep) => {
+    let clock = Date.parse("2026-11-22T00:00:00.000Z");
+    const { call, host, logs } = await instance({ stepWaitMs: 20, now: () => clock });
+    host.on("POST", route("whatsapp", "/login/start/qr"), () => json({ login_id: "wa1", ...QR_STEP }));
+    host.on("POST", route("whatsapp", `/login/step/wa1/${QR_STEP.step_id}/display_and_wait`), (_request, signal) => waitForAbort(signal));
+    host.on("POST", route("whatsapp", "/login/cancel/wa1"), () => gone());
+    host.on("GET", route("whatsapp", "/whoami"), () => whoami("15550100"));
+    host.on("POST", route("whatsapp", "/logout/15550100"), failed);
+    await call("/whatsapp/login/start", { method: "POST", body: { flowId: "qr" } });
+    await call("/whatsapp/login/step", { method: "POST", body: { loginProcessId: "wa1", stepId: QR_STEP.step_id } });
+    await call("/whatsapp/login/cancel", { method: "POST", body: { loginProcessId: "wa1" } });
+
+    clock += 36 * 60_000;
+    await sweep();
+    await vi.waitFor(() => expect(logs.some(line => line.includes("gave up logging out a cancelled login"))).toBe(true));
+    expect(await loginState("wa1")).toBeUndefined();
+    expect(logouts(host)).toEqual(["15550100"]);
+  }));
 
   it("never lets a step whose lease expired end or log out the login a newer request finished", async () => {
     let clock = Date.parse("2026-11-22T00:00:00.000Z");
