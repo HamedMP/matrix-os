@@ -10,7 +10,7 @@ import { TerminalRuntimeSocketServer } from "./socket-server.js";
 import { TerminalExitRecorder } from "./exit-recorder.js";
 import { TerminalWorkspaceStore } from "./workspace-store.js";
 import { createTerminalAgentStatusIndex } from "./agent-status.js";
-import { createEngineStatusReporter, resolveTerminalEngine } from "./engine-status.js";
+import { createEngineStatusReporter, herdrHealthFailure, resolveTerminalEngine } from "./engine-status.js";
 import { ensureHerdrCore, herdrCoreSocketPath, HerdrCoreUnavailableError, readPinnedHerdrCoreVersion } from "./herdr-core-service.js";
 import { HerdrCoreRuntimeAdapter } from "./herdr-core-adapter.js";
 import { createEngineRoutingAdapter } from "./engine-routing-adapter.js";
@@ -67,6 +67,14 @@ async function main(): Promise<void> {
   if (mode === "--health-check") {
     const client = new TerminalRuntimeSocketClient({ socketPath, timeoutMs: 5_000 });
     await client.listWorkspaces();
+    return;
+  }
+  // For the updater, after `--health-check` passed: exits non-zero when a core restart
+  // left the core on another version or saved herdr tabs without their terminals.
+  if (mode === "--herdr-health-check") {
+    const client = new TerminalRuntimeSocketClient({ socketPath, timeoutMs: 10_000 });
+    const failure = herdrHealthFailure(await client.engineStatus());
+    if (failure) throw new Error(failure);
     return;
   }
   // Source checkout (dev build): herdr-core only, no systemd units, no Zellij (spec 2772 A2).
@@ -142,6 +150,7 @@ async function main(): Promise<void> {
   await runtime.restoreAll();
   const engineStatus = createEngineStatusReporter({
     engine: newWorkspaceEngine,
+    lostTerminals: () => runtime.lostTerminals(),
     probe: async () => {
       if (!herdrMode) throw new HerdrCoreUnavailableError("not_installed");
       return ensureHerdrCore({ socketPath: herdrSocketPath, mode: herdrMode });
