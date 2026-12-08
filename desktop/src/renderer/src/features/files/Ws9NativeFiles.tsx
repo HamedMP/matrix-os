@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
   FileVersionsResponseSchema,
@@ -15,6 +15,7 @@ import {
   FilesProviderError,
   createFilesViewPreferences,
   filesErrorForStatus,
+  setFilesListingScope,
   type FilesComputer,
   type FilesProvider,
 } from "@matrix-os/ui/files-explorer";
@@ -22,6 +23,8 @@ import { AppError } from "../../../../shared/app-error";
 import type { ApiClient } from "../../lib/api";
 import { useConnection } from "../../stores/connection";
 import { useRuntimeComputers } from "../../stores/runtime-computers";
+import { useFilesNavigation } from "../../stores/files-navigation";
+import { isCurrentRuntimeGeneration } from "../../stores/runtime-generation";
 import { openExactFileInDesktopEditor } from "../editor/desktop-editor-store";
 import { openFileWithDefaultApp, openWithFailureMessage } from "./office-open-with";
 
@@ -164,6 +167,9 @@ export function Ws9NativeFiles() {
   const api = useConnection((state) => state.api);
   const activeSlot = useConnection((state) => state.runtimeSlot);
   const runtimeComputers = useRuntimeComputers((state) => state.computers);
+  const authGeneration = useConnection((state) => state.authGeneration);
+  // Cached offline listings belong to this sign-in only (idempotent; runs before the explorer reads the cache).
+  setFilesListingScope(`native:${authGeneration}`);
   const refresh = useRuntimeComputers((state) => state.refresh);
   useEffect(() => { void refresh(); }, [refresh]);
 
@@ -197,15 +203,32 @@ export function Ws9NativeFiles() {
     const isCurrent = () => useConnection.getState().runtimeSlot === slot && useConnection.getState().authGeneration === generation;
     void openFileWithDefaultApp(path, { api: connection.api.forRuntime(slot), isCurrent }).then((result) => {
       if (result.status === "opened") return;
+      // The account or computer changed while the file was opening: open nothing anywhere.
+      if (result.status === "stale" || !isCurrent()) return;
       if (result.status === "failed") toast.error(openWithFailureMessage(result.app, path));
       else if (!openExactFileInDesktopEditor(path)) toast.error("The file could not be opened in the editor.");
     });
   }, []);
 
+  // "Open in Files" and project-folder requests (chat links, Projects, Desktop menus).
+  const navigation = useFilesNavigation((state) => state.request);
+  const [request, setRequest] = useState<{ id: number; location: { computerId: string; path: string } } | null>(null);
+  useEffect(() => {
+    if (!navigation) return;
+    useFilesNavigation.getState().consume(navigation);
+    if (navigation.runtimeSlot !== activeSlot || navigation.authGeneration !== authGeneration || !isCurrentRuntimeGeneration(navigation.generation)) return;
+    // Organization drives stay in today's Files until the shared explorer lists them.
+    if (navigation.driveScopeId) { toast("Organization drives are not in this Files view yet."); return; }
+    const path = navigation.project && navigation.directory === false
+      ? navigation.path.split("/").slice(0, -1).join("/")
+      : navigation.path;
+    setRequest((current) => ({ id: (current?.id ?? 0) + 1, location: { computerId: `computer:${activeSlot}`, path } }));
+  }, [activeSlot, authGeneration, navigation]);
+
   const initial = computers.find((computer) => computer.id === `computer:${activeSlot}`);
   return (
     <div className="h-full w-full" data-ws9-files>
-      <FilesExplorer computers={computers} initialLocation={initial ? { computerId: initial.id, path: "" } : undefined} onOpenFile={openFile} viewPreferences={viewPreferences} />
+      <FilesExplorer computers={computers} initialLocation={initial ? { computerId: initial.id, path: "" } : undefined} request={request} onOpenFile={openFile} viewPreferences={viewPreferences} />
     </div>
   );
 }

@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
-import { FilesExplorer, createFilesViewPreferences, createGatewayFilesProvider, type FilesComputer } from "@matrix-os/ui/files-explorer";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { FilesExplorer, createFilesViewPreferences, createGatewayFilesProvider, setFilesListingScope, type FilesComputer } from "@matrix-os/ui/files-explorer";
 import { canOpenWithDefaultApp } from "@matrix-os/contracts/office-open-with";
 import { usePreviewWindow } from "@/hooks/usePreviewWindow";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { useSocket } from "@/hooks/useSocket";
+import { useFileBrowser } from "@/hooks/useFileBrowser";
 import { isBinaryOfficeFile, openFileWithDefaultApp, openWithFailureMessage } from "@/lib/office-open-with";
 import { ShellNotificationPortal } from "../ShellNotificationPortal";
 import { ShellNotificationCard } from "../ShellNotificationCard";
@@ -36,17 +37,34 @@ const viewPreferences = createFilesViewPreferences({
 });
 
 // swarm-stub: useStudioComputers() + clientFor(computerId) from WS-3.
-export function Ws9FilesExplorer({ gatewayUrl, identity, mobile }: { gatewayUrl: string; identity: string; mobile: boolean }) {
+const MAIN_COMPUTER_ID = "computer:main";
+
+export function Ws9FilesExplorer({ gatewayUrl, identity, mobile, windowId, active }: { gatewayUrl: string; identity: string; mobile: boolean; windowId?: string; active?: boolean }) {
+  // Cached offline listings belong to this account only (idempotent; must run before the explorer reads the cache).
+  setFilesListingScope(`web:${identity}`);
   const { connected } = useSocket();
   const provider = useMemo(() => createGatewayFilesProvider(gatewayUrl), [gatewayUrl]);
   const computers = useMemo<FilesComputer[]>(() => [{
-    id: "computer:main",
+    id: MAIN_COMPUTER_ID,
     name: "Main computer",
     kind: "cloud",
     status: connected ? "online" : "offline",
     provider,
   }], [connected, provider]);
   const openFileTab = usePreviewWindow((state) => state.openFile);
+
+  // "Open in Files" and project-folder requests go to the foreground Files window, as before.
+  const focusedWindowId = useWindowManager((state) => state.focusedWindowId);
+  const foreground = active ?? (focusedWindowId === windowId);
+  const pendingView = useFileBrowser((state) => state.pendingView);
+  const pendingFolder = useFileBrowser((state) => state.pendingFolder);
+  const [request, setRequest] = useState<{ id: number; location: { computerId: string; path: string } } | null>(null);
+  useEffect(() => {
+    if (!foreground || pendingView !== "files") return;
+    if (pendingFolder && pendingFolder.identity !== identity) return;
+    if (!useFileBrowser.getState().consumeViewRequest("files", pendingFolder)) return;
+    setRequest((current) => ({ id: (current?.id ?? 0) + 1, location: { computerId: MAIN_COMPUTER_ID, path: pendingFolder?.path ?? "" } }));
+  }, [foreground, identity, pendingFolder, pendingView]);
   const [notice, setNotice] = useState<string | null>(null);
 
   const openInPreview = useCallback((path: string) => {
@@ -70,7 +88,7 @@ export function Ws9FilesExplorer({ gatewayUrl, identity, mobile }: { gatewayUrl:
 
   return (
     <div className="ph-no-capture h-full w-full" data-ws9-files>
-      <FilesExplorer computers={computers} onOpenFile={openFile} viewPreferences={viewPreferences} />
+      <FilesExplorer computers={computers} request={request} onOpenFile={openFile} viewPreferences={viewPreferences} />
       {notice ? (
         <ShellNotificationPortal>
           <ShellNotificationCard className="flex items-center gap-3 rounded-lg border border-destructive/20 bg-destructive/10 px-4 py-2 text-xs text-destructive shadow-lg backdrop-blur-md">
