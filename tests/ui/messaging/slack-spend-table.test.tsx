@@ -9,6 +9,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SlackSpendTable, usageTone } from "../../../packages/ui/src/messaging/slack/SlackSpendTable";
 import { createMessagingClient, type MessagingTransport } from "../../../packages/ui/src/messaging/messaging-client";
+import { choose, stubPointerCapture } from "./select-helper";
 
 afterEach(cleanup);
 const flush = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
@@ -19,6 +20,8 @@ const page = (overrides: object = {}) => ({ month: "2026-12", months: ["2026-12"
 function transport(get: (path: string) => unknown): MessagingTransport {
   return { get: vi.fn(async (path: string) => get(path)), put: vi.fn(async () => ({ saved: true })), post: vi.fn(), delete: vi.fn() };
 }
+
+stubPointerCapture();
 
 describe("SlackSpendTable (42.4)", () => {
   it("shows requests, spend, cap and a labelled usage bar per requester", async () => {
@@ -44,10 +47,10 @@ describe("SlackSpendTable (42.4)", () => {
     const t = transport(() => page());
     const { unmount } = render(<SlackSpendTable client={createMessagingClient(t)} teamId="T123" />);
     await flush();
-    fireEvent.change(screen.getByLabelText("Monthly cap for Theo Kim"), { target: { value: "50000000" } });
+    await choose("Monthly cap for Theo Kim", "cap $50");
     await flush();
     expect(t.put).toHaveBeenCalledWith("/api/slack/workspaces/T123/spend/caps/user_theo", { capMicrousd: 50_000_000, baseRevision: 0 });
-    fireEvent.change(screen.getByLabelText("Default monthly cap per person"), { target: { value: "10000000" } });
+    await choose("Default monthly cap per person", "$10");
     await flush();
     expect(t.put).toHaveBeenCalledWith("/api/slack/workspaces/T123/spend/policy", { defaultCapMicrousd: 10_000_000, baseRevision: 1 });
     unmount();
