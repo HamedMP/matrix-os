@@ -18,6 +18,7 @@ const BeginBody = z.strictObject({ sizeBytes: z.number().int().positive().max(Nu
 const EXPORT_SOURCES = [
   { segment: 'chatgpt', kind: 'chatgpt_export' },
   { segment: 'claude', kind: 'claude_export' },
+  { segment: 'gemini', kind: 'gemini_takeout' },
 ] as const;
 
 type Code = 'unauthorized' | 'not_found' | 'invalid_request' | 'busy' | 'import_too_large' | 'import_disk_full' | 'import_invalid_archive' | 'unavailable';

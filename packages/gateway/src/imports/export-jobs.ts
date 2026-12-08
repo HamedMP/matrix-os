@@ -14,7 +14,7 @@ import { chatgptSourceUuid, projectChatGptConversation, type ExportHarness } fro
 import { ImportStagingError, type ImportStaging, type StagedExportKind, type StagedJob } from './staging.js';
 
 /** The Chat harness each export kind publishes as (import provenance and the Chat's source label). */
-const EXPORT_HARNESS: Record<StagedExportKind, ExportHarness> = { chatgpt_export: 'chatgpt', claude_export: 'claude_ai' };
+const EXPORT_HARNESS: Record<StagedExportKind, ExportHarness> = { chatgpt_export: 'chatgpt', claude_export: 'claude_ai', gemini_takeout: 'gemini' };
 
 export type ExportJobState = 'uploading' | 'importing' | 'done' | 'failed' | 'cancelled';
 

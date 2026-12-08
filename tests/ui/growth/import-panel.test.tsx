@@ -29,7 +29,7 @@ describe("deriveImportSources", () => {
     expect(rows.map((row) => row.detail)).toEqual([
       "Upload the .zip from Settings → Data controls → Export data · coming soon",
       "Upload conversations.json or the .zip from Settings → Privacy → Export data · coming soon",
-      "Upload the Takeout archive with Gemini Apps selected · coming soon",
+      "Upload the Takeout .zip with Gemini Apps selected (My Activity format: JSON) · coming soon",
       "Found 214 sessions in ~/.codex",
       "Not found on this computer · looks in ~/.claude",
     ]);
@@ -106,12 +106,12 @@ describe("ChatGPT export upload in the import panel (D2)", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Imported 2 chats.");
   });
 
-  it("offers the ChatGPT and Claude rows (not Gemini), uploads the chosen file and reports what was imported", async () => {
+  it("offers the ChatGPT, Claude and Gemini rows, uploads the chosen file and reports what was imported", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const transport = fakeTransport({ state: "done", imported: 3, deduplicated: 1, failed: 0 });
     const { container } = await panel(transport);
     const buttons = screen.getAllByRole("button", { name: "Choose file" });
-    expect(buttons.map((button) => (button as HTMLButtonElement).disabled)).toEqual([false, false, true]);
+    expect(buttons.map((button) => (button as HTMLButtonElement).disabled)).toEqual([false, false, false]);
     const input = container.querySelector('input[type="file"][accept=".zip,application/zip"]') as HTMLInputElement;
     await act(async () => { fireEvent.change(input, { target: { files: [new File(["zipbytes"], "export.zip", { type: "application/zip" })] } }); });
     await act(async () => { await vi.advanceTimersByTimeAsync(2_500); });

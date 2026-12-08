@@ -8,6 +8,7 @@ import { formatCliError, formatCliSuccess } from "../output.js";
 const EXPORTS = {
   chatgpt_export: { name: "chatgpt", label: "ChatGPT export (.zip)", file: "The .zip from ChatGPT Settings > Data controls > Export data" },
   claude_export: { name: "claude-export", label: "Claude export (.zip or conversations.json)", file: "The .zip or conversations.json from Claude Settings > Privacy > Export data" },
+  gemini_takeout: { name: "gemini-export", label: "Google Takeout of Gemini Apps (.zip, My Activity in JSON)", file: "The Takeout .zip with Gemini Apps selected and My Activity in JSON format" },
 } as const;
 
 /**

@@ -43,7 +43,7 @@ export function deriveImportSources(input: {
   const rows: ImportSourceRow[] = [
     exportRow("chatgpt_export", "ChatGPT export", "Upload the .zip from Settings → Data controls → Export data"),
     exportRow("claude_export", "Claude export", "Upload conversations.json or the .zip from Settings → Privacy → Export data"),
-    exportRow("gemini_takeout", "Gemini (Google Takeout)", "Upload the Takeout archive with Gemini Apps selected"),
+    exportRow("gemini_takeout", "Gemini (Google Takeout)", "Upload the Takeout .zip with Gemini Apps selected (My Activity format: JSON)"),
   ];
   for (const [kind, harness, label] of [["codex_local", "codex", "Codex"], ["claude_local", "claude", "Claude Code"]] as const) {
     const path = LOCAL_SOURCE_PATHS[kind];

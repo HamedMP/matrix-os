@@ -11,7 +11,7 @@ import { open, stat } from 'node:fs/promises';
 import type { Readable } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import {
-  CHATGPT_EXPORT_LIMITS, ChatGptExportError, mapChatGptConversation, mapClaudeConversation, type ChatGptImportedConversation,
+  CHATGPT_EXPORT_LIMITS, ChatGptExportError, createGeminiDayGrouper, mapChatGptConversation, mapClaudeConversation, type ChatGptImportedConversation,
 } from '@matrix-os/contracts/growth';
 import { openZipArchive, type ZipLimits } from './zip-reader.js';
 
@@ -102,12 +102,15 @@ function hashConversation(conversation: ChatGptImportedConversation): string {
 }
 
 /** Which export a staged file is: picks the mapper (and whether a bare JSON file is accepted). */
-export type ChatExportKind = 'chatgpt_export' | 'claude_export';
+export type ChatExportKind = 'chatgpt_export' | 'claude_export' | 'gemini_takeout';
 
-const MAPPERS: Record<ChatExportKind, (raw: unknown) => ChatGptImportedConversation> = {
+const MAPPERS: Record<'chatgpt_export' | 'claude_export', (raw: unknown) => ChatGptImportedConversation> = {
   chatgpt_export: mapChatGptConversation,
   claude_export: mapClaudeConversation,
 };
+
+/** Takeout's Gemini activity in JSON, under a localized folder ("My Activity/Gemini Apps", "Meine Aktivitäten/Gemini-Apps"). */
+const GEMINI_ACTIVITY_FILE = /(^|\/)[^/]*gemini[^/]*\/MyActivity\.json$/i;
 
 async function isZip(path: string): Promise<boolean> {
   const handle = await open(path, 'r');
@@ -124,26 +127,41 @@ async function isZip(path: string): Promise<boolean> {
 export async function* readChatExport(path: string, options: ReadChatGptExportOptions & { kind: ChatExportKind }): AsyncGenerator<ChatGptExportConversation> {
   const maxConversations = options.limits?.maxConversations ?? CHATGPT_EXPORT_LIMITS.maxConversations;
   const maxConversationBytes = options.limits?.maxConversationBytes ?? CHATGPT_EXPORT_LIMITS.maxConversationBytes;
-  const map = MAPPERS[options.kind];
   let count = 0;
-  async function* fromStream(stream: Readable): AsyncGenerator<ChatGptExportConversation> {
+  const emit = (conversation: ChatGptImportedConversation): ChatGptExportConversation => {
+    count += 1;
+    if (count > maxConversations) throw new ChatGptExportError('import_too_large', 'conversation count');
+    return { ...conversation, sourceHash: hashConversation(conversation) };
+  };
+  async function* elements(stream: Readable): AsyncGenerator<unknown> {
     try {
       for await (const element of splitJsonArray(stream, maxConversationBytes)) {
         if (options.signal?.aborted) return;
-        count += 1;
-        if (count > maxConversations) throw new ChatGptExportError('import_too_large', 'conversation count');
-        let raw: unknown;
         try {
-          raw = JSON.parse(element);
+          yield JSON.parse(element) as unknown;
         } catch (error: unknown) {
           throw new ChatGptExportError('import_invalid_archive', error instanceof SyntaxError ? 'conversation JSON' : 'conversation');
         }
-        const conversation = map(raw);
-        yield { ...conversation, sourceHash: hashConversation(conversation) };
       }
     } finally {
       stream.destroy();
     }
+  }
+  async function* fromStream(stream: Readable): AsyncGenerator<ChatGptExportConversation> {
+    if (options.kind === 'gemini_takeout') {
+      // One conversation per UTC day, finished when the day changes (bounded by one day's items).
+      const grouper = createGeminiDayGrouper();
+      for await (const item of elements(stream)) {
+        const day = grouper.push(item);
+        if (day) yield emit(day);
+      }
+      if (options.signal?.aborted) return;
+      const last = grouper.flush();
+      if (last) yield emit(last);
+      return;
+    }
+    const map = MAPPERS[options.kind];
+    for await (const raw of elements(stream)) yield emit(map(raw));
   }
 
   if (options.kind === 'claude_export' && !await isZip(path)) {
@@ -154,9 +172,10 @@ export async function* readChatExport(path: string, options: ReadChatGptExportOp
   }
   const archive = await openZipArchive(path, options.limits);
   try {
-    const files = archive.entries.filter((entry) => CONVERSATION_FILE.test(entry.name))
+    const pattern = options.kind === 'gemini_takeout' ? GEMINI_ACTIVITY_FILE : CONVERSATION_FILE;
+    const files = archive.entries.filter((entry) => pattern.test(entry.name))
       .sort((a, b) => a.name.localeCompare(b.name));
-    if (files.length === 0) throw new ChatGptExportError('import_invalid_archive', 'no conversations.json');
+    if (files.length === 0) throw new ChatGptExportError('import_invalid_archive', options.kind === 'gemini_takeout' ? 'no Gemini activity JSON' : 'no conversations.json');
     for (const file of files) {
       if (options.signal?.aborted) return;
       yield* fromStream(await archive.stream(file));

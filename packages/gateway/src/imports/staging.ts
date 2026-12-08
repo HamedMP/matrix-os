@@ -41,7 +41,8 @@ export interface StagedJob {
   kind: StagedExportKind;
 }
 
-export type StagedExportKind = 'chatgpt_export' | 'claude_export';
+export type StagedExportKind = 'chatgpt_export' | 'claude_export' | 'gemini_takeout';
+const STAGED_KINDS: ReadonlySet<string> = new Set(['chatgpt_export', 'claude_export', 'gemini_takeout']);
 
 interface JobMeta { sizeBytes: number; createdAt: string; kind?: StagedExportKind }
 
@@ -101,7 +102,7 @@ export function createImportStaging(options: ImportStagingOptions): ImportStagin
     return {
       jobId, sizeBytes: meta.sizeBytes, partBytes, partCount: Math.ceil(meta.sizeBytes / partBytes), received,
       assembled: names.includes('export.zip'), createdAt: meta.createdAt,
-      kind: meta.kind === 'claude_export' ? 'claude_export' : 'chatgpt_export',
+      kind: meta.kind && STAGED_KINDS.has(meta.kind) ? meta.kind : 'chatgpt_export',
     };
   }
 

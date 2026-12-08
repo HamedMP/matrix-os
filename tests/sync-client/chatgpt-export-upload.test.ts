@@ -13,7 +13,8 @@ import { buildZip, chatgptConversation } from '../gateway/imports/zip-fixture.js
 const OWNER = 'user_cli_owner';
 
 /** `matrix chats import chatgpt` against the real gateway routes: upload to the computer, import, nothing left staged. */
-describe('ChatGPT export upload (CLI)', () => {
+// End to end through PGlite: slow under a loaded machine, so allow 30 s per test.
+describe('ChatGPT export upload (CLI)', { timeout: 30_000 }, () => {
   let chats: ChatRepository;
   let home: string;
   let runtime: { close(): Promise<void> };

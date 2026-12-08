@@ -48,7 +48,7 @@ describe('ChatGPT export routes', () => {
     chatgptConversation(UUID_B, [['user', 'Hi'], ['assistant', 'Hello!']]),
   ]) }]);
 
-  async function upload(bytes: Buffer, source: 'chatgpt' | 'claude' = 'chatgpt'): Promise<string> {
+  async function upload(bytes: Buffer, source: 'chatgpt' | 'claude' | 'gemini' = 'chatgpt'): Promise<string> {
     const begun = await app.request(`/api/chats/imports/${source}`, { method: 'POST', body: JSON.stringify({ sizeBytes: bytes.length }), headers: { 'content-type': 'application/json' } });
     expect(begun.status).toBe(201);
     const { jobId, partCount } = await begun.json() as { jobId: string; partCount: number };
@@ -58,7 +58,7 @@ describe('ChatGPT export routes', () => {
     return jobId;
   }
 
-  async function finished(jobId: string, source: 'chatgpt' | 'claude' = 'chatgpt') {
+  async function finished(jobId: string, source: 'chatgpt' | 'claude' | 'gemini' = 'chatgpt') {
     let body: Record<string, unknown> = {};
     await vi.waitFor(async () => {
       body = await (await app.request(`/api/chats/imports/${source}/${jobId}`)).json() as Record<string, unknown>;
@@ -90,6 +90,19 @@ describe('ChatGPT export routes', () => {
     expect(list.items.map((item) => [item.chat.title, item.importSource?.harness])).toEqual([['Plan the launch', 'claude_ai']]);
     // A ChatGPT job id is not a Claude job: each source only sees its own staged jobs.
     expect((await app.request(`/api/chats/imports/chatgpt/${jobId}`)).status).toBe(404);
+  });
+
+  it('imports a Gemini Takeout as one Gemini-sourced Chat per day', async () => {
+    const takeout = buildZip([{ name: 'Takeout/My Activity/Gemini Apps/MyActivity.json', data: JSON.stringify([
+      { header: 'Gemini Apps', title: 'Prompted Plan a day in Lisbon', time: '2026-12-08T09:00:00.000Z', safeHtmlItem: [{ html: '<p>Morning: Alfama.</p>' }] },
+      { header: 'Gemini Apps', title: 'Prompted Hello', time: '2026-12-07T20:00:00.000Z', safeHtmlItem: [{ html: '<p>Hi!</p>' }] },
+    ]) }]);
+    const jobId = await upload(takeout, 'gemini');
+    expect(await finished(jobId, 'gemini')).toMatchObject({ imported: 2, failed: 0 });
+    const list = await chats.list({ type: 'personal', ownerId: OWNER }, { limit: 10 });
+    expect(list.items.map((item) => [item.chat.title, item.importSource?.harness]).sort()).toEqual([
+      ['Gemini · 2026-12-07', 'gemini'], ['Gemini · 2026-12-08', 'gemini'],
+    ]);
   });
 
   it('deduplicates a re-import of the same export', async () => {

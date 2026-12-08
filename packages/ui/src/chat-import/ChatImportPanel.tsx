@@ -64,8 +64,8 @@ function ReviewActions({ state, discovers, ready, failed, canImport }: {
     </div>;
 }
 
-/** Exports that import today (D2): ChatGPT and Claude; Gemini says "coming soon". */
-const UPLOADABLE_EXPORTS = ["chatgpt_export", "claude_export"] as const;
+/** Exports that import (D2, R-IMP-7): ChatGPT, Claude and Gemini Takeout. */
+const UPLOADABLE_EXPORTS = ["chatgpt_export", "claude_export", "gemini_takeout"] as const;
 
 /** 3g.7 source list plus the D2 export upload (ChatGPT, Claude) and its status. */
 function SourcesV2({ library, deviceLabel, chatgptUpload, onOpenChats, onImportLocal }: {
@@ -76,7 +76,7 @@ function SourcesV2({ library, deviceLabel, chatgptUpload, onOpenChats, onImportL
     const running = exportUpload.state.phase === "uploading" || exportUpload.state.phase === "importing";
     return <>
         <ImportSourcesList library={library} exportsEnabled={chatgptUpload ? UPLOADABLE_EXPORTS : false} deviceLabel={deviceLabel} onImportLocal={onImportLocal}
-            onUploadFile={chatgptUpload && !running ? (kind, file) => { if (kind !== "gemini_takeout") void exportUpload.start(file, kind); } : undefined}/>
+            onUploadFile={chatgptUpload && !running ? (kind, file) => { void exportUpload.start(file, kind); } : undefined}/>
         <ChatGptExportStatus state={exportUpload.state} onCancel={exportUpload.cancel} onOpenChats={onOpenChats}/>
     </>;
 }

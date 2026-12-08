@@ -7,6 +7,7 @@ export const chatsCommand = defineCommand({
   subCommands: { discover:localChatDiscoverCommand, import: defineCommand({
     meta: { name: "import", description: "Preview and import selected local transcript history with a private original archive" },
     subCommands: { codex: localChatImportCommand("codex"), claude: localChatImportCommand("claude"),
-      chatgpt: exportImportCommand("chatgpt_export"), "claude-export": exportImportCommand("claude_export") },
+      chatgpt: exportImportCommand("chatgpt_export"), "claude-export": exportImportCommand("claude_export"),
+      "gemini-export": exportImportCommand("gemini_takeout") },
   }) },
 });

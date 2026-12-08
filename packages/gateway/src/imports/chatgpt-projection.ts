@@ -19,7 +19,7 @@ export function chatgptSourceUuid(sourceId: string): string {
 }
 
 /** Harnesses whose conversations arrive as staged export archives (not local transcripts). */
-export type ExportHarness = 'chatgpt' | 'claude_ai';
+export type ExportHarness = 'chatgpt' | 'claude_ai' | 'gemini';
 
 export function projectChatGptConversation(conversation: ChatGptImportedConversation, harness: ExportHarness = 'chatgpt'): ImportProjection[] {
   const sessionId = chatgptSourceUuid(conversation.sourceId);

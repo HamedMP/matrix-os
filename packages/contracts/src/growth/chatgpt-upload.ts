@@ -8,9 +8,10 @@
 
 export const CHATGPT_IMPORT_PATH = "/api/chats/imports/chatgpt";
 export const CLAUDE_IMPORT_PATH = "/api/chats/imports/claude";
+export const GEMINI_IMPORT_PATH = "/api/chats/imports/gemini";
 
 /** The gateway route for each uploadable export kind. */
-export const EXPORT_IMPORT_PATHS = { chatgpt_export: CHATGPT_IMPORT_PATH, claude_export: CLAUDE_IMPORT_PATH } as const;
+export const EXPORT_IMPORT_PATHS = { chatgpt_export: CHATGPT_IMPORT_PATH, claude_export: CLAUDE_IMPORT_PATH, gemini_takeout: GEMINI_IMPORT_PATH } as const;
 export type UploadableExportKind = keyof typeof EXPORT_IMPORT_PATHS;
 
 export type ChatGptImportState = "done" | "failed" | "cancelled";
@@ -72,7 +73,7 @@ export async function runChatGptExportUpload(input: {
   };
   if (!Number.isSafeInteger(input.size) || input.size <= 0) throw new ChatGptUploadError("invalid_request");
   const route = input.path ?? CHATGPT_IMPORT_PATH;
-  if (route !== CHATGPT_IMPORT_PATH && route !== CLAUDE_IMPORT_PATH) throw new ChatGptUploadError("invalid_request");
+  if (!(Object.values(EXPORT_IMPORT_PATHS) as string[]).includes(route)) throw new ChatGptUploadError("invalid_request");
   const begun = await input.transport.json("POST", route, { sizeBytes: input.size });
   const jobId = String(begun.jobId);
   const partBytes = Number(begun.partBytes);
