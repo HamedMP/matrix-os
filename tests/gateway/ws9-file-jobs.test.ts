@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Hono } from "hono";
@@ -171,6 +171,15 @@ describe("WS-9 B3 batch rename", () => {
     await expect(batchRename(home, "shots", [{ from: "old", to: "new" }], racing)).rejects.toMatchObject({ code: "conflict" });
     expect(readFileSync(join(home, "shots", "new", "theirs.txt"), "utf8")).toBe("theirs");
     expect(readFileSync(join(home, "shots", "old", "keep.txt"), "utf8")).toBe("mine");
+  });
+
+  it("renames a symlink as a symlink, and still never onto a taken name", async () => {
+    symlinkSync("a.png", join(home, "shots", "link.png"));
+    await batchRename(home, "shots", [{ from: "link.png", to: "alias.png" }]);
+    expect(lstatSync(join(home, "shots", "alias.png")).isSymbolicLink()).toBe(true);
+    expect(readFileSync(join(home, "shots", "alias.png"), "utf8")).toBe("a.png");
+    await expect(moveWithoutReplacing(join(home, "shots", "alias.png"), join(home, "shots", "b.png"))).rejects.toMatchObject({ code: "conflict" });
+    expect(readFileSync(join(home, "shots", "b.png"), "utf8")).toBe("b.png");
   });
 
   it("recovery keeps a file created at a source path and restores the original beside it", async () => {
