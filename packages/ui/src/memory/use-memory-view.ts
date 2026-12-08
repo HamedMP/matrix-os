@@ -79,8 +79,13 @@ export function useMemoryView(client: MemoryClient) {
   /** Re-reads the current tab after a write so counts and filtered rows match the saved state, without a skeleton. */
   const refreshQuietly = useCallback(() => {
     const current = generation.current;
-    client.list({ tab, ...(query.trim() ? { q: query.trim() } : {}), limit: 100 })
-      .then((next) => { if (generation.current === current) setPage(next); })
+    // Counts and filters only: loaded pages (and any row being edited) stay as they are.
+    client.list({ tab, ...(query.trim() ? { q: query.trim() } : {}), limit: 1 })
+      .then((next) => {
+        if (generation.current !== current) return;
+        setPage((value) => value ? { ...value, counts: next.counts, suggestedCount: next.suggestedCount, paused: next.paused,
+          items: tab === "pinned" ? value.items.filter((row) => row.pinned) : value.items } : next);
+      })
       .catch((cause: unknown) => { console.warn("[memory] Refresh failed:", cause instanceof Error ? cause.name : "UnknownError"); });
   }, [client, tab, query]);
 
@@ -169,19 +174,21 @@ export function useMemoryView(client: MemoryClient) {
   const forget = useCallback(async (item: MemoryItem, suppress: boolean) => {
     setActionError(null);
     const ids = forgetIds.current;
-    const clientRequestId = ids.get(item.id) ?? newRequestId();
-    ids.set(item.id, clientRequestId);
+    // The request id belongs to one choice: retrying with "don't learn it again" is a different request.
+    const key = `${item.id}:${suppress ? "suppress" : "plain"}`;
+    const clientRequestId = ids.get(key) ?? newRequestId();
+    ids.set(key, clientRequestId);
     if (ids.size > MAX_PENDING_FORGET_IDS) ids.delete(ids.keys().next().value!);
     try {
       const result = await client.forget(item.id, { baseRevision: item.revision, suppress, clientRequestId });
-      ids.delete(item.id);
+      ids.delete(key);
       setPage((current) => current ? { ...current, items: current.items.filter((row) => row.id !== item.id) } : current);
       setPendingForget({ item, revision: result.revision, expiresAt: Date.now() + MEMORY_UNDO_MS });
       refreshQuietly();
     } catch (cause: unknown) {
       console.warn("[memory] Forget failed:", cause instanceof Error ? cause.name : "UnknownError");
       const status = ws5HttpStatus(cause);
-      if (status !== undefined && status < 500) { ids.delete(item.id); refreshQuietly(); }
+      if (status !== undefined && status < 500) { ids.delete(key); refreshQuietly(); }
       setActionError(MEMORY_COPY.forgetFailed);
     }
   }, [client, refreshQuietly]);
