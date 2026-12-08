@@ -29,6 +29,16 @@ function openTemplates(client: RabbitsClient) {
   fireEvent.click(screen.getByRole("button", { name: "Templates", exact: true }));
 }
 
+describe("template gallery looks like live Figma 34.1", () => {
+  it("titles the view New rabbit and draws each template's own line icon", async () => {
+    const client = fakeClient();
+    openTemplates(client);
+    expect(await screen.findByRole("heading", { name: "New rabbit" })).toBeTruthy();
+    const card = await screen.findByRole("button", { name: "PR Reviewer: Reviews every PR, posts findings" });
+    expect(card.querySelector('[data-template-icon="git-pull-request"]')).toBeTruthy();
+  });
+});
+
 describe("New rabbit from a template (34.1 → R.3)", () => {
   it("opens the template gallery, then Hatch prefilled by the server", async () => {
     const client = fakeClient();

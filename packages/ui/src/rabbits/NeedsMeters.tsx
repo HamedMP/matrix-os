@@ -12,7 +12,9 @@ function valueText(kind: RabbitNeedKind, meter: RabbitNeedMeter): string {
 
 function Track({ meter }: { meter: RabbitNeedMeter }) {
   const style = { width: `${meter.value ?? 0}%`, ...(meter.blocking ? { "--rabbit-tone": mascotBadge.needs_you } : {}) } as CSSProperties;
-  return <span className="matrix-rabbit-needs-track" aria-hidden="true"><span className="matrix-rabbit-needs-fill" data-blocking={meter.blocking || undefined} style={style} /></span>;
+  // R.2 draws a running-low meter (under 30%) in the warning tone even before it blocks.
+  const low = !meter.blocking && meter.value !== null && meter.value < 30;
+  return <span className="matrix-rabbit-needs-track" aria-hidden="true"><span className="matrix-rabbit-needs-fill" data-blocking={meter.blocking || undefined} data-low={low || undefined} style={style} /></span>;
 }
 
 /** The card's single Needs bar (FR-2): the lowest meter, blocking first, read as text. */

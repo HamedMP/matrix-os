@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
+import { Plus, Zap } from "lucide-react";
 import {
   DEFAULT_RABBIT_SLIDERS, RABBIT_ACCESSORIES, RABBIT_BUDGET_STEP_MICRO_USD, RABBIT_DEFAULT_BUDGET_MICRO_USD, RABBIT_EARS, RABBIT_EYES,
   RABBIT_FUR_COLOURS, RABBIT_SLIDERS, RabbitAspirationSchema, RabbitTraitChipSchema, sliderBandPhrase,
@@ -14,9 +15,11 @@ import type { RabbitWorkEditor } from "../use-rabbit-work-fields.js";
 export interface StepProps { payload: HatchDraftPayload; update: (fields: HatchDraftPayload) => void }
 const label = (value: string) => value.replace(/_/g, " ").replace(/^./, (first) => first.toUpperCase());
 
-function ChipList({ items, onRemove, onAdd, max, placeholder, validate }: {
+function ChipList({ items, onRemove, onAdd, max, placeholder, validate, icon }: {
   items: readonly string[]; onRemove: (item: string) => void; onAdd: (item: string) => void; max: number; placeholder: string;
   validate: (value: string) => boolean;
+  /** Drawn before each chip (R.3 aspirations carry a bolt). */
+  icon?: ReactNode;
 }) {
   const [draft, setDraft] = useState("");
   const submit = (event: FormEvent) => {
@@ -28,8 +31,9 @@ function ChipList({ items, onRemove, onAdd, max, placeholder, validate }: {
   };
   return (
     <ul className="matrix-rabbit-chips">
-      {items.map((item) => <li key={item}><span>{item}</span><button type="button" aria-label={`Remove ${item}`} onClick={() => onRemove(item)}>×</button></li>)}
-      {items.length < max ? <li><form onSubmit={submit}><input aria-label={placeholder} placeholder={placeholder} value={draft} onChange={(event) => setDraft(event.target.value)} /></form></li> : null}
+      {items.map((item) => <li key={item}>{icon}<span>{item}</span><button type="button" aria-label={`Remove ${item}`} onClick={() => onRemove(item)}>×</button></li>)}
+      {items.length < max ? <li className="matrix-rabbit-chip-add"><form onSubmit={submit}><Plus aria-hidden="true" size={13} />
+        <input aria-label={placeholder} placeholder={placeholder} value={draft} onChange={(event) => setDraft(event.target.value)} /></form></li> : null}
     </ul>
   );
 }
@@ -53,7 +57,8 @@ export function PurposeStep({ payload, update }: StepProps) {
       </label>
       <div className="matrix-hatch-field">
         <span>Aspirations</span>
-        <ChipList items={aspirations} max={8} placeholder="Add an aspiration" validate={(value) => RabbitAspirationSchema.safeParse(value).success}
+        <ChipList items={aspirations} max={8} placeholder="Add an aspiration" icon={<Zap aria-hidden="true" size={13} />}
+          validate={(value) => RabbitAspirationSchema.safeParse(value).success}
           onAdd={(value) => update({ aspirations: [...aspirations, value] })} onRemove={(value) => update({ aspirations: aspirations.filter((item) => item !== value) })} />
       </div>
       <div className="matrix-hatch-field">

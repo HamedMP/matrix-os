@@ -45,6 +45,21 @@ describe("RabbitProfileView (R.2)", () => {
     expect(await screen.findByText(/^Hatched ·/)).toBeTruthy();
   });
 
+  it("shows the header and inventory the way live Figma R.2 does", async () => {
+    const working = profile(4, { status: { state: "working", asOf: at }, workIdentity: { email: "pixel@example.com", slack: "@pixel" } });
+    const view = client(async () => ({ ok: true, profile: working }));
+    Object.assign(view, { profile: vi.fn(async () => working) });
+    render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    await screen.findByRole("heading", { name: /Pixel/ });
+    // A plain plush head: status reads from the chip, not a marker on the avatar.
+    expect(document.querySelector(".matrix-rabbit-profile-head .matrix-rabbit-avatar-dot")).toBeNull();
+    expect(screen.getByText("Working on This Mac")).toBeTruthy();
+    // Inventory: where it runs and the work identities it acts with, as tiles. Spend lives on the card, not here.
+    const inventory = screen.getByRole("list", { name: "Inventory" });
+    expect(within(inventory).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["This Mac", "pixel@", "@pixel"]);
+    expect(inventory.textContent).not.toContain("Today");
+  });
+
   it("applies a slider edit at once and saves it once after the debounce", async () => {
     const view = client(async (patch) => ({ ok: true, profile: profile(4, { sliders: patch.sliders! }) }));
     render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
