@@ -393,17 +393,21 @@ export function deriveStripeEntitlement(
     };
   }
 
-  const defaultServerType = resolveServerType(
+  const catalogServerType = resolveServerType(
     options.runtimeCatalog,
     selectedPlan.defaultCatalogSku,
     'region_fsn1',
   );
-  // The runtime catalog's shapes, then the other catalog's, so a machine built on
-  // either keeps recovering while Studio v2 rolls out (spec 2792 LC-3).
+  // Entitlements supply Hetzner shapes. The metal catalog entry selects a
+  // substrate at checkout and must not replace an existing plan's Hetzner shape.
+  const defaultServerType = catalogServerType?.trim().toLowerCase() === 'metal'
+    ? resolveServerType(DEFAULT_RUNTIME_CATALOG, selectedPlan.defaultCatalogSku, 'region_fsn1')
+    : catalogServerType;
+  // Keep the Hetzner shapes from both catalogs available for recovery (spec 2792 LC-3).
   const allowedServerTypes = Array.from(new Set([
     ...selectedPlan.allowedCatalogSkus.flatMap((sku) => resolveServerTypes(options.runtimeCatalog, sku)),
     ...selectedPlan.allowedCatalogSkus.flatMap((sku) => matrixServerTypesForPlan(`matrix_${sku}` as MatrixBillingPlanSlug)),
-  ]));
+  ].filter((serverType) => serverType.trim().toLowerCase() !== 'metal')));
   const gracePeriodEndsAt = getGracePeriodEnd(
     subscription.status,
     subscription.currentPeriodEnd,
