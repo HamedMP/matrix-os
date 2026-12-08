@@ -1,4 +1,5 @@
-import { terminalFontStack, type XtermThemeOptions } from "@matrix-os/terminal-themes";
+import { DEFAULT_TERMINAL_APPEARANCE } from "@matrix-os/contracts/terminal-appearance";
+import { resolveTerminalTheme, terminalFontStack, xtermTheme, type XtermThemeOptions } from "@matrix-os/terminal-themes";
 import { buildTerminalFontStack } from "../../lib/terminal/terminal-fonts";
 import { getTerminalThemePreset } from "../../lib/terminal/terminal-themes";
 import type { DesktopAccountTerminalLook } from "../../stores/terminal-appearance";
@@ -43,9 +44,14 @@ export function getTerminalAppearanceTokens(
   return TERMINAL_APPEARANCE_TOKENS[mode];
 }
 
-export function getDesktopTerminalXtermTheme(themeId: TerminalThemeId, account?: XtermThemeOptions | null): XtermThemeOptions | ReturnType<typeof getTerminalThemePreset> {
-  // The account look (studio_v2_terminals) wins over the local picker (spec 2772 B1).
-  return account ?? getTerminalThemePreset(themeId);
+export function getDesktopTerminalXtermTheme(
+  themeId: TerminalThemeId,
+  account?: XtermThemeOptions | null,
+  appMode?: TerminalAppearanceMode,
+): XtermThemeOptions | ReturnType<typeof getTerminalThemePreset> {
+  if (account) return account;
+  if (appMode) return xtermTheme(resolveTerminalTheme({ appearance: DEFAULT_TERMINAL_APPEARANCE, mode: appMode }));
+  return getTerminalThemePreset(themeId);
 }
 
 /** The Electron terminal's own values for everything the account look can set (spec 2772 T5). */
