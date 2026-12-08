@@ -259,3 +259,19 @@ export type Handover = z.infer<typeof HandoverSchema>;
 export type HandoverInput = z.infer<typeof HandoverInputSchema>;
 export type HandoverPreview = z.infer<typeof HandoverPreviewSchema>;
 export type HandoverStepName = z.infer<typeof HandoverStepNameSchema>;
+
+// ---------------------------------------------------------------------------
+// D7: org billing account (spec 2789 R-46; WS-15-reviewed design requests/ws11-to-ws15-org-billing-design.md).
+
+export const OrganizationBillingStateSchema = z.enum(["none", "setup_pending", "active", "past_due", "closing"]);
+
+export const OrganizationBillingAccountSchema = z.object({
+  organizationId: CollaborationOrganizationIdSchema,
+  state: OrganizationBillingStateSchema,
+  card: z.object({ brand: z.string().min(1).max(32), last4: z.string().regex(/^\d{4}$/) }).strict().optional(),
+}).strict();
+
+export const OrganizationBillingSetupResultSchema = z.object({ url: z.url().max(2048) }).strict();
+
+export type OrganizationBillingAccount = z.infer<typeof OrganizationBillingAccountSchema>;
+export type OrganizationBillingState = z.infer<typeof OrganizationBillingStateSchema>;

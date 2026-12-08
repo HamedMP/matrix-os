@@ -149,6 +149,11 @@ export interface BillingTelemetryOptions {
 export function createBillingRoutes(options: {
   db: PlatformDB;
   stripe: StripeBillingClient;
+  /** WS-11 org billing (D7): org events are routed here by an explicit discriminator, never to per-user branches. */
+  orgBillingWebhook?: {
+    match(event: StripeWebhookEvent): Promise<import('./org-billing/webhook.js').OrgBillingEvent | null>;
+    handle(event: import('./org-billing/webhook.js').OrgBillingEvent): Promise<void>;
+  } | null;
   env?: NodeJS.ProcessEnv;
   resolveClerkUserId: (c: Context) => Promise<string | null>;
   now?: () => Date;

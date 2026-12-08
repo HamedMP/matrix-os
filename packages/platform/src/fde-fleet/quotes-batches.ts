@@ -41,7 +41,17 @@ function digestOf(value: unknown): string {
 
 export class FleetQuotesAndBatches {
   private readonly now: () => Date;
-  constructor(private readonly deps: { db: Kysely<FdeFleetDatabase>; templates: FleetTemplates; provisioner?: FleetProvisioner; now?: () => Date }) {
+  constructor(private readonly deps: {
+    db: Kysely<FdeFleetDatabase>;
+    templates: FleetTemplates;
+    provisioner?: FleetProvisioner;
+    /**
+     * WS-15 review R4: where money is committed, the paying org's billing account must be active now,
+     * whatever the quote or an earlier payer check said. Throws fixed copy ("Add a card for <org> first").
+     */
+    requirePayerReady?(organizationId: string): Promise<void>;
+    now?: () => Date;
+  }) {
     this.now = deps.now ?? (() => new Date());
   }
 
@@ -85,6 +95,7 @@ export class FleetQuotesAndBatches {
     };
     const template = await this.deps.templates.get(priced.templateId);
     if (!template || template.revision !== priced.templateRevision) throw new TeamOrgError("conflict", "Price changed · Review");
+    if (this.deps.requirePayerReady) await this.deps.requirePayerReady(input.organizationId);
     await this.deps.db.transaction().execute(async (trx) => {
       await sql`SELECT pg_advisory_xact_lock(hashtext(${`fleet-batches:${input.organizationId}`}))`.execute(trx);
       const active = await trx.selectFrom("fleet_batches").select((eb) => eb.fn.countAll<string>().as("count"))

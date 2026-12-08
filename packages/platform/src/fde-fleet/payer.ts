@@ -182,6 +182,8 @@ export class OrganizationPayers {
         .set(input.onFailure === "release" ? { pending_state: "waiting", applying_since: null, revision: sql`revision + 1` } : { ...CLEARED_PENDING, revision: sql`revision + 1` })
         .where("organization_id", "=", input.organizationId).where("revision", "=", revision).where("pending_state", "=", "applying")
         .execute();
+      // A billing refusal with fixed copy ("Add a card for <org> first") reaches the user as is.
+      if (error instanceof TeamOrgError && error.code === "conflict") throw error;
       throw new TeamOrgError("unavailable", "Billing is unavailable. Try again.");
     }
     await this.deps.db.transaction().execute(async (trx) => {
