@@ -4,7 +4,9 @@ import type { StudioV2ModuleContext, StudioV2ModuleHandle } from "../server/stud
 import { BRAIN_ONBOARDING_BUILT_IN_AI_ID, createKernelBrainAnswer } from "../brain/ask/kernel-answer.js";
 import type { Kysely } from "kysely";
 import type { BrainDatabase } from "../brain/database.js";
-import { BRAIN_CAPTURE_PORT, BRAIN_SEARCH_PORT, FEATURE_GATE_PORT, FREE_ONBOARDING_ALLOWANCE, FREE_ONBOARDING_ALLOWANCE_PORT, type BrainPorts } from "../brain/ports.js";
+import { BRAIN_CAPTURE_PORT, BRAIN_FILE_MOVES_PORT, BRAIN_SEARCH_PORT, FEATURE_GATE_PORT, FREE_ONBOARDING_ALLOWANCE, FREE_ONBOARDING_ALLOWANCE_PORT, type BrainPorts } from "../brain/ports.js";
+import { createBrainFileMoves, type BrainFileMovesPort } from "../brain/file-moves.js";
+import { BrainError } from "../brain/errors.js";
 import { BrainSourcesService } from "../brain/sources/service.js";
 import type { BrainGoogleAskPolicy } from "../brain/ask/google-policy.js";
 import type { BrainGoogleSourcesPort } from "../brain/sources/google.js";
@@ -61,6 +63,7 @@ export interface StartBrainOptions {
 }
 
 export interface BrainHandle {
+  fileMovesPort: BrainFileMovesPort | null;
   /** BrainCapturePort for WS-13 (Telegram/WhatsApp) and Chat; null while Brain is unavailable. */
   capturePort: BrainCapturePort | null;
   /** BrainSearchPort for WS-5 Chat and kernel memory_search; null while the index is unavailable. */
@@ -81,6 +84,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
   const flags = options.flags ?? createBrainFeatureGate(env);
   const computerName = () => env.MATRIX_COMPUTER_NAME ?? env.MATRIX_HANDLE ?? hostname();
   let runtime: BrainRuntime | null = null;
+  let fileMovesPort: BrainFileMovesPort | null = null;
   let watcher: VaultWatcher | null = null;
   let sweepTimer: NodeJS.Timeout | null = null;
   let gateTimer: NodeJS.Timeout | null = null;
@@ -100,15 +104,14 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
     const events = new BrainEventBus({ db });
     startedEvents = events;
     const ownerId = options.ownerIds[0];
+    if (ownerId) fileMovesPort = createBrainFileMoves(db, ownerId);
     const vault = new VaultService({
       homePath: options.homePath,
-      trackMove: ownerId ? (from, to) => db.transaction().execute(async (trx) => {
-        await captures.trackMove(ownerId, from, to, trx);
-        await trx.updateTable("brain_source_artifacts").set({ ref: to })
-          .where("kind", "=", "note").where("ref", "=", from)
-          .where("source_id", "in", trx.selectFrom("brain_sources").select("id")
-            .where("scope_kind", "=", "personal").where("scope_id", "=", ownerId)).execute();
-      }) : undefined,
+      trackMove: ownerId ? async (from, to) => {
+        const move = await fileMovesPort?.prepare(ownerId, [{ from: `brain/${from}`, to: `brain/${to}` }]);
+        if (move?.kind === "blocked") throw new BrainError("conflict");
+        if (move?.kind === "tracked") await move.commit();
+      } : undefined,
       onChange: (change) => {
         if (!ownerId) return;
         void events.append(ownerId, { type: "brain.note.changed", payload: change }).catch((error: unknown) => {
@@ -323,6 +326,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
   }));
   return {
     runtime: started,
+    fileMovesPort,
     capturePort: started?.capture.captures ?? null,
     searchPort: started?.index ? createBrainSearchPort(started.index.search) : null,
     idle: async () => { await started?.sources?.idle(); await watcher?.idle(); await background; },
@@ -366,6 +370,7 @@ export async function startBrainStudio(ctx: StudioV2ModuleContext): Promise<Stud
       return brain.runtime.sources.purgeDelivery(command, signal);
     });
     if (brain.capturePort) ctx.ports.provide(BRAIN_CAPTURE_PORT, brain.capturePort);
+    if (brain.fileMovesPort) ctx.ports.provide(BRAIN_FILE_MOVES_PORT, brain.fileMovesPort);
     if (brain.searchPort) ctx.ports.provide(BRAIN_SEARCH_PORT, brain.searchPort);
     ctx.app.route("/", app);
   } catch (error: unknown) {
