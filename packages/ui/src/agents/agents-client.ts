@@ -4,11 +4,12 @@
  * `client.computer(slot).agents` once `packages/client` lands. Every response is
  * parsed with the contract schemas, so a drifting gateway fails closed here.
  */
+import { randomRequestId } from "./request-id.js";
 import {
-  AgentNodeSchema, ArchivedSessionsResponseSchema, SpawnResponseSchema, RaceResponseSchema, RacesListResponseSchema, NodesListResponseSchema, NotesResponseSchema, SpaceNoteSchema, AgentApprovalSchema, AgentsErrorCodeSchema, DecideApprovalResponseSchema, InboxActResponseSchema, InboxCountsSchema, InboxListResponseSchema,
+  AgentNodeSchema, ArchivedSessionsResponseSchema, RaceBenchmarkSchema, WaitGraphSchema, SpawnResponseSchema, RaceResponseSchema, RacesListResponseSchema, NodesListResponseSchema, NotesResponseSchema, SpaceNoteSchema, AgentApprovalSchema, AgentsErrorCodeSchema, DecideApprovalResponseSchema, InboxActResponseSchema, InboxCountsSchema, InboxListResponseSchema,
   parseAgentsServerFrame,
   type ActivityInboxItem, type AgentsErrorCode, type AgentsServerFrame, type InboxActRequest, type InboxCounts,
-  type InboxFilter, type InboxListResponse, type AgentApproval, type SpawnRequest, type SpawnResponse, type AgentNode, type SpaceNote, type CreateRaceRequest, type Race, type DecideApprovalRequest, type DecideApprovalResponse,
+  type InboxFilter, type InboxListResponse, type AgentApproval, type SpawnRequest, type SpawnResponse, type AgentNode, type SpaceNote, type CreateRaceRequest, type Race, type RaceBenchmark, type WaitGraph, type DecideApprovalRequest, type DecideApprovalResponse,
 } from "@matrix-os/contracts/agents-orchestration";
 
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -44,6 +45,10 @@ export interface AgentsClient {
     markRead(input: { itemIds?: string[]; upToSeq?: number; device: string }): Promise<{ itemIds: string[] }>;
   };
   spawn(request: SpawnRequest): Promise<SpawnResponse>;
+  waitGraph: {
+    get(): Promise<WaitGraph>;
+    release(edgeId: string): Promise<void>;
+  };
   sessions: {
     rename(nodeId: string, name: string, baseRevision: number): Promise<AgentNode>;
     pin(nodeId: string, pinned: boolean, baseRevision: number): Promise<AgentNode>;
@@ -58,6 +63,10 @@ export interface AgentsClient {
     list(): Promise<Race[]>;
     get(raceId: string): Promise<Race>;
     cancel(raceId: string, baseRevision: number): Promise<Race>;
+    pick(raceId: string, input: { entryId: string; baseRevision: number; confirmNoTests: boolean }): Promise<Race>;
+    unpick(raceId: string, baseRevision: number): Promise<Race>;
+    saveBenchmark(raceId: string): Promise<RaceBenchmark>;
+    rerunBenchmark(benchmarkId: string): Promise<Race>;
   };
   nodes: {
     list(): Promise<AgentNode[]>;
@@ -152,6 +161,14 @@ export function createAgentsClient(transport: AgentsTransport): AgentsClient {
           (value) => SpaceNoteSchema.parse((value as { note?: unknown }).note));
       },
     },
+    waitGraph: {
+      get() {
+        return request("/api/agents/wait-graph", { method: "GET" }, (value) => WaitGraphSchema.parse(value));
+      },
+      async release(edgeId) {
+        await request(`/api/agents/wait-graph/edges/${encodeURIComponent(edgeId)}`, { method: "DELETE" }, () => undefined);
+      },
+    },
     sessions: {
       rename: (nodeId, name, baseRevision) => sessionWrite(nodeId, "rename", { name, baseRevision }),
       pin: (nodeId, pinned, baseRevision) => sessionWrite(nodeId, "pin", { pinned, baseRevision }),
@@ -177,6 +194,20 @@ export function createAgentsClient(transport: AgentsTransport): AgentsClient {
       },
       async get(raceId) {
         return (await request(`/api/agents/races/${encodeURIComponent(raceId)}`, { method: "GET" }, (value) => RaceResponseSchema.parse(value))).race;
+      },
+      async pick(raceId, body) {
+        return (await request(`/api/agents/races/${encodeURIComponent(raceId)}/pick`, { method: "POST", body: JSON.stringify(body) }, (value) => RaceResponseSchema.parse(value))).race;
+      },
+      async unpick(raceId, baseRevision) {
+        return (await request(`/api/agents/races/${encodeURIComponent(raceId)}/unpick`, { method: "POST", body: JSON.stringify({ baseRevision }) }, (value) => RaceResponseSchema.parse(value))).race;
+      },
+      saveBenchmark(raceId) {
+        return request(`/api/agents/races/${encodeURIComponent(raceId)}/benchmark`, { method: "POST", body: "{}" },
+          (value) => RaceBenchmarkSchema.parse((value as { benchmark?: unknown }).benchmark));
+      },
+      async rerunBenchmark(benchmarkId) {
+        return (await request(`/api/agents/benchmarks/${encodeURIComponent(benchmarkId)}/rerun`, { method: "POST", body: JSON.stringify({ clientRequestId: randomRequestId() }) },
+          (value) => RaceResponseSchema.parse(value))).race;
       },
       async cancel(raceId, baseRevision) {
         return (await request(`/api/agents/races/${encodeURIComponent(raceId)}/cancel`, { method: "POST", body: JSON.stringify({ baseRevision }) }, (value) => RaceResponseSchema.parse(value))).race;

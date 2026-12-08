@@ -87,5 +87,46 @@ describe("race launcher and tab (real client, routes, services)", () => {
     render(<RacesTab client={client} version={1} onOpenEntry={vi.fn()} onNewRace={vi.fn()} />);
     await waitFor(() => expect(screen.getAllByTestId("race-pane")).toHaveLength(2));
     expect(screen.getAllByTestId("comparison-bar")[0]).toHaveTextContent("+10 −3");
+    // Pick winner: no tests ran, so keeping it needs an explicit confirmation (vacuous-truth rule).
+    fireEvent.click(screen.getByRole("button", { name: "Pick winner" }));
+    fireEvent.click(screen.getAllByRole("radio")[0]!);
+    expect(screen.getByTestId("pick-confirm")).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByTestId("pick-confirm"));
+    expect(await screen.findByText(/Kept one branch/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("✓ Kept")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(screen.queryByText("✓ Kept")).not.toBeInTheDocument());
+  });
+});
+
+describe("deadlock card (80.8)", () => {
+  afterEach(cleanup);
+  it("finds the cycle among wait edges and breaks it by unblocking one wait", async () => {
+    const { findWaitCycle } = await import("../../../packages/ui/src/agents/deadlock-model");
+    const { DeadlockCard } = await import("../../../packages/ui/src/agents/DeadlockCard");
+    const party = (name: string) => ({ kind: "node" as const, id: `main:w1:${name}:1`, name });
+    const edges = [
+      { id: "00000000-0000-4000-8000-000000000101", waiter: party("api-tests"), target: party("e2e"), reason: "wait" as const, leaseExpiresAt: "2026-12-08T05:00:00.000Z" },
+      { id: "00000000-0000-4000-8000-000000000102", waiter: party("e2e"), target: party("site-redesign"), reason: "wait" as const, leaseExpiresAt: "2026-12-08T05:00:00.000Z" },
+      { id: "00000000-0000-4000-8000-000000000103", waiter: party("site-redesign"), target: party("api-tests"), reason: "wait" as const, leaseExpiresAt: "2026-12-08T05:00:00.000Z" },
+      { id: "00000000-0000-4000-8000-000000000104", waiter: party("lint"), target: party("e2e"), reason: "wait" as const, leaseExpiresAt: "2026-12-08T05:00:00.000Z" },
+    ];
+    expect(findWaitCycle(edges)?.map((edge) => edge.waiter.name)).toEqual(["api-tests", "e2e", "site-redesign"]);
+    expect(findWaitCycle(edges.slice(0, 2))).toBeNull();
+    let live = [...edges];
+    const released: string[] = [];
+    const client = {
+      waitGraph: {
+        get: async () => ({ edges: live }),
+        release: async (id: string) => { released.push(id); live = live.filter((edge) => edge.id !== id); },
+      },
+      sessions: { stop: vi.fn() },
+    } as unknown as Parameters<typeof DeadlockCard>[0]["client"];
+    render(<DeadlockCard client={client} />);
+    expect(await screen.findByText("Deadlock: 3 agents are waiting on each other")).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "Unblock" })[0]!);
+    expect(await screen.findByTestId("deadlock-cleared")).toBeInTheDocument();
+    expect(released).toEqual(["00000000-0000-4000-8000-000000000101"]);
   });
 });

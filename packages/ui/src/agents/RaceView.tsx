@@ -23,16 +23,27 @@ function bestCells(entries: readonly RaceEntry[]): Map<string, Set<string>> {
  * 5.3b Race: up to four panes side by side (fewer reflow), each with its racer's
  * state and comparison bar. Opening a pane jumps to the racer's terminal.
  */
-export function RaceView({ race, onOpenEntry, onCancel }: { race: Race; onOpenEntry(entry: RaceEntry): void; onCancel?(): void }) {
+export function RaceView({ race, onOpenEntry, onCancel, onPick, onBenchmark }: {
+  race: Race;
+  onOpenEntry(entry: RaceEntry): void;
+  onCancel?(): void;
+  onPick?(): void;
+  onBenchmark?(): void;
+}) {
   const best = useMemo(() => bestCells(race.entries), [race.entries]);
   return <section aria-label="Race" className="flex flex-col gap-3" data-testid="race-view">
     <header className="flex items-baseline gap-2 text-xs">
       <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{race.task}</h2>
       <span style={muted}>{race.projectId} · from {race.baseRef}{race.baseCommit ? ` (${race.baseCommit.slice(0, 7)})` : ""} · {race.state}</span>
+      {race.state !== "picked" && race.state !== "cancelled" && onPick ? <button type="button" className="rounded-md border px-2 py-0.5" style={border} onClick={onPick}
+        disabled={!race.entries.some((entry) => entry.state === "done" || entry.state === "running")}>Pick winner</button> : null}
+      {onBenchmark ? <button type="button" className="rounded-md border px-2 py-0.5" style={border} onClick={onBenchmark}>Save as benchmark</button> : null}
       {race.state === "running" && onCancel ? <button type="button" className="rounded-md border px-2 py-0.5" style={border} onClick={onCancel}>Cancel race</button> : null}
     </header>
     <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${race.entries.length}, minmax(0, 1fr))` }}>
-      {race.entries.map((entry) => <article key={entry.id} data-testid="race-pane" className="flex flex-col gap-2 rounded-lg border p-2 text-xs" style={border}>
+      {race.entries.map((entry) => <article key={entry.id} data-testid="race-pane" className="flex flex-col gap-2 rounded-lg border p-2 text-xs"
+        style={{ ...border, ...(race.winnerEntryId === entry.id ? { borderColor: "#16A34A" } : {}) }}>
+        {race.winnerEntryId === entry.id ? <p className="font-medium" style={{ color: "#15803D" }}>✓ Kept</p> : null}
         <div className="flex items-center gap-2">
           <span className="font-medium">{HARNESS_LABEL[entry.harness] ?? entry.harness}{entry.model ? ` · ${entry.model}` : ""}</span>
           <span className="ml-auto" style={muted}>{ENTRY_STATE[entry.state]}</span>

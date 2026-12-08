@@ -18,16 +18,22 @@ import { createAgentsSessionRoutes } from "../agents/routes/sessions.js";
 import type { RaceWorktrees } from "../agents/race/service.js";
 import { createWorktreeManager } from "../worktree-manager.js";
 import type { SpawnRunner, TabRef } from "../agents/spawn-service.js";
-import type { StudioV2ModuleContext, StudioV2ModuleHandle } from "./studio-v2-startup.js";
+import { defineStudioV2Port, type StudioV2ModuleContext, type StudioV2ModuleHandle } from "./studio-v2-startup.js";
+
+/** WS-2 provides featureGate on this port (D25); same id and shape as its token. */
+const FEATURE_GATE_PORT = defineStudioV2Port<{ isEnabled(flag: string): Promise<boolean> }>("public-api.featureGate");
 import { AGENT_APPROVALS_PORT, createAgentApprovalsPort } from "../agents/approvals/push-port.js";
 import { createWaitObserver } from "../agents/wait-observer.js";
+import { AgentsError } from "../agents/errors.js";
 import { isInteractiveOwnerPrincipal, hasVerifiedRuntimeBearer } from "../request-principal.js";
 import { isDirectLoopbackCaller } from "../terminal-agent/local-token.js";
 import { registerAgentsStreamWebSocket } from "../agents/routes/stream-ws.js";
 
 export interface AgentOrchestrationMount {
-  /** Resolves to the services, or null when the flag is off or startup failed. */
+  /** Starts (once) and resolves to the services, or null when killed, misconfigured or startup failed. */
   services(): Promise<AgentOrchestrationServices | null>;
+  /** The services if something already started them, else null (never starts them). */
+  started(): Promise<AgentOrchestrationServices | null> | null;
   /** With `deferRoutes`, mounts the routes (call after every fallible step). */
   mountRoutes(): void;
   close(): Promise<void>;
@@ -60,6 +66,11 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
   env?: Record<string, string | undefined>;
   /** Composer contract (D18): do fallible steps first and mount routes last, since Hono cannot unmount. */
   deferRoutes?: boolean;
+  /**
+   * D25: WS-2 featureGate through the composer port, read at request time. When it is
+   * present, services start unless the host kill switch is off, and each request asks it.
+   */
+  featureGate?: () => { isEnabled(flag: string): Promise<boolean> } | null;
 }): AgentOrchestrationMount {
   const env = options.env ?? process.env;
   const { terminalAgents } = options;
@@ -83,9 +94,27 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
   } : undefined;
   const interrupt = terminalAgents ? async (ref: TabRef) => { await terminalAgents.verbs.interrupt(ref); } : undefined;
   const flags = readAgentsFlags(env);
+  const killed = env.MATRIX_STUDIO_V2_AGENTS?.trim().toLowerCase() === "off";
+  const gatePresent = Boolean(options.featureGate?.());
+  // Fail closed: the stub decides only when no gate is provided.
+  const isEnabled = async (): Promise<boolean> => {
+    if (killed) return false;
+    const gate = options.featureGate?.();
+    if (!gate) return flags.enabled;
+    try {
+      return await gate.isEnabled("studio_v2_agents");
+    } catch (error: unknown) {
+      console.warn("[agents] feature gate unavailable:", error instanceof Error ? error.name : "unknown_error");
+      return false;
+    }
+  };
   const owners = [...new Set(options.ownerIds.map((id) => id.trim()).filter(Boolean))];
   const computerId = env.MATRIX_HANDLE?.trim() || null;
-  const ready: Promise<AgentOrchestrationServices | null> = flags.enabled && options.db && owners.length === 1
+  const startable = !killed && options.db !== null && owners.length === 1;
+  let ready: Promise<AgentOrchestrationServices | null> | null = null;
+  // Started on the first request the gate lets through (D25: the PostHog flag may turn on
+  // later), or at once in local dev where the MATRIX_FLAGS stub already says yes.
+  const start = (): Promise<AgentOrchestrationServices | null> => ready ??= startable && options.db
     ? createAgentOrchestrationServices({
       db: options.db as Kysely<AgentsDatabase>, ownerId: owners[0]!, computerId,
       ...(terminalEvents ? { terminalEvents } : {}),
@@ -100,8 +129,9 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
       return null;
     })
     : Promise.resolve(null);
+  if (!gatePresent && flags.enabled) void start();
   const context = createAgentsRouteContext({
-    enabled: flags.enabled, services: () => ready, getPrincipal: options.getPrincipal, ownerIds: owners,
+    enabled: isEnabled, services: start, getPrincipal: options.getPrincipal, ownerIds: owners,
     ...(resolveCaller ? { resolveCaller } : {}),
     isHuman: (c) => isHumanCaller(c, options.getPrincipal, env),
   });
@@ -120,7 +150,8 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
   };
   if (!options.deferRoutes) mountRoutes();
   return {
-    services: () => ready,
+    services: start,
+    started: () => ready,
     mountRoutes,
     async close() {
       await (await ready)?.close();
@@ -152,30 +183,44 @@ export async function startAgentsStudio(ctx: StudioV2ModuleContext): Promise<Stu
   const mount = mountAgentOrchestration({
     app: ctx.app, upgradeWebSocket: ctx.upgradeWebSocket, db: ctx.kysely, ownerIds: ctx.ownerIds,
     getPrincipal: ctx.requirePrincipal, homePath: ctx.homePath, terminalAgents: ctx.terminalAgents, env: ctx.env,
-    deferRoutes: true,
+    deferRoutes: true, featureGate: () => ctx.ports.get(FEATURE_GATE_PORT),
   });
   // Fallible steps first (schema bootstrap, services), routes last (composer contract).
-  const services = await mount.services();
-  // D20: WS-17 (push actions) and other surfaces decide through this port only.
-  if (services) {
-    ctx.ports.provide(AGENT_APPROVALS_PORT, createAgentApprovalsPort({
-      approvals: services.approvals, decisions: services.approvalDecisions, ownerId: services.ownerId,
-      approvalIdForItem: async (itemId) => {
-        const item = await services.inbox.get(services.ownerId, itemId).catch((error: unknown) => {
-          if ((error as { code?: unknown }).code === "not_found") return null;
-          throw error;
-        });
-        return item && item.target.kind === "approval" ? item.target.approvalId : null;
-      },
-    }));
-  }
-  // LIV-3: real child waits become wait-graph edges while they run.
-  const stopObserving = services ? ctx.terminalAgents.agents.observeWaits(createWaitObserver({ ownerId: services.ownerId, spawn: services.spawn, waitGraph: services.waitGraph })) : null;
+  await mount.started();
+  // D20: WS-17 (push actions) and other surfaces decide through this port only. Lazy: a push
+  // never starts WS-4; a decision does (it already passed the caller's own gate).
+  ctx.ports.provide(AGENT_APPROVALS_PORT, {
+    async decide(input) {
+      const services = await mount.services();
+      if (!services) throw new AgentsError("unavailable");
+      return services.approvalDecisions.decide(input);
+    },
+    async approvalForPush(attention) {
+      const services = await mount.started();
+      if (!services) return null;
+      return createAgentApprovalsPort({
+        approvals: services.approvals, decisions: services.approvalDecisions, ownerId: services.ownerId,
+        approvalIdForItem: async (itemId) => {
+          const item = await services.inbox.get(services.ownerId, itemId).catch((error: unknown) => {
+            if ((error as { code?: unknown }).code === "not_found") return null;
+            throw error;
+          });
+          return item && item.target.kind === "approval" ? item.target.approvalId : null;
+        },
+      }).approvalForPush!(attention);
+    },
+  });
+  // LIV-3: real child waits become wait-graph edges while they run (once WS-4 is running).
+  const stopObserving = ctx.terminalAgents.agents.observeWaits(async (parent, children) => {
+    const services = await mount.started();
+    if (!services) return async () => undefined;
+    return createWaitObserver({ ownerId: services.ownerId, spawn: services.spawn, waitGraph: services.waitGraph })(parent, children);
+  });
   // With the flag off or startup failed, the routes still answer 503, never 404.
   mount.mountRoutes();
   return {
     close: async () => {
-      stopObserving?.();
+      stopObserving();
       await mount.close();
     },
   };

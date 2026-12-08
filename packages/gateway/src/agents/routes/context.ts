@@ -20,7 +20,8 @@ export interface AgentsRouteContext {
  * (preview delegation included) → 404.
  */
 export function createAgentsRouteContext(options: {
-  enabled: boolean;
+  /** Static gate (tests, stub) or a request-time check (WS-2 featureGate through the composer port, D25). */
+  enabled: boolean | (() => Promise<boolean>);
   services: () => Promise<AgentOrchestrationServices | null>;
   getPrincipal: (c: Context) => RequestPrincipal;
   ownerIds: readonly string[];
@@ -44,7 +45,8 @@ export function createAgentsRouteContext(options: {
     },
     async authorize(c) {
       // featureGate contract (WS-2): a disabled gate answers 503 `unavailable`, never 404.
-      if (!options.enabled) throw new AgentsError("unavailable");
+      const enabled = typeof options.enabled === "function" ? await options.enabled() : options.enabled;
+      if (!enabled) throw new AgentsError("unavailable");
       let principal: RequestPrincipal;
       try {
         principal = options.getPrincipal(c);
