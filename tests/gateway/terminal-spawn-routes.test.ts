@@ -229,16 +229,32 @@ describe("terminal spawn primitives", () => {
 
   // Fault detected (review of #4093): a children wait kept its first edges while it
   // watched a child added later, so that child could wait on its parent with no wait_cycle.
+  // Fault detected (review of #4093): when the agent service closed, its child wait returned
+  // early as a timeout and the route kept calling the closed service until the deadline.
+  it("a children wait ends when the agent service ends it early (shutdown)", async () => {
+    let clock = 0;
+    const waitChildren = vi.fn(async () => {
+      clock += 10; // returned long before its 5 s check-in: the service ended it
+      return { reason: "timeout" as const };
+    });
+    const { post } = setup({ agents: { run: vi.fn(), waitChildren }, now: () => clock });
+    const res = await post("wait", { waiter: ref(1), children: true, timeoutMs: 3_600_000 });
+    expect(await res.json()).toEqual({ kind: "children", result: { reason: "timeout" } });
+    expect(waitChildren).toHaveBeenCalledTimes(1);
+  });
+
   it("a child added during a children wait that waits on the parent ends the parent's wait with wait_cycle", async () => {
     let graphRef: WaitGraph | undefined;
     const children = [[ref(2), ref(3)], [ref(2), ref(3)], [ref(2), ref(3), ref(4)]];
     const registry = { list: vi.fn(async () => []), children: vi.fn(async () => (children.shift() ?? []).map((r) => ({ ref: r }) as never)) };
-    const waitChildren = vi.fn(async () => {
+    let clock = 0;
+    const waitChildren = vi.fn(async (_parent: unknown, input: { timeoutMs: number }) => {
+      clock += input.timeoutMs; // a real check-in returns at its deadline
       // Child 4 appears and, before the next check-in, waits on its parent.
       if (waitChildren.mock.calls.length === 1) graphRef!.begin(key(4), [key(1)]);
       return { reason: "timeout" as const, cursor: "wc_1" };
     });
-    const { post, graph } = setup({ agents: { run: vi.fn(), waitChildren }, registry });
+    const { post, graph } = setup({ agents: { run: vi.fn(), waitChildren }, registry, now: () => clock });
     graphRef = graph;
     const res = await post("wait", { waiter: ref(1), children: true, timeoutMs: 60_000 });
     expect(res.status).toBe(409);

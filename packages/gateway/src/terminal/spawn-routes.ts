@@ -266,10 +266,18 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
       open.update((await deps.registry.children(parent)).map((record) => refKey(record.ref)));
       const remaining = deadline - now();
       if (remaining <= 0 || signal.aborted) return { reason: "timeout", ...(cursor ? { cursor } : {}) };
+      const chunkMs = Math.min(remaining, CHILD_WAIT_CHUNK_MS);
+      const chunkDeadline = now() + chunkMs;
       const result = await deps.agents.waitChildren(parent, {
-        mode: "any", timeoutMs: Math.min(remaining, CHILD_WAIT_CHUNK_MS), signal, ...(cursor ? { cursor } : {}),
+        mode: "any", timeoutMs: chunkMs, signal, ...(cursor ? { cursor } : {}),
       });
-      if (result.reason === "timeout") { cursor = result.cursor; continue; }
+      if (result.reason === "timeout") {
+        // A check-in times out only at its deadline; an earlier timeout means the agent
+        // service ended the wait (shutdown or cancel), so this wait ends too.
+        if (now() < chunkDeadline) return result;
+        cursor = result.cursor;
+        continue;
+      }
       if (result.reason === "changed" && !childEvents(result).some((event) => until.has(event))) { cursor = undefined; continue; }
       return result;
     }
