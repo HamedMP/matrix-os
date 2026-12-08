@@ -25,6 +25,12 @@ export function createSharedBrowserCdpDriver(options: CdpDriverOptions): SharedB
   let targetId: string | undefined, sessionId: string | undefined, observation: Observation | undefined;
   let generation = 0, detaching = false, recoveryRequired = false;
   const owned = new Map<string, number>(); // Capped shared-session tabs, 24h idle-ID eviction; no owner-tab scan.
+  let onAgentTabsChanged: (() => void) | undefined;
+  const rememberTarget = (id: string) => {
+    const known = owned.has(id);
+    owned.set(id, Date.now());
+    if (!known) onAgentTabsChanged?.();
+  };
   let pendingTabCreations = 0;
   const atTabLimit = () => owned.size + pendingTabCreations >= SHARED_BROWSER_MAX_OWNED_TABS;
   const paused = new Map<string, Promise<void>>(); // <=16 Fetch requests, DNS 2s + CDP 8s eviction.
@@ -80,6 +86,7 @@ export function createSharedBrowserCdpDriver(options: CdpDriverOptions): SharedB
   const forgetTarget = (id: string) => {
     if (!owned.delete(id)) return;
     if (targetId === id) { cursorDocument=undefined;clearingCursor=clearingCursor.catch(report);targetId = undefined; sessionId = undefined; invalidateObservation(); }
+    onAgentTabsChanged?.();
   };
   function requireHandoff(trigger: HandoffTrigger, targetType?: unknown) {
     if (!handoffRequired) {
@@ -105,6 +112,7 @@ export function createSharedBrowserCdpDriver(options: CdpDriverOptions): SharedB
   const expireTargets = () => {
     for (const [id, touched] of owned) if (Date.now() - touched >= 24 * 60 * 60_000) {
       owned.delete(id); if (targetId === id) { targetId = undefined; invalidateObservation(); }
+      onAgentTabsChanged?.();
     }
   };
   const request = (method: string, params: Record<string, unknown>, signal?: AbortSignal, browser = false) => {
@@ -250,7 +258,7 @@ export function createSharedBrowserCdpDriver(options: CdpDriverOptions): SharedB
         if (detaching) return;
         if (info.type === 'page') {
           if (atTabLimit()) { requireHandoff('popup_limit', info.type); return; }
-          owned.set(info.targetId, Date.now());
+          rememberTarget(info.targetId);
         }
         await client!.request('Runtime.runIfWaitingForDebugger', {}, child);
       } catch (error) { report(error); requireHandoff('setup_failed', info.type); }
@@ -333,7 +341,7 @@ export function createSharedBrowserCdpDriver(options: CdpDriverOptions): SharedB
       await request('Target.setAutoAttach', { autoAttach: false, waitForDebuggerOnStart: false, flatten: true }, signal);
       await detachSession(sessionId, signal); sessionId = undefined;
     }
-    targetId = target; owned.set(target, Date.now());
+    targetId = target; rememberTarget(target);
     let attached: Record<string, any>;
     try { attached = await request('Target.attachToTarget', { targetId: target, flatten: true }, signal, true); }
     catch (error) { if (error instanceof BrowserCdpMissingTargetError) forgetTarget(target); throw error; }
@@ -364,7 +372,7 @@ export function createSharedBrowserCdpDriver(options: CdpDriverOptions): SharedB
       if (typeof result.targetId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(result.targetId)) throw new SharedBrowserError('browser_unavailable');
       createdTargetId = result.targetId;
       if (options.publicContext && !await targetInfo(createdTargetId, signal)) throw new SharedBrowserError('browser_unavailable');
-      owned.set(createdTargetId, Date.now());
+      rememberTarget(createdTargetId);
     } finally {
       pendingTabCreations--;
     }
@@ -456,7 +464,7 @@ export function createSharedBrowserCdpDriver(options: CdpDriverOptions): SharedB
     }
     if (!targetId) { if (grounded) throw new SharedBrowserError('observe_again'); await newTab(signal); }
     if (options.publicContext && !await canDispatchInPublicContext(signal)) return pendingHandoff();
-    owned.set(targetId!, Date.now());
+    rememberTarget(targetId!);
     if (input.action === 'navigate') {
       const checked = publicNavigation ?? await validateUrl(input.url); invalidateObservation();
       if (options.publicContext && !await canDispatchInPublicContext(signal)) return pendingHandoff();
@@ -514,6 +522,7 @@ export function createSharedBrowserCdpDriver(options: CdpDriverOptions): SharedB
       unsubscribe?.(); unsubscribe = undefined;
       clearInterval(maintenance); maintenance = undefined;
       owned.clear(); targetId = undefined; sessionId = undefined; cursorDocument = undefined;
+      onAgentTabsChanged?.();
       invalidateObservation();
       await client?.close(); client = undefined;
       await Promise.allSettled([...paused.values(), ...childJobs, clearingCursor]);
@@ -584,5 +593,12 @@ export function createSharedBrowserCdpDriver(options: CdpDriverOptions): SharedB
       recoveryRequired=false;
     } finally { unsubscribe?.(); unsubscribe = undefined; await client.close(); client = undefined; sessionId = undefined; paused.clear(); children.clear(); childJobs.clear(); blockedDownloadJobs.clear(); handoffRequired = undefined; }
   }
-  return { execute, invalidateObservation, detach };
+  return {
+    execute, invalidateObservation, detach,
+    agentTabIds: () => [...owned.keys()],
+    subscribeAgentTabs(listener) {
+      onAgentTabsChanged = listener;
+      return () => { if (onAgentTabsChanged === listener) onAgentTabsChanged = undefined; };
+    },
+  };
 }
