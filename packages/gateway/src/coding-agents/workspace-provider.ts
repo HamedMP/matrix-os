@@ -29,6 +29,7 @@ import type { CodexEventBridge } from "./codex-event-bridge.js";
 import type { CodexControlClient } from "./codex-control-client.js";
 import { recoverCodexWorkspace } from "./codex-workspace-recovery.js";
 import { recoverStoppedCodexContinuation } from "./codex-stopped-continuation.js";
+import { readOnlyTurnUnenforceable, refuseReadOnlyTurn, withLaunchSandbox } from "./launch-sandbox.js";
 import { proveCodexResumeStopped } from "./provider-transcript-recovery.js";
 import type { BackgroundAgentRuntime } from "../background-agent-runtime.js";
 
@@ -363,7 +364,7 @@ export function createWorkspaceCodingAgentProvider(
             terminalRef,
             terminalSessionId: `${terminalRef.workspaceId}:${terminalRef.tabId}`,
           })] : [])],
-          resumeState: { conversationId: sessionId, ...(nativeAccountBinding ? { nativeAccountBinding } : {}), ...(result.session.backgroundRef ? { backgroundRef: result.session.backgroundRef } : {}) },
+          resumeState: withLaunchSandbox({ conversationId: sessionId, ...(nativeAccountBinding ? { nativeAccountBinding } : {}), ...(result.session.backgroundRef ? { backgroundRef: result.session.backgroundRef } : {}) }, request.sandboxMode),
         };
       };
       return options.runtime.withSessionStart
@@ -392,6 +393,8 @@ export function createWorkspaceCodingAgentProvider(
           throw error;
         }
       }
+      // The live session keeps its launch sandbox: a Plan (read-only) turn never reaches a writable one.
+      if (readOnlyTurnUnenforceable(turn.sandboxMode, resumeState)) return refuseReadOnlyTurn({ threadId: thread.id, resumeState, now, nextEventId });
       if (agent === "codex") nativeCodexRoutineAdmission(principal.userId)?.prepare(sessionId);
       if (agent === "codex" && options.codexControl) {
         if (!options.codexEvents) {
@@ -455,7 +458,7 @@ export function createWorkspaceCodingAgentProvider(
               occurredAt: now().toISOString(), terminalRef,
               terminalSessionId: `${terminalRef.workspaceId}:${terminalRef.tabId}`,
               terminalSessionCreatedAt: session.runtime.createdAt,
-            })] : [], outcome: "delivered", resumeState: { ...resumeState, ...(session.backgroundRef ? { backgroundRef: session.backgroundRef } : {}),
+            })] : [], outcome: "delivered", resumeState: { ...withLaunchSandbox(resumeState, turn.sandboxMode), ...(session.backgroundRef ? { backgroundRef: session.backgroundRef } : {}),
               ...(observation.generation ? { eventGeneration: observation.generation, eventStreamInterrupted: false } : {}),
               ...(observation.offset !== undefined ? { eventOffset: observation.offset } : {}) } };
           } catch (recoveryError: unknown) {
