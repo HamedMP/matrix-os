@@ -156,6 +156,36 @@ export async function claimCampaign(
   return db.transaction((trx) => claimCampaignInTransaction(trx, input));
 }
 
+async function insertHistoricalClaims(trx: PlatformDB, campaignId: string): Promise<{ count: number; total: string }> {
+  const executor = trx.executor;
+  for (let attempt = 1; ; attempt += 1) {
+    await sql`SAVEPOINT campaign_backfill`.execute(executor);
+    try {
+      const { rows } = await sql<{ count: number; total: string }>`
+        WITH added AS (
+          INSERT INTO ai_funded_promotion_claims (campaign_id, clerk_user_id, reason_key, ledger_entry_id, amount_microusd, claimed_at)
+          SELECT ${campaignId}, l.owner_id, '', l.entry_id, l.amount_microusd, l.created_at::timestamptz
+          FROM ai_funded_credit_ledger l
+          WHERE l.kind = 'promotional_grant' AND l.source_reference = ${campaignId} AND l.entry_id LIKE 'promotion:%'
+            AND l.owner_id ~ '^user_[A-Za-z0-9_-]{1,150}$'
+          ON CONFLICT DO NOTHING
+          RETURNING amount_microusd
+        )
+        SELECT count(*)::int AS count, COALESCE(sum(amount_microusd), 0)::text AS total FROM added
+      `.execute(executor);
+      await sql`RELEASE SAVEPOINT campaign_backfill`.execute(executor);
+      return rows[0]!;
+    } catch (error: unknown) {
+      // If erasure won, re-read only the surviving grants. The savepoint
+      // keeps the caller's transaction and the campaign locks intact.
+      if (attempt === 3 || !(error instanceof Error && 'code' in error && error.code === '23503'
+        && 'constraint' in error && error.constraint === 'ai_funded_promotion_claims_ledger_entry_id_fkey')) throw error;
+      await sql`ROLLBACK TO SAVEPOINT campaign_backfill`.execute(executor);
+      await sql`RELEASE SAVEPOINT campaign_backfill`.execute(executor);
+    }
+  }
+}
+
 /**
  * R-CR-3 backfill: counts grants the env campaign already made, read from the
  * `promotion:` ledger entries whose source is that campaign, and records them
@@ -166,27 +196,18 @@ export async function backfillCampaignFromLedger(db: PlatformDB, campaignId: str
     await lockCampaignFundingPolicy(trx);
     // Same lock order as live claims: the campaign row before any claim row.
     await sql`SELECT 1 FROM ai_funded_promotion_campaigns WHERE campaign_id = ${campaignId} FOR UPDATE`.execute(trx.executor);
-    const added = await sql<{ amount_microusd: string }>`
-      INSERT INTO ai_funded_promotion_claims (campaign_id, clerk_user_id, reason_key, ledger_entry_id, amount_microusd, claimed_at)
-      SELECT ${campaignId}, l.owner_id, '', l.entry_id, l.amount_microusd, l.created_at::timestamptz
-      FROM ai_funded_credit_ledger l
-      WHERE l.kind = 'promotional_grant' AND l.source_reference = ${campaignId} AND l.entry_id LIKE 'promotion:%'
-        AND l.owner_id ~ '^user_[A-Za-z0-9_-]{1,150}$'
-      ON CONFLICT DO NOTHING
-      RETURNING amount_microusd
-    `.execute(trx.executor);
-    const total = added.rows.reduce((sum, row) => sum + Number(row.amount_microusd), 0);
+    const { count, total } = await insertHistoricalClaims(trx, campaignId);
     // Budget and cap are raised to fit history, never refused: these grants already happened.
     await sql`
       UPDATE ai_funded_promotion_campaigns SET
         history_backfilled = true,
-        claimed_count = claimed_count + ${added.rows.length},
+        claimed_count = claimed_count + ${count},
         claimed_microusd = claimed_microusd + ${total},
-        max_claims = GREATEST(max_claims, claimed_count + ${added.rows.length}),
+        max_claims = GREATEST(max_claims, claimed_count + ${count}),
         budget_microusd = GREATEST(budget_microusd, claimed_microusd + ${total}),
-        revision = revision + ${added.rows.length > 0 ? 1 : 0}
-      WHERE campaign_id = ${campaignId} AND (NOT history_backfilled OR ${added.rows.length} > 0)
+        revision = revision + ${count > 0 ? 1 : 0}
+      WHERE campaign_id = ${campaignId} AND (NOT history_backfilled OR ${count} > 0)
     `.execute(trx.executor);
-    return added.rows.length;
+    return count;
   });
 }
