@@ -37,6 +37,11 @@ export function createSlackOwnerClient(options:{platformUrl:string;handle:string
         console.warn("[slack-owner] progress reaction unavailable",error instanceof Error?error.name:"UnknownError");
       }
     },
+    /** Spec 2795 R-S4: post or edit this request's progress checklist. */
+    async progress(envelope:SlackBridgeEnvelope,items:Array<{label:string;done:boolean}>){
+      const result=await rpc("/internal/slack/progress",{teamId:envelope.event.teamId,eventId:envelope.event.eventId,items});
+      if(result.status<200 || result.status>=300)throw new Error("SlackProgressUnavailable");
+    },
     async readThread(envelope:SlackBridgeEnvelope){
       try{
         const result=await rpc("/internal/slack/context",{teamId:envelope.event.teamId,eventId:envelope.event.eventId});
