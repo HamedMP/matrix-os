@@ -12,6 +12,7 @@ import type { BrainSuggestionService } from "./suggestions.js";
 import type { VaultService } from "../vault-service.js";
 
 import { writePersonNotes } from "./person-notes.js";
+import type { BrainSourcesService } from "../sources/service.js";
 import type { BrainEntityRepository } from "../entities/repository.js";
 
 export interface BrainOnboardingRuntime {
@@ -19,6 +20,7 @@ export interface BrainOnboardingRuntime {
   suggestions: BrainSuggestionService;
   vault: VaultService;
   entities: BrainEntityRepository | null;
+  sources: BrainSourcesService | null;
 }
 
 const LIMIT = 16 * 1024;
@@ -40,7 +42,14 @@ export function createBrainOnboardingRoutes(runtime: () => BrainOnboardingRuntim
     if (!(await flags.isEnabled("brain_her"))) throw new BrainError("unavailable");
     await next();
   });
-  app.get("/onboarding", async (c) => c.json({ session: await service().latest(owner(c)) }));
+  app.get("/onboarding", async (c) => {
+    const ownerId = owner(c);
+    const session = await service().latest(ownerId);
+    const sources = runtime().sources;
+    const progress = session?.stage === "analysing" && sources && await flags.isEnabled("brain_personal_apps")
+      ? await sources.progress(ownerId) : null;
+    return c.json({ session, ...(progress ? { progress } : {}) });
+  });
   app.post("/onboarding/start", bodyLimit({ maxSize: 1024, onError: tooLarge }), async (c) => {
     await c.req.arrayBuffer();
     return c.json({ session: await service().start(owner(c)) });

@@ -5,6 +5,8 @@ import { BRAIN_ONBOARDING_BUILT_IN_AI_ID, createKernelBrainAnswer } from "../bra
 import type { Kysely } from "kysely";
 import type { BrainDatabase } from "../brain/database.js";
 import { BRAIN_CAPTURE_PORT, BRAIN_SEARCH_PORT, FEATURE_GATE_PORT, FREE_ONBOARDING_ALLOWANCE, FREE_ONBOARDING_ALLOWANCE_PORT, type BrainPorts } from "../brain/ports.js";
+import { BrainSourcesService } from "../brain/sources/service.js";
+import type { BrainGoogleSourcesPort } from "../brain/sources/google.js";
 import { BrainEventBus } from "../brain/events.js";
 import { createBrainFeatureGate, isBrainIngestKilled, type BrainFeatureGate } from "../brain/flags.js";
 import { bootstrapBrainDatabase } from "../brain/migrations.js";
@@ -40,6 +42,8 @@ export interface StartBrainOptions {
   env?: Readonly<Record<string, string | undefined>>;
   flags?: BrainFeatureGate;
   ports?: BrainPorts;
+  googleSources?: BrainGoogleSourcesPort;
+  sourceNow?: () => Date;
   /** The model behind Ask; null means Ask answers `no_route` and search still works. */
   answer?: BrainAnswerPort | null;
   onboardingAnswer?: BrainAnswerPort | null;
@@ -134,7 +138,12 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
         await Promise.all([watcher?.idle(), indexWritesSettled()]);
       });
     }
-    runtime = { vault, events, index: null, capture: { captures, daily: new BrainDailyService(vault, captures), vault }, settings, answer: options.answer ?? null,
+    const sources = ownerId && settings ? new BrainSourcesService({
+      db, ownerId, google: options.googleSources, flags, settings, events, now: options.sourceNow,
+      ingestKilled: () => isBrainIngestKilled(env),
+    }) : null;
+    sources?.start();
+    runtime = { sources, vault, events, index: null, capture: { captures, daily: new BrainDailyService(vault, captures), vault }, settings, answer: options.answer ?? null,
       onboarding: {
         sessions: new BrainOnboardingService(db, options.onboardingAnswer ?? null, undefined, options.ports?.[FREE_ONBOARDING_ALLOWANCE], events),
         suggestions: new BrainSuggestionService(db, options.appPlacer ?? null, undefined, (app) => isOwnerAppInstalled(options.homePath, app)),
@@ -303,13 +312,14 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
     runtime: started,
     capturePort: started?.capture.captures ?? null,
     searchPort: started?.index ? createBrainSearchPort(started.index.search) : null,
-    idle: async () => { await watcher?.idle(); await background; },
+    idle: async () => { await started?.sources?.idle(); await watcher?.idle(); await background; },
     async close() {
       closed = true;
       if (sweepTimer) clearInterval(sweepTimer);
       sweepTimer = null;
       if (gateTimer) clearInterval(gateTimer);
       gateTimer = null;
+      await started?.sources?.close();
       started?.events.close();
       await watcher?.close();
       await background;
