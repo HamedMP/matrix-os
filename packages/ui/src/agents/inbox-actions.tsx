@@ -8,7 +8,8 @@ import type { AgentsInboxStore } from "./inbox-store.js";
 const UNDO_MS = 5_000;
 
 export interface InboxOpenHandler {
-  (target: InboxTarget, context: { computerId: string; item: ActivityInboxItem }): void;
+  /** `item` is absent when the target did not come from an inbox row (a spawn the person started). */
+  (target: InboxTarget, context: { computerId: string; item?: ActivityInboxItem }): void;
 }
 
 interface Pending {

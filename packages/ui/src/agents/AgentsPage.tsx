@@ -8,6 +8,7 @@ import { PILL_LABEL, PILL_STYLE, rowSubtitle } from "./inbox-presentation.js";
 import { UndoBar } from "./ActivityInbox.js";
 import { approvalFor, useInboxActions, type InboxOpenHandler } from "./inbox-actions.js";
 import { useAgentsInbox, useNow } from "./use-agents-inbox.js";
+import { SpawnPicker } from "./SpawnPicker.js";
 
 const muted: CSSProperties = { color: "var(--text-tertiary, var(--muted-foreground))" };
 const border: CSSProperties = { borderColor: "var(--border-subtle, var(--border))" };
@@ -44,6 +45,8 @@ export function AgentsPage({ store, onOpen, device, computerCount = 1 }: {
   const summary = summarizeInbox(computers);
   const actions = useInboxActions(store, onOpen);
   const needsCount = rows.filter((row) => isNeedsYou(row.item.kind)).length;
+  const [spawning, setSpawning] = useState(false);
+  const spawnClient = computers[0] ? store.clientFor(computers[0].computerId) : null;
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -64,7 +67,15 @@ export function AgentsPage({ store, onOpen, device, computerCount = 1 }: {
       <p className="text-xs" style={muted}>{computerCount > 1 ? `across ${computerCount} computers` : "on this computer"}</p>
       <button type="button" className="ml-auto text-xs font-medium" disabled={rows.every((row) => row.item.readAt)}
         onClick={() => { void store.markAllRead(device); }}>Mark all read</button>
+      {spawnClient ? <button type="button" className="rounded-md px-2.5 py-1 text-xs font-medium" data-testid="new-agent"
+        style={{ background: "var(--text-primary, var(--foreground))", color: "var(--bg-surface, var(--background))" }}
+        onClick={() => setSpawning(true)}>New agent</button> : null}
     </header>
+    {spawnClient ? <SpawnPicker open={spawning} onClose={() => setSpawning(false)} client={spawnClient} initialTarget="tab"
+      onSpawned={(node) => {
+        // A person spawning in the foreground goes there; background spawns stay out of the way (SPN-5).
+        if (node.focus) onOpen({ kind: "terminal", workspaceId: node.workspaceId, tabId: node.tabId }, { computerId: computers[0]!.computerId });
+      }} /> : null}
     <nav role="tablist" aria-label="Agents views" className="flex gap-4 border-b px-5" style={border}>
       <button type="button" role="tab" aria-selected="true" className="border-b-2 py-2 text-xs font-medium" style={{ borderColor: "var(--text-primary, var(--foreground))" }}>
         Activity {needsCount > 0 ? <span style={{ color: "#EA580C" }}>{needsCount}</span> : null}

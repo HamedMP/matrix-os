@@ -4,6 +4,7 @@ import type { AgentOrchestrationServices } from "../../../packages/gateway/src/a
 import { createAgentsRouteContext } from "../../../packages/gateway/src/agents/routes/context";
 import { createAgentsInboxRoutes } from "../../../packages/gateway/src/agents/routes/inbox";
 import { createAgentsApprovalRoutes } from "../../../packages/gateway/src/agents/routes/approvals";
+import { createAgentsSpawnRoutes } from "../../../packages/gateway/src/agents/routes/spawn";
 import { OWNER } from "../../gateway/agents/support";
 
 type Listener = (event: { data?: unknown }) => void;
@@ -39,6 +40,7 @@ export function gatewayTransport(services: AgentOrchestrationServices): AgentsTr
   });
   app.route("/api/agents", createAgentsInboxRoutes(context));
   app.route("/api/agents", createAgentsApprovalRoutes(context));
+  app.route("/api/agents", createAgentsSpawnRoutes(context));
   return {
     request: (path, init) => Promise.resolve(app.request(path, init)),
     socketUrl: (path) => `ws://gateway.test${path}`,

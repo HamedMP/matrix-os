@@ -9,6 +9,8 @@ import { createAgentOrchestrationServices, type AgentOrchestrationServices } fro
 import { createAgentsRouteContext } from "../agents/routes/context.js";
 import { createAgentsInboxRoutes } from "../agents/routes/inbox.js";
 import { createAgentsApprovalRoutes } from "../agents/routes/approvals.js";
+import { createAgentsSpawnRoutes } from "../agents/routes/spawn.js";
+import type { SpawnRunner } from "../agents/spawn-service.js";
 import { isInteractiveOwnerPrincipal, hasVerifiedRuntimeBearer } from "../request-principal.js";
 import { isDirectLoopbackCaller } from "../terminal-agent/local-token.js";
 import { registerAgentsStreamWebSocket } from "../agents/routes/stream-ws.js";
@@ -33,6 +35,9 @@ export function mountAgentOrchestration(options: {
   terminalEvents?: TerminalEventHub;
   /** Resolves a terminal caller (zellij session + pane) to the owner's tab. */
   resolveCaller?: (caller: { sessionName: string; paneId: string }) => Promise<{ workspaceId: string; tabId: string } | undefined>;
+  /** terminal-agent `agents.run` (spawn) and the owner's home (cwd resolution). */
+  runner?: SpawnRunner;
+  homePath?: string;
   env?: Record<string, string | undefined>;
 }): AgentOrchestrationMount {
   const env = options.env ?? process.env;
@@ -43,6 +48,8 @@ export function mountAgentOrchestration(options: {
     ? createAgentOrchestrationServices({
       db: options.db as Kysely<AgentsDatabase>, ownerId: owners[0]!, computerId,
       ...(options.terminalEvents ? { terminalEvents: options.terminalEvents } : {}),
+      ...(options.runner ? { runner: options.runner } : {}),
+      ...(options.homePath ? { homePath: options.homePath } : {}),
     }).catch((error: unknown) => {
       console.error("[agents] startup failed:", error instanceof Error ? error.name : "unknown_error", error instanceof Error ? error.message : "");
       return null;
@@ -55,6 +62,7 @@ export function mountAgentOrchestration(options: {
   });
   options.app.route("/api/agents", createAgentsInboxRoutes(context));
   options.app.route("/api/agents", createAgentsApprovalRoutes(context));
+  options.app.route("/api/agents", createAgentsSpawnRoutes(context));
   registerAgentsStreamWebSocket({ app: options.app, upgradeWebSocket: options.upgradeWebSocket, context });
   return {
     services: () => ready,

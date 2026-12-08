@@ -11,3 +11,5 @@ export { createSharedAgentsInbox, useAgentsNeedsYou, type SharedAgentsInbox } fr
 export { ApprovalCard } from "./ApprovalCard.js";
 export { AgentToastCard } from "./AgentToastCard.js";
 export { useAgentToasts, AGENT_TOAST_AUTO_DISMISS_MS, type AgentToasts } from "./agent-toasts.js";
+export { SpawnPicker } from "./SpawnPicker.js";
+export { defaultSpawnForm, spawnRequestFrom, SPAWN_HARNESSES, SPAWN_TARGETS } from "./spawn-form.js";
