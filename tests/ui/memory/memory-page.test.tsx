@@ -183,7 +183,7 @@ it("retries a lost Forget with the same request id and keeps Undo after a failed
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Forget" }));
   };
   await forgetOnce();
-  await screen.findByText("Couldn't forget that memory. Try again.").catch(() => screen.findByRole("alert"));
+  await screen.findByText("Couldn't forget that memory. Try again.");
   await forgetOnce();
   await screen.findByText("Undo");
   expect(ids).toHaveLength(2);
