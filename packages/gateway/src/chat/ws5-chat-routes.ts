@@ -12,12 +12,14 @@ import { createMemoryRoutes } from "../memory/routes.js";
 import { MemoryLearningService } from "../memory/learning.js";
 import { createMemoryLearningRoutes } from "../memory/memory-learning-routes.js";
 import { createMemoryPort } from "../memory/port.js";
+import type { ChatMemoryContextSource } from "../memory/context-builder.js";
 
 export interface Ws5ChatRouteOptions {
   app: Hono;
   chatRepository: ChatRepository | null;
   /** Run cancellation and queue controls for R2 "Stop and rewind". */
   orchestrator: Pick<CanonicalChatOrchestrator, "cancelRun" | "holdQueuedDispatch"> | null;
+  recordMemoryUsage?: ChatMemoryContextSource["recordUsage"];
   getPrincipal(context: Context): RequestPrincipal;
   /** Flag source for the WS-5 gates; the process environment by default. */
   env?: Readonly<Record<string, string | undefined>>;
@@ -44,6 +46,6 @@ export function registerWs5ChatRoutes(options: Ws5ChatRouteOptions): void {
   app.route("/", createMemoryLearningRoutes({
     learning: chatRepository && memory ? new MemoryLearningService(chatRepository, memory, env) : null,
     port: memory ? createMemoryPort(memory) : null,
-    getPrincipal, env,
+    getPrincipal, env, recordMemoryUsage: options.recordMemoryUsage,
   }));
 }
