@@ -186,8 +186,20 @@ export class ClerkOrganizationUpstreamClient implements ClerkOrganizationUpstrea
       redirect: "error",
     });
     await response.body?.cancel();
-    // 422 "already a member" is the idempotent outcome of a retried accept.
-    if (!response.ok && response.status !== 422) throw new Error(`Clerk upstream responded ${response.status}`);
+    if (response.ok) return;
+    // A 422 counts as success only when Clerk confirms the membership exists (a retried accept);
+    // any other 422 is a failure the caller retries.
+    if (response.status === 422 && await this.hasMembership(id, actorId)) return;
+    throw new Error(`Clerk upstream responded ${response.status}`);
+  }
+
+  private async hasMembership(organizationId: string, actorId: string): Promise<boolean> {
+    const url = new URL(`${CLERK_API_BASE}/organizations/${encodeURIComponent(organizationId)}/memberships`);
+    url.searchParams.set("user_id", ClerkActorIdSchema.parse(actorId));
+    url.searchParams.set("limit", "1");
+    const page = z.object({ data: z.array(z.object({ public_user_data: z.object({ user_id: z.string().max(128) }).loose() }).loose()).max(10) }).loose()
+      .parse(await this.getJson(url.toString()));
+    return page.data.some((entry) => entry.public_user_data.user_id === actorId);
   }
 
   /** Lower-cased verified email addresses of a user (email invites must match one). */
