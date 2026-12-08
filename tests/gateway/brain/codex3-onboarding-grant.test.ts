@@ -4,9 +4,10 @@ import { Hono } from "hono";
 import { expect, it, vi } from "vitest";
 import type { AiProviderSnapshotV3 } from "@matrix-os/contracts";
 import { createAppAiRouteRuntime, isAppAiAllowed } from "../../../packages/gateway/src/app-ai/runtime.js";
+import { FREE_ONBOARDING_ALLOWANCE_PORT } from "../../../packages/gateway/src/brain/ports.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
-import { startStudioV2, type StudioV2StartupContext } from "../../../packages/gateway/src/server/studio-v2-startup.js";
-import { createBrainHarness, OWNER } from "./brain-test-support.js";
+import { runStudioV2Modules, STUDIO_V2_MODULES, type StudioV2StartupContext } from "../../../packages/gateway/src/server/studio-v2-startup.js";
+import { createBrainHarness, OWNER, testAllowance } from "./brain-test-support.js";
 
 it("resolves Ask and Her independently through the owner's selected app-AI route", async () => {
   const h = await createBrainHarness({ watchVault: false });
@@ -39,8 +40,14 @@ it("resolves Ask and Her independently through the owner's selected app-AI route
       setPlatformVerifiedPrincipal(c, OWNER);
       await next();
     });
-    const started = await startStudioV2({ app, env: { MATRIX_FLAGS: "all" }, homePath: h.home, kysely: h.db,
-      appAiRoutes, ownerIds: [OWNER] } as StudioV2StartupContext, vi.fn());
+    const reserve = vi.fn(testAllowance.reserve);
+    const started = await runStudioV2Modules({ app, env: { MATRIX_FLAGS: "all" }, homePath: h.home, kysely: h.db,
+      appAiRoutes, ownerIds: [OWNER] } as StudioV2StartupContext, [
+      ...STUDIO_V2_MODULES.filter(({ id }) => id === "ws7-brain"),
+      { id: "late-allowance", start: async ({ ports }) => {
+        ports.provide(FREE_ONBOARDING_ALLOWANCE_PORT, { reserve, release: testAllowance.release });
+      } },
+    ], { log: vi.fn() });
     try {
       const session = (await (await app.request("/api/brain/onboarding/start", { method: "POST" })).json()).session;
       expect(session.notedBy).toMatchObject({ kind: "model" });
@@ -50,12 +57,14 @@ it("resolves Ask and Her independently through the owner's selected app-AI route
       const first = (await (await answer(session.revision)).json()).session;
       expect(first.notedBy).toMatchObject({ kind: "model" });
       expect(fetchImpl).toHaveBeenCalledOnce();
+      expect(reserve).toHaveBeenCalledExactlyOnceWith(OWNER, `${session.id}:${session.revision}`);
       expect(await appAiRoutes.resolveRoute("brain", AbortSignal.timeout(1000))).toBeNull();
 
       await setPolicy({ "brain-onboarding": false });
       expect(await appAiRoutes.resolveRoute("brain", AbortSignal.timeout(1000))).toMatchObject({ label: `Matrix AI · ${model}` });
       expect((await (await answer(first.revision)).json()).session.notedBy).toMatchObject({ kind: "local_rules" });
       expect(fetchImpl).toHaveBeenCalledOnce();
+      expect(reserve).toHaveBeenCalledOnce();
       expect(await isAppAiAllowed(h.home, "notes")).toBe(true);
     } finally {
       await started.close();
