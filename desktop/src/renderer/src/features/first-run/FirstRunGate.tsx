@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { MatrixBootScreen } from "@matrix-os/brand";
 import SignIn from "../signin/SignIn";
 import { AddSshServer } from "./AddSshServer";
-import { useDesktopStudioFlags } from "../studio/use-desktop-studio-flags";
+import { useStudioRootAttributes } from "@matrix-os/ui/studio";
+import { desktopStudioMaterial, useDesktopStudioFlags } from "../studio/use-desktop-studio-flags";
 import { useFirstRun } from "./first-run-store";
 import { SignedOutStudio } from "./SignedOutStudio";
 import { Welcome } from "./Welcome";
@@ -23,6 +24,8 @@ export default function FirstRunGate() {
   const [sshOpen, setSshOpen] = useState(false);
 
   useEffect(() => { void useFirstRun.getState().load(); }, []);
+  // Welcome, Add SSH and Sign in later use the Studio tokens, which are scoped to [data-studio-v2].
+  useStudioRootAttributes(flags.firstRun === true, "system", desktopStudioMaterial());
 
   if (flags.firstRun === null || (flags.firstRun === true && !hydrated)) return <MatrixBootScreen label="Starting Matrix" />;
   if (flags.firstRun !== true) return <SignIn />;

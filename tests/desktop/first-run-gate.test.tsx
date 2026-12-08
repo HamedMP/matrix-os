@@ -37,6 +37,19 @@ describe("FirstRunGate", () => {
   it("flags off → today's SignIn", async () => {
     await loadGate("");
     expect(screen.getByText("today's sign in")).toBeInTheDocument();
+    expect(document.documentElement.hasAttribute("data-studio-v2")).toBe(false);
+  });
+
+  // P1 (Hamed, bugs/electron-welcome-unstyled.md): Studio tokens are scoped to [data-studio-v2], which only
+  // the Studio root set, so Welcome / SSH / Sign in later rendered with every var(--studio-*) undefined.
+  it("Welcome and Sign in later get the Studio tokens (data-studio-v2 on the document root)", async () => {
+    await loadGate("all");
+    expect(screen.getByRole("heading", { name: "Welcome to Matrix" })).toBeInTheDocument();
+    expect(document.documentElement.hasAttribute("data-studio-v2")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: /Get a Matrix computer/ }));
+    expect(document.documentElement.hasAttribute("data-studio-v2")).toBe(true);
+    cleanup();
+    expect(document.documentElement.hasAttribute("data-studio-v2")).toBe(false);
   });
 
   it("first_run kill switch off → SignIn even with the Studio flags on", async () => {
