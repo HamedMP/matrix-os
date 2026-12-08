@@ -60,4 +60,9 @@ describe("merged inbox (MB-I1, MB-I2)", () => {
     expect(canDecide(item("x", { approval: { ...approval, expiresAt: NOW } }), NOW)).toBe(false);
     expect(canDecide(item("x"), NOW)).toBe(false);
   });
+
+  it("never says All caught up when a computer's list was cut at the memory cap (Greptile #4132)", () => {
+    const partial = mergeInbox(computers, { "a:primary": { kind: "ok", asOf: NOW, items: [], complete: false }, "a:mac": { kind: "ok", asOf: NOW, items: [] } }, NOW);
+    expect(inboxEmptyMessage(partial)).toMatchObject({ caughtUp: false, title: "Can't confirm everything on Main computer" });
+  });
 });

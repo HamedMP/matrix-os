@@ -1,6 +1,6 @@
 import fc from "fast-check";
 
-import { EMPTY_HELD_INPUT, HELD_INPUT_MAX_BYTES, HELD_INPUT_MAX_FRAMES, holdInput, replayHeldInput, type HeldInput } from "../../lib/session/held-input";
+import { EMPTY_HELD_INPUT, HELD_INPUT_MAX_BYTES, HELD_INPUT_MAX_FRAMES, holdInput, reopenHeldInput, replayHeldInput, type HeldInput } from "../../lib/session/held-input";
 
 function holdAll(frames: string[]): { held: HeldInput; accepted: string[] } {
   let held = EMPTY_HELD_INPUT;
@@ -75,5 +75,28 @@ describe("held input outage window", () => {
     expect(sent).toEqual(["x"]);
     expect(after).toMatchObject({ frames: [], dropped: 0, since: null });
     expect(expireHeldInput(after, 1e9).dropped).toBe(0);
+  });
+
+  it("after an outage outlasts the window, later keys in that outage are dropped too, never sent (Greptile #4132)", () => {
+    let held = holdInput(EMPTY_HELD_INPUT, "a", 0).held;
+    held = expireHeldInput(held, 5_001);
+    expect(held.dropped).toBe(1);
+    const late = holdInput(held, "b", 6_000);
+    expect(late.accepted).toBe(false);
+    expect(late.held.frames).toEqual([]);
+    expect(late.held.dropped).toBe(2);
+    const sent: string[] = [];
+    replayHeldInput(late.held, (data) => { sent.push(data); return true; }, 7_000);
+    expect(sent).toEqual([]);
+    // The next outage starts fresh once this device writes again.
+    expect(holdInput(reopenHeldInput(late.held), "c", 8_000).accepted).toBe(true);
+  });
+
+  it("keeps binary frames binary when they replay (Greptile #4132)", () => {
+    let held = holdInput(EMPTY_HELD_INPUT, "t", 0).held;
+    held = holdInput(held, "\x1b[M\xff\x80", 0, true).held;
+    const sent: [string, boolean][] = [];
+    replayHeldInput(held, (data, binary) => { sent.push([data, binary]); return true; }, 1_000);
+    expect(sent).toEqual([["t", false], ["\x1b[M\xff\x80", true]]);
   });
 });

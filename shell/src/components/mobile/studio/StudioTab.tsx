@@ -1,4 +1,5 @@
 import {
+  ageLabel,
   computerCardCaption,
   computerCardStatus,
   filterCounts,
@@ -9,6 +10,8 @@ import {
   type SessionSection,
   type StudioSession,
 } from "@matrix-os/contracts/mobile";
+
+import { useState } from "react";
 
 import { WebComputerCard } from "../m/ComputerCard";
 import { WebSessionRow } from "../m/SessionRow";
@@ -24,13 +27,14 @@ const FILTERS: WebMobileFilter[] = ["all", "needs_you", "working", "done"];
 const NO_PREFS = { pinned: new Set<string>(), archived: new Set<string>() };
 
 /** M2 Studio on Web Mobile (`3215:294`): the same derivations as Native. */
-export function StudioTab({ data, onOpen }: { data: WebMobileData; onOpen: (session: StudioSession) => void }) {
+export function StudioTab({ data, now, onOpen }: { data: WebMobileData; now: number; onOpen: (session: StudioSession) => void }) {
   const selection = useMobileShellStore((state) => state.selection);
   const filter = useMobileShellStore((state) => state.filter);
   const select = useMobileShellStore((state) => state.select);
   const setFilter = useMobileShellStore((state) => state.setFilter);
   const effective = selection === "all" || data.computers.some((c) => c.id === selection) ? selection : "all";
-  const sections = groupSessions({ computers: data.computers, states: data.states, selection: effective, filter, prefs: NO_PREFS });
+  const [pages, setPages] = useState<Record<string, number>>({});
+  const sections = groupSessions({ computers: data.computers, states: data.states, selection: effective, filter, prefs: NO_PREFS, pages, connection: data.connection });
   const counts = filterCounts(allSessions(data.states).filter((s) => effective === "all" || s.computerId === effective));
   const labelOf = (id: string) => data.computers.find((c) => c.id === id)?.label ?? "";
 
@@ -53,7 +57,7 @@ export function StudioTab({ data, onOpen }: { data: WebMobileData; onOpen: (sess
             <WebComputerCard title="All computers" caption={allCaption(data.totals)} status={data.totals.running > 0 ? "working" : "online"} kind="all" selected={effective === "all"} onSelect={() => select("all")} />
             {data.computers.map((computer) => {
               const state = data.states[computer.id] ?? { kind: "loading" as const };
-              const status = computerCardStatus(computer, state);
+              const status = computerCardStatus(computer, state, data.connection[computer.id] ?? "connected");
               return <WebComputerCard key={computer.id} title={computer.label} caption={computerCardCaption(status, state)} status={status} kind={computer.kind} selected={effective === computer.id} onSelect={() => select(computer.id)} />;
             })}
           </div>
@@ -73,7 +77,15 @@ export function StudioTab({ data, onOpen }: { data: WebMobileData; onOpen: (sess
         </div>
       ) : null}
       {sections.map((section) => (
-        <SectionBlock key={section.key} section={section} detailOf={(session) => [session.project, effective === "all" ? undefined : labelOf(session.computerId), session.agent ? "agent" : "shell"].filter(Boolean).join(" · ")} onOpen={onOpen} />
+        <SectionBlock
+          key={section.key}
+          section={section}
+          updatedAt={data.updatedAt[section.computerId]}
+          now={now}
+          detailOf={(session) => [session.project, effective === "all" ? undefined : labelOf(session.computerId), session.agent ? "agent" : "shell"].filter(Boolean).join(" · ")}
+          onOpen={onOpen}
+          onShowMore={() => setPages((current) => ({ ...current, [section.key]: (current[section.key] ?? 1) + 1 }))}
+        />
       ))}
     </div>
   );
@@ -87,14 +99,27 @@ function SectionNote({ section }: { section: SessionSection }) {
   return <p className="px-4 py-2 text-xs text-muted-foreground">No sessions</p>;
 }
 
-function SectionBlock({ section, detailOf, onOpen }: { section: SessionSection; detailOf: (session: StudioSession) => string; onOpen: (session: StudioSession) => void }) {
+function SectionBlock({ section, updatedAt, now, detailOf, onOpen, onShowMore }: {
+  section: SessionSection;
+  updatedAt: number | undefined;
+  now: number;
+  detailOf: (session: StudioSession) => string;
+  onOpen: (session: StudioSession) => void;
+  onShowMore: () => void;
+}) {
+  // Rows kept from an earlier answer say how old they are.
+  const stale = (section.state === "reconnecting" || section.state === "offline") && section.data.length > 0 && updatedAt !== undefined;
   return (
     <section aria-label={section.title}>
       <h2 className="px-4 pt-4 text-xs font-medium text-muted-foreground">{section.title}</h2>
       <SectionNote section={section} />
+      {stale ? <p data-testid={`web-section-stale-${section.key}`} className="px-4 py-1 text-xs text-muted-foreground">{`${section.state === "offline" ? "Offline" : "Reconnecting"} · last updated ${ageLabel(updatedAt, now)}`}</p> : null}
       {section.data.map((session) => (
         <WebSessionRow key={session.id} session={session} dimmed={section.state === "offline"} detail={detailOf(session)} onOpen={() => onOpen(session)} />
       ))}
+      {section.hiddenCount > 0 ? (
+        <button type="button" onClick={onShowMore} className="min-h-11 px-4 text-sm font-medium">{`Show ${Math.min(section.hiddenCount, 50)} more`}</button>
+      ) : null}
     </section>
   );
 }

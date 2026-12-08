@@ -129,3 +129,52 @@ describe("mobile Matrix client adapter", () => {
     expect(peak).toBeGreaterThan(1);
   });
 });
+
+describe("self-hosted credential (Greptile #4130)", () => {
+  it("uses the live gateway connection, which holds the Basic Auth value storage never keeps", async () => {
+    const { defaultMobileClientDeps } = require("../../lib/client");
+    const live = { id: "custom", url: "https://box.example.com", name: "Self-hosted Matrix OS", addedAt: 0, token: "Basic abc" };
+    const deps = defaultMobileClientDeps(async () => null, () => live);
+    await expect(deps.getConnection()).resolves.toEqual(live);
+  });
+});
+
+describe("computers known before the first list (Greptile #4131)", () => {
+  it("loads the inventory itself when a restored screen asks for a computer first", async () => {
+    const listTerminals = jest.fn(async () => []);
+    const client = createMobileMatrixClient(deps({ listTerminals }));
+    await expect(client.computer("alice:primary").studio.computerSummary()).resolves.toMatchObject({ computerId: "alice:primary" });
+    expect(listTerminals).toHaveBeenCalledTimes(1);
+  });
+
+  it("still rejects a computer the inventory does not have", async () => {
+    const client = createMobileMatrixClient(deps());
+    await expect(client.computer("bob:primary").studio.computerSummary()).rejects.toThrow("Computer unavailable.");
+  });
+});
+
+describe("inbox paging (Greptile #4132)", () => {
+  it("follows the cursor so later approvals appear, and reports a list cut at the cap", async () => {
+    const page = (n: number) => Array.from({ length: 100 }, (_, i) => ({ id: `p${n}-${i}`, source: "agents", kind: "approval", state: "done", title: "t", actor: { name: "a" }, createdAt: 1, revision: 1 }));
+    const inboxList = jest.fn(async (_base: string, _token: unknown, cursor: string | null) => {
+      if (cursor === null) return { items: page(0), nextCursor: "c1" };
+      return { items: [{ ...page(1)[0]!, id: "late-approval", state: "needs_you" }], nextCursor: null };
+    });
+    const client = createMobileMatrixClient(deps({ inboxList } as Partial<MobileClientDeps>));
+    await client.computers.list();
+    const result = await client.computer("alice:primary").agents.inbox.list();
+    expect(inboxList).toHaveBeenCalledTimes(2);
+    expect(inboxList.mock.calls[1]?.[2]).toBe("c1");
+    expect(result.items.some((item) => item.id === "late-approval")).toBe(true);
+    expect(result.nextCursor).toBeNull();
+  });
+});
+
+describe("approval revoke through the client (D16)", () => {
+  it("sends Undo to the computer that holds the approval", async () => {
+    const revokeApproval = jest.fn(async () => ({ outcome: "revoked" as const }));
+    const client = createMobileMatrixClient(deps({ revokeApproval } as Partial<MobileClientDeps>));
+    await expect(client.computer("alice:primary").agents.approvals.revoke("apr_1", { decisionId: "dec_0001", revision: 5, device: "phone" })).resolves.toEqual({ outcome: "revoked" });
+    expect(revokeApproval).toHaveBeenCalledWith("https://app.matrix-os.com/vm/alice", expect.any(Function), "apr_1", expect.objectContaining({ decisionId: "dec_0001", revision: 5 }));
+  });
+});

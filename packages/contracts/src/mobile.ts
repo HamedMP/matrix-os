@@ -101,6 +101,20 @@ export interface ConnectionFacts {
   foregroundedAt?: number | null;
 }
 
+/**
+ * When a computer's summary started failing: one interval after its last
+ * success, or, if it never answered, at its first failed refresh (each failed
+ * cycle is one interval). Inventory refreshes never restart it.
+ */
+export function summaryFailingSince(
+  query: { isError: boolean; dataUpdatedAt: number; errorUpdatedAt: number; errorUpdateCount: number },
+  intervalMs: number,
+): number | null {
+  if (!query.isError) return null;
+  if (query.dataUpdatedAt > 0) return query.dataUpdatedAt + intervalMs;
+  return query.errorUpdatedAt - Math.max(0, query.errorUpdateCount - 1) * intervalMs;
+}
+
 export function connectionView(facts: ConnectionFacts, now: number): ConnectionView {
   if (facts.asleep) return "asleep";
   if (facts.failingSince === null) return "connected";
@@ -524,7 +538,8 @@ export type ComputerInboxState =
   | { kind: "error" }
   /** The computer runs a Matrix without the agents inbox (older bundle). */
   | { kind: "unsupported" }
-  | { kind: "ok"; items: InboxItem[]; asOf: number };
+  /** `complete: false`: the list was cut at the memory cap and more items exist. */
+  | { kind: "ok"; items: InboxItem[]; asOf: number; complete?: boolean };
 
 export interface MergedInboxItem extends InboxItem {
   computerId: string;
@@ -539,6 +554,8 @@ export interface MergedInbox {
   /** Computers that did not (loading, failing, stale). */
   unreachable: string[];
   unsupported: string[];
+  /** Computers whose list was cut at the memory cap: later items may need you. */
+  partial: string[];
 }
 
 /** Needs-you first, oldest first, across every computer (MB-I1); the rest newest first under "Earlier". */
@@ -551,6 +568,7 @@ export function mergeInbox(
   const earlier: MergedInboxItem[] = [];
   const unreachable: string[] = [];
   const unsupported: string[] = [];
+  const partial: string[] = [];
   let answered = 0;
   for (const computer of computers) {
     const state = states[computer.id];
@@ -564,6 +582,7 @@ export function mergeInbox(
     }
     if (now - state.asOf > INBOX_FRESH_MS) unreachable.push(computer.label);
     else answered += 1;
+    if (state.complete === false) partial.push(computer.label);
     for (const item of state.items.slice(0, MAX_INBOX_ITEMS_PER_COMPUTER)) {
       const merged = { ...item, computerId: computer.id, computerLabel: computer.label };
       if (item.state === "needs_you" || item.state === "stalled" || item.state === "failed") needsYou.push(merged);
@@ -572,7 +591,7 @@ export function mergeInbox(
   }
   needsYou.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
   earlier.sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
-  return { needsYou, earlier, answered, unreachable, unsupported };
+  return { needsYou, earlier, answered, unreachable, unsupported, partial };
 }
 
 /**
@@ -590,6 +609,13 @@ export function inboxEmptyMessage(merged: MergedInbox): { title: string; detail:
     return {
       title: `${silent.length} ${silent.length === 1 ? "computer" : "computers"} unreachable: can't confirm`,
       detail: `Nothing needs you on ${merged.answered} of ${merged.answered + silent.length}. Not heard from: ${names}.`,
+      caughtUp: false,
+    };
+  }
+  if (merged.partial.length > 0) {
+    return {
+      title: `Can't confirm everything on ${merged.partial.slice(0, 2).join(", ")}${merged.partial.length > 2 ? ` and ${merged.partial.length - 2} more` : ""}`,
+      detail: `Showing the newest ${MAX_INBOX_ITEMS_PER_COMPUTER.toLocaleString("en-US")} items. Open the computer to see the rest.`,
       caughtUp: false,
     };
   }

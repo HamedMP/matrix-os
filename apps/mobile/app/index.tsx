@@ -37,18 +37,22 @@ function SignedInJourneyGate() {
       // True once this launch has opened the shell on a remembered answer; the
       // request below then only confirms it instead of holding the app back.
       let enteredFromMemory = false;
+      // Set when the journey sends the user back to the gate: a shell still
+      // waiting on flags must not then replace the setup screen.
+      let entryRejected = false;
+      const stillEntering = () => active && !entryRejected;
       try {
         const [gateway, remembered] = await Promise.all([
           getSelectedGatewayConnection(),
           userId ? wasJourneyConnectable(userId) : false,
         ]);
         if (!isHostedGatewayUrl(gateway.url)) {
-          void openShell(router);
+          void openShell(router, stillEntering);
           return;
         }
         if (remembered && active) {
           enteredFromMemory = true;
-          void openShell(router);
+          void openShell(router, stillEntering);
         }
         const token = await getToken();
         const next = await fetchMobileJourney(getMobileJourneyGatewayUrl(gateway.url), token);
@@ -57,7 +61,7 @@ function SignedInJourneyGate() {
         const stillSignedIn = () => !enteredFromMemory || getClerkInstance().user?.id === userId;
         if (next.status === "ok" && isConnectablePhase(next.journey.phase)) {
           if (userId && stillSignedIn()) void rememberJourneyConnectable(userId);
-          if (active && !enteredFromMemory) void openShell(router);
+          if (active && !enteredFromMemory) void openShell(router, stillEntering);
           return;
         }
         if (enteredFromMemory) {
@@ -65,6 +69,7 @@ function SignedInJourneyGate() {
           // that could not be made leaves them in the shell, which reports its
           // own connection errors.
           if (next.status === "unreachable") return;
+          entryRejected = true;
           // The answer is about this user's account, so their remembered
           // answer goes whoever is signed in now.
           await forgetJourneyConnectable(userId);

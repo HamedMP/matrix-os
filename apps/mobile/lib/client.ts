@@ -16,6 +16,7 @@ import {
   type ApprovalRevokeResult,
   type InboxListResponse,
 } from "@/lib/inbox/contract";
+import { MAX_INBOX_ITEMS_PER_COMPUTER } from "@/lib/inbox/model";
 import {
   Ws4ApprovalSchema,
   Ws4InboxItemSchema,
@@ -95,7 +96,7 @@ export interface MobileClientDeps {
   renameTerminal: (baseUrl: string, token: () => Promise<string | null>, ref: { workspaceId: string; tabId: string; revision: number }, name: string) => Promise<void>;
   createTerminal: (baseUrl: string, token: () => Promise<string | null>, name: string) => Promise<string>;
   terminalConnector: (baseUrl: string, token: () => Promise<string | null>) => TerminalConnector;
-  inboxList: (baseUrl: string, token: () => Promise<string | null>) => Promise<InboxListResponse>;
+  inboxList: (baseUrl: string, token: () => Promise<string | null>, cursor?: string | null) => Promise<InboxListResponse>;
   decideApproval: (baseUrl: string, token: () => Promise<string | null>, approvalId: string, request: ApprovalDecisionRequest) => Promise<ApprovalDecisionResult>;
   agentsJson: <T>(baseUrl: string, token: () => Promise<string | null>, path: string, init: { method: "GET" | "POST"; body?: unknown; query?: Record<string, string> }, parse: (value: unknown) => T) => Promise<T>;
   revokeApproval: (baseUrl: string, token: () => Promise<string | null>, approvalId: string, request: ApprovalRevokeRequest) => Promise<ApprovalRevokeResult>;
@@ -218,6 +219,22 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
   // One terminal connector per listed computer; cleared when the list changes.
   const connectors = new Map<string, TerminalConnector>();
 
+  /**
+   * A screen restored from the launch cache can ask for a computer before this
+   * client listed any: list once, then look again (still unknown → rejected).
+   */
+  async function knownEntry(computerId: string) {
+    const entry = known.get(computerId);
+    if (entry) return entry;
+    try {
+      await list();
+    } catch (error: unknown) {
+      console.warn("[mobile-client] inventory unavailable", error instanceof Error ? error.name : typeof error);
+      return undefined;
+    }
+    return known.get(computerId);
+  }
+
   async function list(): Promise<StudioComputer[]> {
     const connection = await deps.getConnection();
     const next = new Map<string, { computer: StudioComputer; token: () => Promise<string | null> }>();
@@ -255,21 +272,21 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
   }
 
   function computer(computerId: string): ComputerClient {
-    const entryOf = () => {
-      const entry = known.get(computerId);
+    const entryOf = async () => {
+      const entry = await knownEntry(computerId);
       if (!entry) throw new Error(COMPUTER_UNAVAILABLE);
       return entry;
     };
     const rabbitAction = (verb: "pause" | "resume" | "archive") => async (rabbitId: string, baseRevision: number) => {
-      const entry = entryOf();
+      const entry = await entryOf();
       await deps.agentsJson(entry.computer.baseUrl, entry.token, `/api/rabbits/${encodeURIComponent(rabbitId)}/${verb}`, { method: "POST", body: { baseRevision } }, () => undefined);
     };
     const brainCall = async <T,>(path: string, init: { method: "GET" | "POST"; body?: unknown }, parse: (value: unknown) => T) => {
-      const entry = entryOf();
+      const entry = await entryOf();
       return deps.agentsJson(entry.computer.baseUrl, entry.token, `/api/brain${path}`, init, parse);
     };
     const storeCall = async <T,>(path: string, init: { method: "GET" | "POST"; body?: unknown; query?: Record<string, string> }, parse: (value: unknown) => T) => {
-      const entry = entryOf();
+      const entry = await entryOf();
       return deps.agentsJson(entry.computer.baseUrl, entry.token, `/api/store${path}`, init, parse);
     };
     return {
@@ -295,7 +312,7 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
       },
       rabbits: {
         list: () => limit(async () => {
-          const entry = entryOf();
+          const entry = await entryOf();
           const body = await deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/rabbits", { method: "GET" }, (value) => Ws6RabbitListSchema.parse(value));
           return body.rabbits.map((raw) => Ws6RabbitSchema.safeParse(raw)).flatMap((parsed) => (parsed.success ? [rabbitRowFromWs6(computerId, parsed.data)] : []));
         }),
@@ -305,40 +322,47 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
       },
       agents: {
         spawn: async (request) => {
-          const entry = entryOf();
+          const entry = await entryOf();
           return deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/agents/spawn", { method: "POST", body: SpawnRequestSchema.parse(request) }, (value) => SpawnResultSchema.parse(value));
         },
         nodes: {
           forSession: async (sessionId, labelOf) => {
-            const entry = entryOf();
+            const entry = await entryOf();
             const list = await deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/agents/nodes", { method: "GET" }, (value) => Ws4NodesListSchema.parse(value));
             return sessionNodes(list.nodes, sessionId, labelOf);
           },
           send: async (nodeId, request) => {
-            const entry = entryOf();
+            const entry = await entryOf();
             await deps.agentsJson(entry.computer.baseUrl, entry.token, `/api/agents/nodes/${encodeURIComponent(nodeId)}/send`, { method: "POST", body: NodeSendRequestSchema.parse(request) }, () => undefined);
           },
         },
         inbox: {
+          // Follows the cursor up to the memory cap; a non-null nextCursor means the list was cut there.
           list: () => limit(async () => {
-            const entry = entryOf();
-            return deps.inboxList(entry.computer.baseUrl, entry.token);
+            const entry = await entryOf();
+            let page = await deps.inboxList(entry.computer.baseUrl, entry.token, null);
+            const items = [...page.items];
+            while (page.nextCursor !== null && items.length < MAX_INBOX_ITEMS_PER_COMPUTER) {
+              page = await deps.inboxList(entry.computer.baseUrl, entry.token, page.nextCursor);
+              items.push(...page.items);
+            }
+            return { items: items.slice(0, MAX_INBOX_ITEMS_PER_COMPUTER), nextCursor: page.nextCursor };
           }),
         },
         approvals: {
           decide: async (approvalId, request) => {
-            const entry = entryOf();
+            const entry = await entryOf();
             return deps.decideApproval(entry.computer.baseUrl, entry.token, approvalId, ApprovalDecisionRequestSchema.parse(request));
           },
           revoke: async (approvalId, request) => {
-            const entry = entryOf();
+            const entry = await entryOf();
             return deps.revokeApproval(entry.computer.baseUrl, entry.token, approvalId, ApprovalRevokeRequestSchema.parse(request));
           },
         },
       },
       studio: {
         computerSummary: () => limit(async () => {
-          const entry = known.get(computerId);
+          const entry = await knownEntry(computerId);
           if (!entry) throw new Error(COMPUTER_UNAVAILABLE);
           const terminals = await deps.listTerminals(entry.computer.baseUrl, entry.token);
           const sessions = terminals.map((terminal) => toSession(computerId, terminal));
@@ -353,7 +377,7 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
       },
       sessions: {
         rename: async (session, name) => {
-          const entry = known.get(computerId);
+          const entry = await knownEntry(computerId);
           const [workspaceId, tabId] = session.id.split(":");
           if (!entry || !workspaceId || !tabId || session.revision === undefined) throw new Error(COMPUTER_UNAVAILABLE);
           await deps.renameTerminal(entry.computer.baseUrl, entry.token, { workspaceId, tabId, revision: session.revision }, name);
@@ -361,12 +385,12 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
       },
       terminals: {
         create: async (name) => {
-          const entry = known.get(computerId);
+          const entry = await knownEntry(computerId);
           if (!entry) throw new Error(COMPUTER_UNAVAILABLE);
           return deps.createTerminal(entry.computer.baseUrl, entry.token, name);
         },
         connect: async (options) => {
-          const entry = known.get(computerId);
+          const entry = await knownEntry(computerId);
           if (!entry) throw new Error(COMPUTER_UNAVAILABLE);
           let connector = connectors.get(computerId);
           if (!connector) {
@@ -382,10 +406,14 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
   return { computers: { list }, computer };
 }
 
-export function defaultMobileClientDeps(getToken: () => Promise<string | null>): MobileClientDeps {
+/**
+ * `getLive` is the app's live gateway connection: for a self-hosted computer it
+ * holds the Basic Auth value, which storage deliberately never keeps.
+ */
+export function defaultMobileClientDeps(getToken: () => Promise<string | null>, getLive: () => GatewayConnection | null = () => null): MobileClientDeps {
   return {
     getToken,
-    getConnection: getSelectedGatewayConnection,
+    getConnection: async () => getLive() ?? getSelectedGatewayConnection(),
     isHosted: isHostedGatewayUrl,
     hostedUrl: HOSTED_GATEWAY_URL,
     listInventory: fetchComputers,
@@ -393,12 +421,12 @@ export function defaultMobileClientDeps(getToken: () => Promise<string | null>):
     renameTerminal: (baseUrl, token, ref, name) => renameTerminalSession(token, baseUrl, ref, name),
     createTerminal: (baseUrl, token, name) => createTerminalSession(token, baseUrl, name),
     terminalConnector: (baseUrl, token) => new MobileTerminalClient(new GatewayClient(baseUrl, token)),
-    inboxList: async (baseUrl, token) => {
+    inboxList: async (baseUrl, token, cursor = null) => {
       const read = async <T,>(path: string, parse: (value: unknown) => T, query?: Record<string, string>): Promise<T | typeof UNSUPPORTED> => fetchAuthenticatedResponse(
         { url: buildGatewayRequestUrl(baseUrl, path, query), token, errorMessage: INBOX_UNAVAILABLE, timeoutMs: 10_000, expectedStatuses: [404] },
         async (response) => (response.status === 404 ? UNSUPPORTED : parse(await response.json())),
       );
-      const list = await read("/api/agents/inbox", (value) => Ws4InboxListSchema.parse(value), { limit: "100" });
+      const list = await read("/api/agents/inbox", (value) => Ws4InboxListSchema.parse(value), cursor ? { limit: "100", cursor } : { limit: "100" });
       if (list === UNSUPPORTED) throw new FeatureUnsupportedError();
       const wires = list.items.map((item) => Ws4InboxItemSchema.safeParse(item)).flatMap((parsed) => (parsed.success && parsed.data.state === "open" ? [parsed.data] : []));
       // The card needs the approval itself (digest, generation, hold); at most 4 reads at a time.
@@ -477,16 +505,21 @@ export function defaultMobileClientDeps(getToken: () => Promise<string | null>):
 
 /** The latest Clerk token getter; set by the provider after each render that changes it. */
 const clerkTokenSource: { get: () => Promise<string | null> } = { get: async () => null };
+/** The live gateway connection; set by the provider from the app's gateway context. */
+const liveConnectionSource: { get: () => GatewayConnection | null } = { get: () => null };
 
 const MobileClientContext = createContext<MobileMatrixClient | null>(null);
 
 /** Holds the app's one client for the Studio v2 screens; it always asks the latest Clerk session for a token. */
-export function MobileClientProvider({ children }: { children: ReactNode }) {
+export function MobileClientProvider({ children, liveConnection = null }: { children: ReactNode; liveConnection?: GatewayConnection | null }) {
   const { getToken } = useAuth();
   useEffect(() => {
     clerkTokenSource.get = getToken;
   }, [getToken]);
-  const [client] = useState(() => createMobileMatrixClient(defaultMobileClientDeps(() => clerkTokenSource.get())));
+  useEffect(() => {
+    liveConnectionSource.get = () => liveConnection;
+  }, [liveConnection]);
+  const [client] = useState(() => createMobileMatrixClient(defaultMobileClientDeps(() => clerkTokenSource.get(), () => liveConnectionSource.get())));
   return createElement(MobileClientContext.Provider, { value: client }, children);
 }
 

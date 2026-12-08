@@ -2,12 +2,15 @@ import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
 import {
   HITSTOP_MS,
+  connectionView,
   decisionRequest,
   mergeInbox,
   studioTotals,
+  summaryFailingSince,
   viewForResult,
   type ApprovalOption,
   type ComputerInboxState,
+  type ConnectionView,
   type DecisionView,
   type MergedInbox,
   type MergedInboxItem,
@@ -32,10 +35,16 @@ export interface WebMobileData {
   states: Record<string, SummaryState>;
   totals: StudioTotals;
   inbox: MergedInbox;
+  /** Grace-windowed connection per computer (connected, reconnecting, offline). */
+  connection: Record<string, ConnectionView>;
+  /** When each computer's summary last answered. */
+  updatedAt: Record<string, number>;
   loading: boolean;
   failed: boolean;
   refresh: () => Promise<void>;
 }
+
+const SUMMARY_REFRESH_MS = 5_000;
 
 /** The same per-computer reads as Native Mobile (spec 2794 MB-S1, MB-I1), each computer on its own. */
 export function useWebMobileData(now: number): WebMobileData {
@@ -50,7 +59,7 @@ export function useWebMobileData(now: number): WebMobileData {
     queries: reachable.map((computer) => ({
       queryKey: ["web-mobile-summary", computer.id],
       queryFn: () => readComputerSummary(computer),
-      refetchInterval: 5_000,
+      refetchInterval: SUMMARY_REFRESH_MS,
       retry: 1,
     })),
   });
@@ -69,8 +78,17 @@ export function useWebMobileData(now: number): WebMobileData {
     states[computer.id] = summary?.data ? { kind: "ok", summary: summary.data } : summary?.isError ? { kind: "error" } : { kind: "loading" };
     const inbox = inboxes[index];
     inboxStates[computer.id] = inbox?.data
-      ? { kind: "ok", items: inbox.data.items, asOf: inbox.data.asOf }
+      ? { kind: "ok", items: inbox.data.items, asOf: inbox.data.asOf, complete: inbox.data.nextCursor === null }
       : inbox?.error instanceof WebFeatureUnsupportedError ? { kind: "unsupported" } : inbox?.isError ? { kind: "error" } : { kind: "loading" };
+  });
+  // A summary that stops answering keeps its rows but shows Reconnecting, then Offline, with its age.
+  const connection: Record<string, ConnectionView> = {};
+  const updatedAt: Record<string, number> = {};
+  reachable.forEach((computer, index) => {
+    const summary = summaries[index];
+    if (!summary) return;
+    if (summary.dataUpdatedAt > 0) updatedAt[computer.id] = summary.dataUpdatedAt;
+    connection[computer.id] = connectionView({ failingSince: summaryFailingSince(summary, SUMMARY_REFRESH_MS) }, now);
   });
   const queryClient = useQueryClient();
   const refresh = useCallback(async () => {
@@ -81,7 +99,10 @@ export function useWebMobileData(now: number): WebMobileData {
     thisComputerOnly: computersQuery.data?.thisComputerOnly ?? false,
     states,
     totals: studioTotals(reachable.map((computer) => states[computer.id] ?? { kind: "loading" })),
-    inbox: mergeInbox(reachable.map((computer) => ({ id: computer.id, label: computer.label })), inboxStates, now),
+    // Every computer takes part, so one that was never checked keeps "All caught up" away.
+    inbox: mergeInbox(computers.map((computer) => ({ id: computer.id, label: computer.label })), inboxStates, now),
+    connection,
+    updatedAt,
     loading: computersQuery.isPending,
     failed: computersQuery.isError,
     refresh,
