@@ -1,0 +1,104 @@
+import { useCallback, useState, type KeyboardEvent } from "react";
+import { DEFAULT_RABBIT_SLIDERS, HATCH_STEPS, compileRabbitInstructions, type HatchCommitResponse, type HatchDraftPayload, type HatchStep } from "@matrix-os/contracts/rabbits";
+import type { RabbitsClient } from "../rabbits-client.js";
+import { useHatchDraft } from "../use-hatch-draft.js";
+import { EggAnimation } from "./EggAnimation.js";
+import { prefersReducedMotion } from "./motion.js";
+import { LivePreviewCard } from "./LivePreviewCard.js";
+import { EnvironmentStep, PersonalityStep, PurposeStep, SkillsStep } from "./hatch-steps.js";
+
+const STEP_LABEL: Record<HatchStep, string> = { purpose: "Purpose", personality: "Personality", skills: "Skills", environment: "Environment", hatch: "Hatch" };
+
+function StepBody({ step, payload, update }: { step: HatchStep; payload: HatchDraftPayload; update: (fields: HatchDraftPayload) => void }) {
+  switch (step) {
+    case "purpose": return <PurposeStep payload={payload} update={update} />;
+    case "personality": return <PersonalityStep payload={payload} update={update} />;
+    case "skills": return <SkillsStep payload={payload} update={update} />;
+    case "environment": return <EnvironmentStep payload={payload} update={update} />;
+    case "hatch": return (
+      <div className="matrix-hatch-step">
+        <h2>Ready to hatch</h2>
+        <p className="matrix-rabbit-caption">Check the summary, then hatch. Its first task only reads, so you can see it work safely.</p>
+      </div>
+    );
+    default: {
+      const unreachable: never = step;
+      return unreachable;
+    }
+  }
+}
+
+/** Advanced (R.12): model, prompt, tools, workflow; collapsed by default and rendered only when open. */
+function AdvancedPanel({ payload }: { payload: HatchDraftPayload }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className="matrix-hatch-advanced" open={open} onToggle={(event) => setOpen((event.target as HTMLDetailsElement).open)}>
+      <summary>Advanced <span>model, prompt, tools, workflow</span><span className="matrix-hatch-advanced-hint">Hidden by default</span></summary>
+      {open ? <div className="matrix-hatch-advanced-body">
+        <p className="matrix-rabbit-caption">Model: Matrix AI (managed). Tools come from its grants, never from traits.</p>
+        <pre aria-label="Compiled instructions">{compileRabbitInstructions({
+          name: payload.name?.trim() || "Your rabbit", career: payload.career || "Assistant", purpose: payload.purpose ?? "",
+          aspirations: payload.aspirations ?? [], traitChips: payload.traitChips ?? [], sliders: payload.sliders ?? DEFAULT_RABBIT_SLIDERS,
+        })}</pre>
+      </div> : null}
+    </details>
+  );
+}
+
+/** R.3–R.5c Hatch: five steps, a live preview, Advanced collapsed, then the hatch moment. */
+export function HatchFlow({ client, onHatched, onCancel, templateId }: {
+  client: RabbitsClient;
+  /** Start from a server-owned template (34.1). */
+  templateId?: string;
+  onHatched: (result: HatchCommitResponse) => void;
+  onCancel: () => void;
+}) {
+  const hatch = useHatchDraft(client, templateId ? { templateId } : {});
+  const [egg, setEgg] = useState<HatchCommitResponse | null>(null);
+  const index = HATCH_STEPS.indexOf(hatch.step);
+  const back = () => { if (index > 0) hatch.go(HATCH_STEPS[index - 1]!); };
+  const next = () => { if (index < HATCH_STEPS.length - 1) hatch.go(HATCH_STEPS[index + 1]!); };
+  const commit = async () => {
+    const result = await hatch.hatch();
+    if (result) setEgg(result);
+  };
+  const finish = useCallback(() => { if (egg) onHatched(egg); }, [egg, onHatched]);
+  // FR-38: ⌘↵ forward (or hatch on the last step), ⌘[ back.
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (!(event.metaKey || event.ctrlKey)) return;
+    if (event.key === "Enter") { event.preventDefault(); if (hatch.step === "hatch") void commit(); else next(); }
+    if (event.key === "[") { event.preventDefault(); back(); }
+  };
+
+  return (
+    <div className="matrix-hatch" onKeyDown={onKeyDown}>
+      <nav className="matrix-hatch-stepper" aria-label="Hatch steps">
+        <ol>
+          {HATCH_STEPS.map((step, position) => (
+            <li key={step}>
+              <button type="button" aria-current={step === hatch.step ? "step" : undefined} onClick={() => hatch.go(step)} disabled={!hatch.ready}>
+                <span className="matrix-hatch-step-number">{position + 1}</span>{STEP_LABEL[step]}
+              </button>
+            </li>
+          ))}
+        </ol>
+        <button type="button" className="matrix-rabbit-back" onClick={onCancel}>Close</button>
+      </nav>
+      <div className="matrix-hatch-body">
+        <div className="matrix-hatch-main">
+          <StepBody step={hatch.step} payload={hatch.payload} update={hatch.update} />
+          {hatch.error ? <div className="matrix-rabbits-stale" role="alert">{hatch.error}</div> : null}
+          <AdvancedPanel payload={hatch.payload} />
+          <footer className="matrix-hatch-footer">
+            <button type="button" onClick={back} disabled={index === 0}>Back</button>
+            {hatch.step === "hatch"
+              ? <button type="button" className="matrix-rabbits-primary" onClick={() => void commit()} disabled={!hatch.ready || hatch.hatching}>{hatch.hatching ? "Hatching…" : "Hatch"}</button>
+              : <button type="button" className="matrix-rabbits-primary" onClick={next} disabled={!hatch.ready}>Next</button>}
+          </footer>
+        </div>
+        <LivePreviewCard payload={hatch.payload} stepLabel={STEP_LABEL[hatch.step]} />
+      </div>
+      {egg ? <EggAnimation onDone={finish} reducedMotion={prefersReducedMotion()} /> : null}
+    </div>
+  );
+}
