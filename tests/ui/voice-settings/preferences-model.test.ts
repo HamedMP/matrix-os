@@ -49,4 +49,12 @@ describe("voice preferences optimistic model", () => {
       }
     });
   });
+
+  it("adopts a newer save from another view, never over pending edits", () => {
+    const newer = { ...DEFAULT_VOICE_PREFERENCES, revision: 2, voice: { ...DEFAULT_VOICE_PREFERENCES.voice, captions: false } };
+    expect(reducePreferences(loaded, { type: "external", preferences: newer }).shown?.voice.captions).toBe(false);
+    const editing = reducePreferences(loaded, { type: "edit", patch: { voice: { persona: "sage" } } });
+    expect(reducePreferences(editing, { type: "external", preferences: newer })).toBe(editing);
+    expect(reducePreferences(loaded, { type: "external", preferences: { ...newer, revision: 0 } })).toBe(loaded);
+  });
 });

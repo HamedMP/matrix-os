@@ -16,7 +16,7 @@ class FakeSocket implements VoiceSocketLike {
   receive(frame: object) { this.onmessage?.({ data: JSON.stringify(frame) }); }
 }
 
-function setup(options: { micError?: Error; createError?: Error } = {}) {
+function setup(options: { micError?: Error; createError?: Error; defaults?: () => { turnMode: "hands_free" | "push_to_talk"; persona: "juniper" | "sage" | "ember" | "atlas"; interruptBySpeaking: boolean } } = {}) {
   const socket = new FakeSocket();
   const transport: VoiceTransport = {
     capabilities: vi.fn(),
@@ -41,7 +41,7 @@ function setup(options: { micError?: Error; createError?: Error } = {}) {
     createPlayback: vi.fn(() => playback),
   };
   const store = createTalkStore();
-  const controller = createTalkController({ transport, audio, store, surface: "web_desktop" });
+  const controller = createTalkController({ transport, audio, store, surface: "web_desktop", ...(options.defaults ? { defaults: options.defaults } : {}) });
   return { socket, transport, audio, store, controller, mic, playback, say: (pcm: Uint8Array, value = 0.3) => { level?.(value); chunk?.(pcm); } };
 }
 
@@ -121,5 +121,21 @@ describe("talk controller", () => {
     expect(socket.closed).toBe(true);
     expect(store.getState().open).toBe(false);
     expect(transport.endSession).toHaveBeenCalledWith("vs_one");
+  });
+
+  it("starts with the saved mode and voice, and never barges in when interrupt-by-speaking is off", async () => {
+    const { controller, store, socket, say, playback } = setup({ defaults: () => ({ turnMode: "push_to_talk", persona: "ember", interruptBySpeaking: false }) });
+    await controller.start();
+    expect(store.getState()).toMatchObject({ turnMode: "push_to_talk", persona: "ember" });
+    socket.open();
+    expect(socket.sent[0]).toMatchObject({ type: "start", turnMode: "push_to_talk", persona: "ember" });
+    socket.receive({ type: "ready", epoch: 4, seq: 1, sessionId: "vs_one", persona: "ember", audioLocality: "cloud", output: { codec: "pcm_s16le", sampleRateHz: 16000 }, maxSessionMs: 1000 });
+    socket.receive({ type: "response.audio", epoch: 4, seq: 2, responseId: "vresp_r1", data: btoa("\u0000\u0001") });
+    const frame = new Uint8Array(1280);
+    for (let index = 0; index < 6; index += 1) say(frame);
+    expect(playback.flush).not.toHaveBeenCalled();
+    controller.interrupt();
+    expect(playback.flush).toHaveBeenCalledTimes(1);
+    expect(socket.sent.find((sent) => sent.type === "interrupt")).toMatchObject({ responseId: "vresp_r1" });
   });
 });

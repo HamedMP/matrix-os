@@ -54,7 +54,7 @@ function EnabledHost({ view, chat, openChat, openModelSettings }: HostProps) {
   const messages = chat?.messages;
   const transcript = useMemo(() => overlayTranscript(messages ?? []), [messages]);
   const talk = useActiveTalkController();
-  const startTalk = useMemo(() => (talk ? () => { matrixAgentStore.close(); void talk.start("hands_free"); } : undefined), [talk]);
+  const startTalk = useMemo(() => (talk ? () => { matrixAgentStore.close(); void talk.start(); } : undefined), [talk]);
   return <>
     <MinimizedRabbit view={view} zIndex={SHELL_Z_INDEX.matrixAgent} onOpenTarget={openTarget} />
     {port ? <MatrixAgentOverlay port={port} zIndex={SHELL_Z_INDEX.matrixAgent} transcript={transcript} working={chat?.busy ?? false} onChangeModel={openModelSettings} onTalk={startTalk} /> : null}

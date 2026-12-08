@@ -4,7 +4,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import type { VoiceSurfaceSchema } from "@matrix-os/contracts/voice-session";
 import type { z } from "zod/v4";
 import { createReplyPlayback, startMicCapture } from "./audio-io.js";
-import { createTalkController, type TalkController, type VoiceTransport } from "./talk-controller.js";
+import { createTalkController, type TalkController, type TalkDefaults, type VoiceTransport } from "./talk-controller.js";
 import { setTalkLevels } from "./talk-levels.js";
 import { talkStore } from "./talk-store.js";
 
@@ -30,8 +30,8 @@ const browserAudio = {
  * Creates the renderer's talk controller on the real microphone and speakers and
  * publishes it; ends talk and releases every device on unmount.
  */
-export function useTalkHost({ transport, surface }: { transport: VoiceTransport; surface: z.infer<typeof VoiceSurfaceSchema> }): TalkController {
-  const [controller] = useState(() => createTalkController({ transport, audio: browserAudio, store: talkStore, surface, onLevels: setTalkLevels }));
+export function useTalkHost({ transport, surface, defaults }: { transport: VoiceTransport; surface: z.infer<typeof VoiceSurfaceSchema>; defaults?: () => TalkDefaults }): TalkController {
+  const [controller] = useState(() => createTalkController({ transport, audio: browserAudio, store: talkStore, surface, onLevels: setTalkLevels, ...(defaults ? { defaults } : {}) }));
   useEffect(() => {
     setActive(controller);
     return () => {
@@ -55,7 +55,7 @@ export function useTalkShortcut(controller: TalkController | null, enabled = tru
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || !isTalkKey(event)) return;
       event.preventDefault();
-      void (controller.isActive() ? controller.stop() : controller.start("hands_free"));
+      void (controller.isActive() ? controller.stop() : controller.start());
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);

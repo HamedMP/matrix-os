@@ -41,7 +41,13 @@ function Captions({ captions, interruptHint }: { captions: readonly TalkCaption[
  * Talk mode (Figma 24.1, 24.2): the orb, the state, the voice picker, Pause and close,
  * with live captions of both sides above it.
  */
-export function TalkBar({ controller, zIndex, interruptBySpeaking = true }: { controller: TalkController; zIndex: number; interruptBySpeaking?: boolean }) {
+export function TalkBar({ controller, zIndex, interruptBySpeaking = true, captions: showCaptions = true, onPersonaChange }: {
+  controller: TalkController; zIndex: number; interruptBySpeaking?: boolean;
+  /** Settings · Voice "Captions". */
+  captions?: boolean;
+  /** Saves the pick as a preference; it applies from the next session's first reply. */
+  onPersonaChange?: (persona: VoicePersonaId) => void;
+}) {
   const open = useTalk((state) => state.open);
   const phase = useTalk((state) => state.phase);
   const captions = useTalk((state) => state.captions);
@@ -52,15 +58,15 @@ export function TalkBar({ controller, zIndex, interruptBySpeaking = true }: { co
   const paused = phase === "paused";
   const failed = phase === "error" || phase === "ended";
   return <div className="matrix-talk" style={{ zIndex }} data-testid="talk-bar">
-    <Captions captions={captions} interruptHint={interruptBySpeaking && !failed} />
+    {showCaptions ? <Captions captions={captions} interruptHint={interruptBySpeaking && !failed} /> : null}
     <div className="matrix-talk-bar" role="group" aria-label="Talk to Matrix">
       <span className="matrix-talk-orb" data-state={phase} aria-hidden="true"><RabbitGlyph size={16} /></span>
       {failed ? <MicOff size={15} aria-hidden="true" /> : <Waveform />}
       <span className="matrix-talk-state" role="status" data-state={phase}>{label}</span>
-      {failed && error?.retryable ? <button type="button" className="matrix-talk-chip" onClick={() => { void controller.start("hands_free", persona); }}>Try again</button> : null}
+      {failed && error?.retryable ? <button type="button" className="matrix-talk-chip" onClick={() => { void controller.start(undefined, persona); }}>Try again</button> : null}
       <label className="matrix-talk-chip">
         <span>Voice:</span>
-        <select aria-label="Voice" value={persona} onChange={(event) => controller.setPersona(event.target.value as VoicePersonaId)}>
+        <select aria-label="Voice" value={persona} onChange={(event) => { const next = event.target.value as VoicePersonaId; controller.setPersona(next); onPersonaChange?.(next); }}>
           {VOICE_PERSONAS.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
         </select>
       </label>
@@ -78,7 +84,7 @@ export function TalkButton({ controller, onPrefetch }: { controller: TalkControl
   return <button type="button" aria-label={open ? "End talk" : "Talk to Matrix"} aria-pressed={open} title="Talk to Matrix (⌘⇧Space)"
     className="matrix-agent-mark no-drag relative flex size-7 shrink-0 items-center justify-center rounded-md outline-none transition-colors hover:bg-black/5 focus-visible:ring-2 focus-visible:ring-current"
     onPointerEnter={onPrefetch} onFocus={onPrefetch}
-    onClick={() => { void (open ? controller.stop() : controller.start("hands_free")); }}>
+    onClick={() => { void (open ? controller.stop() : controller.start()); }}>
     <Mic size={14} aria-hidden="true" />
   </button>;
 }
