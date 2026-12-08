@@ -48,7 +48,8 @@ export function AskRabbitBox({ example, suggestions, onSubmit, unavailable, busy
         <input
           className="oui-rabbit-box__input"
           aria-label={lead}
-          placeholder={`${lead}, for example “${example}”`}
+          placeholder={`${lead}…`}
+          title={example}
           value={prompt}
           maxLength={maxLength}
           onChange={(event) => setPrompt(event.target.value)}

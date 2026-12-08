@@ -43,7 +43,7 @@ describe("Calendar Today home", () => {
     expect(screen.getByText("Now")).toBeTruthy();
     expect(screen.getByRole("heading", { name: /To approve/ }).textContent).toContain("1");
     expect(screen.getByRole("heading", { name: "Upcoming" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Open week view" }));
+    fireEvent.click(screen.getByRole("button", { name: "Week" }));
     expect(screen.getByRole("toolbar", { name: "Calendar" })).toBeTruthy();
     // Fault: coming back from another week draws that week's events as today.
     act(() => { store.shift(1); });
@@ -93,7 +93,7 @@ describe("Calendar Today home", () => {
     fireEvent.click(first!);
     fireEvent.click(second!);
     expect(screen.getByText("2 proposals declined")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Open week view" }));
+    fireEvent.click(screen.getByRole("button", { name: "Week" }));
     expect(store.getSnapshot().proposals).toHaveLength(2);
     // Fault (Codex P1): during Undo the declined proposals still drew on the grid and could open the composer.
     expect(document.querySelectorAll("[data-proposal-id]")).toHaveLength(0);
@@ -315,18 +315,26 @@ describe("Calendar Today home Upcoming", () => {
   });
 
   // Fault: a failed read of the next days reads as an empty week.
-  it("says it couldn't check the next days when that read fails", async () => {
+  // Copy pass (visual-copy-office #1): an error says how to fix it, with a Retry that reads again.
+  it("says it couldn't check the next days when that read fails, and Retry reads again", async () => {
     const { store } = await setup({ officeBridge: on, preferences: { view: "day" } });
     await settle();
     cleanup();
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    let fail = true;
+    const read = vi.fn((start: string, end: string) => (fail ? Promise.reject(new Error("calendar unreadable")) : store.readEventRange(start, end)));
     render(<CalendarHome state={store.getSnapshot()} now={NOW} canCreate onView={() => undefined} onNew={() => undefined}
-      onProposal={() => undefined} onDecline={async () => undefined} readEvents={() => Promise.reject(new Error("calendar unreadable"))}
+      onProposal={() => undefined} onDecline={async () => undefined} readEvents={read}
       declines={{ declining: [], limitReached: false, start: vi.fn(), undo: vi.fn() }} />);
     await settle();
     const upcomingSection = screen.getByRole("heading", { name: "Upcoming" }).closest("section")!;
     await waitFor(() => expect(within(upcomingSection).getByText("Couldn't check the next days.")).toBeTruthy());
     expect(within(upcomingSection).queryByText("Nothing else this week.")).toBeNull();
+    const todaySection = screen.getByRole("heading", { name: /^Today/ }).closest("section")!;
+    expect(within(todaySection).getByRole("alert").textContent).toContain("Couldn't load events.");
+    fail = false;
+    fireEvent.click(within(todaySection).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(within(upcomingSection).queryByText("Couldn't check the next days.")).toBeNull());
   });
 });
 
@@ -417,7 +425,7 @@ describe("Expired agent proposals (CAL-2)", () => {
     const { store } = await setup({ officeBridge: on });
     act(() => { store.receiveProposals([past]); });
     await settle();
-    fireEvent.click(screen.getByRole("button", { name: "Open week view" }));
+    fireEvent.click(screen.getByRole("button", { name: "Week" }));
     const block = screen.getByRole("button", { name: /^Expired proposal .*Missed sync/ });
     expect(block.getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(block);

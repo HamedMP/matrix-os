@@ -85,9 +85,8 @@ export function DocsHomeScreen({ officeHome, slotImport, loading, error, onOpenP
       empty={{
         icon: <FileText size={24} />,
         headline: "No documents yet",
-        description: "Start blank, from a template, or open a .docx from This computer, Matrix home or Drive.",
+        description: "Start blank or from a template.",
         primary: { label: "New document", icon: <Plus size={15} aria-hidden="true" />, onClick: onNewBlank },
-        secondary: "templates",
       }}
       busy={loading}
       notice={error !== null && (
