@@ -18,12 +18,16 @@ const MAX_WALKED_ENTRIES = 100_000;
 const REPO_PATH = /^\/[A-Za-z0-9_.-]{1,100}(?:\/[A-Za-z0-9_.-]{1,100}){1,3}$/;
 const GIT_REF = /^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]{1,100}$/;
 
-export type GitFetchErrorCode = "refused" | "timeout" | "too_large" | "failed";
+export type GitFetchErrorCode = "refused" | "timeout" | "too_large" | "failed" | "aborted";
 export class GitFetchError extends Error {
   constructor(readonly code: GitFetchErrorCode) {
     super(`Git fetch ${code}`);
     this.name = "GitFetchError";
   }
+}
+
+function checkCancelled(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new GitFetchError("aborted");
 }
 
 /** A Git URL a view may come from, or null. Never a redirect target, a local path or another protocol. */
@@ -85,15 +89,17 @@ export async function resolveGitCheckoutDirectory(root: string, path: string): P
 }
 
 /** Every regular output file, sorted. Git metadata is excluded from static installs. */
-export async function listPrebuiltFiles(checkout: string, output: string): Promise<string[] | null> {
+export async function listPrebuiltFiles(checkout: string, output: string, signal?: AbortSignal): Promise<string[] | null> {
   const files: string[] = [];
   const pending = [""];
   let walked = 0;
   while (pending.length) {
+    checkCancelled(signal);
     const rel = pending.pop()!;
     const dir = await resolveGitCheckoutDirectory(checkout, join(output, rel));
     if (!dir) return null;
     for await (const entry of await opendir(dir)) {
+      checkCancelled(signal);
       if (++walked > MAX_WALKED_ENTRIES) throw new GitFetchError("too_large");
       if (!rel && entry.name === ".git") continue;
       const path = rel ? `${rel}/${entry.name}` : entry.name;
@@ -108,11 +114,14 @@ export async function listPrebuiltFiles(checkout: string, output: string): Promi
 }
 
 /** Digest the same bytes written into staging. Neither the walk nor copy follows file symlinks. */
-export async function digestPrebuiltFiles(checkout: string, output: string, files: readonly string[], staging?: string): Promise<string> {
+export async function digestPrebuiltFiles(
+  checkout: string, output: string, files: readonly string[], { staging, signal }: { staging?: string; signal?: AbortSignal } = {},
+): Promise<string> {
   const hash = createHash("sha256");
   const buffer = Buffer.alloc(64 * 1024);
   let total = 0;
   for (const file of files) {
+    checkCancelled(signal);
     const parent = await resolveGitCheckoutDirectory(checkout, join(output, dirname(file)));
     if (!parent) throw new GitFetchError("refused");
     const source = await open(join(parent, basename(file)), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch((error: unknown) => {
@@ -133,6 +142,7 @@ export async function digestPrebuiltFiles(checkout: string, output: string, file
       hash.update(`${file}\0`);
       while (true) {
         const { bytesRead } = await source.read(buffer);
+        checkCancelled(signal);
         if (!bytesRead) break;
         total += bytesRead;
         if (total > GIT_FETCH_MAX_BYTES) throw new GitFetchError("too_large");
@@ -180,11 +190,12 @@ function gitEnv(home: string): NodeJS.ProcessEnv {
   };
 }
 
-async function treeBytes(dir: string, limit: number): Promise<number> {
+async function treeBytes(dir: string, limit: number, signal?: AbortSignal): Promise<number> {
   let total = 0;
   let walked = 0;
   const stack = [dir];
   while (stack.length > 0) {
+    checkCancelled(signal);
     const current = stack.pop()!;
     let entries;
     try {
@@ -196,6 +207,7 @@ async function treeBytes(dir: string, limit: number): Promise<number> {
       throw error;
     }
     for (const entry of entries) {
+      checkCancelled(signal);
       if (++walked > MAX_WALKED_ENTRIES) return Number.POSITIVE_INFINITY;
       const path = join(current, entry.name);
       if (entry.isDirectory()) stack.push(path);
@@ -209,7 +221,11 @@ async function treeBytes(dir: string, limit: number): Promise<number> {
   return total;
 }
 
-function run(gitPath: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number, watch?: { dir: string; maxBytes: number }): Promise<string> {
+function run(
+  gitPath: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number,
+  signal?: AbortSignal, watch?: { dir: string; maxBytes: number },
+): Promise<string> {
+  checkCancelled(signal);
   return new Promise((resolve, reject) => {
     // Its own process group, so a kill also stops git-remote-https and index-pack.
     const child = spawn(gitPath, args, { env, stdio: ["ignore", "pipe", "pipe"], detached: true });
@@ -224,15 +240,22 @@ function run(gitPath: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs:
         if ((error as NodeJS.ErrnoException).code !== "ESRCH") console.warn("[views] git kill failed", (error as NodeJS.ErrnoException).code ?? "UnknownError");
       }
     };
-    const stop = (code: GitFetchErrorCode) => { failure ??= code; killGroup(); };
+    const stop = (code: GitFetchErrorCode) => {
+      if (settled || failure) return;
+      failure = code;
+      killGroup();
+    };
+    const onAbort = () => stop("aborted");
     const timer = setTimeout(() => stop("timeout"), timeoutMs);
     let polling = false;
     const poll = watch ? setInterval(() => {
-      if (polling) return;
+      if (polling || failure) return;
       polling = true;
-      treeBytes(watch.dir, watch.maxBytes).then(
+      treeBytes(watch.dir, watch.maxBytes, signal).then(
         (bytes) => { if (bytes > watch.maxBytes) stop("too_large"); },
-        (error: unknown) => console.warn("[views] git size check failed", error instanceof Error ? error.name : "UnknownError"),
+        (error: unknown) => {
+          if (!settled && !failure) console.warn("[views] git size check failed", error instanceof Error ? error.name : "UnknownError");
+        },
       ).finally(() => { polling = false; });
     }, SIZE_POLL_MS) : null;
     const settle = (outcome: () => void) => {
@@ -240,15 +263,17 @@ function run(gitPath: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs:
       settled = true;
       clearTimeout(timer);
       if (poll) clearInterval(poll);
+      signal?.removeEventListener("abort", onAbort);
       outcome();
     };
     child.stdout.on("data", (chunk: Buffer) => { if (stdout.length < 4096) stdout += chunk.toString("utf8"); });
     // stderr is drained and dropped: it can echo remote text, which never reaches a client.
     child.stderr.resume();
     child.on("error", (error) => {
-      // A spawn failure (ENOENT, EMFILE) may never emit close.
-      console.warn("[views] git did not start", (error as NodeJS.ErrnoException).code ?? error.name);
-      settle(() => reject(new GitFetchError(failure ?? "failed")));
+      console.warn("[views] git process failed", (error as NodeJS.ErrnoException).code ?? error.name);
+      // Failed spawns have no process to reap. Every started child is awaited.
+      if (!child.pid) settle(() => reject(new GitFetchError(failure ?? "failed")));
+      else stop("failed");
     });
     child.on("close", (code) => {
       settle(() => {
@@ -257,6 +282,8 @@ function run(gitPath: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs:
         else resolve(stdout);
       });
     });
+    signal?.addEventListener("abort", onAbort, { once: true });
+    if (signal?.aborted) onAbort();
   });
 }
 
@@ -264,16 +291,18 @@ export interface GitFetchResult { dir: string; sha: string; cleanup(): Promise<v
 
 /**
  * Clones an allowlisted Git source into a fresh temp directory and pins its
- * commit. Killed at 45 s or 50 MB; the directory is removed on any failure,
- * and by `cleanup()` after the install copies what it needs.
+ * commit. Killed on abort, at 45 s, or at 50 MB. After Git exits, the
+ * directory is removed on failure or by `cleanup()` after installation.
  */
 export async function fetchGitViewSource(
   input: { git: string; ref?: string },
   options: {
     gitPath?: string; timeoutMs?: number; maxBytes?: number; tempRoot?: string;
-    onStagingDirectory?: (path: string) => void;
+    onStagingDirectory?: (path: string) => void; signal?: AbortSignal;
   } = {},
 ): Promise<GitFetchResult> {
+  const { signal } = options;
+  checkCancelled(signal);
   const source = parseGitSource(input);
   if (!source) throw new GitFetchError("refused");
   const root = await mkdtemp(join(options.tempRoot ?? tmpdir(), "matrix-view-src-"));
@@ -286,9 +315,10 @@ export async function fetchGitViewSource(
     const gitPath = options.gitPath ?? "git";
     const timeoutMs = Math.min(options.timeoutMs ?? GIT_FETCH_TIMEOUT_MS, GIT_FETCH_TIMEOUT_MS);
     const maxBytes = Math.min(options.maxBytes ?? GIT_FETCH_MAX_BYTES, GIT_FETCH_MAX_BYTES);
-    await run(gitPath, gitCloneArgs(source.url, source.ref, dest), gitEnv(home), timeoutMs, { dir: dest, maxBytes });
-    if ((await treeBytes(dest, maxBytes)) > maxBytes) throw new GitFetchError("too_large");
-    const sha = (await run(gitPath, ["-C", dest, "rev-parse", "HEAD"], gitEnv(home), 10_000)).trim();
+    await run(gitPath, gitCloneArgs(source.url, source.ref, dest), gitEnv(home), timeoutMs, signal, { dir: dest, maxBytes });
+    if ((await treeBytes(dest, maxBytes, signal)) > maxBytes) throw new GitFetchError("too_large");
+    const sha = (await run(gitPath, ["-C", dest, "rev-parse", "HEAD"], gitEnv(home), 10_000, signal)).trim();
+    checkCancelled(signal);
     if (!/^[0-9a-f]{40}$/.test(sha)) throw new GitFetchError("failed");
     return { dir: dest, sha, cleanup };
   } catch (error: unknown) {

@@ -158,7 +158,7 @@ export function registerViewOperations(deps: { kysely: () => Kysely<any> | null;
   registerOperationHandler("views.install.preview", async (_principal, input, ctx) => {
     const off = await installGate(ctx as never);
     if (off) return off;
-    try { return { ok: true, result: await installer!.preview(input.source) }; }
+    try { return { ok: true, result: await installer!.preview(input.source, ctx.signal) }; }
     catch (error: unknown) { return installFailure(error); }
   });
   registerOperationHandler("views.install.commit", async (principal, input, ctx) => {
