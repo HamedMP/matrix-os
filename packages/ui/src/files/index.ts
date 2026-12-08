@@ -12,3 +12,6 @@ export * from "./view-preferences";
 export * from "./file-menu-model";
 export * from "./search-all";
 export * from "./SearchAllResults";
+export * from "./transfer-relay";
+export * from "./TransferPanel";
+export * from "./use-transfer";

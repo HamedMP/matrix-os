@@ -51,6 +51,8 @@ export interface FilesTrashReceipt {
 
 export interface FilesMutations {
   mkdir(path: string): Promise<void>;
+  /** Writes bytes; without `replace` an existing file answers "exists" instead of being overwritten. */
+  write(path: string, data: Blob, options: { replace: boolean; signal?: AbortSignal }): Promise<"written" | "exists">;
   rename(from: string, to: string): Promise<void>;
   duplicate(path: string): Promise<void>;
   /** Moves to the computer's Trash and returns what Undo needs. */
@@ -128,6 +130,24 @@ export function createGatewayFilesProvider(
     },
     mutate: {
       mkdir: (path) => postJson(fetchFn, `${gatewayUrl}/api/files/mkdir`, { path }).then(() => undefined),
+      async write(path, data, options) {
+        const params = new URLSearchParams({ path, ...(options.replace ? { force: "true" } : {}) });
+        let response: Response;
+        try {
+          response = await fetchFn(`${gatewayUrl}/api/files/blob?${params}`, {
+            method: "PUT",
+            headers: { "content-type": "application/octet-stream" },
+            body: data,
+            signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS * 6)]) : AbortSignal.timeout(REQUEST_TIMEOUT_MS * 6),
+          });
+        } catch (error: unknown) {
+          if (options.signal?.aborted) throw error;
+          throw new FilesProviderError("offline");
+        }
+        if (response.status === 409) return "exists";
+        if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
+        return "written";
+      },
       rename: (from, to) => postJson(fetchFn, `${gatewayUrl}/api/files/rename`, { from, to }).then(() => undefined),
       duplicate: (path) => postJson(fetchFn, `${gatewayUrl}/api/files/duplicate`, { path }).then(() => undefined),
       async trash(path) {

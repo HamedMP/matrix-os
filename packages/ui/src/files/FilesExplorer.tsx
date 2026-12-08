@@ -30,6 +30,8 @@ import { FilesColumnView, FilesGalleryView, FilesIconView, FilesQuickLook } from
 import { createFilesViewPreferences, type FilesViewMode, type FilesViewPreferences } from "./view-preferences";
 import { useFileActions, type FileActionsHost } from "./use-file-actions";
 import { SearchAllResults } from "./SearchAllResults";
+import { ConflictDialog, TransferPanel } from "./TransferPanel";
+import { useTransfer } from "./use-transfer";
 import { DesktopContextMenu } from "../desktop/DesktopContextMenu";
 import { DesktopUndoToast } from "../desktop/DesktopDialogs";
 
@@ -426,10 +428,23 @@ export function FilesExplorer({ computers, initialLocation, onOpenFile, variant 
     if (entry.type === "directory") go({ computerId: computer.id, path: joinFilePath(location.path, entry.name) });
     else onOpenFile?.(computer, joinFilePath(location.path, entry.name), entry);
   };
+  const transfer = useTransfer(() => setReloadKey((key) => key + 1));
+  const transferItems = (selected: FileEntry[], paths: string[]) => {
+    const targets = computers.filter((candidate) => candidate.id !== computer?.id && candidate.status !== "offline" && candidate.provider?.mutate);
+    if (!computer?.provider?.read || targets.length === 0 || transfer.running) return { copyTo: [], moveTo: [] };
+    const entriesFor = () => selected.map((entry, index) => ({ path: paths[index]!, entry }));
+    const items = (move: boolean) => targets.map((target) => ({
+      kind: "action" as const,
+      id: `${move ? "move" : "copy"}-to-${target.id}`,
+      label: target.name,
+      onSelect: () => transfer.start(computer, target, entriesFor(), location.path, move),
+    }));
+    return { copyTo: items(false), moveTo: computer.provider.mutate ? items(true) : [] };
+  };
   const actions = useFileActions({
     computer: computer ?? NO_COMPUTER,
     folder: location.path,
-    host: { onOpenFile, onOpenTerminal, onAskAgent },
+    host: { onOpenFile, onOpenTerminal, onAskAgent, transferItems },
     refresh: () => setReloadKey((key) => key + 1),
     showVersions: (name) => {
       setSelection(applySelectionGesture(EMPTY_SELECTION, order, { kind: "click", name }));
@@ -624,6 +639,18 @@ export function FilesExplorer({ computers, initialLocation, onOpenFile, variant 
             <button type="button" aria-label="Dismiss" onClick={actions.dismissNotice}>×</button>
           </div>
         ) : null}
+        {transfer.state ? (
+          <TransferPanel
+            from={transfer.state.from.name}
+            to={transfer.state.to.name}
+            move={transfer.state.move}
+            progress={transfer.state.progress}
+            result={transfer.state.result}
+            onCancel={transfer.cancel}
+            onDismiss={transfer.dismiss}
+          />
+        ) : null}
+        {transfer.state?.question ? <ConflictDialog question={transfer.state.question} destName={transfer.state.to.name} onAnswer={transfer.answer} /> : null}
         {quickLook && focusedEntry ? <FilesQuickLook computer={computer} folder={location.path} entry={focusedEntry} onClose={() => setQuickLook(false)} /> : null}
       </section>
     </div>
