@@ -55,12 +55,15 @@ export type RabbitSummary = z.infer<typeof RabbitSummarySchema>;
 /** Opaque, bounded pagination cursor (base64url). */
 export const RabbitCursorSchema = z.string().min(1).max(512).regex(/^[A-Za-z0-9_-]+$/);
 
+// Operation bodies carry JSON booleans. REST query parameters carry their literal strings.
+const listBoolean = z.union([z.boolean(), z.enum(["true", "false"])]).transform((value) => value === true || value === "true");
+
 export const RabbitListQuerySchema = z.object({
   cursor: RabbitCursorSchema.optional(),
   limit: z.coerce.number().int().min(1).max(RABBIT_LIST_MAX).default(RABBIT_LIST_DEFAULT),
   /** `rabbits.list({ default: true })` returns only "The rabbit" (FR-40). */
-  default: z.enum(["true", "false"]).optional().transform((value) => value === "true"),
-  employee: z.enum(["true", "false"]).transform((value) => value === "true").optional(),
+  default: listBoolean.default(false),
+  employee: listBoolean.optional(),
 }).strict();
 export type RabbitListQuery = z.infer<typeof RabbitListQuerySchema>;
 

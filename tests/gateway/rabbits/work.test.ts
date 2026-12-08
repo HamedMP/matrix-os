@@ -110,10 +110,13 @@ describe("rabbit work profiles", () => {
       { rabbitId: fourth!.rabbitId, employee: false }, { rabbitId: fifth!.rabbitId, employee: false },
     ]);
     expect(nextOthers.nextCursor).toBeNull();
-    const operation = await send(harness, "POST", "/api/v1/rabbits.list", { employee: "true" }, { scopes: "rabbits.read" });
+    const operation = await send(harness, "POST", "/api/v1/rabbits.list", { employee: true, default: false }, { scopes: "rabbits.read" });
     expect(operation.status).toBe(200);
     expect(RabbitListResponseSchema.parse(await operation.json()).rabbits.map(({ rabbitId }) => rabbitId))
       .toEqual([first!.rabbitId, third!.rabbitId]);
+    const builtIn = await send(harness, "POST", "/api/v1/rabbits.list", { employee: false, default: true }, { scopes: "rabbits.read" });
+    expect(builtIn.status).toBe(200);
+    expect(RabbitListResponseSchema.parse(await builtIn.json()).rabbits.map(({ rabbitId }) => rabbitId)).toEqual([MATRIX_RABBIT_ID]);
   });
 });
 
