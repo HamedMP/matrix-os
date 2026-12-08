@@ -2,6 +2,7 @@ import { sql, type Kysely } from "kysely";
 import { BRAIN_NOTE_MAX_BYTES } from "@matrix-os/contracts/brain";
 import { brainCopyHash, brainParentBindings, registerBrainCopy, requireBrainSource, type BrainGoogleBinding } from "../sources/provenance.js";
 import type { BrainDatabase } from "../database.js";
+import { writableBrainMovePaths } from "../file-move-journal.js";
 import { BRAIN_INDEX_BODY_MAX_BYTES, noteNameFromPath, parseNote, truncateUtf8 } from "./markdown.js";
 
 const LINK_INSERT_CHUNK = 500;
@@ -170,6 +171,8 @@ export class VaultIndex {
     passages: readonly string[], contentHash: string, occurredAt: Date, admit: boolean, derivedSources: string[], fence?: IndexWriteFence,
   ): Promise<IndexNoteResult> {
     return this.db.transaction().execute(async (trx) => {
+      // Take the move lock before looking up provenance, including when this path has no artifact yet.
+      if (!(await writableBrainMovePaths(trx, this.ownerId, [path])).length) return "fenced";
       const bindings: BrainGoogleBinding[] = [];
       const artifacts = await trx.selectFrom("brain_source_artifacts").select(["id", "source_id"])
         .where("kind", "=", "note").where("ref", "=", path)
@@ -264,6 +267,7 @@ export class VaultIndex {
   async removeNote(path: string, fence?: IndexWriteFence): Promise<boolean> {
     const sourceId = await this.sourceId();
     const removed = await this.db.transaction().execute(async (trx) => {
+      if (!(await writableBrainMovePaths(trx, this.ownerId, [path])).length) return false;
       const row = await trx.updateTable("brain_items").set({ deleted_at: sql`now()` })
         .where("source_id", "=", sourceId).where("external_id", "=", path).where("deleted_at", "is", null)
         .returning("id").executeTakeFirst();
@@ -290,8 +294,10 @@ export class VaultIndex {
       if (i > 0 && shouldStop()) break;
       const batch = paths.slice(i, i + 1_000);
       removed += await this.db.transaction().execute(async (trx) => {
+        const writable = await writableBrainMovePaths(trx, this.ownerId, batch);
+        if (!writable.length) return 0;
         const rows = await trx.updateTable("brain_items").set({ deleted_at: sql`now()` })
-          .where("source_id", "=", sourceId).where("external_id", "in", batch).where("deleted_at", "is", null)
+          .where("source_id", "=", sourceId).where("external_id", "in", writable).where("deleted_at", "is", null)
           .returning("id").execute();
         if (rows.length > 0) {
           const ids = rows.map((row) => row.id);
