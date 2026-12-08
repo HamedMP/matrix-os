@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HatchDraftSchema, type HatchDraft, type HatchDraftPayload } from "../../../packages/contracts/src/rabbits/index.js";
 import { HatchFlow } from "../../../packages/ui/src/rabbits/hatch/HatchFlow.js";
 import { EGG_DURATION_MS } from "../../../packages/ui/src/rabbits/hatch/EggAnimation.js";
-import type { RabbitsClient } from "../../../packages/ui/src/rabbits/rabbits-client.js";
+import { RabbitsClientError, type RabbitsClient } from "../../../packages/ui/src/rabbits/rabbits-client.js";
 import { HATCH_AUTOSAVE_MS } from "../../../packages/ui/src/rabbits/use-hatch-draft.js";
 
 /** An in-memory draft server that validates with the real contracts. */
@@ -19,17 +19,22 @@ function draftServer(options: { existing?: boolean } = {}) {
     drafts: {
       list: vi.fn(async () => live ? [draft] : []),
       discard: vi.fn(async () => { live = false; }),
+      get: vi.fn(async () => draft),
       create: vi.fn(async () => { live = true; return draft; }),
       update: vi.fn(async (_id: string, input: { baseRevision: number; payload?: HatchDraftPayload; step?: HatchDraft["step"] }) => {
         updates.push(input);
-        if (input.baseRevision !== draft.revision) throw new Error("conflict");
+        if (input.baseRevision !== draft.revision) throw new RabbitsClientError("conflict");
         draft = HatchDraftSchema.parse({ ...draft, revision: draft.revision + 1, step: input.step ?? draft.step, payload: { ...draft.payload, ...input.payload } });
         return draft;
       }),
       hatch: vi.fn(async () => ({ rabbitId: "bot_0123456789abcdef", draftId: draft.draftId, operation: "created" as const })),
     },
   } as unknown as RabbitsClient & { drafts: { hatch: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn>; create: ReturnType<typeof vi.fn>; discard: ReturnType<typeof vi.fn> } };
-  return { client, updates, current: () => draft };
+  // Another window saving the same draft.
+  const otherWindow = (payload: HatchDraftPayload) => {
+    draft = HatchDraftSchema.parse({ ...draft, revision: draft.revision + 1, payload: { ...draft.payload, ...payload } });
+  };
+  return { client, updates, current: () => draft, otherWindow };
 }
 
 let reducedMotion = false;
@@ -67,6 +72,16 @@ describe("HatchFlow (R.3–R.5c)", () => {
     await act(async () => { await vi.runOnlyPendingTimersAsync(); });
     expect(server.client.drafts.discard).toHaveBeenCalledWith("hdr_0123456789abcdef");
     expect(server.client.drafts.create).toHaveBeenCalledOnce();
+  });
+
+  it("keeps saving when another window saved the same draft, with this window's edits on top", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { server } = await open();
+    server.otherWindow({ name: "Scout" });
+    fireEvent.change(screen.getByLabelText("What is your rabbit for?"), { target: { value: "Watch the deploys" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(HATCH_AUTOSAVE_MS + 10); });
+    expect(server.current().payload).toMatchObject({ name: "Scout", purpose: "Watch the deploys" });
+    expect(screen.getByText(/changed in another window/)).toBeTruthy();
   });
 
   it("keeps Advanced collapsed by default", async () => {

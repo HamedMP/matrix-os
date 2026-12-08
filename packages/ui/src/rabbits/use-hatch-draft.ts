@@ -81,7 +81,7 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
     await reset;
   }, [client]);
 
-  const saveNow = useCallback(async (nextStep?: HatchStep): Promise<HatchDraft | null> => {
+  const saveNow = useCallback(async (nextStep?: HatchStep, afterConflict = false): Promise<HatchDraft | null> => {
     const current = latest.current;
     if (!current) return null;
     const changes = dirty.current;
@@ -98,6 +98,20 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
     } catch (failure: unknown) {
       // Keep the unsaved input: merge it back so the next save retries it.
       dirty.current = { ...changes, ...dirty.current };
+      if (failure instanceof RabbitsClientError && failure.code === "conflict" && !afterConflict) {
+        // Another window saved this draft: take its newest version, keep this window's unsaved edits on top, retry once.
+        try {
+          const fresh = await client.drafts.get(current.draftId);
+          if (latest.current?.draftId !== current.draftId) return null;
+          latest.current = fresh;
+          setDraft(fresh);
+          setPayload((shown) => ({ ...shown, ...fresh.payload, ...dirty.current }));
+          setError("This draft changed in another window. Your latest edits are kept on top.");
+          return saveNow(nextStep, true);
+        } catch (reload: unknown) {
+          console.warn("[rabbits] draft reload failed", reload instanceof RabbitsClientError ? reload.code : "UnknownError");
+        }
+      }
       console.warn("[rabbits] draft save failed", failure instanceof RabbitsClientError ? failure.code : "UnknownError");
       setError("Your input is kept here, but it didn't save yet.");
       return null;
