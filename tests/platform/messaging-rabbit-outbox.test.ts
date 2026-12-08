@@ -17,6 +17,7 @@ import { createMessagingFeatureGate } from "../../packages/platform/src/messagin
 import { buildPlatformSyncVerificationToken, buildPlatformVerificationToken } from "../../packages/platform/src/platform-token.js";
 import { createConfiguredWhatsAppRuntime } from "../../packages/platform/src/whatsapp/startup.js";
 import { AccountDeletionRepository } from "../../packages/platform/src/account-deletion/repository.js";
+import { createRealCollaborationTestDatabase } from "../gateway/collaboration-test-support.js";
 
 let db: PlatformDB;
 let clock: Date;
@@ -98,6 +99,31 @@ describe("quiet hours", () => {
 });
 
 describe("rabbit outbox (R-W6)", () => {
+  it("counts an in-flight notification against the owner's hourly limit across workers", async () => {
+    const fixture = process.env.MATRIX_TEST_POSTGRES_URL ? await createRealCollaborationTestDatabase() : null;
+    try {
+      if (fixture) await migrateMessagingV2(fixture.db as never);
+      const database = (fixture?.db ?? db.kysely) as unknown as Kysely<RabbitOutboxDatabase>;
+      const worker = () => createRabbitOutbox(database, Buffer.alloc(32, 5), () => clock);
+      const o = worker();
+      await preferences(o);
+      for (let index = 0; index < NOTIFY_PER_HOUR - 1; index++) {
+        await o.enqueue(owner, ping(`sent-${index}`));
+        const item = await o.claim();
+        if (!item) throw new Error("Missing notification");
+        await o.settle(item.id, { status: "sent", channel: "whatsapp" });
+      }
+      await o.enqueue(owner, ping("next"));
+      await o.enqueue(owner, ping("extra"));
+      // PGlite uses a single SQL connection. PostgreSQL exercises independent transactions.
+      const claims = fixture ? await Promise.all([worker().claim(), worker().claim()])
+        : [await worker().claim(), await worker().claim()];
+      expect(claims.filter(Boolean)).toHaveLength(1);
+    } finally {
+      await fixture?.destroy();
+    }
+  });
+
   it("sends a 23:00 ping at 08:00 owner time", async () => {
     const o = outbox();
     await preferences(o);

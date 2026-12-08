@@ -19,6 +19,11 @@ export const NOTIFY_TTL_MS = 24 * 3_600_000;
 export const NOTIFY_DEDUPE_MS = 7 * 86_400_000;
 
 export const OUTBOX_QUARANTINE_PER_CLAIM = 50;
+const NOTIFY_IN_FLIGHT_RETRY_MS = 5_000;
+
+function lockOutboxOwner(trx: Transaction<RabbitOutboxDatabase>, owner: string) {
+  return sql`SELECT pg_advisory_xact_lock(hashtext(${`rabbit-outbox:${owner}`}))`.execute(trx);
+}
 /** The current payload key, plus keys it replaced that may still have unexpired rows. */
 export type RabbitOutboxKeys = MessagingPayloadKeys;
 export { messagingPayloadKeyId as outboxKeyId } from "./payload-keys.js";
@@ -54,7 +59,7 @@ export function createRabbitOutbox(db: Kysely<RabbitOutboxDatabase>, keys: Rabbi
   async function enqueue(owner: string, request: MessagingNotifyRequest, transaction?: Transaction<RabbitOutboxDatabase>): Promise<EnqueueOutcome> {
     const at = now();
     const write = async (trx: Transaction<RabbitOutboxDatabase>): Promise<EnqueueOutcome> => {
-      await sql`SELECT pg_advisory_xact_lock(hashtext(${`rabbit-outbox:${owner}`}))`.execute(trx);
+      await lockOutboxOwner(trx, owner);
       const prefs = await preferencesIn(trx, owner);
       if (!prefs.messageFirst) return "disabled";
       const pending = await trx.selectFrom("messaging_rabbit_outbox").select(sql<string>`count(*)::text`.as("count")).where("owner", "=", owner)
@@ -86,17 +91,26 @@ export function createRabbitOutbox(db: Kysely<RabbitOutboxDatabase>, keys: Rabbi
       const row = await trx.selectFrom("messaging_rabbit_outbox").selectAll().where("state", "=", "pending").where("available_at", "<=", at)
         .orderBy("available_at").limit(1).forUpdate().skipLocked().executeTakeFirst();
       if (!row) return null;
+      // Different workers can lock different rows for the same owner. Reserve quota before either sends.
+      await lockOutboxOwner(trx, row.owner);
       const prefs = await preferencesIn(trx, row.owner);
       const quiet = quietUntil(at, prefs);
       const sent = await trx.selectFrom("messaging_rabbit_outbox").select([
+        sql<string>`count(*) FILTER (WHERE state = 'sending')::text`.as("in_flight"),
         sql<string>`count(*) FILTER (WHERE sent_at > ${new Date(at.getTime() - 3_600_000)})::text`.as("hour"),
         sql<string>`count(*) FILTER (WHERE sent_at > ${new Date(at.getTime() - 86_400_000)})::text`.as("day"),
         sql<Date | null>`min(sent_at) FILTER (WHERE sent_at > ${new Date(at.getTime() - 3_600_000)})`.as("oldest_hour"),
         sql<Date | null>`min(sent_at) FILTER (WHERE sent_at > ${new Date(at.getTime() - 86_400_000)})`.as("oldest_day"),
-      ]).where("owner", "=", row.owner).where("state", "in", ["sent", "unknown"]).executeTakeFirstOrThrow();
-      const rateUntil = Number(sent.day) >= NOTIFY_PER_DAY && sent.oldest_day ? new Date(new Date(sent.oldest_day).getTime() + 86_400_000)
-        : Number(sent.hour) >= NOTIFY_PER_HOUR && sent.oldest_hour ? new Date(new Date(sent.oldest_hour).getTime() + 3_600_000) : null;
-      const deferTo = [quiet, rateUntil].filter((value): value is Date => value !== null).sort((a, b) => b.getTime() - a.getTime())[0];
+      ]).where("owner", "=", row.owner).where("state", "in", ["sending", "sent", "unknown"]).executeTakeFirstOrThrow();
+      const hour = Number(sent.hour);
+      const day = Number(sent.day);
+      const inFlight = Number(sent.in_flight);
+      const dayLimit = day >= NOTIFY_PER_DAY && sent.oldest_day ? new Date(new Date(sent.oldest_day).getTime() + 86_400_000) : null;
+      const hourLimit = hour >= NOTIFY_PER_HOUR && sent.oldest_hour ? new Date(new Date(sent.oldest_hour).getTime() + 3_600_000) : null;
+      const inFlightLimit = inFlight > 0 && (hour + inFlight >= NOTIFY_PER_HOUR || day + inFlight >= NOTIFY_PER_DAY)
+        ? new Date(at.getTime() + NOTIFY_IN_FLIGHT_RETRY_MS) : null;
+      const deferTo = [quiet, dayLimit, hourLimit, inFlightLimit].filter((value): value is Date => value !== null)
+        .sort((a, b) => b.getTime() - a.getTime())[0];
       if (deferTo) { await trx.updateTable("messaging_rabbit_outbox").set({ available_at: deferTo }).where("id", "=", row.id).execute(); return null; }
       if (!prefs.messageFirst) { await trx.updateTable("messaging_rabbit_outbox").set({ state: "dropped", reason: "disabled", payload_cipher: "" }).where("id", "=", row.id).execute(); return null; }
       const payload = open(row.payload_cipher, row.key_id);
@@ -140,7 +154,7 @@ export function createRabbitOutbox(db: Kysely<RabbitOutboxDatabase>, keys: Rabbi
   /** Rows stay 7 days for deduplication, then go. A crashed send stays unknown (never resent). */
   async function sweep(): Promise<void> {
     const at = now();
-    await db.updateTable("messaging_rabbit_outbox").set({ state: "unknown", payload_cipher: "" }).where("state", "=", "sending")
+    await db.updateTable("messaging_rabbit_outbox").set({ state: "unknown", payload_cipher: "", sent_at: at }).where("state", "=", "sending")
       .where("created_at", "<", new Date(at.getTime() - NOTIFY_TTL_MS)).execute();
     await db.deleteFrom("messaging_rabbit_outbox").where("created_at", "<", new Date(at.getTime() - NOTIFY_DEDUPE_MS)).execute();
   }
