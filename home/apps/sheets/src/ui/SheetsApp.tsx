@@ -6,7 +6,7 @@
  */
 import { Table } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { AppFrame, FileDropZone, Spinner, createStartFolderMemory, downloadBytes, useAiAccess } from "../../../_shared/office-ui";
+import { AppFrame, FileDropZone, Spinner, createStartFolderMemory, downloadBytes, useAiAccess, useOfficeHomeFlag } from "../../../_shared/office-ui";
 import type { OpenRequest } from "../../../_shared/matrix-os";
 import { bridgeSheetsAi } from "../agent";
 import { SessionHost, createRecentFiles, fileName, type SessionDeps } from "../session";
@@ -20,6 +20,7 @@ import { OpenError } from "./OpenError";
 import { SaveAsDialog } from "./SaveAsDialog";
 import { TabLookStore } from "./sheet-tabs-model";
 import { StartScreen } from "./StartScreen";
+import { SheetsHomeScreen } from "./SheetsHome";
 import { UnsavedDialog } from "./UnsavedDialog";
 import { Workbench, type WorkbenchFiles } from "./Workbench";
 
@@ -62,7 +63,14 @@ function sessionKey(session: object): number {
 }
 
 export function SheetsApp({ bridge, sessionDeps, host: givenHost, download = downloadBytes }: SheetsAppProps) {
-  const host = useMemo(() => givenHost ?? new SessionHost({ files: bridge.files, db: bridge.db ?? null, log: logFailure, ...sessionDeps }), [givenHost, bridge, sessionDeps]);
+  const officeHome = bridge.officeHome;
+  const host = useMemo(() => givenHost ?? new SessionHost({
+    files: bridge.files, db: bridge.db ?? null, log: logFailure,
+    ...(officeHome ? { recentsMirror: (path: string) => officeHome.touch({ path, edited: false }) } : {}),
+    ...sessionDeps,
+  }), [givenHost, bridge, sessionDeps, officeHome]);
+  // `studio_v2 && studio_v2_office` (spec 2788 HOME-1): only the start view depends on it.
+  const officeHomeOn = useOfficeHomeFlag(bridge) === true;
   const recents = useMemo(() => createRecentFiles(bridge.db ?? null, { log: logFailure }), [bridge]);
   const tabLooks = useMemo(() => new TabLookStore(bridge, logFailure), [bridge]);
   // The folder the owner last browsed, kept in Sheets' own key-value store.
@@ -149,6 +157,23 @@ export function SheetsApp({ bridge, sessionDeps, host: givenHost, download = dow
   }
 
   const error = hostState.error;
+  if (officeHomeOn && officeHome && hostState.opening === null && error === null) {
+    return (
+      <>
+        <SheetsHomeScreen
+          officeHome={officeHome}
+          bridge={bridge}
+          recents={recents}
+          opening={hostState.opening !== null}
+          onOpenPath={(path) => void run({ kind: "open", path })}
+          onOpenPicker={() => setPickerOpen(true)}
+          onTemplate={(template) => void run({ kind: "new", template })}
+          onImport={() => setImportOpen(true)}
+        />
+        {dialogs}
+      </>
+    );
+  }
   return (
     <AppFrame className="sheets-app" title="Sheets" titleIcon={<Table size={18} />}>
       {hostState.opening !== null ? (
