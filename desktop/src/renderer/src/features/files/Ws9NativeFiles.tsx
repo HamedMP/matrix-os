@@ -215,8 +215,10 @@ export function Ws9NativeFiles({ transfersDisabled = false }: { transfersDisable
     const listed = runtimeComputers.length > 0
       ? runtimeComputers.slice(0, MAX_COMPUTERS)
       : null;
+    // Requests carry this computer and sign-in; the main process cancels any that outlive them.
+    const bound = nativeFilesProvider(api.forRuntime(activeSlot).forSession({ runtimeSlot: activeSlot, authGeneration }));
     if (!listed) {
-      return [{ id: `computer:${activeSlot}`, name: "Main computer", kind: "cloud", status: "online", provider: nativeFilesProvider(api.forRuntime(activeSlot)) }];
+      return [{ id: `computer:${activeSlot}`, name: "Main computer", kind: "cloud", status: "online", provider: bound }];
     }
     return listed.map((computer) => ({
       id: computerId(computer),
@@ -225,9 +227,9 @@ export function Ws9NativeFiles({ transfersDisabled = false }: { transfersDisable
       status: computer.availability === "available" ? "online" as const : computer.availability === "starting" ? "connecting" as const : "offline" as const,
       // The platform routes by the sign-in's computer before the requested one, so only the active
       // computer is read: a request "for" another would be answered by this one. WS-3 #4193.
-      provider: computer.runtimeSlot === activeSlot ? nativeFilesProvider(api.forRuntime(computer.runtimeSlot)) : null,
+      provider: computer.runtimeSlot === activeSlot ? bound : null,
     }));
-  }, [activeSlot, api, runtimeComputers]);
+  }, [activeSlot, api, authGeneration, runtimeComputers]);
 
   const openFile = useCallback((computer: FilesComputer, path: string) => {
     const connection = useConnection.getState();
