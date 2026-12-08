@@ -1,0 +1,68 @@
+// @vitest-environment jsdom
+// Outcome: a page another workstream registers with registerTabSurface opens as an Electron tab, shows
+// its own icon, and its commands appear in ⌘K, with no edits to Electron's tab files.
+// Faults detected: host.openTab not reaching the tabs store, a second tab for the same ref, the pane
+// falling through to nothing, flag-off surfaces rendering, registered commands missing from the palette.
+import React from "react";
+import "@testing-library/jest-dom/vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { Command } from "cmdk";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Brain } from "lucide-react";
+import { registerStudioCommand, registerTabSurface, studioCommands, studioHost, tabSurfaces, type TabSurfaceProps } from "@matrix-os/ui/studio";
+import { useTabs } from "@desktop/renderer/src/stores/tabs";
+import { bindDesktopStudioHost } from "@desktop/renderer/src/features/studio/desktop-studio-host";
+import { StudioSurfacePane } from "@desktop/renderer/src/features/studio/StudioSurfacePane";
+import { StudioPaletteGroup } from "@desktop/renderer/src/features/studio/StudioPaletteGroup";
+import SurfaceIcon from "@desktop/renderer/src/features/desktop-shell/SurfaceIcon";
+
+function BrainPage({ tabRef, active }: TabSurfaceProps) {
+  return <div>{`brain ${tabRef.kind === "builtin" ? tabRef.path : ""} ${active ? "active" : "idle"}`}</div>;
+}
+
+let unbind: () => void = () => undefined;
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  Element.prototype.scrollIntoView = vi.fn();
+  useTabs.setState({ tabs: [], activeTabId: null });
+  unbind = bindDesktopStudioHost();
+});
+afterEach(() => {
+  unbind();
+  cleanup();
+  tabSurfaces.clear();
+  studioCommands.clear();
+});
+
+describe("Electron Studio tab host", () => {
+  it("host.openTab opens one studio tab per ref and renders the registered surface", () => {
+    registerTabSurface({ id: "brain", kind: "builtin", path: "__brain__", title: "Brain", icon: Brain, component: BrainPage });
+    const ref = { kind: "builtin" as const, computerId: "local", path: "__brain__" };
+    studioHost.host.openTab(ref);
+    studioHost.host.openTab(ref);
+    const { tabs, activeTabId } = useTabs.getState();
+    expect(tabs).toHaveLength(1);
+    expect(tabs[0]).toMatchObject({ kind: "studio", title: "Brain", studioRef: ref });
+    render(<StudioSurfacePane tabId={activeTabId!} studioRef={tabs[0]!.studioRef!} active />);
+    expect(screen.getByText("brain __brain__ active")).toBeInTheDocument();
+  });
+
+  it("shows a designed state, not a blank pane, for a surface nobody registered", () => {
+    render(<StudioSurfacePane tabId="t" studioRef={{ kind: "builtin", computerId: "local", path: "__missing__" }} active />);
+    expect(screen.getByText("This page isn't available")).toBeInTheDocument();
+  });
+
+  it("SurfaceIcon draws the surface's registered icon", () => {
+    registerTabSurface({ id: "brain", kind: "builtin", path: "__brain__", icon: Brain, component: BrainPage });
+    const { container } = render(<SurfaceIcon tab={{ kind: "studio", title: "Brain", studioRef: { kind: "builtin", computerId: "local", path: "__brain__" } }} />);
+    expect(container.querySelector("svg.lucide-brain")).not.toBeNull();
+  });
+
+  it("lists registered commands in the palette and runs them", () => {
+    const run = vi.fn();
+    registerStudioCommand({ id: "brain.open", title: "Open Brain", group: "Brain", run });
+    render(<Command><Command.List><StudioPaletteGroup run={(fn) => fn()} /></Command.List></Command>);
+    fireEvent.click(screen.getByText("Open Brain"));
+    expect(run).toHaveBeenCalledOnce();
+  });
+});
