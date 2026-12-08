@@ -35,3 +35,21 @@
 @media (prefers-reduced-motion: reduce) {
   .voice-settings-switch, .voice-settings-switch::after { transition: none; }
 }
+
+[data-studio-v2][data-studio-theme] .voice-settings {
+  --bg-surface: var(--studio-surface-raised);
+  --bg-sunken: var(--studio-surface-sunken);
+  --border-subtle: var(--studio-border-default);
+  --border-default: var(--studio-border-strong);
+  --text-primary: var(--studio-text-primary);
+  --text-secondary: var(--studio-text-muted);
+  --text-tertiary: var(--studio-text-muted);
+}
+[data-studio-v2][data-studio-theme] .voice-settings-switch[aria-checked="true"] { background: var(--studio-action-primary); }
+[data-studio-v2][data-studio-theme] .voice-settings-switch[aria-checked="true"]::after { background: var(--studio-action-primary-fg); }
+[data-studio-v2][data-studio-theme] .voice-settings-meter > span { background: var(--studio-status-done); }
+[data-studio-v2][data-studio-theme] .voice-settings-banner {
+  border-color: var(--studio-status-working);
+  background: var(--studio-tint-working);
+  color: var(--studio-tint-text-working);
+}
