@@ -18,7 +18,7 @@
     "desktop/src/renderer/src/features/desktop-shell/DesktopWorkspacePlane.tsx": 1,
     "desktop/src/renderer/src/features/desktop-shell/native-os-view-layout-memory.ts": 1,
     "desktop/src/renderer/src/features/desktop-shell/native-os-view-persistence.ts": 2,
-    "desktop/src/renderer/src/features/desktop-shell/NativeDesktopShell.tsx": 8,
+    "desktop/src/renderer/src/features/desktop-shell/NativeDesktopShell.tsx": 9,
     "desktop/src/renderer/src/features/desktop-shell/SurfaceIcon.tsx": 1,
     "desktop/src/renderer/src/features/desktop-shell/use-desktop-icon-actions.ts": 3,
     "desktop/src/renderer/src/features/desktop-shell/use-native-chat-startup.ts": 2,
@@ -84,6 +84,12 @@
     "shell/src/components/canvas/CanvasToolbar.tsx": 3,
     "shell/src/components/canvas/CanvasTransform.tsx": 1,
     "shell/src/components/canvas/CanvasWindow.tsx": 2,
-    "shell/src/components/Desktop.tsx": 7
+    "shell/src/components/Desktop.tsx": 7,
+    "desktop/src/renderer/src/features/desktop-shell/use-native-desktop-extras.ts": 3,
+    "packages/ui/src/brain/brain-client.ts": 7,
+    "packages/ui/src/chat/ws5-chat-client.ts": 4,
+    "packages/ui/src/discovery/client/discovery-client.ts": 1,
+    "packages/ui/src/growth/growth-client.ts": 4,
+    "packages/ui/src/team/team-client.ts": 1
   }
 }
