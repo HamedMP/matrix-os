@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CanonicalChatRecord } from "@matrix-os/contracts";
-import { createWs5ChatClient, forkErrorCopy, useStudioV2Chat, wholeChatForkRequestId, wholeChatForkSettled } from "@matrix-os/ui";
+import { createWs5ChatClient, forkErrorCopy, forkWholeChatOnce, useStudioV2Chat } from "@matrix-os/ui";
 import type { ApiClient } from "../../lib/api";
 import { desktopWs5Request } from "./use-desktop-chat-branching";
 import { createDesktopFeatureFlagSource } from "../support/desktop-feature-flags";
@@ -14,8 +14,7 @@ function useWholeChatFork(api: ApiClient | null | undefined) {
   const enabled = useStudioV2Chat(flagSource) === true;
   const client = useMemo(() => (api && enabled ? createWs5ChatClient(desktopWs5Request(api)) : null), [api, enabled]);
   return useMemo(() => (client ? async (chatId: string): Promise<CanonicalChatRecord> => {
-    const result = await client.fork(chatId, { clientRequestId: wholeChatForkRequestId(chatId) });
-    wholeChatForkSettled(chatId);
+    const result = await forkWholeChatOnce(chatId, (clientRequestId) => client.fork(chatId, { clientRequestId }));
     return result.record;
   } : null), [client]);
 }
