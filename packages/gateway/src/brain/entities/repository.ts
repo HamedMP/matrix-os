@@ -7,6 +7,7 @@ import type { BrainDatabase } from "../database.js";
 import { BrainError } from "../errors.js";
 import { BrainNoteConflict, type VaultService } from "../vault-service.js";
 import { personFileName } from "../onboarding/person-notes.js";
+import { addPersonToApp, addSubscriptionToApp } from "../onboarding/seed-apps.js";
 import { subscriptionTotals, type SubscriptionData } from "../extract/subscriptions.js";
 import type { ExtractedEntity } from "../extract/types.js";
 
@@ -80,10 +81,14 @@ export class BrainEntityRepository {
         .returning(["id", "kind", "status", "data", "evidence", "revision"]).executeTakeFirst();
       if (!row) return null;
       const entity = toEntity(row);
-      if (decision === "confirm" && entity.kind === "person" && this.vault) {
-        const notePath = await this.writePersonNote(entity.data.name, entity.data.relation);
-        if (notePath) await trx.updateTable("brain_entities").set({ note_path: notePath }).where("id", "=", id).execute();
+      if (decision === "confirm" && entity.kind === "person") {
+        if (this.vault) {
+          const notePath = await this.writePersonNote(entity.data.name, entity.data.relation);
+          if (notePath) await trx.updateTable("brain_entities").set({ note_path: notePath }).where("id", "=", id).execute();
+        }
+        await addPersonToApp(trx, entity.data);
       }
+      if (decision === "confirm" && entity.kind === "subscription") await addSubscriptionToApp(trx, entity.data);
       return entity;
     });
     if (updated) return updated;

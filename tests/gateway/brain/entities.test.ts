@@ -105,3 +105,48 @@ describe("brain entities (7B-L2)", () => {
     }
   });
 });
+
+describe("confirmed entities reach the personal apps (A-1, A-2)", () => {
+  it("adds a confirmed subscription to Subscriptions once, and a confirmed person to People once", async () => {
+    const { sql } = await import("kysely");
+    const h = await createBrainHarness();
+    try {
+      await sql.raw(`CREATE SCHEMA IF NOT EXISTS "brain-subscriptions"`).execute(h.db);
+      await sql.raw(`CREATE TABLE "brain-subscriptions".subscriptions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text, amount_minor integer, currency text, cadence text, renews_on text, remind_days_before integer, cancel_url text, used_on text, created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now())`).execute(h.db);
+      await sql.raw(`CREATE SCHEMA IF NOT EXISTS "brain-people"`).execute(h.db);
+      await sql.raw(`CREATE TABLE "brain-people".people (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text, relation text, notes text, created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now())`).execute(h.db);
+      const { runBrainExtraction } = await import("../../../packages/gateway/src/brain/extract/runner.js");
+      const docs = [
+        receipt("netflix.com", "2026-10-03", "€13.99"), receipt("netflix.com", "2026-11-03", "€13.99"),
+        ...[1, 2, 3].map((m) => sent("sam@friends.org", "Sam Lee", `2026-0${m}-02`)),
+      ];
+      const repo = new BrainEntityRepository(h.db, null);
+      expect(await runBrainExtraction(repo, OWNER, docs, { ownAddresses: ["me@example.com"] })).toEqual({ subscription: 1, person: 1, important_date: 0, recurring: 0, stored: 2 });
+      for (const entity of await repo.list(OWNER)) await repo.decide(OWNER, entity.id, "confirm", entity.revision);
+      const subs = await sql<{ name: string; amount_minor: number; currency: string; cadence: string; renews_on: string; used_on: string | null }>`SELECT name, amount_minor, currency, cadence, renews_on, used_on FROM "brain-subscriptions".subscriptions`.execute(h.db);
+      expect(subs.rows).toEqual([{ name: "Netflix", amount_minor: 1399, currency: "EUR", cadence: "monthly", renews_on: "2026-12-03", used_on: null }]);
+      const people = await sql<{ name: string }>`SELECT name FROM "brain-people".people`.execute(h.db);
+      expect(people.rows).toEqual([{ name: "Sam Lee" }]);
+      // Re-confirming after a dismiss/candidate cycle never duplicates an app row.
+      await sql`INSERT INTO "brain-subscriptions".subscriptions (name) VALUES ('Spotify')`.execute(h.db);
+      await runBrainExtraction(repo, OWNER, [receipt("spotify.com", "2026-10-14", "$11.99"), receipt("spotify.com", "2026-11-14", "$11.99")], {});
+      const spotify = (await repo.list(OWNER, { kind: "subscription", status: "candidate" }))[0]!;
+      await repo.decide(OWNER, spotify.id, "confirm", spotify.revision);
+      expect(Number((await sql<{ n: string | number }>`SELECT count(*) AS n FROM "brain-subscriptions".subscriptions WHERE lower(name) = 'spotify'`.execute(h.db)).rows[0]!.n)).toBe(1);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("confirms without an app table (the app is not installed)", async () => {
+    const h = await createBrainHarness();
+    try {
+      const repo = new BrainEntityRepository(h.db, null);
+      await repo.upsertCandidates(OWNER, extractSubscriptions([receipt("netflix.com", "2026-10-03", "€13.99"), receipt("netflix.com", "2026-11-03", "€13.99")]));
+      const [entity] = await repo.list(OWNER);
+      expect((await repo.decide(OWNER, entity!.id, "confirm", entity!.revision)).status).toBe("confirmed");
+    } finally {
+      await h.close();
+    }
+  });
+});
