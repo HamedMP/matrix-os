@@ -9,17 +9,18 @@ import { createSlackReplyRoutes } from "./reply-routes.js";
 import { createSlackReactionRoutes } from "./reaction-routes.js";
 import { SLACK_BOT_SCOPES } from "./api.js";
 import { SlackRepositoryError, type SlackRepository } from "./repository.js";
+import type { SlackDatabase } from "./database.js";
 import { decryptSlackToken, encryptSlackToken, verifySlackSignature } from "./security.js";
 import { SLACK_AT_CAP_NOTICE, SLACK_CONNECT_DM_TEXT, SLACK_ROUTE_DISABLED_NOTICE, type SlackRoute } from "@matrix-os/contracts";
 import type { MessagingFeatureGate } from "../messaging-rabbit/feature-gate.js";
-import type { SlackRouteSettingsRepository } from "./route-settings.js";
+import type { SlackRouteSettingsRepository, SlackMessagingV2Database } from "./route-settings.js";
 import { slackReplayEventId, type SlackReplayStore } from "./replay.js";
 import { createSlackSettingsRoutes } from "./settings-routes.js";
 import { createSlackChannelRoutes } from "./channel-routes.js";
 import { createSlackSpendRoutes } from "./spend-routes.js";
 import type { SlackSpendRepository } from "./spend.js";
 import type { MessagingAnalytics, MessagingEvent } from "../messaging-rabbit/analytics.js";
-import type { Kysely } from "kysely";
+import type { Kysely, Transaction } from "kysely";
 import { createSlackProgressRoutes, type SlackProgressDatabase } from "./progress-routes.js";
 import { createSlackInteractionRoutes, type SlackDecisionRelay } from "./interaction-routes.js";
 import { ActorIdSchema, OrganizationIdSchema, SlackAppIdSchema, SlackChannelIdSchema, SlackTeamIdSchema, SlackTokenSchema,
@@ -135,8 +136,8 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     const teamId = SlackTeamIdSchema.safeParse(c.req.param("teamId")); if (!teamId.success) return fail(c, "Invalid request", 422);
     const installed = await options.repository.getInstallation(options.config.appId, teamId.data);
     if (!installed || !await options.requireOrgAdmin({ actorId, organizationId: installed.organizationId })) return fail(c, "Forbidden", 403);
-    await options.repository.revokeInstallation(options.config.appId, teamId.data, { source: "administrator" });
-    await options.messaging?.routeSettings.purgeWorkspace(options.config.appId, teamId.data); return c.body(null, 204);
+    await options.repository.revokeInstallation(options.config.appId, teamId.data, { source: "administrator", inTransaction: purgeIn(options.config.appId, teamId.data) });
+    return c.body(null, 204);
   });
   app.put("/api/slack/workspaces/:teamId/channels/:channelId", limit, async (c) => {
     const actorId = await actor(c); if (!actorId) return fail(c, "Unauthorized", 401);
@@ -212,15 +213,15 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
       if (!settings.connectDm) return true;
       await messaging.replay.hold(inbound);
       // A link may have completed while this message was being held; the periodic replay pass picks it up.
-      if (await messaging.routeSettings.claimNotice(appId, teamId, `connect:${inbound.userId}`)) {
-        track({ event: "messaging_slack_connect_sent" });
+      const sent = await sendNotice(appId, teamId, `connect:${inbound.userId}`, async () => {
         const linkToken = createHmac("sha256", options.config.signingSecret).update(`matrix-slack-link-v1:${appId}:${teamId}:${inbound.eventId}:${inbound.userId}`).digest("base64url");
         await options.repository.createChallenge({ hash: digest(linkToken), appId, teamId, slackUserId: inbound.userId });
         const url = new URL("/slack/link", publicUrl.origin); url.searchParams.set("token", linkToken);
         // Posting to a user id opens the app's private DM with that person.
         await options.api.postMessage({ token: token(), channelId: inbound.kind === "direct_message" ? inbound.channelId : inbound.userId,
           text: `${SLACK_CONNECT_DM_TEXT} ${url.toString()}`, signal });
-      }
+      });
+      if (sent) track({ event: "messaging_slack_connect_sent" });
       return true;
     }
     const binding = inbound.kind === "mention" ? await options.repository.getChannelBinding(appId, teamId, inbound.channelId) : null;
@@ -228,7 +229,6 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     const channelRoute = inbound.kind === "mention" ? await messaging.routeSettings.channelRoute(appId, teamId, inbound.channelId) : null;
     const route: SlackRoute = inbound.kind === "direct_message" ? "dm"
       : channelRoute?.route !== "disabled" && binding?.approvedOutput && binding.organizationId === activeInstallation.organizationId ? "bound" : "unbound";
-    track({ event: "messaging_slack_route_refused", reason: "disabled_route" });
     // Routes 3 and 4 have no runtime yet (B4/B5): they answer with the fixed notice even when switched on.
     if (route === "dm" && settings.routes.dm) { track({ event: "messaging_slack_route_admitted", route: "dm" }); return false; }
     if (route === "bound" && settings.routes.bound) {
@@ -238,15 +238,13 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
         : { status: "reserved" as const };
       if (reserved.status === "reserved") { track({ event: "messaging_slack_route_admitted", route: "bound" }); return false; }
       track({ event: "messaging_slack_at_cap" });
-      if (await messaging.routeSettings.claimNotice(appId, teamId, `cap:${inbound.userId}`)) {
-        await options.api.postMessage({ token: token(), channelId: inbound.userId, text: SLACK_AT_CAP_NOTICE, signal });
-      }
+      await sendNotice(appId, teamId, `cap:${inbound.userId}`, () => options.api.postMessage({ token: token(), channelId: inbound.userId, text: SLACK_AT_CAP_NOTICE, signal }));
       return true;
     }
-    if (await messaging.routeSettings.claimNotice(appId, teamId, `route:${route}:${inbound.channelId}`)) {
-      await options.api.postMessage({ token: token(), channelId: inbound.channelId, text: SLACK_ROUTE_DISABLED_NOTICE[route],
-        ...(inbound.kind === "mention" ? { threadTs: inbound.threadTs ?? inbound.ts } : {}), signal });
-    }
+    // Only a request that is actually refused counts as a disabled-route refusal.
+    track({ event: "messaging_slack_route_refused", reason: "disabled_route" });
+    await sendNotice(appId, teamId, `route:${route}:${inbound.channelId}`, () => options.api.postMessage({ token: token(), channelId: inbound.channelId,
+      text: SLACK_ROUTE_DISABLED_NOTICE[route], ...(inbound.kind === "mention" ? { threadTs: inbound.threadTs ?? inbound.ts } : {}), signal }));
     return true;
   }
 
@@ -274,6 +272,21 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
         await options.repository.settleEvent(key, claim.leaseToken, false);
         await messaging.replay.hold(held);
       }
+    }
+  }
+
+  /** Messaging v2 workspace state is removed in the same transaction that revokes the installation. */
+  const purgeIn = (appId: string, teamId: string) => options.messaging
+    ? (trx: Transaction<SlackDatabase>) => options.messaging!.routeSettings.purgeWorkspace(appId, teamId, trx as unknown as Transaction<SlackMessagingV2Database>)
+    : undefined;
+
+  /** A daily notice: claim it, send it, and release the claim if the send fails so a retry can still send it. */
+  async function sendNotice(appId: string, teamId: string, key: string, send: () => Promise<unknown>): Promise<boolean> {
+    if (!await options.messaging!.routeSettings.claimNotice(appId, teamId, key)) return false;
+    try { await send(); return true; }
+    catch (error: unknown) {
+      await options.messaging!.routeSettings.releaseNotice(appId, teamId, key);
+      throw error;
     }
   }
 
@@ -333,7 +346,7 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     if (claim.outcome === "completed") return c.json({ received: true });
     try {
       await (async () => {
-        if (revocation) { await options.repository.revokeInstallation(appId, teamId); await options.messaging?.routeSettings.purgeWorkspace(appId, teamId); return; }
+        if (revocation) { await options.repository.revokeInstallation(appId, teamId, { inTransaction: purgeIn(appId, teamId) }); return; }
         const activeInstallation = installed!; // Non-revocation events passed the active-installation guard above.
         const inbound: SlackInboundEvent = { eventId, appId, teamId, userId: event.user!, channelId: event.channel!, ts: event.ts!,
           ...(event.thread_ts ? { threadTs: event.thread_ts } : {}), text: event.text!, kind: event.type === "app_mention" ? "mention" : "direct_message" };

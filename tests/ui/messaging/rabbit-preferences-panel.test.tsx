@@ -9,10 +9,13 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RabbitPreferencesPanel } from "../../../packages/ui/src/messaging/RabbitPreferencesPanel";
 import { createMessagingClient, MessagingRequestError, type MessagingTransport } from "../../../packages/ui/src/messaging/messaging-client";
+import { choose, stubPointerCapture } from "./select-helper";
 
 afterEach(cleanup);
 const flush = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 const prefs = (overrides: object = {}) => ({ voiceReplies: true, messageFirst: true, askBeforeActing: true, quietStart: "22:00", quietEnd: "08:00", timezone: "Europe/Berlin", revision: 3, ...overrides });
+
+stubPointerCapture();
 
 describe("RabbitPreferencesPanel", () => {
   it("toggles message first at once, saves with the revision and hides quiet hours when off", async () => {
@@ -36,9 +39,9 @@ describe("RabbitPreferencesPanel", () => {
     const t: MessagingTransport = { get: vi.fn(async () => current), put: vi.fn(async () => { current = prefs({ quietStart: "21:00", revision: 9 }); throw new MessagingRequestError(409); }), post: vi.fn(), delete: vi.fn() };
     render(<RabbitPreferencesPanel client={createMessagingClient(t)} />);
     await flush();
-    fireEvent.change(screen.getByLabelText("Quiet hours start"), { target: { value: "23:00" } });
+    await choose("Quiet hours start", "23:00");
     await flush();
     expect(screen.getByRole("alert").textContent).toContain("Changed elsewhere");
-    expect((screen.getByLabelText("Quiet hours start") as HTMLSelectElement).value).toBe("21:00");
+    expect(screen.getByRole("combobox", { name: "Quiet hours start" }).textContent).toContain("21:00");
   });
 });
