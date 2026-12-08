@@ -1,0 +1,87 @@
+import { z } from "zod/v4";
+import {
+  StoreCatalogPageSchema,
+  StoreHomeSchema,
+  StoreListingViewSchema,
+  isStoreErrorCode,
+  type StoreCatalogQuery,
+  type StoreConnection,
+  type StoreErrorCode,
+  type StoreHome,
+  type StoreIcon,
+  type StoreListingView,
+} from "@matrix-os/contracts/store";
+
+/**
+ * swarm-stub: client.store from WS-8 over @matrix-os/client (WS-2). Until `packages/client` lands,
+ * each host supplies this transport port (Web: gateway fetch; Electron: the runtime ApiClient), the
+ * same way Get Started does. Every response is parsed here; nothing unvalidated reaches UI state.
+ */
+export interface StorePort {
+  flags(signal: AbortSignal): Promise<unknown>;
+  home(signal: AbortSignal): Promise<unknown>;
+  catalog(query: StoreCatalogQuery, signal: AbortSignal): Promise<unknown>;
+  listing(id: string, signal: AbortSignal): Promise<unknown>;
+  /** The live integration inventory (`GET /api/integrations`). */
+  connections(signal: AbortSignal): Promise<unknown>;
+  iconUrl(icon: StoreIcon): string;
+  openApp(path: string, name: string): void;
+}
+
+/** A failed Store request. `code` is only ever an allowlisted Store code. */
+export class StoreRequestError extends Error {
+  override readonly name = "StoreRequestError";
+  constructor(readonly code: StoreErrorCode | "unknown" | "offline") {
+    super(code);
+  }
+}
+
+export function storeRequestErrorFromBody(status: number, body: unknown): StoreRequestError {
+  const code = typeof body === "object" && body !== null && "error" in body ? (body as { error: unknown }).error : undefined;
+  if (isStoreErrorCode(code)) return new StoreRequestError(code);
+  return new StoreRequestError(status === 0 ? "offline" : "unknown");
+}
+
+const ConnectionsSchema = z.array(z.object({ service: z.string().max(64), status: z.string().max(32) }).loose()).max(500);
+const FlagsSchema = z.object({ enabled: z.boolean() });
+
+export interface StoreClient {
+  enabled(signal: AbortSignal): Promise<boolean>;
+  home(signal: AbortSignal): Promise<StoreHome>;
+  catalog(query: StoreCatalogQuery, signal: AbortSignal): Promise<{ items: StoreListingView[]; nextCursor: string | null; asOf: string; stale: boolean }>;
+  listing(id: string, signal: AbortSignal): Promise<StoreListingView>;
+  /** null when the inventory could not be read: callers hide Made for you instead of showing it empty. */
+  connections(signal: AbortSignal): Promise<StoreConnection[] | null>;
+}
+
+function parse<T>(schema: z.ZodType<T>, value: unknown): T {
+  const parsed = schema.safeParse(value);
+  if (!parsed.success) throw new StoreRequestError("unknown");
+  return parsed.data;
+}
+
+const CatalogViewPageSchema = StoreCatalogPageSchema.extend({ items: z.array(StoreListingViewSchema).max(24) });
+
+export function createStoreClient(port: StorePort): StoreClient {
+  return {
+    async enabled(signal) {
+      try { return parse(FlagsSchema, await port.flags(signal)).enabled; }
+      catch (error) {
+        if (signal.aborted) throw error;
+        return false;
+      }
+    },
+    home: async signal => parse(StoreHomeSchema, await port.home(signal)),
+    catalog: async (query, signal) => parse(CatalogViewPageSchema, await port.catalog(query, signal)),
+    listing: async (id, signal) => parse(StoreListingViewSchema, await port.listing(id, signal)),
+    async connections(signal) {
+      try {
+        return parse(ConnectionsSchema, await port.connections(signal)).map(c => ({ service: c.service, status: c.status }));
+      } catch (error) {
+        if (signal.aborted) throw error;
+        console.warn("[store] Integration inventory unavailable", error instanceof Error ? error.name : "UnknownError");
+        return null;
+      }
+    },
+  };
+}

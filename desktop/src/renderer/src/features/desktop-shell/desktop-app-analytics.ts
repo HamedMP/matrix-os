@@ -14,6 +14,7 @@ export const FIXED_APP_ANALYTICS_KINDS: Record<DesktopAppId, DesktopAppKind> = {
   "cloud-desktop": "installed_app",
   notes: "notes",
   whiteboard: "whiteboard",
+  "matrix-store": "installed_app",
 };
 
 const TAB_ANALYTICS_KINDS: Partial<Record<TabKind, DesktopAppKind>> = {

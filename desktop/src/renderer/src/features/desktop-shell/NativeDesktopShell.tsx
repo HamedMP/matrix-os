@@ -9,6 +9,8 @@ import { EDITOR_WORKSPACE_TAB_SPEC } from "../editor/desktop-editor-store";
 import { openChatIndex, openTerminalIndex } from "../mission-control/navigation-roots";
 import DesktopIconGrid, { type DesktopDestination } from "./DesktopIconGrid";
 import { FIXED_DESKTOP_APPS, type DesktopAppId } from "./desktop-apps";
+import { withMatrixStoreApp } from "../store/store-desktop-app";
+import { useElectronStoreEnabled } from "../store/use-electron-store-enabled";
 import { bundledDesktopIconForPath, desktopTabsWithLiveAppArtwork } from "./bundled-app-icons";
 import DesktopSurfaceFrame from "./DesktopSurfaceFrame";
 import DesktopTaskbar from "./DesktopTaskbar";
@@ -253,8 +255,9 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
     }
   }, [closeTab, tabs]);
 
+  const storeEnabled = useElectronStoreEnabled();
   const destinations = useMemo<DesktopDestination[]>(() => {
-    const fixedApps = FIXED_DESKTOP_APPS.map((app) => {
+    const fixedApps = withMatrixStoreApp(FIXED_DESKTOP_APPS, storeEnabled).map((app) => {
       if (app.id !== "notes" && app.id !== "whiteboard") return app;
       const installed = installedApps.find((candidate) => candidate.path === app.path);
       return installed?.iconUrl && !osViewUsesBundledArtworkForLegacyIcon({ path: app.path, iconUrl: installed.iconUrl })
@@ -284,6 +287,7 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
       "cloud-desktop": () => openRoot(() => openTab({ kind: "app", slug: "browser-lab", appIdentity: "matrix-cloud-desktop", title: "Cloud desktop", icon: fixedApps.find(app => app.id === "cloud-desktop")?.iconUrl })),
       notes: () => openRoot(() => openTab({ kind: "notes", title: "Notes", icon: fixedApps.find((app) => app.id === "notes")?.iconUrl })),
       whiteboard: () => openRoot(() => openTab({ kind: "app", slug: "whiteboard", title: "Whiteboard", icon: fixedApps.find((app) => app.id === "whiteboard")?.iconUrl })),
+      "matrix-store": () => openRoot(() => openTab({ kind: "store", title: "Matrix Store" })),
     };
     const fixed = fixedApps.map((app) => ({
       ...app,
@@ -310,7 +314,7 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
       }];
     });
     return [...fixed, ...generated];
-  }, [installedApps, openRoot, openTab, platformHost, runtimeSlot]);
+  }, [installedApps, openRoot, openTab, platformHost, runtimeSlot, storeEnabled]);
   // An icon whose app is missing is not drawn, so it takes no slot from a visible one.
   const effectiveDesktopIcons = useMemo(() => {
     const paths = new Set(destinations.map((destination) => destination.path));

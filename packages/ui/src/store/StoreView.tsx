@@ -1,0 +1,153 @@
+import { useMemo, useState } from "react";
+import {
+  deriveStoreIntegrationStates,
+  storeCategoryLabel,
+  storeErrorCopy,
+  type StoreCategoryId,
+  type StoreListingView,
+} from "@matrix-os/contracts/store";
+import { StoreDiscover } from "./StoreDiscover.js";
+import { StoreAppIcon, StoreAppRow, StoreGetButton, StoreIntegrationChip, StoreMeta, StoreCreatorAvatar } from "./StoreParts.js";
+import { createStoreClient, type StoreClient, type StorePort } from "./store-port.js";
+import { useDelayedTrue, useStoreLoad, type Loadable, type StoreInventory } from "./use-store-data.js";
+
+type Route =
+  | { kind: "discover" }
+  | { kind: "category"; category: StoreCategoryId }
+  | { kind: "listing"; id: string; from: Route };
+
+export interface StoreViewProps {
+  port: StorePort;
+  /** Host override for Get; defaults to opening the listing. */
+  onGet?(listing: StoreListingView): void;
+}
+
+function Skeleton({ loading }: { loading: boolean }) {
+  const show = useDelayedTrue(loading);
+  if (!show) return <div className="mxs-pending" aria-busy="true" />;
+  return (
+    <div className="mxs-skeleton" aria-busy="true" aria-label="Loading the Matrix Store">
+      {Array.from({ length: 6 }, (_, i) => <div key={i} className="mxs-skeleton__row" />)}
+    </div>
+  );
+}
+
+function ErrorState({ code, onRetry }: { code: string; onRetry(): void }) {
+  return (
+    <div className="mxs-error" role="alert">
+      <p>{code === "offline" ? "You're offline. Installing needs a connection." : storeErrorCopy(code)}</p>
+      <button type="button" className="mxs-btn mxs-btn--soft" onClick={onRetry}>Try again</button>
+    </div>
+  );
+}
+
+function render<T>(state: Loadable<T>, retry: () => void, ready: (value: T) => React.ReactNode) {
+  if (state.status === "loading") return <Skeleton loading />;
+  if (state.status === "error") return <ErrorState code={state.code} onRetry={retry} />;
+  return ready(state.value);
+}
+
+function CategoryPage({ client, category, iconUrl, actions }: {
+  client: StoreClient; category: StoreCategoryId; iconUrl(l: StoreListingView): string;
+  actions: { onSelect(l: StoreListingView): void; onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void };
+}) {
+  const [state, retry] = useStoreLoad(`category:${category}`, signal => client.catalog({ category }, signal));
+  return (
+    <section aria-labelledby="mxs-category-title">
+      <h2 id="mxs-category-title" className="mxs-page-title">{storeCategoryLabel(category)}</h2>
+      {render(state, retry, page => page.items.length === 0
+        ? <p className="mxs-empty">No {storeCategoryLabel(category)} apps yet. Ask Matrix to build one from New app.</p>
+        : (
+          <ul className="mxs-rows mxs-rows--grid">
+            {page.items.map(listing => <StoreAppRow key={listing.id} listing={listing} iconUrl={iconUrl(listing)} {...actions} />)}
+          </ul>
+        ))}
+    </section>
+  );
+}
+
+function ListingPage({ client, id, inventory, iconUrl, actions }: {
+  client: StoreClient; id: string; inventory: StoreInventory | undefined; iconUrl(l: StoreListingView): string;
+  actions: { onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void };
+}) {
+  const [state, retry] = useStoreLoad(`listing:${id}`, signal => client.listing(id, signal));
+  return render(state, retry, listing => {
+    const states = deriveStoreIntegrationStates(listing.worksWith, inventory ?? null);
+    const connected = states.filter(s => s.state === "connected").length;
+    return (
+      <article className="mxs-detail" aria-labelledby="mxs-detail-title">
+        <header className="mxs-detail__head">
+          <StoreAppIcon src={iconUrl(listing)} name={listing.name} size={72} />
+          <div className="mxs-detail__title">
+            <h2 id="mxs-detail-title">{listing.name}</h2>
+            <p className="mxs-muted">{listing.tagline}</p>
+            <p className="mxs-detail__by"><StoreCreatorAvatar creator={listing.creator} /> <StoreMeta listing={listing} withCategory /> <span className="mxs-muted">· v{listing.version}</span></p>
+          </div>
+          <StoreGetButton listing={listing} {...actions} />
+        </header>
+        {/* R-DT-3: "N of M connected" only when M > 0 and the inventory is known. */}
+        {listing.worksWith.length > 0 ? (
+          <section aria-labelledby="mxs-works-with">
+            <h3 id="mxs-works-with" className="mxs-section-title">Works with{inventory ? ` · ${connected} of ${listing.worksWith.length} connected` : ""}</h3>
+            <ul className="mxs-works">
+              {listing.worksWith.map((service, index) => (
+                <li key={service.id}><StoreIntegrationChip service={service} state={states[index]?.state ?? "unknown"} /></li>
+              ))}
+            </ul>
+            <p className="mxs-muted">Missing one? You can still install. The app works in limited mode until you connect it.</p>
+          </section>
+        ) : null}
+        <section aria-labelledby="mxs-about">
+          <h3 id="mxs-about" className="mxs-section-title">About</h3>
+          <p>{listing.description}</p>
+          {listing.highlights.length > 0 ? <ul className="mxs-highlights">{listing.highlights.map(h => <li key={h}>{h}</li>)}</ul> : null}
+        </section>
+        <section aria-labelledby="mxs-where">
+          <h3 id="mxs-where" className="mxs-section-title">Where it runs</h3>
+          <p className="mxs-muted">On your Matrix computer, in the sandboxed app runtime. Its data lives in your Matrix database, not the creator's.</p>
+        </section>
+      </article>
+    );
+  });
+}
+
+export function StoreView({ port, onGet }: StoreViewProps) {
+  const client = useMemo(() => createStoreClient(port), [port]);
+  const [route, setRoute] = useState<Route>({ kind: "discover" });
+  const [home, retryHome] = useStoreLoad("home", signal => client.home(signal));
+  const [inventory] = useStoreLoad("inventory", signal => client.connections(signal));
+  const inventoryValue = inventory.status === "ready" ? inventory.value : inventory.status === "error" ? null : undefined;
+  const iconUrl = (listing: StoreListingView) => port.iconUrl(listing.icon);
+  const select = (listing: StoreListingView) => setRoute(current => ({ kind: "listing", id: listing.id, from: current.kind === "listing" ? current.from : current }));
+  const actions = {
+    onSelect: select,
+    onGet: onGet ?? select,
+    onOpen: (listing: StoreListingView) => { if (listing.launchPath) port.openApp(listing.launchPath, listing.name); },
+  };
+
+  return (
+    <div className="matrix-store">
+      <header className="mxs-header">
+        <h1 className="mxs-header__title">Matrix Store</h1>
+        <nav className="mxs-tabs" aria-label="Matrix Store">
+          <button type="button" className="mxs-tab" aria-current={route.kind !== "listing" || route.from.kind === "discover" ? "page" : undefined} onClick={() => setRoute({ kind: "discover" })}>Discover</button>
+        </nav>
+      </header>
+      <div className="mxs-toolbar">
+        {route.kind !== "discover" ? (
+          <button type="button" className="mxs-btn mxs-btn--ghost" onClick={() => setRoute(route.kind === "listing" ? route.from : { kind: "discover" })}>← Back</button>
+        ) : <span />}
+        <span className="mxs-muted">Apps run on your Matrix computer</span>
+      </div>
+      <main className="mxs-body">
+        {route.kind === "discover" ? render(home, retryHome, value => (
+          <StoreDiscover home={value} inventory={inventoryValue} iconUrl={iconUrl} onCategory={category => setRoute({ kind: "category", category })} {...actions} />
+        )) : route.kind === "category" ? (
+          <CategoryPage client={client} category={route.category} iconUrl={iconUrl} actions={actions} />
+        ) : (
+          <ListingPage client={client} id={route.id} inventory={inventoryValue} iconUrl={iconUrl} actions={actions} />
+        )}
+      </main>
+    </div>
+  );
+}

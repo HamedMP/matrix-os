@@ -57,9 +57,12 @@ describe("gateway store catalog: auth and flags", () => {
     expect(await (await app.request("/api/store/flags")).json()).toEqual({ enabled: false });
   });
 
-  it("the kill switch wins over MATRIX_FLAGS", async () => {
-    const res = await build({ env: { ...ENV, MATRIX_STUDIO_V2_STORE: "off" } }).request("/api/store/catalog/home");
-    expect(res.status).toBe(503);
+  it("MATRIX_FLAGS follows the WS-2 contract: all, -name, and parents gate children", async () => {
+    const status = async (flags: string) => (await build({ env: { MATRIX_FLAGS: flags } as NodeJS.ProcessEnv }).request("/api/store/catalog/home")).status;
+    expect(await status("all")).toBe(200);
+    expect(await status("all,-studio_v2_store")).toBe(503);
+    expect(await status("all,-studio_v2")).toBe(503);
+    expect(await status("studio_v2_store")).toBe(503);
   });
 
   it("rejects a malformed listing id at the boundary", async () => {
