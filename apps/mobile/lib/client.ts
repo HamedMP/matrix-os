@@ -97,8 +97,12 @@ export interface ComputerClient {
   };
   studio: { computerSummary(): Promise<ComputerSummary> };
   sessions: {
-    /** Revision-checked rename of a terminal tab. */
-    rename(session: Pick<StudioSession, "id" | "revision">, name: string): Promise<void>;
+    /**
+     * Revision-checked rename of a terminal tab. With `gateway`, it is sent only
+     * to that gateway: a queued edit never lands on another one listed under the
+     * same computer id (`self:primary`).
+     */
+    rename(session: Pick<StudioSession, "id" | "revision">, name: string, options?: { gateway?: string }): Promise<void>;
   };
   terminals: {
     /** Creates a terminal tab in the computer's `main` workspace; returns its session id. */
@@ -137,6 +141,14 @@ export class SessionRefusedError extends Error {
   constructor() {
     super("Session edit refused.");
     this.name = "SessionRefusedError";
+  }
+}
+
+/** The computer id now names another gateway than the one an edit was made for. */
+export class GatewayChangedError extends Error {
+  constructor() {
+    super("Gateway changed.");
+    this.name = "GatewayChangedError";
   }
 }
 
@@ -279,10 +291,11 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
         }),
       },
       sessions: {
-        rename: async (session, name) => {
+        rename: async (session, name, options) => {
           const entry = await knownEntry(computerId);
           const [workspaceId, tabId] = session.id.split(":");
           if (!entry || !workspaceId || !tabId || session.revision === undefined) throw new Error(COMPUTER_UNAVAILABLE);
+          if (options?.gateway !== undefined && entry.computer.baseUrl !== options.gateway) throw new GatewayChangedError();
           // A name the computer would reject is refused here, before it can be queued or sent.
           if (!isValidTerminalSessionName(name)) throw new SessionRefusedError();
           try {
