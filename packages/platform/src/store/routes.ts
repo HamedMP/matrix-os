@@ -5,7 +5,8 @@ import { STORE_ARTIFACT_HTTP_MAX_BYTES, StorePlatformCatalogQuerySchema, StoreEr
 import { authenticateStoreMachine, type StoreMachine } from './machine-auth.js';
 import { listStoreReviews, recordStoreInstall, recordStoreUninstall, setStoreRating } from './ratings-repository.js';
 import type { StoreArtifactStore } from './artifact-store.js';
-import { decideStoreReview, listPublisherListings, requireSubmittableVisibility, reviewQueue, signedArtifactFor, submitStoreVersion } from './submissions.js';
+import { decideStoreReview, listPublisherListings, openSignedArtifact, requireSubmittableVisibility, reviewQueue, submitStoreVersion } from './submissions.js';
+import { STORE_DOWNLOAD_TIMEOUT_MS, createDownloadAdmission, signedArtifactBody } from './artifact-download.js';
 import type { StoreSigner } from './signing.js';
 import { decideOrgRequest, getOrgStore, listUserOrgs, orgInstallGate, requestOrgApproval, setOrgApproval, setOrgPolicy } from './org-store.js';
 import { searchPublicCatalog, storeCursorKey } from './search-repository.js';
@@ -170,9 +171,13 @@ type StoreMachineEnv = { Variables: { machine: StoreMachine } };
  * 1. the bearer is checked, before any body byte is read;
  * 2. the body is limited: 32 KB, or for a submission the encoded artifact limit within the
  *    instance's upload budget (`uploadBudgetBytes`).
+ * An artifact download is admitted per owner and per instance (`downloads`, createDownloadAdmission)
+ * and streamed, so neither direction can fill an instance's memory.
  */
-export function createStoreMachineRoutes(options: { db: PlatformDB | null; platformSecret: string | undefined; artifacts?: StoreArtifactStore | null; signer?: StoreSigner | null; uploadBudgetBytes?: number }): Hono<StoreMachineEnv> {
+export function createStoreMachineRoutes(options: { db: PlatformDB | null; platformSecret: string | undefined; artifacts?: StoreArtifactStore | null; signer?: StoreSigner | null; uploadBudgetBytes?: number; downloads?: { max?: number; timeoutMs?: number } }): Hono<StoreMachineEnv> {
   const app = new Hono<StoreMachineEnv>();
+  const admitDownload = createDownloadAdmission(options.downloads?.max);
+  const downloadTimeoutMs = options.downloads?.timeoutMs ?? STORE_DOWNLOAD_TIMEOUT_MS;
   const small = bodyLimit({ maxSize: 32 * 1024, onError: c => c.json({ error: 'too_large' }, 413) });
   const submission = bodyLimit({ maxSize: STORE_ARTIFACT_HTTP_MAX_BYTES, onError: c => c.json({ error: 'too_large' }, 413) });
   const admitUpload = createUploadAdmission(options.uploadBudgetBytes ?? STORE_UPLOAD_BUDGET_BYTES);
@@ -227,7 +232,18 @@ export function createStoreMachineRoutes(options: { db: PlatformDB | null; platf
       const id = StoreListingIdSchema.safeParse(c.req.param('id'));
       if (!id.success) throw new StoreError('invalid_request');
       if (!options.artifacts || !options.signer) throw new StoreError('unavailable');
-      return c.json(await signedArtifactFor(options.db!, options.artifacts, options.signer, id.data, machine.ownerId, { machineId: machine.machineId }));
+      let release: () => void;
+      try { release = admitDownload(machine.ownerId); }
+      catch (error) {
+        // Every place taken is a short wait, not an outage: say when to try again.
+        if (error instanceof StoreError && error.code === 'unavailable') c.header('Retry-After', '5');
+        throw error;
+      }
+      try {
+        const { signed, bytes } = await openSignedArtifact(options.db!, options.artifacts, options.signer, id.data, machine.ownerId, { machineId: machine.machineId }, AbortSignal.timeout(downloadTimeoutMs));
+        // The place is held until the answer ends, however it ends (signedArtifactBody).
+        return c.body(signedArtifactBody(signed, bytes, { timeoutMs: downloadTimeoutMs, onEnd: release }), 200, { 'Content-Type': 'application/json' });
+      } catch (error) { release(); throw error; }
     } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
   });
 
