@@ -227,6 +227,33 @@ describe("POST /api/mobile/actions (spec 2794 §6)", () => {
     expect(fake.applies).toEqual(["allow_once"]);
   });
 
+  const setPlatform = (platform: string) => db.updateTable("notification_push_tokens").set({ platform }).where("token", "=", PUSH_TOKEN).execute();
+
+  it("sends an Android registration a plain push, even with an older actions_v1 grant (Codex run 2 P0-4)", async () => {
+    await setup();
+    await setPlatform("android");
+    // The grant an earlier Android build registered is still on the computer.
+    expect((await registerDevice(["actions_v1"])).status).toBe(200);
+    const decoration = await pushToken();
+    expect(decoration.mobileAction).toBeUndefined();
+    expect(decoration.categoryId).toBeUndefined();
+    expect(decoration.threadId).toBe("alice:primary");
+    expect(await outstandingTokens()).toBe(0);
+  });
+
+  it("refuses an action whose registration is not iOS when it is used (Codex run 2 P0-4)", async () => {
+    await setup();
+    await registerDevice();
+    const token = (await pushToken()).mobileAction!.actionToken;
+    const decide = vi.spyOn(fake.port, "decide");
+    await setPlatform("android");
+    const refused = await act(token, "approve");
+    expect(refused.status).toBe(401);
+    expect(await refused.json()).toEqual({ error: "unauthorized" });
+    expect(decide).not.toHaveBeenCalled();
+    expect(fake.applies).toEqual([]);
+  });
+
   it("does not count another owner's registration of the same push token (Codex P0-2)", async () => {
     await setup();
     await registerDevice();
