@@ -113,4 +113,29 @@ describe("WaitlistCard with a hold", () => {
     render(<WaitlistCard client={c} onClaimed={vi.fn()} />);
     expect(await screen.findByRole("button", { name: "Claim my computer" })).toBeInTheDocument();
   });
+
+  it("never shows a join that failed for the previous region on the next region's card", async () => {
+    const expired: WaitlistEntry = {
+      id: "8d3c2a52-5b7e-4f7e-9d2b-7c1f3a1d2e4f", region: HOLD.region, useCase: "coding", status: "invited",
+      eta: { kind: "email" }, joinedAt: "2026-12-01T09:00:00.000Z", hold: { ...HOLD, state: "expired", expiresAt: new Date(Date.now() - 60_000).toISOString() },
+    };
+    let failJoin!: (error: unknown) => void;
+    const capacity = (id: string) => ({
+      region: { id, label: id }, state: "full" as const, wouldBePosition: 3, eta: { kind: "email" as const },
+      waitlistFull: false, accountEmail: "ava@example.com", computedAt: "2026-12-08T09:00:00.000Z",
+    });
+    const c = client({
+      getFreeCapacity: vi.fn(async (input?: { region?: string }) => capacity(input?.region ?? "eu-de")),
+      getMyWaitlist: vi.fn(async () => ({ entries: [expired] })),
+      joinWaitlist: vi.fn(() => new Promise<WaitlistEntry>((_resolve, reject) => { failJoin = reject; })),
+    });
+    const { rerender } = render(<WaitlistCard client={c} region="eu-de" onClaimed={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Join again" }));
+    rerender(<WaitlistCard client={c} region="us-east" onClaimed={vi.fn()} />);
+    await screen.findByText("You would be #3");
+    const { GrowthClientError } = await import("../../../packages/ui/src/growth/growth-client.js");
+    await act(async () => { failJoin(new GrowthClientError("waitlist_full")); });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText("Joining…")).not.toBeInTheDocument();
+  });
 });
