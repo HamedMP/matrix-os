@@ -10,6 +10,7 @@ import { createOwnerPrincipalResolver, type DiscoveryPrincipalResolver } from ".
 import { ProgrammeService, type DiscoveryRabbitsPort } from "../discovery/programme-service.js";
 import { createDiscoveryRoutes } from "../discovery/routes/programmes.js";
 import type { RequestPrincipal } from "../request-principal.js";
+import type { StudioV2ModuleContext, StudioV2ModuleHandle } from "../server/studio-v2-startup.js";
 
 export const DISCOVERY_SWEEP_INTERVAL_MS = 60 * 60 * 1000;
 
@@ -106,4 +107,21 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
       if (sweeping) await sweeping;
     },
   };
+}
+
+/**
+ * Discover as a Studio v2 module (gateway composer): every fallible step (migrations, the
+ * flag gate) runs inside startDiscovery before the routes are mounted, which happens last.
+ */
+export async function startDiscoveryStudio(ctx: StudioV2ModuleContext): Promise<StudioV2ModuleHandle> {
+  const discovery = await startDiscovery({
+    kysely: ctx.kysely,
+    ownerId: ctx.ownerId ?? "default",
+    ownerIds: ctx.ownerIds,
+    hostLabel: ctx.handle ?? "this computer",
+    gate: createEnvDiscoveryFeatureGate(ctx.env),
+    getPrincipal: (c) => ctx.optionalPrincipal(c),
+  });
+  ctx.app.route("/api/discovery", discovery.routes);
+  return { close: () => discovery.close() };
 }
