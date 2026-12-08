@@ -39,6 +39,9 @@ export function studioStorageScope(userId: string | null | undefined, computers:
   return self ? `self-hosted:${self.baseUrl}` : null;
 }
 
+const NO_RENAMES: Record<string, string> = {};
+const MAX_RENAME_SCOPES = 4;
+
 export interface StudioToast {
   id: string;
   message: string;
@@ -60,7 +63,20 @@ export function useSessionActions(ownerId: string | null | undefined, context: S
   const queryClient = useQueryClient();
   const { prefs, update } = useSessionPrefs(scope);
   const [toast, setToast] = useState<StudioToast | null>(null);
-  const [renames, setRenames] = useState<Record<string, string>>({});
+  // Names shown before the computer confirms them, per storage scope: two self-hosted gateways share
+  // `self:primary` ids, so one gateway's pending names never show on the other (Greptile #4131).
+  const [renamesByScope, setRenamesByScope] = useState<Record<string, Record<string, string>>>({});
+  const renames = useMemo(() => (scope ? renamesByScope[scope] ?? NO_RENAMES : NO_RENAMES), [renamesByScope, scope]);
+  const setRenames = useCallback((target: string | null, change: (current: Record<string, string>) => Record<string, string>) => {
+    if (!target) return;
+    setRenamesByScope((all) => {
+      const next = { ...all, [target]: change(all[target] ?? NO_RENAMES) };
+      const scopes = Object.keys(next);
+      // A phone switches between few gateways: keep the newest four scopes.
+      for (const old of scopes.slice(0, Math.max(0, scopes.length - MAX_RENAME_SCOPES))) delete next[old];
+      return next;
+    });
+  }, []);
 
   // Names saved on this phone show again after a restart, until their replay settles (Greptile #4131).
   useEffect(() => {
@@ -73,14 +89,14 @@ export function useSessionActions(ownerId: string | null | undefined, context: S
         if (action.kind === "rename") saved[sessionKey({ computerId: action.computerId, id: action.sessionId })] = action.name;
       }
       // A name typed since launch wins over the saved one.
-      if (Object.keys(saved).length > 0) setRenames((current) => ({ ...saved, ...current }));
+      if (Object.keys(saved).length > 0) setRenames(scope, (current) => ({ ...saved, ...current }));
     }, (error: unknown) => {
       console.warn("[studio] saved renames unreadable", error instanceof Error ? error.name : typeof error);
     });
     return () => {
       active = false;
     };
-  }, [offlineQueue]);
+  }, [offlineQueue, scope, setRenames]);
 
   const [queue] = useState<UndoQueue<StudioSession>>(() => createUndoQueue<StudioSession>({
     // swarm-stub: agents.sessions.archive from WS-4. Archive is device-local until WS-4 lands, so
@@ -133,8 +149,8 @@ export function useSessionActions(ownerId: string | null | undefined, context: S
     const key = sessionKey(session);
     const trimmed = name.trim();
     if (!trimmed || trimmed === session.name) return;
-    setRenames((current) => ({ ...current, [key]: trimmed }));
-    const clear = () => setRenames((current) => {
+    setRenames(scope, (current) => ({ ...current, [key]: trimmed }));
+    const clear = () => setRenames(scope, (current) => {
       const next = { ...current };
       delete next[key];
       return next;
@@ -157,7 +173,7 @@ export function useSessionActions(ownerId: string | null | undefined, context: S
       clear();
       setToast({ id: `rename-${key}`, message: `Couldn't rename ${session.name}. Pull to refresh and try again.`, tone: "error" });
     }
-  }, [client, isOffline, labelOf, offlineQueue, ownerId, queryClient]);
+  }, [client, isOffline, labelOf, offlineQueue, ownerId, queryClient, scope, setRenames]);
 
   /** Sends queued routine edits in order; stops at the first that still fails (MB-S7). */
   const replayOffline = useCallback(async () => {
@@ -168,7 +184,7 @@ export function useSessionActions(ownerId: string | null | undefined, context: S
       // A computer that is still away keeps its edits queued without holding up the others.
       if (isOffline?.(action.computerId)) throw new KeepQueuedEntry();
       const key = `${action.computerId}/${action.sessionId}`;
-      const clear = () => setRenames((current) => {
+      const clear = () => setRenames(scope, (current) => {
         const next = { ...current };
         delete next[key];
         return next;
@@ -191,7 +207,7 @@ export function useSessionActions(ownerId: string | null | undefined, context: S
     } catch (error: unknown) {
       console.warn("[studio] offline replay failed", error instanceof Error ? error.name : typeof error);
     }
-  }, [client, isOffline, offlineQueue, ownerId, queryClient]);
+  }, [client, isOffline, offlineQueue, ownerId, queryClient, scope, setRenames]);
 
   return { prefs, toast, dismissToast: () => setToast(null), archive, togglePin, rename, renames, replayOffline };
 }
