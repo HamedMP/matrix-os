@@ -1,0 +1,139 @@
+import { createHash } from "node:crypto";
+import { createRouteClient, type RouteClient, type RouteState } from "./route-client";
+import { startRouteProxy, type RouteProxy } from "./proxy-server";
+
+/**
+ * Routed browser partitions on Electron (spec 2787 B-2, B-3, C2): one
+ * `persist:computer-<slot>` partition per Matrix computer whose every request
+ * and DNS lookup goes through that computer's route, via a local proxy that
+ * only this partition can authenticate to. This Mac keeps `persist:browser`.
+ */
+
+const SAFE_SLOT = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const MAX_ROUTES = 16;
+
+export interface RoutedSessionLike {
+  setProxy(config: { proxyRules: string; proxyBypassRules?: string }): Promise<void>;
+}
+
+export interface BrowserRouterDeps {
+  getGatewayOrigin: () => string;
+  getToken: () => string | null;
+  /** The signed-in account (handle), or null while signed out. Each account gets its own partitions. */
+  getAccount: () => string | null;
+  sessionFor: (partition: string) => RoutedSessionLike;
+  createClient?: typeof createRouteClient;
+  startProxy?: typeof startRouteProxy;
+  onState?: (slot: string, state: RouteState) => void;
+}
+
+interface Route {
+  slot: string;
+  partition: string;
+  client: RouteClient;
+  proxy: RouteProxy;
+}
+
+/**
+ * One partition per account and computer: slots such as `primary` repeat across
+ * accounts, so the account digest keeps one account's routed cookies away from
+ * another's, across restarts too.
+ */
+export function routedPartitionFor(slot: string, account: string): string {
+  if (!SAFE_SLOT.test(slot)) throw new Error("Invalid computer");
+  if (!account) throw new Error("Signed out");
+  const digest = createHash("sha256").update(account).digest("hex").slice(0, 16);
+  return `persist:computer-${digest}-${slot}`;
+}
+
+export function createBrowserRouter(deps: BrowserRouterDeps) {
+  const createClient = deps.createClient ?? createRouteClient;
+  const startProxy = deps.startProxy ?? startRouteProxy;
+  const routes = new Map<string, Route>();
+  const pending = new Map<string, Promise<Route>>();
+  /** Bumped on every auth change; a route built across a change is discarded. */
+  let epoch = 0;
+
+  async function shut(route: Route): Promise<void> {
+    route.client.close();
+    await route.proxy.close();
+  }
+
+  async function build(slot: string, partition: string): Promise<Route> {
+    const client = createClient({
+      getGatewayOrigin: deps.getGatewayOrigin,
+      getToken: deps.getToken,
+      runtimeSlot: slot,
+      onState: (state) => deps.onState?.(slot, state),
+    });
+    const proxy = await startProxy((host, port) => client.open(host, port));
+    try {
+      // No DIRECT rule and loopback not bypassed: a dead route can only fail, never go direct.
+      await deps.sessionFor(partition).setProxy({
+        proxyRules: `http=127.0.0.1:${proxy.port};https=127.0.0.1:${proxy.port}`,
+        proxyBypassRules: "<-loopback>",
+      });
+    } catch (error: unknown) {
+      await proxy.close();
+      client.close();
+      throw error;
+    }
+    return { slot, partition, client, proxy };
+  }
+
+  return {
+    /** Configures (once) and returns the routed partition for a computer. */
+    async partitionFor(slot: string): Promise<string> {
+      const partition = routedPartitionFor(slot, deps.getAccount() ?? "");
+      const existing = routes.get(partition);
+      if (existing) return existing.partition;
+      if (routes.size + pending.size >= MAX_ROUTES) throw new Error("Too many routed computers");
+      const startedIn = epoch;
+      let building = pending.get(partition);
+      if (!building) {
+        building = build(slot, partition).finally(() => pending.delete(partition));
+        pending.set(partition, building);
+      }
+      const route = await building;
+      if (epoch !== startedIn) {
+        // The account changed while this route was being built: it belongs to nobody now.
+        await shut(route);
+        throw new Error("Account changed");
+      }
+      routes.set(partition, route);
+      return route.partition;
+    },
+    /** The proxy credential for Electron's `login` event, only for our own listeners. */
+    credentialFor(host: string, port: number): { username: string; password: string } | null {
+      if (host !== "127.0.0.1") return null;
+      for (const route of routes.values()) {
+        if (route.proxy.port === port) return { username: route.proxy.username, password: route.proxy.password };
+      }
+      return null;
+    },
+    isRoutedPartition(partition: string): boolean {
+      return [...routes.values()].some((route) => route.partition === partition);
+    },
+    state(slot: string): RouteState {
+      return [...routes.values()].find((route) => route.slot === slot)?.client.state() ?? "idle";
+    },
+    async close(): Promise<void> {
+      const all = [...routes.values()];
+      routes.clear();
+      await Promise.all(all.map(shut));
+    },
+    /**
+     * Any auth change (sign-in, sign-out, expiry, switch) closes every route,
+     * so no tunnel outlives the token that opened it; a route still being built
+     * is discarded. Cookies stay apart because each account has its own partitions.
+     */
+    async authChanged(): Promise<void> {
+      epoch += 1;
+      const all = [...routes.values()];
+      routes.clear();
+      await Promise.all(all.map(shut));
+    },
+  };
+}
+
+export type BrowserRouter = ReturnType<typeof createBrowserRouter>;

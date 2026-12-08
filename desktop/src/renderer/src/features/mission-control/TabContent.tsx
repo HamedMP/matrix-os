@@ -11,7 +11,7 @@ import TerminalsTab from "../terminal/TerminalsTab";
 import EmbedHost from "../embeds/EmbedHost";
 import FilesWorkspace from "../files/FilesWorkspace";
 import WorkTab from "../work/WorkTab";
-import BrowserTab from "../browser/BrowserTab";
+import BrowserTab from "../browser/Ws9NativeBrowser";
 import DesktopEditorWorkspace from "../editor/DesktopEditorWorkspace";
 import NotesWorkspace from "../notes/NotesWorkspace";
 import DesktopChatCollaboration from "../chat/DesktopChatCollaboration";

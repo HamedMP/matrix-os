@@ -28,7 +28,7 @@ type EmbedHostProps = EmbedHostCommonProps & (
   | { kind: "code-editor" }
   | { kind: "app"; slug: string; appIdentity?: string }
   | { kind: "shared-app"; target: CollaborativeAppDirectoryItem }
-  | { kind: "browser"; url: string }
+  | { kind: "browser"; url: string; /** WS-9 routed tab: the runtime slot that routes it. */ route?: string }
 );
 
 // react-doctor-disable-next-line react-doctor/no-high-complexity-react-function -- Native embed lifecycle, fallback states, and window chrome share one host and must stay synchronized.
@@ -51,6 +51,7 @@ export default function EmbedHost({
   const appIdentity = props.kind === "app" ? props.appIdentity : undefined;
   const sharedAppTarget = props.kind === "shared-app" ? props.target : undefined;
   const url = props.kind === "browser" ? props.url : undefined;
+  const route = props.kind === "browser" ? props.route : undefined;
   const runtimeSlot = useConnection((connection) => connection.runtimeSlot);
   const product = nativeBrowserProduct(appIdentity ?? "", slug ?? "");
   const authGeneration = useConnection((connection) => product ? connection.authGeneration : 0);
@@ -120,7 +121,7 @@ export default function EmbedHost({
     const openRequest = kind === "hosted-shell" || kind === "code-editor"
       ? { kind, bounds, active: activeRef.current }
       : kind === "browser"
-        ? { kind, url: url!, bounds, active: activeRef.current }
+        ? { kind, url: url!, ...(route ? { route } : {}), bounds, active: activeRef.current }
         : kind === "shared-app"
           ? { kind, target: sharedAppTarget!, bounds, active: activeRef.current }
         : {
@@ -166,7 +167,7 @@ export default function EmbedHost({
       if (id) void invoke("embed:close", { embedId: id });
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [appIdentity, kind, retryRevision, runtimeSlot, sharedAppTarget, slug, url, authGeneration]);
+  }, [appIdentity, kind, retryRevision, route, runtimeSlot, sharedAppTarget, slug, url, authGeneration]);
 
   // Native views always paint above renderer windows. Keep a bounded local
   // frame under the detached view so obscured Matrix windows do not go blank.

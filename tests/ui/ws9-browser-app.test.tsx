@@ -44,6 +44,7 @@ describe("WS-9 Browser tab store", () => {
     expect(normalizeBrowserUrl("http://localhost:5173/x")).toBe("http://localhost:5173/x");
     expect(normalizeBrowserUrl("javascript:alert(1)")).toBeNull();
     expect(normalizeBrowserUrl("file:///etc/passwd")).toBeNull();
+    expect(normalizeBrowserUrl("localhost:5173/x")).toBe("https://localhost:5173/x");
   });
 });
 
@@ -93,5 +94,48 @@ describe("WS-9 Browser app on the web (streamed only)", () => {
     expect(await screen.findByRole("tab", { name: /Example/ })).toBeTruthy();
     expect(screen.getAllByRole("tab")).toHaveLength(1);
     expect(saved.at(-1)?.tabs[0]?.tabId).toBe(id(5));
+  });
+});
+
+describe("WS-9 Browser app on Electron (routed)", () => {
+  afterEach(cleanup);
+  const main: BrowserComputer = { id: "computer:main", name: "Main computer", kind: "cloud", status: "online", streamed: true };
+  const mac: BrowserComputer = { id: "local", name: "This Mac", kind: "this_mac", status: "online", streamed: false };
+
+  it("opens a new tab on the routing computer, then routes the typed address through it", async () => {
+    const pages: string[] = [];
+    render(<BrowserApp platform="electron" computers={[main, mac]} renderStreamed={() => null}
+      renderPage={(tab, computer) => { pages.push(`${tab.mode}:${computer?.name}:${tab.url}`); return <p>page</p>; }} />);
+    const input = await screen.findByRole("textbox", { name: "Search or enter address" });
+    fireEvent.change(input, { target: { value: "localhost:5173/recipes" } });
+    fireEvent.submit(input.closest("form")!);
+    expect(await screen.findByText("page")).toBeTruthy();
+    expect(pages.at(-1)).toBe("routed:Main computer:https://localhost:5173/recipes");
+    expect(document.querySelector("[data-via-chip='routed']")?.textContent).toContain("via Main computer");
+    const address = screen.getByRole("textbox", { name: "Address" });
+    fireEvent.change(address, { target: { value: "http://10.0.0.5:3000" } });
+    fireEvent.submit(address.closest("form")!);
+    await waitFor(() => expect(pages.at(-1)).toBe("routed:Main computer:http://10.0.0.5:3000/"));
+  });
+
+  it("opens This Mac tabs directly and explains an offline routing computer without loading", async () => {
+    const pages: string[] = [];
+    const persisted: BrowserTabsState = {
+      version: 1,
+      tabs: [
+        { tabId: id(1), computerId: "computer:spare", mode: "routed", url: "https://example.com/" },
+        { tabId: id(2), computerId: "local", mode: "this_mac", url: "https://example.org/" },
+      ],
+      activeTabId: id(1),
+      lastComputerId: "local",
+    };
+    render(<BrowserApp platform="electron" persistence={{ load: () => persisted, save: () => {} }}
+      computers={[{ ...main, id: "computer:spare", name: "Spare", status: "offline" }, mac]} renderStreamed={() => null}
+      renderPage={(tab) => { pages.push(tab.url); return <p>page</p>; }} />);
+    expect((await screen.findAllByText("Spare is offline")).length).toBeGreaterThan(0);
+    expect(screen.getByText("Matrix never sends this tab through another network on its own.")).toBeTruthy();
+    expect(pages).toEqual([]);
+    fireEvent.click(screen.getAllByRole("tab")[1]!);
+    await waitFor(() => expect(pages).toEqual(["https://example.org/"]));
   });
 });
