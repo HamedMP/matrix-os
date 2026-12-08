@@ -56,7 +56,7 @@ describe("WS-9 Files on Electron Desktop", () => {
     useRuntimeComputers.setState({ computers: [], status: "idle" });
   });
 
-  it("lists every computer and browses another one without switching the active computer", async () => {
+  it("lists every computer but never reads another computer through the active computer's sign-in", async () => {
     const gateways = { primary: gateway("all", ["main.md"]), build: gateway("all", ["build.log"]) };
     useConnection.setState({ api: apiFor(gateways) as never, runtimeSlot: "primary", status: "signed-in" } as never);
     useRuntimeComputers.setState({
@@ -70,7 +70,12 @@ describe("WS-9 Files on Electron Desktop", () => {
     render(<Tooltip.Provider><FilesWorkspace /></Tooltip.Provider>);
     await waitFor(() => expect(document.querySelector("[data-file-row='main.md']")).toBeTruthy());
     fireEvent.click(screen.getByRole("button", { name: "Additional Computer, online" }));
-    await waitFor(() => expect(document.querySelector("[data-file-row='build.log']")).toBeTruthy());
+    // Codex r2 P0: the platform routes by the credential's computer first, so a request "for"
+    // build would be answered by primary. Until WS-3 gives each computer its own sign-in (#4193),
+    // another computer's files are not read at all.
+    expect(await screen.findByText("Switch to this computer to browse its files")).toBeTruthy();
+    expect(document.querySelector("[data-file-row='build.log']")).toBeNull();
+    expect(document.querySelector("[data-file-row='main.md']")).toBeNull();
     expect(useConnection.getState().runtimeSlot).toBe("primary");
   });
 

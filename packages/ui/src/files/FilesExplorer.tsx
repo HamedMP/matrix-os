@@ -672,6 +672,8 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
                   if (type === "file") setSelection({ selected: [name], anchor: name, focus: name });
                 }}
               />
+            ) : computer.provider === null && computer.kind === "cloud" ? (
+              <FilesState icon={<Server size={28} />} headline="Switch to this computer to browse its files" body={`Files can read ${computer.name} while it is your active computer.`} />
             ) : computer.provider === null ? (
               <FilesState icon={<Server size={28} />} headline="Files aren't available on this computer yet" body={`${computer.name} is connected over SSH only. Its files will appear here once Matrix can read them.`} />
             ) : mode === "columns" && effectiveListing.status !== "error" ? (
