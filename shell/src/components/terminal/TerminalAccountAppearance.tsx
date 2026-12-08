@@ -5,12 +5,20 @@
 // open terminal follows the account look; the footer shows the theme gallery.
 // With the flag off the route answers 503: nothing changes and the legacy
 // picker stays (spec C2).
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from "react";
+import type { TerminalTheme } from "@matrix-os/contracts/terminal-themes";
 import type { TerminalAppearancePatch } from "@matrix-os/contracts/terminal-appearance";
 import { BUILTIN_TERMINAL_THEMES, resolveTerminalTheme, xtermTheme } from "@matrix-os/terminal-themes";
 import {
+  createTerminalThemes,
   FontCursorBehavior,
+  ImportThemesDialog,
+  type ImportOutcome,
+  listTerminalThemes,
+  PaletteEditor,
   selectThemePatch,
+  updateTerminalTheme,
+  type PaletteSave,
   TerminalThemeGallery,
   ThemeSourceGroup,
   useTerminalAppearance,
@@ -31,6 +39,10 @@ const shellAppearanceRequest: AppearanceRequest = (path, init) => fetch(`${getGa
 
 interface AppearanceController {
   state: TerminalAppearanceState;
+  /** Built-ins first, then the owner's user and imported themes. */
+  themes: readonly TerminalTheme[];
+  saveTheme(save: PaletteSave): Promise<TerminalTheme | null>;
+  importThemes(themes: Array<Omit<TerminalTheme, "id" | "source"> & { source: "imported" }>): Promise<ImportOutcome>;
   update(patch: TerminalAppearancePatch): void;
   keepMine(): Promise<void>;
   acceptTheirs(): Promise<void>;
@@ -55,10 +67,57 @@ export function TerminalAccountAppearanceSync(): null {
   const setAccount = useTerminalSettings((s) => s.setAccount);
   const mode = theme.mode ?? (document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark");
   const { state } = appearance;
+  const [userThemes, setUserThemes] = useState<readonly TerminalTheme[]>([]);
+  const ready = state.status === "ready";
+
+  const reloadThemes = useCallback(async (signal?: AbortSignal) => {
+    const themes = await listTerminalThemes(shellAppearanceRequest, signal).catch((error: unknown) => {
+      if (!signal?.aborted) console.warn("[terminal] themes unavailable", error instanceof Error ? error.name : "unknown_error");
+      return null;
+    });
+    if (themes && !signal?.aborted) setUserThemes(themes);
+  }, []);
+
+  useEffect(() => {
+    if (!ready) return;
+    const controller = new AbortController();
+    void reloadThemes(controller.signal);
+    return () => controller.abort();
+  }, [ready, reloadThemes]);
+
+  const themes = useMemo(() => [...BUILTIN_TERMINAL_THEMES, ...userThemes], [userThemes]);
+
+  const saveTheme = useCallback(async (save: PaletteSave): Promise<TerminalTheme | null> => {
+    if (save.kind === "update") {
+      const updated = await updateTerminalTheme(shellAppearanceRequest, save.id, save.draft);
+      await reloadThemes();
+      return updated;
+    }
+    const result = await createTerminalThemes(shellAppearanceRequest, [save.draft]);
+    await reloadThemes();
+    return "imported" in result ? result.imported[0] ?? null : null;
+  }, [reloadThemes]);
+
+  const importThemes = useCallback(async (drafts: Array<Omit<TerminalTheme, "id" | "source"> & { source: "imported" }>): Promise<ImportOutcome> => {
+    const outcome: ImportOutcome = { imported: 0, skipped: [] };
+    // The route takes 50 per request; bigger imports go in order, stopping on a full store.
+    for (let start = 0; start < drafts.length; start += 50) {
+      const batch = drafts.slice(start, start + 50);
+      const result = await createTerminalThemes(shellAppearanceRequest, batch);
+      if ("error" in result) {
+        outcome.skipped.push(...drafts.slice(start).map((draft) => ({ name: draft.name, reason: result.error })));
+        break;
+      }
+      outcome.imported += result.imported.length;
+      outcome.skipped.push(...result.skipped);
+    }
+    await reloadThemes();
+    return outcome;
+  }, [reloadThemes]);
 
   useEffect(() => {
     if (state.status !== "ready") { setAccount(null); return; }
-    const look = resolveTerminalTheme({ appearance: state.appearance, mode });
+    const look = resolveTerminalTheme({ appearance: state.appearance, mode, themes: userThemes });
     setAccount({
       themeId: look.id,
       xtermTheme: xtermTheme(look),
@@ -71,13 +130,13 @@ export function TerminalAccountAppearanceSync(): null {
       scrollback: state.appearance.scrollbackLines,
       optionAsMeta: state.appearance.optionAsMeta,
     });
-  }, [state, mode, setAccount]);
+  }, [state, mode, setAccount, userThemes]);
 
   useEffect(() => () => setAccount(null), [setAccount]);
 
   const controller = useMemo<AppearanceController>(() => ({
-    state, update: appearance.update, keepMine: appearance.keepMine, acceptTheirs: appearance.acceptTheirs,
-  }), [state, appearance.update, appearance.keepMine, appearance.acceptTheirs]);
+    state, themes, saveTheme, importThemes, update: appearance.update, keepMine: appearance.keepMine, acceptTheirs: appearance.acceptTheirs,
+  }), [state, themes, saveTheme, importThemes, appearance.update, appearance.keepMine, appearance.acceptTheirs]);
   useEffect(() => { publish(controller); }, [controller]);
   useEffect(() => () => publish(null), []);
   return null;
@@ -92,6 +151,9 @@ export function TerminalThemeFooterControl({ fallback }: { fallback: ReactNode }
   const controller = useAppearanceController();
   const accountThemeId = useTerminalSettings((s) => s.account?.themeId ?? null);
   const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<TerminalTheme | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [saving, setSaving] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -143,15 +205,41 @@ export function TerminalThemeFooterControl({ fallback }: { fallback: ReactNode }
             </div>
           ) : null}
           {state.error ? <div role="status" style={{ fontSize: 12, color: "var(--matrix-destructive)" }}>Couldn't save. Your change is kept here; try again.</div> : null}
-          <ThemeSourceGroup appearance={state.appearance} themes={BUILTIN_TERMINAL_THEMES} onChange={controller.update} />
+          <ThemeSourceGroup appearance={state.appearance} themes={controller.themes} onChange={controller.update} />
           <TerminalThemeGallery
-            themes={BUILTIN_TERMINAL_THEMES}
+            themes={controller.themes}
             selectedId={selected}
+            onImport={() => setImporting(true)}
             onSelect={(themeId) => {
-              const theme = BUILTIN_TERMINAL_THEMES.find((candidate) => candidate.id === themeId);
+              const theme = controller.themes.find((candidate) => candidate.id === themeId);
               if (theme) controller.update(selectThemePatch(state.appearance, theme));
             }}
           />
+          {importing ? (
+            <ImportThemesDialog onImport={controller.importThemes} onClose={() => setImporting(false)} />
+          ) : null}
+          {editing ? (
+            <PaletteEditor
+              key={editing.id}
+              theme={editing}
+              saving={saving}
+              onCancel={() => setEditing(null)}
+              onSave={(save) => {
+                setSaving(true);
+                void controller.saveTheme(save).then((saved) => {
+                  setSaving(false);
+                  if (!saved) return;
+                  setEditing(null);
+                  controller.update(selectThemePatch(state.appearance, saved));
+                });
+              }}
+            />
+          ) : (
+            <button type="button" className="matrix-terminal-theme-gallery__action" style={{ alignSelf: "flex-start" }}
+              onClick={() => setEditing(controller.themes.find((theme) => theme.id === selected) ?? null)}>
+              Edit colors
+            </button>
+          )}
           <FontCursorBehavior appearance={state.appearance} onChange={controller.update} />
         </div>
       ) : null}
