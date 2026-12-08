@@ -199,6 +199,38 @@ describe.skipIf(process.platform !== "linux")("gateway store publish drafts and 
     expect(draft.canSubmit).toEqual({ ok: true, reason: "ok" });
   });
 
+  it("keeps the personal review group reachable after Remove with 1,200 earlier auto-removals", async () => {
+    const secrets = Array.from({ length: 400 }, () => `const token = "${FAKE_STRIPE}";`).join("\n");
+    await makeApp("many-findings", {}, {
+      "index.html": "<p>Many findings</p>",
+      "src/a.js": secrets,
+      "src/b.js": secrets,
+      "src/c.js": secrets,
+      "src/last.js": 'const owner = "maya@acme.studio";',
+    });
+    const app = build();
+    const created = StorePublishDraftSchema.parse(await (await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "many-findings" })).json());
+    const route = `/api/store/drafts/${created.id}`;
+    await send(app, "POST", `${route}/scrub`, { type: "start" });
+    let draft = await waitScrub(app, created.id);
+    expect(draft.scrub.rows.secret).toEqual({ status: "done", found: 1200 });
+    const patch = async (body: Record<string, unknown>) => {
+      const response = await send(app, "PATCH", route, { baseRevision: draft.revision, ...body });
+      expect(response.status).toBe(200);
+      draft = StorePublishDraftSchema.parse(await response.json());
+    };
+    const personal = draft.findings.find(f => f.kind === "personal")!;
+    expect(personal).toMatchObject({ file: "src/last.js", state: "unseen" });
+    await patch({ type: "seen", group: "secret" });
+    await patch({ type: "decide", findingId: personal.id, decision: "removed" });
+    expect(draft.canSubmit).toEqual({ ok: false, reason: "unseen_groups" });
+    expect(draft.findings).toHaveLength(1000);
+    expect(draft.findingsHidden).toBe(201);
+    expect(draft.findings.find(f => f.id === personal.id)).toEqual({ ...personal, state: "removed" });
+    await patch({ type: "seen", group: "personal" });
+    expect(draft.canSubmit).toEqual({ ok: true, reason: "ok" });
+  });
+
   it("Check again after the app changed rescans the changed files and finds a planted email", async () => {
     const app = build();
     const created = StorePublishDraftSchema.parse(await (await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "garden" })).json());

@@ -3,7 +3,7 @@ import { lstat, mkdir, open as openFile, readFile, readdir, rename, rm, writeFil
 import { join } from "node:path";
 import {
   STORE_ARTIFACT_JSON_MAX_BYTES, STORE_ARTIFACT_MAX_BYTES,
-  STORE_SCRUB_CHUNK_BYTES,
+  STORE_SCRUB_CHUNK_BYTES, STORE_FINDING_KINDS,
   StoreError,
   STORE_BINARY_UNCHECKED_RULE,
   analyzeAppCapabilities,
@@ -11,6 +11,7 @@ import {
   isCredentialFilePath,
   scanDeterministicSecrets,
   type StoreDraftPatch,
+  type StoreFindingKind,
   type StorePublishDraft,
   type StoreScanHit,
   type StoreScrubStatus,
@@ -56,7 +57,7 @@ function idleScrub(filesTotal: number): StoreScrubStatus {
  * next to the draft's clean copy. Every patch is revision-checked; one scrub runs at a time and
  * resumes per file after a restart (a file's scan is committed with the draft).
  */
-/** The review shows at most 1000 findings, ones that still need a choice (or block) first. */
+const MAX_VISIBLE_FINDINGS = 1000;
 const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /**
@@ -74,16 +75,36 @@ function rewriteBytes(path: string, bytes: Buffer, removed: ReadonlySet<string>,
 /** Platform answers that prove a submission was not accepted. */
 const DEFINITE_REJECTIONS: ReadonlySet<string> = new Set(["conflict", "forbidden", "invalid_request", "not_found", "too_large", "busy"]);
 
-export function shownFindings<T extends { state: string; file: string }>(findings: readonly T[], excluded: readonly string[]): T[] {
-  if (findings.length <= 1000) return [...findings];
+export function shownFindings<T extends { kind: StoreFindingKind; state: string; file: string }>(
+  findings: readonly T[], excluded: readonly string[], seenGroups: readonly StoreFindingKind[] = [],
+): T[] {
+  if (findings.length <= MAX_VISIBLE_FINDINGS) return [...findings];
   const left = new Set(excluded);
   const included = findings.filter(f => !left.has(f.file));
-  const open = included.filter(f => f.state === "unseen" || f.state === "blocked");
-  // One open finding per file first, so every file that still needs a choice (or blocks) is reachable.
-  const firstPerFile = new Map<string, T>();
-  for (const f of open) if (!firstPerFile.has(f.file)) firstPerFile.set(f.file, f);
-  const first = new Set(firstPerFile.values());
-  return [...first, ...open.filter(f => !first.has(f)), ...included.filter(f => f.state !== "unseen" && f.state !== "blocked")].slice(0, 1000);
+  const pending = (f: T) => f.state === "unseen" || f.state === "blocked";
+  const open = included.filter(pending);
+  const decided = included.filter(f => !pending(f));
+  const visible = new Set<T>();
+  // A group needs a visible row for Mark reviewed even after its last decision.
+  for (const kind of STORE_FINDING_KINDS) {
+    if (seenGroups.includes(kind)) continue;
+    const representative = open.find(f => f.kind === kind) ?? decided.find(f => f.kind === kind);
+    if (representative) visible.add(representative);
+  }
+  const openFiles = new Set([...visible].filter(pending).map(f => f.file));
+  for (const finding of open) {
+    if (visible.size === MAX_VISIBLE_FINDINGS) break;
+    if (openFiles.has(finding.file)) continue;
+    visible.add(finding);
+    openFiles.add(finding.file);
+  }
+  for (const candidates of [open, decided]) {
+    for (const finding of candidates) {
+      if (visible.size === MAX_VISIBLE_FINDINGS) return [...visible];
+      visible.add(finding);
+    }
+  }
+  return [...visible];
 }
 
 export function createStoreDrafts(options: { homePath: string; now?: () => number }) {
@@ -303,7 +324,7 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
   function view(draft: StoredDraft): StorePublishDraft {
     return {
       id: draft.id, appSlug: draft.appSlug, revision: draft.revision, step: draft.step, listing: draft.listing, analysis: draft.analysis,
-      scrub: draft.scrub, findings: shownFindings(draft.state.findings, draft.state.excluded), findingsHidden: Math.max(0, draft.state.findings.filter(f => !draft.state.excluded.includes(f.file)).length - 1000), seenGroups: draft.state.seenGroups, excludedFiles: draft.state.excluded,
+      scrub: draft.scrub, findings: shownFindings(draft.state.findings, draft.state.excluded, draft.state.seenGroups), findingsHidden: Math.max(0, draft.state.findings.filter(f => !draft.state.excluded.includes(f.file)).length - MAX_VISIBLE_FINDINGS), seenGroups: draft.state.seenGroups, excludedFiles: draft.state.excluded,
       visibility: draft.visibility, autoUpdate: draft.autoUpdate, submission: draft.submission ?? null, canSubmit: submitGuard(draft.state), updatedAt: draft.updatedAt,
     };
   }

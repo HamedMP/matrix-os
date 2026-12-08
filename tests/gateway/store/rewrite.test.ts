@@ -53,7 +53,7 @@ describe("rewriteRemovedFindings", () => {
 describe("shownFindings (Greptile #4174)", () => {
   it("drops left-out files first and shows every blocked file at least once", async () => {
     const { shownFindings } = await import("../../../packages/gateway/src/store/drafts.js");
-    const many = (file: string, n: number) => Array.from({ length: n }, (_, i) => ({ id: `${file}-${i}`, file, state: "blocked" }));
+    const many = (file: string, n: number) => Array.from({ length: n }, (_, i) => ({ id: `${file}-${i}`, file, kind: "secret" as const, state: "blocked" }));
     const findings = [...many("a.js", 600), ...many("b.js", 600), ...many("c.js", 5)];
     const shown = shownFindings(findings, ["a.js"]);
     expect(shown.some(f => f.file === "a.js")).toBe(false);
