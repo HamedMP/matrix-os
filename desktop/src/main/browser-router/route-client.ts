@@ -51,6 +51,11 @@ export interface RouteClientDeps {
 const REQUEST_TIMEOUT_MS = 10_000;
 const OPEN_TIMEOUT_MS = 15_000;
 const MAX_STREAMS = 256;
+/** B-6: a PING every 20 s; a tunnel that leaves two of them unanswered is lost, however open its socket looks. */
+const HEARTBEAT_MS = 20_000;
+const HEARTBEAT_MISSES = 2;
+/** How long one stream may wait for the computer to confirm its OPEN. */
+const STREAM_OPEN_TIMEOUT_MS = 15_000;
 
 function withRuntime(url: URL, runtimeSlot: string): URL {
   if (runtimeSlot !== "primary") url.searchParams.set("runtime", runtimeSlot);
@@ -62,6 +67,10 @@ export function createRouteClient(deps: RouteClientDeps) {
   const createSocket = deps.createSocket ?? ((url: string) => new WebSocket(url) as unknown as RouteSocket);
   let socket: RouteSocket | null = null;
   let ready: Promise<RouteSocket> | null = null;
+  /** Bumped by `close()`: a route still connecting from before it is abandoned. */
+  let generation = 0;
+  /** Ends the current socket's timers and pending connect without reporting a lost route (for `close()`). */
+  let abandonCurrent: (() => void) | null = null;
   let nextStreamId = 1;
   const streams = new Map<number, RouteStream & { opened: (ok: boolean, code?: string) => void }>();
   let state: RouteState = "idle";
@@ -128,12 +137,14 @@ export function createRouteClient(deps: RouteClientDeps) {
   }
 
   async function connect(): Promise<RouteSocket> {
+    const startedIn = generation;
     setState("connecting");
     const ticketReply = RouteTicketResponseSchema.parse(await authedGet("/api/browser/route-tickets", {
       method: "POST", headers: { "content-type": "application/json" }, body: "{}",
     }));
     const wsToken = await authedGet("/api/auth/ws-token") as { token?: unknown };
     if (typeof wsToken.token !== "string" || wsToken.token.length > 4096) throw new Error("Route token unavailable");
+    if (generation !== startedIn) throw new Error("Route closed");
     const url = withRuntime(new URL("/ws/browser/route", deps.getGatewayOrigin()), deps.runtimeSlot);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     url.searchParams.set("token", wsToken.token);
@@ -141,29 +152,67 @@ export function createRouteClient(deps: RouteClientDeps) {
     ws.binaryType = "arraybuffer";
     return new Promise<RouteSocket>((resolve, reject) => {
       let authed = false;
-      const timer = setTimeout(() => { if (!authed) { ws.close(); reject(new Error("Route did not open")); } }, OPEN_TIMEOUT_MS);
+      let over = false;
+      let unanswered = 0;
+      let heartbeat: ReturnType<typeof setInterval> | null = null;
+      /** Ends this socket's part in the client, once: its timers, and its place as the current route. */
+      const end = (): boolean => {
+        if (over) return false;
+        over = true;
+        clearTimeout(timer);
+        if (heartbeat !== null) clearInterval(heartbeat);
+        if (socket === ws) { socket = null; ready = null; }
+        if (abandonCurrent === abandon) abandonCurrent = null;
+        if (!authed) reject(new Error("Route closed"));
+        return true;
+      };
+      /** The route is gone (socket closed, or stalled): every open stream ends with `route_lost`. */
+      const lose = () => {
+        if (!end()) return;
+        dropAll("route_lost");
+        setState("route_lost");
+      };
+      const abandon = () => {
+        if (end()) ws.close(1000, "Router closed");
+      };
+      abandonCurrent = abandon;
+      const timer = setTimeout(() => {
+        if (authed) return;
+        reject(new Error("Route did not open"));
+        lose();
+        ws.close();
+      }, OPEN_TIMEOUT_MS);
       ws.onopen = () => ws.send(encodeRouteFrame(ROUTE_FRAME.AUTH, 0, ticketReply.ticket));
       ws.onmessage = (event) => {
+        if (over) return;
         if (!authed) {
           const bytes = event.data instanceof ArrayBuffer ? new Uint8Array(event.data) : event.data instanceof Uint8Array ? event.data : null;
           const frame = bytes ? decodeRouteFrame(bytes) : null;
           if (frame?.type === ROUTE_FRAME.AUTH_OK) {
             authed = true;
             clearTimeout(timer);
+            heartbeat = setInterval(() => {
+              if (unanswered >= HEARTBEAT_MISSES) {
+                // A stalled tunnel never fires `onclose` on its own; this is the only way its tabs learn.
+                lose();
+                ws.close(1001, "Route stalled");
+                return;
+              }
+              unanswered += 1;
+              if (ws.readyState === 1) ws.send(encodeRouteFrame(ROUTE_FRAME.PING, 0));
+            }, HEARTBEAT_MS);
+            // Never the reason the app stays open.
+            (heartbeat as { unref?: () => void }).unref?.();
             setState("routed");
             resolve(ws);
           }
           return;
         }
+        // Any frame from the computer (a PONG, or page data) shows the tunnel is alive.
+        unanswered = 0;
         handleMessage(event.data);
       };
-      ws.onclose = () => {
-        clearTimeout(timer);
-        if (socket === ws) { socket = null; ready = null; }
-        if (!authed) reject(new Error("Route closed"));
-        dropAll("route_lost");
-        setState("route_lost");
-      };
+      ws.onclose = lose;
       ws.onerror = () => {
         console.warn("[browser-router] Route socket error");
       };
@@ -172,7 +221,16 @@ export function createRouteClient(deps: RouteClientDeps) {
 
   async function ensure(): Promise<RouteSocket> {
     if (socket && socket.readyState === 1) return socket;
-    ready ??= connect().then((ws) => { socket = ws; return ws; }, (error: unknown) => { ready = null; setState("route_lost"); throw error; });
+    const startedIn = generation;
+    ready ??= connect().then((ws) => {
+      if (generation !== startedIn) throw new Error("Route closed");
+      socket = ws;
+      return ws;
+    }, (error: unknown) => {
+      // After `close()` the client is idle, and a newer connect may already own `ready`.
+      if (generation === startedIn) { ready = null; setState("route_lost"); }
+      throw error;
+    });
     return ready;
   }
 
@@ -208,12 +266,24 @@ export function createRouteClient(deps: RouteClientDeps) {
       };
       streams.set(id, stream);
       ws.send(encodeRouteFrame(ROUTE_FRAME.OPEN, id, JSON.stringify({ host, port })));
-      await opened;
+      // The computer bounds its own connect; this bounds the tunnel, which can stall with the OPEN in flight.
+      const deadline = setTimeout(() => {
+        if (!streams.has(id)) return;
+        stream.close();
+        settle(false, "timeout");
+      }, STREAM_OPEN_TIMEOUT_MS);
+      try {
+        await opened;
+      } finally {
+        clearTimeout(deadline);
+      }
       return stream;
     },
     close(): void {
+      generation += 1;
       dropAll("route_lost");
-      socket?.close(1000, "Router closed");
+      // Stops the heartbeat and a connect still in flight; the socket's own close then reports nothing.
+      abandonCurrent?.();
       socket = null;
       ready = null;
       setState("idle");
