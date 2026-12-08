@@ -86,7 +86,10 @@ export function createBrainOnboardingRoutes(runtime: () => BrainOnboardingRuntim
     const { session, confirmed } = learn
       ? await learn.transaction(async (trx) => {
         const moved = await service().confirmLearned(owner(c), input.sessionId, input.baseRevision, trx);
-        return { session: moved, confirmed: await learn.confirmReviewedIn(trx, owner(c), reviewed) };
+        const confirmed = await learn.confirmReviewedIn(trx, owner(c), reviewed);
+        const peopleIds = confirmed.confirmed.filter(({ kind }) => kind === "person").map(({ id }) => id);
+        await service().snapshotEntityPeople(trx, owner(c), moved, peopleIds);
+        return { session: moved, confirmed };
       })
       : { session: await service().confirmLearned(owner(c), input.sessionId, input.baseRevision), confirmed: null };
     await service().reportStage(owner(c), session, { trackAnalytics: true });
@@ -94,10 +97,11 @@ export function createBrainOnboardingRoutes(runtime: () => BrainOnboardingRuntim
     // written does not fail the request (the move is already committed and a replay would conflict):
     // it is reported as pending, and `POST /onboarding/learned/notes` writes what is still missing.
     const notes = await writePersonNotes(runtime().vault, session.noted);
-    if (learn && confirmed) await learn.afterConfirmed(owner(c), confirmed);
+    const entityNotes = learn && confirmed ? await learn.afterConfirmed(owner(c), confirmed) : null;
+    const notesFailed = notes.failed + (entityNotes?.failed ?? 0);
     // `unconfirmed`: reviewed entries left as they were (changed since, already decided, or gone).
     return c.json({
-      session, people: notes.created, notesFailed: notes.failed, notesPending: notes.failed > 0,
+      session, people: notes.created + (entityNotes?.created ?? 0), notesFailed, notesPending: notesFailed > 0,
       entities: confirmed?.counts ?? null, unconfirmed: reviewed.length - (confirmed?.confirmed.length ?? 0),
     });
   });
@@ -110,7 +114,11 @@ export function createBrainOnboardingRoutes(runtime: () => BrainOnboardingRuntim
     if (!BRAIN_ONBOARDING_NOTES_FROM.includes(session.stage)) throw new BrainOnboardingConflict(session);
     const people = await service().confirmedPeople(owner(c), session);
     const notes = await writePersonNotes(runtime().vault, people);
-    return c.json({ people: notes.created, notesFailed: notes.failed, notesPending: notes.failed > 0 });
+    const repository = runtime().entities;
+    const entityNotes = repository && await flags.isEnabled("brain_personal_apps")
+      ? await repository.retryPersonNotes(owner(c), await service().confirmedEntityPeople(owner(c), session)) : null;
+    const notesFailed = notes.failed + (entityNotes?.failed ?? 0);
+    return c.json({ people: notes.created + (entityNotes?.created ?? 0), notesFailed, notesPending: notesFailed > 0 });
   });
   app.post("/onboarding/complete", bodyLimit({ maxSize: 1024, onError: tooLarge }), async (c) => {
     const input = BrainOnboardingCompleteSchema.parse(await c.req.json());

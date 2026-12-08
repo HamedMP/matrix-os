@@ -4,6 +4,8 @@ import { z } from "zod/v4";
 import { copySchema, originKey, originSchema } from "../../google-data/provenance/contracts.js";
 import { createGoogleProvenanceStore } from "../../google-data/provenance/index.js";
 import { googleContextOriginId } from "../../google-data/runtime/contexts.js";
+import type { GoogleLocalPurgeCommand } from "../../google-data/purge-delivery/poller.js";
+import type { GooglePilotPurgeReceipt } from "../../startup/google-pilot-copy-lifecycle.js";
 import type { BrainDatabase } from "../database.js";
 import { BrainError } from "../errors.js";
 import { BRAIN_GOOGLE_PURPOSE, type BrainGoogleConnection } from "./google.js";
@@ -73,6 +75,30 @@ export async function brainParentBindings(
 
 const COPY_BATCH = 500;
 
+/** Existing Google cleanup keeps running even before the Brain module is available. */
+export async function completeGooglePurgeWithBrain<DB>(
+  db: Kysely<DB>, command: GoogleLocalPurgeCommand, purgeExisting: () => Promise<GooglePilotPurgeReceipt>,
+  purgeBrain: ((command: GoogleLocalPurgeCommand, signal: AbortSignal) => Promise<readonly string[]>) | undefined,
+  signal: AbortSignal,
+): Promise<GooglePilotPurgeReceipt> {
+  const receipt = await purgeExisting();
+  try {
+    const requestIds = await purgeBrain?.(command, signal);
+    if (requestIds) {
+      const current = requestIds.length && !receipt.complete ? await purgeExisting() : receipt;
+      return { ...current, requestIds: [...new Set([...current.requestIds, ...requestIds])] };
+    }
+  } catch (error: unknown) {
+    console.warn("[brain] Google purge callback unavailable:", error instanceof Error ? error.name : typeof error);
+  }
+  signal.throwIfAborted();
+  const pending = await sql`SELECT 1 FROM google_copy_registry
+    WHERE owner_id = ${command.ownerId} AND kind = 'derived' AND entity_ref LIKE 'brain-%' AND state <> 'deleted'
+      AND origins @> ${JSON.stringify([{ connectionId: command.originId }])}::jsonb LIMIT 1`.execute(db);
+  if (pending.rows.length) throw new BrainError("unavailable");
+  return receipt;
+}
+
 /** The domain purge runs first. Retire only Brain copies from the existing Google-data queue. */
 export async function finishBrainCopyPurge(db: Kysely<BrainDatabase>, ownerId: string, originId: string, signal: AbortSignal) {
   const copies = await sql`SELECT 1 FROM google_copy_registry
@@ -81,6 +107,13 @@ export async function finishBrainCopyPurge(db: Kysely<BrainDatabase>, ownerId: s
   if (!copies.rows.length) return null;
   const store = createGoogleProvenanceStore(db);
   const request = await store.requestPurge(ownerId, originId, `brain-origin-${originId}`);
+  // Old shared expiry workers had no Brain handler. The domain erase has already run here.
+  await sql`UPDATE google_copy_purge_jobs j SET state = 'pending', reason = NULL, attempts = 0,
+    next_attempt = now(), revision = j.revision + 1, updated_at = now()
+    FROM google_copy_registry c WHERE j.copy_id = c.id AND j.owner_id = c.owner_id AND c.owner_id = ${ownerId}
+      AND c.kind = 'derived' AND c.entity_ref ~ '^brain-(item|entity|note|app)-[0-9a-f-]{36}$'
+      AND c.origins @> ${JSON.stringify([{ connectionId: originId }])}::jsonb AND c.state = 'purging'
+      AND j.state = 'unresolved' AND j.reason = 'unavailable'`.execute(db);
   for (;;) {
     signal.throwIfAborted();
     const rows = await sql<{ id: string }>`SELECT id FROM google_copy_registry

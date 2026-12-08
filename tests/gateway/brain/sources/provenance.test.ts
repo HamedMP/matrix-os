@@ -1,9 +1,11 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { fileDelete, trashRestore } from "../../../../packages/gateway/src/trash.js";
 import { sql } from "kysely";
 import { createGoogleProvenanceStore } from "../../../../packages/gateway/src/google-data/provenance/index.js";
 import { googleContextOriginId } from "../../../../packages/gateway/src/google-data/runtime/contexts.js";
+import { completeGooglePurgeWithBrain } from "../../../../packages/gateway/src/brain/sources/provenance.js";
 import { createBrainHarness, OWNER, type BrainHarness } from "../brain-test-support.js";
 import type { BrainGoogleSourcesPort } from "../../../../packages/gateway/src/brain/sources/google.js";
 
@@ -19,7 +21,7 @@ describe("Google provenance for Brain copies", () => {
   let harness: BrainHarness;
   afterEach(async () => { await harness?.close(); });
 
-  it.each(["original", "moved", "trash"] as const)("registers copies and scrubs the %s note on purge delivery", async (location) => {
+  it.each(["original", "moved", "trash", "trashed folder", "edited", "retry", "expired"] as const)("registers copies and handles the %s note", async (location) => {
     const google: BrainGoogleSourcesPort = {
       resolve: async () => ({
         connectionId, consentId, ownAddresses: ["me@example.org"], accessGranted: true, origin,
@@ -57,6 +59,26 @@ describe("Google provenance for Brain copies", () => {
 
     const entities = harness.brain.runtime!.entities!;
     const [person] = await entities.list(OWNER, { kind: "person" });
+    if (location === "retry") {
+      const request = async (path: string, body?: unknown) => (await harness.request(path, {
+        method: "POST", ...(body ? { body: JSON.stringify(body) } : {}),
+      })).json();
+      const { session: initial } = await request("/onboarding/start");
+      const { session: answered } = await request("/onboarding/answers", {
+        sessionId: initial.id, baseRevision: initial.revision, text: "I live in Porto.",
+      });
+      const { session: learned } = await request("/onboarding/stage", {
+        sessionId: initial.id, baseRevision: answered.revision, stage: "learned",
+      });
+      vi.spyOn(harness.brain.runtime!.vault, "write").mockRejectedValueOnce(new Error("Disk unavailable"));
+      expect(await request("/onboarding/learned/confirm", {
+        sessionId: initial.id, baseRevision: learned.revision, reviewed: [{ id: person!.id, revision: person!.revision }],
+      })).toMatchObject({ notesFailed: 1, notesPending: true });
+      expect(await request("/onboarding/learned/notes")).toMatchObject({ people: 1, notesFailed: 0, notesPending: false });
+      const recovered = await harness.brain.runtime!.vault.read("People/Mia Park.md");
+      expect(recovered.content).toContain(`<!-- matrix:derived source=${source.id} -->`);
+      return;
+    }
     await entities.decide(OWNER, person!.id, "confirm", person!.revision);
     expect(await store.inspect(OWNER, "derived", `brain-entity-${person!.id}`)).toMatchObject({ origins: [origin] });
     const path = "People/Mia Park.md";
@@ -69,8 +91,41 @@ describe("Google provenance for Brain copies", () => {
     const preview = await (await harness.request(`/sources/${source.id}/forget-preview`)).json();
     expect(preview.counts).toEqual({ items: 4, people: 1, subscriptions: 0, dates: 0, appRows: 1, reminders: 0, accessGrant: 1 });
     const vault = harness.brain.runtime!.vault;
+    if (location === "expired") {
+      await sql`UPDATE google_copy_registry SET retention_deadline = now() - interval '1 minute' WHERE owner_id = ${OWNER}`.execute(harness.db);
+      await store.queueExpired();
+      const claim = await store.claimPurge("legacy-worker", { ownerId: OWNER });
+      expect(claim).not.toBeNull();
+      await store.executeClaim(claim!, { derived: async () => ({ status: "unavailable" }) });
+      await vi.waitFor(async () => {
+        expect(await entities.list(OWNER, { kind: "person" })).toEqual([]);
+        const remaining = await vault.read(path);
+        expect(remaining.content).not.toContain("matrix:derived");
+        expect(remaining.content).toContain("I wrote this line.");
+        expect(await store.inspect(OWNER, "derived", `brain-item-${item!.id}`)).toMatchObject({ state: "deleted" });
+      }, { timeout: 5_000 });
+      return;
+    }
+    if (location === "edited") {
+      const current = await vault.read(path);
+      await vault.write({ path, baseEtag: current.etag, content: current.content.replace(/^<!-- matrix:derived[^\n]*\n/m, "") });
+      const edited = await harness.db.selectFrom("brain_items").select("google_origin").where("path", "=", path)
+        .where("deleted_at", "is", null).executeTakeFirstOrThrow();
+      expect(edited.google_origin).toBe(true);
+      await expect(harness.brain.runtime!.sources!.purgeDelivery(purgeCommand(consentId), AbortSignal.timeout(10_000)))
+        .rejects.toMatchObject({ code: "conflict" });
+      expect((await vault.read(path)).content).toContain("Mia Park");
+      return;
+    }
     if (location === "original") {
       const otherConsent = "543499ee-1da4-4c7b-8bad-edc17dd1eac9";
+      const existing = vi.fn(async () => ({ coverage: "registered-copies-only" as const, complete: true, pending: 0, unresolved: 0, requestIds: [] }));
+      const unavailable = vi.fn(async () => { throw new Error("Brain migration failed"); });
+      await expect(completeGooglePurgeWithBrain(harness.db, purgeCommand(otherConsent), existing, unavailable, AbortSignal.timeout(10_000)))
+        .resolves.toMatchObject({ complete: true });
+      await expect(completeGooglePurgeWithBrain(harness.db, purgeCommand(consentId), existing, unavailable, AbortSignal.timeout(10_000)))
+        .rejects.toMatchObject({ code: "unavailable" });
+      expect(existing).toHaveBeenCalledTimes(2);
       await harness.brain.runtime!.sources!.purgeDelivery(purgeCommand(otherConsent), AbortSignal.timeout(10_000));
       expect(await entities.list(OWNER, { kind: "person" })).toHaveLength(1);
       expect((await vault.read(path)).content).toContain("matrix:derived");
@@ -78,6 +133,8 @@ describe("Google provenance for Brain copies", () => {
     const livePath = location === "moved" ? "People/Mia.md" : path;
     if (location === "moved") await vault.move(path, livePath, (await vault.read(path)).etag);
     const trashed = location === "trash" ? await vault.remove(path) : null;
+    const trashedFolder = location === "trashed folder"
+      ? await fileDelete(harness.home, "brain/People", { withUndo: true }) : null;
     await harness.brain.runtime!.sources!.purgeDelivery(purgeCommand(consentId), AbortSignal.timeout(10_000));
     expect(await harness.db.selectFrom("brain_items").select("id").where("google_origin", "=", true).execute()).toEqual([]);
     expect(await entities.list(OWNER, { kind: "person" })).toEqual([]);
@@ -85,6 +142,11 @@ describe("Google provenance for Brain copies", () => {
     if (trashed) {
       expect(await readFile(join(harness.home, trashed.trashPath), "utf8")).not.toContain("matrix:derived");
       await vault.restore(trashed);
+    }
+    if (trashedFolder) {
+      expect(trashedFolder.ok).toBe(true);
+      expect(await readFile(join(harness.home, trashedFolder.trashPath!, "Mia Park.md"), "utf8")).not.toContain("matrix:derived");
+      expect((await trashRestore(harness.home, trashedFolder.trashPath!, trashedFolder.entryId)).ok).toBe(true);
     }
     const remaining = await vault.read(livePath);
     expect(remaining.content).toContain("I wrote this line.");

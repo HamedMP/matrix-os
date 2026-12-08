@@ -16,6 +16,7 @@ import { BRAIN_GOOGLE_PURPOSE, googleCall, type BrainGoogleSourcesPort } from ".
 import { claimSourceJob, releaseSourceJob, SOURCE_PHASE_MS } from "./job-leases.js";
 import { runSource } from "./worker.js";
 import { BrainForgetWorker, forgetCounts } from "./forget.js";
+import { googleBinding } from "./provenance.js";
 
 const POLL_MS = 500;
 const JOB_STATES = ["queued", "running"];
@@ -48,8 +49,8 @@ export class BrainSourcesService {
 
   constructor(readonly options: BrainSourcesOptions) {
     this.now = options.now ?? (() => new Date());
-    this.forget = new BrainForgetWorker({ ...options, now: this.now, publish: (kind) =>
-      this.publish(options.ownerId, BrainSourceKindSchema.parse(kind)) });
+    this.forget = new BrainForgetWorker({ ...options, now: this.now, publish: (kind, removedRevision) =>
+      this.publish(options.ownerId, BrainSourceKindSchema.parse(kind), removedRevision) });
     this.unsubscribe = options.settings.onChange(async ({ paused }) => {
       if (paused) {
         this.interrupt();
@@ -129,8 +130,7 @@ export class BrainSourcesService {
         return;
       }
       const abort = new AbortController();
-      const work = runSource({ db, google, source, now: this.now, signal: abort.signal }, job)
-        .then(async () => { if (!abort.signal.aborted) await this.publish(ownerId, kind); })
+      const work = runSource({ db, google, source, now: this.now, signal: abort.signal, publish: () => this.publish(ownerId, kind) }, job)
         .catch((error: unknown) => console.warn("[brain] source job failed:", error instanceof Error ? error.name : typeof error))
         .finally(() => this.workers.delete(kind));
       this.workers.set(kind, { abort, work });
@@ -174,10 +174,13 @@ export class BrainSourcesService {
     };
   }
 
-  async publish(ownerId: string, kind: BrainSourceKind): Promise<void> {
+  async publish(ownerId: string, kind: BrainSourceKind, removedRevision?: number): Promise<void> {
     try {
       const { status, items, discovered, revision } = await this.status(ownerId, kind);
-      if (revision !== null) await this.options.events.append(ownerId, { type: "brain.source.status", payload: { kind, status, items, discovered, revision } });
+      const eventRevision = revision ?? removedRevision;
+      if (eventRevision !== undefined) await this.options.events.append(ownerId, {
+        type: "brain.source.status", payload: { kind, status, items, discovered, revision: eventRevision },
+      });
     } catch (error: unknown) {
       console.warn("[brain] source status event failed:", error instanceof Error ? error.name : typeof error);
     }
@@ -252,6 +255,7 @@ export class BrainSourcesService {
     if (!row?.connection_id || !google) return this.state(scopes.kind);
     if (row.revision !== revision || row.status.startsWith("forget")) throw new BrainError("conflict");
     const access = scopes.kind === "gmail" ? scopes.headers || scopes.receiptBodies || scopes.frequentContactBodies : scopes.events;
+    let consent: { google_origin_id: string; google_consent_id: string } | undefined;
     if (access) {
       const subject = { ownerId, kind: scopes.kind, purpose: BRAIN_GOOGLE_PURPOSE } as const;
       const lifetime = AbortSignal.any([signal, this.lifetime.signal]);
@@ -260,6 +264,10 @@ export class BrainSourcesService {
       if (!(await googleCall(lifetime, (bounded) => google.grant({ ...subject, connectionId: connection.connectionId, scopes }, bounded)))) {
         return this.state(scopes.kind, { ...row, status: "consent_required" });
       }
+      const granted = await googleCall(lifetime, (bounded) => google.resolve(subject, bounded));
+      const binding = granted && googleBinding(ownerId, granted);
+      if (!granted?.accessGranted || granted.connectionId !== row.connection_id || !granted.consentId || !binding) throw new BrainError("unavailable");
+      consent = { google_origin_id: binding.origin.connectionId, google_consent_id: granted.consentId };
     }
     await db.transaction().execute(async (trx) => {
       const at = this.now();
@@ -271,14 +279,23 @@ export class BrainSourcesService {
         .where("s.status", "in", JOB_STATES).where("j.started_at", ">", new Date(at.getTime() - SOURCE_PHASE_MS))
         .orderBy("j.started_at").limit(1).executeTakeFirst();
       const sameScopes = JSON.stringify(BrainSourceScopesSchema.safeParse(row.consent).data) === JSON.stringify(scopes);
-      const updated = await trx.updateTable("brain_sources").set({
-        consent: JSON.stringify(scopes), status: access ? "queued" : "consent_required", error_code: null,
-        revision: sql`revision + 1`, ...(sameScopes ? {} : { cursor: null }),
+      const changedOrigin = consent && row.google_origin_id && consent.google_origin_id !== row.google_origin_id;
+      const nextState = { consent: JSON.stringify(scopes), status: access ? "queued" : "consent_required", error_code: null, ...consent };
+      // Retire the old source identity with its copies and allocate a fresh job for a new consent.
+      const updated = await trx.updateTable("brain_sources").set(changedOrigin ? {
+        kind: `retired:${row.id}`, retired_kind: scopes.kind, status: "forgetting", forget_after: at,
+        forget_revoke: true, revision: sql`revision + 1`,
+      } : {
+        ...nextState, revision: sql`revision + 1`, ...(sameScopes ? {} : { cursor: null }),
       }).where("id", "=", row.id).where("revision", "=", revision).returning("id").executeTakeFirst();
       if (!updated) throw new BrainError("conflict");
+      const sourceId = changedOrigin ? (await trx.insertInto("brain_sources").values({
+        ...nextState, scope_kind: "personal", scope_id: ownerId, kind: scopes.kind,
+        connection_id: row.connection_id, revision: revision + 1,
+      }).returning("id").executeTakeFirstOrThrow()).id : updated.id;
       if (access) {
         const job = { started_at: shared?.started_at ?? at, progressed_at: at, checkpoint: "{}", lease_until: null, retry_at: null, timeout_attempts: 0 };
-        await trx.insertInto("brain_source_jobs").values({ source_id: row.id, ...job })
+        await trx.insertInto("brain_source_jobs").values({ source_id: sourceId, ...job })
           .onConflict((conflict) => conflict.column("source_id").doUpdateSet({ ...job, revision: sql`brain_source_jobs.revision + 1` })).execute();
       } else {
         await trx.deleteFrom("brain_source_jobs").where("source_id", "=", row.id).execute();
