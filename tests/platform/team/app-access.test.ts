@@ -8,7 +8,7 @@ import { PlatformCollaborationRepository } from "../../../packages/platform/src/
 import { bootstrapPlatformOrganizationDatabase } from "../../../packages/platform/src/organizations/database.js";
 import { createOrganizationMembershipProjection } from "../../../packages/platform/src/organizations/projection.js";
 import { PlatformOrganizationRepository } from "../../../packages/platform/src/organizations/repository.js";
-import { ACTIVATION_MAX_ATTEMPTS, TeamAppAccess, type OrgAudienceActivation } from "../../../packages/platform/src/team/app-access.js";
+import { TeamAppAccess } from "../../../packages/platform/src/team/app-access.js";
 import { bootstrapTeamOrgDatabase, type TeamOrgDatabase } from "../../../packages/platform/src/team/database.js";
 import { createTeamOrg } from "../../../packages/platform/src/team/wiring.js";
 import { createTestPlatformDb, destroyTestPlatformDb, type TestPlatformDb } from "../platform-db-test-helper.js";
@@ -64,13 +64,12 @@ describe("viewer card and access requests (spec 2789 B2)", () => {
     await destroyTestPlatformDb(fixture.db);
   });
 
-  async function compose(activateOrgAudience?: (input: OrgAudienceActivation) => Promise<void>) {
+  async function compose() {
     const composition = await createTeamOrg({
       env: { MATRIX_FLAGS: "all" }, db, now: () => clock,
       organizations: { repository: new PlatformOrganizationRepository(db, { now: () => clock }), projection },
       resolveActor: async () => actor,
       resolveMemberProfiles: async (ids) => new Map(ids.map((id) => [id, { displayName: id === owner ? "Maya Chen" : id === member ? "Leo" : "Rosa" }])),
-      ...(activateOrgAudience ? { activateOrgAudience } : {}),
     });
     const call = (method: string, path: string, body?: unknown) => composition.routes.request(path, {
       method, ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { "content-type": "application/json" } }),
@@ -85,7 +84,7 @@ describe("viewer card and access requests (spec 2789 B2)", () => {
   const publishOrgAudience = () => sql`UPDATE collaboration_directory SET app_state = 'active', audience = 'current_membership',
     app_share_revision = coalesce(app_share_revision, 0) + 1, metadata_revision = metadata_revision + 1 WHERE scope_id = ${scopeId}`.execute(db);
   const viewerCard = async (call: Awaited<ReturnType<typeof app>>) => AppViewerSchema.parse(await (await call("GET", `/api/team/apps/${scopeId}/viewer`)).json());
-  const requestRow = (requestId: string) => db.selectFrom("organization_access_requests").select(["state", "decided_by", "revision", "activation_attempts"])
+  const requestRow = (requestId: string) => db.selectFrom("organization_access_requests").select(["state", "decided_by", "revision"])
     .where("request_id", "=", requestId).executeTakeFirstOrThrow();
   const auditActions = async () => (await db.selectFrom("organization_audit").select(["action", "actor_id", "subject_ref"]).orderBy("entry_id").execute())
     .filter((entry) => entry.action.startsWith("team.access_request."));
@@ -263,9 +262,9 @@ describe("viewer card and access requests (spec 2789 B2)", () => {
   });
 
   describe("approving restores access (codex #4128 P0-4)", () => {
-    async function requested(activateOrgAudience?: (input: OrgAudienceActivation) => Promise<void>) {
+    async function requested() {
       await stopSharing();
-      const { call, access } = await compose(activateOrgAudience);
+      const { call, access } = await compose();
       const request = AccessRequestSchema.parse(await (await call("POST", `/api/team/apps/${scopeId}/access-requests`, { message: "please" })).json());
       return { call, access, request };
     }
@@ -280,23 +279,8 @@ describe("viewer card and access requests (spec 2789 B2)", () => {
       expect((await requestRow(request.requestId)).state).toBe("pending");
     });
 
-    it("turns the org audience on through the owner's computer, and the requester's card opens", async () => {
-      const activations: OrgAudienceActivation[] = [];
-      const { call, request } = await requested(async (input) => { activations.push(input); await publishOrgAudience(); });
-      expect((await viewerCard(call)).state).toBe("request");
-      actor = owner;
-      const decided = await approve(call, request.requestId, request.revision);
-      expect(decided.status).toBe(200);
-      expect(AccessRequestSchema.parse(await decided.json())).toMatchObject({ requestId: request.requestId, state: "approved" });
-      expect(activations).toHaveLength(1);
-      expect(activations[0]).toMatchObject({ requestId: request.requestId, scopeId, ownerId: owner, runtimeId: "vps:owner", organizationId: org, appId: "expenses", expectedShareRevision: null });
-      expect(await auditActions()).toEqual([{ action: "team.access_request.approved", actor_id: owner, subject_ref: scopeId }]);
-      actor = member;
-      expect(await viewerCard(call)).toMatchObject({ state: "open", openPath: `/shared/app/${scopeId}` });
-    });
-
     it("stays approved-pending-activation until the directory shows the org audience on, then settles once with its audit entry", async () => {
-      const { call, request } = await requested(); // production wiring today: no platform-to-home activation channel
+      const { call, request } = await requested();
       actor = owner;
       const decided = AccessRequestSchema.parse(await (await approve(call, request.requestId, request.revision)).json());
       expect(decided).toMatchObject({ state: "approving", revision: request.revision + 1 });
@@ -318,29 +302,21 @@ describe("viewer card and access requests (spec 2789 B2)", () => {
       expect(await auditActions()).toEqual([{ action: "team.access_request.approved", actor_id: owner, subject_ref: scopeId }]);
     });
 
-    it("approves at once, without asking the owner's computer, when the org audience is already on", async () => {
-      const activations: OrgAudienceActivation[] = [];
-      const { call, request } = await requested(async (input) => { activations.push(input); });
+    it("approves at once when the org audience is already on", async () => {
+      const { call, request } = await requested();
       await publishOrgAudience();
       actor = owner;
       expect((await (await approve(call, request.requestId, request.revision)).json()).state).toBe("approved");
-      expect(activations).toEqual([]);
       expect(await auditActions()).toHaveLength(1);
     });
 
-    it("retries a failed activation a bounded number of times; the owner can re-arm it or deny instead", async () => {
-      let calls = 0;
-      const { call, access, request } = await requested(async () => { calls += 1; throw new Error("owner computer offline"); });
+    it("allows the owner to deny a waiting approval before the share comes on", async () => {
+      const { call, access, request } = await requested();
       actor = owner;
       expect((await (await approve(call, request.requestId, request.revision)).json()).state).toBe("approving");
-      for (let sweep = 0; sweep < ACTIVATION_MAX_ATTEMPTS + 3; sweep += 1) await access.sweep();
-      expect(calls).toBe(ACTIVATION_MAX_ATTEMPTS);
-      expect(await requestRow(request.requestId)).toMatchObject({ state: "approving", activation_attempts: ACTIVATION_MAX_ATTEMPTS });
-      // Approving again at the current revision re-arms the retry budget; a stale revision is refused.
       expect((await approve(call, request.requestId, request.revision)).status).toBe(409);
-      expect((await approve(call, request.requestId, request.revision + 1)).status).toBe(200);
-      expect(calls).toBe(ACTIVATION_MAX_ATTEMPTS + 1);
-      const denied = await call("POST", `/api/team/access-requests/${request.requestId}/decide`, { decision: "deny", revision: request.revision + 2 });
+      expect((await approve(call, request.requestId, request.revision + 1)).status).toBe(409);
+      const denied = await call("POST", `/api/team/access-requests/${request.requestId}/decide`, { decision: "deny", revision: request.revision + 1 });
       expect((await denied.json()).state).toBe("denied");
       await publishOrgAudience();
       await access.sweep();
@@ -348,21 +324,8 @@ describe("viewer card and access requests (spec 2789 B2)", () => {
       expect(await auditActions()).toEqual([{ action: "team.access_request.denied", actor_id: owner, subject_ref: scopeId }]);
     });
 
-    it("answers the owner even when the owner's computer never replies to the activation", async () => {
-      const { request } = await requested();
-      let asked = 0;
-      const access = new TeamAppAccess({
-        db, now: () => clock, isCurrentMember: async () => true, activationTimeoutMs: 25,
-        activateOrgAudience: () => { asked += 1; return new Promise<void>(() => undefined); }, // ignores its signal
-      });
-      const decided = await access.decide({ actorId: owner, requestId: request.requestId, decision: "approve", revision: request.revision });
-      expect(decided.state).toBe("approving");
-      expect(asked).toBe(1);
-    }, 4_000);
-
     it("upgrades a database created before approvals had an activation step", async () => {
       await compose(); // bootstraps the current generation
-      await sql`ALTER TABLE organization_access_requests DROP COLUMN activation_attempts`.execute(db);
       await sql`ALTER TABLE organization_access_requests DROP CONSTRAINT organization_access_requests_state_check`.execute(db);
       await sql`ALTER TABLE organization_access_requests ADD CONSTRAINT organization_access_requests_state_check
         CHECK (state IN ('pending', 'approved', 'denied', 'expired'))`.execute(db);
@@ -370,7 +333,7 @@ describe("viewer card and access requests (spec 2789 B2)", () => {
       const { call, request } = await requested(); // createTeamOrg bootstraps again
       actor = owner;
       expect((await (await approve(call, request.requestId, request.revision)).json()).state).toBe("approving");
-      expect(await requestRow(request.requestId)).toMatchObject({ state: "approving", activation_attempts: 0 });
+      expect(await requestRow(request.requestId)).toMatchObject({ state: "approving" });
     });
 
     it("an approval that is never activated expires with the request and frees the requester to ask again", async () => {

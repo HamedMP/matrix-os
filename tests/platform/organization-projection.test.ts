@@ -1,5 +1,6 @@
 import type { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ClerkOrganizationUpstreamClient } from "../../packages/platform/src/organizations/clerk-resolver.js";
 import { bootstrapPlatformOrganizationDatabase, type OrganizationPlatformDatabase } from "../../packages/platform/src/organizations/database.js";
 import { PlatformOrganizationRepository } from "../../packages/platform/src/organizations/repository.js";
 import { createOrganizationMembershipProjection, type ClerkOrganizationUpstream } from "../../packages/platform/src/organizations/projection.js";
@@ -108,6 +109,68 @@ describe("organization membership projection (T016/T019)", () => {
     expect((await repository.getMembership({ organizationId: org, actorId: outsider }))?.state).toBe("removed");
     expect(await repository.describeRevocationIntents({ organizationId: org, actorId: outsider })).toMatchObject([{ denialId: null, deadLetter: false }]);
     await projection.shutdown();
+  });
+
+  it("keeps a member skipped by a Clerk roster page while revoking a confirmed departure", async () => {
+    let changingRoster = false;
+    const membership = (actorId: string) => ({
+      id: `orgmem_${actorId}`, role: "org:member", updated_at: 2_000, public_user_data: { user_id: actorId },
+    });
+    const requests: URL[] = [];
+    const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(String(input));
+      requests.push(url);
+      if (url.pathname === `/v1/organizations/${org}`) return Response.json({ id: org, name: "Org", updated_at: 2_000 });
+      if (url.searchParams.has("user_id")) return Response.json({ data: [membership(member)], total_count: 1 });
+      if (!changingRoster) return Response.json({ data: [membership(member), membership(outsider)], total_count: 2 });
+      if (url.searchParams.get("offset") === "0") {
+        return Response.json({
+          data: Array.from({ length: 100 }, (_, index) => membership(`user_${String(index).padStart(24, "0")}`)),
+          total_count: 101,
+        });
+      }
+      // The first actor leaves before offset 100 is read, shifting the retained actor backwards.
+      return Response.json({ data: [], total_count: 100 });
+    }) as unknown as typeof fetch;
+    const onMembershipEnded = vi.fn();
+    const upstream = new ClerkOrganizationUpstreamClient({ secretKey: "sk_test_x", fetchImpl, now: () => clock });
+    const projection = createOrganizationMembershipProjection({ repository, upstream, onMembershipEnded, now: () => clock });
+    try {
+      await projection.reconcile(org);
+      requests.length = 0;
+      changingRoster = true;
+      clock = new Date(clock.getTime() + 1_000);
+      expect(await projection.reconcile(org)).toEqual({ verified: true, endedMemberships: [{ organizationId: org, actorId: outsider }] });
+      expect(requests.map((url) => url.searchParams.get("offset"))).toEqual([null, "0", "100", null]);
+      expect(requests.at(-1)?.searchParams.getAll("user_id")).toEqual([member, outsider]);
+      expect(await projection.isCurrentMember({ organizationId: org, actorId: member })).toBe(true);
+      expect(await repository.describeRevocationIntents({ organizationId: org, actorId: member })).toEqual([]);
+      expect(onMembershipEnded).toHaveBeenCalledExactlyOnceWith([{ organizationId: org, actorId: outsider }], expect.any(Number));
+    } finally { await projection.shutdown(); }
+  });
+
+  it("does not end a replacement membership projected during an absence lookup", async () => {
+    let members = [member];
+    const listMembersForActors = vi.fn(async () => {
+      await repository.applyMembership({
+        organizationId: org, actorId: member, membershipId: "orgmem_replacement",
+        role: "org:member", state: "active", sourceUpdatedAt: new Date(3_000),
+      });
+      return [];
+    });
+    const upstream = { listMembers: async () => snapshot(org, members, 2_000), listMembersForActors };
+    const projection = createOrganizationMembershipProjection({ repository, upstream, now: () => clock });
+    try {
+      await projection.reconcile(org);
+      const verifiedAt = (await repository.getOrganization(org))?.verifiedAt;
+      members = [];
+      clock = new Date(clock.getTime() + 1_000);
+      expect(await projection.reconcile(org)).toEqual({ verified: false, endedMemberships: [] });
+      expect(await repository.getMembership({ organizationId: org, actorId: member })).toMatchObject({
+        state: "active", membershipId: "orgmem_replacement",
+      });
+      expect((await repository.getOrganization(org))?.verifiedAt).toEqual(verifiedAt);
+    } finally { await projection.shutdown(); }
   });
 
   it("refreshes only recently active organizations on the recurring timer, bounded and LRU-evicted", async () => {

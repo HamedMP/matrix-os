@@ -17,6 +17,7 @@ import { bootstrapPlatformOrganizationDatabase } from "../../../packages/platfor
 import { createOrganizationMembershipProjection } from "../../../packages/platform/src/organizations/projection.js";
 import { PlatformOrganizationRepository } from "../../../packages/platform/src/organizations/repository.js";
 import { bootstrapTeamOrgDatabase, type TeamOrgDatabase } from "../../../packages/platform/src/team/database.js";
+import { mirrorClerkInvitation } from "../../../packages/platform/src/team/invitation-mirror.js";
 import type { JoinUpstream } from "../../../packages/platform/src/team/join.js";
 import { createTeamOrg } from "../../../packages/platform/src/team/wiring.js";
 import { createTestPlatformDb, destroyTestPlatformDb, type TestPlatformDb } from "../platform-db-test-helper.js";
@@ -310,6 +311,52 @@ describe("Join page and acceptance (spec 2789 A3)", () => {
     const accept = async (call: Call, code: string) => (await call("POST", "/api/join/accept", { code })).json() as Promise<{ status: string }>;
     const redemptions = () => db.selectFrom("organization_invite_redemptions").select(["actor_id", "state"]).execute();
     const teamMembers = () => db.selectFrom("organization_group_members").select("actor_id").execute();
+    it("does not offer removal for an unrelated membership with the same verified email as a revoked invite", async () => {
+      const { call } = await app();
+      const [invite] = CreateEmailInvitesResultSchema.parse(await (await call("POST", `/api/organizations/${org}/invites`, {
+        emailAddresses: ["ava@northwind.test"], role: "org:member",
+      })).json()).invites;
+      const createdAt = new Date(invite!.createdAt);
+      await mirrorClerkInvitation(db, { invitationId: "orginv_legacy", organizationId: org, emailAddress: "ava@northwind.test",
+        role: "org:member", status: "revoked", createdAt, sourceUpdatedAt: new Date(clock.getTime() + 1), expiresAt: new Date(invite!.expiresAt) });
+      clock = new Date(clock.getTime() + 60_000);
+      upstreamMembers.push(newcomer);
+      clerkCreatedAt.set(newcomer, clock);
+      await projection.reconcile(org);
+
+      const roster = await (await call("GET", `/api/organizations/${org}/team`)).json();
+      const entry = roster.members.find((row: { actorId: string }) => row.actorId === newcomer);
+      expect(entry).toBeDefined();
+      expect(entry.joinedAfterInviteRevoked).toBeUndefined();
+      expect((await call("POST", `/api/organizations/${org}/team/members/${newcomer}/remove`, {
+        membershipId: membershipId(newcomer),
+      })).status).toBe(409);
+      expect(clerk.removeMembership).not.toHaveBeenCalled();
+    });
+
+    it("keeps Clerk revoke evidence when the newer acceptance is delivered first", async () => {
+      const { call } = await app();
+      const [invite] = CreateEmailInvitesResultSchema.parse(await (await call("POST", `/api/organizations/${org}/invites`, {
+        emailAddresses: ["ava@northwind.test"], role: "org:member",
+      })).json()).invites;
+      const createdAt = new Date(invite!.createdAt);
+      clock = new Date(createdAt.getTime() + 2_000);
+      upstreamMembers.push(newcomer);
+      clerkCreatedAt.set(newcomer, clock);
+      await projection.reconcile(org);
+      const snapshot = { invitationId: "orginv_legacy", organizationId: org, emailAddress: "ava@northwind.test",
+        role: "org:member", createdAt, expiresAt: new Date(invite!.expiresAt) };
+      await mirrorClerkInvitation(db, { ...snapshot, status: "accepted", actorId: newcomer, sourceUpdatedAt: new Date(clock.getTime() + 1_000) });
+      await mirrorClerkInvitation(db, { ...snapshot, status: "revoked", sourceUpdatedAt: new Date(clock.getTime() - 1_000) });
+
+      const roster = await (await call("GET", `/api/organizations/${org}/team`)).json();
+      expect(roster.members).toContainEqual(expect.objectContaining({ actorId: newcomer, joinedAfterInviteRevoked: {
+        label: "Joined after their invite was revoked", membershipId: membershipId(newcomer),
+      } }));
+      expect(await db.selectFrom("organization_invites").select("state").where("invite_id", "=", invite!.inviteId).executeTakeFirst())
+        .toEqual({ state: "exhausted" });
+    });
+
     it("keeps a Clerk member admitted after revocation and lets only an admin remove that membership", async () => {
       const { call } = await app();
       const group = OrganizationGroupSchema.parse(await (await call("POST", `/api/organizations/${org}/groups`, { name: "Finance" })).json());

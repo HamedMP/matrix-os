@@ -21,7 +21,7 @@ import { createTeamOrgGate, type TeamOrgGate } from "./feature-gate.js";
 import { clearTeamPlaces, TeamGroups } from "./groups.js";
 import { createTeamInviteRoutes } from "./invite-routes.js";
 import { TeamInvites, type TeamInviteUpstream } from "./invites.js";
-import { TeamAppAccess, type TeamAppAccessDeps } from "./app-access.js";
+import { TeamAppAccess } from "./app-access.js";
 import { createTeamAppAccessRoutes } from "./app-access-routes.js";
 import { createTeamJoinRoutes } from "./join-routes.js";
 import { TeamJoin, type JoinUpstream } from "./join.js";
@@ -75,8 +75,6 @@ export async function createTeamOrg(options: {
   inviteUpstream?: TeamInviteUpstream;
   joinUpstream?: JoinUpstream;
   removeMember?(organizationId: string, actorId: string): Promise<void>;
-  /** Platform-to-home activation of an approved org share; unwired until the gateway offers the endpoint. */
-  activateOrgAudience?: TeamAppAccessDeps["activateOrgAudience"];
   startTimers?: boolean;
   now?: () => Date;
 }): Promise<TeamOrgComposition> {
@@ -127,6 +125,11 @@ export async function createTeamOrg(options: {
     invites = inviteService;
     organizations?.setInvitationSync?.({
       apply: (event) => mirrorClerkInvitation(db, event),
+      create: async (input) => {
+        if (!(await gate.isEnabled("studio_v2_team_org", input.actorId))) return false;
+        await inviteService.createEmailInvites({ ...input, organizationSlug: "", groupIds: [] });
+        return true;
+      },
       resend: (input) => inviteService.resendByClerkId(input),
     });
     const resolveProfiles = options.resolveMemberProfiles;
@@ -143,7 +146,6 @@ export async function createTeamOrg(options: {
       db: options.db,
       now,
       isCurrentMember: (input) => access.projection.isCurrentMember(input),
-      ...(options.activateOrgAudience ? { activateOrgAudience: options.activateOrgAudience } : {}),
       ...(resolveProfiles ? { resolveNames: async (actorIds: readonly string[]) => new Map([...(await resolveProfiles(actorIds)).entries()]
         .flatMap(([actorId, profile]) => (profile.displayName ? [[actorId, profile.displayName] as const] : []))) } : {}),
     });

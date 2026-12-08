@@ -94,7 +94,10 @@ export class TeamInvites {
     const now = this.now();
     const drafts = await this.deps.db.transaction().execute(async (trx) => {
       await lockOrganizationSeats(trx, input.organizationId);
-      const extra = replaces?.state === "pending" ? 0 : emails.length;
+      const reserved = replaces && await trx.selectFrom("organization_invites").select("invite_id")
+        .where("organization_id", "=", input.organizationId).where("invite_id", "=", replaces.invite_id)
+        .where("state", "=", "pending").where("expires_at", ">", now).executeTakeFirst();
+      const extra = reserved ? 0 : emails.length;
       await assertCapacity(trx, input.organizationId, extra, extra, now);
       let duplicates = trx.selectFrom("organization_invites").select("invite_id")
         .where("organization_id", "=", input.organizationId).where("state", "=", "pending")
@@ -200,18 +203,13 @@ export class TeamInvites {
   async undoRevoke(input: { organizationId: string; organizationSlug: string; inviteId: string; revision: number; actorId: string }): Promise<OrganizationInvite> {
     const now = this.now();
     const windowStart = new Date(now.getTime() - TEAM_INVITE_UNDO_WINDOW_MS);
-    const previous = await this.get(input.organizationId, input.inviteId);
-    if (previous?.kind !== "link") {
-      if (!previous || previous.state !== "revoked" || previous.revision !== input.revision || !previous.revoked_at
-        || previous.revoked_at < windowStart) throw new TeamOrgError("conflict", "Changed elsewhere");
-      return this.replaceEmail(input, previous);
-    }
     await this.deps.db.transaction().execute(async (trx) => {
       await lockOrganizationSeats(trx, input.organizationId);
       await assertCapacity(trx, input.organizationId, 1, 0, now);
       const restored = await trx.updateTable("organization_invites")
         .set({ state: "pending", revoked_at: null, revision: sql`revision + 1` })
-        .where("invite_id", "=", input.inviteId).where("state", "=", "revoked").where("revision", "=", input.revision)
+        .where("organization_id", "=", input.organizationId).where("invite_id", "=", input.inviteId).where("kind", "=", "link")
+        .where("state", "=", "revoked").where("revision", "=", input.revision)
         .where("use_count", "=", 0).where("revoked_at", ">=", windowStart).returning("invite_id").executeTakeFirst();
       if (!restored) throw new TeamOrgError("conflict", "Changed elsewhere");
       await recordOrgAudit(trx, { ...input, action: "team.invite.restored", subjectRef: input.inviteId });
@@ -310,7 +308,13 @@ export async function orgSeatsTaken(trx: Kysely<TeamOrgDatabase>, organizationId
   const result = await sql<{ seats: string }>`
     SELECT (
       (SELECT count(*) FROM organization_memberships WHERE organization_id = ${organizationId} AND state = 'active')
-      + (SELECT count(*) FROM organization_invites WHERE organization_id = ${organizationId} AND state = 'pending' AND email_lower IS NOT NULL AND expires_at > ${now})
+      + (SELECT count(*) FROM organization_invites i WHERE i.organization_id = ${organizationId} AND i.email_lower IS NOT NULL AND (
+          (i.state = 'pending' AND i.expires_at > ${now})
+          OR (i.state = 'exhausted' AND i.clerk_accepted_at IS NOT NULL AND i.accepted_actor_id IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM organization_invite_redemptions r WHERE r.invite_id = i.invite_id
+              AND r.actor_id = i.accepted_actor_id AND r.state = 'joined')
+            AND NOT EXISTS (SELECT 1 FROM organization_memberships m WHERE m.organization_id = i.organization_id
+              AND m.actor_id = i.accepted_actor_id AND m.clerk_created_at BETWEEN i.created_at AND i.clerk_accepted_at))))
       + (SELECT count(*) FROM organization_invite_redemptions r JOIN organization_invites i ON i.invite_id = r.invite_id
           WHERE i.organization_id = ${organizationId} AND (
             r.state IN ('awaiting_approval', 'awaiting_upstream')

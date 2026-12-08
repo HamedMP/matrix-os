@@ -50,7 +50,20 @@ export async function mirrorClerkInvitation(db: Kysely<TeamOrgDatabase>, snapsho
       ])))
       .returning("invite_id").executeTakeFirst();
     if (audit) await recordOrgAudit(trx, { ...audit, organizationId: snapshot.organizationId });
-    if (!row) return "stale" as const;
+    if (!row) {
+      // The newest observation controls the displayed state. Older terminal events can still supply
+      // missing facts about this invitation, including the revoke time for a later successful join.
+      const current = trx.updateTable("organization_invites").where("clerk_invitation_id", "=", snapshot.invitationId)
+        .where("organization_id", "=", snapshot.organizationId);
+      if (snapshot.status === "revoked") {
+        await current.set({ revoked_at: snapshot.sourceUpdatedAt, revision: sql`revision + 1` })
+          .where((eb) => eb.or([eb("revoked_at", "is", null), eb("revoked_at", ">", snapshot.sourceUpdatedAt)])).execute();
+      } else if (snapshot.status === "accepted" && snapshot.actorId) {
+        await current.set({ accepted_actor_id: snapshot.actorId, clerk_accepted_at: snapshot.sourceUpdatedAt, revision: sql`revision + 1` })
+          .where("accepted_actor_id", "is", null).execute();
+      }
+      return "stale" as const;
+    }
     if (snapshot.status === "accepted") {
       await settleAcceptedInvites(trx, { organizationId: snapshot.organizationId, actorId: snapshot.actorId });
     }

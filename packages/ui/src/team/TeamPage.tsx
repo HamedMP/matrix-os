@@ -1,6 +1,7 @@
 import { useState, type CSSProperties, type ReactNode } from "react";
 import type { TeamMember } from "@matrix-os/contracts";
 import { Button } from "../Button.js";
+import { DestructiveConfirmDialog } from "../DestructiveConfirmDialog.js";
 import { memberInitials, roleLabel, type TeamPageView } from "./team-roster-model.js";
 
 /** Frame 15.1 (3081:30306) people column and L6.2 (3185:127144) empty state. */
@@ -80,12 +81,16 @@ function MemberCard({ member, onMessage, onRemove }: {
 }) {
   const [removing, setRemoving] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [confirmMembershipId, setConfirmMembershipId] = useState<string | null>(null);
+  const flaggedMembershipId = member.joinedAfterInviteRevoked?.membershipId;
+  const confirming = confirmMembershipId !== null && confirmMembershipId === flaggedMembershipId;
   const remove = async () => {
-    if (!onRemove || removing) return;
+    if (!onRemove || !confirming || removing) return;
     setRemoving(true);
     setFailed(false);
     try {
       await onRemove(member);
+      setConfirmMembershipId(null);
     } catch (error: unknown) {
       console.warn("[team] member removal failed", error instanceof Error ? error.name : "UnknownError");
       setFailed(true);
@@ -98,15 +103,21 @@ function MemberCard({ member, onMessage, onRemove }: {
       <span aria-hidden style={avatar}>{memberInitials(member.displayName)}</span>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
-          <span style={{ fontSize: 14, fontWeight: 500 }}>{member.displayName}</span>
+          <span style={{ fontSize: 14, fontWeight: 500 }}>{memberDisplayName(member)}</span>
           <span style={muted}>{roleLabel(member.role)}</span>
         </div>
         {member.emailAddress ? <div style={{ ...muted, marginTop: 4, overflow: "hidden", textOverflow: "ellipsis" }}>{member.emailAddress}</div> : null}
         {member.joinedAfterInviteRevoked ? <div style={{ ...muted, marginTop: 4 }}>{member.joinedAfterInviteRevoked.label}</div> : null}
-        {failed ? <div role="alert" style={muted}>Couldn't remove this member</div> : null}
       </div>
-      {member.joinedAfterInviteRevoked && onRemove ? (
-        <Button size="sm" variant="secondary" disabled={removing} aria-label={`Remove ${member.displayName}`} onClick={remove}>Remove</Button>
+      {flaggedMembershipId && onRemove ? (
+        <>
+          <Button size="sm" variant="secondary" disabled={removing} aria-label={`Remove ${member.displayName}`}
+            onClick={() => { setFailed(false); setConfirmMembershipId(flaggedMembershipId); }}>Remove</Button>
+          <DestructiveConfirmDialog open={confirming} title={`Remove ${member.displayName}?`}
+            body="They will lose access to this organization." confirmLabel="Remove member" busy={removing}
+            error={failed ? "Couldn't remove this member" : null} onCancel={() => setConfirmMembershipId(null)}
+            onConfirm={() => { void remove(); }} />
+        </>
       ) : null}
       {onMessage ? <Button size="sm" variant="ghost" onClick={() => onMessage(member)}>Message</Button> : null}
     </li>

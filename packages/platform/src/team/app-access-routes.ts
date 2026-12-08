@@ -106,7 +106,7 @@ export function createTeamAppAccessRoutes(options: {
     const input = await parseTeamJson(c, AccessDecisionInputSchema);
     if (!requestId.success || !input) return teamJson(c, "Invalid request", 422);
     try {
-      const decided = await options.access.decide({ actorId, requestId: requestId.data, decision: input.decision, revision: input.revision });
+      const decided = await options.access.decide({ actorId, requestId: requestId.data, ...input });
       noStore(c);
       return c.json(AccessRequestSchema.parse(decided));
     } catch (error: unknown) {

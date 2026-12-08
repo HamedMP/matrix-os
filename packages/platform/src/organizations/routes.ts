@@ -28,6 +28,7 @@ import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
 import type { CollaborationControlAuthority } from "../collaboration/control-authority.js";
 import { logicalRuntimeIdFor } from "../collaboration/runtime-identity.js";
+import { mapTeamError, TeamOrgError } from "../team/http.js";
 import { resolveValidatedActor } from "./actor.js";
 import { applyClerkOrganizationEvent, type MembershipProjectionHook } from "./commands.js";
 import { MAX_INFLIGHT_RECONCILIATIONS, type OrganizationMembershipProjection } from "./projection.js";
@@ -57,6 +58,7 @@ type ErrorStatus = 400 | 401 | 403 | 404 | 409 | 413 | 422 | 503;
 
 export interface OrganizationInvitationSync {
   apply(event: ClerkInvitationSnapshot): Promise<"applied" | "stale">;
+  create?(input: { organizationId: string; actorId: string; emailAddresses: string[]; role: OrganizationManagementRole }): Promise<boolean>;
   resend(input: { organizationId: string; invitationId: string; actorId: string }): Promise<boolean>;
 }
 
@@ -234,9 +236,13 @@ export function createPlatformOrganizationRoutes(options: {
     if (!request) return safeJson(c, "Invalid request", 422);
     if (!options.managementUpstream) return safeJson(c, "Organizations unavailable", 503);
     try {
-      await options.managementUpstream.createInvitations(context.organizationId, request.emailAddresses, request.role);
+      const handled = await options.invitationSync?.()?.create?.({
+        organizationId: context.organizationId, actorId: context.actorId, ...request,
+      });
+      if (!handled) await options.managementUpstream.createInvitations(context.organizationId, request.emailAddresses, request.role);
       return mutationResult(c);
     } catch (error: unknown) {
+      if (error instanceof TeamOrgError) return mapTeamError(c, "invitation creation", error);
       return mutationFailure(c, "invitation creation", error);
     }
   });
@@ -475,7 +481,8 @@ async function mutationContext(c: Context, options: {
   const organizationId = CollaborationOrganizationIdSchema.safeParse(c.req.param("orgId"));
   if (!organizationId.success) return safeJson(c, "Invalid request", 422);
   try {
-    await options.projection.reconcile(organizationId.data);
+    const refreshed = await options.projection.reconcile(organizationId.data);
+    if (!refreshed.verified) return safeJson(c, "Organizations unavailable", 503);
     const membership = await options.repository.getMembership({ organizationId: organizationId.data, actorId });
     if (!membership || membership.state !== "active") return safeJson(c, "Organization not found", 404);
     return { organizationId: organizationId.data, actorId, membership };

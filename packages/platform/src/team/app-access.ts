@@ -22,6 +22,7 @@ import { randomUUID } from "node:crypto";
 import {
   ACCESS_REQUEST_TTL_MS,
   ACCESS_REQUESTS_PER_APP,
+  type AccessDecisionInput,
   type AccessRequest,
   type AppViewer,
 } from "@matrix-os/contracts";
@@ -45,7 +46,6 @@ interface CollaborationDirectoryReadTable {
   app_state: string | null;
   /** What members can do with the active share, as the owner's gateway published it from readiness. */
   app_access: string | null;
-  app_share_revision: ColumnType<string | number | null, never, never>;
   updated_at: ColumnType<Date, never, never>;
 }
 
@@ -56,10 +56,7 @@ const teamTables = (trx: Kysely<AppAccessDatabase>) => trx as unknown as Kysely<
 
 /** Requests that still need the owner: undecided, or approved and waiting for the share to come on. */
 const OPEN_STATES = ["pending", "approving"] as const;
-/** Platform-initiated activation attempts per approval; approving again re-arms the budget. */
-export const ACTIVATION_MAX_ATTEMPTS = 5;
-const ACTIVATION_TIMEOUT_MS = 10_000;
-const ACTIVATION_RETRY_BATCH = 25;
+const INELIGIBLE_REQUEST_BATCH = 25;
 /** Shares one settle call locks and confirms; the sweeper takes the rest on its next runs. */
 const SETTLE_SHARE_BATCH = 50;
 
@@ -89,21 +86,6 @@ function canSettleRequest(organizationId: ReturnType<typeof sql>, actorId: Retur
   ))`;
 }
 
-/** What the platform asks the owner's computer to do for one approval. */
-export interface OrgAudienceActivation {
-  /** Idempotency key: the same approval is always the same request id. */
-  requestId: string;
-  scopeId: string;
-  ownerId: string;
-  runtimeId: string;
-  organizationId: string;
-  appId: string;
-  /** The share revision the platform last saw; the owner's computer refuses a stale one. Null before any revision was published. */
-  expectedShareRevision: number | null;
-  /** Aborts after 10 s; an implementation must pass it to its network call. */
-  signal: AbortSignal;
-}
-
 export interface TeamAppAccessDeps {
   db: Kysely<TeamOrgDatabase>;
   /** Projection check with stale-evidence refresh (`OrganizationMembershipProjection.isCurrentMember`). */
@@ -111,16 +93,6 @@ export interface TeamAppAccessDeps {
   resolveNames?(actorIds: readonly string[]): Promise<Map<string, string>>;
   /** swarm-stub: WS-4 InboxSource `access_requests`; called after a new request is stored. */
   notifyAccessRequest?(input: { organizationId: string; requestId: string; ownerId: string }): Promise<void>;
-  /**
-   * Asks the owner's computer to turn the org audience on at the share's current revision. Called
-   * after the approval intent commits, never inside a transaction, and retried by the sweeper up to
-   * ACTIVATION_MAX_ATTEMPTS. Success is not trusted: only the directory row confirms activation.
-   * Unwired in production until the gateway has a platform-authenticated activation endpoint; the
-   * owner's share dialog turns the share on meanwhile.
-   */
-  activateOrgAudience?(input: OrgAudienceActivation): Promise<void>;
-  /** How long one activation call may take; defaults to 10 s. */
-  activationTimeoutMs?: number;
   now?: () => Date;
 }
 
@@ -136,7 +108,7 @@ export class TeamAppAccess {
   private async app(scopeId: string) {
     return this.db.selectFrom("collaboration_directory as d")
       .leftJoin("organizations as o", "o.organization_id", "d.organization_id")
-      .select(["d.scope_id", "d.runtime_id", "d.owner_id", "d.organization_id", "d.app_id", "d.app_name", "d.app_state", "d.app_access", "d.app_share_revision", "d.updated_at", "o.name as organization_name"])
+      .select(["d.scope_id", "d.owner_id", "d.organization_id", "d.app_id", "d.app_name", "d.app_state", "d.app_access", "d.updated_at", "o.name as organization_name"])
       .where("d.scope_id", "=", scopeId).where("d.kind", "=", "app")
       // A stopped share publishes `audience: null` but keeps its organization; it still gets the
       // removal card and requests. Membership of that organization is checked by the caller.
@@ -301,10 +273,9 @@ export class TeamAppAccess {
    * Applies once: the UPDATE carries the open state, the base revision and the expiry. A deny is
    * final. An approve is `approved` when the directory already shows the org audience on (read under
    * a row lock in the same transaction, so a directory event lands wholly before or after the
-   * decision); otherwise it is `approving`, and the owner's computer is asked to turn the share on
-   * after the commit. Approving an `approving` request again re-arms that request.
+   * decision); otherwise it is `approving` and the owner's dialog can turn sharing on.
    */
-  async decide(input: { actorId: string; requestId: string; decision: "approve" | "deny"; revision: number }): Promise<AccessRequest> {
+  async decide(input: AccessDecisionInput & { actorId: string; requestId: string }): Promise<AccessRequest> {
     const request = await this.db.selectFrom("organization_access_requests").selectAll()
       .where("request_id", "=", input.requestId).where("kind", "=", "app_access").executeTakeFirst();
     if (!request) throw new TeamOrgError("not_found", "Request not found");
@@ -323,8 +294,9 @@ export class TeamAppAccess {
         AND ${requesterIsMember(sql.ref("organization_access_requests.organization_id"), sql.ref("organization_access_requests.requester_actor_id"))}
         THEN ${state} ELSE 'expired' END`;
       const updated = await trx.updateTable("organization_access_requests")
-        .set({ state: nextState, decided_by: input.actorId, activation_attempts: 0, revision: sql`revision + 1` })
-        .where("request_id", "=", input.requestId).where("state", "in", OPEN_STATES)
+        .set({ state: nextState, decided_by: input.actorId, revision: sql`revision + 1` })
+        .where("request_id", "=", input.requestId)
+        .where("state", "in", input.decision === "approve" ? ["pending"] : OPEN_STATES)
         .where("revision", "=", input.revision).where("expires_at", ">", now)
         .returningAll()
         .executeTakeFirst();
@@ -338,47 +310,7 @@ export class TeamAppAccess {
       }
       return updated;
     });
-    if (decided.state !== "approving") return (await this.toRequests([decided]))[0]!;
-    await this.requestActivation({
-      requestId: decided.request_id, scopeId: decided.subject_ref, ownerId: app.owner_id, runtimeId: app.runtime_id,
-      organizationId: app.organization_id, appId: app.app_id, shareRevision: app.app_share_revision,
-    });
-    await this.settleActivations({ scopeId: decided.subject_ref });
-    const current = await this.db.selectFrom("organization_access_requests").selectAll()
-      .where("request_id", "=", decided.request_id).executeTakeFirst();
-    return (await this.toRequests([current ?? decided]))[0]!;
-  }
-
-  /** One bounded attempt to have the owner's computer turn the share on. Never throws; only the directory confirms. */
-  private async requestActivation(target: {
-    requestId: string; scopeId: string; ownerId: string; runtimeId: string; organizationId: string | null;
-    appId: string | null; shareRevision: string | number | null;
-  }): Promise<void> {
-    const activate = this.deps.activateOrgAudience;
-    if (!activate || !target.appId || !target.organizationId) return;
-    try {
-      // The attempt is counted before the call, so a crash mid-call still spends it.
-      const claimed = await this.db.updateTable("organization_access_requests")
-        .set({ activation_attempts: sql`activation_attempts + 1` })
-        .where("request_id", "=", target.requestId).where("state", "=", "approving")
-        .where("activation_attempts", "<", ACTIVATION_MAX_ATTEMPTS).where("expires_at", ">", this.now())
-        .returning("request_id")
-        .executeTakeFirst();
-      if (!claimed) return;
-      const signal = AbortSignal.timeout(this.deps.activationTimeoutMs ?? ACTIVATION_TIMEOUT_MS);
-      // The race bounds the wait even for a port that ignores its signal; race() handles both settlements.
-      await Promise.race([
-        activate({
-          requestId: target.requestId, scopeId: target.scopeId, ownerId: target.ownerId, runtimeId: target.runtimeId,
-          organizationId: target.organizationId, appId: target.appId,
-          expectedShareRevision: target.shareRevision === null ? null : Number(target.shareRevision),
-          signal,
-        }),
-        new Promise<never>((_resolve, reject) => { signal.addEventListener("abort", () => reject(signal.reason), { once: true }); }),
-      ]);
-    } catch (error: unknown) {
-      console.warn("[team] org audience activation failed", error instanceof Error ? error.name : "UnknownError");
-    }
+    return (await this.toRequests([decided]))[0]!;
   }
 
   /**
@@ -443,7 +375,7 @@ export class TeamAppAccess {
     });
   }
 
-  /** Sweeper: confirm what the directory already shows, retry activations still inside their budget, then expire. */
+  /** Settle approvals from the directory and expire old or ineligible requests. */
   async sweep(): Promise<void> {
     await this.settleActivations();
     await this.db.updateTable("organization_access_requests")
@@ -452,25 +384,8 @@ export class TeamAppAccess {
       .where("request_id", "in", this.db.selectFrom("organization_access_requests as r").select("r.request_id")
         .where("r.kind", "=", "app_access").where("r.state", "=", "approving")
         .where(sql<boolean>`NOT ${requesterIsMember(sql.ref("r.organization_id"), sql.ref("r.requester_actor_id"))}`)
-        .orderBy("r.created_at").limit(ACTIVATION_RETRY_BATCH))
+        .orderBy("r.created_at").limit(INELIGIBLE_REQUEST_BATCH))
       .execute();
-    if (this.deps.activateOrgAudience) {
-      const rows = await this.db.selectFrom("organization_access_requests as r")
-        .innerJoin("collaboration_directory as d", (join) => join.onRef(sql`d.scope_id::text`, "=", "r.subject_ref"))
-        .select(["r.request_id", "r.subject_ref", "d.owner_id", "d.runtime_id", "d.organization_id", "d.app_id", "d.app_share_revision"])
-        .where("r.kind", "=", "app_access").where("r.state", "=", "approving").where("r.expires_at", ">", this.now())
-        .where("r.activation_attempts", "<", ACTIVATION_MAX_ATTEMPTS).where("d.kind", "=", "app")
-        .where(requesterIsMember(sql.ref("r.organization_id"), sql.ref("r.requester_actor_id")))
-        .orderBy("r.created_at", "asc").limit(ACTIVATION_RETRY_BATCH)
-        .execute();
-      for (const row of rows) {
-        await this.requestActivation({
-          requestId: row.request_id, scopeId: row.subject_ref, ownerId: row.owner_id, runtimeId: row.runtime_id,
-          organizationId: row.organization_id, appId: row.app_id, shareRevision: row.app_share_revision,
-        });
-      }
-      if (rows.length > 0) await this.settleActivations();
-    }
     await this.expireDue();
   }
 

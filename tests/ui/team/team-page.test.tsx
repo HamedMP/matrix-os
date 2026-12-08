@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TeamRosterPageSchema, type TeamRosterPage } from "../../../packages/contracts/src/team-org.js";
 import { createTeamClient, TeamClientError, type TeamTransport } from "../../../packages/ui/src/team/team-client.js";
@@ -8,6 +8,8 @@ import { applyRosterPage, deriveTeamPageView, initialTeamRosterState, TEAM_CLIEN
 import { TeamView } from "../../../packages/ui/src/team/TeamView.js";
 
 afterEach(cleanup);
+HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.open = true; };
+HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) { this.open = false; };
 
 const org = "org_2team00000000000000000001";
 const NOW = Date.parse("2026-12-08T01:00:00.000Z");
@@ -73,6 +75,9 @@ describe("Team page (spec 2789 A1, frames 15.1 and L6.2)", () => {
     render(<TeamView client={createTeamClient(transport)} organizationId={org} />);
     expect(await screen.findByText("Joined after their invite was revoked")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Remove Leo" }));
+    expect(transport).not.toHaveBeenCalledWith("POST", expect.any(String), expect.anything());
+    const confirmation = await screen.findByRole("alertdialog", { name: "Remove Leo?" });
+    fireEvent.click(within(confirmation).getByRole("button", { name: "Remove member" }));
     await screen.findByText("Invite your team");
     expect(transport).toHaveBeenCalledWith("POST", `/api/organizations/${org}/team/members/${leo.actorId}/remove`, { membershipId: "orgmem_leo" });
   });

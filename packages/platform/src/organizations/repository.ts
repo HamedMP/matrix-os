@@ -6,6 +6,7 @@
  * never does.
  */
 import { randomUUID } from "node:crypto";
+import { TEAM_MAX_MEMBERS } from "@matrix-os/contracts";
 import { sql, type Kysely, type Transaction } from "kysely";
 import type {
   CollaborationDenialState,
@@ -48,6 +49,8 @@ export interface EndedMembership {
   organizationId: string;
   actorId: string;
 }
+
+type MembershipAbsenceCandidate = Pick<MembershipRecord, "actorId" | "membershipId" | "membershipEpoch" | "sourceUpdatedAt">;
 
 export type MembershipApplyOutcome = "applied" | "stale" | "unchanged";
 
@@ -280,38 +283,70 @@ export class PlatformOrganizationRepository {
     }).execute();
   }
 
-  /** Full upstream snapshot: listed members become active, unlisted active members are tombstoned, verification time is recorded. */
-  async reconcileOrganization(snapshot: { organization: OrganizationSnapshot; members: readonly MembershipSnapshot[] }, verifiedAt: Date): Promise<{
+  /** Versions of active memberships skipped by a roster read. Check these with Clerk before removing them. */
+  async listUnlistedMemberships(organizationId: string, listedActors: readonly string[]): Promise<MembershipAbsenceCandidate[]> {
+    let query = this.db.selectFrom("organization_memberships")
+      .select(["actor_id", "membership_id", "membership_epoch", "source_updated_at"])
+      .where("organization_id", "=", organizationId).where("state", "=", "active");
+    if (listedActors.length > 0) query = query.where("actor_id", "not in", listedActors);
+    const rows = await query.orderBy("actor_id").limit(TEAM_MAX_MEMBERS + 1).execute();
+    if (rows.length > TEAM_MAX_MEMBERS) throw new Error("Organization exceeds the supported member count");
+    return rows.map((row) => ({
+      actorId: row.actor_id, membershipId: row.membership_id, membershipEpoch: asNumber(row.membership_epoch),
+      sourceUpdatedAt: asDate(row.source_updated_at)!,
+    }));
+  }
+
+  /** Applies a consistent roster or a paginated roster whose omissions were confirmed separately. */
+  async reconcileOrganization(
+    snapshot: { organization: OrganizationSnapshot; members: readonly MembershipSnapshot[] },
+    verifiedAt: Date,
+    confirmedAbsent?: readonly MembershipAbsenceCandidate[],
+  ): Promise<{
+    verified: boolean;
     endedMemberships: EndedMembership[];
     membershipEpoch: number;
   }> {
     return this.transaction(async (repo) => {
       await repo.applyOrganization(snapshot.organization);
       const org = await repo.lockOrganization(snapshot.organization.organizationId);
+      if (org.verifiedAt && org.verifiedAt > verifiedAt) {
+        return { verified: true, endedMemberships: [], membershipEpoch: org.membershipEpoch };
+      }
+      const listed = new Set(snapshot.members.map((member) => member.actorId));
+      const unlisted = await repo.listUnlistedMemberships(org.organizationId, [...listed]);
+      if (confirmedAbsent) {
+        const checked = new Map(confirmedAbsent.map((candidate) => [candidate.actorId, candidate]));
+        if (unlisted.some((candidate) => {
+          const previous = checked.get(candidate.actorId);
+          return previous?.membershipId !== candidate.membershipId
+            || previous.membershipEpoch !== candidate.membershipEpoch
+            || previous.sourceUpdatedAt.getTime() !== candidate.sourceUpdatedAt.getTime();
+        })) {
+          // A webhook changed a candidate while the Clerk query was in flight. Its answer cannot
+          // remove the replacement or extend verification for a roster that omitted it.
+          return { verified: false, endedMemberships: [], membershipEpoch: org.membershipEpoch };
+        }
+      }
       const ended: EndedMembership[] = [];
-      const listed = new Set<string>();
       for (const member of snapshot.members) {
-        listed.add(member.actorId);
         await repo.applyMembership({ ...member, organizationId: org.organizationId, state: "active" });
       }
-      const active = await repo.db.selectFrom("organization_memberships").select(["actor_id", "membership_id"])
-        .where("organization_id", "=", org.organizationId).where("state", "=", "active").execute();
-      for (const row of active) {
-        if (listed.has(row.actor_id)) continue;
+      for (const candidate of unlisted) {
         const result = await repo.applyMembership({
           organizationId: org.organizationId,
-          actorId: row.actor_id,
-          membershipId: row.membership_id,
+          actorId: candidate.actorId,
+          membershipId: candidate.membershipId,
           role: "org:member",
           sourceUpdatedAt: verifiedAt,
           state: "removed",
         });
-        if (result.ended) ended.push({ organizationId: org.organizationId, actorId: row.actor_id });
+        if (result.ended) ended.push({ organizationId: org.organizationId, actorId: candidate.actorId });
       }
       await repo.db.updateTable("organizations").set({ verified_at: verifiedAt, updated_at: repo.now() })
         .where("organization_id", "=", org.organizationId).execute();
       const current = await repo.getOrganization(org.organizationId);
-      return { endedMemberships: ended, membershipEpoch: current?.membershipEpoch ?? org.membershipEpoch };
+      return { verified: true, endedMemberships: ended, membershipEpoch: current?.membershipEpoch ?? org.membershipEpoch };
     });
   }
 

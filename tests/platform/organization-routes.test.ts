@@ -1,4 +1,5 @@
-import { createHmac } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
+import { TEAM_PENDING_INVITES_PER_ORG } from "@matrix-os/contracts";
 import { Hono } from "hono";
 import { createTeamOrg } from "../../packages/platform/src/team/wiring.js";
 import type { TeamOrgDatabase } from "../../packages/platform/src/team/database.js";
@@ -62,6 +63,7 @@ describe("platform organization routes (T018)", () => {
   let authority: ReturnType<typeof createCollaborationControlAuthority>;
   let actor: string | null;
   let members: string[];
+  let clerkUnavailable: boolean;
   let managementUpstream: OrganizationManagementUpstream;
 
   beforeEach(async () => {
@@ -71,12 +73,16 @@ describe("platform organization routes (T018)", () => {
     clock = new Date("2026-09-20T12:00:00.000Z");
     repository = new PlatformOrganizationRepository(db, { now: () => clock });
     members = [admin, member];
+    clerkUnavailable = false;
     projection = createOrganizationMembershipProjection({
       repository, now: () => clock,
-      upstream: { listOrganizationsForActor: async (actorId) => members.includes(actorId) ? [org] : [], listMembers: async () => ({
-        organization: { organizationId: org, name: "Route org", slug: "route-org", aiSubmission: "members", sourceUpdatedAt: new Date(1_000) },
-        members: members.map((actorId) => ({ membershipId: `orgmem_${actorId}`, actorId, role: actorId === admin ? "org:admin" : "org:member", sourceUpdatedAt: new Date(1_000) })),
-      }) },
+      upstream: { listOrganizationsForActor: async (actorId) => members.includes(actorId) ? [org] : [], listMembers: async () => {
+        if (clerkUnavailable) throw new Error("Clerk unavailable");
+        return {
+          organization: { organizationId: org, name: "Route org", slug: "route-org", aiSubmission: "members", sourceUpdatedAt: new Date(1_000) },
+          members: members.map((actorId) => ({ membershipId: `orgmem_${actorId}`, actorId, role: actorId === admin ? "org:admin" : "org:member", sourceUpdatedAt: new Date(1_000) })),
+        };
+      } },
     });
     authority = createCollaborationControlAuthority({ repository, now: () => clock, affectedRuntimes: async () => [logicalRuntimeId], projection });
     actor = member;
@@ -277,6 +283,41 @@ describe("platform organization routes (T018)", () => {
     expect((await app.request(`/api/organizations/${org}/members/${admin}`, { method: "PATCH", headers: json, body: JSON.stringify({ role: "org:member" }) })).status).toBe(409);
     expect((await app.request(`/api/organizations/${org}/members/${admin}`, { method: "DELETE" })).status).toBe(409);
     expect(managementUpstream.updateMemberRole).not.toHaveBeenCalledWith(org, admin, "org:member");
+  });
+
+  it("refuses to resend through Settings when Clerk cannot verify the stored admin", async () => {
+    actor = admin;
+    await projection.reconcile(org);
+    members = [member];
+    clerkUnavailable = true;
+    const response = await app.request(`/api/organizations/${org}/invitations/orginv_pending/resend`, { method: "POST" });
+    expect(response.status).toBe(503);
+    expect(managementUpstream.resendInvitation).not.toHaveBeenCalled();
+  });
+
+  it("uses Team's invitation capacity for sends from Settings while Team is enabled", async () => {
+    actor = admin;
+    const db = fixture.db.kysely as unknown as Kysely<TeamOrgDatabase>;
+    let sync: OrganizationInvitationSync | undefined;
+    const createInvitation = vi.fn(async () => ({ invitationId: "orginv_new" }));
+    await createTeamOrg({ env: { MATRIX_FLAGS: "all" }, db, now: () => clock, resolveActor: async () => actor,
+      organizations: { repository, projection, setInvitationSync: (value) => { sync = value; } },
+      inviteUpstream: { createInvitation, revokeInvitation: async () => undefined },
+    });
+    await db.insertInto("organization_invites").values(Array.from({ length: TEAM_PENDING_INVITES_PER_ORG }, (_, index) => ({
+      invite_id: randomUUID(), organization_id: org, kind: "email" as const, email_lower: `pending${index}@example.com`,
+      code_hash: hashInviteCode(`pending${index}`), code_preview: "abcd", role: "org:member" as const, state: "pending" as const,
+      max_uses: 1, created_by: admin, created_at: clock, expires_at: new Date(clock.getTime() + 60_000),
+    }))).execute();
+    const routes = createPlatformOrganizationRoutes({ repository, projection, controlAuthority: authority, managementUpstream,
+      now: () => clock, resolveActor: async () => actor, authenticateRuntime: async () => null, invitationSync: () => sync,
+    });
+    const response = await routes.request(`/api/organizations/${org}/invitations`, { method: "POST",
+      headers: { "content-type": "application/json" }, body: JSON.stringify({ emailAddresses: ["new@example.com"], role: "org:member" }),
+    });
+    expect(response.status).toBe(409);
+    expect(createInvitation).not.toHaveBeenCalled();
+    expect(managementUpstream.createInvitations).not.toHaveBeenCalled();
   });
 
   it("prefers persisted Clerk member names and emails over directory fallbacks", async () => {

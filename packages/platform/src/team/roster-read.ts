@@ -114,26 +114,24 @@ export async function readTeamRoster(deps: TeamRosterDeps, input: {
 
 export function createRevokedJoinActions(options: {
   db: Kysely<TeamOrgDatabase>;
-  upstream: Pick<JoinUpstream, "getMembership" | "listVerifiedEmails">;
+  upstream: Pick<JoinUpstream, "getMembership">;
   removeMember?: (organizationId: string, actorId: string) => Promise<void>;
 }) {
   const { db, upstream, removeMember } = options;
   async function matches(organizationId: string, member: Pick<MembershipRecord, "actorId" | "membershipId" | "clerkCreatedAt">) {
-    if (!member.clerkCreatedAt) return false;
-    const revoked = db.selectFrom("organization_invites as i").select("i.invite_id")
-      .where("i.organization_id", "=", organizationId).where("i.revoked_at", "<", member.clerkCreatedAt)
-      .where((eb) => eb.or([eb("i.kind", "=", "link"), eb("i.clerk_updated_at", "is not", null)]));
-    const linked = await revoked.where((eb) => eb.or([
-      eb("i.accepted_actor_id", "=", member.actorId),
-      eb.exists(eb.selectFrom("organization_invite_redemptions as r").select("r.invite_id")
-        .whereRef("r.invite_id", "=", "i.invite_id").where("r.actor_id", "=", member.actorId)
-        .where("r.membership_id", "=", member.membershipId)),
-    ])).limit(1).executeTakeFirst();
-    if (linked) return true;
-    const emailInvites = revoked.where("i.clerk_invitation_id", "is not", null);
-    if (!await emailInvites.limit(1).executeTakeFirst()) return false;
-    const emails = await upstream.listVerifiedEmails(member.actorId);
-    return emails.length > 0 && Boolean(await emailInvites.where("i.email_lower", "in", emails).limit(1).executeTakeFirst());
+    const createdAt = member.clerkCreatedAt;
+    if (!createdAt) return false;
+    const linked = await db.selectFrom("organization_invites as i").select("i.invite_id")
+      .where("i.organization_id", "=", organizationId).where("i.revoked_at", "<", createdAt)
+      .where((eb) => eb.or([
+        // A Clerk acceptance is evidence for the accepting actor and the membership born in that invitation's lifetime.
+        eb.and([eb("i.clerk_invitation_id", "is not", null), eb("i.accepted_actor_id", "=", member.actorId),
+          eb("i.created_at", "<=", createdAt), eb("i.clerk_accepted_at", ">=", createdAt)]),
+        eb.exists(eb.selectFrom("organization_invite_redemptions as r").select("r.invite_id")
+          .whereRef("r.invite_id", "=", "i.invite_id").where("r.actor_id", "=", member.actorId)
+          .where("r.membership_id", "=", member.membershipId).where("r.state", "=", "joined")),
+      ])).limit(1).executeTakeFirst();
+    return Boolean(linked);
   }
 
   return {
@@ -167,9 +165,14 @@ export function createRevokedJoinActions(options: {
 
       await db.transaction().execute(async (trx) => {
         await lockMembershipProjection(trx, input.organizationId);
-        const target = await trx.selectFrom("organization_memberships").select("membership_id")
-          .where("organization_id", "=", input.organizationId).where("actor_id", "=", input.targetActorId)
-          .where("state", "=", "active").executeTakeFirst();
+        const members = await trx.selectFrom("organization_memberships").select(["actor_id", "membership_id", "role"])
+          .where("organization_id", "=", input.organizationId).where("actor_id", "in", [input.actorId, input.targetActorId])
+          .where("state", "=", "active").execute();
+        // A separate active admin must remain even when the target is also an admin.
+        if (!members.some((member) => member.actor_id === input.actorId && member.role === "org:admin")) {
+          throw new TeamOrgError("forbidden", "Forbidden");
+        }
+        const target = members.find((member) => member.actor_id === input.targetActorId);
         if (target?.membership_id !== input.membershipId) throw new TeamOrgError("conflict", "Changed elsewhere");
         const logged = await trx.selectFrom("organization_audit").select("entry_id")
           .where("organization_id", "=", input.organizationId).where("subject_ref", "=", input.membershipId)

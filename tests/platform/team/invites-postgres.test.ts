@@ -9,6 +9,7 @@ import { bootstrapTeamOrgDatabase, type TeamOrgDatabase } from "../../../package
 import { TeamGroups } from "../../../packages/platform/src/team/groups.js";
 import { TeamOrgError } from "../../../packages/platform/src/team/http.js";
 import { TeamInvites } from "../../../packages/platform/src/team/invites.js";
+import { mirrorClerkInvitation } from "../../../packages/platform/src/team/invitation-mirror.js";
 import { TeamJoin, type JoinUpstream } from "../../../packages/platform/src/team/join.js";
 import { TeamAppAccess } from "../../../packages/platform/src/team/app-access.js";
 import { readTeamRoster } from "../../../packages/platform/src/team/roster-read.js";
@@ -48,13 +49,13 @@ describe.skipIf(!process.env.MATRIX_TEST_POSTGRES_URL)("team groups and invites 
     await fixture.destroy();
   });
 
-  function invites() {
+  function invites(revokeInvitation: (organizationId: string, invitationId: string) => Promise<void> = async () => undefined) {
     const groups = new TeamGroups(db);
     return new TeamInvites({
       db, groups, appOrigin: "https://app.matrix-os.com",
       upstream: {
         createInvitation: async ({ emailAddress }) => { delivered.push(emailAddress); return { invitationId: `orginv_${delivered.length}` }; },
-        revokeInvitation: async () => undefined,
+        revokeInvitation,
       },
     });
   }
@@ -84,6 +85,40 @@ describe.skipIf(!process.env.MATRIX_TEST_POSTGRES_URL)("team groups and invites 
       membership_epoch: 1, source_updated_at: new Date(),
     }))).execute();
   }
+
+  it("keeps an accepted email invite's last seat until the accepting member is projected", async () => {
+    await fillMembers(1_999);
+    const [invite] = await invites().createEmailInvites({ organizationId: org, organizationSlug: "race", actorId: admin,
+      emailAddresses: ["ava@race.test"], role: "org:member", groupIds: [] });
+    const matrixLink = await link();
+    const createdAt = new Date(invite!.createdAt);
+    await mirrorClerkInvitation(db, { invitationId: "orginv_1", organizationId: org, emailAddress: "ava@race.test",
+      role: "org:member", status: "accepted", actorId: racer(1), createdAt, sourceUpdatedAt: new Date(createdAt.getTime() + 1),
+      expiresAt: new Date(invite!.expiresAt) });
+
+    const admission = joining();
+    expect(await admission.join.accept(matrixLink.code, racer(2))).toMatchObject({ status: "invalid" });
+    expect(admission.added).toEqual([]);
+  });
+
+  it("rechecks capacity when a Clerk revoke frees a resend's seat and another join takes it", async () => {
+    await fillMembers(1_999);
+    const matrixLink = await link();
+    const admission = joining();
+    const service = invites(async (_organizationId, invitationId) => {
+      const createdAt = new Date(invite!.createdAt);
+      await mirrorClerkInvitation(db, { invitationId, organizationId: org, emailAddress: "ava@race.test",
+        role: "org:member", status: "revoked", createdAt, sourceUpdatedAt: new Date(createdAt.getTime() + 1),
+        expiresAt: new Date(invite!.expiresAt) });
+      expect(await admission.join.accept(matrixLink.code, racer(2))).toMatchObject({ status: "joined" });
+    });
+    const [invite] = await service.createEmailInvites({ organizationId: org, organizationSlug: "race", actorId: admin,
+      emailAddresses: ["ava@race.test"], role: "org:member", groupIds: [] });
+
+    await expect(service.resend({ organizationId: org, organizationSlug: "race", actorId: admin, inviteId: invite!.inviteId }))
+      .rejects.toMatchObject({ code: "limit" });
+    expect(delivered).toEqual(["ava@race.test"]);
+  });
 
   it("concurrent creates of 'Finance' produce one live group", async () => {
     const groups = new TeamGroups(db);

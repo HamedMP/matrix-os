@@ -215,7 +215,7 @@ describe("Team groups and invites (spec 2789 A2)", () => {
   });
 
   describe("revoke, undo and resend", () => {
-    it("waits for the Clerk revoke before creating a fresh invitation on undo", async () => {
+    it("keeps Clerk revocation final and only creates a fresh email invitation on explicit resend", async () => {
       const { call } = await app();
       const [invite] = CreateEmailInvitesResultSchema.parse(await (await call("POST", `/api/organizations/${org}/invites`, { emailAddresses: ["ava@northwind.test"], role: "org:member" })).json()).invites;
       const path = `/api/organizations/${org}/invites/${invite!.inviteId}`;
@@ -224,13 +224,13 @@ describe("Team groups and invites (spec 2789 A2)", () => {
       expect((await call("POST", `${path}/undo-revoke`, { revision })).status).toBe(409);
       await clerkRevoked("orginv_1");
       const revoked = { revision: revision + 1 };
-      const restored = await call("POST", `${path}/undo-revoke`, { revision: revoked.revision });
-      expect(restored.status).toBe(200);
-      const replacement = OrganizationInviteSchema.parse(await restored.json());
+      expect((await call("POST", `${path}/undo-revoke`, { revision: revoked.revision })).status).toBe(409);
+      expect(upstream.createInvitation).toHaveBeenCalledTimes(1);
+      const resent = await call("POST", `${path}/resend`, {});
+      expect(resent.status).toBe(200);
+      const replacement = OrganizationInviteSchema.parse(await resent.json());
       expect(replacement.status).toBe("pending");
       expect(replacement.inviteId).not.toBe(invite!.inviteId);
-      // A second undo at the old revision loses.
-      expect((await call("POST", `/api/organizations/${org}/invites/${invite!.inviteId}/undo-revoke`, { revision: revoked.revision })).status).toBe(409);
     });
 
     it("keeps a Clerk invitation revoke that failed and retries it, on a repeated revoke and in the sweeper (#4128 P0-2)", async () => {

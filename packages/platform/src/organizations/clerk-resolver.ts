@@ -7,7 +7,7 @@
 import { z } from "zod/v4";
 import { OrganizationManagementRoleSchema, type OrganizationManagementRole } from "@matrix-os/contracts";
 import type { ClerkOrganizationUpstream } from "./projection.js";
-import { ClerkActorIdSchema, ClerkOrganizationIdSchema, normalizeClerkRole, projectAiSubmission, projectMemberProfile } from "./roles.js";
+import { ClerkActorIdSchema, ClerkOrganizationIdSchema, normalizeClerkRole, projectAiSubmission, projectMemberProfile, type MembershipSnapshot } from "./roles.js";
 import type { OrganizationManagementUpstream } from "./management.js";
 
 const CLERK_API_BASE = "https://api.clerk.com/v1";
@@ -45,6 +45,17 @@ const ClerkMembershipPageSchema = z.object({
   }).passthrough()).max(PAGE_SIZE),
   total_count: z.number().int().nonnegative().optional(),
 }).passthrough();
+
+function projectMembership(entry: z.infer<typeof ClerkMembershipPageSchema>["data"][number], now: Date): MembershipSnapshot {
+  return {
+    membershipId: entry.id,
+    ...(entry.created_at !== undefined ? { createdAt: new Date(entry.created_at) } : {}),
+    actorId: entry.public_user_data.user_id,
+    role: normalizeClerkRole(entry.role),
+    sourceUpdatedAt: entry.updated_at !== undefined ? new Date(entry.updated_at) : now,
+    profile: projectMemberProfile(entry.public_user_data, now),
+  };
+}
 
 const ClerkActorMembershipPageSchema = z.object({
   data: z.array(z.object({
@@ -96,16 +107,7 @@ export class ClerkOrganizationUpstreamClient implements ClerkOrganizationUpstrea
       url.searchParams.set("limit", String(PAGE_SIZE));
       url.searchParams.set("offset", String(offset));
       const page = ClerkMembershipPageSchema.parse(await this.getJson(url.toString()));
-      for (const entry of page.data) {
-        members.push({
-          membershipId: entry.id,
-          ...(entry.created_at !== undefined ? { createdAt: new Date(entry.created_at) } : {}),
-          actorId: entry.public_user_data.user_id,
-          role: normalizeClerkRole(entry.role),
-          sourceUpdatedAt: entry.updated_at !== undefined ? new Date(entry.updated_at) : now,
-          profile: projectMemberProfile(entry.public_user_data, now),
-        });
-      }
+      for (const entry of page.data) members.push(projectMembership(entry, now));
       if (members.length > MAX_MEMBERS || (page.total_count !== undefined && page.total_count > MAX_MEMBERS)) {
         throw new Error("Organization exceeds the supported member count");
       }
@@ -123,6 +125,28 @@ export class ClerkOrganizationUpstreamClient implements ClerkOrganizationUpstrea
       },
       members,
     };
+  }
+
+  /** Checks omitted actors by exact user ID with one page per bounded batch. */
+  async listMembersForActors(organizationId: string, actorIds: readonly string[]): Promise<MembershipSnapshot[]> {
+    const id = ClerkOrganizationIdSchema.parse(organizationId);
+    const members: MembershipSnapshot[] = [];
+    if (actorIds.length > MAX_MEMBERS) throw new Error("Organization exceeds the supported member count");
+    for (let offset = 0; offset < actorIds.length; offset += PAGE_SIZE) {
+      const batch = actorIds.slice(offset, offset + PAGE_SIZE);
+      const url = new URL(`${CLERK_API_BASE}/organizations/${encodeURIComponent(id)}/memberships`);
+      url.searchParams.set("limit", String(PAGE_SIZE));
+      for (const actorId of batch) url.searchParams.append("user_id", ClerkActorIdSchema.parse(actorId));
+      const now = this.options.now?.() ?? new Date();
+      const page = ClerkMembershipPageSchema.parse(await this.getJson(url.toString()));
+      const returned = new Set(page.data.map((entry) => entry.public_user_data.user_id));
+      if ((page.total_count !== undefined && page.total_count !== page.data.length)
+        || returned.size !== page.data.length || [...returned].some((actorId) => !batch.includes(actorId))) {
+        throw new Error("Clerk returned an inconsistent filtered membership page");
+      }
+      for (const entry of page.data) members.push(projectMembership(entry, now));
+    }
+    return members;
   }
 
   async listPendingInvitations(organizationId: string) {

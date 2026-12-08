@@ -16,7 +16,9 @@ import type { MembershipSnapshot, OrganizationSnapshot } from "./roles.js";
 
 export interface ClerkOrganizationUpstream {
   listOrganizationsForActor?(actorId: string): Promise<string[]>;
+  /** A provider with a non-atomic roster also implements the exact actor lookup. */
   listMembers(organizationId: string): Promise<{ organization: OrganizationSnapshot; members: MembershipSnapshot[] }>;
+  listMembersForActors?(organizationId: string, actorIds: readonly string[]): Promise<MembershipSnapshot[]>;
 }
 
 export interface MembershipAssertion {
@@ -86,11 +88,12 @@ export function createOrganizationMembershipProjection(options: {
   };
 
   const reconcileNow = async (organizationId: string) => {
-    if (!options.upstream) return { verified: false, endedMemberships: [] as EndedMembership[] };
+    const upstream = options.upstream;
+    if (!upstream) return { verified: false, endedMemberships: [] as EndedMembership[] };
     const observedAt = now();
     let snapshot: Awaited<ReturnType<ClerkOrganizationUpstream["listMembers"]>>;
     try {
-      snapshot = await options.upstream.listMembers(organizationId);
+      snapshot = await upstream.listMembers(organizationId);
     } catch (error: unknown) {
       console.warn("[organizations] upstream reconciliation failed", error instanceof Error ? error.name : "UnknownError");
       return { verified: false, endedMemberships: [] as EndedMembership[] };
@@ -99,7 +102,21 @@ export function createOrganizationMembershipProjection(options: {
       console.warn("[organizations] upstream returned a different organization");
       return { verified: false, endedMemberships: [] as EndedMembership[] };
     }
-    const result = await options.repository.reconcileOrganization(snapshot, observedAt);
+    let confirmedAbsent: Awaited<ReturnType<PlatformOrganizationRepository["listUnlistedMemberships"]>> | undefined;
+    if (upstream.listMembersForActors) {
+      const listedActors = snapshot.members.map((member) => member.actorId);
+      const omitted = await options.repository.listUnlistedMemberships(organizationId, listedActors);
+      try {
+        const retained = omitted.length === 0 ? [] : await upstream.listMembersForActors(organizationId, omitted.map((member) => member.actorId));
+        const retainedActors = new Set(retained.map((member) => member.actorId));
+        snapshot.members = [...snapshot.members, ...retained];
+        confirmedAbsent = omitted.filter((member) => !retainedActors.has(member.actorId));
+      } catch (error: unknown) {
+        console.warn("[organizations] upstream membership confirmation failed", error instanceof Error ? error.name : "UnknownError");
+        return { verified: false, endedMemberships: [] as EndedMembership[] };
+      }
+    }
+    const result = await options.repository.reconcileOrganization(snapshot, observedAt, confirmedAbsent);
     if (result.endedMemberships.length > 0) {
       try {
         await options.onMembershipEnded?.(result.endedMemberships, result.membershipEpoch);
@@ -107,7 +124,7 @@ export function createOrganizationMembershipProjection(options: {
         console.warn("[organizations] membership-ended handler failed", error instanceof Error ? error.name : "UnknownError");
       }
     }
-    return { verified: true, endedMemberships: result.endedMemberships };
+    return { verified: result.verified, endedMemberships: result.endedMemberships };
   };
 
   const reconcile: OrganizationMembershipProjection["reconcile"] = async (organizationId) => {
