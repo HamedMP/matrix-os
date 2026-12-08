@@ -4,7 +4,6 @@ import type { KernelMemoryPort } from "@matrix-os/kernel";
 import type { ChatRepository } from "../chat/repository.js";
 import { ws5GateEnabled } from "../chat/ws5-gates.js";
 import { MemoryLearningService } from "./learning.js";
-import { createMemoryPort } from "./port.js";
 import { importLegacyKernelMemories, type LegacyKernelMemory } from "./legacy-kernel-import.js";
 import { MemoryRepository } from "./repository.js";
 
@@ -20,7 +19,6 @@ export function createKernelMemoryPort(chats: ChatRepository | null, ownerId: st
   const owner = { type: "personal" as const, ownerId };
   const repository = new MemoryRepository(chats.kysely as never);
   const learning = new MemoryLearningService(chats.kysely as never, repository);
-  const port = createMemoryPort(repository);
   const view = (item: { id: string; content: string; kind: string; pinned: boolean }) => ({ id: item.id, content: item.content, kind: item.kind, pinned: item.pinned });
   let imported = false;
   return {
@@ -36,7 +34,9 @@ export function createKernelMemoryPort(chats: ChatRepository | null, ownerId: st
       if (!outcome.stored) return { stored: false, text: outcome.text };
       return { stored: true, text: outcome.state === "active" ? "Remembered." : "Saved as a suggestion for the owner to keep or dismiss in Memory." };
     },
-    recall: async (query, limit, kind) => (await port.recall(owner, query, kind ? 100 : limit))
+    // The kernel works outside any project: project-scoped memories never reach its prompt or recall (Memory shows them).
+    recall: async (query, limit, kind) => (await repository.listForConsumer(owner,
+      { excludePrivate: false, ...(query.trim() ? { q: query.trim().slice(0, 200) } : {}) }, kind ? 100 : limit))
       .filter((item) => !kind || item.kind === kind).slice(0, limit).map(view),
     async forget(id) {
       try {
@@ -48,7 +48,8 @@ export function createKernelMemoryPort(chats: ChatRepository | null, ownerId: st
         return false;
       }
     },
-    list: async (limit, kind) => (await port.list(owner, kind ? 100 : limit)).filter((item) => !kind || item.kind === kind).slice(0, limit).map(view),
+    list: async (limit, kind) => (await repository.listForConsumer(owner, { excludePrivate: false }, kind ? 100 : limit))
+      .filter((item) => !kind || item.kind === kind).slice(0, limit).map(view),
   };
 }
 

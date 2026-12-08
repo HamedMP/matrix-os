@@ -67,6 +67,18 @@ it("has no port without a chat database or a valid owner id", () => {
   expect(createKernelMemoryPort(h.chats, "../../etc")).toBeUndefined();
 });
 
+// Fault (Greptile #4156): the kernel prompt and recall included every project's project-scoped memories.
+it("keeps project-scoped memories out of kernel recall and listing", async () => {
+  const tool = await kernelTools();
+  const memory = new MemoryRepository(h.fixture.db as never);
+  await memory.remember(h.owner(), { content: "Deploy key for project B", kind: "fact", scope: "project", scopeRef: "proj_b", source: { kind: "chat", label: "x" }, state: "active" });
+  await memory.remember(h.owner(), { content: "Deploy carefully everywhere", kind: "fact", source: { kind: "chat", label: "x" }, state: "active" });
+  const listed = (await tool("list_memories")({})).content[0]!.text;
+  expect(listed).toContain("Deploy carefully everywhere");
+  expect(listed).not.toContain("project B");
+  expect((await tool("recall")({ query: "deploy" })).content[0]!.text).not.toContain("project B");
+});
+
 // Fault: with the Studio flags off, owners lose the shipped kernel remember (the Postgres port refuses by default).
 it("keeps the legacy kernel store when the flags are off and nothing was imported", async () => {
   vi.stubEnv("MATRIX_FLAGS", "");
