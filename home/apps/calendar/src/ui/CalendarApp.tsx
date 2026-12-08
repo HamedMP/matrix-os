@@ -57,6 +57,9 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
   const declines = usePendingDeclines(dismissProposal);
   // Ask a rabbit needs AI allowed for Calendar; otherwise Today says so instead of offering it.
   const aiAccess = useAiAccess(typeof window === "undefined" ? undefined : (window.MatrixOS as AiAccessBridge | undefined));
+  const declinedNow = useRef(declines.declining);
+  useEffect(() => { declinedNow.current = declines.declining; }, [declines.declining]);
+  const isDeclined = useCallback((proposalId: string) => declinedNow.current.includes(proposalId), []);
   // A declined proposal waiting out its Undo is not drawn on the grid and cannot be opened (Codex P1).
   const gridState = useMemo(() => (declines.declining.length === 0 ? state
     : { ...state, proposals: state.proposals.filter((proposal) => !declines.declining.includes(proposal.id)) }), [state, declines.declining]);
@@ -188,7 +191,7 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
         {state.draft && <EventComposer store={store} state={state} draftState={state.draft} onApplyProposal={onProposal} />}
         {agentOpen && (
           <div className="cal-agent-holder" hidden={Boolean(state.draft)}>
-            <AgentSlot store={store} now={now} getFreeBusy={getFreeBusy} onHighlight={highlight} onClose={closeAgent} initialRequest={rabbitRequest} onRequestTaken={takeRabbitRequest} expireProposals={officeHomeOn} />
+            <AgentSlot store={store} now={now} getFreeBusy={getFreeBusy} onHighlight={highlight} onClose={closeAgent} initialRequest={rabbitRequest} onRequestTaken={takeRabbitRequest} expireProposals={officeHomeOn} isDeclined={isDeclined} />
           </div>
         )}
       </CalendarSheet>
@@ -220,6 +223,7 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
           }}
           onDecline={dismissProposal}
           declines={declines}
+          onRecheckAccounts={() => void store.loadAccounts()}
           aiUnavailable={aiAccess === "available" || aiAccess === "checking" ? null : aiAccessMessage(aiAccess, "Calendar", "calendar")}
           onConnect={() => void openIntegrationsSettings(officeBridge as ConnectBridge | undefined, "google_calendar")}
           onAskRabbit={(text) => {

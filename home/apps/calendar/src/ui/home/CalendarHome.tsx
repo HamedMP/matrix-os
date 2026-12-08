@@ -34,6 +34,8 @@ export interface CalendarHomeProps {
   onDecline: (proposalId: string) => void;
   /** H.5: opens Settings → Integrations to connect a calendar. */
   onConnect?: () => void;
+  /** Reads the connected accounts again (after the owner connected one in Settings). */
+  onRecheckAccounts?: () => void;
   /**
    * Reads events for a range without moving the grid (the store's `readEvents`), so
    * Upcoming covers the next days whatever view the grid was left in.
@@ -58,6 +60,10 @@ const NAV: Array<{ id: "today" | CalendarView; label: string; icon: ReactNode }>
 
 /** Upcoming looks this many days past today. */
 export const UPCOMING_DAYS = 7;
+/** Today reads its window again this often while it stays open. */
+export const HOME_REFRESH_MS = 5 * 60_000;
+/** A read older than this no longer counts as checked availability. */
+const HOME_STALE_MS = 2 * HOME_REFRESH_MS;
 
 /**
  * The home's own window, today's midnight through {@link UPCOMING_DAYS} more days, read
@@ -66,8 +72,17 @@ export const UPCOMING_DAYS = 7;
  */
 function useHomeEvents(read: CalendarHomeProps["readEvents"], state: CalendarState, now: number): CalendarEvent[] | null | "failed" {
   const today = dayKeyAt(now, state.timeZone);
-  const [loaded, setLoaded] = useState<{ key: string; events: CalendarEvent[] | "failed" } | null>(null);
+  const [loaded, setLoaded] = useState<{ key: string; events: CalendarEvent[] | "failed"; at: number } | null>(null);
   const key = `${today}|${state.timeZone}`;
+  // Read again when the window comes back and every few minutes, so an open Today never keeps
+  // showing an old read as current availability (Codex P1).
+  const [refresh, setRefresh] = useState(0);
+  useEffect(() => {
+    const again = () => setRefresh((value) => value + 1);
+    window.addEventListener("focus", again);
+    const timer = setInterval(again, HOME_REFRESH_MS);
+    return () => { window.removeEventListener("focus", again); clearInterval(timer); };
+  }, []);
   // Read again after a load or a write settles, keyed by a signature (readEvents itself
   // updates the store's cache, so the events array alone would loop).
   const changed = `${state.eventsStatus}|${state.events.length}|${state.pendingEventIds.length}`;
@@ -77,19 +92,22 @@ function useHomeEvents(read: CalendarHomeProps["readEvents"], state: CalendarSta
     const start = instantAtWall(today, 0, state.timeZone);
     const end = instantAtWall(addDays(today, 1 + UPCOMING_DAYS), 0, state.timeZone);
     read(start, end).then(
-      (found) => { if (live) setLoaded({ key, events: found }); },
+      (found) => { if (live) setLoaded({ key, events: found, at: Date.now() }); },
       (error: unknown) => {
         console.warn("[calendar] upcoming unavailable", error instanceof Error ? error.name : "UnknownError");
-        if (live) setLoaded({ key, events: "failed" });
+        if (live) setLoaded({ key, events: "failed", at: Date.now() });
       },
     );
     return () => { live = false; };
-  }, [read, key, today, state.timeZone, changed]);
+  }, [read, key, today, state.timeZone, changed, refresh]);
   if (!read) return state.events.slice();
-  return loaded !== null && loaded.key === key ? loaded.events : null;
+  if (loaded === null || loaded.key !== key) return null;
+  // A read older than the refresh interval is not vouched for (a refresh failed or never ran).
+  if (Array.isArray(loaded.events) && Date.now() - loaded.at > HOME_STALE_MS) return null;
+  return loaded.events;
 }
 
-export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal, onDecline, onAskRabbit, onConnect, readEvents, declines, aiUnavailable = null }: CalendarHomeProps) {
+export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal, onDecline, onAskRabbit, onConnect, onRecheckAccounts, readEvents, declines, aiUnavailable = null }: CalendarHomeProps) {
   // Pending declines live in the Calendar app (they survive switching to Week); standalone, the home keeps its own.
   const own = usePendingDeclines(onDecline);
   const { declining, start: startDecline, undo: undoDecline } = declines ?? own;
@@ -175,6 +193,7 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
             description="See today, free-busy and proposals across your accounts."
             primary={{ label: "Connect a calendar", icon: <Plug size={14} aria-hidden="true" />, onClick: () => onConnect?.() }}
             hint={connectAppsHint("Google Calendar")}
+            {...(onRecheckAccounts ? { secondary: { label: "Check again", onClick: onRecheckAccounts } } : {})}
             {...(onAskRabbit && !aiUnavailable ? { onAskRabbit: () => onAskRabbit(RABBIT_SUGGESTIONS[2]) } : {})}
           />
         </div>

@@ -45,6 +45,8 @@ export interface CalendarAgentPanelProps {
   onRequestTaken?: () => void;
   /** Past agent proposals cannot be opened (spec 2788 CAL-2). */
   expireProposals?: boolean;
+  /** True for a proposal declined on Today whose Undo window is still open. */
+  isDeclined?: (proposalId: string) => boolean;
   now?: () => number;
   className?: string;
 }
@@ -77,8 +79,10 @@ interface ActiveChip {
 
 /** Shown when an agent proposal's time has passed (spec 2788 CAL-2). */
 export const PROPOSAL_EXPIRED_MESSAGE = "This proposed time has passed. Ask again for a new one.";
+/** Shown when a proposal declined on Today is opened from an Assistant answer. */
+export const PROPOSAL_DECLINED_MESSAGE = "You declined this proposed time. Undo the decline on Today to use it.";
 
-export function CalendarAgentPanel({ store, generate, getFreeBusy, onHighlight, onClose, now = Date.now, className, initialRequest = null, onRequestTaken, expireProposals = false }: CalendarAgentPanelProps) {
+export function CalendarAgentPanel({ store, generate, getFreeBusy, onHighlight, onClose, now = Date.now, className, initialRequest = null, onRequestTaken, expireProposals = false, isDeclined }: CalendarAgentPanelProps) {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [busy, setBusy] = useState(false);
   const [active, setActive] = useState<ActiveChip | null>(null);
@@ -164,6 +168,8 @@ export function CalendarAgentPanel({ store, generate, getFreeBusy, onHighlight, 
               ? openRescheduleDraft(store, answer.eventId, slot)
               : openSlotDraft(store, slot, answer.kind === "slots" ? answer.attendees : [])),
             openProposal: (proposal: Proposal) => {
+              // Declined on Today and still in its Undo window: not openable from the answer either.
+              if (isDeclined?.(proposal.id)) { setNotice(PROPOSAL_DECLINED_MESSAGE); return; }
               const result = openProposalDraft(store, proposal, expireProposals ? now() : null);
               if (result === "used") setNotice(PROPOSAL_USED_MESSAGE);
               else if (result === "expired") setNotice(PROPOSAL_EXPIRED_MESSAGE);

@@ -336,6 +336,8 @@ export function createScheduleActions(ctx: StoreContext, persistence: CalendarPe
         ctx.set((state) => ({ ...state, mutationError: PROPOSAL_USED_MESSAGE }));
         return false;
       }
+      // A dismissed (declined) proposal stays closed, even from an Assistant answer holding the object.
+      if (removedProposals.includes(proposal.id)) return false;
       const draftBase = base(proposal.calendarId);
       if (!draftBase) return false;
       return open(draftFromProposal(proposal, draftBase), { proposalId: proposal.id, proposalSource: proposal.source });

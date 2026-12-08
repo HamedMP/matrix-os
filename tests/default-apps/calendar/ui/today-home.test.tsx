@@ -138,6 +138,32 @@ describe("Calendar Today home reads its own day (Codex P1)", () => {
   });
 });
 
+describe("Calendar Today home freshness (Codex P1)", () => {
+  // Fault: Today read once and kept showing that read while it stayed open.
+  it("reads its day again when the window comes back", async () => {
+    const { store } = await setup({ officeBridge: on, preferences: { view: "day" } });
+    await settle();
+    cleanup();
+    const read = vi.fn(async () => []);
+    render(<CalendarHome state={store.getSnapshot()} now={NOW} canCreate onView={() => undefined} onNew={() => undefined}
+      onProposal={() => undefined} onDecline={() => undefined} readEvents={read} />);
+    await settle();
+    const before = read.mock.calls.length;
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    await settle();
+    expect(read.mock.calls.length).toBeGreaterThan(before);
+  });
+
+  // Fault: after connecting a calendar in Settings the empty home had no way to check again.
+  it("offers Check again on the empty home, which reloads the accounts", async () => {
+    const { store } = await setup({ accounts: false, officeBridge: on });
+    const loadAccounts = vi.spyOn(store, "loadAccounts");
+    const card = screen.getByRole("region", { name: "Connect a calendar" });
+    fireEvent.click(within(card).getByRole("button", { name: "Check again" }));
+    expect(loadAccounts).toHaveBeenCalled();
+  });
+});
+
 describe("Calendar Today home Upcoming", () => {
   // Fault: with the grid left in Day view, Upcoming sees only today and says nothing else is on.
   it("lists the next days even when the grid was left in Day view", async () => {

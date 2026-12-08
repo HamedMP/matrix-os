@@ -57,6 +57,16 @@ describe("saving a draft opened from an agent proposal", () => {
     expect(provider.callsTo("createEvent")).toHaveLength(1);
   });
 
+  // Fault (Codex P1): the Assistant's answer kept the proposal object and reopened it after Decline.
+  it("refuses to open a dismissed proposal, even from a captured object", async () => {
+    const { store } = await openProposal(true);
+    store.closeDraft();
+    const [received] = store.getSnapshot().proposals;
+    store.dismissProposal(received!.id);
+    expect(store.openDraftFromProposal(received!)).toBe(false);
+    expect(store.getSnapshot().draft).toBeNull();
+  });
+
   it("saves before the start, and keeps today's behaviour with the office flag off", async () => {
     const early = await openProposal(true);
     expect(await early.store.saveDraft({ sendInvites: false })).toBe(true);
