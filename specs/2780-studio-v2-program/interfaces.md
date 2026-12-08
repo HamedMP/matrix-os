@@ -333,3 +333,8 @@ Decisions made while the swarm runs. Each names the request, the contract, and w
   - PR bodies name the shared PRs under "Depends on".
   - The stack stays draft until those PRs and any producer workstream's PRs are on `main`.
   - The carried commits count toward PR size. If a layer goes over 3,000 additions, put the shared commits in the bottom layer alone.
+- **D22 · Right-panel tabs receive context (bug `ws3-ws9-right-panel-tab-contract`).** The right panel follows the active tab (R41), so WS-3 passes context to it.
+  - `RightPanelTab.component` receives `{ context: RightPanelContext }`, where `RightPanelContext` is `{ computerId: string; projectPath: string | null; activeTab: TabRef | null; openFile(path: string, at?: { line: number; column?: number }): void }`.
+  - `openFile` is implemented by WS-3 through the Studio host, on the computer in `computerId`.
+  - The context changes when the active tab changes. Components must not cache it across renders.
+  - WS-9 adapts its `render(ctx)` tabs to that component shape in its own files and adds the `@matrix-os/ui/files/right-panel-tabs` package export. WS-5 (Changes), WS-4 (Tests & CI, 83.7/83.8) and later tabs use the same props.
