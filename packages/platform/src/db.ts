@@ -949,6 +949,7 @@ export interface PlatformDatabase {
   ai_funded_promotion_claims: import('./database/migrations/growth.js').AiFundedPromotionClaimsTable;
   growth_free_ai_policy: import('./database/migrations/growth.js').GrowthFreeAiPolicyTable;
   growth_owner_milestones: import('./database/migrations/growth.js').GrowthOwnerMilestonesTable;
+  growth_milestone_receipts: import('./database/migrations/growth.js').GrowthMilestoneReceiptsTable;
   growth_run_shares: import('./database/migrations/growth.js').GrowthRunSharesTable;
   growth_referral_codes: import('./database/migrations/growth.js').GrowthReferralCodesTable;
   growth_referrals: import('./database/migrations/growth.js').GrowthReferralsTable;

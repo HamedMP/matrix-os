@@ -12,6 +12,7 @@ import { createCampaignOperatorRoutes } from './campaign-operator-routes.js';
 import { seedFigmaFreeAiPolicy } from './campaign-seed.js';
 import { setFreeAiPolicyGate } from './free-ai-policy.js';
 import { createMilestoneRuntimeRoutes } from './milestone-runtime-routes.js';
+import { pruneMilestoneReceipts } from './milestone-repository.js';
 import { createRuntimeStateRoutes } from './runtime-state-routes.js';
 import { createCreditStateRoutes } from './credit-state.js';
 import { createRunShareRoutes } from './run-shares.js';
@@ -145,6 +146,7 @@ export function registerGrowthWorkers(input: {
         telemetry?.capture('matrix_waitlist_hold_expired', hold.clerkUserId, { region: hold.regionId });
       }
     }) },
+    { name: 'milestone-receipts-prune', intervalMs: 60 * 60_000, run: async (db, at) => { await pruneMilestoneReceipts(db, at); } },
     { name: 'invite-pacer', intervalMs: 5 * 60_000, run: gated(async (db, at) => {
       await paceInvites(db, { at, ...(maxProvisionAttempts ? { maxProvisionAttempts } : {}) });
     }) },
