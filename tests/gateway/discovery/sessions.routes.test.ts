@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Hono } from "hono";
 import { randomBytes } from "node:crypto";
-import { CONSENT_POLICY_VERSION, defaultInterviewDraft, RespondentSessionSchema, SESSION_STATES, SESSION_TRANSITIONS } from "../../../packages/contracts/src/discovery/index.js";
+import { CONSENT_POLICY_VERSION, defaultInterviewDraft, INTERVIEW_LIMITS, RespondentSessionSchema, SharedTranscriptListSchema, SESSION_STATES, SESSION_TRANSITIONS } from "../../../packages/contracts/src/discovery/index.js";
 import { startDiscovery, type DiscoveryRuntime } from "../../../packages/gateway/src/startup/discovery.js";
 import { hostKeyFromBytes } from "../../../packages/gateway/src/discovery/host-key.js";
-import { interviewScript, populationFor, sourcesFor } from "../../../packages/gateway/src/discovery/session-service.js";
+import { interviewScript, populationFor, SessionService, sourcesFor } from "../../../packages/gateway/src/discovery/session-service.js";
 import { createTestDb, headerActor, programmeBody, req, staticGate } from "./helpers.js";
 
 const draft = {
@@ -141,6 +141,41 @@ describe("member text interviews: consent, answer, review and share", () => {
     expect(populationFor(shared, "Clerk", "Finance", "a")).toEqual({ sameRoleInTeam: 2, inTeam: 2 });
     expect(populationFor(shared, "Clerk", "Finance", "c")).toEqual({ sameRoleInTeam: 3, inTeam: 3 });
     expect(populationFor(shared, "Clerk", "Finance", null)).toEqual({ sameRoleInTeam: 2, inTeam: 2 });
+  });
+
+  it("pages shared transcripts newest first without dropping older ones", async () => {
+    for (const [i, who] of (["member:a", "member:b", "member:c"] as const).entries()) {
+      let session = await begin(who);
+      for (const text of ["By email", "The clerk", "None"]) session = RespondentSessionSchema.parse(await (await answer(session.id, session.revision, text, who)).json());
+      clock = new Date(Date.parse("2026-12-08T10:00:00.000Z") + i * 60_000);
+      expect((await app.request(req(`/api/discovery/sessions/${session.id}/share`, { method: "POST", actor: who, body: { baseRevision: session.revision, showName: false, keepAudio: false } }))).status).toBe(200);
+    }
+    const sessions = new SessionService({ db: handle.db as never, interviews: runtime.interviews!, now: () => clock });
+    const first = await sessions.sharedTranscripts(pid, iid, null, 2);
+    expect(first.items).toHaveLength(2);
+    const second = await sessions.sharedTranscripts(pid, iid, first.nextCursor, 2);
+    expect(second.items).toHaveLength(1);
+    expect(second.nextCursor).toBeNull();
+    expect(new Set([...first.items, ...second.items].map((t) => t.sessionId)).size).toBe(3);
+    expect(first.items[0]!.sharedAt > first.items[1]!.sharedAt && first.items[1]!.sharedAt > second.items[0]!.sharedAt).toBe(true);
+    const route = SharedTranscriptListSchema.parse(await (await app.request(req(`/api/discovery/programmes/${pid}/interviews/${iid}/transcripts`))).json());
+    expect(route).toMatchObject({ nextCursor: null });
+    expect((await app.request(req(`/api/discovery/programmes/${pid}/interviews/${iid}/transcripts?cursor=not*valid`))).status).toBe(400);
+  });
+
+  it("counts a member's new invitation against the programme cap, but lets them reuse their own", async () => {
+    await begin("member:jonas");
+    const limits = INTERVIEW_LIMITS as { invitesPerProgrammeMax: number };
+    const saved = limits.invitesPerProgrammeMax;
+    limits.invitesPerProgrammeMax = 1;
+    try {
+      const other = await app.request(req(`/api/discovery/programmes/${pid}/interviews/${iid}/sessions`, { method: "POST", actor: "member:ana", body: start }));
+      expect(other.status).toBe(429);
+      const again = await app.request(req(`/api/discovery/programmes/${pid}/interviews/${iid}/sessions`, { method: "POST", actor: "member:jonas", body: start }));
+      expect(again.ok).toBe(true);
+    } finally {
+      limits.invitesPerProgrammeMax = saved;
+    }
   });
 
   it("derives every write's allowed source states from the one transition table", () => {

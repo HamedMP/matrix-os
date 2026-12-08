@@ -144,7 +144,10 @@ export const SharedTranscriptSchema = z.strictObject({
   minutes: z.number().int().nonnegative(),
   segments: z.array(TranscriptSegmentSchema.omit({ edited: true })).max(SESSION_LIMITS.segmentsMax),
 });
-export const SharedTranscriptListSchema = z.strictObject({ items: z.array(SharedTranscriptSchema).max(500) });
+/** Shared transcripts newest first, 100 per page; `nextCursor` reads the next (older) page. */
+export const SHARED_TRANSCRIPTS_PAGE = 100;
+export const TranscriptCursorSchema = z.string().regex(/^[A-Za-z0-9_-]{1,200}$/);
+export const SharedTranscriptListSchema = z.strictObject({ items: z.array(SharedTranscriptSchema).max(SHARED_TRANSCRIPTS_PAGE), nextCursor: TranscriptCursorSchema.nullable() });
 export type SharedTranscript = z.infer<typeof SharedTranscriptSchema>;
 
 /** A voice turn for a member's own interview session (A4). The ticket is single-use and short-lived; the socket path belongs to the voice module. */
