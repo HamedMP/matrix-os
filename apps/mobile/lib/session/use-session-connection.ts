@@ -134,6 +134,11 @@ export function useSessionConnection(computerId: string, sessionId: string, surf
     };
   }, [client, computerId, sessionId, wantsControl, attempt, onFrame]);
 
+  // Writing again ends the outage: the next one gets its own window, even when nothing is left to send.
+  useEffect(() => {
+    if (mode.phase === "controlling") setHeld((value) => reopenHeldInput(value));
+  }, [mode.phase]);
+
   // Held keys go out, in order, once this device writes again.
   useEffect(() => {
     if (mode.phase !== "controlling" || held.frames.length === 0) return;
