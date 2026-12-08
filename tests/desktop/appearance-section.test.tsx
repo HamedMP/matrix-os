@@ -8,6 +8,20 @@ import AppearanceSection from "../../desktop/src/renderer/src/features/settings/
 import { DEFAULT_THEME_ID, unifiedThemes } from "../../desktop/src/renderer/src/design/themes";
 import { useAppearance } from "../../desktop/src/renderer/src/stores/appearance";
 import { desktopShortcutLabel } from "../../desktop/src/renderer/src/lib/platform-labels";
+import { useDesktopStudioFlag } from "../../desktop/src/renderer/src/lib/matrix-client";
+import { createApiClient } from "../../desktop/src/renderer/src/lib/api";
+import { useConnection } from "../../desktop/src/renderer/src/stores/connection";
+
+vi.mock("../../desktop/src/renderer/src/lib/matrix-client", () => ({
+  useDesktopStudioFlag: vi.fn(() => false),
+  matrixClientFor: () => ({
+    themes: {
+      list: async () => ({ items: [], skipped: 0 }),
+      active: async () => ({ themeId: "matrix", mode: "light", revision: 1, accent: null, fellBack: false }),
+    },
+    subscribe: () => ({ close: vi.fn() }),
+  }),
+}));
 
 /** The swatch `steps` after `id` in display order; the order itself is the theme list's, not this test's. */
 function after(id: string, steps: number) {
@@ -32,6 +46,8 @@ describe("AppearanceSection", () => {
   const invoke = vi.fn();
 
   beforeEach(() => {
+    vi.mocked(useDesktopStudioFlag).mockReturnValue(false);
+    useConnection.setState({ api: null });
     invoke.mockClear();
     useAppearance.setState({ mode: "light", themeId: DEFAULT_THEME_ID, zoom: 1, hydrated: true, pending: false, error: null, fontId: "geist", monoFontId: "jetbrains", customTheme: null });
     vi.stubGlobal("operator", {
@@ -60,6 +76,26 @@ describe("AppearanceSection", () => {
     expect(screen.getByRole("radio", { name: "Use Matrix theme" }).getAttribute("aria-checked")).toBe("true");
     expect(screen.getByRole("radio", { name: "Use Operator theme" })).not.toBeNull();
     expect(screen.getByRole("radio", { name: "Use Matrix Neon theme" })).not.toBeNull();
+  });
+
+  it("shows a single set of theme and mode choices when the Studio gallery is ready", async () => {
+    useConnection.setState({ api: createApiClient({ baseUrl: "https://test.invalid", getRuntimeSlot: () => "default" }) });
+    vi.mocked(useDesktopStudioFlag).mockReturnValue(true);
+    renderSection();
+    expect(await screen.findByRole("radio", { name: "dark", checked: false })).toHaveProperty("disabled", false);
+    expect(screen.queryByRole("region", { name: "Color mode" })).toBeNull();
+    expect(screen.queryByRole("radiogroup", { name: "Theme" })).toBeNull();
+    expect(screen.getByLabelText("Interface font")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Create custom theme" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: ZOOM_IN_LABEL })).toBeTruthy();
+  });
+
+  it("can change local mode when the gallery flag is cached and the computer is offline", async () => {
+    vi.mocked(useDesktopStudioFlag).mockReturnValue(true);
+    renderSection();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Dark" })); });
+    expect(useAppearance.getState().mode).toBe("dark");
+    expect(screen.queryByRole("radiogroup", { name: "Mode" })).toBeNull();
   });
 
   it("selects the neon Matrix theme for the whole Desktop app", async () => {

@@ -5,12 +5,13 @@ import { ThemePreview } from './ThemePreview';
 import type { AppearancePreferences } from "@matrix-os/brand/themes/preferences";
 export type { AppearancePreferences } from "@matrix-os/brand/themes/preferences";
 export interface AppearanceControlsProps {
+  showThemePickers?: boolean;
   value: AppearancePreferences; resolvedMode: 'light' | 'dark'; pending?: boolean; error?: string | null;
   onChange: (patch: Partial<AppearancePreferences>) => void | Promise<void>;
 }
 const labels = { background: 'Background', surface: 'Panels', text: 'Text', accent: 'Buttons', border: 'Borders' };
 const fieldStyle: React.CSSProperties = { padding: '8px 10px', border: '1px solid var(--appearance-border, var(--border-default, var(--border, #c8c6c6)))', borderRadius: 6, background: 'transparent', color: 'inherit', font: 'inherit' };
-export function AppearanceControls({ value, resolvedMode, pending, error, onChange }: AppearanceControlsProps) {
+export function AppearanceControls({ value, resolvedMode, pending, error, onChange, showThemePickers = true }: AppearanceControlsProps) {
   const [draft, setDraft] = useState<CustomTheme | null>(null);
   const [editingMode, setEditingMode] = useState<'light' | 'dark'>(resolvedMode);
   const variant = getThemeVariant(value.themeId, resolvedMode, value.customTheme);
@@ -22,13 +23,13 @@ export function AppearanceControls({ value, resolvedMode, pending, error, onChan
   const startCustom = () => { setDraft(value.customTheme ?? { baseThemeId: value.themeId, light: {}, dark: {} }); setEditingMode(resolvedMode); };
   const preview = draft ? getThemeVariant('custom', editingMode, draft) : variant;
   return <div style={{ display: 'grid', gap: 24, fontSize: 14 }}>
-    <section style={{ display: 'grid', gap: 10 }} aria-label="Color mode">
+    {showThemePickers && <section style={{ display: 'grid', gap: 10 }} aria-label="Color mode">
       <strong>Mode</strong>
       <div style={{ display: 'flex', gap: 8 }}>{(['light', 'dark', 'system'] as const).map(mode => <button type="button" disabled={pending} key={mode} aria-pressed={value.mode === mode} style={button(value.mode === mode)} onClick={() => change({ mode })}>{mode === 'system' ? 'System' : mode === 'light' ? 'Light' : 'Dark'}</button>)}</div>
       <span style={{ color: variant.chrome.mutedForeground, fontSize: 12 }}>New installations start in Matrix light. System follows your device.</span>
-    </section>
+    </section>}
     <ThemePreview variant={variant} fontFamily={font.family} monoFamily={mono.family} />
-    <section style={{ display: 'grid', gap: 12 }} aria-label="Themes">
+    {showThemePickers && <section style={{ display: 'grid', gap: 12 }} aria-label="Themes">
       <strong>Theme</strong>
       <div role="radiogroup" aria-label="Theme" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 10 }}>
         {choices.map((theme, index) => <button type="button" key={theme.id} role="radio" aria-label={`Use ${theme.name} theme`} aria-checked={theme.id === value.themeId} tabIndex={theme.id === value.themeId ? 0 : -1} aria-disabled={!!pending}
@@ -48,7 +49,7 @@ export function AppearanceControls({ value, resolvedMode, pending, error, onChan
           <span style={{ display: 'block', color: variant.chrome.mutedForeground, fontSize: 11, marginTop: 3 }}>{theme.id === 'matrix' ? 'Default · light + dark' : 'Light + dark'}</span>
         </button>)}
       </div>
-    </section>
+    </section>}
     <section style={{ display: 'grid', gap: 12 }} aria-label="Fonts"><strong>Typography</strong>
       <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
         <label style={{ display: 'grid', gap: 6, flex: '1 1 180px' }}>Interface font<select aria-label="Interface font" style={fieldStyle} disabled={pending} value={value.fontId} onChange={e => change({ fontId: e.target.value as FontId })}>{FONT_OPTIONS.map(f => <option key={f.id} value={f.id}>{f.label}</option>)}</select></label>
