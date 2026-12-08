@@ -1,5 +1,6 @@
 import { withAccountDeletionAdmission } from "./account-deletion/admission.js";
 import { Hono } from "hono";
+import { createHash } from "node:crypto";
 import type { Kysely } from "kysely";
 import type { Agent } from "undici";
 import type { ClerkAuth } from "./clerk-auth.js";
@@ -67,6 +68,15 @@ export async function bootstrapPlatformSlack(options:{env:NodeJS.ProcessEnv;db:P
       await rpc(home,"events",{ownerId:home.ownerId,organizationId:installation.organizationId,actorId:link.actorId,
         ...(binding?.approvedOutput?{channelScopeId:binding.scopeId,companyPublicationApproved:true}:{}),event},signal);
       return {ownerId:home.ownerId};
+    },
+    relayDecision:async({appId,teamId,eventId,ownerId,chatId,runId,approvalId,decision,destination,signal})=>{
+      // Opt-in decisions belong to route 3 (B4); only canonical Chat approvals relay today.
+      if(decision!=="approve" && decision!=="decline") throw new Error("Slack decision unavailable");
+      const home=await homeFor(destination.actorId,destination.scopeId??undefined,destination.organizationId);
+      if(home.ownerId!==ownerId) throw new Error("Slack destination changed");
+      const clientRequestId=`req_slack_${createHash("sha256").update(`${appId}:${teamId}:${eventId}:${approvalId}`).digest("hex").slice(0,48)}`;
+      const result=await rpc(home,"approvals",{ownerId,chatId,runId,approvalId,decision,clientRequestId},signal);
+      return result.decided==="already_decided"?"already_decided":"applied";
     },
     authenticateRuntime:async c=>{
       const handle=c.req.header("x-matrix-handle");
