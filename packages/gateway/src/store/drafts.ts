@@ -49,6 +49,22 @@ function idleScrub(filesTotal: number): StoreScrubStatus {
  * resumes per file after a restart (a file's scan is committed with the draft).
  */
 /** The review shows at most 1000 findings, ones that still need a choice (or block) first. */
+const UTF8 = new TextDecoder("utf-8", { fatal: true });
+
+/**
+ * A file with nothing to remove is sent byte for byte. A file that needs a rewrite must be valid
+ * UTF-8 (the scanner and rewriter work on UTF-8 text); anything else blocks the submit instead of
+ * changing unrelated bytes.
+ */
+function rewriteBytes(path: string, bytes: Buffer, removed: ReadonlySet<string>): Buffer {
+  const text = bytes.toString("utf8");
+  const result = rewriteRemovedFindings(path, text, removed);
+  if (result.rewritten === 0) return bytes;
+  try { UTF8.decode(bytes); }
+  catch (error) { throw new StoreError("conflict", error); }
+  return Buffer.from(result.text);
+}
+
 /** Platform answers that prove a submission was not accepted. */
 const DEFINITE_REJECTIONS: ReadonlySet<string> = new Set(["conflict", "forbidden", "invalid_request", "not_found", "too_large", "busy"]);
 
@@ -370,7 +386,7 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
           // The bytes sent must be the bytes the scrub checked.
           if (createHash("sha256").update(bytes).digest("hex") !== draft.state.files[file.path]?.scannedSha) throw new StoreError("conflict");
           // R-SC-3: what the creator removed is rewritten out of the bytes that leave the computer.
-          const out = file.text ? Buffer.from(rewriteRemovedFindings(file.path, bytes.toString("utf8"), removed).text) : bytes;
+          const out = file.text ? rewriteBytes(file.path, bytes, removed) : bytes;
           total += out.length;
           if (total > STORE_ARTIFACT_MAX_BYTES) throw new StoreError("too_large");
           files.push({ path: file.path, base64: out.toString("base64") });
