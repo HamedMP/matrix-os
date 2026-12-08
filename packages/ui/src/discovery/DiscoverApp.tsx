@@ -18,7 +18,7 @@ import { QuestionnairesView } from "./questionnaires/QuestionnairesView.js";
 import { OpportunitiesView } from "./decide/OpportunitiesView.js";
 import { AdoptionView } from "./adoption/AdoptionView.js";
 import { PeopleAndRoles } from "./settings/PeopleAndRoles.js";
-import type { FirstDiscoveryPath } from "./home/FirstDiscovery.js";
+import { FIRST_DISCOVERY_DESTINATION, type FirstDiscoveryPath } from "./home/FirstDiscovery.js";
 import { useDelayedFlag, useDiscovery } from "./use-discovery.js";
 import { DiscoverScopeContext } from "./use-shortcut.js";
 import { DiscoveryStudioContext } from "./primitives/studio-context.js";
@@ -151,7 +151,7 @@ function DiscoverWorkspace({ state, client, captureAvailable, hideNav, studio, s
             actions={isAdmin && <ProgrammeActions studio={studio} view={view} onHomeAction={openHomeAction} onCreate={() => setCreating(true)} />}
           /> : null}
           <div className="mdisc-workspace-content">
-            <ViewContent view={view} homeAction={homeAction} filter={filter} onClearFilter={() => setFilter(null)} state={state} client={client} programme={programme} isAdmin={isAdmin} captureAvailable={captureAvailable} now={now} onOpen={open} onCreate={(path) => { afterCreate.current = path === "interviews" ? "interviews" : "programmes"; setCreating(true); }} />
+            <ViewContent view={view} homeAction={homeAction} filter={filter} onClearFilter={() => setFilter(null)} state={state} client={client} programme={programme} isAdmin={isAdmin} captureAvailable={captureAvailable} now={now} onOpen={open} onCreate={(path) => { afterCreate.current = FIRST_DISCOVERY_DESTINATION[path]; setCreating(true); }} />
           </div>
         </div>
       </main>

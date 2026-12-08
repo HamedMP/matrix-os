@@ -92,6 +92,33 @@ describe("DiscoverApp against the real gateway routes", () => {
     expect(screen.getByText("Plan one and Tully will run it with each person.")).toBeTruthy();
   });
 
+  it("offers only first-run paths with a destination, and lands on each after creating the program", async () => {
+    const create = async (path: string, landing: string) => {
+      fireEvent.click(screen.getByRole("button", { name: path }));
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.change(within(dialog).getByPlaceholderText("Finance ops discovery"), { target: { value: `Program for ${path}` } });
+      fireEvent.change(within(dialog).getByPlaceholderText("Finance, Operations, Sales"), { target: { value: "Finance" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Create program" }));
+      expect(await screen.findByText(landing)).toBeTruthy();
+    };
+    // Web: capture needs Matrix Desktop (no button), and import is not built yet (no link).
+    const web = render(<DiscoverApp client={client()} pollMs={60_000} />);
+    expect(await screen.findByText("Find the work worth automating")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Request a capture" })).toBeNull();
+    expect(screen.getByText("Open Matrix Desktop to do this.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Import them/ })).toBeNull();
+    await create("Start from a template", "No answers yet");
+    web.unmount();
+    await runtime.close();
+    await handle.destroy();
+    handle = await createTestDb();
+    runtime = await startDiscovery({ kysely: handle.db, ownerId: "owner_1", hostLabel: "Hamed's computer", gate, resolveActor: headerActor });
+    // Electron Desktop records captures: the capture path lands on Captures.
+    render(<DiscoverApp client={client()} captureAvailable pollMs={60_000} />);
+    expect(await screen.findByText("Find the work worth automating")).toBeTruthy();
+    await create("Request a capture", "Nothing captured");
+  });
+
   it("keeps programme controls in the Studio pane when the Team rail owns navigation", async () => {
     await runtime.programmes!.create("owner_1", { title: "Ops", teams: ["Ops"], weeks: 4 });
     await runtime.programmes!.create("owner_1", { title: "Finance", teams: ["Finance"], weeks: 4 });
