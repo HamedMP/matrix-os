@@ -1,9 +1,9 @@
 import { randomBytes } from "node:crypto";
-import { lstat, mkdir, readFile, rename as fsRename, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { link, lstat, mkdir, readFile, rename as fsRename, rm, unlink, writeFile } from "node:fs/promises";
+import { extname, join } from "node:path";
 import { z } from "zod/v4";
 import { FILE_BATCH_RENAME_MAX, FileNameSchema } from "@matrix-os/contracts";
-import { checkedJobPath, FileJobError } from "./archive.js";
+import { checkedJobPath, FileJobError, freeName } from "./archive.js";
 
 /**
  * Batch Rename (F-11) with a journal, so a crash never leaves a folder half
@@ -11,6 +11,9 @@ import { checkedJobPath, FileJobError } from "./archive.js";
  * swaps safe), then each temporary name moves to its target. The journal
  * records the phase and progress; on the next start `recoverBatchRenames`
  * moves everything back to its original name.
+ *
+ * No step replaces an existing file: a terminal or an agent may create a name
+ * the batch is about to use at any moment, and that file is theirs.
  */
 
 const JOURNAL = ["system", "file-jobs", "rename-journal.json"] as const;
@@ -18,7 +21,12 @@ const JOURNAL = ["system", "file-jobs", "rename-journal.json"] as const;
 const JournalSchema = z.object({
   folder: z.string().max(4096),
   id: z.string().regex(/^[0-9a-f]{12}$/),
-  items: z.array(z.object({ from: FileNameSchema, to: FileNameSchema })).max(FILE_BATCH_RENAME_MAX),
+  items: z.array(z.object({
+    from: FileNameSchema,
+    to: FileNameSchema,
+    /** Which file the batch moved (see `nodeOf`), so a rollback only takes back its own files. Absent in journals written before it was recorded. */
+    node: z.string().max(96).optional(),
+  })).max(FILE_BATCH_RENAME_MAX),
   phase: z.union([z.literal(1), z.literal(2)]),
   done: z.number().int().min(0),
   /** Rollback progress, so a recovery that is itself interrupted never repeats a step (a swap would swap back). */
@@ -30,7 +38,60 @@ const JournalSchema = z.object({
 type Journal = z.infer<typeof JournalSchema>;
 
 export interface BatchRenameFs {
+  /** Moves `from` to `to`; must fail with `FileJobError("conflict")` instead of replacing an existing `to`. */
   rename(from: string, to: string): Promise<void>;
+}
+
+const errorCode = (error: unknown) => (error as NodeJS.ErrnoException).code ?? "";
+
+/** Filesystems without hard links answer `link` with one of these. */
+const NO_HARD_LINKS = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EMLINK"]);
+
+async function renameUnlessTaken(from: string, to: string): Promise<void> {
+  if (await exists(to)) throw new FileJobError("conflict");
+  try {
+    await fsRename(from, to);
+  } catch (error: unknown) {
+    if (["EEXIST", "ENOTEMPTY", "ENOTDIR"].includes(errorCode(error))) throw new FileJobError("conflict");
+    throw error;
+  }
+}
+
+/**
+ * A rename that never replaces. Node has no `renameat2(RENAME_NOREPLACE)`, so a
+ * file is hard-linked at its new name (which fails if the name is taken) and
+ * then unlinked at the old one. Folders cannot be hard-linked: they are checked
+ * and then renamed, and the kernel itself refuses to replace a non-empty folder.
+ */
+export async function moveWithoutReplacing(from: string, to: string): Promise<void> {
+  const source = await lstat(from, { bigint: true });
+  if (source.isDirectory()) return renameUnlessTaken(from, to);
+  try {
+    await link(from, to);
+  } catch (error: unknown) {
+    if (NO_HARD_LINKS.has(errorCode(error))) return renameUnlessTaken(from, to);
+    if (errorCode(error) !== "EEXIST") throw error;
+    // The same file under both names is this move, stopped by a crash between its two halves: finish it.
+    const target = await lstat(to, { bigint: true });
+    if (target.dev !== source.dev || target.ino !== source.ino) throw new FileJobError("conflict");
+  }
+  await unlink(from);
+}
+
+const defaultFs: BatchRenameFs = { rename: moveWithoutReplacing };
+
+/**
+ * Identifies a file across renames: device, inode and creation time (inode
+ * numbers alone are reused once a file is deleted). Null when nothing is there.
+ */
+async function nodeOf(path: string): Promise<string | null> {
+  try {
+    const info = await lstat(path, { bigint: true });
+    return `${info.dev}:${info.ino}:${info.birthtimeNs}`;
+  } catch (error: unknown) {
+    if (errorCode(error) === "ENOENT") return null;
+    throw error;
+  }
 }
 
 /** The folder a batch works in; the home root itself is allowed (its relative path is empty). */
@@ -57,10 +118,39 @@ async function writeJournal(journalPath: string, journal: Journal): Promise<void
   await fsRename(temp, journalPath);
 }
 
+const isConflict = (error: unknown) => error instanceof FileJobError && error.code === "conflict";
+
+/**
+ * Puts a staged file back at its original name. If something else took that
+ * name meanwhile, the original goes beside it as `name (recovered).ext` instead
+ * of replacing it or staying hidden under its temporary name.
+ */
+async function restore(folder: string, temp: string, name: string, fs: BatchRenameFs): Promise<void> {
+  try {
+    await fs.rename(temp, join(folder, name));
+    return;
+  } catch (error: unknown) {
+    if (!isConflict(error)) throw error;
+  }
+  const extension = extname(name);
+  const stem = `${name.slice(0, name.length - extension.length).slice(0, 200)} (recovered)`;
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      await fs.rename(temp, join(folder, await freeName(folder, stem, extension)));
+      console.warn("[file-jobs] A rolled-back file's name was taken; it was restored under a new name");
+      return;
+    } catch (error: unknown) {
+      if (!isConflict(error)) throw error;
+    }
+  }
+  throw new FileJobError("conflict");
+}
+
 /**
  * Undoes an interrupted batch: phase-2 moves back to temporary names, then every
  * temporary name back to its source. Each step is recorded before the next, so
- * running it again after a crash skips what is already done.
+ * running it again after a crash skips what is already done. A target is only
+ * taken back when it is the file the batch moved there.
  */
 async function rollBack(homePath: string, journalPath: string, journal: Journal, fs: BatchRenameFs): Promise<void> {
   const folder = batchFolder(homePath, journal.folder).full;
@@ -71,7 +161,10 @@ async function rollBack(homePath: string, journalPath: string, journal: Journal,
       if (progress.undone.includes(index)) continue;
       const item = journal.items[index]!;
       const temp = join(folder, tempName(journal, index));
-      if (!(await exists(temp)) && (await exists(join(folder, item.to)))) await fs.rename(join(folder, item.to), temp);
+      const target = join(folder, item.to);
+      const node = await nodeOf(target);
+      const ours = node !== null && (item.node ? node === item.node : !(await exists(temp)));
+      if (ours) await fs.rename(target, temp);
       progress.undone.push(index);
       await writeJournal(journalPath, journal);
     }
@@ -79,14 +172,14 @@ async function rollBack(homePath: string, journalPath: string, journal: Journal,
   for (const [index, item] of journal.items.entries()) {
     if (progress.restored.includes(index)) continue;
     const temp = join(folder, tempName(journal, index));
-    if (await exists(temp)) await fs.rename(temp, join(folder, item.from));
+    if (await exists(temp)) await restore(folder, temp, item.from, fs);
     progress.restored.push(index);
     await writeJournal(journalPath, journal);
   }
 }
 
 /** On gateway start: rolls back a batch rename a crash interrupted. True when one was found. */
-export async function recoverBatchRenames(homePath: string, fs: BatchRenameFs = { rename: fsRename }): Promise<boolean> {
+export async function recoverBatchRenames(homePath: string, fs: BatchRenameFs = defaultFs): Promise<boolean> {
   const journalPath = join(homePath, ...JOURNAL);
   let raw: string;
   try {
@@ -115,23 +208,26 @@ export async function batchRename(
   homePath: string,
   folderPath: string,
   renames: ReadonlyArray<{ from: string; to: string }>,
-  fs: BatchRenameFs = { rename: fsRename },
+  fs: BatchRenameFs = defaultFs,
 ): Promise<number> {
   const folder = batchFolder(homePath, folderPath);
   const rel = folder.rel;
   const sources = new Set(renames.map((item) => item.from));
   const targets = new Set(renames.map((item) => item.to));
   if (sources.size !== renames.length || targets.size !== renames.length) throw new FileJobError("conflict");
+  const items: Journal["items"] = [];
   for (const item of renames) {
     checkedJobPath(homePath, rel ? `${rel}/${item.from}` : item.from, true);
     checkedJobPath(homePath, rel ? `${rel}/${item.to}` : item.to, true);
-    if (!(await exists(join(folder.full, item.from)))) throw new FileJobError("not_found");
-    // A target may only be taken by a file this batch moves away.
+    const node = await nodeOf(join(folder.full, item.from));
+    if (node === null) throw new FileJobError("not_found");
+    // A target may only be taken by a file this batch moves away. The moves below check again, without replacing.
     if (!sources.has(item.to) && (await exists(join(folder.full, item.to)))) throw new FileJobError("conflict");
+    items.push({ from: item.from, to: item.to, node });
   }
 
   const journalPath = join(homePath, ...JOURNAL);
-  const journal: Journal = { folder: rel, id: randomBytes(6).toString("hex"), items: renames.map(({ from, to }) => ({ from, to })), phase: 1, done: 0 };
+  const journal: Journal = { folder: rel, id: randomBytes(6).toString("hex"), items, phase: 1, done: 0 };
   await mkdir(join(homePath, JOURNAL[0], JOURNAL[1]), { recursive: true });
   try {
     await writeFile(journalPath, JSON.stringify(journal), { flag: "wx" });
