@@ -40,11 +40,11 @@ export function ProjectsBoard({ client, programmeId, isAdmin }: { client: Discov
   return (
     <>
       {error ? <p className="mdisc-error" role="alert">{error}</p> : null}
-      <div className="mdisc-board" role="list" aria-label="Projects board">
+      <ul className="mdisc-board" aria-label="Projects board">
         {PROJECT_STAGES.map((stage, index) => {
           const cards = items.filter((p) => p.stage === stage);
           return (
-            <section key={stage} className="mdisc-board-column" role="listitem" aria-label={PROJECT_STAGE_LABELS[stage]}>
+            <li key={stage} className="mdisc-board-column" aria-label={PROJECT_STAGE_LABELS[stage]}>
               <header><strong>{PROJECT_STAGE_LABELS[stage]}</strong><span className="mdisc-muted">{cards.length}</span></header>
               {cards.map((card) => (
                 <article key={card.ideaId} className="mdisc-board-card">
@@ -59,10 +59,10 @@ export function ProjectsBoard({ client, programmeId, isAdmin }: { client: Discov
                   ) : null}
                 </article>
               ))}
-            </section>
+            </li>
           );
         })}
-      </div>
+      </ul>
     </>
   );
 }

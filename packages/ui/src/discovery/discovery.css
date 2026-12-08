@@ -300,3 +300,4 @@
 .mdisc-level-on { background: var(--mdisc-fg); opacity: 0.75; min-width: 28px; }
 .mdisc-level-off { background: var(--mdisc-soft); min-width: 28px; }
 .mdisc-row-inline { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
+.mdisc-board { list-style: none; margin: 0; padding: 0; }

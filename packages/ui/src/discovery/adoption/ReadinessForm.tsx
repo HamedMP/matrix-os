@@ -4,6 +4,7 @@ import { DiscoveryClientError, type DiscoveryClient } from "../client/discovery-
 
 function QuestionField({ question, answer, onChange }: { question: ReadinessQuestion; answer: ReadinessAnswer | undefined; onChange: (next: ReadinessAnswer | undefined) => void }) {
   const picked = Array.isArray(answer) ? answer : [];
+  const pickedSet = new Set(picked);
   const toggle = (value: string) => {
     if (question.type === "single") return onChange([value]);
     const next = picked.includes(value) ? picked.filter((v) => v !== value) : [...picked, value];
@@ -14,7 +15,7 @@ function QuestionField({ question, answer, onChange }: { question: ReadinessQues
       <legend>{question.question}</legend>
       {question.options.map((o) => (
         <label key={o.value} className="mdisc-row-inline">
-          <input type={question.type === "single" ? "radio" : "checkbox"} name={question.id} checked={picked.includes(o.value)} onChange={() => toggle(o.value)} />
+          <input type={question.type === "single" ? "radio" : "checkbox"} name={question.id} checked={pickedSet.has(o.value)} onChange={() => toggle(o.value)} />
           {o.label}
         </label>
       ))}
