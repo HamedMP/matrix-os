@@ -16,7 +16,11 @@ export interface AppOsDispatchDeps {
   terminalOwnerIds: readonly string[];
   /** `system.describe` (spec 2773 F2). Absent until the public API is wired, which answers `unavailable`. */
   describeSystem?: () => Promise<unknown>;
+  /** Handlers domains register for their own operations (spec 2773 S7). Looked up per call. */
+  operationHandler?: (operation: AppOsCallName) => AppOsOperationHandler | undefined;
 }
+/** A domain operation's handler. `input` is already validated against the operation's input schema. */
+export type AppOsOperationHandler = (principal: RequestPrincipal, input: unknown) => Promise<AppOsCallReply>;
 type Handler = (principal: RequestPrincipal, authorization: AppOsAuthorization) => Promise<AppOsCallReply>;
 
 /** Runs authorized calls in process. Each result is reduced to the operation's public fields. */
@@ -25,7 +29,7 @@ export function createAppOsDispatch(deps: AppOsDispatchDeps) {
     perAppRatePerMinute: APP_OS_KERNEL_SUBMITS_PER_MINUTE, globalRatePerMinute: Number.POSITIVE_INFINITY, now: () => Date.now(),
   });
 
-  const handlers: Record<AppOsCallName, Handler> = {
+  const handlers: Partial<Record<AppOsCallName, Handler>> = {
     // Authorization already needed the scope in its input.
     async "permissions.request"() {
       return { ok: true, result: { granted: true } };
@@ -37,9 +41,6 @@ export function createAppOsDispatch(deps: AppOsDispatchDeps) {
       release();
       return { ok: true, result: { accepted: true } };
     },
-    // Platform operations are served by the platform, never a computer.
-    async "computers.list"() { return appOsFailure("unavailable"); },
-    async "computers.get"() { return appOsFailure("unavailable"); },
     async "system.describe"() {
       if (!deps.describeSystem) return appOsFailure("unavailable");
       return { ok: true, result: await deps.describeSystem() };
@@ -58,7 +59,10 @@ export function createAppOsDispatch(deps: AppOsDispatchDeps) {
   };
 
   return async (operation: AppOsCallName, principal: RequestPrincipal, authorization: AppOsAuthorization): Promise<AppOsCallReply> => {
-    const reply = await handlers[operation](principal, authorization);
+    const core = handlers[operation];
+    const domain = core ? undefined : deps.operationHandler?.(operation);
+    if (!core && !domain) return appOsFailure("unavailable");
+    const reply = core ? await core(principal, authorization) : await domain!(principal, authorization.input);
     if (!reply.ok) return reply;
     const projected = APP_OS_OPERATIONS[operation].output.safeParse(reply.result);
     if (projected.success) return { ok: true, result: projected.data };

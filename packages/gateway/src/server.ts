@@ -1320,7 +1320,7 @@ export async function createGateway(config: GatewayConfig) {
   });
 
   const publicApi = registerPublicApi(app, { env: process.env, version: runningVersion, terminal: terminalWorkspaceRuntime, terminalOwnerIds: terminalRuntimeOwnerIds });
-  const appOs = registerAppOs(app, { homePath, grants: appGrants, terminal: terminalWorkspaceRuntime, terminalOwnerIds: terminalRuntimeOwnerIds, describeSystem: publicApi.describeSystem });
+  const appOs = registerAppOs(app, { homePath, grants: appGrants, terminal: terminalWorkspaceRuntime, terminalOwnerIds: terminalRuntimeOwnerIds, describeSystem: publicApi.describeSystem, operationHandler: publicApi.operationHandler });
   registerBridgeDataRoutes(app, {
     homePath, queryEngine, appRegistry, kvStore, ensureAppProvisioned,
     broadcast, queryBodyLimit: bridgeQueryBodyLimit, dataBodyLimit: bridgeDataBodyLimit,

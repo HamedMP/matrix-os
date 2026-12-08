@@ -5,12 +5,17 @@ import { bindPublicApi } from "./define-route.js";
 import { createFeatureGate, type FeatureGate } from "./feature-gate.js";
 import { PUBLIC_API_PREFIX, createPublicApiRoutes, type PublicApiHandle } from "./routes.js";
 import { createSystemDescriber } from "./system.js";
+import { createOperationHandlerLookup } from "./operation-handlers.js";
+import type { AppOsOperationHandler } from "../app-os/dispatch.js";
+import type { AppOsCallName } from "@matrix-os/contracts/app-os";
 
 export interface PublicApiRegistration {
   gate: FeatureGate;
   /** Pass to `registerAppOs` so apps answer `system.describe` from the same snapshot. */
   describeSystem: ReturnType<typeof createSystemDescriber>;
   handle: PublicApiHandle;
+  /** Pass to `registerAppOs`, so apps reach domain operations through the same handlers. */
+  operationHandler: (operation: AppOsCallName) => AppOsOperationHandler | undefined;
 }
 
 /**
@@ -18,7 +23,7 @@ export interface PublicApiRegistration {
  * `POST /api/v1/<operation>` and the OpenAPI document. Mount after the global
  * auth middleware; token auth (A3) mounts its own path ahead of it.
  */
-export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "describeSystem"> & {
+export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "describeSystem" | "operationHandler"> & {
   env: NodeJS.ProcessEnv;
   version?: string;
   fetch?: typeof fetch;
@@ -31,9 +36,10 @@ export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "desc
     ...(deps.fetch ? { fetch: deps.fetch } : {}),
   });
   const describeSystem = createSystemDescriber({ gate, ...(deps.version ? { version: deps.version } : {}) });
-  const dispatch = createAppOsDispatch({ terminal: deps.terminal, terminalOwnerIds: deps.terminalOwnerIds, describeSystem });
+  const operationHandler = createOperationHandlerLookup({ isEnabled: (flag) => gate.isEnabled(flag) });
+  const dispatch = createAppOsDispatch({ terminal: deps.terminal, terminalOwnerIds: deps.terminalOwnerIds, describeSystem, operationHandler });
   const handle = createPublicApiRoutes({ dispatch, gate, resolveOwner: createAppOsOwnerResolver(deps.env) });
   app.route(PUBLIC_API_PREFIX, handle.routes);
   bindPublicApi(handle);
-  return { gate, describeSystem, handle };
+  return { gate, describeSystem, handle, operationHandler };
 }

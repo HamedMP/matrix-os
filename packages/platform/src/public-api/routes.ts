@@ -1,15 +1,16 @@
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import {
-  APP_OS_OPERATIONS, appOsFailure, type AppOsCallReply, type AppOsErrorCode, type AppOsOperation,
+  APP_OS_OPERATIONS, appOsFailure, type AppOsCallName, type AppOsCallReply, type AppOsErrorCode, type AppOsOperation,
 } from '@matrix-os/contracts/app-os';
-import { isPublicApiOperationName, type PublicApiOperationName } from '@matrix-os/contracts/public-api';
+import { isPublicApiOperationName, type PublicApiOperationName, type StudioV2Flag } from '@matrix-os/contracts/public-api';
 import type { ClerkAuth } from '../clerk-auth.js';
 import type { PlatformDB } from '../db.js';
 import { getActiveUserMachineByHandle, getPlatformUserByHandle } from '../db.js';
 import { buildPlatformVerificationToken, timingSafeTokenEquals } from '../platform-token.js';
 import { resolveAppDomainIdentity, type AppDomainIdentity } from '../session-routing-identity.js';
 import { getOwnerComputer, listOwnerComputersPage } from './computers.js';
+import { platformOperationHandlerFor } from './operation-handlers.js';
 import type { PlatformFeatureGate } from './feature-gate.js';
 import { buildPlatformOpenApi } from './openapi.js';
 
@@ -26,7 +27,7 @@ function failure(c: Context, code: Exclude<AppOsErrorCode, 'approval_required'>)
   return c.json(appOsFailure(code), STATUS[code]);
 }
 
-type PlatformCall = (userId: string, input: unknown) => Promise<AppOsCallReply>;
+type PlatformCall = (userId: string, input: unknown, flags: Readonly<Record<StudioV2Flag, boolean>>) => Promise<AppOsCallReply>;
 
 export interface PlatformPublicApiDeps {
   db: PlatformDB;
@@ -91,8 +92,10 @@ export function createPlatformPublicApiRoutes(deps: PlatformPublicApiDeps): Hono
   const platformBodyLimit = bodyLimit({ maxSize: PLATFORM_PUBLIC_API_BODY_LIMIT, onError: (c) => failure(c, 'too_large') });
 
   const platformCall = async (c: Context, name: PublicApiOperationName): Promise<Response> => {
-    const handler = handlers[name];
-    if (!handler) return failure(c, 'not_found');
+    const domain = platformOperationHandlerFor(name as AppOsCallName);
+    const handler: PlatformCall | undefined = handlers[name]
+      ?? (domain ? (userId, input, flags) => domain({ clerkUserId: userId, flags }, input) : undefined);
+    if (!handler) return failure(c, 'unavailable');
     const identity = await identify(c);
     if (identity === 'error') return failure(c, 'unavailable');
     if (!identity) {
@@ -111,9 +114,11 @@ export function createPlatformPublicApiRoutes(deps: PlatformPublicApiDeps): Hono
       return failure(c, 'invalid_request');
     }
     const operation = APP_OS_OPERATIONS[name] as AppOsOperation;
-    if (operation.kind !== 'call' || !operation.input.safeParse(body).success) return failure(c, 'invalid_request');
+    if (operation.kind !== 'call') return failure(c, 'invalid_request');
+    const input = operation.input.safeParse(body);
+    if (!input.success) return failure(c, 'invalid_request');
     try {
-      const reply = await handler(identity.userId, body);
+      const reply = await handler(identity.userId, input.data, flags);
       if (!reply.ok) {
         c.header('Cache-Control', 'no-store');
         return c.json(reply, STATUS[reply.error.code]);
