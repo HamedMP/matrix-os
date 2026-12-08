@@ -10,11 +10,15 @@ import { GalleryError, GalleryFileError, isFsError, type PinnedDirectory } from 
  */
 export const GALLERY_INSTALL_RECORDS = "app-gallery-installs";
 const MAX_RECORD_BYTES = 512;
-const RecordSchema = z.strictObject({
-  id: z.string().regex(/^[a-z][a-z0-9-]{0,47}$/),
-  state: z.literal("installed"),
-  at: z.iso.datetime(),
-});
+const IdSchema = z.string().regex(/^[a-z][a-z0-9-]{0,47}$/);
+const RecordSchema = z.discriminatedUnion("state", [
+  z.strictObject({ id: IdSchema, state: z.literal("installed"), at: z.iso.datetime() }),
+  /**
+   * A copy is under way, or stopped before its manifest. `dev`/`ino` identify the folder the
+   * gallery created for it; they are missing only between writing this record and that mkdir.
+   */
+  z.strictObject({ id: IdSchema, state: z.literal("copying"), at: z.iso.datetime(), dev: z.number().int().min(0).optional(), ino: z.number().int().min(0).optional() }),
+]);
 export type GalleryInstallRecord = z.infer<typeof RecordSchema>;
 
 function missing(error: unknown): boolean {

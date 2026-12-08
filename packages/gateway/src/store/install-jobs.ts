@@ -245,6 +245,12 @@ export function createStoreInstallJobs(options: {
         if (!await isGalleryInstall(homePath, slug, launchPath)) throw new StoreError("conflict");
         return true;
       };
+      // A copy of this starter that stopped part way is the gallery's to clear (to Trash), before
+      // the folder it left is read as someone else's app. Whatever is still there after this is
+      // judged below as before.
+      await options.gallery.recoverIncomplete?.(slug).catch((error: unknown) => {
+        console.warn("[store] unfinished starter copy not cleared", error instanceof Error ? error.name : "UnknownError");
+      });
       if (await withOwnerFileMutation(homePath, () => alreadyInstalled(true))) return { launchPath, stepsDone: 4 };
       await transition(id, { state: "tables", stepsDone: 1 });
       signal.throwIfAborted();

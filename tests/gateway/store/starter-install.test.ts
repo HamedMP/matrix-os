@@ -2,7 +2,9 @@ import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PrivateStage } from "../../../packages/gateway/src/app-gallery/filesystem.js";
+import { trashList } from "../../../packages/gateway/src/trash.js";
 import { StoreInstallJobSchema, StoreInstallPlanSchema, type StoreInstallJob } from "../../../packages/contracts/src/store/index.js";
 import { createTestPGlite } from "../../helpers/pglite-test-helper.js";
 import { createAppDb, type AppDb } from "../../../packages/gateway/src/app-db.js";
@@ -67,7 +69,11 @@ async function startJob(app: Hono, slug: string): Promise<StoreInstallJob> {
 }
 const installStarter = async (app: Hono, slug: string) => waitForTerminal(app, (await startJob(app, slug)).id);
 const uninstall = (app: Hono, slug: string) => app.request(`/api/store/installed/${slug}`, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "uninstall", data: "keep" }) });
-const policyApps = async () => Object.keys((JSON.parse(await readFile(join(homePath, "system/app-capabilities.json"), "utf8").catch(() => '{"apps":{}}')) as { apps: Record<string, unknown> }).apps);
+/** The apps with a grant entry; none when the policy file was never written. */
+async function policyApps(): Promise<string[]> {
+  if (!(await readdir(homePath)).includes("system")) return [];
+  return Object.keys((JSON.parse(await readFile(join(homePath, "system/app-capabilities.json"), "utf8")) as { apps: Record<string, unknown> }).apps);
+}
 
 describe.skipIf(process.platform !== "linux")("Made by Matrix installs and the owner database (ENG-764 P1-4)", () => {
   let db: AppDb;
@@ -137,5 +143,47 @@ describe.skipIf(process.platform !== "linux")("Made by Matrix installs and the o
     expect(JSON.parse(await readFile(join(homePath, "data/store-reservations/folio.json"), "utf8"))).toBe("matrix:folio");
     fail = false;
     expect(await installStarter(app, "folio")).toMatchObject({ state: "installed", launchPath: "apps/folio" });
+  });
+});
+
+describe.skipIf(process.platform !== "linux")("a Made by Matrix copy that stopped part way (ENG-764 P1-5)", () => {
+  /** The gallery's copy fails after two files reached apps/<slug>, as a full disk or a stop would leave it. */
+  async function installWithStoppedCopy(app: Hono, slug: string): Promise<StoreInstallJob> {
+    const publish = PrivateStage.prototype.publish;
+    let published = 0;
+    const spy = vi.spyOn(PrivateStage.prototype, "publish").mockImplementation(async function(this: PrivateStage, name, destination, leaf) {
+      if (published >= 2) throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" });
+      published += 1;
+      return publish.call(this, name, destination, leaf);
+    });
+    try { return await installStarter(app, slug); }
+    finally { spy.mockRestore(); }
+  }
+
+  it("the Store installs the starter on the next Get, in the same gateway and after a restart", async () => {
+    for (const restart of [false, true]) {
+      const slug = restart ? "notes" : "folio";
+      const first = buildRuntime();
+      expect(await installWithStoppedCopy(first.app, slug)).toMatchObject({ state: "failed", errorCode: "publish_failed", launchPath: null });
+      expect((await readdir(join(homePath, "apps", slug))).length).toBeGreaterThan(0);
+      await expect(readFile(join(homePath, "apps", slug, "matrix.json"))).rejects.toMatchObject({ code: "ENOENT" });
+      // The failed attempt left no grant and no record: the next one starts from nothing.
+      expect(await policyApps()).not.toContain(slug);
+      const app = restart ? buildRuntime().app : first.app;
+      const listing = await (await app.request(`/api/store/listings/matrix:${slug}`)).json();
+      expect(listing).toMatchObject({ installed: false });
+      expect(await installStarter(app, slug)).toMatchObject({ state: "installed", launchPath: `apps/${slug}`, errorCode: null });
+      expect(JSON.parse(await readFile(join(homePath, "apps", slug, "matrix.json"), "utf8")).slug).toBe(slug);
+      expect((await trashList(homePath)).entries.map(entry => entry.originalPath)).toContain(`apps/${slug}`);
+    }
+  });
+
+  it("an owner folder under the starter's name is still a conflict, and is left as it is", async () => {
+    await mkdir(join(homePath, "apps/folio"), { recursive: true });
+    await writeFile(join(homePath, "apps/folio/draft.txt"), "mine");
+    const app = buildRuntime().app;
+    expect(await installStarter(app, "folio")).toMatchObject({ state: "failed", errorCode: "conflict" });
+    expect(await readFile(join(homePath, "apps/folio/draft.txt"), "utf8")).toBe("mine");
+    expect((await trashList(homePath)).entries).toEqual([]);
   });
 });
