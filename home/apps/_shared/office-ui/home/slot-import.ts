@@ -23,7 +23,8 @@ export function importSlotOnce(bridge: SlotImportBridge, list: () => Promise<Rea
   const { officeHome } = bridge;
   if (!officeHome) return Promise.resolve(null);
   const current = running.get(officeHome);
-  if (current) return current.then(() => null);
+  // A second caller (or React StrictMode's second effect) gets the same result.
+  if (current) return current;
   const run = importSlot(bridge, list).finally(() => running.delete(officeHome));
   running.set(officeHome, run);
   return run;

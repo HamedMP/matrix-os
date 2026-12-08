@@ -4,7 +4,7 @@
  * Recent grid and the template strip. Data comes from `useOfficeHome`; this
  * component only renders and routes clicks.
  */
-import { Clock, FolderOpen, Grid2x2, House, LayoutTemplate, Paperclip, Pin, PinOff, Play, Plus, RotateCw, Sparkles, Trash2, X } from "lucide-react";
+import { Clock, FolderOpen, Grid2x2, House, LayoutTemplate, Paperclip, Pin, PinOff, Play, Plus, RotateCw, Sparkles, Trash2, X, Laptop, HardDrive } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { OfficeHomeItem } from "../../matrix-os";
 import { AppFrame } from "../AppFrame";
@@ -54,12 +54,16 @@ export interface OfficeHomeProps {
   /** Continue card: open at the anchor; `assistant` opens the Assistant panel too. Without it Resume opens the file. */
   onResume?: (item: OfficeHomeItem, assistant: boolean) => void;
   onOpenPicker: () => void;
+  /** Extra ways to start, shown beside "Start from a template" (e.g. Docs' New from Markdown). */
+  startActions?: ReadonlyArray<{ label: string; onClick: () => void }>;
+  /** Source chips (H.1/H.2): open a file from this computer, and connect Drive. Each chip shows only with its handler. */
+  sources?: { onThisComputer?: () => void; onConnectDrive?: () => void };
   onNew: () => void;
   onTemplate: (id: string) => void;
   now?: () => Date;
 }
 
-export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, templates, empty, askRabbit, notice, busy, onOpen, onResume, onOpenPicker, onNew, onTemplate, now = () => new Date() }: OfficeHomeProps) {
+export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, templates, empty, askRabbit, sources, startActions = [], notice, busy, onOpen, onResume, onOpenPicker, onNew, onTemplate, now = () => new Date() }: OfficeHomeProps) {
   const [section, setSection] = useState<HomeSection>("home");
   const at = now();
   const showSkeleton = useDelayed(home.status === "loading");
@@ -115,7 +119,7 @@ export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, tem
       <button type="button" className="oui-home__card-remove" aria-label={`Remove ${item.name} from Recent`} onClick={() => home.remove(item)}>
         <X size={14} />
       </button>
-      <button type="button" className="oui-home__card-pin" aria-pressed={item.pinnedAt !== null}
+      <button type="button" className="oui-home__card-pin" aria-pressed={item.pinnedAt !== null} disabled={home.pinPending.includes(item.id)}
         aria-label={item.pinnedAt !== null ? `Unpin ${item.name}` : `Pin ${item.name}`} onClick={() => home.togglePin(item)}>
         {item.pinnedAt !== null ? <PinOff size={14} /> : <Pin size={14} />}
       </button>
@@ -127,6 +131,16 @@ export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, tem
     <section className="oui-home__section" aria-labelledby="oui-home-recent">
       <div className="oui-home__section-head">
         <h2 id="oui-home-recent" className="oui-home__heading">Recent</h2>
+        <div className="oui-home__sources" role="group" aria-label="Sources">
+          <span className="oui-home__muted">Sources</span>
+          {sources?.onThisComputer && (
+            <button type="button" className="oui-home__source" onClick={sources.onThisComputer}><Laptop size={13} aria-hidden="true" /> This computer</button>
+          )}
+          <span className="oui-home__source is-active" aria-current="true"><House size={13} aria-hidden="true" /> Matrix home</span>
+          {sources?.onConnectDrive && (
+            <button type="button" className="oui-home__source" onClick={sources.onConnectDrive}><HardDrive size={13} aria-hidden="true" /> Connect Drive</button>
+          )}
+        </div>
       </div>
       {home.status === "loading" ? (
         showSkeleton ? <ul className="oui-home__grid" aria-busy="true">{Array.from({ length: 5 }, (_, i) => <li key={i} className="oui-home__card oui-home__card--skeleton" />)}</ul> : <div className="oui-home__grid-placeholder" />
@@ -135,7 +149,10 @@ export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, tem
       ) : home.items.length === 0 ? (
         <p className="oui-home__muted">{capitalize(noun)} you open or create appear here.</p>
       ) : (
-        <ul className="oui-home__grid">{home.items.map(card)}</ul>
+        <>
+          <ul className="oui-home__grid">{home.items.map(card)}</ul>
+          {home.hasMore.recent && <button type="button" className="oui-button oui-button--ghost oui-home__more" onClick={() => home.loadMore("recent")}>Show more</button>}
+        </>
       )}
     </section>
   );
@@ -158,6 +175,7 @@ export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, tem
           ))}
         </ul>
       )}
+      {home.hasMore.pinned && <button type="button" className="oui-button oui-button--ghost oui-home__more" onClick={() => home.loadMore("pinned")}>Show more pinned</button>}
     </section>
   );
 
@@ -182,7 +200,14 @@ export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, tem
 
   const templateStrip = (
     <section className="oui-home__section" aria-labelledby="oui-home-templates">
-      <div className="oui-home__section-head"><h2 id="oui-home-templates" className="oui-home__heading">Start from a template</h2></div>
+      <div className="oui-home__section-head">
+        <h2 id="oui-home-templates" className="oui-home__heading">Start from a template</h2>
+        {startActions.length > 0 && (
+          <div className="oui-home__actions">
+            {startActions.map((action) => <button key={action.label} type="button" className="oui-button oui-button--ghost" onClick={action.onClick} disabled={busy}>{action.label}</button>)}
+          </div>
+        )}
+      </div>
       <ul className="oui-home__templates">
         {(section === "templates" ? templates : templates.slice(0, 6)).map((template) => (
           <li key={template.id}>

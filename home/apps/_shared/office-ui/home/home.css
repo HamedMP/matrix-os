@@ -141,3 +141,14 @@
 }
 .oui-rabbit-box__chip:hover:not(:disabled) { background: var(--oui-hover); }
 .oui-rabbit-box__chip:focus-visible { outline: none; box-shadow: var(--oui-focus); }
+
+/* Source chips (H.1/H.2): Matrix home is the listed source; the others are actions. */
+.oui-home__sources { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.oui-home__source {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 0 10px; border: 1px solid var(--oui-line); border-radius: 999px;
+  background: var(--app-card); color: var(--app-fg); font: inherit; font-size: 12px; cursor: pointer;
+}
+.oui-home__source.is-active { background: var(--oui-active); cursor: default; }
+.oui-home__source:hover:not(.is-active) { background: var(--oui-hover); }
+.oui-home__source:focus-visible { outline: none; box-shadow: var(--oui-focus); }
+.oui-home__more { align-self: flex-start; }
