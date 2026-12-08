@@ -42,7 +42,7 @@ export function InboxTab({ data, decisions, now, onOpenSession }: { data: WebMob
   // After a decision the refresh may drop the row; keep it while Undo is possible.
   const open = openItem ? [...inbox.needsYou, ...inbox.earlier].find((item) => `${item.computerId}/${item.id}` === openItem) ?? decisions.decidedItem(openItem) : undefined;
 
-  if (openItem) return <InboxItemView item={open} view={open ? decisions.viewOf(open) : undefined} now={now} onBack={() => openInboxItem(null)} decisions={decisions} onOpenSession={onOpenSession} />;
+  if (openItem) return <InboxItemView item={open} view={open ? decisions.viewOf(open) : undefined} offline={open ? data.unreachable.includes(open.computerId) : false} now={now} onBack={() => openInboxItem(null)} decisions={decisions} onOpenSession={onOpenSession} />;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
@@ -78,9 +78,10 @@ export function InboxTab({ data, decisions, now, onOpenSession }: { data: WebMob
   );
 }
 
-function InboxItemView({ item, view, now, onBack, decisions, onOpenSession }: {
+function InboxItemView({ item, view, offline, now, onBack, decisions, onOpenSession }: {
   item: MergedInboxItem | undefined;
   view: DecisionView | undefined;
+  offline: boolean;
   now: number;
   onBack: () => void;
   decisions: ReturnType<typeof useWebDecide>;
@@ -101,7 +102,7 @@ function InboxItemView({ item, view, now, onBack, decisions, onOpenSession }: {
           <h1 className="text-lg font-semibold">{item.title}</h1>
           <p className="text-xs text-muted-foreground">{[item.actor.name, item.actor.harness, item.computerLabel].filter(Boolean).join(" · ")}</p>
           {item.approval && view?.phase !== "applied" && view?.phase !== "elsewhere" ? (
-            <WebApprovalCard item={item} busy={view?.phase === "sending"} now={now} onDecide={(option) => void decisions.decide(item, option)} />
+            <WebApprovalCard item={item} busy={view?.phase === "sending"} offline={offline} now={now} onDecide={(option) => void decisions.decide(item, option)} />
           ) : item.preview ? <p>{item.preview}</p> : null}
           {/* Questions, stalls and approvals that need the pane are answered in the session. */}
           {item.sessionRef ? (
@@ -125,20 +126,23 @@ function DecisionNotice({ view, onUndo }: { view: DecisionView | undefined; onUn
   );
 }
 
-function WebApprovalCard({ item, busy, now, onDecide }: { item: MergedInboxItem; busy: boolean; now: number; onDecide: (option: ApprovalOption) => void }) {
+function WebApprovalCard({ item, busy, offline, now, onDecide }: { item: MergedInboxItem; busy: boolean; offline: boolean; now: number; onDecide: (option: ApprovalOption) => void }) {
   const approval = item.approval;
   if (!approval) return null;
   const live = approval.expiresAt > now;
+  // An answer to a computer that is not reachable could not apply (MB-I4): wait for it.
+  const disabled = busy || offline;
   return (
     <div data-testid="web-approval-card" className="flex flex-col gap-2 rounded-[14px] bg-secondary p-4">
       <p>{approval.actionSummary}</p>
       <p className="text-xs text-muted-foreground">
         {live ? `Bound to this exact prompt · gen ${approval.sessionGeneration} · ${approval.actionDigest.slice(0, 8)} · expires in ${remaining(approval.expiresAt, now)}` : "The agent stopped waiting. Answer in the pane."}
       </p>
+      {live && offline ? <p role="status" className="text-sm">Reconnect to approve</p> : null}
       {live ? (
         <div className="flex gap-2">
-          {approval.options.includes("deny") ? <Button variant="outline" className="min-h-11 flex-1" disabled={busy} onClick={() => onDecide("deny")}>Deny</Button> : null}
-          {approval.options.includes("allow_once") ? <Button className="min-h-11 flex-1" disabled={busy} onClick={() => onDecide("allow_once")}>Approve</Button> : null}
+          {approval.options.includes("deny") ? <Button variant="outline" className="min-h-11 flex-1" disabled={disabled} onClick={() => onDecide("deny")}>Deny</Button> : null}
+          {approval.options.includes("allow_once") ? <Button className="min-h-11 flex-1" disabled={disabled} onClick={() => onDecide("allow_once")}>Approve</Button> : null}
         </div>
       ) : null}
     </div>
