@@ -22,6 +22,8 @@ import { createTeamInviteRoutes } from "./invite-routes.js";
 import { TeamInvites, type TeamInviteUpstream } from "./invites.js";
 import { createTeamJoinRoutes } from "./join-routes.js";
 import { TeamJoin, type JoinUpstream } from "./join.js";
+import { createTeamMembershipHook } from "./membership-hook.js";
+import type { MembershipProjectionHook } from "../organizations/commands.js";
 import { createTeamRosterRoutes } from "./roster-routes.js";
 import { runtimeSelectionSourceKey } from "../request-admission.js";
 import type { TeamMemberProfile } from "./roster-read.js";
@@ -38,6 +40,7 @@ export interface TeamOrgComposition {
   groups: TeamGroups | null;
   join: TeamJoin | null;
   cleanups: ClerkCleanups | null;
+  membershipHook: MembershipProjectionHook | null;
   shutdown(): Promise<void>;
 }
 
@@ -56,7 +59,8 @@ export async function createTeamOrg(options: {
   env: NodeJS.ProcessEnv;
   flags?: ServerFeatureFlags;
   db?: Kysely<TeamOrgDatabase>;
-  organizations?: Pick<PlatformOrganizations, "repository" | "projection">;
+  /** With `setMembershipHook` (the real composition), Clerk's membership webhook settles email invites. */
+  organizations?: Pick<PlatformOrganizations, "repository" | "projection"> & Partial<Pick<PlatformOrganizations, "setMembershipHook">>;
   resolveActor: ActorResolver;
   resolveMemberProfiles?(actorIds: readonly string[]): Promise<Map<string, TeamMemberProfile>>;
   inviteUpstream?: TeamInviteUpstream;
@@ -83,6 +87,7 @@ export async function createTeamOrg(options: {
   let invites: TeamInvites | null = null;
   let join: TeamJoin | null = null;
   let cleanups: ClerkCleanups | null = null;
+  let membershipHook: MembershipProjectionHook | null = null;
   if (options.db) {
     await bootstrapTeamOrgDatabase(options.db);
     const now = options.now ?? (() => new Date());
@@ -101,6 +106,8 @@ export async function createTeamOrg(options: {
         } : {}),
       },
     });
+    membershipHook = createTeamMembershipHook({ db: options.db, cleanups, now, ...(joinUpstream ? { upstream: joinUpstream } : {}) });
+    organizations?.setMembershipHook?.(membershipHook);
     invites = new TeamInvites({ db: options.db, groups, cleanups, appOrigin: resolveAppOrigin(options.env), now, ...(upstream ? { upstream } : {}) });
     const resolveProfiles = options.resolveMemberProfiles;
     join = new TeamJoin({
@@ -154,6 +161,7 @@ export async function createTeamOrg(options: {
     groups,
     join,
     cleanups,
+    membershipHook,
     async shutdown() {
       if (sweepTimer) clearInterval(sweepTimer);
       sweepTimer = undefined;

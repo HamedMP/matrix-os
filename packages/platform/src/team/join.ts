@@ -47,12 +47,15 @@ const NEW_INVITE_REQUEST_TTL_MS = 7 * 24 * HOUR_MS;
 const PLATFORM_SUBJECT = "platform:team-join";
 
 export interface JoinUpstream {
-  /** `created` is false when the membership already existed; only a created one may be undone. */
-  createMembership(organizationId: string, actorId: string, role: "org:admin" | "org:member"): Promise<{ created: boolean }>;
+  /**
+   * `created` is false when the membership already existed; only a created one may be undone.
+   * `membershipId` is Clerk's id of that one membership; the join and any removal are tied to it.
+   */
+  createMembership(organizationId: string, actorId: string, role: "org:admin" | "org:member"): Promise<{ created: boolean; membershipId: string }>;
   /** Undoes a created membership (run from the cleanup queue); an already missing one is success. */
   removeMembership(organizationId: string, actorId: string): Promise<void>;
-  /** The membership and when Clerk created it, or null (run from the cleanup queue, before a conditional removal). */
-  getMembership(organizationId: string, actorId: string): Promise<{ createdAt: Date | null } | null>;
+  /** The person's current membership, its Clerk id and when Clerk created it, or null. */
+  getMembership(organizationId: string, actorId: string): Promise<{ membershipId: string; createdAt: Date | null } | null>;
   listVerifiedEmails(actorId: string): Promise<string[]>;
 }
 
@@ -150,26 +153,31 @@ export class TeamJoin {
     if (!invite || invite.organization_lifecycle !== "active") return { status: "invalid" };
     await this.requireLinks(invite, actorId);
     const organizationName = invite.organization_name;
-    const member = await this.deps.db.selectFrom("organization_memberships").select("actor_id")
+    const member = await this.deps.db.selectFrom("organization_memberships").select("membership_id")
       .where("organization_id", "=", invite.organization_id).where("actor_id", "=", actorId).where("state", "=", "active")
       .executeTakeFirst();
     const existing = await this.redemption(invite.invite_id, actorId);
     if (member) {
-      // Already a member (Clerk agrees): finish a join that was only waiting on Clerk. A join waiting for
-      // an admin stays waiting, so its teams are never applied without approval.
-      if (existing?.state === "awaiting_upstream") await this.finishJoin(invite, actorId, false);
+      // Already a member (Clerk agrees): finish a join that was only waiting on Clerk, and say so if it
+      // does not stand. A join waiting for an admin stays waiting, so its teams are never applied without approval.
+      if (existing?.state === "awaiting_upstream") {
+        const outcome = await this.finishJoin(invite, actorId, { created: false, membershipId: member.membership_id });
+        if (outcome !== "joined") return outcome === "wait" ? { status: "pending", organizationName } : { status: "invalid" };
+      }
       // Clerk's own invitation flow made the membership before Matrix saw the join (webhook first):
       // record it against the invite once, so the invite ends Joined and its teams are applied.
-      else if (!existing && invite.kind !== "link" && this.live(invite)) await this.settleMember(invite, actorId, organizationName);
+      else if (!existing && invite.kind !== "link" && this.live(invite)) await this.settleMember(invite, actorId, member.membership_id);
       return { status: "joined", organizationId: invite.organization_id, organizationName };
     }
+    // A finished join is "joined" only while Clerk still has the membership it stands on.
+    if (existing?.state === "joined") return this.stillJoined(invite, actorId, existing.membership_id, organizationName);
     if (existing && existing.state !== "failed") return this.resumeExisting(invite, actorId, existing.state, organizationName);
     // A failed join may be tried again by the same person, but only on an invite that is still live.
     const retry = existing?.state === "failed";
     if (!this.live(invite)) return { status: retry ? "failed" : "invalid" };
     if (invite.kind !== "link" && !(await this.holdsInviteEmail(invite, actorId))) return { status: "email_mismatch" };
     // An approval an admin already gave (`decided_by`) is not asked for again on a retry.
-    const initial: TeamRedemptionState = invite.kind === "link" && invite.require_approval && !existing?.decided_by ? "awaiting_approval" : "awaiting_upstream";
+    const initial = invite.kind === "link" && invite.require_approval && !existing?.decided_by ? "awaiting_approval" as const : "awaiting_upstream" as const;
     const refused = await this.reserve(invite, actorId, initial, retry, organizationName);
     if (refused) return refused;
     const current = await this.redemption(invite.invite_id, actorId);
@@ -182,28 +190,42 @@ export class TeamJoin {
     return Boolean(invite.email_lower) && emails.includes(invite.email_lower!);
   }
 
+  /** A replayed accept of a finished join: Clerk is asked whether that very membership is still there. */
+  private async stillJoined(invite: InviteRow, actorId: string, membershipId: string | null, organizationName: string): Promise<AcceptInviteResult> {
+    if (!this.deps.upstream) return { status: "pending", organizationName };
+    try {
+      const current = await this.deps.upstream.getMembership(invite.organization_id, actorId);
+      if (current && (!membershipId || current.membershipId === membershipId)) return { status: "joined", organizationId: invite.organization_id, organizationName };
+      return { status: "invalid" };
+    } catch (error: unknown) {
+      console.warn("[team] membership lookup for a replayed accept failed", error instanceof Error ? error.name : "UnknownError");
+      return { status: "pending", organizationName };
+    }
+  }
+
   /**
-   * A member whose verified email is the invite's (Clerk's own flow joined them before Matrix saw
-   * it): records the join against the invite, once. A failed email lookup only delays it; the
-   * sweeper tries again.
+   * A member whose verified email is the invite's (Clerk's own flow joined them and the webhook did
+   * not settle it): records the join against the invite, once. A failed email lookup only delays
+   * it; the sweeper tries again.
    */
-  private async settleMember(invite: InviteRow, actorId: string, organizationName: string): Promise<boolean> {
+  private async settleMember(invite: InviteRow, actorId: string, membershipId: string): Promise<boolean> {
     try {
       if (!this.deps.upstream || !(await this.holdsInviteEmail(invite, actorId))) return false;
     } catch (error: unknown) {
       console.warn("[team] email lookup for a joined member failed", error instanceof Error ? error.name : "UnknownError");
       return false;
     }
-    return (await this.reserve(invite, actorId, "joined", false, organizationName)) === null;
+    return this.deps.db.transaction().execute((trx) => recordEmailInviteJoin(trx, {
+      organizationId: invite.organization_id, actorId, membershipId, emails: [invite.email_lower!], now: this.now(),
+    }));
   }
 
   /**
    * One transaction under the org seat lock: the invite seat, then the redemption row (new, or a
-   * failed one taken up again with a fresh attempt budget), and for a person who is already a
-   * member (`state` "joined") the invite's teams. Returns the answer to give when the reservation
-   * was refused, otherwise null. `retry` only chooses that answer for an invite with no seat left.
+   * failed one taken up again with a fresh attempt budget). Returns the answer to give when the
+   * reservation was refused, otherwise null. `retry` only chooses that answer for an invite with no seat left.
    */
-  private async reserve(invite: InviteRow, actorId: string, state: TeamRedemptionState, retry: boolean, organizationName: string): Promise<AcceptInviteResult | null> {
+  private async reserve(invite: InviteRow, actorId: string, state: "awaiting_approval" | "awaiting_upstream", retry: boolean, organizationName: string): Promise<AcceptInviteResult | null> {
     const now = this.now();
     try {
       await this.deps.db.transaction().execute(async (trx) => {
@@ -211,7 +233,7 @@ export class TeamJoin {
         // A removal still owed to Clerk would delete the membership this join relies on.
         if (await membershipRemovalPending(trx, invite.organization_id, actorId)) throw new RollbackSignal({ status: "pending", organizationName });
         // An email invite already holds its place (pending invites count); a link takes a new one.
-        if (state !== "joined" && invite.kind === "link" && (await orgSeatsTaken(trx, invite.organization_id, now)) >= TEAM_MAX_MEMBERS) {
+        if (invite.kind === "link" && (await orgSeatsTaken(trx, invite.organization_id)) >= TEAM_MAX_MEMBERS) {
           throw new RollbackSignal({ status: "invalid" });
         }
         const seat = await trx.updateTable("organization_invites")
@@ -231,10 +253,7 @@ export class TeamJoin {
             .doUpdateSet({ state, attempts: 0, first_claimed_at: null, member_at_first_claim: null, updated_at: now, revision: sql`organization_invite_redemptions.revision + 1` })
             .where("organization_invite_redemptions.state", "=", "failed"))
           .returning("actor_id").executeTakeFirst();
-        if (taken) {
-          if (state === "joined") await applyInviteTeams(trx, invite, actorId, now);
-          return;
-        }
+        if (taken) return;
         // Nothing reserved. A concurrent accept by the same person may already hold their seat:
         // then the seat taken here is rolled back and the caller resumes that join.
         const mine = await trx.selectFrom("organization_invite_redemptions").select("state")
@@ -285,14 +304,14 @@ export class TeamJoin {
       .returning("attempts")
       .executeTakeFirst();
     if (!claimed) return { status: "pending", organizationName };
-    let created: boolean;
+    let answer: { created: boolean; membershipId: string };
     try {
-      ({ created } = await this.deps.upstream.createMembership(invite.organization_id, actorId, invite.role));
+      answer = await this.deps.upstream.createMembership(invite.organization_id, actorId, invite.role);
     } catch (error: unknown) {
       console.warn("[team] Clerk membership failed", error instanceof Error ? error.name : "UnknownError");
       return { status: "pending", organizationName };
     }
-    const outcome = await this.finishJoin(invite, actorId, created);
+    const outcome = await this.finishJoin(invite, actorId, answer);
     if (outcome === "wait") return { status: "pending", organizationName };
     if (outcome === "ended") return { status: "invalid" };
     await this.deps.reconcileOrganization?.(invite.organization_id).catch((error: unknown) => {
@@ -305,12 +324,12 @@ export class TeamJoin {
    * Runs after Clerk has the membership (`created`: this join's own call made it). One transaction,
    * under the org lock and the invite row lock that revoke also takes, decides whether the join
    * stands. It stands only while the redemption still waits on Clerk and the invite is not revoked:
-   * then it is joined and the invite's teams are applied. Otherwise nothing is applied, the seat
-   * goes back, and a membership this join created is queued for removal, unless another join of
-   * the same person in this organization still relies on it. "wait": a removal of this person's
-   * membership is still owed to Clerk, so the join stays waiting and is retried after it.
+   * then it is joined on that one membership (its Clerk id is stored) and the invite's teams are
+   * applied. Otherwise nothing is applied, the seat goes back, and a membership this join created
+   * is queued for removal by its id. "wait": a removal of this person's membership is still owed
+   * to Clerk, so the join stays waiting and is retried after it.
    */
-  private async finishJoin(invite: InviteRow, actorId: string, created: boolean): Promise<"joined" | "ended" | "wait"> {
+  private async finishJoin(invite: InviteRow, actorId: string, answer: { created: boolean; membershipId: string }): Promise<"joined" | "ended" | "wait"> {
     const now = this.now();
     const outcome = await this.deps.db.transaction().execute(async (trx) => {
       await lockOrganizationSeats(trx, invite.organization_id);
@@ -321,7 +340,7 @@ export class TeamJoin {
       const waiting = row?.state === "awaiting_upstream";
       if (waiting && current && current.state !== "revoked") {
         if (await membershipRemovalPending(trx, invite.organization_id, actorId)) return "wait" as const;
-        await trx.updateTable("organization_invite_redemptions").set({ state: "joined", updated_at: now, revision: sql`revision + 1` })
+        await trx.updateTable("organization_invite_redemptions").set({ state: "joined", membership_id: answer.membershipId, updated_at: now, revision: sql`revision + 1` })
           .where("invite_id", "=", invite.invite_id).where("actor_id", "=", actorId).execute();
         await applyInviteTeams(trx, invite, actorId, now);
         // The person joined through Matrix; Clerk's own emailed invitation must not stay usable.
@@ -338,7 +357,7 @@ export class TeamJoin {
       }
       // This call made the membership: remove it. It was told "already a member": an earlier attempt
       // of this join whose answer was lost may have made it, so that is checked against the first claim.
-      if (created) await queueMembershipRemoval(trx, invite, actorId, { certain: true }, now);
+      if (answer.created) await queueMembershipRemoval(trx, invite, actorId, { certain: true, membershipId: answer.membershipId }, now);
       else if (row && waiting) await queueMembershipRemoval(trx, invite, actorId, { certain: false, firstClaimedAt: row.first_claimed_at, memberAtFirstClaim: row.member_at_first_claim }, now);
       return "ended" as const;
     });
@@ -347,7 +366,7 @@ export class TeamJoin {
   }
 
   private async redemption(inviteId: string, actorId: string) {
-    return this.deps.db.selectFrom("organization_invite_redemptions").select(["state", "attempts", "decided_by"])
+    return this.deps.db.selectFrom("organization_invite_redemptions").select(["state", "attempts", "decided_by", "membership_id"])
       .where("invite_id", "=", inviteId).where("actor_id", "=", actorId).executeTakeFirst();
   }
 
@@ -357,15 +376,14 @@ export class TeamJoin {
   }
 
   /**
-   * Webhook-first email invites nobody opened the join page for (spec 2789 R-17): an active member
-   * whose projected email equals a pending email invite's. Records the join, uses the invite up and
-   * applies its teams, once. Runs in the sweeper.
+   * Fallback for a membership webhook that never arrived (the webhook itself settles the invite,
+   * `membership-hook.ts`): an active member whose projected email equals a pending email invite's.
+   * Records the join, uses the invite up and applies its teams, once. Runs in the sweeper.
    */
   async settleProjectedEmailInvites(limit = 50): Promise<number> {
     const rows = await this.deps.db.selectFrom("organization_invites as i")
       .innerJoin("organization_memberships as m", (join) => join.onRef("m.organization_id", "=", "i.organization_id").on("m.state", "=", "active"))
-      .innerJoin("organizations as o", "o.organization_id", "i.organization_id")
-      .selectAll("i").select(["m.actor_id", "o.name as organization_name"])
+      .selectAll("i").select(["m.actor_id", "m.membership_id"])
       .where("i.state", "=", "pending").where("i.kind", "<>", "link").where("i.expires_at", ">", this.now())
       .where(sql<boolean>`lower(m.email) = i.email_lower`)
       .limit(limit).execute();
@@ -373,7 +391,7 @@ export class TeamJoin {
     for (const row of rows) {
       try {
         // The projected email only finds candidates; Clerk confirms it is a verified address.
-        if (await this.settleMember(row, row.actor_id, row.organization_name)) settled += 1;
+        if (await this.settleMember(row, row.actor_id, row.membership_id)) settled += 1;
       } catch (error: unknown) {
         console.warn("[team] settling a projected email invite failed", error instanceof Error ? error.name : "UnknownError");
       }
@@ -416,52 +434,58 @@ export class TeamJoin {
     return this.completeUpstream(invite, input.actorId, invite.organization_name);
   }
 
-  /** Sweeper: retries Clerk for stuck redemptions; after 5 attempts fails them and returns the seat. */
+  /**
+   * Sweeper, in two passes so neither holds the other back. (1) Joins that must end (out of
+   * attempts, or their invite was revoked) and whose last claim's lease is over are failed and
+   * their seats returned. (2) Joins that may be retried now are retried, oldest first; while invite
+   * links are off, link joins are left out of that query, so they cannot fill the batch.
+   */
   async retryAwaitingUpstream(limit = 50): Promise<{ retried: number; failed: number }> {
-    const stuck = await this.deps.db.selectFrom("organization_invite_redemptions as r")
+    const leaseStart = new Date(this.now().getTime() - CLAIM_LEASE_MS);
+    const waiting = () => this.deps.db.selectFrom("organization_invite_redemptions as r")
       .innerJoin("organization_invites as i", "i.invite_id", "r.invite_id")
       .innerJoin("organizations as o", "o.organization_id", "i.organization_id")
-      .selectAll("i").select(["r.actor_id", "r.attempts", "o.name as organization_name"])
-      .where("r.state", "=", "awaiting_upstream")
-      .orderBy("r.updated_at")
-      .limit(limit)
-      .execute();
-    let retried = 0;
-    let failed = 0;
-    // While invite links are off, a link join is not retried; it waits, and still ends if it must.
-    const linksOn = stuck.some((row) => row.kind === "link") ? await this.linksOn(PLATFORM_SUBJECT) : true;
-    for (const row of stuck) {
-      // One bad row is logged and skipped; it never stops the rest of the sweep.
-      try {
-        if (Number(row.attempts) >= UPSTREAM_MAX_ATTEMPTS || row.state === "revoked") {
-          const leaseStart = new Date(this.now().getTime() - CLAIM_LEASE_MS);
-          const marked = await withSeatReturn(this.deps.db, async (trx, reopen) => {
-            await lockInviteRow(trx, row.invite_id);
-            const updated = await trx.updateTable("organization_invite_redemptions")
-              .set({ state: "failed", updated_at: this.now(), revision: sql`revision + 1` })
-              .where("invite_id", "=", row.invite_id).where("actor_id", "=", row.actor_id).where("state", "=", "awaiting_upstream")
-              .where("updated_at", "<=", leaseStart)
-              .returning(["first_claimed_at", "member_at_first_claim"]).executeTakeFirst();
-            if (!updated) return false;
-            await returnSeat(trx, row.invite_id, reopen);
-            // The join ends without knowing what its claimed Clerk calls did (a lost answer, or a stop
-            // before the completion transaction): a membership made since its first claim is its own.
-            await queueMembershipRemoval(trx, row, row.actor_id, { certain: false, firstClaimedAt: updated.first_claimed_at, memberAtFirstClaim: updated.member_at_first_claim }, this.now());
-            return true;
-          });
-          if (marked) {
-            failed += 1;
-            await this.deps.cleanups?.run({ organizationId: row.organization_id });
-          }
-          continue;
+      .selectAll("i").select(["r.actor_id", "o.name as organization_name"])
+      .where("r.state", "=", "awaiting_upstream").orderBy("r.updated_at").limit(limit);
+    // One bad row is logged and skipped; it never stops the rest of the sweep.
+    const each = async <Row>(rows: Row[], step: (row: Row) => Promise<boolean>) => {
+      let count = 0;
+      for (const row of rows) {
+        try {
+          if (await step(row)) count += 1;
+        } catch (error: unknown) {
+          console.warn("[team] stuck join sweep failed for one row", error instanceof Error ? error.name : "UnknownError");
         }
-        if (row.kind === "link" && !linksOn) continue;
-        await this.completeUpstream(row, row.actor_id, row.organization_name);
-        retried += 1;
-      } catch (error: unknown) {
-        console.warn("[team] stuck join sweep failed for one row", error instanceof Error ? error.name : "UnknownError");
       }
-    }
+      return count;
+    };
+    const ending = await waiting().where("r.updated_at", "<=", leaseStart)
+      .where((eb) => eb.or([eb("r.attempts", ">=", UPSTREAM_MAX_ATTEMPTS), eb("i.state", "=", "revoked")])).execute();
+    const failed = await each(ending, async (row) => {
+      const marked = await withSeatReturn(this.deps.db, async (trx, reopen) => {
+        await lockInviteRow(trx, row.invite_id);
+        const updated = await trx.updateTable("organization_invite_redemptions")
+          .set({ state: "failed", updated_at: this.now(), revision: sql`revision + 1` })
+          .where("invite_id", "=", row.invite_id).where("actor_id", "=", row.actor_id).where("state", "=", "awaiting_upstream")
+          .where("updated_at", "<=", leaseStart)
+          .returning(["first_claimed_at", "member_at_first_claim"]).executeTakeFirst();
+        if (!updated) return false;
+        await returnSeat(trx, row.invite_id, reopen);
+        // The join ends without knowing what its claimed Clerk calls did (a lost answer, or a stop
+        // before the completion transaction): a membership made since its first claim is its own.
+        await queueMembershipRemoval(trx, row, row.actor_id, { certain: false, firstClaimedAt: updated.first_claimed_at, memberAtFirstClaim: updated.member_at_first_claim }, this.now());
+        return true;
+      });
+      if (marked) await this.deps.cleanups?.run({ organizationId: row.organization_id });
+      return marked;
+    });
+    let due = waiting().where("r.attempts", "<", UPSTREAM_MAX_ATTEMPTS).where("i.state", "<>", "revoked")
+      .where((eb) => eb.or([eb("r.attempts", "=", 0), eb("r.updated_at", "<=", leaseStart)]));
+    if (!(await this.linksOn(PLATFORM_SUBJECT))) due = due.where("i.kind", "<>", "link");
+    const retried = await each(await due.execute(), async (row) => {
+      await this.completeUpstream(row, row.actor_id, row.organization_name);
+      return true;
+    });
     return { retried, failed };
   }
 
@@ -509,38 +533,73 @@ export class TeamJoin {
 /**
  * A join that does not stand must not leave its Clerk membership behind. Queued in the caller's
  * transaction; Clerk is called after the commit (`clerk-cleanups.ts`).
- * - `certain`: the join's own Clerk call reported that it created the membership. It is removed.
+ * - `certain`: the join's own Clerk call reported that it created the membership. That one
+ *   membership (by its Clerk id) is removed.
  * - otherwise the join claimed attempts whose outcome it never learned. The membership is removed
  *   only if the projection showed no active membership at the first claim AND Clerk dates the
  *   membership at or after that claim (checked at Clerk by the cleanup). A join that never claimed,
  *   or a person who was already a member, queues nothing.
- * Nothing is queued while another join of the same person in this organization relies on it.
+ * Nothing is queued while another join of the same person here has a Clerk call under way. A
+ * finished join protects only the membership it stands on: the cleanup checks that by id, so an
+ * old `joined` record of a former member protects nothing.
  */
 async function queueMembershipRemoval(
   trx: Kysely<TeamOrgDatabase>,
   invite: Pick<InviteRow, "invite_id" | "organization_id">,
   actorId: string,
-  evidence: { certain: true } | { certain: false; firstClaimedAt: Date | null; memberAtFirstClaim: boolean | null },
+  evidence: { certain: true; membershipId: string } | { certain: false; firstClaimedAt: Date | null; memberAtFirstClaim: boolean | null },
   now: Date,
 ) {
   if (!evidence.certain && (!evidence.firstClaimedAt || evidence.memberAtFirstClaim !== false)) return;
-  const reliedOn = await trx.selectFrom("organization_invite_redemptions as r")
+  const underWay = await trx.selectFrom("organization_invite_redemptions as r")
     .innerJoin("organization_invites as i", "i.invite_id", "r.invite_id").select("r.invite_id")
     .where("i.organization_id", "=", invite.organization_id).where("r.actor_id", "=", actorId)
-    .where("r.invite_id", "<>", invite.invite_id).where("r.state", "in", ["joined", "awaiting_upstream"]).executeTakeFirst();
-  if (reliedOn) return;
+    .where("r.invite_id", "<>", invite.invite_id).where("r.state", "=", "awaiting_upstream").executeTakeFirst();
+  if (underWay) return;
   await enqueueClerkCleanup(trx, {
     organizationId: invite.organization_id, kind: "remove_membership", targetId: actorId, now,
-    ...(evidence.certain ? {} : { createdSince: evidence.firstClaimedAt! }),
+    ...(evidence.certain ? { membershipId: evidence.membershipId } : { createdSince: evidence.firstClaimedAt! }),
   });
 }
 
-/** Adds the person to the invite's teams that still exist. Safe to repeat. */
+/**
+ * A person Clerk already made a member, who holds a live email invite to one of `emails` (their
+ * verified addresses): in the caller's transaction the invite is used up, the join is recorded on
+ * that membership and the invite's teams are applied. Returns whether such an invite was found.
+ * Safe to repeat: a second call finds no pending invite.
+ */
+export async function recordEmailInviteJoin(trx: Kysely<TeamOrgDatabase>, input: { organizationId: string; actorId: string; membershipId: string; emails: readonly string[]; now: Date }): Promise<boolean> {
+  if (input.emails.length === 0) return false;
+  const invite = await trx.selectFrom("organization_invites").selectAll()
+    .where("organization_id", "=", input.organizationId).where("kind", "<>", "link").where("state", "=", "pending")
+    .where("expires_at", ">", input.now).where("email_lower", "in", [...input.emails])
+    .orderBy("created_at").limit(1).forUpdate().executeTakeFirst();
+  if (!invite) return false;
+  const recorded = await trx.insertInto("organization_invite_redemptions")
+    .values({ invite_id: invite.invite_id, actor_id: input.actorId, state: "joined", membership_id: input.membershipId, created_at: input.now, updated_at: input.now })
+    .onConflict((conflict) => conflict.columns(["invite_id", "actor_id"])
+      .doUpdateSet({ state: "joined", membership_id: input.membershipId, updated_at: input.now, revision: sql`organization_invite_redemptions.revision + 1` })
+      .where("organization_invite_redemptions.state", "=", "failed"))
+    .returning("actor_id").executeTakeFirst();
+  // No row: the person's own accept is already under way on this invite and will finish it.
+  if (!recorded) return true;
+  await trx.updateTable("organization_invites")
+    .set({ use_count: sql`use_count + 1`, state: sql`CASE WHEN use_count + 1 >= max_uses THEN 'exhausted' ELSE state END`, revision: sql`revision + 1` })
+    .where("invite_id", "=", invite.invite_id).execute();
+  await applyInviteTeams(trx, invite, input.actorId, input.now);
+  return true;
+}
+
+/**
+ * Adds the person to the invite's teams that still exist. Safe to repeat. The live team rows are
+ * locked in id order first, as the direct add path does, so a team deleted at the same moment
+ * either still gets the member before its delete clears them, or is seen as deleted.
+ */
 async function applyInviteTeams(trx: Kysely<TeamOrgDatabase>, invite: InviteRow, actorId: string, now: Date) {
   if (invite.group_ids.length === 0) return;
   const live = await trx.selectFrom("organization_groups").select("group_id")
     .where("organization_id", "=", invite.organization_id).where("deleted_at", "is", null).where("group_id", "in", invite.group_ids)
-    .execute();
+    .orderBy("group_id").forUpdate().execute();
   if (live.length === 0) return;
   await trx.insertInto("organization_group_members")
     .values(live.map((group) => ({ group_id: group.group_id, actor_id: actorId, added_by: invite.created_by, added_at: now })))

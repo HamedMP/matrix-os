@@ -8,22 +8,22 @@ function client(memberships: string[], status: { create?: number; remove?: numbe
   const fetchImpl: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
     if (init?.method === "POST" && url.pathname.endsWith("/revoke")) return new Response("{}", { status: status.revoke ?? 200 });
-    if (init?.method === "POST") return new Response(JSON.stringify({ errors: [{ code: "x" }] }), { status: status.create ?? 422 });
+    if (init?.method === "POST") return new Response(JSON.stringify(status.create === 200 ? { id: "orgmem_new" } : { errors: [{ code: "x" }] }), { status: status.create ?? 422 });
     if (init?.method === "DELETE") return new Response("{}", { status: status.remove ?? 200 });
     expect(url.searchParams.get("user_id")).toBe(actor);
-    return new Response(JSON.stringify({ data: memberships.map((user_id) => ({ public_user_data: { user_id }, ...(createdAt === undefined ? {} : { created_at: createdAt }) })) }), { status: 200 });
+    return new Response(JSON.stringify({ data: memberships.map((user_id) => ({ id: "orgmem_old", public_user_data: { user_id }, ...(createdAt === undefined ? {} : { created_at: createdAt }) })) }), { status: 200 });
   };
   return new ClerkOrganizationUpstreamClient({ secretKey: "sk_test_x", fetchImpl });
 }
 
 describe("Clerk createMembership (Greptile #4126)", () => {
   it("treats a 422 as success only when Clerk confirms the membership", async () => {
-    await expect(client([actor]).createMembership(org, actor, "org:member")).resolves.toEqual({ created: false });
+    await expect(client([actor]).createMembership(org, actor, "org:member")).resolves.toEqual({ created: false, membershipId: "orgmem_old" });
     await expect(client([]).createMembership(org, actor, "org:member")).rejects.toThrow(/422/);
   });
 
-  it("reports a membership it created, so only that one can be undone (#4128 P0-2)", async () => {
-    await expect(client([], { create: 200 }).createMembership(org, actor, "org:member")).resolves.toEqual({ created: true });
+  it("reports a membership it created and Clerk's id for it, so only that one can be undone (#4128 P0-2, r2 P0-3)", async () => {
+    await expect(client([], { create: 200 }).createMembership(org, actor, "org:member")).resolves.toEqual({ created: true, membershipId: "orgmem_new" });
   });
 
   it("removing a membership that is already gone is success; any other failure is thrown for a retry (#4128 P0-2)", async () => {
@@ -33,9 +33,9 @@ describe("Clerk createMembership (Greptile #4126)", () => {
   });
 
   it("reads one membership with the time Clerk created it (#4128 P0-2)", async () => {
-    await expect(client([actor], {}, 1_796_000_000_000).getMembership(org, actor)).resolves.toEqual({ createdAt: new Date(1_796_000_000_000) });
+    await expect(client([actor], {}, 1_796_000_000_000).getMembership(org, actor)).resolves.toEqual({ membershipId: "orgmem_old", createdAt: new Date(1_796_000_000_000) });
     // No creation time from Clerk: the caller cannot date the membership, so it must leave it alone.
-    await expect(client([actor]).getMembership(org, actor)).resolves.toEqual({ createdAt: null });
+    await expect(client([actor]).getMembership(org, actor)).resolves.toEqual({ membershipId: "orgmem_old", createdAt: null });
     await expect(client([]).getMembership(org, actor)).resolves.toBeNull();
   });
 
