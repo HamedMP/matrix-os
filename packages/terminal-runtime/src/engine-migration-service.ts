@@ -46,7 +46,7 @@ export function createEngineMigrationControl(migration?: TerminalEngineMigration
   });
   return {
     async start() { if (await migration?.enabled()) lifecycle.start(); },
-    async dispatch(action: "request" | "migrate" | "rollback"): Promise<boolean> {
+    async dispatch(action: "request" | "migrate" | "rollback", signal?: AbortSignal): Promise<boolean> {
       if (!migration) return false;
       if (action === "request") {
         if (!await migration.enabled()) return false;
@@ -54,7 +54,7 @@ export function createEngineMigrationControl(migration?: TerminalEngineMigration
         lifecycle.launch();
       } else if (action === "rollback") {
         lifecycle.stop();
-        await migration.rollback();
+        await migration.rollback(signal);
       } else {
         const result = await migration.resume();
         if (result.failed) throw new Error("One or more terminal migrations failed");

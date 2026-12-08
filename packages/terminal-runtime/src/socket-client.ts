@@ -255,12 +255,19 @@ export class TerminalRuntimeSocketClient {
     return new Promise((resolve, reject) => {
       const socket = createConnection(this.socketPath);
       const decoder = new SocketFrameDecoder(MAX_TERMINAL_RUNTIME_RESPONSE_FRAME_BYTES);
+      let drain: NodeJS.Timeout | undefined;
       const timer = setTimeout(() => {
+        if (operation === "EngineMigration" && input.action === "rollback" && !socket.connecting && !socket.destroyed) {
+          socket.write(encodeSocketFrame({ version: 1, requestId, operation: "CancelRollback" }));
+          drain = setTimeout(() => { socket.destroy(); reject(new Error("Terminal rollback outcome unavailable")); }, 6 * 60_000).unref();
+          return;
+        }
         socket.destroy();
         reject(new Error("Terminal runtime unavailable"));
       }, this.timeoutMs);
       timer.unref();
-      const finish = () => clearTimeout(timer);
+      const finish = () => { clearTimeout(timer); clearTimeout(drain); };
+      socket.once("close", () => { finish(); reject(new Error("Terminal runtime response unavailable")); });
       socket.once("connect", () => socket.write(encodeSocketFrame(request)));
       socket.on("data", (chunk) => {
         try {

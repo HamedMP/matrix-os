@@ -46,6 +46,7 @@ import {
 import {
   TerminalWorkspaceStore,
   type TerminalRuntimeTabState,
+  type RollbackTarget,
   type TerminalRuntimeWorkspaceState,
   type TerminalSnapshot,
 } from "./workspace-store.js";
@@ -229,6 +230,7 @@ export class TerminalRuntime {
   private lostTerminalCount = 0;
   private readonly lastInput = new Map<string, number>();
   private untrackedInputAt = Number.NEGATIVE_INFINITY;
+  private rollbackFences: Map<string, MigrationInputFence> | undefined;
   private migrationFence: MigrationInputFence | undefined;
   private readonly inputQueues = new Map<string, InputQueueState>();
   private readonly terminatingTabKeys = new Set<string>();
@@ -1020,23 +1022,71 @@ export class TerminalRuntime {
         this.migrationFence = undefined;
         fence.finish(committed ? writer : undefined);
       }
-      const attachment = this.attachments.get(key);
-      if (attachment) {
-        const viewers = [...attachment.viewers.values()];
-        await this.closeAttachment(key, true).catch((error: unknown) => {
-          console.warn("[terminal-runtime] migrated terminal attachment close failed", error);
+      await this.disconnectMigratedViewers(key);
+      await this.refreshMigratedWorkspace(ref.workspaceId);
+      return true;
+    });
+  }
+
+  private async disconnectMigratedViewers(key: string) {
+    const attachment = this.attachments.get(key);
+    if (attachment) {
+      const viewers = [...attachment.viewers.values()];
+      await this.closeAttachment(key, true).catch((error: unknown) => {
+        console.warn("[terminal-runtime] migrated terminal attachment close failed", error);
+      });
+      for (const viewer of viewers) {
+        try { viewer.onDisconnect?.(); }
+        catch (error) { console.warn("[terminal-runtime] migration disconnect failed", error); }
+      }
+    }
+  }
+
+  private async refreshMigratedWorkspace(workspaceId: string) {
+    await this.restartObserver(workspaceId, DISCARD_OBSERVER_SNAPSHOTS).catch((error: unknown) => {
+      console.warn("[terminal-runtime] migration observer refresh failed", error);
+      this.restoreRetries.recordFailure(workspaceId, Date.now());
+      this.queueMissingObserverRetry();
+    });
+  }
+
+  commitRollback(targets: readonly RollbackTarget[], verify: () => Promise<void>, signal: AbortSignal): Promise<void> {
+    return this.runWorkspaceMutation(async () => {
+      const fences = new Map<string, MigrationInputFence>();
+      for (const { tab } of targets) {
+        const key = refKey({ workspaceId: tab.workspaceId, tabId: tab.id });
+        if (this.closingPaneTabKeys.has(key) || this.terminatingTabKeys.has(key)) throw new TerminalRuntimeError("conflict");
+        await this.exits?.clear(tab.zellijTabName);
+        fences.set(key, new MigrationInputFence(key));
+      }
+      this.rollbackFences = fences;
+      let committed = false;
+      try {
+        signal.throwIfAborted();
+        await verify();
+        await this.store.finalizeEngineRollback(targets, () => {
+          signal.throwIfAborted();
+          if (this.shuttingDown) throw new TerminalRuntimeError("unavailable");
+          for (const [key, fence] of fences) {
+            if (this.closingPaneTabKeys.has(key) || this.terminatingTabKeys.has(key) || this.inputQueues.get(key)?.pendingBytes) {
+              throw new TerminalRuntimeError("conflict");
+            }
+            fence.commit();
+          }
         });
-        for (const viewer of viewers) {
-          try { viewer.onDisconnect?.(); }
-          catch (error) { console.warn("[terminal-runtime] migration disconnect failed", error); }
+        committed = true;
+      } finally {
+        this.rollbackFences = undefined;
+        for (const { tab, session, ids } of targets) {
+          const key = refKey({ workspaceId: tab.workspaceId, tabId: tab.id });
+          const write = committed ? (data: Uint8Array) => this.zellij.writeToPane!(session, ids.paneId, data, tab.zellijTabName) : undefined;
+          const attachment = this.attachments.get(key);
+          if (write && attachment) attachment.migratedWrite = write;
+          fences.get(key)!.finish(write);
         }
       }
-      await this.restartObserver(ref.workspaceId, DISCARD_OBSERVER_SNAPSHOTS).catch((error: unknown) => {
-        console.warn("[terminal-runtime] migration observer refresh failed", error);
-        this.restoreRetries.recordFailure(ref.workspaceId, Date.now());
-        this.queueMissingObserverRetry();
-      });
-      return true;
+      for (const { tab } of targets) await this.disconnectMigratedViewers(refKey({ workspaceId: tab.workspaceId, tabId: tab.id }));
+      for (const id of new Set(targets.map(({ tab }) => tab.workspaceId))) await this.refreshMigratedWorkspace(id);
     });
   }
 
@@ -1502,7 +1552,7 @@ export class TerminalRuntime {
     }
     if (this.lastInput.size < this.maxTabsTotal * 2 || this.lastInput.has(key)) this.lastInput.set(key, now);
     else this.untrackedInputAt = now;
-    const fence = this.migrationFence;
+    const fence = this.rollbackFences?.get(key) ?? this.migrationFence;
     const writeToDestination = fence?.key === key ? fence.hold(data.byteLength, writer, followMigration) : writer;
     queue.pendingBytes += data.byteLength;
     queue.lastTouched = Date.now();

@@ -18,6 +18,8 @@ import { TerminalSearchRequestSchema } from "./terminal-search.js";
 const RequestIdSchema = z.string().regex(/^req_[0-9a-f]{32}$/);
 const RequestBase = { version: z.literal(1), requestId: RequestIdSchema };
 
+export const CancelRollbackSchema = z.object({ ...RequestBase, operation: z.literal("CancelRollback") }).strict();
+
 const NativeTabAdmissionSchema = z.object({
   workspaceId: TerminalWorkspaceIdSchema, tabId: TerminalTabIdSchema,
   name: SafeDisplayStringSchema, cwd: z.string().max(4096), nativeHost: TerminalNativeHostRefSchema,

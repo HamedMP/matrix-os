@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -74,6 +76,30 @@ describe("terminal workspace state across a rollback", () => {
     expect(mixed?.tabs[command.id]?.name).toBe("still on Zellij");
     expect(mixed?.tabs[shell.id]).toMatchObject({ engine: "herdr", previousEngine: "zellij", zellijPaneId: "terminal_99" });
   });
+
+  it("recovers the original bindings after the rollback writer dies before its durable decision", async () => {
+    const homePath = await home();
+    const store = new TerminalWorkspaceStore({ homePath, newWorkspaceEngine: "herdr" });
+    const workspace = await store.ensureWorkspace();
+    const tab = await store.createTab(workspace.id, { name: "original", cwd: "" });
+    await store.activateTab({ workspaceId: workspace.id, tabId: tab.id }, { tabId: 99, paneId: "terminal_99" });
+    // Exit the isolated writer at the last guard, after the candidate projection is on disk.
+    const writer = `
+      import { TerminalWorkspaceStore } from "./packages/terminal-runtime/src/workspace-store.ts";
+      const [homePath, wsId, tabId] = process.argv.slice(1);
+      const store = new TerminalWorkspaceStore({ homePath });
+      const ws = await store.getRuntimeWorkspace(wsId);
+      await store.finalizeEngineRollback([{ tab: ws.tabs[tabId], session: ws.zellijSessionName.replace("matrix-h-", "matrix-w-"),
+        cwd: "", processIdentity: "1:123", ids: { tabId: 4, paneId: "terminal_4" } }], () => process.exit(73));
+    `;
+    await expect(promisify(execFile)(process.execPath, ["--conditions=development", "--import", "tsx", "--input-type=module",
+      "-e", writer, homePath, workspace.id, tab.id], { timeout: 15_000 })).rejects.toMatchObject({ code: 73 });
+    const restarted = new TerminalWorkspaceStore({ homePath });
+    expect(await restarted.rollbackCommitted()).toBe(false);
+    expect((await restarted.getRuntimeWorkspace(workspace.id))?.tabs[tab.id]?.zellijPaneId).toBe("terminal_99");
+    await restarted.ensureWorkspace();
+    expect(await new PreStackStore({ homePath }).listWorkspaces()).toEqual([]);
+  }, 30_000);
 
   it("is read by the pre-stack runtime after the current one activated tabs", async () => {
     const homePath = await home();

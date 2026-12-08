@@ -50,6 +50,7 @@ const InternalTabSchema = TerminalTabSchema.omit({}).extend({
   previousBinding: z.object({
     tabId: z.number().int().nonnegative(), paneId: z.string().regex(/^terminal_[0-9]+$/),
     cwd: TerminalTabSchema.shape.cwd, status: TerminalTabSchema.shape.status,
+    processIdentity: z.string().regex(/^[0-9]+:[0-9]+$/).max(64).optional(),
     assignedAt: z.string().datetime({ offset: true }).optional(),
   }).strict().optional(),
   migrationSeed: z.string().regex(/^seed-[a-f0-9-]{36}$/).optional(),
@@ -127,6 +128,15 @@ type InternalWorkspace = z.infer<typeof InternalWorkspaceSchema>;
 type InternalTab = z.infer<typeof InternalTabSchema>;
 export type TerminalRuntimeWorkspaceState = InternalWorkspace;
 export type TerminalRuntimeTabState = InternalTab;
+export interface RollbackTarget {
+  processIdentity: string;
+  tab: InternalTab;
+  session: string;
+  ids: { tabId: number; paneId: string };
+  cwd: string;
+}
+const RollbackId = z.string().regex(/^[a-f0-9]{32}$/);
+const RollbackOriginal = z.object({ id: RollbackId, state: StateSchema }).strict();
 export type TerminalSnapshot = z.infer<typeof SnapshotSchema>;
 
 export class TerminalStateCorruptError extends Error {
@@ -162,6 +172,8 @@ export class TerminalWorkspaceStore {
    * previous release reads that file with a strict Zellij-only schema after a
    * bundle downgrade and would reject all of it (spec 2772 E2).
    */
+  private readonly rollbackOriginalPath: string;
+  private readonly rollbackDecisionPath: string;
   private readonly bindingsPath: string;
   private bindingsOnDisk = serializeHerdrWorkspaces({});
   private readonly herdrWorkspacesPath: string;
@@ -179,6 +191,8 @@ export class TerminalWorkspaceStore {
     this.statePath = options.statePath ?? join(options.homePath, "system", "terminal-workspaces.json");
     this.snapshotDirectory = join(dirname(this.statePath), "terminal-workspaces", "scrollback");
     this.launchFactsPath = join(dirname(this.statePath), "terminal-workspaces", "launch-facts.json");
+    this.rollbackOriginalPath = join(dirname(this.statePath), "terminal-workspaces", "rollback-original.json");
+    this.rollbackDecisionPath = join(dirname(this.statePath), "terminal-workspaces", "rollback-committed.json");
     this.bindingsPath = join(dirname(this.statePath), "terminal-workspaces", "engine-bindings.json");
     this.herdrWorkspacesPath = join(dirname(this.statePath), "terminal-workspaces", "herdr-workspaces.json");
     this.addressFactsPath = join(dirname(this.statePath), "terminal-workspaces", "address-facts.json");
@@ -554,24 +568,58 @@ export class TerminalWorkspaceStore {
     });
   }
 
-  async finalizeEngineRollback(): Promise<void> {
+  async finalizeEngineRollback(targets: readonly RollbackTarget[], guard: () => void): Promise<void> {
+    const staged = new Map(targets.map((target) => [target.tab.id, target]));
     await this.mutate((state) => {
       if (Object.keys(this.hiddenHerdrWorkspaces.get(state) ?? {}).length) throw new TerminalRuntimeError("conflict");
       for (const workspace of Object.values(state.workspaces)) {
         for (const tab of Object.values(workspace.tabs)) {
           if (tab.previousEngine) throw new TerminalRuntimeError("conflict");
           if (storedTabEngine(workspace, tab) === "herdr") {
-            if (tab.status !== "exited" && tab.status !== "failed") throw new TerminalRuntimeError("conflict");
-            tab.zellijTabId = null;
-            tab.zellijPaneId = null;
+            if (tab.status === "exited" || tab.status === "failed") {
+              tab.zellijTabId = null;
+              tab.zellijPaneId = null;
+            } else {
+              const target = staged.get(tab.id);
+              if (!target || target.tab.workspaceId !== workspace.id || target.tab.zellijTabName !== tab.zellijTabName
+                || target.tab.status !== tab.status || target.tab.zellijPaneAssignedAt !== tab.zellijPaneAssignedAt
+                || target.tab.zellijPaneId !== tab.zellijPaneId || target.tab.zellijTabId !== tab.zellijTabId
+                || target.session !== engineSessionName(workspace.zellijSessionName, "zellij")) throw new TerminalRuntimeError("conflict");
+              if (tab.zellijTabId === null || tab.zellijPaneId === null) throw new TerminalRuntimeError("conflict");
+              tab.previousEngine = "herdr";
+              tab.previousBinding = { tabId: tab.zellijTabId, paneId: tab.zellijPaneId, cwd: target.cwd, status: tab.status,
+                processIdentity: target.processIdentity, ...(tab.zellijPaneAssignedAt && { assignedAt: tab.zellijPaneAssignedAt }) };
+              tab.zellijTabId = target.ids.tabId;
+              tab.zellijPaneId = target.ids.paneId;
+              tab.zellijPaneAssignedAt = this.now().toISOString();
+              tab.cwd = target.cwd;
+              tab.revision++;
+              delete tab.heldOnExit;
+              delete tab.exitRecorded;
+              staged.delete(tab.id);
+            }
           }
           delete tab.engine;
         }
         delete workspace.engine;
         workspace.zellijSessionName = engineSessionName(workspace.zellijSessionName, "zellij");
+        workspace.revision++;
       }
+      if (staged.size) throw new TerminalRuntimeError("conflict");
       state.revision++;
-    });
+    }, guard, true);
+    this.newWorkspaceEngine = "zellij";
+  }
+
+  private async rollbackDecision(): Promise<string | undefined> {
+    return RollbackId.optional().parse(await readStateJson(this.rollbackDecisionPath, 128));
+  }
+
+  async rollbackCommitted(): Promise<boolean> { return Boolean(await this.rollbackDecision()); }
+
+  async clearRollbackDecision(): Promise<void> {
+    await this.mutate(() => undefined);
+    await rm(this.rollbackDecisionPath, { force: true });
   }
 
   async restoreTabStartupIntent(refInput: TerminalRef, commandInput: string[]): Promise<TerminalTab> {
@@ -920,7 +968,7 @@ export class TerminalWorkspaceStore {
     }
   }
 
-  private async mutate<T>(operation: (state: State) => T | Promise<T>, guard?: () => void): Promise<T> {
+  private async mutate<T>(operation: (state: State) => T | Promise<T>, guard?: () => void, rollback = false): Promise<T> {
     let resolveResult!: (value: T | PromiseLike<T>) => void;
     let rejectResult!: (reason?: unknown) => void;
     const result = new Promise<T>((resolve, reject) => {
@@ -929,9 +977,13 @@ export class TerminalWorkspaceStore {
     });
     this.writes = this.writes.then(async () => {
       try {
-        const state = await this.load();
+        await this.recoverInterruptedRollback();
+        const state = await this.loadFiles();
+        const decision = rollback ? randomBytes(16).toString("hex") : undefined;
+        const original = decision ? JSON.stringify({ id: decision, state }) : undefined;
         const value = await operation(state);
-        await this.persist(state, guard);
+        if (decision && original && guard) await this.persistRollback(state, decision, original, guard);
+        else await this.persist(state, guard);
         resolveResult(value);
       } catch (error) {
         rejectResult(error);
@@ -940,7 +992,48 @@ export class TerminalWorkspaceStore {
     return result;
   }
 
+  private async rollbackOriginal() {
+    return RollbackOriginal.optional().parse(await readStateJson(this.rollbackOriginalPath, MAX_RECOVERABLE_STATE_BYTES));
+  }
+
+  // This before-image stays authoritative while the old-bundle files are being
+  // replaced. Only the atomic decision rename admits the prepared generation.
+  private async persistRollback(state: State, id: string, original: string, guard: () => void): Promise<void> {
+    if (Buffer.byteLength(original) > MAX_RECOVERABLE_STATE_BYTES) throw new TerminalRuntimeError("capacity");
+    await writeTextAtomic(this.rollbackOriginalPath, original);
+    try {
+      await this.persist(state);
+      await writeTextAtomic(this.rollbackDecisionPath, JSON.stringify(id), guard);
+    } catch (error) {
+      // A failure after rename can already have committed. Resolve it from disk.
+      if (await this.rollbackDecision() !== id) {
+        await this.recoverInterruptedRollback();
+        throw error;
+      }
+    }
+    await rm(this.rollbackOriginalPath, { force: true }).catch((error: unknown) => {
+      console.warn("[terminal-runtime] rollback journal cleanup deferred", error instanceof Error ? error.name : "UnknownError");
+    });
+  }
+
+  private async recoverInterruptedRollback(): Promise<void> {
+    const original = await this.rollbackOriginal();
+    if (!original) return;
+    if (await this.rollbackDecision() !== original.id) {
+      await this.loadFiles();
+      this.writtenAddressFacts = this.writtenLaunchFacts = null;
+      await this.persist(original.state);
+    }
+    await rm(this.rollbackOriginalPath, { force: true });
+  }
+
   private async load(): Promise<State> {
+    const original = await this.rollbackOriginal();
+    if (original && await this.rollbackDecision() !== original.id) return original.state;
+    return this.loadFiles();
+  }
+
+  private async loadFiles(): Promise<State> {
     try {
       const state = StateSchema.parse(await readStateJson(this.statePath) ?? { schemaVersion: 2, revision: 0, workspaces: {} });
       this.writtenState = `${JSON.stringify(state, null, 2)}\n`;
@@ -952,7 +1045,15 @@ export class TerminalWorkspaceStore {
       for (const binding of Object.values(bindings.workspaces)) {
         const projection = state.workspaces[binding.id];
         if (projection && projection.zellijSessionName === binding.zellijSessionName) {
-          projection.tabs = { ...projection.tabs, ...binding.tabs };
+          for (const tab of Object.values(binding.tabs)) {
+            const native = projection.tabs[tab.id];
+            if (native && tab.previousEngine === "herdr" && tab.engine !== "herdr" && tab.previousBinding
+              && native.zellijTabName === tab.zellijTabName && native.zellijPaneId === tab.zellijPaneId && native.zellijTabId === tab.zellijTabId) {
+              // Preserve native edits made by a downgraded writer while source retirement was pending.
+              native.previousEngine = tab.previousEngine;
+              native.previousBinding = tab.previousBinding;
+            } else projection.tabs[tab.id] = tab;
+          }
           projection.revision = Math.max(projection.revision, binding.revision);
           if (binding.engine) projection.engine = binding.engine;
         } else if (Object.keys(binding.tabs).length) {
@@ -1034,7 +1135,10 @@ export class TerminalWorkspaceStore {
       for (const tab of Object.values(workspace.tabs)) {
         if (tab.engine === "herdr" || tab.previousEngine) {
           overlay.tabs[tab.id] = tab;
-          delete workspace.tabs[tab.id];
+          if (tab.previousEngine === "herdr" && tab.engine !== "herdr") {
+            const { previousEngine, previousBinding, migrationSeed, engine, ...native } = tab;
+            workspace.tabs[tab.id] = native;
+          } else delete workspace.tabs[tab.id];
         } else {
           delete tab.engine;
         }

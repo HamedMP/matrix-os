@@ -29,6 +29,7 @@ import {
   TERMINAL_RUNTIME_SERVER_IDLE_TIMEOUT_MS,
 } from "./limits.js";
 import {
+  CancelRollbackSchema,
   TerminalRuntimeRequestSchema,
   type TerminalRuntimeRequest,
   type TerminalRuntimeResponse,
@@ -95,7 +96,7 @@ export interface TerminalRuntimeSocketServerOptions {
   };
   /** Engine and herdr-core readiness (spec 2772 A1); absent means a Zellij-only runtime. */
   engineStatus?: { status(): Promise<unknown>; health?(): Promise<string | null> };
-  engineMigration?: (action: "request" | "migrate" | "rollback") => Promise<boolean>;
+  engineMigration?: (action: "request" | "migrate" | "rollback", signal?: AbortSignal) => Promise<boolean>;
   /** Every terminal with its address (spec 2772 C1); absent answers an empty list. */
   directory?: { list(): Promise<unknown[]> };
   /** Literal search over terminal text (spec 2772 C2); absent answers null. */
@@ -112,6 +113,8 @@ export class TerminalRuntimeSocketServer {
   constructor(options: TerminalRuntimeSocketServerOptions) {
     this.options = options;
   }
+
+  private readonly rollbacks = new WeakMap<Socket, { id: string; abort: AbortController }>();
 
   async start(): Promise<void> {
     if (this.server) return;
@@ -146,6 +149,11 @@ export class TerminalRuntimeSocketServer {
     if (!server) return;
     this.server = null;
     for (const socket of this.connections) {
+      const rollback = this.rollbacks.get(socket);
+      if (rollback) {
+        rollback.abort.abort();
+        continue; // Its handler sends the settled result and ends the socket.
+      }
       socket.end(encodeSocketResponseFrame({
         version: 1,
         ok: false,
@@ -202,7 +210,11 @@ export class TerminalRuntimeSocketServer {
               } satisfies TerminalRuntimeResponse));
             });
           } else {
-            inputQueue.enqueue(TerminalTabClientFrameSchema.parse(frame));
+            const pending = this.rollbacks.get(socket);
+            if (pending) {
+              if (CancelRollbackSchema.parse(frame).requestId !== pending.id) throw new Error("Rollback request mismatch");
+              pending.abort.abort();
+            } else inputQueue.enqueue(TerminalTabClientFrameSchema.parse(frame));
           }
         }
       } catch (error) {
@@ -234,8 +246,15 @@ export class TerminalRuntimeSocketServer {
     }
     if (parsed.data.operation === "Attach") return this.handleAttach(socket, parsed.data);
     if (parsed.data.operation === "EngineMigration" && parsed.data.input.action !== "request") socket.setTimeout(0);
+    const abort = parsed.data.operation === "EngineMigration" && parsed.data.input.action === "rollback" ? new AbortController() : undefined;
+    const disconnected = () => abort?.abort();
+    if (abort) {
+      this.rollbacks.set(socket, { id: parsed.data.requestId, abort });
+      socket.once("close", disconnected);
+      socket.once("end", disconnected);
+    }
     try {
-      const result = await this.dispatch(parsed.data);
+      const result = await this.dispatch(parsed.data, abort?.signal);
       socket.end(encodeSocketResponseFrame({
         version: 1,
         requestId: parsed.data.requestId,
@@ -253,6 +272,10 @@ export class TerminalRuntimeSocketServer {
         error: details,
       } satisfies TerminalRuntimeResponse));
       return null;
+    } finally {
+      this.rollbacks.delete(socket);
+      socket.off("close", disconnected);
+      socket.off("end", disconnected);
     }
   }
 
@@ -413,7 +436,7 @@ export class TerminalRuntimeSocketServer {
     };
   }
 
-  private async dispatch(request: TerminalRuntimeRequest): Promise<unknown> {
+  private async dispatch(request: TerminalRuntimeRequest, signal?: AbortSignal): Promise<unknown> {
     switch (request.operation) {
       case "PrepareNativeTab": {
         if (!this.options.runtime.prepareNativeTab) throw new TerminalRuntimeError("unavailable");
@@ -425,7 +448,7 @@ export class TerminalRuntimeSocketServer {
       }
       case "ListWorkspaces": return this.options.runtime.listWorkspaces();
       case "ListAgentStatuses": return this.options.agentStatus?.list() ?? [];
-      case "EngineMigration": return (await this.options.engineMigration?.(request.input.action)) ?? false;
+      case "EngineMigration": return (await this.options.engineMigration?.(request.input.action, signal)) ?? false;
       case "EngineHealth":
         if (!this.options.engineStatus?.health) throw new TerminalRuntimeError("unavailable");
         return this.options.engineStatus.health();

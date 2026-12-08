@@ -3,6 +3,8 @@ import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TerminalWorkspaceStore as PreviousStore } from "./fixtures/pre-2706-workspace-store.js";
 import { createEngineMigrationControl } from "../../packages/terminal-runtime/src/engine-migration-service.js";
+import { TerminalRuntimeSocketClient } from "../../packages/terminal-runtime/src/socket-client.js";
+import { TerminalRuntimeSocketServer } from "../../packages/terminal-runtime/src/socket-server.js";
 import { TerminalEngineMigration } from "../../packages/terminal-runtime/src/engine-migration.js";
 import { createEngineRoutingAdapter, engineSessionName } from "../../packages/terminal-runtime/src/engine-routing-adapter.js";
 import { HerdrCoreRuntimeAdapter } from "../../packages/terminal-runtime/src/herdr-core-adapter.js";
@@ -103,6 +105,93 @@ describe.skipIf(skip)("terminal engine migration with real herdr-core", () => {
     const screen = () => h.herdr.dumpPaneText(h.session, ids.zellijPaneId!, true, h.internalName);
     await expect.poll(screen).toContain("CLI arguments · --resume resume-id");
     expect(await screen()).toContain("Relaunched · claude --resume resume-id");
+  });
+
+  it.each(["staging", "recheck", "persistence"])("preserves both original holders and bindings on a late %s failure", async (failure) => {
+    const h = await setup();
+    expect(await h.migration.run()).toMatchObject({ moved: 1 });
+    const first = await h.current();
+    const second = await h.runtime.createTab(h.ref.workspaceId, { name: "second", cwd: "" });
+    const before = (await h.store.getRuntimeWorkspace(h.ref.workspaceId))!.tabs[second.id]!;
+    if (failure === "persistence") {
+      const finalize = h.store.finalizeEngineRollback.bind(h.store);
+      vi.spyOn(h.store, "finalizeEngineRollback").mockImplementationOnce((targets, guard) =>
+        finalize(targets, () => { guard(); throw new Error("storage unavailable"); }));
+    }
+    const staged = new Map<string, { tabId: number; paneId: string }>();
+    Object.assign(h.zellij, {
+      findTabByInternalName: async (_session: string, name: string) => staged.get(name),
+      closeTab: async (_session: string, _id: number, name: string) => { staged.delete(name); },
+      createTab: async (_session: string, input: { internalName: string; command: string[] }) => {
+        if (input.internalName === before.zellijTabName) {
+          if (failure === "staging") throw new Error("target unavailable");
+          if (failure === "recheck") await h.herdr.writeToPane(h.session, before.zellijPaneId!, Buffer.from("exec sleep 120\r"), before.zellijTabName);
+        }
+        const id = 100 + staged.size;
+        const ids = { tabId: id, paneId: `terminal_${id}` };
+        staged.set(input.internalName, ids);
+        await unlink(input.command[1]!);
+        return ids;
+      },
+    });
+    await expect(h.migration.rollback()).rejects.toThrow();
+    for (const original of [first, before]) {
+      const current = (await h.store.getRuntimeWorkspace(h.ref.workspaceId))!.tabs[original.id]!;
+      expect(current).toMatchObject({ engine: "herdr", zellijTabId: original.zellijTabId, zellijPaneId: original.zellijPaneId });
+      expect(await h.herdr.findTabByInternalName(h.session, original.zellijTabName)).toMatchObject({ paneId: original.zellijPaneId });
+    }
+    expect(staged.size).toBe(0);
+    expect(await h.migration.pinned()).toBe(false);
+  });
+
+  it("keeps a failed source retirement recoverable after a committed rollback", async () => {
+    const h = await setup();
+    expect(await h.migration.run()).toMatchObject({ moved: 1 });
+    const source = await h.current();
+    vi.spyOn(h.herdr, "closeTab").mockRejectedValueOnce(new Error("holder unavailable"));
+    await h.migration.rollback();
+    const older = new PreviousStore({ homePath: h.core.root });
+    const [projected] = await older.listWorkspaces();
+    const visible = projected?.tabs.find((tab) => tab.id === source.id);
+    expect(visible).toBeDefined();
+    await older.renameTab(h.ref, { name: "from older runtime", baseRevision: visible!.revision });
+    expect(await h.current()).toMatchObject({
+      name: "from older runtime", previousEngine: "herdr", previousBinding: { paneId: source.zellijPaneId }, zellijPaneId: "terminal_7",
+    });
+    await h.migration.rollback();
+    expect((await h.current()).previousEngine).toBeUndefined();
+    expect(await h.herdr.migrationTerminals()).toHaveLength(0);
+  });
+
+  it("cancels and drains a timed-out rollback before reporting refusal", async () => {
+    const h = await setup();
+    expect(await h.migration.run()).toMatchObject({ moved: 1 });
+    const create = h.zellij.createTab.getMockImplementation()!;
+    const staging = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    h.zellij.createTab.mockImplementationOnce(async (...args) => {
+      staging.resolve();
+      await release.promise;
+      return create(...args);
+    });
+    const socketPath = join(h.core.root, "rollback.sock");
+    const control = createEngineMigrationControl(h.migration);
+    const server = new TerminalRuntimeSocketServer({ socketPath, runtime: h.runtime, engineMigration: control.dispatch });
+    await server.start();
+    try {
+      const client = new TerminalRuntimeSocketClient({ socketPath, timeoutMs: 500 });
+      let settled = false;
+      const result = client.engineMigration("rollback").then((value) => value, () => false).finally(() => { settled = true; });
+      await staging.promise;
+      await new Promise((done) => setTimeout(done, 700));
+      const refusedBeforeDrain = settled;
+      release.resolve();
+      expect(await result).toBe(false);
+      expect(refusedBeforeDrain).toBe(false);
+      expect((await h.current()).engine).toBe("herdr");
+      expect(await h.herdr.findTabByInternalName(h.session, h.internalName)).toBeDefined();
+      expect(await h.migration.pinned()).toBe(false);
+    } finally { release.resolve(); await control.close(); await server.close(); }
   });
 
   it("refuses rollback before moving any shell if another Herdr tab runs a workload", async () => {
