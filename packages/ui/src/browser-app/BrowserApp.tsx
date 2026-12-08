@@ -29,6 +29,8 @@ export interface BrowserAppProps {
   /** Electron: a routed or This Mac page (a native view in that computer's partition). */
   renderPage?: (tab: BrowserTab, computer: BrowserComputer | undefined, active: boolean) => ReactNode;
   persistence?: BrowserAppPersistence;
+  /** A tab was closed (Electron closes its parked page view at once). */
+  onTabClosed?: (tabId: string) => void;
   /** Opens a URL straight away (e.g. a preview port). */
   initialUrl?: string;
   active?: boolean;
@@ -167,7 +169,7 @@ function AddressBar({ tab, onNavigate }: { tab: BrowserTab; onNavigate: (url: st
   );
 }
 
-export function BrowserApp({ computers, platform, renderStreamed, renderPage, persistence, initialUrl, active = true }: BrowserAppProps) {
+export function BrowserApp({ computers, platform, renderStreamed, renderPage, persistence, onTabClosed, initialUrl, active = true }: BrowserAppProps) {
   const [state, dispatch] = useReducer(reduceBrowserTabs, undefined, () => persistence ? parseBrowserTabs(persistence.load()) : EMPTY_BROWSER_TABS);
   const opened = useRef(false);
   const defaultComputer = computers.find((computer) => computer.id === state.lastComputerId && computer.status !== "offline")
@@ -189,6 +191,10 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, pe
 
   const tab = state.tabs.find((candidate) => candidate.tabId === state.activeTabId) ?? null;
   const computer = tab ? computers.find((candidate) => candidate.id === tab.computerId) : undefined;
+  const closeTab = (tabId: string) => {
+    dispatch({ kind: "close", tabId });
+    onTabClosed?.(tabId);
+  };
   const openTab = () => {
     if (!defaultComputer) return;
     dispatch({ kind: "open", tabId: newBrowserTabId(), computerId: defaultComputer.id, mode: modeFor(defaultComputer, platform), url: "" });
@@ -203,7 +209,7 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, pe
       style={{ background: "var(--bg-surface, var(--background, #fff))", color: "var(--text-primary, var(--foreground, #111))" }}
       onKeyDown={(event) => {
         if ((event.metaKey || event.ctrlKey) && event.key === "t") { event.preventDefault(); openTab(); }
-        else if ((event.metaKey || event.ctrlKey) && event.key === "w" && tab) { event.preventDefault(); dispatch({ kind: "close", tabId: tab.tabId }); }
+        else if ((event.metaKey || event.ctrlKey) && event.key === "w" && tab) { event.preventDefault(); closeTab(tab.tabId); }
       }}
     >
       <div role="tablist" aria-label="Browser tabs" className="flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-b px-2" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
@@ -223,7 +229,7 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, pe
                 <span className="truncate">{browserTabTitle(candidate)}</span>
                 <ViaChip computer={tabComputer} mode={candidate.mode} />
               </button>
-              <button type="button" aria-label={`Close ${browserTabTitle(candidate)}`} className={iconButton} onClick={() => dispatch({ kind: "close", tabId: candidate.tabId })}>
+              <button type="button" aria-label={`Close ${browserTabTitle(candidate)}`} className={iconButton} onClick={() => closeTab(candidate.tabId)}>
                 <X size={12} />
               </button>
             </div>
