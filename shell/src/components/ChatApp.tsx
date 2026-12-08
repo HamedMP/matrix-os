@@ -326,7 +326,9 @@ function ChatAppContent({
     setAgentDraftRequest(null);
     createChat(projectId);
   };
-  const onNewChat = () => { setArchivesOpen(false); composeInProject(mobile ? null : focusedProject?.id ?? null); startNewChat(mobile ? undefined : focusedProject?.id); };
+  // A new project chat shows the composer even when the project's remembered view is Board.
+  const startComposingChat = (projectId?: string) => { composeInProject(projectId ?? null); startNewChat(projectId); };
+  const onNewChat = () => { setArchivesOpen(false); startComposingChat(mobile ? undefined : focusedProject?.id); };
   const openProjectHome = (project: WebProject) => {
     if (isCurrentAuthority && !isCurrentAuthority()) return;
     setArchivesOpen(false);
@@ -952,7 +954,7 @@ function ChatAppContent({
                           retry: onRetryTurn ? async (turnId) => { if (!await onRetryTurn(turnId)) throw new Error("RetryUnavailable"); } : undefined,
                           open_setup_terminal: collaborationView ? undefined : openProviderSettings,
                           select_provider: composerToolbar ? () => setModelPickerRequest((request) => request + 1) : undefined,
-                          start_new_chat: () => startNewChat(chatProjectId ?? (mobile ? undefined : focusedProject?.id)),
+                          start_new_chat: () => startComposingChat(chatProjectId ?? (mobile ? undefined : focusedProject?.id)),
                         }} />
                       ) : msg.role === "system" ? (
                         <CanonicalApprovalMessage
