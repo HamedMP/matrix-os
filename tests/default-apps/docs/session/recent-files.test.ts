@@ -17,6 +17,18 @@ function storedEntries(db: FakeDb): unknown[] {
   return (rows[0]?.payload as { entries: unknown[] }).entries;
 }
 
+describe("recent files mirror to the office home", () => {
+  // Fault (Codex P1): a Save as by the owner reached the home as a plain open, so a later
+  // owner edit could leave the Continue card crediting the Assistant.
+  it("tells the mirror whether the touch was an owner save", async () => {
+    const mirror = vi.fn(async () => undefined);
+    const recents = new RecentFilesStore({ db: createFakeDb(), limit: 3, now: () => new Date(0), log: () => undefined, mirror });
+    await recents.touch({ path: "Documents/a.docx", name: "a.docx" });
+    await recents.touch({ path: "Documents/b.docx", name: "b.docx" }, { edited: true });
+    expect(mirror.mock.calls).toEqual([["Documents/a.docx", false], ["Documents/b.docx", true]]);
+  });
+});
+
 describe("recent files", () => {
   it("lists documents newest first and moves a reopened one to the top", async () => {
     const { recents, db } = store();

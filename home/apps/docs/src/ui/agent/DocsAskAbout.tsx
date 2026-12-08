@@ -125,6 +125,12 @@ export function DocsAskAbout({ session, editor, assistantSlot, onOpenAssistant, 
 
   useEffect(() => () => controller.current?.abort(), []);
 
+  /** This document's Assistant conversation (the same store the side panel shows). */
+  const documentStore = () => {
+    const model = generate ?? bridgeGenerate();
+    return assistantSlot.get(session.getState().documentKey, () => new AssistantStore({ session, generate: model ?? (() => Promise.reject(new Error("unavailable"))), getSelection: () => null, log: logAsk }));
+  };
+
   const ask = (question: string) => {
     if (!card) return;
     const model = generate ?? bridgeGenerate();
@@ -149,6 +155,7 @@ export function DocsAskAbout({ session, editor, assistantSlot, onOpenAssistant, 
       if (askId.current !== id) return;
       if (result.status === "answered") {
         history.current = [...history.current, { question, answer: result.text }].slice(-ASK_ABOUT_HISTORY_MAX);
+        documentStore().recordAnswer(question, result);
         setCard((current) => current && { ...current, status: "answered", result, failure: null });
       } else if (result.status !== "cancelled") {
         setCard((current) => current && { ...current, status: "failed", failure: result.status === "failed" ? result.message : "No answer" });
@@ -162,12 +169,10 @@ export function DocsAskAbout({ session, editor, assistantSlot, onOpenAssistant, 
     editor.scrollTo(target.blockId);
   };
 
+  // The exchange is already in the conversation (recorded when answered): Continue pins the selection and opens it.
   const continueInAssistant = () => {
     if (!card?.result) return;
-    const model = generate ?? bridgeGenerate();
-    const documentKey = session.getState().documentKey;
-    const store = assistantSlot.get(documentKey, () => new AssistantStore({ session, generate: model ?? (() => Promise.reject(new Error("unavailable"))), getSelection: () => null, log: logAsk }));
-    store.adoptAnswer(card.question, { label: card.label, selection: card.selection }, card.result);
+    documentStore().setAskContext({ label: card.label, selection: card.selection });
     setCard(null);
     onOpenAssistant();
   };

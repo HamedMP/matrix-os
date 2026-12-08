@@ -118,7 +118,8 @@ export class DocumentSession {
           this.savedTracking = tracking;
         },
         isDirty: () => this.isDirty(),
-        pathBound: (path) => this.touchRecent(path),
+        // A save bound the document to a new path (Save as): the owner edited it.
+        pathBound: (path) => this.touchRecent(path, true),
       },
     });
   }
@@ -506,9 +507,9 @@ export class DocumentSession {
     if (doc !== null && doc.getTrackRevisions() !== this.store.state.tracking) doc.setTrackRevisions(this.store.state.tracking);
   }
 
-  private touchRecent(path: string): void {
+  private touchRecent(path: string, edited = false): void {
     if (this.recents === null) return;
     // The store logs and swallows its own failures.
-    void this.recents.touch({ path, name: fileName(path) });
+    void this.recents.touch({ path, name: fileName(path) }, { edited });
   }
 }
