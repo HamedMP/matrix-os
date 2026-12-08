@@ -88,12 +88,20 @@ function ExpiredHold({ onJoinAgain, joiningAgain, joinAgainError }: { onJoinAgai
   );
 }
 
-function ClaimedHold({ onContinue }: { onContinue: () => void }) {
+function ClaimedHold({ onContinue, pending, online, failed }: {
+  onContinue: () => void;
+  pending: boolean;
+  online: boolean;
+  failed: boolean;
+}) {
   return (
     <section style={styles.card} data-testid="growth-claim-card">
       <h2 style={styles.title}>You've claimed your free computer</h2>
       <p style={styles.lead}>We're setting it up now.</p>
-      <Button onClick={onContinue} style={{ width: "100%" }}>Continue setup</Button>
+      {failed ? <p role="alert" style={styles.error}>We couldn't continue setup just now. Try again.</p> : null}
+      <Button onClick={onContinue} disabled={pending || !online} aria-busy={pending} style={{ width: "100%" }}>
+        {!online ? "Reconnect to continue" : pending ? "Checking…" : "Continue setup"}
+      </Button>
     </section>
   );
 }
@@ -110,11 +118,12 @@ export function ClaimHoldCard({ client, hold, claim, onClaimed, onJoinAgain, joi
     return () => { mounted.current = false; };
   }, []);
 
-  const expired = hold.state !== "claimed" && (refused === "expired" || hold.state === "expired" || Date.parse(hold.expiresAt) <= current);
+  const expired = refused === "expired" || hold.state === "expired"
+    || (hold.state === "held" && Date.parse(hold.expiresAt) <= current);
   const online = useOnline();
 
   async function onClaim() {
-    if (pending) return;
+    if (pending || !online) return;
     setPending(true);
     setRefused(null);
     try {
@@ -122,7 +131,9 @@ export function ClaimHoldCard({ client, hold, claim, onClaimed, onJoinAgain, joi
       if (mounted.current) onClaimed(result);
     } catch (error: unknown) {
       if (!mounted.current) return;
-      setRefused(error instanceof GrowthClientError && error.code === "hold_expired" ? "expired" : "error");
+      const noHold = error instanceof GrowthClientError
+        && (error.code === "hold_expired" || error.code === "not_found");
+      setRefused(noHold ? "expired" : "error");
     } finally {
       if (mounted.current) setPending(false);
     }
@@ -130,7 +141,16 @@ export function ClaimHoldCard({ client, hold, claim, onClaimed, onJoinAgain, joi
 
   if (expired) return <ExpiredHold onJoinAgain={onJoinAgain} joiningAgain={joiningAgain} joinAgainError={joinAgainError} />;
 
-  if (hold.state === "claimed") return <ClaimedHold onContinue={() => onClaimed({ state: "claimed", region: hold.region.id, next: "provision_free" })} />;
+  if (hold.state === "claimed") {
+    return (
+      <ClaimedHold
+        onContinue={() => { void onClaim(); }}
+        pending={pending}
+        online={online}
+        failed={refused === "error"}
+      />
+    );
+  }
 
   return (
     <section style={styles.card} data-testid="growth-claim-card">

@@ -112,6 +112,21 @@ describe("ClaimHoldCard edge cases", () => {
     expect(screen.queryByText("This invite has expired")).not.toBeInTheDocument();
   });
 
+  it.each(["hold_expired", "not_found"] as const)("revalidates Continue setup and offers rejoin on %s", async (code) => {
+    const onJoinAgain = vi.fn();
+    const onClaimed = vi.fn();
+    const claimHold = vi.fn(async () => { throw new GrowthClientError(code); });
+    render(<ClaimHoldCard client={client({ claimHold })} hold={{ ...HOLD, state: "claimed" }} claim={{ region: "eu-de" }}
+      onClaimed={onClaimed} onJoinAgain={onJoinAgain} now={() => NOW} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Continue setup" }));
+
+    expect(claimHold).toHaveBeenCalledWith({ region: "eu-de" });
+    fireEvent.click(await screen.findByRole("button", { name: "Join again" }));
+    expect(onClaimed).not.toHaveBeenCalled();
+    expect(onJoinAgain).toHaveBeenCalledOnce();
+  });
+
   it("shows a failed Join again and disables it while joining", () => {
     const { rerender } = render(<ClaimHoldCard client={client()} hold={{ ...HOLD, state: "expired" }} claim={{ region: "eu-de" }} onClaimed={vi.fn()} onJoinAgain={vi.fn()} joiningAgain now={() => NOW} />);
     expect(screen.getByRole("button", { name: "Joining…" })).toBeDisabled();
