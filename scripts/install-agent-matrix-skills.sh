@@ -35,6 +35,7 @@ skills=(
   jev-email-triage
   landing-design
   mac-verification
+  matrix-agents
   office-documents
   personal-daily-brief
   review-animations
