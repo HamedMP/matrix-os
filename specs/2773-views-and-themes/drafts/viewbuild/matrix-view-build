@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# DRAFT (spec 2773 B5 option a), not installed or enabled.
+# Usage (as root via the sudoers rule): matrix-view-build <source-dir> <output-subdir> <result-dir>
+#   <source-dir>   the gateway's fetched clone (read-only to the build)
+#   <output-subdir> the manifest's build.output, e.g. dist ([A-Za-z0-9_./-], no ..)
+#   <result-dir>   an empty directory owned by matrix where the output is copied back
+set -euo pipefail
+umask 077
+
+[ "$#" -eq 3 ] || { echo "usage: matrix-view-build <source-dir> <output-subdir> <result-dir>" >&2; exit 2; }
+src=$(realpath -e -- "$1"); out=$2; result=$(realpath -e -- "$3")
+case "$src" in /tmp/matrix-view-src-*/src) ;; *) echo "refused: source outside the fetch area" >&2; exit 2;; esac
+[[ "$out" =~ ^[A-Za-z0-9_-][A-Za-z0-9_./-]{0,63}$ && "$out" != *..* ]] || { echo "refused: output path" >&2; exit 2; }
+[ -d "$result" ] && [ -z "$(ls -A -- "$result")" ] || { echo "refused: result dir must be empty" >&2; exit 2; }
+[ "$(stat -c %U -- "$result")" = "matrix" ] || { echo "refused: result dir owner" >&2; exit 2; }
+
+work=$(mktemp -d /var/tmp/matrix-viewbuild-XXXXXXXX)
+cleanup() { rm -rf --one-file-system -- "$work"; }
+trap cleanup EXIT
+# Copy without symlinks, devices or special files; the build never sees the original.
+rsync -a --no-links --no-devices --no-specials --exclude=.git -- "$src/" "$work/src/"
+mkdir -p "$work/home"
+chown -R matrix-viewbuild:matrix-viewbuild "$work"
+
+systemd-run --quiet --wait --pipe --collect \
+  --uid=matrix-viewbuild --gid=matrix-viewbuild \
+  -p NoNewPrivileges=yes -p ProtectHome=yes -p ProtectSystem=strict -p "ReadWritePaths=$work" \
+  -p PrivateTmp=yes -p PrivateDevices=yes -p ProtectKernelTunables=yes -p ProtectKernelModules=yes \
+  -p ProtectKernelLogs=yes -p ProtectControlGroups=yes -p RestrictSUIDSGID=yes -p LockPersonality=yes \
+  -p MemoryMax=1G -p CPUQuota=100% -p TasksMax=256 -p RuntimeMaxSec=300 \
+  --working-directory="$work/src" \
+  -E PATH=/opt/matrix/runtime/node/bin:/usr/bin:/bin -E "HOME=$work/home" -E CI=1 -E npm_config_ignore_scripts=true \
+  -- /bin/sh -c 'pnpm install --frozen-lockfile --ignore-scripts && pnpm run build'
+
+built="$work/src/$out"
+[ -d "$built" ] && [ ! -L "$built" ] || { echo "build produced no output" >&2; exit 1; }
+rsync -a --no-links --no-devices --no-specials -- "$built/" "$result/"
+chown -R matrix:matrix "$result"

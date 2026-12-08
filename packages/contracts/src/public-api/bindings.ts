@@ -48,6 +48,8 @@ const coreBindings = {
   "views.disable": {
     title: "Disable a view", stability: "stable", grantableTo: [], http: true, cli: { group: "views", verb: "disable", positional: ["view"] },
   },
+  "views.install.preview": { title: "Preview a view from a Git URL", stability: "beta", grantableTo: [], http: true },
+  "views.install.commit": { title: "Install a previewed view", stability: "beta", grantableTo: [], http: true },
   "themes.list": {
     title: "List themes", stability: "stable", grantableTo: ["app", "view", "token"], http: true,
     cli: { group: "theme", verb: "ls", aliases: ["list"] }, mcp: { server: "core" },
