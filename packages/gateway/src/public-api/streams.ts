@@ -51,15 +51,20 @@ function parseInput(context: Context, operation: PublicSseStreamName) {
 function* replayFrames(
   log: StreamReplayLog<unknown>,
   after: string | undefined,
-  through: number,
+  head: string,
   matches: (event: unknown) => boolean,
 ): Iterable<StreamFrame<unknown>> {
-  if (after !== undefined && (parseStreamCursor(after)?.seq ?? Infinity) > through) {
+  if (after === undefined) {
+    yield { type: "cursor", cursor: head };
+    return;
+  }
+  const through = parseStreamCursor(head)!.seq;
+  if ((parseStreamCursor(after)?.seq ?? Infinity) > through) {
     yield { type: "resync_required" };
     return;
   }
   let cursor = after;
-  while (cursor !== undefined) {
+  for (;;) {
     const replay = log.since(cursor, REPLAY_PAGE_SIZE);
     if (replay.kind === "resync_required") {
       yield { type: "resync_required" };
@@ -135,13 +140,13 @@ export function mountPublicStreams(routes: Hono, options: {
       const matches = (event: unknown) => source.matches?.(input, event) ?? true;
       // Bound the replay at the head observed immediately before attaching live.
       // Pull pages from the domain log as the reader drains the response.
-      const through = parseStreamCursor(log.head())!.seq;
+      const head = log.head();
       let expiry: ReturnType<typeof setTimeout> | undefined;
       let unsubscribe: (() => void | Promise<void>) | undefined;
       const outgoing = (context.env as HttpBindings | undefined)?.outgoing;
       const active: Subscriber = createStreamSubscriber({
         signal,
-        replay: replayFrames(log, input.after, through, matches),
+        replay: replayFrames(log, input.after, head, matches),
         async cleanup() {
           clearTimeout(expiry);
           try { await unsubscribe?.(); }

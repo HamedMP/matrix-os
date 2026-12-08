@@ -63,6 +63,51 @@ describe("client.subscribe over SSE (S5)", () => {
     sub.close();
   });
 
+  it("records the idle stream head before receiving any domain events", async () => {
+    const world = await start();
+    world.append(1);
+    const onEvent = vi.fn();
+    const client = createMatrixClient({ platformUrl: "", gatewayUrl: world.url, auth: { kind: "session" } });
+    const sub = client.subscribe("terminal.events", { onEvent, resync: async () => world.log.head() });
+    try {
+      await vi.waitFor(() => expect(sub.cursor()).toBe("e1.1"));
+      expect(onEvent).not.toHaveBeenCalled();
+    } finally {
+      sub.close();
+      client.dispose();
+    }
+  });
+
+  it("refreshes the snapshot and resumes after a drop before the first frame", async () => {
+    const world = await start();
+    const seen: string[] = [];
+    let snapshot = "";
+    let request = 0;
+    const fetcher: typeof fetch = async (url, init) => {
+      const response = await fetch(url, init);
+      if (++request !== 1) return response;
+      await response.body?.cancel();
+      world.append(1);
+      snapshot = "1";
+      return new Response(new Uint8Array(), { headers: response.headers });
+    };
+    const resync = vi.fn(async () => { seen.push(snapshot); return world.log.head(); });
+    const client = createMatrixClient({ platformUrl: "", gatewayUrl: world.url, auth: { kind: "session" }, fetch: fetcher });
+    const sub = client.subscribe("terminal.events", {
+      onEvent: (event) => { if (event.kind === "title") seen.push(event.name); }, resync,
+    });
+    try {
+      await vi.waitFor(() => expect(seen).toEqual(["1"]));
+      await vi.waitFor(() => expect(world.listeners.size).toBe(1));
+      world.append(2);
+      await vi.waitFor(() => expect(seen).toEqual(["1", "2"]));
+      expect(resync).toHaveBeenCalledOnce();
+    } finally {
+      sub.close();
+      client.dispose();
+    }
+  });
+
   it("asks for a snapshot when the cursor is from another epoch", async () => {
     const world = await start();
     world.append(1);

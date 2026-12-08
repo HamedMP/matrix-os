@@ -104,7 +104,8 @@ describe("public SSE subscriber lifecycle", () => {
       await vi.advanceTimersByTimeAsync(60_000);
       expect(streams.openCount()).toBe(1);
       expect(received.length).toBeGreaterThan(1);
-      expect(received.every((frame) => frame.startsWith("event: heartbeat"))).toBe(true);
+      expect(received[0]).toContain("event: cursor\nid: live.0");
+      expect(received.slice(1).every((frame) => frame.startsWith("event: heartbeat"))).toBe(true);
 
       const closed = vi.fn();
       const closing = streams.closeAll().then(closed);
