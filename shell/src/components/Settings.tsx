@@ -54,8 +54,9 @@ import type { DeveloperToolId } from "./onboarding/developer-tools";
 import type { TerminalLaunchAction } from "@/lib/terminal-launch";
 import OrganizationSection from "./settings/sections/OrganizationSection";
 import { NotificationsSection } from "./settings/sections/NotificationsSection";
-import { SettingsFrame as StudioSettingsFrame, useSettingsFlagReader } from "@matrix-os/ui/settings";
+import { useSettingsFlagReader } from "@matrix-os/ui/settings";
 import { ensureShellSettingsPages, HOSTED_ONLY_FLAG } from "./settings/studio-settings-pages";
+import { StudioSettingsFrame } from "./settings/StudioSettingsFrame";
 import { shellSettingsFlagSource, useStudioLifecycleEnabled } from "@/lib/billing";
 
 // Studio v2 (spec 2792 LC-11): pages for the shared frame; listed only when the flags are on.
