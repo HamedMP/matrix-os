@@ -29,3 +29,29 @@ it("forks a whole chat from the Electron row and explains a failure", async () =
   act(() => { result.current.fork!({ chat: { id: "chat_row_empty" } }); });
   await waitFor(() => expect(result.current.error).toBe("Couldn't fork this chat. Try again."));
 });
+
+// Fault (Greptile #4155): every click minted a new request id, so a retry after a lost response made a second fork.
+it("retries a lost row fork with the same request id and gets the first fork back", async () => {
+  await h.chats.create(h.owner(), { id: "chat_row_lost", clientRequestId: "req_row_lost", title: "Lost" });
+  await seedChatMessages(h.fixture.db, "chat_row_lost", 4);
+  const real = api() as unknown as { post(path: string, body: unknown): Promise<unknown> };
+  const ids: string[] = [];
+  let lose = true;
+  const flaky = { ...(api() as object), post: async (path: string, body: unknown) => {
+    if (path.endsWith("/fork")) ids.push((body as { clientRequestId: string }).clientRequestId);
+    const response = await real.post(path, body);
+    if (path.endsWith("/fork") && lose) { lose = false; throw Object.assign(new Error("timeout"), { name: "TimeoutError" }); }
+    return response;
+  } } as never;
+  const opened = vi.fn();
+  const { result } = renderHook(() => useDesktopRowFork(flaky, opened));
+  await waitFor(() => expect(result.current.fork).not.toBeNull());
+  act(() => { result.current.fork!({ chat: { id: "chat_row_lost" } }); });
+  await waitFor(() => expect(result.current.error).not.toBeNull());
+  act(() => { result.current.fork!({ chat: { id: "chat_row_lost" } }); });
+  await waitFor(() => expect(opened).toHaveBeenCalledTimes(1));
+  expect(ids).toHaveLength(2);
+  expect(ids[1]).toBe(ids[0]);
+  const forks = await h.fixture.db.selectFrom("chats").select("id").where("title", "=", "Fork · Lost").execute();
+  expect(forks).toHaveLength(1);
+});
