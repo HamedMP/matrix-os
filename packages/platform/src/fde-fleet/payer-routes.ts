@@ -30,7 +30,9 @@ export function createPayerRoutes(options: Pick<OrgAccessDeps, "projection"> & {
     if (!organizationId) return teamJson(c, "Invalid request", 422);
     return { actorId, organizationId };
   };
-  const rights = async (context: { actorId: string; organizationId: string }, permission: "billing.payer.request" | "billing.payer.decide") => {
+  const rights = async (context: { actorId: string; organizationId: string }, permission: "billing.payer.request" | "billing.payer.decide", fresh = false) => {
+    // A change or decision refreshes roles from Clerk first, so a just-demoted admin is refused at once.
+    if (fresh) await options.projection.reconcile(context.organizationId);
     const permissions = await requireFleetPermission(options.db, { ...context, permission, isCurrentMember: (input) => options.projection.isCurrentMember(input) });
     return { canRequest: permissions.has("billing.payer.request"), canDecide: permissions.has("billing.payer.decide") };
   };
@@ -55,7 +57,7 @@ export function createPayerRoutes(options: Pick<OrgAccessDeps, "projection"> & {
     const input = await parseTeamJson(c, PayerChangeInputSchema);
     if (!input) return teamJson(c, "Invalid request", 422);
     try {
-      const can = await rights(context, "billing.payer.request");
+      const can = await rights(context, "billing.payer.request", true);
       const outcome = await options.payers.requestChange({ ...context, ...input, actorIsCustomerAdmin: can.canDecide });
       return await view(c, context.organizationId, can, outcome === "pending" ? 202 : 200);
     } catch (error: unknown) {
@@ -69,7 +71,7 @@ export function createPayerRoutes(options: Pick<OrgAccessDeps, "projection"> & {
     const input = await parseTeamJson(c, PayerDecisionInputSchema);
     if (!input) return teamJson(c, "Invalid request", 422);
     try {
-      const can = await rights(context, "billing.payer.decide");
+      const can = await rights(context, "billing.payer.decide", true);
       await options.payers.decide({ ...context, ...input });
       return await view(c, context.organizationId, can);
     } catch (error: unknown) {

@@ -195,4 +195,18 @@ describe("per-customer payer (spec 2789 D5)", () => {
     expect((await call("POST", `/api/organizations/${customer}/payer/decide`, { decision: "approve" })).status).toBe(422);
     expect((await call("POST", `/api/organizations/${customer}/payer`, { kind: "fde_org", revision: 1, extra: true })).status).toBe(422);
   });
+
+  it("refuses a decision from an admin Clerk has just demoted", async () => {
+    const call = await app();
+    await call("POST", `/api/organizations/${customer}/payer`, { kind: "fde_org", revision: (await read(call)).revision });
+    actor = rosa;
+    const { revision } = await read(call);
+    roles[customer]![rosa] = "org:member";
+    try {
+      expect((await call("POST", `/api/organizations/${customer}/payer/decide`, { decision: "approve", revision })).status).toBe(403);
+    } finally {
+      roles[customer]![rosa] = "org:admin";
+    }
+    expect(billing.setOrganizationPayer).not.toHaveBeenCalled();
+  });
 });
