@@ -337,6 +337,90 @@ describe("Electron Studio root", () => {
     }
   });
 
+  // Hamed P0 (item 15): with This Mac selected, ⌘T created the terminal on the VPS Main Computer. New
+  // terminal targets the selected computer, else the active tab's computer, from every entry point.
+  describe("New terminal targets the right computer", () => {
+    async function setup(localResult: unknown) {
+      const { useShellSessions } = await import("@desktop/renderer/src/stores/shell-sessions");
+      const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+      const { useStudioTarget } = await import("@desktop/renderer/src/features/studio/studio-actions");
+      const realCreate = useShellSessions.getState().create;
+      const vpsCreate = vi.fn(async () => ({ name: "tws_0123:t1", subtitle: "shell 1", workspaceId: "tws_0123", tabId: "t1", revision: 1, workspaceRevision: 1, cwd: "~" }));
+      useShellSessions.setState({ create: vpsCreate as never });
+      useConnection.setState({ api: {} as never });
+      vi.mocked(invoke).mockImplementation(async (channel: string) => (channel === "local-terminal:create" ? localResult : { value: null }) as never);
+      const restore = () => {
+        useShellSessions.setState({ create: realCreate });
+        useConnection.setState({ api: null });
+        useStudioTarget.setState({ selection: "all" });
+        vi.mocked(invoke).mockImplementation(async () => ({ value: null }) as never);
+      };
+      return { vpsCreate, useStudioTarget, restore };
+    }
+    const localCalls = () => vi.mocked(invoke).mock.calls.filter(([channel]) => channel === "local-terminal:create");
+
+    it("This Mac selected: ⌘T starts a local login shell (no machine) and opens it, never on the VPS", async () => {
+      const { vpsCreate, useStudioTarget, restore } = await setup({ status: "ready", id: "t9" });
+      vi.mocked(invoke).mockClear();
+      try {
+        useStudioTarget.setState({ selection: "local" });
+        render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+        await act(async () => { runStudioShortcut("tabs.new"); });
+        expect(localCalls().map(([, payload]) => payload)).toEqual([{ cols: 100, rows: 30 }]);
+        expect(vpsCreate).not.toHaveBeenCalled();
+        expect(useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId)?.sessionName).toBe("local:t9");
+      } finally { restore(); }
+    });
+
+    it("an SSH machine selected: the shell starts on that machine", async () => {
+      const { vpsCreate, useStudioTarget, restore } = await setup({ status: "ready", id: "t3" });
+      vi.mocked(invoke).mockClear();
+      try {
+        useStudioTarget.setState({ selection: "ssh:build-server" });
+        render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+        await act(async () => { fireEvent.click(screen.getByRole("button", { name: /New terminal/ })); });
+        expect(localCalls().map(([, payload]) => payload)).toEqual([{ cols: 100, rows: 30, machine: "build-server" }]);
+        expect(vpsCreate).not.toHaveBeenCalled();
+      } finally { restore(); }
+    });
+
+    it("All computers: the active tab's computer decides (a This Mac tab → This Mac)", async () => {
+      const { vpsCreate, restore } = await setup({ status: "ready", id: "t4" });
+      vi.mocked(invoke).mockClear();
+      try {
+        useTabs.getState().openTab({ kind: "terminal", title: "zsh", sessionName: "local:t1" });
+        render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+        await act(async () => { runStudioShortcut("tabs.new"); });
+        expect(localCalls()).toHaveLength(1);
+        expect(vpsCreate).not.toHaveBeenCalled();
+      } finally { restore(); }
+    });
+
+    it("All computers with no This Mac tab: the Matrix computer", async () => {
+      const { vpsCreate, restore } = await setup({ status: "ready", id: "t5" });
+      vi.mocked(invoke).mockClear();
+      try {
+        render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+        await act(async () => { runStudioShortcut("tabs.new"); });
+        expect(vpsCreate).toHaveBeenCalledTimes(1);
+        expect(localCalls()).toHaveLength(0);
+      } finally { restore(); }
+    });
+
+    it("a This Mac start that fails stays on This Mac: no VPS fallback, no tab", async () => {
+      const { vpsCreate, useStudioTarget, restore } = await setup({ status: "unavailable" });
+      vi.mocked(invoke).mockClear();
+      try {
+        useStudioTarget.setState({ selection: "local" });
+        render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+        await act(async () => { runStudioShortcut("tabs.new"); });
+        expect(localCalls()).toHaveLength(1);
+        expect(vpsCreate).not.toHaveBeenCalled();
+        expect(useTabs.getState().tabs).toHaveLength(0);
+      } finally { restore(); }
+    });
+  });
+
   it("New terminal falls back to the Terminals tab, with its error states, when no session can be created", async () => {
     const { useShellSessions } = await import("@desktop/renderer/src/stores/shell-sessions");
     const { useConnection } = await import("@desktop/renderer/src/stores/connection");

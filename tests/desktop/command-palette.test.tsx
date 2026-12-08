@@ -201,6 +201,29 @@ describe("CommandPalette", () => {
     expect(input.className).toContain("focus-visible:shadow-none");
   });
 
+  // Hamed P0 (item 15): in Studio, the palette's Open Terminal must start on the selected computer like ⌘T.
+  it("Open Terminal in Studio starts on the selected computer (This Mac → local shell)", async () => {
+    const { useStudioTabsView, useStudioTarget } = await import("../../desktop/src/renderer/src/features/studio/studio-actions");
+    const invoke = vi.mocked(window.operator.invoke);
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === "local-terminal:create") return { status: "ready", id: "t7" } as never;
+      if (channel === "state:set") return { ok: true } as never;
+      throw new Error(`unexpected channel ${channel}`);
+    });
+    useStudioTabsView.setState({ mounted: true });
+    useStudioTarget.setState({ selection: "local" });
+    try {
+      render(<CommandPalette />);
+      await act(async () => { fireEvent.click(screen.getByText("Open Terminal")); });
+      await waitFor(() => expect(useTabs.getState().openTab).toHaveBeenCalledWith({ kind: "terminal", title: "Terminal", sessionName: "local:t7" }));
+      expect(invoke).toHaveBeenCalledWith("local-terminal:create", { cols: 100, rows: 30 });
+      expect(useTabs.getState().openTab).not.toHaveBeenCalledWith({ kind: "terminals", title: "Terminal" });
+    } finally {
+      useStudioTabsView.setState({ mounted: false });
+      useStudioTarget.setState({ selection: "all" });
+    }
+  });
+
   // Visual QA P1 (bugs/ux-shortcuts-focus-215a05d947.md): Escape closed the palette but left focus on <body>.
   it("Escape returns focus to where it was before the palette opened", async () => {
     useUi.setState({ paletteOpen: false });

@@ -31,7 +31,7 @@ import { matrixClientFor } from "../../lib/matrix-client";
 import { InStudioPaneContext } from "./studio-pane-context";
 import { desktopTabViews } from "./desktop-tab-views";
 import { useChecklistObservation, useFocusActivePane, useOverlayLease, useShowReopenedHiddenTab, useStudioKeys } from "./desktop-studio-hooks";
-import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, isNativeEmbedTab, openNewStudioTerminal, openStudioRow, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
+import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, isNativeEmbedTab, openNewStudioTerminal, openStudioRow, useStudioTarget, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
 import { desktopStudioMaterial, desktopTrafficLights, useDesktopFlagLookup } from "./use-desktop-studio-flags";
 import DesktopRabbitMark from "../matrix-agent/DesktopRabbitMark";
 
@@ -122,7 +122,9 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const firstRunHydrated = useFirstRun((s) => s.hydrated);
   const facts = useFirstRun((s) => s.state.facts);
   const refreshFleet = useCallback(() => { void desktopComputersStore.refresh(); }, []);
-  const [selection, setSelection] = useState<"all" | string>("all");
+  // The sidebar selection is shared with ⌘T, + and the palette, so New terminal targets it (item 15).
+  const selection = useStudioTarget((s) => s.selection);
+  const setSelection = useStudioTarget((s) => s.setSelection);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [search, setSearch] = useState("");
   const [sheetOpen, setSheetOpen] = useState(false);
