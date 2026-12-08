@@ -88,7 +88,7 @@ export function createWaitlistRoutes(deps: WaitlistRouteDeps): Hono {
       sleepAfterMinutes: deps.config.sleepAfterMinutes,
     }) : null;
     return {
-      id: entry.id, region: viewRegion, useCase: entry.useCase, status: entry.status,
+      id: entry.id, region: viewRegion, useCase: entry.useCase, status: hold?.state === 'expired' ? 'expired' : entry.status,
       ...(position ? { position } : {}), eta, joinedAt: entry.createdAt,
       ...(hold ? { hold } : {}),
     };

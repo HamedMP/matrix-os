@@ -3,11 +3,11 @@ import { sql } from 'kysely';
 import type { PlatformDB } from '../../../packages/platform/src/db.js';
 import {
   claimHold, getHoldByToken, getOwnerHold, inviteNext, releaseExpiredHolds, rotateClaimToken, HOLD_DURATION_MS,
-  CLAIMED_HOLD_RESERVE_MS, HOLD_CLAIM_GRACE_MS,
+  CLAIMED_HOLD_RESERVE_MS, HOLD_CLAIM_GRACE_MS, takeFreeCapacityLock,
 } from '../../../packages/platform/src/growth/holds-repository.js';
 import { createFreeCapacityPort, readRegionOccupancy } from '../../../packages/platform/src/growth/capacity-port.js';
-import { ensureFreeRegion } from '../../../packages/platform/src/growth/regions-repository.js';
-import { joinWaitlist, listActiveEntries, waitingPosition } from '../../../packages/platform/src/growth/waitlist-repository.js';
+import { ensureFreeRegion, updateFreeRegion } from '../../../packages/platform/src/growth/regions-repository.js';
+import { joinWaitlist, leaveWaitlist, listActiveEntries, waitingPosition } from '../../../packages/platform/src/growth/waitlist-repository.js';
 import { addFreeTierInvite, getFreeTierInvite, redeemFreeTierInvite, removeFreeTierInvite } from '../../../packages/platform/src/free-tier/invites.js';
 import { withAccountDeletionOwnerLock } from '../../../packages/platform/src/account-deletion/admission.js';
 import { buildFreeEntitlement } from '../../../packages/platform/src/free-tier/free-entitlement.js';
@@ -285,6 +285,32 @@ describe.skipIf(!freeTierPostgresUrl)('holds against real Postgres', () => {
   });
   afterAll(async () => { await scoped?.close(); });
 
+  it('reconciles a lapsed claim before concurrent rejoins and keeps its place independently of history', async () => {
+    const [a, b] = scoped.pools as [PlatformDB, PlatformDB];
+    const regionId = 'ca-rejoin';
+    const clerkUserId = 'user_lapsedclaim';
+    await ensureFreeRegion(a, { id: regionId, label: 'Canada', cap: 100 });
+    const entry = { clerkUserId, regionId, emailHmac: 'c'.repeat(64), useCase: 'coding' as const };
+    const original = await joinWaitlist(a, { ...entry, now: T0 });
+    if (original.kind !== 'joined') throw new Error('expected a waiting entry');
+    await inviteNext(a, { regionId, count: 1, at: T0, invitedBy: 'ops' });
+    await claimHold(a, { clerkUserId, regionId, at: T0, committedAt: T0 });
+    const lapsedAt = at(CLAIMED_HOLD_RESERVE_MS);
+    expect.soft(await getOwnerHold(b, { clerkUserId, regionId, at: lapsedAt })).toMatchObject({ state: 'expired' });
+    const rejoins = await Promise.all([a, b].map((db) => joinWaitlist(db, { ...entry, now: lapsedAt })));
+    expect(rejoins.map(({ kind }) => kind).sort()).toEqual(['existing', 'joined']);
+    for (const rejoin of rejoins) expect.soft(rejoin).toMatchObject({ entry: { seq: original.entry.seq } });
+    const retired = await a.executor.selectFrom('growth_waitlist_entries').select('status')
+      .where('id', '=', original.entry.id).executeTakeFirstOrThrow();
+    expect(retired.status).toBe('expired');
+    const saved = await a.executor.selectFrom('growth_waitlist_rejoin_positions').select('seq')
+      .where('clerk_user_id', '=', clerkUserId).where('region_id', '=', regionId).execute();
+    expect(saved).toEqual([{ seq: original.entry.seq }]);
+    await a.executor.deleteFrom('growth_waitlist_entries').where('id', '=', original.entry.id).execute();
+    await leaveWaitlist(a, { ...entry, now: lapsedAt });
+    expect(await joinWaitlist(b, { ...entry, now: lapsedAt })).toMatchObject({ kind: 'joined', entry: { seq: original.entry.seq } });
+  });
+
   it('waits for the deletion fence before touching an expired hold', async () => {
     const [a, b] = scoped.pools as [PlatformDB, PlatformDB];
     const owner = 'user_erasurerace';
@@ -392,6 +418,45 @@ describe.skipIf(!freeTierPostgresUrl)('holds against real Postgres', () => {
     await Promise.all([paceInvites(a, { at: now }), paceInvites(b, { at: now })]);
     const holds = await a.executor.selectFrom('growth_waitlist_holds').select('id').where('region_id', '=', REGION.id).execute();
     expect(holds).toHaveLength(5);
+  });
+
+  it('rechecks the current pacing settings after waiting for the capacity lock', async () => {
+    const [a, b] = scoped.pools as [PlatformDB, PlatformDB];
+    const regionId = 'aa-pacer';
+    await ensureFreeRegion(a, { id: regionId, label: 'US', cap: 100 });
+    await updateFreeRegion(a, { id: regionId, baseRevision: 1, patch: { inviteMode: 'fixed', invitesPerDay: 1 }, updatedBy: 'ops' });
+    const now = new Date();
+    await joinWaitlist(a, { regionId, clerkUserId: 'user_paceedit', emailHmac: 'c'.repeat(64), useCase: 'coding', now });
+    const locked = Promise.withResolvers<number>();
+    const changeAllowance = Promise.withResolvers<boolean>();
+    const editor = a.transaction(async (trx) => {
+      await takeFreeCapacityLock(trx);
+      const { rows } = await sql<{ pid: number }>`SELECT pg_backend_pid() AS pid`.execute(trx.executor);
+      locked.resolve(rows[0]!.pid);
+      if (await changeAllowance.promise) {
+        await updateFreeRegion(trx, { id: regionId, baseRevision: 2, patch: { invitesPerDay: 0 }, updatedBy: 'ops' });
+      }
+    });
+    const pid = await locked.promise;
+    const { paceInvites } = await import('../../../packages/platform/src/growth/invite-pacer.js');
+    const pacing = Promise.allSettled([paceInvites(b, { at: now })]);
+    try {
+      await vi.waitFor(async () => {
+        const { rows } = await sql<{ blocked: boolean }>`SELECT EXISTS (
+          SELECT 1 FROM pg_stat_activity WHERE ${pid} = ANY(pg_blocking_pids(pid))
+        ) AS blocked`.execute(a.executor);
+        expect(rows[0]?.blocked).toBe(true);
+      }, { timeout: 3000 });
+      changeAllowance.resolve(true);
+    } finally {
+      changeAllowance.resolve(false);
+      await editor;
+      await pacing;
+    }
+    const [result] = await pacing;
+    if (result?.status === 'rejected') throw result.reason;
+    const holds = await a.executor.selectFrom('growth_waitlist_holds').select('id').where('region_id', '=', regionId).execute();
+    expect(holds).toEqual([]);
   });
 
   it.each(['unclaimed', 'claimed'] as const)('refuses redemption of an expired %s hold before the sweep', async (state) => {
