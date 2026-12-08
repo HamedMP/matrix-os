@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { safeAnalytics, type AgentsAnalytics } from "../analytics.js";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import { sql, type Kysely, type Selectable } from "kysely";
@@ -99,7 +100,9 @@ export function createRaceService(options: {
   homePath?: string;
   now?: () => Date;
   onChange?: (ownerId: string) => void;
+  analytics?: AgentsAnalytics;
 }): RaceService {
+  const capture = safeAnalytics(options.analytics);
   const { db } = options;
   const git = options.git ?? defaultRaceGit;
   const now = options.now ?? (() => new Date());
@@ -268,6 +271,7 @@ export function createRaceService(options: {
       });
       const entries = await db.selectFrom("agent_race_entries").selectAll().where("race_id", "=", result.race.id).execute();
       if (result.fresh) {
+        capture("agents_race_created", { entries: entries.length, has_tests: Boolean(result.race.test_command) });
         changed(ownerId);
         // Worktrees and spawns run after the race row commits, never inside its transaction.
         for (const entry of entries) {
@@ -327,6 +331,7 @@ export function createRaceService(options: {
         return row;
       });
       changed(ownerId);
+      capture("agents_race_picked", { entries: entries.length, has_tests: winner.tests_total !== null });
       // After the undo window, if it is still picked: stop the losers and remove their worktrees (branches stay).
       const pickedRevision = updated.revision;
       const cleanup = new Promise((resolve) => setTimeout(resolve, RACE_PICK_UNDO_MS)).then(async () => {
