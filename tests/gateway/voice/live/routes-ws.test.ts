@@ -64,7 +64,12 @@ function connect(port: number, ticket: string, auth = true) {
   socket.on("close", () => { state.closed = true; });
   socket.on("error", () => { state.closed = true; });
   cleanup.push(() => { if (!state.closed) socket.terminate(); });
-  return { socket, frames, state, opened: once(socket, "open").catch(() => undefined) };
+  // Resolves when the socket opens, or when the server refuses the upgrade (state.status says which).
+  const opened = new Promise<void>((resolve) => {
+    socket.once("open", () => resolve());
+    socket.once("close", () => resolve());
+  });
+  return { socket, frames, state, opened };
 }
 
 describe("voice session routes and socket (real Hono route, real ws client)", () => {

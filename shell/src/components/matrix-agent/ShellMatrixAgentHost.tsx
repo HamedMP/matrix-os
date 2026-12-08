@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useMemo } from "react";
-import { MatrixAgentOverlay, MinimizedRabbit, useMatrixAgentInboxFeed, useMatrixAgentShortcut, type AgentInboxTarget, type MatrixAgentView } from "@matrix-os/ui/matrix-agent";
+import { MatrixAgentOverlay, MinimizedRabbit, matrixAgentStore, useMatrixAgentInboxFeed, useMatrixAgentShortcut, type AgentInboxTarget, type MatrixAgentView } from "@matrix-os/ui/matrix-agent";
+import { useActiveTalkController } from "@matrix-os/ui/voice";
+import { ShellTalkLayer } from "../voice/ShellTalkLayer";
 import type { ChatState } from "@/hooks/useChatState";
 import { createShellMatrixAgentPort, overlayTranscript } from "./shell-matrix-agent-port";
 import { getGatewayUrl } from "@/lib/gateway";
@@ -51,8 +53,11 @@ function EnabledHost({ view, chat, openChat, openModelSettings }: HostProps) {
   const port = useMemo(() => (chat ? createShellMatrixAgentPort(chat, openChat) : null), [chat, openChat]);
   const messages = chat?.messages;
   const transcript = useMemo(() => overlayTranscript(messages ?? []), [messages]);
+  const talk = useActiveTalkController();
+  const startTalk = useMemo(() => (talk ? () => { matrixAgentStore.close(); void talk.start("hands_free"); } : undefined), [talk]);
   return <>
     <MinimizedRabbit view={view} zIndex={SHELL_Z_INDEX.matrixAgent} onOpenTarget={openTarget} />
-    {port ? <MatrixAgentOverlay port={port} zIndex={SHELL_Z_INDEX.matrixAgent} transcript={transcript} working={chat?.busy ?? false} onChangeModel={openModelSettings} /> : null}
+    {port ? <MatrixAgentOverlay port={port} zIndex={SHELL_Z_INDEX.matrixAgent} transcript={transcript} working={chat?.busy ?? false} onChangeModel={openModelSettings} onTalk={startTalk} /> : null}
+    <ShellTalkLayer surface={view === "canvas" ? "web_canvas" : "web_desktop"} />
   </>;
 }

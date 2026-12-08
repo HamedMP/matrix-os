@@ -11,6 +11,8 @@ import { useTerminalAgentEvents } from "../../stores/terminal-agent-events";
 import { useHermesChat } from "../../stores/hermes-chat";
 import { openProviderSettings } from "../settings/open-provider-settings";
 import { desktopMatrixAgentPort, overlayTranscript } from "./desktop-matrix-agent-port";
+import { useActiveTalkController } from "@matrix-os/ui/voice";
+import DesktopTalkLayer from "../voice/DesktopTalkLayer";
 import { useDesktopMatrixAgentEnabled } from "./use-desktop-matrix-agent-enabled";
 
 function openTarget(target: AgentInboxTarget | undefined): void {
@@ -53,8 +55,11 @@ function EnabledHost({ generation, runtimeSlot }: { generation: number; runtimeS
   const messages = useHermesChat((state) => state.messages);
   const working = useHermesChat((state) => state.status !== "idle");
   const transcript = useMemo(() => overlayTranscript(messages), [messages]);
+  const talk = useActiveTalkController();
+  const startTalk = useMemo(() => (talk ? () => { matrixAgentStore.close(); void talk.start("hands_free"); } : undefined), [talk]);
   return <>
     <MinimizedRabbit view={mode === "canvas" ? "canvas" : "desktop"} zIndex={DESKTOP_Z_INDEX.matrixAgent} onOpenTarget={openTarget} />
-    <MatrixAgentOverlay port={desktopMatrixAgentPort} zIndex={DESKTOP_Z_INDEX.matrixAgent} transcript={transcript} working={working} onChangeModel={openProviderSettings} />
+    <MatrixAgentOverlay port={desktopMatrixAgentPort} zIndex={DESKTOP_Z_INDEX.matrixAgent} transcript={transcript} working={working} onChangeModel={openProviderSettings} onTalk={startTalk} />
+    <DesktopTalkLayer />
   </>;
 }
