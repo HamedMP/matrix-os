@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { maskSecret, type StoreFindingKind, type StoreScanHit, type StoreScrubFinding } from "@matrix-os/contracts/store";
+import { isStoreFindingRemovable, maskSecret, type StoreFindingKind, type StoreScanHit, type StoreScrubFinding } from "@matrix-os/contracts/store";
 
 /**
  * The draft's scrub state, the implementation of `specs/2786-matrix-store/models/StorePublish.tla`:
@@ -79,12 +79,17 @@ export class ScrubDecisionError extends Error {
   constructor(readonly reason: "not_found" | "blocked") { super(reason); }
 }
 
-/** Remove or keep a finding. Blocked (high-confidence) secrets can never be kept (R-SC-7). */
+/**
+ * Remove or keep a finding. Blocked (high-confidence) secrets can never be kept (R-SC-7). A finding
+ * that cannot be rewritten out of its file (an unchecked binary file) can never be "removed": the
+ * owner keeps it knowingly or leaves the file out.
+ */
 export function decide(state: ScrubState, id: string, decision: "removed" | "kept"): ScrubState {
   const finding = state.findings.find(f => f.id === id);
   if (!finding) throw new ScrubDecisionError("not_found");
   // Blocked: only leaving the file out or a fix that changes the file clears it. Locked: never kept.
   if (finding.state === "blocked" || (decision === "kept" && isLocked(finding))) throw new ScrubDecisionError("blocked");
+  if (decision === "removed" && !isStoreFindingRemovable(finding)) throw new ScrubDecisionError("blocked");
   return { ...state, findings: state.findings.map(f => f.id === id ? { ...f, state: decision } : f) };
 }
 

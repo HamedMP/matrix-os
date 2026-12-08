@@ -97,5 +97,23 @@ export function isCredentialFilePath(path: string): boolean {
   return /(?:^|\/)\.matrix\/cache\//.test(path) || /(?:^|\/)(?:pipedream|oauth|token|credentials?)[\w.-]*\.json$/i.test(path);
 }
 
+/**
+ * A binary file (a database, an image with metadata) is not scanned and cannot be rewritten. It is
+ * never a silent pass: the check reports it, and the owner keeps it knowingly or leaves it out.
+ */
+export const STORE_BINARY_UNCHECKED_RULE = "binary.unchecked";
+
+export function binaryUncheckedHit(path: string): StoreScanHit {
+  return {
+    kind: "private_file", ruleId: STORE_BINARY_UNCHECKED_RULE, line: 1, match: path, confidence: "medium", after: "not checked",
+    why: "Not checked: binary file. Keep it only if it holds nothing personal, or leave it out.",
+  };
+}
+
+/** Whether Remove can rewrite a finding out of its file. A binary file's bytes cannot be rewritten. */
+export function isStoreFindingRemovable(finding: { ruleId: string }): boolean {
+  return finding.ruleId !== STORE_BINARY_UNCHECKED_RULE;
+}
+
 export const STORE_SCRUB_CHUNK_BYTES = 64 * 1024;
 export const STORE_SCRUB_WAVE = 8;

@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { scanDeterministicSecrets } from "../../../packages/contracts/src/store/index.js";
+import { binaryUncheckedHit, isStoreFindingRemovable, scanDeterministicSecrets, type StoreScanHit } from "../../../packages/contracts/src/store/index.js";
 import {
-
   applyFileHashes, applyScan, decide, emptyScrubState, includedFindings, isLocked, leaveOut, markSeen, submitGuard, ScrubDecisionError, type ScrubState,
 } from "../../../packages/gateway/src/store/publish-state.js";
 
@@ -23,8 +22,11 @@ const SNIPPETS = [
   `const stripe = '${FAKE_STRIPE}';`,
   "title: 'Garden planner'",
 ];
-const FILES = ["src/app.ts", "src/data.json", "dist/assets/index.js", "README.md"];
+/** A binary file: its contents are never scanned, so every scan reports the one "not checked" finding. */
+const BINARY = "assets/photo.png";
+const FILES = ["src/app.ts", "src/data.json", "dist/assets/index.js", "README.md", BINARY];
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+const scan = (file: string, text: string): StoreScanHit[] => (file === BINARY ? [binaryUncheckedHit(file)] : scanDeterministicSecrets(text));
 
 function rng(seed: number) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 2 ** 32); }
 
@@ -37,12 +39,16 @@ function invariantHolds(state: ScrubState, contents: Record<string, string>): vo
   const known = new Map(includedFindings(state).map(f => [f.id, f]));
   for (const [file, text] of Object.entries(contents)) {
     if (excluded.has(file)) continue;
-    const fresh = applyScan(applyFileHashes(emptyScrubState(), { [file]: sha(text) }), file, sha(text), scanDeterministicSecrets(text));
+    const fresh = applyScan(applyFileHashes(emptyScrubState(), { [file]: sha(text) }), file, sha(text), scan(file, text));
+    // An included binary file was always shown to the owner.
+    if (file === BINARY) expect(fresh.findings).toHaveLength(1);
     for (const finding of fresh.findings) {
       const recorded = known.get(finding.id);
       expect(recorded, `unrevealed finding in ${file}`).toBeDefined();
       expect(["removed", "kept"]).toContain(recorded!.state);
       if (isLocked(recorded!)) expect(recorded!.state).toBe("removed");
+      // Bytes that cannot be rewritten are published only as an explicit Keep, never as "removed".
+      if (!isStoreFindingRemovable(recorded!)) expect(recorded!.state).toBe("kept");
     }
   }
 }
@@ -57,7 +63,7 @@ describe("publish scrub state vs the TLA+ model (StorePublish.tla)", () => {
       let state = applyFileHashes(emptyScrubState(), Object.fromEntries(Object.entries(contents).map(([f, t]) => [f, sha(t)])));
       for (let step = 0; step < 40; step += 1) {
         const action = Math.floor(next() * 6);
-        if (action === 0) { const file = pick(FILES); state = applyScan(state, file, sha(contents[file]!), scanDeterministicSecrets(contents[file]!)); }
+        if (action === 0) { const file = pick(FILES); state = applyScan(state, file, sha(contents[file]!), scan(file, contents[file]!)); }
         else if (action === 1 && state.findings.length) {
           const finding = pick(state.findings);
           try { state = decide(state, finding.id, next() < 0.5 ? "kept" : "removed"); }
@@ -70,7 +76,7 @@ describe("publish scrub state vs the TLA+ model (StorePublish.tla)", () => {
           for (const file of FILES) if (next() < 0.4) contents[file] = write();
           state = applyFileHashes(state, Object.fromEntries(Object.entries(contents).map(([f, t]) => [f, sha(t)])));
         }
-        else if (action === 5) for (const f of state.findings) { if (f.state === "unseen") state = decide(state, f.id, "removed"); state = markSeen(state, f.kind); }
+        else if (action === 5) for (const f of state.findings) { if (f.state === "unseen") state = decide(state, f.id, isStoreFindingRemovable(f) ? "removed" : "kept"); state = markSeen(state, f.kind); }
         invariantHolds(state, contents);
       }
     }
@@ -84,6 +90,20 @@ describe("publish scrub state vs the TLA+ model (StorePublish.tla)", () => {
     state = applyScan(state, "src/app.ts", sha(text), scanDeterministicSecrets(text));
     expect(state.findings[0]).toMatchObject({ kind: "secret", state: "removed", maskedBefore: "sk-ant…23" });
     expect(() => decide(state, state.findings[0]!.id, "kept")).toThrow(ScrubDecisionError);
+  });
+
+  it("a binary file holds submit back until it is kept or left out; Remove is refused (Codex P0)", () => {
+    const hashes = { "data.sqlite": sha("rows"), "index.html": sha("<html>") };
+    let state = applyFileHashes(emptyScrubState(), hashes);
+    state = applyScan(state, "index.html", hashes["index.html"], []);
+    state = applyScan(state, "data.sqlite", hashes["data.sqlite"], [binaryUncheckedHit("data.sqlite")]);
+    state = markSeen(state, "private_file");
+    const [finding] = state.findings;
+    expect(finding).toMatchObject({ kind: "private_file", ruleId: "binary.unchecked", confidence: "medium", state: "unseen" });
+    expect(submitGuard(state)).toEqual({ ok: false, reason: "unresolved" });
+    expect(() => decide(state, finding!.id, "removed")).toThrow(ScrubDecisionError);
+    expect(submitGuard(decide(state, finding!.id, "kept"))).toEqual({ ok: true, reason: "ok" });
+    expect(submitGuard(leaveOut(state, "data.sqlite"))).toEqual({ ok: true, reason: "ok" });
   });
 
   it("a secret in minified code blocks submit until the file is left out", () => {

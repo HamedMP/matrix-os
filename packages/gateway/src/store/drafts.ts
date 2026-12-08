@@ -5,7 +5,9 @@ import {
   STORE_ARTIFACT_MAX_BYTES,
   STORE_SCRUB_CHUNK_BYTES,
   StoreError,
+  STORE_BINARY_UNCHECKED_RULE,
   analyzeAppCapabilities,
+  binaryUncheckedHit,
   isCredentialFilePath,
   scanDeterministicSecrets,
   type StoreDraftPatch,
@@ -254,7 +256,12 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
           const text = await readText(draft, file.path);
           hits.push(...scanDeterministicSecrets(text));
           chunk += Math.max(1, Math.ceil(file.bytes / STORE_SCRUB_CHUNK_BYTES));
-        } else chunk += 1;
+        } else {
+          // Binary contents are not scanned, so the file is never a silent pass: the owner sees it
+          // and keeps it knowingly or leaves it out (Remove cannot rewrite its bytes).
+          hits.push(binaryUncheckedHit(file.path));
+          chunk += 1;
+        }
         await withLock(id, async () => {
           draft = await get(id);
           // The scanner stops at 500 hits, so 500 may mean more: the file is blocked (leave it out)
@@ -407,6 +414,9 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
           const bytes = await readFile(join(root, draft.id, "clean", file.path));
           // The bytes sent must be the bytes the scrub checked.
           if (createHash("sha256").update(bytes).digest("hex") !== draft.state.files[file.path]?.scannedSha) throw new StoreError("conflict");
+          // Binary bytes leave the computer only on the owner's explicit Keep. This also holds a draft
+          // back that was checked before binary files were reported (it has no such finding).
+          if (!file.text && !draft.state.findings.some(f => f.file === file.path && f.ruleId === STORE_BINARY_UNCHECKED_RULE && f.state === "kept")) throw new StoreError("conflict");
           // R-SC-3: what the creator removed is rewritten out of the bytes that leave the computer.
           const out = file.text ? rewriteBytes(file.path, bytes, removed) : bytes;
           total += out.length;

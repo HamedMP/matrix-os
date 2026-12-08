@@ -32,8 +32,14 @@ export function runStoreChecks(files: { path: string; bytes: Buffer }[], declare
   }
   rows.push(runtimeOk ? { checkId: 'runtime', status: 'passed', detail: 'static_or_vite' } : { checkId: 'runtime', status: 'failed', detail: 'needs_server' });
   // A secret the creator restored, or one the on-device check missed, fails here (R-RV-1).
+  // Only text is rescanned. A binary file is not scanned here and this pass is no proof that it is
+  // safe: it is in the artifact because its owner kept it knowingly in the on-device privacy check,
+  // which reports every binary file (rule `binary.unchecked`) and refuses to upload one that was
+  // not kept. The detail says how many files were left unscanned, so a pass is never read as more.
   const leaked = texts.some(t => scanDeterministicSecrets(t.text).some(h => (h.kind === 'secret' || h.kind === 'credential') && h.confidence === 'high'));
-  rows.push(leaked ? { checkId: 'secret_rescan', status: 'failed', detail: 'high_confidence_secret' } : { checkId: 'secret_rescan', status: 'passed', detail: `${texts.length}_files` });
+  const binaryFiles = files.length - texts.length;
+  rows.push(leaked ? { checkId: 'secret_rescan', status: 'failed', detail: 'high_confidence_secret' }
+    : { checkId: 'secret_rescan', status: 'passed', detail: binaryFiles > 0 ? `${texts.length}_text_files_${binaryFiles}_binary_not_scanned` : `${texts.length}_files` });
   const analysis = analyzeAppCapabilities(texts);
   const declaredSet = new Set(declared.flatMap(d => d.actions.map(a => `${d.id}.${a}`)));
   const undeclared = analysis.integrations.flatMap(i => i.actions.map(a => `${i.service}.${a}`)).filter(x => !declaredSet.has(x));

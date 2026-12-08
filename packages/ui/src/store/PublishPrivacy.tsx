@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { STORE_FINDING_KINDS, type StoreFindingKind, type StorePublishDraft, type StoreScrubFinding } from "@matrix-os/contracts/store";
+import { STORE_FINDING_KINDS, isStoreFindingRemovable, type StoreFindingKind, type StorePublishDraft, type StoreScrubFinding } from "@matrix-os/contracts/store";
 import { Button } from "../Button.js";
 
 const ROW_LABEL: Record<keyof StorePublishDraft["scrub"]["rows"], string> = {
@@ -32,6 +32,8 @@ export function PrivacyProgress({ draft }: { draft: StorePublishDraft }) {
 
 function findingAction(finding: StoreScrubFinding): "restore" | "remove" | null {
   if (finding.state === "blocked") return null;
+  // A binary file's bytes cannot be rewritten: it is kept or left out, never "removed".
+  if (!isStoreFindingRemovable(finding)) return null;
   if (finding.kind === "credential" || (finding.kind === "secret" && finding.confidence === "high")) return null;
   return finding.state === "kept" ? "remove" : finding.state === "removed" ? "restore" : null;
 }
@@ -80,12 +82,18 @@ export function PrivacyReview({ draft, busy, onDecide, onSeen, onLeaveOut, onChe
           <ul className="mxs-findings">
             {group.items.slice(0, shown[group.kind] ?? 200).map(finding => {
               const action = findingAction(finding);
+              const removable = isStoreFindingRemovable(finding);
               return (
                 <li key={finding.id} className="mxs-finding" data-state={finding.state}>
                   <code>{finding.file}:{finding.line}</code>
-                  <span><span className="mxs-strike">{finding.maskedBefore}</span> → {finding.after}</span>
+                  {removable ? <span><span className="mxs-strike">{finding.maskedBefore}</span> → {finding.after}</span> : <span>{finding.why}</span>}
                   <span className="mxs-muted" title={finding.why}>{finding.state === "unseen" ? "Needs your choice" : finding.state === "blocked" ? "Blocks publish" : finding.state === "kept" ? "Kept" : "Removed"}</span>
-                  {finding.state === "unseen" ? (
+                  {!removable ? (
+                    <span className="mxs-finding__actions">
+                      {finding.state === "unseen" ? <Button variant="secondary" size="sm" disabled={busy} onClick={() => onDecide(finding, "kept")}>Keep</Button> : null}
+                      <Button variant="ghost" size="sm" disabled={busy} onClick={() => onLeaveOut(finding.file)}>Leave the file out</Button>
+                    </span>
+                  ) : finding.state === "unseen" ? (
                     <span className="mxs-finding__actions">
                       <Button variant="secondary" size="sm" disabled={busy} onClick={() => onDecide(finding, "removed")}>Remove</Button>
                       <Button variant="ghost" size="sm" disabled={busy} onClick={() => onDecide(finding, "kept")}>Keep</Button>
