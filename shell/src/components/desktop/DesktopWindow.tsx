@@ -23,6 +23,8 @@ import { FileBrowser } from "@/components/file-browser/FileBrowser";
 import { PreviewWindow } from "@/components/preview-window/PreviewWindow";
 import { TerminalApp } from "@/components/terminal/TerminalApp";
 import { TrafficLights } from "./DesktopDockControls";
+import "./builtin-surface-mounts";
+import { RegisteredBuiltinSurface } from "./ws9-builtins";
 import type { CollaborativeAppDirectoryItem } from "@matrix-os/contracts";
 import { sharedAppWindowPath, sharedAppWindowTitle } from "@/lib/shared-app-target";
 
@@ -294,8 +296,8 @@ export function DesktopWindow({
         ) : win.path === "__activity-monitor__" ? (
           <ActivityMonitorApp />
         ) : (
-          <AppViewer path={win.path} active={active}
-            sharedAppTarget={win.sharedAppTarget} onOpenApp={onAppOpen} visible={visible} />
+          <RegisteredBuiltinSurface windowId={win.id} path={win.path} title={win.title} active={active} visible={visible} mobile={false} presentation="desktop" close={() => onCloseWindow(win.id)} fallback={<AppViewer path={win.path} active={active}
+            sharedAppTarget={win.sharedAppTarget} onOpenApp={onAppOpen} visible={visible} />} />
         )}
         {interacting && (
           <div className="absolute inset-0 z-10" />
