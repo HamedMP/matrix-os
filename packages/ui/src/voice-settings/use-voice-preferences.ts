@@ -11,9 +11,32 @@ import { INITIAL_PREFERENCES_STATE, reducePreferences } from "./preferences-mode
  */
 const SAVED_EVENT = "matrix:voice-preferences-saved";
 
+/** Sends edits left over when Settings closed; a conflict or failure is logged (the next open reloads). */
+function sendQueued(client: VoicePreferencesClient, patch: VoicePreferencesPatch, revision: number): void {
+  void client.update(patch, revision, AbortSignal.timeout(10_000)).then((result) => {
+    if (result.status === "saved") window.dispatchEvent(new CustomEvent(SAVED_EVENT, { detail: result.preferences }));
+    else console.warn("[voice-settings] queued save not applied:", result.status);
+  }, (error: unknown) => console.warn("[voice-settings] queued save failed:", error instanceof Error ? error.name : typeof error));
+}
+
+/** Later patches win per field; sections merge. */
+function mergePatches(patches: readonly VoicePreferencesPatch[]): VoicePreferencesPatch {
+  const merged: Record<string, Record<string, unknown>> = {};
+  for (const patch of patches) {
+    for (const [section, fields] of Object.entries(patch)) merged[section] = { ...merged[section], ...(fields as Record<string, unknown>) };
+  }
+  return merged as VoicePreferencesPatch;
+}
+
 export function useVoicePreferences(client: VoicePreferencesClient) {
   const [state, dispatch] = useReducer(reducePreferences, INITIAL_PREFERENCES_STATE);
   const inFlight = useRef(false);
+  /** Edits queued behind a pending save when Settings closed; the save's callback sends them. */
+  const queuedOnUnmount = useRef<VoicePreferencesPatch | null>(null);
+  const latest = useRef(state);
+  useEffect(() => { latest.current = state; }, [state]);
+  const clientRef = useRef(client);
+  useEffect(() => { clientRef.current = client; }, [client]);
 
   // Settings and the talk bar each hold a copy; a save in one reaches the other.
   useEffect(() => {
@@ -47,18 +70,32 @@ export function useVoicePreferences(client: VoicePreferencesClient) {
     const controller = new AbortController();
     void client.update(next, revision, controller.signal).then((result) => {
       inFlight.current = false;
+      const queued = queuedOnUnmount.current;
+      queuedOnUnmount.current = null;
       if (result.status === "saved") {
         dispatch({ type: "saved", preferences: result.preferences });
         window.dispatchEvent(new CustomEvent(SAVED_EVENT, { detail: result.preferences }));
+        if (queued) sendQueued(client, queued, result.preferences.revision);
       }
       else if (result.status === "conflict") dispatch({ type: "conflict", current: result.current });
       else dispatch({ type: "save_failed" });
     }, (error: unknown) => {
       inFlight.current = false;
+      queuedOnUnmount.current = null;
       console.warn("[voice-settings] save failed:", error instanceof Error ? error.name : typeof error);
       dispatch({ type: "save_failed" });
     });
   }, [blocked, client, next, revision]);
+
+  // Leaving Settings mid-save: edits queued behind the pending save are merged and sent once it settles.
+  useEffect(() => () => {
+    const snapshot = latest.current;
+    const queued = snapshot.pending.slice(inFlight.current ? 1 : 0);
+    if (queued.length === 0 || snapshot.conflict || snapshot.saveFailed) return;
+    const merged = mergePatches(queued);
+    if (inFlight.current) queuedOnUnmount.current = merged;
+    else if (snapshot.server) sendQueued(clientRef.current, merged, snapshot.server.revision);
+  }, []);
 
   const edit = useCallback((patch: VoicePreferencesPatch) => dispatch({ type: "edit", patch }), []);
   const useMine = useCallback(() => dispatch({ type: "use_mine" }), []);

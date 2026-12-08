@@ -5,7 +5,6 @@ import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import Image from "next/image";
 import {
   Bell,
-  MicIcon,
   PaletteIcon,
   UserIcon,
   MessageSquareIcon,
@@ -80,7 +79,6 @@ const sections = [
   { id: "chat-import", label: "Import chats", icon: UploadIcon },
   { id: "plugins", label: "Plugins", icon: PuzzleIcon },
   { id: "notifications", label: "Notifications", icon: Bell },
-  { id: "voice", label: "Voice", icon: MicIcon },
   { id: "appearance", label: "Appearance", icon: PaletteIcon },
   { id: "views-plugins", label: "Views & plugins", icon: PuzzleIcon },
   { id: "connect-agent", label: "Connect your agent", icon: CableIcon },
@@ -281,6 +279,9 @@ function SettingsFrame({
     ? flaggedSections
     : flaggedSections.filter((section) => section.id !== "billing" && section.id !== "organization"))
     .filter((section) => voiceSettingsVisible || section.id !== "voice");
+  const standardFrameSections: SettingsSection[] = showBillingSection
+    ? visibleSections
+    : visibleSections.filter((section) => section.id !== "billing" && section.id !== "organization");
   const frameVisibleSections: SettingsSection[] = onboardingMode
     ? standardFrameSections.reduce<SettingsSection[]>((result, section) => {
         result.push(section);
@@ -307,7 +308,7 @@ function SettingsFrame({
   const [previousNavigation, setPreviousNavigation] = useState({ open, requestId: navigationRequestId });
   // Delayed unmount so the exit animation has time to play. `visible`
   // flips one frame after mount so the enter transition has a distinct
-  // "from" state to animate out of. Same pattern as VocalPanel.
+  // "from" state to animate out of.
   // react-doctor-disable-next-line react-doctor/no-derived-useState -- not a mirror of `open`: `mounted` stays true through the ~320ms exit window after `open` flips to false so the close animation can play, then unmounts via the timer below
   const [mounted, setMounted] = useState(open);
   const [visible, setVisible] = useState(false);
@@ -460,7 +461,6 @@ function SettingsFrame({
 
             <main hidden={mobile && !mobileDetail} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain">
               {activeSection === "notifications" && <NotificationsSection mobile={mobile} />}
-              {activeSection === "voice" && <ShellVoiceSettings />}
               {activeSection === "appearance" && <AppearanceSection />}
               {activeSection === "views-plugins" && <ViewsPluginsSection />}
               {activeSection === "connect-agent" && (viewsPluginsEnabled ? <ConnectAgentSettingsSection /> : <ConnectAgentDisabled />)}

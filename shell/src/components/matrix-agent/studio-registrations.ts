@@ -1,3 +1,4 @@
+import { registerShellVoiceSettingsPage } from "../voice/voice-settings-page";
 import { matrixAgentStudioCommands } from "@matrix-os/ui/matrix-agent";
 import { registerStudioCommand, type StudioHost } from "@matrix-os/ui/studio";
 
@@ -8,4 +9,5 @@ import { registerStudioCommand, type StudioHost } from "@matrix-os/ui/studio";
 export function registerVoiceStudio(_host: StudioHost): void {
   const platform = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform) ? "mac" : "other";
   for (const command of matrixAgentStudioCommands(platform)) registerStudioCommand(command);
+  registerShellVoiceSettingsPage();
 }

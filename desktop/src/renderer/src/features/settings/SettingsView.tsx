@@ -66,7 +66,6 @@ export type SettingsSectionId =
   | "views-plugins"
   | "connect-agent"
   | "notifications"
-  | "voice"
   | "shortcuts"
   | "installed-apps"
   | "organization"
@@ -95,7 +94,6 @@ const SECTIONS: { id: SettingsSectionId; label: string; icon: React.ReactNode; g
   { id: "cli", label: "CLI", icon: <SquareTerminal size={15} />, group: "Integrations" },
   { id: "connect-agent", label: "Connect your agent", icon: <SquareTerminal size={15} />, group: "Integrations" },
   { id: "notifications", label: "Notifications", icon: <Bell size={15} />, group: "You" },
-  { id: "voice", label: "Voice", icon: <VoiceSettingsIcon />, group: "You" },
   { id: "appearance", label: "Appearance", icon: <Palette size={15} />, group: "You" },
   { id: "views-plugins", label: "Views & plugins", icon: <AppWindow size={15} />, group: "You" },
   { id: "shortcuts", label: "Shortcuts", icon: <KeyboardIcon size={15} />, group: "You" },
@@ -188,6 +186,7 @@ export function SettingsSidebar({
           {SECTIONS_BY_GROUP[group]?.filter((s) => (installsAvailable || s.id !== "installed-apps") && (viewsPluginsEnabled || (s.id !== "views-plugins" && s.id !== "connect-agent")) && (voiceVisible || s.id !== "voice")).map((s) => {
             const active = s.id === current;
           {SECTIONS_BY_GROUP[group]?.filter((s) => (installsAvailable || s.id !== "installed-apps") && (viewsPluginsEnabled || (s.id !== "views-plugins" && (s.id !== "connect-agent" || studioEnabled)))).map((s) => {
+          {SECTIONS_BY_GROUP[group]?.filter((s) => installsAvailable || s.id !== "installed-apps").map((s) => {
             const active = s.id === section;
             return (
               <button
@@ -284,7 +283,6 @@ export default function SettingsView({
           {section === "account" ? <AccountSection /> : null}
           {section === "billing" ? <BillingSection /> : null}
           {section === "notifications" ? <NotificationsSection /> : null}
-          {section === "voice" ? <DesktopVoiceSettings /> : null}
           {section === "appearance" ? <AppearanceSection /> : null}
           {section === "views-plugins" ? <ViewsPluginsSection /> : null}
           {section === "connect-agent" ? <ConnectAgentGate /> : null}
