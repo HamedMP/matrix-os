@@ -248,6 +248,15 @@ export const BRAIN_MIGRATIONS: readonly BrainMigration[] = [
     },
   },
   {
+    id: "0012_positional_passages",
+    async up(trx) {
+      // Rebuild passages for notes that may have exceeded the vector's position budget.
+      await sql`UPDATE brain_items SET content_hash = ''
+        WHERE source_id IN (SELECT id FROM brain_sources WHERE kind = 'vault')
+          AND deleted_at IS NULL AND char_length(coalesce(search_text, body)) > 510`.execute(trx);
+    },
+  },
+  {
     id: "0011_personal_source_jobs",
     async up(trx) {
       await sql`ALTER TABLE brain_items ADD COLUMN source_doc jsonb`.execute(trx);

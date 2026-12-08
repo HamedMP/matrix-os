@@ -2,6 +2,7 @@ import { sql, type Kysely } from "kysely";
 import type { BrainSearchResponse, BrainSearchResult } from "@matrix-os/contracts/brain";
 import type { BrainDatabase } from "../database.js";
 import type { VaultIndex } from "../indexer/vault-index.js";
+import { searchNoteMatches } from "./passages.js";
 import { HL_END, HL_START, toSnippet } from "./snippet.js";
 import type { BrainAppSources } from "./app-sources.js";
 
@@ -39,11 +40,8 @@ export class BrainSearchService {
     const sourceId = await this.options.index.sourceId();
     const like = `%${escapeLike(q)}%`;
     const query = sql`websearch_to_tsquery('english', ${q})`;
-    // A note longer than the preview is also indexed as bounded, overlapping passages. The note's own
-    // vector stops counting word positions part-way through a long note, so a phrase is matched
-    // within a passage; short notes have no passages and match on their own vector as before.
-    const matches = sql<boolean>`(search @@ ${query} OR title ILIKE ${like} ESCAPE '\\'
-      OR id IN (SELECT p.item_id FROM brain_item_passages p WHERE p.search @@ ${query}))`;
+    const textMatches = await searchNoteMatches(this.options.db, q, query);
+    const matches = sql<boolean>`(${textMatches} OR title ILIKE ${like} ESCAPE '\\')`;
     const headlineOptions = `StartSel=${HL_START},StopSel=${HL_END},MaxWords=30,MinWords=12,MaxFragments=1,HighlightAll=false`;
     // Ranking picks the page first; only those rows have their text read. The headline of a long
     // note is built from its best matching passage. Otherwise it comes from a bounded window that
