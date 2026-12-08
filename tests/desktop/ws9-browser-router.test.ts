@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createServer as createHttpServer, request as httpRequest, type Server as HttpServer } from "node:http";
 import { connect as netConnect, createServer as createNetServer, type Server as NetServer } from "node:net";
-import { createRouteClient, type RouteSocket } from "../../desktop/src/main/browser-router/route-client";
+import { ROUTE_FRAME, decodeRouteFrame, encodeRouteFrame, type RouteFrame, type RouteFrameType } from "@matrix-os/contracts";
+import { createRouteClient, type RouteSocket, type RouteState } from "../../desktop/src/main/browser-router/route-client";
 import { startRouteProxy, type RouteProxy } from "../../desktop/src/main/browser-router/proxy-server";
 import { createRouteSession } from "../../packages/gateway/src/browser-route/route-session";
 import { createRouteTickets } from "../../packages/gateway/src/browser-route/tickets";
@@ -32,6 +33,123 @@ function bridge(tickets: ReturnType<typeof createRouteTickets>, live: { sessions
     return socket;
   };
 }
+
+// Detects: a tunnel that stalls without closing (sleeping laptop, dead NAT entry) leaving
+// tabs loading forever, and a single OPEN the computer never answers hanging its request.
+describe("WS-9 B-6 route heartbeat and stream deadlines", () => {
+  const TIMERS = ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] as const;
+  afterEach(() => vi.useRealTimers());
+
+  /** A computer that authenticates, then answers OPEN and PING only while told to. */
+  function fakeComputer() {
+    const computer = {
+      sockets: [] as RouteSocket[],
+      sent: [] as RouteFrame[],
+      answersPings: true,
+      answersOpens: true,
+      states: [] as RouteState[],
+    };
+    const reply = (socket: RouteSocket, type: RouteFrameType, streamId: number) =>
+      queueMicrotask(() => socket.onmessage?.({ data: encodeRouteFrame(type, streamId).buffer }));
+    const client = createRouteClient({
+      getGatewayOrigin: () => "https://app.example.test",
+      getToken: () => "session-token",
+      runtimeSlot: "primary",
+      onState: (state) => computer.states.push(state),
+      fetchFn: (async (input: RequestInfo | URL) => new URL(String(input)).pathname === "/api/browser/route-tickets"
+        ? new Response(JSON.stringify({ ticket: "t".repeat(43), expiresAt: new Date(Date.now() + 60_000).toISOString() }))
+        : new Response(JSON.stringify({ token: "ws-token" }))) as typeof fetch,
+      createSocket: () => {
+        const socket: RouteSocket = {
+          binaryType: "arraybuffer", readyState: 0,
+          send: (data) => {
+            const frame = decodeRouteFrame(data)!;
+            computer.sent.push(frame);
+            if (frame.type === ROUTE_FRAME.AUTH) reply(socket, ROUTE_FRAME.AUTH_OK, 0);
+            if (frame.type === ROUTE_FRAME.OPEN && computer.answersOpens) reply(socket, ROUTE_FRAME.OPENED, frame.streamId);
+            if (frame.type === ROUTE_FRAME.PING && computer.answersPings) reply(socket, ROUTE_FRAME.PONG, 0);
+          },
+          close: () => { if (socket.readyState !== 3) { socket.readyState = 3; socket.onclose?.(); } },
+          onopen: null, onmessage: null, onclose: null, onerror: null,
+        };
+        computer.sockets.push(socket);
+        queueMicrotask(() => { socket.readyState = 1; socket.onopen?.(); });
+        return socket;
+      },
+    });
+    return { client, computer };
+  }
+  const sentOf = (computer: { sent: RouteFrame[] }, type: RouteFrameType) => computer.sent.filter((frame) => frame.type === type);
+
+  it("pings every 20 s and ends every stream with route_lost after two unanswered pings", async () => {
+    vi.useFakeTimers({ toFake: [...TIMERS] });
+    const { client, computer } = fakeComputer();
+    const stream = await client.open("example.com", 443);
+    const closed: string[] = [];
+    stream.onClose = (code) => closed.push(code);
+
+    // A computer that answers stays routed, however long the tab is idle.
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(sentOf(computer, ROUTE_FRAME.PING)).toHaveLength(15);
+    expect(client.state()).toBe("routed");
+    expect(closed).toEqual([]);
+
+    // The tunnel stalls: the socket stays open but nothing comes back.
+    computer.answersPings = false;
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(client.state()).toBe("routed");
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(client.state()).toBe("route_lost");
+    expect(closed).toEqual(["route_lost"]);
+    expect(computer.sockets[0]!.readyState).toBe(3);
+    expect(sentOf(computer, ROUTE_FRAME.PING)).toHaveLength(17);
+
+    // Retry opens a fresh route (a new socket and ticket); nothing goes direct.
+    computer.answersPings = true;
+    await client.open("example.com", 443);
+    expect(computer.sockets).toHaveLength(2);
+    expect(client.state()).toBe("routed");
+    client.close();
+  });
+
+  it("closes a stream with timeout when the computer never confirms its OPEN, and keeps the route", async () => {
+    vi.useFakeTimers({ toFake: [...TIMERS] });
+    const { client, computer } = fakeComputer();
+    const healthy = await client.open("example.com", 443);
+    computer.answersOpens = false;
+    const stalled = client.open("stalled.example.com", 443);
+    const outcome = stalled.then(() => "opened", (error: Error) => error.message);
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect(sentOf(computer, ROUTE_FRAME.CLOSE)).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await outcome).toBe("timeout");
+    // The computer is told to give the stream up, and the route and its other streams carry on.
+    const closes = sentOf(computer, ROUTE_FRAME.CLOSE);
+    expect(closes).toHaveLength(1);
+    expect(closes[0]!.streamId).not.toBe(healthy.id);
+    expect(client.state()).toBe("routed");
+    client.close();
+  });
+
+  it("stops pinging and never comes back once closed, even mid-connect", async () => {
+    vi.useFakeTimers({ toFake: [...TIMERS] });
+    const { client, computer } = fakeComputer();
+    await client.open("example.com", 443);
+    client.close();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(sentOf(computer, ROUTE_FRAME.PING)).toHaveLength(0);
+    expect(client.state()).toBe("idle");
+
+    // Closed while the next route is still authenticating: that route is abandoned, not left running.
+    const reopening = client.open("example.com", 443).then(() => "opened", (error: Error) => error.message);
+    client.close();
+    expect(await reopening).toBe("Route closed");
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(client.state()).toBe("idle");
+    expect(sentOf(computer, ROUTE_FRAME.PING)).toHaveLength(0);
+    expect(computer.sockets.every((socket) => socket.readyState === 3)).toBe(true);
+  });
+});
 
 describe("WS-9 C2 routed partition: local proxy → route → computer", () => {
   let site: HttpServer;
