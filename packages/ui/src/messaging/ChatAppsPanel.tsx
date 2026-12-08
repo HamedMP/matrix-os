@@ -212,7 +212,9 @@ function NetworkRow({
       <div style={s.row}>
         <span style={{ display: "flex", flexDirection: "column", gap: 2 }}>
           <span style={{ ...s.body, fontWeight: 600 }}>{row.label}</span>
-          {row.accounts.length === 0 ? <span style={s.muted}>Not connected</span> : null}
+          {row.unavailable ? (
+            <span style={s.muted}>{row.label} is unavailable right now.</span>
+          ) : row.accounts.length === 0 ? <span style={s.muted}>Not connected</span> : null}
         </span>
         {row.action ? (
           <Button size="sm" variant={row.action === "connect" ? "primary" : "secondary"} onClick={onLink} aria-label={`${row.action === "connect" ? "Connect" : "Reconnect"} ${row.label}`}>

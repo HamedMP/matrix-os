@@ -62,6 +62,25 @@ describe("chat apps panel", () => {
     expect(screen.getByRole("note").textContent).toMatch(/unofficial/);
   });
 
+  it("keeps Connect and Remove on healthy networks and shows the outage on the one that is down", async () => {
+    const partial = status({
+      availability: "ready",
+      networks: [
+        { network: "whatsapp", availability: "unavailable", accounts: [{ accountId: "wa-1", state: "needs_relink" }] },
+        { network: "telegram", availability: "ready", accounts: [{ accountId: "tg-1", displayName: "Sara", state: "connected" }] },
+        { network: "linkedin", availability: "ready", accounts: [] },
+      ],
+    });
+    const gateway = fakeGateway({ [STATUS]: () => ({ body: partial }), [CONVERSATIONS]: () => ({ body: conversations([]) }) });
+    render(<ChatAppsPanel scope="owner" fetch={gateway.fetch} />);
+    const whatsapp = await screen.findByRole("listitem", { name: "WhatsApp" });
+    expect(within(whatsapp).getByText("WhatsApp is unavailable right now.")).toBeTruthy();
+    expect(within(whatsapp).queryByRole("button", { name: /connect/i })).toBeNull();
+    expect(within(screen.getByRole("listitem", { name: "Telegram" })).getByRole("button", { name: "Remove Sara" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Connect LinkedIn" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("keeps linked account names, their labels and the removal dialog out of session replay", async () => {
     const gateway = fakeGateway({ [STATUS]: () => ({ body: readyWithAccounts() }), [CONVERSATIONS]: () => ({ body: conversations([]) }) });
     const { container } = render(<ChatAppsPanel scope="owner" fetch={gateway.fetch} />);
