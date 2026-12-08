@@ -5,7 +5,7 @@
  * parsed with the contract schemas, so a drifting gateway fails closed here.
  */
 import {
-  SpawnResponseSchema, RaceResponseSchema, RacesListResponseSchema, NodesListResponseSchema, NotesResponseSchema, SpaceNoteSchema, AgentApprovalSchema, AgentsErrorCodeSchema, DecideApprovalResponseSchema, InboxActResponseSchema, InboxCountsSchema, InboxListResponseSchema,
+  AgentNodeSchema, ArchivedSessionsResponseSchema, SpawnResponseSchema, RaceResponseSchema, RacesListResponseSchema, NodesListResponseSchema, NotesResponseSchema, SpaceNoteSchema, AgentApprovalSchema, AgentsErrorCodeSchema, DecideApprovalResponseSchema, InboxActResponseSchema, InboxCountsSchema, InboxListResponseSchema,
   parseAgentsServerFrame,
   type ActivityInboxItem, type AgentsErrorCode, type AgentsServerFrame, type InboxActRequest, type InboxCounts,
   type InboxFilter, type InboxListResponse, type AgentApproval, type SpawnRequest, type SpawnResponse, type AgentNode, type SpaceNote, type CreateRaceRequest, type Race, type DecideApprovalRequest, type DecideApprovalResponse,
@@ -44,6 +44,15 @@ export interface AgentsClient {
     markRead(input: { itemIds?: string[]; upToSeq?: number; device: string }): Promise<{ itemIds: string[] }>;
   };
   spawn(request: SpawnRequest): Promise<SpawnResponse>;
+  sessions: {
+    rename(nodeId: string, name: string, baseRevision: number): Promise<AgentNode>;
+    pin(nodeId: string, pinned: boolean, baseRevision: number): Promise<AgentNode>;
+    archive(nodeId: string, confirmStop: boolean): Promise<AgentNode>;
+    restore(nodeId: string): Promise<AgentNode>;
+    remove(nodeId: string): Promise<void>;
+    stop(nodeId: string): Promise<void>;
+    listArchived(before?: string): Promise<{ nodes: AgentNode[]; nextBefore: string | null }>;
+  };
   races: {
     create(request: CreateRaceRequest): Promise<Race>;
     list(): Promise<Race[]>;
@@ -98,6 +107,11 @@ export function createAgentsClient(transport: AgentsTransport): AgentsClient {
     return parse(await response.json());
   }
 
+  function sessionWrite(nodeId: string, verb: "rename" | "pin" | "archive" | "restore", body: unknown): Promise<AgentNode> {
+    return request(`/api/agents/sessions/${encodeURIComponent(nodeId)}/${verb}`, { method: "POST", body: JSON.stringify(body) },
+      (value) => AgentNodeSchema.parse((value as { node?: unknown }).node));
+  }
+
   return {
     inbox: {
       list(input = {}) {
@@ -136,6 +150,22 @@ export function createAgentsClient(transport: AgentsTransport): AgentsClient {
       appendNote(nodeId, text) {
         return request(`/api/agents/nodes/${encodeURIComponent(nodeId)}/notes`, { method: "POST", body: JSON.stringify({ text }) },
           (value) => SpaceNoteSchema.parse((value as { note?: unknown }).note));
+      },
+    },
+    sessions: {
+      rename: (nodeId, name, baseRevision) => sessionWrite(nodeId, "rename", { name, baseRevision }),
+      pin: (nodeId, pinned, baseRevision) => sessionWrite(nodeId, "pin", { pinned, baseRevision }),
+      archive: (nodeId, confirmStop) => sessionWrite(nodeId, "archive", { confirmStop }),
+      restore: (nodeId) => sessionWrite(nodeId, "restore", {}),
+      async remove(nodeId) {
+        await request(`/api/agents/sessions/${encodeURIComponent(nodeId)}`, { method: "DELETE" }, () => undefined);
+      },
+      async stop(nodeId) {
+        await request(`/api/agents/sessions/${encodeURIComponent(nodeId)}/stop`, { method: "POST", body: "{}" }, () => undefined);
+      },
+      listArchived(before) {
+        return request(`/api/agents/sessions/archived${before ? `?before=${encodeURIComponent(before)}` : ""}`, { method: "GET" },
+          (value) => ArchivedSessionsResponseSchema.parse(value));
       },
     },
     races: {

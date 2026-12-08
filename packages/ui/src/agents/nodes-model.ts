@@ -59,3 +59,25 @@ export function nodeGroups(nodes: readonly AgentNode[]): NodeGroup[] {
   return roots.sort((a, b) => worst(a) - worst(b) || b.createdAt.localeCompare(a.createdAt))
     .map((root) => ({ root, children: children.get(root.id) ?? [] }));
 }
+
+export interface TreeRow { node: AgentNode; depth: number }
+
+/** Depth-first rows, parents before children, siblings oldest first. */
+export function treeRows(nodes: readonly AgentNode[]): TreeRow[] {
+  const byParent = new Map<string | null, AgentNode[]>();
+  const ids = new Set(nodes.map((node) => node.id));
+  for (const node of nodes) {
+    const key = node.parentNodeId && ids.has(node.parentNodeId) ? node.parentNodeId : null;
+    byParent.set(key, [...(byParent.get(key) ?? []), node]);
+  }
+  const rows: TreeRow[] = [];
+  const visit = (parent: string | null, depth: number) => {
+    for (const node of (byParent.get(parent) ?? []).sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
+      rows.push({ node, depth });
+      if (depth < 6) visit(node.id, depth + 1);
+    }
+  };
+  visit(null, 0);
+  return rows;
+}
+

@@ -22,3 +22,6 @@ export { RaceLauncher } from "./RaceLauncher.js";
 export { RacesTab } from "./RacesTab.js";
 export { ComparisonBar } from "./ComparisonBar.js";
 export { formatMetric } from "./race-metrics.js";
+export { AgentSessionMenu } from "./AgentSessionMenu.js";
+export { SpaceTree } from "./SpaceTree.js";
+export { sessionMenu } from "./session-menu.js";

@@ -70,6 +70,28 @@ export const RaceSchema = z.object({
 }).strict();
 export type Race = z.infer<typeof RaceSchema>;
 
+/** RAC-6: keep one branch. Without tests run on the winner the person confirms "No tests ran" (vacuous-truth rule). */
+export const PickRaceRequestSchema = z.object({
+  entryId: z.string().uuid(),
+  baseRevision: z.number().int().min(1),
+  confirmNoTests: z.boolean().default(false),
+}).strict();
+export const UnpickRaceRequestSchema = z.object({ baseRevision: z.number().int().min(1) }).strict();
+/** Losing worktrees are removed after this undo window; their branches stay (RAC-6). */
+export const RACE_PICK_UNDO_MS = 5_000;
+
+export const RaceBenchmarkSchema = z.object({
+  id: z.string().uuid(),
+  raceId: z.string().uuid(),
+  projectId: z.string(),
+  task: z.string(),
+  baseCommit: z.string().nullable(),
+  testCommand: z.string().nullable(),
+  entries: z.array(RaceEntryInputSchema).min(RACE_MIN_ENTRIES).max(RACE_MAX_ENTRIES),
+  createdAt: z.string(),
+}).strict();
+export type RaceBenchmark = z.infer<typeof RaceBenchmarkSchema>;
+
 export const RaceResponseSchema = z.object({ race: RaceSchema, replayed: z.boolean().optional() }).strict();
 export const RacesListResponseSchema = z.object({ races: z.array(RaceSchema).max(50) }).strict();
 

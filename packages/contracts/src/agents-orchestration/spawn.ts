@@ -82,6 +82,7 @@ export const NodeChildrenResponseSchema = z.object({
   children: z.array(AgentNodeSchema).max(1_000),
 }).strict();
 
+export const ArchivedSessionsResponseSchema = z.object({ nodes: z.array(AgentNodeSchema).max(50), nextBefore: z.string().nullable() }).strict();
 export const NodesListResponseSchema = z.object({ nodes: z.array(AgentNodeSchema).max(1_000) }).strict();
 
 /** MSG-1: text into a node's pane, wrapped in the sender envelope. An agent sends as itself. */

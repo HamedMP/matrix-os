@@ -1,0 +1,7 @@
+ ✓ tests/ui/agents/sessions-ui.test.tsx (3 tests) 120ms
+ ❯ tests/ui/agents/race-ui.test.tsx (4 tests | 1 failed) 300ms
+
+ Test Files  1 failed | 1 passed (2)
+      Tests  1 failed | 6 passed (7)
+   Start at  03:30:01
+   Duration  2.31s

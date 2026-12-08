@@ -27,6 +27,8 @@ const AttentionSchema = z.object({
   approvalId: z.string().uuid().optional(),
   sourceRef: z.string().uuid().optional(),
   agentItemId: z.string().uuid().optional(),
+  /** An AttentionPush whose target is an agent item (requests/ws4-agent-push.md). */
+  target: z.object({ type: z.literal("agent_item"), itemId: z.string().uuid(), approvalId: z.string().uuid().optional() }).passthrough().optional(),
 }).passthrough();
 
 export function createAgentApprovalsPort(options: {
@@ -43,8 +45,9 @@ export function createAgentApprovalsPort(options: {
     async approvalForPush(attention) {
       const parsed = AttentionSchema.safeParse(attention);
       if (!parsed.success) return null;
-      const approvalId = parsed.data.approvalId ?? parsed.data.sourceRef
-        ?? (parsed.data.agentItemId && options.approvalIdForItem ? await options.approvalIdForItem(parsed.data.agentItemId) : null);
+      const itemId = parsed.data.agentItemId ?? parsed.data.target?.itemId;
+      const approvalId = parsed.data.approvalId ?? parsed.data.target?.approvalId ?? parsed.data.sourceRef
+        ?? (itemId && options.approvalIdForItem ? await options.approvalIdForItem(itemId) : null);
       if (!approvalId) return null;
       let approval;
       try {

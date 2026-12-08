@@ -27,6 +27,8 @@ import { registerAgentsStreamWebSocket } from "../agents/routes/stream-ws.js";
 export interface AgentOrchestrationMount {
   /** Resolves to the services, or null when the flag is off or startup failed. */
   services(): Promise<AgentOrchestrationServices | null>;
+  /** With `deferRoutes`, mounts the routes (call after every fallible step). */
+  mountRoutes(): void;
   close(): Promise<void>;
 }
 
@@ -55,6 +57,8 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
   sendText?: (ref: TabRef, text: string) => Promise<void>;
   terminate?: (ref: TabRef) => Promise<void>;
   env?: Record<string, string | undefined>;
+  /** Composer contract (D18): do fallible steps first and mount routes last, since Hono cannot unmount. */
+  deferRoutes?: boolean;
 }): AgentOrchestrationMount {
   const env = options.env ?? process.env;
   const { terminalAgents } = options;
@@ -69,6 +73,11 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
     async create(input) {
       const result = await worktreeManager.createWorktree({ projectSlug: input.projectSlug, branch: input.branch, createBranch: true, ...(input.baseRef ? { baseRef: input.baseRef } : {}) });
       return result.ok ? { ok: true, id: result.worktree.id, path: result.worktree.path } : { ok: false };
+    },
+    async remove(input) {
+      // A racer's worktree is disposable once another was kept; its branch stays.
+      const result = await worktreeManager.deleteWorktree({ projectSlug: input.projectSlug, worktreeId: input.worktreeId, confirmDirtyDelete: true });
+      if (!result.ok) console.warn("[agents] race worktree not removed:", result.error?.code ?? "unknown");
     },
   } : undefined;
   const interrupt = terminalAgents ? async (ref: TabRef) => { await terminalAgents.verbs.interrupt(ref); } : undefined;
@@ -95,16 +104,23 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
     ...(resolveCaller ? { resolveCaller } : {}),
     isHuman: (c) => isHumanCaller(c, options.getPrincipal, env),
   });
-  options.app.route("/api/agents", createAgentsInboxRoutes(context));
-  options.app.route("/api/agents", createAgentsApprovalRoutes(context));
-  options.app.route("/api/agents", createAgentsSpawnRoutes(context));
-  options.app.route("/api/agents", createAgentsNodeRoutes(context));
-  options.app.route("/api/agents", createAgentsWaitGraphRoutes(context));
-  options.app.route("/api/agents", createAgentsRaceRoutes(context));
-  options.app.route("/api/agents", createAgentsSessionRoutes(context));
-  registerAgentsStreamWebSocket({ app: options.app, upgradeWebSocket: options.upgradeWebSocket, context });
+  let mounted = false;
+  const mountRoutes = () => {
+    if (mounted) return;
+    mounted = true;
+    options.app.route("/api/agents", createAgentsInboxRoutes(context));
+    options.app.route("/api/agents", createAgentsApprovalRoutes(context));
+    options.app.route("/api/agents", createAgentsSpawnRoutes(context));
+    options.app.route("/api/agents", createAgentsNodeRoutes(context));
+    options.app.route("/api/agents", createAgentsWaitGraphRoutes(context));
+    options.app.route("/api/agents", createAgentsRaceRoutes(context));
+    options.app.route("/api/agents", createAgentsSessionRoutes(context));
+    registerAgentsStreamWebSocket({ app: options.app, upgradeWebSocket: options.upgradeWebSocket, context });
+  };
+  if (!options.deferRoutes) mountRoutes();
   return {
     services: () => ready,
+    mountRoutes,
     async close() {
       await (await ready)?.close();
     },
@@ -135,9 +151,11 @@ export async function startAgentsStudio(ctx: StudioV2ModuleContext): Promise<Stu
   const mount = mountAgentOrchestration({
     app: ctx.app, upgradeWebSocket: ctx.upgradeWebSocket, db: ctx.kysely, ownerIds: ctx.ownerIds,
     getPrincipal: ctx.requirePrincipal, homePath: ctx.homePath, terminalAgents: ctx.terminalAgents, env: ctx.env,
+    deferRoutes: true,
   });
-  // D20: WS-17 (push actions) and other surfaces decide through this port only.
+  // Fallible steps first (schema bootstrap, services), routes last (composer contract).
   const services = await mount.services();
+  // D20: WS-17 (push actions) and other surfaces decide through this port only.
   if (services) {
     ctx.ports.provide(AGENT_APPROVALS_PORT, createAgentApprovalsPort({
       approvals: services.approvals, decisions: services.approvalDecisions, ownerId: services.ownerId,
@@ -150,5 +168,7 @@ export async function startAgentsStudio(ctx: StudioV2ModuleContext): Promise<Stu
       },
     }));
   }
+  // With the flag off or startup failed, the routes still answer 503, never 404.
+  mount.mountRoutes();
   return { close: () => mount.close() };
 }
