@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RabbitSummary } from "@matrix-os/contracts/rabbits";
 import { RabbitsClientError, type RabbitsClient } from "./rabbits-client.js";
+import { useRetireUndo, visibleRabbitRows, type RabbitRetireUndo } from "./use-retire-undo.js";
 
 /** One Matrix computer that can hold rabbit records (spec "Where rabbits live"). */
 export interface RabbitComputerSource {
@@ -136,12 +137,17 @@ export type RabbitInventory = ReturnType<typeof useRabbits>;
 /** One inventory subscription a host shares between a count badge and an embedded gallery (Agents 3c.1). */
 export interface RabbitsInventorySource {
   computers: readonly RabbitComputerSource[];
+  /** `rabbits` are the visible rows: a pending or just-committed Retire is already left out, as the gallery shows. */
   inventory: RabbitInventory;
+  /** Retire with Undo, owned here so a pending retire and its window outlive the embedded gallery (Codex r6 P1-6). */
+  retire: RabbitRetireUndo;
 }
 
 export function useRabbitsInventorySource(computers: readonly RabbitComputerSource[]): RabbitsInventorySource {
-  const inventory = useRabbits(computers);
-  return useMemo(() => ({ computers, inventory }), [computers, inventory]);
+  const raw = useRabbits(computers);
+  const retire = useRetireUndo(raw.refresh);
+  const inventory = useMemo(() => ({ ...raw, rabbits: visibleRabbitRows(raw.rabbits, raw.slices, retire.hidden) }), [raw, retire.hidden]);
+  return useMemo(() => ({ computers, inventory, retire }), [computers, inventory, retire]);
 }
 
 export type RabbitInventoryCountState = "loading" | "ready" | "partial" | "unavailable";

@@ -12,7 +12,7 @@ import { RabbitProfileView } from "./RabbitProfileView.js";
 import { RabbitSidebar } from "./RabbitSidebar.js";
 import { RabbitsClientError } from "./rabbits-client.js";
 import { useRabbits, type RabbitComputerSource, type RabbitInventory, type RabbitsInventorySource } from "./use-rabbits.js";
-import { isRetireHidden, useRetireUndo } from "./use-retire-undo.js";
+import { useRetireUndo, visibleRabbitRows, type RabbitRetireUndo } from "./use-retire-undo.js";
 import { RabbitStudioPresentation } from "./studio-rabbit-navigation.js";
 
 function Toasts({ undo, error, onDismiss }: { undo: { label: string; run: () => void } | null; error: string | null; onDismiss: () => void }) {
@@ -38,9 +38,11 @@ type HomeView =
   | { kind: "routine" };
 
 /** Rabbit actions shared by the gallery menu and the profile: pause/resume and retire with Undo. */
-function useRabbitActions(computers: readonly RabbitComputerSource[], refresh: () => void) {
+function useRabbitActions(computers: readonly RabbitComputerSource[], refresh: () => void, shared?: RabbitRetireUndo) {
   const [actionError, setActionError] = useState<string | null>(null);
-  const retire = useRetireUndo(refresh);
+  // A host-owned source keeps retires above this view (Agents tab switch); a standalone view owns its own.
+  const own = useRetireUndo(refresh);
+  const retire = shared ?? own;
   const clientFor = useCallback((computerId: string) => computers.find((computer) => computer.id === computerId)?.client, [computers]);
   const computerOf = (rabbit: RabbitSummary) => (rabbit as RabbitSummary & { computerId?: string }).computerId ?? computers[0]?.id ?? "";
   const onRetire = (rabbit: RabbitSummary) => {
@@ -160,19 +162,15 @@ function RabbitsHomeOwnInventory(props: RabbitsHomeProps) {
   return <RabbitsHomeBody {...props} inventory={inventory} />;
 }
 
-function RabbitsHomeBody({ computers, inventory, navigation = "sidebar", initialView = "gallery", onOpenChat, navigationTarget, studio = false }: RabbitsHomeProps & { inventory: RabbitInventory }) {
+function RabbitsHomeBody({ computers, inventory, source, navigation = "sidebar", initialView = "gallery", onOpenChat, navigationTarget, studio = false }: RabbitsHomeProps & { inventory: RabbitInventory }) {
   const { slices, rabbits, refresh } = inventory;
   const recordComputer = computers[0];
   const warrens = useWarrens(recordComputer?.client);
   const [view, setView] = useState<HomeView>(initialView === "hatch" && recordComputer
     ? { kind: "hatch", computerId: recordComputer.id } : { kind: "gallery" });
-  const actions = useRabbitActions(computers, refresh);
-  const visible = useMemo(() => {
-    const hidden = new Map(actions.retire.hidden.map((entry) => [entry.key, entry]));
-    const requestedAt = new Map(slices.map((slice) => [slice.computerId, slice.requestedAt]));
-    // A committed retire hides a rabbit only in lists fetched before it; a fresher list that has it means a restore.
-    return rabbits.filter((rabbit) => !isRetireHidden(hidden.get(`${rabbit.computerId}:${rabbit.rabbitId}`), requestedAt.get(rabbit.computerId)));
-  }, [rabbits, slices, actions.retire.hidden]);
+  const actions = useRabbitActions(computers, refresh, source?.retire);
+  // A committed retire hides a rabbit only in lists fetched before it; a fresher list that has it means a restore.
+  const visible = useMemo(() => visibleRabbitRows(rabbits, slices, actions.retire.hidden), [rabbits, slices, actions.retire.hidden]);
 
   const onOpen = (rabbit: RabbitSummary) => setView({ kind: "profile", computerId: actions.computerOf(rabbit), rabbitId: rabbit.rabbitId });
   const onRetire = (rabbit: RabbitSummary) => { setView({ kind: "gallery" }); actions.onRetire(rabbit); };

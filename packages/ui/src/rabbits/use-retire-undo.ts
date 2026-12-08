@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 export const RETIRE_UNDO_MS = 5_000;
 /** Retired keys tracked per session (oldest dropped first). */
@@ -74,5 +74,19 @@ export function useRetireUndo(onSettled: () => void, now: () => number = Date.no
     return () => { for (const key of [...entries.keys()]) void flush(key); };
   }, [flush]);
 
-  return { hidden, toast, error, retire, undo, dismissError: () => setError(null) };
+  const dismissError = useCallback(() => setError(null), []);
+  // Stable between changes, so a host can share it (Agents keeps it above its tab switch) without re-rendering.
+  return useMemo(() => ({ hidden, toast, error, retire, undo, dismissError }), [hidden, toast, error, retire, undo, dismissError]);
+}
+
+export type RabbitRetireUndo = ReturnType<typeof useRetireUndo>;
+
+/** The rows a gallery shows: every row except retires still hidden for the list each computer returned. */
+export function visibleRabbitRows<Row extends { computerId: string; rabbitId: string }>(
+  rows: readonly Row[], slices: ReadonlyArray<{ computerId: string; requestedAt?: number }>, hidden: readonly HiddenRetire[],
+): Row[] {
+  if (hidden.length === 0) return [...rows];
+  const byKey = new Map(hidden.map((entry) => [entry.key, entry]));
+  const requestedAt = new Map(slices.map((slice) => [slice.computerId, slice.requestedAt]));
+  return rows.filter((row) => !isRetireHidden(byKey.get(`${row.computerId}:${row.rabbitId}`), requestedAt.get(row.computerId)));
 }
