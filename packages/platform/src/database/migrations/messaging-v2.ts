@@ -259,4 +259,8 @@ export async function migrateMessagingV2(db: PlatformMigrationExecutor): Promise
   // receipt completes, so a crash mid-replay leaves the row for the next worker.
   await sql`ALTER TABLE slack_pending_replays ADD COLUMN IF NOT EXISTS lease_token TEXT`.execute(db);
   await sql`ALTER TABLE slack_pending_replays ADD COLUMN IF NOT EXISTS lease_until TIMESTAMPTZ`.execute(db);
+  // codex run 2 slack: an approval prompt is recoverable before Slack confirms its post (unsent, posting, posted).
+  await sql`ALTER TABLE slack_interaction_prompts ADD COLUMN IF NOT EXISTS post_state TEXT
+    CHECK (post_state IN ('unsent', 'posting', 'posted'))`.execute(db);
+  await sql`ALTER TABLE slack_interaction_prompts ADD COLUMN IF NOT EXISTS post_lease_until TIMESTAMPTZ`.execute(db);
 }
