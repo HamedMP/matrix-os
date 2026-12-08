@@ -81,6 +81,7 @@ export function buildPlatformWebSocketUpgradeHeaders(opts: {
   handle: string;
   userId: string;
   platformSecret: string;
+  scopedBearer?: string;
   includePlatformProof: boolean;
   isCodeDomain: boolean;
   previewTerminalAccess?: string;
@@ -112,6 +113,7 @@ export function buildPlatformWebSocketUpgradeHeaders(opts: {
       `x-forwarded-host: ${opts.externalHost}`,
       'x-forwarded-proto: https',
     ])
+    .concat(opts.scopedBearer ? [`authorization: Bearer ${opts.scopedBearer}`] : [])
     .concat(
       opts.platformSecret && opts.includePlatformProof
         ? [
