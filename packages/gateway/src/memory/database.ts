@@ -30,6 +30,8 @@ export async function bootstrapMemory<Database>(db: Kysely<Database>): Promise<v
       forgotten_at TIMESTAMPTZ
     )
   `.execute(db);
+  // When an edit last moved the memory out of Private. A run that started before then may hold its private text.
+  await sql`ALTER TABLE memory_items ADD COLUMN IF NOT EXISTS left_private_at TIMESTAMPTZ`.execute(db);
   await sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_memory_items_live_hash
     ON memory_items(owner_type, owner_id, content_hash) WHERE state <> 'forgotten'`.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_memory_items_live
