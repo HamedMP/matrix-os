@@ -225,7 +225,7 @@ Section 85 reuses what J2, J3, J4 and section 80 already define. It adds only wh
 - **MC-5.7** Rules expire after 30 days without a use; an hourly sweep sets `revoked_at` with reason `expired`. Caps: 64 rules per agent lineage, 256 per owner. Above a cap, Always allow is disabled with "Too many rules · Review the list".
 - **MC-5.8** A rule follows the agent's lineage through a Move (MC-4.5). Project rules apply to every agent whose node `cwd` resolves inside the project root.
 
-### MC-6 Machine load awareness (85.10, fleet strip)
+### MC-6 Machine load awareness (85.10, fleet strip; extended by [`capacity-and-job-computers.md`](capacity-and-job-computers.md): placement, early pressure, one-tap reclaim, temporary job computers, 85.19–85.23)
 
 - **MC-6.1** Each computer's `Mission/Computer health` reads WS-15 `system.capacity`: CPU from 1-minute load over cores, and RAM from MemAvailable. States:
   - `ok`;

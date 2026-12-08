@@ -370,6 +370,12 @@ Specs: `specs/2782-agents-orchestration/mission-control.md` and `block-model.md`
 - MC-D5 GitHub data comes from a fixed read-only `gh api graphql` on the repo's computer. The gateway never reads the token.
 - Block model (Hamed): every agent is a page of typed blocks rendered by one recursive view, with breadcrumbs; @-mentions, live embeds and backlinks are shared with Brain. Blocks are projected from `agent_events`. WS-4 builds it in v1 (stack `ws4-blocks`, K1–K3) after the Codex review fixes.
 - Reconciled with J2/J3/J4/80: 85 reuses the 13.2 worker tree, the 80.3 child cards (`Studio/Terminal card`, new `finished-unread` variant) and the 34.4 inbox row (`Agents/Inbox row`; `M/Inbox row` gained 4 kinds). It adds only the Board, finished-not-picked-up, result routing, the fleet strip and Move, standing rules, machine load and the block model.
+- Capacity and job computers (Hamed, from Yuhan's feedback; spec `capacity-and-job-computers.md`):
+  - Jobs are placed on computers with headroom (20% memory kept free); otherwise they queue with an ETA, or Matrix suggests capacity priced against the budget. Spending always needs an approval card.
+  - Memory pressure is caught early (PSI, swap growth, macOS pressure level), and new placements stop automatically.
+  - CJ-D1: cleanup is **suggested, one tap**, and only for provably idle, disposable items. Active, unsaved, uncommitted and pinned work is never touched.
+  - Temporary job computers carry a size, a budget cap and auto-shutdown, and are archived and verified before they are destroyed. The retention contract is shown before creation.
+  - CJ-D2: archives are **kept 90 days, then you're asked**. Resume elsewhere restarts the agents from the archive.
 
 ## Team sidebar must include Discovery (Hamed, 2026-12-07)
 - Discover & automate (78) lives under the Team rail. The Team sidebar variant needs a "Discovery" group: programmes, interviews, questionnaires, capture sessions, process maps, SOPs, opportunities. Swap the local Discover/Sidebar in 78 (frame 3180:146308) for it.
