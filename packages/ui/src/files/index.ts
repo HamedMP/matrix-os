@@ -10,3 +10,5 @@ export * from "./FilesViews";
 export * from "./file-preview-model";
 export * from "./view-preferences";
 export * from "./file-menu-model";
+export * from "./search-all";
+export * from "./SearchAllResults";

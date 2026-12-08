@@ -131,3 +131,16 @@ export type FileVersionsResponse = z.infer<typeof FileVersionsResponseSchema>;
 export const FilesTrashQuerySchema = z.object({
   ext: z.string().regex(/^[a-z0-9]{1,16}$/i).optional(),
 }).strict();
+
+/** F-7 per-computer search results (the existing `/api/files/search` shape). */
+export const FilesSearchResultSchema = z.object({
+  query: z.string(),
+  results: z.array(z.object({
+    path: z.string(),
+    name: z.string(),
+    type: z.enum(["file", "directory"]),
+    matches: z.array(z.object({ line: z.number().optional(), text: z.string(), type: z.enum(["name", "content"]) })),
+  })).max(500),
+  truncated: z.boolean(),
+});
+export type FilesSearchResult = z.infer<typeof FilesSearchResultSchema>;
