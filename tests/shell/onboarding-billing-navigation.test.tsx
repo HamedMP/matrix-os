@@ -26,6 +26,7 @@ vi.mock("@/lib/onboarding-navigation", () => ({
 vi.mock("@/lib/posthog-client", () => ({
   capturePostHogEvent: vi.fn(),
   capturePostHogLog: vi.fn(),
+  getShellFeatureFlagSource: () => undefined,
 }));
 // Keep the actual onboarding, billing and journey gates together. Only replace
 // leaf presentations; the billing hook and journey hook use the fetch fixture.
