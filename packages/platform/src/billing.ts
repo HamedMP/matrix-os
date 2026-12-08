@@ -483,6 +483,18 @@ export function resolveServerType(
   return resolveCatalogProfile(catalog, sku, regionSlug)?.serverType ?? null;
 }
 
+/** Prefer Starter when all offered Builder shapes require the metal waitlist. */
+export function catalogDefaultCheckoutPlan(catalog: RuntimeCatalog): MatrixBillingPlanSlug | undefined {
+  const builder = getPlanDefinition('matrix_builder');
+  const builderTypes = MATRIX_HOSTED_BILLING_REGIONS
+    .map((region) => resolveServerType(catalog, builder.defaultCatalogSku, region.slug))
+    .filter((serverType) => serverType !== null);
+  if (builderTypes.length > 0 && builderTypes.every((serverType) => serverType === 'metal')) {
+    return 'matrix_starter';
+  }
+  return undefined;
+}
+
 /**
  * The memory checkout sells per plan and region (spec 2792 LC-3), resolved
  * exactly as checkout resolves the server type, so `/billing/offers` and the
