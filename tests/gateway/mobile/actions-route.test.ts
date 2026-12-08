@@ -302,6 +302,50 @@ describe("POST /api/mobile/actions (spec 2794 §6)", () => {
     expect(big.status).toBe(400);
   });
 
+  it("invalid proofs do not spend the owner's quota: a valid tap from the owner's other phone goes through (Codex run 2 P1-5)", async () => {
+    await setup();
+    await registerDevice();
+    const otherPush = "ExponentPushToken[device-2]";
+    const otherSecret = Buffer.alloc(32, 4);
+    await db.insertInto("notification_push_tokens").values({ token: otherPush, owner_id: "owner_a", platform: "ios", created_at: new Date(), last_seen_at: new Date() }).execute();
+    const registered = await app.request("/api/mobile/devices/capabilities", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pushTokenHash: sha256Hex(otherPush), capabilities: ["actions_v1"], appBuild: "58.2", deviceSecret: otherSecret.toString("base64url") }),
+    });
+    expect(registered.status).toBe(200);
+    // Leaked push payloads of the first phone: seven tokens, ten wrong proofs each (the per-token limit).
+    const wrong: number[] = [];
+    for (let t = 0; t < 7; t += 1) {
+      const leaked = (await pushToken()).mobileAction!.actionToken;
+      for (let i = 0; i < 10; i += 1) wrong.push((await act(leaked, "approve", { proof: "A".repeat(43) })).status);
+    }
+    const decoration = await services.decoratePush({
+      ownerId: "owner_a",
+      pushToken: otherPush,
+      approval: { binding: { approvalId: "apr_1", revision: 3, actionDigest: "d".repeat(64), sessionGeneration: 2 }, diffLines: 12, humanDecidable: true, expiresAt: clock + 120_000 },
+    });
+    const token = decoration.mobileAction!.actionToken;
+    const clientRequestId = randomUUID();
+    const tap = await act(token, "approve", { clientRequestId, proof: computeDeviceProof(otherSecret, sha256Hex(token), "approve", clientRequestId, clock) });
+    expect(tap.status).toBe(200);
+    expect(await tap.json()).toEqual({ result: "applied" });
+    expect(wrong).toEqual(Array.from({ length: 70 }, () => 401));
+  });
+
+  it("still limits an owner to 60 proven actions a minute", async () => {
+    await setup();
+    await registerDevice();
+    const statuses: number[] = [];
+    for (let t = 0; t < 7; t += 1) {
+      const token = (await pushToken()).mobileAction!.actionToken;
+      for (let i = 0; i < 10; i += 1) statuses.push((await act(token, "approve")).status);
+    }
+    expect(statuses.slice(0, 60)).toEqual(Array.from({ length: 60 }, () => 200));
+    expect(statuses.slice(60)).toEqual(Array.from({ length: 10 }, () => 429));
+    expect(fake.applies).toEqual(["allow_once"]);
+  });
+
   it("registers capabilities only for the owner's own push token; others get 404", async () => {
     await setup();
     expect((await registerDevice(["actions_v1"], "someone_else")).status).toBe(404);
