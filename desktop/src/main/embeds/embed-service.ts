@@ -503,6 +503,7 @@ export class EmbedService {
         partition,
         allowedOrigins: [url.origin],
         allowPublicNavigation: true,
+        routedNavigation: true,
         onState: (state) => this.deps.emitState(embedId, state),
       });
       return { embedId, state: "loading" };
