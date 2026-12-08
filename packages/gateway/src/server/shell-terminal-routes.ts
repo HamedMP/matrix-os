@@ -29,6 +29,9 @@ import { createTerminalDirectoryRoutes } from "../terminal-search/directory-rout
 import { createTerminalSearchRoutes } from "../terminal-search/search-routes.js";
 import { TerminalAppearanceRepository } from "../terminal-appearance/repository.js";
 import { createTerminalAppearanceRoutes, legacyTerminalAppearance } from "../terminal-appearance/routes.js";
+import { TerminalThemeFiles } from "../terminal-appearance/theme-files.js";
+import { createTerminalThemeRoutes } from "../terminal-appearance/theme-routes.js";
+import { BUILTIN_TERMINAL_THEME_IDS } from "@matrix-os/terminal-themes";
 import type { Kysely } from "kysely";
 import type { ServerMessage } from "./types.js";
 
@@ -198,6 +201,11 @@ export function registerShellTerminalRoutes(options: ShellTerminalRouteOptions) 
     getPrincipal: (c) => requireRequestPrincipal(c),
     terminalOwnerIds: terminalRuntimeOwnerIds,
     notifyOwner: (ownerId, event) => options.notifyOwner(ownerId, event),
+  }));
+  app.route("/api/terminal/themes", createTerminalThemeRoutes({
+    files: new TerminalThemeFiles({ homePath, reservedIds: BUILTIN_TERMINAL_THEME_IDS }),
+    getPrincipal: (c) => requireRequestPrincipal(c),
+    terminalOwnerIds: terminalRuntimeOwnerIds,
   }));
   app.route("/api/terminal/search", createTerminalSearchRoutes({
     runtime: terminalWorkspaceRuntime,
