@@ -185,42 +185,6 @@ describe("terminal agents: labels, reports and children", () => {
       .resolves.toMatchObject({ reason: "changed", child: child.ref, status: "blocked" });
   });
 
-  // Fault detected (review of #4093): `wait --until exit` returned when a child went idle,
-  // and a skipped change dropped the others' news in the same poll.
-  it("an `any` wait skips changes the caller does not accept and keeps watching", async () => {
-    let childId = "";
-    let sleeps = 0;
-    const h = await harness({ onSleep: () => {
-      sleeps += 1;
-      if (sleeps === 1) h.statuses.set(childId, "idle");
-      if (sleeps === 3) h.tabs.set(childId, { ...h.tabs.get(childId), status: "exited", exitCode: 0 });
-    } });
-    const parent = { workspaceId, tabId: parentId };
-    const child = await h.agents.run({ name: "review", cwd: "", argv: ["sh"], parent });
-    childId = child.ref.tabId;
-    sleeps = 0;
-    h.statuses.set(childId, "working");
-    const watched: string[][] = [];
-    await expect(h.agents.waitChildren(parent, {
-      mode: "any", timeoutMs: 10_000,
-      accept: (change) => change.exited === true,
-      watch: (children) => { watched.push(children.map((ref) => ref.tabId)); },
-    })).resolves.toEqual({ reason: "changed", child: child.ref, exited: true });
-    expect(sleeps).toBeGreaterThanOrEqual(3);
-    expect(watched.length).toBeGreaterThan(1);
-    expect(watched.every((tabs) => tabs.length === 1 && tabs[0] === childId)).toBe(true);
-  });
-
-  it("a throwing watch ends the wait with that error", async () => {
-    const h = await harness();
-    const parent = { workspaceId, tabId: parentId };
-    const child = await h.agents.run({ name: "review", cwd: "", argv: ["sh"], parent });
-    h.statuses.set(child.ref.tabId, "working");
-    await expect(h.agents.waitChildren(parent, {
-      mode: "any", timeoutMs: 10_000, watch: () => { throw new RangeError("cycle"); },
-    })).rejects.toBeInstanceOf(RangeError);
-  });
-
   it("waits for any child's news and for all children to stop", async () => {
     const h = await harness();
     const child = await h.agents.run({ name: "review", cwd: "", argv: ["sh"], parent: { workspaceId, tabId: parentId } });

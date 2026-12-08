@@ -82,19 +82,6 @@ export type TerminalChildrenWaitResult =
   /** `cursor`: names the children as this wait started, to pass back on the next check-in. */
   | { reason: "timeout"; cursor?: string };
 
-export type TerminalChildChange = Extract<TerminalChildrenWaitResult, { reason: "changed" }>;
-
-export interface TerminalChildrenWaitInput {
-  mode: "any" | "all";
-  timeoutMs: number;
-  signal?: AbortSignal;
-  cursor?: string;
-  /** `any` only: a change this returns false for is not news; the wait goes on. */
-  accept?: (change: TerminalChildChange) => boolean;
-  /** Told the children on every poll, so a caller can track who the wait watches; a throw ends it. */
-  watch?: (children: readonly TerminalRef[]) => void;
-}
-
 function sanitizeTag(value: string): string {
   return value.replace(/[^A-Za-z0-9 _.:-]/g, "").slice(0, 80);
 }
@@ -221,12 +208,12 @@ export function createTerminalAgents(options: {
   }>();
   let childWaitTotal = 0;
 
-  async function waitForChildren(parent: TerminalRef, input: TerminalChildrenWaitInput): Promise<TerminalChildrenWaitResult> {
+  async function waitForChildren(parent: TerminalRef, input: {
+    mode: "any" | "all"; timeoutMs: number; signal?: AbortSignal; cursor?: string;
+  }): Promise<TerminalChildrenWaitResult> {
     const deadline = now() + input.timeoutMs;
     const snapshot = async () => {
       const children = await options.registry.children(parent);
-      // The caller sees every set of children this wait watches; a throw ends the wait.
-      input.watch?.(children.map((child) => child.ref));
       const statuses = await options.status.list();
       const facts = new Map<string, { ref: TerminalRef; status?: TerminalAgentStatus; live: boolean; reports: number }>();
       for (const child of children) {
@@ -282,23 +269,15 @@ export function createTerminalAgents(options: {
         }
         for (const [key, before] of seen) {
           const child = current.get(key);
-          let change: TerminalChildChange | undefined;
           // A child whose record is gone was removed: that is its exit.
-          if (!child) change = { reason: "changed", child: before.ref, exited: true };
-          else if (before.live && !child.live) change = { reason: "changed", child: child.ref, exited: true };
-          else if (child.reports !== before.reports) change = { reason: "changed", child: child.ref, reported: true };
-          else if (child.status !== before.status && child.status !== "working") {
-            change = { reason: "changed", child: child.ref, ...(child.status ? { status: child.status } : {}) };
-          }
-          if (change) {
-            if (!input.accept || input.accept(change)) return change;
-            // Not the news this caller waits for: it becomes the baseline, so only later news counts.
-            if (child) seen.set(key, child);
-            else seen.delete(key);
-            continue;
+          if (!child) return { reason: "changed", child: before.ref, exited: true };
+          if (before.live && !child.live) return { reason: "changed", child: child.ref, exited: true };
+          if (child.reports !== before.reports) return { reason: "changed", child: child.ref, reported: true };
+          if (child.status !== before.status && child.status !== "working") {
+            return { reason: "changed", child: child.ref, ...(child.status ? { status: child.status } : {}) };
           }
           // Only a move to working is left: remember it, so a later block is news.
-          if (child && child.status !== before.status) seen.set(key, child);
+          if (child.status !== before.status) seen.set(key, child);
         }
       }
       if (now() >= deadline) return timedOut();
@@ -406,7 +385,9 @@ export function createTerminalAgents(options: {
     },
 
     /** Herdr's `wait --children any|all` for one parent. */
-    waitChildren(parent: TerminalRef, input: TerminalChildrenWaitInput): Promise<TerminalChildrenWaitResult> {
+    waitChildren(parent: TerminalRef, input: {
+      mode: "any" | "all"; timeoutMs: number; signal?: AbortSignal; cursor?: string;
+    }): Promise<TerminalChildrenWaitResult> {
       const key = terminalRefKey(parent);
       const forParent = childWaits.get(key) ?? 0;
       if (childWaitTotal >= MAX_CHILD_WAITS || forParent >= MAX_CHILD_WAITS_PER_PARENT) {
