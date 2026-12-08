@@ -1,8 +1,13 @@
 import posthog from "posthog-js/dist/module.no-external";
 import { subscribePostHogFlag, type FeatureFlagListener, type FeatureFlagSource, type PostHogFlagClient } from "@matrix-os/ui/feature-flags";
 
-/** Bound mounted gates across client replacement; evict the oldest subscription first. */
-export const MAX_PENDING_FLAG_LISTENERS = 8;
+/**
+ * Bound mounted gates across client replacement; evict the oldest subscription first. Sized for every
+ * renderer consumer at once: Studio's shared gate (3 flags) plus its registry flag lookup (up to 64 flags),
+ * Get started and other single gates, with headroom. Eviction stops a gate without telling it, so the
+ * cap must stay above the documented capacity rather than below it.
+ */
+export const MAX_PENDING_FLAG_LISTENERS = 96;
 
 let activeClient: PostHogFlagClient | null = null;
 type Subscription = { start(): void; stop(): void };
