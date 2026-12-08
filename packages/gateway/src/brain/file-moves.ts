@@ -3,7 +3,7 @@ import { BrainNotePathSchema } from "@matrix-os/contracts/brain";
 import { boundedProvenanceTransaction } from "../google-data/provenance/transaction.js";
 import type { BrainDatabase, BrainMoveRef } from "./database.js";
 import { BrainError } from "./errors.js";
-import { inspectMovePath, identityKey, type BrainMoveIdentity } from "./file-move-identity.js";
+import { filesBatchMayRollBack, inspectMovePath, identityKey, type BrainMoveIdentity } from "./file-move-identity.js";
 import {
   applyMoveIntent, intersects, loadMoveRefs, lockMoveSources, MAX_MOVE_REFS,
   MAX_PENDING_MOVES, MAX_PENDING_REFS, remapPath, type MoveIntent,
@@ -72,6 +72,7 @@ export function createBrainFileMoves(db: Kysely<BrainDatabase>, ownerId: string,
     });
   };
   const reconcile = async (rows: MoveIntent[]) => {
+    if (rows.length && await filesBatchMayRollBack(home)) return { pending: rows.length };
     let remaining = 0;
     for (const entry of rows) {
       const outcome = await diskOutcome(home, entry);

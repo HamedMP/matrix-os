@@ -1,4 +1,4 @@
-import { lstat } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
 import type { BigIntStats } from "node:fs";
 import { join } from "node:path";
 import { BrainFolderPathSchema } from "@matrix-os/contracts/brain";
@@ -14,6 +14,30 @@ export function brainMoveIdentity(stat: BigIntStats): BrainMoveIdentity {
 
 export function identityKey(identity: BrainMoveIdentity): string {
   return [identity.dev, identity.ino, identity.birthtimeNs, identity.kind].join(":");
+}
+
+/** Files owns its batch outcome until its journal disappears. Check only for absence
+ * beneath the real owner home; a malformed journal or aliased parent still blocks inference. */
+export async function filesBatchMayRollBack(home: string): Promise<boolean> {
+  try {
+    let parent = await realpath(home);
+    for (const part of ["system", "file-jobs", "rename-journal.json"]) {
+      const path = join(parent, part);
+      try {
+        const info = await lstat(path);
+        if (part === "rename-journal.json" || !info.isDirectory()) return true;
+      } catch (error: unknown) {
+        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+        // A parent replaced with a symlink between the lstat calls cannot attest to absence.
+        return await realpath(parent) !== parent;
+      }
+      parent = path;
+    }
+    return true;
+  } catch (error: unknown) {
+    if (error instanceof Error && "code" in error) return true;
+    throw error;
+  }
 }
 
 /** A missing name is proof only beneath real, unaliased vault directories. */
