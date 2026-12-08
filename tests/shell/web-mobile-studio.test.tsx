@@ -551,3 +551,29 @@ describe("Web Mobile keeps private request text out of session replay (Codex run
     useMobileShellStore.setState({ openItem: null });
   });
 });
+
+describe("Web Mobile asks again when an answered approval reopens (Codex run 3 P1-5)", () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it("drops 'Already answered' for a newer revision and answers it with a new request id", async () => {
+    const { useWebDecide } = await import("../../shell/src/components/mobile/studio/use-web-mobile-data");
+    const { renderHook } = await import("@testing-library/react");
+    vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(true);
+    const bodies: Array<Record<string, unknown>> = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return new Response(JSON.stringify({ error: "conflict" }), { status: 409, headers: { "Content-Type": "application/json" } });
+    });
+    const computer = { id: "a:primary", handle: "a", slot: "primary", label: "Main", kind: "customer", availability: "available", baseUrl: "https://app.matrix-os.com/vm/a" };
+    const item = { id: "inb_r", source: "agents", kind: "approval", state: "needs_you", title: "t", actor: { name: "x" }, createdAt: 0, revision: 1, computerId: "a:primary", computerLabel: "Main",
+      approval: { approvalId: "apr_r", revision: 3, actionDigest: "a".repeat(64), sessionGeneration: "2", actionSummary: "Edit", options: ["allow_once", "deny"], expiresAt: Date.now() + 60_000 } };
+    const { result } = renderHook(() => useWebDecide([computer as never], () => undefined));
+    await act(async () => { await result.current.decide(item as never, "allow_once"); });
+    expect(result.current.viewOf(item as never)).toMatchObject({ phase: "elsewhere" });
+    const reopened = { ...item, approval: { ...item.approval, revision: 5 } };
+    expect(result.current.viewOf(reopened as never)).toBeUndefined();
+    await act(async () => { await result.current.decide(reopened as never, "allow_once"); });
+    expect(bodies[1]).toMatchObject({ revision: 5 });
+    expect(bodies[1]!.clientRequestId).not.toBe(bodies[0]!.clientRequestId);
+  });
+});

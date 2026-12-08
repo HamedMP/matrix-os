@@ -5,6 +5,9 @@ import {
   MAX_DECISION_VIEWS,
   connectionView,
   decisionRequest,
+  decisionRequestKey,
+  decisionScopeOf,
+  decisionViewApplies,
   keepNewest,
   mergeInbox,
   studioTotals,
@@ -14,6 +17,7 @@ import {
   type ApprovalOption,
   type ComputerInboxState,
   type ConnectionView,
+  type DecisionScope,
   type DecisionView,
   type MergedInbox,
   type MergedInboxItem,
@@ -166,23 +170,30 @@ export function useWebDecide(computers: readonly StudioComputer[], onSettled: ()
   // and Undo still needs both (D16, same as Native Mobile).
   const [decided, setDecided] = useState<Record<string, MergedInboxItem>>({});
   const [requestIds] = useState(() => new Map<string, string>());
+  // The approval and revision each view answered: a reopened approval asks again (Codex run 3 P1-5).
+  const [scopes] = useState(() => new Map<string, DecisionScope>());
   const find = (id: string) => computers.find((computer) => computer.id === id);
 
   const decide = async (item: MergedInboxItem, option: ApprovalOption) => {
     const key = `${item.computerId}/${item.id}`;
     const computer = find(item.computerId);
-    if (!computer || !item.approval) return;
+    const scope = decisionScopeOf(item);
+    if (!computer || !item.approval || !scope) return;
+    scopes.delete(key);
+    if (scopes.size >= 512) scopes.delete(scopes.keys().next().value as string);
+    scopes.set(key, scope);
+    const requestKey = decisionRequestKey(key, scope);
     // Checked again at submit: the card may have rendered just before the browser went offline.
     if (!readOnline()) {
       setViews((current) => withDecisionView(current, key, { phase: "failed", option }));
       return;
     }
     setViews((current) => withDecisionView(current, key, { phase: "sending", option }));
-    let requestId = requestIds.get(key);
+    let requestId = requestIds.get(requestKey);
     if (!requestId) {
       if (requestIds.size >= 512) requestIds.clear();
       requestId = newClientRequestId();
-      requestIds.set(key, requestId);
+      requestIds.set(requestKey, requestId);
     }
     const reduceMotion = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     try {
@@ -196,7 +207,7 @@ export function useWebDecide(computers: readonly StudioComputer[], onSettled: ()
         setDecided((current) => ({ ...keepNewest(current, MAX_DECISION_VIEWS - 1), [key]: item }));
       }
       // A changed request is a new question: the next tap is a new decision with its own id.
-      if (view.phase === "changed") requestIds.delete(key);
+      if (view.phase === "changed") requestIds.delete(requestKey);
       onSettled();
     } catch (error: unknown) {
       console.warn("[web-mobile] decision failed", error instanceof Error ? error.name : typeof error);
@@ -214,7 +225,8 @@ export function useWebDecide(computers: readonly StudioComputer[], onSettled: ()
     try {
       const result = await revokeOnWeb(computer, approvalId, { decisionId: view.decisionId, revision: view.revision, device: "phone browser" });
       if (result.outcome === "revoked") {
-        requestIds.delete(key);
+        const scope = scopes.get(key);
+        requestIds.delete(scope ? decisionRequestKey(key, scope) : key);
         const drop = <T,>(record: Record<string, T>) => {
           const next = { ...record };
           delete next[key];
@@ -237,7 +249,11 @@ export function useWebDecide(computers: readonly StudioComputer[], onSettled: ()
   return {
     decide,
     undo,
-    viewOf: (item: MergedInboxItem) => views[`${item.computerId}/${item.id}`],
+    viewOf: (item: MergedInboxItem): DecisionView | undefined => {
+      const key = `${item.computerId}/${item.id}`;
+      const view = views[key];
+      return view && decisionViewApplies(view, scopes.get(key), item) ? view : undefined;
+    },
     /** The item a decision applied to, while it can still be undone (the list may no longer have it). */
     decidedItem: (key: string): MergedInboxItem | undefined => decided[key],
   };
