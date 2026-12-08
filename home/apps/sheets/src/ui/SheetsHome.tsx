@@ -78,7 +78,7 @@ export function SheetsHomeScreen({ officeHome, bridge, recents, opening, onOpenP
       empty={{
         icon: <Grid2x2 size={24} />,
         headline: "No workbooks yet",
-        description: "Start blank or import a CSV.",
+        description: "Start blank, import CSV, or open .xlsx.",
         primary: { label: "New workbook", icon: <Plus size={15} aria-hidden="true" />, onClick: () => onTemplate("blank") },
         secondary: { label: "Import CSV", onClick: onImport },
       }}

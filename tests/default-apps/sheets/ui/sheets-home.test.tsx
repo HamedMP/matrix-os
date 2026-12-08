@@ -74,7 +74,7 @@ describe("Sheets home empty state (HOME-5)", () => {
   it("shows No workbooks yet with New workbook and Import CSV", async () => {
     await renderApp((bridge) => { withOfficeHome(bridge, true, []); });
     const region = await screen.findByRole("region", { name: "No workbooks yet" });
-    expect(region.textContent).toContain("Start blank or import a CSV");
+    expect(region.textContent).toContain("Start blank, import CSV, or open .xlsx.");
     fireEvent.click(screen.getByRole("button", { name: "Import CSV" }));
     expect(await screen.findByRole("dialog")).toBeTruthy();
   });
