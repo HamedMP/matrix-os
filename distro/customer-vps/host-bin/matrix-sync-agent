@@ -852,9 +852,9 @@ remove_legacy_r2_credentials() {
   [ ! -e "$LEGACY_R2_ENV_FILE" ] && [ ! -L "$LEGACY_R2_ENV_FILE" ]
 }
 
-clear_legacy_r2_update_error() {
-  [ -f "$UPDATE_ERROR_MARKER" ] && [ ! -L "$UPDATE_ERROR_MARKER" ] || return 0
-  if python3 - "$UPDATE_ERROR_MARKER" <<'PY'
+update_error_has_code() {
+  [ -f "$UPDATE_ERROR_MARKER" ] && [ ! -L "$UPDATE_ERROR_MARKER" ] || return 1
+  python3 - "$UPDATE_ERROR_MARKER" "$1" <<'PY'
 import json
 import os
 import stat
@@ -868,12 +868,15 @@ try:
     payload = os.read(fd, 65537)
     if len(payload) > 65536:
         raise ValueError("oversized update error marker")
-    if json.loads(payload).get("code") != "legacy_storage_credentials_remain":
+    if json.loads(payload).get("code") != sys.argv[2]:
         raise SystemExit(1)
 finally:
     os.close(fd)
 PY
-  then
+}
+
+clear_legacy_r2_update_error() {
+  if update_error_has_code legacy_storage_credentials_remain; then
     rm -f -- "$UPDATE_ERROR_MARKER"
   fi
 }

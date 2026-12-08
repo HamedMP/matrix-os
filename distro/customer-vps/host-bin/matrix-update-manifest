@@ -108,7 +108,8 @@ check_for_update() {
   version_comparison="$(compare_host_bundle_versions "$remote_version" "$cur")"
   if [ "$version_comparison" = "older" ]; then
     log "Ignoring older channel release: $remote_version (current: $cur)"
-    rm -f "$UPDATE_MARKER" "$UPDATE_ERROR_MARKER"
+    rm -f "$UPDATE_MARKER"
+    if ! update_error_has_code terminal_rollback_blocked; then rm -f "$UPDATE_ERROR_MARKER"; fi
     return 0
   fi
 

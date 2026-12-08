@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -9,7 +9,6 @@ import { syncAgentHarnessSource } from "./helpers/sync-agent-source.js";
 import { stageTerminalTargetGeneration } from "./helpers/terminal-target-generation.js";
 
 const exec = promisify(execFile);
-
 
 it.each(["pre-generation", "dormant", "no-health", "active-zellij"] as const)(
   "checks a %s target before converting generation-owned sessions", async (format) => {
@@ -41,3 +40,29 @@ if admit_terminal_engine_downgrade "$TEST_ROOT/target"; then echo ADMITTED; else
     } finally { await rm(root, { recursive: true, force: true }); }
   },
 );
+
+
+it.each(["restart", "older-channel-poll"])("retains a terminal rollback refusal after %s", async (action) => {
+  const root = await mkdtemp(join(tmpdir(), "mx-terminal-refusal-"));
+  try {
+    for (const dir of ["app", "staging/update-transaction"]) await mkdir(join(root, dir), { recursive: true });
+    const refused = JSON.stringify({ code: "terminal_rollback_blocked", version: "v2026.12.08-1" });
+    const marker = join(root, "app/.update-error.json");
+    await writeFile(marker, refused);
+    await writeFile(join(root, "app/BUNDLE_VERSION"), "v2026.12.08-2\n");
+    await writeFile(join(root, "staging/update-transaction/support-helper.present"), "");
+    await writeFile(join(root, "staging/update-transaction/state"), "mutating\n");
+    await writeFile(join(root, "staging/update-transaction/candidate-version"), "v2026.12.08-2\n");
+    await writeFile(join(root, "release.json"), '{"version":"v2026.12.08-2"}');
+    await writeFile(join(root, "staging/update-phase"), "extract\n");
+    const script = join(root, "refusal.sh");
+    await writeFile(script, syncAgentHarnessSource() + `
+sudo() { return 1; } # no funded host config in this fixture
+curl() { echo '{"version":"v2026.12.08-1"}'; }
+manifest_url() { echo fixture; }
+running_gateway_version() { cat "$VERSION_FILE"; }
+` + (action === "restart" ? "recover_interrupted_update" : "check_for_update"));
+    await exec("bash", [script], { env: { ...process.env, TEST_ROOT: root } });
+    expect(await readFile(marker, "utf8")).toBe(refused);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

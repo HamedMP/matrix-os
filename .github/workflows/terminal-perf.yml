@@ -7,6 +7,8 @@ on:
   pull_request:
     paths:
       - "distro/customer-vps/host-bin/matrix-sync-agent*"
+      - "distro/customer-vps/host-bin/matrix-update*"
+      - "distro/customer-vps/host-bin/matrix-terminal-generation-id"
       - "distro/customer-vps/host-bin/matrix-terminal-runtime"
       - "tests/deploy/customer-vps/matrix-update-engine-rollback.test.ts"
       - "tests/deploy/customer-vps/terminal-downgrade-target.test.ts"
@@ -25,6 +27,8 @@ on:
     branches: [main]
     paths:
       - "distro/customer-vps/host-bin/matrix-sync-agent*"
+      - "distro/customer-vps/host-bin/matrix-update*"
+      - "distro/customer-vps/host-bin/matrix-terminal-generation-id"
       - "distro/customer-vps/host-bin/matrix-terminal-runtime"
       - "tests/deploy/customer-vps/matrix-update-engine-rollback.test.ts"
       - "tests/deploy/customer-vps/terminal-downgrade-target.test.ts"

@@ -219,6 +219,12 @@ recover_interrupted_update() {
           [[ "$version" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || version=""
         fi
         if transaction_candidate_is_committed "$version"; then
+          if [ "$phase" = extract ] && update_error_has_code terminal_rollback_blocked; then
+            # This phase belongs to the refused request; the transaction on disk
+            # is the prior committed release's rollback snapshot.
+            rm -f -- "$UPDATE_PHASE_MARKER"
+            return
+          fi
           log "Interrupted update had already committed; finalizing transaction"
           clear_consumed_update_markers
           preserve_host_rollback_transaction
