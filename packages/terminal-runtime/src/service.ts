@@ -115,7 +115,10 @@ async function main(): Promise<void> {
     return null;
   });
   const herdrMode = herdrVersion
-    ? { managed: true as const, expectedVersion: herdrVersion, startUnit: () => controller.startHerdrCore() }
+    ? {
+        managed: true as const, expectedVersion: herdrVersion,
+        startUnit: () => controller.startHerdrCore(), restartUnit: () => controller.startHerdrCore(true),
+      }
     : null;
   const herdrSocketPath = herdrCoreSocketPath({ XDG_RUNTIME_DIR: runtimeEnvironment.XDG_RUNTIME_DIR });
   const requestedEngine = resolveTerminalEngine(process.env);
