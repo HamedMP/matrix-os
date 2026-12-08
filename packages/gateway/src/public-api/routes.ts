@@ -18,6 +18,7 @@ import { publicApiError, publicApiFailureResponse } from "./errors.js";
 import type { FeatureGate } from "./feature-gate.js";
 import { buildOpenApiDocument, OPENAPI_PATH, PUBLIC_API_PREFIX, type ExtraApiRoute } from "./openapi.js";
 import { capturePublicApiEvent, transportOf } from "./analytics.js";
+import { OWNER_APP_BINDING } from "./operation-handlers.js";
 
 export const PUBLIC_API_BODY_LIMIT_BYTES = 16 * 1024;
 export const PUBLIC_API_DEFAULT_TIMEOUT_MS = 10_000;
@@ -36,7 +37,7 @@ export type PublicApiCaller =
  * has no public binding.
  */
 const OWNER_APP = Object.freeze({
-  identity: "matrix-owner", name: "Owner", declared: [...APP_OS_SCOPE_NAMES], binding: "owner",
+  identity: "matrix-owner", name: "Owner", declared: [...APP_OS_SCOPE_NAMES], binding: OWNER_APP_BINDING,
 });
 
 export interface PublicApiDeps {

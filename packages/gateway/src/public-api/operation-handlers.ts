@@ -3,10 +3,20 @@ import type { StudioV2Flag } from "@matrix-os/contracts/public-api";
 import type { AppOsOperationHandler } from "../app-os/dispatch.js";
 import type { RequestPrincipal } from "../request-principal.js";
 
-/** What a domain handler gets besides its input: the flag gate, so it can answer `unavailable` while its flag is off. */
+/**
+ * Who is calling: the owner (owner sessions and access tokens on the public API) or an installed
+ * app or view through App OS, which may only reach what belongs to it (Codex P0 on views.state).
+ */
+export type OperationCaller = { kind: "owner" } | { kind: "app"; identity: string };
+
+/** What a domain handler gets besides its input: the flag gate, so it can answer `unavailable` while its flag is off, and the caller. */
 export interface OperationContext {
   isEnabled(flag: StudioV2Flag): Promise<boolean>;
+  caller: OperationCaller;
 }
+
+/** The public API's stand-in app for owner and token calls (routes.ts OWNER_APP). */
+export const OWNER_APP_BINDING = "owner";
 export type DomainOperationHandler = (principal: RequestPrincipal, input: unknown, context: OperationContext) => Promise<AppOsCallReply>;
 
 /**
@@ -27,11 +37,14 @@ export function registerOperationHandler<N extends AppOsCallName>(
   registry.set(operation, handler as DomainOperationHandler);
 }
 
-/** The dispatcher's lookup, with the context bound. */
-export function createOperationHandlerLookup(context: OperationContext): (operation: AppOsCallName) => AppOsOperationHandler | undefined {
+/** The dispatcher's lookup, with the flag gate bound and the caller taken from each call's app. */
+export function createOperationHandlerLookup(context: Omit<OperationContext, "caller">): (operation: AppOsCallName) => AppOsOperationHandler | undefined {
   return (operation) => {
     const handler = registry.get(operation);
-    return handler && ((principal, input) => handler(principal, input, context));
+    return handler && ((principal, input, app) => handler(principal, input, {
+      ...context,
+      caller: !app || app.binding === OWNER_APP_BINDING ? { kind: "owner" } : { kind: "app", identity: app.identity },
+    }));
   };
 }
 

@@ -19,8 +19,8 @@ export interface AppOsDispatchDeps {
   /** Handlers domains register for their own operations (spec 2773 S7). Looked up per call. */
   operationHandler?: (operation: AppOsCallName) => AppOsOperationHandler | undefined;
 }
-/** A domain operation's handler. `input` is already validated against the operation's input schema. */
-export type AppOsOperationHandler = (principal: RequestPrincipal, input: unknown) => Promise<AppOsCallReply>;
+/** A domain operation's handler. `input` is already validated against the operation's input schema; `app` is the caller. */
+export type AppOsOperationHandler = (principal: RequestPrincipal, input: unknown, app?: { identity: string; binding: string }) => Promise<AppOsCallReply>;
 type Handler = (principal: RequestPrincipal, authorization: AppOsAuthorization) => Promise<AppOsCallReply>;
 
 /** Runs authorized calls in process. Each result is reduced to the operation's public fields. */
@@ -62,7 +62,7 @@ export function createAppOsDispatch(deps: AppOsDispatchDeps) {
     const core = handlers[operation];
     const domain = core ? undefined : deps.operationHandler?.(operation);
     if (!core && !domain) return appOsFailure("unavailable");
-    const reply = core ? await core(principal, authorization) : await domain!(principal, authorization.input);
+    const reply = core ? await core(principal, authorization) : await domain!(principal, authorization.input, authorization.app);
     if (!reply.ok) return reply;
     const projected = APP_OS_OPERATIONS[operation].output.safeParse(reply.result);
     if (projected.success) return { ok: true, result: projected.data };

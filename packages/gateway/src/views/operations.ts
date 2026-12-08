@@ -1,12 +1,23 @@
 import type { Kysely } from "kysely";
 import { appOsFailure } from "@matrix-os/contracts/app-os";
 import { DEFAULT_VIEW_ID } from "@matrix-os/contracts/view-registry";
-import { registerOperationHandler } from "../public-api/operation-handlers.js";
+import { registerOperationHandler, type OperationCaller } from "../public-api/operation-handlers.js";
 import { listViews } from "./registry.js";
 import { listInstalledViews } from "./installed.js";
 import type { ViewKillListClient } from "./kill-list.js";
 import { createViewInstaller, ViewInstallError, type ViewInstallErrorCode } from "./install.js";
 import type { AppOsErrorCode } from "@matrix-os/contracts/app-os";
+
+/**
+ * Codex P0: an app or view reaches only its own state slots, `view:<its slug>.*`
+ * (the ids installed.ts gives its views), never a built-in view's or another
+ * app's. Owner sessions and access tokens (scoped by the token) reach any slot.
+ */
+export function ownsViewSlot(caller: OperationCaller, viewId: string): boolean {
+  if (caller.kind === "owner") return true;
+  const slug = caller.identity.split("/").at(-1)?.slice(0, 32) ?? "";
+  return slug.length > 0 && viewId.startsWith(`view:${slug}.`);
+}
 
 const INSTALL_ERRORS: Record<ViewInstallErrorCode, Exclude<AppOsErrorCode, "approval_required">> = {
   invalid: "invalid_request", not_prebuilt: "invalid_request", refused: "denied", conflict: "conflict",
@@ -54,6 +65,7 @@ export function registerViewOperations(deps: { kysely: () => Kysely<any> | null;
   registerOperationHandler("views.state.get", async (principal, input, ctx) => {
     const off = await gated(ctx.isEnabled("studio_v2_api"));
     if (off) return off;
+    if (!ownsViewSlot(ctx.caller, input.view)) return appOsFailure("denied");
     const repository = await slots();
     if (!repository) return appOsFailure("unavailable");
     return { ok: true, result: await repository.get(principal.userId, input.view) };
@@ -62,6 +74,7 @@ export function registerViewOperations(deps: { kysely: () => Kysely<any> | null;
   registerOperationHandler("views.state.patch", async (principal, input, ctx) => {
     const off = await gated(ctx.isEnabled("studio_v2_api"));
     if (off) return off;
+    if (!ownsViewSlot(ctx.caller, input.view)) return appOsFailure("denied");
     const repository = await slots();
     if (!repository) return appOsFailure("unavailable");
     try {

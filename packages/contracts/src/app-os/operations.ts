@@ -237,7 +237,7 @@ const coreOperations = {
   },
   /** Revision-checked; a stale `baseRevision` answers `conflict`. */
   "views.state.patch": {
-    since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "views.state",
+    since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "views.state.write",
     input: z.strictObject({ view: ViewIdSchema, baseRevision: z.number().int().min(0), document: ViewStateDocumentSchema }),
     output: z.object({ view: ViewIdSchema, revision: z.number().int().min(1) }),
   },
