@@ -6,7 +6,7 @@
 import { FileText, Plus } from "lucide-react";
 import { useEffect } from "react";
 import type { MatrixOSOfficeHome } from "../../../_shared/matrix-os";
-import { OfficeHome, aiAccessMessage, importSlotOnce, useAiAccess, useOfficeHome, type AiAccessBridge, type SlotImportBridge, type StartTemplate } from "../../../_shared/office-ui";
+import { OfficeHome, openIntegrationsSettings, type ConnectBridge, aiAccessMessage, importSlotOnce, useAiAccess, useOfficeHome, type AiAccessBridge, type SlotImportBridge, type StartTemplate } from "../../../_shared/office-ui";
 import type { RecentFile, SessionError } from "../session/index";
 import type { ResumeRequest } from "./home-anchor";
 import { templateArt } from "./template-art";
@@ -30,6 +30,9 @@ export interface DocsHomeScreenProps {
   onTemplate: (id: DocsTemplateId) => void;
   /** Ask a rabbit (HOME-7): a new unsaved document drafted by the Assistant as tracked changes. */
   onAskRabbit: (prompt: string) => void;
+  /** Opens a .docx from this computer (the "This computer" source chip). */
+  onOpenLocal?: () => void;
+  onNewFromMarkdown?: () => void;
 }
 
 const RABBIT_SUGGESTIONS = ["Turn last week's notes into a memo", "Draft a one-page project brief", "Write an offer letter"] as const;
@@ -38,7 +41,7 @@ function hostAi(): AiAccessBridge | undefined {
   return typeof window === "undefined" ? undefined : (window.MatrixOS as AiAccessBridge | undefined);
 }
 
-export function DocsHomeScreen({ officeHome, slotImport, loading, error, onOpenPath, onResume, onOpenPicker, onNewBlank, onTemplate, onAskRabbit }: DocsHomeScreenProps) {
+export function DocsHomeScreen({ officeHome, slotImport, loading, error, onOpenPath, onResume, onOpenPicker, onNewBlank, onTemplate, onAskRabbit, onOpenLocal, onNewFromMarkdown }: DocsHomeScreenProps) {
   const home = useOfficeHome(officeHome, "docs");
   const access = useAiAccess(hostAi());
   const { reload } = home;
@@ -58,11 +61,16 @@ export function DocsHomeScreen({ officeHome, slotImport, loading, error, onOpenP
       noun="documents"
       home={home}
       templates={TEMPLATES}
+      startActions={onNewFromMarkdown ? [{ label: "New from Markdown…", onClick: onNewFromMarkdown }] : []}
+      sources={{
+        ...(onOpenLocal ? { onThisComputer: onOpenLocal } : {}),
+        onConnectDrive: () => void openIntegrationsSettings(hostAi() as ConnectBridge | undefined, "google_drive"),
+      }}
       askRabbit={{
         example: "Draft an NDA for Northwind from our template",
         suggestions: RABBIT_SUGGESTIONS,
         onSubmit: onAskRabbit,
-        busy: loading,
+        busy: loading || access === "checking",
         lead: "Ask a rabbit to start one",
         unavailable: access === "available" ? null : access === "checking" ? null : aiAccessMessage(access, "Docs", "docs"),
       }}

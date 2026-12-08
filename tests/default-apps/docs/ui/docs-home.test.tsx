@@ -198,7 +198,8 @@ describe("Docs home content (HOME-2)", () => {
     expect(screen.queryByRole("button", { name: "Open a.docx" })).toBeNull();
     expect(await screen.findByText("Removed a.docx from Recent")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
-    expect(await screen.findByRole("button", { name: "Open a.docx" })).toBeTruthy();
+    // Undo is a restore plus a list reload: two bridge round trips.
+    expect(await screen.findByRole("button", { name: "Open a.docx" }, { timeout: 5000 })).toBeTruthy();
     expect(state.rows.map((r) => r.path)).toContain("Documents/a.docx");
   });
 
@@ -212,6 +213,42 @@ describe("Docs home content (HOME-2)", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Remove a.docx from Recent" }));
     fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
     expect(await screen.findByText("Couldn't undo · Changed elsewhere")).toBeTruthy();
+  });
+
+  // Fault: only the first page of Recent is ever reachable.
+  it("loads the next page of Recent with Show more", async () => {
+    const { state } = installOfficeHome(true, { rows: Array.from({ length: 30 }, (_, i) => row(`Documents/p-${i}.docx`)) });
+    const officeHome = (window as unknown as { MatrixOS: { officeHome: { list: (input: { view: string; cursor?: string }) => Promise<unknown> } } }).MatrixOS.officeHome;
+    officeHome.list = async ({ view, cursor }) => {
+      const rows = view === "pinned" ? [] : state.rows;
+      const start = cursor ? Number(cursor) : 0;
+      const items = rows.slice(start, start + 24);
+      return { items, nextCursor: start + 24 < rows.length ? String(start + 24) : null, counts: { pinned: 0, shared: null, org: null, trash: null }, asOf: new Date().toISOString() };
+    };
+    renderApp();
+    await screen.findByRole("button", { name: "Open p-0.docx" });
+    expect(screen.queryByRole("button", { name: "Open p-29.docx" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    expect(await screen.findByRole("button", { name: "Open p-29.docx" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+  });
+
+  // Fault: a second click while the first pin is in flight races it and is lost.
+  it("waits for a pin answer before taking another click on that card", async () => {
+    const { state } = installOfficeHome(true, { rows: [row("Documents/a.docx")] });
+    const officeHome = (window as unknown as { MatrixOS: { officeHome: { pin: (input: unknown) => Promise<unknown> } } }).MatrixOS.officeHome;
+    let release!: () => void;
+    const original = officeHome.pin;
+    const calls: unknown[] = [];
+    officeHome.pin = async (input) => { calls.push(input); await new Promise<void>((resolve) => { release = resolve; }); return original(input); };
+    renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: "Pin a.docx" }));
+    const unpin = await screen.findByRole("button", { name: "Unpin a.docx" });
+    expect(unpin.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(unpin);
+    expect(calls).toHaveLength(1);
+    release();
+    await waitFor(() => expect(state.rows[0]?.pinnedAt).not.toBeNull());
   });
 
   // Fault: opening a document does not reach the office home (no dual-write).
@@ -307,5 +344,20 @@ describe("Docs keyboard shortcut sheet (X-4)", () => {
     fireEvent.keyDown(document.body, { key: "?" });
     const sheet = await screen.findByRole("dialog", { name: "Keyboard shortcuts" });
     expect(within(sheet).getByText("Ask about this (selection)")).toBeTruthy();
+  });
+});
+
+describe("Docs home sources (H.1)", () => {
+  // Fault: the Drive chip pretends Drive is listed, or does nothing.
+  it("lists Matrix home and offers Connect Drive through Settings", async () => {
+    installOfficeHome(true, { rows: [row("Documents/a.docx")] });
+    const openApp = vi.fn();
+    Object.assign((window as unknown as { MatrixOS: Record<string, unknown> }).MatrixOS, { openApp });
+    renderApp();
+    const sources = await screen.findByRole("group", { name: "Sources" });
+    expect(within(sources).getByText("Matrix home")).toBeTruthy();
+    fireEvent.click(within(sources).getByRole("button", { name: /Connect Drive/ }));
+    expect(openApp).toHaveBeenCalledWith("Settings", "settings://integrations?connect=google_drive");
+    expect(within(sources).getByRole("button", { name: /This computer/ })).toBeTruthy();
   });
 });

@@ -94,7 +94,7 @@ function DocsHome({ handles, files, author, folderMemory, bridge }: { handles: S
   const officeHome = bridge?.officeHome;
   const slotImport = useMemo(() => ({
     officeHome, readData: bridge?.readData, writeData: bridge?.writeData,
-    listRecents: () => handles.recents?.list() ?? Promise.resolve([]),
+    listRecents: () => handles.recents?.listStrict() ?? Promise.resolve([]),
   }), [officeHome, bridge, handles.recents]);
   const toast = useToast();
   const state = useSessionState(session);
@@ -211,6 +211,8 @@ function DocsHome({ handles, files, author, folderMemory, bridge }: { handles: S
           onNewBlank={commands.newBlank}
           onTemplate={(id) => void actions.newFromTemplate(id)}
           onAskRabbit={(prompt) => void actions.newBlank().then(() => setRabbitPrompt({ prompt }))}
+          onOpenLocal={commands.openFromComputer}
+          onNewFromMarkdown={commands.newFromMarkdown}
         />
       ) : (
         <StartScreen
