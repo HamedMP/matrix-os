@@ -2,6 +2,7 @@ import { useGettingStartedBlocker } from "@matrix-os/ui";
 import { Command } from "cmdk";
 import { Notebook } from "@renderer/lib/hugeicons";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { openNewStudioTerminal, useStudioTabsView } from "../studio/studio-actions";
 import type { AgentThreadSummary, ReviewSummary, RuntimeSummary, TerminalSessionSummary } from "@matrix-os/contracts";
 import { ClipboardCheck, GitBranch, Globe2, Kanban, LayoutGrid, MessageSquarePlus, PanelsTopLeft, Search, Settings, Sparkles, SquareTerminal } from "@renderer/lib/hugeicons";
 import { appIconUrl, useAppsQuery } from "../apps/apps.api";
@@ -380,7 +381,11 @@ export default function CommandPalette() {
               />
             ))}
             <PaletteItem icon={<Globe2 size={14} />} label="Open Browser" onSelect={() => run(() => openTab(HOSTED_SHELL_TAB_SPEC))} />
-            <PaletteItem icon={<SquareTerminal size={14} />} label="Open Terminal" onSelect={() => run(() => openTab({ kind: "terminals", title: "Terminal" }))} />
+            <PaletteItem icon={<SquareTerminal size={14} />} label="Open Terminal" onSelect={() => run(() => {
+              // In Studio, the same New terminal as ⌘T: one pane on the selected computer (item 15).
+              if (useStudioTabsView.getState().mounted) void openNewStudioTerminal();
+              else openTab({ kind: "terminals", title: "Terminal" });
+            })} />
             <PaletteItem icon={<Notebook size={14} />} label="Open Notes" onSelect={() => run(() => openTab({ kind: "notes", title: "Notes" }))} />
             <PaletteItem
               icon={<LayoutGrid size={14} />}

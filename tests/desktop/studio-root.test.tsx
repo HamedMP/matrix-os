@@ -5,7 +5,7 @@
 // Studio written into desktopShell (breaks downgrade).
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@desktop/renderer/src/lib/operator", () => ({ invoke: vi.fn(async () => ({ value: null })), onEvent: vi.fn(() => () => {}) }));
@@ -13,14 +13,22 @@ vi.mock("@desktop/renderer/src/features/mission-control/TabContent", async () =>
   const { useSurfaceChromeHost } = await import("@desktop/renderer/src/features/desktop-shell/SurfaceChrome");
   const { InStudioPaneContext } = await import("@desktop/renderer/src/features/studio/studio-pane-context");
   const { useContext } = await import("react");
-  function TabPane({ tab, active }: { tab: { title: string }; active: boolean }) {
+  function TabPane({ tab, active, settingsSection }: { tab: { title: string }; active: boolean; settingsSection?: string }) {
     // WorkTab drops its standalone Chat navigation only when a chrome host exists (D38).
     const hosted = useSurfaceChromeHost() !== null;
     const inStudio = useContext(InStudioPaneContext);
-    return <div data-testid="pane" data-hosted={hosted || undefined} data-in-studio={inStudio || undefined}>{`${tab.title}:${active ? "active" : "bg"}`}<textarea aria-label={`${tab.title} input`} /></div>;
+    return <div data-testid="pane" data-hosted={hosted || undefined} data-in-studio={inStudio || undefined} data-section={settingsSection}>{`${tab.title}:${active ? "active" : "bg"}`}<textarea aria-label={`${tab.title} input`} /></div>;
   }
   return { TabPane, TabErrorBoundary: ({ children }: { children: React.ReactNode }) => children };
 });
+vi.mock("@desktop/renderer/src/features/settings/SettingsView", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  SettingsSidebar: ({ section, onSectionChange }: { section: string; onSectionChange: (id: string) => void }) => (
+    <nav aria-label="Settings sections" data-section={section}>
+      <button type="button" onClick={() => onSectionChange("appearance")}>Appearance</button>
+    </nav>
+  ),
+}));
 
 import { invoke } from "@desktop/renderer/src/lib/operator";
 import { useTabs } from "@desktop/renderer/src/stores/tabs";
@@ -61,11 +69,44 @@ describe("Electron Studio root", () => {
     expect(screen.getByRole("group", { name: "Chat" })).toHaveTextContent("New chat");
   });
 
+  // Item 13 / row 15 (Figma 3g.1 `3048:9886`): Settings opened a tab with its own 240 px nav beside Studio's
+  // Computers sidebar. While Settings is active, its nav takes Studio's sidebar and the tab shows only the page.
+  it("Settings takes over the Studio sidebar while its tab is active, with deep links and tab changes", async () => {
+    const { useUi } = await import("@desktop/renderer/src/stores/ui");
+    useTabs.getState().openTab({ kind: "terminal", title: "fix-ci", sessionName: "fix-ci" });
+    useTabs.getState().openTab({ kind: "settings", title: "Settings" });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    const nav = screen.getByRole("navigation", { name: "Settings sections" });
+    expect(screen.queryByRole("listbox", { name: "Computers" })).toBeNull();
+    const settingsPane = () => screen.getAllByTestId("pane").find((pane) => pane.textContent?.startsWith("Settings"))!;
+    expect(settingsPane()).toHaveAttribute("data-section", "agents-providers");
+    fireEvent.click(within(nav).getByRole("button", { name: "Appearance" }));
+    expect(settingsPane()).toHaveAttribute("data-section", "appearance");
+    act(() => { useUi.getState().requestSettingsSection("shortcuts"); });
+    expect(settingsPane()).toHaveAttribute("data-section", "shortcuts");
+    act(() => { runStudioShortcut("app.switch-1"); });
+    expect(screen.getByRole("listbox", { name: "Computers" })).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Settings sections" })).toBeNull();
+  });
+
   // D42: Studio-hosted panes know they are in Studio, so its terminal follows the app Light/Dark mode.
   it("marks every Studio tab pane as hosted in Studio", () => {
     useTabs.getState().openTab({ kind: "terminal", title: "fix-ci", sessionName: "fix-ci" });
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
     expect(screen.getByTestId("pane")).toHaveAttribute("data-in-studio", "true");
+  });
+
+  // Integration row 11 (Figma 3b.1): a Studio terminal showed the legacy floating "Pane controls" bar, with no
+  // title, directory, computer or close.
+  it("a terminal tab gets the Studio pane header with its directory and one close", async () => {
+    const { useShellSessions } = await import("@desktop/renderer/src/stores/shell-sessions");
+    useShellSessions.setState({ sessions: [{ name: "main:t1", subtitle: "fix-ci", cwd: "~/matrix-os", workspaceId: "main", tabId: "t1", revision: 1, workspaceRevision: 1 }] as never });
+    useTabs.getState().openTab({ kind: "terminal", title: "fix-ci", sessionName: "main:t1" });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    const header = screen.getByRole("group", { name: "fix-ci pane" });
+    expect(header).toHaveTextContent("~/matrix-os");
+    fireEvent.click(within(screen.getByRole("group", { name: "fix-ci pane" })).getByRole("button", { name: "Close pane" }));
+    expect(useTabs.getState().tabs.filter((t) => t.kind === "terminal")).toHaveLength(0);
   });
 
   // Fault (D37): Team's registered sidebar pane was never rendered, so its navigation sat inside the tab
@@ -226,8 +267,11 @@ describe("Electron Studio root", () => {
     expect(chat?.chatView).toBe("draft");
     fireEvent.keyDown(window, { key: "?" });
     fireEvent.click(screen.getByRole("button", { name: "Customize in Settings" }));
-    expect(useUi.getState().requestedSettingsSection).toBe("shortcuts");
     expect(useTabs.getState().tabs.some((t) => t.kind === "settings")).toBe(true);
+    // Studio hosts the Settings nav and consumes the request: the Settings tab opens on Shortcuts.
+    const settingsPane = screen.getAllByTestId("pane").find((pane) => pane.textContent?.startsWith("Settings"));
+    expect(settingsPane).toHaveAttribute("data-section", "shortcuts");
+    expect(useUi.getState().requestedSettingsSection).toBeNull();
   });
 
   // Fault: with the palette open over Studio, an app's native view stayed attached above it and took clicks.
@@ -291,6 +335,90 @@ describe("Electron Studio root", () => {
       useShellSessions.setState({ create: realCreate });
       useConnection.setState({ api: null });
     }
+  });
+
+  // Hamed P0 (item 15): with This Mac selected, ⌘T created the terminal on the VPS Main Computer. New
+  // terminal targets the selected computer, else the active tab's computer, from every entry point.
+  describe("New terminal targets the right computer", () => {
+    async function setup(localResult: unknown) {
+      const { useShellSessions } = await import("@desktop/renderer/src/stores/shell-sessions");
+      const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+      const { useStudioTarget } = await import("@desktop/renderer/src/features/studio/studio-actions");
+      const realCreate = useShellSessions.getState().create;
+      const vpsCreate = vi.fn(async () => ({ name: "tws_0123:t1", subtitle: "shell 1", workspaceId: "tws_0123", tabId: "t1", revision: 1, workspaceRevision: 1, cwd: "~" }));
+      useShellSessions.setState({ create: vpsCreate as never });
+      useConnection.setState({ api: {} as never });
+      vi.mocked(invoke).mockImplementation(async (channel: string) => (channel === "local-terminal:create" ? localResult : { value: null }) as never);
+      const restore = () => {
+        useShellSessions.setState({ create: realCreate });
+        useConnection.setState({ api: null });
+        useStudioTarget.setState({ selection: "all" });
+        vi.mocked(invoke).mockImplementation(async () => ({ value: null }) as never);
+      };
+      return { vpsCreate, useStudioTarget, restore };
+    }
+    const localCalls = () => vi.mocked(invoke).mock.calls.filter(([channel]) => channel === "local-terminal:create");
+
+    it("This Mac selected: ⌘T starts a local login shell (no machine) and opens it, never on the VPS", async () => {
+      const { vpsCreate, useStudioTarget, restore } = await setup({ status: "ready", id: "t9" });
+      vi.mocked(invoke).mockClear();
+      try {
+        useStudioTarget.setState({ selection: "local" });
+        render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+        await act(async () => { runStudioShortcut("tabs.new"); });
+        expect(localCalls().map(([, payload]) => payload)).toEqual([{ cols: 100, rows: 30 }]);
+        expect(vpsCreate).not.toHaveBeenCalled();
+        expect(useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId)?.sessionName).toBe("local:t9");
+      } finally { restore(); }
+    });
+
+    it("an SSH machine selected: the shell starts on that machine", async () => {
+      const { vpsCreate, useStudioTarget, restore } = await setup({ status: "ready", id: "t3" });
+      vi.mocked(invoke).mockClear();
+      try {
+        useStudioTarget.setState({ selection: "ssh:build-server" });
+        render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+        await act(async () => { fireEvent.click(screen.getByRole("button", { name: /New terminal/ })); });
+        expect(localCalls().map(([, payload]) => payload)).toEqual([{ cols: 100, rows: 30, machine: "build-server" }]);
+        expect(vpsCreate).not.toHaveBeenCalled();
+      } finally { restore(); }
+    });
+
+    it("All computers: the active tab's computer decides (a This Mac tab → This Mac)", async () => {
+      const { vpsCreate, restore } = await setup({ status: "ready", id: "t4" });
+      vi.mocked(invoke).mockClear();
+      try {
+        useTabs.getState().openTab({ kind: "terminal", title: "zsh", sessionName: "local:t1" });
+        render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+        await act(async () => { runStudioShortcut("tabs.new"); });
+        expect(localCalls()).toHaveLength(1);
+        expect(vpsCreate).not.toHaveBeenCalled();
+      } finally { restore(); }
+    });
+
+    it("All computers with no This Mac tab: the Matrix computer", async () => {
+      const { vpsCreate, restore } = await setup({ status: "ready", id: "t5" });
+      vi.mocked(invoke).mockClear();
+      try {
+        render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+        await act(async () => { runStudioShortcut("tabs.new"); });
+        expect(vpsCreate).toHaveBeenCalledTimes(1);
+        expect(localCalls()).toHaveLength(0);
+      } finally { restore(); }
+    });
+
+    it("a This Mac start that fails stays on This Mac: no VPS fallback, no tab", async () => {
+      const { vpsCreate, useStudioTarget, restore } = await setup({ status: "unavailable" });
+      vi.mocked(invoke).mockClear();
+      try {
+        useStudioTarget.setState({ selection: "local" });
+        render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+        await act(async () => { runStudioShortcut("tabs.new"); });
+        expect(localCalls()).toHaveLength(1);
+        expect(vpsCreate).not.toHaveBeenCalled();
+        expect(useTabs.getState().tabs).toHaveLength(0);
+      } finally { restore(); }
+    });
   });
 
   it("New terminal falls back to the Terminals tab, with its error states, when no session can be created", async () => {
