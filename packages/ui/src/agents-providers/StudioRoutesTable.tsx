@@ -2,7 +2,7 @@ import { Fragment, useId, type ComponentProps, type ReactNode } from "react";
 import { AgentRow, HarnessIcon } from "./AgentRow.js";
 import { ProviderAccordion } from "./ProviderAccordion.js";
 
-export type HarnessRow = ComponentProps<typeof AgentRow> & { paidThrough?: string; model?: string; modelProvider?: string; unavailable?: boolean };
+export type HarnessRow = ComponentProps<typeof AgentRow> & { paidThrough?: string; model?: string; modelProvider?: string; unavailable?: boolean; disabledRoute?: boolean };
 
 export function StudioRoutesTable({ rows, actions }: { rows: HarnessRow[]; actions?: ReactNode }) {
   const heading = useId();
@@ -23,7 +23,7 @@ export function StudioRoutesTable({ rows, actions }: { rows: HarnessRow[]; actio
               </button></th>
               <td id={`${details}-source`}>{row.paidThrough ?? "—"}</td>
               <td id={`${details}-model`}><span>{row.model ?? "—"}</span><small>{row.modelProvider}</small>{row.unavailable && <small>Route unavailable</small>}</td>
-              <td id={`${details}-status`}><span className="matrix-ap-status-chip" data-state={row.status.toLowerCase().replaceAll(" ", "-")}><i aria-hidden="true" />{row.status}</span></td>
+              <td id={`${details}-status`}><span className="matrix-ap-status-chip" data-state={row.status.toLowerCase().replaceAll(" ", "-")}><i aria-hidden="true" />{row.status}</span>{row.disabledRoute && <small>Disabled</small>}</td>
             </tr>
             <tr className="matrix-ap-route-editor" aria-hidden={!row.expanded}><td colSpan={4}><ProviderAccordion id={details} expanded={row.expanded}>{row.children}</ProviderAccordion></td></tr>
           </Fragment>;

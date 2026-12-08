@@ -64,12 +64,15 @@ export function HarnessRail({
     const native = nativeClaudeConnection(harness, accounts, sources, nativeObservationTime?.now, nativeObservationTime?.observedAt);
     const connection = resolvedWorkflowRowStatus(harness, source, statusOverride?.[harness.id]);
     const setup = studioSnapshot?.harnessCatalog?.find(entry => entry.harness === harness.harness && entry.available && entry.setupAction === "open_terminal");
+    const route = studioSnapshot && studioRoutePresentation(harness, sources, studioSnapshot,
+      statusOverride?.[harness.id] === "Connecting" ? "Connecting" : connection, now ?? Date.now());
     return {
       id: harness.id, harness: harness.harness,
       name: harness.harness === "claude" && harness.displayName === "Claude" ? "Claude Code" : harness.displayName,
       status: native ? "Connected" : connection,
-      ...(studioSnapshot ? studioRoutePresentation(harness, sources, studioSnapshot, statusOverride?.[harness.id] === "Connecting" ? "Connecting" : connection, now ?? Date.now()) : {}),
-      ...(setup ? {status: studioCatalogStatus(setup, connection)} : {}),
+      ...route,
+      ...(setup ? {status: studioCatalogStatus(setup, connection), disabledRoute: harness.configuredEnabled === false,
+        unavailable: route?.unavailable || route?.status === "Route unavailable"} : {}),
       accent: harness.accentColor ?? "none",
       expanded: harness.id === selectedId,
       onToggle: () => onSelect(harness.id),

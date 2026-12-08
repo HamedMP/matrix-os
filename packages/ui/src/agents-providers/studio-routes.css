@@ -63,3 +63,7 @@
   .matrix-ap-route td:last-child::after { display: none; }
   .matrix-ap-route-editor > td { padding: 0; }
 }
+.mx-settings-frame .matrix-agents-providers {
+  --matrix-fg: var(--matrix-ap-text);
+  --matrix-border: var(--matrix-ap-border);
+}

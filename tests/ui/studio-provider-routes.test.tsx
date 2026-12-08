@@ -172,7 +172,8 @@ it("opens Terminal setup from an installed, configured OpenClaw row when its run
   const data = snapshot();
   const entry = data.harnessCatalog!.find(item => item.harness === "openclaw")!;
   Object.assign(entry, {available: true, runnable: false, installState: "installed", setupAction: "open_terminal", safeReason: "setup_required"});
-  const harness = {...data.harnesses[0]!, id: "openclaw_default", harness: "openclaw" as const, displayName: "OpenClaw", installState: "installed" as const};
+  const harness = {...data.harnesses[0]!, id: "openclaw_default", harness: "openclaw" as const, displayName: "OpenClaw",
+    configuredEnabled:false, routeAvailability:"catalog_unavailable" as const, installState: "installed" as const};
   data.harnesses.push(harness);
   const item = {harnessInstanceId: harness.id, harness: harness.harness, displayName: harness.displayName, installState: harness.installState,
     loginMethods: [], apiKeyProviders: [], install: false, uninstall: false, logs: false};
@@ -185,6 +186,8 @@ it("opens Terminal setup from an installed, configured OpenClaw row when its run
   fireEvent.click(await screen.findByRole("button", {name: "Open setup in Terminal"}));
   expect(setup).toHaveBeenCalledWith("openclaw");
   expect(row.getByText("Setup required")).toBeTruthy();
+  expect(row.getByText("Disabled")).toBeTruthy();
+  expect(row.getByText("Route unavailable")).toBeTruthy();
 });
 
 it.each(["hermes", "openclaw"] as const)("does not offer credit recovery for a saved Matrix source on %s", kind => {
