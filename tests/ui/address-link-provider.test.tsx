@@ -78,6 +78,13 @@ describe("hover card", () => {
   const now = Date.parse("2026-12-08T02:00:00.000Z");
   const target = { address: "main:site/3", name: "fix tests", status: "blocked" as const, statusAt: "2026-12-08T01:56:00.000Z", cwd: "projects/site", machine: "Main computer" };
 
+  // Fault detected (review of #4088): the card is used outside the terminal's
+  // replay-excluded area, so it must exclude itself from session replay.
+  it("excludes itself from session replay", () => {
+    const { container } = render(<AddressHoverCard target={target} now={now} />);
+    expect(container.firstElementChild!.classList.contains("ph-no-capture")).toBe(true);
+  });
+
   it("hover shows name, state with age, folder, machine and the attach-only line", () => {
     const { container } = render(<AddressHoverCard target={target} now={now} />);
     expect(container.textContent).toContain("fix tests");
