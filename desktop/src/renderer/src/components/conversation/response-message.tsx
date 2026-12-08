@@ -103,6 +103,7 @@ export function ResponseMessage({
           ) : null}
         </MessageContent>
       </Message>
+      {callbacks.renderMessageAfter?.(message)}
     </ConversationItem>
   );
 }

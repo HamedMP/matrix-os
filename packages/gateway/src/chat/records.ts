@@ -130,16 +130,17 @@ export function jsonb(value: unknown): RawBuilder<unknown> {
   return sql`${JSON.stringify(value)}::jsonb`;
 }
 
-/** Private interview turns are excluded from the transcript and its read state. */
+/** Private interview turns and rewound messages (spec 2783 R2) are excluded from the transcript and its read state. */
 export function visibleChatMessagePredicate(alias = "chat_messages"): RawBuilder<boolean> {
   const chatId = sql.ref<string>(`${alias}.chat_id`);
   const turnId = sql.ref<string>(`${alias}.turn_id`);
-  return sql<boolean>`NOT EXISTS (
+  const rewoundBy = sql.ref<string>(`${alias}.rewound_by`);
+  return sql<boolean>`(${rewoundBy} IS NULL AND NOT EXISTS (
     SELECT 1 FROM chat_runs AS interview_run
     WHERE interview_run.chat_id = ${chatId}
       AND interview_run.turn_id = ${turnId}
       AND interview_run.context_snapshot #>> '{projectSetupDraft,mode}' = 'interview'
-  )`;
+  ))`;
 }
 
 /** Stored server receipts count as incoming; user text/metadata never does. */

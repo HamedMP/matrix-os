@@ -1,6 +1,7 @@
 "use client";
 import { ChatBusyIndicator } from "./chat/ChatBusyIndicator";
 import { WebForkProvenance, WebMessageActions } from "./chat/WebMessageActions";
+import { WebChatBranchingScope } from "./chat/WebChatBranchingScope";
 import { PROJECT_SETUP_COLUMN_CLASS, PROJECT_SETUP_COMPOSER_CLASS } from "@matrix-os/ui";
 import { useWebProjectSetup } from "./chat/useWebProjectSetup";
 import { useRoutineOrigin, routineApprovalPlacement, RoutineOriginApprovals, RoutineReceipt, routineOriginChatEligible } from "@matrix-os/ui";
@@ -915,7 +916,7 @@ function ChatAppContent({
         ) : (
           <div className="flex flex-1 flex-col min-h-0">
             <ChatContextMenu chatId={sessionId} zIndex={SHELL_Z_INDEX.popover}>
-            <div className="contents">
+            <WebChatBranchingScope chatId={sessionId}>
             <Conversation className={setupView ? "min-h-0" : undefined}>
               <ConversationContent className={setupView
                 ? `${PROJECT_SETUP_COLUMN_CLASS} justify-start gap-4 py-4`
@@ -989,7 +990,7 @@ function ChatAppContent({
                     />
                       )}
                     {setupControls ? <div className={setupReply ? undefined : "mt-2.5"}>{setupControls(setupReply ? msg.content : undefined)}</div> : null}
-                    {!setupControls && sessionId && (msg.role === "assistant" || msg.role === "user") ? <WebMessageActions chatId={sessionId} messageId={msg.id} onOpenChat={onSwitchConversation} /> : null}
+                    {!setupControls && (msg.role === "assistant" || msg.role === "user") ? <WebMessageActions messageId={msg.id} onOpenChat={onSwitchConversation} /> : null}
                     <ChatContextReceipt context={ChatRunContextSchema.safeParse(msg.metadata?.chatRunContext).data} />
                     <BotTranscriptRunState placement={botTranscript} index={groupIndex}/>
                     {review}
@@ -1009,7 +1010,7 @@ function ChatAppContent({
               </ConversationContent>
               <ConversationScrollButton />
             </Conversation>
-            </div>
+            </WebChatBranchingScope>
             </ChatContextMenu>
 
             {/* Suggestions + Input */}

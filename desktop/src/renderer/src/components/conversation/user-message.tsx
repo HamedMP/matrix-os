@@ -114,6 +114,7 @@ export function UserMessage({
           />
         </MessageContent>
       </Message>
+      {callbacks.renderMessageAfter?.(message)}
     </ConversationItem>
   );
 }
