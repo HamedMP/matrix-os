@@ -19,6 +19,8 @@ import { GraphView } from "./graph/index.js";
 import { PrivacyView } from "./PrivacyView.js";
 import { PausedBanner, PauseButton } from "./PauseControl.js";
 import { useBrainPause } from "./brain-pause.js";
+import { HerOnboarding } from "../brain-onboarding/HerOnboarding.js";
+import { useHerAvailable } from "./use-her-available.js";
 import "./brain.css";
 
 export interface BrainSurfaceProps {
@@ -28,6 +30,8 @@ export interface BrainSurfaceProps {
   computerName: string;
   /** Where unsent captures wait; IndexedDB by default. */
   captureStorage?: CaptureQueueStorage;
+  /** Opens an app that holds a search result (host-specific: a window on Web, a tab on Electron). */
+  onOpenApp?: (slug: string, title: string) => void;
   /** Opens the capture overlay once whenever this key changes to a new non-null value (Studio `brain.capture`). */
   openCaptureKey?: string | null;
 }
@@ -35,7 +39,7 @@ export interface BrainSurfaceProps {
 const NEW_NOTE_FOLDER: string = BRAIN_VAULT_FOLDERS.includes("Inbox") ? "Inbox" : "";
 
 /** Brain · ~/brain: the vault tree, the note editor and their states. Shared by Web and Electron. */
-export function BrainSurface({ client, computerName, captureStorage, openCaptureKey }: BrainSurfaceProps) {
+export function BrainSurface({ client, computerName, captureStorage, openCaptureKey, onOpenApp }: BrainSurfaceProps) {
   const [store, setStore] = useState<BrainStore | null>(null);
   useEffect(() => {
     const next = new BrainStore(client);
@@ -47,7 +51,7 @@ export function BrainSurface({ client, computerName, captureStorage, openCapture
     };
   }, [client]);
   if (!store) return <div className="mxb-root" aria-busy="true" />;
-  return <BrainSurfaceView store={store} computerName={computerName} captureStorage={captureStorage} openCaptureKey={openCaptureKey} />;
+  return <BrainSurfaceView store={store} computerName={computerName} captureStorage={captureStorage} openCaptureKey={openCaptureKey} onOpenApp={onOpenApp} />;
 }
 
 function useClock(intervalMs = 30_000): number {
@@ -118,6 +122,8 @@ function loadFacts(store: BrainStore) {
 }
 
 interface MainPaneProps {
+  onMeet?: () => void;
+  onOpenApp?: (slug: string, title: string) => void;
   store: BrainStore;
   state: BrainState;
   nowMs: number;
@@ -127,12 +133,12 @@ interface MainPaneProps {
 }
 
 /** Graph, privacy, search and Ask: views that don't depend on the open note's editor state. */
-function SecondaryView({ store, state, nowMs }: { store: BrainStore; state: BrainState; nowMs: number }) {
+function SecondaryView({ store, state, nowMs, onOpenApp }: { store: BrainStore; state: BrainState; nowMs: number; onOpenApp?: (slug: string, title: string) => void }) {
   const open = (path: string) => void store.openNote(path);
   switch (state.view) {
     case "graph": return <GraphView loadGraph={loadGraph(store)} currentPath={state.openPath} onOpenNote={open} />;
     case "privacy": return <PrivacyView loadFacts={loadFacts(store)} />;
-    case "search": return <SearchView client={store.client} nowMs={nowMs} onOpenNote={open} onAsk={(question) => store.showAsk(question)} />;
+    case "search": return <SearchView client={store.client} nowMs={nowMs} onOpenNote={open} onOpenApp={onOpenApp} onAsk={(question) => store.showAsk(question)} />;
     case "ask":
       return (
         <AskView key={state.ask?.nonce ?? 0} client={store.client} nowMs={nowMs} initialQuestion={state.ask?.question}
@@ -142,9 +148,9 @@ function SecondaryView({ store, state, nowMs }: { store: BrainStore; state: Brai
   }
 }
 
-function BrainMainPane({ store, state, nowMs, creating, onNewNote, onCapture }: MainPaneProps) {
+function BrainMainPane({ store, state, nowMs, creating, onNewNote, onCapture, onMeet, onOpenApp }: MainPaneProps) {
   const showSkeleton = useDelayedFlag(state.noteLoading);
-  if (state.view !== "note" && state.view !== "daily") return <SecondaryView store={store} state={state} nowMs={nowMs} />;
+  if (state.view !== "note" && state.view !== "daily") return <SecondaryView store={store} state={state} nowMs={nowMs} onOpenApp={onOpenApp} />;
   if (state.view === "daily" && state.dailyDate) {
     const date = state.dailyDate;
     const editor = state.openPath === `Daily/${date}.md` ? <EditorFor store={store} state={state} nowMs={nowMs} /> : null;
@@ -154,7 +160,7 @@ function BrainMainPane({ store, state, nowMs, creating, onNewNote, onCapture }: 
         onChangeDate={(next) => store.showDaily(next)} onCapture={onCapture} />
     );
   }
-  if (state.status?.noteCount === 0 && !state.openPath) return <EmptyVault busy={creating} onStartWriting={onNewNote} />;
+  if (state.status?.noteCount === 0 && !state.openPath) return <EmptyVault busy={creating} onStartWriting={onNewNote} onMeet={onMeet} />;
   const note = state.note;
   if (note && state.openPath) {
     return (
@@ -213,12 +219,15 @@ function BrainToasts({ store, state, children }: { store: BrainStore; state: Bra
   );
 }
 
-export function BrainSurfaceView({ store, computerName, captureStorage, openCaptureKey }: { store: BrainStore; computerName: string; captureStorage?: CaptureQueueStorage; openCaptureKey?: string | null }) {
+export function BrainSurfaceView({ store, computerName, captureStorage, openCaptureKey, onOpenApp }: { store: BrainStore; computerName: string; captureStorage?: CaptureQueueStorage; openCaptureKey?: string | null; onOpenApp?: (slug: string, title: string) => void }) {
   const state = useBrainState(store, (current) => current);
   const pause = useBrainPause(store.pause);
   const nowMs = useClock();
   const capture = useBrainCapture(store.client, state.connection, () => store.markChanged(), captureStorage);
   const [creating, setCreating] = useState(false);
+  const [meeting, setMeeting] = useState(false);
+  const her = useHerAvailable(store.client);
+  const onMeet = her.available ? () => setMeeting(true) : undefined;
   const name = state.status?.computerName || computerName;
   const { setOpen: setCaptureOpen } = capture;
   useEffect(() => {
@@ -267,6 +276,7 @@ export function BrainSurfaceView({ store, computerName, captureStorage, openCapt
           index={state.index} view={state.view} onSearch={() => store.showSearch()}
           onToday={() => store.showDaily(localStamp().localDate)} onAsk={() => store.showAsk()}
           onGraph={() => store.showView("graph")} onPrivacy={() => store.showView("privacy")}
+          meet={onMeet ? { label: her.resumable ? "Continue meeting your brain" : "Meet your brain", onOpen: onMeet } : undefined}
           onNewNote={newNote}
           onToggleFolder={(path) => store.toggleFolder(path)}
           onOpenNote={(path) => void store.openNote(path)}
@@ -274,13 +284,18 @@ export function BrainSurfaceView({ store, computerName, captureStorage, openCapt
           onRetry={(dir) => void store.loadFolder(dir)}
         />
         <main className="mxb-main">
-          <BrainMainPane store={store} state={state} nowMs={nowMs} creating={creating} onNewNote={newNote} onCapture={() => capture.setOpen(true)} />
+          <BrainMainPane store={store} state={state} nowMs={nowMs} creating={creating} onNewNote={newNote} onCapture={() => capture.setOpen(true)} onMeet={onMeet} onOpenApp={onOpenApp} />
         </main>
       </div>
       {capture.open && (
         <CaptureOverlay client={store.client} onClose={() => capture.setOpen(false)}
           onSubmit={(input) => void capture.controller.submit(input)}
           onAsk={(question) => store.showAsk(question)} />
+      )}
+      {meeting && store.client.onboarding && (
+        <HerOnboarding client={store.client.onboarding}
+          onClose={() => { setMeeting(false); store.markChanged(); void store.refreshStatus().then(() => store.loadFolder("")); }}
+          onAsk={() => { setMeeting(false); store.showAsk(); }} />
       )}
       <BrainToasts store={store} state={state}>
         <CaptureToastView controller={capture.controller} state={capture.state} />

@@ -106,3 +106,20 @@ describe("Brain SearchView", () => {
     expect(onOpenNote).toHaveBeenCalledWith("Areas/Documents.md");
   });
 });
+
+describe("SearchView app results", () => {
+  afterEach(cleanup);
+  it("opens the app that holds an app result", async () => {
+    const response: BrainSearchResponse = {
+      query: "passport", durationMs: 3, searched: { note: 0, app: 2 }, unavailable: [],
+      groups: [{ type: "app", total: 1, results: [{ id: "notes:1", type: "app", title: "Passport", path: null, appSlug: "notes",
+        snippet: { text: "Renew the passport", highlights: [[10, 18]] }, occurredAt: "2026-12-08T01:00:00.000Z", source: { kind: "app", label: "Notes", computerName: "Mac" } }] }],
+    };
+    const onOpenApp = vi.fn();
+    render(<SearchView client={{ search: vi.fn().mockResolvedValue(response) }} nowMs={Date.parse("2026-12-08T02:00:00.000Z")} debounceMs={0} onOpenNote={vi.fn()} onOpenApp={onOpenApp} />);
+    fireEvent.change(screen.getByRole("textbox", { name: "Search your brain" }), { target: { value: "passport" } });
+    await act(async () => { vi.advanceTimersByTime(10); });
+    fireEvent.click(screen.getByRole("button", { name: "Open in Notes" }));
+    expect(onOpenApp).toHaveBeenCalledWith("notes", "Notes");
+  });
+});

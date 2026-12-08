@@ -105,3 +105,16 @@ describe("Her onboarding (typed path)", () => {
     expect(screen.getByLabelText("Tell Matrix about your life")).toBeInTheDocument();
   });
 });
+
+describe("Meet your brain entry points", () => {
+  afterEach(cleanup);
+  it("shows the CTA on an empty vault only when onboarding is available", async () => {
+    const { EmptyVault } = await import("../../../packages/ui/src/brain/EmptyVault");
+    const { rerender } = render(<EmptyVault busy={false} onStartWriting={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: /Meet your brain/ })).not.toBeInTheDocument();
+    const onMeet = vi.fn();
+    rerender(<EmptyVault busy={false} onStartWriting={vi.fn()} onMeet={onMeet} />);
+    fireEvent.click(screen.getByRole("button", { name: /Meet your brain/ }));
+    expect(onMeet).toHaveBeenCalledOnce();
+  });
+});

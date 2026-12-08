@@ -128,6 +128,7 @@ export const STUDIO_V2_MODULES: readonly StudioV2Module[] = [
   { id: "ws7-brain", start: startBrainStudio },
   { id: "ws9-desktop-files", start: startDesktopFilesStudio },
   { id: "ws15-lifecycle", start: startLifecycleStudio },
+  { id: "ws7-brain", start: startBrainStudio },
   { id: "ws14-voice", start: startVoiceStudio },
 ];
 

@@ -15,6 +15,8 @@ const GROUP_LABEL: Record<ResultType, string> = { note: "Notes", chat: "Chats", 
 export interface SearchViewProps {
   client: Pick<BrainClient, "search">;
   onOpenNote(path: string): void;
+  /** Opens the app that holds an app result (Notes, Todo, personal apps); omitted, app results only preview. */
+  onOpenApp?: (slug: string, title: string) => void;
   nowMs: number;
   debounceMs?: number;
   /** "Ask instead": turns the query into a question. Omitted: the button is hidden. */
@@ -55,10 +57,10 @@ interface ResultListProps {
   selectedId: string | null;
   nowMs: number;
   onSelect(id: string): void;
-  onOpenNote(path: string): void;
+  onOpenResult(result: BrainSearchResult): void;
 }
 
-function ResultList({ groups, selectedId, nowMs, onSelect, onOpenNote }: ResultListProps) {
+function ResultList({ groups, selectedId, nowMs, onSelect, onOpenResult }: ResultListProps) {
   return (
     <>
       {groups.map((group) => (
@@ -67,7 +69,7 @@ function ResultList({ groups, selectedId, nowMs, onSelect, onOpenNote }: ResultL
           <ul className="mxb-search__list">
             {group.results.map((result) => (
               <SearchResultRow key={result.id} result={result} selected={result.id === selectedId} nowMs={nowMs}
-                onSelect={() => onSelect(result.id)} onOpen={() => result.path && onOpenNote(result.path)} />
+                onSelect={() => onSelect(result.id)} onOpen={() => onOpenResult(result)} />
             ))}
           </ul>
         </section>
@@ -107,7 +109,11 @@ function ResultsArea({ response, hasQuery, pending, error, ...list }: ResultsAre
 }
 
 /** Search your brain as you type. Earlier results stay until newer ones arrive; counts are the true ones. */
-export function SearchView({ client, onOpenNote, nowMs, debounceMs = BRAIN_SEARCH_DEBOUNCE_MS, onAsk }: SearchViewProps) {
+export function SearchView({ client, onOpenNote, onOpenApp, nowMs, debounceMs = BRAIN_SEARCH_DEBOUNCE_MS, onAsk }: SearchViewProps) {
+  const openResult = (result: BrainSearchResult) => {
+    if (result.path) onOpenNote(result.path);
+    else if (result.appSlug && onOpenApp) onOpenApp(result.appSlug, result.source.label);
+  };
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [filter, setFilter] = useState<ResultType | "all">("all");
@@ -120,9 +126,9 @@ export function SearchView({ client, onOpenNote, nowMs, debounceMs = BRAIN_SEARC
   const selected = flat.find((result) => result.id === selectedId) ?? flat[0] ?? null;
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Enter" && selected?.path) {
+    if (event.key === "Enter" && selected && (selected.path || (selected.appSlug && onOpenApp))) {
       event.preventDefault();
-      onOpenNote(selected.path);
+      openResult(selected);
       return;
     }
     const next = moveSelection(flat, selected, event.key);
@@ -147,8 +153,8 @@ export function SearchView({ client, onOpenNote, nowMs, debounceMs = BRAIN_SEARC
       {response && response.groups.length > 0 && <FilterChips response={response} filter={filter} onFilter={setFilter} />}
       <div className="mxb-search__body">
         <ResultsArea response={response} hasQuery={query.trim() !== ""} pending={pending} error={error}
-          groups={groups} selectedId={selected?.id ?? null} nowMs={nowMs} onSelect={setSelectedId} onOpenNote={onOpenNote} />
-        <SearchPreview result={selected} nowMs={nowMs} onOpen={onOpenNote} />
+          groups={groups} selectedId={selected?.id ?? null} nowMs={nowMs} onSelect={setSelectedId} onOpenResult={openResult} />
+        <SearchPreview result={selected} nowMs={nowMs} onOpen={onOpenNote} onOpenApp={onOpenApp} />
       </div>
     </section>
   );

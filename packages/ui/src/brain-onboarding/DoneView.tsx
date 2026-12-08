@@ -11,7 +11,7 @@ export function DoneView({ summary, onClose, onAsk, onSeeSuggestions }: {
   const nothing = summary.apps.length === 0;
   return (
     <div className="her-stage">
-      <div className="her-done" role="dialog" aria-label="Brain setup finished">
+      <section className="her-done" aria-label="Brain setup finished">
         <h1 className="her-done__title">{nothing ? "Your Brain is ready." : "You're all set"}</h1>
         {nothing ? (
           <p className="her-subtitle">Nothing else was set up. You can add apps whenever you like.</p>
@@ -30,7 +30,7 @@ export function DoneView({ summary, onClose, onAsk, onSeeSuggestions }: {
           <button type="button" className="her-button" onClick={onAsk}>Ask your brain</button>
           {nothing ? <button type="button" className="her-button her-button--ghost" onClick={onSeeSuggestions}>See suggestions again</button> : null}
         </div>
-      </div>
+      </section>
     </div>
   );
 }

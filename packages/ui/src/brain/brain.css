@@ -403,3 +403,12 @@
   color: var(--mxb-muted); font: inherit; font-size: 11px; text-decoration: underline;
 }
 .mxb-sidebar__footer-link:hover { color: var(--mxb-text); }
+
+/* Settings → Brain */
+.mxb-settings { position: relative; height: auto; min-height: 100%; }
+.mxb-settings__section { padding: 12px 16px; border-bottom: 1px solid var(--mxb-border); }
+.mxb-settings__sources { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.mxb-settings__source { display: flex; gap: 10px; align-items: flex-start; }
+.mxb-settings__source-main { display: flex; flex-direction: column; gap: 2px; }
+.mxb-settings__source-name { font-weight: 500; }
+.mxb-settings__source-meta { color: var(--mxb-muted); font-size: 12px; }

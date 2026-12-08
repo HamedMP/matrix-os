@@ -11,6 +11,7 @@ import { registerBrainStudio } from "@/components/brain/brain-registrations";
 import { registerStoreStudio } from "@/components/store/store-studio-registrations";
 import { registerTeamStudio } from "@/components/organization/team-studio"; // WS-11 Team
 import { registerDiscoveryWebStudio } from "@/components/discovery/discovery-studio";
+import { registerBrainStudio } from "@/components/brain/brain-registrations";
 import { registerVoiceStudio } from "../matrix-agent/studio-registrations";
 
 const host = studioHost.host;
@@ -28,3 +29,5 @@ registerStoreStudio(host);
 registerTeamStudio(host); // WS-11 Team
 // ── Workstream registrations (one line each, alphabetical by workstream) ──
 import "@matrix-os/ui/growth/studio"; // ws16 growth
+registerBrainStudio(host);
+registerVoiceStudio(host);

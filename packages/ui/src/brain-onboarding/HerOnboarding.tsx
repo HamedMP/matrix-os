@@ -1,4 +1,4 @@
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useMemo, useState, useSyncExternalStore, type ComponentType } from "react";
 import { Brain } from "lucide-react";
 import type { BrainOnboardingSummary } from "@matrix-os/contracts/brain";
 import type { BrainFetch } from "../brain/brain-client.js";
@@ -51,22 +51,12 @@ export function HerOnboarding({ fetch, client: injected, onClose, onAsk }: HerOn
   };
   const ExtraStep = extraIndex !== null ? extraSteps[extraIndex]?.component : undefined;
 
-  let body;
-  if (phase.kind === "loading") body = <p className="her-subtitle" aria-busy="true">Waking up your Brain…</p>;
-  else if (phase.kind === "error") body = <p className="her-error" role="alert">{phase.message}</p>;
-  else if (phase.kind === "done") body = <DoneView summary={phase.summary} onClose={onClose} onAsk={onAsk} onSeeSuggestions={onClose} />;
-  else if (emptyDone) body = <DoneView summary={emptyDone} onClose={() => { void her.finish().then(onClose); }} onAsk={onAsk} onSeeSuggestions={() => setEmptyDone(null)} />;
-  else if (ExtraStep) body = <ExtraStep onDone={() => (extraIndex! + 1 < extraSteps.length ? setExtraIndex(extraIndex! + 1) : her.finish())} />;
-  else if (session?.stage === "hello") body = (
-    <div className="her-stage">
-      <div className="her-avatar" aria-hidden="true"><Brain size={56} /></div>
-      <h1 className="her-title">Hi, I'm Matrix.</h1>
-      <p className="her-subtitle">Tell me how your life works and I'll keep track of it with you. It takes about five minutes. You can stop any time.</p>
-      <div className="her-footer"><button type="button" className="her-button her-button--primary" disabled={her.busy} onClick={her.begin}>Start</button></div>
-    </div>
+  const body = (
+    <HerBody phase={phase} emptyDone={emptyDone} extraStep={ExtraStep} her={her} client={client}
+      onClose={onClose} onAsk={onAsk} onAfterSuggestions={() => { void afterSuggestions(); }}
+      onExtraDone={() => (extraIndex! + 1 < extraSteps.length ? setExtraIndex(extraIndex! + 1) : her.finish())}
+      onSeeSuggestionsAgain={() => setEmptyDone(null)} />
   );
-  else if (session?.stage === "suggestions") body = <SuggestionsView client={client} onContinue={() => { void afterSuggestions(); }} onBack={her.backToLife} />;
-  else if (session) body = <LifeInterview session={session} busy={her.busy} onAnswer={her.answer} onNoted={her.updateNoted} onDone={her.toSuggestions} />;
 
   return (
     <div className="her-root" role="region" aria-label="Meet your brain">
@@ -88,4 +78,41 @@ export function HerOnboarding({ fetch, client: injected, onClose, onAsk }: HerOn
       <main className="her-body">{body}</main>
     </div>
   );
+}
+
+function HelloView({ busy, onStart }: { busy: boolean; onStart(): void }) {
+  return (
+    <div className="her-stage">
+      <div className="her-avatar" aria-hidden="true"><Brain size={56} /></div>
+      <h1 className="her-title">Hi, I'm Matrix.</h1>
+      <p className="her-subtitle">Tell me how your life works and I'll keep track of it with you. It takes about five minutes. You can stop any time.</p>
+      <div className="her-footer"><button type="button" className="her-button her-button--primary" disabled={busy} onClick={onStart}>Start</button></div>
+    </div>
+  );
+}
+
+interface HerBodyProps {
+  phase: ReturnType<typeof useHerOnboarding>["phase"];
+  emptyDone: BrainOnboardingSummary | null;
+  extraStep: ComponentType<{ onDone(): void }> | undefined;
+  her: ReturnType<typeof useHerOnboarding>;
+  client: OnboardingClient;
+  onClose(): void;
+  onAsk(): void;
+  onAfterSuggestions(): void;
+  onExtraDone(): void;
+  onSeeSuggestionsAgain(): void;
+}
+
+/** One view per state, in priority order. */
+function HerBody({ phase, emptyDone, extraStep: ExtraStep, her, client, onClose, onAsk, onAfterSuggestions, onExtraDone, onSeeSuggestionsAgain }: HerBodyProps) {
+  if (phase.kind === "loading") return <p className="her-subtitle" aria-busy="true">Waking up your Brain…</p>;
+  if (phase.kind === "error") return <p className="her-error" role="alert">{phase.message}</p>;
+  if (phase.kind === "done") return <DoneView summary={phase.summary} onClose={onClose} onAsk={onAsk} onSeeSuggestions={onClose} />;
+  if (emptyDone) return <DoneView summary={emptyDone} onClose={() => { void her.finish().then(onClose); }} onAsk={onAsk} onSeeSuggestions={onSeeSuggestionsAgain} />;
+  if (ExtraStep) return <ExtraStep onDone={onExtraDone} />;
+  const session = phase.session;
+  if (session.stage === "hello") return <HelloView busy={her.busy} onStart={her.begin} />;
+  if (session.stage === "suggestions") return <SuggestionsView client={client} onContinue={onAfterSuggestions} onBack={her.backToLife} />;
+  return <LifeInterview session={session} busy={her.busy} onAnswer={her.answer} onNoted={her.updateNoted} onDone={her.toSuggestions} />;
 }
