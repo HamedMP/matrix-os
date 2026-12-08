@@ -124,13 +124,15 @@ function SearchResults({ q, page, retry, filters, inventory, iconUrl, onBuild, a
   const more = useMorePages(page, fetchMore);
   const count = more.items.length;
   const state = { page: { ...page, items: more.items, nextCursor: more.hasMore ? "more" : null } };
+  // An unfinished first page is searched again; an unfinished later page continues from its cursor.
+  const incomplete = page.incomplete === true || more.incomplete;
   return (
     <>
-      <SearchHeading q={q} count={count} hasMore={more.hasMore} match={page.match} incomplete={page.incomplete === true} filters={filters} />
-      {page.incomplete ? (
+      <SearchHeading q={q} count={count} hasMore={more.hasMore} match={page.match} incomplete={incomplete} filters={filters} />
+      {incomplete ? (
         <div className="mxst-banner" role="alert">
           <p>The Matrix Store didn't answer, so this search is incomplete.</p>
-          <Button variant="secondary" size="sm" onClick={retry}>Try again</Button>
+          <Button variant="secondary" size="sm" disabled={more.loading} aria-busy={more.loading || undefined} onClick={page.incomplete ? retry : more.loadMore}>Try again</Button>
         </div>
       ) : null}
       <ul className="mxst-rows">
@@ -138,8 +140,8 @@ function SearchResults({ q, page, retry, filters, inventory, iconUrl, onBuild, a
           <StoreResultRow key={listing.id} listing={listing} matched={matched} iconUrl={iconUrl(listing)} {...actions} />
         ))}
       </ul>
-      <StoreShowMore more={more} />
-      {state.page.match === "any" && prompt && !page.incomplete ? (
+      {incomplete ? null : <StoreShowMore more={more} />}
+      {state.page.match === "any" && prompt && !incomplete ? (
         <p className="mxst-build-hint">Not quite it? <Button variant="ghost" size="sm" onClick={() => onBuild(prompt)}>Build it with Matrix</Button></p>
       ) : null}
     </>

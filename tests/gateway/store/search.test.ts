@@ -146,4 +146,47 @@ describe("gateway store search (R-BR-6..9)", () => {
     expect(finishedEmpty.incomplete ?? false).toBe(false);
     expect((await page("q=stripe")).incomplete ?? false).toBe(false);
   });
+
+  // Codex r5 (r4 P1-13 still open). Fault: an outage on a later page ending the list with no way
+  // to continue, so "Show more" turns a truncated list into a finished one.
+  it("keeps a continuation when the platform fails on a later page, and the retry resumes without losing or repeating results", async () => {
+    const remoteItems: StoreListing[] = Array.from({ length: 60 }, (_, i) => ({
+      id: `pub${i}:memo-${i}`, slug: `memo-${i}`, kind: "app", name: `Zzmemo ${i}`, tagline: "Memos", description: "Memo app", category: "work",
+      icon: { type: "system", slug: "app" }, creator: { kind: "person", name: "x" }, firstParty: false, version: "1.0.0", rating: { average: 0, count: 0 }, installCount: 0,
+      worksWith: [], highlights: [], publishedAt: "2026-12-08T00:00:00.000Z", updatedAt: "2026-12-08T00:00:00.000Z",
+    }));
+    let down = false;
+    const platform = createStorePlatformClient({ url: "http://platform.test", fetchImpl: async url => {
+      const u = new URL(String(url));
+      if (u.pathname !== "/api/store/v2/search") return Response.json({ items: [], nextCursor: null, asOf: new Date().toISOString(), stale: false });
+      if (down) return new Response("", { status: 503 });
+      const pageNo = Number(u.searchParams.get("cursor") ?? "0");
+      const result: StoreSearchPage = { items: remoteItems.slice(pageNo * 24, pageNo * 24 + 24).map(listing => ({ listing: { ...listing, installed: false }, matched: ["name"] })), nextCursor: pageNo * 24 + 24 < remoteItems.length ? String(pageNo + 1) : null, asOf: new Date().toISOString(), stale: false, match: "all" };
+      return Response.json(result);
+    } });
+    const app = new Hono();
+    app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
+    registerStoreRoutes(app, { homePath: "/x", ownerIds: ["owner"], env: { MATRIX_FLAGS: "all" } as NodeJS.ProcessEnv, platform,
+      gallery: { async list(): Promise<GalleryAppListing[]> { return gallery.apps.map(a => ({ ...a, installed: false })); }, async install() { throw new Error("unused"); } } });
+    const page = async (cursor: string | null) => StoreSearchPageSchema.parse(await (await app.request(`/api/store/search?q=zzmemo${cursor ? `&cursor=${cursor}` : ""}`)).json());
+
+    const first = await page(null);
+    expect(first.items).toHaveLength(24);
+    expect(first.nextCursor).toBeTruthy();
+    down = true;
+    const failed = await page(first.nextCursor);
+    expect(failed.incomplete).toBe(true);
+    expect(failed.nextCursor).toBeTruthy();
+    down = false;
+    const seen = [...first.items, ...failed.items].map(item => item.listing.id);
+    let cursor = failed.nextCursor;
+    for (let i = 0; cursor && i < 10; i += 1) {
+      const next = await page(cursor);
+      expect(next.incomplete ?? false).toBe(false);
+      seen.push(...next.items.map(item => item.listing.id));
+      cursor = next.nextCursor;
+    }
+    expect(new Set(seen).size).toBe(seen.length);
+    expect(seen.toSorted()).toEqual(remoteItems.map(item => item.id).toSorted());
+  });
 });

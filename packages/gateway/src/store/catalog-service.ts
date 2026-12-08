@@ -220,7 +220,9 @@ export function createStoreCatalogService(options: {
       const more = localOffset < localHits.length || !remoteDone;
       return {
         items: items.slice(0, 24),
-        nextCursor: more && !stale ? encodeSearchCursor({ o: localOffset, r: remote, s: skip, d: remoteDone }, scope) : null,
+        // A first page the platform did not answer is retried as a whole search. A later page keeps
+        // its place: the cursor resumes at the platform page that failed, so "Show more" can retry.
+        nextCursor: more && (!stale || query.cursor !== undefined) ? encodeSearchCursor({ o: localOffset, r: remote, s: skip, d: remoteDone }, scope) : null,
         asOf, stale, match: mode,
         // The platform failed part-way: these are the matches found so far, not a finished search.
         ...(stale ? { incomplete: true } : {}),
