@@ -40,7 +40,7 @@ import { useInstalledApps } from "../installed-apps/installed-apps";
 import { useUi } from "../../stores/ui";
 import OrganizationSection from "../organization/OrganizationSection";
 import NotificationsSection from "./sections/NotificationsSection";
-import { SettingsFrame as StudioSettingsFrame, resolveSettingsSectionId as resolveStudioSectionId } from "@matrix-os/ui/settings";
+import { SettingsFrame as StudioSettingsFrame, SettingsPageArea, SettingsRegistryNav, resolveSettingsSectionId as resolveStudioSectionId, settingsPages } from "@matrix-os/ui/settings";
 import { lifecycleFlagsOn } from "@matrix-os/ui/billing";
 import "@matrix-os/ui/settings.css";
 import { ensureDesktopSettingsPages, INSTALLED_APPS_FLAG } from "./studio-settings-pages";
@@ -100,6 +100,8 @@ const SECTIONS_BY_GROUP = SECTIONS.reduce<Record<string, typeof SECTIONS>>((grou
 const SECTION_GROUPS = Object.keys(SECTIONS_BY_GROUP);
 
 export function isSettingsSectionId(value: string): value is SettingsSectionId {
+  // Studio v2 pages are registered by id (spec 2792 LC-11); old ids redirect to them.
+  if (studioSettingsEnabled()) return settingsPages.get(resolveStudioSectionId(value)) !== undefined;
   return SECTIONS.some((candidate) => candidate.id === value);
 }
 
@@ -122,6 +124,16 @@ export function SettingsSidebar({
 }) {
   // Installed apps is listed only where this computer can install them.
   const installsAvailable = useInstalledApps()?.available === true;
+  if (studioSettingsEnabled()) {
+    // The host's sidebar becomes the shared Settings nav (spec 2792 LC-11).
+    return (
+      <SettingsRegistryNav
+        activeId={section}
+        onNavigate={(id) => onSectionChange(id as SettingsSectionId)}
+        flagOn={(flag) => flag !== INSTALLED_APPS_FLAG || installsAvailable}
+      />
+    );
+  }
   return (
     <nav
       aria-label="Settings sections"
@@ -155,27 +167,26 @@ export function SettingsSidebar({
   );
 }
 
-function resolveRequestedSection(requested: string): SettingsSectionId | null {
-  if (studioSettingsEnabled()) return resolveStudioSectionId(requested) as SettingsSectionId;
-  return resolveSettingsSectionId(requested);
-}
-
-/** The Studio v2 shared Settings frame (spec 2792 LC-11), the same one Web renders. */
-function StudioSettingsView({ section, onNavigate, automaticCreditRefreshEnabled, active }: {
+/**
+ * The Studio v2 Settings (spec 2792 LC-11), the same pages Web lists. In the
+ * app the host's sidebar is the nav (SettingsSidebar), so a controlled view
+ * renders only the page area; standalone, it renders nav and page together.
+ */
+function StudioSettingsView({ section, controlled, onNavigate, automaticCreditRefreshEnabled, active }: {
   section: string;
+  controlled: boolean;
   onNavigate: (id: string) => void;
   automaticCreditRefreshEnabled: boolean;
   active: boolean;
 }) {
   const installsAvailable = useInstalledApps()?.available === true;
+  const flagOn = (flag: string) => flag !== INSTALLED_APPS_FLAG || installsAvailable;
+  const context = { automaticCreditRefreshEnabled, active };
   return (
     <div className="flex min-h-0 flex-1">
-      <StudioSettingsFrame
-        activeId={section}
-        onNavigate={onNavigate}
-        flagOn={(flag) => flag !== INSTALLED_APPS_FLAG || installsAvailable}
-        context={{ automaticCreditRefreshEnabled, active }}
-      />
+      {controlled
+        ? <SettingsPageArea activeId={section} context={context} flagOn={flagOn} />
+        : <StudioSettingsFrame activeId={section} onNavigate={onNavigate} flagOn={flagOn} context={context} />}
     </div>
   );
 }
@@ -201,16 +212,19 @@ export default function SettingsView({
   useEffect(() => {
     if (!requestedSection) return;
     if (controlledSection !== undefined) return;
-    const resolvedSection = resolveRequestedSection(requestedSection);
+    const resolvedSection = studioSettingsEnabled()
+      ? requestedSection as SettingsSectionId
+      : resolveSettingsSectionId(requestedSection);
     if (resolvedSection) setLocalSection(resolvedSection);
     useUi.getState().clearRequestedSettingsSection();
   }, [controlledSection, requestedSection]);
 
-  if (studioSettingsEnabled() && controlledSection === undefined) {
+  if (studioSettingsEnabled()) {
     return (
       <StudioSettingsView
         section={section}
-        onNavigate={(id) => setLocalSection(id as SettingsSectionId)}
+        controlled={controlledSection !== undefined}
+        onNavigate={(id) => selectSection(id as SettingsSectionId)}
         automaticCreditRefreshEnabled={automaticCreditRefreshEnabled}
         active={active}
       />

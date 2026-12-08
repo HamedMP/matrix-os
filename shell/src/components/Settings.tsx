@@ -385,7 +385,11 @@ function SettingsFrame({
             className="flex items-center gap-3 px-4 py-3 border-b border-border/40 select-none"
             style={designTitleBarContainerStyle(titleBarVariant)}
           >
-            {mobile ? <>
+            {mobile && studioFrame ? <>
+              {/* The shared frame owns page navigation on Web Mobile; the header only closes. */}
+              <h1 className="flex-1 text-base font-semibold">Settings</h1>
+              <button type="button" className="min-h-11 min-w-11 text-sm" disabled={closeDisabled} aria-label="Done with settings" onClick={()=>onOpenChange(false)}>Done</button>
+            </> : mobile ? <>
               <button type="button" className="min-h-11 min-w-11 text-sm" aria-label={mobileDetail && !resolvedLockedSection && !onboardingMode ? 'Back to settings' : 'Close settings'} disabled={closeDisabled}
                 onClick={()=>{if(mobileDetail && !resolvedLockedSection && !onboardingMode)setMobileDetail(false);else onOpenChange(false);}}>{mobileDetail && !resolvedLockedSection && !onboardingMode ? '← Back' : 'Close'}</button>
               <h1 className="flex-1 text-center text-base font-semibold">{mobileDetail ? frameVisibleSections.find(section=>section.id===activeSection)?.label ?? 'Settings' : 'Settings'}</h1>
@@ -414,6 +418,7 @@ function SettingsFrame({
                 activeId={studioSection}
                 onNavigate={setStudioSection}
                 flagOn={(flag) => flag !== HOSTED_ONLY_FLAG || showBillingSection}
+                navFooter={<SettingsAccountFooter />}
                 context={{
                   open, mobile, billingActive, billingMode,
                   onBillingCheckoutIntent, onBillingCheckoutNavigate, billingCheckoutReturnPath, billingCheckoutRuntimeSlot,
