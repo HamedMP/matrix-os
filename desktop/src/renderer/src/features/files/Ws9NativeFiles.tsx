@@ -15,6 +15,7 @@ import {
   FilesProviderError,
   createFilesViewPreferences,
   filesErrorForStatus,
+  previewRangeHeader,
   setFilesListingScope,
   type FilesComputer,
   type FilesProvider,
@@ -60,8 +61,10 @@ function nativeFilesProvider(api: ApiClient): FilesProvider {
   return {
     async read(path, maxBytes, signal) {
       try {
-        return await api.getBlob(`/api/files/blob?${new URLSearchParams({ path })}`, { maxBytes, signal });
+        // A prefix read: a file over the preview cap shows its beginning instead of "No preview".
+        return await api.getBlob(`/api/files/media?${new URLSearchParams({ path })}`, { maxBytes, signal, headers: previewRangeHeader(maxBytes) });
       } catch (error: unknown) {
+        if (error instanceof AppError && error.httpStatus === 416) return new Blob([]);
         throw asFilesError(error);
       }
     },

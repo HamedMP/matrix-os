@@ -89,6 +89,53 @@ describe("WS-9 B2 file versions", () => {
     expect(listed.status === "ok" ? listed.versions.length : 0).toBe(3);
   });
 
+  const restore = (path: string, commit: string) => app.request("/api/files/versions/restore", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path, commit }),
+  });
+
+  it("keeps unsaved edits as a version before restoring an older one", async () => {
+    initRepo();
+    const first = git(homePath, "rev-list", "--max-parents=0", "HEAD");
+    writeFileSync(join(homePath, "notes.md"), "unsaved draft\n");
+    expect((await restore("notes.md", first)).status).toBe(200);
+    expect(readFileSync(join(homePath, "notes.md"), "utf8")).toBe("first\n");
+    // The draft is one version back, so restoring is undoable.
+    const draftCommit = git(homePath, "rev-parse", "HEAD~1");
+    expect(git(homePath, "show", `${draftCommit}:notes.md`)).toBe("unsaved draft");
+  });
+
+  it("reads and restores a listed version from before a rename", async () => {
+    initRepo();
+    const first = git(homePath, "rev-list", "--max-parents=0", "HEAD");
+    git(homePath, "mv", "notes.md", "renamed.md");
+    git(homePath, "commit", "-q", "-m", "rename");
+    const listed = FileVersionsResponseSchema.parse(await (await app.request("/api/files/versions?path=renamed.md")).json());
+    expect(listed.status === "ok" && listed.versions.some((version) => version.commit === first)).toBe(true);
+    const read = await app.request(`/api/files/versions/${first}?path=renamed.md`);
+    expect(read.status).toBe(200);
+    expect(await read.text()).toBe("first\n");
+    expect((await restore("renamed.md", first)).status).toBe(200);
+    expect(readFileSync(join(homePath, "renamed.md"), "utf8")).toBe("first\n");
+  });
+
+  it("refuses a restore inside a fenced project, as the write route does", async () => {
+    initRepo();
+    const first = git(homePath, "rev-list", "--max-parents=0", "HEAD");
+    const { ProjectFenceError } = await import("../../packages/gateway/src/collaboration/project-fence.js");
+    const { projectWriteAdmission } = await import("../../packages/gateway/src/files/versions-routes.js");
+    app = new Hono();
+    registerFileRoutes(app, { homePath });
+    registerWs9Routes(app, {
+      homePath, env: { MATRIX_FLAGS: "all" },
+      admitWrite: projectWriteAdmission({
+        withPaths: async () => { throw new ProjectFenceError("fenced"); },
+        withStoredPaths: async () => { throw new ProjectFenceError("fenced"); },
+      } as never, () => "owner-1"),
+    });
+    expect((await restore("notes.md", first)).status).toBe(409);
+    expect(readFileSync(join(homePath, "notes.md"), "utf8")).toBe("second\n");
+  });
+
   it("answers 503 unavailable when the flag is off", async () => {
     initRepo();
     mount("studio_v2");

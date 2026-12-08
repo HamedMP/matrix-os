@@ -95,6 +95,11 @@ export interface FilesComputer {
 }
 
 const REQUEST_TIMEOUT_MS = 10_000;
+
+/** `Range` for the first `maxBytes` bytes of a file (preview and relay reads). An empty file answers 416. */
+export function previewRangeHeader(maxBytes: number): Record<string, string> {
+  return { Range: `bytes=0-${Math.max(0, Math.floor(maxBytes) - 1)}` };
+}
 export const FILES_PAGE_SIZE = 500;
 
 export function filesErrorForStatus(status: number): FilesErrorCode {
@@ -130,10 +135,13 @@ export function createGatewayFilesProvider(
     rawUrl: (path) => `${gatewayUrl}/files/${path.split("/").map(encodeURIComponent).join("/")}`,
     async read(path, maxBytes, signal) {
       const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS * 3);
-      const response = await fetchFn(`${gatewayUrl}/files/${path.split("/").map(encodeURIComponent).join("/")}`, {
+      // Raw bytes (the /files/ route decodes text), and only the beginning of a big file.
+      const response = await fetchFn(`${gatewayUrl}/api/files/media?${new URLSearchParams({ path })}`, {
         cache: "no-store",
+        headers: previewRangeHeader(maxBytes),
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
+      if (response.status === 416) return new Blob([]);
       if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
       return readBounded(response, maxBytes);
     },

@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { relative } from "node:path";
 import type { FileVersion, FileVersionsResponse } from "@matrix-os/contracts";
 import { GIT_ENV } from "../git-env.js";
@@ -89,18 +89,63 @@ export function createFileVersions(homePath: string) {
     return { status: "ok", path: safe, versions };
   }
 
+  /**
+   * The file's name at `commit`: `list()` follows renames, so an older version
+   * may live under an earlier name. Null when the file's history has no such commit.
+   */
+  async function pathAtCommit(safe: string, commit: string): Promise<string | null> {
+    let output: string;
+    try {
+      output = (await runGit(homePath, ["log", "--follow", "-n", "100", "--name-only", `--format=${RECORD}%H`, "--", safe], LOG_MAX_BUFFER)).stdout.toString("utf8");
+    } catch (error: unknown) {
+      console.warn("[file-versions] Rename lookup failed:", error instanceof Error ? error.name : "UnknownError");
+      return null;
+    }
+    for (const record of output.split(RECORD)) {
+      const [hash, ...rest] = record.split("\n").map((line) => line.trim()).filter(Boolean);
+      if (hash && hash.startsWith(commit) && rest[0]) return rest[0];
+    }
+    return null;
+  }
+
   async function read(path: string, commit: string): Promise<Buffer> {
     const safe = checkedPath(homePath, path, false);
     if (!/^[0-9a-f]{7,40}$/.test(commit)) throw new FileVersionsError("not_found");
     if (!(await hasHistory(homePath))) throw new FileVersionsError("no_history");
+    const show = (name: string) => runGit(homePath, ["show", `${commit}:${name}`], VERSION_READ_MAX_BYTES).then((result) => result.stdout);
     try {
-      return (await runGit(homePath, ["show", `${commit}:${safe}`], VERSION_READ_MAX_BYTES)).stdout;
+      return await show(safe);
     } catch (error: unknown) {
-      if ((error as { code?: unknown }).code === 128) throw new FileVersionsError("not_found");
+      if ((error as { code?: unknown }).code === 128) {
+        // Listed versions from before a rename live under the earlier name; it must pass the same path checks.
+        const earlier = await pathAtCommit(safe, commit);
+        if (!earlier || earlier === safe) throw new FileVersionsError("not_found");
+        const checked = checkedPath(homePath, earlier, false);
+        try {
+          return await show(checked);
+        } catch (renamedError: unknown) {
+          if ((renamedError as { code?: unknown }).code === 128) throw new FileVersionsError("not_found");
+          throw renamedError;
+        }
+      }
       if ((error as { code?: unknown }).code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") throw new FileVersionsError("too_large");
       console.warn("[file-versions] Read failed:", error instanceof Error ? error.name : "UnknownError");
       throw new FileVersionsError("unavailable");
     }
+  }
+
+  /** Commits the file's current bytes when they differ from HEAD, so unsaved edits become a version first. */
+  async function saveCurrent(safe: string): Promise<void> {
+    try {
+      await runGit(homePath, ["diff", "--quiet", "HEAD", "--", safe], 1024);
+      const tracked = await runGit(homePath, ["ls-files", "--error-unmatch", "--", safe], 1024).then(() => true, () => false);
+      if (tracked) return;
+    } catch (error: unknown) {
+      // `diff --quiet` exits 1 when the working file differs: that is the case to save.
+      if ((error as { code?: unknown }).code !== 1) throw error;
+    }
+    await runGit(homePath, ["add", "--", safe], 1024);
+    await runGit(homePath, ["commit", "-m", `Saved ${safe} before restoring`, "--", safe], 64 * 1024);
   }
 
   async function restore(path: string, commit: string): Promise<{ commit: string }> {
@@ -108,6 +153,18 @@ export function createFileVersions(homePath: string) {
     const content = await read(safe, commit);
     const full = resolveWithinHome(homePath, safe);
     if (!full) throw new FileVersionsError("invalid_path");
+    // 1. Keep what is there now as a version (uncommitted edits are never lost).
+    try {
+      await saveCurrent(safe);
+    } catch (error: unknown) {
+      console.warn("[file-versions] Saving the current version failed:", error instanceof Error ? error.name : "UnknownError");
+      throw new FileVersionsError("unavailable");
+    }
+    const previous = await readFile(full).catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    });
+    // 2. Write the old bytes and commit them; a failed commit puts the current bytes back.
     await writeFile(full, content);
     try {
       await runGit(homePath, ["add", "--", safe], 1024);
@@ -116,6 +173,7 @@ export function createFileVersions(homePath: string) {
       return { commit: head };
     } catch (error: unknown) {
       console.warn("[file-versions] Restore commit failed:", error instanceof Error ? error.name : "UnknownError");
+      if (previous !== null) await writeFile(full, previous);
       throw new FileVersionsError("unavailable");
     }
   }

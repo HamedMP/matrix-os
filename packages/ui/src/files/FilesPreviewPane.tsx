@@ -13,7 +13,7 @@ type VersionsState =
   | { status: "error" };
 
 /** F-6 version history: list, and restore as a new version (so a restore can be undone). */
-export function FileVersionsSection({ computer, path }: { computer: FilesComputer; path: string }) {
+export function FileVersionsSection({ computer, path, onRestored }: { computer: FilesComputer; path: string; onRestored?: () => void }) {
   const versions = computer.provider?.versions;
   const [state, setState] = useState<{ path: string; value: VersionsState }>({ path, value: { status: "idle" } });
   const [restoring, setRestoring] = useState<string | null>(null);
@@ -38,6 +38,7 @@ export function FileVersionsSection({ computer, path }: { computer: FilesCompute
     void versions.restore(path, commit).then(() => {
       setNotice("Restored. The previous content is kept as a version.");
       load();
+      onRestored?.();
     }, (error: unknown) => {
       console.warn("[files] Restore failed:", error instanceof Error ? error.name : "UnknownError");
       setNotice("Couldn't restore this version.");
@@ -80,11 +81,13 @@ export function FileVersionsSection({ computer, path }: { computer: FilesCompute
 
 /** The preview pane next to the list (36.1) and its Get info facts (F-6). */
 export function FilesPreviewPane({ computer, path, entry, onOpen }: { computer: FilesComputer; path: string; entry: FileEntry; onOpen: () => void }) {
+  // A restore changes the file's bytes under the same path: re-read the preview.
+  const [contentRevision, setContentRevision] = useState(0);
   return (
     <aside aria-label={`Preview of ${entry.name}`} className="flex w-[300px] shrink-0 flex-col gap-2 overflow-y-auto border-l p-4" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
       <p className="truncate text-[15px] font-semibold">{entry.name}</p>
       <p className="text-[12px] opacity-60">{fileKindLabel(entry)} · {formatFileSize(entry.size, entry.type)} · {computer.name}</p>
-      {entry.type === "file" ? <FilePreviewBody provider={computer.provider} path={path} name={entry.name} /> : null}
+      {entry.type === "file" ? <FilePreviewBody key={contentRevision} provider={computer.provider} path={path} name={entry.name} /> : null}
       <dl className="grid grid-cols-[72px_1fr] gap-x-2 gap-y-1 text-[12px]">
         <dt className="opacity-55">Where</dt><dd className="min-w-0 break-all">{computer.name} · {path}</dd>
         <dt className="opacity-55">Modified</dt><dd>{formatModified(entry.modified)}</dd>
@@ -93,7 +96,7 @@ export function FilesPreviewPane({ computer, path, entry, onOpen }: { computer: 
       <button type="button" className="self-start rounded-md border px-3 py-1 text-[13px]" onClick={onOpen}>
         {entry.type === "directory" ? "Open folder" : "Open"}
       </button>
-      {entry.type === "file" ? <FileVersionsSection computer={computer} path={path} /> : null}
+      {entry.type === "file" ? <FileVersionsSection computer={computer} path={path} onRestored={() => setContentRevision((revision) => revision + 1)} /> : null}
     </aside>
   );
 }

@@ -4,7 +4,7 @@ import { listApps } from "../apps.js";
 import { createAppsCreatedWatcher } from "../apps-created/watcher.js";
 import { createNewAppPlacer, type NewAppPlacementRepository } from "../apps-created/placement.js";
 import { FEATURE_GATE_PORT, setWs9FeatureGateSource, ws9FlagOn } from "../os-view-state/ws9-feature-gate.js";
-import { registerFileVersionRoutes } from "../files/versions-routes.js";
+import { projectWriteAdmission, registerFileVersionRoutes, type ProjectWriteAdmit } from "../files/versions-routes.js";
 import { registerBrowserRouteRoutes } from "../browser-route/routes.js";
 import { createFileTagsRecentsRepository } from "../files/tags-recents-repository.js";
 import { registerFileTagsRecentsRoutes } from "../files/tags-recents-routes.js";
@@ -37,6 +37,8 @@ export interface Ws9RouteDeps {
   watcher?: { on(listener: (event: FileChangeEvent) => void): void };
   osViewState?: NewAppPlacementRepository | null;
   onOsViewChanged?: (ownerId: string, state: OsViewStateResponse) => void;
+  /** The project write fence for version restores (shared/recovering projects refuse as the write route does). */
+  admitWrite?: ProjectWriteAdmit;
 }
 
 export interface Ws9Routes {
@@ -66,7 +68,7 @@ export function registerWs9Routes(app: Hono, deps: Ws9RouteDeps = {}): Ws9Routes
   });
 
   const { homePath, ownerId, watcher, osViewState } = deps;
-  if (homePath) registerFileVersionRoutes(app, { homePath, enabled: workstreamOn });
+  if (homePath) registerFileVersionRoutes(app, { homePath, enabled: workstreamOn, ...(deps.admitWrite ? { admitWrite: deps.admitWrite } : {}) });
   if (!homePath || !ownerId || !watcher || !osViewState) {
     return { close() {}, placer: null };
   }
@@ -121,6 +123,7 @@ export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promi
     ownerId: ctx.ownerId,
     watcher: ctx.watcher,
     osViewState: ctx.osViewState,
+    admitWrite: projectWriteAdmission(ctx.officeDocuments?.projectPathAdmission, (c) => ctx.requirePrincipal(c).userId),
     onOsViewChanged: (ownerId, state) => ctx.broadcastToOwner(ownerId, { type: "os-view:changed", revision: state.revision, updatedAt: state.updatedAt }),
   });
   if (routes.placer) ctx.ports.provide(DESKTOP_ICONS_PLACE_NEW_PORT, routes.placer);

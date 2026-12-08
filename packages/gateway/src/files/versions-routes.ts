@@ -8,6 +8,8 @@ import {
   FilesTextSearchQuerySchema,
 } from "@matrix-os/contracts";
 import { OwnerFileMutationBusyError } from "../owner-file-mutations.js";
+import { ProjectFenceError } from "../collaboration/project-fence.js";
+import type { LegacyProjectPathAdmission } from "../collaboration/project-path-admission.js";
 import { createFileVersions, FileVersionsError } from "./versions.js";
 import { createTextSearch, TextSearchPathError } from "./text-search.js";
 
@@ -24,8 +26,33 @@ function errorResponse(c: Context, error: unknown): Response {
   return c.json({ error: "Versions are unavailable" }, 503);
 }
 
+export type ProjectWriteAdmit = (c: Context, paths: readonly string[], operation: () => Promise<Response>) => Promise<Response>;
+
+/** The normal write route's project fence, for a restore (same refusals: 409 shared project, 503 unavailable). */
+export function projectWriteAdmission(admission: LegacyProjectPathAdmission | undefined, ownerOf: (c: Context) => string): ProjectWriteAdmit | undefined {
+  if (!admission) return undefined;
+  return async (c, paths, operation) => {
+    try {
+      return await admission.withPaths({ ownerType: "personal", ownerId: ownerOf(c), paths, kind: "write" }, operation);
+    } catch (error: unknown) {
+      if (!(error instanceof ProjectFenceError)) throw error;
+      if (["fenced", "scope_required", "conflict", "not_found"].includes(error.code)) return c.json({ error: "Use the shared project route" }, 409);
+      return c.json({ error: "File service unavailable" }, 503);
+    }
+  };
+}
+
 /** `files.versions.list|read|restore` (spec 2787 B2, F-6). Gated by `studio_v2_ws9` (503 when off). */
-export function registerFileVersionRoutes(app: Hono, deps: { homePath: string; enabled: () => boolean | Promise<boolean> }): void {
+export function registerFileVersionRoutes(app: Hono, deps: {
+  homePath: string;
+  enabled: () => boolean | Promise<boolean>;
+  /**
+   * The project write fence the normal write route uses: a restore inside a
+   * shared or recovering project is refused the same way, and the fence is
+   * held through the write and the commit.
+   */
+  admitWrite?: ProjectWriteAdmit;
+}): void {
   const versions = createFileVersions(deps.homePath);
   const gate = async (c: Context) => (await deps.enabled()) ? null : c.json({ error: "unavailable" }, 503);
 
@@ -92,8 +119,11 @@ export function registerFileVersionRoutes(app: Hono, deps: { homePath: string; e
     if (!body.success) return c.json({ error: "Invalid restore" }, 400);
     try {
       // file-routes' middleware already holds the owner file-mutation lock for every POST under /api/files.
-      const restored = await versions.restore(body.data.path, body.data.commit);
-      return c.json({ ok: true, commit: restored.commit });
+      const run = async () => {
+        const restored = await versions.restore(body.data.path, body.data.commit);
+        return c.json({ ok: true, commit: restored.commit });
+      };
+      return deps.admitWrite ? await deps.admitWrite(c, [body.data.path], run) : await run();
     } catch (error: unknown) {
       return errorResponse(c, error);
     }
