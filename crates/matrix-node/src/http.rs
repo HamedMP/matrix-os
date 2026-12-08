@@ -10,7 +10,7 @@ use ureq::tls::{TlsConfig, TlsProvider};
 
 use crate::error::{Error, Result};
 
-const CALL_TIMEOUT: Duration = Duration::from_secs(10);
+pub const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_RESPONSE_BYTES: u64 = 64 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +56,11 @@ pub struct PlatformClient {
 impl PlatformClient {
     /// `base` must already be a normalized origin (see `config`).
     pub fn new(base: &str) -> PlatformClient {
+        PlatformClient::with_timeout(base, CALL_TIMEOUT)
+    }
+
+    /// A client whose every call ends by `timeout`.
+    pub fn with_timeout(base: &str, timeout: Duration) -> PlatformClient {
         // rustls marks the ring provider deprecated because it has no
         // post-quantum key exchange. It is still the provider that
         // cross-compiles cleanly to all five static targets (aws-lc-rs needs
@@ -68,7 +73,7 @@ impl PlatformClient {
             .unversioned_rustls_crypto_provider(Arc::new(provider))
             .build();
         let config = ureq::Agent::config_builder()
-            .timeout_global(Some(CALL_TIMEOUT))
+            .timeout_global(Some(timeout))
             .max_redirects(0)
             .http_status_as_error(false)
             .user_agent(format!("matrix-node/{} ({})", crate::VERSION, crate::TARGET))

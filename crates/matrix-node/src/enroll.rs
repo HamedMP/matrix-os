@@ -162,6 +162,17 @@ pub fn poll_until_done(
         if waited >= deadline {
             return Ok(PollOutcome::Expired);
         }
+        // The request itself may not outlive the code either: a poll that
+        // could only finish after expiry would consume the platform's one
+        // delivery of `ready` and then be thrown away.
+        let remaining = deadline - waited;
+        let short_client;
+        let client = if remaining < crate::http::CALL_TIMEOUT {
+            short_client = PlatformClient::with_timeout(client.base(), remaining.max(Duration::from_secs(1)));
+            &short_client
+        } else {
+            client
+        };
         let asked = std::time::Instant::now();
         let result = client.post_json(POLL_PATH, &body, &[]);
         waited += asked.elapsed();
