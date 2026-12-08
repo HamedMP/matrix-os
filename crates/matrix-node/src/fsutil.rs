@@ -182,6 +182,90 @@ pub fn flock_to_own(path: &Path) -> Result<Option<File>> {
     Ok(None)
 }
 
+/// Waits up to `wait` for the lock on `path`. Used to run the commands that
+/// change this machine's setup (pair, install, update, uninstall, ...) one
+/// at a time.
+pub fn flock_wait(path: &Path, wait: std::time::Duration) -> Result<Option<File>> {
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        if let Some(file) = try_flock(path)? {
+            return Ok(Some(file));
+        }
+        if std::time::Instant::now() >= deadline {
+            return Ok(None);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+/// Copies `source` to a new file at `dest` (`O_EXCL`, so a planted symlink
+/// or leftover is never followed or overwritten) with the given mode.
+pub fn copy_exclusive(source: &Path, dest: &Path, mode: u32) -> Result<()> {
+    let mut input = File::open(source).map_err(|err| Error::io("open", source, err))?;
+    let mut output = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(mode)
+        .open(dest)
+        .map_err(|err| Error::io("create", dest, err))?;
+    let copied = std::io::copy(&mut input, &mut output)
+        .and_then(|_| output.set_permissions(fs::Permissions::from_mode(mode)))
+        .and_then(|()| output.sync_all());
+    if let Err(err) = copied {
+        // The partial copy is useless; removing it is best effort.
+        let _ = fs::remove_file(dest);
+        return Err(Error::io("copy to", dest, err));
+    }
+    Ok(())
+}
+
+/// Lowercase hex SHA-256 of a regular file, read without following a
+/// symlink at `path`.
+pub fn sha256_file(path: &Path) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    let mut file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|err| Error::io("open", path, err))?;
+    if !file.metadata().map_err(|err| Error::io("inspect", path, err))?.is_file() {
+        return Err(Error::local(format!("{} is not a regular file.", path.display())));
+    }
+    let mut hasher = Sha256::new();
+    let mut chunk = vec![0u8; 64 * 1024];
+    loop {
+        match file.read(&mut chunk).map_err(|err| Error::io("read", path, err))? {
+            0 => break,
+            read => hasher.update(&chunk[..read]),
+        }
+    }
+    Ok(hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// Refuses a directory that someone else could swap files in: it must be a
+/// real directory owned by this user, not writable by everyone, and
+/// writable by a group only if that group is this user's own (the
+/// per-user group many Linux systems give `~/.local/bin`).
+pub fn check_trusted_dir(dir: &Path) -> Result<()> {
+    let meta = fs::symlink_metadata(dir).map_err(|err| Error::io("inspect", dir, err))?;
+    // SAFETY: getegid has no preconditions and cannot fail.
+    let own_group = meta.gid() == unsafe { libc::getegid() };
+    let trusted = meta.is_dir()
+        && meta.uid() == crate::privilege::current_uid()
+        && meta.mode() & 0o002 == 0
+        && (meta.mode() & 0o020 == 0 || own_group);
+    if trusted {
+        Ok(())
+    } else {
+        Err(Error::local(format!(
+            "{} must be your own directory and not writable by other users before matrix-node installs or \
+             updates a program there. Fix it with: chmod go-w {}",
+            dir.display(),
+            dir.display()
+        )))
+    }
+}
+
 /// True when another process holds the lock on `path`. Never creates it.
 pub fn is_flocked(path: &Path) -> Result<bool> {
     if !regular_file_exists(path)? {
@@ -233,6 +317,62 @@ mod tests {
         assert_eq!(mode(&file), 0o600);
         let names: Vec<_> = fs::read_dir(root.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(names, vec![std::ffi::OsString::from("config.json")]);
+    }
+
+    #[test]
+    fn exclusive_copy_never_follows_a_planted_symlink() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("bin");
+        fs::write(&source, b"program").unwrap();
+        let victim = root.path().join("victim");
+        fs::write(&victim, b"precious").unwrap();
+        let planted = root.path().join(".prev.tmp");
+        std::os::unix::fs::symlink(&victim, &planted).unwrap();
+        assert!(copy_exclusive(&source, &planted, 0o755).is_err());
+        assert_eq!(fs::read(&victim).unwrap(), b"precious");
+        let fresh = root.path().join("copy");
+        copy_exclusive(&source, &fresh, 0o755).unwrap();
+        assert_eq!(fs::read(&fresh).unwrap(), b"program");
+        assert_eq!(mode(&fresh), 0o755);
+    }
+
+    #[test]
+    fn a_directory_others_can_write_to_is_not_trusted() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("bin");
+        fs::create_dir(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o775)).unwrap();
+        check_trusted_dir(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(check_trusted_dir(&dir).unwrap_err().to_string().contains("chmod go-w"));
+        let link = root.path().join("link");
+        std::os::unix::fs::symlink(&dir, &link).unwrap();
+        assert!(check_trusted_dir(&link).is_err());
+    }
+
+    #[test]
+    fn waiting_for_a_lock_gives_up_at_the_deadline_and_succeeds_once_free() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("lock");
+        let held = flock_wait(&path, std::time::Duration::from_millis(10)).unwrap().unwrap();
+        assert!(flock_wait(&path, std::time::Duration::from_millis(150)).unwrap().is_none());
+        drop(held);
+        assert!(flock_wait(&path, std::time::Duration::from_millis(150)).unwrap().is_some());
+    }
+
+    #[test]
+    fn sha256_of_a_file_matches_a_known_value_and_refuses_symlinks() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("f");
+        fs::write(&file, b"abc").unwrap();
+        assert_eq!(
+            sha256_file(&file).unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        let link = root.path().join("l");
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        assert!(sha256_file(&link).is_err());
+        assert!(sha256_file(root.path()).is_err());
     }
 
     #[test]

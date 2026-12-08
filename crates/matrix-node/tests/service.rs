@@ -131,6 +131,9 @@ fn the_whole_service_life_from_install_to_uninstall() {
     let started = svc(home.path(), &platform.url, &["start"]);
     assert!(started.status.success(), "{}", stderr(&started));
     wait_until("heartbeats to resume", || platform.requests_to(HEARTBEAT).len() > before);
+    let start_again = svc(home.path(), &platform.url, &["start"]);
+    assert!(start_again.status.success(), "{}", stderr(&start_again));
+    assert!(stdout(&start_again).contains("already running"), "{}", stdout(&start_again));
 
     // Uninstall refuses to strand a paired machine, then removes only its own files.
     let refused = svc(home.path(), &platform.url, &["uninstall", "--yes"]);
@@ -166,8 +169,16 @@ fn a_revoked_node_is_not_restarted_by_the_supervisor() {
     let revoker = FakePlatform::start(|_, _| (401, r#"{"error":"revoked"}"#.to_string()));
     repoint(home.path(), &revoker.url);
 
+    // The revocation can land before or after install finishes looking;
+    // either way install must say the truth, never "could not start".
     let installed = svc(home.path(), &platform.url, &["install"]);
-    assert!(installed.status.success(), "{}", stderr(&installed));
+    match installed.status.code() {
+        Some(0) => {}
+        Some(3) => {
+            assert!(stderr(&installed).contains("was removed from your Matrix"), "{}", stderr(&installed))
+        }
+        other => panic!("install exited {other:?}: {}", stderr(&installed)),
+    }
     wait_until("the node to learn it was revoked", || status(home.path(), &platform.url)["revoked"] == true);
     wait_until("the supervisor to give up", || {
         // The supervisor lock is free once it has exited.
@@ -180,6 +191,134 @@ fn a_revoked_node_is_not_restarted_by_the_supervisor() {
         1,
         "a revoked node must not be restarted to knock again"
     );
+}
+
+#[test]
+fn files_that_only_share_a_name_with_matrix_node_are_left_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().expect("home");
+    let platform = approving_platform();
+    pair(home.path(), &platform);
+
+    // Another program called `matrix-node`, and another tool's state.json
+    // in the directory matrix-node would use.
+    let bin_dir = home.path().join(".local/bin");
+    std::fs::create_dir_all(&bin_dir).expect("bin dir");
+    let other_program = bin_dir.join("matrix-node");
+    std::fs::write(&other_program, "#!/bin/sh\necho some other tool\n").expect("other program");
+    std::fs::set_permissions(&other_program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let state_dir = home.path().join(".local/state/matrix-node");
+    std::fs::create_dir_all(&state_dir).expect("state dir");
+    std::fs::write(state_dir.join("state.json"), "another tool's state").expect("foreign state");
+
+    let install = svc(home.path(), &platform.url, &["install"]);
+    assert_eq!(install.status.code(), Some(1));
+    assert!(
+        stderr(&install).contains("was not installed by matrix-node, so it was left alone"),
+        "{}",
+        stderr(&install)
+    );
+    assert_eq!(
+        std::fs::read_to_string(&other_program).expect("other program"),
+        "#!/bin/sh\necho some other tool\n"
+    );
+
+    let uninstall = svc(home.path(), &platform.url, &["uninstall", "--yes", "--keep-pairing"]);
+    assert!(uninstall.status.success(), "{}", stderr(&uninstall));
+    assert!(
+        stdout(&uninstall).contains("not installed on this machine, so nothing was removed"),
+        "{}",
+        stdout(&uninstall)
+    );
+    assert!(other_program.exists());
+    assert_eq!(
+        std::fs::read_to_string(state_dir.join("state.json")).expect("foreign state"),
+        "another tool's state",
+        "matrix-node never ran here, so nothing in this directory is its to delete"
+    );
+}
+
+#[test]
+fn a_node_whose_supervisor_dies_stops_instead_of_running_on_unsupervised() {
+    let home = tempfile::tempdir().expect("home");
+    let _cleanup = Cleanup { home: home.path().to_path_buf() };
+    let platform = approving_platform();
+    pair(home.path(), &platform);
+    let install = svc(home.path(), &platform.url, &["install"]);
+    assert!(install.status.success(), "{}", stderr(&install));
+    wait_until("the node to run", || running_pid(home.path()).is_some());
+    let node_pid = running_pid(home.path()).expect("node pid");
+
+    // The supervisor is the node's parent. Kill it the hard way.
+    let parent = std::process::Command::new("ps")
+        .args(["-o", "ppid=", "-p", &node_pid.to_string()])
+        .output()
+        .expect("ps");
+    let supervisor: i32 = stdout(&parent).trim().parse().expect("supervisor pid");
+    assert!(supervisor > 1, "the node should have a supervisor parent, got {supervisor}");
+    // SAFETY: kill only sends a signal to the supervisor this test started.
+    unsafe { libc::kill(supervisor, libc::SIGKILL) };
+
+    wait_until("the orphaned node to stop itself", || status(home.path(), &platform.url)["running"] == false);
+    assert_eq!(state(home.path()).expect("state")["phase"], "stopped", "it stopped cleanly");
+
+    // And it can be started again normally.
+    let start = svc(home.path(), &platform.url, &["start"]);
+    assert!(start.status.success(), "{}", stderr(&start));
+    wait_until("the node to run again", || status(home.path(), &platform.url)["running"] == true);
+}
+
+#[test]
+fn disconnect_stops_the_running_node_before_it_removes_the_pairing() {
+    let home = tempfile::tempdir().expect("home");
+    let _cleanup = Cleanup { home: home.path().to_path_buf() };
+    let platform = approving_platform();
+    pair(home.path(), &platform);
+    let install = svc(home.path(), &platform.url, &["install"]);
+    assert!(install.status.success(), "{}", stderr(&install));
+    wait_until("the node to report", || !platform.requests_to(HEARTBEAT).is_empty());
+
+    let disconnect = svc(home.path(), &platform.url, &["disconnect", "--yes"]);
+    assert!(disconnect.status.success(), "{}", stderr(&disconnect));
+    assert_eq!(status(home.path(), &platform.url)["running"], false, "the node was stopped first");
+    assert_eq!(status(home.path(), &platform.url)["paired"], false);
+    let dir = home.path().join(".config/matrix-node");
+    assert!(!dir.join("node.json").exists() && !dir.join("identity.key").exists());
+
+    // No heartbeat is sent with the revoked key, and nothing writes the
+    // pairing back.
+    let quiet = platform.requests_to(HEARTBEAT).len();
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(platform.requests_to(HEARTBEAT).len(), quiet);
+    assert!(!dir.join("node.json").exists());
+}
+
+#[test]
+fn a_binary_the_owner_replaced_survives_uninstall() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().expect("home");
+    let _cleanup = Cleanup { home: home.path().to_path_buf() };
+    let platform = approving_platform();
+    pair(home.path(), &platform);
+    let install = svc(home.path(), &platform.url, &["install"]);
+    assert!(install.status.success(), "{}", stderr(&install));
+    let stop = svc(home.path(), &platform.url, &["stop"]);
+    assert!(stop.status.success(), "{}", stderr(&stop));
+
+    // The owner replaces the installed binary with something of their own.
+    let binary = home.path().join(".local/bin/matrix-node");
+    std::fs::write(&binary, "#!/bin/sh\necho mine\n").expect("replace");
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+
+    let uninstall = svc(home.path(), &platform.url, &["uninstall", "--yes", "--keep-pairing"]);
+    assert!(uninstall.status.success(), "{}", stderr(&uninstall));
+    assert!(
+        stdout(&uninstall).contains("was not installed by matrix-node, so it was left in place"),
+        "{}",
+        stdout(&uninstall)
+    );
+    assert_eq!(std::fs::read_to_string(&binary).expect("binary"), "#!/bin/sh\necho mine\n");
+    assert!(!home.path().join(".config/matrix-node/install.json").exists());
 }
 
 #[test]

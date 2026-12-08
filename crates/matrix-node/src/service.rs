@@ -22,7 +22,8 @@ const TOOL_TIMEOUT: Duration = Duration::from_secs(20);
 const PASSED_ENV: [&str; 4] =
     ["MATRIX_NODE_CONFIG_DIR", "MATRIX_NODE_STATE_DIR", "MATRIX_NODE_BIN_DIR", "MATRIX_NODE_ALLOW_ROOT"];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Manager {
     Systemd,
     Launchd,
@@ -358,15 +359,37 @@ pub fn uninstall(service: &mut ServiceEnv<'_>, manager: Manager) -> Result<()> {
         Manager::Systemd => {
             let unit = systemd_unit_path(service.env)?;
             if fsutil::regular_file_exists(&unit)? {
-                // Already stopped or never enabled is fine: go on to remove it.
-                let _ = service.runner.run("systemctl", &["--user", "disable", "--now", SYSTEMD_UNIT]);
+                // The unit file is removed only once systemd has let go of
+                // it. Otherwise an enabled service would be left pointing at
+                // a binary that uninstall is about to delete.
+                tool_failed(
+                    "stop the matrix-node service, so nothing was removed",
+                    service.runner.run("systemctl", &["--user", "disable", "--now", SYSTEMD_UNIT]),
+                )?;
                 fsutil::remove_file_if_exists(&unit)?;
+                // The unit is gone either way; a failed reload only delays
+                // systemd noticing.
                 let _ = service.runner.run("systemctl", &["--user", "daemon-reload"]);
             }
             Ok(())
         }
         Manager::Launchd => {
+            // "Not loaded" is the normal answer for a stopped agent, so the
+            // bootout result alone proves nothing: ask launchd what it has.
             bootout(service);
+            // Only launchd answering "no such service" for both domains
+            // proves it is gone. A probe that could not run or timed out
+            // proves nothing, so it counts as still loaded.
+            let confirmed_gone = ["gui", "user"].iter().all(|domain| {
+                let target = format!("{domain}/{}/{LAUNCHD_LABEL}", service.uid);
+                matches!(service.runner.run("launchctl", &["print", &target]), Ok(output) if !output.success)
+            });
+            if !confirmed_gone {
+                return Err(Error::local(
+                    "Could not stop the matrix-node agent, so nothing was removed. Try again, or run \
+                     `launchctl bootout gui/$UID/com.matrixos.node`.",
+                ));
+            }
             fsutil::remove_file_if_exists(&launchd_plist_path(service.env)?)
         }
         Manager::Builtin => crate::supervise::stop(service.paths),
@@ -563,14 +586,52 @@ mod tests {
         );
         assert_eq!(notes.len(), 1);
 
-        let mut runner = FakeRunner::default();
+        // launchd still reports the agent after bootout: nothing is removed.
+        let mut stuck = FakeRunner { failing: vec!["launchctl bootout"], ..Default::default() };
+        let err = uninstall(
+            &mut ServiceEnv { paths: &paths, env: &env, uid: 501, runner: &mut stuck },
+            Manager::Launchd,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("nothing was removed"), "{err}");
+        assert!(Path::new(plist).exists());
+
+        let mut runner = FakeRunner { failing: vec!["launchctl print"], ..Default::default() };
         uninstall(
             &mut ServiceEnv { paths: &paths, env: &env, uid: 501, runner: &mut runner },
             Manager::Launchd,
         )
         .unwrap();
         assert!(!Path::new(plist).exists());
-        assert_eq!(runner.calls, vec!["launchctl bootout gui/501/com.matrixos.node"]);
+        assert_eq!(
+            runner.calls,
+            vec![
+                "launchctl bootout gui/501/com.matrixos.node",
+                "launchctl print gui/501/com.matrixos.node",
+                "launchctl print user/501/com.matrixos.node",
+            ]
+        );
+    }
+
+    #[test]
+    fn systemd_uninstall_keeps_the_unit_when_the_service_cannot_be_stopped() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = paths(root.path());
+        let home = root.path().to_str().unwrap().to_string();
+        let env = env_of(&[("HOME", &home), ("USER", "ada")]);
+        install(
+            &mut ServiceEnv { paths: &paths, env: &env, uid: 1000, runner: &mut FakeRunner::default() },
+            Manager::Systemd,
+        )
+        .unwrap();
+        let mut no_bus = FakeRunner { failing: vec!["systemctl --user disable"], ..Default::default() };
+        let err = uninstall(
+            &mut ServiceEnv { paths: &paths, env: &env, uid: 1000, runner: &mut no_bus },
+            Manager::Systemd,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("nothing was removed"), "{err}");
+        assert!(root.path().join(".config/systemd/user/matrix-node.service").exists());
     }
 
     #[test]

@@ -29,6 +29,18 @@ impl NodePaths {
         Ok(NodePaths { config_dir, state_dir, bin_dir })
     }
 
+    /// Takes the lifecycle lock, waiting briefly for another command.
+    pub fn lock_lifecycle(&self) -> Result<std::fs::File> {
+        crate::fsutil::ensure_private_dir(&self.config_dir)?;
+        crate::fsutil::flock_wait(&self.lifecycle_lock_file(), std::time::Duration::from_secs(30))?
+            .ok_or_else(|| {
+                Error::local(
+                    "Another matrix-node command is changing this machine's setup (pairing, installing or \
+                 updating). Wait for it to finish, then try again.",
+                )
+            })
+    }
+
     pub fn config_file(&self) -> PathBuf {
         self.config_dir.join("config.json")
     }
@@ -77,6 +89,51 @@ impl NodePaths {
 
     pub fn restart_request_file(&self) -> PathBuf {
         self.state_dir.join("restart.request")
+    }
+
+    /// A verified new binary, waiting to be swapped in.
+    pub fn staged_binary(&self) -> PathBuf {
+        self.bin_dir.join(".matrix-node.new")
+    }
+
+    /// The binary that ran before the last update, kept for rollback.
+    pub fn previous_binary(&self) -> PathBuf {
+        self.bin_dir.join(".matrix-node.prev")
+    }
+
+    /// A private (`0700`) directory where an update is downloaded, unpacked
+    /// and self-checked before anything reaches the bin directory.
+    pub fn staging_dir(&self) -> PathBuf {
+        self.state_dir.join("update")
+    }
+
+    /// The update archive while it downloads.
+    pub fn download_file(&self) -> PathBuf {
+        self.staging_dir().join("download")
+    }
+
+    /// The unpacked new binary, before it is copied beside the installed one.
+    pub fn unpacked_binary(&self) -> PathBuf {
+        self.staging_dir().join("matrix-node")
+    }
+
+    /// A copy of the installed binary kept during an update attempt, so a
+    /// failed attempt can restore it without touching the rollback copy.
+    pub fn recovery_binary(&self) -> PathBuf {
+        self.bin_dir.join(".matrix-node.recover")
+    }
+
+    /// What install put on this machine, with a hash of each file.
+    pub fn install_record_file(&self) -> PathBuf {
+        self.config_dir.join("install.json")
+    }
+
+    /// Held by whichever command is changing this machine's setup (pair,
+    /// disconnect, install, start, stop, update, rollback, uninstall), so
+    /// they run one at a time. It lives beside the pairing and is never
+    /// removed, so every command locks the same file.
+    pub fn lifecycle_lock_file(&self) -> PathBuf {
+        self.config_dir.join("lifecycle.lock")
     }
 }
 

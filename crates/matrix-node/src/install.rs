@@ -1,52 +1,155 @@
 //! `matrix-node install | uninstall | start | stop`: putting the binary in
 //! place and keeping it running as the owner's own service, with no root.
-//! Uninstall removes only what install created.
+//!
+//! What install puts on the machine is written down in an install record
+//! (`~/.config/matrix-node/install.json`) with a SHA-256 of each file.
+//! Every later command decides what is matrix-node's from that record and
+//! the file's hash: never from a file's name, and never by running it.
 
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
 
 use crate::cli::{print, Context};
 use crate::error::{Error, Result};
 use crate::fsutil;
 use crate::node::NodeRecord;
+use crate::paths::NodePaths;
 use crate::service::{self, Manager, ServiceEnv, SystemRunner};
+use crate::version::Version;
 use crate::{daemon, privilege, supervise};
 
-fn manager_for(ctx: &Context<'_, '_>, runner: &mut SystemRunner) -> Result<Manager> {
-    service::detect(ctx.env, std::env::consts::OS, runner)
+const MAX_RECORD_BYTES: u64 = 16 * 1024;
+const STOP_WAIT: Duration = Duration::from_secs(25);
+
+/// What this installation put on the machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallRecord {
+    pub manager: Manager,
+    /// SHA-256 of the installed binary, and the version it is.
+    pub binary_sha256: String,
+    pub version: String,
+    /// The binary kept for rollback (`.matrix-node.prev`), if any.
+    pub previous_sha256: Option<String>,
+    pub previous_version: Option<String>,
+    /// The unit file or plist install wrote, with its SHA-256.
+    pub service_file: Option<PathBuf>,
+    pub service_sha256: Option<String>,
 }
 
-/// Copies the running executable to `~/.local/bin/matrix-node`, unless it
-/// already runs from there. Returns true when a copy was made.
-fn place_binary(ctx: &Context<'_, '_>) -> Result<bool> {
+impl InstallRecord {
+    pub fn load(paths: &NodePaths) -> Result<Option<InstallRecord>> {
+        let file = paths.install_record_file();
+        let Some(bytes) = fsutil::read_private_file(&file, MAX_RECORD_BYTES)? else {
+            return Ok(None);
+        };
+        serde_json::from_slice(&bytes).map(Some).map_err(|_| {
+            Error::local(format!(
+                "{} is damaged, so matrix-node cannot tell which files it installed. Nothing was changed. \
+                 Delete that file and run `matrix-node install` again to repair it.",
+                file.display()
+            ))
+        })
+    }
+
+    pub fn save(&self, paths: &NodePaths) -> Result<()> {
+        fsutil::ensure_private_dir(&paths.config_dir)?;
+        let mut bytes = serde_json::to_vec_pretty(self)
+            .map_err(|err| Error::local(format!("Could not encode the install record: {err}")))?;
+        bytes.push(b'\n');
+        fsutil::write_private_atomic(&paths.install_record_file(), &bytes)
+    }
+
+    /// True when `sha256` is a binary this installation put in place.
+    pub fn owns_binary(&self, sha256: &str) -> bool {
+        self.binary_sha256 == sha256 || self.previous_sha256.as_deref() == Some(sha256)
+    }
+}
+
+fn sha_if_present(path: &Path) -> Result<Option<String>> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => fsutil::sha256_file(path).map(Some),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(Error::io("inspect", path, err)),
+    }
+}
+
+/// Puts this executable at `~/.local/bin/matrix-node` when that is safe, and
+/// returns the hash and version of what is installed there afterwards.
+fn place_binary(ctx: &Context<'_, '_>, record: Option<&InstallRecord>) -> Result<(String, String)> {
     let destination = ctx.paths.binary();
     let current = std::env::current_exe()
         .and_then(|path| path.canonicalize())
         .map_err(|err| Error::local(format!("Could not find the running matrix-node binary: {err}")))?;
-    if destination.canonicalize().is_ok_and(|installed| installed == current) {
-        return Ok(false);
-    }
+    let own_sha = fsutil::sha256_file(&current)?;
     // `~/.local/bin` is shared with the owner's other tools: create it if
     // missing, but never change its permissions.
     std::fs::create_dir_all(&ctx.paths.bin_dir)
         .map_err(|err| Error::io("create", &ctx.paths.bin_dir, err))?;
+    fsutil::check_trusted_dir(&ctx.paths.bin_dir)?;
+
+    if let Some(installed_sha) = sha_if_present(&destination)? {
+        if installed_sha == own_sha {
+            return Ok((own_sha, crate::VERSION.to_string()));
+        }
+        // Something else is at that path. It may only be replaced if this
+        // installation put it there.
+        let Some(record) = record.filter(|record| record.owns_binary(&installed_sha)) else {
+            return Err(Error::local(format!(
+                "{} already exists and was not installed by matrix-node, so it was left alone. \
+                 Move it away, then run `matrix-node install` again.",
+                destination.display()
+            )));
+        };
+        // An older copy must not replace a newer install.
+        if installed_sha == record.binary_sha256
+            && Version::parse(&record.version) > Version::parse(crate::VERSION)
+        {
+            return Ok((installed_sha, record.version.clone()));
+        }
+    }
     let staging = ctx.paths.bin_dir.join(format!(".matrix-node.install.{}", std::process::id()));
-    let copied = std::fs::copy(&current, &staging)
-        .map_err(|err| Error::io("copy the binary to", &staging, err))
-        .and_then(|_| {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o755))
-                .map_err(|err| Error::io("mark executable", &staging, err))
-        })
-        .and_then(|()| {
-            std::fs::rename(&staging, &destination).map_err(|err| Error::io("replace", &destination, err))
-        });
+    fsutil::remove_file_if_exists(&staging)?;
+    let copied = fsutil::copy_exclusive(&current, &staging, 0o755).and_then(|()| {
+        std::fs::rename(&staging, &destination).map_err(|err| Error::io("replace", &destination, err))
+    });
     if let Err(err) = copied {
         // Leave nothing half-installed behind; the original error is what matters.
         let _ = fsutil::remove_file_if_exists(&staging);
         return Err(err);
     }
-    Ok(true)
+    Ok((own_sha, crate::VERSION.to_string()))
+}
+
+/// The service file a manager uses, if it uses one.
+fn service_file(ctx: &Context<'_, '_>, manager: Manager) -> Result<Option<PathBuf>> {
+    match manager {
+        Manager::Systemd => service::systemd_unit_path(ctx.env).map(Some),
+        Manager::Launchd => service::launchd_plist_path(ctx.env).map(Some),
+        Manager::Builtin => Ok(None),
+    }
+}
+
+/// Refuses to write over a unit file or plist that this installation did
+/// not write (someone else's, or one the owner has since edited).
+fn check_service_file_is_ours(file: Option<&Path>, record: Option<&InstallRecord>) -> Result<()> {
+    let Some(file) = file else {
+        return Ok(());
+    };
+    let Some(existing) = sha_if_present(file)? else {
+        return Ok(());
+    };
+    if record.is_some_and(|record| record.service_sha256.as_deref() == Some(existing.as_str())) {
+        return Ok(());
+    }
+    Err(Error::local(format!(
+        "{} already exists and was not written by this matrix-node installation (or was edited since), so it \
+         was left alone. Move it away, then try again.",
+        file.display()
+    )))
 }
 
 fn on_path(env: crate::env::EnvLookup<'_>, dir: &Path) -> bool {
@@ -57,22 +160,44 @@ pub fn install(ctx: &Context<'_, '_>, out: &mut dyn Write) -> Result<()> {
     let node = NodeRecord::load(&ctx.paths)?.ok_or_else(|| {
         Error::local("Pair this machine first with `matrix-node pair`, then run `matrix-node install`.")
     })?;
+    let record = InstallRecord::load(&ctx.paths)?;
     let mut runner = SystemRunner;
-    let manager = manager_for(ctx, &mut runner)?;
-    let registered = match manager {
-        Manager::Systemd => fsutil::regular_file_exists(&service::systemd_unit_path(ctx.env)?)?,
-        Manager::Launchd => fsutil::regular_file_exists(&service::launchd_plist_path(ctx.env)?)?,
-        Manager::Builtin => supervise::is_running(&ctx.paths)?,
+    let manager = match &record {
+        Some(record) => record.manager,
+        None => service::detect(ctx.env, std::env::consts::OS, &mut runner)?,
     };
-    if !registered && daemon::is_running(&ctx.paths)? {
+    if record.is_none() && daemon::is_running(&ctx.paths)? {
         return Err(Error::local(
             "matrix-node is already running in a terminal. Stop it there (Ctrl-C), then run `matrix-node install`.",
         ));
     }
-    place_binary(ctx)?;
+    let service_file = service_file(ctx, manager)?;
+    check_service_file_is_ours(service_file.as_deref(), record.as_ref())?;
+    let (binary_sha256, version) = place_binary(ctx, record.as_ref())?;
+    // Record the binary before touching the service manager, so a failure
+    // from here on still leaves a record of what was installed.
+    let mut installed = InstallRecord {
+        manager,
+        binary_sha256,
+        version,
+        previous_sha256: record.as_ref().and_then(|record| record.previous_sha256.clone()),
+        previous_version: record.as_ref().and_then(|record| record.previous_version.clone()),
+        service_file: None,
+        service_sha256: None,
+    };
+    installed.save(&ctx.paths)?;
     let mut service =
         ServiceEnv { paths: &ctx.paths, env: ctx.env, uid: privilege::current_uid(), runner: &mut runner };
-    let notes = service::install(&mut service, manager)?;
+    let outcome = service::install(&mut service, manager);
+    // Whether or not the manager accepted it, the file is now ours.
+    if let Some(file) = &service_file {
+        if let Some(sha256) = sha_if_present(file)? {
+            installed.service_file = Some(file.clone());
+            installed.service_sha256 = Some(sha256);
+            installed.save(&ctx.paths)?;
+        }
+    }
+    let notes = outcome?;
 
     let mut text = format!(
         "Installed. \"{}\" now runs as {} from {}.\n",
@@ -93,30 +218,68 @@ pub fn install(ctx: &Context<'_, '_>, out: &mut dyn Write) -> Result<()> {
     print(out, &text)
 }
 
+fn installed_record(ctx: &Context<'_, '_>) -> Result<InstallRecord> {
+    InstallRecord::load(&ctx.paths)?
+        .ok_or_else(|| Error::local("matrix-node is not installed yet. Run `matrix-node install`."))
+}
+
 pub fn start(ctx: &Context<'_, '_>, out: &mut dyn Write) -> Result<()> {
-    if !fsutil::regular_file_exists(&ctx.paths.binary())? {
-        return Err(Error::local("matrix-node is not installed yet. Run `matrix-node install`."));
+    let record = installed_record(ctx)?;
+    if daemon::is_running(&ctx.paths)? {
+        return print(out, "matrix-node is already running.\n");
     }
     let mut runner = SystemRunner;
-    let manager = manager_for(ctx, &mut runner)?;
     let mut service =
         ServiceEnv { paths: &ctx.paths, env: ctx.env, uid: privilege::current_uid(), runner: &mut runner };
-    service::start(&mut service, manager)?;
+    service::start(&mut service, record.manager)?;
     print(out, "Started matrix-node.\n")
 }
 
-pub fn stop(ctx: &Context<'_, '_>, out: &mut dyn Write) -> Result<()> {
+/// Stops the installed service and waits until the node is really gone.
+fn stop_service(ctx: &Context<'_, '_>, manager: Manager) -> Result<()> {
     let mut runner = SystemRunner;
-    let manager = manager_for(ctx, &mut runner)?;
     let mut service =
         ServiceEnv { paths: &ctx.paths, env: ctx.env, uid: privilege::current_uid(), runner: &mut runner };
     service::stop(&mut service, manager)?;
+    let deadline = Instant::now() + STOP_WAIT;
+    while daemon::is_running(&ctx.paths)? && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
+}
+
+pub fn stop(ctx: &Context<'_, '_>, out: &mut dyn Write) -> Result<()> {
+    if let Some(record) = InstallRecord::load(&ctx.paths)? {
+        stop_service(ctx, record.manager)?;
+    }
+    if daemon::is_running(&ctx.paths)? {
+        return Err(Error::local(
+            "matrix-node is still running, started by hand in a terminal. Stop it there (Ctrl-C).",
+        ));
+    }
     print(out, "Stopped matrix-node. Start it again with `matrix-node start`.\n")
 }
 
-/// The files install and the running node create under the state directory.
-/// Uninstall removes exactly these, never the directory's other contents:
-/// `MATRIX_NODE_STATE_DIR` may point somewhere the owner also uses.
+/// Makes sure no node is running before its pairing is removed. A running
+/// node keeps its key in memory and would go on reporting, and could write
+/// the pairing file back after it was deleted.
+pub fn stop_before_disconnect(ctx: &Context<'_, '_>) -> Result<()> {
+    if !daemon::is_running(&ctx.paths)? {
+        return Ok(());
+    }
+    if let Some(record) = InstallRecord::load(&ctx.paths)? {
+        stop_service(ctx, record.manager)?;
+    }
+    if daemon::is_running(&ctx.paths)? {
+        return Err(Error::local(
+            "matrix-node is running in a terminal. Stop it there (Ctrl-C), then disconnect again.",
+        ));
+    }
+    Ok(())
+}
+
+/// The files the running node creates under the state directory. Uninstall
+/// removes exactly these, never the directory's other contents.
 const STATE_FILES: [&str; 7] = [
     "state.json",
     "run.lock",
@@ -126,7 +289,10 @@ const STATE_FILES: [&str; 7] = [
     "stop.request",
     "restart.request",
 ];
-const BINARY_FILES: [&str; 3] = ["matrix-node", ".matrix-node.prev", ".matrix-node.new"];
+/// Scratch files an update or install leaves beside the binary. The
+/// `.matrix-node.` prefix is matrix-node's own.
+const SCRATCH_BINARY_FILES: [&str; 4] =
+    [".matrix-node.new", ".matrix-node.recover", ".matrix-node.prev.tmp", ".matrix-node.rollback.tmp"];
 
 pub fn uninstall(ctx: &Context<'_, '_>, keep_pairing: bool, out: &mut dyn Write) -> Result<()> {
     let node = NodeRecord::load(&ctx.paths)?;
@@ -137,11 +303,26 @@ pub fn uninstall(ctx: &Context<'_, '_>, keep_pairing: bool, out: &mut dyn Write)
             node.display_name
         )));
     }
+    let Some(record) = InstallRecord::load(&ctx.paths)? else {
+        // No record means install never ran here (or was already undone):
+        // there is nothing that is known to be matrix-node's to remove.
+        return print(out, "matrix-node is not installed on this machine, so nothing was removed.\n");
+    };
+    // The unit file or plist is removed only if it is still the one install
+    // wrote. An edited one is the owner's now.
+    if let (Some(file), Some(expected)) = (&record.service_file, &record.service_sha256) {
+        if sha_if_present(file)?.is_some_and(|current| &current != expected) {
+            return Err(Error::local(format!(
+                "{} was changed after matrix-node installed it, so nothing was removed. Restore or delete it, \
+                 then run uninstall again.",
+                file.display()
+            )));
+        }
+    }
     let mut runner = SystemRunner;
-    let manager = manager_for(ctx, &mut runner)?;
     let mut service =
         ServiceEnv { paths: &ctx.paths, env: ctx.env, uid: privilege::current_uid(), runner: &mut runner };
-    service::uninstall(&mut service, manager)?;
+    service::uninstall(&mut service, record.manager)?;
     // A supervisor may be running even where a service manager now exists
     // (it was started before systemd was enabled, say).
     supervise::stop(&ctx.paths)?;
@@ -150,7 +331,20 @@ pub fn uninstall(ctx: &Context<'_, '_>, keep_pairing: bool, out: &mut dyn Write)
             "matrix-node is still running in a terminal. Stop it there (Ctrl-C), then run uninstall again.",
         ));
     }
-    for name in BINARY_FILES {
+
+    let mut text =
+        "Uninstalled matrix-node. Your files, projects and transcripts were not touched.\n".to_string();
+    for file in [ctx.paths.binary(), ctx.paths.previous_binary()] {
+        match sha_if_present(&file)? {
+            Some(sha256) if record.owns_binary(&sha256) => fsutil::remove_file_if_exists(&file)?,
+            Some(_) => text.push_str(&format!(
+                "{} was not installed by matrix-node, so it was left in place.\n",
+                file.display()
+            )),
+            None => {}
+        }
+    }
+    for name in SCRATCH_BINARY_FILES {
         fsutil::remove_file_if_exists(&ctx.paths.bin_dir.join(name))?;
     }
     for name in STATE_FILES {
@@ -158,9 +352,9 @@ pub fn uninstall(ctx: &Context<'_, '_>, keep_pairing: bool, out: &mut dyn Write)
     }
     // Only removes the directory if nothing else lives there.
     let _ = std::fs::remove_dir(&ctx.paths.state_dir);
+    // Last, so a failure above leaves the record for the next attempt.
+    fsutil::remove_file_if_exists(&ctx.paths.install_record_file())?;
 
-    let mut text =
-        "Uninstalled matrix-node. Your files, projects and transcripts were not touched.\n".to_string();
     if let Some(node) = node {
         text.push_str(&format!(
             "The pairing for \"{}\" was kept in {}. Reinstall and run `matrix-node install` to bring it back.\n",
@@ -169,4 +363,69 @@ pub fn uninstall(ctx: &Context<'_, '_>, keep_pairing: bool, out: &mut dyn Write)
         ));
     }
     print(out, &text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paths(root: &Path) -> NodePaths {
+        NodePaths {
+            config_dir: root.join("config"),
+            state_dir: root.join("state"),
+            bin_dir: root.join("bin"),
+        }
+    }
+
+    fn record() -> InstallRecord {
+        InstallRecord {
+            manager: Manager::Builtin,
+            binary_sha256: "a".repeat(64),
+            version: "0.1.0".into(),
+            previous_sha256: Some("b".repeat(64)),
+            previous_version: Some("0.0.9".into()),
+            service_file: None,
+            service_sha256: None,
+        }
+    }
+
+    #[test]
+    fn the_record_round_trips_and_a_damaged_one_is_an_error_not_a_guess() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = paths(root.path());
+        assert_eq!(InstallRecord::load(&paths).unwrap(), None);
+        record().save(&paths).unwrap();
+        assert_eq!(InstallRecord::load(&paths).unwrap(), Some(record()));
+        let text = std::fs::read_to_string(paths.install_record_file()).unwrap();
+        assert!(text.contains("\"manager\": \"builtin\""), "{text}");
+        std::fs::write(paths.install_record_file(), "{").unwrap();
+        assert!(InstallRecord::load(&paths).unwrap_err().to_string().contains("Nothing was changed"));
+    }
+
+    #[test]
+    fn ownership_is_by_recorded_hash_only() {
+        let record = record();
+        assert!(record.owns_binary(&"a".repeat(64)));
+        assert!(record.owns_binary(&"b".repeat(64)));
+        assert!(!record.owns_binary(&"c".repeat(64)));
+    }
+
+    #[test]
+    fn a_service_file_is_only_ours_if_its_hash_is_recorded() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("matrix-node.service");
+        check_service_file_is_ours(Some(&file), None).unwrap();
+        check_service_file_is_ours(None, None).unwrap();
+        std::fs::write(&file, "[Unit]\nDescription=someone else's\n").unwrap();
+        let message = check_service_file_is_ours(Some(&file), None).unwrap_err().to_string();
+        assert!(message.contains("was left alone"), "{message}");
+        let ours = InstallRecord {
+            service_file: Some(file.clone()),
+            service_sha256: Some(fsutil::sha256_file(&file).unwrap()),
+            ..record()
+        };
+        check_service_file_is_ours(Some(&file), Some(&ours)).unwrap();
+        std::fs::write(&file, "[Unit]\nDescription=edited by the owner\n").unwrap();
+        assert!(check_service_file_is_ours(Some(&file), Some(&ours)).is_err());
+    }
 }

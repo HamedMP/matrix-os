@@ -214,6 +214,21 @@ fn execute(
     let allow_root = invocation.allow_root || env("MATRIX_NODE_ALLOW_ROOT").as_deref() == Some("1");
     privilege::check_not_root(privilege::current_uid(), allow_root)?;
     let paths = NodePaths::resolve(env)?;
+    // Commands that change this machine's setup run one at a time. The lock
+    // is taken before anything is read, so a command that waited its turn
+    // sees what the one before it saved.
+    let _lifecycle = match &invocation.command {
+        // Nothing to race on a machine matrix-node never touched; and
+        // uninstalling one must not create anything.
+        Command::Uninstall { .. } if !paths.config_dir.exists() => None,
+        Command::Pair(_)
+        | Command::Disconnect { .. }
+        | Command::Install
+        | Command::Start
+        | Command::Stop
+        | Command::Uninstall { .. } => Some(paths.lock_lifecycle()?),
+        _ => None,
+    };
     let config = Config::load(&paths, env)?;
     logger.debug(
         "config_loaded",
@@ -244,7 +259,10 @@ fn execute(
         Command::Pair(options) => {
             pairing::pair(&ctx, &options, stdout, &mut |duration| std::thread::sleep(duration))
         }
-        Command::Disconnect { local } => pairing::disconnect(&ctx, local, stdout),
+        Command::Disconnect { local } => {
+            install::stop_before_disconnect(&ctx)?;
+            pairing::disconnect(&ctx, local, stdout)
+        }
         Command::Capacity { json } => {
             let arch = crate::hostinfo::arch_name(std::env::consts::ARCH);
             let mut monitor = Monitor::new(capacity::system_sampler(&ctx.paths.config_dir), arch);

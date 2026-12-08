@@ -28,6 +28,7 @@ pub mod reach;
 pub mod service;
 pub mod supervise;
 pub mod validate;
+pub mod version;
 
 /// The Rust target this binary was built for, set by `build.rs`.
 pub const TARGET: &str = env!("MATRIX_NODE_TARGET");

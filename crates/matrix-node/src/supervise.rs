@@ -16,8 +16,10 @@ use crate::paths::NodePaths;
 
 const POLL: Duration = Duration::from_millis(200);
 const START_TIMEOUT: Duration = Duration::from_secs(10);
-const STOP_TIMEOUT: Duration = Duration::from_secs(15);
-const CHILD_STOP_GRACE: Duration = Duration::from_secs(10);
+const STOP_TIMEOUT: Duration = Duration::from_secs(25);
+/// Longer than one platform call (10 s), so a node that is mid-heartbeat
+/// still gets to finish and record that it stopped.
+const CHILD_STOP_GRACE: Duration = Duration::from_secs(15);
 const MAX_RESTART_DELAY: Duration = Duration::from_secs(60);
 /// A child that stayed up this long counts as healthy: the delay resets.
 const HEALTHY_RUN: Duration = Duration::from_secs(60);
@@ -65,7 +67,11 @@ pub fn start(paths: &NodePaths) -> Result<()> {
     }
     let mut child = command.spawn().map_err(|err| Error::io("start", &binary, err))?;
     let started = wait_for(START_TIMEOUT, || {
-        if child.try_wait().map_err(|err| Error::io("watch", &binary, err))?.is_some() {
+        if let Some(status) = child.try_wait().map_err(|err| Error::io("watch", &binary, err))? {
+            // The platform can answer "removed" before we even look.
+            if status.code() == Some(i32::from(EXIT_REVOKED)) {
+                return Err(Error::Revoked(crate::daemon::REVOKED_MESSAGE.to_string()));
+            }
             return Err(Error::local(format!(
                 "matrix-node could not stay running in the background. See {}.",
                 paths.log_file().display()
@@ -128,6 +134,7 @@ fn spawn_node(paths: &NodePaths) -> Result<Child> {
     let binary = paths.binary();
     Command::new(&binary)
         .arg("run")
+        .env(crate::daemon::SUPERVISED_ENV, std::process::id().to_string())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(open_log(paths)?)
@@ -194,13 +201,19 @@ pub fn run(paths: &NodePaths, stop_requested: &dyn Fn() -> bool) -> Result<()> {
                     delay = Duration::from_secs(1);
                 }
                 let wake = Instant::now() + delay;
+                delay = (delay * 2).min(MAX_RESTART_DELAY);
                 while Instant::now() < wake {
                     if stop_requested() || take_request(&paths.stop_request_file()) {
                         return Ok(());
                     }
+                    // A restart request (an update or a rollback swapped the
+                    // binary) ends the wait: try the new binary now.
+                    if take_request(&paths.restart_request_file()) {
+                        delay = Duration::from_secs(1);
+                        break;
+                    }
                     std::thread::sleep(POLL);
                 }
-                delay = (delay * 2).min(MAX_RESTART_DELAY);
             }
         }
     }
