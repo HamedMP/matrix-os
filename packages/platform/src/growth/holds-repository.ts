@@ -52,7 +52,8 @@ export type InviteNextResult = { kind: 'invited'; holds: CreatedHold[] } | { kin
  */
 export async function inviteNext(
   db: PlatformDB,
-  input: { regionId: string; count: number; at: Date; invitedBy: string; maxProvisionAttempts?: number; env?: NodeJS.ProcessEnv },
+  input: { regionId: string; count: number; at: Date; invitedBy: string; maxProvisionAttempts?: number; env?: NodeJS.ProcessEnv;
+    pacing?: InvitePacingLimit },
 ): Promise<InviteNextResult> {
   const region = await db.executor.selectFrom('growth_free_regions').select('region_id')
     .where('region_id', '=', input.regionId).executeTakeFirst();
@@ -81,9 +82,20 @@ export async function inviteNext(
  * row. A deleted (or deleting) owner is skipped, so erasure never races a new
  * grant; the room is re-read under the capacity lock for every hold.
  */
+/**
+ * The pacer's allowance, rechecked under the capacity lock for every
+ * invitation, so overlapping passes (or instances) can never spend it twice:
+ * `maxOccupied` keeps admitted + holds under the auto target; `perDay` caps
+ * holds created in the rolling 24 h before `at`.
+ */
+export interface InvitePacingLimit {
+  maxOccupied?: number;
+  perDay?: number;
+}
+
 async function inviteOne(
   db: PlatformDB,
-  input: { regionId: string; at: Date; invitedBy: string; maxProvisionAttempts?: number; env?: NodeJS.ProcessEnv },
+  input: { regionId: string; at: Date; invitedBy: string; maxProvisionAttempts?: number; env?: NodeJS.ProcessEnv; pacing?: InvitePacingLimit },
   candidate: { id: string; clerk_user_id: string },
 ): Promise<CreatedHold | 'full' | null> {
   return withAccountDeletionOwnerLock(db, candidate.clerk_user_id, async (trx, admission) => {
@@ -94,6 +106,14 @@ async function inviteOne(
       ...(input.maxProvisionAttempts === undefined ? {} : { maxProvisionAttempts: input.maxProvisionAttempts }),
     });
     if (!occupancy || !occupancy.region.open || occupancy.region.cap - occupancy.admitted - occupancy.holds < 1) return 'full';
+    if (input.pacing?.maxOccupied !== undefined && occupancy.admitted + occupancy.holds >= input.pacing.maxOccupied) return 'full';
+    if (input.pacing?.perDay !== undefined) {
+      const since = new Date(input.at.getTime() - 86_400_000).toISOString();
+      const recent = await trx.executor.selectFrom('growth_waitlist_holds').select(sql<string>`count(*)`.as('count'))
+        .where('region_id', '=', input.regionId).where(sql<boolean>`created_at::timestamptz > ${since}::timestamptz`)
+        .executeTakeFirstOrThrow();
+      if (Number(recent.count) >= input.pacing.perDay) return 'full';
+    }
     const entry = await trx.executor.selectFrom('growth_waitlist_entries').select(['id', 'clerk_user_id'])
       .where('id', '=', candidate.id).where('status', '=', 'waiting').forUpdate().skipLocked().executeTakeFirst();
     if (!entry) return null;

@@ -108,6 +108,20 @@ describe('milestone runtime route', () => {
     expect((await send('?runtimeSlot=Bad_Slot', secondToken)).status).toBe(401);
   });
 
+  it('writes nothing for an owner whose account deletion has started', async () => {
+    const secret = 'milestone-deletion-secret-with-32-bytes';
+    vi.stubEnv('ACCOUNT_DELETION_SECRET', secret);
+    try {
+      const { AccountDeletionRepository } = await import('../../../packages/platform/src/account-deletion/repository.js');
+      await new AccountDeletionRepository(db.kysely, { secret, now: () => T0 }).accept({ clerkUserId: OWNER, appleTokens: [] }, false);
+      expect((await post('ava', token('ava', 'm-ava'))).status).toBe(401);
+      expect(await listOwnerMilestones(db, OWNER)).toEqual([]);
+      expect(await db.executor.selectFrom('growth_milestone_receipts').selectAll().execute()).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('refuses a missing or other-machine bearer with 401', async () => {
     expect((await post('ava', undefined)).status).toBe(401);
     expect((await post('ava', token('bob', 'm-bob'))).status).toBe(401);
