@@ -2,7 +2,7 @@ import { authorizeDeletedBrainOwnerData, ownerDataScopeAvailable, type BrainOwne
 import { createHash } from "node:crypto";
 import { z } from "zod/v4";
 import { SlackBridgeEnvelopeSchema } from "@matrix-os/contracts/slack-bridge";
-import { sql, type Kysely, type Selectable, type Transaction } from "kysely";
+import { sql, type ExpressionBuilder, type Kysely, type Selectable, type Transaction } from "kysely";
 import type { AuthorizedCollaborationContext, CollaborationAction, CollaborationAuthority } from "../collaboration/authority.js";
 import { fenceSharedChatAuthority } from "../collaboration/shared-chat-authority.js";
 import type { OwnerCollaborationDatabase } from "../collaboration/database.js";
@@ -97,11 +97,14 @@ export class CompanyBrainService {
   }
 
   /** Authority callbacks can outlive a source erasure; validate loaded content after they settle. */
-  private async assertCurrentSources(scopeId:string,rows:Array<Pick<Selectable<CompanyBrainDocumentsTable>,"source_id"|"incarnation"|"revision">>,db: Kysely<CompanyBrainDatabase> | Transaction<CompanyBrainDatabase> = this.options.db) {
+  private async assertCurrentSources(scopeId:string,rows:Array<Pick<Selectable<CompanyBrainDocumentsTable>,"source_id"|"incarnation"|"revision">>,db: Kysely<CompanyBrainDatabase> | Transaction<CompanyBrainDatabase> = this.options.db,readerId?:string) {
     if(!rows.length) return;
     if(rows.length>1000) throw new CompanyBrainError("capacity");
-    const current=await db.selectFrom("company_brain_documents").select(["source_id","incarnation","revision"])
-      .where("scope_id","=",scopeId).where("source_id","in",rows.map(row=>row.source_id)).where("deleted_at","is",null).execute();
+    let query=db.selectFrom("company_brain_documents").select(["source_id","incarnation","revision"])
+      .where("scope_id","=",scopeId).where("source_id","in",rows.map(row=>row.source_id)).where("deleted_at","is",null);
+    // With a reader, a source that reader may not see counts as absent (C-11).
+    if(readerId!==undefined) query=query.where(readableBy(readerId));
+    const current=await query.execute();
     if(rows.some(row=>!current.some(source=>source.source_id===row.source_id
       && source.incarnation===row.incarnation && source.revision===row.revision))) throw new CompanyBrainError("forbidden");
   }
@@ -157,7 +160,8 @@ export class CompanyBrainService {
     return this.writeSource(context, input, "manually_published");
   }
 
-  private async writeSource(context: AuthorizedCollaborationContext, input: z.output<typeof PublishBrainSourceSchema>, provenance: BrainCitation["provenance"], runContext?: AuthorizedCollaborationContext) {
+  /** `audienceActorId`: the only actor who may read the new row; null keeps the scope's audience. */
+  private async writeSource(context: AuthorizedCollaborationContext, input: z.output<typeof PublishBrainSourceSchema>, provenance: BrainCitation["provenance"], runContext?: AuthorizedCollaborationContext, audienceActorId: string | null = null) {
     const scopeId=context.scopeId;
     return this.options.db.transaction().execute(async (trx) => {
       await trx.insertInto("company_brain_scopes").values({ scope_id: scopeId, organization_id: context.organizationId, owner_id: context.ownerId,
@@ -178,7 +182,8 @@ export class CompanyBrainService {
       }
       const existing = await trx.selectFrom("company_brain_documents").selectAll().where("scope_id", "=", scopeId).where("source_id", "=", input.sourceId).executeTakeFirst();
       if (existing && !existing.deleted_at && provenance === "slack_thread") {
-        if (existing.provenance !== "slack_thread") throw new CompanyBrainError("conflict");
+        // A replay answers only the sender it was stored for; the row's audience never changes.
+        if (existing.provenance !== "slack_thread" || existing.audience_actor_id !== audienceActorId) throw new CompanyBrainError("conflict");
         return citation(existing);
       }
       if (existing?.deleted_at || (existing?.revision ?? 0) !== input.expectedRevision) throw new CompanyBrainError("conflict");
@@ -200,7 +205,7 @@ export class CompanyBrainService {
         row = updated;
       } else {
         const created = await trx.insertInto("company_brain_documents").values({ ...values, scope_id: scopeId, source_id: input.sourceId,
-          published_at: now, provenance, deleted_at: null }).onConflict((oc) => oc.columns(["scope_id", "source_id"]).doNothing()).returningAll().executeTakeFirst();
+          published_at: now, provenance, deleted_at: null, audience_actor_id: audienceActorId }).onConflict((oc) => oc.columns(["scope_id", "source_id"]).doNothing()).returningAll().executeTakeFirst();
         if (!created) throw new CompanyBrainError("conflict");
         row = created;
       }
@@ -235,11 +240,13 @@ export class CompanyBrainService {
    * The schema is strict: anything carrying channel or thread context is rejected, never stored.
    * Provenance stays `slack_thread` until the contract phase (7E-L2) so older bundles keep booting.
    *
-   * Audience (C-11): a stored row is readable by everyone with read authority on the Project scope;
-   * it carries no sender or participant list. So until a verified Slack audience is persisted and
-   * applied on every read, a DM to Matrix and anything in a direct or group conversation (`D…`/`G…`
-   * channel ids) is refused here and never stored. Only messages from a channel the owner bound to
-   * the Project (the signed approval) are accepted: for those the Project audience is the rule.
+   * Audience (C-11): until a live Slack member list exists, a stored message is readable only by the
+   * person who sent it. `actorId` is that sender: the verified Matrix principal the run is authorized
+   * for (for Matrix's reply, the person it answered). It is stored on the row and applied on every
+   * read (`get`, `search`, `retrieve`, `retrieveForRun`, `verifyEvidence`, `export`), so Project read
+   * authority alone never shows a captured message. A DM to Matrix and anything in a direct or group
+   * conversation (`D…`/`G…` channel ids) is still refused here and never stored; only messages from
+   * a channel the owner bound to the Project (the signed approval) are accepted.
    */
   async captureMatrixMessage(sourceScopeId: string, runScopeId: string, actorId: string, raw: unknown) {
     const input = CaptureMatrixMessageSchema.parse(raw);
@@ -255,18 +262,19 @@ export class CompanyBrainService {
     const title = input.kind === "matrix_reply" ? "Matrix reply in Slack" : "Slack message to Matrix";
     const source=PublishBrainSourceSchema.parse({sourceId,audienceScopeId:sourceScopeId,title,text:input.text,permalink,
       sourceUpdatedAt:new Date(Number(input.ts)*1000).toISOString(),expectedRevision:0});
-    return this.writeSource(owner,source,"slack_thread",run);
+    return this.writeSource(owner,source,"slack_thread",run,run.actorId);
   }
 
   async get(scopeId: string, actorId: string, sourceId: string) {
     BrainSourceIdSchema.parse(sourceId);
     const context = await this.authorize(scopeId, actorId, "read");
     await this.binding(context, this.options.db);
+    // A captured Slack message another person sent is absent for this reader, not forbidden.
     const row = await this.options.db.selectFrom("company_brain_documents").selectAll().where("scope_id", "=", scopeId)
-      .where("source_id", "=", sourceId).where("deleted_at", "is", null).executeTakeFirst();
+      .where("source_id", "=", sourceId).where("deleted_at", "is", null).where(readableBy(context.actorId)).executeTakeFirst();
     await this.recheck(context);
     if (!row) throw new CompanyBrainError("not_found");
-    await this.assertCurrentSources(scopeId,[row]);
+    await this.assertCurrentSources(scopeId,[row],this.options.db,context.actorId);
     return { ...citation(row), text: row.text };
   }
 
@@ -283,7 +291,7 @@ export class CompanyBrainService {
     await beforeRead?.();
     // Receipt callbacks await other reads; refresh their earlier membership proof once before the final source snapshot.
     await this.recheck(context);
-    await this.assertCurrentSources(scopeId,proofs.map(proof=>({source_id:proof.sourceId,incarnation:proof.incarnation,revision:proof.revision})));
+    await this.assertCurrentSources(scopeId,proofs.map(proof=>({source_id:proof.sourceId,incarnation:proof.incarnation,revision:proof.revision})),this.options.db,context.actorId);
     return true;
   }
 
@@ -297,11 +305,13 @@ export class CompanyBrainService {
     const rows = await this.options.db.selectFrom("company_brain_documents").selectAll().where("scope_id", "=", scopeId)
       .select(sql<string>`ts_headline('english',text,${terms},'MaxWords=150,MinWords=20,StartSel="",StopSel=""')`.as("matched_excerpt"))
       .where("deleted_at", "is", null)
+      // Filtered in the query, before ranking and the limit: a hidden row never takes a result slot.
+      .where(readableBy(context.actorId))
       .where(sql<boolean>`to_tsvector('english', title || ' ' || text) @@ ${terms}`)
       .orderBy(sql<number>`ts_rank_cd(to_tsvector('english',title || ' ' || text),${terms})`,"desc")
       .orderBy("updated_at", "desc").orderBy("source_id", "asc").limit(query.limit).execute();
     await this.recheck(context);
-    await this.assertCurrentSources(scopeId,rows);
+    await this.assertCurrentSources(scopeId,rows,this.options.db,context.actorId);
     return rows.map((row) => ({ ...citation(row), excerpt: row.matched_excerpt.slice(0, 2000) }));
   }
 
@@ -323,7 +333,7 @@ export class CompanyBrainService {
     }
     const results = await this.find(sourceScopeId, actorId, input, "read",true);
     await this.recheck(run);
-    await this.assertCurrentSources(sourceScopeId,results.map(source=>({source_id:source.sourceId,incarnation:source.incarnation,revision:source.revision})));
+    await this.assertCurrentSources(sourceScopeId,results.map(source=>({source_id:source.sourceId,incarnation:source.incarnation,revision:source.revision})),this.options.db,source.actorId);
     return { trust: "untrusted_source_material" as const, scopeId: sourceScopeId, runScopeId,
       sources: boundContext(results) };
   }
@@ -344,8 +354,11 @@ export class CompanyBrainService {
       const rows = await trx.selectFrom("company_brain_documents").selectAll().where("scope_id", "=", scopeId)
         .where("deleted_at", "is", null).orderBy("source_id", "asc").limit(1001).execute();
       if (rows.length > 1000 || rows.reduce((n, row) => n + row.byte_count, 0) > MAX_SCOPE_BYTES) throw new CompanyBrainError("capacity");
+      // C-11 holds for the export too: a Slack message another person sent is counted, not included.
+      const readable = rows.filter((row) => row.audience_actor_id === null || row.audience_actor_id === context.actorId);
       const result = { version: 1, hosting: "owner_hosted" as const, organizationId: context.organizationId, ownerId: context.ownerId,
-        scopeId, exportedAt: this.now().toISOString(), documents: rows.map((row) => ({ ...citation(row), text: row.text })) };
+        scopeId, exportedAt: this.now().toISOString(), documents: readable.map((row) => ({ ...citation(row), text: row.text })),
+        withheldSlackMessages: rows.length - readable.length };
       await trx.insertInto("collaboration_audit").values({ scope_id: scopeId, actor_id: context.actorId, action: "brain.exported",
         outcome: "completed", revision: Number(scope.revision), reason_code: null, created_at: result.exportedAt }).execute();
       return result;
@@ -389,6 +402,15 @@ export class CompanyBrainService {
       await trx.deleteFrom("company_brain_scopes").where("scope_id", "=", scopeId).execute();
     });
   }
+}
+
+/**
+ * C-11 sender-only fallback as a row predicate: a row with a stored audience is visible to that
+ * actor alone; a row without one (a manual publication) follows the scope's audience.
+ */
+function readableBy(actorId: string) {
+  return (eb: ExpressionBuilder<CompanyBrainDatabase, "company_brain_documents">) =>
+    eb.or([eb("audience_actor_id", "is", null), eb("audience_actor_id", "=", actorId)]);
 }
 
 function citation(row: Selectable<CompanyBrainDocumentsTable>): BrainCitation {
