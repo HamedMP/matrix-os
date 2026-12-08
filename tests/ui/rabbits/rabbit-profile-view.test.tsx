@@ -329,4 +329,14 @@ describe("Needs you (R.10)", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Raise budget" }));
     expect(onOpenChat).toHaveBeenCalledWith("chat_needsyou01");
   });
+
+  it("does not promise inbox, Slack or phone delivery that no producer sends yet", async () => {
+    const view = client(async () => ({ ok: true, profile: profile(4) }));
+    Object.assign(view, { needsYou: vi.fn(async () => [{ itemId: "task_ny000003", need: "budget" as const, title: "Out of budget for today", cause: "It reached its daily budget.",
+      fix: { kind: "raise_budget" as const, chatId: "chat_needsyou01" }, since: at }]) });
+    render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    const heading = await screen.findByRole("heading", { name: "Needs you" });
+    const card = heading.closest("section");
+    expect(card?.textContent).not.toMatch(/inbox|Slack|phone/i);
+  });
 });

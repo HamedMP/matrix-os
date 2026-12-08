@@ -70,7 +70,6 @@ export function NeedsYouCard({ client, rabbitId, onFixed, onOpenChat }: {
           </li>
         ))}
       </ul>
-      <p className="matrix-rabbit-caption">Also in your inbox, Slack and phone.</p>
     </section>
   );
 }
