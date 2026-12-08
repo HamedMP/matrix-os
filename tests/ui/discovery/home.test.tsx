@@ -132,8 +132,8 @@ describe("DiscoverApp against the real gateway routes", () => {
     await runtime.programmes!.create("owner_1", { title: "Finance ops discovery", teams: ["Finance"], weeks: 4 });
     const { container } = render(<DiscoverApp client={client()} pollMs={60_000} />);
     const header = (await screen.findByRole("heading", { name: "Finance ops discovery" })).closest("header")!;
-    // The browser layout test renders this structure: the frame is the window-width container.
-    expect(container.querySelector(".mdisc-frame > .mdisc-root > .mdisc-main > header.mdisc-header")).toBe(header);
+    // Both Web window hosts scroll the header and Home content in the same viewport.
+    expect(container.querySelector(".mdisc-frame > .mdisc-root > .mdisc-main > .mdisc-scroll > header.mdisc-header")).toBe(header);
     expect(within(header).getByRole("button", { name: "New programme" })).toBeTruthy();
     // The shared Button component, not Discover-local button styling.
     for (const name of ["Share report", "New interview", "New programme"]) {

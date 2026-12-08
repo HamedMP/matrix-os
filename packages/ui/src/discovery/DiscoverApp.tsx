@@ -125,7 +125,7 @@ function DiscoverWorkspace({ state, client, captureAvailable, hideNav, studio, s
   return (
     <DiscoverScopeContext value={rootRef}>
     <div className="mdisc-frame">
-    <div className={surfaceClass} ref={rootRef} tabIndex={-1}>
+    <div className={`${surfaceClass} mdisc-workspace`} ref={rootRef} tabIndex={-1}>
       {hideNav ? null : (
         <DiscoverNavigationLocation>
           {(placement) => <>
@@ -136,12 +136,14 @@ function DiscoverWorkspace({ state, client, captureAvailable, hideNav, studio, s
         </DiscoverNavigationLocation>
       )}
       <main className="mdisc-main">
-        {programme ? <ProgrammeHeader programme={programme} now={now} stale={state.stale}
-          programmeSelector={studio && state.programmes.length > 1 ? <ProgrammePicker state={state} studio /> : null}
-          actions={isAdmin && <ProgrammeActions studio={studio} view={view} onHomeAction={openHomeAction} onCreate={() => setCreating(true)} />}
-        /> : null}
-        <div className="mdisc-scroll" ref={scrollRef}>
-          <ViewContent view={view} homeAction={homeAction} filter={filter} onClearFilter={() => setFilter(null)} state={state} client={client} programme={programme} isAdmin={isAdmin} captureAvailable={captureAvailable} now={now} onOpen={open} onCreate={(path) => { afterCreate.current = path === "interviews" ? "interviews" : "programmes"; setCreating(true); }} />
+        <div className="mdisc-scroll mdisc-workspace-scroll" ref={scrollRef}>
+          {programme ? <ProgrammeHeader programme={programme} now={now} stale={state.stale}
+            programmeSelector={studio && state.programmes.length > 1 ? <ProgrammePicker state={state} studio /> : null}
+            actions={isAdmin && <ProgrammeActions studio={studio} view={view} onHomeAction={openHomeAction} onCreate={() => setCreating(true)} />}
+          /> : null}
+          <div className="mdisc-workspace-content">
+            <ViewContent view={view} homeAction={homeAction} filter={filter} onClearFilter={() => setFilter(null)} state={state} client={client} programme={programme} isAdmin={isAdmin} captureAvailable={captureAvailable} now={now} onOpen={open} onCreate={(path) => { afterCreate.current = path === "interviews" ? "interviews" : "programmes"; setCreating(true); }} />
+          </div>
         </div>
       </main>
       {creating ? <CreateProgramme state={state} hostLabel={status.host.label} onDone={() => { setCreating(false); setView(afterCreate.current); afterCreate.current = "programmes"; }} onCancel={() => setCreating(false)} /> : null}

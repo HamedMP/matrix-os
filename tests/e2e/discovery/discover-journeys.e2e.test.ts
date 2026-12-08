@@ -15,6 +15,8 @@ import { defaultInterviewDraft } from "../../../packages/contracts/src/discovery
 import { startDiscovery, type DiscoveryRuntime } from "../../../packages/gateway/src/startup/discovery.js";
 import { hostKeyFromBytes } from "../../../packages/gateway/src/discovery/host-key.js";
 import { createTestDb, headerActor, staticGate } from "../../gateway/discovery/helpers.js";
+import { mountPublicRelay, respondentRelaySecret } from "./fixtures/public-relay.js";
+import { buildWebWindowStyles, isolateDiscoverWindow } from "./fixtures/web-window-bundle.js";
 
 const root = resolve(__dirname, "../../..");
 const { chromium } = createRequire(resolve(root, "shell/package.json"))("@playwright/test") as typeof import("@playwright/test");
@@ -25,37 +27,55 @@ let server: ServerType;
 let origin: string;
 let browser: Browser;
 let programmeId: string;
+const spacedTitle = "A very long programme title for the quarterly accounts payable automation review";
+const unbrokenTitle = "ProgrammeReference".repeat(6);
+const findingStatement = "InvoiceReference".repeat(16);
+const opportunityTitle = "Automate supplier reconciliation and exception routing";
+let publicRelay: Awaited<ReturnType<typeof mountPublicRelay>>;
 
 beforeAll(async () => {
   handle = await createTestDb();
   runtime = await startDiscovery({
     kysely: handle.db, ownerId: "owner_1", hostLabel: "Main computer", gate: staticGate("all"), resolveActor: headerActor, workerIntervalMs: 0,
-    hostKey: hostKeyFromBytes(randomBytes(32)), mailer: { sendInvite: async () => undefined },
+    hostKey: hostKeyFromBytes(randomBytes(32)), mailer: { sendInvite: async () => undefined }, relaySecret: respondentRelaySecret,
   });
   // The newest programme opens by default: create the long-titled one first.
-  await runtime.programmes!.create("owner_1", { title: "A very long programme title for the quarterly accounts payable automation review", teams: ["Finance"], weeks: 4 });
+  await runtime.programmes!.create("owner_1", { title: spacedTitle, teams: ["Finance"], weeks: 4 });
+  await runtime.programmes!.create("owner_1", { title: unbrokenTitle, teams: ["Finance"], weeks: 4 });
   programmeId = (await runtime.programmes!.create("owner_1", { title: "Finance ops discovery", teams: ["Finance"], weeks: 6 })).programme.id;
   const draft = { ...defaultInterviewDraft(["Finance"]), title: "How we pay suppliers", goals: ["Find manual steps"], topics: [{ id: "t1", title: "Invoices", required: true, questions: ["How do invoices reach you?"] }] };
   const interview = await runtime.interviews!.publish(programmeId, (await runtime.interviews!.create(programmeId, "owner_1", draft)).id, 1);
+  await handle.db.insertInto("discovery_findings").values({
+    id: `dfn_${"a".repeat(26)}`, programme_id: programmeId, interview_id: interview.id, key: "invoice-reference",
+    kind: "step", statement: findingStatement, importance: "key", status: "confirmed", mention_count: 3, updated_at: new Date(),
+  }).execute();
 
   const bundle = await build({
     entryPoints: [resolve(__dirname, "fixtures/discover-page.tsx")],
     bundle: true, write: false, outdir: resolve(__dirname, "fixtures/.out"), entryNames: "app", format: "esm", platform: "browser", jsx: "automatic", logLevel: "error",
     loader: { ".svg": "dataurl", ".png": "dataurl", ".woff2": "dataurl" },
+    tsconfig: resolve(root, "shell/tsconfig.json"),
+    plugins: [isolateDiscoverWindow()],
     define: { "process.env.NODE_ENV": "\"production\"" },
-    alias: {
-      "@matrix-os/brand/studio": resolve(root, "packages/brand/src/studio/index.ts"),
-      "@matrix-os/brand": resolve(root, "packages/brand/src/index.ts"),
-    },
   });
   const css = (await Promise.all([
     "packages/brand/src/studio/tokens.css", "packages/ui/src/studio/studio.css", "packages/ui/src/discovery/discovery.css",
   ].map((file) => readFile(resolve(root, file), "utf8")))).join("\n");
+  const webWindowCss = await buildWebWindowStyles(root);
   const app = new Hono();
   app.route("/api/discovery", runtime.routes);
+  app.route("/", runtime.relayRoutes);
+  publicRelay = await mountPublicRelay(app, programmeId, interview.id, () => origin);
   const output = (ext: string) => bundle.outputFiles.find((file) => file.path.endsWith(`app.${ext}`))?.text ?? "";
   app.get("/app.js", (c) => c.body(output("js"), 200, { "content-type": "text/javascript" }));
-  app.get("/", (c) => c.html(`<!doctype html><html${c.req.query("studio") === "1" ? " data-studio-v2 data-studio-theme=\"light\"" : ""}><head><meta charset="utf-8"><style>*{box-sizing:border-box}body{margin:0}${css}\n${output("css")}</style></head><body><div id="root"></div><script type="module" src="/app.js"></script></body></html>`));
+  const document = (studio: boolean, webWindow = false) => `<!doctype html><html${studio ? " data-studio-v2 data-studio-theme=\"light\"" : ""}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>*{box-sizing:border-box}body{margin:0}${webWindow ? webWindowCss : ""}\n${css}\n${output("css")}</style></head><body><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
+  app.get("/", (c) => c.html(document(c.req.query("studio") === "1", c.req.query("host") !== undefined)));
+  app.get("/talk/:slug", (c) => c.html(document(false)));
+  const opportunity = await app.request(`/api/discovery/programmes/${programmeId}/ideas`, {
+    method: "POST", headers: { "content-type": "application/json", "x-test-actor": "admin" },
+    body: JSON.stringify({ title: opportunityTitle, problem: "Manual routing", teams: ["Finance"], impact: 3, effort: 1, hoursPerWeek: 99, valuePerYear: null, setupCost: null, risks: [], assumption: "", findingIds: [] }),
+  });
+  expect(opportunity.status).toBe(201);
   server = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" });
   await new Promise<void>((done) => server.once("listening", () => done()));
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -76,12 +96,14 @@ beforeAll(async () => {
 afterAll(async () => {
   await browser?.close();
   await new Promise<void>((done) => (server ? server.close(() => done()) : done()));
+  await publicRelay?.close();
   await runtime?.close();
   await handle?.destroy();
 });
 
 async function open(query: string): Promise<Page> {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+  await page.setExtraHTTPHeaders({ "x-test-actor": "admin" });
   await page.goto(`${origin}/?${query}`);
   return page;
 }
@@ -93,11 +115,16 @@ async function hostBox(page: Page) {
 /** Wheel-scroll the pane until `target` is inside the host, or give up after `steps`. */
 async function wheelTo(page: Page, target: ReturnType<Page["getByRole"]>, steps = 20) {
   const host = await hostBox(page);
-  await page.mouse.move(host.x + host.width / 2, host.y + host.height / 2);
+  const viewport = (await page.locator(".mdisc-scroll").boundingBox())!;
+  const top = Math.max(host.y, viewport.y);
+  const bottom = Math.min(host.y + host.height, viewport.y + viewport.height);
+  expect(bottom).toBeGreaterThan(top);
+  await page.mouse.move(viewport.x + viewport.width / 2, (top + bottom) / 2);
   for (let i = 0; i < steps; i += 1) {
     const box = await target.boundingBox();
-    if (box && box.y >= host.y && box.y + box.height <= host.y + host.height) return box;
-    await page.mouse.wheel(0, 200);
+    if (box && box.y >= top - 0.5 && box.y + box.height <= bottom + 0.5) return box;
+    const delta = box ? Math.max(-200, Math.min(200, Math.floor(box.y - top - 2))) : 200;
+    await page.mouse.wheel(0, delta);
     await page.waitForTimeout(50);
   }
   return target.boundingBox();
@@ -141,6 +168,32 @@ it("shows the focused Title after New interview from a scrolled Home", async () 
   }
 });
 
+it.each(["desktop", "canvas"])("reaches Home and its actions through a minimum-size Web %s window", async (presentation) => {
+  const page = await open(`w=320&h=200&host=${presentation}`);
+  try {
+    const programme = page.getByRole("combobox", { name: "Programme" });
+    await programme.selectOption({ label: spacedTitle });
+    const header = page.getByRole("heading", { name: spacedTitle, exact: true });
+    await header.waitFor();
+    const window = page.locator(presentation === "desktop" ? "[data-window-id='discover']" : "[data-canvas-window]");
+    expect(await window.locator("[data-builtin-surface='__discover__']").count()).toBe(1);
+    const viewport = page.locator(".mdisc-scroll");
+    expect(await header.evaluate((node) => node.closest(".mdisc-scroll") !== null)).toBe(true);
+    const action = page.getByRole("button", { name: "New interview", exact: true });
+    const actionBox = (await wheelTo(page, action))!;
+    const clip = (await viewport.boundingBox())!;
+    expect(actionBox.y).toBeGreaterThanOrEqual(clip.y - 0.5);
+    expect(actionBox.y + actionBox.height).toBeLessThanOrEqual(clip.y + clip.height + 0.5);
+    const evidence = page.getByRole("heading", { name: "Top opportunities" });
+    const box = (await wheelTo(page, evidence))!;
+    const host = await hostBox(page);
+    expect(box.y + box.height).toBeLessThanOrEqual(host.y + host.height);
+    expect(await viewport.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+  } finally {
+    await page.close();
+  }
+});
+
 it("keeps a saved report and its actions inside a 320px Web window", async () => {
   const page = await open("w=320&h=700");
   try {
@@ -155,6 +208,9 @@ it("keeps a saved report and its actions inside a 320px Web window", async () =>
     }
     await page.getByRole("button", { name: "Share report" }).click();
     await page.getByRole("button", { name: "Create report v1" }).click();
+    const finding = page.getByRole("article", { name: "Report v1" }).getByText(findingStatement, { exact: false });
+    await finding.waitFor();
+    expect(await finding.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
     const pdf = page.getByRole("link", { name: /Download PDF/ }).or(page.getByRole("button", { name: /Download PDF/ }));
     await expect.poll(() => pdf.first().isVisible()).toBe(true);
     expect(await page.locator(".mdisc-scroll").evaluate((node) => node.scrollLeft)).toBe(0);
@@ -163,6 +219,22 @@ it("keeps a saved report and its actions inside a 320px Web window", async () =>
       const box = (await action.boundingBox())!;
       expect(box.x + box.width).toBeLessThanOrEqual(host.x + host.width);
     }
+  } finally {
+    await page.close();
+  }
+});
+
+it("keeps a populated opportunity title above its hours and Automate action at 320px", async () => {
+  const page = await open("w=320&h=700");
+  try {
+    const row = page.locator(".mdisc-opp").filter({ hasText: opportunityTitle });
+    await row.waitFor();
+    const title = (await row.getByRole("button", { name: new RegExp(opportunityTitle) }).boundingBox())!;
+    const automate = (await row.getByRole("button", { name: "Automate", exact: true }).boundingBox())!;
+    const hours = (await row.getByText("≈ 99 h/week").boundingBox())!;
+    expect(title.width).toBeGreaterThanOrEqual(150);
+    expect(Math.min(automate.y, hours.y)).toBeGreaterThanOrEqual(title.y + title.height);
+    expect(await row.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
   } finally {
     await page.close();
   }
@@ -186,11 +258,25 @@ it("keeps each invitee's progress (R5) visible in an 800px Web window", async ()
   }
 });
 
-it("keeps a long answer and its line editor inside a 320px phone on /talk review", async () => {
-  const page = await open("surface=transcript&w=320&h=700");
+it("saves a long edited answer via the /talk relay and keeps it inside a 320px phone", async () => {
+  const page = await browser.newPage({ viewport: { width: 320, height: 700 }, reducedMotion: "reduce" });
   try {
-    const line = page.locator(".mdisc-review-lines li").nth(1);
-    await expect.poll(() => line.isVisible()).toBe(true);
+    const response = await page.goto(`${origin}/talk/${publicRelay.slug}`);
+    expect(response?.status()).toBe(200);
+    await page.getByRole("textbox", { name: "Your email" }).fill("sam@example.com");
+    await page.getByRole("button", { name: "Send code" }).click();
+    const code = page.getByRole("textbox", { name: "6-digit code" });
+    await code.waitFor();
+    expect(publicRelay.code).toMatch(/^\d{6}$/);
+    await code.fill(publicRelay.code);
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByRole("button", { name: "Answer in writing" }).click();
+    const original = `We match them by hand against ${"INV2026".repeat(8)}0042 every Friday.`;
+    const edited = `We match them against ${"INV2026".repeat(12)}0095 every Monday.`;
+    await page.getByRole("textbox", { name: "Your answer" }).fill(original);
+    await page.getByRole("button", { name: "Send answer" }).click();
+    const line = page.locator(".mdisc-review-lines li").filter({ has: page.getByText("You", { exact: true }) });
+    await line.getByText(original, { exact: true }).waitFor();
     // Text that overflows paints outside its box without moving it, so compare scroll widths too.
     const fits = () => line.evaluate((node) => node.scrollWidth <= node.clientWidth
       && [...node.querySelectorAll<HTMLElement>("p, form")].every((child) => child.scrollWidth <= child.clientWidth + 1)
@@ -199,29 +285,46 @@ it("keeps a long answer and its line editor inside a 320px phone on /talk review
     expect(await fits()).toBe(true);
     await page.getByRole("button", { name: "Edit this line" }).click();
     expect(await fits()).toBe(true);
-    expect((await page.getByRole("textbox", { name: "Edit your answer" }).boundingBox())!.width).toBeGreaterThanOrEqual(160);
+    const editor = page.getByRole("textbox", { name: "Edit your answer" });
+    expect((await editor.boundingBox())!.width).toBeGreaterThanOrEqual(160);
+    await editor.fill(edited);
+    const saved = page.waitForResponse((response) =>
+      response.url().endsWith(`/api/discovery/public/${publicRelay.slug}/rpc`)
+        && response.request().postDataJSON()?.action === "edit");
     await page.getByRole("button", { name: "Save" }).click();
-    await expect.poll(() => page.getByRole("textbox", { name: "Edit your answer" }).count()).toBe(0);
+    expect((await saved).ok()).toBe(true);
+    await line.getByText(edited, { exact: true }).waitFor();
+    await line.getByText("Edited", { exact: true }).waitFor();
     expect(await fits()).toBe(true);
     expect(await page.locator(".mdisc-scroll").evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await page.reload();
+    await line.getByText(edited, { exact: true }).waitFor();
+    await line.getByText("Edited", { exact: true }).waitFor();
+    expect(await fits()).toBe(true);
   } finally {
     await page.close();
   }
 });
 
-it("keeps a long programme title inside the Studio header picker", async () => {
+it.each([spacedTitle, unbrokenTitle])("keeps the Studio picker title on one line and preserves its chevron (%s)", async (title) => {
   const page = await open("studio=1&w=900&h=700");
   try {
     const picker = page.getByRole("combobox", { name: "Programme" });
     await expect.poll(() => picker.isVisible()).toBe(true);
     await picker.click();
-    await page.getByRole("option", { name: /A very long programme title/ }).click();
-    await expect.poll(() => picker.textContent()).toMatch(/A very long programme title/);
+    await page.getByRole("option", { name: title, exact: true }).click();
+    await expect.poll(() => picker.textContent()).toBe(title);
     const box = (await picker.boundingBox())!;
     expect(box.width).toBeLessThanOrEqual(240.5);
     // The value is truncated inside the trigger, not painted past its edge.
     expect(await picker.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
-    expect(await picker.evaluate((node) => [...node.querySelectorAll<HTMLElement>("span")].every((child) => child.getBoundingClientRect().right <= node.getBoundingClientRect().right + 0.5))).toBe(true);
+    const value = picker.locator("[data-slot='select-value']");
+    expect(await value.evaluate((node) => getComputedStyle(node).whiteSpace)).toBe("nowrap");
+    expect(await value.evaluate((node) => getComputedStyle(node).textOverflow)).toBe("ellipsis");
+    expect(await picker.locator("svg").evaluate((icon) => {
+      const bounds = icon.getBoundingClientRect();
+      return bounds.width >= 12 && bounds.right <= icon.closest("[role='combobox']")!.getBoundingClientRect().right;
+    })).toBe(true);
   } finally {
     await page.close();
   }

@@ -8,7 +8,7 @@ const messageOf = (cause: unknown) => (cause instanceof DiscoveryClientError ? c
 
 function ReportBody({ report, diff }: { report: ReportSnapshot; diff: ReportCompare | null }) {
   return (
-    <article className="mdisc-card mdisc-idea" aria-label={`Report v${report.version}`}>
+    <article className="mdisc-card mdisc-idea mdisc-report-body" aria-label={`Report v${report.version}`}>
       <h3 id="mdisc-report-summary">Summary</h3>
       <ul>{report.summary.stats.map((s) => <li key={s.label}>{s.label}: {s.value}</li>)}</ul>
       <h4>Key findings</h4>
