@@ -29,8 +29,8 @@ describe("Brain Markdown facts", () => {
   });
 
   it("rewrites every form of an inbound link on rename", () => {
-    const result = rewriteLinks("[[Old]] [[folder/Old|alias]] [[Old#h]] [[Older]]", "Old", "New");
-    expect(result).toEqual({ content: "[[New]] [[New|alias]] [[New#h]] [[Older]]", rewritten: 3 });
+    const result = rewriteLinks("[[Old]] [[folder/Old|alias]] [[Old#h]] [[Older]]", "folder/Old.md", "folder/New.md");
+    expect(result).toEqual({ content: "[[New]] [[folder/New|alias]] [[New#h]] [[Older]]", rewritten: 3 });
   });
 
   it("truncates UTF-8 without splitting a code point", () => {
