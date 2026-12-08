@@ -31,7 +31,7 @@ export interface WebStudioIntegration {
  * provider-terminal events from Chat, terminal-open events from notifications, the setup Terminal
  * handoff, and app entries in the command palette.
  */
-export function useWebStudioIntegration({ openSettings, openApp }: { openSettings: () => void; openApp: (name: string, path: string) => void }): WebStudioIntegration {
+export function useWebStudioIntegration({ openSettings, openApp }: { openSettings: (section?: "integrations") => void; openApp: (name: string, path: string) => void }): WebStudioIntegration {
   useOpenTerminalSession(0);
   const openSetupTerminal = useCallback((action: TerminalLaunchAction) => {
     focusTerminalForHandoff((targetId) => enqueueTerminalLaunch(action, targetId));

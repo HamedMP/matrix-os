@@ -19,7 +19,7 @@ vi.mock("@/components/Desktop", () => ({ Desktop: () => <div data-testid="web-de
 vi.mock("@/components/studio/WebTabSurfaces", () => ({
   WebTabSurface: ({ win, active }: { win: { path: string; title: string }; active: boolean }) => <div data-testid="surface">{`${win.path}:${active ? "active" : "bg"}`}</div>,
 }));
-vi.mock("@/components/Settings", () => ({ Settings: ({ open }: { open: boolean }) => (open ? <div>settings open</div> : null) }));
+vi.mock("@/components/Settings", () => ({ Settings: ({ open, defaultSection }: { open: boolean; defaultSection?: string }) => (open ? <div><span>settings open</span><span>section:{defaultSection}</span></div> : null) }));
 vi.mock("@/components/studio/use-web-studio-startup", () => ({ useWebStudioStartup: () => undefined }));
 vi.mock("@/components/studio/WebAppsPage", () => ({ WebAppsPage: ({ onBack }: { onBack: () => void }) => <button type="button" onClick={onBack}>apps page</button> }));
 vi.mock("@/api/apps", () => ({ appsQueryOptions: () => ({ queryKey: ["apps-test"], queryFn: async () => [{ name: "Notes", path: "/files/apps/notes/index.html", slug: "notes" }] }) }));
@@ -112,6 +112,20 @@ describe("Web Studio", () => {
   });
 
   // Faults: Studio's palette loses the built-ins, and their launch links do nothing (Greptile #4105).
+  // Faults: Terminal focusing a setup Terminal (typing goes to the wrong session); Connect Apps opening the wrong page.
+  it("the palette's Terminal skips a setup Terminal, and Connect Apps opens Integrations", async () => {
+    const { useCommandStore } = await import("../../shell/src/stores/commands");
+    useWindowManager.setState({ windows: [{ id: "setup", title: "Terminal", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1, terminalPersistence: "ephemeral" }], focusedWindowId: "setup" });
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    await waitFor(() => expect(useCommandStore.getState().commands.has("app:__plugins__")).toBe(true));
+    act(() => { useCommandStore.getState().commands.get("app:__terminal__")!.execute(); });
+    expect(useWindowManager.getState().windows).toHaveLength(2);
+    expect(useWindowManager.getState().focusedWindowId).not.toBe("setup");
+    act(() => { useCommandStore.getState().commands.get("app:__plugins__")!.execute(); });
+    expect(screen.getByText("section:integrations")).toBeInTheDocument();
+  });
+
   it("built-ins join the palette and open their surface; Settings opens the overlay, not a tab", async () => {
     const { useCommandStore } = await import("../../shell/src/stores/commands");
     useWebStudioShell.setState({ active: true });

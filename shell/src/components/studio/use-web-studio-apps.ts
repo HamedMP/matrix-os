@@ -30,12 +30,13 @@ export function useWebStudioApps(): WebStudioApp[] {
  * everything else focuses its tab or opens one.
  */
 export function openWebStudioApp(path: string, name: string | undefined, { openSettings, open }: {
-  openSettings: () => void;
+  openSettings: (section?: "integrations") => void;
   open: (name: string, path: string) => void;
 }): void {
   if (path === STUDIO_DESTINATION_PATH) return;
   if (path === "__settings__" || path === "__plugins__") {
-    openSettings();
+    if (path === "__plugins__") openSettings("integrations");
+    else openSettings();
     return;
   }
   const launch = resolveWebDesktopBuiltInLaunch(path);
@@ -52,7 +53,9 @@ export function openWebStudioApp(path: string, name: string | undefined, { openS
     return;
   }
   const target = launch?.kind === "app" ? launch : { name: name ?? "App", path };
-  const existing = useWindowManager.getState().windows.find((win) => win.path === target.path);
+  // A setup (ephemeral) or shared Terminal is never "the" Terminal: focusing it would send typing to the wrong session.
+  const existing = useWindowManager.getState().windows.find((win) => win.path === target.path
+    && (target.path !== "__terminal__" || (win.terminalPersistence !== "ephemeral" && !win.sharedTerminalScopeId)));
   if (existing) useWindowManager.getState().restoreAndFocusWindow(existing.id);
   else open(target.name, target.path);
 }
