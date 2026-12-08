@@ -42,9 +42,9 @@ export interface RuntimeHostChannelOptions {
 export type RuntimeHostMachine = RoutableMachine & { handle: string };
 
 /** The channel for one runtime, or null when it has no reachable address right now. */
-export function runtimeHostChannel(options: RuntimeHostChannelOptions, machine: RuntimeHostMachine, verifiedMachineToken?: string): RuntimeHostSend | null {
+export function runtimeHostChannel(options: RuntimeHostChannelOptions, machine: RuntimeHostMachine): RuntimeHostSend | null {
   const fetchImpl = options.fetchImpl ?? fetch;
-  const bearer = () => `Bearer ${verifiedMachineToken ?? buildPlatformVerificationToken(machine.handle, options.platformSecret)}`;
+  const bearer = () => `Bearer ${buildPlatformVerificationToken(machine.handle, options.platformSecret)}`;
   const timed = (request: RuntimeHostRequest) => request.signal
     ? AbortSignal.any([request.signal, AbortSignal.timeout(request.timeoutMs)])
     : AbortSignal.timeout(request.timeoutMs);

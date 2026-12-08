@@ -21,7 +21,6 @@ export interface GoogleCollectionAdmissionDependencies {
     ownsNativeGmailAccount(ownerId: string, googleAccountId: string): Promise<boolean>;
     repository: Pick<GoogleDataRepository, 'listReviewedProfiles'>;
     route: ResolvedGoogleRoute;
-    checkGrant(input: { ownerId: string; appId: string; action: string }, signal: AbortSignal): Promise<boolean>;
   };
   now?: () => Date;
 }
@@ -42,18 +41,18 @@ async function guarded<T>(work: () => Promise<T>): Promise<T> {
 /** Receiver of a trusted machine assertion, not remote live-run attestation.
  * Chat composition must check its live registry/generation and durably mark
  * Google context before minting. App composition must check the host's app
- * grant before signing. This receiver resolves the distinct app consent and
- * rechecks the grant against the source runtime before dispatch and release.
+ * grant before signing and again before returning the result to the app.
+ * This receiver resolves and rechecks the distinct durable app consent.
  * Host account-deletion admission must cover the
  * actual operation; repeated lookups cannot atomically fence external dispatch.
  * This helper performs no collection, approves no provider and stores no body. */
 export function createGoogleCollectionAdmission(deps: GoogleCollectionAdmissionDependencies) {
   const now = deps.now ?? (() => new Date());
   return {
-    admit(input: { context: Context; ownerId: string; googleAccountId: string;
+    admit(input: { context: Context; ownerId: string; googleAccountId: string; activeGmailUserId?: string;
       path: '/call' | '/read-call'; body: string }): Promise<{ beforeSend(signal: AbortSignal): Promise<void>; release(): Promise<void> }> {
       return guarded(async () => {
-        const { context, ownerId, googleAccountId, path, body } = input;
+        const { context, ownerId, googleAccountId, activeGmailUserId, path, body } = input;
         const signal = context.req.raw.signal;
         const key = GoogleDataRequestSchema.pick({ ownerId: true, googleAccountId: true }).safeParse({ ownerId, googleAccountId });
         if (!key.success || googleAccountId !== googleAccountId.toLowerCase()) deny();
@@ -86,7 +85,6 @@ export function createGoogleCollectionAdmission(deps: GoogleCollectionAdmissionD
         // attachment access by minting a claim under a narrower text profile.
         const action = JSON.parse(body) as { service?: unknown; action?: unknown; connectionId?: unknown };
         if (action?.service !== 'gmail' || typeof action.action !== 'string') deny();
-        const appId = 'appId' in envelope ? envelope.appId : undefined;
         const chatClaim = 'appId' in envelope ? undefined : envelope;
         let request: GoogleDataRequest;
         if ('appId' in envelope) {
@@ -117,22 +115,17 @@ export function createGoogleCollectionAdmission(deps: GoogleCollectionAdmissionD
         const original: GoogleDataStamp = stamp;
         async function revalidate(sendSignal?: AbortSignal) {
           await activeAccount(sendSignal);
-          const checked = GoogleDataStampSchema.parse(await deps.authority.revalidate(original, request.resolvedRoute));
-          await activeAccount(sendSignal); matchesClaim(checked, sendSignal);
+          // The final durable read covers both consent and connection status for
+          // hosted Gmail, including account changes during the lookup above.
+          const checked = GoogleDataStampSchema.parse(await deps.authority.revalidate(original, request.resolvedRoute, activeGmailUserId));
+          matchesClaim(checked, sendSignal);
           if (JSON.stringify(checked) !== JSON.stringify(original)) deny();
-        }
-        const actionId = action.action;
-        async function revalidateForUse(sendSignal?: AbortSignal) {
-          await revalidate(sendSignal);
-          if (appId && await deps.app?.checkGrant({ ownerId, appId, action: actionId }, sendSignal ?? signal) !== true) deny();
-          current(sendSignal);
         }
         // One-use consumption follows current authority. A refusal after commit
         // intentionally burns this nonce; no collection or fresh grant follows.
         await deps.ledger.consume(envelope);
-        await activeAccount();
         await revalidate();
-        return { beforeSend: signal => guarded(() => revalidateForUse(signal)), release: () => guarded(revalidateForUse) };
+        return { beforeSend: signal => guarded(() => revalidate(signal)), release: () => guarded(revalidate) };
       });
     },
   };

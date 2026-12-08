@@ -5,6 +5,7 @@ import { AppIdentitySchema } from "@matrix-os/contracts";
 import { readBoundedJsonFileWithIdentity } from "../bounded-json-file.js";
 import { listUniqueAppManifests, MAX_APP_MANIFEST_BYTES } from "../app-runtime/app-index.js";
 import { AppManifestSchema, type AppManifest } from "../app-runtime/manifest-schema.js";
+import { gmailAppActionAllowed } from "../google-data/runtime/app-collection.js";
 
 const Name = z.string().min(1).max(128).regex(/^[a-z][a-z0-9_-]*$/);
 export const AppCapabilityPolicySchema = z.strictObject({
@@ -114,6 +115,11 @@ export function appCapabilityServiceAllowed(access: AppCapabilityAccess | null, 
 
 export function appCapabilityActionAllowed(access: AppCapabilityAccess | null, service: string, action: string): boolean {
   return access?.kind === "trusted-default" || Boolean(access?.grant.services[service]?.includes(action));
+}
+
+export function nativeGmailAppActionAllowed(access: AppCapabilityAccess | null, action: string): boolean {
+  return Boolean(access && (access.kind === "trusted-default" || access.firstParty)
+    && gmailAppActionAllowed(action) && appCapabilityActionAllowed(access, "gmail", action));
 }
 
 export function appCapabilityIntegrationsAvailable(access: AppCapabilityAccess | null): boolean {

@@ -1,7 +1,7 @@
 import { z } from "zod/v4";
 import type { ServiceDefinition } from "./types.js";
+import { fitsGmailUrlBudget, GMAIL_API_BASE as BASE, GMAIL_MAX_URL_LENGTH, gmailInboxThreadsUrl } from "./gmail-url.js";
 
-const BASE = "https://gmail.googleapis.com/gmail/v1/users/me";
 const identifier = z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/);
 const pageToken = z.string().min(1).max(2048).regex(/^[^\s\x00-\x1f\x7f]+$/).optional();
 const maxResults = z.number().int().min(1).max(500).optional();
@@ -23,6 +23,9 @@ function mapPagination(p: Record<string, unknown>): Record<string, string> {
     ...(p.pageToken !== undefined ? { pageToken: String(p.pageToken) } : {}),
   };
 }
+const mapMessageList = (p: Record<string, unknown>) => ({ ...mapPagination(p), ...(p.query ? { q: String(p.query) } : {}) });
+const mapSearch = (p: Record<string, unknown>) => ({ q: String(p.query), ...mapPagination(p) });
+const mapHistory = (p: Record<string, unknown>) => ({ startHistoryId: String(p.startHistoryId), ...mapPagination(p) });
 
 // Strip CR/LF only from headers. Body newlines are legitimate message content.
 const stripCrLf = (s: unknown): string => String(s).replace(/[\r\n]/g, "");
@@ -56,8 +59,10 @@ export const GMAIL_SERVICE: ServiceDefinition = {
     },
     list_threads: {
       risk: "read", description: "List one bounded Inbox thread page",
-      params: { pageToken: { type: "string" } }, paramsSchema: z.strictObject({ pageToken: inboxPageToken }),
-      directApi: { method: "GET", url: `${BASE}/threads`, mapParams: p => ({ labelIds: "INBOX", maxResults: "30", ...(p.pageToken ? { pageToken: String(p.pageToken) } : {}) }) },
+      params: { pageToken: { type: "string" } },
+      paramsSchema: z.strictObject({ pageToken: inboxPageToken })
+        .refine(p => gmailInboxThreadsUrl(p.pageToken).href.length <= GMAIL_MAX_URL_LENGTH),
+      directApi: { method: "GET", url: p => gmailInboxThreadsUrl(p.pageToken ? String(p.pageToken) : undefined).href },
     },
     get_thread_ids: {
       risk: "read", description: "Read bounded message IDs for one thread without fetching message bodies",
@@ -68,10 +73,11 @@ export const GMAIL_SERVICE: ServiceDefinition = {
       risk: "read",
       description: "List a page of email messages; use nextPageToken to continue",
       params: { query: { type: "string" }, maxResults: { type: "number" }, pageToken: { type: "string" } },
-      paramsSchema: z.strictObject({ query: query.optional(), ...pagination }),
+      paramsSchema: z.strictObject({ query: query.optional(), ...pagination })
+        .refine(p => fitsGmailUrlBudget(`${BASE}/messages`, mapMessageList(p))),
       directApi: {
         method: "GET", url: `${BASE}/messages`,
-        mapParams: (p) => ({ ...mapPagination(p), ...(p.query ? { q: String(p.query) } : {}) }),
+        mapParams: mapMessageList,
       },
     },
     get_message: {
@@ -126,10 +132,11 @@ export const GMAIL_SERVICE: ServiceDefinition = {
       risk: "read",
       description: "Search a page of emails; use nextPageToken to continue",
       params: { query: { type: "string", required: true }, maxResults: { type: "number" }, pageToken: { type: "string" } },
-      paramsSchema: z.strictObject({ query, ...pagination }),
+      paramsSchema: z.strictObject({ query, ...pagination })
+        .refine(p => fitsGmailUrlBudget(`${BASE}/messages`, mapSearch(p))),
       directApi: {
         method: "GET", url: `${BASE}/messages`,
-        mapParams: (p) => ({ q: String(p.query), ...mapPagination(p) }),
+        mapParams: mapSearch,
       },
     },
     list_labels: {
@@ -141,11 +148,12 @@ export const GMAIL_SERVICE: ServiceDefinition = {
       risk: "read",
       description: "Read a page of mailbox changes after a string history ID; expired IDs require a full resync",
       params: { startHistoryId: { type: "string", required: true }, maxResults: { type: "number" }, pageToken: { type: "string" } },
-      paramsSchema: z.strictObject({ startHistoryId: z.string().min(1).max(20).regex(/^\d+$/), ...pagination }),
+      paramsSchema: z.strictObject({ startHistoryId: z.string().min(1).max(20).regex(/^\d+$/), ...pagination })
+        .refine(p => fitsGmailUrlBudget(`${BASE}/history`, mapHistory(p))),
       directApi: {
         method: "GET", url: `${BASE}/history`,
         // Never convert IDs to numbers: Gmail history IDs can exceed 2^53.
-        mapParams: (p) => ({ startHistoryId: String(p.startHistoryId), ...mapPagination(p) }),
+        mapParams: mapHistory,
       },
     },
     create_label: {

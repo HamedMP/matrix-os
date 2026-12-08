@@ -1321,7 +1321,6 @@ export async function createGateway(config: GatewayConfig) {
 
   registerAppIntegrationCapabilities(app, {
     homePath, ownerIds: codingAgentOwnerIds,
-    machineToken: internalPlatformToken,
     integrationTransport: internalIntegrationBaseUrl && internalPlatformToken
       ? createPlatformIntegrationTransport({ baseUrl: internalIntegrationBaseUrl, machineToken: internalPlatformToken })
       : integrationRoutes ? createLocalIntegrationTransport(integrationRoutes) : null,

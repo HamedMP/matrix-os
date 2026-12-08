@@ -3,17 +3,15 @@ import {
   BASE64, SAFE_ADDRESS, SAFE_FILENAME, SAFE_MESSAGE_ID, SAFE_MIME_TYPE, buildGmailRaw, type MimeMessageInput,
 } from "./gmail-mime.js";
 import type { ActionParam, ServiceAction } from "./types.js";
+import { fitsGmailUrlBudget, GMAIL_API_BASE as BASE } from "./gmail-url.js";
 
 /**
  * Gmail compose and triage actions for the Mail app (spec 2710,
- * integration-actions.md section 5). Every action is one proxied call
- * (`directApi`); path and query values are validated before they are encoded.
+ * integration-actions.md section 5). Actions use the guarded direct API.
  *
  * Registration: `GMAIL_COMPOSE_WRITE_ACTIONS` is a write map keyed by service
  * id; `GMAIL_COMPOSE_READ_ACTIONS` is spread into the `gmail` definition.
  */
-
-const BASE = "https://gmail.googleapis.com/gmail/v1/users/me";
 
 /** Whole-request budget shared with the app capability limit (64 KiB minus framing). */
 export const GMAIL_MAX_COMPOSE_REQUEST_BYTES = 60_000;
@@ -42,8 +40,8 @@ const fitsRequest = (params: unknown) => {
 };
 
 const gmailId = z.string().min(1).max(128).regex(ID_PATTERN);
-const pageToken = z.string().min(1).max(2048).regex(/^[^\s\x00-\x1f\x7f]+$/);
-const searchQuery = z.string().max(4096).refine(noControl);
+const pageToken = z.string().min(1).max(2048).regex(/^[^\s\x00-\x1f\x7f]+$/).refine(noControl, { abort: true });
+const searchQuery = z.string().max(4096).refine(noControl, { abort: true });
 const resultCount = z.number().int().min(1).max(100);
 const messageIdHeader = z.string().regex(SAFE_MESSAGE_ID);
 const recipient = z.strictObject({
@@ -84,15 +82,15 @@ const createHtmlDraftSchema = z.strictObject(draftShape)
   .refine(withinRecipientLimit).refine(fitsRequest);
 const createReplyDraftSchema = z.strictObject({ ...draftShape, ...threadingShape })
   .refine(withinRecipientLimit).refine(fitsRequest);
+const versionedDraftShape = { draftId: gmailId, expectedMessageId: gmailId };
+const versionedDraftSchema = z.strictObject(versionedDraftShape);
 const updateDraftSchema = z.strictObject({
-  draftId: gmailId,
-  expectedMessageId: gmailId,
+  ...versionedDraftShape,
   ...draftShape,
   threadId: threadingShape.threadId.optional(),
   inReplyTo: threadingShape.inReplyTo.optional(),
   references: threadingShape.references,
 }).refine(withinRecipientLimit).refine(fitsRequest);
-const draftIdSchema = z.strictObject({ draftId: gmailId });
 const batchModifySchema = z.strictObject({
   messageIds: z.array(gmailId).min(1).max(100).refine(unique),
   addLabelIds: labelList.optional(),
@@ -117,6 +115,10 @@ const listThreadsQuerySchema = z.strictObject({
 const idParam = (description: string): ActionParam => ({
   type: "string", required: true, minLength: 1, maxLength: 128, pattern: ID_PATTERN.source, description,
 });
+const versionedDraftParams = {
+  draftId: idParam("Draft id"),
+  expectedMessageId: idParam("Draft's message.id captured on open or returned by the last successful save"),
+};
 const recipientsParam = (field: string): ActionParam => ({
   type: "array", description: `${field} recipients: [{ address, name? }]; at most 100 across To, Cc and Bcc`,
 });
@@ -174,8 +176,7 @@ function draftResource(p: Record<string, unknown>): Record<string, unknown> {
   return { message: { raw: buildGmailRaw(mimeInput(p)), ...(threadId ? { threadId } : {}) } };
 }
 
-function listThreadsUrl(params: Record<string, unknown>): string {
-  const p = listThreadsQuerySchema.parse(params);
+function listThreadsUrl(p: z.infer<typeof listThreadsQuerySchema>): string {
   const query = [
     ...(p.labelIds ?? []).map((id) => `labelIds=${encodeURIComponent(id)}`),
     ...(p.query ? [`q=${encodeURIComponent(p.query)}`] : []),
@@ -187,8 +188,7 @@ function listThreadsUrl(params: Record<string, unknown>): string {
   return `${BASE}/threads?${query.join("&")}`;
 }
 
-function listDraftsParams(params: Record<string, unknown>): Record<string, string> {
-  const p = listDraftsSchema.parse(params);
+function listDraftsParams(p: z.infer<typeof listDraftsSchema>): Record<string, string> {
   return {
     ...(p.query ? { q: p.query } : {}),
     maxResults: String(p.maxResults ?? DEFAULT_PAGE_SIZE),
@@ -223,8 +223,8 @@ export const GMAIL_COMPOSE_READ_ACTIONS: Record<string, ServiceAction> = {
       maxResults: pagingParams.maxResults!,
       pageToken: pagingParams.pageToken!,
     },
-    paramsSchema: listThreadsQuerySchema,
-    directApi: { method: "GET", url: listThreadsUrl },
+    paramsSchema: listThreadsQuerySchema.refine(p => fitsGmailUrlBudget(listThreadsUrl(p))),
+    directApi: { method: "GET", url: p => listThreadsUrl(listThreadsQuerySchema.parse(p)) },
   },
   get_thread: {
     description: "Get one thread with every message: full bodies, or headers and the part tree only with format=summary",
@@ -247,8 +247,8 @@ export const GMAIL_COMPOSE_READ_ACTIONS: Record<string, ServiceAction> = {
     description: "List unsent drafts, optionally filtered by a Gmail search query (default 25 per page)",
     risk: "read",
     params: pagingParams,
-    paramsSchema: listDraftsSchema,
-    directApi: { method: "GET", url: `${BASE}/drafts`, mapParams: listDraftsParams },
+    paramsSchema: listDraftsSchema.refine(p => fitsGmailUrlBudget(`${BASE}/drafts`, listDraftsParams(p))),
+    directApi: { method: "GET", url: `${BASE}/drafts`, mapParams: p => listDraftsParams(listDraftsSchema.parse(p)) },
   },
 };
 
@@ -271,8 +271,7 @@ const GMAIL_WRITES: Record<string, ServiceAction> = {
     description: "Replace the whole content of an unsent draft, attachments included. Requires the message id captured when editing began. Nothing is sent",
     risk: "write",
     params: {
-      draftId: idParam("Draft id"),
-      expectedMessageId: idParam("Draft's message.id captured when editing began, or returned by the last successful save"),
+      ...versionedDraftParams,
       ...draftParams,
       threadId: { ...threadingParams.threadId!, required: false },
       inReplyTo: { ...threadingParams.inReplyTo!, required: false },
@@ -284,15 +283,15 @@ const GMAIL_WRITES: Record<string, ServiceAction> = {
   delete_draft: {
     description: "Permanently discard an unsent draft. Draft ids cannot reach received or sent mail",
     risk: "write",
-    params: { draftId: idParam("Draft id") },
-    paramsSchema: draftIdSchema,
+    params: versionedDraftParams,
+    paramsSchema: versionedDraftSchema,
     directApi: { method: "DELETE", url: (p) => `${BASE}/drafts/${pathId(p.draftId)}` },
   },
   send_draft: {
-    description: "Send a stored draft exactly as saved. Takes only the draft id",
+    description: "Send a stored draft using its draft id and last observed message id",
     risk: "write",
-    params: { draftId: idParam("Draft id") },
-    paramsSchema: draftIdSchema,
+    params: versionedDraftParams,
+    paramsSchema: versionedDraftSchema,
     directApi: { method: "POST", url: `${BASE}/drafts/send`, mapBody: (p) => ({ id: gmailId.parse(p.draftId) }) },
   },
   batch_modify: {

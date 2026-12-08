@@ -2,13 +2,14 @@ import { z } from "zod/v4";
 import { boundedOperation } from "../bounded-operation.js";
 import { admitGmailSend, type BeforeGmailSend } from "./gmail-send-admission.js";
 import { encodeGmailRequestBody } from "./gmail-request-body.js";
+import { GMAIL_MAX_URL_LENGTH } from "./gmail-url.js";
 import { draftPath, emptyGmailReply, gmailApiTarget, isNativeGmailAccount, NativeGmailRequestError, readGmailResponse,
   type NativeGmailRequest } from "./native-gmail/request.js";
 
 const inputSchema = z.strictObject({
   externalUserId: z.string().min(1).max(160).regex(/^[A-Za-z0-9_.:@-]+$/),
   accountId: z.string().min(1).max(160).regex(/^[A-Za-z0-9_-]+$/).refine(id => !isNativeGmailAccount(id)),
-  url: z.string().max(8192), params: z.record(z.string(), z.string()).optional(),
+  url: z.string().max(GMAIL_MAX_URL_LENGTH), params: z.record(z.string(), z.string()).optional(),
   headers: z.record(z.string(), z.string()).optional(), body: z.record(z.string(), z.unknown()).optional(),
 });
 const mailRead = /^\/gmail\/v1\/users\/me\/(?:threads(?:\/[^/]+)?|labels\/[^/]+|drafts)$/;

@@ -27,8 +27,8 @@ const CASES: Array<{ action: string; params: Record<string, unknown>; method: st
   { action: "create_html_draft", params: draft, method: "POST", path: "/drafts" },
   { action: "create_reply_draft", params: { ...draft, threadId: "t1", inReplyTo: "<m1@example.com>" }, method: "POST", path: "/drafts" },
   { action: "update_draft", params: { ...draft, draftId: "r1", expectedMessageId: "m1" }, method: "PUT", path: "/drafts/r1" },
-  { action: "delete_draft", params: { draftId: "r1" }, method: "DELETE", path: "/drafts/r1" },
-  { action: "send_draft", params: { draftId: "r1" }, method: "POST", path: "/drafts/send" },
+  { action: "delete_draft", params: { draftId: "r1", expectedMessageId: "m1" }, method: "DELETE", path: "/drafts/r1" },
+  { action: "send_draft", params: { draftId: "r1", expectedMessageId: "m1" }, method: "POST", path: "/drafts/send" },
   { action: "batch_modify", params: { messageIds: ["m1", "m2"], addLabelIds: ["TRASH"] }, method: "POST", path: "/messages/batchModify" },
 ];
 
@@ -90,10 +90,12 @@ describe("Mail actions through the native Gmail transport", () => {
     expect(new URL(url).pathname).toBe(`/gmail/v1/users/me${path}`);
   });
 
-  it("asks for trash and spam only on a trash or spam listing", async () => {
+  it("preserves repeated label filters and asks for trash on a trash listing", async () => {
     const { client, fetcher } = nativeClient();
-    await run(client, NATIVE, "list_threads_query", { labelIds: ["TRASH"] });
-    expect(new URL(fetcher.mock.calls[0]![0]).searchParams.get("includeSpamTrash")).toBe("true");
+    await run(client, NATIVE, "list_threads_query", { labelIds: ["TRASH", "UNREAD"] });
+    const query = new URL(fetcher.mock.calls[0]![0]).searchParams;
+    expect(query.get("includeSpamTrash")).toBe("true");
+    expect(query.getAll("labelIds")).toEqual(["TRASH", "UNREAD"]);
   });
 });
 
@@ -105,15 +107,15 @@ describe.each([
 ] as const)("Gmail's empty replies through the %s transport", (_name, account, transport) => {
   it.each([
     ["batch_modify", { messageIds: ["m1"], removeLabelIds: ["UNREAD"] }],
-    ["delete_draft", { draftId: "r1" }],
+    ["delete_draft", { draftId: "r1", expectedMessageId: "m1" }],
   ] as const)("%s succeeds on an empty 204", async (action, params) => {
     const { client, fetcher } = transport();
     await expect(run(client, account, action, params)).resolves.toEqual({ data: {} });
-    expect(fetcher).toHaveBeenCalledOnce();
+    expect(fetcher).toHaveBeenCalledTimes(action === "delete_draft" ? 2 : 1);
   });
 
   it.each([
-    ["send_draft", { draftId: "r1" }],
+    ["send_draft", { draftId: "r1", expectedMessageId: "m1" }],
     ["create_html_draft", draft],
     ["update_draft", { ...draft, draftId: "r1", expectedMessageId: "m1" }],
   ] as const)("%s does not take an empty 204 for success", async (action, params) => {

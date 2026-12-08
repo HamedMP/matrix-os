@@ -228,13 +228,22 @@ export function createGoogleDataRepository<DB>(db: Kysely<DB>, options: { now?: 
         return rows.rows.map(row => profile(row)!).filter(row => current(row, at));
       });
     },
-    async snapshot(value: GoogleConsentKey) {
+    async snapshot(value: GoogleConsentKey, activeGmailUserId?: string) {
       return guarded(() => db.transaction().execute(async tx => {
         const key = keySchema.parse(value);
         await sql`SET LOCAL statement_timeout = '5s'`.execute(tx);
         await sql`SET LOCAL lock_timeout = '2s'`.execute(tx);
         const reviewed = profile((await sql<ProfileRow>`SELECT * FROM google_data_profiles WHERE id=${key.profileId} AND owner_id=${key.ownerId} FOR SHARE`.execute(tx)).rows[0]);
-        const recorded = reviewed ? consent((await sql<ConsentRow>`SELECT * FROM google_data_consents WHERE owner_id=${key.ownerId} AND google_account_id=${key.googleAccountId} AND purpose_id=${key.purposeId} AND profile_id=${key.profileId} FOR SHARE`.execute(tx)).rows[0]) : null;
+        // The collection lease reads account state and consent in one statement.
+        // OAuth refresh can expire the account while its consent is still active.
+        const activeAccount = activeGmailUserId === undefined ? sql`` : sql`AND EXISTS (
+          SELECT 1 FROM connected_services c JOIN users u ON u.id=c.user_id
+          WHERE c.id=${key.googleAccountId} AND c.user_id=${activeGmailUserId} AND u.clerk_id=${key.ownerId}
+            AND c.service='gmail' AND c.status='active'
+        )`;
+        const recorded = reviewed ? consent((await sql<ConsentRow>`SELECT * FROM google_data_consents
+          WHERE owner_id=${key.ownerId} AND google_account_id=${key.googleAccountId}
+            AND purpose_id=${key.purposeId} AND profile_id=${key.profileId} ${activeAccount} FOR SHARE`.execute(tx)).rows[0]) : null;
         return { profile: reviewed, consent: recorded };
       }));
     },

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
+import { sql } from 'kysely';
 import { createGoogleCollectionAdmissionForPlatform } from '../../packages/gateway/src/google-data/register-collection-admission.js';
 import { createGoogleDataAuthority } from '../../packages/gateway/src/google-data/authority.js';
 import { createGoogleDataRepository } from '../../packages/gateway/src/google-data/repository.js';
@@ -27,6 +28,11 @@ afterEach(async () => { await ledger?.close(); await repository?.close(); await 
 
 async function fixture() {
   let clock = new Date(); const now = () => clock; const future = () => new Date(clock.getTime() + 3600000).toISOString();
+  // The verifier's final DB statement joins consent with the canonical account.
+  await sql`CREATE TABLE users (id UUID PRIMARY KEY, clerk_id TEXT NOT NULL)`.execute(db.sql);
+  await sql`CREATE TABLE connected_services (id UUID PRIMARY KEY, user_id UUID REFERENCES users(id), service TEXT, status TEXT)`.execute(db.sql);
+  await sql`INSERT INTO users (id, clerk_id) VALUES (${userId}, ${ownerId})`.execute(db.sql);
+  await sql`INSERT INTO connected_services (id, user_id, service, status) VALUES (${accountId}, ${userId}, 'gmail', 'active')`.execute(db.sql);
   repository = createGoogleDataRepository(db.sql, { now }); ledger = createGoogleRequestLedger(db.sql, { now }); await ledger.migrate();
   const input = profileInput(); input.ownerId = ownerId; input.evidence.expiresAt = future();
   input.dataKinds.push('google-derived-context');

@@ -7,7 +7,7 @@ import { validateActionParams } from "./parameter-validation.js";
 import { BoundedPipedreamReadError } from "./pipedream-bounded-get.js";
 import { DriveContentError } from "./drive-content.js";
 import { executeCatalogBoundAction } from "./catalog-bound-action.js";
-import { assertGmailDraftVersion } from "./gmail-draft-version.js";
+import { withGmailDraftVersion } from "./gmail-draft-version.js";
 
 export class IntegrationActionNotImplementedError extends Error {
   readonly serviceId: string;
@@ -118,67 +118,26 @@ export async function executeIntegrationAction(opts: {
       ? { ...api.staticHeaders, ...(ifMatch ? { "If-Match": ifMatch } : {}) }
       : undefined;
 
-    switch (api.method) {
-      case "GET":
-        return {
-          data: await pipedream.proxyGet({
-            externalUserId,
-            accountId,
-            url,
-            params: api.mapParams ? api.mapParams(params ?? {}) : undefined,
-            ...(headers ? { headers } : {}),
-          }, ...control),
-        };
-      case "DELETE":
-        return {
-          data: await pipedream.proxyDelete({
-            externalUserId,
-            accountId,
-            url,
-            params: api.mapParams ? api.mapParams(params ?? {}) : undefined,
-            ...(headers ? { headers } : {}),
-          }, ...control),
-        };
-      case "POST":
-        return {
-          data: await pipedream.proxyPost({
-            externalUserId,
-            accountId,
-            url,
-            body: api.mapBody ? api.mapBody(params ?? {}) : (params ?? {}),
-            ...(headers ? { headers } : {}),
-          }, ...control),
-        };
-      case "PUT": {
-        const body = api.mapBody ? api.mapBody(params ?? {}) : (params ?? {});
-        if (serviceId === "gmail" && actionId === "update_draft") {
-          await assertGmailDraftVersion(pipedream, { externalUserId, accountId, url }, params, control);
+    const request = { externalUserId, accountId, url, ...(headers ? { headers } : {}) };
+    const mapParams = () => ({ ...request, params: api.mapParams?.(params ?? {}) });
+    const mapBody = () => ({ ...request, body: api.mapBody ? api.mapBody(params ?? {}) : (params ?? {}) });
+    const dispatch = () => {
+      switch (api.method) {
+        case "GET": return pipedream.proxyGet(mapParams(), ...control);
+        case "DELETE": return pipedream.proxyDelete(mapParams(), ...control);
+        case "POST": return pipedream.proxyPost(mapBody(), ...control);
+        case "PUT": return pipedream.proxyPut(mapBody(), ...control);
+        case "PATCH": return pipedream.proxyPatch(mapBody(), ...control);
+        default: {
+          const _exhaustive: never = api.method;
+          throw new Error(`Unsupported directApi method: ${String(_exhaustive)}`);
         }
-        return {
-          data: await pipedream.proxyPut({
-            externalUserId,
-            accountId,
-            url,
-            body,
-            ...(headers ? { headers } : {}),
-          }, ...control),
-        };
       }
-      case "PATCH":
-        return {
-          data: await pipedream.proxyPatch({
-            externalUserId,
-            accountId,
-            url,
-            body: api.mapBody ? api.mapBody(params ?? {}) : (params ?? {}),
-            ...(headers ? { headers } : {}),
-          }, ...control),
-        };
-      default: {
-        const _exhaustive: never = api.method;
-        throw new Error(`Unsupported directApi method: ${String(_exhaustive)}`);
-      }
+    };
+    if (serviceId === "gmail" && (actionId === "update_draft" || actionId === "send_draft" || actionId === "delete_draft")) {
+      return { data: await withGmailDraftVersion(pipedream, { externalUserId, accountId }, params ?? {}, control, dispatch) };
     }
+    return { data: await dispatch() };
   }
 
   throw new IntegrationActionNotImplementedError(serviceId, actionId);

@@ -2,6 +2,7 @@ import { z } from 'zod/v4';
 import { boundedOperation } from '../../bounded-operation.js';
 import { admitGmailSend, type BeforeGmailSend } from '../gmail-send-admission.js';
 import { encodeGmailRequestBody } from '../gmail-request-body.js';
+import { GMAIL_MAX_URL_LENGTH, gmailUrl } from '../gmail-url.js';
 
 export const NATIVE_GMAIL_ACCOUNT = /^gmail_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export function isNativeGmailAccount(id: string): boolean { return id.startsWith('gmail_'); }
@@ -49,18 +50,18 @@ export function gmailTarget(input: NativeGmailRequest, method: string): URL {
 }
 /** Shared fixed Gmail API boundary; each transport independently validates its account identity. */
 export function gmailApiTarget(input: Omit<NativeGmailRequest, 'accountId'>, method: string, nativeLabelCleanup = false): URL {
-  if (!identity.safeParse(input.externalUserId).success || input.url.length > 8192
+  if (!identity.safeParse(input.externalUserId).success || input.url.length > GMAIL_MAX_URL_LENGTH
     || /\/(?:\.|%2e)/i.test(input.url) || input.headers && Object.keys(input.headers).length) {
     throw new NativeGmailRequestError();
   }
-  const target = new URL(input.url);
-  if (target.origin !== 'https://gmail.googleapis.com' || target.username || target.password || target.hash
+  const target = gmailUrl(input.url, input.params, method);
+  if (target.href.length > GMAIL_MAX_URL_LENGTH
+    || target.origin !== 'https://gmail.googleapis.com' || target.username || target.password || target.hash
     || !allowedPath(method, target.pathname, nativeLabelCleanup)) {
     throw new NativeGmailRequestError();
   }
   if (method === 'PUT' && input.body === undefined) throw new NativeGmailRequestError();
   if (method === 'DELETE' && (input.body !== undefined || Object.keys(input.params ?? {}).length || target.search)) throw new NativeGmailRequestError();
-  for (const [key, value] of Object.entries(input.params ?? {})) target.searchParams.set(key, value);
   // Only the metadata projection for the edit-version check may read one draft.
   if (method === 'GET' && draftPath.test(target.pathname) &&
     (target.searchParams.size !== 1 || target.searchParams.get('fields') !== GMAIL_DRAFT_VERSION_FIELDS)) throw new NativeGmailRequestError();
@@ -71,8 +72,6 @@ export function gmailApiTarget(input: Omit<NativeGmailRequest, 'accountId'>, met
     if (key === 'format' && !['full', 'minimal', 'metadata'].includes(value)) throw new NativeGmailRequestError();
     if (key === 'includeSpamTrash' && (value !== 'true' || method !== 'GET' || target.pathname !== threadListPath)) throw new NativeGmailRequestError();
   }
-  // Gmail defaults list calls to 100; use one bounded page unless explicitly requested.
-  if (method === 'GET' && /\/(messages|threads|history)$/.test(target.pathname) && !target.searchParams.has('maxResults')) target.searchParams.set('maxResults', '100');
   return target;
 }
 function cancel(body: ReadableStream<Uint8Array> | ReadableStreamDefaultReader<Uint8Array> | null): void {

@@ -1,6 +1,5 @@
 import type { Hono } from "hono";
 import { createAppCapabilityRoutes } from "../app-capabilities/routes.js";
-import { createGmailAppGrantRoutes } from "../app-capabilities/gmail-grant-routes.js";
 import { createRuntimeAppAiRoutes, isAppAiAllowed } from "../app-ai/runtime.js";
 import { createPiSdkAppCompletion } from "../app-ai/pi-sdk-completion.js";
 import { createHermesAppCompletion } from "../app-ai/hermes-completion.js";
@@ -23,9 +22,7 @@ export function registerAppIntegrationCapabilities(app: Hono, options: {
   homePath: string;
   ownerIds: readonly string[];
   integrationTransport: BotIntegrationTransport | null;
-  machineToken?: string;
 }): void {
-  app.route("/", createGmailAppGrantRoutes(options));
   app.route("/api/bridge/capabilities", createAppCapabilityRoutes({
     homePath: options.homePath,
     ownerIds: options.ownerIds,

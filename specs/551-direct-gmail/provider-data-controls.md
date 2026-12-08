@@ -38,9 +38,9 @@ Execution note: tests first. Resolve integration seams from source and validate 
 Test scenarios: forged request/header; stale run/generation; native/Pipedream parity; revocation during queue/credential wait; changed route; no fallback; no unqualified onward egress; shutdown/timeout.
 Verification: composed end-to-end server test with transport interception; no real mailbox data or provider token.
 
-For the first-party Mail app, the reviewed binding uses the active native Gmail OAuth client ID's SHA-256 digest, the `oauth-client` credential generation, the `matrix-app-capabilities` harness at revision `1`, and the `none` model. A different OAuth client ID or harness revision requires a matching reviewed profile and owner consent. The collection lease asks the source runtime to re-read the app grant before Gmail dispatch and again before result release. Each check has a three-second deadline and returns only a status.
+For the first-party Mail app, the reviewed binding uses the active native Gmail OAuth client ID's SHA-256 digest, the `oauth-client` credential generation, the `matrix-app-capabilities` harness at revision `1`, and the `none` model. A different OAuth client ID or harness revision requires a matching reviewed profile and owner consent. The gateway checks the local app grant before signing and again before returning the result to the app. A revocation after signing can still allow that one call to reach Gmail. A revoked grant returns a generic denial for reads or a content-free receipt for completed writes. The platform checks the active account and durable consent before each provider request and before releasing the result to the gateway.
 
-Mail uses the draft's `message.id` from when editing started or from its last successful save as `expectedMessageId`. A stale save receives HTTP 412 with `code: "conflict"` before replacement. Gmail documents no atomic version condition for `drafts.update`, so a provider-side edit between the metadata read and the PUT can still be overwritten. [Gmail draft update reference](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.drafts/update)
+Mail passes the draft's `message.id` from when editing started or from its last successful save as `expectedMessageId` on update, send, and delete. Each gateway process serializes these operations for the same owner, account, and draft from the metadata check through completion of the mutation. A stale version receives HTTP 412 with `code: "conflict"` before any provider write. Gmail offers these actions without an atomic version condition, so an edit made directly in Gmail between the metadata read and the mutation can still race it. [Gmail draft API](https://developers.google.com/workspace/gmail/api/guides/drafts)
 
 ### P3 — Provenance, retention, resume and deletion
 
@@ -73,7 +73,6 @@ Verification: current-head review/CI; no open material control gap; source/targe
 | --- | --- | --- |
 | Owner processing disclosure/consent/delete APIs (P4) | Verified owner + exact account; server-selected current profile/disclosure revision; bounded schemas/body limits | No |
 | Internal Google collection assertion (P2) | Server-issued owner/run/generation/profile/account binding; existing runtime/platform authentication; exact expiry and replay semantics | No |
-| `POST /api/internal/gmail-app-grant` on the source gateway | Exact runtime machine bearer and short-lived HMAC over the owner, app, and action. The gateway checks its configured owner, first-party status, and current grant. Bounded request with a status-only response. | No |
 | Existing Gmail consent callback | Existing state/PKCE/browser proof; no recipient-policy approval inferred | Existing exact callback only |
 | Profile review/configuration | Operator-controlled composition/registry, never client self-approval | No user API |
 

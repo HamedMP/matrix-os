@@ -31,7 +31,6 @@ export function createGoogleCollectionAdmissionForPlatform(options: {
   /** The machine token authenticated for this request's handle (owned computers sign with their own); never request JSON/headers. */
   machineTokenForHandle(handle: string, context: Context): string | Promise<string>;
   gmailConfig?: { clientId: string };
-  checkAppGrant?: (c: Context, input: { ownerId: string; appId: string; action: string }, signal: AbortSignal) => Promise<boolean>;
   now?: () => Date;
 }): GoogleCollectionAdmission {
   const { db } = options; const services = db?.googleData;
@@ -39,7 +38,6 @@ export function createGoogleCollectionAdmissionForPlatform(options: {
     services.requestLedger?.consume, db.getUserById, db.getUserByClerkId, db.getConnectedService,
     options.machineTokenForHandle].every(value => typeof value === 'function')) deny();
   const appRoute = options.gmailConfig?.clientId ? nativeGmailAppCollectionRoute(options.gmailConfig.clientId) : undefined;
-  const checkAppGrant = options.checkAppGrant;
   return {
     async admit(c, rawConnection, path) {
       try {
@@ -72,11 +70,11 @@ export function createGoogleCollectionAdmissionForPlatform(options: {
             return { ownerId: expected.ownerId, machineToken };
           },
           ownsGmailAccount,
-          ...(appRoute && checkAppGrant ? { app: { repository: services.repository, route: appRoute,
-            checkGrant: (input, signal) => checkAppGrant(c, input, signal),
+          ...(appRoute ? { app: { repository: services.repository, route: appRoute,
             ownsNativeGmailAccount: (ownerId, googleAccountId) => ownsGmailAccount(ownerId, googleAccountId, true) } } : {}),
         });
-        return await receiver.admit({ context: c, ownerId: expected.ownerId, googleAccountId: connection.id, path, body });
+        return await receiver.admit({ context: c, ownerId: expected.ownerId, googleAccountId: connection.id,
+          activeGmailUserId: connection.user_id, path, body });
       } catch (error: unknown) {
         if (!(error instanceof GoogleCollectionRefusedError)) console.warn('[google-data] Collection admission unavailable', error instanceof Error ? 'Error' : 'UnknownError');
         throw new GoogleCollectionRefusedError();

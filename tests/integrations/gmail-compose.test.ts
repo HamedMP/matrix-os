@@ -42,8 +42,8 @@ describe("gmail compose and triage action maps", () => {
   });
 
   it.each([
-    ["send_draft", { draftId: "r-123_A" }, "proxyPost", { url: `${BASE}/drafts/send`, body: { id: "r-123_A" } }],
-    ["delete_draft", { draftId: "r-123_A" }, "proxyDelete", { url: `${BASE}/drafts/r-123_A`, params: undefined }],
+    ["send_draft", { draftId: "r-123_A", expectedMessageId: "m1" }, "proxyPost", { url: `${BASE}/drafts/send`, body: { id: "r-123_A" } }],
+    ["delete_draft", { draftId: "r-123_A", expectedMessageId: "m1" }, "proxyDelete", { url: `${BASE}/drafts/r-123_A`, params: undefined }],
     ["batch_modify", { messageIds: ["m1", "m2"], addLabelIds: ["TRASH"], removeLabelIds: ["INBOX", "UNREAD"] }, "proxyPost",
       { url: `${BASE}/messages/batchModify`, body: { ids: ["m1", "m2"], addLabelIds: ["TRASH"], removeLabelIds: ["INBOX", "UNREAD"] } }],
     ["batch_modify", { messageIds: ["m1"], removeLabelIds: ["UNREAD"] }, "proxyPost",
@@ -64,11 +64,13 @@ describe("gmail compose and triage action maps", () => {
   ] as [string, Record<string, unknown>, keyof ReturnType<typeof fakeClient>["client"], Record<string, unknown>][])(
     "maps %s %j to the exact provider request", async (actionId, params, method, expected) => {
       const { client, calls, pipedream } = fakeClient();
+      const versioned = Object.hasOwn(params, "expectedMessageId");
+      if (versioned) client.proxyGet.mockResolvedValueOnce({ id: params.draftId, message: { id: params.expectedMessageId } });
       const result = await run(actionId, params, pipedream);
       expect(result).toEqual({ data: { id: "reply" } });
       expect(client[method]).toHaveBeenCalledTimes(1);
       expect(client[method]).toHaveBeenCalledWith({ ...identity, ...expected });
-      expect(calls()).toBe(1);
+      expect(calls()).toBe(versioned ? 2 : 1);
       expect(validateActionParams(actions[actionId]!, params)).toEqual({ valid: true });
     });
 });
@@ -128,7 +130,7 @@ describe("gmail draft writes build MIME from validated parameters", () => {
 const injection = ["", "../x", "?q", "\n", "x\n", "a/b", "a%2Fb", "a#b", "a b", "x".repeat(129)];
 const idParams: [string, string, Record<string, unknown>][] = [
   ["update_draft", "draftId", { draftId: "d", expectedMessageId: "m", subject: "", bodyHtml: "", bodyText: "" }],
-  ["delete_draft", "draftId", { draftId: "d" }],
+  ["delete_draft", "draftId", { draftId: "d", expectedMessageId: "m" }],
   ["get_thread", "threadId", { threadId: "t" }],
   ["get_label", "labelId", { labelId: "l" }],
 ];
@@ -150,7 +152,7 @@ describe("gmail compose and triage parameter validation", () => {
 
   it("rejects unsafe ids in bodies and query strings too", () => {
     for (const value of injection) {
-      expect(writes.send_draft!.paramsSchema!.safeParse({ draftId: value }).success).toBe(false);
+      expect(writes.send_draft!.paramsSchema!.safeParse({ draftId: value, expectedMessageId: "m" }).success).toBe(false);
       expect(writes.create_reply_draft!.paramsSchema!.safeParse({ ...reply, threadId: value }).success).toBe(false);
       expect(writes.batch_modify!.paramsSchema!.safeParse({ messageIds: [value], addLabelIds: ["STARRED"] }).success).toBe(false);
       expect(writes.batch_modify!.paramsSchema!.safeParse({ messageIds: ["m"], addLabelIds: [value] }).success).toBe(false);

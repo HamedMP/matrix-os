@@ -1,12 +1,12 @@
 import { createNativeUnusedLabelDelete } from './unused-label.js';
 import type { BeforeGmailSend } from "../gmail-send-admission.js";
+import { GMAIL_API_BASE as BASE, gmailInboxThreadsUrl } from '../gmail-url.js';
 import type { PipedreamConnectClient } from '../pipedream.js';
 import { BoundedGmailReadSchema } from '../pipedream-bounded-get.js';
 import { BoundedGmailLabelsSchema } from '../pipedream-bounded-labels.js';
 import { createReadCoalescer, proxyReadKey } from '../read-coalescer.js';
 import { createNativeGmailRequest, draftPath, isNativeGmailAccount, NativeGmailRequestError, type GmailTokenSource, type NativeGmailRequest } from './request.js';
 import { assertMessageTextUnchanged, messageTextPreflightFields, messageTextShape, projectMessageText } from './message-text.js';
-const BASE = 'https://gmail.googleapis.com/gmail/v1/users/me';
 
 function nativeDraftDelete(url: string): boolean {
   try { return draftPath.test(new URL(url).pathname); }
@@ -68,13 +68,9 @@ export function createNativeGmailClient(options: { legacy: PipedreamConnectClien
         if (!legacy.boundedGmailGet) throw new Error('Integration read unavailable');
         return legacy.boundedGmailGet(input, signal, ...(beforeSend ? [beforeSend] : []));
       }
-      const target = new URL(`${BASE}/profile`); let limit = 32 * 1024;
-      if (input.kind === 'threads') {
-        target.pathname = '/gmail/v1/users/me/threads';
-        target.searchParams.set('labelIds', 'INBOX'); target.searchParams.set('maxResults', '30');
-        target.searchParams.set('fields', 'threads(id,snippet),nextPageToken');
-        if (input.pageToken) target.searchParams.set('pageToken', input.pageToken);
-      } else if (input.kind === 'thread-ids') {
+      const target = input.kind === 'threads' ? gmailInboxThreadsUrl(input.pageToken) : new URL(`${BASE}/profile`);
+      let limit = 32 * 1024;
+      if (input.kind === 'thread-ids') {
         target.pathname = `/gmail/v1/users/me/threads/${input.id}`; limit = 64 * 1024;
         target.searchParams.set('format', 'full'); target.searchParams.set('fields', 'id,historyId,messages(id,internalDate)');
       } else if (input.kind === 'message') {

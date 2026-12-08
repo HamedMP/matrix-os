@@ -2,9 +2,10 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { AppCapabilityRequestSchema, MAX_APP_CAPABILITY_BYTES } from "@matrix-os/contracts";
 import { BotIntegrationError, type BotIntegrationClient } from "../bots/integration-client.js";
-import { nativeGmailAppActionAllowed } from "./gmail-grant-routes.js";
 import { validateActionParams } from "../integrations/parameter-validation.js";
-import { appCapabilityActionAllowed, appCapabilityIntegrationsAvailable, appCapabilityServiceAllowed, readAppCapabilityAccess } from "./policy.js";
+import { getAction } from "../integrations/registry.js";
+import { appCapabilityActionAllowed, appCapabilityIntegrationsAvailable, appCapabilityServiceAllowed,
+  nativeGmailAppActionAllowed, readAppCapabilityAccess } from "./policy.js";
 
 interface Options {
   homePath: string;
@@ -74,9 +75,13 @@ export function createAppCapabilityRoutes(options: Options): Hono {
         const action = allowed.find(action => action.id === input.action);
         if (!action) return context.json(failures.unavailable, 503);
         const params = input.params ?? {};
+        // The serialized catalog carries field metadata. Apply the Gmail schema's
+        // cross-field and encoded URL checks here as well as on the platform.
+        const gmailAction = input.service === "gmail" ? getAction("gmail", input.action) : undefined;
         // Runtime catalog is authoritative; never ignore caller filters or guess aliases.
         if (Object.keys(params).some(key => !Object.hasOwn(action.params, key))
-          || !validateActionParams(action, params).valid) return context.json(failures.invalid, 400);
+          || !validateActionParams(action, params).valid
+          || gmailAction && !validateActionParams(gmailAction, params).valid) return context.json(failures.invalid, 400);
         const accounts = (await client.inventory(owner, signal)).filter(row => row.service === input.service
           && (input.label === undefined || row.label === input.label));
         if (accounts.length === 0) return context.json(failures.missing, 404);
@@ -95,6 +100,20 @@ export function createAppCapabilityRoutes(options: Options): Hono {
           connectionId: account.connectionId, params, read: action.risk === "read",
           ...(nativeGmail ? { processingClaim: { ownerId: owner, googleAccountId: account.connectionId, appId: app } } : {}),
         }, signal);
+        if (input.service === "gmail") {
+          // A grant revoked between signing and provider dispatch is invisible
+          // to the platform for this one call. Withhold its result on this gateway.
+          const accessAtRelease = await readAppCapabilityAccess(options.homePath, app).catch((error: unknown) => {
+            console.warn("[app-capabilities] Gmail grant unavailable at release", error instanceof Error ? error.name : "UnknownError");
+            return null;
+          });
+          const stillAllowed = nativeGmail ? nativeGmailAppActionAllowed(accessAtRelease, input.action)
+            : appCapabilityActionAllowed(accessAtRelease, input.service, input.action);
+          if (!stillAllowed) {
+            if (action.risk === "read") return context.json(failures.denied, 403);
+            return context.json({ service: input.service, action: input.action, data: { status: "completed", resultWithheld: true } });
+          }
+        }
         return context.json({ ...result, service: input.service, action: input.action });
       }
     } catch (error: unknown) {

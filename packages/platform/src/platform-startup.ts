@@ -3,7 +3,6 @@ import { loadNativeMobileTarget, type NativeMobileTarget } from '@matrix-os/cont
 import type { ManagedGoogleRouteResolveRequest, GoogleQualifiedFundedRoute } from '@matrix-os/contracts';
 import { loadGmailPipedreamAttemptConfig } from "./gmail-pipedream-attempt-config.js";
 import { createConfiguredPlatformGmail, initializeOwnedIntegrationDb, requiresPlatformGmailRuntime } from './native-gmail-startup.js';
-import { createGmailAppGrantCheck } from './gmail-app-grant.js';
 import { parseIsolatedChatEnvelope } from "@matrix-os/contracts";
 import { z } from 'zod/v4';
 import { createAccountDeletionMutationGuard } from './account-deletion/integration-admission.js';
@@ -778,8 +777,7 @@ async function startPlatformServerWithCleanup(
       ...(googleQualifiedRuntime ? { resolveManagedRoute: googleQualifiedRuntime.resolveManagedRoute } : {}),
       db: trustedPlatformDb,
       googleCollection: createPlatformGoogleCollectionAdmission({ integrationDb: trustedPlatformDb, platformSecret,
-        gmailConfig: gmail.collectionConfig, checkAppGrant: createGmailAppGrantCheck({ db, platformSecret,
-          fetchDispatcher: customerVpsProxyDispatcher, getSubstrates: () => substrateRegistry }),
+        gmailConfig: gmail.collectionConfig,
         createAdmission: createGoogleCollectionAdmissionForPlatform }),
       pipedream,
       nativeGmail: gmail.oauth,
