@@ -47,6 +47,16 @@ describe("WS-9 B2 view memory and CSV bounds", () => {
     expect(restored.get("computer:main", `f${FILES_VIEW_PREFERENCE_LIMIT + 19}`)).toBe("icons");
   });
 
+  it("keeps a folder's view while it is being used, evicting the least recently used", () => {
+    const preferences = createFilesViewPreferences();
+    preferences.set("computer:main", "favourite", "icons");
+    for (let index = 0; index < FILES_VIEW_PREFERENCE_LIMIT - 1; index += 1) preferences.set("computer:main", `f${index}`, "gallery");
+    expect(preferences.get("computer:main", "favourite")).toBe("icons");
+    preferences.set("computer:main", "one-more", "columns");
+    expect(preferences.get("computer:main", "favourite")).toBe("icons");
+    expect(preferences.get("computer:main", "f0")).toBe("list");
+  });
+
   it("caps a CSV preview at 5,000 rows and 64 columns", () => {
     const wide = Array.from({ length: 70 }, (_, index) => `c${index}`).join(",");
     const csv = [wide, ...Array.from({ length: 6_000 }, (_, index) => `${index},x`)].join("\n");
@@ -175,5 +185,20 @@ describe("WS-9 B2 Files views on a real gateway", () => {
     expect(await within(history).findByText("Restored. The previous content is kept as a version.")).toBeTruthy();
     expect(readFileSync(join(homePath, "a-notes.md"), "utf8")).toBe("# Alpha\n");
     await waitFor(() => expect(within(history).getAllByRole("listitem")).toHaveLength(3));
+    // The preview reads the restored bytes, not the content from before the restore.
+    const pane = screen.getByRole("complementary", { name: "Preview of a-notes.md" });
+    await waitFor(() => expect(within(pane).getByText("# Alpha")).toBeTruthy());
+    expect(within(pane).queryByText("# Alpha two")).toBeNull();
+  });
+
+  it("reads binary files byte for byte and big files from their beginning", async () => {
+    const bytes = Uint8Array.from([0x25, 0x50, 0x44, 0x46, 0xff, 0xfe, 0x00, 0x80, 0xc3]);
+    writeFileSync(join(homePath, "doc.pdf"), bytes);
+    writeFileSync(join(homePath, "big.txt"), "x".repeat(3 * 1024 * 1024));
+    writeFileSync(join(homePath, "empty.txt"), "");
+    const provider = computerFor(homePath).provider!;
+    expect(new Uint8Array(await (await provider.read("doc.pdf", 1024)).arrayBuffer())).toEqual(bytes);
+    expect((await provider.read("big.txt", 1024 * 1024)).size).toBe(1024 * 1024);
+    expect((await provider.read("empty.txt", 1024)).size).toBe(0);
   });
 });

@@ -40,7 +40,14 @@ export function createAppsCreatedWatcher(options: AppsCreatedWatcherOptions) {
       timers.delete(slug);
       if (closed) return;
       void options.placeNew(slug).then((result) => {
-        if (result === "not-found" && attemptsLeft > 0) schedule(slug, retryMs, attemptsLeft - 1);
+        // A manifest before its entry file (not-found) and a temporary failure (repository error,
+        // exhausted revision conflicts) both retry with a growing delay; the add event won't come again.
+        if ((result === "not-found" || result === "failed") && attemptsLeft > 0) {
+          schedule(slug, retryMs * 2 ** (retries - attemptsLeft), attemptsLeft - 1);
+        }
+      }, (error: unknown) => {
+        console.warn("[apps-created] Placement failed:", error instanceof Error ? error.name : "UnknownError");
+        if (attemptsLeft > 0) schedule(slug, retryMs * 2 ** (retries - attemptsLeft), attemptsLeft - 1);
       });
     }, delay);
     timer.unref?.();
