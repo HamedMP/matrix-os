@@ -8,7 +8,7 @@ import {
   RabbitTemplateListResponseSchema, RabbitRelationshipListResponseSchema, RabbitRoutineDayResponseSchema, type RabbitRoutineBlock, type RabbitRoutineSummary, RabbitRelationshipSchema, WarrenCardSchema,
   type RabbitRelationship, type RabbitRelationshipKind, WarrenListResponseSchema, WarrenResponseSchema,
   type Warren, type WarrenCard, type WarrenColumn, type WarrenMember, type WarrenSummary,
-  type RabbitNeedsYouItem, type RabbitRun, type RabbitSkill, type RabbitTemplateSummary,
+  type RabbitNeedsYouItem, type RabbitRun, type RabbitRunDetail, RabbitRunDetailSchema, type RabbitSkill, type RabbitTemplateSummary,
   type HatchCommitRequest, type HatchCommitResponse, type HatchDraft, type HatchDraftPayload, type HatchStep,
   type RabbitErrorCode, type RabbitLifeEvent, type RabbitListQuery, type RabbitListResponse, type RabbitMemoryItem, type RabbitPatchRequest,
   type RabbitProfile, type RabbitSummary,
@@ -66,6 +66,8 @@ export interface RabbitsClient {
   /** One-click approve (FR-15) through the existing bot interaction route; it admits the continuation once. */
   approve(item: { chatId: string; interactionId: string; baseRevision: number }): Promise<void>;
   activity(rabbitId: string, cursor?: string, signal?: AbortSignal): Promise<{ runs: RabbitRun[]; nextCursor: string | null }>;
+  /** FR-19 selected run: tool steps and any pending approval. */
+  runDetail(rabbitId: string, taskId: string, signal?: AbortSignal): Promise<RabbitRunDetail>;
   drafts: {
     create(input: { clientRequestId: string; source?: HatchDraft["source"]; payload?: HatchDraftPayload; templateId?: string }): Promise<HatchDraft>;
     update(draftId: string, input: { baseRevision: number; step?: HatchStep; payload?: HatchDraftPayload }): Promise<HatchDraft>;
@@ -263,6 +265,9 @@ export function createRabbitsClient(options: {
     },
     async activity(rabbitId, cursor, signal) {
       return parse(RabbitActivityResponseSchema, await request(`/api/rabbits/${id(rabbitId)}/activity${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`, signal));
+    },
+    async runDetail(rabbitId, taskId, signal) {
+      return parse(RabbitRunDetailSchema, await request(`/api/rabbits/${id(rabbitId)}/activity/${id(taskId)}`, signal));
     },
     async lifeEvents(rabbitId, signal) {
       return parse(LifeEventsSchema, await request(`/api/rabbits/${id(rabbitId)}/life-events`, signal)).events;

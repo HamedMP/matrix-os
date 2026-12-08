@@ -241,6 +241,15 @@
 .matrix-rabbit-activity table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .matrix-rabbit-activity th { padding: 6px 8px; text-align: left; font-weight: 500; color: var(--muted-foreground); border-bottom: 1px solid var(--border); }
 .matrix-rabbit-activity td { padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.matrix-rabbit-run-open { border: 0; padding: 0; background: none; color: inherit; font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.matrix-rabbit-run-open[aria-expanded="true"] { font-weight: 600; }
+.matrix-rabbit-run-open:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 2px; }
+.matrix-rabbit-run-detail { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
+.matrix-rabbit-run-detail header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.matrix-rabbit-run-detail h3 { margin: 0; font-size: 13px; font-weight: 600; }
+.matrix-rabbit-run-steps { margin: 8px 0 0; padding-left: 18px; font-size: 13px; display: grid; gap: 4px; }
+.matrix-rabbit-run-approval { margin-top: 10px; display: grid; gap: 6px; font-size: 13px; }
+.matrix-rabbit-run-approval p { margin: 0; color: var(--muted-foreground); }
 .matrix-rabbit-simple { display: flex; flex-direction: column; gap: 16px; max-width: 640px; }
 .matrix-rabbit-advanced { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 0; font-size: 13px; }
 .matrix-rabbit-advanced dt { font-size: 11px; color: var(--muted-foreground); }

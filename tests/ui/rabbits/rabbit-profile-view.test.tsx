@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RabbitPatchRequestSchema, RabbitProfileSchema, type RabbitPatchRequest, type RabbitProfile } from "../../../packages/contracts/src/rabbits/index.js";
 import { RabbitProfileView } from "../../../packages/ui/src/rabbits/RabbitProfileView.js";
@@ -297,6 +297,34 @@ describe("Simple mode and Activity (R.12, 3d.3)", () => {
     const row = await screen.findByRole("row", { name: /Schedule/ });
     expect(row.textContent).toContain("1 min");
     expect(row.textContent).toContain("Done");
+  });
+
+  it("opens a run from the keyboard to show its tool steps and approve its pending step (FR-19, Codex r5 P1-6)", async () => {
+    const view = client(async () => ({ ok: true, profile: profile(4) }));
+    const run = { taskId: "task_detail001", startedAt: at, tookMs: 1200, trigger: "chat" as const, status: "waiting_person" as const, pendingApproval: true };
+    const approve = vi.fn(async () => undefined);
+    const runDetail = vi.fn(async () => ({
+      run, truncated: false,
+      steps: [{ capability: "integration.describe" as const, effect: "read" as const, phase: "observed_complete" as const, at },
+        { capability: "github.developer" as const, effect: "write" as const, phase: "prepared" as const, at }],
+      approval: { interactionId: "in_detail00001", chatId: "chat_rundetail1", baseRevision: 2, preview: "Push fix/header" },
+    }));
+    Object.assign(view, { activity: vi.fn(async () => ({ runs: [run], nextCursor: null })), runDetail, approve });
+    render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    fireEvent.click(await screen.findByRole("tab", { name: "Activity" }));
+    const open = await screen.findByRole("button", { name: /Open run/ });
+    open.focus();
+    fireEvent.click(open);
+    const detail = await screen.findByRole("region", { name: "Run details" });
+    expect(runDetail).toHaveBeenCalledWith("bot_0123456789abcdef", "task_detail001", expect.anything());
+    expect(within(detail).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      expect.stringContaining("Read integration details"), expect.stringContaining("GitHub"),
+    ]);
+    expect(within(detail).getByText("Push fix/header")).toBeTruthy();
+    fireEvent.click(within(detail).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(approve).toHaveBeenCalledWith({ chatId: "chat_rundetail1", interactionId: "in_detail00001", baseRevision: 2 }));
+    fireEvent.click(within(detail).getByRole("button", { name: "Close run details" }));
+    expect(screen.queryByRole("region", { name: "Run details" })).toBeNull();
   });
 });
 
