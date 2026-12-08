@@ -4,6 +4,7 @@ import {
   FileVersionsResponseSchema,
   FilesListPageSchema,
   FilesSearchResultSchema,
+  FilesTextSearchResultSchema,
   FilesVersionRestoreResponseSchema,
   type MatrixComputer,
 } from "@matrix-os/contracts";
@@ -55,6 +56,19 @@ function nativeFilesProvider(api: ApiClient): FilesProvider {
     async read(path, maxBytes, signal) {
       try {
         return await api.getBlob(`/api/files/blob?${new URLSearchParams({ path })}`, { maxBytes, signal });
+      } catch (error: unknown) {
+        throw asFilesError(error);
+      }
+    },
+    async textSearch(query, signal) {
+      try {
+        const params = new URLSearchParams({
+          q: query.q, path: query.path,
+          ...(query.caseSensitive ? { caseSensitive: "true" } : {}),
+          ...(query.wholeWord ? { wholeWord: "true" } : {}),
+          ...(query.regex ? { regex: "true" } : {}),
+        });
+        return FilesTextSearchResultSchema.parse(await api.get<unknown>(`/api/files/text-search?${params}`, { signal }));
       } catch (error: unknown) {
         throw asFilesError(error);
       }
