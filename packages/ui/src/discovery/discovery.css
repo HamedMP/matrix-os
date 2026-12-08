@@ -185,8 +185,14 @@
   .mdisc-aside .mdisc-nav-item { white-space: nowrap; width: auto; }
   .mdisc-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mdisc-row, .mdisc-paths { grid-template-columns: 1fr; }
-  .mdisc-opp { grid-template-columns: 20px 1fr auto; }
-  .mdisc-opp .mdisc-chips, .mdisc-opp .mdisc-pill { display: none; }
+  /* Compact opportunity rows keep evidence, impact and effort on a second line. */
+  .mdisc-opp { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+  .mdisc-opp > :first-child { flex: 0 0 20px; }
+  .mdisc-opp > .mdisc-opp-title { flex: 1 1 0; min-width: 0; }
+  .mdisc-opp > .mdisc-hours, .mdisc-opp > .mdisc-button { order: 1; }
+  .mdisc-opp::after { content: ""; order: 2; flex-basis: 100%; height: 0; }
+  .mdisc-opp > .mdisc-chips, .mdisc-opp > .mdisc-pill { order: 3; }
+  .mdisc-opp > .mdisc-chips { margin-left: 30px; }
 }
 
 @container (max-width: 760px) {
@@ -194,8 +200,13 @@
   .mdisc-studio .mdisc-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mdisc-studio .mdisc-row, .mdisc-studio .mdisc-paths, .mdisc-studio .mdisc-wizard-grid,
   .mdisc-studio .mdisc-invite-grid, .mdisc-studio .mdisc-live-grid, .mdisc-studio .mdisc-review { grid-template-columns: minmax(0, 1fr); }
-  .mdisc-studio .mdisc-opp { grid-template-columns: 20px minmax(0, 1fr) auto; }
-  .mdisc-studio .mdisc-opp .mdisc-chips, .mdisc-studio .mdisc-opp .mdisc-pill { display: none; }
+  .mdisc-studio .mdisc-opp { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+  .mdisc-studio .mdisc-opp > :first-child { flex: 0 0 20px; }
+  .mdisc-studio .mdisc-opp > .mdisc-opp-title { flex: 1 1 0; min-width: 0; }
+  .mdisc-studio .mdisc-opp > .mdisc-hours, .mdisc-studio .mdisc-opp > .mdisc-button { order: 1; }
+  .mdisc-studio .mdisc-opp::after { content: ""; order: 2; flex-basis: 100%; height: 0; }
+  .mdisc-studio .mdisc-opp > .mdisc-chips, .mdisc-studio .mdisc-opp > .mdisc-pill { order: 3; }
+  .mdisc-studio .mdisc-opp > .mdisc-chips { margin-left: 30px; }
 }
 
 /* A2: interviews (78.2 create, 78.3 invite) */
