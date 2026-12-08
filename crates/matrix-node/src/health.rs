@@ -49,7 +49,8 @@ pub struct Facts<'a> {
     pub reach: &'a Reach,
     /// `Ok(elapsed)` if the platform answered, `Err(reason)` if not.
     pub platform: Result<Duration, String>,
-    pub power: &'a Power,
+    /// `None` when this machine's capacity could not be sampled.
+    pub power: Option<&'a Power>,
     pub now_unix_ms: u64,
 }
 
@@ -148,7 +149,14 @@ fn capacity(facts: &Facts<'_>) -> Probe {
 }
 
 fn power(facts: &Facts<'_>) -> Probe {
-    match (facts.power.on_ac, facts.power.battery_pct) {
+    let Some(power) = facts.power else {
+        return probe(
+            "power",
+            ProbeStatus::Warn,
+            "This machine's memory and power could not be read, so capacity is not being reported.",
+        );
+    };
+    match (power.on_ac, power.battery_pct) {
         (true, _) => probe("power", ProbeStatus::Pass, "Plugged in."),
         (false, pct) => probe(
             "power",
@@ -187,7 +195,7 @@ pub fn command(
     stdout: &mut dyn std::io::Write,
 ) -> crate::error::Result<()> {
     use crate::error::Error;
-    use crate::http::{Method, PlatformClient};
+    use crate::http::PlatformClient;
 
     let node = NodeRecord::load(&ctx.paths)?;
     let identity_ok = matches!(crate::identity::Identity::load(&ctx.paths), Ok(Some(_)));
@@ -196,14 +204,14 @@ pub fn command(
     let reach = crate::reach::collect(ctx.env);
     let base = node.as_ref().map_or(ctx.config.platform_url.as_str(), |node| node.platform_url.as_str());
     let client = PlatformClient::new(base);
-    // Any HTTP answer, whatever its status, proves the platform is reachable.
+    // Any HTTP answer, whatever its status or size, proves the platform is
+    // reachable: only the response headers are waited for.
     let started = Instant::now();
-    let platform = match client.send(Method::Get, "/", None, &[]) {
-        Ok(_) => Ok(started.elapsed()),
-        Err(err) if err.is_network() => Err(format!("no answer from {base}")),
-        Err(err) => return Err(err),
-    };
-    let power = crate::capacity::system_sampler(&ctx.paths.config_dir).sample()?.power;
+    let platform =
+        if client.answers("/") { Ok(started.elapsed()) } else { Err(format!("no answer from {base}")) };
+    // A machine whose capacity cannot be read still gets its other checks.
+    let power =
+        crate::capacity::system_sampler(&ctx.paths.config_dir).sample().map(|sample| sample.power).ok();
     let report = evaluate(&Facts {
         node: node.as_ref(),
         identity_ok,
@@ -211,7 +219,7 @@ pub fn command(
         state: state.as_ref(),
         reach: &reach,
         platform,
-        power: &power,
+        power: power.as_ref(),
         now_unix_ms: crate::daemon::unix_ms(std::time::SystemTime::now()),
     });
     let text = if json {
@@ -290,7 +298,7 @@ mod tests {
             state: Some(&state),
             reach: &reach,
             platform: Ok(Duration::from_millis(42)),
-            power: &AC,
+            power: Some(&AC),
             now_unix_ms: NOW,
         });
         assert!(report.ok);
@@ -319,7 +327,7 @@ mod tests {
             state: None,
             reach: &reach,
             platform: Err("the connection was refused".into()),
-            power: &AC,
+            power: Some(&AC),
             now_unix_ms: NOW,
         });
         assert!(!report.ok);
@@ -345,7 +353,7 @@ mod tests {
             state: Some(&state),
             reach: &reach,
             platform: Ok(Duration::from_millis(5)),
-            power: &AC,
+            power: Some(&AC),
             now_unix_ms: NOW,
         });
         assert!(report.ok, "a warning does not fail the report");
@@ -368,7 +376,7 @@ mod tests {
             state: Some(&state),
             reach: &reach,
             platform: Ok(Duration::from_millis(5)),
-            power: &AC,
+            power: Some(&AC),
             now_unix_ms: NOW,
         });
         assert!(report.probes[0].detail.contains("Tailscale is connected"));
@@ -385,7 +393,7 @@ mod tests {
                 state: Some(state),
                 reach: &reach,
                 platform: Ok(Duration::from_millis(5)),
-                power: &AC,
+                power: Some(&AC),
                 now_unix_ms: NOW,
             })
             .probes[3]
@@ -416,12 +424,31 @@ mod tests {
             state: Some(&revoked),
             reach: &reach,
             platform: Ok(Duration::from_millis(5)),
-            power: &AC,
+            power: Some(&AC),
             now_unix_ms: NOW,
         });
         assert!(!report.ok);
         assert!(report.probes[2].detail.contains("was removed from your Matrix"));
         assert_eq!(report.probes[3].status, ProbeStatus::Fail, "a stopped node streams nothing");
+    }
+
+    #[test]
+    fn a_machine_whose_capacity_cannot_be_read_still_gets_every_other_check() {
+        let (node, state, reach) = (node(), state(), ssh_reach());
+        let report = evaluate(&Facts {
+            node: Some(&node),
+            identity_ok: true,
+            running: true,
+            state: Some(&state),
+            reach: &reach,
+            platform: Ok(Duration::from_millis(5)),
+            power: None,
+            now_unix_ms: NOW,
+        });
+        assert_eq!(report.probes.len(), 5);
+        assert_eq!(report.probes[4].status, ProbeStatus::Warn);
+        assert!(report.probes[4].detail.contains("could not be read"), "{}", report.probes[4].detail);
+        assert!(report.probes[..4].iter().all(|probe| probe.status == ProbeStatus::Pass));
     }
 
     #[test]
@@ -435,7 +462,7 @@ mod tests {
             state: Some(&state),
             reach: &reach,
             platform: Ok(Duration::from_millis(5)),
-            power: &battery,
+            power: Some(&battery),
             now_unix_ms: NOW,
         });
         assert!(report.ok);
@@ -455,7 +482,7 @@ mod tests {
             state: Some(&state),
             reach: &reach,
             platform: Ok(Duration::from_millis(5)),
-            power: &AC,
+            power: Some(&AC),
             now_unix_ms: NOW,
         });
         assert_eq!(report.probes[1].status, ProbeStatus::Fail);
