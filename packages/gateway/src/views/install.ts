@@ -112,15 +112,15 @@ function installedSource(manifest: Record<string, unknown>): { git: string; comm
  */
 export function createViewInstaller(options: {
   homePath: string;
-  fetch?: (source: { git: string; ref?: string }, onStagingDirectory: (path: string) => void) => Promise<GitFetchResult>;
+  fetch?: (source: { git: string; ref?: string }, onStagingDirectory: (path: string) => void, signal?: AbortSignal) => Promise<GitFetchResult>;
   now?: () => number;
   maxPreviews?: number;
   /** Where clones go; swept after a crash. Default: <tmp>/matrix-view-staging. */
   stagingRoot?: string;
 }) {
   const stagingRoot = options.stagingRoot ?? join(tmpdir(), "matrix-view-staging");
-  const fetchSource = options.fetch ?? ((source, onStagingDirectory) => fetchGitViewSource(source, {
-    tempRoot: stagingRoot, onStagingDirectory,
+  const fetchSource = options.fetch ?? ((source, onStagingDirectory, signal) => fetchGitViewSource(source, {
+    tempRoot: stagingRoot, onStagingDirectory, signal,
   }));
   const now = options.now ?? Date.now;
   const maxPreviews = Math.min(options.maxPreviews ?? MAX_PREVIEWS, MAX_PREVIEWS);
@@ -219,18 +219,20 @@ export function createViewInstaller(options: {
   }, SWEEP_MS);
   timer.unref?.();
 
-  async function preview(source: { git: string; ref?: string }): Promise<ViewInstallPreview> {
+  async function preview(source: { git: string; ref?: string }, signal?: AbortSignal): Promise<ViewInstallPreview> {
+    if (signal?.aborted) throw new ViewInstallError("unavailable");
     await ready;
     await sweep();
-    if (closed) throw new ViewInstallError("unavailable");
+    if (closed || signal?.aborted) throw new ViewInstallError("unavailable");
     if (reservations.size >= maxPreviews) throw new ViewInstallError("busy");
     const reservation: StagingReservation = { path: null };
     reservations.add(reservation);
     let fetched: GitFetchResult | undefined;
     try {
-      fetched = await fetchSource(source, (path) => { reservation.path = resolve(path); });
+      fetched = await fetchSource(source, (path) => { reservation.path = resolve(path); }, signal);
       reservation.path ??= resolve(dirname(fetched.dir));
-      return await describePreview(source, fetched, reservation);
+      if (signal?.aborted) throw new ViewInstallError("unavailable");
+      return await describePreview(source, fetched, reservation, signal);
     } catch (error: unknown) {
       await release(reservation, fetched);
       throw installError(error);
@@ -238,7 +240,7 @@ export function createViewInstaller(options: {
   }
 
   async function describePreview(
-    source: { git: string; ref?: string }, fetched: GitFetchResult, reservation: StagingReservation,
+    source: { git: string; ref?: string }, fetched: GitFetchResult, reservation: StagingReservation, signal?: AbortSignal,
   ): Promise<ViewInstallPreview> {
     const checkout = await resolveGitCheckoutDirectory(fetched.dir, "");
     if (!checkout) throw new ViewInstallError("invalid");
@@ -253,7 +255,7 @@ export function createViewInstaller(options: {
     // The prebuilt output: build.output for vite apps, the repo root for static ones.
     const output = parsed.data.runtime === "static" ? "" : parsed.data.build?.output ?? "dist";
     if (output && (!/^[A-Za-z0-9_-][A-Za-z0-9_./-]{0,63}$/.test(output) || output.split("/").includes(".."))) throw new ViewInstallError("invalid");
-    const files = await listPrebuiltFiles(fetched.dir, output);
+    const files = await listPrebuiltFiles(fetched.dir, output, signal);
     if (!files) throw new ViewInstallError("not_prebuilt");
     for (const c of contributions) {
       const entry = c.data!.entry;
@@ -267,7 +269,7 @@ export function createViewInstaller(options: {
     const result: ViewInstallPreview = {
       previewId: id, expiresAt: new Date(expiresAt).toISOString(),
       app: parsed.data.slug, title: parsed.data.name.slice(0, 64), publisher: (parsed.data.author ?? parsed.data.slug).slice(0, 64),
-      version: parsed.data.version.slice(0, 32), sha: fetched.sha, digest: await digestPrebuiltFiles(fetched.dir, output, files),
+      version: parsed.data.version.slice(0, 32), sha: fetched.sha, digest: await digestPrebuiltFiles(fetched.dir, output, files, { signal }),
       views: contributions.map((c) => ({ id: installedViewId(parsed.data.slug, c.data!.id), title: c.data!.title })),
       permissions: declared.map((scope) => ({
         scope, title: APP_OS_SCOPES[scope].title, risky: APP_OS_SCOPES[scope].tier === "risky",
@@ -275,7 +277,7 @@ export function createViewInstaller(options: {
       })),
       ...(installed ? { update: { fromVersion: installed.version, fromCommit: installed.commit } } : {}),
     };
-    if (closed) throw new ViewInstallError("unavailable");
+    if (closed || signal?.aborted) throw new ViewInstallError("unavailable");
     previews.set(id, { reservation, public: result, fetched, output, manifest, declared, expiresAt, git: source.git });
     return result;
   }
@@ -310,7 +312,7 @@ export function createViewInstaller(options: {
     try {
       await mkdir(staging);
       const output = preview.output;
-      if (await digestPrebuiltFiles(preview.fetched.dir, output, files, staging) !== preview.public.digest) throw new ViewInstallError("refused");
+      if (await digestPrebuiltFiles(preview.fetched.dir, output, files, { staging }) !== preview.public.digest) throw new ViewInstallError("refused");
       const views = ((preview.manifest.contributes as { views: { entry: string }[] }).views).map((view) => ({
         ...view, entry: output && view.entry.startsWith(`${output}/`) ? view.entry.slice(output.length + 1) : view.entry,
       }));
