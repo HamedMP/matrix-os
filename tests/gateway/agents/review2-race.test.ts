@@ -215,6 +215,7 @@ describe("round 2: races", () => {
   let testAdmission: (() => Promise<void>) | null;
   let headGate: Promise<void> | null;
   let snapshot: "clean" | "saved" | "failed" | "uncaptured";
+  let beforeNumstat: (() => Promise<void>) | null;
   let testRuns: string[];
   let fencedProjects: Set<string>;
   let admissions: Array<{ project: string; kind: string }>;
@@ -245,7 +246,10 @@ describe("round 2: races", () => {
     };
     const git: RaceGit = {
       headCommit: async () => { if (headGate) await headGate; return BASE; },
-      numstat: async () => ({ files: 1, additions: 5, deletions: 0 }),
+      numstat: async () => {
+        await beforeNumstat?.();
+        return { files: 1, additions: 5, deletions: 0 };
+      },
       snapshot: async () => snapshot,
     };
     const hub = { subscribe: (subscriber: { send(frame: TerminalEventFrame): void }) => { send = subscriber.send; return { touch() {}, close() {}, markSeen: () => false }; } };
@@ -283,6 +287,7 @@ describe("round 2: races", () => {
     testAdmission = null;
     headGate = null;
     snapshot = "clean";
+    beforeNumstat = null;
     testRuns = [];
     fencedProjects = new Set();
     admissions = [];
@@ -418,6 +423,28 @@ describe("round 2: races", () => {
     } finally {
       starting.resolve();
     }
+  });
+
+  it("does not start tests from a sweep resumed after Cancel", async () => {
+    await boot();
+    const race = await createRace({ testCommand: "pnpm test" });
+    await vi.waitFor(async () => expect((await entryRows(race.id)).map((row) => row.state)).toEqual(["running", "running"]));
+    const [first, second] = await entryRows(race.id);
+    await services.nodes.track(OWNER, { ref: { workspaceId: first!.workspace_id!, tabId: first!.tab_id! }, state: "finished", exitCode: 17 });
+    await services.nodes.track(OWNER, { ref: { workspaceId: second!.workspace_id!, tabId: second!.tab_id! }, state: "finished", exitCode: 0 });
+    const paused = deferred();
+    const resume = deferred();
+    beforeNumstat = () => { paused.resolve(); return resume.promise; };
+    const sweep = services.races.advance();
+    try {
+      await paused.promise;
+      const current = (await services.races.list(OWNER)).find(({ id }) => id === race.id)!;
+      expect((await services.races.cancel(OWNER, race.id, current.revision)).state).toBe("cancelled");
+    } finally {
+      resume.resolve();
+      await sweep;
+    }
+    expect(testRuns).toEqual([]);
   });
 
   it("does not start a race test cancelled while queued for admission", async () => {
