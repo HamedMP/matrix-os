@@ -102,19 +102,25 @@ describe.skipIf(skip)("herdr dev runtime end to end", () => {
     const tab = await client.createTab(workspace.id, { name: "short", cwd: "" });
     const ref = { workspaceId: workspace.id, tabId: tab.id };
     let attached = false;
+    let viewerExit: number | null | undefined;
     const stream = client.attach({
       ref, viewerId: "test-viewer", mode: "hard", size: { cols: 100, rows: 30 },
-      onFrame: (frame) => { if (frame.type === "attached") attached = true; },
+      onFrame: (frame) => {
+        if (frame.type === "attached") attached = true;
+        if (frame.type === "exit") viewerExit = frame.exitCode;
+      },
       onClose: () => undefined,
       onError: () => undefined,
     });
     cleanups.push(async () => stream.close());
     await until(async () => attached, "attached");
     stream.send({ type: "input", terminalRef: ref, data: "exit 3\r" });
-    await until(async () => {
+    const exited = await until(async () => {
       const current = (await client.listWorkspaces()).find((w) => w.id === workspace.id)?.tabs.find((t) => t.id === tab.id);
-      return current?.status === "exited";
+      return current?.status === "exited" && current;
     }, "tab exited");
+    // The shell's own exit code is saved and shown to the viewer (Codex review of #4094, P1-3).
+    expect([exited.exitCode, viewerExit]).toEqual([3, 3]);
     // The core keeps a finished terminal and its output until it is removed.
     expect(((await core.hcJson(["ls", "--all"])) as { terminals: unknown[] }).terminals).toHaveLength(1);
 

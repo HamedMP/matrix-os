@@ -371,7 +371,10 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
           lease.release();
           if (this.streams.get(address)?.stream === stream) this.streams.delete(address);
           if (closedByUs) return;
-          void this.exitCode(address).then(input.onExit, (error: unknown) => {
+          // A finished program is reported once, with its exit code, by the workspace
+          // observer. `onExit` here means only that the connection to a terminal
+          // still running was lost, which the runtime treats as a disconnect.
+          void this.hasFinished(address).then((finished) => { if (!finished) input.onExit(null); }, (error: unknown) => {
             console.warn("[terminal-runtime] herdr-core exit lookup failed:", error instanceof Error ? error.name : "UnknownError");
             input.onExit(null);
           });
@@ -402,10 +405,9 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
     };
   }
 
-  /** The program's exit code once finished; null for a core that went away with it still running. */
-  private async exitCode(address: string): Promise<number | null> {
+  private async hasFinished(address: string): Promise<boolean> {
     const terminal = TerminalSchema.safeParse(await this.call("terminal.get", { terminal: address }));
-    return terminal.success ? terminal.data.exit_code ?? null : null;
+    return terminal.success && isFinished(terminal.data);
   }
 
   async writeToPane(sessionName: string, paneId: string, data: Uint8Array, internalName?: string): Promise<void> {
@@ -484,9 +486,9 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
       open: () => this.openSocket(this.options.socketPath),
       labels: { [HERDR_LABEL.owner]: MATRIX_OWNER_VALUE, [HERDR_LABEL.workspace]: sessionName },
       timeoutMs: this.timeoutMs,
-      onFinished: (address) => {
+      onFinished: (address, exitCode) => {
         const paneId = herdrPaneId(address);
-        if (paneId && watched.has(paneId)) input.onEvent({ type: "pane-closed", paneId });
+        if (paneId && watched.has(paneId)) input.onEvent({ type: "pane-closed", paneId, exitCode });
       },
     });
   }
@@ -509,7 +511,8 @@ export function followWorkspaceExits(options: {
   open(): HcSocket;
   labels: Record<string, string>;
   timeoutMs: number;
-  onFinished(address: string): void;
+  /** `exitCode` is the program's own; null when a signal ended it. */
+  onFinished(address: string, exitCode: number | null): void;
 }): Promise<ZellijObserver> {
   return new Promise<ZellijObserver>((resolve, reject) => {
     const socket = options.open();
@@ -534,11 +537,11 @@ export function followWorkspaceExits(options: {
       if (opening) reject(error);
     };
     const timer = setTimeout(() => fail(new TerminalRuntimeError("unavailable")), options.timeoutMs);
-    const finished = (address: string) => {
+    const finished = (address: string, exitCode: unknown) => {
       if (reported.has(address)) return;
       if (reported.size >= MAX_LIST) reported.clear();
       reported.add(address);
-      options.onFinished(address);
+      options.onFinished(address, typeof exitCode === "number" && Number.isInteger(exitCode) ? exitCode : null);
     };
     const onLine = (line: string) => {
       const message = JSON.parse(line) as { id?: number; result?: unknown; method?: string; params?: unknown };
@@ -554,14 +557,14 @@ export function followWorkspaceExits(options: {
         clearTimeout(timer);
         resolve(observer);
         for (const terminal of terminals({ terminals: snapshot.data.terminals })) {
-          if (isFinished(terminal)) finished(terminal.address);
+          if (isFinished(terminal)) finished(terminal.address, terminal.exit_code);
         }
         return;
       }
       if (message.method === "missed") { finish(); return; }
       if (message.method !== "event") return;
       const event = EventSchema.safeParse(message.params);
-      if (event.success && event.data.type === "finished") finished(event.data.terminal);
+      if (event.success && event.data.type === "finished") finished(event.data.terminal, event.data.data.exit_code);
     };
     socket.on("data", (chunk) => {
       if (closed) return;
