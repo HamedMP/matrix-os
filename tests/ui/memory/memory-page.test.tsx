@@ -91,3 +91,106 @@ it("names who uses a memory", () => {
     .toBe("Used by you in chats and by 2 rabbits: Quill and Scout.");
   expect(memoryUsedByLine([{ consumerKind: "rabbit", label: "Quill" }])).toBe("Used by 1 rabbit: Quill.");
 });
+
+const fact = (content: string, extra: Record<string, unknown> = {}) => ({ content, kind: "fact" as const, source, state: "active" as const, ...extra });
+const networkError = () => Object.assign(new Error("offline"), { name: "TypeError" });
+
+// Fault: owners with more than one page of memories can never see or forget the older ones.
+it("pages beyond the first 100 memories with Show more, and keeps replay off the page", async () => {
+  for (let i = 0; i < 103; i++) await memory.remember(h.owner(), fact(`Fact number ${i}`));
+  render(<MemoryPage client={client()} />);
+  await screen.findByText("Fact number 102");
+  expect(screen.getAllByTestId("memory-row")).toHaveLength(100);
+  expect(screen.getByTestId("memory-page").classList.contains("ph-no-capture")).toBe(true);
+  fireEvent.click(screen.getByText("Show more"));
+  await waitFor(() => expect(screen.getAllByTestId("memory-row")).toHaveLength(103));
+  expect(screen.queryByText("Show more")).toBeNull();
+});
+
+// Fault: a failed save shows unsaved text as saved, and the same text can never be retried.
+it("shows the saved row after a failed edit and lets the owner retry the same text", async () => {
+  await memory.remember(h.owner(), fact("Works from Stockholm"));
+  const real = client();
+  let failNext = true;
+  const flaky = { ...real, update: async (...args: Parameters<typeof real.update>) => { if (failNext) { failNext = false; throw networkError(); } return real.update(...args); } };
+  render(<MemoryPage client={flaky} />);
+  await screen.findByText("Works from Stockholm");
+  fireEvent.click(screen.getByLabelText("Edit"));
+  fireEvent.change(screen.getByLabelText("Edit memory"), { target: { value: "Works from Oslo" } });
+  fireEvent.click(screen.getByText("Save"));
+  await screen.findByText("Couldn't save that change. Try again.");
+  expect((screen.getByLabelText("Edit memory") as HTMLTextAreaElement).value).toBe("Works from Oslo");
+  fireEvent.click(screen.getByText("Save"));
+  await screen.findByText("Works from Oslo");
+  expect((await memory.list(h.owner(), {})).items[0]?.content).toBe("Works from Oslo");
+});
+
+// Fault: editing to an existing memory's text offers Keep mine, which can never succeed.
+it("says a duplicate is already remembered instead of offering conflict choices", async () => {
+  await memory.remember(h.owner(), fact("Likes tea"));
+  await memory.remember(h.owner(), fact("Likes coffee"));
+  render(<MemoryPage client={client()} />);
+  await screen.findByText("Likes coffee");
+  fireEvent.click(screen.getAllByLabelText("Edit")[0]!);
+  fireEvent.change(screen.getByLabelText("Edit memory"), { target: { value: "Likes tea" } });
+  fireEvent.click(screen.getByText("Save"));
+  await screen.findByText("Matrix already remembers this.");
+  expect(screen.queryByText("Changed elsewhere")).toBeNull();
+});
+
+// Fault: Keep mine stays stuck after the memory changes again; tab counts go stale after a pin.
+it("refreshes the conflict when it changes again, and updates tab counts after a pin", async () => {
+  const { item } = await memory.remember(h.owner(), fact("Works from Stockholm"));
+  render(<MemoryPage client={client()} />);
+  await screen.findByText("Works from Stockholm");
+  const second = await memory.update(h.owner(), item.id, { baseRevision: item.revision, content: "Works from Oslo" });
+  fireEvent.click(screen.getByLabelText("Edit"));
+  fireEvent.change(screen.getByLabelText("Edit memory"), { target: { value: "Works from Gothenburg" } });
+  fireEvent.click(screen.getByText("Save"));
+  const alert = await screen.findByText("Changed elsewhere");
+  await memory.update(h.owner(), item.id, { baseRevision: second.revision, content: "Works from Bergen" });
+  fireEvent.click(within(alert.parentElement!).getByText("Keep mine"));
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  fireEvent.click(within(screen.getByText("Changed elsewhere").parentElement!).getByText("Keep mine"));
+  await waitFor(() => expect(screen.queryByText("Changed elsewhere")).toBeNull());
+  expect((await memory.list(h.owner(), {})).items[0]?.content).toBe("Works from Gothenburg");
+  fireEvent.click(screen.getByLabelText("Pin"));
+  await waitFor(() => expect(screen.getByRole("tab", { name: /Pinned/ }).textContent).toContain("1"));
+});
+
+// Fault: a Forget whose response was lost cannot be retried; a failed Undo loses its button.
+it("retries a lost Forget with the same request id and keeps Undo after a failed restore", async () => {
+  await memory.remember(h.owner(), fact("Has a cat"));
+  const real = client();
+  const ids: string[] = [];
+  let loseForget = true;
+  let failRestore = true;
+  const flaky = {
+    ...real,
+    forget: async (...args: Parameters<typeof real.forget>) => {
+      ids.push(args[1].clientRequestId);
+      const result = await real.forget(...args);
+      if (loseForget) { loseForget = false; throw networkError(); }
+      return result;
+    },
+    restore: async (...args: Parameters<typeof real.restore>) => { if (failRestore) { failRestore = false; throw networkError(); } return real.restore(...args); },
+  };
+  render(<MemoryPage client={flaky} />);
+  await screen.findByText("Has a cat");
+  const forgetOnce = async () => {
+    fireEvent.click(screen.getByLabelText("Forget"));
+    await screen.findByRole("dialog");
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Forget" }));
+  };
+  await forgetOnce();
+  await screen.findByText("Couldn't forget that memory. Try again.").catch(() => screen.findByRole("alert"));
+  await forgetOnce();
+  await screen.findByText("Undo");
+  expect(ids).toHaveLength(2);
+  expect(ids[1]).toBe(ids[0]);
+  fireEvent.click(screen.getByText("Undo"));
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(screen.getByText("Undo")).toBeTruthy();
+  fireEvent.click(screen.getByText("Undo"));
+  expect(await screen.findByText("Has a cat")).toBeTruthy();
+});

@@ -7,6 +7,18 @@ import { MEMORY_COPY } from "./memory-copy.js";
 export type MemoryViewTab = Exclude<MemoryTab, "rabbits">;
 export interface MemoryConflict { id: string; mine: string; theirs: MemoryItem }
 export interface PendingForget { item: MemoryItem; revision: number; expiresAt: number }
+/** A save that failed: the saved row is shown again and the owner's text reopens for an explicit retry. */
+export interface FailedEdit { id: string; content: string; attempt: number }
+const MAX_PENDING_FORGET_IDS = 200;
+/** The server's short error code (`conflict`, `duplicate`, ...) from either transport shape. */
+function memoryErrorCode(error: unknown): string | undefined {
+  if (typeof error !== "object" || error === null) return undefined;
+  const direct = (error as { code?: unknown; detail?: unknown }).code ?? (error as { detail?: unknown }).detail;
+  if (typeof direct === "string") return direct;
+  const nested = (error as { body?: { error?: { code?: unknown } } }).body?.error?.code;
+  return typeof nested === "string" ? nested : undefined;
+}
+const isRevisionConflict = (cause: unknown) => ws5HttpStatus(cause) === 409 && (memoryErrorCode(cause) ?? "conflict") === "conflict";
 
 /** Skeletons only after this delay, so a fast load never flashes one (quality bar §8). */
 export const MEMORY_SKELETON_DELAY_MS = 150;
@@ -28,8 +40,12 @@ export function useMemoryView(client: MemoryClient) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<MemoryConflict | null>(null);
   const [pendingForget, setPendingForget] = useState<PendingForget | null>(null);
+  const [failedEdit, setFailedEdit] = useState<FailedEdit | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [reload, setReload] = useState(0);
   const generation = useRef(0);
+  /** A Forget keeps its request id until its outcome is known, so a retry after a lost response is recognized. */
+  const forgetIds = useRef(new Map<string, string>());
 
   useEffect(() => {
     const current = ++generation.current;
@@ -60,6 +76,36 @@ export function useMemoryView(client: MemoryClient) {
     setPage((current) => current ? { ...current, items: current.items.map((row) => row.id === item.id ? item : row) } : current);
   }, []);
 
+  /** Re-reads the current tab after a write so counts and filtered rows match the saved state, without a skeleton. */
+  const refreshQuietly = useCallback(() => {
+    const current = generation.current;
+    client.list({ tab, ...(query.trim() ? { q: query.trim() } : {}), limit: 100 })
+      .then((next) => { if (generation.current === current) setPage(next); })
+      .catch((cause: unknown) => { console.warn("[memory] Refresh failed:", cause instanceof Error ? cause.name : "UnknownError"); });
+  }, [client, tab, query]);
+
+  const loadMore = useCallback(async () => {
+    const cursor = page?.nextCursor;
+    if (!cursor || loadingMore) return;
+    const current = generation.current;
+    setLoadingMore(true);
+    try {
+      const next = await client.list({ tab, ...(query.trim() ? { q: query.trim() } : {}), limit: 100, cursor });
+      if (generation.current !== current) return;
+      setPage((value) => {
+        if (!value) return next;
+        const seen = new Set(value.items.map((row) => row.id));
+        const { nextCursor: _previous, ...rest } = value;
+        return { ...rest, items: [...value.items, ...next.items.filter((row) => !seen.has(row.id))], ...(next.nextCursor ? { nextCursor: next.nextCursor } : {}) };
+      });
+    } catch (cause: unknown) {
+      console.warn("[memory] Load more failed:", cause instanceof Error ? cause.name : "UnknownError");
+      setActionError(MEMORY_COPY.loadFailed);
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [client, tab, query, page?.nextCursor, loadingMore]);
+
   const fetchTheirs = useCallback(async (id: string): Promise<MemoryItem | null> => {
     const fresh = await client.list({ tab: "all", limit: 100 });
     return fresh.items.find((row) => row.id === id) ?? null;
@@ -67,20 +113,23 @@ export function useMemoryView(client: MemoryClient) {
 
   const edit = useCallback(async (item: MemoryItem, content: string) => {
     setActionError(null);
+    setFailedEdit(null);
     replaceItem({ ...item, content });
     try {
       replaceItem(await client.update(item.id, { baseRevision: item.revision, content }));
       setConflict(null);
     } catch (cause: unknown) {
-      if (ws5HttpStatus(cause) === 409) {
+      if (isRevisionConflict(cause)) {
         const theirs = await fetchTheirs(item.id).catch((reason: unknown) => {
           console.warn("[memory] Conflict reload failed:", reason instanceof Error ? reason.name : "UnknownError");
           return null;
         });
         if (theirs) { setConflict({ id: item.id, mine: content, theirs }); return; }
       }
-      replaceItem({ ...item, content });
-      setActionError(MEMORY_COPY.saveFailed);
+      // Show the saved row again and reopen the owner's text, so the same text can be saved again.
+      replaceItem(item);
+      setFailedEdit((previous) => ({ id: item.id, content, attempt: (previous?.attempt ?? 0) + 1 }));
+      setActionError(memoryErrorCode(cause) === "duplicate" ? MEMORY_COPY.duplicate : MEMORY_COPY.saveFailed);
     }
   }, [client, fetchTheirs, replaceItem]);
 
@@ -92,43 +141,60 @@ export function useMemoryView(client: MemoryClient) {
       setConflict(null);
     } catch (cause: unknown) {
       console.warn("[memory] Keep mine failed:", cause instanceof Error ? cause.name : "UnknownError");
-      setActionError(MEMORY_COPY.saveFailed);
+      if (isRevisionConflict(cause)) {
+        // Changed again meanwhile: offer the newest version, still keeping the owner's text.
+        const theirs = await fetchTheirs(conflict.id).catch((reason: unknown) => {
+          console.warn("[memory] Conflict reload failed:", reason instanceof Error ? reason.name : "UnknownError");
+          return null;
+        });
+        if (theirs) { setConflict({ ...conflict, theirs }); return; }
+      }
+      setActionError(memoryErrorCode(cause) === "duplicate" ? MEMORY_COPY.duplicate : MEMORY_COPY.saveFailed);
     }
-  }, [client, conflict, replaceItem]);
+  }, [client, conflict, fetchTheirs, replaceItem]);
 
   const togglePin = useCallback(async (item: MemoryItem) => {
     setActionError(null);
     replaceItem({ ...item, pinned: !item.pinned });
     try {
       replaceItem(await client.update(item.id, { baseRevision: item.revision, pinned: !item.pinned }));
+      refreshQuietly();
     } catch (cause: unknown) {
       replaceItem(item);
       setActionError(ws5HttpStatus(cause) === 409 && !item.pinned ? MEMORY_COPY.pinLimit : MEMORY_COPY.saveFailed);
       if (ws5HttpStatus(cause) === 409) setReload((value) => value + 1);
     }
-  }, [client, replaceItem]);
+  }, [client, replaceItem, refreshQuietly]);
 
   const forget = useCallback(async (item: MemoryItem, suppress: boolean) => {
     setActionError(null);
+    const ids = forgetIds.current;
+    const clientRequestId = ids.get(item.id) ?? newRequestId();
+    ids.set(item.id, clientRequestId);
+    if (ids.size > MAX_PENDING_FORGET_IDS) ids.delete(ids.keys().next().value!);
     try {
-      const result = await client.forget(item.id, { baseRevision: item.revision, suppress, clientRequestId: newRequestId() });
-      setPage((current) => current ? { ...current, items: current.items.filter((row) => row.id !== item.id),
-        counts: { ...current.counts, all: Math.max(0, current.counts.all - 1) } } : current);
+      const result = await client.forget(item.id, { baseRevision: item.revision, suppress, clientRequestId });
+      ids.delete(item.id);
+      setPage((current) => current ? { ...current, items: current.items.filter((row) => row.id !== item.id) } : current);
       setPendingForget({ item, revision: result.revision, expiresAt: Date.now() + MEMORY_UNDO_MS });
+      refreshQuietly();
     } catch (cause: unknown) {
       console.warn("[memory] Forget failed:", cause instanceof Error ? cause.name : "UnknownError");
+      const status = ws5HttpStatus(cause);
+      if (status !== undefined && status < 500) { ids.delete(item.id); refreshQuietly(); }
       setActionError(MEMORY_COPY.forgetFailed);
     }
-  }, [client]);
+  }, [client, refreshQuietly]);
 
   const undoForget = useCallback(async () => {
     const pending = pendingForget;
     if (!pending) return;
-    setPendingForget(null);
     try {
       await client.restore(pending.item.id, pending.revision);
+      setPendingForget((current) => current === pending ? null : current);
       setReload((value) => value + 1);
     } catch (cause: unknown) {
+      // Keep Undo while its window is open, so a brief failure can be retried.
       console.warn("[memory] Undo forget failed:", cause instanceof Error ? cause.name : "UnknownError");
       setActionError(MEMORY_COPY.saveFailed);
     }
@@ -147,7 +213,7 @@ export function useMemoryView(client: MemoryClient) {
   }, [client]);
 
   return {
-    tab, setTab, query, setQuery, page, loading, showSkeleton, error, actionError, conflict, pendingForget,
-    retry: () => setReload((value) => value + 1), edit, resolveConflict, togglePin, forget, undoForget, setPaused,
+    tab, setTab, query, setQuery, page, loading, showSkeleton, error, actionError, conflict, pendingForget, failedEdit,
+    loadingMore, loadMore, retry: () => setReload((value) => value + 1), edit, resolveConflict, togglePin, forget, undoForget, setPaused,
   };
 }

@@ -145,3 +145,45 @@ it("validates ids and bodies, limits bodies, never echoes issues, and answers 50
   const missing = createMemoryRoutes({ repository: null, getPrincipal: () => ({ source: "jwt", userId: "user_ws5_owner" }), env: { MATRIX_FLAGS: "all" } });
   expect((await missing.request("/api/memory")).status).toBe(503);
 });
+
+// Fault: a page boundary inside one millisecond skips the rows written in the same millisecond.
+it("pages through rows written within the same millisecond without skipping any", async () => {
+  for (let i = 0; i < 4; i++) await memory.remember(h.owner(), fact(`Same moment ${i}`));
+  await sql`UPDATE memory_items SET updated_at = '2026-12-01T00:00:00.000100Z'::timestamptz + (substr(content, 13)::int * interval '1 microsecond')`.execute(h.fixture.db);
+  const seen: string[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await list(`?limit=1${cursor ? `&cursor=${cursor}` : ""}`);
+    seen.push(...page.items.map((i) => i.content));
+    cursor = page.nextCursor;
+  } while (cursor && seen.length < 10);
+  expect(seen).toEqual(["Same moment 3", "Same moment 2", "Same moment 1", "Same moment 0"]);
+});
+
+// Fault: Undo of Forget or Keep on a suggestion pushes past the pinned or active caps.
+it("keeps the pinned and active caps on restore and confirm", async () => {
+  const { item } = await memory.remember(h.owner(), fact("Pinned then forgotten", { pinned: true }));
+  const forgotten = await memory.forget(h.owner(), item.id, { baseRevision: item.revision, suppress: false, clientRequestId: "req_mem_cap_forget" });
+  for (let i = 0; i < MEMORY_MAX_PINNED; i++) await memory.remember(h.owner(), fact(`Pin ${i}`, { pinned: true }));
+  const restored = await memory.restore(h.owner(), item.id, forgotten.revision);
+  expect(restored.pinned).toBe(false);
+  expect((await list()).counts.pinned).toBe(MEMORY_MAX_PINNED);
+  const template = (await memory.list(h.owner(), { tab: "all", limit: 1 })).items[0]!;
+  await sql`INSERT INTO memory_items (id, owner_type, owner_id, kind, content, content_hash, scope, source, state, updated_at)
+    SELECT 'umem_bulk' || lpad(n::text, 6, '0'), owner_type, owner_id, kind, 'Bulk ' || n, 'h' || n, scope, source, 'active', now() - interval '1 day'
+    FROM memory_items, generate_series(1, ${5_000 - 52}) n WHERE id = ${template.id}`.execute(h.fixture.db);
+  const suggestion = await memory.remember(h.owner(), fact("Keep me", { state: "suggested" }));
+  await memory.remember(h.owner(), fact("Fill the last slot"));
+  await memory.confirm(h.owner(), suggestion.item.id, suggestion.item.revision);
+  const active = await sql<{ count: string }>`SELECT count(*)::text AS count FROM memory_items WHERE state = 'active'`.execute(h.fixture.db);
+  expect(Number(active.rows[0]!.count)).toBeLessThanOrEqual(5_000);
+});
+
+// Fault: newer memories from other projects crowd every eligible memory out of a chat's context.
+it("filters consumer scope before the limit", async () => {
+  const port = createMemoryPort(memory);
+  await port.remember(h.owner(), fact("Matrix uses pnpm", { scope: "project", scopeRef: "matrix-os" }));
+  for (let i = 0; i < 110; i++) await memory.remember(h.owner(), fact(`Other project fact ${i}`, { scope: "project", scopeRef: "other" }));
+  const recalled = (await port.recallForConsumer(h.owner(), { kind: "chat", shared: false, projectId: "matrix-os" })).map((i) => i.content);
+  expect(recalled).toEqual(["Matrix uses pnpm"]);
+});

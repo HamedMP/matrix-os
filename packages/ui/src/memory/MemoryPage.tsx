@@ -21,7 +21,8 @@ export function MemoryPage({ client }: { client: MemoryClient }) {
   const items = view.page?.items ?? [];
   const searching = view.query.trim().length > 0;
   return (
-    <section className="flex h-full min-h-0 flex-col" aria-labelledby="memory-title" data-testid="memory-page">
+    // ph-no-capture: remembered text, sources, the forget dialog and Undo never enter session replay.
+    <section className="ph-no-capture flex h-full min-h-0 flex-col" aria-labelledby="memory-title" data-testid="memory-page">
       <header className="flex flex-wrap items-center gap-3 px-4 pt-4">
         <h1 id="memory-title" className="text-lg font-semibold" style={{ color: "var(--text-primary)" }}>
           What Matrix remembers about you{total === undefined ? "" : ` · ${total}`}
@@ -66,8 +67,9 @@ export function MemoryPage({ client }: { client: MemoryClient }) {
         ) : (
           <ul aria-label="Memories">
             {items.map((item) => (
-              <MemoryRow key={item.id} item={item}
+              <MemoryRow key={view.failedEdit?.id === item.id ? `${item.id}:retry${view.failedEdit.attempt}` : item.id} item={item}
                 {...(view.conflict?.id === item.id ? { conflictMine: view.conflict.mine } : {})}
+                {...(view.failedEdit?.id === item.id ? { retryDraft: view.failedEdit.content } : {})}
                 onEdit={(row, content) => void view.edit(row, content)}
                 onTogglePin={(row) => void view.togglePin(row)}
                 onForget={setForgetting}
@@ -75,6 +77,11 @@ export function MemoryPage({ client }: { client: MemoryClient }) {
             ))}
           </ul>
         )}
+        {view.page?.nextCursor && !view.error ? (
+          <div className="flex justify-center p-3">
+            <Button variant="secondary" disabled={view.loadingMore} onClick={() => void view.loadMore()}>{MEMORY_COPY.showMore}</Button>
+          </div>
+        ) : null}
       </div>
       {view.pendingForget ? (
         <div role="status" className="m-3 flex items-center gap-3 rounded-lg border px-3 py-2 text-sm" style={{ borderColor: "var(--border-default)" }}>
