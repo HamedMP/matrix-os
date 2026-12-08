@@ -1,6 +1,7 @@
 import { z } from "zod/v4";
 import { BotToolCapabilitySchema } from "#bots/broker";
 import { BotBlockedReasonSchema, BotTaskStatusSchema } from "#bots/tasks";
+import { RabbitApprovalReviewSchema } from "#rabbits/needs";
 
 /** 3d.3 run history row: started, took, trigger, result. IDs and allowlisted state only. */
 export const RabbitRunSchema = z.object({
@@ -39,12 +40,12 @@ export const RabbitRunDetailSchema = z.object({
   /** Oldest first; capped at RABBIT_RUN_STEPS_MAX, with `truncated` set when the run has more. */
   steps: z.array(RabbitRunStepSchema).max(RABBIT_RUN_STEPS_MAX),
   truncated: z.boolean(),
-  /** The run's pending approval, with what the one-click approve needs (FR-15). */
+  /** The run's unexpired pending approval. `review` is the whole action, or null when it must be reviewed in its chat. */
   approval: z.object({
     interactionId: z.string().min(1).max(80),
     chatId: z.string().min(1).max(80),
     baseRevision: z.number().int().min(0),
-    preview: z.string().max(200),
+    review: RabbitApprovalReviewSchema.nullable(),
   }).strict().nullable(),
 }).strict();
 export type RabbitRunDetail = z.infer<typeof RabbitRunDetailSchema>;
