@@ -24,9 +24,13 @@ export function toCampaign(row: Row): Campaign {
   };
 }
 
+function readCampaignRow(db: PlatformDB, campaignId: string) {
+  return db.executor.selectFrom('ai_funded_promotion_campaigns').selectAll()
+    .where('campaign_id', '=', campaignId);
+}
+
 export async function getCampaign(db: PlatformDB, campaignId: string): Promise<Campaign | null> {
-  const row = await db.executor.selectFrom('ai_funded_promotion_campaigns').selectAll()
-    .where('campaign_id', '=', campaignId).executeTakeFirst();
+  const row = await readCampaignRow(db, campaignId).executeTakeFirst();
   return row ? toCampaign(row) : null;
 }
 
@@ -70,12 +74,18 @@ export async function patchCampaign(db: PlatformDB, input: { campaignId: string;
   try {
     return await db.transaction(async (trx) => {
       await lockCampaignFundingPolicy(trx);
-      let current = await getCampaign(trx, input.campaignId);
-      if (!current) return { kind: 'not_found' };
-      if (current.revision !== patch.baseRevision) return { kind: 'conflict', current };
+      const rowBeforeEdit = await readCampaignRow(trx, input.campaignId)
+        .select(sql<boolean | null>`COALESCE(${patch.validUntil ?? null}::timestamptz, 'infinity') > credit_expires_at`
+          .as('exceeds_award_expiry')).executeTakeFirst();
+      if (!rowBeforeEdit) return { kind: 'not_found' };
+      let revision = rowBeforeEdit.revision;
+      if (revision !== patch.baseRevision) return { kind: 'conflict', current: toCampaign(rowBeforeEdit) };
+      if (patch.validUntil !== undefined && rowBeforeEdit.exceeds_award_expiry) {
+        return { kind: 'invalid' };
+      }
       if (patch.state === 'active') {
         await backfillCampaignFromLedger(trx, input.campaignId);
-        current = (await getCampaign(trx, input.campaignId))!;
+        revision = (await getCampaign(trx, input.campaignId))!.revision;
       }
       const row = await trx.executor.updateTable('ai_funded_promotion_campaigns').set({
         ...(patch.state === undefined ? {} : { state: patch.state }),
@@ -83,7 +93,7 @@ export async function patchCampaign(db: PlatformDB, input: { campaignId: string;
         ...(patch.maxClaims === undefined ? {} : { max_claims: patch.maxClaims }),
         ...(patch.validUntil === undefined ? {} : { valid_until: patch.validUntil }),
         revision: sql<number>`revision + 1`, updated_by: input.updatedBy, updated_at: input.at.toISOString(),
-      }).where('campaign_id', '=', input.campaignId).where('revision', '=', current.revision)
+      }).where('campaign_id', '=', input.campaignId).where('revision', '=', revision)
         .returningAll().executeTakeFirstOrThrow();
       return { kind: 'ok', campaign: toCampaign(row) };
     });

@@ -109,31 +109,37 @@ describe('claim routes', () => {
     expect(await readInApp()).toEqual(paused);
   });
 
-  it.each([true, false])('stops setup once the redeemed computer is ready (explicit claim %s)', async (explicit) => {
-    const invited = await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });
-    if (invited.kind !== 'invited') throw new Error('invite failed');
-    const token = (await rotateClaimToken(db, invited.holds[0]!.holdId))!;
+  it.each(['ordinary', 'explicit', 'optional'])('reconciles the historical %s handoff only for its invite generation', async (mode) => {
+    const explicit = mode !== 'ordinary';
+    const { token, holdId } = await inviteOwner();
     const claim = () => call('/api/growth/waitlist/claim', { method: 'POST', body: JSON.stringify({ token }) });
     if (explicit) {
       expect((await claim()).status).toBe(200);
       expect((await claim()).status).toBe(200);
     }
-    await redeemFreeTierInvite(db, 'user_a');
+    if (mode !== 'optional') await redeemFreeTierInvite(db, 'user_a');
     await insertFreeMetalRuntime(db, { machineId: 'ws16-used', clerkUserId: 'user_a', handle: 'alice', at: T0, status: 'provisioning' });
-    const config = loadGrowthConfig({ PLATFORM_SECRET: SECRET });
-    if (!config.ok) throw new Error('config');
-    const waitlist = createWaitlistRoutes({ ...deps, config: config.config });
-    const mine = async () => (await (await waitlist.request('/api/growth/waitlist/me', {
-      headers: { 'x-test-user': 'user_a' },
-    })).json()).entries;
     if (explicit) {
       expect(await (await claim()).json()).toMatchObject({ state: 'claimed', next: 'provision_free' });
       expect(await mine()).toMatchObject([{ status: 'claimed', hold: { state: 'claimed' } }]);
     }
     await db.executor.updateTable('user_machines').set({ status: 'running' }).where('machine_id', '=', 'ws16-used').execute();
+    const grant = db.executor.updateTable('free_tier_invites').where('clerk_user_id', '=', 'user_a');
+    await grant.set({ growth_invite_id: null }).execute();
+    await releaseExpiredHolds(db, { at: T0 });
+    expect(await mine()).toMatchObject([{ status: explicit ? 'claimed' : 'invited' }]);
+    await grant.set({ growth_invite_id: holdId }).execute();
+    if (mode === 'optional') {
+      const machine = db.executor.updateTable('user_machines').where('machine_id', '=', 'ws16-used');
+      await machine.set({ provisioned_at: new Date(+T0 - 1000).toISOString() }).execute();
+      expect(await mine()).toMatchObject([{ hold: { state: 'claimed' } }]);
+      await machine.set({ provisioned_at: T0.toISOString() }).execute();
+    }
+    expect(await releaseExpiredHolds(db, { at: T0 })).toEqual([]);
     expect(await (await call(`/api/growth/waitlist/claim/${token}`)).json()).toMatchObject({ state: 'used' });
     expect(await (await claim()).json()).toMatchObject({ code: 'hold_used' });
-    if (explicit) expect(await mine()).toEqual([]);
+    expect(await mine()).toEqual([]);
+    expect(await db.executor.selectFrom('growth_waitlist_entries').select('status').execute()).toEqual([{ status: 'claimed' }]);
   });
 
   it('refuses a leaked claim link for another owner with 403', async () => {

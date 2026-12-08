@@ -6,6 +6,8 @@ import { FREE_MANAGED_MODEL_ID } from '../../../packages/platform/src/free-tier/
 import { FundedAiSafeErrorSchema } from '@matrix-os/contracts';
 import { seedFigmaFreeAiPolicy } from '../../../packages/platform/src/growth/campaign-seed.js';
 import { getCampaign } from '../../../packages/platform/src/growth/campaign-repository.js';
+import { createCampaignOperatorRoutes } from '../../../packages/platform/src/growth/campaign-operator-routes.js';
+import { claimCampaign } from '../../../packages/platform/src/growth/campaign-claim.js';
 import { getFreeAiPolicy, readOwnerPromotionalSpendToday } from '../../../packages/platform/src/growth/free-ai-policy.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from '../platform-db-test-helper.js';
 import { setFreeAiPolicyGate } from '../../../packages/platform/src/growth/free-ai-policy.js';
@@ -40,6 +42,55 @@ describe('free daily cap and starter credit', () => {
     const grants = await db.executor.selectFrom('ai_funded_credit_ledger').select('entry_id')
       .where('owner_id', '=', 'user_free').where('kind', '=', 'promotional_grant').execute();
     expect(grants.map((row) => row.entry_id)).toEqual([expect.stringMatching(/^free-daily:/)]);
+  });
+
+  const campaignId = 'migrated-starter';
+  const expiresAt = new Date(+DAY + 60_000).toISOString();
+  const extended = new Date(+DAY + 120_000).toISOString();
+  const migrate = () => seedFigmaFreeAiPolicy(db, DAY, { enabled: true, campaignId, amountMicrousd: USD, expiresAt });
+
+  it.each([null, extended, expiresAt.replace('.000Z', '.000001Z')])('rejects a migrated deadline beyond fixed award expiry (%s)', async (deadline) => {
+    await migrate();
+    const secret = 'operator-test-migrated-expiry';
+    const operator = createCampaignOperatorRoutes({ db, operatorSecret: secret, now: () => clock.now,
+      gates: { umbrellaOn: true, enabled: async () => true } });
+    const patch = (validUntil: string | null, baseRevision: number) => operator.request(`/campaigns/${campaignId}`, {
+      method: 'PATCH', headers: { authorization: `Bearer ${secret}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ validUntil, baseRevision }),
+    });
+    const revision = (await getCampaign(db, campaignId))!.revision;
+    const rejected = await patch(deadline, revision);
+    expect(rejected.status).toBe(400);
+    expect(await getCampaign(db, campaignId)).toMatchObject({ validUntil: expiresAt, revision });
+    expect((await patch(new Date(+DAY + 30_000).toISOString(), revision)).status).toBe(200);
+    expect((await patch(expiresAt, revision + 1)).status).toBe(200);
+    expect((await patch(deadline, revision)).status).toBe(409);
+  });
+
+  it.each([null, extended])('keeps purchased funding usable past a migrated award expiry (%s)', async (deadline) => {
+    await migrate();
+    const h = fundedHarness(db, clock);
+    const previous = await addRuntime(db, 'user_previous', 'free', DAY);
+    await h.repo.getRuntimeFundingSummary(previous);
+    const history = () => db.executor.selectFrom('ai_funded_credit_ledger').selectAll()
+      .where('source_reference', '=', campaignId).execute();
+    const receipts = await history();
+    expect(receipts).toHaveLength(1);
+    // Stored rows from the older operator PATCH must still serve funded requests.
+    await db.executor.updateTable('ai_funded_promotion_campaigns').set({ valid_until: deadline })
+      .where('campaign_id', '=', campaignId).execute();
+    clock.now = new Date(deadline === null ? expiresAt : +new Date(expiresAt) + 1);
+    const identity = await addRuntime(db, 'user_purchased', 'free', clock.now);
+    await h.repo.grantCredit({ entryId: 'addon:before-use', identity, kind: 'addon_grant',
+      amountMicrousd: 3 * USD, sourceReference: 'checkout-test' });
+    const credential = await h.credential(identity);
+    await expect.soft(h.repo.getRuntimeFundingSummary(identity)).resolves.toBeDefined();
+    await expect.soft(h.spend(credential, USD)).resolves.toBeUndefined();
+    const grant = h.repo.grantCreditInTransaction;
+    expect(await claimCampaign(db, { campaignId, identity: previous, at: clock.now, grant }))
+      .toEqual({ kind: 'already_claimed', ledgerEntryId: receipts[0]!.entry_id });
+    expect(await history()).toEqual(receipts);
+    expect(await getCampaign(db, campaignId)).toMatchObject({ claimedCount: 1, claimedMicrousd: USD });
   });
 
   it('grants the $5 starter once instead of the daily allowance', async () => {
