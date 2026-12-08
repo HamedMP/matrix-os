@@ -5,7 +5,7 @@ export const BRAIN_GRAPH_MAX_NODES = 2_000;
 export const BRAIN_GRAPH_MAX_EDGES = 8_000;
 
 /** Node types, coloured by Studio tokens. Mail and chats join when their producers land. */
-export const BrainGraphNodeTypeSchema = z.enum(["note", "person", "daily"]);
+export const BrainGraphNodeTypeSchema = z.enum(["note", "person", "project", "daily"]);
 export type BrainGraphNodeType = z.infer<typeof BrainGraphNodeTypeSchema>;
 
 export const BrainGraphQuerySchema = z.object({
@@ -13,7 +13,7 @@ export const BrainGraphQuerySchema = z.object({
   depth: z.coerce.number().int().min(1).max(3).default(2),
   types: z.string().max(100).optional()
     .transform((value) => (value ? value.split(",").filter(Boolean) : undefined))
-    .pipe(z.array(BrainGraphNodeTypeSchema).max(3).optional()),
+    .pipe(z.array(BrainGraphNodeTypeSchema).max(4).optional()),
   orphans: z.enum(["true", "false"]).default("true").transform((value) => value === "true"),
 });
 

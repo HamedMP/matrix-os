@@ -13,6 +13,7 @@ const MAX_LINK_ROWS = 200_000;
 
 export function graphNodeType(path: string): BrainGraphNodeType {
   if (path.startsWith("People/")) return "person";
+  if (path.startsWith("Projects/")) return "project";
   if (path.startsWith("Daily/")) return "daily";
   return "note";
 }
@@ -63,7 +64,7 @@ export class BrainGraphService {
       }
     }
 
-    const typeCounts: Record<BrainGraphNodeType, number> = { note: 0, person: 0, daily: 0 };
+    const typeCounts: Record<BrainGraphNodeType, number> = { note: 0, person: 0, project: 0, daily: 0 };
     const nodesById = new Map<string, BrainGraphNode>();
     for (const item of items) {
       const type = graphNodeType(item.path!);
