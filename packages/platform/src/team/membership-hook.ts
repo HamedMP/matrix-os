@@ -5,23 +5,41 @@
  * `prepare` runs before the transaction and reads the person's verified addresses from Clerk, only
  * when the organization has an email invite they could match. `apply` then, atomically with the
  * membership:
- * - uses up the live email invite sent to one of those addresses and applies its teams, or
- * - when the only match is an invite that Matrix revoked but Clerk never confirmed as revoked, and
- *   Clerk has now made a membership from it, queues the removal of exactly that membership. A
- *   membership the person holds through a Matrix join of their own is left alone.
+ * - quarantines a membership that may come from a revoked or superseded invite,
+ * - otherwise uses up the live email invite and applies its teams.
  */
 import { sql, type Kysely } from "kysely";
 import type { MembershipProjectionHook } from "../organizations/commands.js";
-import { CLERK_CLEANUP_MAX_ATTEMPTS, enqueueClerkCleanup, type ClerkCleanups } from "./clerk-cleanups.js";
+import type { MembershipSnapshot } from "../organizations/roles.js";
+import { CLERK_CLEANUP_MAX_ATTEMPTS, type ClerkCleanups } from "./clerk-cleanups.js";
 import type { TeamOrgDatabase } from "./database.js";
 import { recordEmailInviteJoin, type JoinUpstream } from "./join.js";
+import { lockMembershipProjection, membershipIsQuarantined, queueMembershipReview } from "./membership-reviews.js";
+import { TEAM_MAX_MEMBERS } from "@matrix-os/contracts";
+
+type Projected = { organizationId: string; actorId: string; membershipId: string };
+const MAX_RECONCILE_EMAIL_LOOKUPS = 4;
+
+function suspectEmailInvites(trx: Kysely<TeamOrgDatabase>, organizationId: string) {
+  return trx.selectFrom("organization_invites as i").select("i.invite_id")
+    .where("i.organization_id", "=", organizationId).where("i.kind", "<>", "link")
+    .where((eb) => eb.or([
+      eb.and([eb("i.state", "=", "revoked"), eb("i.clerk_invitation_id", "is", null), eb("i.expires_at", ">", new Date())]),
+      eb.exists(eb.selectFrom("organization_clerk_cleanups as c").select("c.cleanup_id")
+        .whereRef("c.organization_id", "=", "i.organization_id").where("c.kind", "=", "revoke_invitation")
+        .where((cb) => cb.or([cb("c.invite_id", "=", cb.ref("i.invite_id")), cb("c.target_id", "=", cb.ref("i.clerk_invitation_id"))]))
+        .where(sql<boolean>`(i.state IN ('revoked', 'expired') OR c.target_id IS DISTINCT FROM i.clerk_invitation_id)`)),
+    ]));
+}
 
 export function createTeamMembershipHook(deps: {
   db: Kysely<TeamOrgDatabase>;
   upstream?: Pick<JoinUpstream, "listVerifiedEmails">;
   cleanups?: Pick<ClerkCleanups, "run">;
   now?: () => Date;
-}): MembershipProjectionHook {
+}): MembershipProjectionHook & {
+  prepareReconcile(organizationId: string, members: readonly MembershipSnapshot[]): Promise<(executor: MembershipProjectionHookTransaction, member: Projected) => Promise<void>>;
+} {
   const now = deps.now ?? (() => new Date());
   return {
     async prepare({ organizationId, actorId }) {
@@ -32,20 +50,35 @@ export function createTeamMembershipHook(deps: {
       return candidate ? deps.upstream.listVerifiedEmails(actorId) : null;
     },
     async apply(transaction, input) {
-      const emails = Array.isArray(input.prepared) ? input.prepared.filter((email): email is string => typeof email === "string") : [];
-      if (emails.length === 0) return;
+      const emails = Array.isArray(input.prepared) ? input.prepared.filter((email): email is string => typeof email === "string") : undefined;
       const trx = transaction as unknown as Kysely<TeamOrgDatabase>;
       const at = now();
-      if (await recordEmailInviteJoin(trx, { organizationId: input.organizationId, actorId: input.actorId, membershipId: input.membershipId, emails, now: at })) return;
-      if (!input.created) return;
-      const revoked = await trx.selectFrom("organization_invites as i").select("i.invite_id")
-        .where("i.organization_id", "=", input.organizationId).where("i.kind", "<>", "link").where("i.state", "=", "revoked")
-        .where("i.email_lower", "in", emails)
-        .where((eb) => eb.exists(eb.selectFrom("organization_clerk_cleanups as c").select("c.cleanup_id")
-          .whereRef("c.organization_id", "=", "i.organization_id").whereRef("c.target_id", "=", "i.clerk_invitation_id")
-          .where("c.kind", "=", "revoke_invitation")))
-        .limit(1).executeTakeFirst();
-      if (revoked) await queueUnlessOwnJoin(trx, { ...input, now: at });
+      if (await reviewProjectedMember(trx, input, at, input.created ? emails : [])) return;
+      if (emails?.length) await recordEmailInviteJoin(trx, { ...input, emails, now: at });
+    },
+    async prepareReconcile(organizationId, members) {
+      // Only new Clerk identities can belong to a delayed invitation. Verify a bounded batch;
+      // candidates without verified addresses stay quarantined until reviewed.
+      const checked = new Map<string, { membershipId: string; emails: string[] }>();
+      const upstream = deps.upstream;
+      if (upstream && await suspectEmailInvites(deps.db, organizationId).limit(1).executeTakeFirst()) {
+        const existing = await deps.db.selectFrom("organization_memberships").select(["actor_id", "membership_id"])
+          .where("organization_id", "=", organizationId).where("state", "=", "active").limit(TEAM_MAX_MEMBERS).execute();
+        const known = new Map(existing.map((row) => [row.actor_id, row.membership_id]));
+        const candidates = members.filter((member) => known.get(member.actorId) !== member.membershipId).slice(0, MAX_RECONCILE_EMAIL_LOOKUPS);
+        await Promise.all(candidates.map(async (member) => {
+          try {
+            checked.set(member.actorId, { membershipId: member.membershipId, emails: await upstream.listVerifiedEmails(member.actorId) });
+          } catch (error: unknown) {
+            console.warn("[team] membership review address lookup failed", error instanceof Error ? error.name : "UnknownError");
+          }
+        }));
+      }
+      return async (executor, member) => {
+        const evidence = checked.get(member.actorId);
+        await reviewProjectedMember(executor as unknown as Kysely<TeamOrgDatabase>, member, now(),
+          evidence?.membershipId === member.membershipId ? evidence.emails : undefined);
+      };
     },
     async committed(organizationId) {
       await deps.cleanups?.run({ organizationId });
@@ -53,14 +86,30 @@ export function createTeamMembershipHook(deps: {
   };
 }
 
-/** Queues the removal of one membership (by its Clerk id), unless a Matrix join of the person's own stands on it. */
-async function queueUnlessOwnJoin(trx: Kysely<TeamOrgDatabase>, input: { organizationId: string; actorId: string; membershipId: string; now: Date }) {
-  const own = await trx.selectFrom("organization_invite_redemptions as r")
+type MembershipProjectionHookTransaction = Parameters<MembershipProjectionHook["apply"]>[0];
+
+function memberJoins(trx: Kysely<TeamOrgDatabase>, input: Projected) {
+  return trx.selectFrom("organization_invite_redemptions as r")
     .innerJoin("organization_invites as i", "i.invite_id", "r.invite_id").select("r.invite_id")
-    .where("i.organization_id", "=", input.organizationId).where("r.actor_id", "=", input.actorId)
-    .where((eb) => eb.or([eb("r.state", "=", "awaiting_upstream"), eb.and([eb("r.state", "=", "joined"), eb("r.membership_id", "=", input.membershipId)])]))
-    .limit(1).executeTakeFirst();
-  if (!own) await enqueueClerkCleanup(trx, { organizationId: input.organizationId, kind: "remove_membership", targetId: input.actorId, membershipId: input.membershipId, now: input.now });
+    .where("i.organization_id", "=", input.organizationId).where("r.actor_id", "=", input.actorId);
+}
+
+async function reviewProjectedMember(trx: Kysely<TeamOrgDatabase>, input: Projected, now: Date, emails: string[] | undefined): Promise<boolean> {
+  if (await membershipIsQuarantined(trx, input)) {
+    await queueMembershipReview(trx, { organizationId: input.organizationId, actorId: input.actorId, now, needsReview: true });
+    return true;
+  }
+  const joins = memberJoins(trx, input);
+  if (await joins.where("r.state", "=", "joined").where("r.membership_id", "=", input.membershipId).limit(1).executeTakeFirst()) return false;
+  const revoked = await joins.where("i.state", "=", "revoked").where("r.state", "=", "awaiting_upstream")
+    .where("r.member_at_first_claim", "=", false).limit(1).executeTakeFirst();
+  let matches = suspectEmailInvites(trx, input.organizationId);
+  if (emails) matches = matches.where("i.email_lower", "in", emails.length ? emails : [""]);
+  const inviteId = revoked?.invite_id ?? (await matches.limit(1).executeTakeFirst())?.invite_id;
+  if (!inviteId) return false;
+  // An email or outstanding claim can identify a case for review. It cannot prove who created it.
+  await queueMembershipReview(trx, { organizationId: input.organizationId, actorId: input.actorId, inviteId, now, needsReview: true });
+  return true;
 }
 
 /**
@@ -68,7 +117,7 @@ async function queueUnlessOwnJoin(trx: Kysely<TeamOrgDatabase>, input: { organiz
  * Clerk never confirmed. Per revoke: refresh the projection, take the few active members who could
  * hold the invite's address (it is their shown address, or their membership appeared after the
  * revoke), confirm the address and read the membership at Clerk (outside any transaction), and
- * queue its removal as the webhook path does. The revoke is resolved once a holder was handled, or
+ * quarantine it as the webhook path does. The revoke is resolved once a holder was handled, or
  * once a verified member list has no holder. Otherwise it is tried again, up to the attempt limit.
  */
 export async function sweepUnresolvedRevokes(deps: {
@@ -82,10 +131,12 @@ export async function sweepUnresolvedRevokes(deps: {
   if (!upstream) return 0;
   const now = (deps.now ?? (() => new Date()))();
   const rows = await deps.db.selectFrom("organization_clerk_cleanups as c")
-    .innerJoin("organization_invites as i", (join) => join.onRef("i.organization_id", "=", "c.organization_id").onRef("i.clerk_invitation_id", "=", "c.target_id"))
+    .innerJoin("organization_invites as i", (join) => join.onRef("i.organization_id", "=", "c.organization_id")
+      .on((eb) => eb.or([eb("i.invite_id", "=", eb.ref("c.invite_id")), eb("i.clerk_invitation_id", "=", eb.ref("c.target_id"))])))
     .select(["c.cleanup_id", "c.organization_id", "i.email_lower", "i.revoked_at"])
     .where("c.kind", "=", "revoke_invitation").where("c.state", "=", "failed").where("c.attempts", "<", CLERK_CLEANUP_MAX_ATTEMPTS)
-    .where("i.state", "=", "revoked").orderBy("c.updated_at").limit(limit).execute();
+    .where(sql<boolean>`(i.state IN ('revoked', 'expired') OR c.target_id IS DISTINCT FROM i.clerk_invitation_id)`)
+    .orderBy("c.updated_at").limit(limit).execute();
   let resolved = 0;
   for (const row of rows) {
     const email = row.email_lower;
@@ -103,7 +154,10 @@ export async function sweepUnresolvedRevokes(deps: {
       for (const { actor_id: actorId } of candidates) {
         if (!(await upstream.listVerifiedEmails(actorId)).includes(email)) continue;
         const membership = await upstream.getMembership(row.organization_id, actorId);
-        if (membership) await deps.db.transaction().execute((trx) => queueUnlessOwnJoin(trx, { organizationId: row.organization_id, actorId, membershipId: membership.membershipId, now }));
+        if (membership) await deps.db.transaction().execute(async (trx) => {
+          await lockMembershipProjection(trx, row.organization_id);
+          await reviewProjectedMember(trx, { organizationId: row.organization_id, actorId, membershipId: membership.membershipId }, now, [email]);
+        });
         handled = true;
       }
       if (!handled && !verified) continue;

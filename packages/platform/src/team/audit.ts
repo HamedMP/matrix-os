@@ -13,10 +13,13 @@ export type OrgAuditAction =
   | "team.invite.created" | "team.invite_link.created" | "team.invite.revoked" | "team.invite.restored" | "team.invite.resent"
   | "fleet.payer.requested" | "fleet.payer.approved" | "fleet.payer.denied" | "fleet.payer.changed"
   | "fleet.handover.completed"
-  | "team.join.approved" | "team.join.denied";
+  | "team.join.approved" | "team.join.denied" | "team.join.expired"
+  | "team.membership_review.kept" | "team.membership_review.removed";
 
 export async function recordOrgAudit(db: Kysely<TeamOrgDatabase>, entry: {
   organizationId: string;
+  /** `system`: nobody asked for it (a sweeper deadline); `actorId` then names the platform job. */
+  actorKind?: "person" | "system";
   actorId: string;
   action: OrgAuditAction;
   subjectRef: string;
@@ -25,7 +28,7 @@ export async function recordOrgAudit(db: Kysely<TeamOrgDatabase>, entry: {
   const detail = JSON.stringify(entry.detail ?? {});
   await db.insertInto("organization_audit").values({
     organization_id: entry.organizationId,
-    actor_kind: "person",
+    actor_kind: entry.actorKind ?? "person",
     actor_id: entry.actorId,
     action: entry.action,
     subject_ref: entry.subjectRef,
