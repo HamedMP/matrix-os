@@ -11,7 +11,11 @@ export const MAX_MCP_TOOL_OUTPUT_BYTES = 256 * 1024;
 const ComputerArg = z.string().min(1).max(32).regex(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/)
   .describe("Runtime slot of the Matrix computer, for example primary (default)");
 
-export interface RegistryTool { name: string; operation: AppOsOperationName; title: string; target: "gateway" | "platform" }
+export interface RegistryTool { name: string; operation: AppOsOperationName; title: string; target: "gateway" | "platform"; kind: "call" | "subscribe" }
+
+/** Bounds of a stream read tool (spec 2773 M2). */
+export const MAX_STREAM_READ_EVENTS = 500;
+export const MAX_STREAM_READ_WAIT_SECONDS = 600;
 
 /**
  * The tools `matrix mcp` lists (spec 2773 M1-M2): every bound call operation
@@ -24,12 +28,13 @@ export function registryTools(options: { scopes: readonly string[] | null; reser
   for (const [name, binding] of Object.entries(PUBLIC_API_BINDINGS) as [AppOsOperationName, PublicApiBinding][]) {
     if (!binding.mcp) continue;
     const operation = APP_OS_OPERATIONS[name] as AppOsOperation;
-    if (operation.kind !== "call" || operation.target === "host" || operation.scope === null) continue;
+    if (operation.target === "host" || operation.scope === null) continue;
+    if (operation.kind === "subscribe" && operation.target !== "gateway") continue;
     if (!isTokenGrantableScope(operation.scope)) continue;
     if (options.scopes !== null && (!binding.grantableTo.includes("token") || !appOsScopeSatisfied(options.scopes as AppOsScope[], operation.scope))) continue;
     const tool = mcpToolName(name, binding);
     if (options.reserved?.has(tool)) continue;
-    tools.push({ name: tool, operation: name, title: `matrix · ${name}`, target: operation.target === "platform" ? "platform" : "gateway" });
+    tools.push({ name: tool, operation: name, title: `matrix · ${name}`, target: operation.target === "platform" ? "platform" : "gateway", kind: operation.kind });
   }
   return tools.sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -51,6 +56,10 @@ export function registerRegistryTools(server: McpServer, options: {
 }): RegistryTool[] {
   const tools = registryTools(options);
   for (const tool of tools) {
+    if (tool.kind === "subscribe") {
+      registerStreamReadTool(server, tool, options.client, options.defaultComputer ?? "primary");
+      continue;
+    }
     const operation = APP_OS_OPERATIONS[tool.operation] as AppOsOperation & { kind: "call" };
     const shape = operation.input instanceof z.ZodObject ? (operation.input as z.ZodObject).shape : {};
     const inputSchema = tool.target === "gateway" ? { ...shape, computer: ComputerArg.optional() } : shape;
@@ -82,4 +91,51 @@ export function registerRegistryTools(server: McpServer, options: {
     });
   }
   return tools;
+}
+
+const StreamReadInput = {
+  computer: ComputerArg.optional(),
+  after: z.string().max(64).optional().describe("Cursor from an earlier read; omit to start from now"),
+  limit: z.number().int().min(1).max(MAX_STREAM_READ_EVENTS).optional().describe("At most this many events (default 100)"),
+  waitSeconds: z.number().int().min(0).max(MAX_STREAM_READ_WAIT_SECONDS).optional().describe("Wait up to this long for the first event (default 0)"),
+};
+
+/**
+ * A bounded read of a stream (spec 2773 M2): events after `after`, returned
+ * once `limit` arrive or the wait ends, with the cursor to continue from.
+ * An outside agent never blocks longer than 600 s.
+ */
+function registerStreamReadTool(server: McpServer, tool: RegistryTool, client: MatrixClient, defaultComputer: string) {
+  server.registerTool(tool.name, {
+    title: tool.title,
+    description: `Read events of ${tool.operation} after a cursor, bounded to ${MAX_STREAM_READ_EVENTS} events and ${MAX_STREAM_READ_WAIT_SECONDS} s.`,
+    inputSchema: StreamReadInput,
+  }, async (args: { computer?: string; after?: string; limit?: number; waitSeconds?: number }) => {
+    const limit = args.limit ?? 100;
+    const waitMs = (args.waitSeconds ?? 0) * 1000;
+    const events: unknown[] = [];
+    let cursor: string | undefined = args.after;
+    let error: string | null = null;
+    await new Promise<void>((resolve) => {
+      let settle: ReturnType<typeof setTimeout> | null = null;
+      const finish = () => { if (settle) clearTimeout(settle); subscription.close(); resolve(); };
+      const subscription = client.computer(args.computer ?? defaultComputer).subscribe(tool.operation as never, {
+        ...(args.after ? { after: args.after as never } : {}),
+        onEvent: (event, frame) => {
+          events.push(event);
+          cursor = frame.cursor;
+          if (events.length >= limit) finish();
+          // Once events flow, return shortly after the burst instead of waiting out the full window.
+          else { if (settle) clearTimeout(settle); settle = setTimeout(finish, 250); }
+        },
+        resync: async () => { error = "resync_required"; finish(); return undefined; },
+        onError: (code) => { error = code; finish(); },
+      });
+      settle = setTimeout(finish, Math.max(waitMs, 250));
+    });
+    if (error && events.length === 0) {
+      return { isError: true, content: [{ type: "text" as const, text: JSON.stringify({ ok: false, error: { code: error, message: error === "resync_required" ? "The cursor is too old; read the current state, then read again without a cursor." : clientErrorMessage(error) } }) }] };
+    }
+    return capped({ ok: true, events, cursor: cursor ?? null });
+  });
 }
