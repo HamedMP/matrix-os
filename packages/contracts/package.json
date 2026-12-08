@@ -12,6 +12,7 @@
     "./terminal-appearance": "./src/terminal-appearance.ts",
     "./notifications": "./src/notifications.ts",
     "./desktop-extras": "./src/desktop-extras.ts",
+    "./mobile": "./src/mobile.ts",
     "./chat-subagent": "./src/chat-subagent.ts",
     "./collaboration": "./src/collaboration.ts",
     "./team-org": "./src/team-org.ts",

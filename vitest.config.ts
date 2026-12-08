@@ -76,6 +76,7 @@ export default defineConfig({
       "@matrix-os/contracts/discovery": path.resolve(__dirname, "packages/contracts/src/discovery/index.ts"),
       "@matrix-os/contracts/notifications": path.resolve(__dirname, "packages/contracts/src/notifications.ts"),
       "@matrix-os/contracts/lifecycle": path.resolve(__dirname, "packages/contracts/src/lifecycle/index.ts"),
+      "@matrix-os/contracts/mobile": path.resolve(__dirname, "packages/contracts/src/mobile.ts"),
       "@matrix-os/contracts/mac-verification-terminal": path.resolve(__dirname, "packages/contracts/src/mac-verification-terminal.ts"),
       "@matrix-os/contracts/terminal-engine": path.resolve(__dirname, "packages/contracts/src/terminal-engine.ts"),
       "@matrix-os/contracts/terminal-search": path.resolve(__dirname, "packages/contracts/src/terminal-search.ts"),

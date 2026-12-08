@@ -1,0 +1,229 @@
+import { randomUUID } from "node:crypto";
+import { Hono } from "hono";
+import { Kysely } from "kysely";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { MobileActionResultSchema, PushApprovalPayloadSchema } from "../../../packages/contracts/src/mobile.js";
+import { bootstrapNotificationDatabase, type NotificationDatabase } from "../../../packages/gateway/src/notifications/schema.js";
+import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
+import type { ApprovalDecideInput, ApprovalDecisionPort } from "../../../packages/gateway/src/mobile/approval-port.js";
+import { computeDeviceProof, sha256Hex } from "../../../packages/gateway/src/mobile/device-proof.js";
+import { createMobileFeatureGate } from "../../../packages/gateway/src/mobile/feature-gate.js";
+import { createMobileServices, type MobileServices } from "../../../packages/gateway/src/mobile/services.js";
+import { createTestPGlite } from "../../helpers/pglite-test-helper.js";
+
+const PUSH_TOKEN = "ExponentPushToken[device-1]";
+const SECRET = Buffer.alloc(32, 9);
+const ON = createMobileFeatureGate({ MATRIX_FLAGS: "studio_v2,studio_v2_mobile,ws17_push_actions" });
+const OFF = createMobileFeatureGate({ MATRIX_FLAGS: "studio_v2,studio_v2_mobile" });
+
+/** A fake WS-4 writer with the APR-3 CAS and the APR-8 clientRequestId dedupe. */
+function fakePort() {
+  let decided: { decision: ApprovalDecideInput["decision"]; clientRequestId: string } | null = null;
+  const applies: string[] = [];
+  let failNext = false;
+  const port: ApprovalDecisionPort = {
+    async decide(input) {
+      if (failNext) {
+        failNext = false;
+        throw new Error("crash before apply");
+      }
+      if (decided) {
+        if (decided.clientRequestId === input.clientRequestId) return { outcome: "applied", replayed: true };
+        return { outcome: "stale", decision: decided.decision };
+      }
+      decided = { decision: input.decision, clientRequestId: input.clientRequestId };
+      applies.push(input.decision);
+      return { outcome: "applied", replayed: false };
+    },
+  };
+  return { port, applies, failOnce: () => { failNext = true; }, decideInApp: (decision: ApprovalDecideInput["decision"]) => port.decide({ approvalId: "apr_1", revision: 3, decision, actionDigest: "d".repeat(64), sessionGeneration: 2, clientRequestId: randomUUID(), actor: { kind: "human", via: "studio" } }) };
+}
+
+describe("POST /api/mobile/actions (spec 2794 §6)", () => {
+  let db: Kysely<NotificationDatabase>;
+  let services: MobileServices;
+  let app: Hono;
+  let fake: ReturnType<typeof fakePort>;
+  let clock = Date.now();
+  let portAvailable = true;
+
+  async function setup(gate = ON) {
+    const pglite = await createTestPGlite();
+    db = new Kysely<NotificationDatabase>({ dialect: pglite.dialect });
+    await bootstrapNotificationDatabase(db);
+    await db.insertInto("notification_push_tokens").values({ token: PUSH_TOKEN, owner_id: "owner_a", platform: "ios", created_at: new Date(), last_seen_at: new Date() }).execute();
+    fake = fakePort();
+    services = createMobileServices({ ownerDb: db as unknown as Kysely<unknown>, approvals: () => (portAvailable ? fake.port : null), ownerIds: ["owner_a"], handle: "alice", gate, now: () => clock });
+    await services.ready;
+    app = new Hono();
+    app.use(async (c, next) => {
+      if (c.req.path !== "/api/mobile/actions") {
+        markAuthContextReady(c);
+        setPlatformVerifiedPrincipal(c, c.req.header("x-test-user") ?? "owner_a");
+      }
+      await next();
+    });
+    services.register(app);
+  }
+
+  beforeEach(() => {
+    clock = Date.now();
+    portAvailable = true;
+  });
+  afterEach(async () => {
+    await services.close();
+    await db.destroy();
+  });
+
+  async function registerDevice(capabilities: string[] = ["actions_v1"], user = "owner_a") {
+    return app.request("/api/mobile/devices/capabilities", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", "x-test-user": user },
+      body: JSON.stringify({ pushTokenHash: sha256Hex(PUSH_TOKEN), capabilities, appBuild: "58.2", deviceSecret: SECRET.toString("base64url") }),
+    });
+  }
+
+  async function pushToken(diffLines = 12) {
+    const decoration = await services.decoratePush({
+      ownerId: "owner_a",
+      pushToken: PUSH_TOKEN,
+      approval: { binding: { approvalId: "apr_1", revision: 3, actionDigest: "d".repeat(64), sessionGeneration: 2 }, diffLines, humanDecidable: true, expiresAt: clock + 120_000 },
+    });
+    return decoration;
+  }
+
+  function act(token: string, decision: "approve" | "deny", over: Partial<{ proof: string; issuedAt: number; clientRequestId: string }> = {}) {
+    const clientRequestId = over.clientRequestId ?? randomUUID();
+    const issuedAt = over.issuedAt ?? clock;
+    const proof = over.proof ?? computeDeviceProof(SECRET, sha256Hex(token), decision, clientRequestId, issuedAt);
+    return app.request("/api/mobile/actions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token, decision, clientRequestId, issuedAt, proof }),
+    });
+  }
+
+  it("decorates a push for an actions_v1 device and the real output parses as the phone's payload", async () => {
+    await setup();
+    expect((await registerDevice()).status).toBe(200);
+    const decoration = await pushToken();
+    expect(decoration.categoryId).toBe("matrix.approval");
+    expect(decoration.threadId).toBe("alice:primary");
+    expect(PushApprovalPayloadSchema.parse(JSON.parse(JSON.stringify(decoration.mobileAction)))).toMatchObject({ approvalId: "apr_1", revision: 3 });
+  });
+
+  it("never mints for an old app, a long diff, or with the flag off", async () => {
+    await setup();
+    await registerDevice(["widget_v1"]);
+    expect((await pushToken()).mobileAction).toBeUndefined();
+    await registerDevice(["actions_v1"]);
+    expect((await pushToken(201)).mobileAction).toBeUndefined();
+    expect((await pushToken(200)).mobileAction).toBeDefined();
+  });
+
+  it("applies once; a replay of the same token reads already_decided", async () => {
+    await setup();
+    await registerDevice();
+    const token = (await pushToken()).mobileAction!.actionToken;
+    const first = await act(token, "approve");
+    expect(first.status).toBe(200);
+    expect(MobileActionResultSchema.parse(await first.json())).toEqual({ result: "applied" });
+    const again = await act(token, "approve");
+    expect(await again.json()).toEqual({ result: "already_decided", decision: "approve" });
+    expect(fake.applies).toEqual(["allow_once"]);
+  });
+
+  it("lets only one of Approve and Deny win on one token", async () => {
+    await setup();
+    await registerDevice();
+    const token = (await pushToken()).mobileAction!.actionToken;
+    const [a, b] = await Promise.all([act(token, "approve"), act(token, "deny")]);
+    const bodies = [await a.json(), await b.json()];
+    expect(bodies.filter((body) => body.result === "applied")).toHaveLength(1);
+    expect(fake.applies).toHaveLength(1);
+  });
+
+  it("an in-app decision first makes the push action read the real outcome", async () => {
+    await setup();
+    await registerDevice();
+    const token = (await pushToken()).mobileAction!.actionToken;
+    await fake.decideInApp("deny");
+    expect(await (await act(token, "approve")).json()).toEqual({ result: "already_decided", decision: "deny" });
+    expect(fake.applies).toEqual(["deny"]);
+  });
+
+  it("a crash between claim and decide retries with the same decision and applies once", async () => {
+    await setup();
+    await registerDevice();
+    const token = (await pushToken()).mobileAction!.actionToken;
+    fake.failOnce();
+    expect((await act(token, "approve")).status).toBe(503);
+    expect(await (await act(token, "deny")).json()).toEqual({ result: "already_decided", decision: "approve" });
+    expect(await (await act(token, "approve")).json()).toEqual({ result: "applied" });
+    expect(fake.applies).toEqual(["allow_once"]);
+  });
+
+  it("rejects a wrong proof, another decision's proof and a stale issuedAt with a generic 401", async () => {
+    await setup();
+    await registerDevice();
+    const token = (await pushToken()).mobileAction!.actionToken;
+    const wrong = await act(token, "approve", { proof: "A".repeat(43) });
+    expect(wrong.status).toBe(401);
+    expect(await wrong.json()).toEqual({ error: "unauthorized" });
+    const id = randomUUID();
+    const denyProof = computeDeviceProof(SECRET, sha256Hex(token), "deny", id, clock);
+    expect((await act(token, "approve", { proof: denyProof, clientRequestId: id })).status).toBe(401);
+    expect((await act(token, "approve", { issuedAt: clock - 6 * 60_000 })).status).toBe(401);
+    expect((await act("B".repeat(43), "approve")).status).toBe(401);
+    expect(fake.applies).toEqual([]);
+  });
+
+  it("answers 503 unavailable with the flag off or without the WS-4 port, never 404", async () => {
+    await setup(OFF);
+    await registerDevice();
+    expect((await act("C".repeat(43), "approve")).status).toBe(503);
+    await services.close();
+    await db.destroy();
+    await setup(ON);
+    await registerDevice();
+    const token = (await pushToken()).mobileAction!.actionToken;
+    portAvailable = false;
+    const response = await act(token, "approve");
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: "unavailable" });
+  });
+
+  it("rate limits 10 a minute per token and caps the body at 1 KiB", async () => {
+    await setup();
+    await registerDevice();
+    const token = (await pushToken()).mobileAction!.actionToken;
+    const statuses: number[] = [];
+    for (let i = 0; i < 11; i += 1) statuses.push((await act(token, "approve", { proof: "A".repeat(43) })).status);
+    expect(statuses.slice(0, 10).every((s) => s === 401)).toBe(true);
+    expect(statuses[10]).toBe(429);
+    const big = await app.request("/api/mobile/actions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pad: "x".repeat(2048) }) });
+    expect(big.status).toBe(400);
+  });
+
+  it("registers capabilities only for the owner's own push token; others get 404", async () => {
+    await setup();
+    expect((await registerDevice(["actions_v1"], "someone_else")).status).toBe(404);
+    expect((await registerDevice(["actions_v1"])).status).toBe(200);
+    const unknown = await app.request("/api/mobile/devices/capabilities", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pushTokenHash: "0".repeat(64), capabilities: [], appBuild: "1", deviceSecret: SECRET.toString("base64url") }),
+    });
+    expect(unknown.status).toBe(400);
+  });
+
+  it("after close(), requests get 503 and the device secret is never returned", async () => {
+    await setup();
+    const saved = await registerDevice();
+    expect(JSON.stringify(await saved.json())).not.toContain(SECRET.toString("base64url"));
+    await services.close();
+    expect((await act("D".repeat(43), "approve")).status).toBe(503);
+    expect((await registerDevice()).status).toBe(503);
+  });
+});

@@ -1,7 +1,15 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 
 import { useMobileClient } from "@/lib/client";
-import { EMPTY_HELD_INPUT, holdInput, replayHeldInput, type HeldInput } from "@/lib/session/held-input";
+import {
+  EMPTY_HELD_INPUT,
+  HELD_INPUT_WINDOW_MS,
+  droppedNotice,
+  expireHeldInput,
+  holdInput,
+  replayHeldInput,
+  type HeldInput,
+} from "@/lib/session/held-input";
 import { INITIAL_SESSION_MODE, inputRoute, reduceSessionMode, type SessionMode } from "@/lib/session/session-mode";
 import type { MobileTerminalConnection, TerminalServerFrame } from "@/lib/terminal-client";
 
@@ -19,6 +27,8 @@ export interface SessionSurface {
 export interface SessionConnection {
   mode: SessionMode;
   inputPaused: boolean;
+  /** "N keystrokes were not sent" after an outage longer than 5 s. */
+  notSentNotice: string | null;
   send(data: string): void;
   takeControl(): void;
   releaseControl(): void;
@@ -129,11 +139,22 @@ export function useSessionConnection(computerId: string, sessionId: string, surf
     setHeld((value) => replayHeldInput(value, (data) => current.sendInput(data)));
   }, [mode.phase, held.frames.length]);
 
+  // Held keys expire with the 5 s outage window and are reported, never sent late.
+  const heldSince = held.since;
+  useEffect(() => {
+    if (heldSince === null) return;
+    const timer = setTimeout(() => setHeld((value) => expireHeldInput(value, Date.now())), Math.max(0, heldSince + HELD_INPUT_WINDOW_MS - Date.now()) + 1);
+    return () => clearTimeout(timer);
+  }, [heldSince]);
+
   const send = useCallback((data: string) => {
     if (!data) return;
     const route = inputRoute(mode);
     if (route === "send") {
-      if (connection.current?.sendInput(data)) return;
+      if (connection.current?.sendInput(data)) {
+        setHeld((value) => (value.dropped > 0 ? { ...value, dropped: 0 } : value));
+        return;
+      }
       setHeld((value) => holdInput(value, data).held);
       return;
     }
@@ -143,6 +164,7 @@ export function useSessionConnection(computerId: string, sessionId: string, surf
   return {
     mode,
     inputPaused: held.paused,
+    notSentNotice: droppedNotice(held),
     send,
     takeControl: () => dispatch({ type: "take-control" }),
     releaseControl: () => dispatch({ type: "release-control" }),
