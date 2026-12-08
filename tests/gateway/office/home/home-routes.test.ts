@@ -175,12 +175,14 @@ describe("/api/bridge/office", () => {
 });
 
 describe("officeHomeEnabled (swarm-stub of WS-2 featureGate)", () => {
-  // Fault: the flag defaults on, or the kill switch does not win.
-  it("is off by default, on only with both flags, and the kill switch wins", () => {
+  // Fault: the flag defaults on, a child turns on without its parent, or the kill switch does not win.
+  it("is off by default, on only with its parent chain, and the kill switch wins", () => {
     expect(officeHomeEnabled({})).toBe(false);
     expect(officeHomeEnabled({ MATRIX_FLAGS: "studio_v2" })).toBe(false);
-    expect(officeHomeEnabled({ MATRIX_FLAGS: "studio_v2,studio_v2_office" })).toBe(true);
-    expect(officeHomeEnabled({ MATRIX_FLAGS: "studio_v2 studio_v2_office", MATRIX_OFFICE_HOME: "0" })).toBe(false);
-    expect(officeHomeEnabled({ MATRIX_OFFICE_HOME: "1" })).toBe(true);
+    expect(officeHomeEnabled({ MATRIX_FLAGS: "studio_v2_office" })).toBe(false);
+    expect(officeHomeEnabled({ MATRIX_FLAGS: "studio_v2, studio_v2_office" })).toBe(true);
+    expect(officeHomeEnabled({ MATRIX_FLAGS: "all" })).toBe(true);
+    expect(officeHomeEnabled({ MATRIX_FLAGS: "all,-studio_v2_office" })).toBe(false);
+    expect(officeHomeEnabled({ MATRIX_FLAGS: "all", MATRIX_OFFICE_HOME: "off" })).toBe(false);
   });
 });
