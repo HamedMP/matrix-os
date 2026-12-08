@@ -99,7 +99,7 @@ describe("Studio Rabbit navigation", () => {
       const target = navigation.useTarget(active);
       return <>
         <aside aria-label="Studio rail pane">{mounted ? <navigation.Pane /> : null}</aside>
-        <main aria-label="Rabbits tab"><RabbitsHome computers={computers} navigationTarget={target} /></main>
+        <main aria-label="Rabbits tab"><RabbitsHome studio computers={computers} navigationTarget={target} /></main>
       </>;
     }
     const { rerender } = render(<Host active mounted={false} />);
@@ -107,6 +107,11 @@ describe("Studio Rabbit navigation", () => {
     const rail = within(screen.getByRole("complementary", { name: "Studio rail pane" }));
     expect(await tab.findByRole("navigation", { name: "Rabbits" })).toBeTruthy();
     expect(rail.queryByRole("navigation", { name: "Rabbits" })).toBeNull();
+    const card = (await tab.findByRole("button", { name: /^Pixel, Assistant, Idle$/ })).closest("article")!;
+    fireEvent.contextMenu(card);
+    const menu = await screen.findByRole("menu");
+    expect(menu.getAttribute("data-rabbits-studio")).toBe("true");
+    fireEvent.keyDown(menu, { key: "Escape" });
     rerender(<Host active mounted />);
     fireEvent.click(await rail.findByRole("button", { name: "Pixel, Idle" }));
     expect(await tab.findByRole("heading", { name: "Pixel" })).toBeTruthy();
@@ -123,6 +128,7 @@ describe("Retire with Undo (FR-35, coyote time)", () => {
     const client = fakeClient(async () => undefined);
     await renderHome(client);
     fireEvent.contextMenu(screen.getByRole("button", { name: /^Pixel, Assistant, Idle$/ }).closest("article")!);
+    expect((await screen.findByRole("menu")).hasAttribute("data-rabbits-studio")).toBe(false);
     fireEvent.click(await screen.findByRole("menuitem", { name: "Retire" }));
     expect(screen.queryByRole("button", { name: /^Pixel, Assistant, Idle$/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));

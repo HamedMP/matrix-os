@@ -57,6 +57,6 @@ export default function RabbitsTab({ initialView = "gallery", navigationTarget }
     useTabs.getState().openTab({ kind: "work", title: "Chat", workRoute: "chat", chatId, chatView: "conversation", closable: false });
   };
   // Keep the draft's pinned computer through a session refresh; the live API is replaced independently.
-  return <RabbitsHome key={JSON.stringify([platformHost, ownerId])} computers={computers} initialView={initialView}
+  return <RabbitsHome key={JSON.stringify([platformHost, ownerId])} studio computers={computers} initialView={initialView}
     onOpenChat={client ? onOpenChat : undefined} navigationTarget={navigationTarget} />;
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Ellipsis, LayoutGrid, Plus } from "lucide-react";
 import type { RabbitSummary } from "@matrix-os/contracts/rabbits";
@@ -7,6 +7,7 @@ import { RabbitCard } from "./RabbitCard.js";
 import { RabbitsEmptyState } from "./RabbitsEmptyState.js";
 import type { RabbitMenuActions } from "./rabbit-menu-model.js";
 import type { RabbitSlice } from "./use-rabbits.js";
+import { RabbitStudioPresentation } from "./studio-rabbit-navigation.js";
 
 const SKELETON_DELAY_MS = 150;
 type GalleryRabbit = RabbitSummary & { computerId: string };
@@ -65,6 +66,7 @@ interface GalleryActions {
 function GalleryHeader({ personal, org, ready, onNewRabbit, onTemplates, onRelationships, onRoutine }: {
   personal: number; org: number; ready: boolean;
 } & GalleryActions) {
+  const studio = useContext(RabbitStudioPresentation);
   return (
     <header className="matrix-rabbits-header">
       <h1>Your rabbits</h1>
@@ -77,7 +79,7 @@ function GalleryHeader({ personal, org, ready, onNewRabbit, onTemplates, onRelat
           <Button size="sm" variant="ghost" aria-label="Rabbit views"><Ellipsis size={15} aria-hidden="true" /></Button>
         </DropdownMenu.Trigger>
         <DropdownMenu.Portal>
-          <DropdownMenu.Content className="matrix-rabbit-menu" sideOffset={4} align="end">
+          <DropdownMenu.Content className="matrix-rabbit-menu" data-rabbits-studio={studio || undefined} sideOffset={4} align="end">
             {onRoutine ? <DropdownMenu.Item className="matrix-rabbit-menu-item" onSelect={onRoutine}>Daily routine</DropdownMenu.Item> : null}
             {onRelationships ? <DropdownMenu.Item className="matrix-rabbit-menu-item" onSelect={onRelationships}>Relationships</DropdownMenu.Item> : null}
           </DropdownMenu.Content>

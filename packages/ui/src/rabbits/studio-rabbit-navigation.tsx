@@ -1,4 +1,7 @@
-import { useSyncExternalStore } from "react";
+import { createContext, useSyncExternalStore } from "react";
+
+/** Allows portal content to use the same presentation as its Rabbits surface. */
+export const RabbitStudioPresentation = createContext(false);
 
 const noTarget = () => null;
 const noSubscription = () => () => undefined;

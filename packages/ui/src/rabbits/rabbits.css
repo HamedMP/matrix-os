@@ -1,12 +1,16 @@
 /* Rabbits (spec 2784, Figma 75 R.1/R.13). Colours come from theme variables and brand
    tokens passed in as --rabbit-tone; no raw hex here. */
-[data-studio-v2] :is(.matrix-rabbits-host, .matrix-rabbits-rail-pane, .matrix-rabbits-gallery, .matrix-rabbit-profile, .matrix-rabbit-menu) {
+[data-studio-v2] :is([data-rabbits-studio], .matrix-rabbits-rail-pane) {
   --background: var(--studio-surface-base);
   --card: var(--studio-surface-raised);
   --foreground: var(--studio-text-primary);
   --muted: var(--studio-surface-sunken);
   --muted-foreground: var(--studio-text-muted);
+  --text-primary: var(--studio-text-primary);
   --border: var(--studio-border-default);
+  --input: var(--studio-border-default);
+  --popover: var(--studio-surface-raised);
+  --popover-foreground: var(--studio-text-primary);
   --secondary: var(--studio-surface-hover);
   --accent: var(--studio-surface-hover);
   --bg-hover: var(--studio-surface-hover);
@@ -24,13 +28,13 @@
   color: var(--foreground);
   font-family: var(--studio-font-sans);
 }
-[data-studio-v2] :is(.matrix-rabbits-home > .matrix-rabbits-sidebar, .matrix-rabbits-rail-pane) {
+[data-studio-v2] :is([data-rabbits-studio] .matrix-rabbits-home > .matrix-rabbits-sidebar, .matrix-rabbits-rail-pane) {
   --bg-hover: var(--studio-sidebar-hover);
   background: var(--studio-surface-chrome);
 }
-[data-studio-v2] .matrix-rabbit-row[aria-current="page"] { background: var(--studio-sidebar-selected); }
-[data-studio-v2] .matrix-rabbit-card:not(.matrix-rabbit-card-skeleton) { --card: var(--studio-surface-base); }
-[data-studio-v2] .matrix-rabbit-needs-track { background: var(--studio-surface-sunken); }
+[data-studio-v2] :is([data-rabbits-studio], .matrix-rabbits-rail-pane) .matrix-rabbit-row[aria-current="page"] { background: var(--studio-sidebar-selected); }
+[data-studio-v2] [data-rabbits-studio] .matrix-rabbit-card:not(.matrix-rabbit-card-skeleton) { --card: var(--studio-surface-base); }
+[data-studio-v2] [data-rabbits-studio] .matrix-rabbit-needs-track { background: var(--studio-surface-sunken); }
 .matrix-rabbits-gallery { display: flex; flex-direction: column; min-height: 0; color: var(--foreground); }
 .matrix-rabbits-header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 20px; border-bottom: 1px solid var(--border, var(--border-subtle)); }
 .matrix-rabbits-header .matrix-btn { min-height: 24px; }

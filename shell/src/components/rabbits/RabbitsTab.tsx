@@ -14,11 +14,12 @@ function useShellRabbitComputers(): RabbitComputerSource[] {
 }
 
 /** The `__rabbits__` built-in window on Web Desktop and Web Canvas (R.1). */
-export function ShellRabbitsTab({ initialView = "gallery", onOpenChat, navigationTarget }: {
+export function ShellRabbitsTab({ initialView = "gallery", onOpenChat, navigationTarget, studio = false }: {
   windowId?: string;
   initialView?: "gallery" | "hatch";
   onOpenChat?: (chatId: string) => void;
   navigationTarget?: HTMLElement | null;
+  studio?: boolean;
 }) {
   const computers = useShellRabbitComputers();
   const chat = useChatContext();
@@ -26,6 +27,6 @@ export function ShellRabbitsTab({ initialView = "gallery", onOpenChat, navigatio
     chat.switchConversation(chatId);
     useWindowManager.getState().openWindow("Chat", "__chat__", 0);
   } : undefined);
-  return <RabbitsHome computers={computers} initialView={initialView} navigationTarget={navigationTarget}
+  return <RabbitsHome computers={computers} initialView={initialView} navigationTarget={navigationTarget} studio={studio}
     onOpenChat={openChat ? (computerId, chatId) => { if (computerId === DOCUMENT_COMPUTER_ID) openChat(chatId); } : undefined} />;
 }

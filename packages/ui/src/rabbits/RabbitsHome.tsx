@@ -13,6 +13,7 @@ import { RabbitSidebar } from "./RabbitSidebar.js";
 import { RabbitsClientError } from "./rabbits-client.js";
 import { useRabbits, type RabbitComputerSource } from "./use-rabbits.js";
 import { isRetireHidden, useRetireUndo } from "./use-retire-undo.js";
+import { RabbitStudioPresentation } from "./studio-rabbit-navigation.js";
 
 /** New rabbit: the 34.1 template gallery first; a template or "Start from scratch" opens Hatch. */
 function NewRabbitFlow({ computer, onClose, onHatched }: {
@@ -138,7 +139,7 @@ function HomeMain({ view, setView, recordComputer, visible, slices, refresh, onO
     {...(client ? { onRelationships: () => setView({ kind: "relationships" }), onRoutine: () => setView({ kind: "routine" }) } : {})} />;
 }
 
-export function RabbitsHome({ computers, initialView = "gallery", onOpenChat, navigationTarget }: {
+export function RabbitsHome({ computers, initialView = "gallery", onOpenChat, navigationTarget, studio = false }: {
   /** Memoized by the host; one entry per signed-in Matrix computer. The first is the record computer for new rabbits. */
   computers: readonly RabbitComputerSource[];
   /** "hatch" opens straight into New rabbit (the command and the New… menu). */
@@ -147,6 +148,7 @@ export function RabbitsHome({ computers, initialView = "gallery", onOpenChat, na
   onOpenChat?: (computerId: string, chatId: string) => void;
   /** Mounted Studio sidebar target supplied to the active tab. Standalone views render the same sidebar inline. */
   navigationTarget?: HTMLElement | null;
+  studio?: boolean;
 }) {
   const { slices, rabbits, refresh } = useRabbits(computers);
   const recordComputer = computers[0];
@@ -175,16 +177,18 @@ export function RabbitsHome({ computers, initialView = "gallery", onOpenChat, na
     } : undefined} />;
 
   return (
-    <div className="matrix-rabbits-host">
-      <div className="matrix-rabbits-home" data-external-navigation={Boolean(navigationTarget) || undefined}>
-        {navigationTarget ? createPortal(sidebar, navigationTarget) : sidebar}
-        <div className="matrix-rabbits-main">
-          <HomeMain view={view} setView={setView} recordComputer={recordComputer} visible={visible} slices={slices} refresh={refresh}
-            onOpen={onOpen} onRetire={onRetire} onNewRabbit={onNewRabbit} onOpenChat={onOpenChat} actions={actions} warrens={warrens} />
-          <Toasts undo={actions.retire.toast ? { label: actions.retire.toast.label, run: () => actions.retire.undo(actions.retire.toast!.key) } : null}
-            error={actions.error} onDismiss={actions.dismiss} />
+    <div className="matrix-rabbits-host" data-rabbits-studio={studio || undefined}>
+      <RabbitStudioPresentation.Provider value={studio}>
+        <div className="matrix-rabbits-home" data-external-navigation={Boolean(navigationTarget) || undefined}>
+          {navigationTarget ? createPortal(sidebar, navigationTarget) : sidebar}
+          <div className="matrix-rabbits-main">
+            <HomeMain view={view} setView={setView} recordComputer={recordComputer} visible={visible} slices={slices} refresh={refresh}
+              onOpen={onOpen} onRetire={onRetire} onNewRabbit={onNewRabbit} onOpenChat={onOpenChat} actions={actions} warrens={warrens} />
+            <Toasts undo={actions.retire.toast ? { label: actions.retire.toast.label, run: () => actions.retire.undo(actions.retire.toast!.key) } : null}
+              error={actions.error} onDismiss={actions.dismiss} />
+          </div>
         </div>
-      </div>
+      </RabbitStudioPresentation.Provider>
     </div>
   );
 }
