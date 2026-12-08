@@ -25,10 +25,13 @@ import type { SpawnRunner, TabRef } from "../agents/spawn-service.js";
 import { defineStudioV2Port, PRODUCT_ANALYTICS_PORT, type StudioV2ModuleContext, type StudioV2ModuleHandle } from "./studio-v2-startup.js";
 
 /** WS-2 provides featureGate on this port (D25); same id and shape as its token. */
+/** D20: WS-15 5.6b Wait (LC-19) resumes a paused agent session through this. */
+export const AGENT_SESSION_CONTROL_PORT = defineStudioV2Port<AgentSessionControl>("agents.sessionControl");
 const FEATURE_GATE_PORT = defineStudioV2Port<{ isEnabled(flag: string): Promise<boolean> }>("public-api.featureGate");
 import { AGENT_APPROVALS_PORT, createAgentApprovalsPort } from "../agents/approvals/push-port.js";
 import { createWaitObserver } from "../agents/wait-observer.js";
 import { createAgentOrchestrationKernelTools } from "../agents/kernel-tools.js";
+import { createSessionControl, type AgentSessionControl } from "../agents/session-control.js";
 import type { AgentsAnalytics } from "../agents/analytics.js";
 import { AgentsError } from "../agents/errors.js";
 import { isInteractiveOwnerPrincipal, hasVerifiedRuntimeBearer } from "../request-principal.js";
@@ -233,6 +236,8 @@ export async function startAgentsStudio(ctx: StudioV2ModuleContext): Promise<Stu
     if (!services) return async () => undefined;
     return createWaitObserver({ ownerId: services.ownerId, spawn: services.spawn, waitGraph: services.waitGraph })(parent, children);
   });
+  // D20 'agents.sessionControl': false while WS-4 is off or not started, never throws.
+  ctx.ports.provide(AGENT_SESSION_CONTROL_PORT, createSessionControl({ services: async () => (await mount.enabled() ? mount.services() : null) }));
   // CLI-2: the kernel's agents_* tools, behind the same gate as the routes.
   ctx.terminalAgents.setOrchestration(createAgentOrchestrationKernelTools(async () => (await mount.enabled() ? mount.services() : null)));
   // With the flag off or startup failed, the routes still answer 503, never 404.
