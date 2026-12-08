@@ -44,7 +44,8 @@ async function getJson(url: string, fetchImpl: typeof fetch): Promise<unknown> {
  */
 export async function listWebComputers(origin: string, gatewayUrl: string, fetchImpl: typeof fetch = fetch): Promise<{ computers: StudioComputer[]; thisComputerOnly: boolean }> {
   try {
-    const inventory = MatrixComputerListSchema.parse(await getJson(`${origin}/api/auth/computers`, fetchImpl));
+    // include=owned: paired computers (a Mac) are part of the account's list too.
+    const inventory = MatrixComputerListSchema.parse(await getJson(`${origin}/api/auth/computers?include=owned`, fetchImpl));
     return {
       thisComputerOnly: false,
       computers: inventory.items.map((item) => ({
@@ -58,12 +59,35 @@ export async function listWebComputers(origin: string, gatewayUrl: string, fetch
       })),
     };
   } catch (error: unknown) {
-    console.warn("[web-mobile] computer list unavailable; showing this computer only", error instanceof Error ? error.name : typeof error);
+    // Only a runtime without the platform list (self-hosted) falls back; any other failure is an error to retry.
+    if (!(error instanceof WebFeatureUnsupportedError)) throw error;
+    console.warn("[web-mobile] no platform computer list; showing this computer only");
     return {
       thisComputerOnly: true,
       computers: [{ id: computerIdOf("self", "primary"), handle: "self", slot: "primary", label: "This computer", kind: "self_hosted", availability: "available", baseUrl: gatewayUrl }],
     };
   }
+}
+
+/** handle + slot of a gateway URL in any of its forms: /vm/<h>, /vm/<h>?runtime=<s>, /vm/<h>/~runtime/<s>. */
+function computerOfUrl(value: string): { origin: string; handle: string | null; slot: string } | null {
+  try {
+    const url = new URL(value);
+    const match = /^\/vm\/([^/]+)(?:\/~runtime\/([^/]+))?\/?$/.exec(url.pathname);
+    if (!match) return { origin: url.origin, handle: null, slot: "primary" };
+    return { origin: url.origin, handle: match[1] ?? null, slot: match[2] ?? url.searchParams.get("runtime") ?? "primary" };
+  } catch (error: unknown) {
+    if (error instanceof TypeError) return null;
+    throw error;
+  }
+}
+
+/** Whether `computer` is the one this page talks to (its terminals open here). */
+export function isThisComputer(computer: Pick<StudioComputer, "baseUrl" | "kind">, gatewayUrl: string): boolean {
+  if (computer.kind === "self_hosted") return true;
+  const a = computerOfUrl(computer.baseUrl);
+  const b = computerOfUrl(gatewayUrl);
+  return Boolean(a && b && a.origin === b.origin && a.handle === b.handle && a.slot === b.slot);
 }
 
 function gatewayEndpoint(baseUrl: string, path: string, query: Record<string, string> = {}): string {

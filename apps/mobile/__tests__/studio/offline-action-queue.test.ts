@@ -1,4 +1,4 @@
-import { OFFLINE_QUEUE_CAP, OFFLINE_QUEUE_TTL_MS, createOfflineActionQueue } from "../../lib/studio/offline-action-queue";
+import { DropQueuedEntry, KeepQueuedEntry, OFFLINE_QUEUE_CAP, OFFLINE_QUEUE_TTL_MS, createOfflineActionQueue } from "../../lib/studio/offline-action-queue";
 
 function memoryStorage() {
   const map = new Map<string, string>();
@@ -45,7 +45,7 @@ describe("offline action queue (MB-S7)", () => {
       seen.push(entry.clientRequestId);
       if (entry.action.kind === "rename") throw new Error("network");
     });
-    expect(result).toEqual({ sent: 1, remaining: 2 });
+    expect(result).toEqual({ sent: 1, remaining: 2, dropped: 0 });
     expect(seen).toEqual([a.ok && a.entry.clientRequestId, b.ok && b.entry.clientRequestId]);
     // A new queue over the same storage resumes where replay stopped, with the same ids.
     const resumed = createOfflineActionQueue({ storage, ownerId: "u", newId });
@@ -72,5 +72,41 @@ describe("offline action queue (MB-S7)", () => {
     await replaying;
     await enqueued;
     expect((await queue.list()).map((entry) => entry.action)).toEqual([{ kind: "pin", computerId: "a:primary", sessionId: "s1", pinned: true }]);
+  });
+
+  it("keeps one rename per session, with the latest name and the original base revision (Greptile #4131)", async () => {
+    let n = 0;
+    const queue = createOfflineActionQueue({ storage: { getItem: async () => null, setItem: async () => undefined }, ownerId: "u", newId: () => `00000000-0000-4000-8000-00000000000${n++}` });
+    await queue.enqueue({ kind: "rename", computerId: "a:primary", sessionId: "s1", name: "one", baseRevision: 3 });
+    await queue.enqueue({ kind: "rename", computerId: "a:primary", sessionId: "s1", name: "two", baseRevision: 4 });
+    expect((await queue.list()).map((entry) => entry.action)).toEqual([{ kind: "rename", computerId: "a:primary", sessionId: "s1", name: "two", baseRevision: 3 }]);
+  });
+
+  it("drops an entry the computer refuses for good and keeps replaying the rest (Greptile #4131)", async () => {
+    let n = 0;
+    const queue = createOfflineActionQueue({ storage: { getItem: async () => null, setItem: async () => undefined }, ownerId: "u", newId: () => `00000000-0000-4000-8000-00000000000${n++}` });
+    await queue.enqueue({ kind: "rename", computerId: "a:primary", sessionId: "s1", name: "stale", baseRevision: 1 });
+    await queue.enqueue({ kind: "pin", computerId: "a:mac", sessionId: "s2", pinned: true });
+    const sent: string[] = [];
+    const result = await queue.replay(async (entry) => {
+      if (entry.action.kind === "rename") throw new DropQueuedEntry();
+      sent.push(entry.action.kind);
+    });
+    expect(sent).toEqual(["pin"]);
+    expect(result).toEqual({ sent: 1, remaining: 0, dropped: 1 });
+  });
+
+  it("keeps a still-offline computer's entry queued without holding up the others (Greptile #4131)", async () => {
+    let n = 0;
+    const queue = createOfflineActionQueue({ storage: { getItem: async () => null, setItem: async () => undefined }, ownerId: "u", newId: () => `00000000-0000-4000-8000-00000000000${n++}` });
+    await queue.enqueue({ kind: "rename", computerId: "a:mac", sessionId: "s1", name: "later", baseRevision: 1 });
+    await queue.enqueue({ kind: "rename", computerId: "a:primary", sessionId: "s2", name: "now", baseRevision: 1 });
+    const sent: string[] = [];
+    await queue.replay(async (entry) => {
+      if (entry.action.computerId === "a:mac") throw new KeepQueuedEntry();
+      sent.push(entry.action.computerId);
+    });
+    expect(sent).toEqual(["a:primary"]);
+    expect((await queue.list()).map((entry) => entry.action.computerId)).toEqual(["a:mac"]);
   });
 });

@@ -59,7 +59,11 @@ export function useSessionConnection(computerId: string, sessionId: string, surf
         view?.clear();
         view?.resize(frame.canonicalSize.cols, frame.canonicalSize.rows);
         dispatch({ type: "attached", ownership: frame.ownership === "observer" ? "observer" : "writer" });
-        if (frame.ownership !== "observer") view?.focus();
+        if (frame.ownership !== "observer") {
+          view?.focus();
+          // Writing again ends the outage: the next one gets its own window, even with nothing left to send.
+          setHeld((value) => reopenHeldInput(value));
+        }
         return;
       case "lease-revoked":
         view?.blur();
