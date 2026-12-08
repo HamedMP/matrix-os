@@ -5,12 +5,17 @@ import {
   type DiscoveryEventPage,
   type DiscoveryEventType,
 } from "@matrix-os/contracts/discovery";
+import { sql } from "kysely";
 import type { DiscoveryDb, DiscoveryTrx } from "./database.js";
 
 export const EVENT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 export const EVENT_MAX_PER_PROGRAMME = 100_000;
 
-/** Appends inside the caller's transaction, so the event commits with the write it describes. */
+/**
+ * Appends inside the caller's transaction, so the event commits with the write it describes.
+ * Writers for one programme take a transaction-scoped lock first: `seq` is then assigned and
+ * committed in the same order, so a reader's cursor can never pass an event that commits later.
+ */
 export async function appendDiscoveryEvent(
   trx: DiscoveryTrx,
   programmeId: string,
@@ -19,6 +24,7 @@ export async function appendDiscoveryEvent(
   at: Date,
 ): Promise<void> {
   const parsed = DiscoveryEventPayloadSchema.parse(payload);
+  await sql`SELECT pg_advisory_xact_lock(hashtext(${`discovery_events:${programmeId}`}))`.execute(trx);
   await trx.insertInto("discovery_events").values({ programme_id: programmeId, type, payload: JSON.stringify(parsed), at }).execute();
 }
 

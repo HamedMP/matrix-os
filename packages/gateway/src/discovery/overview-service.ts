@@ -44,6 +44,11 @@ export function coverageStatus(counts: TeamCounts): { ratio: number | null; stat
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
+/** Team names are user text ("constructor", "__proto__"): read only a record's own keys. */
+function own<T>(record: Readonly<Record<string, T>>, key: string): T | undefined {
+  return Object.hasOwn(record, key) ? record[key] : undefined;
+}
+
 export class OverviewService {
   constructor(private readonly programmes: ProgrammeService, private readonly sources: OverviewSources = {}, private readonly now: () => Date = () => new Date()) {}
 
@@ -101,10 +106,10 @@ export class OverviewService {
 
     const coverage: CoverageRow[] = programme.teams.map((team) => {
       const counts: TeamCounts = {
-        invited: interviews.byTeam[team]?.invited ?? 0,
-        done: interviews.byTeam[team]?.done ?? 0,
-        captures: captures.byTeam[team] ?? 0,
-        sops: sops.byTeam[team] ?? 0,
+        invited: own(interviews.byTeam, team)?.invited ?? 0,
+        done: own(interviews.byTeam, team)?.done ?? 0,
+        captures: own(captures.byTeam, team) ?? 0,
+        sops: own(sops.byTeam, team) ?? 0,
       };
       return { team, ...counts, ...coverageStatus(counts), href: { view: "interviews", programmeId: pid, filter: { team } } };
     });
