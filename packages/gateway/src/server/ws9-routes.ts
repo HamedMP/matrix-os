@@ -6,6 +6,8 @@ import { createNewAppPlacer, type NewAppPlacementRepository } from "../apps-crea
 import { ws9FlagEnabled } from "../os-view-state/ws9-feature-gate.js";
 import { registerFileVersionRoutes } from "../files/versions-routes.js";
 import { registerBrowserRouteRoutes } from "../browser-route/routes.js";
+import { createFileTagsRecentsRepository } from "../files/tags-recents-repository.js";
+import { registerFileTagsRecentsRoutes } from "../files/tags-recents-routes.js";
 import type { FileChangeEvent } from "../watcher.js";
 import { defineStudioV2Port, type StudioV2ModuleContext, type StudioV2ModuleHandle } from "./studio-v2-startup.js";
 import type { NewAppPlacementResult } from "../apps-created/placement.js";
@@ -97,6 +99,16 @@ export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promi
     onOsViewChanged: (ownerId, state) => ctx.broadcastToOwner(ownerId, { type: "os-view:changed", revision: state.revision, updatedAt: state.updatedAt }),
   });
   if (routes.placer) ctx.ports.provide(DESKTOP_ICONS_PLACE_NEW_PORT, routes.placer);
+  if (ctx.kysely) {
+    const tagsRecents = createFileTagsRecentsRepository(ctx.kysely);
+    await tagsRecents.bootstrap();
+    registerFileTagsRecentsRoutes(ctx.app, {
+      homePath: ctx.homePath,
+      repository: tagsRecents,
+      ownerOf: (c) => ctx.requirePrincipal(c).userId,
+      enabled: () => ws9FlagEnabled(WS9_FLAGS.workstream, ctx.env),
+    });
+  }
   return {
     close: () => {
       browserRoute.close();

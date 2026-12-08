@@ -17,6 +17,8 @@ export interface FileActionsHost {
   onOpenTerminal?: (computer: FilesComputer, cwd: string) => void;
   /** WS-5 `chats.create({ context })`; "Ask agent" is hidden without it. */
   onAskAgent?: (computer: FilesComputer, paths: string[]) => void;
+  /** F-11 Tags › for the selection. */
+  tagItems?: (selected: FileEntry[], paths: string[]) => DesktopMenuItem[];
   /** F-9 targets for the selection; empty when no other computer can receive files. */
   transferItems?: (selected: FileEntry[], paths: string[]) => { copyTo: DesktopMenuItem[]; moveTo: DesktopMenuItem[] };
 }
@@ -112,10 +114,18 @@ export function useFileActions({ computer, folder, host, refresh, showVersions, 
       setNotice("Names can't contain slashes.");
       return;
     }
-    void mutate.rename(joinFilePath(folder, name), joinFilePath(folder, trimmed)).then(refresh, (error: unknown) => {
+    const from = joinFilePath(folder, name);
+    const to = joinFilePath(folder, trimmed);
+    void mutate.rename(from, to).then(() => {
+      // Tags follow the file (F-11); a failed move is logged, the rename itself stands.
+      void computer.provider?.tags?.move(from, to).catch((error: unknown) => {
+        console.warn("[files] Tags didn't follow the rename:", error instanceof Error ? error.name : "UnknownError");
+      });
+      refresh();
+    }, (error: unknown) => {
       fail(error, current?.isNew ? "Couldn't name the folder." : "Couldn't rename it.");
     });
-  }, [fail, folder, mutate, refresh, renaming]);
+  }, [computer, fail, folder, mutate, refresh, renaming]);
 
   const cancelRename = useCallback(() => {
     const current = renaming;
@@ -151,6 +161,7 @@ export function useFileActions({ computer, folder, host, refresh, showVersions, 
       openWith,
       ...(host.onAskAgent ? { askAgent: () => host.onAskAgent?.(computer, paths) } : {}),
       ...(host.transferItems ? host.transferItems(selected, paths) : {}),
+      ...(host.tagItems ? { tags: host.tagItems(selected, paths) } : {}),
       ...(mutate && single ? { duplicate: () => void mutate.duplicate(paths[0]!).then(refresh, (error: unknown) => fail(error, "Couldn't duplicate it.")) } : {}),
       ...(mutate && single ? { rename: () => setRenaming({ name: single.name, isNew: false }) } : {}),
       ...(single?.type === "file" && computer.provider?.versions ? { versionHistory: () => showVersions(single.name) } : {}),
