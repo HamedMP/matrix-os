@@ -74,6 +74,7 @@ export function createBrainOnboardingRoutes(runtime: () => BrainOnboardingRuntim
         return { session: moved, confirmed: await learn.confirmReviewedIn(trx, owner(c), reviewed) };
       })
       : { session: await service().confirmLearned(owner(c), input.sessionId, input.baseRevision), confirmed: null };
+    await service().reportStage(owner(c), session);
     // After the commit: notes are files (not transactional) and create-only. A note that could not be
     // written does not fail the request (the move is already committed and a replay would conflict):
     // it is reported as pending, and `POST /onboarding/learned/notes` writes what is still missing.

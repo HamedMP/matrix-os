@@ -1,4 +1,6 @@
 import { z } from "zod/v4";
+import { BrainCaptureChannelSchema } from "./capture.js";
+import { BrainOnboardingStageSchema } from "./onboarding.js";
 import { BrainEtagSchema, BrainNotePathSchema } from "./vault.js";
 
 export const BRAIN_EVENT_HEARTBEAT_MS = 15_000;
@@ -36,7 +38,24 @@ export const BrainEntityChangedEventSchema = z.object({
   }),
 });
 
-export const BrainEventSchema = z.discriminatedUnion("type", [BrainNoteChangedEventSchema, BrainPausedEventSchema, BrainEntityChangedEventSchema]);
+export const BrainOnboardingStageEventSchema = z.object({
+  type: z.literal("brain.onboarding.stage"),
+  seq,
+  at: z.iso.datetime(),
+  payload: z.strictObject({ sessionId: z.uuid(), stage: BrainOnboardingStageSchema, revision: z.number().int().positive() }),
+});
+
+export const BrainCaptureSavedEventSchema = z.object({
+  type: z.literal("brain.capture.saved"),
+  seq,
+  at: z.iso.datetime(),
+  payload: z.strictObject({ captureId: z.uuid(), channel: BrainCaptureChannelSchema }),
+});
+
+export const BrainEventSchema = z.discriminatedUnion("type", [
+  BrainNoteChangedEventSchema, BrainPausedEventSchema, BrainEntityChangedEventSchema,
+  BrainOnboardingStageEventSchema, BrainCaptureSavedEventSchema,
+]);
 export type BrainEvent = z.infer<typeof BrainEventSchema>;
 export type BrainEventType = BrainEvent["type"];
 

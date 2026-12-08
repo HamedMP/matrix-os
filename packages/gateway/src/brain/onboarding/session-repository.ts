@@ -4,6 +4,7 @@ import {
   type BrainNotedChip, type BrainOnboardingStage, type BrainOnboardingState,
 } from "@matrix-os/contracts/brain";
 import { z } from "zod/v4";
+import type { BrainEventBus } from "../events.js";
 import type { BrainDatabase } from "../database.js";
 import { BrainError } from "../errors.js";
 import type { BrainAnswerPort } from "../ask/service.js";
@@ -49,7 +50,18 @@ export class BrainOnboardingService {
    */
   private readonly turns = new Map<string, number>();
 
-  constructor(private readonly db: Kysely<BrainDatabase>, private readonly answer: BrainAnswerPort | null, private readonly now: () => Date = () => new Date()) {}
+  constructor(
+    private readonly db: Kysely<BrainDatabase>, private readonly answer: BrainAnswerPort | null,
+    private readonly now: () => Date = () => new Date(), private readonly events?: Pick<BrainEventBus, "appendCommitted">,
+  ) {}
+
+  async reportStage(ownerId: string, session: BrainOnboardingState): Promise<BrainOnboardingState> {
+    await this.events?.appendCommitted(ownerId, {
+      type: "brain.onboarding.stage",
+      payload: { sessionId: session.id, stage: session.stage, revision: session.revision },
+    });
+    return session;
+  }
 
   /** Claims the session's turn slot, or returns false when a turn is already in flight. Synchronous. */
   private admitTurn(sessionId: string): boolean {
@@ -92,9 +104,10 @@ export class BrainOnboardingService {
     // Before the first turn this is the route a turn would use now; every turn then records what it really used.
     const notedBy: BrainNotedBy = route?.available ? { kind: "model", label: route.label.slice(0, 120) } : NOTED_BY_LOCAL_RULES;
     const transcript = [{ role: "matrix", text: HELLO, at: this.now().toISOString() }];
-    await sql`INSERT INTO brain_onboarding_sessions (owner_id, stage, noted_by, transcript, expires_at)
+    const inserted = await sql<Record<string, unknown>>`INSERT INTO brain_onboarding_sessions (owner_id, stage, noted_by, transcript, expires_at)
       VALUES (${ownerId}, 'hello', ${JSON.stringify(notedBy)}::jsonb, ${JSON.stringify(transcript)}::jsonb, ${new Date(this.now().getTime() + SESSION_TTL_MS)})
-      ON CONFLICT (owner_id) WHERE status = 'active' DO NOTHING`.execute(this.db);
+      ON CONFLICT (owner_id) WHERE status = 'active' DO NOTHING RETURNING *`.execute(this.db);
+    if (inserted.rows[0]) return this.reportStage(ownerId, toState(inserted.rows[0]));
     const started = await this.get(ownerId);
     if (!started) throw new BrainError("unavailable");
     return started;
@@ -169,7 +182,8 @@ export class BrainOnboardingService {
       const at = this.now().toISOString();
       const transcript = [...state.transcript, { role: "person", text, at }, { role: "matrix", text: nextQuestion(noted), at }].slice(-TRANSCRIPT_MAX);
       // `notedBy` is what made this turn's chips (the model route, or the rules on this computer).
-      return await this.write(ownerId, sessionId, baseRevision, { noted, transcript, notedBy: by, ...(state.stage === "hello" ? { stage: "life" as const } : {}) }, this.db, EDITABLE_STAGES);
+      const updated = await this.write(ownerId, sessionId, baseRevision, { noted, transcript, notedBy: by, ...(state.stage === "hello" ? { stage: "life" as const } : {}) }, this.db, EDITABLE_STAGES);
+      return state.stage === updated.stage ? updated : await this.reportStage(ownerId, updated);
     } finally {
       // Only this turn's own slot: a slot re-claimed after going stale belongs to a newer turn.
       if (this.turns.get(sessionId) === admittedAt) this.turns.delete(sessionId);
@@ -187,11 +201,13 @@ export class BrainOnboardingService {
    */
   async advance(ownerId: string, sessionId: string, baseRevision: number, stage: BrainOnboardingStage): Promise<BrainOnboardingState> {
     if (stage === "done" || !BRAIN_ONBOARDING_STAGES.includes(stage)) throw new BrainError("invalid");
-    return this.write(ownerId, sessionId, baseRevision, { stage }, this.db, BRAIN_ONBOARDING_MOVES_INTO[stage]);
+    const updated = await this.write(ownerId, sessionId, baseRevision, { stage }, this.db, BRAIN_ONBOARDING_MOVES_INTO[stage]);
+    return this.reportStage(ownerId, updated);
   }
 
   /** Finishes the session, only after C5 was confirmed (from suggestions or hatch). */
   async complete(ownerId: string, sessionId: string, baseRevision: number): Promise<BrainOnboardingState> {
-    return this.write(ownerId, sessionId, baseRevision, { stage: "done", status: "completed" }, this.db, BRAIN_ONBOARDING_COMPLETE_FROM);
+    const updated = await this.write(ownerId, sessionId, baseRevision, { stage: "done", status: "completed" }, this.db, BRAIN_ONBOARDING_COMPLETE_FROM);
+    return this.reportStage(ownerId, updated);
   }
 }

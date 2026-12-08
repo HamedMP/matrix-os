@@ -113,7 +113,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
         .finally(() => { sweeping = false; });
     }, BRAIN_TEMP_SWEEP_INTERVAL_MS);
     sweepTimer.unref();
-    const captures = new BrainCaptureService({ db, vault });
+    const captures = new BrainCaptureService({ db, vault, events });
     const settings = ownerId ? new BrainSettingsService(db, ownerId) : null;
     // Paused or ingest-killed: nothing new is learned; resume rescans, so nothing is missed either.
     const stopLearning = () => isBrainIngestKilled(env) || Boolean(settings?.isPausedCached());
@@ -134,7 +134,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
       });
     }
     runtime = { vault, events, index: null, capture: { captures, daily: new BrainDailyService(vault, captures), vault }, settings, answer: options.answer ?? null,
-      onboarding: { sessions: new BrainOnboardingService(db, options.onboardingAnswer ?? null), suggestions: new BrainSuggestionService(db, options.appPlacer ?? null, undefined, (app) => isOwnerAppInstalled(options.homePath, app)) },
+      onboarding: { sessions: new BrainOnboardingService(db, options.onboardingAnswer ?? null, undefined, events), suggestions: new BrainSuggestionService(db, options.appPlacer ?? null, undefined, (app) => isOwnerAppInstalled(options.homePath, app)) },
       entities: ownerId ? new BrainEntityRepository(db, vault, (owner, change) => events.append(owner, { type: "brain.entity.changed", payload: change })) : null };
     if (ownerId) {
       try {
