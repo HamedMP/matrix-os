@@ -281,6 +281,15 @@ async function migrateGrowthCampaigns(db: PlatformMigrationExecutor): Promise<vo
   await sql`
     ALTER TABLE ai_funded_promotion_campaigns ADD COLUMN IF NOT EXISTS history_backfilled BOOLEAN NOT NULL DEFAULT false
   `.execute(db);
+  // Match the legacy funded promotion parser, including punctuation and safe integer amounts.
+  await sql`
+    ALTER TABLE ai_funded_promotion_campaigns
+      ADD COLUMN IF NOT EXISTS credit_expires_at TIMESTAMPTZ,
+      DROP CONSTRAINT IF EXISTS ai_funded_promotion_campaigns_campaign_id_check,
+      DROP CONSTRAINT IF EXISTS ai_funded_promotion_campaigns_amount_microusd_check,
+      ADD CONSTRAINT ai_funded_promotion_campaigns_campaign_id_check CHECK (campaign_id ~ '^[a-z0-9][a-z0-9._-]{0,79}$'),
+      ADD CONSTRAINT ai_funded_promotion_campaigns_amount_microusd_check CHECK (amount_microusd BETWEEN 1 AND 9007199254740991)
+  `.execute(db);
   // An older backfill could leave a claim for a deleted grant. Erase those
   // claims before adding the FK, while preserving the campaign's totals.
   await sql`
@@ -389,6 +398,7 @@ export interface AiFundedPromotionCampaignsTable {
   valid_from: ColumnType<string, string | undefined, string>;
   valid_until: string | null;
   credit_ttl_days: number | null;
+  credit_expires_at: ColumnType<string | null, string | null | undefined, never>;
   revision: ColumnType<number, number | undefined, number>;
   updated_by: ColumnType<string, string | undefined, string>;
   created_at: ColumnType<string, string | undefined, never>;

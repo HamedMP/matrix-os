@@ -121,7 +121,7 @@ export async function claimCampaignInTransaction(
     .where(sql<boolean>`claimed_count < max_claims`)
     .where(sql<boolean>`claimed_microusd + amount_microusd <= budget_microusd`);
   if (input.requiredAudience) reserve = reserve.where('audience', '=', input.requiredAudience);
-  const reserved = await reserve.returning(['amount_microusd', 'credit_ttl_days']).executeTakeFirst();
+  const reserved = await reserve.returning(['amount_microusd', 'credit_ttl_days', 'credit_expires_at']).executeTakeFirst();
   if (!reserved) {
     const open = campaign.state === 'active' && Date.parse(campaign.valid_from) <= input.at.getTime()
       && (campaign.valid_until === null || Date.parse(campaign.valid_until) > input.at.getTime());
@@ -130,7 +130,8 @@ export async function claimCampaignInTransaction(
   const amountMicrousd = Number(reserved.amount_microusd);
   await input.grant(trx, {
     entryId: ledgerEntryId, identity: input.identity, kind: 'promotional_grant', amountMicrousd,
-    sourceReference: input.campaignId, expiresAt: creditExpiry(input.at, reserved.credit_ttl_days),
+    sourceReference: input.campaignId, expiresAt: reserved.credit_expires_at
+      ? new Date(reserved.credit_expires_at).toISOString() : creditExpiry(input.at, reserved.credit_ttl_days),
   }, atIso);
   const inserted = await trx.executor.insertInto('ai_funded_promotion_claims').values({
     campaign_id: input.campaignId, clerk_user_id: ownerId, reason_key: reasonKey, ledger_entry_id: ledgerEntryId,

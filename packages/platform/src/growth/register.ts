@@ -2,6 +2,7 @@ import type { Context, Hono } from 'hono';
 import type { MatrixTelemetryEvent } from '@matrix-os/observability/events';
 import { loadPilotCohortPolicy } from '@matrix-os/contracts';
 import type { PlatformDB } from '../db.js';
+import type { AiFundedPromotionalGrantConfig } from '../ai-funded-policy-routes.js';
 import type { ServerFeatureFlags } from '../feature-flags/server-flags.js';
 import { createClerkVerifiedEmailReader } from './clerk-email.js';
 import { loadGrowthConfig } from './config.js';
@@ -39,6 +40,7 @@ export interface RegisterGrowthDeps {
   resolveUserId: (c: Context) => Promise<string | null>;
   capture?: (event: MatrixTelemetryEvent, properties: Record<string, string | number | boolean>, options: { distinctId: string }) => void;
   flags?: ServerFeatureFlags;
+  legacyPromotion?: AiFundedPromotionalGrantConfig;
   /** The funded AI repository: campaign grants (referrals) go through its ledger. */
   fundedRepository?: { grantCreditInTransaction: CampaignLedgerGrant };
   log?: (message: string) => void;
@@ -100,9 +102,8 @@ export function registerGrowthRoutes(app: Hono<any>, deps: RegisterGrowthDeps): 
     }));
     app.route('/internal/ai-funded', createCampaignOperatorRoutes({ db: deps.db, operatorSecret: deps.env.PLATFORM_SECRET, gates }));
   }
-  setFreeAiPolicyGate(gates);
-  // The saved defaults are present before a targeted owner joins the rollout.
-  void seedFigmaFreeAiPolicy(deps.db, new Date()).catch((error: unknown) => {
+  // Only expose the owner rollout after the campaign, its history and the policy commit.
+  void seedFigmaFreeAiPolicy(deps.db, new Date(), deps.legacyPromotion).then(() => setFreeAiPolicyGate(gates)).catch((error: unknown) => {
     log(`[growth] campaign seed failed: ${error instanceof Error ? error.name : 'unknown'}`);
   });
   app.route('/', createClaimRoutes({
