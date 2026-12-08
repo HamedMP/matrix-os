@@ -1,6 +1,7 @@
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { AppWindowResizeControls } from "../window/AppWindowResizeControls";
-import { useCallback, useRef, type CSSProperties, type PointerEvent } from "react";
+import { useCallback, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { WindowChromeProvider, type WindowChrome } from "@matrix-os/ui/desktop";
 import type { ChatState } from "@/hooks/useChatState";
 import type { AppWindow } from "@/hooks/useWindowManager";
 import type { DockConfig } from "@/stores/desktop-config";
@@ -117,6 +118,24 @@ export function DesktopWindow({
   const usesTerminalChrome = win.path.startsWith("__terminal__") && !desktopParity;
   const publishingSlug = publishingAppSlugFromPath(win.path);
   const windowRef = useRef<HTMLDivElement>(null);
+  // D-13: an app that draws the window's controls itself (Files, Figma 36.1) claims them, and the
+  // identity header steps aside while it does.
+  const [chromeClaimed, setChromeClaimed] = useState(false);
+  const claimChrome = useCallback(() => {
+    setChromeClaimed(true);
+    return () => setChromeClaimed(false);
+  }, []);
+  const windowChrome = useMemo<WindowChrome | null>(() => (studioChrome ? {
+    controls: <TrafficLights onClose={() => onCloseWindow(win.id)} onMinimize={() => onAnimateMinimize(win.id)} onFullscreen={() => onToggleFullscreen(win.id)} />,
+    dragHandlers: {
+      onPointerDown: (event) => onDragStart(win.id, event as PointerEvent),
+      onPointerMove: (event) => onDragMove(event as PointerEvent),
+      onPointerUp: onDragEnd,
+      onPointerCancel: onDragEnd,
+      onDoubleClick: () => onToggleFullscreen(win.id),
+    },
+    claim: claimChrome,
+  } : null), [claimChrome, onAnimateMinimize, onCloseWindow, onDragEnd, onDragMove, onDragStart, onToggleFullscreen, studioChrome, win.id]);
 
   let dockTargetX = 0;
   let dockTargetY = 0;
@@ -178,7 +197,7 @@ export function DesktopWindow({
       style={windowStyle}
       onMouseDown={() => !isFullscreen && onFocusWindow(win.id)}
     >
-      {isFullscreen && desktopParity && win.path === "__chat__" ? null : studioChrome ? (
+      {isFullscreen && desktopParity && win.path === "__chat__" ? null : studioChrome && chromeClaimed ? null : studioChrome ? (
         <WebWindowIdentityHeader
           title={win.title}
           subtitle={studioChrome.subtitle}
@@ -230,6 +249,7 @@ export function DesktopWindow({
       </CardHeader>}
 
       <CardContent className="relative flex-1 p-0 min-h-0">
+        <WindowChromeProvider value={windowChrome}>
         {win.path.startsWith("__terminal__") ? (
           <TerminalApp
             sharedScopeId={win.sharedTerminalScopeId ?? null}
@@ -320,6 +340,7 @@ export function DesktopWindow({
           <RegisteredBuiltinSurface windowId={win.id} path={win.path} title={win.title} active={active} visible={visible} mobile={false} presentation="desktop" close={() => onCloseWindow(win.id)} fallback={<AppViewer path={win.path} active={active}
             sharedAppTarget={win.sharedAppTarget} onOpenApp={onAppOpen} visible={visible} />} />
         )}
+        </WindowChromeProvider>
         {interacting && (
           <div className="absolute inset-0 z-10" />
         )}

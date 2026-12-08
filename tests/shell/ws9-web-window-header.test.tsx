@@ -11,6 +11,19 @@ import type { AppWindow } from "@/hooks/useWindowManager";
 
 vi.mock("@/components/AppViewer", () => ({ AppViewer: () => <div data-testid="app-viewer" /> }));
 vi.mock("@/components/app-sites/AppSiteButton", () => ({ AppSiteButton: () => <button type="button">Publish app</button> }));
+// Like the real Files explorer (Figma 36.1): it claims the window's controls and draws them itself.
+vi.mock("@/components/file-browser/FileBrowser", async () => {
+  const ReactModule = await import("react");
+  const { useWindowChrome } = await import("@matrix-os/ui/desktop");
+  return {
+    FileBrowser: () => {
+      const chrome = useWindowChrome();
+      const claim = chrome?.claim;
+      ReactModule.useLayoutEffect(() => claim?.(), [claim]);
+      return <div data-testid="files-own-chrome">{chrome?.controls}</div>;
+    },
+  };
+});
 
 afterEach(() => {
   cleanup();
@@ -61,6 +74,21 @@ describe("Web Desktop window identity header", () => {
     const header = screen.getByRole("toolbar", { name: "Sheets window" });
     expect(header.textContent).toContain("Sheets");
     expect(header.textContent).not.toContain("undefined");
+  });
+
+  it("lets Files draw the window controls itself, with no second header (Figma 36.1)", () => {
+    const win: AppWindow = { id: "files-1", title: "Files", path: "__file-browser__", x: 20, y: 20, width: 640, height: 480, minimized: false, zIndex: 10 };
+    const close = vi.fn();
+    const noop = vi.fn();
+    render(<DesktopWindow win={win} chat={null} dockPosition="bottom" fullscreenWindowId={null}
+      interacting={false} minimizingIds={new Set()} onAnimateMinimize={noop} onCloseWindow={close}
+      onDragEnd={noop} onDragMove={noop} onDragStart={noop} onFocusWindow={noop} onOpenWindow={noop}
+      onResizeInteractionChange={noop} onToggleFullscreen={noop} topInset={38} studioChrome={{ subtitle: "Build box" }} />);
+    expect(screen.queryByRole("toolbar", { name: "Files window" })).toBeNull();
+    const own = screen.getByTestId("files-own-chrome");
+    expect(screen.getAllByRole("button", { name: "Close" })).toHaveLength(1);
+    fireEvent.click(within(own).getByRole("button", { name: "Close" }));
+    expect(close).toHaveBeenCalledWith(win.id);
   });
 
   it("keeps today's centered title bar while Studio chrome is off", () => {
