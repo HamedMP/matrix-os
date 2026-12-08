@@ -57,6 +57,12 @@ function toEntity(row: Row): BrainEntity {
   return BrainEntitySchema.parse({ id: row.id, kind: row.kind, status: row.status, data: parse(row.data), evidence: parse(row.evidence), revision: row.revision });
 }
 
+const readableEntity = sql<boolean>`(brain_entities.google_source_id IS NULL OR EXISTS (
+  SELECT 1 FROM google_copy_registry c WHERE c.owner_id = brain_entities.owner_id
+    AND c.kind = 'derived' AND c.entity_ref = 'brain-entity-' || brain_entities.id::text
+    AND c.state = 'active' AND c.retention_deadline > now()
+))`;
+
 /**
  * brain_entities: candidates from the extractors, confirmed or dismissed by the owner (O-4).
  * Reruns update candidates in place by key; confirmed and dismissed entities are never touched by
@@ -128,7 +134,7 @@ export class BrainEntityRepository {
 
   async list(ownerId: string, filter: { kind?: BrainEntityKind; status?: BrainEntityStatus } = {}): Promise<BrainEntity[]> {
     let query = this.db.selectFrom("brain_entities").select(["id", "kind", "status", "data", "evidence", "revision"])
-      .where("owner_id", "=", ownerId).where("deleted_at", "is", null);
+      .where("owner_id", "=", ownerId).where("deleted_at", "is", null).where(readableEntity);
     if (filter.kind) query = query.where("kind", "=", filter.kind);
     if (filter.status) query = query.where("status", "=", filter.status);
     const rows = await query.orderBy("kind").orderBy("key").limit(LIST_MAX).execute();
@@ -143,7 +149,7 @@ export class BrainEntityRepository {
     const limit = Math.min(Math.max(filter.limit ?? LIST_MAX, 1), LIST_MAX);
     const after = filter.cursor ? decodeCursor(filter.cursor) : null;
     let query = this.db.selectFrom("brain_entities").select(["id", "kind", "status", "data", "evidence", "revision", "key"])
-      .where("owner_id", "=", ownerId).where("deleted_at", "is", null);
+      .where("owner_id", "=", ownerId).where("deleted_at", "is", null).where(readableEntity);
     if (filter.kind) query = query.where("kind", "=", filter.kind);
     if (filter.status) query = query.where("status", "=", filter.status);
     if (after) query = query.where(sql<boolean>`(kind, key) > (${after.kind}, ${after.key})`);
@@ -165,7 +171,7 @@ export class BrainEntityRepository {
       SELECT data->>'currency' AS currency, data->>'cadence' AS cadence, sum((data->>'amountMinor')::bigint) AS total
       FROM brain_entities
       WHERE owner_id = ${ownerId} AND kind = 'subscription' AND status = 'confirmed' AND deleted_at IS NULL
-        AND data->>'currency' IS NOT NULL AND data->>'amountMinor' IS NOT NULL
+        AND data->>'currency' IS NOT NULL AND data->>'amountMinor' IS NOT NULL AND ${readableEntity}
       GROUP BY 1, 2`.execute(this.db);
     return subscriptionTotals(groups.rows.map((row) => ({ currency: row.currency, cadence: row.cadence as SubscriptionData["cadence"], amountMinor: Number(row.total) })));
   }
@@ -235,9 +241,18 @@ export class BrainEntityRepository {
   }
 
   /** After the commit: person notes (outside any transaction) and the change events. */
-  async afterConfirmed(ownerId: string, result: BrainConfirmResult): Promise<void> {
-    await this.writeNotes(ownerId, result.confirmed);
+  async afterConfirmed(ownerId: string, result: BrainConfirmResult): Promise<{ created: number; failed: number }> {
+    const notes = await this.writeNotes(ownerId, result.confirmed);
     await this.publish(ownerId, BRAIN_ENTITY_KINDS.map((kind) => ({ kind, change: "confirmed" as const, count: result.counts[kind] })));
+    return notes;
+  }
+
+  async retryPersonNotes(ownerId: string, ids: readonly string[]): Promise<{ created: number; failed: number }> {
+    if (!ids.length) return { created: 0, failed: 0 };
+    const pending = await this.db.selectFrom("brain_entities").select(["id", "kind", "status", "data", "evidence", "revision"])
+      .where("owner_id", "=", ownerId).where("id", "in", ids).where("kind", "=", "person")
+      .where("status", "=", "confirmed").where("note_path", "is", null).where("deleted_at", "is", null).execute();
+    return this.writeNotes(ownerId, pending.map(toEntity));
   }
 
   /** Runs `work` in one transaction on Brain's database. */
@@ -288,25 +303,32 @@ export class BrainEntityRepository {
   /**
    * Person notes are written after the commit: a vault save triggers index work that needs its own pool
    * connection, so it must not wait inside an open transaction. Create-only, so a retry is harmless; a
-   * failed write is logged and the confirmation stands (the person can add the note by hand).
+   * failed write is reported to onboarding and the confirmation stands.
    */
-  private async writeNotes(ownerId: string, entities: readonly BrainEntity[]): Promise<void> {
-    if (!this.vault) return;
+  private async writeNotes(ownerId: string, entities: readonly BrainEntity[]): Promise<{ created: number; failed: number }> {
+    let created = 0;
+    let failed = 0;
     for (const entity of entities) {
-      if (entity.kind !== "person") continue;
+      if (entity.kind !== "person" || !personFileName(entity.data.name)) continue;
       try {
         const row = await this.db.selectFrom("brain_entities").select("google_source_id")
-          .where("id", "=", entity.id).where("owner_id", "=", ownerId).where("deleted_at", "is", null).executeTakeFirst();
+          .where("id", "=", entity.id).where("owner_id", "=", ownerId).where("status", "=", "confirmed")
+          .where("note_path", "is", null).where("deleted_at", "is", null).executeTakeFirst();
         if (!row) continue;
-        const notePath = row.google_source_id
+        const notePath = row.google_source_id && this.vault
           ? await writeGooglePersonNote(this.db, this.vault, ownerId, row.google_source_id, entity.id, entity.data.name, entity.data.relation)
           : await this.writePersonNote(entity.data.name, entity.data.relation);
-        if (notePath) await this.db.updateTable("brain_entities").set({ note_path: notePath })
-          .where("id", "=", entity.id).where("owner_id", "=", ownerId).execute();
+        if (!notePath) { failed++; continue; }
+        const saved = await this.db.updateTable("brain_entities").set({ note_path: notePath })
+          .where("id", "=", entity.id).where("owner_id", "=", ownerId).where("note_path", "is", null)
+          .where("deleted_at", "is", null).returning("id").executeTakeFirst();
+        if (saved) created++;
       } catch (error: unknown) {
+        failed++;
         console.warn("[brain] person note failed:", error instanceof Error ? error.name : typeof error);
       }
     }
+    return { created, failed };
   }
 
   /**

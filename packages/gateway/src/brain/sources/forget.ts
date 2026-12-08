@@ -62,18 +62,21 @@ export async function forgetCounts(db: Kysely<BrainDatabase>, source: Source): P
   });
 }
 
-export async function scrubDerivedNote(vault: VaultService, path: string, sourceId: string): Promise<void> {
+export async function scrubDerivedNote(vault: VaultService, path: string, sourceId: string, verify = false): Promise<void> {
   // Source IDs are DB UUIDs. Stop before a second opener if a closing fence is missing.
   const open = `<!-- matrix:derived source=${sourceId} -->`;
   const close = "<!-- /matrix:derived -->";
+  const cleared = `<!-- matrix:source-cleared source=${sourceId} -->`;
   const fence = new RegExp(`${open}(?:(?!<!-- matrix:derived)[\\s\\S])*?${close}(?:\\r?\\n)?`, "g");
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      await vault.rewriteStoredNote(path, (content) => {
-        const remaining = content.replace(fence, "");
+      const found = await vault.rewriteStoredNote(path, (content) => {
+        if (verify && !content.includes(open) && !content.includes(cleared)) throw new BrainError("conflict");
+        const remaining = content.replace(fence, verify && !content.includes(cleared) ? () => `${cleared}\n` : "");
         if (remaining.includes(open)) throw new BrainError("conflict");
         return remaining;
       });
+      if (verify && !found) throw new BrainError("conflict");
       return;
     } catch (error: unknown) {
       if (error instanceof BrainError && error.code === "not_found") return;
@@ -89,7 +92,7 @@ export interface BrainForgetOptions {
   google?: BrainGoogleSourcesPort;
   revokeGoogle?: BrainGoogleSourcesPort["revoke"];
   now(): Date;
-  publish(kind: Source["kind"]): Promise<void>;
+  publish(kind: Source["kind"], removedRevision?: number): Promise<void>;
 }
 
 export class BrainForgetWorker {
@@ -142,15 +145,24 @@ export class BrainForgetWorker {
   private async runDue(): Promise<void> {
     const { db, now, ownerId } = this.options;
     const at = now();
-    const due = await db.selectFrom("brain_sources").selectAll()
+    const expired = sql<boolean>`EXISTS (
+      SELECT 1 FROM google_copy_registry c
+      WHERE c.owner_id = ${ownerId} AND c.kind = 'derived' AND c.entity_ref LIKE 'brain-%' AND c.state <> 'deleted'
+        AND c.retention_deadline <= ${at} AND c.origins @> jsonb_build_array(jsonb_build_object('connectionId', brain_sources.google_origin_id))
+    )`;
+    const due = await db.selectFrom("brain_sources").selectAll().select(expired.as("retention_expired"))
       .where("scope_kind", "=", "personal").where("scope_id", "=", ownerId)
-      .where("kind", "in", BrainSourceKindSchema.options)
-      .where("status", "in", ["forget_pending", "forgetting"]).where("forget_after", "<=", at)
+      .where((eb) => eb.or([eb("kind", "in", BrainSourceKindSchema.options), eb("retired_kind", "in", BrainSourceKindSchema.options)]))
+      .where((eb) => eb.or([
+        eb.and([eb("status", "in", ["forget_pending", "forgetting"]), eb("forget_after", "<=", at)]),
+        eb.and([eb("status", "not in", ["forget_pending", "forgetting"]), eb("google_origin_id", "is not", null), expired]),
+      ]))
       .where((eb) => eb.or([eb("forget_lease_until", "is", null), eb("forget_lease_until", "<=", at)]))
       .orderBy("forget_after").limit(2).execute();
     for (const source of due) {
       this.lifetime.signal.throwIfAborted();
-      await this.purge(source, this.lifetime.signal, source.forget_revoke);
+      const revoke = source.status.startsWith("forget") ? source.forget_revoke : !source.retention_expired;
+      await this.purge(source, this.lifetime.signal, revoke);
     }
   }
 
@@ -161,7 +173,8 @@ export class BrainForgetWorker {
     const sources = await db.selectFrom("brain_sources").selectAll()
       .where("scope_kind", "=", "personal").where("scope_id", "=", ownerId).where("connection_id", "=", connectionId)
       .where("google_origin_id", "=", originId)
-      .where("kind", "in", BrainSourceKindSchema.options).limit(2).execute();
+      .where((eb) => eb.or([eb("kind", "in", BrainSourceKindSchema.options), eb("retired_kind", "in", BrainSourceKindSchema.options)]))
+      .limit(2).execute();
     for (const source of sources) {
       if (!(await this.purge(source, lifetime, false, false))) throw new BrainError("unavailable");
     }
@@ -180,6 +193,7 @@ export class BrainForgetWorker {
       .returningAll().executeTakeFirst();
     if (!locked) return false;
     let failedRevoke = false;
+    let removedRevision: number | undefined;
     try {
       for (;;) {
         signal.throwIfAborted();
@@ -189,7 +203,7 @@ export class BrainForgetWorker {
           .orderBy("id").limit(NOTE_BATCH).execute();
         for (const note of notes) {
           signal.throwIfAborted();
-          await scrubDerivedNote(vault, note.ref, source.id);
+          await scrubDerivedNote(vault, note.ref, source.id, true);
         }
         const remaining = await db.transaction().execute(async (trx) => {
           signal.throwIfAborted();
@@ -215,9 +229,10 @@ export class BrainForgetWorker {
       if (revoke && source.connection_id) {
         failedRevoke = true;
         const disconnect = google ? google.revoke.bind(google) : this.options.revokeGoogle;
-        if (!disconnect) throw new BrainError("unavailable");
-        const kind = BrainSourceKindSchema.parse(source.kind);
-        await googleCall(signal, (bounded) => disconnect({ ownerId, kind, connectionId: source.connection_id!, purpose: BRAIN_GOOGLE_PURPOSE }, bounded));
+        const consentId = source.google_consent_id;
+        if (!disconnect || !consentId) throw new BrainError("unavailable");
+        const kind = BrainSourceKindSchema.parse(source.retired_kind ?? source.kind);
+        await googleCall(signal, (bounded) => disconnect({ ownerId, kind, connectionId: source.connection_id!, consentId, purpose: BRAIN_GOOGLE_PURPOSE }, bounded));
         failedRevoke = false;
         // A crash during receipt cleanup must resume without re-revoking a removed grant.
         await db.updateTable("brain_sources").set({ forget_revoke: false }).where("id", "=", source.id)
@@ -226,14 +241,15 @@ export class BrainForgetWorker {
       const originId = source.google_origin_id ?? source.connection_id;
       if (settleRegistry && originId) await finishBrainCopyPurge(db, ownerId, originId, signal);
       const removed = await db.deleteFrom("brain_sources").where("id", "=", source.id)
-        .where("revision", "=", locked.revision).returning("id").executeTakeFirst();
+        .where("revision", "=", locked.revision).returning("revision").executeTakeFirst();
+      removedRevision = removed ? removed.revision + 1 : undefined;
       return Boolean(removed);
     } finally {
       await db.updateTable("brain_sources").set({
         forget_lease_until: null, forget_after: new Date(now().getTime() + RETRY_MS),
         error_code: failedRevoke ? "access_not_revoked" : "unavailable",
       }).where("id", "=", source.id).where("revision", "=", locked.revision).execute();
-      await this.options.publish(source.kind);
+      await this.options.publish(source.retired_kind ?? source.kind, removedRevision);
     }
   }
 

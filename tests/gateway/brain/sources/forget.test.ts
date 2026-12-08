@@ -11,7 +11,7 @@ describe("forget a Brain source", () => {
   afterEach(async () => { await harness?.close(); });
 
   it("counts a grant with nothing learned, supports undo, and revokes after the deadline", async () => {
-    const revoke = vi.fn(async () => undefined);
+    const revoke = vi.fn<BrainGoogleSourcesPort["revoke"]>(async () => undefined);
     const connectionId = "44db5700-d7b0-49d5-9541-dd4bfaa96e50";
     const consentId = "17bf5ee3-21b8-4ac2-8c89-e18b770feba6";
     const google: BrainGoogleSourcesPort = {
@@ -49,9 +49,14 @@ describe("forget a Brain source", () => {
     const current = await (await harness.request("/sources/gmail/forget-preview")).json();
     expect((await forget(current.revision)).status).toBe(200);
     await harness.db.updateTable("brain_sources").set({ forget_after: new Date(0) }).where("scope_id", "=", OWNER).execute();
-    await vi.waitFor(() => expect(revoke).toHaveBeenCalledOnce(), { timeout: 3_000 });
+    await vi.waitFor(() => expect(revoke).toHaveBeenCalledExactlyOnceWith(
+      { ownerId: OWNER, kind: "gmail", connectionId, purpose: "brain_personal_index", consentId }, expect.any(AbortSignal),
+    ), { timeout: 3_000 });
     await vi.waitFor(async () => {
       expect(await (await harness.request("/sources/gmail/status")).json()).toMatchObject({ status: "not_connected" });
+      const event = await harness.db.selectFrom("brain_events").select("payload").where("type", "=", "brain.source.status")
+        .orderBy("seq", "desc").executeTakeFirst();
+      expect(event?.payload).toMatchObject({ kind: "gmail", status: "not_connected", items: 0 });
     });
   });
 
@@ -66,7 +71,8 @@ describe("forget a Brain source", () => {
     await harness.brain.close();
     const source = await harness.db.insertInto("brain_sources").values({
       scope_kind: "personal", scope_id: OWNER, kind: "gmail", status: "forgetting",
-      connection_id: "44db5700-d7b0-49d5-9541-dd4bfaa96e50", forget_after: new Date(0),
+      connection_id: "44db5700-d7b0-49d5-9541-dd4bfaa96e50", google_consent_id: "17bf5ee3-21b8-4ac2-8c89-e18b770feba6",
+      forget_after: new Date(0),
     }).returning("id").executeTakeFirstOrThrow();
     await sql`INSERT INTO brain_items (source_id, scope_id, external_id, kind, title, body, occurred_at, content_hash)
       SELECT ${source.id}, ${OWNER}, n::text, 'email', '', '', now(), '' FROM generate_series(1,1005) n`.execute(harness.db);

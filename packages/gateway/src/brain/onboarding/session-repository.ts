@@ -1,6 +1,6 @@
 import { sql, type Kysely } from "kysely";
 import {
-  BRAIN_ONBOARDING_COMPLETE_FROM, BRAIN_ONBOARDING_MOVES_INTO, BRAIN_ONBOARDING_STAGES, BrainNotedChipSchema, BrainOnboardingTurnSchema,
+  BRAIN_ONBOARDING_COMPLETE_FROM, BRAIN_ONBOARDING_MOVES_INTO, BRAIN_ONBOARDING_REVIEWED_MAX, BRAIN_ONBOARDING_STAGES, BrainNotedChipSchema, BrainOnboardingTurnSchema,
   type BrainNotedChip, type BrainOnboardingStage, type BrainOnboardingState,
 } from "@matrix-os/contracts/brain";
 import { z } from "zod/v4";
@@ -168,6 +168,19 @@ export class BrainOnboardingService {
       .where("owner_id", "=", ownerId).where("id", "=", session.id).where("revision", "=", session.revision).executeTakeFirst();
     if (!row?.confirmed_people) throw new BrainOnboardingConflict(await this.latest(ownerId));
     return z.array(BrainNotedChipSchema).parse(row.confirmed_people);
+  }
+
+  async snapshotEntityPeople(db: Kysely<BrainDatabase>, ownerId: string, session: BrainOnboardingState, ids: string[]): Promise<void> {
+    await db.updateTable("brain_onboarding_sessions").set({ confirmed_entity_people: JSON.stringify(ids) })
+      .where("owner_id", "=", ownerId).where("id", "=", session.id).where("revision", "=", session.revision)
+      .returning("id").executeTakeFirstOrThrow();
+  }
+
+  async confirmedEntityPeople(ownerId: string, session: BrainOnboardingState): Promise<string[]> {
+    const row = await this.db.selectFrom("brain_onboarding_sessions").select("confirmed_entity_people")
+      .where("owner_id", "=", ownerId).where("id", "=", session.id).where("revision", "=", session.revision).executeTakeFirst();
+    if (!row) throw new BrainOnboardingConflict(await this.latest(ownerId));
+    return z.array(z.uuid()).max(BRAIN_ONBOARDING_REVIEWED_MAX).parse(row.confirmed_entity_people);
   }
 
   /** One typed or transcribed turn: Noted chips from it, then Matrix's next question. */

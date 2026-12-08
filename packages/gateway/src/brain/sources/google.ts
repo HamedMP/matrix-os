@@ -1,6 +1,3 @@
-import { z } from "zod/v4";
-import { createBotIntegrationClient, type BotIntegrationTransport } from "../../bots/integration-client.js";
-import { discardGooglePolicyResponse } from "../../google-data/runtime/response-cleanup.js";
 import type { BrainSourceKind, BrainSourceScopes } from "@matrix-os/contracts/brain";
 import type { GoogleOrigin, RecordGoogleCopy } from "../../google-data/provenance/index.js";
 import { awaitBrainOperation } from "../abort.js";
@@ -40,24 +37,11 @@ export interface BrainGoogleConnection {
 export interface BrainGoogleSourcesPort {
   resolve(subject: Subject, signal: AbortSignal): Promise<BrainGoogleConnection | null>;
   grant(subject: Subject & { connectionId: string; scopes: BrainSourceScopes }, signal: AbortSignal): Promise<boolean>;
-  revoke(subject: Subject & { connectionId: string }, signal: AbortSignal): Promise<void>;
+  /** Revoke only this consent after verifying its current revision with Google-data authority. */
+  revoke(subject: Subject & { connectionId: string; consentId: string }, signal: AbortSignal): Promise<void>;
 }
 
 export function googleCall<T>(lifetime: AbortSignal, operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
   const signal = AbortSignal.any([lifetime, AbortSignal.timeout(GOOGLE_CALL_MS)]);
   return awaitBrainOperation(signal, () => operation(signal));
-}
-
-/** The owner-scoped disconnect routes call provider revocation and revoke the Google-data consent. */
-export function createBrainGoogleRevoker(transport: BotIntegrationTransport): BrainGoogleSourcesPort["revoke"] {
-  const integrations = createBotIntegrationClient(transport);
-  return async ({ ownerId, kind, connectionId }, signal) => {
-    const id = z.uuid().parse(connectionId);
-    const connection = (await integrations.inventory(ownerId, signal)).find((candidate) => candidate.connectionId === id);
-    if (!connection) return;
-    if (connection.service !== (kind === "gmail" ? "gmail" : "google_calendar")) throw new Error("Source connection changed");
-    const result = await transport(ownerId, { method: "DELETE", path: `/${id}`, signal });
-    discardGooglePolicyResponse(result);
-    if (result.status !== 200 && result.status !== 404) throw new Error("Source revocation unavailable");
-  };
 }

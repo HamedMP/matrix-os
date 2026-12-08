@@ -309,6 +309,32 @@ export const BRAIN_MIGRATIONS: readonly BrainMigration[] = [
       await sql`ALTER TABLE brain_sources ADD COLUMN google_origin_id text`.execute(trx);
     },
   },
+  {
+    id: "0016_personal_source_consent_id",
+    async up(trx) {
+      await sql`ALTER TABLE brain_sources ADD COLUMN google_consent_id uuid`.execute(trx);
+    },
+  },
+  {
+    id: "0017_personal_source_retired_kind",
+    async up(trx) {
+      await sql`ALTER TABLE brain_sources ADD COLUMN retired_kind text CHECK (retired_kind IN ('gmail', 'calendar'))`.execute(trx);
+    },
+  },
+  {
+    id: "0018_onboarding_entity_people",
+    async up(trx) {
+      await sql`ALTER TABLE brain_onboarding_sessions ADD COLUMN confirmed_entity_people jsonb NOT NULL DEFAULT '[]'::jsonb`.execute(trx);
+    },
+  },
+  {
+    id: "0019_personal_source_retention",
+    async up(trx) {
+      await sql`CREATE INDEX IF NOT EXISTS google_copy_brain_expiry
+        ON google_copy_registry (owner_id, retention_deadline)
+        WHERE kind = 'derived' AND entity_ref LIKE 'brain-%' AND state <> 'deleted'`.execute(trx);
+    },
+  },
 ];
 
 // Single-connection owner databases cannot start overlapping transactions on the same handle.
