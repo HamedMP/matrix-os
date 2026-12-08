@@ -254,6 +254,10 @@ import { wsConnectionsActive } from "./metrics.js";
 import { createTrustedOsViewAgentTools } from "./os-view-state/trusted-agent-tools.js";
 import type { OsViewStateRepository } from "./os-view-state/repository.js";
 import { registerBridgeDataRoutes } from "./server/bridge-routes.js";
+import { registerAppOs } from "./server/app-os-routes.js";
+import { registerPublicApi } from "./public-api/register.js";
+import { createAppOsGrantStore } from "./app-os/grant-store.js";
+import { isAppManifestPath } from "./app-os/installations.js";
 import { registerCanvasGatewayRoutes } from "./server/canvas-gateway-routes.js";
 import { registerCodingAgentThreadWebSocketRoutes } from "./server/coding-agent-thread-ws-routes.js";
 import { registerCollaborationChatRoutes } from "./server/collaboration-chat-routes.js";
@@ -320,7 +324,8 @@ export async function createGateway(config: GatewayConfig) {
   const posthogErrorTracker = installPostHogHonoErrorTracking(app, {
     service: "matrix-gateway",
   });
-  const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
+  const nodeWebSocket = createNodeWebSocket({ app });
+  const { injectWebSocket, upgradeWebSocket } = nodeWebSocket;
 
   const terminalWorkspaceRuntime = new TerminalRuntimeSocketClient({
     socketPath: process.env.MATRIX_TERMINAL_RUNTIME_SOCKET ?? "/run/matrix/terminal-runtime.sock",
@@ -884,7 +889,9 @@ export async function createGateway(config: GatewayConfig) {
       : process.env.GEMINI_API_KEY ?? "";
 
 
+  const appGrants = createAppOsGrantStore({ homePath });
   const homeMirrorLifecycle = createGatewayHomeMirrorLifecycle({
+    appManifests: appGrants,
     enabled: process.env.MATRIX_HOME_MIRROR === "true",
     homeRoot: homePath,
     syncR2,
@@ -1166,6 +1173,7 @@ export async function createGateway(config: GatewayConfig) {
 
   watcher.on((change) => {
     broadcast(change);
+    if (change.event === "unlink" && isAppManifestPath(change.path)) void appGrants.recheck();
     if (change.path === "system/setup-plan.json") {
       provisioner.onSetupPlanChange().catch((err: Error) => {
         broadcastError(`Provisioning error: ${err.message}`);
@@ -1297,7 +1305,7 @@ export async function createGateway(config: GatewayConfig) {
   registerGatewayProjectFileRoutes(app, {
     homePath, filePreviewService, executionRoots: canonicalChatExecutionRoots,
     projects: codingAgentProjectManager, projectOperationAdmission: gatewayCollaboration?.projectOperationAdmission,
-    officeDocumentRoutes: officeDocuments.routes,
+    officeDocumentRoutes: officeDocuments.routes, appRemoval: appGrants.removing,
   });
 
   const bridgeQueryBodyLimit = bodyLimit({ maxSize: 1_000_000 });
@@ -1307,10 +1315,13 @@ export async function createGateway(config: GatewayConfig) {
     app, homePath, dispatcher, logBestEffortFailure, logUnexpectedJsonParseFailure,
   });
 
+  const publicApi = registerPublicApi(app, { env: process.env, version: runningVersion, terminal: terminalWorkspaceRuntime, terminalOwnerIds: terminalRuntimeOwnerIds });
+  const appOs = registerAppOs(app, { homePath, grants: appGrants, terminal: terminalWorkspaceRuntime, terminalOwnerIds: terminalRuntimeOwnerIds, describeSystem: publicApi.describeSystem });
   registerBridgeDataRoutes(app, {
     homePath, queryEngine, appRegistry, kvStore, ensureAppProvisioned,
     broadcast, queryBodyLimit: bridgeQueryBodyLimit, dataBodyLimit: bridgeDataBodyLimit,
     logUnexpectedJsonParseFailure, projectPathAdmission: officeDocuments.projectPathAdmission,
+    appFileApprovals: appOs.fileApprovals,
   });
 
   registerAppIntegrationCapabilities(app, {
@@ -1336,7 +1347,7 @@ export async function createGateway(config: GatewayConfig) {
 
   registerHomeUtilityRoutes({
     app, homePath, conversations, canvasService, dispatcher, cronService,
-    channelManager, interactionLogger, broadcast, logBestEffortFailure,
+    channelManager, interactionLogger, broadcast, logBestEffortFailure, appRemoval: appGrants.removing,
   });
 
   registerSystemOperatorRoutes({
@@ -1674,7 +1685,7 @@ export async function createGateway(config: GatewayConfig) {
 
   herdrViewers = registerTerminalSockets({
     app, upgradeWebSocket, homePath, terminalWorkspaceRuntime, terminalLiveOwnership, workspaceSessionRuntimeBridge,
-    terminalRuntimeOwnerIds, chatRepository, terminalWorkspaceProjectAdmission, terminalAgents, herdrSessions,
+    terminalRuntimeOwnerIds, chatRepository, terminalWorkspaceProjectAdmission, terminalAgents, herdrSessions, appOs, nodeWebSocket,
     captureTerminalEvent, getPrincipal: requireRequestPrincipal,
     logBestEffortFailure, logUnexpectedJsonParseFailure, logUnexpectedWsSendFailure,
   });
@@ -1910,6 +1921,7 @@ export async function createGateway(config: GatewayConfig) {
       workspaceSessionRuntimeBridge.close();
       // Herdr viewers, terminal event subscribers and waiters, then herdr-core, before the runtime client goes.
       herdrViewers?.drain();
+      await appOs.close();
       await terminalAgentServices?.close();
       await herdrSessions?.close();
       await localTerminalAgentToken?.close();

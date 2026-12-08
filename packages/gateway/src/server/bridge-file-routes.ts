@@ -1,5 +1,6 @@
 import type { Hono } from "hono";
 import { APP_FILES_BRIDGE_PATH } from "@matrix-os/contracts/app-files";
+import type { AppFileApprovals } from "../app-files/apps-write.js";
 import { createAppFileRoutes } from "../app-files/routes.js";
 import type { LegacyProjectPathAdmission } from "../collaboration/project-path-admission.js";
 import { readPrincipalRuntimeConfig, requireRequestPrincipal } from "../request-principal.js";
@@ -10,6 +11,8 @@ export interface BridgeFileRouteOptions {
   env?: NodeJS.ProcessEnv;
   /** The owner file routes' collaboration fence; app writes into a shared or fenced project are refused. */
   projectPathAdmission?: LegacyProjectPathAdmission;
+  /** The owner's `apps.write` approvals; without them no app changes files under `apps/`. */
+  appFileApprovals?: AppFileApprovals;
 }
 
 /**
@@ -25,6 +28,7 @@ export function registerBridgeFileRoutes(app: Hono, options: BridgeFileRouteOpti
     homePath: options.homePath,
     ownerIds,
     resolveOwner: (context) => requireRequestPrincipal(context, principalConfig).userId,
+    ...(options.appFileApprovals ? { approvals: options.appFileApprovals } : {}),
     ...(options.projectPathAdmission ? { projectPathAdmission: options.projectPathAdmission } : {}),
   }));
 }

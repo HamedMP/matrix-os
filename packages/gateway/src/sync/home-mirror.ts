@@ -37,6 +37,9 @@ import {
   buildStagingKey,
   type R2Client,
 } from "./r2-client.js";
+import { isApprovalsAuthority } from "../app-os/authority.js";
+import type { AppOsGrantStore } from "../app-os/grant-store.js";
+import { isAppManifestPath } from "../app-os/installations.js";
 import type { Manifest, ManifestEntry } from "./types.js";
 import type { PeerRegistry, SyncPeerConnection } from "./ws-events.js";
 import { resolveSyncScope, syncScopeRegistryKey } from "./runtime-scope.js";
@@ -98,6 +101,8 @@ export interface HomeMirrorConfig {
   tempFileMaxAgeMs?: number;
   /** Called each time a local watcher (initial or policy rebuild) finishes its initial scan. */
   onLocalWatcherReady?: () => void;
+  /** Told when a peer's change deletes an app manifest or creates one where there was none, not when it replaces one. */
+  appManifests?: Pick<AppOsGrantStore, "removing" | "creating">;
 }
 
 export interface HomeMirror {
@@ -326,8 +331,8 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
   }
 
   async function publishLocalFile(safeRelPath: string): Promise<void> {
-    if (ignored(safeRelPath)) return;
     const absPath = join(config.homeRoot, safeRelPath);
+    if (ignored(safeRelPath) || await isApprovalsAuthority(config.homeRoot, absPath)) return;
 
     await enqueue(async () => {
       const localFile = await readLocalFileForPush(absPath, maxPushBytes);
@@ -459,6 +464,7 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
     if (safeRelPath === SYNCIGNORE_PATH && entry.size > SYNCIGNORE_MAX_BYTES) {
       throw new Error(`.syncignore exceeds ${SYNCIGNORE_MAX_BYTES} bytes`);
     }
+    if (await isApprovalsAuthority(config.homeRoot, absPath)) return;
     let expectedHash: string | null = null;
     try {
       const localStat = await lstat(absPath);
@@ -500,23 +506,28 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
     // The staging name does not grow with the target's, so a long but valid
     // filename still fits in its directory.
     const tmpPath = join(dirname(absPath), `.mx-${randomBytes(8).toString("hex")}.tmp`);
+    let published = false;
     try {
       await writeFile(tmpPath, buf, { flag: "wx" });
       assertWithinResolvedHomeRoot(await realpath(tmpPath));
       await ensureWritableParent(absPath);
       // App and office saves take the same owner file lock around their own
       // check and replace, so the hash compared here stays true until the rename.
-      const changedHash = await withOwnerFilePublishLock(config.homeRoot, absPath, async lock => {
+      const publish = (confirm?: () => Promise<void>) => withOwnerFilePublishLock(config.homeRoot, absPath, async lock => {
         const current = await lockedRead(readLocalFileForPush(absPath, maxPushBytes));
         const currentHash = current.kind === "file" ? current.hash : null;
         if (currentHash !== expectedHash) return currentHash ?? hashBuffer(Buffer.alloc(0));
+        if (confirm) await lockedRead(confirm());
         lifecycle.signal.throwIfAborted();
         // A writer that took the lock over may have saved since the check above.
         await lock.assertHeld();
         markWritten(safeRelPath);
         await rename(tmpPath, absPath);
+        published = true;
         return null;
       }, { timeoutMs: MIRROR_FILE_LOCK_TIMEOUT_MS });
+      const changedHash = expectedHash === null && config.appManifests && isAppManifestPath(absPath)
+        ? await config.appManifests.creating(absPath, publish, () => published) : await publish();
       if (changedHash !== null) {
         await localState.preserve(safeRelPath, changedHash, entry.hash, buf);
         await unlink(tmpPath);
@@ -647,7 +658,7 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
           await localState.remember(safeRelPath, localFile.hash);
           continue;
         }
-        if (!localState.blocked(safeRelPath)) localFiles.push({ path: safeRelPath, file: localFile });
+        if (!localState.blocked(safeRelPath) && !await isApprovalsAuthority(config.homeRoot, absPath)) localFiles.push({ path: safeRelPath, file: localFile });
       }
 
       if (localFiles.length === 0) {
@@ -731,7 +742,8 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
   async function pullDelete(relPath: string): Promise<void> {
     const safeRelPath = normalizeRelativePath(config.userId, relPath);
     const absPath = join(config.homeRoot, safeRelPath);
-    const deleted = await withOwnerFilePublishLock(config.homeRoot, absPath, async lock => {
+    if (await isApprovalsAuthority(config.homeRoot, absPath)) return;
+    const remove = () => withOwnerFilePublishLock(config.homeRoot, absPath, async lock => {
       try {
         const localStat = await lstat(absPath); // throws ENOENT if already gone
         if (localStat.isSymbolicLink()) {
@@ -750,6 +762,12 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
       await unlink(absPath);
       return true;
     }, { timeoutMs: MIRROR_FILE_LOCK_TIMEOUT_MS });
+    const deleted = config.appManifests && isAppManifestPath(absPath)
+      ? (await config.appManifests.removing(absPath, async () => {
+        const done = await remove();
+        return { done, gone: done || await isLocalMissing(safeRelPath) };
+      }, ({ gone }) => gone, "synced")).done
+      : await remove();
     if (!deleted) return;
     await localState.forget(safeRelPath);
     markWritten(safeRelPath);
