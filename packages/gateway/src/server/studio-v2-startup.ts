@@ -23,8 +23,6 @@ import { startLifecycleStudio } from "../lifecycle/register.js";
 
 import { startVoiceStudio } from "../voice/live/studio.js";
 import { publicApiStudioModule } from "../public-api/studio-module.js";
-import { startDesktopFilesStudio } from "./ws9-routes.js";
-import { startLifecycleStudio } from "../lifecycle/register.js";
 
 /**
  * Studio v2 startup composer (program spec 2780, ownership: gateway `server.ts` line budget).
@@ -148,8 +146,6 @@ export const STUDIO_V2_MODULES: readonly StudioV2Module[] = [
   { id: "ws9-desktop-files", start: startDesktopFilesStudio },
   { id: "ws15-lifecycle", start: startLifecycleStudio },
   { id: "ws14-voice", start: startVoiceStudio },
-  { id: "ws9-desktop-files", start: startDesktopFilesStudio },
-  { id: "ws15-lifecycle", start: startLifecycleStudio },
 ];
 
 export interface StudioV2Started {
