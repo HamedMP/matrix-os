@@ -1,4 +1,3 @@
-import { hkdfSync } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import type { PlatformDB } from '../db.js';
 import { createWhatsAppAgentClient } from '../whatsapp/agent-client.js';
@@ -9,13 +8,7 @@ import { createTelegramRepository } from './repository.js';
 import { createTelegramService } from './service.js';
 import { createTelegramLinkRoutes } from '../messaging-rabbit/telegram-link-routes.js';
 import type { MessagingFeatureGate } from '../messaging-rabbit/feature-gate.js';
-
-/** Payload key: `MESSAGING_PAYLOAD_KEY` (base64, 32 bytes) when set, else derived from the platform JWT secret. */
-function payloadKey(env: NodeJS.ProcessEnv, secret: string): Buffer {
-  const explicit = env.MESSAGING_PAYLOAD_KEY ? Buffer.from(env.MESSAGING_PAYLOAD_KEY, 'base64') : null;
-  if (explicit?.length === 32) return explicit;
-  return Buffer.from(hkdfSync('sha256', Buffer.from(secret), Buffer.alloc(0), 'matrix-telegram-payload-v1', 32));
-}
+import { resolveMessagingPayloadKeys } from '../messaging-rabbit/payload-keys.js';
 
 /** Spec 2795 C2. Unconfigured: the owner routes answer 503 `misconfigured`; no webhook, no worker. */
 export function createConfiguredTelegramRuntime(deps: {
@@ -25,11 +18,12 @@ export function createConfiguredTelegramRuntime(deps: {
 }) {
   const config = readTelegramConfig(deps.env);
   const secret = deps.env.PLATFORM_JWT_SECRET ?? '';
-  if (!config || secret.length < 32) {
+  const keys = resolveMessagingPayloadKeys(deps.env, secret, 'matrix-telegram-payload-v1');
+  if (!config || secret.length < 32 || !keys) {
     return { routes: new Hono().route('/', createTelegramLinkRoutes({ resolveOwner: deps.resolveOwner, gate: deps.gate, publicOrigin: deps.publicOrigin })),
       start: () => undefined, shutdown: async () => undefined, eraseOwner: async () => undefined, sendToOwner: async () => false };
   }
-  const repository = createTelegramRepository(deps.db, payloadKey(deps.env, secret));
+  const repository = createTelegramRepository(deps.db, keys);
   const agent = createWhatsAppAgentClient(createPrimaryAgentTargetResolver({ db: deps.db, env: deps.env, secret, publicUrl: deps.publicOrigin }), fetch, 'telegram');
   const service = createTelegramService({ config, repository, agent, api: createTelegramBotApi(config.botToken), publicUrl: deps.publicOrigin,
     enabled: () => deps.gate.isEnabled('messaging_telegram_rabbit', 'platform:telegram'), ...(deps.approvalLink ? { approvalLink: deps.approvalLink } : {}) });
