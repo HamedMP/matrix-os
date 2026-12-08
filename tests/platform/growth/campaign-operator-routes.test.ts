@@ -21,9 +21,9 @@ describe('campaign operator routes', () => {
   });
   const body = { campaignId: 'spring', audience: 'free', amountMicrousd: 5_000_000, budgetMicrousd: 50_000_000, maxClaims: 10 };
 
-  it('needs the operator secret and the kill switch', async () => {
+  it('needs the operator secret, and stays usable with the switch off so the policy can be cleared', async () => {
     expect((await app().request('/campaigns')).status).toBe(401);
-    expect((await call('/campaigns', {}, app(false))).status).toBe(503);
+    expect((await call('/campaigns', {}, app(false))).status).toBe(200);
   });
 
   it('creates, then answers 409 with the current row on a stale patch', async () => {

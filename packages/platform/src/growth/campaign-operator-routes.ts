@@ -40,7 +40,7 @@ export function createCampaignOperatorRoutes(deps: { db: PlatformDB; operatorSec
     const authorization = c.req.header('authorization');
     const token = authorization?.startsWith('Bearer ') ? authorization.slice(7) : undefined;
     if (!timingSafeTokenEquals(token, deps.operatorSecret)) return growthError(c, 401, 'unauthorized');
-    if (!await deps.gates.enabled('starterCampaigns', 'matrix-platform')) return growthError(c, 503, 'unavailable');
+    // Not gated by growth-starter-campaigns: with the switch off, operators must still be able to inspect and clear the policy.
     return next();
   });
   app.onError((error, c) => {
