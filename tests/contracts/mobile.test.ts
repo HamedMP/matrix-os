@@ -49,3 +49,63 @@ describe("mobile contracts (spec 2794 §5)", () => {
     expect(a).not.toBe(mobileActionProofMessage("h2", "approve", "id", 1));
   });
 });
+
+import { mobileFlagEnabled, parseMobileFlagOverrides, studioSessionsFromWorkspaces } from "../../packages/contracts/src/mobile.js";
+
+describe("shared mobile helpers", () => {
+  it("parses MATRIX_FLAGS and honors parents", () => {
+    const values = parseMobileFlagOverrides("studio_v2,studio_v2_mobile,ws17_widgets,bogus");
+    expect(mobileFlagEnabled("ws17_widgets", values)).toBe(true);
+    expect(mobileFlagEnabled("ws17_widgets", { ...values, studio_v2: false })).toBe(false);
+    expect(mobileFlagEnabled("studio_v2_mobile", parseMobileFlagOverrides("all,-studio_v2_mobile"))).toBe(false);
+    expect(Object.keys(values)).not.toContain("bogus");
+  });
+
+  it("turns the terminal list into Studio rows and skips malformed entries", () => {
+    const rows = studioSessionsFromWorkspaces("a:primary", {
+      workspaces: [
+        { id: "tws_1", projectId: "matrix-os", tabs: [
+          { id: "tt_1", name: "fix-ci", status: "running", revision: 2, agent: { providerId: "claude" } },
+          { id: "tt_2", name: "old", status: "exited", revision: 1 },
+          { bad: true },
+        ] },
+        "junk",
+      ],
+    });
+    expect(rows.map((r) => [r.id, r.status, r.agent, r.project])).toEqual([
+      ["tws_1:tt_1", "working", "claude", "matrix-os"],
+      ["tws_1:tt_2", "done", undefined, "matrix-os"],
+    ]);
+    expect(studioSessionsFromWorkspaces("a:primary", { nope: 1 })).toEqual([]);
+  });
+});
+
+import fc2 from "fast-check";
+import { NATIVE_PROMPT_COOLDOWN_MS, WEB_PROMPT_COOLDOWN_MS, pushBlockedRow, shouldShowPushPrePrompt } from "../../packages/contracts/src/mobile.js";
+
+describe("push permission timing (MB-A7, 83.10)", () => {
+  const base = { surface: "native" as const, permission: "undetermined" as const, agentStarted: true, needsYouNow: false, lastDismissedAt: null };
+  it("never prompts before the first agent ran, and never once decided", () => {
+    expect(shouldShowPushPrePrompt({ ...base, agentStarted: false }, 0)).toBe(false);
+    expect(shouldShowPushPrePrompt(base, 0)).toBe(true);
+    expect(shouldShowPushPrePrompt({ ...base, permission: "denied" }, 0)).toBe(false);
+    expect(shouldShowPushPrePrompt({ ...base, permission: "granted" }, 0)).toBe(false);
+  });
+  it("after Not now asks again only when something needs the user, after 7 days native and 14 days web", () => {
+    const dismissed = { ...base, lastDismissedAt: 0 };
+    expect(shouldShowPushPrePrompt({ ...dismissed, needsYouNow: false }, NATIVE_PROMPT_COOLDOWN_MS)).toBe(false);
+    expect(shouldShowPushPrePrompt({ ...dismissed, needsYouNow: true }, NATIVE_PROMPT_COOLDOWN_MS - 1)).toBe(false);
+    expect(shouldShowPushPrePrompt({ ...dismissed, needsYouNow: true }, NATIVE_PROMPT_COOLDOWN_MS)).toBe(true);
+    expect(shouldShowPushPrePrompt({ ...dismissed, surface: "web", needsYouNow: true }, NATIVE_PROMPT_COOLDOWN_MS)).toBe(false);
+    expect(shouldShowPushPrePrompt({ ...dismissed, surface: "web", needsYouNow: true }, WEB_PROMPT_COOLDOWN_MS)).toBe(true);
+  });
+  it("never prompts within the cooldown (property)", () => {
+    fc2.assert(fc2.property(fc2.integer({ min: 0, max: 1e12 }), fc2.integer({ min: 0, max: NATIVE_PROMPT_COOLDOWN_MS - 1 }), fc2.boolean(), (at, gap, needs) =>
+      !shouldShowPushPrePrompt({ ...base, lastDismissedAt: at, needsYouNow: needs }, at + gap)));
+  });
+  it("gives a blocked device an honest row", () => {
+    expect(pushBlockedRow("denied", "native")?.title).toBe("Turn on notifications");
+    expect(pushBlockedRow("denied", "web")?.title).toBe("This browser blocks notifications");
+    expect(pushBlockedRow("granted", "web")).toBeNull();
+  });
+});

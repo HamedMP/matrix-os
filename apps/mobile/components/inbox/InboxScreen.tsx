@@ -35,6 +35,9 @@ function outcomeText(view: DecisionView | undefined): string | null {
 
 export interface InboxScreenProps {
   inbox: InboxState;
+  /** "Turn on notifications" when this phone blocked them (MB-A7); null otherwise. */
+  blockedRow?: { title: string; detail: string } | null;
+  onOpenNotificationSettings?: () => void;
   computerCount: number;
   viewOf: (item: MergedInboxItem) => DecisionView | undefined;
 }
@@ -42,7 +45,7 @@ export interface InboxScreenProps {
 type Segment = "needs_you" | "earlier";
 
 /** M4.1 Inbox (`3219:4018`): what needs you on every computer, oldest first; honest empty state (M4.3). */
-export function InboxScreen({ inbox, computerCount, viewOf }: InboxScreenProps) {
+export function InboxScreen({ inbox, computerCount, viewOf, blockedRow, onOpenNotificationSettings }: InboxScreenProps) {
   const router = useRouter();
   const now = useNow(30_000);
   const [segment, setSegment] = useState<Segment>("needs_you");
@@ -68,6 +71,11 @@ export function InboxScreen({ inbox, computerCount, viewOf }: InboxScreenProps) 
         <Chip testID="inbox-segment-needs-you" label={count > 0 ? `Needs you · ${count}` : "Needs you"} selected={segment === "needs_you"} onPress={() => setSegment("needs_you")} />
         <Chip testID="inbox-segment-earlier" label="Earlier" selected={segment === "earlier"} onPress={() => setSegment("earlier")} />
       </View>
+      {blockedRow ? (
+        <View style={styles.inset}>
+          <MBanner testID="inbox-push-blocked" tone="info" message={`${blockedRow.title}. ${blockedRow.detail}`} actionLabel={onOpenNotificationSettings ? "Settings" : undefined} onAction={onOpenNotificationSettings} />
+        </View>
+      ) : null}
       {merged.unsupported.length > 0 ? (
         <View style={styles.inset}>
           <MBanner testID="inbox-unsupported" tone="info" message={`Update Matrix on ${merged.unsupported.join(", ")} to see its agents here.`} />
