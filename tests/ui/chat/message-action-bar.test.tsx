@@ -43,7 +43,7 @@ afterEach(async () => { await h?.destroy(); });
 // Fault: the hook drops the fork result, or a retry after a lost response creates a second chat.
 it("forks through the real routes and reuses its request id when retrying after a failure", async () => {
   let failNext = true;
-  const request = vi.fn(async (path: string, method: "GET" | "POST" | "PATCH" | "DELETE", body?: unknown) => {
+  const request = vi.fn(async (path: string, method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", body?: unknown) => {
     const result = await h.request(path, method, body);
     if (failNext) { failNext = false; throw Object.assign(new Error("lost"), { status: 503 }); }
     return result;

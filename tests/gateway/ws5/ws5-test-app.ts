@@ -20,7 +20,7 @@ export async function createWs5TestApp(userId = "user_ws5_owner") {
   const app = new Hono();
   registerWs5ChatRoutes({ app, chatRepository: chats, orchestrator: null, getPrincipal, env: WS5_TEST_ENV });
   app.route("/", createCanonicalChatRoutes({ service: createCanonicalChatService(chats), getPrincipal }));
-  const request = async (path: string, method: "GET" | "POST" | "PATCH" | "DELETE", body?: unknown) => {
+  const request = async (path: string, method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", body?: unknown) => {
     const response = await app.request(path, {
       method,
       ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
