@@ -86,12 +86,8 @@ export class BrainLinksService {
     return { sourcePath, etag: saved.etag, linked };
   }
 
-  /**
-   * Moves a note, then rewrites inbound `[[links]]` note by note with etag-checked writes. A note
-   * that changes concurrently keeps its old link and is reported, never overwritten.
-   */
   /** Every note linking to `path` (the note itself included, for self-links), not the display-capped list. */
-  private async linkingPaths(path: string): Promise<string[]> {
+  private async linkingPaths(path: string): Promise<{ paths: string[]; truncated: boolean }> {
     const { targets } = await this.targets(path);
     const sourceId = await this.options.index.sourceId();
     const paths: string[] = [];
@@ -101,14 +97,20 @@ export class BrainLinksService {
         .where("i.source_id", "=", sourceId).where("i.deleted_at", "is", null).where("l.kind", "=", "wikilink")
         .where("l.to_target", "in", targets).orderBy("i.path").offset(offset).limit(1_000).execute();
       for (const row of rows) if (row.path) paths.push(row.path);
-      if (rows.length < 1_000) break;
+      if (rows.length < 1_000) return { paths, truncated: false };
     }
-    return paths;
+    return { paths, truncated: true };
   }
 
+  /**
+   * Moves a note, then rewrites inbound `[[links]]` in every linking note (not the display-capped
+   * backlinks list), self-links included, with etag-checked writes. A note that changes concurrently
+   * keeps its old link and is reported, never overwritten; past the bounds `rewriteTruncated` is set.
+   */
   async move(from: string, to: string, baseEtag: string): Promise<BrainMoveNoteResult> {
     if (from === to) throw new BrainError("invalid");
-    const linking = await this.linkingPaths(from);
+    const { paths: linking, truncated } = await this.linkingPaths(from);
+    let skippedOverflow = false;
     await this.options.vault.move(from, to, baseEtag);
     const oldName = noteNameFromPath(from);
     const newName = noteNameFromPath(to);
@@ -128,10 +130,11 @@ export class BrainLinksService {
         } catch (error: unknown) {
           if (!(error instanceof BrainError)) throw error;
           if (skippedNotes.length < 200) skippedNotes.push(notePath);
+          else skippedOverflow = true;
         }
       }
     }
-    return { from, to, rewrittenNotes, rewrittenLinks, skippedNotes };
+    return { from, to, rewrittenNotes, rewrittenLinks, skippedNotes, ...(truncated || skippedOverflow ? { rewriteTruncated: true } : {}) };
   }
 }
 
