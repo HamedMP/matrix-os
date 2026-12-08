@@ -153,7 +153,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
       });
     }
     const sources = ownerId && settings ? new BrainSourcesService({
-      db, ownerId, google: options.googleSources, flags, settings, events, now: options.sourceNow,
+      db, ownerId, google: options.googleSources, flags, settings, events, vault, now: options.sourceNow,
       ingestKilled: () => isBrainIngestKilled(env),
     }) : null;
     sources?.start();
