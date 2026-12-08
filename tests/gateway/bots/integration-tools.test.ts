@@ -24,7 +24,9 @@ import { approvalDigest, createBotIntegrationTools, effectOf } from "../../../pa
 import { createBotInteractionService } from "../../../packages/gateway/src/bots/interactions.js";
 import { createBotRecipeCatalog, type BotRecipe } from "../../../packages/gateway/src/bots/recipe-catalog.js";
 import { createBotBindingsRepository } from "../../../packages/gateway/src/bots/repositories/bindings.js";
+import { createBotApprovalsRepository } from "../../../packages/gateway/src/bots/repositories/approvals.js";
 import { createBotGrantsRepository } from "../../../packages/gateway/src/bots/repositories/grants.js";
+import { createRabbitActionGate } from "../../../packages/gateway/src/rabbits/action-gate.js";
 import { createBotTasksRepository } from "../../../packages/gateway/src/bots/repositories/tasks.js";
 import type { BotRuntimeBinding } from "../../../packages/gateway/src/bots/runtime-registry.js";
 import type { ChatDatabase } from "../../../packages/gateway/src/chat/database.js";
@@ -83,7 +85,8 @@ function successful(result: BotToolResult): Extract<BotToolResult, { ok: true }>
   return result;
 }
 
-function setup(call: import("vitest").Mock<BotIntegrationClient["call"]> = vi.fn<BotIntegrationClient["call"]>(async () => ({ data: { threads: [{ id: "t1", subject: "Hello" }] }, summary: "1 thread" })), beforeTransaction?: (number: number) => Promise<void>, assertSource?: (binding: BotRuntimeBinding, signal?: AbortSignal) => Promise<void>, homePath?: string, recipe = RECIPE) {
+function setup(call: import("vitest").Mock<BotIntegrationClient["call"]> = vi.fn<BotIntegrationClient["call"]>(async () => ({ data: { threads: [{ id: "t1", subject: "Hello" }] }, summary: "1 thread" })), beforeTransaction?: (number: number) => Promise<void>, assertSource?: (binding: BotRuntimeBinding, signal?: AbortSignal) => Promise<void>, homePath?: string, recipe = RECIPE,
+  assertEffect?: Parameters<typeof createBotIntegrationTools>[0]["assertEffect"]) {
   const transact = fixtureTransactions(beforeTransaction);
   const client = { inventory: vi.fn(async () => connected), call,
     describe: vi.fn<BotIntegrationClient["describe"]>(async () => []),
@@ -93,7 +96,7 @@ function setup(call: import("vitest").Mock<BotIntegrationClient["call"]> = vi.fn
     callAppAction: vi.fn<BotIntegrationClient["callAppAction"]>(async () => { throw new Error("Unexpected app transport"); }),
   };
   const tools = createBotIntegrationTools({
-    client, transact, ...(homePath ? { homePath } : {}), recipes: createBotRecipeCatalog([recipe]), assertSource,
+    client, transact, ...(homePath ? { homePath } : {}), recipes: createBotRecipeCatalog([recipe]), assertSource, ...(assertEffect ? { assertEffect } : {}),
     agents: { get: vi.fn(async () => ({ id: BOT, recipeRef: { recipeId: "mail-helper", version: "1" } }) as never) },
     now: () => toolClock,
   });
@@ -705,6 +708,55 @@ describe("bot integration tools", () => {
     aborted.abort();
     const { tools } = setup(vi.fn(async () => { throw new BotIntegrationError("unavailable"); }));
     await expect(tools.call(binding, read, aborted.signal)).rejects.toEqual(new BotBrokerActionError("timeout"));
+  });
+});
+
+describe("final rabbit effect guard on the provider call", () => {
+  // The owner's Deny or Pause can be saved after the broker's last check, while the call claims its approval and
+  // re-reads its grant. Driven through the real dispatcher, with the real gate reading a rule the test flips.
+  it.each([
+    ["a send", "deny", "denied"], ["a send", "pause", "not_granted"], ["a read", "pause", "not_granted"],
+  ] as const)("never makes %s when the owner's %s lands after the approval claim, before the grant is re-read", async (kind, change, code) => {
+    await grant(WORK);
+    const args = kind === "a send" ? send : read;
+    const state = { rule: "allow" as "allow" | "deny", paused: false };
+    const gate = createRabbitActionGate({ decide: async () => ({ rule: state.rule, profiled: true }) },
+      { enabled: async () => true, paused: async () => state.paused });
+    let entered!: () => void, release!: () => void, holding = false;
+    const started = new Promise<void>(resolve => { entered = resolve; }), held = new Promise<void>(resolve => { release = resolve; });
+    const provider = vi.fn(async () => ({ data: { id: "m1" } }));
+    // The source recheck is the first step after the approval claim, so holding it holds the real call right there.
+    const { tools, interactions } = setup(provider, undefined, async () => { if (holding) { holding = false; entered(); await held; } }, undefined, RECIPE,
+      (bound, call) => gate.assertEffect(bound, { capability: "integration.call", args: call }));
+    const dispatcher = createBotToolDispatcher({ homePath: tmpdir(), integrations: tools });
+    const request = (toolCallId: string) => BotToolRequestSchema.parse({ toolCallId, capability: "integration.call", args });
+    const signal = new AbortController().signal;
+    let approvalId: string | undefined;
+    if (kind === "a send") {
+      await dispatcher.dispatch(binding, request("call_ask"), signal);
+      const [approval] = await pending();
+      await interactions.resolve(OWNER, CHAT, approval!.interaction_id, { kind: "approval", baseRevision: 1, decision: "approve" });
+      approvalId = approval!.interaction_id;
+    }
+    holding = true;
+    const result = dispatcher.dispatch({ ...binding, runId: "run_mail2" }, request("call_effect"), signal);
+    await started;
+    try {
+      if (approvalId) expect((await createBotApprovalsRepository(db).get({ ownerId: OWNER, approvalId }))?.claimedAt).not.toBeNull();
+      if (change === "pause") state.paused = true; else state.rule = "deny";
+    } finally { release(); }
+    await expect(result).rejects.toEqual(new BotBrokerActionError(code));
+    expect(provider).not.toHaveBeenCalled();
+  });
+
+  it("makes the call when nothing changed, asking the guard after the grant is re-read", async () => {
+    await grant(WORK);
+    const order: string[] = [];
+    const provider = vi.fn(async () => { order.push("provider"); return { data: { threads: [] } }; });
+    const { tools } = setup(provider, undefined, async () => { order.push("source"); }, undefined, RECIPE, async (_bound, call) => { order.push(`guard:${call.action}`); });
+    const dispatcher = createBotToolDispatcher({ homePath: tmpdir(), integrations: tools });
+    await dispatcher.dispatch(binding, BotToolRequestSchema.parse({ toolCallId: "call_read", capability: "integration.call", args: read }), new AbortController().signal);
+    expect(order).toEqual(["source", "source", "guard:list_threads", "provider"]);
   });
 });
 

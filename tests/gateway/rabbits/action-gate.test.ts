@@ -1,6 +1,12 @@
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { sql } from "kysely";
 import fc from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ensureBotWorkspace } from "../../../packages/gateway/src/bots/instantiation.js";
+import { createBotToolDispatcher } from "../../../packages/gateway/src/bots/tool-dispatcher.js";
+import { resolveBotWorkspaceRoot } from "../../../packages/gateway/src/chat/bot-workspace-root.js";
 import { createRabbitActionPolicy, createRabbitPauseReader, matchesPathGlob } from "../../../packages/gateway/src/rabbits/action-policy.js";
 import { createRabbitActionGate, rabbitActionsFor } from "../../../packages/gateway/src/rabbits/action-gate.js";
 import { BotBrokerActionError } from "../../../packages/gateway/src/bots/broker-actions.js";
@@ -117,5 +123,66 @@ describe("rabbit action gate (FR-16 enforcement)", () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const broken = createRabbitActionGate({ decide: vi.fn() }, { enabled: async () => true, paused: async () => { throw new Error("connection lost"); } });
     expect(await broken.isPaused(bot(pixel.id))).toBe(true);
+  });
+});
+
+describe("final effect guard (a Deny or Pause that lands during the tool's own work)", () => {
+  it("refuses a paused rabbit as not_granted, a denied action as denied, and anything it cannot read as unavailable", async () => {
+    const state = { rule: "allow" as "allow" | "deny", paused: false };
+    const decide = vi.fn(async () => ({ rule: state.rule, profiled: true }));
+    const gate = createRabbitActionGate({ decide }, { enabled: async () => true, paused: async () => state.paused });
+    await expect(gate.assertEffect(bot("bot_aaaaaaaaaaaaaaaa"), push)).resolves.toBeUndefined();
+    state.rule = "deny";
+    await expect(gate.assertEffect(bot("bot_aaaaaaaaaaaaaaaa"), push)).rejects.toEqual(new BotBrokerActionError("denied"));
+    // A tool that holds only the call's arguments names the capability itself; no tool call id is needed.
+    await expect(gate.assertEffect(bot("bot_aaaaaaaaaaaaaaaa"), { capability: "integration.call", args: { service: "slack", action: "send_message", connectionId: "c", params: {} } }))
+      .rejects.toEqual(new BotBrokerActionError("denied"));
+    // Pause stops every call, including one no rule names.
+    state.rule = "allow"; state.paused = true;
+    await expect(gate.assertEffect(bot("bot_aaaaaaaaaaaaaaaa"), commit)).rejects.toEqual(new BotBrokerActionError("not_granted"));
+    // A managed chat is not a rabbit.
+    state.rule = "deny";
+    await expect(gate.assertEffect({ ownerId: OWNER, chatId: "chat_1", runId: "run_1", kind: "managed_chat" } as never, push)).resolves.toBeUndefined();
+    // Nothing has been dispatched when the guard runs, so a failure must be a refusal the broker can settle.
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const broken = createRabbitActionGate({ decide }, { enabled: async () => { throw new Error("flag store lost"); } });
+    await expect(broken.assertEffect(bot("bot_aaaaaaaaaaaaaaaa"), push)).rejects.toEqual(new BotBrokerActionError("unavailable"));
+  });
+
+  it.each(["deny", "pause"] as const)("never publishes a staged file when the owner's %s is saved while the dispatcher is staging it", async change => {
+    harness = await createRabbitHarness();
+    const pixel = await harness.createAgent(OWNER, "Pixel", 5);
+    const profile = await (await harness.request(`/api/rabbits/${pixel.id}/profile`)).json() as { profile: { revision: number } };
+    await sql`UPDATE rabbit_profiles SET autonomy = 'full' WHERE rabbit_id = ${pixel.id}`.execute(harness.db);
+    const home = await mkdtemp(join(tmpdir(), "matrix-rabbit-effect-"));
+    try {
+      await ensureBotWorkspace(home, pixel.id);
+      const root = await resolveBotWorkspaceRoot({ homePath: home, owner: { type: "personal", ownerId: OWNER }, ref: { kind: "bot_workspace", botId: pixel.id } });
+      const binding = { ownerId: OWNER, botId: pixel.id, chatId: "chat_1", runId: "run_1", taskId: "task_1", rootFingerprint: root.fingerprint,
+        capabilities: ["artifact.write"], requestClass: "interactive" } as never;
+      const gate = createRabbitActionGate(createRabbitActionPolicy(harness.db), { enabled: async () => true, paused: createRabbitPauseReader(harness.db) });
+      let entered!: () => void, release!: () => void;
+      const staged = new Promise<void>(resolve => { entered = resolve; }), held = new Promise<void>(resolve => { release = resolve; });
+      // The dispatcher's source recheck runs once the file is staged, so holding it holds the real write right there.
+      const tools = createBotToolDispatcher({ homePath: home, assertSource: async () => { entered(); await held; },
+        assertEffect: (bound, request) => gate.assertEffect(bound, request) });
+      const save = { capability: "artifact.write", toolCallId: "call_6", args: { relPath: "notes/today.md", content: "rabbit bytes", mimeType: "text/markdown" } } as never;
+      // The checks before the dispatcher (broker, startup wrapper) pass: nothing is denied or paused yet.
+      await expect(gate.assertEffect(binding, save)).resolves.toBeUndefined();
+      const saving = tools.dispatch(binding, save, new AbortController().signal);
+      await staged;
+      try {
+        expect(await readdir(join(root.primaryWorkspaceRoot, ".bot-save"))).toHaveLength(1);
+        if (change === "deny") {
+          await sql`UPDATE rabbit_profiles SET action_overrides = ${JSON.stringify({ "edit_path:notes/**": { rule: "deny" } })}::jsonb WHERE rabbit_id = ${pixel.id}`.execute(harness.db);
+        } else {
+          const paused = await harness.request(`/api/rabbits/${pixel.id}/pause`, { method: "POST", body: JSON.stringify({ baseRevision: profile.profile.revision }), headers: { "content-type": "application/json" } });
+          expect(paused.status).toBe(200);
+        }
+      } finally { release(); }
+      await expect(saving).rejects.toEqual(new BotBrokerActionError(change === "deny" ? "denied" : "not_granted"));
+      await expect(readFile(join(root.primaryWorkspaceRoot, "notes", "today.md"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await readdir(join(root.primaryWorkspaceRoot, ".bot-save"))).toEqual([]);
+    } finally { await rm(home, { recursive: true, force: true }); }
   });
 });

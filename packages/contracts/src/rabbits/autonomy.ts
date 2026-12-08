@@ -8,8 +8,22 @@ export const RABBIT_ACTION_CLASSES = [
 ] as const;
 export const RabbitActionClassSchema = z.union([
   z.enum(RABBIT_ACTION_CLASSES),
-  z.string().regex(/^edit_path:(?!\/)(?!.*\.\.)[A-Za-z0-9_.*\/{},-]{1,200}$/),
+  z.string().regex(/^edit_path:(?!\/)(?!.*\.\.)[A-Za-z0-9_.*\/{},-]{1,200}$/).refine(isWellFormedPathGlob, { message: "Invalid path pattern" }),
 ]);
+
+/**
+ * Brace groups are balanced and not nested, and a comma appears only inside one: "{a,b}.md" is two names,
+ * "a,b.md" is refused rather than silently read as an alternation that could match other paths.
+ */
+function isWellFormedPathGlob(action: string): boolean {
+  let inBraces = false;
+  for (const char of action.slice("edit_path:".length)) {
+    if (char === "{") { if (inBraces) return false; inBraces = true; }
+    else if (char === "}") { if (!inBraces) return false; inBraces = false; }
+    else if (char === "," && !inBraces) return false;
+  }
+  return !inBraces;
+}
 export type RabbitActionClass = z.infer<typeof RabbitActionClassSchema>;
 export type RabbitAutonomy = z.infer<typeof RabbitAutonomySchema>;
 

@@ -8,10 +8,17 @@ import type { RabbitActionDecision, RabbitActionPolicy } from "./action-policy.j
 export type RabbitPauseReader = (ownerId: string, botId: string) => Promise<boolean>;
 
 /**
+ * What a rabbit rule is read from: the capability and its arguments. A whole tool request qualifies, and so does a
+ * concrete tool that holds only the arguments of its own capability.
+ */
+export type RabbitActionRequest = BotToolRequest extends infer Request
+  ? Request extends BotToolRequest ? Pick<Request, "capability" | "args"> : never : never;
+
+/**
  * FR-16 rabbit action classes a bot tool call touches. Empty for reads and for
  * local workspace steps that no rabbit rule names (clone, branch, commit).
  */
-export function rabbitActionsFor(request: BotToolRequest): string[] {
+export function rabbitActionsFor(request: RabbitActionRequest): string[] {
   switch (request.capability) {
     case "github.developer":
       // push and pull_request only act on a `matrix/*` branch (the service refuses any other current branch) and the
@@ -71,12 +78,12 @@ export function createRabbitPauseCheck(options: { enabled(): Promise<boolean>; p
  */
 export function createRabbitActionGate(policy: Pick<RabbitActionPolicy, "decide">, options: { enabled(): Promise<boolean>; paused?: RabbitPauseReader }) {
   const paused = createRabbitPauseCheck(options);
-  return {
+  const gate = {
     /** FR-35 pause at runtime. A read failure counts as paused; a missing ledger means no rabbit is paused. */
     async isPaused(binding: PiRuntimeBinding): Promise<boolean> {
       return isManagedPiBinding(binding) ? false : paused(binding.ownerId, binding.botId);
     },
-    async assert(binding: PiRuntimeBinding, request: BotToolRequest): Promise<void> {
+    async assert(binding: PiRuntimeBinding, request: RabbitActionRequest): Promise<void> {
       if (isManagedPiBinding(binding)) return;
       const actions = rabbitActionsFor(request);
       if (actions.length === 0 || !(await options.enabled())) return;
@@ -101,5 +108,23 @@ export function createRabbitActionGate(policy: Pick<RabbitActionPolicy, "decide"
       // `denied`: the owner can allow it (autonomy level or an allow rule), and the worker tells the rabbit to ask them.
       if (unapprovedAsk) throw new BotBrokerActionError("not_granted");
     },
+    /**
+     * The final effect guard. The broker and the startup wrapper check before the concrete tool starts, but the tool
+     * then does slow work of its own (claims an approval and re-reads its grant, re-reads a repository, stages a
+     * file), and the owner can deny the action or pause the rabbit meanwhile. Each tool is registered with this and
+     * calls it last, right before its external effect. Pause is `not_granted`, a deny is `denied`, and a guard that
+     * cannot answer is `unavailable`: always a refusal, because nothing has been dispatched yet.
+     */
+    async assertEffect(binding: PiRuntimeBinding, request: RabbitActionRequest): Promise<void> {
+      try {
+        if (await gate.isPaused(binding)) throw new BotBrokerActionError("not_granted");
+        await gate.assert(binding, request);
+      } catch (error: unknown) {
+        if (error instanceof BotBrokerActionError) throw error;
+        console.warn("[rabbits] effect guard unavailable", error instanceof Error ? error.name : "UnknownError");
+        throw new BotBrokerActionError("unavailable");
+      }
+    },
   };
+  return gate;
 }

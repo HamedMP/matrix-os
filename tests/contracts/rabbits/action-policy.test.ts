@@ -60,6 +60,14 @@ describe("override thresholds (round 2)", () => {
   });
 });
 
+describe("edit_path patterns are validated on save (Codex P0)", () => {
+  it("refuses commas outside braces and unbalanced or nested braces", async () => {
+    const { RabbitActionClassSchema } = await import("../../../packages/contracts/src/rabbits/index.js");
+    for (const ok of ["edit_path:{docs,specs}/**", "edit_path:src/*.ts", "edit_path:notes/{a,b}.md"]) expect(RabbitActionClassSchema.safeParse(ok).success, ok).toBe(true);
+    for (const bad of ["edit_path:a,b.md", "edit_path:{docs,specs", "edit_path:docs}", "edit_path:{a,{b,c}}"]) expect(RabbitActionClassSchema.safeParse(bad).success, bad).toBe(false);
+  });
+});
+
 describe("needs bar keeps blocked work visible", () => {
   it("chooses a blocking meter even when its level is unmeasured", async () => {
     const { rabbitNeedsBar } = await import("../../../packages/contracts/src/rabbits/index.js");

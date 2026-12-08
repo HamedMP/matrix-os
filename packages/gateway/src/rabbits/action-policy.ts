@@ -30,17 +30,21 @@ const RULE_RANK = { allow: 0, ask: 1, deny: 2 } as const;
 /** `edit_path` glob: `**` any depth, `*` one segment, `{a,b}` alternatives. */
 export function matchesPathGlob(glob: string, path: string): boolean {
   let pattern = "";
+  // A comma is an alternative only inside one brace group; anywhere else it is a literal comma in the file name.
+  let inBraces = false;
   for (let index = 0; index < glob.length; index += 1) {
     const char = glob[index]!;
     if (char === "*" && glob[index + 1] === "*") {
       pattern += glob[index + 2] === "/" ? "(?:.*/)?" : ".*";
       index += glob[index + 2] === "/" ? 2 : 1;
     } else if (char === "*") pattern += "[^/]*";
-    else if (char === "{") pattern += "(?:";
-    else if (char === "}") pattern += ")";
-    else if (char === ",") pattern += "|";
-    else pattern += char.replace(/[.+^$()|[\]\\]/g, "\\$&");
+    else if (char === "{" && !inBraces) { pattern += "(?:"; inBraces = true; }
+    else if (char === "}" && inBraces) { pattern += ")"; inBraces = false; }
+    else if (char === "," && inBraces) pattern += "|";
+    else pattern += char.replace(/[.+^$(){}|[\]\\]/g, "\\$&");
   }
+  // An unclosed group never matches anything (the contract refuses such globs on save).
+  if (inBraces) return false;
   return new RegExp(`^${pattern}$`).test(path);
 }
 
@@ -86,5 +90,49 @@ export function createRabbitPauseReader<Database>(db: Kysely<Database>, now: () 
     const result = await sql<{ paused: number }>`SELECT 1 AS paused FROM rabbit_profiles WHERE owner_id = ${ownerId} AND rabbit_id = ${botId}
       AND archived_at IS NULL AND paused_until IS NOT NULL AND paused_until > ${now().toISOString()}`.execute(db);
     return result.rows.length > 0;
+  };
+}
+
+type PauseExecutor = import("kysely").QueryExecutorProvider;
+type PauseColumn = import("kysely").Expression<string>;
+
+/**
+ * The same pause for a caller that must decide it together with its own write (the routine scheduler, FR-35): as a
+ * condition inside its query, and as a locked read inside its transaction. A read apart from the write leaves a gap
+ * in which the owner's pause commits and the write still goes through.
+ *
+ * Never paused while rabbits are off, and never before the rabbit ledger exists (rabbits never migrated on this
+ * owner database). Any other read failure reaches the caller, whose statement or transaction then changes nothing.
+ */
+export function createRabbitPauseHold(options: { enabled(): Promise<boolean> }) {
+  /** `to_regclass` answers a missing table as NULL instead of an error, which would abort the caller's transaction. */
+  async function ledger(executor: PauseExecutor): Promise<boolean> {
+    if (!(await options.enabled())) return false;
+    const result = await sql<{ present: boolean }>`SELECT to_regclass('rabbit_profiles') IS NOT NULL AS present`.execute(executor);
+    return result.rows[0]?.present === true;
+  }
+  return {
+    /**
+     * SQL for "the bot in these columns is a rabbit paused at `now`", or null when no rabbit can be paused. Put in the
+     * WHERE of a paged scan, before its LIMIT, so held rows never fill the page.
+     */
+    async condition(executor: PauseExecutor, bot: { ownerId: PauseColumn; botId: PauseColumn; now: string }) {
+      if (!(await ledger(executor))) return null;
+      return sql<boolean>`EXISTS (SELECT 1 FROM rabbit_profiles paused_rabbit
+        WHERE paused_rabbit.owner_id = ${bot.ownerId} AND paused_rabbit.rabbit_id = ${bot.botId}
+        AND paused_rabbit.archived_at IS NULL AND paused_rabbit.paused_until > ${bot.now})`;
+    },
+    /**
+     * Reads the pause inside the caller's transaction and holds the profile row share-locked until it ends. A pause
+     * is an UPDATE of that row, so the two are serialized: a pause that committed first is read here, and one that
+     * comes after waits for the caller's commit. A bot with no rabbit profile is not paused.
+     */
+    async locked(transaction: PauseExecutor, bot: { ownerId: string; botId: string; now: string }): Promise<boolean> {
+      if (!(await ledger(transaction))) return false;
+      const result = await sql<{ paused: boolean }>`
+        SELECT (paused_until IS NOT NULL AND paused_until > ${bot.now}) AS paused FROM rabbit_profiles
+        WHERE owner_id = ${bot.ownerId} AND rabbit_id = ${bot.botId} AND archived_at IS NULL FOR SHARE`.execute(transaction);
+      return result.rows[0]?.paused === true;
+    },
   };
 }
