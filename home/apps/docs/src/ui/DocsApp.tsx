@@ -18,6 +18,7 @@ import {
   Spinner,
   createStartFolderMemory,
   importLocalFile,
+  useOfficeHomeFlag,
   pickLocalFile,
   useToast,
   type StartFolderMemory,
@@ -30,6 +31,8 @@ import { DocsWorkspace, type WorkspaceFileCommands } from "./DocsWorkspace";
 import { FilePickerDialog } from "./FilePickerDialog";
 import { DOCS_ACCEPT } from "./accept";
 import { StartScreen } from "./StartScreen";
+import { DocsHomeScreen } from "./DocsHome";
+import { paragraphAnchor, type ResumeRequest } from "./home-anchor";
 import { type SessionHandles, useDocsSession, useDocumentActions, useRecentDocuments } from "./use-docs-session";
 import { useOpenRequests } from "./use-open-requests";
 
@@ -59,7 +62,7 @@ export function DocsApp({ bridge, author, autosave }: DocsAppProps) {
       </AppFrame>
     );
   }
-  return <DocsHome handles={handles} files={files} author={author} folderMemory={folderMemory} />;
+  return <DocsHome handles={handles} files={files} author={author} folderMemory={folderMemory} bridge={bridge} />;
 }
 
 interface SaveAsRequest {
@@ -68,8 +71,15 @@ interface SaveAsRequest {
   after?: () => void;
 }
 
-function DocsHome({ handles, files, author, folderMemory }: { handles: SessionHandles; files: MatrixOSFiles; author: string; folderMemory: StartFolderMemory | undefined }) {
+function DocsHome({ handles, files, author, folderMemory, bridge }: { handles: SessionHandles; files: MatrixOSFiles; author: string; folderMemory: StartFolderMemory | undefined; bridge: MatrixOSBridge | undefined }) {
   const { session } = handles;
+  // `studio_v2 && studio_v2_office` (spec 2788 HOME-1): only the start view depends on it, so a switch keeps the open document.
+  const officeHomeOn = useOfficeHomeFlag(bridge) === true;
+  const officeHome = bridge?.officeHome;
+  const slotImport = useMemo(() => ({
+    officeHome, readData: bridge?.readData, writeData: bridge?.writeData,
+    listRecents: () => handles.recents?.list() ?? Promise.resolve([]),
+  }), [officeHome, bridge, handles.recents]);
   const toast = useToast();
   const state = useSessionState(session);
   // Save as and the picker belong to the document they were opened for: another one opening closes them.
@@ -78,6 +88,20 @@ function DocsHome({ handles, files, author, folderMemory }: { handles: SessionHa
   const actions = useDocumentActions(handles, author, { requestSaveAs });
   const recents = useRecentDocuments(handles.recents, state.documentKey);
   const [markdownOpen, setMarkdownOpen] = useState(false);
+  // Resume from the home's Continue card belongs to the document it opened.
+  const [resume, setResume] = useDocumentBound<ResumeRequest>(session);
+  const caret = useRef<string | null>(null);
+  const onCaret = useCallback((blockId: string | null) => { caret.current = blockId; }, []);
+  /** Records where the owner leaves the document, for the home's Continue card (spec 2788 HOME-3). */
+  const recordAnchor = useCallback(() => {
+    const document = session.document;
+    if (!officeHomeOn || !officeHome || state.path === null || document === null || caret.current === null) return;
+    const anchor = paragraphAnchor(document, caret.current);
+    if (anchor === null) return;
+    officeHome.touch({ path: state.path, anchor, edited: false }).catch((error: unknown) => {
+      console.warn("docs: could not record where you left off", error instanceof Error ? error.name : error);
+    });
+  }, [session, officeHomeOn, officeHome, state.path]);
   const resolver = useRef<((path: string | null) => void) | null>(null);
   const settlePicker = useCallback((path: string | null) => {
     const resolve = resolver.current;
@@ -144,7 +168,10 @@ function DocsHome({ handles, files, author, folderMemory }: { handles: SessionHa
   useOpenRequests(files, (path) => void openPath(path));
 
   const commands: WorkspaceFileCommands = {
-    home: () => void actions.closeDocument(),
+    home: () => {
+      recordAnchor();
+      void actions.closeDocument();
+    },
     newBlank: () => void actions.newBlank(),
     newFromMarkdown: () => setMarkdownOpen(true),
     openFromMatrix: () => void openWithPicker(),
@@ -157,7 +184,19 @@ function DocsHome({ handles, files, author, folderMemory }: { handles: SessionHa
   return (
     <>
       {hasDocument ? (
-        <DocsWorkspace session={session} state={state} file={commands} pickDocument={pickDocument} />
+        <DocsWorkspace session={session} state={state} file={commands} pickDocument={pickDocument} resume={resume} onCaret={onCaret} />
+      ) : officeHomeOn && officeHome ? (
+        <DocsHomeScreen
+          officeHome={officeHome}
+          slotImport={slotImport}
+          loading={state.status === "loading"}
+          error={state.status === "error" ? state.error : null}
+          onOpenPath={(path) => void openPath(path)}
+          onResume={(path, request) => void openPath(path).then(() => setResume(request))}
+          onOpenPicker={commands.openFromMatrix}
+          onNewBlank={commands.newBlank}
+          onTemplate={(id) => void actions.newFromTemplate(id)}
+        />
       ) : (
         <StartScreen
           files={files}

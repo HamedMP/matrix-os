@@ -1,0 +1,288 @@
+/**
+ * Office homes (spec 2788 §5): the Recent, Pinned and Continue lists of Docs
+ * and Sheets, kept per owner in one gateway table and read by every surface
+ * (the sandboxed apps through `/api/bridge/office`, Studio and the CLI
+ * through `/api/office/home/*`).
+ */
+import { z } from "zod/v4";
+import { AppFilePathSchema } from "#app-files";
+
+export const OFFICE_HOME_BASE_PATH = "/api/office/home";
+export const OFFICE_HOME_BRIDGE_PATH = "/api/bridge/office";
+export const APP_OFFICE_HOME_CHANNEL = "native-app:office-home";
+
+export const OFFICE_HOME_ROUTES = {
+  list: "/list",
+  touch: "/touch",
+  pin: "/pin",
+  remove: "/remove",
+  import: "/import",
+  thumbnail: "/thumbnail",
+} as const;
+
+/** Rows kept per (owner, app); the oldest unpinned rows beyond this are evicted on touch. */
+export const OFFICE_HOME_MAX_ROWS = 500;
+export const OFFICE_HOME_PAGE_MAX = 50;
+export const OFFICE_HOME_PAGE_DEFAULT = 24;
+export const OFFICE_HOME_IMPORT_MAX = 100;
+export const OFFICE_HOME_REQUEST_MAX_BYTES = 64 * 1024;
+export const OFFICE_HOME_IMPORT_MAX_BYTES = 128 * 1024;
+export const OFFICE_HOME_REPLY_MAX_BYTES = 256 * 1024;
+/** Deadline of a list, including the per-row `stat` reconciliation. */
+export const OFFICE_HOME_LIST_TIMEOUT_MS = 10_000;
+export const OFFICE_HOME_TIMEOUT_MS = 10_000;
+/** Bridge requests one app may have in flight at once. */
+export const OFFICE_HOME_BRIDGE_MAX_IN_FLIGHT = 4;
+
+export const OfficeAppSchema = z.enum(["docs", "sheets"]);
+export type OfficeApp = z.infer<typeof OfficeAppSchema>;
+
+export const OfficeSourceSchema = z.enum(["this_computer", "matrix_home", "drive", "org_drive", "shared"]);
+export type OfficeSource = z.infer<typeof OfficeSourceSchema>;
+
+export const OfficeHomeViewSchema = z.enum(["recent", "pinned", "shared", "org", "trash"]);
+export type OfficeHomeView = z.infer<typeof OfficeHomeViewSchema>;
+
+export const OFFICE_CELL_REF = /^[A-Z]{1,3}[1-9][0-9]{0,6}$/;
+
+export const OfficeAnchorSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("paragraph"), index: z.int().min(0).max(1_000_000), label: z.string().max(120) }),
+  z.strictObject({ kind: z.literal("cell"), sheet: z.string().min(1).max(31), ref: z.string().regex(OFFICE_CELL_REF), label: z.string().max(120) }),
+]);
+export type OfficeAnchor = z.infer<typeof OfficeAnchorSchema>;
+
+export const OfficeActorSchema = z.strictObject({
+  kind: z.enum(["owner", "agent", "member"]),
+  label: z.string().max(80),
+});
+export type OfficeActor = z.infer<typeof OfficeActorSchema>;
+
+export const OfficeHomeItemSchema = z.strictObject({
+  id: z.uuid(),
+  app: OfficeAppSchema,
+  path: AppFilePathSchema,
+  name: z.string().max(255),
+  source: OfficeSourceSchema,
+  sourceLabel: z.string().max(80),
+  lastOpenedAt: z.iso.datetime(),
+  lastEditedAt: z.iso.datetime().nullable(),
+  lastEditedBy: OfficeActorSchema.nullable(),
+  pinnedAt: z.iso.datetime().nullable(),
+  anchor: OfficeAnchorSchema.nullable(),
+  revisionCount: z.int().min(0).nullable(),
+  trackChanges: z.boolean().nullable(),
+  state: z.enum(["ok", "missing"]),
+  revision: z.int().min(1),
+});
+export type OfficeHomeItem = z.infer<typeof OfficeHomeItemSchema>;
+
+/** An opaque keyset cursor; the server decodes and re-validates it on every call. */
+export const OfficeHomeCursorSchema = z.string().min(1).max(256).regex(/^[A-Za-z0-9_-]+$/);
+
+export const OfficeHomeListRequestSchema = z.strictObject({
+  app: OfficeAppSchema,
+  view: OfficeHomeViewSchema,
+  source: OfficeSourceSchema.optional(),
+  cursor: OfficeHomeCursorSchema.optional(),
+  limit: z.int().min(1).max(OFFICE_HOME_PAGE_MAX).default(OFFICE_HOME_PAGE_DEFAULT),
+});
+export type OfficeHomeListRequest = z.input<typeof OfficeHomeListRequestSchema>;
+
+/** A count the server could not establish is `null`; a client renders no number for it, never 0. */
+const CountSchema = z.int().min(0).nullable();
+export const OfficeHomeCountsSchema = z.strictObject({ pinned: CountSchema, shared: CountSchema, org: CountSchema, trash: CountSchema });
+export type OfficeHomeCounts = z.infer<typeof OfficeHomeCountsSchema>;
+
+export const OfficeHomeListResponseSchema = z.strictObject({
+  items: z.array(OfficeHomeItemSchema).max(OFFICE_HOME_PAGE_MAX),
+  nextCursor: OfficeHomeCursorSchema.nullable(),
+  counts: OfficeHomeCountsSchema,
+  asOf: z.iso.datetime(),
+});
+export type OfficeHomeListResponse = z.infer<typeof OfficeHomeListResponseSchema>;
+
+export const OfficeHomeTouchRequestSchema = z.strictObject({
+  app: OfficeAppSchema,
+  path: AppFilePathSchema,
+  source: OfficeSourceSchema.default("matrix_home"),
+  anchor: OfficeAnchorSchema.optional(),
+  edited: z.boolean(),
+});
+export type OfficeHomeTouchRequest = z.input<typeof OfficeHomeTouchRequestSchema>;
+
+export const OfficeHomePinRequestSchema = z.strictObject({
+  app: OfficeAppSchema,
+  id: z.uuid(),
+  pinned: z.boolean(),
+  baseRevision: z.int().min(1),
+});
+export type OfficeHomePinRequest = z.infer<typeof OfficeHomePinRequestSchema>;
+
+export const OfficeHomeRemoveRequestSchema = z.strictObject({
+  app: OfficeAppSchema,
+  id: z.uuid(),
+  baseRevision: z.int().min(1),
+});
+export type OfficeHomeRemoveRequest = z.infer<typeof OfficeHomeRemoveRequestSchema>;
+
+export const OfficeHomeImportEntrySchema = z.strictObject({
+  path: AppFilePathSchema,
+  openedAt: z.iso.datetime(),
+  source: OfficeSourceSchema.optional(),
+});
+export const OfficeHomeImportRequestSchema = z.strictObject({
+  app: OfficeAppSchema,
+  entries: z.array(OfficeHomeImportEntrySchema).max(OFFICE_HOME_IMPORT_MAX),
+});
+export type OfficeHomeImportRequest = z.infer<typeof OfficeHomeImportRequestSchema>;
+
+export const OfficeHomeItemReplySchema = z.strictObject({ item: OfficeHomeItemSchema });
+export const OfficeHomeImportReplySchema = z.strictObject({ imported: z.int().min(0).max(OFFICE_HOME_IMPORT_MAX) });
+export const OfficeHomeRemoveReplySchema = z.strictObject({ removed: z.literal(true), revision: z.int().min(1) });
+
+/** A thumbnail of the file's current version; the server keys its cache by the file's version. */
+export const OfficeThumbnailRequestSchema = z.strictObject({ app: z.enum(["docs", "sheets"]), path: AppFilePathSchema });
+
+const ThumbnailLineSchema = z.strictObject({ role: z.enum(["title", "heading", "body"]), width: z.number().min(0).max(1) });
+export const OfficeThumbnailSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("document"),
+    lines: z.array(ThumbnailLineSchema).max(16),
+    revisionCount: z.int().min(0).nullable(),
+    trackChanges: z.boolean().nullable(),
+  }),
+  z.strictObject({
+    kind: z.literal("sheet"),
+    cols: z.int().min(0).max(8),
+    rows: z.int().min(0).max(12),
+    /** One `0`/`1` character per cell, row-major. */
+    filled: z.string().max(96).regex(/^[01]*$/),
+    headerRow: z.boolean(),
+  }),
+]);
+export type OfficeThumbnail = z.infer<typeof OfficeThumbnailSchema>;
+export const OfficeThumbnailReplySchema = z.strictObject({ thumbnail: OfficeThumbnailSchema });
+
+export const OfficeHomeChangedEventSchema = z.strictObject({
+  type: z.literal("office.home.changed"),
+  app: OfficeAppSchema,
+  revision: z.int().min(1),
+  at: z.iso.datetime(),
+});
+export type OfficeHomeChangedEvent = z.infer<typeof OfficeHomeChangedEventSchema>;
+
+// ------------------------------------------------------------------ errors
+
+export const OFFICE_HOME_ERROR_CODES = ["invalid_request", "forbidden", "not_found", "conflict", "too_large", "unavailable", "internal"] as const;
+export const OfficeHomeErrorCodeSchema = z.enum(OFFICE_HOME_ERROR_CODES);
+export type OfficeHomeErrorCode = z.infer<typeof OfficeHomeErrorCodeSchema>;
+
+export const OFFICE_HOME_ERROR_STATUS: Record<OfficeHomeErrorCode, 400 | 403 | 404 | 409 | 413 | 503 | 500> = {
+  invalid_request: 400,
+  forbidden: 403,
+  not_found: 404,
+  conflict: 409,
+  too_large: 413,
+  unavailable: 503,
+  internal: 500,
+};
+
+export const OFFICE_HOME_ERROR_MESSAGES: Record<OfficeHomeErrorCode, string> = {
+  invalid_request: "The request is not valid",
+  forbidden: "Not allowed",
+  not_found: "Not found",
+  conflict: "Changed elsewhere",
+  too_large: "The request is too large",
+  unavailable: "Office home is unavailable",
+  internal: "Something went wrong",
+};
+
+export const OfficeHomeErrorBodySchema = z.strictObject({
+  error: z.strictObject({ code: OfficeHomeErrorCodeSchema, message: z.string().max(200) }),
+});
+export function officeHomeErrorBody(code: OfficeHomeErrorCode): z.infer<typeof OfficeHomeErrorBodySchema> {
+  return { error: { code, message: OFFICE_HOME_ERROR_MESSAGES[code] } };
+}
+
+export function officeHomeErrorCodeForStatus(status: number): OfficeHomeErrorCode {
+  for (const code of OFFICE_HOME_ERROR_CODES) if (OFFICE_HOME_ERROR_STATUS[code] === status) return code;
+  return "unavailable";
+}
+
+// ------------------------------------------------------------------ bridge
+
+/** The app inputs of `POST /api/bridge/office`. The host binds `app`; an app never names another. */
+export const OfficeBridgeInputSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("home.list"), view: OfficeHomeViewSchema, source: OfficeSourceSchema.optional(), cursor: OfficeHomeCursorSchema.optional(), limit: z.int().min(1).max(OFFICE_HOME_PAGE_MAX).optional() }),
+  z.strictObject({ kind: z.literal("home.touch"), path: AppFilePathSchema, source: OfficeSourceSchema.optional(), anchor: OfficeAnchorSchema.optional(), edited: z.boolean() }),
+  z.strictObject({ kind: z.literal("home.pin"), id: z.uuid(), pinned: z.boolean(), baseRevision: z.int().min(1) }),
+  z.strictObject({ kind: z.literal("home.remove"), id: z.uuid(), baseRevision: z.int().min(1) }),
+  z.strictObject({ kind: z.literal("home.import"), entries: z.array(OfficeHomeImportEntrySchema).max(OFFICE_HOME_IMPORT_MAX) }),
+  z.strictObject({ kind: z.literal("thumbnail"), path: AppFilePathSchema }),
+]);
+export type OfficeBridgeInput = z.infer<typeof OfficeBridgeInputSchema>;
+export type OfficeBridgeKind = OfficeBridgeInput["kind"];
+
+export const OfficeBridgeRequestSchema = z.strictObject({ app: OfficeAppSchema, input: OfficeBridgeInputSchema });
+export type OfficeBridgeRequest = z.infer<typeof OfficeBridgeRequestSchema>;
+
+export const OFFICE_BRIDGE_REPLY_SCHEMAS = {
+  "home.list": OfficeHomeListResponseSchema,
+  "home.touch": OfficeHomeItemReplySchema,
+  "home.pin": OfficeHomeItemReplySchema,
+  "home.remove": OfficeHomeRemoveReplySchema,
+  "home.import": OfficeHomeImportReplySchema,
+  thumbnail: OfficeThumbnailReplySchema,
+} as const satisfies Record<OfficeBridgeKind, z.ZodType>;
+
+export function officeBridgeRequestBytes(kind: OfficeBridgeKind): number {
+  return kind === "home.import" ? OFFICE_HOME_IMPORT_MAX_BYTES : OFFICE_HOME_REQUEST_MAX_BYTES;
+}
+
+export class OfficeHomeBridgeError extends Error {
+  constructor(readonly code: OfficeHomeErrorCode) {
+    super(OFFICE_HOME_ERROR_MESSAGES[code]);
+    this.name = "OfficeHomeBridgeError";
+  }
+}
+
+export function isOfficeHomeBridgeError(error: unknown): error is OfficeHomeBridgeError {
+  return error instanceof Error && error.name === "OfficeHomeBridgeError"
+    && OFFICE_HOME_ERROR_CODES.includes((error as { code?: OfficeHomeErrorCode }).code as OfficeHomeErrorCode);
+}
+
+/**
+ * The typed `MatrixOS.officeHome` client both hosts expose. `invoke` posts one
+ * bridge input (the host binds the app) and resolves with the reply body or an
+ * error body; replies are validated here, so a malformed reply never reaches
+ * the app as data.
+ */
+export function createOfficeHomeClient(invoke: (input: OfficeBridgeInput) => Promise<unknown>) {
+  async function call<K extends OfficeBridgeKind>(input: Extract<OfficeBridgeInput, { kind: K }>): Promise<z.infer<(typeof OFFICE_BRIDGE_REPLY_SCHEMAS)[K]>> {
+    const parsed = OfficeBridgeInputSchema.safeParse(input);
+    if (!parsed.success) throw new OfficeHomeBridgeError("invalid_request");
+    let reply: unknown;
+    try { reply = await invoke(parsed.data); }
+    catch (error: unknown) {
+      if (isOfficeHomeBridgeError(error)) throw error;
+      throw new OfficeHomeBridgeError("unavailable");
+    }
+    const failure = OfficeHomeErrorBodySchema.safeParse(reply);
+    if (failure.success) throw new OfficeHomeBridgeError(failure.data.error.code);
+    const schema = OFFICE_BRIDGE_REPLY_SCHEMAS[input.kind] as z.ZodType;
+    const ok = schema.safeParse(reply);
+    if (!ok.success) throw new OfficeHomeBridgeError("unavailable");
+    return ok.data as z.infer<(typeof OFFICE_BRIDGE_REPLY_SCHEMAS)[K]>;
+  }
+  return Object.freeze({
+    list: (request: { view: OfficeHomeView; source?: OfficeSource; cursor?: string; limit?: number }) =>
+      call<"home.list">({ kind: "home.list", ...request }),
+    touch: (request: { path: string; source?: OfficeSource; anchor?: OfficeAnchor; edited: boolean }) =>
+      call<"home.touch">({ kind: "home.touch", ...request }),
+    pin: (request: { id: string; pinned: boolean; baseRevision: number }) => call<"home.pin">({ kind: "home.pin", ...request }),
+    remove: (request: { id: string; baseRevision: number }) => call<"home.remove">({ kind: "home.remove", ...request }),
+    import: (entries: z.infer<typeof OfficeHomeImportEntrySchema>[]) => call<"home.import">({ kind: "home.import", entries }),
+    thumbnail: (path: string) => call<"thumbnail">({ kind: "thumbnail", path }),
+  });
+}
+export type OfficeHomeClient = ReturnType<typeof createOfficeHomeClient>;

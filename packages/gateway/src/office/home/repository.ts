@@ -1,0 +1,205 @@
+/**
+ * The only writer of `office_home_items` (spec 2788 §4 Linearizability).
+ * `pin` and `remove` are single revision-checked UPDATEs; `touch` and
+ * `import` are idempotent upserts. Eviction runs in the same transaction as
+ * the write that grew the table. No network or filesystem call happens inside
+ * a transaction here.
+ */
+import { randomUUID } from "node:crypto";
+import { posix } from "node:path";
+import { sql, type Selectable } from "kysely";
+import {
+  OFFICE_HOME_MAX_ROWS,
+  type OfficeActor, type OfficeAnchor, type OfficeApp, type OfficeHomeItem, type OfficeSource,
+} from "@matrix-os/contracts/office-home";
+import type { OfficeHomeDatabase, OfficeHomeDb, OfficeHomeTrx } from "./database.js";
+import { OfficeHomeError } from "./errors.js";
+import type { OfficeHomeKeyset } from "./cursor.js";
+
+type Row = Selectable<OfficeHomeDatabase["office_home_items"]>;
+
+export const OFFICE_SOURCE_LABELS: Record<OfficeSource, string> = {
+  this_computer: "This computer",
+  matrix_home: "Matrix home",
+  drive: "Drive",
+  org_drive: "Org drive",
+  shared: "Shared",
+};
+
+/** A stored row, before the per-response `state` reconciliation of the service. */
+export type OfficeHomeRecord = Omit<OfficeHomeItem, "state" | "revisionCount" | "trackChanges">;
+
+function iso(value: Date | string | null): string | null {
+  if (value === null) return null;
+  return (value instanceof Date ? value : new Date(value)).toISOString();
+}
+
+function toRecord(row: Row): OfficeHomeRecord {
+  const by: OfficeActor | null = row.last_edited_by_kind
+    ? { kind: row.last_edited_by_kind as OfficeActor["kind"], label: row.last_edited_by_label ?? "" }
+    : null;
+  return {
+    id: row.id,
+    app: row.app as OfficeApp,
+    path: row.path,
+    name: row.name,
+    source: row.source as OfficeSource,
+    sourceLabel: row.source_label,
+    lastOpenedAt: iso(row.last_opened_at) as string,
+    lastEditedAt: iso(row.last_edited_at),
+    lastEditedBy: by,
+    pinnedAt: iso(row.pinned_at),
+    anchor: (typeof row.anchor === "string" ? JSON.parse(row.anchor) : row.anchor) as OfficeAnchor | null,
+    revision: Number(row.revision),
+  };
+}
+
+export interface OfficeHomeTouch {
+  ownerId: string;
+  app: OfficeApp;
+  path: string;
+  source: OfficeSource;
+  anchor?: OfficeAnchor | undefined;
+  /** Set when the open changed the file; `by` names who. */
+  edited: boolean;
+  by?: OfficeActor | undefined;
+  at?: Date;
+}
+
+export interface OfficeHomePage { records: OfficeHomeRecord[]; last: OfficeHomeKeyset | null; hasMore: boolean }
+
+export class OfficeHomeRepository {
+  constructor(private readonly db: OfficeHomeDb, private readonly clock: () => Date = () => new Date()) {}
+
+  /** Recent (newest open first) or Pinned (newest pin first), one keyset page. */
+  async page(ownerId: string, app: OfficeApp, view: "recent" | "pinned", options: { after?: OfficeHomeKeyset; limit: number; source?: OfficeSource }): Promise<OfficeHomePage> {
+    const sortColumn = view === "pinned" ? "pinned_at" : "last_opened_at";
+    let query = this.db.selectFrom("office_home_items").selectAll()
+      .where("owner_id", "=", ownerId).where("app", "=", app).where("removed_at", "is", null);
+    if (view === "pinned") query = query.where("pinned_at", "is not", null);
+    if (options.source) query = query.where("source", "=", options.source);
+    if (options.after) {
+      const after = options.after;
+      query = query.where((eb) => eb.or([
+        eb(sortColumn, "<", after.at),
+        eb.and([eb(sortColumn, "=", after.at), eb("id", "<", after.id)]),
+      ]));
+    }
+    const rows = await query.orderBy(sortColumn, "desc").orderBy("id", "desc").limit(options.limit + 1).execute();
+    const hasMore = rows.length > options.limit;
+    const records = rows.slice(0, options.limit).map(toRecord);
+    const tail = records.at(-1);
+    const last = hasMore && tail ? { at: (view === "pinned" ? tail.pinnedAt : tail.lastOpenedAt) as string, id: tail.id } : null;
+    return { records, last, hasMore };
+  }
+
+  async countPinned(ownerId: string, app: OfficeApp): Promise<number> {
+    const row = await this.db.selectFrom("office_home_items").select(sql<string>`count(*)`.as("n"))
+      .where("owner_id", "=", ownerId).where("app", "=", app)
+      .where("removed_at", "is", null).where("pinned_at", "is not", null).executeTakeFirst();
+    return Number(row?.n ?? 0);
+  }
+
+  /**
+   * Upserts the row for (owner, app, path), bumps its revision and clears a
+   * removal, so reopening a removed file brings it back. In the same
+   * transaction, rows beyond {@link OFFICE_HOME_MAX_ROWS} are evicted: removed
+   * rows first, then the oldest unpinned ones. The touched row is never evicted.
+   */
+  async touch(input: OfficeHomeTouch): Promise<OfficeHomeRecord> {
+    const at = input.at ?? this.clock();
+    const name = posix.basename(input.path).slice(0, 255);
+    const by = input.edited ? (input.by ?? { kind: "owner", label: "You" }) : null;
+    return this.db.transaction().execute(async (trx) => {
+      const row = await trx.insertInto("office_home_items").values({
+        owner_id: input.ownerId, id: randomUUID(), app: input.app, path: input.path, name,
+        source: input.source, source_label: OFFICE_SOURCE_LABELS[input.source],
+        last_opened_at: at, last_edited_at: by ? at : null,
+        last_edited_by_kind: by?.kind ?? null, last_edited_by_label: by?.label ?? null,
+        anchor: input.anchor ? JSON.stringify(input.anchor) : null,
+        created_at: at, updated_at: at,
+      }).onConflict((oc) => oc.columns(["owner_id", "app", "path"]).doUpdateSet((eb) => ({
+        name, source: input.source, source_label: OFFICE_SOURCE_LABELS[input.source],
+        last_opened_at: at,
+        last_edited_at: by ? at : eb.ref("office_home_items.last_edited_at"),
+        last_edited_by_kind: by ? by.kind : eb.ref("office_home_items.last_edited_by_kind"),
+        last_edited_by_label: by ? by.label : eb.ref("office_home_items.last_edited_by_label"),
+        anchor: input.anchor ? JSON.stringify(input.anchor) : eb.ref("office_home_items.anchor"),
+        // A removed row comes back unpinned; a live row keeps its pin.
+        pinned_at: sql`CASE WHEN office_home_items.removed_at IS NULL THEN office_home_items.pinned_at ELSE NULL END`,
+        removed_at: null,
+        revision: sql`office_home_items.revision + 1`,
+        updated_at: at,
+      }))).returningAll().executeTakeFirstOrThrow();
+      await evict(trx, input.ownerId, input.app, row.id);
+      return toRecord(row);
+    });
+  }
+
+  /** Pins or unpins one live row, only at `baseRevision`. */
+  async pin(ownerId: string, app: OfficeApp, id: string, pinned: boolean, baseRevision: number): Promise<OfficeHomeRecord> {
+    const at = this.clock();
+    const row = await this.db.updateTable("office_home_items")
+      .set({ pinned_at: pinned ? at : null, revision: sql`revision + 1`, updated_at: at })
+      .where("owner_id", "=", ownerId).where("app", "=", app).where("id", "=", id)
+      .where("revision", "=", baseRevision).where("removed_at", "is", null)
+      .returningAll().executeTakeFirst();
+    if (row) return toRecord(row);
+    throw new OfficeHomeError(await this.missOrConflict(ownerId, app, id));
+  }
+
+  /** Removes one live row from Recent, only at `baseRevision`. A repeated remove never refreshes the tombstone. */
+  async remove(ownerId: string, app: OfficeApp, id: string, baseRevision: number): Promise<number> {
+    const at = this.clock();
+    const row = await this.db.updateTable("office_home_items")
+      .set({ removed_at: at, pinned_at: null, revision: sql`revision + 1`, updated_at: at })
+      .where("owner_id", "=", ownerId).where("app", "=", app).where("id", "=", id)
+      .where("revision", "=", baseRevision).where("removed_at", "is", null)
+      .returning("revision").executeTakeFirst();
+    if (row) return Number(row.revision);
+    throw new OfficeHomeError(await this.missOrConflict(ownerId, app, id));
+  }
+
+  /**
+   * The one-time migration of an app's JSON recents slot. One INSERT … ON
+   * CONFLICT DO NOTHING, so two windows importing at once insert each row
+   * once and an existing row is never overwritten.
+   */
+  async import(ownerId: string, app: OfficeApp, entries: readonly { path: string; openedAt: string; source?: OfficeSource | undefined }[]): Promise<number> {
+    if (entries.length === 0) return 0;
+    const now = this.clock();
+    const seen = new Set<string>();
+    const values = entries.filter((entry) => !seen.has(entry.path) && seen.add(entry.path)).map((entry) => {
+      const source = entry.source ?? "matrix_home";
+      return {
+        owner_id: ownerId, id: randomUUID(), app, path: entry.path, name: posix.basename(entry.path).slice(0, 255),
+        source, source_label: OFFICE_SOURCE_LABELS[source], last_opened_at: entry.openedAt, created_at: now, updated_at: now,
+      };
+    });
+    return this.db.transaction().execute(async (trx) => {
+      const inserted = await trx.insertInto("office_home_items").values(values)
+        .onConflict((oc) => oc.columns(["owner_id", "app", "path"]).doNothing())
+        .returning("id").execute();
+      await evict(trx, ownerId, app, null);
+      return inserted.length;
+    });
+  }
+
+  private async missOrConflict(ownerId: string, app: OfficeApp, id: string): Promise<"not_found" | "conflict"> {
+    const current = await this.db.selectFrom("office_home_items").select(["removed_at"])
+      .where("owner_id", "=", ownerId).where("app", "=", app).where("id", "=", id).executeTakeFirst();
+    return !current || current.removed_at !== null ? "not_found" : "conflict";
+  }
+}
+
+async function evict(trx: OfficeHomeTrx, ownerId: string, app: OfficeApp, keepId: string | null): Promise<void> {
+  const keep = keepId ?? "00000000-0000-0000-0000-000000000000";
+  await sql`
+    DELETE FROM office_home_items WHERE id IN (
+      SELECT id FROM office_home_items
+      WHERE owner_id = ${ownerId} AND app = ${app} AND pinned_at IS NULL AND id <> ${keep}::uuid
+      ORDER BY (removed_at IS NULL) ASC, last_opened_at ASC, id ASC
+      LIMIT GREATEST(0, (SELECT count(*) FROM office_home_items WHERE owner_id = ${ownerId} AND app = ${app}) - ${OFFICE_HOME_MAX_ROWS})
+    )
+  `.execute(trx);
+}
