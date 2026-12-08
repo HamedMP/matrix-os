@@ -38,6 +38,12 @@ describe('waitlist holds', () => {
   });
   afterEach(async () => { await destroyTestPlatformDb(db); });
 
+  it('indexes the daily pacing range across released and active holds', async () => {
+    const { rows } = await sql<{ indexdef: string }>`SELECT indexdef FROM pg_indexes
+      WHERE schemaname = current_schema() AND tablename = 'growth_waitlist_holds'`.execute(db.executor);
+    expect(rows.some(({ indexdef }) => indexdef.endsWith('USING btree (region_id, created_at)'))).toBe(true);
+  });
+
   it('expires an abandoned admission consistently in capacity, hold reads, replay and rejoin', async () => {
     const clerkUserId = 'user_abandoned';
     const regionId = REGION.id;

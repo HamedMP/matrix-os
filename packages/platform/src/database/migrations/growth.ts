@@ -132,6 +132,10 @@ export async function migrateGrowth(db: PlatformMigrationExecutor): Promise<void
     ON growth_waitlist_holds (region_id, expires_at) WHERE released_at IS NULL
   `.execute(db);
   await sql`
+    CREATE INDEX IF NOT EXISTS growth_waitlist_holds_region_created
+    ON growth_waitlist_holds (region_id, created_at)
+  `.execute(db);
+  await sql`
     CREATE INDEX IF NOT EXISTS growth_waitlist_holds_owner ON growth_waitlist_holds (clerk_user_id)
   `.execute(db);
 

@@ -1889,6 +1889,7 @@
     {"table_name":"growth_waitlist_holds","name":"growth_waitlist_holds_open_entry","definition":"CREATE UNIQUE INDEX growth_waitlist_holds_open_entry ON public.growth_waitlist_holds USING btree (entry_id) WHERE (released_at IS NULL)"},
     {"table_name":"growth_waitlist_holds","name":"growth_waitlist_holds_owner","definition":"CREATE INDEX growth_waitlist_holds_owner ON public.growth_waitlist_holds USING btree (clerk_user_id)"},
     {"table_name":"growth_waitlist_holds","name":"growth_waitlist_holds_pkey","definition":"CREATE UNIQUE INDEX growth_waitlist_holds_pkey ON public.growth_waitlist_holds USING btree (id)"},
+    {"table_name":"growth_waitlist_holds","name":"growth_waitlist_holds_region_created","definition":"CREATE INDEX growth_waitlist_holds_region_created ON public.growth_waitlist_holds USING btree (region_id, created_at)"},
     {"table_name":"growth_waitlist_holds","name":"growth_waitlist_holds_token_hash_key","definition":"CREATE UNIQUE INDEX growth_waitlist_holds_token_hash_key ON public.growth_waitlist_holds USING btree (token_hash)"},
     {"table_name":"growth_waitlist_rejoin_positions","name":"growth_waitlist_rejoin_positions_pkey","definition":"CREATE UNIQUE INDEX growth_waitlist_rejoin_positions_pkey ON public.growth_waitlist_rejoin_positions USING btree (clerk_user_id, region_id)"},
     {"table_name":"host_bundle_channels","name":"host_bundle_channels_pkey","definition":"CREATE UNIQUE INDEX host_bundle_channels_pkey ON public.host_bundle_channels USING btree (channel)"},
