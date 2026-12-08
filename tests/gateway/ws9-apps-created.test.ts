@@ -142,3 +142,31 @@ describe("WS-9 A3 new apps land on the Desktop", () => {
     appsCreated.close();
   });
 });
+
+describe("WS-9 desktop.icons.placeNew port (D20)", () => {
+  it("is provided to other Studio v2 modules when the Desktop is on", async () => {
+    const { runStudioV2Modules, STUDIO_V2_MODULES } = await import("../../packages/gateway/src/server/studio-v2-startup.js");
+    const { DESKTOP_ICONS_PLACE_NEW_PORT } = await import("../../packages/gateway/src/server/ws9-routes.js");
+    const { Hono } = await import("hono");
+    const pglite = await KyselyPGlite.create();
+    const repository = new OsViewStateRepository(pglite.dialect);
+    await repository.bootstrap();
+    const homePath = mkdtempSync(join(tmpdir(), "ws9-port-"));
+    mkdirSync(join(homePath, "apps"));
+    writeApp(homePath, "demo");
+    let seen: unknown = null;
+    const consumer = { id: "ws7-test", start: async (ctx: { ports: { get: (port: typeof DESKTOP_ICONS_PLACE_NEW_PORT) => unknown } }) => { seen = ctx.ports.get(DESKTOP_ICONS_PLACE_NEW_PORT); } };
+    const started = await runStudioV2Modules({
+      app: new Hono(), upgradeWebSocket: (() => () => undefined) as never, env: { MATRIX_FLAGS: "all" }, homePath,
+      ownerId: "owner-1", watcher: fakeWatcher(), osViewState: repository, broadcastToOwner: () => {},
+      requirePrincipal: () => ({ userId: "owner-1" }),
+    } as never, [...STUDIO_V2_MODULES.filter((module) => module.id === "ws9-desktop-files"), consumer as never], { log: () => {} });
+    expect(started.failed).toEqual([]);
+    const port = seen as { placeNew(slug: string): Promise<string> } | null;
+    expect(port).not.toBeNull();
+    expect(await port!.placeNew("demo")).toBe("added");
+    await started.close();
+    await repository.destroy();
+    rmSync(homePath, { recursive: true, force: true });
+  });
+});
