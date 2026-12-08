@@ -109,5 +109,7 @@ describe("studio flags", () => {
     expect(lookupMatrixFlag(all, "studio_v2_first_run", true)).toBe(false);
     expect(lookupMatrixFlag(parseMatrixFlagsList("-studio_v2,studio_v2_agents"), "studio_v2_agents", true)).toBe(false);
     expect(lookupMatrixFlag(new Map(), "studio_v2_agents", false)).toBe(false);
+    expect(lookupMatrixFlag(all, "ws9_routed_browser_kill", false)).toBe(false);
+    expect(lookupMatrixFlag(parseMatrixFlagsList("all,ws9_routed_browser_kill"), "ws9_routed_browser_kill", false)).toBe(true);
   });
 });

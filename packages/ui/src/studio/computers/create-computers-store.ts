@@ -3,6 +3,7 @@ import {
   StudioSessionLiteSchema, studioComputerIdForSlot,
   type StudioComputerSummary, type StudioConnection, type StudioInventoryEntry, type StudioSessionLite,
 } from "@matrix-os/contracts/studio";
+import { connectionStep, connectionView, INITIAL_CONNECTION, nextWakeAt, retryDue, type ConnectionMachine } from "./connection-machine.js";
 
 // swarm-stub: StudioComputersSource / StudioComputerClient from WS-2 (`client.computers.list()`,
 // `client.computer(slot)` with `.studio.computerSummary()` and `.terminal.tabs.list()`). Hosts adapt
@@ -34,6 +35,10 @@ export interface ComputerEntry {
   observedAt: number | null;
   failure: StudioComputerFailure | null;
   failedAt: number | null;
+  /** Background retry progress while offline ("retry 3"); null otherwise. */
+  retry: { attempt: number; of: number } | null;
+  /** Retrying stopped after 5 failures; Reconnect or window focus restarts it. */
+  retryStopped: boolean;
 }
 
 export interface ComputersState {
@@ -48,6 +53,9 @@ export interface ComputersStoreOptions {
   source: StudioComputersSource;
   now?: () => number;
   maxInFlight?: number;
+  /** Injectable timers (tests use fake timers). */
+  setTimer?: (fn: () => void, ms: number) => unknown;
+  clearTimer?: (handle: unknown) => void;
   summaryTimeoutMs?: number;
   inventoryTimeoutMs?: number;
 }
@@ -62,9 +70,11 @@ export interface StudioComputersStore {
   signOut(): void;
   /** One eviction function clears every per-computer entry, timer and generation. */
   evict(id: string): void;
+  /** Reconnect button, or window focus for every computer: retrying starts again from attempt 1. */
+  reconnect(id?: string): void;
   dispose(): void;
   /** Sizes of every per-computer Map (tests assert they never outgrow the inventory). */
-  debugSizes(): { entries: number; generations: number; controllers: number; queued: number };
+  debugSizes(): { entries: number; generations: number; controllers: number; queued: number; machines: number; timers: number };
 }
 
 const EMPTY: ComputersState = { inventory: "idle", order: [], computers: {}, dropped: 0 };
@@ -95,6 +105,10 @@ export function createStudioComputersStore(options: ComputersStoreOptions): Stud
   const queue: string[] = [];
   let inFlight = 0;
   let inventoryController: AbortController | null = null;
+  const machines = new Map<string, ConnectionMachine>();
+  const timers = new Map<string, unknown>();
+  const setTimer = options.setTimer ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
+  const clearTimer = options.clearTimer ?? ((handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>));
 
   const set = (next: ComputersState) => {
     state = next;
@@ -106,7 +120,37 @@ export function createStudioComputersStore(options: ComputersStoreOptions): Stud
     set({ ...state, computers: { ...state.computers, [id]: update(entry) } });
   };
 
+  /** Applies a connection event, recomputes what the row shows, and keeps exactly one timer for the next change. */
+  const applyConnection = (id: string, event: Parameters<typeof connectionStep>[1] | null) => {
+    const machine = event ? connectionStep(machines.get(id) ?? INITIAL_CONNECTION, event) : (machines.get(id) ?? INITIAL_CONNECTION);
+    machines.set(id, machine);
+    const at = now();
+    const view = connectionView(machine, at);
+    patch(id, (e) => ({ ...e, connection: view.connection, retry: view.retry ?? null, retryStopped: view.stopped }));
+    const previous = timers.get(id);
+    if (previous !== undefined) clearTimer(previous);
+    timers.delete(id);
+    const wake = nextWakeAt(machine, at);
+    if (wake === null) return;
+    timers.set(id, setTimer(() => {
+      timers.delete(id);
+      const current = machines.get(id);
+      if (!current || !state.computers[id]) return;
+      if (retryDue(current, now())) {
+        retrying.add(id);
+        enqueue(id);
+      }
+      applyConnection(id, null);
+    }, Math.max(0, wake - at)));
+  };
+  const retrying = new Set<string>();
+
   const evict = (id: string) => {
+    const timer = timers.get(id);
+    if (timer !== undefined) clearTimer(timer);
+    timers.delete(id);
+    machines.delete(id);
+    retrying.delete(id);
     controllers.get(id)?.abort();
     controllers.delete(id);
     loaderGeneration.delete(id);
@@ -151,15 +195,19 @@ export function createStudioComputersStore(options: ComputersStoreOptions): Stud
           })
         : [];
       if (!fresh()) return;
+      retrying.delete(id);
       patch(id, (e) => {
-        if (e.summary && summary.revision < e.summary.revision) return { ...e, summaryState: "ready", connection: "connected" };
-        return { ...e, summary, sessions, summaryState: "ready", connection: "connected", observedAt: now(), failure: null, failedAt: null };
+        if (e.summary && summary.revision < e.summary.revision) return { ...e, summaryState: "ready" };
+        return { ...e, summary, sessions, summaryState: "ready", observedAt: now(), failure: null, failedAt: null };
       });
+      applyConnection(id, { type: "ok", at: now() });
     } catch (error: unknown) {
       if (!fresh()) return;
       const failure = failureOf(error);
       console.warn("[studio] computer summary failed:", failure);
-      patch(id, (e) => ({ ...e, summaryState: "failed", failure, failedAt: now(), connection: e.summary ? e.connection : "unavailable" }));
+      patch(id, (e) => ({ ...e, summaryState: "failed", failure, failedAt: now() }));
+      const wasRetry = retrying.delete(id);
+      applyConnection(id, wasRetry ? { type: "retry-failed", at: now() } : { type: "lost", at: now() });
     } finally {
       if (controllers.get(id) === controller) controllers.delete(id);
     }
@@ -206,7 +254,7 @@ export function createStudioComputersStore(options: ComputersStoreOptions): Stud
         : {
             id, slot: entry.runtimeSlot, label: entry.label, matrixKind: entry.kind, version: entry.versionLabel,
             connection: entry.availability === "offline" ? "offline" : "connected",
-            summary: null, sessions: [], summaryState: "idle", observedAt: null, failure: null, failedAt: null,
+            summary: null, sessions: [], summaryState: "idle", observedAt: null, failure: null, failedAt: null, retry: null, retryStopped: false,
           };
     });
     set({ inventory: "ready", order: nextIds, computers, dropped: state.dropped + dropped });
@@ -231,12 +279,28 @@ export function createStudioComputersStore(options: ComputersStoreOptions): Stud
       set({ ...EMPTY, dropped: state.dropped });
     },
     evict,
-    debugSizes: () => ({ entries: state.order.length, generations: loaderGeneration.size, controllers: controllers.size, queued: queue.length }),
+    reconnect(id) {
+      const ids = id ? [id] : [...state.order];
+      for (const target of ids) {
+        if (!state.computers[target]) continue;
+        const machine = machines.get(target);
+        if (machine?.lostAt != null) {
+          applyConnection(target, { type: "resume", at: now() });
+          retrying.add(target);
+        }
+        enqueue(target);
+      }
+    },
+    debugSizes: () => ({ entries: state.order.length, generations: loaderGeneration.size, controllers: controllers.size, queued: queue.length, machines: machines.size, timers: timers.size }),
     dispose() {
       authGeneration += 1;
       inventoryController?.abort();
       for (const controller of controllers.values()) controller.abort();
       controllers.clear();
+      for (const timer of timers.values()) clearTimer(timer);
+      timers.clear();
+      machines.clear();
+      retrying.clear();
       loaderGeneration.clear();
       queue.length = 0;
       listeners.clear();

@@ -75,7 +75,7 @@ describe("computers store", () => {
     pending.get("c0")!.resolve(summary(5, 3));
     await flush();
     expect(store.getState().order).toEqual([]);
-    expect(store.debugSizes()).toEqual({ entries: 0, generations: 0, controllers: 0, queued: 0 });
+    expect(store.debugSizes()).toEqual({ entries: 0, generations: 0, controllers: 0, queued: 0, machines: 0, timers: 0 });
   });
 
   it("an older revision never overwrites a newer one", async () => {
@@ -154,5 +154,55 @@ describe("computers store", () => {
         store.dispose();
       },
     ), { numRuns: 60 });
+  });
+});
+
+describe("computers store connection", () => {
+  it("a failing computer goes reconnecting, then offline with retries, and recovers on success", async () => {
+    let t = 0;
+    let fail = false;
+    const timers: Array<{ at: number; fn: () => void; id: number }> = [];
+    let nextId = 0;
+    const store = createStudioComputersStore({
+      source: source(inventory(1), async () => { if (fail) throw new Error("down"); return summary(t + 1); }),
+      now: () => t,
+      setTimer: (fn, ms) => { const id = nextId++; timers.push({ at: t + ms, fn, id }); return id; },
+      clearTimer: (id) => { const i = timers.findIndex((x) => x.id === id); if (i >= 0) timers.splice(i, 1); },
+    });
+    const advance = async (to: number) => {
+      for (;;) {
+        timers.sort((a, b) => a.at - b.at);
+        const due = timers[0];
+        if (!due || due.at > to) break;
+        timers.shift();
+        t = due.at;
+        due.fn();
+        await flush();
+      }
+      t = to;
+    };
+    await store.refresh();
+    await flush();
+    expect(store.getState().computers["computer:c0"]!.connection).toBe("connected");
+    fail = true;
+    await store.refreshComputer("computer:c0");
+    await flush();
+    await advance(799);
+    expect(store.getState().computers["computer:c0"]!.connection).toBe("connected");
+    await advance(800);
+    expect(store.getState().computers["computer:c0"]!.connection).toBe("reconnecting");
+    await advance(5_000);
+    expect(store.getState().computers["computer:c0"]!.connection).toBe("offline");
+    await advance(6_100);
+    expect(computersToTree(store.getState(), t)[0]!.meta).toBe("retry 1");
+    await advance(200_000);
+    expect(store.getState().computers["computer:c0"]).toMatchObject({ connection: "offline", retryStopped: true });
+    fail = false;
+    store.reconnect("computer:c0");
+    await flush();
+    expect(store.getState().computers["computer:c0"]!.connection).toBe("connected");
+    store.evict("computer:c0");
+    expect(store.debugSizes()).toMatchObject({ machines: 0, timers: 0 });
+    store.dispose();
   });
 });

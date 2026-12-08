@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import { MessageSquare, Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import {
-  buildCurrentComputer, buildSessionTree, computersToTree, useStudioComputers, EmptyState, fleetHealth, FleetStatus, isTypingTarget, MatrixAgentButton, Rail, RightPanelHost, setActiveContext, ShellLayout,
+  buildCurrentComputer, buildSessionTree, computersToTree, OfflineCard, ReconnectBanner, useStudioComputers, EmptyState, fleetHealth, FleetStatus, isTypingTarget, MatrixAgentButton, Rail, RightPanelHost, setActiveContext, ShellLayout,
   ShortcutSheet, StatusBar, StudioSidebar, TabBar, Titlebar, ViewSwitcher, useStudioRootAttributes,
   type SidebarRow,
 } from "@matrix-os/ui/studio";
@@ -28,12 +28,14 @@ function useFleetRefresh() {
   useEffect(() => {
     desktopComputersStore.signOut();
     const refresh = () => { void desktopComputersStore.refresh(); };
+    // Focus also restarts retrying for computers that gave up after 5 tries (R18).
+    const onFocus = () => { desktopComputersStore.reconnect(); refresh(); };
     refresh();
     const timer = setInterval(() => { if (document.visibilityState === "visible") refresh(); }, REFRESH_MS);
-    window.addEventListener("focus", refresh);
+    window.addEventListener("focus", onFocus);
     return () => {
       clearInterval(timer);
-      window.removeEventListener("focus", refresh);
+      window.removeEventListener("focus", onFocus);
     };
   }, [authGeneration]);
   return useStudioComputers(desktopComputersStore);
@@ -95,7 +97,8 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
   }, []);
 
   const computerId = `computer:${data.runtimeSlot}`;
-  const connection = data.connected ? "connected" as const : "offline" as const;
+  const currentEntry = fleet.computers[computerId];
+  const connection = !data.connected ? "offline" as const : currentEntry?.connection === "reconnecting" || currentEntry?.connection === "offline" ? currentEntry.connection : "connected" as const;
   const computer = useMemo(() => buildCurrentComputer({
     id: computerId, label: data.label, kind: data.kind, connection, projects: data.projects, sessions: data.sessions, now: Date.now(),
   }), [computerId, data.label, data.kind, connection, data.projects, data.sessions]);
@@ -168,7 +171,11 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
           return { tabs: next };
         })}
       />
+      {connection === "reconnecting" ? <ReconnectBanner computer={data.label} /> : null}
       <div className="st-tab-panels">
+        {connection === "offline" && visibleTabs.length > 0 ? (
+          <OfflineCard computer={data.label} retry={currentEntry?.retry} stopped={currentEntry?.retryStopped} onReconnect={() => desktopComputersStore.reconnect(computerId)} />
+        ) : null}
         {visibleTabs.length === 0 ? (
           <EmptyState
             icon={MessageSquare}

@@ -11,7 +11,11 @@ function clock(ms: number): string {
 
 /** Computer row meta: running count, "idle", or the honest failure state ("couldn't refresh · 14:02"). */
 export function computerEntryMeta(entry: ComputerEntry, now: number): string {
-  if (entry.connection === "offline") return entry.observedAt ? `last seen ${clock(entry.observedAt)}` : "offline";
+  if (entry.connection === "reconnecting") return "reconnecting";
+  if (entry.connection === "offline") {
+    if (entry.retry && !entry.retryStopped) return `retry ${entry.retry.attempt}`;
+    return entry.observedAt ? `last seen ${clock(entry.observedAt)}` : "offline";
+  }
   if (entry.summaryState === "failed" && entry.failedAt) return entry.summary ? `couldn't refresh · ${clock(entry.failedAt)}` : "couldn't load";
   if (!entry.summary) return entry.summaryState === "loading" ? "…" : "—";
   const running = entry.summary.terminals.working + entry.summary.terminals.needsYou + entry.summary.chats.working + entry.summary.chats.needsYou;
@@ -30,7 +34,8 @@ export function computersToTree(state: ComputersState, now: number, exclude: Rea
     const groups = new Map<string, TreeProject["sessions"][number][]>();
     for (const session of entry.sessions) {
       const list = groups.get(session.group) ?? [];
-      list.push({ id: session.id, title: session.title, kind: session.kind, status: session.status as StudioStatusKind });
+      const status: StudioStatusKind = entry.connection === "offline" ? "offline" : session.status;
+      list.push({ id: session.id, title: session.title, kind: session.kind, status, meta: entry.connection === "offline" ? "Offline" : undefined });
       groups.set(session.group, list);
     }
     return {

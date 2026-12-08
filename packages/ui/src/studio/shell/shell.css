@@ -262,3 +262,12 @@
 .st-welcome-choice-body { font: var(--studio-text-small); color: var(--studio-text-muted); }
 .st-welcome-choice-note { font: var(--studio-text-caption); color: var(--studio-text-faint); }
 .st-welcome-foot { margin: 0; display: inline-flex; align-items: center; gap: 4px; font: var(--studio-text-small); color: var(--studio-text-faint); }
+
+/* Offline card `3046:9966` and reconnect banner `3046:9545`: overlays, never shift the tab content */
+.st-offline-overlay { position: absolute; inset: 0; z-index: 4; display: flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--studio-surface-base) 55%, transparent); }
+.st-offline-card { display: flex; flex-direction: column; gap: 12px; max-width: 400px; padding: 20px; border-radius: var(--studio-radius-xl); border: 1px solid var(--studio-border-default); background: var(--studio-surface-raised); box-shadow: var(--studio-shadow-float); }
+.st-reconnect-banner { position: absolute; top: 40px; left: 50%; transform: translateX(-50%); z-index: 6; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: var(--studio-radius-full); background: var(--studio-tint-working); color: var(--studio-tint-text-working); font: var(--studio-text-small-medium); box-shadow: var(--studio-shadow-card); pointer-events: none; }
+.st-reconnect-banner svg { width: 12px; height: 12px; }
+.st-spin { animation: st-spin var(--studio-motion-spinner) linear infinite; }
+@media (prefers-reduced-motion: reduce) { .st-spin { animation: none; } }
+.st-main-card { position: relative; }
