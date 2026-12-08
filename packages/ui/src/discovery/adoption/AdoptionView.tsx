@@ -6,6 +6,7 @@ import { MaturityPanel } from "./MaturityPanel.js";
 import { PlaybooksList } from "./PlaybooksList.js";
 import { ProjectsBoard } from "./ProjectsBoard.js";
 import { ReadinessForm } from "./ReadinessForm.js";
+import { ReportView } from "./ReportView.js";
 
 const TABS = [
   { id: "projects", label: "Projects" },
@@ -13,10 +14,11 @@ const TABS = [
   { id: "readiness", label: "Readiness", adminOnly: true },
   { id: "playbooks", label: "Playbooks" },
   { id: "maturity", label: "Maturity" },
+  { id: "report", label: "Report" },
 ] as const;
 type Tab = (typeof TABS)[number]["id"];
 
-/** Adoption (R27–R31): projects board, automations library, readiness, playbooks and maturity. */
+/** Adoption (R27–R32): projects board, automations library, readiness, playbooks, maturity and the report. */
 export function AdoptionView({ client, programme, isAdmin }: { client: DiscoveryClient; programme: Programme; isAdmin: boolean }) {
   const [tab, setTab] = useState<Tab>("projects");
   const tabs = TABS.filter((t) => !("adminOnly" in t) || isAdmin);
@@ -29,6 +31,7 @@ export function AdoptionView({ client, programme, isAdmin }: { client: Discovery
       {tab === "library" ? <AutomationsLibrary client={client} programmeId={programme.id} /> : null}
       {tab === "readiness" ? <ReadinessForm client={client} programmeId={programme.id} onFinished={() => setTab("maturity")} /> : null}
       {tab === "playbooks" ? <PlaybooksList client={client} programmeId={programme.id} isAdmin={isAdmin} /> : null}
+      {tab === "report" ? <ReportView client={client} programmeId={programme.id} isAdmin={isAdmin} /> : null}
       {tab === "maturity" ? <MaturityPanel client={client} programmeId={programme.id} onStart={() => setTab(isAdmin ? "readiness" : "playbooks")} /> : null}
     </div>
   );
