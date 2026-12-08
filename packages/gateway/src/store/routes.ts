@@ -1,7 +1,7 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod/v4";
 import { bodyLimit } from "hono/body-limit";
-import { StoreCatalogQuerySchema, StoreError, StoreInstallPlanRequestSchema, StoreInstallStartSchema, StoreListingIdSchema, storeErrorStatus } from "@matrix-os/contracts/store";
+import { StoreCatalogQuerySchema, StoreError, StoreInstallPlanRequestSchema, StoreInstallStartSchema, StoreListingIdSchema, StoreSearchQuerySchema, storeErrorStatus } from "@matrix-os/contracts/store";
 import { isRequestPrincipalError, mapRequestPrincipalError, requireRequestPrincipal } from "../request-principal.js";
 import type { AppGalleryService } from "../app-gallery/service.js";
 import { GalleryError } from "../app-gallery/filesystem.js";
@@ -92,6 +92,14 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
       const query = StoreCatalogQuerySchema.safeParse(c.req.query());
       if (!query.success) throw new StoreError("invalid_request");
       return c.json(await catalog.list(query.data));
+    } catch (error) { return mapStoreError(c, error); }
+  });
+
+  app.get("/api/store/search", async c => {
+    try {
+      const query = StoreSearchQuerySchema.safeParse(c.req.query());
+      if (!query.success) throw new StoreError("invalid_request");
+      return c.json(await catalog.search(query.data));
     } catch (error) { return mapStoreError(c, error); }
   });
 
