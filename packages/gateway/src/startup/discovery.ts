@@ -9,6 +9,10 @@ import { OverviewService, type OverviewSources } from "../discovery/overview-ser
 import { createOwnerPrincipalResolver, type DiscoveryPrincipalResolver } from "../discovery/principal.js";
 import { ProgrammeService, type DiscoveryRabbitsPort } from "../discovery/programme-service.js";
 import { createDiscoveryRoutes } from "../discovery/routes/programmes.js";
+import { InterviewService, type DiscoveryInboxPort, type DiscoveryMailerPort } from "../discovery/interview-service.js";
+import { loadOrCreateDiscoveryHostKey, type DiscoveryHostKey } from "../discovery/host-key.js";
+import type { VoicePersonasPort } from "../discovery/routes/interviews.js";
+import { DiscoveryError } from "../discovery/errors.js";
 import type { RequestPrincipal } from "../request-principal.js";
 
 export const DISCOVERY_SWEEP_INTERVAL_MS = 60 * 60 * 1000;
@@ -25,6 +29,12 @@ export interface StartDiscoveryOptions {
   gate?: DiscoveryFeatureGate;
   rabbits?: DiscoveryRabbitsPort | null;
   sources?: OverviewSources;
+  /** `$MATRIX_HOME`: holds the host key and Discover files. Without it, email invites answer 503. */
+  homePath?: string;
+  hostKey?: DiscoveryHostKey;
+  inbox?: DiscoveryInboxPort | null;
+  mailer?: DiscoveryMailerPort | null;
+  personas?: VoicePersonasPort;
   getPrincipal?: (c: Context) => RequestPrincipal | null;
   resolveActor?: DiscoveryPrincipalResolver;
   now?: () => Date;
@@ -36,6 +46,7 @@ export interface DiscoveryRuntime {
   routes: Hono;
   /** Null in the degraded (no database) state. */
   programmes: ProgrammeService | null;
+  interviews: InterviewService | null;
   close(): Promise<void>;
 }
 
@@ -57,20 +68,37 @@ function unavailableRoutes(): Hono {
 export async function startDiscovery(options: StartDiscoveryOptions): Promise<DiscoveryRuntime> {
   const warn = options.warn ?? coarseWarn;
   if (!options.ownerId) throw new Error("startDiscovery requires ownerId");
-  if (!options.kysely) return { routes: unavailableRoutes(), programmes: null, close: async () => undefined };
+  if (!options.kysely) return { routes: unavailableRoutes(), programmes: null, interviews: null, close: async () => undefined };
 
   const db = options.kysely as unknown as DiscoveryDb;
   try {
     await runDiscoveryMigrations(db);
   } catch (error: unknown) {
     warn("discovery_migration_failed", error);
-    return { routes: unavailableRoutes(), programmes: null, close: async () => undefined };
+    return { routes: unavailableRoutes(), programmes: null, interviews: null, close: async () => undefined };
   }
 
   const now = options.now ?? (() => new Date());
   const host = { kind: "creator_computer" as const, label: options.hostLabel };
   const programmes = new ProgrammeService({ db, ownerId: options.ownerId, host, rabbits: options.rabbits ?? null, now, warn });
-  const overview = new OverviewService(programmes, options.sources, now);
+  let hostKey: Promise<DiscoveryHostKey> | null = options.hostKey ? Promise.resolve(options.hostKey) : null;
+  const loadHostKey = () => {
+    if (!hostKey) {
+      if (!options.homePath) return Promise.reject(new DiscoveryError("unavailable"));
+      hostKey = loadOrCreateDiscoveryHostKey(options.homePath).catch((error: unknown) => {
+        hostKey = null;
+        warn("discovery_host_key_failed", error);
+        throw new DiscoveryError("unavailable");
+      });
+    }
+    return hostKey;
+  };
+  const interviews = new InterviewService({ db, hostKey: loadHostKey, inbox: options.inbox ?? null, mailer: options.mailer ?? null, now, warn });
+  const overview = new OverviewService(programmes, {
+    interviews: (pid) => interviews.coverage(pid),
+    counts: async () => ({ interviews: await interviews.countAll(await programmes.activeIds()) }),
+    ...options.sources,
+  }, now);
   const resolveActor =
     options.resolveActor ?? createOwnerPrincipalResolver({ ownerIds: options.ownerIds ?? [], ...(options.getPrincipal ? { getPrincipal: options.getPrincipal } : {}) });
   const routes = createDiscoveryRoutes({
@@ -81,6 +109,8 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
     overview,
     host,
     rabbitsAvailable: Boolean(options.rabbits),
+    interviews,
+    ...(options.personas ? { personas: options.personas } : {}),
     warn,
   });
 
@@ -99,6 +129,7 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
   return {
     routes,
     programmes,
+    interviews,
     async close() {
       if (closed) return;
       closed = true;
