@@ -129,12 +129,12 @@ export class MemoryLearningService {
    * The run's chat, for recall's scope filter: shared chats and projects. Read on every call, never cached on the
    * run: a chat that was private when its run started may be shared, directly or through its project, by now.
    */
-  async runChatInfo(owner: MemoryOwner, run: MemoryChatRef): Promise<{ shared: boolean; projectId: string | null } | null> {
+  async runChatInfo(owner: MemoryOwner, run: MemoryChatRef): Promise<{ chatId?: string; shared: boolean; projectId: string | null }> {
     const row = await sql<{ id: string; collaboration: unknown; project_id: string | null }>`SELECT c.id, c.collaboration, c.project_id FROM chats c
       WHERE ${chatOf(run)} AND c.owner_type = ${owner.type} AND c.owner_id = ${owner.ownerId}`.execute(this.db);
     const chat = row.rows[0];
     if (!chat) return { shared: true, projectId: null };
-    return { shared: chat.collaboration !== null || await chatSharedThroughScope(this.db, owner, chat.id), projectId: chat.project_id };
+    return { chatId: chat.id, shared: chat.collaboration !== null || await chatSharedThroughScope(this.db, owner, chat.id), projectId: chat.project_id };
   }
 
   async chatLearning(owner: MemoryOwner, chatId: string): Promise<{ learning: "on" | "off"; shared: boolean; revision: number } | null> {
