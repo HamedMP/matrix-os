@@ -19,6 +19,8 @@ import {
 import { useEffect, useState } from "react";
 import AccountSection from "./sections/AccountSection";
 import AppearanceSection from "./sections/AppearanceSection";
+import ViewsPluginsSection from "./sections/ViewsPluginsSection";
+import { useDesktopStudioFlag } from "../../lib/matrix-client";
 import RuntimeSection from "./sections/RuntimeSection";
 import AgentsProvidersAdapter from "./AgentsProvidersAdapter";
 import IdentityPersonalitySection from "./sections/IdentityPersonalitySection";
@@ -53,6 +55,7 @@ ensureDesktopUsageSegment();
 export type SettingsSectionId =
   | "account"
   | "appearance"
+  | "views-plugins"
   | "notifications"
   | "shortcuts"
   | "installed-apps"
@@ -82,6 +85,7 @@ const SECTIONS: { id: SettingsSectionId; label: string; icon: React.ReactNode; g
   { id: "cli", label: "CLI", icon: <SquareTerminal size={15} />, group: "Integrations" },
   { id: "notifications", label: "Notifications", icon: <Bell size={15} />, group: "You" },
   { id: "appearance", label: "Appearance", icon: <Palette size={15} />, group: "You" },
+  { id: "views-plugins", label: "Views & plugins", icon: <AppWindow size={15} />, group: "You" },
   { id: "shortcuts", label: "Shortcuts", icon: <KeyboardIcon size={15} />, group: "You" },
   { id: "installed-apps", label: "Installed apps", icon: <AppWindow size={15} />, group: "You" },
   { id: "account", label: "Account", icon: <UserRound size={15} />, group: "You" },
@@ -122,6 +126,7 @@ export function SettingsSidebar({
 }) {
   // Installed apps is listed only where this computer can install them.
   const installsAvailable = useInstalledApps()?.available === true;
+  const viewsPluginsEnabled = useDesktopStudioFlag("studio_v2_api");
   return (
     <nav
       aria-label="Settings sections"
@@ -133,7 +138,7 @@ export function SettingsSidebar({
           <span className="px-2.5 pt-2 pb-1 text-xs font-normal" style={{ color: "var(--text-tertiary)" }}>
             {group}
           </span>
-          {SECTIONS_BY_GROUP[group]?.filter((s) => installsAvailable || s.id !== "installed-apps").map((s) => {
+          {SECTIONS_BY_GROUP[group]?.filter((s) => (installsAvailable || s.id !== "installed-apps") && (viewsPluginsEnabled || s.id !== "views-plugins")).map((s) => {
             const active = s.id === section;
             return (
               <button
@@ -228,6 +233,7 @@ export default function SettingsView({
           {section === "billing" ? <BillingSection /> : null}
           {section === "notifications" ? <NotificationsSection /> : null}
           {section === "appearance" ? <AppearanceSection /> : null}
+          {section === "views-plugins" ? <ViewsPluginsSection /> : null}
           {section === "shortcuts" ? <ShortcutsSection /> : null}
           {section === "installed-apps" ? <InstalledAppsSection /> : null}
           {section === "organization" ? <OrganizationSection /> : null}

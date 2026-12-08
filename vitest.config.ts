@@ -133,6 +133,7 @@ export default defineConfig({
       "@matrix-os/contracts/app-files": path.resolve(__dirname, "packages/contracts/src/app-files.ts"),
       "@matrix-os/contracts/app-os": path.resolve(__dirname, "packages/contracts/src/app-os/index.ts"),
       "@matrix-os/contracts/public-api": path.resolve(__dirname, "packages/contracts/src/public-api/index.ts"),
+      "@matrix-os/contracts/view-registry": path.resolve(__dirname, "packages/contracts/src/view-registry.ts"),
       "@matrix-os/client": path.resolve(__dirname, "packages/client/src/index.ts"),
       "@matrix-os/contracts/app-data": path.resolve(__dirname, "packages/contracts/src/app-data.ts"),
       "@matrix-os/contracts/owner-file-lock": path.resolve(__dirname, "packages/contracts/src/owner-file-lock.ts"),

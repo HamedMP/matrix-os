@@ -36,6 +36,18 @@ const coreBindings = {
     cli: { group: "computers", verb: "show", positional: ["computer"] },
     mcp: { server: "core" },
   },
+  "views.list": {
+    title: "List views", stability: "stable", grantableTo: ["app", "view", "token"], http: true,
+    cli: { group: "views", verb: "ls", aliases: ["list"] }, mcp: { server: "core" },
+  },
+  "views.state.get": { title: "Read a view's state", stability: "beta", grantableTo: ["view", "token"], http: true },
+  "views.state.patch": { title: "Save a view's state", stability: "beta", grantableTo: ["view", "token"], http: true },
+  "views.enable": {
+    title: "Enable a view", stability: "stable", grantableTo: [], http: true, cli: { group: "views", verb: "enable", positional: ["view"] },
+  },
+  "views.disable": {
+    title: "Disable a view", stability: "stable", grantableTo: [], http: true, cli: { group: "views", verb: "disable", positional: ["view"] },
+  },
   "terminal.tabs.list": {
     title: "List terminal tabs", stability: "stable", grantableTo: ["app", "view", "token"], http: true,
     cliExempt: "served by the existing `matrix shell list`",
