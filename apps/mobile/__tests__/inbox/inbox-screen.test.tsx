@@ -66,7 +66,7 @@ describe("Inbox (M4.1, M4.3)", () => {
 
 describe("M/Approval card (M4.4–M4.6)", () => {
   afterEach(cleanup);
-  const approval = { approvalId: "a", revision: 1, actionDigest: "d".repeat(64), sessionGeneration: 2, actionSummary: "Edit 3 files", options: ["allow_once" as const, "deny" as const], expiresAt: NOW + 90_000 };
+  const approval = { approvalId: "a", revision: 1, actionDigest: "d".repeat(64), sessionGeneration: "2", actionSummary: "Edit 3 files", options: ["allow_once" as const, "deny" as const], expiresAt: NOW + 90_000 };
 
   it("shows the binding line and Deny/Approve", () => {
     const onDecide = jest.fn();

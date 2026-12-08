@@ -1,11 +1,16 @@
 import {
-  ApprovalDecisionResultSchema,
-  ApprovalRevokeResultSchema,
-  InboxListResponseSchema,
+  Ws4ApprovalSchema,
+  Ws4InboxItemSchema,
+  Ws4InboxListSchema,
   computerIdOf,
+  decisionResultFromWs4,
+  inboxItemFromWs4,
+  mapWithConcurrency,
+  revokeResultFromWs4,
   studioSessionsFromWorkspaces,
   type ApprovalDecisionRequest,
   type ApprovalDecisionResult,
+  type ApprovalRevokeRequest,
   type ApprovalRevokeResult,
   type ComputerSummary,
   type InboxListResponse,
@@ -61,9 +66,10 @@ export async function listWebComputers(origin: string, gatewayUrl: string, fetch
   }
 }
 
-function gatewayEndpoint(baseUrl: string, path: string): string {
+function gatewayEndpoint(baseUrl: string, path: string, query: Record<string, string> = {}): string {
   const url = new URL(baseUrl);
   url.pathname = `${url.pathname.replace(/\/+$/, "")}${path}`;
+  for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
   return url.toString();
 }
 
@@ -79,7 +85,29 @@ export async function readComputerSummary(computer: StudioComputer, fetchImpl: t
 }
 
 export async function readInbox(computer: StudioComputer, fetchImpl: typeof fetch = fetch): Promise<InboxListResponse> {
-  return InboxListResponseSchema.parse(await getJson(gatewayEndpoint(computer.baseUrl, "/api/agents/inbox?limit=100"), fetchImpl));
+  const list = Ws4InboxListSchema.parse(await getJson(gatewayEndpoint(computer.baseUrl, "/api/agents/inbox", { limit: "100" }), fetchImpl));
+  const wires = list.items.map((item) => Ws4InboxItemSchema.safeParse(item)).flatMap((parsed) => (parsed.success && parsed.data.state === "open" ? [parsed.data] : []));
+  const approvals = await mapWithConcurrency(wires, 4, async (wire) => {
+    const id = wire.target.kind === "approval" ? wire.target.approvalId : undefined;
+    if (!id) return null;
+    const body = await getJson(gatewayEndpoint(computer.baseUrl, `/api/agents/approvals/${encodeURIComponent(id)}`), fetchImpl) as { approval?: unknown };
+    return Ws4ApprovalSchema.parse(body.approval);
+  });
+  const items = wires.flatMap((wire, index) => {
+    const approval = approvals[index];
+    const mapped = inboxItemFromWs4(wire, approval?.status === "fulfilled" ? approval.value : null);
+    return mapped ? [mapped] : [];
+  });
+  return { items, nextCursor: list.nextCursor };
+}
+
+async function readBody(response: Response): Promise<unknown> {
+  try {
+    return await response.json();
+  } catch (error: unknown) {
+    console.warn("[web-mobile] reply body unreadable", error instanceof Error ? error.name : typeof error);
+    return null;
+  }
 }
 
 export async function decideOnWeb(computer: StudioComputer, approvalId: string, request: ApprovalDecisionRequest, fetchImpl: typeof fetch = fetch): Promise<ApprovalDecisionResult> {
@@ -90,25 +118,17 @@ export async function decideOnWeb(computer: StudioComputer, approvalId: string, 
     signal: AbortSignal.timeout(API_TIMEOUT_MS),
   });
   if (response.status === 404) throw new WebFeatureUnsupportedError();
-  if (response.status === 409) {
-    const parsed = ApprovalDecisionResultSchema.safeParse(await response.json().catch((error: unknown) => {
-      console.warn("[web-mobile] stale decision body unreadable", error instanceof Error ? error.name : typeof error);
-      return null;
-    }));
-    return parsed.success ? parsed.data : { outcome: "stale" };
-  }
-  if (!response.ok) throw new Error("Decision failed");
-  return ApprovalDecisionResultSchema.parse(await response.json());
+  if (!response.ok && response.status !== 409) throw new Error("Decision failed");
+  return decisionResultFromWs4(response.status, await readBody(response), request.decision);
 }
 
-export async function revokeOnWeb(computer: StudioComputer, approvalId: string, decisionId: string, fetchImpl: typeof fetch = fetch): Promise<ApprovalRevokeResult> {
+export async function revokeOnWeb(computer: StudioComputer, approvalId: string, request: ApprovalRevokeRequest, fetchImpl: typeof fetch = fetch): Promise<ApprovalRevokeResult> {
   const response = await fetchImpl(gatewayEndpoint(computer.baseUrl, `/api/agents/approvals/${encodeURIComponent(approvalId)}/revoke`), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ decisionId }),
+    body: JSON.stringify(request),
     signal: AbortSignal.timeout(API_TIMEOUT_MS),
   });
-  if (response.status === 409) return { outcome: "conflict" };
-  if (!response.ok) throw new Error("Undo failed");
-  return ApprovalRevokeResultSchema.parse(await response.json());
+  if (!response.ok && response.status !== 409) throw new Error("Undo failed");
+  return revokeResultFromWs4(response.status, await readBody(response));
 }
