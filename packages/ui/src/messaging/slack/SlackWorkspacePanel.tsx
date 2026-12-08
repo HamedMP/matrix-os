@@ -24,7 +24,7 @@ type Load =
   | { state: "unavailable" }
   | { state: "error" }
   | { state: "empty" }
-  | { state: "ready"; workspace: SlackWorkspaceSummary; settings: SlackRouteSettings };
+  | { state: "ready"; workspace: SlackWorkspaceSummary; workspaces: SlackWorkspaceSummary[]; settings: SlackRouteSettings };
 
 const group: CSSProperties = { border: "1px solid var(--matrix-border, var(--border))", borderRadius: 12, overflow: "hidden", marginBottom: 24 };
 const rowStyle: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, padding: "12px 14px" };
