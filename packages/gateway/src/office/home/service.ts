@@ -7,7 +7,7 @@
 import {
   OFFICE_HOME_LIST_TIMEOUT_MS,
   type OfficeActor, type OfficeAnchor, type OfficeApp, type OfficeHomeChangedEvent, type OfficeHomeCounts,
-  type OfficeHomeItem, type OfficeHomeListResponse, type OfficeHomeView, type OfficeSource,
+  type OfficeHomeItem, type OfficeHomeListResponse, type OfficeHomeView, type OfficeSource, type OfficeThumbnail,
 } from "@matrix-os/contracts/office-home";
 import { AppFileError } from "../../app-files/errors.js";
 import { resolveExistingAppFilePath } from "../../app-files/paths.js";
@@ -25,6 +25,8 @@ export interface OfficeHomeServiceOptions {
   publish?: (event: OfficeHomeChangedEvent) => void;
   clock?: () => Date;
   listTimeoutMs?: number;
+  /** Builds a card thumbnail; without it thumbnails are `unavailable` and cards show a plain page. */
+  thumbnail?: (path: string) => Promise<OfficeThumbnail>;
 }
 
 export interface OfficeHomeListInput { app: OfficeApp; view: OfficeHomeView; source?: OfficeSource | undefined; cursor?: string | undefined; limit: number }
@@ -97,6 +99,11 @@ export class OfficeHomeService {
     const imported = await this.options.repository.import(ownerId, input.app, entries);
     if (imported > 0) this.changed(input.app, 1);
     return { imported };
+  }
+
+  async thumbnail(path: string): Promise<{ thumbnail: OfficeThumbnail }> {
+    if (!this.options.thumbnail) throw new OfficeHomeError("unavailable");
+    return { thumbnail: await this.options.thumbnail(path) };
   }
 
   private async requireExisting(path: string): Promise<void> {

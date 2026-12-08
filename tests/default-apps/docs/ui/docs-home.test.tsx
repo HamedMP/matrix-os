@@ -183,3 +183,48 @@ describe("Docs home content (HOME-2)", () => {
     await waitFor(() => expect(state.touches).toContain("Documents/plan.docx"));
   });
 });
+
+describe("Docs Continue (HOME-3)", () => {
+  function caretBlockText(): string | null {
+    const node = document.getSelection()?.focusNode ?? null;
+    const element = node instanceof Element ? node : node?.parentElement ?? null;
+    return element?.closest("[data-block-id]")?.textContent ?? null;
+  }
+
+  // Fault: Resume opens the file at the top instead of where the owner left off.
+  it("Resume opens the document at its paragraph anchor", async () => {
+    const bytes = await docxFromParagraphs(["First", "Second", "Third paragraph here", "Fourth"]);
+    installOfficeHome(true, { rows: [row("Documents/plan.docx", { anchor: { kind: "paragraph", index: 2, label: "Paragraph 3" } })] }, { "Documents/plan.docx": bytes });
+    renderApp();
+    expect(await screen.findByText(/Paragraph 3/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+    await findSurface();
+    await waitFor(() => expect(caretBlockText()).toBe("Third paragraph here"));
+  });
+
+  // Fault: "Open the Assistant" opens the file without the Assistant panel.
+  it("Open the Assistant opens the document with the Assistant panel", async () => {
+    installOfficeHome(true, { rows: [row("Documents/plan.docx")] }, { "Documents/plan.docx": await docxFromParagraphs(["x"]) });
+    renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: "Open the Assistant" }));
+    await findSurface();
+    expect(await screen.findByRole("group", { name: "Assistant mode" }, { timeout: 5000 })).toBeTruthy();
+  });
+
+  // Fault: leaving a document does not record where the owner was.
+  it("records the paragraph the caret was in when the owner goes back home", async () => {
+    const bytes = await docxFromParagraphs(["Intro", "Body text"]);
+    const touched: unknown[] = [];
+    const { state } = installOfficeHome(true, { rows: [row("Documents/plan.docx", { anchor: { kind: "paragraph", index: 1, label: "Paragraph 2" } })] }, { "Documents/plan.docx": bytes });
+    const officeHome = (window as unknown as { MatrixOS: { officeHome: { touch: (input: unknown) => Promise<unknown> } } }).MatrixOS.officeHome;
+    const original = officeHome.touch;
+    officeHome.touch = async (input) => { touched.push(input); return original(input); };
+    renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+    await findSurface();
+    await waitFor(() => expect(caretBlockText()).toBe("Body text"));
+    fireEvent.click(screen.getByRole("button", { name: "Back to Docs home" }));
+    await waitFor(() => expect(touched).toContainEqual(expect.objectContaining({ path: "Documents/plan.docx", anchor: expect.objectContaining({ kind: "paragraph", index: 1 }) })));
+    expect(state).toBeTruthy();
+  });
+});

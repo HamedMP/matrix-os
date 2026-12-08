@@ -10,7 +10,7 @@ import type { z } from "zod/v4";
 import {
   OFFICE_HOME_BRIDGE_MAX_IN_FLIGHT, OFFICE_HOME_ERROR_STATUS, OFFICE_HOME_IMPORT_MAX_BYTES, OFFICE_HOME_REQUEST_MAX_BYTES,
   OFFICE_HOME_ROUTES as R, OfficeBridgeRequestSchema, OfficeHomeImportRequestSchema, OfficeHomeListRequestSchema,
-  OfficeHomePinRequestSchema, OfficeHomeRemoveRequestSchema, OfficeHomeTouchRequestSchema, officeHomeErrorBody,
+  OfficeHomePinRequestSchema, OfficeHomeRemoveRequestSchema, OfficeHomeTouchRequestSchema, OfficeThumbnailRequestSchema, officeHomeErrorBody,
   type OfficeApp, type OfficeBridgeInput, type OfficeHomeErrorCode,
 } from "@matrix-os/contracts/office-home";
 import { appFilesAllowed } from "../../app-files/access.js";
@@ -96,6 +96,7 @@ export function createOfficeHomeRoutes(options: OfficeHomeRouteOptions): Hono {
   post(R.pin, small, OfficeHomePinRequestSchema, async (s, owner, input) => ({ item: await s.pin(owner, input) }));
   post(R.remove, small, OfficeHomeRemoveRequestSchema, (s, owner, input) => s.remove(owner, input));
   post(R.import, large, OfficeHomeImportRequestSchema, (s, owner, input) => s.import(owner, input));
+  post(R.thumbnail, small, OfficeThumbnailRequestSchema, (s, _owner, input) => s.thumbnail(input.path));
   return routes;
 }
 
@@ -106,6 +107,7 @@ async function runBridge(service: OfficeHomeService, owner: string, app: OfficeA
     case "home.pin": return { item: await service.pin(owner, { app, id: input.id, pinned: input.pinned, baseRevision: input.baseRevision }) };
     case "home.remove": return service.remove(owner, { app, id: input.id, baseRevision: input.baseRevision });
     case "home.import": return service.import(owner, { app, entries: input.entries });
+    case "thumbnail": return service.thumbnail(input.path);
     default: {
       const unreachable: never = input;
       void unreachable;

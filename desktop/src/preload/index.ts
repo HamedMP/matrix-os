@@ -140,7 +140,7 @@ if (process.argv.includes(NATIVE_APP_BRIDGE_ARG)) {
       };
       const files = Object.freeze({ ...native.files, ...Object.fromEntries(["list", "stat", "read", "write", "mkdir"].map((method) =>
         [method, (...args: unknown[]) => native.files[method]!(...args).then(settle)])) });
-      const officeHome = Object.freeze(Object.fromEntries(["list", "touch", "pin", "remove", "import"].map((method) => [method, (...args: unknown[]) => native.officeHome[method]!(...args).then((result: FileResult) => {
+      const officeHome = Object.freeze(Object.fromEntries(["list", "touch", "pin", "remove", "import", "thumbnail"].map((method) => [method, (...args: unknown[]) => native.officeHome[method]!(...args).then((result: FileResult) => {
         if (result?.ok) return result.value;
         throw Object.assign(new Error(result?.message || "Office home is unavailable"), { name: "OfficeHomeBridgeError", code: result?.code || "unavailable" });
       })])));

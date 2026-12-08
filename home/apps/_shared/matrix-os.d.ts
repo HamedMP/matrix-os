@@ -166,6 +166,10 @@ export interface OfficeHomeItem {
 /** A count the server could not establish is null: render no number, never 0. */
 export interface OfficeHomeCounts { pinned: number | null; shared: number | null; org: number | null; trash: number | null }
 export interface OfficeHomeListReply { items: OfficeHomeItem[]; nextCursor: string | null; counts: OfficeHomeCounts; asOf: string }
+/** A card skeleton: shape only, never text. */
+export type OfficeHomeThumbnail =
+  | { kind: "document"; lines: Array<{ role: "title" | "heading" | "body"; width: number }>; revisionCount: number | null; trackChanges: boolean | null }
+  | { kind: "sheet"; cols: number; rows: number; filled: string; headerRow: boolean };
 /** Rejections carry `name: "OfficeHomeBridgeError"` and a `code` (`conflict`, `not_found`, `unavailable`, ...). */
 export interface MatrixOSOfficeHome {
   list(options: { view: OfficeHomeView; source?: OfficeHomeSource; cursor?: string; limit?: number }): Promise<OfficeHomeListReply>;
@@ -173,6 +177,7 @@ export interface MatrixOSOfficeHome {
   pin(options: { id: string; pinned: boolean; baseRevision: number }): Promise<{ item: OfficeHomeItem }>;
   remove(options: { id: string; baseRevision: number }): Promise<{ removed: true; revision: number }>;
   import(entries: Array<{ path: string; openedAt: string; source?: OfficeHomeSource }>): Promise<{ imported: number }>;
+  thumbnail(path: string): Promise<{ thumbnail: OfficeHomeThumbnail }>;
 }
 
 // ---------------------------------------------------------------- database

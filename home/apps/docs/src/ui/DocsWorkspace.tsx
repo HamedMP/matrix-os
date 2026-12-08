@@ -18,6 +18,7 @@ import { useDocVersion } from "./hooks";
 import { OutlinePane } from "./OutlinePane";
 import { COMPACT_QUERY, NARROW_QUERY, mediaMatches, outlineVisible, useMediaQuery } from "./pane-layout";
 import type { AssistantRequest, AssistantRequestId, DocsPanelId } from "./panel-types";
+import { anchorBlockId, type ResumeRequest } from "./home-anchor";
 import { ReferenceLayer } from "./ReferenceLayer";
 import { useReviewController } from "./review/index";
 import { ReviewDocumentLayer } from "./ReviewIntegration";
@@ -56,9 +57,13 @@ export interface DocsWorkspaceProps {
   state: SessionState;
   file: WorkspaceFileCommands;
   pickDocument: (options?: { title?: string }) => Promise<string | null>;
+  /** Opened from the home's Continue card: go to the anchor, and open the Assistant when asked (spec 2788 HOME-3). */
+  resume?: ResumeRequest | null;
+  /** The block the caret is in, so the home can record where the owner left off. */
+  onCaret?: (blockId: string | null) => void;
 }
 
-export function DocsWorkspace({ session, state, file, pickDocument }: DocsWorkspaceProps) {
+export function DocsWorkspace({ session, state, file, pickDocument, resume, onCaret }: DocsWorkspaceProps) {
   const toast = useToast();
   const [editor, setEditor] = useState<DocumentEditorController | null>(null);
   const snapshot = useEditorSnapshot(editor);
@@ -205,6 +210,18 @@ export function DocsWorkspace({ session, state, file, pickDocument }: DocsWorksp
 
   const readOnly = snapshot.readOnly && editor !== null;
   const caretBlockId = snapshot.selection?.focus.blockId ?? null;
+  useEffect(() => { onCaret?.(caretBlockId); }, [caretBlockId, onCaret]);
+  const resumed = useRef<ResumeRequest | null>(null);
+  useEffect(() => {
+    if (!resume || resumed.current === resume || editor === null || session.document === null) return;
+    resumed.current = resume;
+    const blockId = resume.paragraph === null ? null : anchorBlockId(session.document, resume.paragraph);
+    if (blockId !== null) {
+      editor.setSelection({ blockId, offset: 0 }, { focus: !resume.assistant });
+      editor.scrollTo(blockId, { block: "start" });
+    }
+    if (resume.assistant) setPanel("assistant");
+  }, [resume, editor, session]);
   const showBanner = state.conflict !== null || state.saveStatus === "error" || findOpen;
   const banner = (
     <>

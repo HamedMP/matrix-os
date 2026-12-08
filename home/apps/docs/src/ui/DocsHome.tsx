@@ -3,11 +3,12 @@
  * `studio_v2 && studio_v2_office` is on. With the flag off or undecided Docs
  * renders the shipped `StartScreen` (REF.4) instead.
  */
-import { FileText } from "lucide-react";
+import { FileText, Plus } from "lucide-react";
 import { useEffect } from "react";
 import type { MatrixOSOfficeHome } from "../../../_shared/matrix-os";
 import { OfficeHome, importSlotOnce, useOfficeHome, type SlotImportBridge, type StartTemplate } from "../../../_shared/office-ui";
 import type { RecentFile, SessionError } from "../session/index";
+import type { ResumeRequest } from "./home-anchor";
 import { templateArt } from "./template-art";
 import { DOCS_TEMPLATES, type DocsTemplateId } from "./templates";
 
@@ -22,12 +23,14 @@ export interface DocsHomeScreenProps {
   loading: boolean;
   error: SessionError | null;
   onOpenPath: (path: string) => void;
+  /** Opens a file at its Continue anchor, optionally with the Assistant panel. */
+  onResume: (path: string, request: ResumeRequest) => void;
   onOpenPicker: () => void;
   onNewBlank: () => void;
   onTemplate: (id: DocsTemplateId) => void;
 }
 
-export function DocsHomeScreen({ officeHome, slotImport, loading, error, onOpenPath, onOpenPicker, onNewBlank, onTemplate }: DocsHomeScreenProps) {
+export function DocsHomeScreen({ officeHome, slotImport, loading, error, onOpenPath, onResume, onOpenPicker, onNewBlank, onTemplate }: DocsHomeScreenProps) {
   const home = useOfficeHome(officeHome, "docs");
   const { reload } = home;
   useEffect(() => {
@@ -46,6 +49,13 @@ export function DocsHomeScreen({ officeHome, slotImport, loading, error, onOpenP
       noun="documents"
       home={home}
       templates={TEMPLATES}
+      empty={{
+        icon: <FileText size={24} />,
+        headline: "No documents yet",
+        description: "Start blank, from a template, or open a .docx from This computer, Matrix home or Drive.",
+        primary: { label: "New document", icon: <Plus size={15} aria-hidden="true" />, onClick: onNewBlank },
+        secondary: "templates",
+      }}
       busy={loading}
       notice={error !== null && (
         <div role="alert" className="oui-start__alert">
@@ -54,6 +64,7 @@ export function DocsHomeScreen({ officeHome, slotImport, loading, error, onOpenP
         </div>
       )}
       onOpen={(item) => onOpenPath(item.path)}
+      onResume={(item, assistant) => onResume(item.path, { paragraph: item.anchor?.kind === "paragraph" ? item.anchor.index : null, assistant })}
       onOpenPicker={onOpenPicker}
       onNew={onNewBlank}
       onTemplate={(id) => {

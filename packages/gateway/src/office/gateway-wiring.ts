@@ -7,6 +7,7 @@ import { officeHomeEnabled } from "./home/gate.js";
 import { OfficeHomeRepository } from "./home/repository.js";
 import { createOfficeHomeBridgeRoutes, createOfficeHomeRoutes } from "./home/routes.js";
 import { OfficeHomeService } from "./home/service.js";
+import { createOfficeThumbnailer } from "./home/thumbnail.js";
 import type { LegacyProjectPathAdmission } from "../collaboration/project-path-admission.js";
 import { createGatewayAppFileProjectPathAdmission, type createGatewayProjectPathAdmission } from "../server/project-routes.js";
 import { closeSharedOfficeEngine } from "./engine-pool.js";
@@ -26,6 +27,8 @@ export interface GatewayOfficeDocuments {
   projectPathAdmission: LegacyProjectPathAdmission | undefined;
   /** Ends the document engine threads. Call on gateway shutdown; never rejects. */
   close(): Promise<void>;
+  /** Receives every path an agent edit saved, after its path lock is released (the office home binds it). */
+  onAgentEdit(listener: (path: string) => Promise<void>): void;
 }
 
 /**
@@ -35,13 +38,16 @@ export interface GatewayOfficeDocuments {
  */
 export function createGatewayOfficeDocuments(options: AdmissionOptions): GatewayOfficeDocuments {
   const projectPathAdmission = createGatewayAppFileProjectPathAdmission(options);
+  let agentEdit: ((path: string) => Promise<void>) | null = null;
   return {
     routes: createOfficeDocumentRoutes({
       homePath: options.homePath,
+      onEdited: (path) => (agentEdit ? agentEdit(path) : Promise.resolve()),
       ...(projectPathAdmission ? { projectPathAdmission, ownerIds: officeFenceOwnerIds() } : {}),
     }),
     projectPathAdmission,
     close: closeSharedOfficeEngine,
+    onAgentEdit(listener) { agentEdit = listener; },
   };
 }
 
@@ -60,21 +66,26 @@ export interface GatewayOfficeHome {
  * database (or when migration fails) the routes still mount and answer
  * `unavailable`, so the apps fall back to their shipped start screens.
  */
-export async function createGatewayOfficeHome(options: { homePath: string; db: Kysely<any> | null; env?: NodeJS.ProcessEnv }): Promise<GatewayOfficeHome> {
+export async function createGatewayOfficeHome(options: { homePath: string; db: Kysely<any> | null; env?: NodeJS.ProcessEnv; documents?: Pick<GatewayOfficeDocuments, "onAgentEdit"> }): Promise<GatewayOfficeHome> {
   const env = options.env ?? process.env;
   let service: OfficeHomeService | null = null;
   if (options.db) {
     try {
       const db = options.db as OfficeHomeDb;
       await bootstrapOfficeHomeDatabase(db);
-      service = new OfficeHomeService({ homePath: options.homePath, repository: new OfficeHomeRepository(db) });
+      service = new OfficeHomeService({
+        homePath: options.homePath, repository: new OfficeHomeRepository(db),
+        thumbnail: createOfficeThumbnailer({ homePath: options.homePath }),
+      });
     } catch (error: unknown) {
       console.error("[office-home] schema unavailable", error instanceof Error ? error.name : "UnknownError");
     }
   }
+  const ownerIds = officeFenceOwnerIds(env);
+  if (service && options.documents) options.documents.onAgentEdit(agentEditToucher(service, ownerIds[0] ?? null));
   const principalConfig = readPrincipalRuntimeConfig(env);
   const routeOptions = {
-    service, homePath: options.homePath, ownerIds: officeFenceOwnerIds(env),
+    service, homePath: options.homePath, ownerIds,
     resolveOwner: (context: Context) => requireRequestPrincipal(context, principalConfig).userId,
     enabled: () => officeHomeEnabled(env),
   };
@@ -86,5 +97,23 @@ export async function createGatewayOfficeHome(options: { homePath: string; db: K
       app.route(OFFICE_HOME_BASE_PATH, routes);
       app.route(OFFICE_HOME_BRIDGE_PATH, bridgeRoutes);
     },
+  };
+}
+
+/**
+ * Marks a file the agent edited (spec 2788 §5 "agent writes"). Agent tools
+ * call the document service in process with no principal, so the row goes
+ * under the VPS owner; with no owner id the touch is skipped and logged.
+ */
+export function agentEditToucher(service: Pick<OfficeHomeService, "touch">, ownerId: string | null): (path: string) => Promise<void> {
+  return async (path) => {
+    const extension = path.slice(path.lastIndexOf(".")).toLowerCase();
+    const app = extension === ".docx" ? "docs" : [".xlsx", ".xlsm", ".csv"].includes(extension) ? "sheets" : null;
+    if (!app) return;
+    if (!ownerId) {
+      console.warn("[office-home] agent edit not recorded: no owner id on this gateway");
+      return;
+    }
+    await service.touch(ownerId, { app, path, source: "matrix_home", edited: true, by: { kind: "agent", label: "Assistant" } });
   };
 }

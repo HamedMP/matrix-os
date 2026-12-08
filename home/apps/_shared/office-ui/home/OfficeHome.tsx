@@ -4,15 +4,16 @@
  * Recent grid and the template strip. Data comes from `useOfficeHome`; this
  * component only renders and routes clicks.
  */
-import { Clock, FolderOpen, Grid2x2, House, LayoutTemplate, Paperclip, Pin, PinOff, Play, Plus, RotateCw, Trash2 } from "lucide-react";
+import { Clock, FolderOpen, Grid2x2, House, LayoutTemplate, Paperclip, Pin, PinOff, Play, Plus, RotateCw, Sparkles, Trash2 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { OfficeHomeItem } from "../../matrix-os";
 import { AppFrame } from "../AppFrame";
 import { EmptyState } from "../Feedback";
-import { FileThumb } from "../FileThumb";
 import type { StartTemplate } from "../OfficeStartScreen";
 import { cardLine, continueItem, continueLine, homeNavEntries, relativeTime, revisionChip, type HomeSection } from "./home-model";
-import type { OfficeHomeState } from "./office-home-client";
+import { useThumbnails, type OfficeHomeState } from "./office-home-client";
+import { SkeletonThumb } from "./SkeletonThumb";
+import { EmptyHome, type EmptyHomeProps } from "./EmptyHome";
 import "./home.css";
 
 const NAV_ICONS: Record<HomeSection, ReactNode> = {
@@ -41,22 +42,30 @@ export interface OfficeHomeProps {
   noun: string;
   home: OfficeHomeState;
   templates: readonly StartTemplate[];
+  /** The H.5 empty state, shown when the owner has no files yet. */
+  empty: Omit<EmptyHomeProps, "disabled" | "secondary"> & { secondary?: EmptyHomeProps["secondary"] | "templates" };
   /** A banner above the content, such as an open error. */
   notice?: ReactNode;
   busy?: boolean;
   onOpen: (item: OfficeHomeItem) => void;
+  /** Continue card: open at the anchor; `assistant` opens the Assistant panel too. Without it Resume opens the file. */
+  onResume?: (item: OfficeHomeItem, assistant: boolean) => void;
   onOpenPicker: () => void;
   onNew: () => void;
   onTemplate: (id: string) => void;
   now?: () => Date;
 }
 
-export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, templates, notice, busy, onOpen, onOpenPicker, onNew, onTemplate, now = () => new Date() }: OfficeHomeProps) {
+export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, templates, empty, notice, busy, onOpen, onResume, onOpenPicker, onNew, onTemplate, now = () => new Date() }: OfficeHomeProps) {
   const [section, setSection] = useState<HomeSection>("home");
   const at = now();
   const showSkeleton = useDelayed(home.status === "loading");
   const thumbKind = kind;
   const resume = continueItem(home.items);
+  const thumbnails = useThumbnails(home.officeHome, home.items);
+  const resumeThumb = resume ? thumbnails[resume.id] : null;
+  const resumeRevisions = resume ? (resume.revisionCount ?? (resumeThumb?.kind === "document" ? resumeThumb.revisionCount : null)) : null;
+  const resumeTracking = resume ? (resume.trackChanges ?? (resumeThumb?.kind === "document" ? resumeThumb.trackChanges : null)) : null;
   useEffect(() => {
     if (home.status === "ready" && typeof performance !== "undefined") performance.mark("office:home:interactive");
   }, [home.status]);
@@ -96,7 +105,7 @@ export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, tem
     <li key={item.id} className="oui-home__card" data-state={item.state}>
       <button type="button" className="oui-home__card-open" onClick={() => onOpen(item)} disabled={item.state === "missing" || busy}
         aria-label={item.state === "missing" ? `${item.name}, file not found` : `Open ${item.name}`}>
-        <span className="oui-home__card-thumb"><FileThumb kind={thumbKind} /></span>
+        <span className="oui-home__card-thumb"><SkeletonThumb thumbnail={thumbnails[item.id]} kind={thumbKind} /></span>
         <span className="oui-home__card-name">{item.name}</span>
         <span className="oui-home__card-line">{item.state === "missing" ? "File not found" : cardLine(item, at)}</span>
       </button>
@@ -118,7 +127,7 @@ export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, tem
       ) : home.status === "error" && home.items.length === 0 ? (
         <EmptyState icon={<RotateCw />} headline={`Your recent ${noun} could not be loaded`} description="Nothing was changed. Try again in a moment." action={{ label: "Retry", onClick: home.reload }} />
       ) : home.items.length === 0 ? (
-        <EmptyState icon={titleIcon} headline={`No ${noun} yet`} description={`${capitalize(noun)} you open or create appear here.`} action={{ label: newLabel, onClick: onNew }} secondaryAction={{ label: "Open…", onClick: onOpenPicker }} />
+        <p className="oui-home__muted">{capitalize(noun)} you open or create appear here.</p>
       ) : (
         <ul className="oui-home__grid">{home.items.map(card)}</ul>
       )}
@@ -148,17 +157,18 @@ export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, tem
 
   const resumeCard = resume && (
     <section className="oui-home__continue" aria-labelledby="oui-home-continue">
-      <span className="oui-home__continue-thumb"><FileThumb kind={thumbKind} /></span>
+      <span className="oui-home__continue-thumb"><SkeletonThumb thumbnail={resumeThumb} kind={thumbKind} /></span>
       <div className="oui-home__continue-body">
         <p id="oui-home-continue" className="oui-home__eyebrow">Continue where you left off</p>
         <h2 className="oui-home__continue-name">{resume.name}</h2>
         <p className="oui-home__muted">{continueLine(resume, at)}</p>
         <div className="oui-home__chips">
-          {revisionChip(resume.revisionCount) && <span className="oui-home__chip oui-home__chip--info">{revisionChip(resume.revisionCount)}</span>}
-          {resume.trackChanges && <span className="oui-home__chip oui-home__chip--success">Track changes on</span>}
+          {revisionChip(resumeRevisions) && <span className="oui-home__chip oui-home__chip--info">{revisionChip(resumeRevisions)}</span>}
+          {resumeTracking && <span className="oui-home__chip oui-home__chip--success">Track changes on</span>}
         </div>
         <div className="oui-home__continue-actions">
-          <button type="button" className="oui-button oui-button--primary" onClick={() => onOpen(resume)} disabled={busy}><Play size={14} aria-hidden="true" /> Resume</button>
+          <button type="button" className="oui-button oui-button--primary" onClick={() => (onResume ? onResume(resume, false) : onOpen(resume))} disabled={busy}><Play size={14} aria-hidden="true" /> Resume</button>
+          {onResume && <button type="button" className="oui-button oui-button--ghost" onClick={() => onResume(resume, true)} disabled={busy}><Sparkles size={14} aria-hidden="true" /> Open the Assistant</button>}
         </div>
       </div>
     </section>
@@ -184,7 +194,13 @@ export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, tem
     <AppFrame title={appName} titleIcon={titleIcon} titleActions={header} leftRail={nav} leftRailLabel={`${appName} home`}>
       <div className="oui-home" data-section={section}>
         {notice}
-        {section === "home" && (
+        {section === "home" && home.status === "ready" && home.items.length === 0 && home.pinned.length === 0 ? (
+          <EmptyHome
+            {...empty}
+            secondary={empty.secondary === "templates" ? { label: "Templates", onClick: () => setSection("templates") } : empty.secondary}
+            disabled={busy}
+          />
+        ) : section === "home" && (
           <>
             {(resumeCard || home.pinned.length > 0) && <div className="oui-home__top">{resumeCard}{pinned}</div>}
             {recent}

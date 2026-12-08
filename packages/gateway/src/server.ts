@@ -1305,7 +1305,7 @@ export async function createGateway(config: GatewayConfig) {
     projects: codingAgentProjectManager, projectOperationAdmission: gatewayCollaboration?.projectOperationAdmission,
     officeDocumentRoutes: officeDocuments.routes,
   });
-  (await createGatewayOfficeHome({ homePath, db: kyselyInstance })).register(app); // WS-10 office homes (spec 2788)
+  (await createGatewayOfficeHome({ homePath, db: kyselyInstance, documents: officeDocuments })).register(app); // WS-10 office homes (spec 2788)
 
   const bridgeQueryBodyLimit = bodyLimit({ maxSize: 1_000_000 });
   const bridgeDataBodyLimit = bodyLimit({ maxSize: 1_000_000 });

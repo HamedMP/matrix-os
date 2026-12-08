@@ -37,6 +37,7 @@ export function createNativeAppOfficeHomeBridge(invoke: (input: OfficeBridgeInpu
     pin: (request: Parameters<typeof client.pin>[0]) => settle(() => client.pin(request)),
     remove: (request: Parameters<typeof client.remove>[0]) => settle(() => client.remove(request)),
     import: (entries: Parameters<typeof client.import>[0]) => settle(() => client.import(entries)),
+    thumbnail: (path: string) => settle(() => client.thumbnail(path)),
   });
 }
 export type NativeAppOfficeHomeBridge = ReturnType<typeof createNativeAppOfficeHomeBridge>;

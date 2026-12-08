@@ -5,7 +5,7 @@
  * through `/api/office/home/*`).
  */
 import { z } from "zod/v4";
-import { AppFilePathSchema, AppFileVersionSchema } from "#app-files";
+import { AppFilePathSchema } from "#app-files";
 
 export const OFFICE_HOME_BASE_PATH = "/api/office/home";
 export const OFFICE_HOME_BRIDGE_PATH = "/api/bridge/office";
@@ -17,6 +17,7 @@ export const OFFICE_HOME_ROUTES = {
   pin: "/pin",
   remove: "/remove",
   import: "/import",
+  thumbnail: "/thumbnail",
 } as const;
 
 /** Rows kept per (owner, app); the oldest unpinned rows beyond this are evicted on touch. */
@@ -139,7 +140,8 @@ export const OfficeHomeItemReplySchema = z.strictObject({ item: OfficeHomeItemSc
 export const OfficeHomeImportReplySchema = z.strictObject({ imported: z.int().min(0).max(OFFICE_HOME_IMPORT_MAX) });
 export const OfficeHomeRemoveReplySchema = z.strictObject({ removed: z.literal(true), revision: z.int().min(1) });
 
-export const OfficeThumbnailRequestSchema = z.strictObject({ path: AppFilePathSchema, version: AppFileVersionSchema });
+/** A thumbnail of the file's current version; the server keys its cache by the file's version. */
+export const OfficeThumbnailRequestSchema = z.strictObject({ app: z.enum(["docs", "sheets"]), path: AppFilePathSchema });
 
 const ThumbnailLineSchema = z.strictObject({ role: z.enum(["title", "heading", "body"]), width: z.number().min(0).max(1) });
 export const OfficeThumbnailSchema = z.discriminatedUnion("kind", [
@@ -159,6 +161,7 @@ export const OfficeThumbnailSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 export type OfficeThumbnail = z.infer<typeof OfficeThumbnailSchema>;
+export const OfficeThumbnailReplySchema = z.strictObject({ thumbnail: OfficeThumbnailSchema });
 
 export const OfficeHomeChangedEventSchema = z.strictObject({
   type: z.literal("office.home.changed"),
@@ -215,6 +218,7 @@ export const OfficeBridgeInputSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("home.pin"), id: z.uuid(), pinned: z.boolean(), baseRevision: z.int().min(1) }),
   z.strictObject({ kind: z.literal("home.remove"), id: z.uuid(), baseRevision: z.int().min(1) }),
   z.strictObject({ kind: z.literal("home.import"), entries: z.array(OfficeHomeImportEntrySchema).max(OFFICE_HOME_IMPORT_MAX) }),
+  z.strictObject({ kind: z.literal("thumbnail"), path: AppFilePathSchema }),
 ]);
 export type OfficeBridgeInput = z.infer<typeof OfficeBridgeInputSchema>;
 export type OfficeBridgeKind = OfficeBridgeInput["kind"];
@@ -228,6 +232,7 @@ export const OFFICE_BRIDGE_REPLY_SCHEMAS = {
   "home.pin": OfficeHomeItemReplySchema,
   "home.remove": OfficeHomeRemoveReplySchema,
   "home.import": OfficeHomeImportReplySchema,
+  thumbnail: OfficeThumbnailReplySchema,
 } as const satisfies Record<OfficeBridgeKind, z.ZodType>;
 
 export function officeBridgeRequestBytes(kind: OfficeBridgeKind): number {
@@ -277,6 +282,7 @@ export function createOfficeHomeClient(invoke: (input: OfficeBridgeInput) => Pro
     pin: (request: { id: string; pinned: boolean; baseRevision: number }) => call<"home.pin">({ kind: "home.pin", ...request }),
     remove: (request: { id: string; baseRevision: number }) => call<"home.remove">({ kind: "home.remove", ...request }),
     import: (entries: z.infer<typeof OfficeHomeImportEntrySchema>[]) => call<"home.import">({ kind: "home.import", entries }),
+    thumbnail: (path: string) => call<"thumbnail">({ kind: "thumbnail", path }),
   });
 }
 export type OfficeHomeClient = ReturnType<typeof createOfficeHomeClient>;

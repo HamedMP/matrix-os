@@ -4,7 +4,7 @@
  * pins. Apps reach the gateway only through `MatrixOS.officeHome`.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { MatrixOSOfficeHome, OfficeHomeCounts, OfficeHomeItem } from "../../matrix-os";
+import type { MatrixOSOfficeHome, OfficeHomeCounts, OfficeHomeItem, OfficeHomeThumbnail } from "../../matrix-os";
 import { withPendingPins, type PendingPin } from "./home-model";
 
 /** The WS-2 bridge snapshot of the program flags (spec 2773 A2), when the host provides it. */
@@ -63,6 +63,8 @@ export function useOfficeHomeFlag(bridge: OfficeHomeBridge | undefined): OfficeH
 }
 
 export interface OfficeHomeState {
+  /** The bridge the state reads, for per-card requests such as thumbnails. */
+  officeHome: MatrixOSOfficeHome | undefined;
   status: "loading" | "ready" | "error";
   items: OfficeHomeItem[];
   pinned: OfficeHomeItem[];
@@ -179,7 +181,7 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
   }, 0);
   const shownCounts = counts && counts.pinned !== null ? { ...counts, pinned: Math.max(0, counts.pinned + pendingPinDelta) } : counts;
   return {
-    status, items: visible, pinned, counts: shownCounts, asOf,
+    officeHome, status, items: visible, pinned, counts: shownCounts, asOf,
     conflicts: pending.filter((entry) => entry.conflict).map((entry) => entry.id),
     reload, togglePin, keepMine, useTheirs, remove,
   };
@@ -194,4 +196,50 @@ function mergeById(a: readonly OfficeHomeItem[], b: readonly OfficeHomeItem[]): 
 /** Test seam: forget the in-memory home cache. */
 export function clearOfficeHomeMemory(): void {
   memory.clear();
+  thumbnailMemory.clear();
+}
+
+/** Thumbnails kept in memory per app session, least recently used first out. */
+const THUMBNAIL_MEMORY_MAX = 96;
+const thumbnailMemory = new Map<string, OfficeHomeThumbnail>();
+/** Thumbnail requests in flight at once, so a home of 24 cards never floods the bridge (it admits 4 per app). */
+const THUMBNAIL_CONCURRENCY = 2;
+
+function thumbnailKey(item: OfficeHomeItem): string {
+  return `${item.app}\u0000${item.path}\u0000${item.lastEditedAt ?? ""}\u0000${item.revision}`;
+}
+
+/**
+ * Skeleton thumbnails for the given items, fetched a few at a time and kept
+ * in memory. A failed thumbnail stays null and the card shows a plain page.
+ */
+export function useThumbnails(officeHome: MatrixOSOfficeHome | undefined, items: readonly OfficeHomeItem[]): Record<string, OfficeHomeThumbnail | null> {
+  const [, setVersion] = useState(0);
+  // The work list as a string, so the effect re-runs only when what is missing changes.
+  const missing = JSON.stringify(items.filter((item) => item.state === "ok").slice(0, 32)
+    .filter((item) => !thumbnailMemory.has(thumbnailKey(item))).map((item) => [thumbnailKey(item), item.path]));
+  useEffect(() => {
+    const queue = JSON.parse(missing) as Array<[string, string]>;
+    if (!officeHome || queue.length === 0) return undefined;
+    let live = true;
+    const worker = async () => {
+      for (let next = queue.shift(); next && live; next = queue.shift()) {
+        const [key, path] = next;
+        try {
+          const { thumbnail } = await officeHome.thumbnail(path);
+          thumbnailMemory.delete(key);
+          thumbnailMemory.set(key, thumbnail);
+          while (thumbnailMemory.size > THUMBNAIL_MEMORY_MAX) thumbnailMemory.delete(thumbnailMemory.keys().next().value as string);
+          if (live) setVersion((value) => value + 1);
+        } catch (error: unknown) {
+          console.warn("[office-home] thumbnail unavailable", error instanceof Error ? error.name : "UnknownError");
+        }
+      }
+    };
+    void Promise.all(Array.from({ length: THUMBNAIL_CONCURRENCY }, worker));
+    return () => { live = false; };
+  }, [officeHome, missing]);
+  const result: Record<string, OfficeHomeThumbnail | null> = {};
+  for (const item of items) result[item.id] = thumbnailMemory.get(thumbnailKey(item)) ?? null;
+  return result;
 }
