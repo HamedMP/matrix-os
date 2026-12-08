@@ -175,6 +175,7 @@ Size check: every layer below is estimated under 40 files and 2,500 additions. Z
   - Delete `tests/gateway/user-systemd-zellij-runtime.test.ts`, `tests/gateway/user-systemd-zellij-adapter.test.ts` and `tests/gateway/zellij-runtime.test.ts` (their modules go away), plus `tests/gateway/session-deletion-reconciler.test.ts`.
   - Remove the pty-sessions cases from `tests/gateway/terminal-ws.test.ts` (lines 18, 32, 224-304).
   - Remove the dead-path cases from `tests/gateway/shell-preferences.test.ts`.
+  - Before removing `createShellWsHandler`, review the assertions in `tests/gateway/terminal-zellij-ws.test.ts`. Move coverage of any retained route to its production handler and delete handler-only coverage with the S0 removal. Record the retained coverage or the retired behavior in the S0 PR.
 
 **Tests first:**
 - `tests/gateway/dead-terminal-code.test.ts`: `no production module exports or imports a retired terminal module`. It resolves the real module graph of `packages/gateway/src/server.ts` (not a string grep of one file) and asserts the deleted modules and `ShellRegistry`/`createShellWsHandler` are unreachable. It must fail before the deletion.
@@ -437,7 +438,7 @@ Size check: every layer below is estimated under 40 files and 2,500 additions. Z
   - `distro/customer-vps/systemd-user/matrix-zellij@.service`, `distro/customer-vps/host-bin/matrix-status`
   - `scripts/smoke-zellij-{host-query.mjs,watcher-sizing.mjs,session-config.ts}`
   - The `/ws/terminal` and `/ws/terminal/session` 426 stubs (`terminal-ws-routes.ts:297-302`)
-  - The 11 remaining Zellij tests (`tests/terminal-runtime/zellij-*`, `unreadable-zellij-output`, `tests/gateway/shell-zellij`, `terminal-zellij-ws`, `tests/scripts/zellij-watcher-startup`, `tests/deploy/customer-vps/zellij-smoke-supervisor`)
+  - The remaining Zellij tests (`tests/terminal-runtime/zellij-*`, `unreadable-zellij-output`, `tests/gateway/shell-zellij`, `tests/scripts/zellij-watcher-startup`, `tests/deploy/customer-vps/zellij-smoke-supervisor`)
 - Edit:
   - `packages/terminal-runtime/src/service.ts`: drop the Zellij adapter (`:83-92`), `initializeMatrixZellijConfig`, and retire or re-point the `--migrate-only`/`--rollback` workspace migration that uses Zellij as its cutover (`:93-100`).
   - `packages/terminal-runtime/src/runtime.ts`: drop the held-pane sweep (`:943-963`) and scroll bridge.
