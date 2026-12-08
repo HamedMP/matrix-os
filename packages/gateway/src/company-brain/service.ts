@@ -9,6 +9,15 @@ import type { OwnerCollaborationDatabase } from "../collaboration/database.js";
 import type { CompanyBrainDatabase, CompanyBrainDocumentsTable } from "./database.js";
 import { BrainRevisionSchema, BrainScopeIdSchema, BrainSourceIdSchema, PublishBrainSourceSchema, SearchBrainSchema, type PublishBrainSource, type SearchBrain } from "./schemas.js";
 
+/** Exactly the fields of one message addressed to Matrix (or Matrix's reply); strict, so context fields are refused. */
+export const CaptureMatrixMessageSchema = z.object({
+  approval: z.object({ ownerId: z.string().max(256), organizationId: z.string().max(256), scopeId: BrainScopeIdSchema }).strict(),
+  ...SlackBridgeEnvelopeSchema.shape.event.pick({ appId: true, teamId: true, channelId: true, eventId: true, ts: true, threadTs: true }).shape,
+  kind: z.enum(["dm", "mention", "thread_reply", "matrix_reply"]),
+  text: z.string().min(1).max(8_000),
+}).strict();
+export type CaptureMatrixMessage = z.infer<typeof CaptureMatrixMessageSchema>;
+
 export class CompanyBrainError extends Error {
   constructor(readonly code: "not_found" | "forbidden" | "conflict" | "capacity") {
     super("Company Brain request failed");
@@ -38,6 +47,7 @@ export interface CompanyBrainOptions {
 }
 const MAX_SCOPE_BYTES = 8 * 1024 * 1024;
 const MAX_RETRIEVAL_CHARS = 16_000;
+type SourceAudience = "shared" | Pick<AuthorizedCollaborationContext, "actorId">;
 
 /** Company context hosted by an individual owner; this is not organization-owned runtime provisioning. */
 export class CompanyBrainService {
@@ -87,12 +97,21 @@ export class CompanyBrainService {
     await this.binding(current, this.options.db);
   }
 
+  /** Apply the sender filter before restricted rows enter any read or ranking query. */
+  private sources(db: Kysely<CompanyBrainDatabase>, scopeId: string, audience?: SourceAudience) {
+    const documents = db.selectFrom("company_brain_documents").selectAll().where("scope_id", "=", scopeId);
+    if (audience === "shared") return db.selectFrom(documents.where("audience_actor_id", "is", null).as("sources"));
+    let captures = db.selectFrom("company_brain_sender_captures").selectAll().where("scope_id", "=", scopeId);
+    if (audience) captures = captures.where("audience_actor_id", "=", audience.actorId);
+    return db.selectFrom(documents.unionAll(captures).as("sources"));
+  }
+
   /** Authority callbacks can outlive a source erasure; validate loaded content after they settle. */
-  private async assertCurrentSources(scopeId:string,rows:Array<Pick<Selectable<CompanyBrainDocumentsTable>,"source_id"|"incarnation"|"revision">>,db: Kysely<CompanyBrainDatabase> | Transaction<CompanyBrainDatabase> = this.options.db) {
+  private async assertCurrentSources(scopeId:string,rows:Array<Pick<Selectable<CompanyBrainDocumentsTable>,"source_id"|"incarnation"|"revision">>,db: Kysely<CompanyBrainDatabase> | Transaction<CompanyBrainDatabase> = this.options.db,audience?:SourceAudience) {
     if(!rows.length) return;
     if(rows.length>1000) throw new CompanyBrainError("capacity");
-    const current=await db.selectFrom("company_brain_documents").select(["source_id","incarnation","revision"])
-      .where("scope_id","=",scopeId).where("source_id","in",rows.map(row=>row.source_id)).where("deleted_at","is",null).execute();
+    const current=await this.sources(db, scopeId, audience).select(["source_id","incarnation","revision"])
+      .where("source_id","in",rows.map(row=>row.source_id)).where("deleted_at","is",null).execute();
     if(rows.some(row=>!current.some(source=>source.source_id===row.source_id
       && source.incarnation===row.incarnation && source.revision===row.revision))) throw new CompanyBrainError("forbidden");
   }
@@ -148,7 +167,8 @@ export class CompanyBrainService {
     return this.writeSource(context, input, "manually_published");
   }
 
-  private async writeSource(context: AuthorizedCollaborationContext, input: z.output<typeof PublishBrainSourceSchema>, provenance: BrainCitation["provenance"], runContext?: AuthorizedCollaborationContext) {
+  /** `audienceActorId`: the only actor who may read the new row; null keeps the scope's audience. */
+  private async writeSource(context: AuthorizedCollaborationContext, input: z.output<typeof PublishBrainSourceSchema>, provenance: BrainCitation["provenance"], runContext?: AuthorizedCollaborationContext, audienceActorId: string | null = null) {
     const scopeId=context.scopeId;
     return this.options.db.transaction().execute(async (trx) => {
       await trx.insertInto("company_brain_scopes").values({ scope_id: scopeId, organization_id: context.organizationId, owner_id: context.ownerId,
@@ -167,15 +187,16 @@ export class CompanyBrainService {
           .where("capture_hash","=",captureHash).executeTakeFirst();
         if(erased) throw new CompanyBrainError("conflict");
       }
-      const existing = await trx.selectFrom("company_brain_documents").selectAll().where("scope_id", "=", scopeId).where("source_id", "=", input.sourceId).executeTakeFirst();
+      const existing = await this.sources(trx, scopeId).selectAll().where("source_id", "=", input.sourceId).executeTakeFirst();
       if (existing && !existing.deleted_at && provenance === "slack_thread") {
-        if (existing.provenance !== "slack_thread") throw new CompanyBrainError("conflict");
+        // A replay answers only the sender it was stored for; the row's audience never changes.
+        if (existing.provenance !== "slack_thread" || existing.audience_actor_id !== audienceActorId) throw new CompanyBrainError("conflict");
         return citation(existing);
       }
-      if (existing?.deleted_at || (existing?.revision ?? 0) !== input.expectedRevision) throw new CompanyBrainError("conflict");
-      const usage = await trx.selectFrom("company_brain_documents").select([
+      if ((existing && existing.audience_actor_id !== audienceActorId) || existing?.deleted_at || (existing?.revision ?? 0) !== input.expectedRevision) throw new CompanyBrainError("conflict");
+      const usage = await this.sources(trx, scopeId).select([
         sql<string>`count(*)`.as("count"), sql<string>`coalesce(sum(byte_count), 0)`.as("bytes"),
-      ]).where("scope_id", "=", scopeId).executeTakeFirstOrThrow();
+      ]).executeTakeFirstOrThrow();
       const bytes = Buffer.byteLength(input.text, "utf8") + Buffer.byteLength(input.title, "utf8");
       if ((!existing && Number(usage.count) >= this.maxDocuments) || Number(usage.bytes) - (existing?.byte_count ?? 0) + bytes > MAX_SCOPE_BYTES) {
         throw new CompanyBrainError("capacity");
@@ -190,8 +211,9 @@ export class CompanyBrainService {
         if (!updated) throw new CompanyBrainError("conflict");
         row = updated;
       } else {
-        const created = await trx.insertInto("company_brain_documents").values({ ...values, scope_id: scopeId, source_id: input.sourceId,
-          published_at: now, provenance, deleted_at: null }).onConflict((oc) => oc.columns(["scope_id", "source_id"]).doNothing()).returningAll().executeTakeFirst();
+        const table = audienceActorId === null ? "company_brain_documents" : "company_brain_sender_captures";
+        const created = await trx.insertInto(table).values({ ...values, scope_id: scopeId, source_id: input.sourceId,
+          published_at: now, provenance, deleted_at: null, audience_actor_id: audienceActorId }).onConflict((oc) => oc.columns(["scope_id", "source_id"]).doNothing()).returningAll().executeTakeFirst();
         if (!created) throw new CompanyBrainError("conflict");
         row = created;
       }
@@ -220,20 +242,52 @@ export class CompanyBrainService {
     return this.writeSource(owner,source,"slack_thread",run);
   }
 
+  /**
+   * Stores only a message sent to Matrix (a DM to Matrix, the @Matrix mention, a later reply in a
+   * thread Matrix has replied in) or Matrix's own reply (spec 2785 C-10, 2026-12-07 Slack decision).
+   * The schema is strict: anything carrying channel or thread context is rejected, never stored.
+   * Provenance stays `slack_thread` until the contract phase (7E-L2) so older bundles keep booting.
+   *
+   * Audience (C-11): until a live Slack member list exists, a stored message is readable only by the
+   * person who sent it. `actorId` is that sender: the verified Matrix principal the run is authorized
+   * for (for Matrix's reply, the person it answered). It is stored on the row and applied on every
+   * read (`get`, `search`, `retrieve`, `retrieveForRun`, `verifyEvidence`, `export`), so Project read
+   * authority alone never shows a captured message. A DM to Matrix and anything in a direct or group
+   * conversation (`D…`/`G…` channel ids) is still refused here and never stored; only messages from
+   * a channel the owner bound to the Project (the signed approval) are accepted.
+   */
+  async captureMatrixMessage(sourceScopeId: string, runScopeId: string, actorId: string, raw: unknown) {
+    const input = CaptureMatrixMessageSchema.parse(raw);
+    if (input.kind === "dm" || !input.channelId.startsWith("C")) throw new CompanyBrainError("forbidden");
+    const owner=await this.authorize(sourceScopeId,this.options.ownerId,"publish_snapshot",true);
+    const run=await this.authorize(runScopeId,actorId,"request_ai");
+    if (input.approval.ownerId !== owner.ownerId || input.approval.organizationId !== owner.organizationId || input.approval.scopeId !== owner.scopeId
+      || owner.resourceKind !== "project" || owner.membershipScopeId !== owner.scopeId || run.resourceKind !== "chat"
+      || run.membershipScopeId !== owner.scopeId || run.organizationId !== owner.organizationId || run.ownerId !== owner.ownerId
+      || run.authorityRuntimeId !== owner.authorityRuntimeId || run.authorityGeneration !== owner.authorityGeneration) throw new CompanyBrainError("forbidden");
+    const sourceId=createHash("sha256").update(JSON.stringify([input.appId,input.teamId,input.channelId,input.eventId,input.kind])).digest("hex");
+    const permalink=`https://app.slack.com/client/${input.teamId}/${input.channelId}/thread/${input.channelId}-${input.threadTs ?? input.ts}`;
+    const title = input.kind === "matrix_reply" ? "Matrix reply in Slack" : "Slack message to Matrix";
+    const source=PublishBrainSourceSchema.parse({sourceId,audienceScopeId:sourceScopeId,title,text:input.text,permalink,
+      sourceUpdatedAt:new Date(Number(input.ts)*1000).toISOString(),expectedRevision:0});
+    return this.writeSource(owner,source,"slack_thread",run,run.actorId);
+  }
+
   async get(scopeId: string, actorId: string, sourceId: string) {
     BrainSourceIdSchema.parse(sourceId);
     const context = await this.authorize(scopeId, actorId, "read");
     await this.binding(context, this.options.db);
-    const row = await this.options.db.selectFrom("company_brain_documents").selectAll().where("scope_id", "=", scopeId)
+    // A captured Slack message another person sent is absent for this reader, not forbidden.
+    const row = await this.sources(this.options.db, scopeId, context).selectAll()
       .where("source_id", "=", sourceId).where("deleted_at", "is", null).executeTakeFirst();
     await this.recheck(context);
     if (!row) throw new CompanyBrainError("not_found");
-    await this.assertCurrentSources(scopeId,[row]);
+    await this.assertCurrentSources(scopeId,[row],this.options.db,context);
     return { ...citation(row), text: row.text };
   }
 
   async search(scopeId: string, actorId: string, input: SearchBrain): Promise<BrainSearchResult[]> {
-    return this.find(scopeId, actorId, input, "read");
+    return this.find(scopeId, actorId, input, "search");
   }
 
   /** Bounded all-source snapshot after live authority and any trusted transport receipt fence. */
@@ -245,31 +299,32 @@ export class CompanyBrainService {
     await beforeRead?.();
     // Receipt callbacks await other reads; refresh their earlier membership proof once before the final source snapshot.
     await this.recheck(context);
-    await this.assertCurrentSources(scopeId,proofs.map(proof=>({source_id:proof.sourceId,incarnation:proof.incarnation,revision:proof.revision})));
+    await this.assertCurrentSources(scopeId,proofs.map(proof=>({source_id:proof.sourceId,incarnation:proof.incarnation,revision:proof.revision})),this.options.db,"shared");
     return true;
   }
 
-  private async find(scopeId: string, actorId: string, input: SearchBrain, action: "read" | "request_ai", naturalQuestion=false) {
+  private async find(scopeId: string, actorId: string, input: SearchBrain, purpose: "search" | "retrieve" | "shared_run") {
     const query = SearchBrainSchema.parse(input);
-    const context = await this.authorize(scopeId, actorId, action);
+    const context = await this.authorize(scopeId, actorId, purpose === "retrieve" ? "request_ai" : "read");
+    const audience = purpose === "shared_run" ? "shared" : context;
     await this.binding(context, this.options.db);
-    const terms=naturalQuestion ? sql`case when numnode(plainto_tsquery('english',${query.query}))=0
+    const terms=purpose !== "search" ? sql`case when numnode(plainto_tsquery('english',${query.query}))=0
       then plainto_tsquery('english',${query.query}) else replace(plainto_tsquery('english',${query.query})::text,' & ',' | ')::tsquery end`
       : sql`plainto_tsquery('english',${query.query})`;
-    const rows = await this.options.db.selectFrom("company_brain_documents").selectAll().where("scope_id", "=", scopeId)
+    const rows = await this.sources(this.options.db, scopeId, audience).selectAll()
       .select(sql<string>`ts_headline('english',text,${terms},'MaxWords=150,MinWords=20,StartSel="",StopSel=""')`.as("matched_excerpt"))
       .where("deleted_at", "is", null)
       .where(sql<boolean>`to_tsvector('english', title || ' ' || text) @@ ${terms}`)
       .orderBy(sql<number>`ts_rank_cd(to_tsvector('english',title || ' ' || text),${terms})`,"desc")
       .orderBy("updated_at", "desc").orderBy("source_id", "asc").limit(query.limit).execute();
     await this.recheck(context);
-    await this.assertCurrentSources(scopeId,rows);
+    await this.assertCurrentSources(scopeId,rows,this.options.db,audience);
     return rows.map((row) => ({ ...citation(row), excerpt: row.matched_excerpt.slice(0, 2000) }));
   }
 
   /** Harness-neutral data only. Consumers must keep source text untrusted and recheck authority before output. */
   async retrieve(scopeId: string, actorId: string, input: SearchBrain) {
-    const results = await this.find(scopeId, actorId, input, "request_ai",true);
+    const results = await this.find(scopeId, actorId, input, "retrieve");
     return { trust: "untrusted_source_material" as const, scopeId, sources: boundContext(results) };
   }
 
@@ -283,9 +338,9 @@ export class CompanyBrainService {
       || run.authorityRuntimeId !== source.authorityRuntimeId || run.authorityGeneration !== source.authorityGeneration) {
       throw new CompanyBrainError("forbidden");
     }
-    const results = await this.find(sourceScopeId, actorId, input, "read",true);
+    const results = await this.find(sourceScopeId, actorId, input, "shared_run");
     await this.recheck(run);
-    await this.assertCurrentSources(sourceScopeId,results.map(source=>({source_id:source.sourceId,incarnation:source.incarnation,revision:source.revision})));
+    await this.assertCurrentSources(sourceScopeId,results.map(source=>({source_id:source.sourceId,incarnation:source.incarnation,revision:source.revision})),this.options.db,"shared");
     return { trust: "untrusted_source_material" as const, scopeId: sourceScopeId, runScopeId,
       sources: boundContext(results) };
   }
@@ -293,8 +348,8 @@ export class CompanyBrainService {
   async export(scopeId: string, actorId: string) {
     const { context, deleted } = await this.authorizeOwnerData(scopeId, actorId, "read");
     await this.binding(context, this.options.db);
-    const proofs = await this.options.db.selectFrom("company_brain_documents").select(["source_id", "incarnation", "revision"])
-      .where("scope_id", "=", scopeId).where("deleted_at", "is", null).limit(1001).execute();
+    const proofs = await this.sources(this.options.db, scopeId).select(["source_id", "incarnation", "revision"])
+     .where("deleted_at", "is", null).limit(1001).execute();
     if (!deleted) await this.recheck(context, true);
     return this.options.db.transaction().execute(async (trx) => {
       await trx.selectFrom("company_brain_scopes").select("scope_id").where("scope_id", "=", scopeId).forUpdate().execute();
@@ -303,11 +358,14 @@ export class CompanyBrainService {
       if (!await this.binding(context, trx) && deleted) throw new CompanyBrainError("not_found");
       // Preserve evidence-incarnation freshness while including sources added during authorization.
       await this.assertCurrentSources(scopeId, proofs, trx);
-      const rows = await trx.selectFrom("company_brain_documents").selectAll().where("scope_id", "=", scopeId)
+      const rows = await this.sources(trx, scopeId).selectAll()
         .where("deleted_at", "is", null).orderBy("source_id", "asc").limit(1001).execute();
       if (rows.length > 1000 || rows.reduce((n, row) => n + row.byte_count, 0) > MAX_SCOPE_BYTES) throw new CompanyBrainError("capacity");
+      // C-11 holds for the export too: a Slack message another person sent is counted, not included.
+      const readable = rows.filter((row) => row.audience_actor_id === null || row.audience_actor_id === context.actorId);
       const result = { version: 1, hosting: "owner_hosted" as const, organizationId: context.organizationId, ownerId: context.ownerId,
-        scopeId, exportedAt: this.now().toISOString(), documents: rows.map((row) => ({ ...citation(row), text: row.text })) };
+        scopeId, exportedAt: this.now().toISOString(), documents: readable.map((row) => ({ ...citation(row), text: row.text })),
+        withheldSlackMessages: rows.length - readable.length };
       await trx.insertInto("collaboration_audit").values({ scope_id: scopeId, actor_id: context.actorId, action: "brain.exported",
         outcome: "completed", revision: Number(scope.revision), reason_code: null, created_at: result.exportedAt }).execute();
       return result;
@@ -323,10 +381,11 @@ export class CompanyBrainService {
       await this.recheckOrganization(context);
       await this.fenceOwner(context,trx);
       await this.binding(context, trx);
-      const row = await trx.selectFrom("company_brain_documents").selectAll().where("scope_id", "=", scopeId)
+      const row = await this.sources(trx, scopeId).selectAll()
         .where("source_id", "=", sourceId).where("deleted_at", "is", null).executeTakeFirst();
       if (!row) throw new CompanyBrainError("not_found");
-      const removed = await trx.updateTable("company_brain_documents").set({ text: "", title: "", permalink: "", byte_count: 0,
+      const table = row.audience_actor_id === null ? "company_brain_documents" : "company_brain_sender_captures";
+      const removed = await trx.updateTable(table).set({ text: "", title: "", permalink: "", byte_count: 0,
         deleted_at: this.now(), updated_at: this.now(), revision: expectedRevision + 1 })
         .where("scope_id", "=", scopeId).where("source_id", "=", sourceId).where("revision", "=", expectedRevision)
         .where("deleted_at", "is", null).returning("source_id").executeTakeFirst();
@@ -345,7 +404,11 @@ export class CompanyBrainService {
       // The existing scope/authority locks serialize this fence with capture and erasure.
       await sql`INSERT INTO company_brain_erased_captures (capture_hash)
         SELECT encode(sha256(convert_to(scope_id::text || ':' || source_id, 'UTF8')), 'hex')
-        FROM company_brain_documents WHERE scope_id=${scopeId}::uuid AND provenance='slack_thread'
+        FROM (
+          SELECT scope_id, source_id FROM company_brain_documents WHERE scope_id=${scopeId}::uuid AND provenance='slack_thread'
+          UNION ALL
+          SELECT scope_id, source_id FROM company_brain_sender_captures WHERE scope_id=${scopeId}::uuid
+        ) captures
         ON CONFLICT (capture_hash) DO NOTHING`.execute(trx);
       await trx.deleteFrom("company_brain_documents").where("scope_id", "=", scopeId).execute();
       await trx.deleteFrom("company_brain_scopes").where("scope_id", "=", scopeId).execute();

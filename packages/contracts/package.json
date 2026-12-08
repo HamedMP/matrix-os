@@ -51,7 +51,8 @@
     "./office-documents": "./src/office-documents.ts",
     "./keyboard-shortcuts": "./src/keyboard-shortcuts.ts",
     "./herdr-terminals": "./src/herdr-terminals.ts",
-    "./onboarding-guardian": "./src/onboarding-guardian.ts"
+    "./onboarding-guardian": "./src/onboarding-guardian.ts",
+    "./brain": "./src/brain/index.ts"
   },
   "imports": {
     "#notifications": "./src/notifications.ts",

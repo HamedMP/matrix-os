@@ -3,10 +3,15 @@ import type { Hono } from "hono";
 import type { Kysely } from "kysely";
 import type { startUsageHistory } from "../ai-usage/history-service.js";
 import type { AiProviderService } from "../ai-providers/service.js";
+import type { BrainGoogleAskPolicy } from "../brain/ask/google-policy.js";
+import type { BrainGoogleSourcesPort } from "../brain/sources/google.js";
+import type { GoogleLocalPurgeCommand } from "../google-data/purge-delivery/poller.js";
 import type { PushAdapter } from "../channels/push.js";
 import type { createGatewayOfficeDocuments } from "../office/gateway-wiring.js";
 import type { OsViewStateRepository } from "../os-view-state/repository.js";
 import type { getOptionalRequestPrincipal, requireRequestPrincipal } from "../request-principal.js";
+import type { AppAiRouteRuntime } from "../app-ai/runtime.js";
+import { startBrainStudio } from "../startup/brain.js";
 import type { BotServices } from "../startup/bots.js";
 import type { createGatewayHomeMirrorLifecycle } from "../sync/home-mirror-lifecycle.js";
 import type { TerminalAgentServices } from "../terminal-agent/services.js";
@@ -59,6 +64,13 @@ export interface StudioV2StartupContext {
   captureProductEvent: (event: string, properties?: Record<string, string | number | boolean | undefined>) => void;
   /** Read-only provider V3 snapshot (accounts, access sources). Never mutate providers from a module. */
   aiProviders: Pick<AiProviderService, "getSnapshot">;
+  appAiRoutes?: AppAiRouteRuntime;
+  brainGoogle?: {
+    sources?: BrainGoogleSourcesPort;
+    revokeSource?: BrainGoogleSourcesPort["revoke"];
+    askPolicy?: BrainGoogleAskPolicy;
+    onPurgeHandler?: (handler: (command: GoogleLocalPurgeCommand, signal: AbortSignal) => Promise<readonly string[]>) => void;
+  };
 }
 
 /**
@@ -126,7 +138,7 @@ export interface StudioV2Module {
  * edits only its own line.
  */
 export const STUDIO_V2_MODULES: readonly StudioV2Module[] = [
-  // ws<N>: { id: "ws<N>-<area>", start: start<Area>Studio },
+  { id: "ws7-brain", start: startBrainStudio },
   { id: "ws9-desktop-files", start: startDesktopFilesStudio },
 ];
 
