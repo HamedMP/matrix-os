@@ -152,3 +152,39 @@ describe("Studio v2 composer lifetimes", () => {
     expect(read?.()).toBeNull();
   });
 });
+
+describe("Studio v2 route sealing", () => {
+  // Detects: a module that times out, or registers later, adding routes after the gateway serves.
+  it("refuses route registration from a module after its start timed out", async () => {
+    vi.useFakeTimers();
+    try {
+      const registered: string[] = [];
+      const app = { get: (path: string) => { registered.push(path); return app; } };
+      let finish: () => void = () => undefined;
+      const log = vi.fn();
+      const pending = runStudioV2Modules({ app } as never, [
+        { id: "late", start: (m) => new Promise((resolve) => { finish = () => { m.app.get("/late"); resolve(undefined); }; }) },
+      ], { log, startTimeoutMs: 1000 });
+      await vi.advanceTimersByTimeAsync(1001);
+      await pending;
+      expect(() => finish()).toThrow(/after startup/i);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(registered).toEqual([]);
+      expect(log).toHaveBeenCalledWith("Studio v2 module failed to start", "late", expect.any(Error));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("lets modules register during start and refuses registration after startup ends", async () => {
+    const registered: string[] = [];
+    const app = { get: (path: string) => { registered.push(path); return app; } };
+    let later: (() => void) | undefined;
+    await runStudioV2Modules({ app } as never, [
+      { id: "ok", start: async (m) => { m.app.get("/now"); later = () => m.app.get("/later"); } },
+    ], { log: vi.fn() });
+    expect(registered).toEqual(["/now"]);
+    expect(() => later?.()).toThrow(/after startup/i);
+    expect(registered).toEqual(["/now"]);
+  });
+});
