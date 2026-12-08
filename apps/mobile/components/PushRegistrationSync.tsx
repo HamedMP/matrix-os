@@ -4,6 +4,8 @@ import { useRouter } from "expo-router";
 
 import { isNotificationSignOutInProgress } from "@/lib/notifications/sign-out";
 import { syncPushRegistration } from "@/lib/push-registration-sync";
+import { registerMobileCapabilities } from "@/lib/notifications/mobile-actions";
+import { resolveWs17SubFlag } from "@/lib/ws17-flags";
 import { useNotificationComputer } from "@/lib/use-notification-computer";
 
 /**
@@ -31,6 +33,10 @@ export function PushRegistrationSync() {
         const current = await computer.session();
         if (!active || !current || isNotificationSignOutInProgress()) return;
         const result = await syncPushRegistration(current, () => active && !isNotificationSignOutInProgress());
+        if (active && result === "registered" && await resolveWs17SubFlag("ws17_push_actions")) {
+          // Spec 2794 MB-I7: tell this computer the phone can act on approval pushes.
+          await registerMobileCapabilities({ gatewayUrl: current.gatewayUrl, clerkToken: current.clerkToken });
+        }
         if (active && result === "confirmation-required" && AppState.currentState === "active"
           && recoveryScope.current !== computer.key) {
           recoveryScope.current = computer.key;

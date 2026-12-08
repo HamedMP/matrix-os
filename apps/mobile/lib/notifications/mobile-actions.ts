@@ -1,0 +1,183 @@
+import * as Notifications from "expo-notifications";
+import * as SecureStore from "expo-secure-store";
+import { getRandomValues } from "expo-crypto";
+import { hmac } from "@noble/hashes/hmac";
+import { sha256 } from "@noble/hashes/sha2";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils";
+import {
+  MOBILE_APPROVAL_CATEGORY,
+  MobileActionResultSchema,
+  PushApprovalPayloadSchema,
+  mobileActionProofMessage,
+  type MobileActionDecision,
+  type MobileActionResult,
+  type MobileCapability,
+  type PushApprovalPayload,
+} from "@matrix-os/contracts/mobile";
+import { MatrixComputerHandleSchema, MatrixComputerRuntimeSlotSchema } from "@matrix-os/contracts";
+
+import { formatAuthorizationHeader } from "@/lib/authorization";
+import { createRequestTimeout } from "@/lib/requests/http";
+import { HOSTED_GATEWAY_URL } from "@/lib/storage";
+
+/**
+ * Approve and Deny from a push (spec 2794 MB-I7, §6). The phone holds a
+ * 32-byte device secret (Keychain/Keystore, wiped at sign-out), registers it
+ * once per computer, and signs each action with HMAC-SHA256 so a leaked push
+ * payload alone cannot decide anything.
+ */
+export const DEVICE_SECRET_KEY = "matrix.mobile.device-secret.v1";
+export const PUSH_DELIVERY_TOKEN_KEY = "matrix_os_expo_push_token";
+export const MOBILE_ACTION_TIMEOUT_MS = 10_000;
+export const APP_CAPABILITIES: readonly MobileCapability[] = ["actions_v1"];
+export const ACTION_IDS = { approve: "approve", deny: "deny", open: "open" } as const;
+
+function toBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return globalThis.btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+
+function fromBase64Url(value: string): Uint8Array {
+  const padded = value.replaceAll("-", "+").replaceAll("_", "/") + "=".repeat((4 - (value.length % 4)) % 4);
+  const binary = globalThis.atob(padded);
+  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+}
+
+export function sha256HexOf(value: string): string {
+  return bytesToHex(sha256(utf8ToBytes(value)));
+}
+
+/** proof = HMAC-SHA256(secret, tokenHash‖decision‖clientRequestId‖issuedAt), base64url. Matches the gateway. */
+export function deviceProof(secretBase64Url: string, token: string, decision: MobileActionDecision, clientRequestId: string, issuedAt: number): string {
+  const message = mobileActionProofMessage(sha256HexOf(token), decision, clientRequestId, issuedAt);
+  return toBase64Url(hmac(sha256, fromBase64Url(secretBase64Url), utf8ToBytes(message)));
+}
+
+export async function ensureDeviceSecret(): Promise<string> {
+  const existing = await SecureStore.getItemAsync(DEVICE_SECRET_KEY);
+  if (existing && /^[A-Za-z0-9_-]{43}$/.test(existing)) return existing;
+  const secret = toBase64Url(getRandomValues(new Uint8Array(32)));
+  await SecureStore.setItemAsync(DEVICE_SECRET_KEY, secret);
+  return secret;
+}
+
+/** Sign-out wipes the secret (spec 2794 §6); the next sign-in registers a new one. */
+export async function clearDeviceSecret(): Promise<void> {
+  await SecureStore.deleteItemAsync(DEVICE_SECRET_KEY);
+}
+
+/** The category with Approve (device authentication), Deny and Open in Matrix (M4.11). */
+export async function ensureMobileActionCategory(): Promise<void> {
+  await Notifications.setNotificationCategoryAsync(MOBILE_APPROVAL_CATEGORY, [
+    { identifier: ACTION_IDS.deny, buttonTitle: "Deny", options: { opensAppToForeground: false, isDestructive: true, isAuthenticationRequired: true } },
+    { identifier: ACTION_IDS.approve, buttonTitle: "Approve", options: { opensAppToForeground: false, isAuthenticationRequired: true } },
+    { identifier: ACTION_IDS.open, buttonTitle: "Open in Matrix", options: { opensAppToForeground: true } },
+  ]);
+}
+
+/**
+ * Tells a computer what this phone can do and hands it the device secret.
+ * Returns false when the computer has no mobile API yet (older bundle: plain pushes).
+ */
+export async function registerMobileCapabilities(input: { gatewayUrl: string; clerkToken: string | (() => Promise<string | null>); fetchImpl?: typeof fetch }): Promise<boolean> {
+  const pushToken = await SecureStore.getItemAsync(PUSH_DELIVERY_TOKEN_KEY);
+  if (!pushToken) return false;
+  const secret = await ensureDeviceSecret();
+  const bearer = typeof input.clerkToken === "string" ? input.clerkToken : await input.clerkToken();
+  const authorization = formatAuthorizationHeader(bearer ?? undefined);
+  if (!authorization) return false;
+  const url = gatewayPath(input.gatewayUrl, "/api/mobile/devices/capabilities");
+  const timeout = createRequestTimeout(MOBILE_ACTION_TIMEOUT_MS);
+  try {
+    const response = await (input.fetchImpl ?? fetch)(url, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Authorization: authorization },
+      body: JSON.stringify({ pushTokenHash: sha256HexOf(pushToken), capabilities: APP_CAPABILITIES, appBuild: "studio-v2", deviceSecret: secret }),
+      signal: timeout.signal,
+    });
+    return response.ok;
+  } finally {
+    timeout.cancel();
+  }
+}
+
+function gatewayPath(gatewayUrl: string, path: string): string {
+  const url = new URL(gatewayUrl);
+  url.pathname = `${url.pathname.replace(/\/+$/, "")}${path}`;
+  return url.toString();
+}
+
+export interface PushActionData {
+  handle: string;
+  runtimeSlot: string | null;
+  action: PushApprovalPayload;
+}
+
+/** Reads the `mobileAction` block and the computer it came from; anything else is not actionable. */
+export function parsePushAction(data: unknown): PushActionData | null {
+  if (!data || typeof data !== "object") return null;
+  const record = data as Record<string, unknown>;
+  const action = PushApprovalPayloadSchema.safeParse(record.mobileAction);
+  const handle = MatrixComputerHandleSchema.safeParse(record.handle);
+  if (!action.success || !handle.success) return null;
+  const slot = record.runtimeSlot === undefined ? null : MatrixComputerRuntimeSlotSchema.safeParse(record.runtimeSlot);
+  if (slot && !slot.success) return null;
+  return { handle: handle.data, runtimeSlot: slot ? slot.data : null, action: action.data };
+}
+
+/** `https://app.matrix-os.com/vm/<handle>/api/mobile/actions`, reachable without a fresh Clerk session. */
+export function mobileActionUrl(handle: string, runtimeSlot: string | null): string {
+  const query = runtimeSlot && runtimeSlot !== "primary" ? `?runtime=${encodeURIComponent(runtimeSlot)}` : "";
+  return `${HOSTED_GATEWAY_URL}/vm/${encodeURIComponent(handle)}/api/mobile/actions${query}`;
+}
+
+function newClientRequestId(): string {
+  const bytes = getRandomValues(new Uint8Array(16));
+  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
+  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
+  const hex = bytesToHex(bytes);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+export type SubmitOutcome = MobileActionResult | { result: "failed" };
+
+/** Sends the decision with its proof. Never throws: a failure becomes "failed" for the local notice. */
+export async function submitPushAction(data: PushActionData, decision: MobileActionDecision, options: { fetchImpl?: typeof fetch; now?: () => number } = {}): Promise<SubmitOutcome> {
+  const timeout = createRequestTimeout(MOBILE_ACTION_TIMEOUT_MS);
+  try {
+    const secret = await SecureStore.getItemAsync(DEVICE_SECRET_KEY);
+    if (!secret) return { result: "failed" };
+    const issuedAt = (options.now ?? Date.now)();
+    const clientRequestId = newClientRequestId();
+    const token = data.action.actionToken;
+    const response = await (options.fetchImpl ?? fetch)(mobileActionUrl(data.handle, data.runtimeSlot), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token, decision, clientRequestId, issuedAt, proof: deviceProof(secret, token, decision, clientRequestId, issuedAt) }),
+      signal: timeout.signal,
+    });
+    if (!response.ok) return { result: "failed" };
+    const parsed = MobileActionResultSchema.safeParse(await response.json());
+    return parsed.success ? parsed.data : { result: "failed" };
+  } catch (error: unknown) {
+    console.warn("[mobile] push action failed", error instanceof Error ? `${error.name} ${error.message}` : typeof error);
+    return { result: "failed" };
+  } finally {
+    timeout.cancel();
+  }
+}
+
+/** What the phone says after an action (M4.11): only failures and surprises get a notice. */
+export function outcomeNotice(outcome: SubmitOutcome): string | null {
+  if (outcome.result === "applied") return null;
+  if (outcome.result === "already_decided") {
+    return outcome.decision ? `Already answered elsewhere · ${outcome.decision === "approve" ? "Approved" : "Denied"}` : "Already answered elsewhere";
+  }
+  if (outcome.result === "expired") return "This request expired. Open Matrix to answer it.";
+  return "Couldn't apply. Open Matrix.";
+}
+
+export async function postLocalNotice(message: string): Promise<void> {
+  await Notifications.scheduleNotificationAsync({ content: { title: "Matrix", body: message }, trigger: null });
+}
