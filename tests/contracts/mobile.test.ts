@@ -247,3 +247,50 @@ describe("store on the phone (WS-8 wire)", () => {
     expect(view.stale).toBe(true);
   });
 });
+
+describe("shared request limiter (Codex run 2 P1)", () => {
+  it("never runs more than its limit, even when a new caller arrives as a slot frees", async () => {
+    const { createRequestLimiter } = await import("../../packages/contracts/src/mobile.js");
+    const run = createRequestLimiter(6);
+    let active = 0;
+    let peak = 0;
+    const task = async () => {
+      active += 1;
+      peak = Math.max(peak, active);
+      await Promise.resolve();
+      active -= 1;
+    };
+    // Fill the six slots and queue one, then add a caller right as the first slot frees.
+    const first = Array.from({ length: 7 }, () => run(task));
+    await Promise.resolve();
+    const late = run(task);
+    await Promise.all([...first, late]);
+    expect(peak).toBeLessThanOrEqual(6);
+  });
+});
+
+describe("an approval that changed before the answer arrived (Codex run 2 P1)", () => {
+  it("maps a 409 carrying a still-pending approval to 'changed', never 'already answered'", async () => {
+    const { decisionResultFromWs4: map, viewForResult } = await import("../../packages/contracts/src/mobile.js");
+    const pending = {
+      id: "11111111-1111-4111-8111-111111111111", nodeId: "n", workspaceId: "w", tabId: "t", harness: "codex", requestId: "r",
+      sessionGeneration: "2", actionSummary: "Edit", actionDigest: "a".repeat(64), options: [{ decision: "allow_once", label: "Approve" }],
+      state: "pending", decision: null, decidedVia: null, decisionId: null, revision: 6,
+      holdUntil: new Date(Date.now() + 60_000).toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString(), createdAt: new Date().toISOString(), decidedAt: null, appliedAt: null,
+    };
+    const result = map(409, { error: "stale_approval", approval: pending }, "allow_once");
+    expect(result).toEqual({ outcome: "changed" });
+    expect(viewForResult("allow_once", result)).toEqual({ phase: "changed" });
+  });
+});
+
+describe("snoozed items that are due (Codex run 3 P1)", () => {
+  it("counts an open item and a due snooze as waiting, never a future snooze or a resolved one", async () => {
+    const { isWaitingWs4Item } = await import("../../packages/contracts/src/mobile.js");
+    const now = Date.parse("2026-12-08T12:00:00.000Z");
+    expect(isWaitingWs4Item({ state: "open", snoozedUntil: null }, now)).toBe(true);
+    expect(isWaitingWs4Item({ state: "snoozed", snoozedUntil: "2026-12-08T11:59:00.000Z" }, now)).toBe(true);
+    expect(isWaitingWs4Item({ state: "snoozed", snoozedUntil: "2026-12-08T12:30:00.000Z" }, now)).toBe(false);
+    expect(isWaitingWs4Item({ state: "resolved", snoozedUntil: null }, now)).toBe(false);
+  });
+});

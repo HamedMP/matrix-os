@@ -1,13 +1,16 @@
 /**
- * Keys typed while a session reconnects (spec 2794 MB-V7). During a short
- * reconnect (under 5 s) they are held in order and sent once, when the socket
- * is back. Past 5 s they are dropped with "N keystrokes were not sent" and
- * never arrive late. Past 4 KiB or 256 frames the buffer stops accepting and
- * the keyboard pauses with a visible "Reconnecting, input paused".
+ * Keys typed while a session's socket is down (spec 2794 MB-V7). They are held
+ * in order, and dropped with "N keystrokes were not sent" as soon as the
+ * session is attached again or 5 s after the socket dropped, whichever comes
+ * first. A reconnect comes back watching (see session-mode.ts), so keys held
+ * across it are never sent: the computer cannot confirm that no other device
+ * wrote meanwhile. The only replay is a key the open socket refused, retried on
+ * that same socket. Past 4 KiB or 256 frames the buffer stops accepting and the
+ * keyboard pauses with a visible "Reconnecting, input paused".
  */
 export const HELD_INPUT_MAX_BYTES = 4 * 1024;
 export const HELD_INPUT_MAX_FRAMES = 256;
-/** Held keys older than this outage are never sent. */
+/** How long after the socket dropped held keys are kept before they are reported as not sent. */
 export const HELD_INPUT_WINDOW_MS = 5_000;
 
 export interface HeldInput {
@@ -16,9 +19,13 @@ export interface HeldInput {
   binary: readonly boolean[];
   bytes: number;
   paused: boolean;
-  /** When the first held key was typed; null while nothing is held. */
+  /**
+   * When this outage began: the socket dropped, or (before the drop was
+   * noticed) it refused a key. The 5 s window runs from here, not from the
+   * first held key. Null while connected.
+   */
   since: number | null;
-  /** Keystrokes dropped because the outage outlasted the window. */
+  /** Keystrokes typed during an outage and never sent; shown as "N keystrokes were not sent". */
   dropped: number;
   /**
    * This outage outlasted the window: later keys in it are dropped (counted)
@@ -29,9 +36,9 @@ export interface HeldInput {
 
 export const EMPTY_HELD_INPUT: HeldInput = { frames: [], binary: [], bytes: 0, paused: false, since: null, dropped: 0, closed: false };
 
-/** The device writes again: the next outage gets its own window. */
-export function reopenHeldInput(held: HeldInput): HeldInput {
-  return held.closed ? { ...held, closed: false } : held;
+/** The socket dropped. Later drops in the same outage (failed retries) keep the first one's clock. */
+export function startOutage(held: HeldInput, now: number): HeldInput {
+  return held.since !== null || held.closed ? held : { ...held, since: now };
 }
 
 function utf8Length(value: string): number {
@@ -65,9 +72,13 @@ export function expireHeldInput(held: HeldInput, now: number): HeldInput {
   return { frames: [], binary: [], bytes: 0, paused: false, since: null, dropped: held.dropped + held.frames.length, closed: true };
 }
 
-/** This device lost the writer lease: held keys could reach a prompt another device changed, so they are dropped and counted. */
+/**
+ * The session is attached again, or this device lost the writer lease: held
+ * keys could reach a prompt another device changed, so they are dropped and
+ * counted. The outage ends with it, and the next one gets its own window.
+ */
 export function discardHeldInput(held: HeldInput): HeldInput {
-  if (held.frames.length === 0) return held.closed ? { ...held, closed: false } : held;
+  if (held.frames.length === 0) return held.closed || held.since !== null ? { ...held, closed: false, since: null } : held;
   return { ...EMPTY_HELD_INPUT, dropped: held.dropped + held.frames.length };
 }
 

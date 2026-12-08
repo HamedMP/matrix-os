@@ -45,7 +45,7 @@ export function useStudioComputers(): StudioComputersState {
   const computers = computersQuery.data ?? [];
   const summaries = useQueries({
     queries: computers.map((computer) => ({
-      queryKey: studioQueryKeys.summary(owner, computer.id),
+      queryKey: studioQueryKeys.summary(owner, computer.id, computer.baseUrl),
       queryFn: () => client.computer(computer.id).studio.computerSummary(),
       enabled: computer.availability === "available",
       refetchInterval: SUMMARY_REFRESH_MS,

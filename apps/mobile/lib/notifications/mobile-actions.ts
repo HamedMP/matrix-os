@@ -1,5 +1,6 @@
 import * as Notifications from "expo-notifications";
 import * as SecureStore from "expo-secure-store";
+import { Platform } from "react-native";
 import { getRandomValues } from "expo-crypto";
 import { hmac } from "@noble/hashes/hmac";
 import { sha256 } from "@noble/hashes/sha2";
@@ -29,7 +30,14 @@ import { HOSTED_GATEWAY_URL } from "@/lib/storage";
 export const DEVICE_SECRET_KEY = "matrix.mobile.device-secret.v1";
 export const PUSH_DELIVERY_TOKEN_KEY = "matrix_os_expo_push_token";
 export const MOBILE_ACTION_TIMEOUT_MS = 10_000;
-export const APP_CAPABILITIES: readonly MobileCapability[] = ["actions_v1"];
+/**
+ * Approve/Deny need the device unlock check. Expo's Android action builder
+ * does not apply isAuthenticationRequired, so Android gets plain pushes until
+ * its native path enforces it; the empty list also clears an older grant.
+ */
+export function appCapabilities(os: string = Platform.OS): readonly MobileCapability[] {
+  return os === "ios" ? ["actions_v1"] : [];
+}
 export const ACTION_IDS = { approve: "approve", deny: "deny", open: "open" } as const;
 
 function toBase64Url(bytes: Uint8Array): string {
@@ -67,11 +75,15 @@ export async function clearDeviceSecret(): Promise<void> {
   await SecureStore.deleteItemAsync(DEVICE_SECRET_KEY);
 }
 
-/** The category with Approve (device authentication), Deny and Open in Matrix (M4.11). */
+/**
+ * The category with Approve and Deny (device authentication) and Open in Matrix
+ * (M4.11). Approve and Deny open the app: a terminated iOS app has no
+ * background path for action responses, and the startup responder sends them.
+ */
 export async function ensureMobileActionCategory(): Promise<void> {
   await Notifications.setNotificationCategoryAsync(MOBILE_APPROVAL_CATEGORY, [
-    { identifier: ACTION_IDS.deny, buttonTitle: "Deny", options: { opensAppToForeground: false, isDestructive: true, isAuthenticationRequired: true } },
-    { identifier: ACTION_IDS.approve, buttonTitle: "Approve", options: { opensAppToForeground: false, isAuthenticationRequired: true } },
+    { identifier: ACTION_IDS.deny, buttonTitle: "Deny", options: { opensAppToForeground: true, isDestructive: true, isAuthenticationRequired: true } },
+    { identifier: ACTION_IDS.approve, buttonTitle: "Approve", options: { opensAppToForeground: true, isAuthenticationRequired: true } },
     { identifier: ACTION_IDS.open, buttonTitle: "Open in Matrix", options: { opensAppToForeground: true } },
   ]);
 }
@@ -93,7 +105,7 @@ export async function registerMobileCapabilities(input: { gatewayUrl: string; cl
     const response = await (input.fetchImpl ?? fetch)(url, {
       method: "PUT",
       headers: { "Content-Type": "application/json", Authorization: authorization },
-      body: JSON.stringify({ pushTokenHash: sha256HexOf(pushToken), capabilities: APP_CAPABILITIES, appBuild: "studio-v2", deviceSecret: secret }),
+      body: JSON.stringify({ pushTokenHash: sha256HexOf(pushToken), capabilities: appCapabilities(), appBuild: "studio-v2", deviceSecret: secret }),
       signal: timeout.signal,
     });
     return response.ok;
@@ -215,13 +227,16 @@ export function isActionResponse(value: unknown): value is ActionResponse {
  */
 export async function answerPushAction(
   response: ActionResponse,
-  options: { fetchImpl?: typeof fetch; onOutcome?: (outcome: SubmitOutcome) => void } = {},
+  options: { fetchImpl?: typeof fetch; onOutcome?: (outcome: SubmitOutcome) => void; os?: string } = {},
 ): Promise<"submitted" | "open" | "skipped"> {
   const id = response.actionIdentifier;
   if (id !== ACTION_IDS.approve && id !== ACTION_IDS.deny && id !== ACTION_IDS.open) return "skipped";
   if (!firstHandling(`${response.notification.request.identifier}:${id}`)) return "skipped";
   const data = parsePushAction(response.notification.request.content.data);
   if (id === ACTION_IDS.open || !data) return "open";
+  // Android's action path does not enforce the unlock check: an older notification's
+  // Approve/Deny is never signed there; the app opens the Inbox instead.
+  if ((options.os ?? Platform.OS) !== "ios") return "open";
   const outcome = await submitPushAction(data, id === ACTION_IDS.approve ? "approve" : "deny", { fetchImpl: options.fetchImpl });
   options.onOutcome?.(outcome);
   const notice = outcomeNotice(outcome);

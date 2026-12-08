@@ -13,4 +13,3 @@ export function computerIcon(kind: StudioComputer["kind"] | "all"): IconData {
   if (kind === "self_hosted") return ServerComputerIcon;
   return CloudComputerIcon;
 }
-

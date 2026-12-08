@@ -2,8 +2,11 @@ import {
   Ws4ApprovalSchema,
   Ws4InboxItemSchema,
   Ws4InboxListSchema,
+  SUMMARY_MAX_IN_FLIGHT,
+  createRequestLimiter,
   MAX_INBOX_ITEMS_PER_COMPUTER,
   computerIdOf,
+  isWaitingWs4Item,
   decisionResultFromWs4,
   inboxItemFromWs4,
   mapWithConcurrency,
@@ -98,8 +101,11 @@ function gatewayEndpoint(baseUrl: string, path: string, query: Record<string, st
   return url.toString();
 }
 
+/** Every background read of this page shares one limit, as Native Mobile does (6 in flight). */
+const reads = createRequestLimiter(SUMMARY_MAX_IN_FLIGHT);
+
 export async function readComputerSummary(computer: StudioComputer, fetchImpl: typeof fetch = fetch, now: () => number = Date.now): Promise<ComputerSummary> {
-  const sessions = studioSessionsFromWorkspaces(computer.id, await getJson(gatewayEndpoint(computer.baseUrl, "/api/terminal/workspaces"), fetchImpl));
+  const sessions = studioSessionsFromWorkspaces(computer.id, await reads(() => getJson(gatewayEndpoint(computer.baseUrl, "/api/terminal/workspaces"), fetchImpl)));
   return {
     computerId: computer.id,
     running: sessions.filter((session) => session.status === "working").length,
@@ -114,16 +120,17 @@ export async function readInbox(computer: StudioComputer, fetchImpl: typeof fetc
   const raw: unknown[] = [];
   let cursor: string | null = null;
   do {
-    const page = Ws4InboxListSchema.parse(await getJson(gatewayEndpoint(computer.baseUrl, "/api/agents/inbox", cursor ? { limit: "100", cursor } : { limit: "100" }), fetchImpl));
+    const page = Ws4InboxListSchema.parse(await reads(() => getJson(gatewayEndpoint(computer.baseUrl, "/api/agents/inbox", cursor ? { limit: "100", cursor } : { limit: "100" }), fetchImpl)));
     raw.push(...page.items);
     cursor = page.nextCursor;
   } while (cursor !== null && raw.length < MAX_INBOX_ITEMS_PER_COMPUTER);
   const list = { items: raw.slice(0, MAX_INBOX_ITEMS_PER_COMPUTER), nextCursor: cursor };
-  const wires = list.items.map((item) => Ws4InboxItemSchema.safeParse(item)).flatMap((parsed) => (parsed.success && parsed.data.state === "open" ? [parsed.data] : []));
+  const wires = list.items.map((item) => Ws4InboxItemSchema.safeParse(item)).flatMap((parsed) => (parsed.success && isWaitingWs4Item(parsed.data) ? [parsed.data] : []));
   const approvals = await mapWithConcurrency(wires, 4, async (wire) => {
     const id = wire.target.kind === "approval" ? wire.target.approvalId : undefined;
     if (!id) return null;
-    const body = await getJson(gatewayEndpoint(computer.baseUrl, `/api/agents/approvals/${encodeURIComponent(id)}`), fetchImpl) as { approval?: unknown };
+    // Each approval read takes its own slot on the page's shared limit.
+    const body = await reads(() => getJson(gatewayEndpoint(computer.baseUrl, `/api/agents/approvals/${encodeURIComponent(id)}`), fetchImpl)) as { approval?: unknown };
     return Ws4ApprovalSchema.parse(body.approval);
   });
   const items = wires.flatMap((wire, index) => {

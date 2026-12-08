@@ -4,16 +4,26 @@
  * "Take control" asks for the writer lease; `lease-revoked` drops back to
  * observing with "Resume here". A dropped socket is "reconnecting", never an
  * error, until the reconnect itself fails.
+ *
+ * A reconnect never asks for the writer lease by itself. The computer has no
+ * way to say whether another device wrote while this one was away (its lease
+ * number starts over when nobody is attached, so it cannot prove continuity),
+ * and asking again would take the lease from that device. So every drop comes
+ * back watching, and control returns only when the user asks.
  */
 export type SessionPhase = "attaching" | "observing" | "controlling" | "reconnecting" | "ended" | "failed";
 
 export interface SessionMode {
   phase: SessionPhase;
-  /** The user asked to type here; reconnects ask for the writer lease again. */
+  /** The user asked to type here and the socket has not dropped since: the next attach asks for the writer lease. */
   wantsControl: boolean;
   /** Another device took the lease from this one. */
   leaseRevoked: boolean;
-  /** Where a reconnect returns to. */
+  /**
+   * What this device was doing when the socket dropped. A reconnect always
+   * returns watching; "controlling" only means keys typed in the first 5 s of
+   * the outage are still collected, to be counted and reported, never sent.
+   */
   resumeTo: "observing" | "controlling";
   exitCode: number | null;
 }
@@ -25,6 +35,8 @@ export type SessionEvent =
   | { type: "lease-revoked" }
   | { type: "socket-closed" }
   | { type: "socket-failed" }
+  /** The outage outlasted the held-input window (5 s from the drop). */
+  | { type: "control-lapsed" }
   | { type: "exit"; exitCode: number | null }
   | { type: "retry" };
 
@@ -57,9 +69,17 @@ export function reduceSessionMode(mode: SessionMode, event: SessionEvent): Sessi
     case "lease-revoked":
       return { ...mode, phase: "observing", resumeTo: "observing", wantsControl: false, leaseRevoked: true };
     case "socket-closed":
-      return mode.phase === "failed" ? mode : { ...mode, phase: "reconnecting" };
+      // Whatever it was doing, the reconnect watches: only "Take control" asks for the writer lease.
+      return mode.phase === "failed"
+        ? { ...mode, wantsControl: false, resumeTo: "observing" }
+        : { ...mode, phase: "reconnecting", wantsControl: false };
     case "socket-failed":
       return { ...mode, phase: "failed" };
+    case "control-lapsed":
+      // Past the window, keys typed during the outage are no longer collected.
+      return mode.resumeTo === "controlling" && (mode.phase === "reconnecting" || mode.phase === "failed")
+        ? { ...mode, wantsControl: false, resumeTo: "observing" }
+        : mode;
     case "exit":
       return { ...mode, phase: "ended", exitCode: event.exitCode, wantsControl: false };
     case "retry":
@@ -71,7 +91,7 @@ export function reduceSessionMode(mode: SessionMode, event: SessionEvent): Sessi
   }
 }
 
-/** Whether keys typed now go to the computer, wait for a reconnect, or are not accepted. */
+/** Whether keys typed now go to the computer, are collected to be reported as not sent, or are not accepted. */
 export function inputRoute(mode: SessionMode): "send" | "hold" | "blocked" {
   if (mode.phase === "controlling") return "send";
   if (mode.phase === "reconnecting" && mode.resumeTo === "controlling") return "hold";

@@ -29,10 +29,14 @@ VARIABLES claimed,       \* NULL or the decision that claimed the token
           pc,            \* per request: "idle" | "claimed" | "done"
           choice,        \* per request: its decision
           outcomeWon,    \* NULL or the approval's decision stored at consume
-          said           \* per request: NULL or the decision its answer named
+          said,          \* per request: NULL or the decision its answer named
+          delivery,      \* "issued", "removed" or "replacement" delivery generation
+          grant          \* the current generation has a valid device grant
 
 NULL == "null"
-vars == <<claimed, consumed, expired, approval, approvalBy, applies, pc, choice, outcomeWon, said>>
+registration == <<delivery, grant>>
+vars == <<claimed, consumed, expired, approval, approvalBy, applies, pc, choice, outcomeWon, said, registration>>
+Authorized == delivery = "issued" /\ grant
 
 TypeOK ==
   /\ claimed \in Decisions \cup {NULL}
@@ -44,6 +48,8 @@ TypeOK ==
   /\ choice \in [Requests -> Decisions]
   /\ outcomeWon \in Decisions \cup {NULL}
   /\ said \in [Requests -> Decisions \cup {NULL}]
+  /\ delivery \in {"issued", "removed", "replacement"}
+  /\ grant \in BOOLEAN
 
 Init ==
   /\ claimed = NULL /\ consumed = FALSE /\ expired = FALSE
@@ -52,18 +58,19 @@ Init ==
   /\ choice \in [Requests -> Decisions]
   /\ outcomeWon = NULL
   /\ said = [r \in Requests |-> NULL]
+  /\ delivery = "issued" /\ grant = TRUE
 
 \* Step 1: the conditional claim. A request whose claim fails is answered
 \* from the stored outcome if the token was used, else "try again" or
 \* "expired" (naming no decision), and is done.
 Claim(r) ==
   /\ pc[r] = "idle"
-  /\ IF ~consumed /\ ~expired /\ (claimed = NULL \/ claimed = choice[r])
+  /\ IF Authorized /\ ~consumed /\ ~expired /\ (claimed = NULL \/ claimed = choice[r])
        THEN /\ claimed' = choice[r] /\ pc' = [pc EXCEPT ![r] = "claimed"]
             /\ UNCHANGED said
        ELSE /\ UNCHANGED claimed /\ pc' = [pc EXCEPT ![r] = "done"]
-            /\ said' = [said EXCEPT ![r] = IF consumed THEN outcomeWon ELSE NULL]
-  /\ UNCHANGED <<consumed, expired, approval, approvalBy, applies, choice, outcomeWon>>
+            /\ said' = [said EXCEPT ![r] = IF Authorized /\ consumed THEN outcomeWon ELSE NULL]
+  /\ UNCHANGED <<consumed, expired, approval, approvalBy, applies, choice, outcomeWon, registration>>
 
 \* Step 2: the port. Same clientRequestId (the token's) replays; another
 \* caller after a decision is stale. Either way the request then consumes.
@@ -77,14 +84,14 @@ DecideAndConsume(r) ==
        /\ said' = [said EXCEPT ![r] = won]
   /\ consumed' = TRUE
   /\ pc' = [pc EXCEPT ![r] = "done"]
-  /\ UNCHANGED <<claimed, expired, choice>>
+  /\ UNCHANGED <<claimed, expired, choice, registration>>
 
 \* The gateway crashes after the claim, before consume: the request is lost,
 \* the claim stays, and a later request with the same decision may retry.
 CrashAfterClaim(r) ==
   /\ pc[r] = "claimed"
   /\ pc' = [pc EXCEPT ![r] = "done"]
-  /\ UNCHANGED <<claimed, consumed, expired, approval, approvalBy, applies, choice, outcomeWon, said>>
+  /\ UNCHANGED <<claimed, consumed, expired, approval, approvalBy, applies, choice, outcomeWon, said, registration>>
 
 \* A crash after the port applied but before consume.
 CrashAfterDecide(r) ==
@@ -92,16 +99,27 @@ CrashAfterDecide(r) ==
   /\ approval = "pending"
   /\ approval' = choice[r] /\ approvalBy' = "token" /\ applies' = applies + 1
   /\ pc' = [pc EXCEPT ![r] = "done"]
-  /\ UNCHANGED <<claimed, consumed, expired, choice, outcomeWon, said>>
+  /\ UNCHANGED <<claimed, consumed, expired, choice, outcomeWon, said, registration>>
 
 InAppDecide(d) ==
   /\ approval = "pending"
   /\ approval' = d /\ approvalBy' = "app" /\ applies' = applies + 1
-  /\ UNCHANGED <<claimed, consumed, expired, pc, choice, outcomeWon, said>>
+  /\ UNCHANGED <<claimed, consumed, expired, pc, choice, outcomeWon, said, registration>>
 
 Expire ==
   /\ ~expired /\ expired' = TRUE
-  /\ UNCHANGED <<claimed, consumed, approval, approvalBy, applies, pc, choice, outcomeWon, said>>
+  /\ UNCHANGED <<claimed, consumed, approval, approvalBy, applies, pc, choice, outcomeWon, said, registration>>
+
+ChangeDelivery ==
+  /\ \/ (delivery = "issued" /\ delivery' \in {"removed", "replacement"})
+     \/ (delivery = "removed" /\ delivery' = "replacement")
+  /\ grant' = FALSE
+  /\ UNCHANGED <<claimed, consumed, expired, approval, approvalBy, applies, pc, choice, outcomeWon, said>>
+
+ChangeGrant ==
+  /\ delivery # "removed"
+  /\ grant' = ~grant
+  /\ UNCHANGED <<claimed, consumed, expired, approval, approvalBy, applies, pc, choice, outcomeWon, said, delivery>>
 
 \* Every request answered and nothing left to happen: the run is over.
 Terminated ==
@@ -112,6 +130,7 @@ Next ==
   \/ \E r \in Requests : Claim(r) \/ DecideAndConsume(r) \/ CrashAfterClaim(r) \/ CrashAfterDecide(r)
   \/ \E d \in Decisions : InAppDecide(d)
   \/ Expire
+  \/ ChangeDelivery \/ ChangeGrant
   \/ Terminated
 
 Spec == Init /\ [][Next]_vars
@@ -123,6 +142,11 @@ AppliedAtMostOnce == applies <= 1
 \* Once a decision claims the token, the claim never changes: Approve and
 \* Deny cannot both win on one token.
 ClaimIsStable == [][claimed # NULL => claimed' = claimed]_vars
+
+\* Revocation is serialized with the claim. An already claimed request may
+\* complete afterward, but a stale request cannot start or read a prior outcome.
+ClaimRequiresIssuingRegistration == [][\A r \in Requests :
+  (pc[r] = "idle" /\ (pc'[r] = "claimed" \/ said'[r] # NULL)) => Authorized]_vars
 
 \* What the token applied is what it claimed: a token never applies a
 \* decision other than the one that won its claim.

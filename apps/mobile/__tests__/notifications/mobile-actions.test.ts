@@ -132,3 +132,33 @@ describe("push actions answer with the app closed (Greptile #4133)", () => {
     fetchSpy.mockRestore();
   });
 });
+
+describe("push actions only where the unlock check holds (Codex P0)", () => {
+  it("offers Approve/Deny only on iOS; Android gets plain pushes", () => {
+    const { appCapabilities } = require("../../lib/notifications/mobile-actions");
+    expect(appCapabilities("ios")).toEqual(["actions_v1"]);
+    expect(appCapabilities("android")).toEqual([]);
+  });
+
+  it("opens the app for Approve and Deny, so the answer is sent even from a closed app", async () => {
+    const notifications = jest.requireMock("expo-notifications");
+    notifications.setNotificationCategoryAsync.mockClear();
+    const { ensureMobileActionCategory } = require("../../lib/notifications/mobile-actions");
+    await ensureMobileActionCategory();
+    const actions = notifications.setNotificationCategoryAsync.mock.calls[0][1] as { identifier: string; options: { opensAppToForeground: boolean; isAuthenticationRequired?: boolean } }[];
+    for (const id of ["approve", "deny"]) {
+      const action = actions.find((entry) => entry.identifier === id)!;
+      expect(action.options).toMatchObject({ opensAppToForeground: true, isAuthenticationRequired: true });
+    }
+  });
+
+  it("never signs Approve or Deny on Android, even for an older notification (Codex run 2 P0)", async () => {
+    mockStore.set(DEVICE_SECRET_KEY, SECRET.toString("base64url"));
+    const { answerPushAction } = require("../../lib/notifications/mobile-actions");
+    const fetchImpl = jest.fn(async () => new Response(JSON.stringify({ result: "applied" }), { status: 200 }));
+    const action = { v: 1, approvalId: "apr_1", revision: 2, actionToken: TOKEN, diffLines: 3 };
+    const response = { actionIdentifier: "approve", notification: { request: { identifier: "n-android", content: { data: { v: 1, notificationId: "n", handle: "alice", runtimeSlot: "primary", mobileAction: action } } } } };
+    await expect(answerPushAction(response, { fetchImpl, os: "android" })).resolves.toBe("open");
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
