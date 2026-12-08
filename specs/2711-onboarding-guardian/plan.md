@@ -456,6 +456,19 @@ Branch `hamed-eng-700-guardian-5-rollout`.
 - Commit `chore(guardian): enable autosend after review window (ENG-700)`.
 - **Hamed-gated:** turning on the flag in production and the deploys.
 
+### Task 5.2: Public docs (separate site PR)
+
+Repository `FinnaAI/matrix-os-site`, its own branch and PR, linked to ENG-700 and this stack. Merge it before Task 5.1 turns on automatic send.
+
+- Create: `content/docs/` page for the onboarding Guardian (place it beside the existing onboarding or notifications docs, and add it to that section's navigation).
+- Content, public-safe only:
+  - What the Guardian watches during the first 14 days, and that it only sends a message when it is confident it can help.
+  - Where tips appear: the help card on the onboarding screen before the computer exists, then the Guardian thread and a notification.
+  - Limits: at most 3 tips per day, one per problem. Summaries leave the computer without raw log text.
+  - How to mute it: from the thread, the card or Settings, and that muting stops both sides.
+  - No internal hostnames, rule IDs, vendors, model names or support-only commands.
+- Done when: the page builds in the site preview and the PR links back from ENG-700 and the stack PRs.
+
 ---
 
 ## Execution notes

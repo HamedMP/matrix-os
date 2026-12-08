@@ -9,6 +9,7 @@ import { useDesktopConfig } from "@/hooks/useDesktopConfig";
 import { useSourceChatBrowserEntry } from "@/hooks/useSourceChatBrowserEntry";
 import { useCanonicalChatState } from "@/hooks/useCanonicalChatState";
 import { useGlobalShortcuts } from "@/hooks/useGlobalShortcuts";
+import { useWebEditorAuthority } from "@/components/editor/useWebEditorAuthority";
 import { usePreviewWindow } from "@/hooks/usePreviewWindow";
 import { useCommandStore } from "@/stores/commands";
 import { ChatProvider } from "@/stores/chat-context";
@@ -145,6 +146,7 @@ function ShellHomeBody({
       usePreviewWindow.getState().setDraftAuthority(fileAuthority);
     }
   }, [fileAuthority, nativeCollaborationActorId]);
+  useWebEditorAuthority({ userId, sessionId, nativeCollaborationActorId, localAuthBypass });
   const cachePathname = typeof window === "undefined" ? "/" : window.location.pathname;
   const cacheScope = createShellSnapshotScope({ userId, pathname: cachePathname });
   useTheme({ cacheScope });
