@@ -5,15 +5,18 @@ import {
   FileVersionCommitSchema,
   FilesVersionRestoreRequestSchema,
   FilesVersionsQuerySchema,
+  FilesTextSearchQuerySchema,
 } from "@matrix-os/contracts";
 import { OwnerFileMutationBusyError } from "../owner-file-mutations.js";
 import { createFileVersions, FileVersionsError } from "./versions.js";
+import { createTextSearch, TextSearchPathError } from "./text-search.js";
 
 function errorResponse(c: Context, error: unknown): Response {
   if (error instanceof FileVersionsError) {
     if (error.code === "invalid_path") return c.json({ error: "Invalid path" }, 400);
     if (error.code === "not_found") return c.json({ error: "Version not found" }, 404);
     if (error.code === "no_history") return c.json({ error: "No versions yet" }, 404);
+    if (error.code === "too_large") return c.json({ error: "This version is too large to read here" }, 413);
     return c.json({ error: "Versions are unavailable" }, 503);
   }
   if (error instanceof OwnerFileMutationBusyError) return c.json({ error: "File service unavailable" }, 503);
@@ -35,6 +38,28 @@ export function registerFileVersionRoutes(app: Hono, deps: { homePath: string; e
       return c.json(await versions.list(query.data.path, query.data.limit));
     } catch (error: unknown) {
       return errorResponse(c, error);
+    }
+  });
+
+  const textSearch = createTextSearch(deps.homePath);
+  /** F-16 project text search (`files.search` mode text), bounded by time and matches. */
+  app.get("/api/files/text-search", async (c) => {
+    const off = gate(c);
+    if (off) return off;
+    const query = FilesTextSearchQuerySchema.safeParse({
+      q: c.req.query("q") ?? "",
+      path: c.req.query("path") ?? "",
+      ...(c.req.query("caseSensitive") ? { caseSensitive: c.req.query("caseSensitive") } : {}),
+      ...(c.req.query("wholeWord") ? { wholeWord: c.req.query("wholeWord") } : {}),
+      ...(c.req.query("regex") ? { regex: c.req.query("regex") } : {}),
+    });
+    if (!query.success) return c.json({ error: "Invalid search" }, 400);
+    try {
+      return c.json(await textSearch.search(query.data));
+    } catch (error: unknown) {
+      if (error instanceof TextSearchPathError) return c.json({ error: "Invalid path" }, 400);
+      console.error("[text-search] Search failed:", error instanceof Error ? error.name : "UnknownError");
+      return c.json({ error: "Search is unavailable" }, 503);
     }
   });
 
