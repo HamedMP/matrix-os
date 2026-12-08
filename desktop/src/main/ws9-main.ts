@@ -22,6 +22,7 @@ function sameOrigin(left: string, right: string): boolean {
   }
 }
 import { createBrowserRouter, type BrowserRouter } from "./browser-router/router";
+export { activeComputerOnly } from "./browser-router/active-computer";
 
 /**
  * WS-9 main-process wiring (spec 2787), mounted with one line in `index.ts`:
