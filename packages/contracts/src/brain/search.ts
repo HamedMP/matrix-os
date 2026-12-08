@@ -91,6 +91,8 @@ export const BrainMoveNoteResultSchema = z.object({
   rewrittenLinks: z.number().int().nonnegative(),
   /** Notes that changed concurrently and kept their old links. */
   skippedNotes: z.array(BrainNotePathSchema).max(200),
+  /** More notes linked here than one rename rewrites (10,000) or than skippedNotes can list. */
+  rewriteTruncated: z.boolean().optional(),
 });
 export type BrainMoveNoteResult = z.infer<typeof BrainMoveNoteResultSchema>;
 
