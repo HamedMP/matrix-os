@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
 import { Kysely } from "kysely";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MobileActionResultSchema, PushApprovalPayloadSchema } from "../../../packages/contracts/src/mobile.js";
 import { bootstrapNotificationDatabase, type NotificationDatabase } from "../../../packages/gateway/src/notifications/schema.js";
@@ -239,11 +239,19 @@ describe("WS-17 Studio v2 gateway module (D18)", () => {
     await bootstrapNotificationDatabase(db);
     const app = new Hono();
     const decorators: unknown[] = [];
-    const ctx = { app, env: {}, ownerKysely: db, kysely: null, ownerIds: ["owner_a"], handle: "alice", pushAdapter: { setDecorator: (d: unknown) => decorators.push(d) } };
+    const provided = new Map<string, unknown>();
+    const ports = { provide: (port: { id: string }, value: unknown) => provided.set(port.id, value), get: (port: { id: string }) => provided.get(port.id) ?? null };
+    const ctx = { app, env: { MATRIX_FLAGS: "studio_v2,studio_v2_mobile,ws17_push_actions" }, ownerKysely: db, kysely: null, ownerIds: ["owner_a"], handle: "alice", ports, pushAdapter: { setDecorator: (d: unknown) => decorators.push(d) } };
     const handle = await startMobileStudio(ctx as never);
     expect(typeof decorators[0]).toBe("function");
-    const flagOff = await app.request("/api/mobile/actions", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
-    expect(flagOff.status).toBe(503);
+    const noPort = await app.request("/api/mobile/actions", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    expect(noPort.status).toBe(503);
+    // WS-4 provides its port after this module started; the decorator reads it lazily.
+    const approvalForPush = vi.fn(async () => null);
+    ports.provide({ id: "agents.approvals" }, { decide: vi.fn(), approvalForPush });
+    const decorate = decorators[0] as (input: { ownerId: string; pushToken: string; attention: unknown }) => Promise<unknown>;
+    await decorate({ ownerId: "owner_a", pushToken: "t", attention: { id: "x" } });
+    expect(approvalForPush).toHaveBeenCalledWith({ id: "x" });
     await handle.close?.();
     expect(decorators.at(-1)).toBeNull();
     await db.destroy();
