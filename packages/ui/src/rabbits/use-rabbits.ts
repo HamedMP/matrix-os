@@ -82,10 +82,11 @@ export function useRabbits(computers: readonly RabbitComputerSource[]) {
   const latest = useRef(new Map<string, RabbitSlice>());
   const [generation, setGeneration] = useState(0);
   const refresh = useCallback(() => setGeneration((value) => value + 1), []);
+  // The generation whose fetch has settled; the next refresh is scheduled only after it.
+  const [settled, setSettled] = useState(-1);
 
   useEffect(() => {
     const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
     // Forget computers the host no longer lists, so their rabbits leave and the cache stays capped.
     const current = new Set(computers.slice(0, RABBIT_MAX_COMPUTERS).map((computer) => computer.id));
     for (const id of [...latest.current.keys()]) if (!current.has(id)) latest.current.delete(id);
@@ -103,10 +104,16 @@ export function useRabbits(computers: readonly RabbitComputerSource[]) {
       if (!controller.signal.aborted) console.warn("[rabbits] gallery refresh failed", error instanceof Error ? error.name : "UnknownError");
     }).finally(() => {
       // The next refresh waits for this one, so a slow computer that pages can always finish.
-      if (!controller.signal.aborted) timer = setTimeout(refresh, RABBIT_REFRESH_MS);
+      if (!controller.signal.aborted) setSettled(generation);
     });
-    return () => { controller.abort(); if (timer) clearTimeout(timer); };
-  }, [computers, generation, refresh]);
+    return () => { controller.abort(); };
+  }, [computers, generation]);
+
+  useEffect(() => {
+    if (settled !== generation) return;
+    const timer = setTimeout(refresh, RABBIT_REFRESH_MS);
+    return () => clearTimeout(timer);
+  }, [settled, generation, refresh]);
 
   return { slices, rabbits: mergeRabbitSlices(slices), refresh };
 }
