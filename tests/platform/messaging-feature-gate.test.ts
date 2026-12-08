@@ -4,7 +4,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
-import { createMessagingFeatureGate, parseMessagingFlagsEnv } from "../../packages/platform/src/messaging-rabbit/feature-gate.js";
+import { createMessagingFeatureGate, parseMessagingFlagsEnv, SLACK_ROUTES_FLAG } from "../../packages/platform/src/messaging-rabbit/feature-gate.js";
 import type { ServerFeatureFlags } from "../../packages/platform/src/feature-flags/server-flags.js";
 
 function posthog(values: Record<string, boolean | undefined>): ServerFeatureFlags {
@@ -23,6 +23,18 @@ describe("messaging feature gate (WS-2 featureGate stub)", () => {
     const on = createMessagingFeatureGate({ env: { MATRIX_FLAGS: "studio_v2,studio_v2_messaging,messaging_telegram_rabbit" } });
     expect(await on.isEnabled("messaging_telegram_rabbit", "user_1")).toBe(true);
     expect(await on.isEnabled("messaging_whatsapp_rabbit", "user_1")).toBe(false);
+  });
+
+  it("gates every Slack v2 surface on the Slack routes kill switch, which is off whenever it or a parent is off (codex P1-3)", async () => {
+    expect(SLACK_ROUTES_FLAG).toBe("messaging_slack_routes");
+    const org = "org_company";
+    const childOff = createMessagingFeatureGate({ env: {}, flags: posthog({ "studio-v2": true, "studio-v2-messaging": true, "messaging-slack-routes": false }) });
+    expect(await childOff.isEnabled("studio_v2_messaging", org)).toBe(true);
+    expect(await childOff.isEnabled(SLACK_ROUTES_FLAG, org)).toBe(false);
+    const parentOff = createMessagingFeatureGate({ env: {}, flags: posthog({ "studio-v2": true, "studio-v2-messaging": false, "messaging-slack-routes": true }) });
+    expect(await parentOff.isEnabled(SLACK_ROUTES_FLAG, org)).toBe(false);
+    const on = createMessagingFeatureGate({ env: {}, flags: posthog({ "studio-v2": true, "studio-v2-messaging": true, "messaging-slack-routes": true }) });
+    expect(await on.isEnabled(SLACK_ROUTES_FLAG, org)).toBe(true);
   });
 
   it("reads PostHog when there is no override and fails closed when a flag is unknown", async () => {

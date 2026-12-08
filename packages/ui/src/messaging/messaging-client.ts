@@ -39,8 +39,9 @@ export interface MessagingClient {
       setRoute(teamId: string, channelId: string, input: { route: "org_agent" | "disabled" | "unbound"; baseRevision: number }): Promise<"ok" | "conflict">;
     };
     grants: {
-      set(teamId: string, channelId: string, grantId: string, access: "read" | "write"): Promise<void>;
-      remove(teamId: string, channelId: string, grantId: string): Promise<void>;
+      /** `baseRevision` is the channel row's revision; 409 → "conflict": the channel changed first (R-X2). */
+      set(teamId: string, channelId: string, grantId: string, access: "read" | "write", baseRevision: number): Promise<"ok" | "conflict">;
+      remove(teamId: string, channelId: string, grantId: string, baseRevision: number): Promise<"ok" | "conflict">;
     };
     spend: {
       list(teamId: string, month?: string, cursor?: string | null): Promise<SlackSpendPage>;
@@ -134,8 +135,13 @@ export function createMessagingClient(transport: MessagingTransport): MessagingC
         },
       },
       grants: {
-        async set(teamId, channelId, grantId, access) { await transport.put(teamPath(teamId, `/channels/${channelPath(channelId)}/grants/${grantPath(grantId)}`), { access }); },
-        async remove(teamId, channelId, grantId) { await transport.delete(teamPath(teamId, `/channels/${channelPath(channelId)}/grants/${grantPath(grantId)}`)); },
+        async set(teamId, channelId, grantId, access, baseRevision) {
+          return conflictAware(() => transport.put(teamPath(teamId, `/channels/${channelPath(channelId)}/grants/${grantPath(grantId)}`), { access, baseRevision }));
+        },
+        async remove(teamId, channelId, grantId, baseRevision) {
+          if (!Number.isSafeInteger(baseRevision) || baseRevision < 0) throw new MessagingRequestError(422);
+          return conflictAware(() => transport.delete(teamPath(teamId, `/channels/${channelPath(channelId)}/grants/${grantPath(grantId)}?baseRevision=${baseRevision}`)));
+        },
       },
     },
   };

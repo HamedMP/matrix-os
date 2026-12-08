@@ -199,7 +199,10 @@ export const SlackChannelRouteUpdateSchema = z.object({
   whoCanAsk: z.literal("members"),
   baseRevision: z.number().int().min(0),
 }).strict();
-export const SlackChannelGrantUpdateSchema = z.object({ access: z.enum(["read", "write"]) }).strict();
+/** R-X2: `baseRevision` is the channel row's revision the admin holds; one revision covers the route and its grants. */
+export const SlackChannelGrantUpdateSchema = z.object({ access: z.enum(["read", "write"]), baseRevision: z.number().int().min(0) }).strict();
+/** A grant removal carries the same revision as `?baseRevision=`. */
+export const SlackChannelGrantRemoveQuerySchema = z.object({ baseRevision: z.string().regex(/^(0|[1-9]\d{0,8})$/).transform(Number) }).strict();
 export const SLACK_CHANNELS_EMPTY = "Matrix isn't in any channel yet. Invite @Matrix to a channel in Slack first.";
 
 /** R-W7 (Figma 41.3): what the approval page shows. Purchase details stay on this page, never in the chat. */
