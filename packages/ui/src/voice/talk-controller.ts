@@ -50,6 +50,8 @@ export interface TalkDefaults {
   turnMode: "hands_free" | "push_to_talk";
   persona: VoicePersonaId;
   interruptBySpeaking: boolean;
+  /** Settings · Voice "Language"; omitted (auto-detect) when unset. */
+  locale?: string;
 }
 /**
  * Product events (spec 2791 observability): no audio, transcript, Chat content or ids.
@@ -89,6 +91,7 @@ export function createTalkController({ transport, audio, store, surface, onLevel
   /** Paused by the owner, possibly before the mic or session exist (HR-5). */
   let pausedLocal = false;
   let resuming: Promise<void> | null = null;
+  let locale: string | undefined;
   /** Counts start() calls, so a Stop that finishes late cannot close a newer talk. */
   let starts = 0;
   /** Replies the owner cut off; their late audio is dropped, never played (bounded). */
@@ -264,6 +267,7 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       const turnMode = requestedMode ?? saved.turnMode;
       const persona = requestedPersona ?? saved.persona;
       interruptBySpeaking = saved.interruptBySpeaking;
+      locale = saved.locale && saved.locale !== "auto" ? saved.locale : undefined;
       interview = Boolean(options.interview);
       starts += 1;
       pausedLocal = false;
@@ -316,7 +320,7 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       socket = opened;
       opened.onopen = () => {
         if (mine !== generation) return;
-        sendFrame({ type: "start", turnMode, persona: store.getState().persona, input: { codec: "pcm_s16le", sampleRateHz: 16_000 } });
+        sendFrame({ type: "start", turnMode, persona: store.getState().persona, ...(locale ? { locale } : {}), input: { codec: "pcm_s16le", sampleRateHz: 16_000 } });
         lastPong = Date.now();
         heartbeat = timers.setInterval(() => {
           sendFrame({ type: "ping", t: Date.now() });

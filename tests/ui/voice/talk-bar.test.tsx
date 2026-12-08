@@ -67,4 +67,13 @@ describe("TalkBar", () => {
     fireEvent.keyDown(screen.getByRole("button", { name: "End talk", pressed: true }), { key: "Enter" });
     expect(control.press).toHaveBeenCalledTimes(2);
   });
+
+  it("ends a held turn when focus leaves the talk button mid-hold", async () => {
+    const controller = { press: vi.fn(async () => undefined), release: vi.fn() };
+    render(<TalkButton controller={controller as unknown as TalkController} />);
+    const button = screen.getByRole("button", { name: "Talk to Matrix" });
+    fireEvent.keyDown(button, { key: " " });
+    fireEvent.blur(button);
+    expect(controller.release).toHaveBeenCalledTimes(1);
+  });
 });

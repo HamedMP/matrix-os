@@ -16,7 +16,7 @@ class FakeSocket implements VoiceSocketLike {
   receive(frame: object) { this.onmessage?.({ data: JSON.stringify(frame) }); }
 }
 
-function setup(options: { micError?: Error; createError?: Error; defaults?: () => { turnMode: "hands_free" | "push_to_talk"; persona: "juniper" | "sage" | "ember" | "atlas"; interruptBySpeaking: boolean } } = {}) {
+function setup(options: { micError?: Error; createError?: Error; defaults?: () => { turnMode: "hands_free" | "push_to_talk"; persona: "juniper" | "sage" | "ember" | "atlas"; interruptBySpeaking: boolean; locale?: string } } = {}) {
   const socket = new FakeSocket();
   const transport: VoiceTransport = {
     capabilities: vi.fn(),
@@ -317,6 +317,13 @@ describe("talk liveness (TK-9)", () => {
     await controller.pause();
     socket.receive({ type: "response.audio", epoch: 4, seq: 2, responseId: "vresp_1", data: "AAAA" });
     expect(playback.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("sends the saved speech language as the start frame's locale", async () => {
+    const { controller, socket } = setup({ defaults: () => ({ turnMode: "hands_free", persona: "juniper", interruptBySpeaking: true, locale: "de" }) });
+    await controller.start();
+    socket.open();
+    expect(socket.sent[0]).toMatchObject({ type: "start", locale: "de" });
   });
 
   it("does not start talk while offline", async () => {
