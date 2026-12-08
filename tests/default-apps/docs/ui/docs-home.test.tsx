@@ -11,7 +11,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OfficeHomeCounts, OfficeHomeItem } from "../../../../home/apps/_shared/matrix-os";
 import { clearOfficeHomeMemory } from "../../../../home/apps/_shared/office-ui/home/office-home-client";
 import { DocumentSession } from "../../../../home/apps/docs/src/session/document-session";
-import { docxFromParagraphs, findSurface, installBridge, renderApp } from "./harness";
+import { OfficeHomeTouchRequestSchema } from "../../../../packages/contracts/src/office-home";
+import { docxFromParagraphs, findSurface, installBridge, renderApp, typeInto } from "./harness";
 
 afterEach(() => { cleanup(); clearOfficeHomeMemory(); vi.restoreAllMocks(); });
 
@@ -95,7 +96,7 @@ function installOfficeHome(flag: boolean | null | "absent", fake: Partial<FakeOf
     features.office_v2 = value;
     act(() => { for (const listener of featureListeners) listener(); });
   };
-  return { bridge, state, kv, setFlag };
+  return { bridge, officeHome, state, kv, setFlag };
 }
 
 describe("Docs home flag (HOME-1)", () => {
@@ -354,6 +355,51 @@ describe("Docs home content (HOME-2)", () => {
     renderApp();
     await findSurface();
     await waitFor(() => expect(state.touches).toContain("Documents/plan.docx"));
+  });
+});
+
+describe("Docs Home edit attribution", () => {
+  // Fault: the owner's delayed write reply could take credit for an Assistant edit that committed later.
+  it.each(["in-place save", "Save As"] as const)("reports the committed file time after a delayed %s reply", async (mode) => {
+    const sourcePath = "Documents/plan.docx";
+    const saveAs = mode === "Save As";
+    const targetPath = saveAs ? "Documents/new-plan.docx" : sourcePath;
+    const ownerWrittenAt = "2026-11-23T10:00:00.000Z";
+    const assistantBytes = await docxFromParagraphs(["A later Assistant edit"]);
+    const { bridge, officeHome } = installOfficeHome(false, {}, { [sourcePath]: await docxFromParagraphs(["Plan"]) }, saveAs ? undefined : sourcePath);
+    const touches = vi.spyOn(officeHome, "touch").mockImplementation(async (request) => {
+      OfficeHomeTouchRequestSchema.parse({ ...request, app: "docs" });
+      return { item: row(request.path) };
+    });
+    const originalWrite = bridge.files.write;
+    const reply = Promise.withResolvers<void>();
+    bridge.files.write = async (...args) => {
+      const written = await originalWrite(...args);
+      await reply.promise;
+      return { ...written, modifiedAt: ownerWrittenAt };
+    };
+
+    renderApp();
+    if (saveAs) fireEvent.click(await screen.findByRole("button", { name: /^Blank document/ }));
+    const surface = await findSurface();
+    act(() => typeInto(surface, "Owner edit"));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    if (saveAs) {
+      const dialog = await screen.findByRole("dialog", { name: "Save document" });
+      fireEvent.change(within(dialog).getByLabelText("Folder"), { target: { value: "Documents" } });
+      fireEvent.change(within(dialog).getByLabelText("File name"), { target: { value: "new-plan" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    }
+
+    await waitFor(() => expect(bridge.files.writes).toContainEqual(expect.objectContaining({ path: targetPath })));
+    bridge.files.put(targetPath, assistantBytes);
+    await act(async () => reply.resolve());
+    await waitFor(() => expect(touches).toHaveBeenCalledWith(expect.objectContaining(
+      saveAs
+        ? { path: targetPath, intent: "open", edited: true, editedAt: ownerWrittenAt }
+        : { path: targetPath, intent: "save", editedAt: ownerWrittenAt },
+    )));
+    expect(bridge.files.bytes(targetPath)).toEqual(assistantBytes);
   });
 });
 

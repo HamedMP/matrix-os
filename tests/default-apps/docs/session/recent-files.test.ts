@@ -25,9 +25,15 @@ describe("recent files mirror to the office home", () => {
     const db = createFakeDb();
     const recents = new RecentFilesStore({ db, limit: 3, now: () => new Date(0), log: () => undefined, mirror });
     await recents.touch({ path: "Documents/a.docx", name: "a.docx" });
-    await recents.touch({ path: "Documents/b.docx", name: "b.docx" }, { edited: true });
-    recents.saved("Documents/b.docx");
-    expect(mirror.mock.calls.map(([path, kind]) => [path, kind])).toEqual([["Documents/a.docx", "open"], ["Documents/b.docx", "saved-as"], ["Documents/b.docx", "saved"]]);
+    const savedAsAt = "2026-11-23T10:00:00.000Z";
+    const savedAt = "2026-11-23T10:01:00.000Z";
+    await recents.touch({ path: "Documents/b.docx", name: "b.docx" }, { editedAt: savedAsAt });
+    recents.saved("Documents/b.docx", savedAt);
+    expect(mirror.mock.calls).toEqual([
+      ["Documents/a.docx", "open", undefined],
+      ["Documents/b.docx", "saved-as", savedAsAt],
+      ["Documents/b.docx", "saved", savedAt],
+    ]);
     // A save in place does not reorder or add to the recents slot.
     expect((await recents.list()).map((entry) => entry.path)).toEqual(["Documents/b.docx", "Documents/a.docx"]);
   });

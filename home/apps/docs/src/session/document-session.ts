@@ -121,9 +121,9 @@ export class DocumentSession {
         },
         isDirty: () => this.isDirty(),
         // A save bound the document to a new path (Save as): the owner edited it.
-        pathBound: (path) => this.touchRecent(path, true),
+        pathBound: (path, writtenAt) => this.touchRecent(path, writtenAt),
         // A save over its own path (manual or autosave): the home records the owner's edit, at most once a minute.
-        savedInPlace: (path) => this.recordSaved(path),
+        savedInPlace: (path, writtenAt) => this.recordSaved(path, writtenAt),
       },
     });
   }
@@ -521,11 +521,9 @@ export class DocumentSession {
   private pendingSavedReport: { path: string; writtenAt: string } | null = null;
   private savedReportTimer: ReturnType<typeof setTimeout> | null = null;
 
-  private recordSaved(path: string): void {
+  private recordSaved(path: string, writtenAt: string): void {
     if (this.recents === null) return;
     const now = Date.now();
-    // The write's own time travels with the report, so a late report never outdates a newer edit.
-    const writtenAt = new Date(now).toISOString();
     if (this.lastSavedReport?.path === path && now - this.lastSavedReport.at < SAVED_REPORT_INTERVAL_MS) {
       // Coalesced, not dropped: the latest save still reaches the home.
       this.pendingSavedReport = { path, writtenAt };
@@ -547,10 +545,10 @@ export class DocumentSession {
     this.recents.saved(pending.path, pending.writtenAt);
   }
 
-  private touchRecent(path: string, edited = false): void {
+  private touchRecent(path: string, editedAt?: string): void {
     this.flushSavedReport();
     if (this.recents === null) return;
     // The store logs and swallows its own failures.
-    void this.recents.touch({ path, name: fileName(path) }, { edited });
+    void this.recents.touch({ path, name: fileName(path) }, { editedAt });
   }
 }
