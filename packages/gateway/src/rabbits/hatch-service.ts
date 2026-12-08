@@ -79,16 +79,19 @@ export class RabbitHatchService {
     // Only the owner's own session chooses how far the rabbit may act and spend; any other caller gets the defaults.
     const autonomy = caller.ownerSession ? payload.autonomy ?? "ask_risky" : "ask_risky";
     const dailyBudgetMicroUsd = caller.ownerSession && payload.dailyBudgetMicroUsd !== undefined ? payload.dailyBudgetMicroUsd : RABBIT_DEFAULT_BUDGET_MICRO_USD;
+    const workIdentity = caller.ownerSession ? payload.workIdentity ?? null : null;
     const won = await this.options.db.transaction().execute(async (trx) => {
       await this.options.lockOwner(trx, ownerId);
       if (!await this.options.drafts.markHatched(trx, ownerId, draftId, request.baseRevision, created.agentId, request.clientRequestId)) return false;
       await sql`
         UPDATE rabbit_profiles SET career = ${career}, purpose = ${payload.purpose!.trim()},
+          role = ${payload.role ?? null}, work_identity = ${workIdentity === null ? null : JSON.stringify(workIdentity)}::jsonb,
           aspirations = ${JSON.stringify(payload.aspirations ?? [])}::jsonb, trait_chips = ${payload.traitChips ?? []}::text[],
           sliders = ${JSON.stringify(payload.sliders ?? DEFAULT_RABBIT_SLIDERS)}::jsonb,
           look = ${JSON.stringify(payload.look ?? lookFromSeed(created.agentId))}::jsonb,
           autonomy = ${autonomy}, daily_budget_micro_usd = ${dailyBudgetMicroUsd},
-          home_computer_id = ${payload.homeComputerId ?? null}, voice_id = ${payload.voiceId ?? null},
+          home_computer_id = ${payload.homeComputerId ?? null}, home_dedicated = ${payload.homeDedicated ?? false},
+          voice_id = ${payload.voiceId ?? null},
           skill_areas = ${payload.skillAreas ?? []}::text[],
           template_ref = ${JSON.stringify({ draftId, source: draft.source })}::jsonb,
           -- The hatched instructions are exactly this character block: record it as the system's own (P0 identity).

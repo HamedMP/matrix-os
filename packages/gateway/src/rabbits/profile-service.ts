@@ -138,6 +138,9 @@ export class RabbitProfileService {
 
   async patch(ownerId: string, rabbitId: string, request: RabbitPatchRequest): Promise<RabbitProfile> {
     const { baseRevision, ...fields } = request;
+    if (rabbitId === MATRIX_RABBIT_ID && (fields.role !== undefined || fields.workIdentity !== undefined)) {
+      throw new RabbitError("forbidden");
+    }
     if (rabbitId === MATRIX_RABBIT_ID && fields.look && (fields.look.colour !== "cream" || fields.look.accessory !== "bow_tie")) {
       // FR-40: The rabbit always wears Cream and the coral bow tie.
       throw new RabbitError("invalid_request");

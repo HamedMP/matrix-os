@@ -212,6 +212,18 @@ export const RABBIT_MIGRATIONS: readonly RabbitMigration[] = [
         WHERE instructions_pending_revision IS NOT NULL`.execute(trx);
     },
   },
+  {
+    version: 8,
+    name: "rabbit_work_fields",
+    async up(trx) {
+      await sql`
+        ALTER TABLE rabbit_profiles
+          ADD COLUMN role TEXT CHECK (char_length(role) BETWEEN 1 AND 60),
+          ADD COLUMN work_identity JSONB CHECK (jsonb_typeof(work_identity) = 'object' AND octet_length(work_identity::text) <= 512),
+          ADD COLUMN home_dedicated BOOLEAN NOT NULL DEFAULT false
+      `.execute(trx);
+    },
+  },
 ];
 
 export type RabbitSchemaMode = "current" | "read_compatible";

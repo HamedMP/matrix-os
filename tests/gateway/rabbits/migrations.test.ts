@@ -1,6 +1,6 @@
 import { sql } from "kysely";
 import { afterEach, describe, expect, it } from "vitest";
-import { RabbitListResponseSchema } from "../../../packages/contracts/src/rabbits/index.js";
+import { MATRIX_RABBIT_LOOK, RabbitListResponseSchema } from "../../../packages/contracts/src/rabbits/index.js";
 import { BOT_MIGRATIONS } from "../../../packages/gateway/src/bots/database-migrations.js";
 import { bootstrapBotDatabase } from "../../../packages/gateway/src/bots/database.js";
 import { RABBIT_MIGRATIONS, runRabbitMigrations } from "../../../packages/gateway/src/rabbits/migrations.js";
@@ -14,6 +14,11 @@ afterEach(async () => { await harness?.close(); harness = undefined; });
 const profiles = async (h: Harness) => (await sql<{ rabbit_id: string; handle: string; archived_at: Date | null }>`
   SELECT rabbit_id, handle, archived_at FROM rabbit_profiles WHERE owner_id = ${OWNER} ORDER BY created_at, rabbit_id`.execute(h.db)).rows;
 const gallery = async (h: Harness) => RabbitListResponseSchema.parse(await (await h.request("/api/rabbits")).json()).rabbits;
+
+async function seedOldProfile(h: Harness, rabbitId: string) {
+  await sql`INSERT INTO rabbit_profiles (owner_id, rabbit_id, handle, career, look, created_at, updated_at)
+    VALUES (${OWNER}, ${rabbitId}, 'pixel', 'Assistant', ${JSON.stringify(MATRIX_RABBIT_LOOK)}::jsonb, now(), now())`.execute(h.db);
+}
 
 describe("rabbit schema ledger", () => {
   it("runs beside BOT_MIGRATIONS without adding a bot version", async () => {
@@ -37,8 +42,8 @@ describe("rabbit schema ledger", () => {
     // A database from before the record existed, with a profile already in it.
     harness = await createRabbitHarness({ migrate: (db) => runRabbitMigrations(db, RABBIT_MIGRATIONS.slice(0, 6)) });
     const pixel = await harness.createAgent(OWNER, "Pixel", 1);
-    await gallery(harness);
-    expect(await runRabbitMigrations(harness.db as never)).toEqual({ applied: [7], mode: "current" });
+    await seedOldProfile(harness, pixel.id);
+    expect(await runRabbitMigrations(harness.db as never, RABBIT_MIGRATIONS.slice(0, 7))).toEqual({ applied: [7], mode: "current" });
     const rows = await sql<{ rabbit_id: string; character_block_hashes: string[] | null; instructions_pending_revision: string | null }>`
       SELECT rabbit_id, character_block_hashes, instructions_pending_revision FROM rabbit_profiles WHERE owner_id = ${OWNER}`.execute(harness.db);
     expect(rows.rows.map((row) => row.rabbit_id)).toContain(pixel.id);
@@ -47,6 +52,21 @@ describe("rabbit schema ledger", () => {
     const tooMany = Array.from({ length: 9 }, (_, index) => `hash_${index}`);
     await expect(sql`UPDATE rabbit_profiles SET character_block_hashes = ${tooMany}::text[] WHERE owner_id = ${OWNER}`.execute(harness.db)).rejects.toThrow();
     await expect(sql`UPDATE rabbit_profiles SET instructions_pending_revision = 0 WHERE owner_id = ${OWNER}`.execute(harness.db)).rejects.toThrow();
+  });
+
+  it("upgrades version 7 profiles with empty bounded work fields and a shared home", async () => {
+    harness = await createRabbitHarness({ migrate: (db) => runRabbitMigrations(db, RABBIT_MIGRATIONS.slice(0, 7)) });
+    const pixel = await harness.createAgent(OWNER, "Pixel", 1);
+    await seedOldProfile(harness, pixel.id);
+    expect(await runRabbitMigrations(harness.db as never)).toEqual({ applied: [8], mode: "current" });
+    const rows = await sql`SELECT role, work_identity, home_dedicated, revision
+      FROM rabbit_profiles WHERE owner_id = ${OWNER} AND rabbit_id = ${pixel.id}`.execute(harness.db);
+    expect(rows.rows).toEqual([{ role: null, work_identity: null, home_dedicated: false, revision: 1 }]);
+    await expect(sql`UPDATE rabbit_profiles SET role = ''`.execute(harness.db)).rejects.toThrow();
+    await expect(sql`UPDATE rabbit_profiles SET role = repeat('x', 61)`.execute(harness.db)).rejects.toThrow();
+    await expect(sql`UPDATE rabbit_profiles SET work_identity = '[]'::jsonb`.execute(harness.db)).rejects.toThrow();
+    await expect(sql`UPDATE rabbit_profiles SET work_identity = jsonb_build_object('slack', repeat('x', 1024))`.execute(harness.db)).rejects.toThrow();
+    await expect(sql`UPDATE rabbit_profiles SET home_dedicated = NULL`.execute(harness.db)).rejects.toThrow();
   });
 
   it("lets the bot runner boot after rabbit tables exist (host-bundle rollback)", async () => {
