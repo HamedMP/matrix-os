@@ -32,6 +32,10 @@ function failure(code: GrowthErrorCode) {
   return { error: GROWTH_ERROR_MESSAGES[code], code };
 }
 
+export interface ProductAnalytics {
+  capture(event: string, properties: Record<string, string | number | boolean>): void;
+}
+
 export function registerRunShareRoutes(input: {
   app: Hono<any>;
   owner: OwnerCheck;
@@ -40,6 +44,8 @@ export function registerRunShareRoutes(input: {
   terminals: Partial<Pick<TerminalAgentServices, 'verbs'>> | null | undefined;
   homePath: string;
   log: (message: string) => void;
+  /** Composer `gateway.productAnalytics` port: enums, counts and booleans only. */
+  analytics?: () => ProductAnalytics | null;
   now?: () => number;
 }): void {
   const now = input.now ?? Date.now;
@@ -98,6 +104,9 @@ export function registerRunShareRoutes(input: {
       previews.delete(runRef.data);
       void input.milestones.enqueue({ milestone: 'run_shared', runRef: runRef.data, occurredAt: new Date(now()).toISOString() })
         .catch((error: unknown) => input.log(`[growth] run_shared milestone failed: ${error instanceof Error ? error.name : 'unknown'}`));
+      input.analytics?.()?.capture('matrix_run_share_published', {
+        harness: preview.snapshot.harness, steps: steps.length, steps_removed: removed.size, show_name: request.data.showName,
+      });
       return c.json(published, 201);
     } catch (error: unknown) {
       if (error instanceof GrowthPlatformError && error.status === 409) return c.json(failure('forbidden'), 409);

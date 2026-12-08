@@ -7,7 +7,7 @@ import { FirstAgentCard } from "./FirstAgentCard.js";
 import { CreditNotices } from "./CreditNotices.js";
 import { RunShareDialog } from "./RunShareDialog.js";
 import { createGatewayGrowthClient, createGrowthClient } from "./growth-client.js";
-import { attachReferralFromFirstTouch } from "./ReferralRow.js";
+import { attachReferralFromFirstTouch } from "./referral-attach.js";
 
 /**
  * WS-16 Studio registrations (D8, D12): growth surfaces mount from WS-16's own

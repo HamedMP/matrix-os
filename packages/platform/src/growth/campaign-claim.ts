@@ -72,6 +72,10 @@ export async function claimCampaignInTransaction(
   const existing = await trx.executor.selectFrom('ai_funded_promotion_claims').select('ledger_entry_id')
     .where('campaign_id', '=', input.campaignId).where('clerk_user_id', '=', ownerId)
     .where('reason_key', '=', reasonKey).executeTakeFirst();
+  // Program lock order for funded rows: the global policy row before the
+  // campaign row, as free admission takes it, so a funding read and an
+  // admission for two owners can never wait on each other.
+  await sql`SELECT 1 FROM ai_funded_global_policy WHERE policy_id = 'default' FOR UPDATE`.execute(trx.executor);
   if (existing) {
     // Replaying the original grant (same entry, amount and expiry) moves any
     // unallocated remainder to this runtime when the owner replaced their

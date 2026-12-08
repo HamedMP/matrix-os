@@ -48,7 +48,7 @@ const styles = {
   title: { margin: 0, fontSize: "1rem", fontWeight: 600 },
   lead: { margin: "4px 0 0", fontSize: "0.8125rem", lineHeight: 1.4, opacity: 0.75 },
   close: { marginLeft: "auto", background: "none", border: "none", cursor: "pointer", color: "var(--matrix-fg)", opacity: 0.6, fontSize: 16 },
-  chip: { alignSelf: "flex-start", padding: "3px 10px", borderRadius: 999, fontSize: "0.75rem", background: "var(--matrix-success-bg, #e7f7ef)", color: "var(--matrix-success-fg, #11643b)" },
+  chip: { alignSelf: "flex-start", padding: "3px 10px", borderRadius: 999, fontSize: "0.75rem", background: "var(--matrix-muted)", color: "var(--matrix-success)" },
   list: { margin: 0, padding: 0, listStyle: "none", border: "1px solid var(--matrix-border)", borderRadius: "var(--matrix-radius-md)", overflow: "hidden" },
   row: { display: "flex", alignItems: "center", gap: 10, padding: "10px 12px", borderTop: "1px solid var(--matrix-border)" },
   rowText: { display: "flex", flexDirection: "column", gap: 2, flex: 1, minWidth: 0 },
@@ -56,7 +56,7 @@ const styles = {
   rowSub: { fontSize: "0.75rem", opacity: 0.65 },
   hint: { margin: 0, fontSize: "0.75rem", opacity: 0.6 },
   promptLink: { background: "none", border: "none", padding: 0, font: "inherit", color: "inherit", textDecoration: "underline", cursor: "pointer" },
-  error: { margin: 0, fontSize: "0.75rem", color: "var(--matrix-destructive, #b42318)" },
+  error: { margin: 0, fontSize: "0.75rem", color: "var(--matrix-destructive)" },
 } satisfies Record<string, CSSProperties>;
 
 function sleepCopy(minutes: number | undefined): string {

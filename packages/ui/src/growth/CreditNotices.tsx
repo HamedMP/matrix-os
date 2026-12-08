@@ -33,7 +33,7 @@ const styles = {
   banner: {
     position: "absolute", top: 12, left: "50%", transform: "translateX(-50%)", zIndex: 4, width: "min(740px, calc(100% - 32px))",
     boxSizing: "border-box", display: "flex", alignItems: "center", gap: 10, padding: "8px 14px", borderRadius: "var(--matrix-radius-md)",
-    background: "var(--matrix-warning-bg, #fdf0e3)", color: "var(--matrix-warning-fg, #8a3b06)", fontSize: "0.8125rem",
+    background: "var(--matrix-muted)", color: "var(--matrix-warning)", fontSize: "0.8125rem",
     fontFamily: "var(--matrix-font-sans)",
   },
   bannerAction: { marginLeft: "auto", display: "flex", gap: 8 },

@@ -13,6 +13,8 @@ export interface MilestoneRecordResult {
   firstTime: boolean;
   activated: boolean;
   count: number;
+  /** True when this answer is a saved receipt for a retried report (nothing new happened). */
+  replayed?: boolean;
 }
 
 async function upsert(
@@ -49,7 +51,7 @@ export async function recordMilestone(
         const saved = await trx.executor.selectFrom('growth_milestone_receipts').select(['first_time', 'activated', 'count'])
           .where('clerk_user_id', '=', input.clerkUserId).where('milestone', '=', input.milestone)
           .where('run_ref', '=', input.runRef).executeTakeFirstOrThrow();
-        return { firstTime: saved.first_time, activated: saved.activated, count: Number(saved.count) };
+        return { firstTime: saved.first_time, activated: saved.activated, count: Number(saved.count), replayed: true };
       }
     }
     const recorded = await upsert(trx, { ...input, at });

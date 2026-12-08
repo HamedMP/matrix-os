@@ -3,7 +3,8 @@ import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
-import { ReferralRow, attachReferralFromFirstTouch } from "../../../packages/ui/src/growth/ReferralRow.js";
+import { ReferralRow } from "../../../packages/ui/src/growth/ReferralRow.js";
+import { attachReferralFromFirstTouch } from "../../../packages/ui/src/growth/referral-attach.js";
 
 /**
  * 81.13 ReferralRow (spec 2793 R-REF-3) and the first-touch attach (R-REF-1).
