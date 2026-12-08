@@ -106,3 +106,28 @@ describe("Calendar keyboard shortcut sheet (X-4)", () => {
     expect(within(sheet).getByText("New event")).toBeTruthy();
   });
 });
+
+describe("Expired agent proposals (CAL-2)", () => {
+  const past = { id: "old", start: "2026-11-23T13:00:00Z", end: "2026-11-23T13:30:00Z", title: "Missed sync" };
+
+  // Fault: a proposal whose start has passed can still be added from the grid.
+  it("shows Expired on the grid and opens no composer with the flag on", async () => {
+    const { store } = await setup({ officeBridge: on });
+    act(() => { store.receiveProposals([past]); });
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Open week view" }));
+    const block = screen.getByRole("button", { name: /^Expired proposal .*Missed sync/ });
+    expect(block.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(block);
+    expect(screen.queryByRole("form", { name: /New event/ })).toBeNull();
+  });
+
+  // Fault: the flag off changes the shipped grid.
+  it("keeps the shipped behaviour with the flag off", async () => {
+    const { store } = await setup({ officeBridge: { features: { office_v2: false } } });
+    act(() => { store.receiveProposals([past]); });
+    await settle();
+    expect(screen.queryByRole("button", { name: /^Expired proposal/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /^Suggested time .*Missed sync/ })).toBeTruthy();
+  });
+});

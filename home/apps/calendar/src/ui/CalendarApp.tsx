@@ -143,6 +143,8 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
   function onProposal(proposalId: string) {
     const proposal = state.proposals.find((item) => item.id === proposalId);
     if (!proposal) return;
+    // An agent proposal whose start has passed cannot be added (spec 2788 CAL-2).
+    if (officeHomeOn && proposal.source === "agent" && instantToMs(proposal.start) <= currentTime) return;
     if (state.draft) {
       const zone = state.draft.draft.allDay ? state.timeZone : state.draft.draft.timeZone;
       store.setDraftTimes(wallInputValue(proposal.start, zone), wallInputValue(proposal.end, zone), zone);
@@ -258,6 +260,7 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
             }}
             onChangeTime={changes.changeTime}
             onProposal={onProposal}
+            expireProposals={officeHomeOn}
             onPickDay={pickDay}
             onNewEvent={openNew}
             marker={state.draft ? null : marker}
