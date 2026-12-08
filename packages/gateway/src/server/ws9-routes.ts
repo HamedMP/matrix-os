@@ -8,6 +8,7 @@ import { registerFileJobRoutes } from "../file-jobs/routes.js";
 import { recoverBatchRenames } from "../file-jobs/batch-rename.js";
 import { projectWriteAdmission, registerFileVersionRoutes, type ProjectWriteAdmit } from "../files/versions-routes.js";
 import { registerBrowserRouteRoutes } from "../browser-route/routes.js";
+import { reservedSelfPorts } from "../browser-route/egress-policy.js";
 import { createFileTagsRecentsRepository } from "../files/tags-recents-repository.js";
 import { registerFileTagsRecentsRoutes } from "../files/tags-recents-routes.js";
 import { notifyFilesMoved, setFilesMovedListener } from "../files/files-moved.js";
@@ -138,9 +139,8 @@ export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promi
     requirePrincipal: ctx.requirePrincipal,
     enabled: () => routedBrowserEnabled(ctx.env),
     onRouteState: (state) => track("ws9_route_state", { state }),
-    // The gateway, the shell and code-server where they are configured away from their defaults.
-    selfPorts: [ctx.env.PORT ?? 4000, ctx.env.MATRIX_SHELL_PORT ?? 3000, ctx.env.MATRIX_CODE_SERVER_PORT ?? 8787, ctx.env.MATRIX_CODE_SERVER_UPSTREAM_PORT ?? 8788]
-      .map(Number).filter((port) => Number.isInteger(port) && port > 0),
+    // The gateway, the shell and code-server on the ports their launchers are configured with.
+    selfPorts: reservedSelfPorts(ctx.env),
   });
   const routes = registerWs9Routes(ctx.app, {
     env: ctx.env,

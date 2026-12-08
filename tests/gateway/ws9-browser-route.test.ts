@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { ROUTE_FRAME, ROUTE_FRAME_MAX_BYTES, decodeRouteFrame, encodeRouteFrame, routeFrameJson, type RouteFrame } from "@matrix-os/contracts";
-import { createEgressPolicy } from "../../packages/gateway/src/browser-route/egress-policy.js";
+import { createEgressPolicy, reservedSelfPorts } from "../../packages/gateway/src/browser-route/egress-policy.js";
 import { createRouteSession } from "../../packages/gateway/src/browser-route/route-session.js";
 import { createRouteTickets } from "../../packages/gateway/src/browser-route/tickets.js";
 
@@ -27,6 +30,42 @@ describe("WS-9 C2 egress policy", () => {
     for (const port of [6901, 8730, 9222, 8787, 8788, 8790, 20241]) {
       expect(await decide("127.0.0.1", port)).toEqual({ ok: false, reason: "denied" });
     }
+  });
+
+  // Detects: a routed tab reaching a Matrix-managed agent listener, or the shell on the port its launcher really uses.
+  it("denies the OpenClaw gateway and the Hermes dashboard on loopback", async () => {
+    for (const port of [18789, 9119]) expect(await decide("127.0.0.1", port)).toEqual({ ok: false, reason: "denied" });
+  });
+
+  // Detects: a routed tab reaching the gateway and code-server through the nginx in front of them.
+  it("denies every port the generated nginx configs listen on, on loopback and on this computer's own address", async () => {
+    const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
+    const sources = ["scripts/install-server.sh", "distro/customer-vps/cloud-init.yaml", "distro/customer-vps/host-bin/matrix-connect.mjs"]
+      .map((file) => readFileSync(join(root, file), "utf8")).join("\n");
+    const tunnel = /TUNNEL_LISTEN = '127\.0\.0\.1:(\d+)'/.exec(sources)?.[1];
+    // `listen 80 default_server;`, `listen 127.0.0.1:80 …;`, `listen 443 ssl http2;` (unix sockets have no port).
+    const ports = new Set([...sources.matchAll(/\blisten\s+(?:[\d.]+:)?(\d{2,5})\b/g)].map((match) => Number(match[1])));
+    if (tunnel) ports.add(Number(tunnel));
+    expect([...ports].sort((left, right) => left - right)).toEqual([80, 443, 8790]);
+    const own = createEgressPolicy({ selfPorts: [4000], ownAddresses: () => ["203.0.113.9"] });
+    for (const port of ports) {
+      expect(await own("127.0.0.1", port)).toEqual({ ok: false, reason: "denied" });
+      expect(await own("::1", port)).toEqual({ ok: false, reason: "denied" });
+      expect(await own("203.0.113.9", port)).toEqual({ ok: false, reason: "denied" });
+    }
+    // The web itself stays reachable.
+    expect(await decide("example.com", 80)).toEqual({ ok: true, address: "93.184.216.34", family: 4 });
+    expect(await decide("example.com", 443)).toEqual({ ok: true, address: "93.184.216.34", family: 4 });
+  });
+
+  it("reserves the ports the host launchers configure: PORT, SHELL_PORT and the code-server pair", async () => {
+    // distro/customer-vps/host-bin/matrix-shell reads SHELL_PORT; MATRIX_SHELL_PORT is the older name.
+    expect(reservedSelfPorts({ PORT: "4100", SHELL_PORT: "3100", MATRIX_SHELL_PORT: "3200", MATRIX_CODE_SERVER_PORT: "8900", MATRIX_CODE_SERVER_UPSTREAM_PORT: "8901" })).toEqual([4100, 3100, 8900, 8901]);
+    expect(reservedSelfPorts({ MATRIX_SHELL_PORT: "3200" })).toEqual([4000, 3200, 8787, 8788]);
+    expect(reservedSelfPorts({ SHELL_PORT: "not a port", PORT: "0" })).toEqual([4000, 3000, 8787, 8788]);
+    const configured = createEgressPolicy({ selfPorts: reservedSelfPorts({ SHELL_PORT: "3100" }) });
+    expect(await configured("127.0.0.1", 3100)).toEqual({ ok: false, reason: "denied" });
+    expect(await configured("127.0.0.1", 3000)).toEqual({ ok: true, address: "127.0.0.1", family: 4 });
   });
 
   it("denies this computer's own system ports through its LAN address too", async () => {
