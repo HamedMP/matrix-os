@@ -11,6 +11,68 @@ export const StoreArtifactSchema = z.strictObject({
 });
 export type StoreArtifact = z.infer<typeof StoreArtifactSchema>;
 
+/** Per-file limits of an artifact. The platform's checks and the computer's verifier share them. */
+export const STORE_ARTIFACT_LIMITS = { maxFiles: STORE_ARTIFACT_MAX_FILES, maxFileBytes: 5 * 1024 * 1024, maxDepth: 16 } as const;
+
+export type StoreArtifactProblem =
+  | { check: "manifest"; detail: "unsafe_path" | "duplicate_path" | "nested_manifest" | "invalid_manifest" | "invalid_build" | "missing_built_entry" | "missing_index_html" }
+  | { check: "runtime"; detail: "needs_server" }
+  | { check: "size"; detail: "too_many_files" | "file_too_large" };
+
+export type StoreArtifactValidation =
+  | { ok: true; manifest: Record<string, unknown>; runtime: "static" | "vite"; entry: string }
+  | ({ ok: false } & StoreArtifactProblem);
+
+const BUILD_OUTPUT_SEGMENT = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$/;
+
+/**
+ * The one definition of an installable artifact, used by the platform's automated checks and by
+ * the computer's verifier, so a version never goes live that a computer then refuses. Pure.
+ * - Paths: relative, "/" separated, no empty, "." or ".." segment, no dotfile or dot-folder, at
+ *   most 16 segments, no duplicate, and no matrix.json below the root (one app per listing).
+ * - Manifest (matrix.json, optional): a JSON object. `runtime` is static (the default) or vite.
+ *   A vite app has `build.command` and `build.output` (a folder inside the app) and ships
+ *   `<output>/index.html`; a static app ships `index.html`.
+ */
+export function validateStoreArtifact(files: readonly { path: string; bytes: Uint8Array }[]): StoreArtifactValidation {
+  if (files.length > STORE_ARTIFACT_LIMITS.maxFiles) return { ok: false, check: "size", detail: "too_many_files" };
+  const paths = new Set<string>();
+  for (const file of files) {
+    const parts = file.path.split("/");
+    if (file.path.includes("\\") || file.path.includes("\0") || parts.length > STORE_ARTIFACT_LIMITS.maxDepth || parts.some(p => p === "" || p.startsWith("."))) {
+      return { ok: false, check: "manifest", detail: "unsafe_path" };
+    }
+    if (paths.has(file.path)) return { ok: false, check: "manifest", detail: "duplicate_path" };
+    if (parts.length > 1 && parts[parts.length - 1]!.toLowerCase() === "matrix.json") return { ok: false, check: "manifest", detail: "nested_manifest" };
+    if (file.bytes.length > STORE_ARTIFACT_LIMITS.maxFileBytes) return { ok: false, check: "size", detail: "file_too_large" };
+    paths.add(file.path);
+  }
+  let manifest: Record<string, unknown> = {};
+  const manifestFile = files.find(f => f.path === "matrix.json");
+  if (manifestFile) {
+    let parsed: unknown;
+    try { parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(manifestFile.bytes)); }
+    catch (error) {
+      // SyntaxError: not JSON. TypeError: not UTF-8. Anything else is a bug and is not hidden.
+      if (!(error instanceof SyntaxError) && !(error instanceof TypeError)) throw error;
+      return { ok: false, check: "manifest", detail: "invalid_manifest" };
+    }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return { ok: false, check: "manifest", detail: "invalid_manifest" };
+    manifest = parsed as Record<string, unknown>;
+  }
+  const runtime = manifest.runtime ?? "static";
+  if (runtime !== "static" && runtime !== "vite") return { ok: false, check: "runtime", detail: "needs_server" };
+  if (runtime === "static") {
+    return paths.has("index.html") ? { ok: true, manifest, runtime, entry: "index.html" } : { ok: false, check: "manifest", detail: "missing_index_html" };
+  }
+  const build = (typeof manifest.build === "object" && manifest.build !== null ? manifest.build : {}) as { command?: unknown; output?: unknown };
+  const segments = typeof build.output === "string" ? build.output.replace(/^\.\//, "").replace(/\/+$/, "").split("/") : [];
+  // The app runtime's manifest schema requires both `build.command` and `build.output` for vite.
+  if (typeof build.command !== "string" || segments.length === 0 || segments.length >= STORE_ARTIFACT_LIMITS.maxDepth || !segments.every(s => BUILD_OUTPUT_SEGMENT.test(s))) return { ok: false, check: "manifest", detail: "invalid_build" };
+  const entry = `${segments.join("/")}/index.html`;
+  return paths.has(entry) ? { ok: true, manifest, runtime, entry } : { ok: false, check: "manifest", detail: "missing_built_entry" };
+}
+
 /** R-RV-1: what a computer submits. The scrub summary carries counts and finding hashes, never values. */
 export const StoreSubmissionSchema = z.strictObject({
   appSlug: StoreSlugSchema,

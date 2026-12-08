@@ -8,6 +8,7 @@ import {
   storeErrorCopy,
   storeErrorStatus,
   storeMadeForYou,
+  validateStoreArtifact,
   StoreHomeSchema,
   STORE_CATEGORIES,
   STORE_ERROR_CODES,
@@ -22,6 +23,47 @@ function rng(seed: number) {
   let s = seed >>> 0;
   return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 2 ** 32);
 }
+
+/**
+ * Codex P1: the platform's checks and the computer's verifier must agree on what an installable
+ * artifact is, or a version goes live that no computer can install.
+ */
+describe("store contracts: one artifact validation for the platform and the computer", () => {
+  const file = (path: string, text = "x") => ({ path, bytes: new TextEncoder().encode(text) });
+  const vite = (build?: unknown) => file("matrix.json", JSON.stringify({ runtime: "vite", ...(build === undefined ? {} : { build }) }));
+
+  it("accepts a static app with a root index.html and a vite app with its built entry", () => {
+    expect(validateStoreArtifact([file("index.html")])).toMatchObject({ ok: true, runtime: "static", entry: "index.html" });
+    expect(validateStoreArtifact([file("index.html"), file("dist/index.html"), vite({ command: "vite build", output: "dist" })])).toMatchObject({ ok: true, runtime: "vite", entry: "dist/index.html" });
+  });
+
+  it("refuses a vite app without a build section, or without the entry its build names", () => {
+    expect(validateStoreArtifact([file("index.html"), vite()])).toEqual({ ok: false, check: "manifest", detail: "invalid_build" });
+    expect(validateStoreArtifact([file("index.html"), file("dist/index.html"), vite({ output: "dist" })])).toEqual({ ok: false, check: "manifest", detail: "invalid_build" });
+    expect(validateStoreArtifact([file("index.html"), vite({ command: "vite build", output: "../out" })])).toEqual({ ok: false, check: "manifest", detail: "invalid_build" });
+    expect(validateStoreArtifact([file("index.html"), vite({ command: "vite build", output: "dist" })])).toEqual({ ok: false, check: "manifest", detail: "missing_built_entry" });
+  });
+
+  it("refuses a static app without index.html, a server runtime and a manifest that is not an object", () => {
+    expect(validateStoreArtifact([file("dist/index.html")])).toEqual({ ok: false, check: "manifest", detail: "missing_index_html" });
+    expect(validateStoreArtifact([file("index.html"), file("matrix.json", JSON.stringify({ runtime: "node" }))])).toEqual({ ok: false, check: "runtime", detail: "needs_server" });
+    expect(validateStoreArtifact([file("index.html"), file("matrix.json", "{ not json")])).toEqual({ ok: false, check: "manifest", detail: "invalid_manifest" });
+    expect(validateStoreArtifact([file("index.html"), file("matrix.json", "[]")])).toEqual({ ok: false, check: "manifest", detail: "invalid_manifest" });
+  });
+
+  it("refuses unsafe paths, dotfiles, deep paths, duplicates and a nested manifest", () => {
+    const deep = Array.from({ length: 17 }, (_, i) => `d${i}`).join("/");
+    for (const path of ["/abs.txt", "a\\b.txt", "a//b.txt", "a/./b.txt", "a/../b.txt", ".env", "src/.cache/x", deep]) {
+      expect(validateStoreArtifact([file("index.html"), file(path)]), path).toEqual({ ok: false, check: "manifest", detail: "unsafe_path" });
+    }
+    expect(validateStoreArtifact([file("index.html"), file("a.txt"), file("a.txt")])).toEqual({ ok: false, check: "manifest", detail: "duplicate_path" });
+    expect(validateStoreArtifact([file("index.html"), file("extra/Matrix.json", "{}")])).toEqual({ ok: false, check: "manifest", detail: "nested_manifest" });
+  });
+
+  it("refuses a file over the per-file limit", () => {
+    expect(validateStoreArtifact([file("index.html"), { path: "big.bin", bytes: new Uint8Array(5 * 1024 * 1024 + 1) }])).toEqual({ ok: false, check: "size", detail: "file_too_large" });
+  });
+});
 
 describe("store contracts: first-party listings", () => {
   it("maps every bundled gallery starter to a valid Made by Matrix listing in a known category", () => {

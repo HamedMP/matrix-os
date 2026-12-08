@@ -152,6 +152,36 @@ describe('server rescan and binary files (Codex P0)', () => {
   });
 });
 
+/** Codex P1: a version the computer's verifier would refuse never passes the platform's checks. */
+describe('platform checks accept only what a computer installs (Codex P1)', () => {
+  const file = (path: string, value: string) => ({ path, bytes: Buffer.from(value) });
+  const check = (files: { path: string; bytes: Buffer }[], id: string) => runStoreChecks(files, [], 100).find(r => r.checkId === id);
+  const vite = (build?: unknown) => file('matrix.json', JSON.stringify({ runtime: 'vite', ...(build === undefined ? {} : { build }) }));
+
+  it('a vite app with only a root index.html and no build section fails the manifest check', () => {
+    expect(check([file('index.html', '<html>src</html>'), vite()], 'manifest')).toEqual({ checkId: 'manifest', status: 'failed', detail: 'invalid_build' });
+    expect(check([file('index.html', '<html>src</html>'), vite({ command: 'vite build', output: 'dist' })], 'manifest')).toEqual({ checkId: 'manifest', status: 'failed', detail: 'missing_built_entry' });
+    expect(check([file('index.html', '<html>src</html>'), file('dist/index.html', '<html>built</html>'), vite({ command: 'vite build', output: 'dist' })], 'manifest')).toEqual({ checkId: 'manifest', status: 'passed', detail: 'has_entry' });
+  });
+
+  it('a static app whose only index.html is under dist fails the manifest check', () => {
+    expect(check([file('dist/index.html', '<html>built</html>')], 'manifest')).toEqual({ checkId: 'manifest', status: 'failed', detail: 'missing_index_html' });
+  });
+
+  it('dotfiles, a nested manifest and a manifest that is not JSON fail with a clear detail', () => {
+    expect(check([file('index.html', 'x'), file('.env', 'A=1')], 'manifest')).toMatchObject({ status: 'failed', detail: 'unsafe_path' });
+    expect(check([file('index.html', 'x'), file('extra/matrix.json', '{}')], 'manifest')).toMatchObject({ status: 'failed', detail: 'nested_manifest' });
+    expect(check([file('index.html', 'x'), file('matrix.json', '{ not json')], 'manifest')).toMatchObject({ status: 'failed', detail: 'invalid_manifest' });
+    expect(check([file('index.html', 'x'), file('matrix.json', JSON.stringify({ runtime: 'node' }))], 'runtime')).toEqual({ checkId: 'runtime', status: 'failed', detail: 'needs_server' });
+  });
+
+  it('a vite submission without its built entry is rejected, never live', async () => {
+    const { versionId } = await submitStoreVersion(db, artifacts, { ownerId: 'user_vite', handle: 'v', submission: submission('unbuilt', { 'index.html': '<html>src</html>', 'matrix.json': JSON.stringify({ runtime: 'vite' }) }, { visibility: 'link' }) });
+    await drain(versionId);
+    expect(await state(versionId)).toBe('rejected');
+  });
+});
+
 /**
  * Codex P0: an artifact is the app itself. Who may download it follows the listing's visibility:
  * public for anyone, link for the publisher only (no share-token flow yet), org for current members.

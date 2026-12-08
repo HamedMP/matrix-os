@@ -138,6 +138,9 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     ["a '..' entry", signed({ ...GOOD, "../escape.txt": "x" })],
     ["a dot-directory entry", signed({ ...GOOD, ".matrix/cache/token.json": "{}" })],
     ["a server runtime", signed({ ...GOOD, "matrix.json": JSON.stringify({ runtime: "node" }) })],
+    // Codex P1: the same shape rules as the platform's checks (validateStoreArtifact).
+    ["a static app without index.html", signed({ "app.js": "console.log(1)" })],
+    ["a vite app without its built entry", signed({ "index.html": GOOD["index.html"], "matrix.json": GOOD["matrix.json"] })],
   ];
   for (const [name, artifact] of failures) {
     it(`refuses ${name}; nothing visible is left and no grant is written`, async () => {

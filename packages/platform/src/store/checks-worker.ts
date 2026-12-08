@@ -4,6 +4,7 @@ import {
   analyzeAppCapabilities,
   detectRemoteCode,
   scanDeterministicSecrets,
+  validateStoreArtifact,
   type StoreCheckId,
 } from '@matrix-os/contracts/store';
 import type { PlatformDB } from '../db.js';
@@ -22,15 +23,16 @@ type CheckRow = { checkId: StoreCheckId; status: 'passed' | 'failed' | 'skipped'
 export function runStoreChecks(files: { path: string; bytes: Buffer }[], declared: { id: string; actions: string[] }[], totalBytes: number): CheckRow[] {
   const texts = files.filter(f => looksLikeText(f.bytes)).map(f => ({ path: f.path, text: f.bytes.toString('utf8') }));
   const rows: CheckRow[] = [];
-  rows.push(files.some(f => f.path === 'index.html' || f.path === 'dist/index.html')
-    ? { checkId: 'manifest', status: 'passed', detail: 'has_entry' } : { checkId: 'manifest', status: 'failed', detail: 'missing_index_html' });
-  const manifest = files.find(f => f.path === 'matrix.json');
-  let runtimeOk = true;
-  if (manifest) {
-    try { const parsed = JSON.parse(manifest.bytes.toString('utf8')) as { runtime?: unknown }; runtimeOk = parsed.runtime === undefined || parsed.runtime === 'static' || parsed.runtime === 'vite'; }
-    catch (error) { runtimeOk = !(error instanceof SyntaxError); }
-  }
-  rows.push(runtimeOk ? { checkId: 'runtime', status: 'passed', detail: 'static_or_vite' } : { checkId: 'runtime', status: 'failed', detail: 'needs_server' });
+  // The computer's verifier runs the same validation (validateStoreArtifact), so a version that
+  // passes here is one a computer installs. A check the validation did not reach is `skipped`
+  // (never a pass); the version is rejected by the check that failed.
+  const shape = validateStoreArtifact(files);
+  const notReached: Pick<CheckRow, 'status' | 'detail'> = { status: 'skipped', detail: 'not_reached' };
+  const runtimeKnown = shape.ok || (shape.check === 'manifest' && (shape.detail === 'invalid_build' || shape.detail === 'missing_built_entry' || shape.detail === 'missing_index_html'));
+  rows.push(shape.ok ? { checkId: 'manifest', status: 'passed', detail: 'has_entry' }
+    : shape.check === 'manifest' ? { checkId: 'manifest', status: 'failed', detail: shape.detail } : { checkId: 'manifest', ...notReached });
+  rows.push(runtimeKnown ? { checkId: 'runtime', status: 'passed', detail: 'static_or_vite' }
+    : !shape.ok && shape.check === 'runtime' ? { checkId: 'runtime', status: 'failed', detail: shape.detail } : { checkId: 'runtime', ...notReached });
   // A secret the creator restored, or one the on-device check missed, fails here (R-RV-1).
   // Only text is rescanned. A binary file is not scanned here and this pass is no proof that it is
   // safe: it is in the artifact because its owner kept it knowingly in the on-device privacy check,
@@ -46,7 +48,8 @@ export function runStoreChecks(files: { path: string; bytes: Buffer }[], declare
   rows.push(!analysis.ok ? { checkId: 'capabilities', status: 'failed', detail: 'nothing_analyzed' }
     : undeclared.length > 0 ? { checkId: 'capabilities', status: 'failed', detail: 'undeclared_integration' } : { checkId: 'capabilities', status: 'passed', detail: 'declared_matches_code' });
   rows.push(texts.some(t => detectRemoteCode(t.text)) ? { checkId: 'remote_code', status: 'failed', detail: 'remote_code' } : { checkId: 'remote_code', status: 'passed', detail: 'none' });
-  rows.push(totalBytes <= STORE_ARTIFACT_MAX_BYTES ? { checkId: 'size', status: 'passed', detail: 'within_limit' } : { checkId: 'size', status: 'failed', detail: 'too_large' });
+  rows.push(totalBytes > STORE_ARTIFACT_MAX_BYTES ? { checkId: 'size', status: 'failed', detail: 'too_large' }
+    : !shape.ok && shape.check === 'size' ? { checkId: 'size', status: 'failed', detail: shape.detail } : { checkId: 'size', status: 'passed', detail: 'within_limit' });
   return rows;
 }
 
