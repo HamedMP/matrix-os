@@ -5,6 +5,9 @@
  * shared host (`host.openTab(ref)`, `host.openSettings(pageId)`; program D13).
  */
 import { registerStudioBuiltins, studioHost } from "@matrix-os/ui/studio";
+import { registerSettingsPage } from "@matrix-os/ui/settings";
+import { registerTerminalSettings } from "@matrix-os/ui/terminal-appearance"; // WS-1 Settings → Terminal (request ws1-settings-terminal-page)
+import { getGatewayUrl } from "@/lib/gateway";
 import { registerAgentsStudio } from "@/components/agents/studio-registrations";
 import { registerRabbitsWebStudio } from "@/components/rabbits/rabbits-registrations"; // WS-6
 import { registerBrainStudio } from "@/components/brain/brain-registrations";
@@ -28,3 +31,7 @@ registerStoreStudio(host);
 registerTeamStudio(host); // WS-11 Team
 // ── Workstream registrations (one line each, alphabetical by workstream) ──
 import "@matrix-os/ui/growth/studio"; // ws16 growth
+registerTerminalSettings(registerSettingsPage, { // WS-1
+  request: (path, init) => fetch(getGatewayUrl() + path, { ...init, signal: init?.signal ?? AbortSignal.timeout(10_000) }),
+  mode: () => (typeof document !== "undefined" && document.documentElement.classList.contains("dark") ? "dark" : "light"),
+});

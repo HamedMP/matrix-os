@@ -5,6 +5,11 @@
  * (`host.openTab(ref)`, `host.openSettings(pageId)`; program D13).
  */
 import { registerStudioBuiltins, studioHost } from "@matrix-os/ui/studio";
+import { registerSettingsPage } from "@matrix-os/ui/settings";
+import { registerTerminalSettings } from "@matrix-os/ui/terminal-appearance"; // WS-1 Settings → Terminal (request ws1-settings-terminal-page)
+import { desktopAppearanceRequest } from "./terminal/desktop-account-appearance";
+import { resolvedAppearanceMode } from "../stores/appearance";
+import { useConnection } from "../stores/connection";
 import { registerAgentsStudio } from "./agents/studio-registrations";
 import { registerVoiceStudio } from "./matrix-agent/studio-registrations";
 import { bindDesktopStudioHost } from "./studio/desktop-studio-host";
@@ -32,3 +37,10 @@ registerStoreStudio(host);
 registerTeamStudio(host); // WS-11 Team
 // ── Workstream registrations (one line each, alphabetical by workstream) ──
 import "@matrix-os/ui/growth/studio"; // ws16 growth
+registerTerminalSettings(registerSettingsPage, { // WS-1
+  request: (path, init) => {
+    const api = useConnection.getState().api;
+    return api ? desktopAppearanceRequest(api)(path, init) : Promise.resolve(new Response(JSON.stringify({ error: "unavailable" }), { status: 503 }));
+  },
+  mode: resolvedAppearanceMode,
+});
