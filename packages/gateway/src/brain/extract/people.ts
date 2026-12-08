@@ -1,5 +1,5 @@
 import { BRAIN_ENTITY_EVIDENCE_MAX } from "@matrix-os/contracts/brain";
-import type { ExtractedEntity, SourceDoc } from "./types.js";
+import { newest, pushNewest, type ExtractedEntity, type SourceDoc } from "./types.js";
 
 export interface PersonData {
   name: string;
@@ -41,13 +41,13 @@ export function extractPeople(docs: readonly SourceDoc[], options: { ownAddresse
         byAddress.set(address, entry);
       }
       if (recipient.name && entry.names.length < 5) entry.names.push(recipient.name);
-      if (!entry.docs.includes(doc) && entry.docs.length < 1_000) entry.docs.push(doc);
+      if (!entry.docs.includes(doc)) pushNewest(entry.docs, doc, 1_000);
     }
   }
   const people: ExtractedPerson[] = [];
   for (const [address, entry] of [...byAddress].sort(([a], [b]) => a.localeCompare(b))) {
     if (own.has(address) || AUTOMATED.test(address) || entry.docs.length < PERSON_MIN_SENT) continue;
-    const sorted = [...entry.docs].sort((a, b) => a.date.localeCompare(b.date));
+    const sorted = newest(entry.docs, 1_000);
     people.push({
       kind: "person",
       key: `person:${address}`,

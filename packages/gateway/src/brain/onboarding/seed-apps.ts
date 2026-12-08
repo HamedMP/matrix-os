@@ -15,11 +15,11 @@ export async function seedPeopleApp(db: Kysely<any>, noted: readonly BrainNotedC
   const present = new Set(columns.rows.map((row) => row.column_name));
   if (!present.has("name")) return 0;
   return db.transaction().execute(async (trx) => {
-    await sql`SELECT pg_advisory_xact_lock(hashtext('brain-app:brain-people'))`.execute(trx);
     const existing = await sql<{ name: string }>`SELECT lower(name) AS name FROM "brain-people".people`.execute(trx);
     const known = new Set(existing.rows.map((row) => row.name));
     let added = 0;
     for (const chip of people) {
+      if (!(await claimAppName(trx, "brain-people", chip.label))) continue;
       if (known.has(chip.label.toLowerCase())) continue;
       known.add(chip.label.toLowerCase());
       if (present.has("relation") && chip.detail) {
@@ -31,6 +31,23 @@ export async function seedPeopleApp(db: Kysely<any>, noted: readonly BrainNotedC
     }
     return added;
   });
+}
+
+type AppSlug = "brain-people" | "brain-subscriptions";
+
+/** Runs `work` in the caller's transaction, or in a new one. */
+function inTransaction<T>(db: Kysely<any>, work: (trx: Kysely<any>) => Promise<T>): Promise<T> {
+  return db.isTransaction ? work(db) : db.transaction().execute(work);
+}
+
+/**
+ * Claims a name for an app (ON CONFLICT on brain_app_links' primary key): true only for the first
+ * claimant, so concurrent confirmations add one row, and a row the owner later deleted is not re-added.
+ */
+async function claimAppName(trx: Kysely<any>, app: AppSlug, name: string): Promise<boolean> {
+  const claimed = await sql<{ name_key: string }>`INSERT INTO brain_app_links (app, name_key) VALUES (${app}, ${name.trim().toLowerCase().slice(0, 200)})
+    ON CONFLICT (app, name_key) DO NOTHING RETURNING name_key`.execute(trx);
+  return claimed.rows.length > 0;
 }
 
 async function appColumns(db: Kysely<any>, schema: string, table: string): Promise<Set<string>> {
@@ -46,9 +63,9 @@ async function appColumns(db: Kysely<any>, schema: string, table: string): Promi
 export async function addSubscriptionToApp(trx: Kysely<any>, sub: { name: string; amountMinor: number | null; currency: string | null; cadence: string; nextRenewal: string | null; lastUsedAt: string | null }): Promise<boolean> {
   const present = await appColumns(trx, "brain-subscriptions", "subscriptions");
   if (!present.has("name")) return false;
-  // The app table has no unique key to ON CONFLICT on, so concurrent confirmations serialize here.
-  await sql`SELECT pg_advisory_xact_lock(hashtext('brain-app:brain-subscriptions'))`.execute(trx);
-  const existing = await sql<{ n: string }>`SELECT count(*) AS n FROM "brain-subscriptions".subscriptions WHERE lower(name) = lower(${sub.name})`.execute(trx);
+  return inTransaction(trx, async (tx) => {
+  if (!(await claimAppName(tx, "brain-subscriptions", sub.name))) return false;
+  const existing = await sql<{ n: string }>`SELECT count(*) AS n FROM "brain-subscriptions".subscriptions WHERE lower(name) = lower(${sub.name})`.execute(tx);
   if (Number(existing.rows[0]?.n ?? 0) > 0) return false;
   const values: Record<string, unknown> = { name: sub.name };
   if (present.has("amount_minor")) values.amount_minor = sub.amountMinor;
@@ -57,21 +74,24 @@ export async function addSubscriptionToApp(trx: Kysely<any>, sub: { name: string
   if (present.has("renews_on")) values.renews_on = sub.nextRenewal;
   if (present.has("used_on")) values.used_on = sub.lastUsedAt ? sub.lastUsedAt.slice(0, 10) : null;
   const keys = Object.keys(values);
-  await sql`INSERT INTO "brain-subscriptions".subscriptions (${sql.join(keys.map((key) => sql.ref(key)))}) VALUES (${sql.join(keys.map((key) => sql`${values[key]}`))})`.execute(trx);
+  await sql`INSERT INTO "brain-subscriptions".subscriptions (${sql.join(keys.map((key) => sql.ref(key)))}) VALUES (${sql.join(keys.map((key) => sql`${values[key]}`))})`.execute(tx);
   return true;
+  });
 }
 
 /** A confirmed person appears in the People app (A-2), once by name; without its table it does nothing. */
 export async function addPersonToApp(trx: Kysely<any>, person: { name: string; relation: string | null }): Promise<boolean> {
   const present = await appColumns(trx, "brain-people", "people");
   if (!present.has("name")) return false;
-  await sql`SELECT pg_advisory_xact_lock(hashtext('brain-app:brain-people'))`.execute(trx);
-  const existing = await sql<{ n: string }>`SELECT count(*) AS n FROM "brain-people".people WHERE lower(name) = lower(${person.name})`.execute(trx);
-  if (Number(existing.rows[0]?.n ?? 0) > 0) return false;
-  if (present.has("relation") && person.relation) {
-    await sql`INSERT INTO "brain-people".people (name, relation) VALUES (${person.name}, ${person.relation})`.execute(trx);
-  } else {
-    await sql`INSERT INTO "brain-people".people (name) VALUES (${person.name})`.execute(trx);
-  }
-  return true;
+  return inTransaction(trx, async (tx) => {
+    if (!(await claimAppName(tx, "brain-people", person.name))) return false;
+    const existing = await sql<{ n: string }>`SELECT count(*) AS n FROM "brain-people".people WHERE lower(name) = lower(${person.name})`.execute(tx);
+    if (Number(existing.rows[0]?.n ?? 0) > 0) return false;
+    if (present.has("relation") && person.relation) {
+      await sql`INSERT INTO "brain-people".people (name, relation) VALUES (${person.name}, ${person.relation})`.execute(tx);
+    } else {
+      await sql`INSERT INTO "brain-people".people (name) VALUES (${person.name})`.execute(tx);
+    }
+    return true;
+  });
 }

@@ -62,3 +62,19 @@ describe("Greptile #4207 date and cap fixes", () => {
     expect(extractPeople(docs).length).toBeLessThanOrEqual(100);
   });
 });
+
+describe("Greptile #4207 second review", () => {
+  it("keeps lowercase names", () => {
+    const dates = extractImportantDates([
+      doc({ kind: "calendar", subject: "mia's birthday", date: "2026-03-14T00:00:00.000Z" }),
+      doc({ kind: "note", subject: "x", snippet: "theo's birthday is on 2 May." }),
+    ]);
+    expect(dates.map((d) => d.data.person).sort()).toEqual(["mia", "theo"]);
+  });
+
+  it("keeps the newest weekly occurrences when a title has very many", () => {
+    const at = (i: number) => doc({ kind: "calendar", subject: "Standup", date: new Date(Date.UTC(2010, 0, 5) + i * 7 * 86_400_000).toISOString() });
+    const found = extractRecurring(Array.from({ length: 700 }, (_, i) => at(i)));
+    expect(found[0]!.data.nextAt).toBe(new Date(Date.UTC(2010, 0, 5) + 700 * 7 * 86_400_000).toISOString());
+  });
+});

@@ -1,7 +1,7 @@
 import {
   BRAIN_ENTITY_EVIDENCE_MAX, type BrainCadence, type BrainEvidenceKind, type BrainSubscriptionTotals,
 } from "@matrix-os/contracts/brain";
-import { type ExtractedEntity, type SourceDoc, registrableDomain } from "./types.js";
+import { type ExtractedEntity, type SourceDoc, newest, pushNewest, registrableDomain } from "./types.js";
 
 export interface SubscriptionData {
   name: string;
@@ -56,17 +56,17 @@ function toMinor(raw: string, digits: 0 | 2): number | null {
   return Number.isSafeInteger(value) ? value : null;
 }
 
-type Classified = { doc: SourceDoc; domain: string; kind: BrainEvidenceKind; amount: { amountMinor: number; currency: string } | null };
+type Classified = { doc: SourceDoc; domain: string; kind: BrainEvidenceKind; amount: { amountMinor: number; currency: string } | null; date: string };
 
 function classify(doc: SourceDoc): Classified | null {
   if (doc.kind !== "email" || doc.direction !== "received") return null;
   const domain = registrableDomain(doc.from.address);
   if (!domain) return null;
   const text = `${doc.subject} ${doc.snippet}`;
-  if (USAGE.test(doc.subject)) return { doc, domain, kind: "usage", amount: null };
+  if (USAGE.test(doc.subject)) return { doc, date: doc.date, domain, kind: "usage", amount: null };
   const amount = parseAmount(text);
-  if (RECEIPT.test(doc.subject) && amount) return { doc, domain, kind: /invoice/i.test(doc.subject) ? "invoice" : "receipt", amount };
-  if (RENEWAL.test(text)) return { doc, domain, kind: "renewal", amount };
+  if (RECEIPT.test(doc.subject) && amount) return { doc, date: doc.date, domain, kind: /invoice/i.test(doc.subject) ? "invoice" : "receipt", amount };
+  if (RENEWAL.test(text)) return { doc, date: doc.date, domain, kind: "renewal", amount };
   return null;
 }
 
@@ -138,15 +138,15 @@ export function extractSubscriptions(docs: readonly SourceDoc[]): ExtractedSubsc
     if (!item) continue;
     const list = byDomain.get(item.domain);
     if (list) {
-      if (list.length < MAX_ITEMS_PER_DOMAIN) list.push(item);
+      pushNewest(list, item, MAX_ITEMS_PER_DOMAIN);
     } else if (byDomain.size < MAX_DOMAINS) {
-      // Bounded: past the cap, new services wait for the next pass (first seen are kept).
+      // Bounded: past the cap, new services wait for the next pass; each keeps its newest history.
       byDomain.set(item.domain, [item]);
     }
   }
   const found: ExtractedSubscription[] = [];
   for (const [domain, items] of [...byDomain].sort(([a], [b]) => a.localeCompare(b))) {
-    items.sort((a, b) => a.doc.date.localeCompare(b.doc.date));
+    items.splice(0, items.length, ...newest(items, MAX_ITEMS_PER_DOMAIN));
     const charges = items.filter((item) => item.kind === "receipt" || item.kind === "invoice");
     const renewals = items.filter((item) => item.kind === "renewal");
     const usage = items.filter((item) => item.kind === "usage");

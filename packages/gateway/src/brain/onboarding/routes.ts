@@ -14,6 +14,20 @@ import type { VaultService } from "../vault-service.js";
 import { writePersonNotes } from "./person-notes.js";
 import type { BrainEntityRepository } from "../entities/repository.js";
 
+
+/** Batches until no candidate is left (bounded); if some remain, the session stays on C5. */
+const CONFIRM_MAX_BATCHES = 50;
+async function confirmAll(repository: BrainEntityRepository, ownerId: string): Promise<Record<string, number>> {
+  const total: Record<string, number> = { person: 0, subscription: 0, important_date: 0, recurring: 0 };
+  for (let batch = 0; batch < CONFIRM_MAX_BATCHES; batch++) {
+    const counts = await repository.confirmCandidates(ownerId);
+    let confirmed = 0;
+    for (const [kind, count] of Object.entries(counts)) { total[kind] = (total[kind] ?? 0) + count; confirmed += count; }
+    if (confirmed === 0) return total;
+  }
+  throw new BrainError("capacity");
+}
+
 export interface BrainOnboardingRuntime {
   voice: HerVoiceBridge | null;
   sessions: BrainOnboardingService;
@@ -69,7 +83,7 @@ export function createBrainOnboardingRoutes(runtime: () => BrainOnboardingRuntim
     const people = await writePersonNotes(runtime().vault, current.noted);
     // Learned entities belong to personal apps: with that flag off they stay candidates.
     const repository = runtime().entities;
-    const entities = repository && (await flags.isEnabled("brain_personal_apps")) ? await repository.confirmCandidates(owner(c)) : null;
+    const entities = repository && (await flags.isEnabled("brain_personal_apps")) ? await confirmAll(repository, owner(c)) : null;
     const session = await service().advance(owner(c), input.sessionId, input.baseRevision, "suggestions");
     return c.json({ session, people, entities });
   });
