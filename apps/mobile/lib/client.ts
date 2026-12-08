@@ -10,9 +10,13 @@ import { GatewayClient } from "@/lib/gateway-client";
 import {
   ApprovalDecisionRequestSchema,
   ApprovalDecisionResultSchema,
+  ApprovalRevokeRequestSchema,
+  ApprovalRevokeResultSchema,
   InboxListResponseSchema,
   type ApprovalDecisionRequest,
   type ApprovalDecisionResult,
+  type ApprovalRevokeRequest,
+  type ApprovalRevokeResult,
   type InboxListResponse,
 } from "@/lib/inbox/contract";
 import { MAX_INBOX_ITEMS_PER_COMPUTER } from "@/lib/inbox/model";
@@ -62,6 +66,7 @@ export interface MobileClientDeps {
   /** `run` schedules each HTTP read on the client's shared limit (SUMMARY_MAX_IN_FLIGHT). */
   inboxList: (baseUrl: string, token: () => Promise<string | null>, cursor: string | null, run: RequestRunner) => Promise<InboxListResponse>;
   decideApproval: (baseUrl: string, token: () => Promise<string | null>, approvalId: string, request: ApprovalDecisionRequest) => Promise<ApprovalDecisionResult>;
+  revokeApproval: (baseUrl: string, token: () => Promise<string | null>, approvalId: string, request: ApprovalRevokeRequest) => Promise<ApprovalRevokeResult>;
   now: () => number;
 }
 
@@ -77,7 +82,10 @@ export interface ComputerClient {
   // swarm-stub: agents.inbox.list and agents.approvals.decide from WS-4 (spec 2782 INB-1, APR-2/3)
   agents: {
     inbox: { list(): Promise<InboxListResponse> };
-    approvals: { decide(approvalId: string, request: ApprovalDecisionRequest): Promise<ApprovalDecisionResult> };
+    approvals: {
+      decide(approvalId: string, request: ApprovalDecisionRequest): Promise<ApprovalDecisionResult>;
+      revoke(approvalId: string, request: ApprovalRevokeRequest): Promise<ApprovalRevokeResult>;
+    };
   };
   studio: { computerSummary(): Promise<ComputerSummary> };
   sessions: {
@@ -241,6 +249,10 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
             const entry = await entryOf();
             return deps.decideApproval(entry.computer.baseUrl, entry.token, approvalId, ApprovalDecisionRequestSchema.parse(request));
           },
+          revoke: async (approvalId, request) => {
+            const entry = entryOf();
+            return deps.revokeApproval(entry.computer.baseUrl, entry.token, approvalId, ApprovalRevokeRequestSchema.parse(request));
+          },
         },
       },
       studio: {
@@ -326,6 +338,27 @@ export function defaultMobileClientDeps(getToken: () => Promise<string | null>, 
         { url: buildGatewayRequestUrl(baseUrl, "/api/agents/inbox", cursor ? { limit: "100", cursor } : { limit: "100" }), token, errorMessage: INBOX_UNAVAILABLE, timeoutMs: 10_000, expectedStatuses: [404] },
         async (response) => (response.status === 404 ? UNSUPPORTED : InboxListResponseSchema.parse(await response.json())),
       ));
+      if (result === UNSUPPORTED) throw new FeatureUnsupportedError();
+      return result;
+    },
+    revokeApproval: async (baseUrl, token, approvalId, request) => {
+      const result = await fetchAuthenticatedResponse(
+        {
+          url: buildGatewayRequestUrl(baseUrl, `/api/agents/approvals/${encodeURIComponent(approvalId)}/revoke`),
+          token,
+          errorMessage: DECISION_UNAVAILABLE,
+          timeoutMs: 10_000,
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(request),
+          expectedStatuses: [404, 409],
+        },
+        async (response): Promise<ApprovalRevokeResult | typeof UNSUPPORTED> => {
+          if (response.status === 404) return UNSUPPORTED;
+          if (response.status === 409) return { outcome: "conflict" };
+          return ApprovalRevokeResultSchema.parse(await response.json());
+        },
+      );
       if (result === UNSUPPORTED) throw new FeatureUnsupportedError();
       return result;
     },

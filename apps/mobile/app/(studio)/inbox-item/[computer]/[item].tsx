@@ -21,7 +21,7 @@ export default function InboxItemRoute() {
   const parsed = parseInboxItemParams(params);
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { inbox, decide, viewOf, isOffline } = useInboxContext();
+  const { inbox, decide, undo, viewOf, isOffline } = useInboxContext();
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1_000);
@@ -53,7 +53,15 @@ export default function InboxItemRoute() {
       ) : (
         <ScrollView contentContainerStyle={styles.content}>
           {view?.phase === "elsewhere" ? <MBanner testID="inbox-item-elsewhere" tone="info" message={elsewhereMessage(view)} /> : null}
-          {view?.phase === "applied" ? <MBanner testID="inbox-item-applied" tone="info" message={`${optionLabel(view.option)}. The agent continues.`} /> : null}
+          {view?.phase === "applied" ? (
+            <MBanner
+              testID="inbox-item-applied"
+              tone="info"
+              message={view.undo === "gone" && view.decisionId ? "Already applied. The agent acted on it." : `${optionLabel(view.option)}. The agent continues.`}
+              actionLabel={view.undo === "available" ? "Undo" : undefined}
+              onAction={view.undo === "available" ? () => void undo(item) : undefined}
+            />
+          ) : null}
           {view?.phase === "failed" ? <MBanner testID="inbox-item-failed" tone="error" message="Couldn't send your answer. Try again." /> : null}
           {item.approval && view?.phase !== "applied" && view?.phase !== "elsewhere" ? (
             <MApprovalCard
