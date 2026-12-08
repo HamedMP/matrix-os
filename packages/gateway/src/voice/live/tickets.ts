@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { VOICE_SESSION_LIMITS, type CreateVoiceSessionRequest } from "@matrix-os/contracts/voice-session";
+import { VOICE_SESSION_LIMITS, type CreateVoiceSessionRequest, type VoicePersonaId } from "@matrix-os/contracts/voice-session";
 
 export const MAX_VOICE_TICKETS = 64;
 
@@ -17,6 +17,13 @@ export interface VoiceTicketGrant {
    * an HTTP route.
    */
   respondent?: true;
+  /**
+   * What a respondent grant's issuer chose for the session: its voice and its length,
+   * already capped at the general limit. The language is `request.locale`. The
+   * client's start frame cannot change any of them.
+   */
+  persona?: VoicePersonaId;
+  maxSessionMs?: number;
 }
 
 /**

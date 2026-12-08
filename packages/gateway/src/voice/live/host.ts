@@ -1,6 +1,6 @@
 import {
   VOICE_SESSION_LIMITS, VoiceClientFrameSchema, DEFAULT_VOICE_PERSONA,
-  type SafeVoiceErrorCode, type VoiceClientFrame, type VoiceServerEvent, type VoiceServerFrame,
+  type SafeVoiceErrorCode, type VoiceClientFrame, type VoicePersonaId, type VoiceServerEvent, type VoiceServerFrame,
 } from "@matrix-os/contracts/voice-session";
 import type { VoiceMediaAdapter, VoiceMediaAdapterSession } from "./adapter.js";
 import { isVoicedPcm16, pcm16DurationMs } from "./energy.js";
@@ -38,7 +38,13 @@ export function createVoiceSessionHost(options: {
   ownerId: string;
   socket: VoiceSocket;
   adapter: VoiceMediaAdapter;
+  /** This session's own length, never above the general limit; the host ends it as `max_duration`. */
   maxSessionMs?: number;
+  /**
+   * The voice and language a respondent grant's issuer chose. Where one is set, the
+   * client's start frame cannot change it.
+   */
+  fixed?: { persona?: VoicePersonaId; locale?: string };
   /** The owner's saved "Interrupt by speaking" choice (TK-5), used when the start frame names none. On when unknown. */
   interruptBySpeaking?: boolean;
   /** Interview mode (HR-2) with WS-7's opaque brief id; talk mode otherwise. */
@@ -50,6 +56,8 @@ export function createVoiceSessionHost(options: {
   const now = options.now ?? Date.now;
   const log = options.log ?? ((message: string, detail?: string) => console.warn(`[voice] ${message}`, detail ?? ""));
   const startedAt = now();
+  const requestedMs = options.maxSessionMs ?? VOICE_SESSION_LIMITS.maxSessionMs;
+  const maxSessionMs = Number.isFinite(requestedMs) && requestedMs > 0 ? Math.min(requestedMs, VOICE_SESSION_LIMITS.maxSessionMs) : VOICE_SESSION_LIMITS.maxSessionMs;
   /**
    * The last sign the owner is there: speech above the voice threshold, typed input,
    * a control (talk key, pause, interrupt) or a turn the provider heard. An open mic's
@@ -73,6 +81,9 @@ export function createVoiceSessionHost(options: {
   let turnModeIsPushToTalk = false;
   let noted = 0;
   const connectAbort = new AbortController();
+  // The session's own length is kept here, to the timer's precision; the registry's sweep is the backstop.
+  const lengthTimer = setTimeout(() => end("max_duration"), maxSessionMs);
+  lengthTimer.unref?.();
   const inboundGate = createFrameRateGate({ perSecond: VOICE_SESSION_LIMITS.maxInboundFramesPerSecond, now });
 
   const send = (event: VoiceServerEvent): void => {
@@ -106,6 +117,7 @@ export function createVoiceSessionHost(options: {
     if (ended) return;
     send({ type: "ended", reason });
     ended = true;
+    clearTimeout(lengthTimer);
     connectAbort.abort();
     try { media?.close(); } catch (error: unknown) { log("adapter close failed", error instanceof Error ? error.name : typeof error); }
     media = null;
@@ -134,7 +146,8 @@ export function createVoiceSessionHost(options: {
     started = true;
     capturing = frame.turnMode === "hands_free";
     turnModeIsPushToTalk = frame.turnMode === "push_to_talk";
-    const persona = frame.persona ?? DEFAULT_VOICE_PERSONA;
+    const persona = options.fixed?.persona ?? frame.persona ?? DEFAULT_VOICE_PERSONA;
+    const locale = options.fixed?.locale ?? frame.locale;
     const interruptBySpeaking = frame.interruptBySpeaking ?? options.interruptBySpeaking ?? true;
     // A cleared timer rather than AbortSignal.timeout, so the deadline also ends with the session.
     const timeout = new AbortController();
@@ -155,7 +168,7 @@ export function createVoiceSessionHost(options: {
           // Only the adapter's transcription of the owner's input can end an answer; model output never does.
           if (event.type === "transcript.final") onOwnerFinal(event.text, "voice");
         },
-        ...(frame.locale ? { locale: frame.locale } : {}),
+        ...(locale ? { locale } : {}),
       });
       if (ended) { session.close(); return; }
       if (timeout.signal.aborted) { session.close(); fail("timeout", true); return; }
@@ -163,7 +176,7 @@ export function createVoiceSessionHost(options: {
       send({
         type: "ready", sessionId: options.sessionId, persona, audioLocality: options.adapter.audioLocality,
         output: { codec: "pcm_s16le", sampleRateHz: options.adapter.outputSampleRateHz },
-        maxSessionMs: options.maxSessionMs ?? VOICE_SESSION_LIMITS.maxSessionMs,
+        maxSessionMs,
       });
     } catch (error: unknown) {
       if (ended) return;
@@ -179,6 +192,7 @@ export function createVoiceSessionHost(options: {
     sessionId: options.sessionId,
     ownerId: options.ownerId,
     startedAt,
+    maxSessionMs,
     /** For the idle deadline: the owner's last sign of presence, or the end of the reply still playing to them. */
     lastActivity: () => Math.max(lastActivity, spokenUntil),
     /** Null unless paused; a repeated pause keeps the first time. */

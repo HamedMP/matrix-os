@@ -21,7 +21,8 @@ export function createVoiceSessionRegistry({ max = MAX_GATEWAY_VOICE_SESSIONS, i
     const at = now();
     for (const host of [...sessions.values()]) {
       const pausedAt = host.pausedAt();
-      if (at - host.startedAt >= maxSessionMs) host.end("max_duration");
+      // A session with its own shorter length (a respondent grant) ends at that length.
+      if (at - host.startedAt >= Math.min(maxSessionMs, host.maxSessionMs)) host.end("max_duration");
       // Paused (HR-5): no microphone frames arrive, so the resume window replaces the idle deadline.
       else if (pausedAt !== null) { if (at - pausedAt >= pausedMs) host.end("paused_expired"); }
       else if (at - host.lastActivity() >= idleMs) host.end("idle");

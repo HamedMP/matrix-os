@@ -259,6 +259,35 @@ describe("voice session registry", () => {
     second.shutdown();
   });
 
+  it("ends a session at its own shorter length, and never lets one run past the general limit", () => {
+    let at = 0;
+    // No idle deadline here, so only the length can end a session.
+    const registry = createVoiceSessionRegistry({ now: () => at, idleMs: Number.MAX_SAFE_INTEGER });
+    const hostWith = (sessionId: string, maxSessionMs: number) => {
+      const s = socket();
+      const admitted = registry.admit(() => createVoiceSessionHost({
+        sessionId, epoch: 1, ownerId: sessionId, socket: s, adapter: createMockVoiceAdapter({ NODE_ENV: "test" }), now: () => at, maxSessionMs,
+        onEnded: (id) => registry.remove(id), log: () => undefined,
+      }), sessionId);
+      if (typeof admitted === "string") throw new Error(admitted);
+      return { s, admitted };
+    };
+    const short = hostWith("vs_short", 2 * 60_000);
+    const greedy = hostWith("vs_greedy", 24 * 60 * 60_000);
+    expect(greedy.admitted.maxSessionMs).toBe(30 * 60_000);
+    at = 2 * 60_000 - 1;
+    registry.sweep();
+    expect(short.s.frames).toEqual([]);
+    at = 2 * 60_000;
+    registry.sweep();
+    expect(short.s.frames.at(-1)).toMatchObject({ type: "ended", reason: "max_duration" });
+    expect(greedy.s.frames).toEqual([]);
+    at = 30 * 60_000;
+    registry.sweep();
+    expect(greedy.s.frames.at(-1)).toMatchObject({ type: "ended", reason: "max_duration" });
+    registry.shutdown();
+  });
+
   it("still ends a paused session at the overall session length", async () => {
     let at = 0;
     const registry = createVoiceSessionRegistry({ now: () => at });

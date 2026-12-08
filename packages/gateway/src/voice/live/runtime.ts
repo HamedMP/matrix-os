@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { z } from "zod/v4";
 import {
-  CreateVoiceSessionRequestSchema, CreateVoiceSessionResponseSchema, VOICE_SESSION_LIMITS, VoiceBriefIdSchema, VoiceSessionIdSchema,
+  CreateVoiceSessionRequestSchema, CreateVoiceSessionResponseSchema, VOICE_SESSION_LIMITS, VoiceBriefIdSchema, VoicePersonaIdSchema, VoiceSessionIdSchema,
+  type VoicePersonaId,
 } from "@matrix-os/contracts/voice-session";
 import { isRequestPrincipalError, mapRequestPrincipalError, type RequestPrincipal } from "../../request-principal.js";
 import type { VoiceMediaAdapter } from "./adapter.js";
@@ -21,6 +23,14 @@ export const VOICE_SESSION_WS_PATH = "/ws/voice/session" as const;
 const CREATE_BODY_BYTES = 4 * 1024;
 const DELETE_BODY_BYTES = 1024;
 const PREFERENCES_BODY_BYTES = 8 * 1024;
+
+/** A session shorter than this could not reach `ready` and say anything. */
+export const MIN_RESPONDENT_SESSION_MS = 1_000;
+/** What `openForRespondent`'s caller may choose besides the brief and language (validated by the session request schema). */
+const RespondentChoicesSchema = z.object({
+  persona: VoicePersonaIdSchema.optional(),
+  maxSessionMs: z.number().int().min(MIN_RESPONDENT_SESSION_MS).max(Number.MAX_SAFE_INTEGER).optional(),
+}).strict();
 
 function newSessionId(): string {
   return `vs_${randomUUID().replaceAll("-", "")}`;
@@ -263,6 +273,9 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
           sessionId: grant.sessionId, epoch: grant.epoch, ownerId: grant.ownerId, socket, adapter, now,
           ...(briefId ? { interview: { briefId, onAnswer: emitAnswer } } : {}),
           ...(grant.interruptBySpeaking === undefined ? {} : { interruptBySpeaking: grant.interruptBySpeaking }),
+          // A respondent grant's own choices hold for the session, whatever the start frame asks for.
+          ...(grant.maxSessionMs === undefined ? {} : { maxSessionMs: grant.maxSessionMs }),
+          ...(grant.respondent ? { fixed: { ...(grant.persona ? { persona: grant.persona } : {}), ...(grant.request.locale ? { locale: grant.request.locale } : {}) } } : {}),
           onEnded: (sessionId) => registry.remove(sessionId),
         }), grant.ownerId);
         if (typeof admitted === "string") {
@@ -312,11 +325,23 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
      * the ticket is a respondent grant: the socket admits exactly that principal, owner
      * of this computer or not, once, within the ticket's 60 s, for this brief only.
      */
-    openForRespondent(input: { principalId: string; briefId: string; turnMode?: "hands_free" | "push_to_talk"; locale?: string }) {
+    openForRespondent(input: {
+      principalId: string; briefId: string; turnMode?: "hands_free" | "push_to_talk";
+      /** The interview's language, voice and length. Each is the caller's choice for the session: the respondent's client cannot change it. */
+      locale?: string; persona?: VoicePersonaId; maxSessionMs?: number;
+    }) {
       if (!briefs.has(input.briefId)) throw new Error("Unknown interview brief");
-      const request = CreateVoiceSessionRequestSchema.parse({ mode: "interview", turnMode: input.turnMode ?? "hands_free", surface: "web_desktop", briefId: input.briefId, ...(input.locale ? { locale: input.locale } : {}) });
+      const request = CreateVoiceSessionRequestSchema.parse({ mode: "interview", turnMode: input.turnMode ?? "hands_free", surface: "web_desktop", briefId: input.briefId, ...(input.locale === undefined ? {} : { locale: input.locale }) });
+      const choices = RespondentChoicesSchema.parse({
+        ...(input.persona === undefined ? {} : { persona: input.persona }), ...(input.maxSessionMs === undefined ? {} : { maxSessionMs: input.maxSessionMs }),
+      });
       const sessionId = newSessionId();
-      const ticket = tickets.issue({ ownerId: input.principalId, sessionId, epoch: 1, request, respondent: true });
+      const ticket = tickets.issue({
+        ownerId: input.principalId, sessionId, epoch: 1, request, respondent: true,
+        ...(choices.persona ? { persona: choices.persona } : {}),
+        // A longer interview than the general limit gets the general limit.
+        ...(choices.maxSessionMs === undefined ? {} : { maxSessionMs: Math.min(choices.maxSessionMs, VOICE_SESSION_LIMITS.maxSessionMs) }),
+      });
       return { sessionId, ticket, wsPath: VOICE_SESSION_WS_PATH, epoch: 1 };
     },
     registry,

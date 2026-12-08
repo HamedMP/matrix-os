@@ -214,6 +214,55 @@ describe("voice session routes and socket (real Hono route, real ws client)", ()
     expect(replay.frames).toEqual([expect.objectContaining({ type: "error", code: "invalid_ticket" })]);
   });
 
+  it("runs a respondent session on the grant's persona, language and length, whatever the start frame asks for", async () => {
+    const recorded = recordingAdapter();
+    const { port, voice } = await gateway(ENV_ON, false, { adapter: recorded.adapter });
+    voice.registerBrief("guest-brief");
+    const granted = voice.openForRespondent({ principalId: OWNER, briefId: "guest-brief", persona: "atlas", locale: "de", maxSessionMs: 1_000 });
+    const client = connect(port, granted.ticket);
+    await client.opened;
+    const openedAt = Date.now();
+    // The respondent's client asks for another voice and language: the interview's service already chose.
+    client.socket.send(JSON.stringify({ ...JSON.parse(START), persona: "sage", locale: "fr" }));
+    await expect.poll(() => client.frames.find((frame) => frame.type === "ready")).toMatchObject({ persona: "atlas", maxSessionMs: 1_000 });
+    expect(recorded.connects).toEqual([expect.objectContaining({ persona: "atlas", locale: "de" })]);
+    // A one-second interview ends after a second, not at the general 30 minutes.
+    await expect.poll(() => client.frames.at(-1), { timeout: 5_000 }).toMatchObject({ type: "ended", reason: "max_duration" });
+    expect(Date.now() - openedAt).toBeGreaterThanOrEqual(900);
+    await expect.poll(() => voice.registry.size()).toBe(0);
+  });
+
+  it("leaves the choices a grant did not make to the respondent's client, and an owner's own session to the owner", async () => {
+    const recorded = recordingAdapter();
+    const { port, voice } = await gateway(ENV_ON, true, { adapter: recorded.adapter });
+    voice.registerBrief("guest-brief");
+    const started = async (ticket: string) => {
+      const client = connect(port, ticket);
+      await client.opened;
+      client.socket.send(JSON.stringify({ ...JSON.parse(START), persona: "sage", locale: "fr" }));
+      await expect.poll(() => client.frames.some((frame) => frame.type === "ready")).toBe(true);
+      return { connected: recorded.connects.at(-1)!, ready: client.frames.find((frame) => frame.type === "ready")! };
+    };
+    const open = await started(voice.openForRespondent({ principalId: OWNER, briefId: "guest-brief" }).ticket);
+    expect(open.connected).toMatchObject({ persona: "sage", locale: "fr" });
+    expect(open.ready).toMatchObject({ maxSessionMs: VOICE_SESSION_LIMITS.maxSessionMs });
+    const own = await started((await createSession(port)).body.ticket);
+    expect(own.connected).toMatchObject({ persona: "sage", locale: "fr" });
+  });
+
+  it("bounds what a respondent grant may ask for", async () => {
+    const voice = runtime();
+    voice.registerBrief("guest-brief");
+    const grant = (extra: Record<string, unknown>) => voice.openForRespondent({ principalId: OWNER, briefId: "guest-brief", ...extra } as never);
+    // Longer than the general limit is the general limit.
+    expect(voice.tickets.consume(grant({ maxSessionMs: 24 * 60 * 60_000 }).ticket, OWNER)).toMatchObject({ respondent: true, maxSessionMs: VOICE_SESSION_LIMITS.maxSessionMs });
+    expect(voice.tickets.consume(grant({ maxSessionMs: 5 * 60_000, persona: "ember", locale: "fa" }).ticket, OWNER)).toMatchObject({ maxSessionMs: 5 * 60_000, persona: "ember", request: { locale: "fa" } });
+    for (const bad of [{ maxSessionMs: 0 }, { maxSessionMs: -5 }, { maxSessionMs: 1.5 }, { maxSessionMs: Number.NaN }, { maxSessionMs: "60000" }, { persona: "hal" }, { persona: "" }, { locale: "de_DE" }, { locale: "../etc" }]) {
+      expect(() => grant(bad), JSON.stringify(bad)).toThrow();
+    }
+    expect(voice.tickets.size()).toBe(0);
+  });
+
   it("refuses a respondent ticket for another principal or a withdrawn brief, and an owner's talk ticket from a non-owner", async () => {
     const { port, voice } = await gateway(ENV_ON, false);
     const withdraw = voice.registerBrief("guest-brief");
