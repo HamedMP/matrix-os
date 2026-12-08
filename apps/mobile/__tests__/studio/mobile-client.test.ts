@@ -204,3 +204,15 @@ describe("inbox reads share the request limit without holding a slot (Codex P1)"
     expect(peak).toBeLessThanOrEqual(6);
   });
 });
+
+describe("Restart keeps a project terminal in its project (Greptile #4132)", () => {
+  it("creates the new tab in the ended tab's workspace with its folder", async () => {
+    const ref = `tws_${"a".repeat(32)}:tt_${"b".repeat(32)}`;
+    const createTerminal = jest.fn(async (_baseUrl: string, _token: unknown, _name: string, _place?: { workspaceId: string; cwd: string }) => `tws_${"a".repeat(32)}:tt_new`);
+    const listTerminals = jest.fn(async () => [{ id: ref, name: "build", cwd: "projects/site", revision: 1 }] as never);
+    const client = createMobileMatrixClient(deps({ createTerminal, listTerminals }));
+    await client.computers.list();
+    await client.computer("alice:primary").terminals.restart(ref, "build");
+    expect(createTerminal).toHaveBeenCalledWith("https://app.matrix-os.com/vm/alice", expect.any(Function), "build", { workspaceId: `tws_${"a".repeat(32)}`, cwd: "projects/site" });
+  });
+});

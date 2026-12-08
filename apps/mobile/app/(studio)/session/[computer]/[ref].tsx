@@ -35,7 +35,8 @@ export default function SessionRoute() {
       siblings={workspaceSiblings(sessions, parsed.sessionId)}
       onRestart={async () => {
         try {
-          return await client.computer(parsed.computerId).terminals.create(session?.name ?? twoWordShellSessionName());
+          // In the ended tab's workspace and folder: a project terminal restarts in its project.
+          return await client.computer(parsed.computerId).terminals.restart(parsed.sessionId, session?.name ?? twoWordShellSessionName());
         } catch (error: unknown) {
           console.warn("[session] restart failed", error instanceof Error ? error.name : typeof error);
           return null;

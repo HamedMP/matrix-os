@@ -142,8 +142,24 @@ export async function createTerminalSession(
   clerkToken: RequestToken,
   computerGatewayUrl: string,
   name: string,
+  /** Where a restart goes: the ended tab's workspace and folder. Without it, the `main` workspace. */
+  place?: { workspaceId: string; cwd: string },
 ): Promise<string> {
   if (!isValidTerminalSessionName(name)) throw new Error(TERMINAL_CREATE_ERROR);
+  if (place) {
+    const workspace = TerminalWorkspaceIdSchema.safeParse(place.workspaceId);
+    if (!workspace.success || place.cwd.length > 4_096) throw new Error(TERMINAL_CREATE_ERROR);
+    const created = await fetchAuthenticatedJson({
+      url: buildGatewayRequestUrl(computerGatewayUrl, `/api/terminal/workspaces/${workspace.data}/tabs`),
+      token: clerkToken,
+      schema: TerminalTabMutationResponseSchema,
+      errorMessage: TERMINAL_CREATE_ERROR,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, cwd: place.cwd || DEFAULT_TERMINAL_CWD }),
+    });
+    return `${workspace.data}:${created.tab.id}`;
+  }
   let ensureUrl: string;
   try {
     ensureUrl = buildGatewayRequestUrl(computerGatewayUrl, "/api/terminal/workspaces/ensure");
