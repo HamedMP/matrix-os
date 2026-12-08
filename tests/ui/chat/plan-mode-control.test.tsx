@@ -62,6 +62,9 @@ it("is hidden, and ⇧Tab does nothing, when the agent cannot plan first", () =>
   expect(screen.getByLabelText("mode").textContent).toBe("default");
   expect(planModeSupported(["default"])).toBe(false);
   expect(planModeSupported(["default", "review"])).toBe(true);
+  // Fault (Codex P0-5): a Codex session keeps its launch sandbox, so Plan could edit files or Act could not; hidden.
+  expect(planModeSupported(["default", "review"], "codex")).toBe(false);
+  expect(planModeSupported(["default", "review"], "claude_code")).toBe(true);
 });
 
 // Fault: clicking Approve plan with a written follow-up sends only the approval and discards the draft.
