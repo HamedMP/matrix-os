@@ -16,7 +16,7 @@ import type { CalendarView } from "../../model/ranges";
 import { formatTime, formatWeekdayShort } from "../format";
 import { freeBusyRows, todayTimeline, toApprove, uncheckedAccounts, upcoming, type TimelineEntry } from "./home-model";
 import { DeclineFeedback } from "./DeclineFeedback";
-import { usePendingDeclines, type PendingDeclines } from "./pending-declines";
+import type { PendingDeclines } from "./pending-declines";
 import "./calendar-home.css";
 
 const RABBIT_SUGGESTIONS = ["Protect two focus blocks a day", "Move all 1:1s off Friday", "What's my week like?"] as const;
@@ -25,7 +25,7 @@ export { DECLINE_UNDO_MS } from "./pending-declines";
 
 export interface CalendarHomeProps {
   /** The app's pending declines, so Decline and its Undo survive switching views. */
-  declines?: PendingDeclines;
+  declines: PendingDeclines;
   state: CalendarState;
   now: number;
   canCreate: boolean;
@@ -114,10 +114,7 @@ function useHomeEvents(read: CalendarHomeProps["readEvents"], state: CalendarSta
   return loaded.events;
 }
 
-export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal, onDecline, onAskRabbit, onConnect, onRecheckAccounts, readEvents, declines, aiUnavailable = null, aiChecking = false }: CalendarHomeProps) {
-  // Pending declines live in the Calendar app (they survive switching to Week); standalone, the home keeps its own.
-  const own = usePendingDeclines(onDecline);
-  const pending = declines ?? own;
+export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal, onDecline, onAskRabbit, onConnect, onRecheckAccounts, readEvents, declines: pending, aiUnavailable = null, aiChecking = false }: CalendarHomeProps) {
   const { declining, start: startDecline } = pending;
 
   // Grid events can still display while the home's read catches up, without vouching for free time.
