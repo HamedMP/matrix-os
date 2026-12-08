@@ -210,9 +210,9 @@ export async function claimHold(
     holdQuery = 'holdId' in input
       ? holdQuery.where('id', '=', input.holdId)
       : holdQuery.where('region_id', '=', input.regionId).where('released_at', 'is', null);
-    const hold = await holdQuery.orderBy('created_at', 'desc').limit(1).executeTakeFirst();
+    const hold = await holdQuery.orderBy('created_at', 'desc').limit(1).forUpdate().executeTakeFirst();
     if (!hold) return { kind: 'not_found' };
-    const committed = input.committedAt ? sql`${input.committedAt.toISOString()}::timestamptz` : sql`now()`;
+    const committed = input.committedAt ? sql`${input.committedAt.toISOString()}::timestamptz` : sql`clock_timestamp()`;
     if (hold.claimed_at) {
       // A claim is a success only while a place still backs it: the reservation is running, or the owner is admitted.
       if (hold.released_at) return { kind: 'expired' };
@@ -231,11 +231,7 @@ export async function claimHold(
       .where(sql<boolean>`${committed} < expires_at::timestamptz + make_interval(secs => ${HOLD_CLAIM_GRACE_MS / 1000})`)
       .returning('id')
       .executeTakeFirst();
-    if (!claimed) {
-      const again = await trx.executor.selectFrom('growth_waitlist_holds').select('claimed_at')
-        .where('id', '=', hold.id).executeTakeFirst();
-      return again?.claimed_at ? { kind: 'already_claimed', holdId: hold.id, regionId: hold.region_id } : { kind: 'expired' };
-    }
+    if (!claimed) return { kind: 'expired' };
     await trx.executor.updateTable('growth_waitlist_entries')
       .set({ status: 'claimed', claimed_at: atIso, updated_at: atIso })
       .where('id', '=', hold.entry_id).execute();

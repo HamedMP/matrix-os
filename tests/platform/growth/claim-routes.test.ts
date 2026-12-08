@@ -5,7 +5,7 @@ import type { PlatformDB } from '../../../packages/platform/src/db.js';
 import { createClaimRoutes, type ClaimRouteDeps } from '../../../packages/platform/src/growth/claim-routes.js';
 import { createWaitlistRoutes } from '../../../packages/platform/src/growth/waitlist-routes.js';
 import { loadGrowthConfig } from '../../../packages/platform/src/growth/config.js';
-import { inviteNext, rotateClaimToken } from '../../../packages/platform/src/growth/holds-repository.js';
+import { HOLD_DURATION_MS, inviteNext, rotateClaimToken } from '../../../packages/platform/src/growth/holds-repository.js';
 import { joinWaitlist } from '../../../packages/platform/src/growth/waitlist-repository.js';
 import { destroyTestPlatformDb, growthDb, REGION } from './growth-test-db.js';
 
@@ -83,6 +83,19 @@ describe('claim routes', () => {
     expect((await expired.json()).code).toBe('hold_expired');
     expect((await call(`/api/growth/waitlist/claim/${'A'.repeat(43)}`)).status).toBe(404);
     expect((await call('/api/growth/waitlist/claim/short')).status).toBe(404);
+  });
+
+  it('uses the arrival time for a claim that crosses expiry during authentication', async () => {
+    const expires = T0.getTime() + 30_000;
+    await inviteNext(db, { regionId: REGION.id, count: 1, at: new Date(expires - HOLD_DURATION_MS), invitedBy: 'ops' });
+    const resolveUserId = deps.resolveUserId;
+    deps.resolveUserId = async (c) => {
+      now = new Date(expires + 1);
+      return resolveUserId(c);
+    };
+
+    const response = await call('/api/growth/waitlist/claim', { method: 'POST', body: JSON.stringify({ region: REGION.id }) });
+    expect(response.status).toBe(200);
   });
 
   it('limits claim bodies to 1 KiB and validates their shape', async () => {

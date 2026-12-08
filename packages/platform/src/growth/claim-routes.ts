@@ -1,5 +1,6 @@
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
+import { createMiddleware } from 'hono/factory';
 import { z } from 'zod/v4';
 import { ClaimTokenSchema, HoldClaimRequestSchema, type HoldClaimResponse, type HoldView } from '@matrix-os/contracts/growth';
 import type { PlatformDB } from '../db.js';
@@ -31,6 +32,14 @@ const OPERATOR_BODY_LIMIT = 4 * 1024;
 const MIN_OPERATOR_SECRET_LENGTH = 16;
 const InviteNextBodySchema = z.strictObject({ count: z.number().int().min(1).max(MAX_INVITES_PER_ACTION) });
 const RegionParamSchema = z.string().regex(/^[a-z]{2}-[a-z0-9-]{1,30}$/);
+export const CLAIM_PATH = '/api/growth/waitlist/claim';
+
+export function captureClaimArrival(now: () => Date = () => new Date()) {
+  return createMiddleware<{ Variables: { growthClaimArrival: Date } }>((c, next) => {
+    if (!c.get('growthClaimArrival')) c.set('growthClaimArrival', now());
+    return next();
+  });
+}
 
 export function createClaimRoutes(deps: ClaimRouteDeps): Hono {
   const app = new Hono();
@@ -65,7 +74,7 @@ export function createClaimRoutes(deps: ClaimRouteDeps): Hono {
     }
   });
 
-  app.post('/api/growth/waitlist/claim', bodyLimit({ maxSize: CLAIM_BODY_LIMIT, onError: (c) => growthError(c, 400, 'invalid_request') }), async (c) => {
+  app.post(CLAIM_PATH, captureClaimArrival(now), bodyLimit({ maxSize: CLAIM_BODY_LIMIT, onError: (c) => growthError(c, 400, 'invalid_request') }), async (c) => {
     const userId = await owner(c);
     if (userId instanceof Response) return userId;
     let raw: unknown;
@@ -76,7 +85,7 @@ export function createClaimRoutes(deps: ClaimRouteDeps): Hono {
     const parsed = HoldClaimRequestSchema.safeParse(raw);
     if (!parsed.success) return growthError(c, 400, 'invalid_request');
     try {
-      const at = now();
+      const at = c.get('growthClaimArrival');
       let target: { holdId: string } | { regionId: string };
       if ('token' in parsed.data) {
         const hold = await getHoldByToken(deps.db, parsed.data.token, at);

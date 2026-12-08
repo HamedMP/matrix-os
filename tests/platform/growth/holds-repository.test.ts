@@ -1,14 +1,16 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { sql } from 'kysely';
 import type { PlatformDB } from '../../../packages/platform/src/db.js';
 import {
   claimHold, getHoldByToken, getOwnerHold, inviteNext, releaseExpiredHolds, rotateClaimToken, HOLD_DURATION_MS,
-  CLAIMED_HOLD_RESERVE_MS,
+  CLAIMED_HOLD_RESERVE_MS, HOLD_CLAIM_GRACE_MS,
 } from '../../../packages/platform/src/growth/holds-repository.js';
 import { createFreeCapacityPort, readRegionOccupancy } from '../../../packages/platform/src/growth/capacity-port.js';
 import { ensureFreeRegion } from '../../../packages/platform/src/growth/regions-repository.js';
 import { joinWaitlist, listActiveEntries, waitingPosition } from '../../../packages/platform/src/growth/waitlist-repository.js';
 import { getFreeTierInvite } from '../../../packages/platform/src/free-tier/invites.js';
-import { admitFreeOwners, destroyTestPlatformDb, growthDb, REGION } from './growth-test-db.js';
+import { admitFreeOwners, destroyTestPlatformDb, REGION } from './growth-test-db.js';
+import { createTestPlatformDb } from '../platform-db-test-helper.js';
 import { createScopedPlatformDbs, freeTierPostgresUrl, type ScopedPlatformDbs } from '../free-tier-postgres-helper.js';
 
 /**
@@ -27,7 +29,10 @@ async function join(db: PlatformDB, clerkUserId: string, now = T0) {
 
 describe('waitlist holds', () => {
   let db: PlatformDB;
-  beforeEach(async () => { db = await growthDb(3); });
+  beforeEach(async () => {
+    ({ db } = await createTestPlatformDb({ serializeTransactions: true }));
+    await ensureFreeRegion(db, { ...REGION, cap: 3 });
+  });
   afterEach(async () => { await destroyTestPlatformDb(db); });
 
   it('invites in queue order, writing the hold, entry status and free-tier invite together', async () => {
@@ -211,6 +216,46 @@ describe.skipIf(!freeTierPostgresUrl)('holds against real Postgres', () => {
     const results = await Promise.all(Array.from({ length: 20 }, (_, index) =>
       claimHold(index % 2 ? a : b, { clerkUserId: 'user_race', regionId: REGION.id, at: new Date() })));
     expect(results.filter((result) => result.kind === 'claimed')).toHaveLength(1);
+    expect(results.filter((result) => result.kind === 'already_claimed')).toHaveLength(19);
+  });
+
+  it('refuses a claim when the hold row unlocks after the commit grace', async () => {
+    const [a, b] = scoped.pools as [PlatformDB, PlatformDB];
+    const owner = 'user_clock';
+    await join(a, owner);
+    const invited = await inviteNext(a, { regionId: REGION.id, count: 1, at: new Date(), invitedBy: 'ops' });
+    if (invited.kind !== 'invited') throw new Error('unexpected');
+    const holdId = invited.holds[0]!.holdId;
+    const locked = Promise.withResolvers<number>();
+    const unblock = Promise.withResolvers<Date | undefined>();
+    const blocker = a.transaction(async (trx) => {
+      await trx.executor.selectFrom('growth_waitlist_holds').select('id').where('id', '=', holdId).forUpdate().executeTakeFirstOrThrow();
+      const { rows } = await sql<{ pid: number }>`SELECT pg_backend_pid() AS pid`.execute(trx.executor);
+      locked.resolve(rows[0]!.pid);
+      const expiresAt = await unblock.promise;
+      if (expiresAt) {
+        await trx.executor.updateTable('growth_waitlist_holds').set({ expires_at: expiresAt.toISOString() })
+          .where('id', '=', holdId).execute();
+      }
+    });
+    const pid = await locked.promise;
+    const claim = Promise.allSettled([claimHold(b, { clerkUserId: owner, holdId, at: new Date(Date.now() - 3 * 60_000) })]);
+    try {
+      const xactStart = await vi.waitFor(async () => {
+        const { rows } = await sql<{ xact_start: Date }>`
+          SELECT xact_start FROM pg_stat_activity WHERE ${pid} = ANY(pg_blocking_pids(pid))
+            AND clock_timestamp() > xact_start + interval '10 milliseconds'
+        `.execute(a.executor);
+        expect(rows[0]).toBeDefined();
+        return rows[0]!.xact_start;
+      }, { timeout: 3000 });
+      // The grace ends after transaction start and before the row unlocks.
+      unblock.resolve(new Date(new Date(xactStart).getTime() + 5 - HOLD_CLAIM_GRACE_MS));
+    } finally {
+      unblock.resolve(undefined);
+      await blocker;
+    }
+    expect(await claim).toEqual([{ status: 'fulfilled', value: { kind: 'expired' } }]);
   });
 
   it('never over-invites when two pools invite at once', async () => {
