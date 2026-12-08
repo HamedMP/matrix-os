@@ -36,8 +36,14 @@ const DENIED_PORTS = new Set([25, 465, 587]);
  * OpenClaw gateway (18789, host-bin/matrix-openclaw-gateway) and the Hermes dashboard (9119,
  * host-bin/matrix-hermes-dashboard); see distro/customer-vps and scripts/install-server.sh.
  * Ports a launcher reads from the environment arrive through `selfPorts` (`reservedSelfPorts`).
+ *
+ * The nginx in front of them is reserved too, or a routed tab would reach the gateway and
+ * code-server through it with the ingress's own credentials: 80 (scripts/install-server.sh,
+ * every access mode) and 443 (distro/customer-vps/cloud-init.yaml). A test reads those files'
+ * `listen` directives, so a new ingress port fails it until it is added here. The cost: a
+ * site the owner serves on this computer's own port 80 or 443 cannot be opened in a routed tab.
  */
-export const SYSTEM_LOOPBACK_PORTS: ReadonlySet<number> = new Set([22, 5432, 6379, 2019, 9090, 6901, 8730, 9222, 8787, 8788, 8790, 20241, 18789, 9119]);
+export const SYSTEM_LOOPBACK_PORTS: ReadonlySet<number> = new Set([22, 80, 443, 5432, 6379, 2019, 9090, 6901, 8730, 9222, 8787, 8788, 8790, 20241, 18789, 9119]);
 
 /**
  * The listeners whose port the host launchers take from the environment, as
