@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { StorePublishDraftSchema, type StorePublishDraft } from "../../../packages/contracts/src/store/index.js";
+import { STORE_SCRUB_CHUNK_BYTES, StorePublishDraftSchema, type StorePublishDraft } from "../../../packages/contracts/src/store/index.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import { registerStoreRoutes } from "../../../packages/gateway/src/store/routes.js";
 import { createStorePlatformClient } from "../../../packages/gateway/src/store/platform-client.js";
@@ -610,13 +610,16 @@ describe.skipIf(process.platform !== "linux")("gateway store publish drafts and 
   });
 
   it("finds an assignment split across what used to be a scan chunk edge (Greptile #4174)", async () => {
-    const filler = "x".repeat(70 * 1024);
-    await makeApp("bigjson", {}, { "index.html": "<html>x</html>", "config.json": `{"pad":"${filler}","api_key":\n  "abcdefghijklmnopqrstuvwx"}` });
+    const before = '{"pad":"';
+    const key = '","api_key":';
+    const filler = "x".repeat(STORE_SCRUB_CHUNK_BYTES - Buffer.byteLength(before + key));
+    const config = `${before}${filler}${key}\n  "abcdefghijklmnopqrstuvwx"}`;
+    await makeApp("bigjson", {}, { "index.html": "<html>x</html>", "config.json": config });
     const app = build();
     const created = StorePublishDraftSchema.parse(await (await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "bigjson" })).json());
     await send(app, "POST", `/api/store/drafts/${created.id}/scrub`, { type: "start" });
     const draft = await waitScrub(app, created.id);
-    expect(draft.findings.some(f => f.file === "config.json" && f.kind === "secret")).toBe(true);
+    expect(draft.findings).toContainEqual(expect.objectContaining({ file: "config.json", ruleId: "secret.assignment", line: 1 }));
   });
 
   it("uploads files with nothing removed byte for byte, even when they are not UTF-8 (Greptile #4174)", async () => {
