@@ -82,6 +82,27 @@ postgres("agents on real PostgreSQL connections", () => {
     hub.shutdown();
   });
 
+  it("two concurrent approval decisions on two connections: one applies, the other is stale", async () => {
+    const { createApprovalsService } = await import("../../../packages/gateway/src/agents/approvals-service.js");
+    const inboxA = createInboxService({ db });
+    const a = createApprovalsService({ db, inbox: inboxA, computerId: "main" });
+    const b = createApprovalsService({ db: other, inbox: createInboxService({ db: other }), computerId: "main" });
+    const approval = await a.register(OWNER, { workspaceId: "w9", tabId: "t9", title: "Claude Code" }, {
+      caller: { sessionName: `matrix-w-${"1".repeat(32)}`, paneId: "1" }, harness: "claude", requestId: "pg-race",
+      sessionGeneration: "g", actionSummary: "Bash: git push", actionDigest: "c".repeat(64),
+    });
+    const base = { actionDigest: "c".repeat(64), sessionGeneration: "g", revision: approval.revision };
+    const results = await Promise.allSettled([
+      a.decide(OWNER, approval.id, { ...base, decision: "allow_once", clientRequestId: "pg-client-a", device: "mac" }, { kind: "human", via: "studio", device: "mac" }),
+      b.decide(OWNER, approval.id, { ...base, decision: "deny", clientRequestId: "pg-client-b", device: "phone" }, { kind: "human", via: "mobile_action", device: "phone" }),
+    ]);
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    const rejected = results.find((result) => result.status === "rejected") as PromiseRejectedResult;
+    expect(rejected.reason).toMatchObject({ code: "stale_approval" });
+    a.close();
+    b.close();
+  });
+
   it("two concurrent dismisses on the same revision: exactly one wins", async () => {
     const service = createInboxService({ db });
     const item = (await service.upsert(OWNER, terminalItem("w9:cas")))!;
