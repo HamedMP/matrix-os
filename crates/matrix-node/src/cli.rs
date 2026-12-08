@@ -14,11 +14,13 @@ use crate::enroll::Transport;
 use crate::env::EnvLookup;
 use crate::error::{Error, Result};
 use crate::health;
+use crate::install;
 use crate::log::{Level, Logger};
 use crate::node::NodeRecord;
 use crate::pairing::{self, PairOptions};
 use crate::paths::NodePaths;
 use crate::privilege;
+use crate::supervise;
 use crate::validate;
 
 const HELP: &str = "\
@@ -35,6 +37,10 @@ Commands:
   capacity [--json] Show memory, pressure, CPU, disk and power headroom right now
   disconnect --yes [--local]
                     Remove this machine from your Matrix and revoke its key
+  install           Keep matrix-node running as your own service (no root)
+  start | stop      Start or stop the installed service
+  uninstall --yes [--keep-pairing]
+                    Remove the service and the binary; your files stay
   self-check        Verify this binary runs here and its config is readable
 
 Options:
@@ -51,13 +57,29 @@ Environment:
 pub enum Command {
     Help,
     Version,
-    Status { json: bool },
+    Status {
+        json: bool,
+    },
     SelfCheck,
-    Capacity { json: bool },
+    Capacity {
+        json: bool,
+    },
     Run,
-    Health { json: bool },
+    Health {
+        json: bool,
+    },
+    Install,
+    Start,
+    Stop,
+    Uninstall {
+        keep_pairing: bool,
+    },
+    /// Internal: the built-in supervisor that `install` and `start` launch.
+    Supervise,
     Pair(PairOptions),
-    Disconnect { local: bool },
+    Disconnect {
+        local: bool,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -81,6 +103,7 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
     let mut allow_root = false;
     let mut name: Option<String> = None;
     let (mut json, mut qr, mut tailscale, mut yes, mut local) = (false, false, false, false, false);
+    let mut keep_pairing = false;
     let mut pair_code: Option<String> = None;
 
     while let Some(arg) = parser.next().map_err(|err| Error::usage(err.to_string()))? {
@@ -101,6 +124,8 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
             }
             Long("yes") if command == Some("disconnect") => yes = true,
             Long("local") if command == Some("disconnect") => local = true,
+            Long("yes") if command == Some("uninstall") => yes = true,
+            Long("keep-pairing") if command == Some("uninstall") => keep_pairing = true,
             Value(value) if name.is_none() => {
                 let text = value.into_string().map_err(|_| Error::usage("The command is not valid text."))?;
                 // `join` is the name the `matrix` CLI and the docs use.
@@ -116,6 +141,17 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
         Some("capacity") => Command::Capacity { json },
         Some("run") => Command::Run,
         Some("health") => Command::Health { json },
+        Some("install") => Command::Install,
+        Some("start") => Command::Start,
+        Some("stop") => Command::Stop,
+        Some("supervise") => Command::Supervise,
+        Some("uninstall") if yes => Command::Uninstall { keep_pairing },
+        Some("uninstall") => {
+            return Err(Error::usage(
+                "Uninstalling removes the matrix-node service and binary from this machine. \
+                 Run `matrix-node uninstall --yes` to confirm.",
+            ));
+        }
         Some("pair") => Command::Pair(PairOptions {
             pair_code,
             qr,
@@ -177,12 +213,38 @@ fn execute(
 
     let allow_root = invocation.allow_root || env("MATRIX_NODE_ALLOW_ROOT").as_deref() == Some("1");
     privilege::check_not_root(privilege::current_uid(), allow_root)?;
+    // `--allow-root` must reach the node this command starts in the
+    // background (service definition, supervisor), which never sees the
+    // flag. From here on it reads as the environment variable.
+    let with_root =
+        |name: &str| if name == "MATRIX_NODE_ALLOW_ROOT" { Some("1".to_string()) } else { env(name) };
+    let env: EnvLookup<'_> = if allow_root { &with_root } else { env };
     let paths = NodePaths::resolve(env)?;
+    // Commands that change this machine's setup run one at a time. The lock
+    // is taken before anything is read, so a command that waited its turn
+    // sees what the one before it saved.
+    let _lifecycle = match &invocation.command {
+        // Nothing to race on a machine matrix-node never touched; and
+        // uninstalling one must not create anything.
+        Command::Uninstall { .. } if !paths.config_dir.exists() => None,
+        Command::Pair(_)
+        | Command::Disconnect { .. }
+        | Command::Install
+        | Command::Start
+        | Command::Stop
+        | Command::Uninstall { .. } => Some(paths.lock_lifecycle()?),
+        _ => None,
+    };
     let config = Config::load(&paths, env)?;
     logger.debug(
         "config_loaded",
         &[("configDir", json!(paths.config_dir)), ("platformUrl", json!(config.platform_url))],
     );
+    // Every command follows the installed service, a reinstall included:
+    // the node already running keeps its directory, so the record must
+    // not move away from it. A first install records what this shell
+    // resolves.
+    let paths = install::with_installed_state_dir(paths);
     let ctx = Context { paths, config, logger, env };
 
     match invocation.command {
@@ -208,7 +270,10 @@ fn execute(
         Command::Pair(options) => {
             pairing::pair(&ctx, &options, stdout, &mut |duration| std::thread::sleep(duration))
         }
-        Command::Disconnect { local } => pairing::disconnect(&ctx, local, stdout),
+        Command::Disconnect { local } => {
+            let _no_node_runs = install::stop_before_disconnect(&ctx)?;
+            pairing::disconnect(&ctx, local, stdout)
+        }
         Command::Capacity { json } => {
             let arch = crate::hostinfo::arch_name(std::env::consts::ARCH);
             let mut monitor = Monitor::new(capacity::system_sampler(&ctx.paths.config_dir), arch);
@@ -223,6 +288,14 @@ fn execute(
         }
         Command::Run => daemon::run_command(&ctx),
         Command::Health { json } => health::command(&ctx, json, stdout),
+        Command::Install => install::install(&ctx, stdout),
+        Command::Start => install::start(&ctx, stdout),
+        Command::Stop => install::stop(&ctx, stdout),
+        Command::Uninstall { keep_pairing } => install::uninstall(&ctx, keep_pairing, stdout),
+        Command::Supervise => {
+            daemon::install_signal_handlers();
+            supervise::run(&ctx.paths, &daemon::shutdown_requested)
+        }
         Command::Help | Command::Version => Ok(()),
     }
 }
