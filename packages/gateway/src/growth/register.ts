@@ -96,6 +96,11 @@ export async function registerGrowth(options: RegisterGrowthOptions): Promise<Ga
     onError: (c) => c.json({ error: GROWTH_ERROR_MESSAGES.invalid_request, code: 'invalid_request' }, 400) });
   const ownerId = (c: Parameters<typeof requireRequestPrincipal>[0]) => requireRequestPrincipal(c).userId;
 
+  // Surfaces probe this before showing Studio v2 growth UI (e.g. the 3g.7 source list); 404 means off.
+  options.app.get('/api/growth/enabled', (c) => (owner(c)
+    ? c.json({ enabled: true, exportImports: false })
+    : c.json({ error: GROWTH_ERROR_MESSAGES.unauthorized, code: 'unauthorized' }, 401)));
+
   // C1 "Share what it did" (R-SHR-1..3).
   registerRunShareRoutes({
     app: options.app, owner, milestones, platform, terminals: options.terminals, log,
