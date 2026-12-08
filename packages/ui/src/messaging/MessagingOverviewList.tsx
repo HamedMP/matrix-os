@@ -109,8 +109,6 @@ export function MessagingOverviewList({ client, computerName, onOpen }: { client
       <h3 style={{ fontSize: 16, fontWeight: 600, margin: "0 0 8px" }}>Who can message Matrix</h3>
       <div style={box}>
         <ChannelRow name="Allowed senders" detail="Only you can message your Matrix from these apps." divider={false} action={<span style={{ fontSize: 13 }}>Only me</span>} />
-        <ChannelRow name="Ask before acting on messages" detail="Matrix asks before running anything a message asks for." divider
-          action={<span style={{ fontSize: 13 }}>On</span>} />
       </div>
     </section>
   );
