@@ -11,7 +11,7 @@ import { registerBrowserRouteRoutes } from "../browser-route/routes.js";
 import { createFileTagsRecentsRepository } from "../files/tags-recents-repository.js";
 import { registerFileTagsRecentsRoutes } from "../files/tags-recents-routes.js";
 import type { FileChangeEvent } from "../watcher.js";
-import { defineStudioV2Port, type StudioV2ModuleContext, type StudioV2ModuleHandle } from "./studio-v2-startup.js";
+import { defineStudioV2Port, PRODUCT_ANALYTICS_PORT, type StudioV2ModuleContext, type StudioV2ModuleHandle } from "./studio-v2-startup.js";
 import type { NewAppPlacementResult } from "../apps-created/placement.js";
 
 /**
@@ -116,6 +116,14 @@ export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promi
   } catch (error: unknown) {
     console.error("[ws9] Batch rename recovery failed:", error instanceof Error ? error.name : "UnknownError");
   }
+  // Product events through the composer's analytics port (read lazily; enums and counts only).
+  const track = (event: string, properties: Record<string, string | number | boolean>) => {
+    try {
+      ctx.ports.get(PRODUCT_ANALYTICS_PORT)?.capture(event, properties);
+    } catch (error: unknown) {
+      console.warn("[ws9] Product event dropped:", error instanceof Error ? error.name : "UnknownError");
+    }
+  };
   // D25: flags come from WS-2's gate through the composer port, read lazily on each check.
   const releaseGate = setWs9FeatureGateSource(() => ctx.ports.get(FEATURE_GATE_PORT));
   const browserRoute = registerBrowserRouteRoutes({
@@ -123,6 +131,7 @@ export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promi
     upgradeWebSocket: ctx.upgradeWebSocket,
     requirePrincipal: ctx.requirePrincipal,
     enabled: () => routedBrowserEnabled(ctx.env),
+    onRouteState: (state) => track("ws9_route_state", { state }),
     selfPorts: [Number(ctx.env.PORT ?? 4000), Number(ctx.env.MATRIX_SHELL_PORT ?? 3000)].filter((port) => Number.isInteger(port) && port > 0),
   });
   const routes = registerWs9Routes(ctx.app, {
@@ -139,6 +148,7 @@ export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promi
     homePath: ctx.homePath,
     enabled: async () => (await ws9FlagOn(WS9_FLAGS.umbrella, ctx.env)) && ws9FlagOn(WS9_FLAGS.workstream, ctx.env),
     ownerOf: (c) => ctx.requirePrincipal(c).userId,
+    onJob: (kind, outcome) => track("ws9_file_job", { kind, outcome }),
   });
   if (tagsRecents) {
     registerFileTagsRecentsRoutes(ctx.app, {
