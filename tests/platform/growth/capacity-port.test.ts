@@ -38,6 +38,21 @@ describe('free capacity port', () => {
     expect(await db.transaction((trx) => port.admit(trx, { clerkUserId: 'user_new', at: T0 }))).toBe('ok');
   });
 
+  it('peek gives the same answer as admit, read-only, for open, full, closed and unconfigured regions', async () => {
+    const port = createFreeCapacityPort({ regionId: REGION.id });
+    const both = async (owner: string) => [
+      await port.peek!(db, { clerkUserId: owner, at: T0 }),
+      await db.transaction((trx) => port.admit(trx, { clerkUserId: owner, at: T0 })),
+    ];
+    expect(await both('user_new')).toEqual(['ok', 'ok']);
+    await admitFreeOwners(db, 2, T0);
+    expect(await both('user_new')).toEqual(['busy', 'busy']);
+    const region = await readRegionOccupancy(db, { regionId: REGION.id, at: T0 });
+    await updateFreeRegion(db, { id: REGION.id, baseRevision: region!.region.revision, patch: { open: false, cap: 50 }, updatedBy: 'ops' });
+    expect(await both('user_new')).toEqual(['busy', 'busy']);
+    expect(await createFreeCapacityPort({ regionId: 'us-east' }).peek!(db, { clerkUserId: 'user_new', at: T0 })).toBe('ok');
+  });
+
   it('refuses a stale cap edit (optimistic concurrency in the write)', async () => {
     const first = await updateFreeRegion(db, { id: REGION.id, baseRevision: 1, patch: { cap: 5 }, updatedBy: 'ops' });
     expect(first?.revision).toBe(2);
