@@ -1,5 +1,7 @@
 import { z } from "zod/v4";
+import { AppOsInstallationSchema } from "#app-os/protocol";
 import { AppIdentitySchema, MAX_APP_BRIDGE_REPLY_BYTES, MAX_APP_CAPABILITY_BYTES } from "#app-capabilities";
+import { FileVersionCommitSchema, FileVersionsResponseSchema, type FileVersionsResponse } from "#files-api";
 
 /**
  * Contract for app access to files in the owner's home.
@@ -35,7 +37,7 @@ export const MAX_APP_FILE_REPLY_BYTES = APP_FILE_MAX_BASE64_CHARS + APP_FILE_ENV
  * sets `truncated` before a listing would exceed it. */
 export const MAX_APP_FILE_LIST_REPLY_BYTES = 8 * 1024 * 1024;
 
-export const APP_FILE_KINDS = ["files.list", "files.stat", "files.read", "files.write", "files.mkdir"] as const;
+export const APP_FILE_KINDS = ["files.list", "files.stat", "files.read", "files.write", "files.mkdir", "files.versions.list", "files.versions.read"] as const;
 export type AppFileKind = (typeof APP_FILE_KINDS)[number];
 
 /** Request body cap by kind. Only a write carries content. */
@@ -44,7 +46,7 @@ export function appFileRequestBytes(kind: AppFileKind): number {
 }
 /** Reply body cap by kind. Only a read carries content. */
 export function appFileReplyBytes(kind: AppFileKind): number {
-  if (kind === "files.read") return MAX_APP_FILE_REPLY_BYTES;
+  if (kind === "files.read" || kind === "files.versions.read") return MAX_APP_FILE_REPLY_BYTES;
   return kind === "files.list" ? MAX_APP_FILE_LIST_REPLY_BYTES : MAX_APP_BRIDGE_REPLY_BYTES;
 }
 
@@ -153,16 +155,36 @@ export const AppFileWriteInputSchema = z.strictObject({
 /** Creates the directory and any missing parents. An existing directory is success. */
 export const AppFileMkdirInputSchema = z.strictObject({ kind: z.literal("files.mkdir"), path: AppFilePathSchema });
 
+/** F-6 versions through the app bridge (WS-10 Compare): admitted exactly like `files.read`. */
+export const AppFileVersionsListInputSchema = z.strictObject({
+  kind: z.literal("files.versions.list"),
+  path: AppFilePathSchema,
+  limit: z.number().int().min(1).max(100).optional(),
+});
+export const AppFileVersionReadInputSchema = z.strictObject({
+  kind: z.literal("files.versions.read"),
+  path: AppFilePathSchema,
+  commit: FileVersionCommitSchema,
+});
+
 export const AppFileInputSchema = z.discriminatedUnion("kind", [
   AppFileListInputSchema,
   AppFileStatInputSchema,
   AppFileReadInputSchema,
   AppFileWriteInputSchema,
   AppFileMkdirInputSchema,
+  AppFileVersionsListInputSchema,
+  AppFileVersionReadInputSchema,
 ]);
 export type AppFileInput = z.infer<typeof AppFileInputSchema>;
-/** App identity is supplied by the trusted host, never by the app. */
-export const AppFileRequestSchema = z.strictObject({ app: AppIdentitySchema, input: AppFileInputSchema });
+/**
+ * App identity and installation are supplied by the trusted host, never by the
+ * app. A host adds `installation` only when `os.describe` named one, because
+ * older gateways refuse the field. A write under `apps/` needs it.
+ */
+export const AppFileRequestSchema = z.strictObject({
+  app: AppIdentitySchema, input: AppFileInputSchema, installation: AppOsInstallationSchema.optional(),
+});
 export type AppFileRequest = z.infer<typeof AppFileRequestSchema>;
 
 const Size = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
@@ -201,6 +223,8 @@ export const AppFileWriteReplySchema = z.strictObject({ path: AppFilePathSchema,
 export type AppFileWriteReply = z.infer<typeof AppFileWriteReplySchema>;
 export const AppFileMkdirReplySchema = z.strictObject({ path: AppFilePathSchema });
 export type AppFileMkdirReply = z.infer<typeof AppFileMkdirReplySchema>;
+export const AppFileVersionsListReplySchema = FileVersionsResponseSchema;
+export type AppFileVersionsListReply = FileVersionsResponse;
 
 export const APP_FILE_ERROR_CODES = ["not_found", "forbidden", "too_large", "version_conflict", "invalid_request", "unavailable"] as const;
 export const AppFileErrorCodeSchema = z.enum(APP_FILE_ERROR_CODES);
@@ -295,6 +319,14 @@ export function createAppFilesClient(invoke: (input: AppFileInput) => Promise<un
       }, AppFileWriteReplySchema);
     },
     mkdir: (path: string): Promise<AppFileMkdirReply> => request({ kind: "files.mkdir", path }, AppFileMkdirReplySchema),
+    versions: Object.freeze({
+      list: (path: string, options: { limit?: number } = {}): Promise<FileVersionsResponse> =>
+        request({ kind: "files.versions.list", path, ...(options.limit !== undefined ? { limit: options.limit } : {}) }, FileVersionsResponseSchema),
+      read: async (path: string, commit: string): Promise<AppFileContent> => {
+        const reply = await request({ kind: "files.versions.read", path, commit }, AppFileReadReplySchema);
+        return { path: reply.path, bytes: decodeAppFileBase64(reply.contentBase64), size: reply.size, version: reply.version, mimeType: reply.mimeType };
+      },
+    }),
   });
 }
 export type AppFilesClient = ReturnType<typeof createAppFilesClient>;

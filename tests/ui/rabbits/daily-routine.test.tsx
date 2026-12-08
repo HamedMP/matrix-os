@@ -1,0 +1,32 @@
+// @vitest-environment jsdom
+import React from "react";
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { RabbitSummarySchema } from "../../../packages/contracts/src/rabbits/index.js";
+import { DailyRoutine } from "../../../packages/ui/src/rabbits/routine/DailyRoutine.js";
+import type { RabbitsClient } from "../../../packages/ui/src/rabbits/rabbits-client.js";
+
+afterEach(cleanup);
+const at = new Date().toISOString();
+const pixel = RabbitSummarySchema.parse({ rabbitId: "bot_aaaaaaaaaaaaaaaa", handle: "pixel", name: "Pixel", career: "Engineer", isMatrixRabbit: false, scope: "personal",
+  look: { colour: "sky", ears: "up", eyes: "pill", accessory: "headphones" }, status: { state: "idle", asOf: at }, home: { computerId: null, label: "Main", kind: "matrix" },
+  today: { kind: "unknown" }, revision: 1, createdAt: at, updatedAt: at });
+
+describe("DailyRoutine (R.7)", () => {
+  it("places each routine on the day and names it in text, paused ones marked", async () => {
+    const routineDay = vi.fn(async () => ({ blocks: [
+      { rabbitId: pixel.rabbitId, routineId: "rt_1", name: "Standup", at: "2026-12-08T07:30:00.000Z", active: true },
+      { rabbitId: pixel.rabbitId, routineId: "rt_2", name: "Sweep", at: "2026-12-08T12:00:00.000Z", active: false },
+    ], frequent: [{ rabbitId: pixel.rabbitId, routineId: "rt_3", name: "Watch CI", fires: 1440, active: true }] }));
+    render(<DailyRoutine client={{ routineDay } as unknown as RabbitsClient} rabbits={[pixel]} onBack={() => undefined} timeZone="UTC" />);
+    expect(await screen.findByText(/Standup at 07:30/)).toBeTruthy();
+    expect(screen.getByText(/Sweep at 12:00, paused/)).toBeTruthy();
+    expect(screen.getByText(/Watch CI · runs 1440 times this day/)).toBeTruthy();
+    expect(routineDay).toHaveBeenCalledWith(expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), "UTC");
+  });
+
+  it("says when nothing runs that day", async () => {
+    render(<DailyRoutine client={{ routineDay: vi.fn(async () => ({ blocks: [], frequent: [] })) } as unknown as RabbitsClient} rabbits={[pixel]} onBack={() => undefined} timeZone="UTC" />);
+    expect(await screen.findByText("No routines run on this day.")).toBeTruthy();
+  });
+});

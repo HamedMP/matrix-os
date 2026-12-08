@@ -1,3 +1,4 @@
+import type { AppRemoval } from "../app-os/grant-store.js";
 import { createNotificationPreferenceRoutes } from "../notifications/routes.js";
 import type { NotificationPreferenceStore } from "../notifications/preferences-store.js";
 import { createNotificationEventRoutes } from "../notifications/event-routes.js";
@@ -18,6 +19,8 @@ import { registerProjectAgentContextRoute } from "../project-agent-context-route
 import type { createProjectManager } from "../project-manager.js";
 import { requireRequestPrincipal } from "../request-principal.js";
 import { registerFileRoutes } from "./file-routes.js";
+import { notifyFilesMoved } from "../files/files-moved.js";
+import { fileTransferKilled } from "../os-view-state/ws9-feature-gate.js";
 import { registerOfficeDocumentRoutes } from "../office/routes.js";
 
 type ProjectManager = ReturnType<typeof createProjectManager>;
@@ -58,6 +61,7 @@ interface ProjectFileOptions {
   projectOperationAdmission?: LegacyProjectOperationAdmission;
   /** The document service the kernel tools use; mounted as-is so both share one per-path lock. */
   officeDocumentRoutes?: Hono;
+  appRemoval?: AppRemoval;
 }
 
 /**
@@ -107,7 +111,11 @@ export function registerGatewayProjectFileRoutes(app: Hono, options: ProjectFile
     homePath,
     filePreviewService,
     projectExecutionRoots: executionRoots,
+    ...(options.appRemoval ? { appRemoval: options.appRemoval } : {}),
     getPrincipal: requireRequestPrincipal,
+    // The WS-9 module attaches its listener when it starts; until then this does nothing.
+    onMoved: notifyFilesMoved,
+    transfersEnabled: async () => !(await fileTransferKilled()),
     ...(projectPathAdmission ? {
       getOwnerId: c => requireRequestPrincipal(c).userId,
       projectPathAdmission,

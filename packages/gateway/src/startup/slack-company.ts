@@ -20,6 +20,11 @@ import { createSlackThreadResolver } from "../slack/thread-resolver.js";
 import { createSlackCanonicalReaders } from "../slack/canonical-readers.js";
 import { SlackCompanyError } from "../slack/schemas.js";
 import type { createSlackOwnerClient } from "./slack-owner-client.js";
+import { SlackEphemeralContext } from "../slack/ephemeral-context.js";
+import { runSlackStorageScrub } from "../slack/storage-scrub.js";
+import { SlackProgressReporter } from "../slack/progress-reporter.js";
+import { readSlackRunCost } from "../slack/run-cost.js";
+import { resolveMessagingPlatformOrigin } from "@matrix-os/contracts";
 
 export function createCompanyBotSetup(options:{homePath:string;ownerId:string;repository:ChatRepository;collaboration:GatewayCollaborationRuntime;
   providers:AiProviderSnapshotReader;getBots():BotServices|undefined;modelId?:string}) {
@@ -58,8 +63,24 @@ export async function startSlackCompany(options:{ownerId:string;repository:ChatR
   await bootstrapCompanyBrainDatabase(brainDb);
   const brain=new CompanyBrainService({db:brainDb,authority:collaboration.authority,ownerId:options.ownerId});
   const routes=createCompanyBrainRoutes({service:brain});
+  // Spec 2795 A2: remove Slack thread context stored by earlier releases, in the background.
+  const scrubStop=new AbortController();
+  // Passes repeat every 10 minutes until one completes (unsettled receipts and Brain conflicts defer completion).
+  const scrub=(async()=>{
+    for(let pass=0;pass<144 && !scrubStop.signal.aborted;pass++){
+      try{
+        const result=await runSlackStorageScrub({db:repository.kysely as unknown as Kysely<unknown>,ownerId:options.ownerId,brain,signal:scrubStop.signal});
+        if(result.skipped)return;
+        console.info("[slack-storage-scrub] pass",{inbox:result.inbox,brain:result.brain,chatMessages:result.chatMessages,queuedTurns:result.queuedTurns,
+          previews:result.previews,deferred:result.deferred,failures:result.failures});
+        if(!result.failures && !result.deferred)return;
+      }catch(error:unknown){ console.warn("[slack-storage-scrub] unavailable",error instanceof Error ? error.name : "UnknownError"); }
+      await new Promise<void>((resolve)=>{ const timer=setTimeout(resolve,600_000); scrubStop.signal.addEventListener("abort",()=>{clearTimeout(timer);resolve();},{once:true}); });
+    }
+  })();
+  const stopScrub=async()=>{ scrubStop.abort(); await scrub; };
   if(!collaboration.chatExecutionAdapter || !collaboration.sharedAiCapability?.eligibility.matrixBot || !options.bots.adapter) {
-    return {brain,routes,service:undefined,async close(){}};
+    return {brain,routes,service:undefined,async close(){await stopScrub();}};
   }
   await bootstrapSlackCompanyDatabase(slackDb);
   const execution=collaboration.chatExecutionAdapter;
@@ -92,7 +113,13 @@ export async function startSlackCompany(options:{ownerId:string;repository:ChatR
       }
     },
   });
+  // swarm-stub: ChatEphemeralContextPort from WS-5. Without the port, thread context is never read or stored (R-S8).
+  const ephemeral=new SlackEphemeralContext();
+  const progress=new SlackProgressReporter((envelope,items)=>options.client.progress(envelope,items));
+  // R-S6: teleport links point at the platform app origin; an invalid override disables them.
+  const teleportOrigin=resolveMessagingPlatformOrigin(process.env.MATRIX_APP_ORIGIN)??undefined;
   const service=new SlackCompanyService({db:slackDb,ownerId:options.ownerId,authority:collaboration.authority,execution,resolveThread,...readers,
-    brain,readThread:options.client.readThread,sendReply:options.client.sendReply,onAdmitted:options.client.react});
-  return{service,brain,routes,async close(){await service.close();}};
+    brain,ephemeral,progress,...(teleportOrigin?{teleportOrigin}:{}),settleSpend:options.client.settleSpend,
+    readRunCost:runId=>readSlackRunCost(repository.kysely as unknown as Kysely<unknown>,runId),readThread:options.client.readThread,sendReply:options.client.sendReply,onAdmitted:options.client.react});
+  return{service,brain,routes,async close(){await stopScrub();await service.close();progress.close();}};
 }

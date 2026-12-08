@@ -31,6 +31,8 @@ export interface PlatformOrganizations {
   projection: OrganizationMembershipProjection;
   controlAuthority: CollaborationControlAuthority;
   register(app: Hono<any>): void;
+  /** Set once org billing exists (it is composed later): refuses deleting an org that still has billing. */
+  setDeletionBlocker(blocker: (organizationId: string) => Promise<string | null>): void;
   shutdown(): Promise<void>;
 }
 
@@ -81,7 +83,9 @@ export async function createPlatformOrganizations(options: {
       return [...new Set(runtimeIds.map((runtimeId) => logicalRuntimeIdFor(runtimeId)).filter((value): value is string => Boolean(value)))];
     },
   });
+  let deletionBlocker: ((organizationId: string) => Promise<string | null>) | undefined;
   const routes = createPlatformOrganizationRoutes({
+    deletionBlocker: async (organizationId) => (deletionBlocker ? deletionBlocker(organizationId) : null),
     repository,
     projection,
     controlAuthority,
@@ -111,6 +115,9 @@ export async function createPlatformOrganizations(options: {
       if (registered || closing) throw new Error("Platform organization routes are already registered or shutting down");
       registered = true;
       app.route("/", routes);
+    },
+    setDeletionBlocker(blocker) {
+      deletionBlocker = blocker;
     },
     async shutdown() {
       if (closing) return;

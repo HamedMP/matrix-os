@@ -6,6 +6,7 @@ import {
   AppFileInputSchema,
   AppFileListReplySchema,
   AppFileMkdirReplySchema,
+  AppFileVersionsListReplySchema,
   AppFileReadReplySchema,
   AppFileStatReplySchema,
   AppFileWriteReplySchema,
@@ -42,6 +43,8 @@ const REPLY_SCHEMAS: Record<AppFileKind, z.ZodType> = {
   "files.read": AppFileReadReplySchema,
   "files.write": AppFileWriteReplySchema,
   "files.mkdir": AppFileMkdirReplySchema,
+  "files.versions.list": AppFileVersionsListReplySchema,
+  "files.versions.read": AppFileReadReplySchema,
 };
 const KvReadReplySchema = z.object({ value: z.unknown() });
 

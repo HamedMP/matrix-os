@@ -1,0 +1,59 @@
+import type { Env, Hono, MiddlewareHandler } from 'hono';
+import type { PlatformDB } from '../db.js';
+import type { CustomerVpsObjectStore } from '../customer-vps-r2.js';
+import { PLATFORM_FEATURE_FLAGS, resolveRuntimeSwitch, type RuntimeSwitch, type ServerFeatureFlags } from '../feature-flags/server-flags.js';
+import { resolveStoreArtifacts } from './artifact-store.js';
+import { createStoreChecksWorker } from './checks-worker.js';
+import { createStoreMachineRoutes, createStoreRoutes } from './routes.js';
+import { resolveStoreSigner } from './signing.js';
+import { seedStoreFromBundledGallery } from './startup.js';
+
+/**
+ * The Matrix Store rollout switch (spec 2786), evaluated for the platform, never per owner.
+ *
+ * | Configured, flag known | Cold start / missing flag | No key configured |
+ * | --- | --- | --- |
+ * | flag | closed | open (local development and self-hosting) |
+ *
+ * Closed: the public catalog, machine routes and checks worker answer `paused` or idle. Operator
+ * review under /admin/store stays available so pending versions can still be decided or withdrawn.
+ */
+export const STORE_PLATFORM_SUBJECT = 'platform:matrix-store';
+const STORE_SWITCH: RuntimeSwitch = { flag: PLATFORM_FEATURE_FLAGS.matrixStore, whenUnconfigured: true, whenUnknown: false };
+
+export function createStoreSwitch(flags: ServerFeatureFlags | undefined): () => Promise<boolean> {
+  return () => resolveRuntimeSwitch(flags, STORE_SWITCH, { distinctId: STORE_PLATFORM_SUBJECT });
+}
+
+function pausedWhenClosed<E extends Env>(open: () => Promise<boolean>): MiddlewareHandler<E> {
+  return async (c, next) => {
+    // The kill list is a safety channel: it keeps serving while the Store is paused.
+    if (c.req.method === 'GET' && c.req.path.endsWith('/kill-list')) return next();
+    if (!await open()) return c.json({ error: 'paused' }, 503);
+    await next();
+  };
+}
+
+/**
+ * Mounts the public catalog and machine routes, starts the checks worker and seeds the bundled
+ * catalog. Mount before session routing: both route groups authenticate themselves and keep their
+ * own body limits (a submission carries an 8 MB artifact). Returns the shutdown for the worker.
+ */
+export function mountMatrixStore<E extends Env>(app: Hono<E>, deps: {
+  db: PlatformDB; edgeSecret?: string; platformSecret: string; sitesObjectStore?: CustomerVpsObjectStore;
+  env: NodeJS.ProcessEnv; featureFlags?: ServerFeatureFlags;
+}): () => Promise<void> {
+  const open = createStoreSwitch(deps.featureFlags);
+  const signer = resolveStoreSigner(deps.env);
+  const keyring = signer ? [{ id: signer.keyId, publicKeyPem: signer.publicKeyPem }] : [];
+  const artifacts = resolveStoreArtifacts(deps.sitesObjectStore, deps.env);
+  app.use('/api/store/v2/*', pausedWhenClosed<E>(open));
+  app.use('/internal/containers/:handle/store/*', pausedWhenClosed<E>(open));
+  app.route('/api/store/v2', createStoreRoutes({ db: deps.db, edgeSecret: deps.edgeSecret, cursorSecret: deps.platformSecret || undefined, keyring, killSigner: signer }));
+  app.route('/internal/containers/:handle/store', createStoreMachineRoutes({ db: deps.db, platformSecret: deps.platformSecret, artifacts, signer }));
+  void deps.db.ready.then(() => seedStoreFromBundledGallery(deps.db))
+    .catch((error: unknown) => console.warn('[store] first-party seed failed', error instanceof Error ? error.name : 'UnknownError'));
+  if (!artifacts) return async () => undefined;
+  const worker = createStoreChecksWorker({ db: deps.db, artifacts, enabled: open });
+  return () => worker.stop();
+}

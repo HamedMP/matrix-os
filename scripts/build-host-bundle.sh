@@ -2,6 +2,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Studio v2 dev build only (ENG-756): bake every studio_v2* flag into the preview bundle.
+source "$ROOT_DIR/distro/customer-vps/host-bin/matrix-studio-v2-dev-flags"
 DIST_DIR="${HOST_BUNDLE_DIST_DIR:-$ROOT_DIR/dist/host-bundle}"
 STAGE_DIR="$DIST_DIR/stage"
 BUNDLE_NAME="matrix-host-bundle.tar.gz"
@@ -117,6 +119,13 @@ ZELLIJ_ACTUAL_VERSION="$("$STAGE_DIR/bin/zellij" --version)"
 timeout --signal=KILL 15s node "$ROOT_DIR/scripts/smoke-zellij-host-query.mjs" "$STAGE_DIR/bin/zellij"
 timeout --signal=KILL 15s node "$ROOT_DIR/scripts/smoke-zellij-watcher-sizing.mjs" "$STAGE_DIR/bin/zellij"
 node --import tsx "$ROOT_DIR/scripts/smoke-zellij-session-config.ts" "$STAGE_DIR/bin/zellij"
+# Pinned herdr-core (spec 2772 A1): verified against desktop/herdr-core.json, then smoke-tested.
+HERDR_CORE_VERSION="$(node "$ROOT_DIR/scripts/host-bundle/herdr-core-artifact.mjs" x86_64 "$DIST_DIR/herdr-core")"
+install -m 0755 "$DIST_DIR/herdr-core/hc" "$STAGE_DIR/bin/hc"
+install -m 0644 "$DIST_DIR/herdr-core/NOTICES.txt" "$STAGE_DIR/bin/HERDR_CORE_NOTICES.txt"
+printf '%s\n' "$HERDR_CORE_VERSION" > "$STAGE_DIR/bin/HERDR_CORE_VERSION"
+[ "$("$STAGE_DIR/bin/hc" --version)" = "hc $HERDR_CORE_VERSION" ]
+timeout --signal=KILL 60s node "$ROOT_DIR/scripts/smoke-herdr-core.mjs" "$STAGE_DIR/bin/hc" "$HERDR_CORE_VERSION"
 # Package pinned Node + complete native/JS/protocol closure before selecting a generation.
 TERMINAL_RUNTIME_GENERATION="$(node "$ROOT_DIR/scripts/build-terminal-generation.mjs" \
   "$STAGE_DIR/runtime/node/bin/node" "$STAGE_DIR/bin/zellij" "$STAGE_DIR/terminal-runtime")"

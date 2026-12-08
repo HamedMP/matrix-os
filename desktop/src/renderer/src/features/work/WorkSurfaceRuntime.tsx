@@ -1,3 +1,4 @@
+import { useDesktopArchiveStudio } from "../chat/use-desktop-archive-studio";
 import type { Project } from "../../stores/board";
 import { chatImportSourceVersionUrl } from "@matrix-os/ui";
 import { useWorkAgentDraftRequest } from "./use-work-agent-draft-request";
@@ -132,12 +133,14 @@ export function WorkArchiveProvider({ children }: { children: ReactNode }) {
   return <ArchiveNavigation.Provider value={value}>{children}</ArchiveNavigation.Provider>;
 }
 
-export function WorkArchiveOutlet({ client, projects, children }: { client: CanonicalChatClient | null; projects: readonly Project[]; children: ReactNode }) {
+export function WorkArchiveOutlet({ client, projects, children, onOpenChat }: { client: CanonicalChatClient | null; projects: readonly Project[]; children: ReactNode; onOpenChat?(chatId: string): void }) {
   const archive = useWorkArchiveNavigation();
+  // Studio "Open" after a restore closes the archive and opens the restored chat, as on Web.
+  const archiveStudio = useDesktopArchiveStudio(onOpenChat ? (chatId) => { archive?.close(); onOpenChat(chatId); } : undefined);
   const showingArchive = Boolean(archive?.open && client);
   return <>
     <div hidden={showingArchive} className={showingArchive ? "hidden" : "contents"}>{children}</div>
-    {showingArchive && client && archive ? <ArchivedChatsPage client={client} projects={projects} onChanged={() => archive.changed("page")} refreshVersion={archive.version}/> : null}
+    {showingArchive && client && archive ? <ArchivedChatsPage client={client} projects={projects} onChanged={() => archive.changed("page")} refreshVersion={archive.version} {...(archiveStudio ? { studio: archiveStudio } : {})}/> : null}
   </>;
 }
 

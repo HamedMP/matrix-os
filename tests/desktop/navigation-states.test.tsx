@@ -53,7 +53,8 @@ it("opens supported actions from row ellipsis and keeps Delete separated and con
   fireEvent.pointerDown(menu, { button: 0, ctrlKey: false });
   const deleteItem = await screen.findByRole("menuitem", { name: "Delete" });
   expect(deleteItem.previousElementSibling?.getAttribute("role")).toBe("separator");
-  expect(screen.getAllByRole("menuitem")).toEqual(["Pin", "Rename", "Delete"].map(name => screen.getByRole("menuitem", { name, exact: true })));
+  // L10.1 order (spec 2783 R12): Rename before Pin.
+  expect(screen.getAllByRole("menuitem")).toEqual(["Rename", "Pin", "Delete"].map(name => screen.getByRole("menuitem", { name, exact: true })));
   expect(remove).not.toHaveBeenCalled();
   fireEvent.click(deleteItem);
   expect(remove).toHaveBeenCalledOnce();

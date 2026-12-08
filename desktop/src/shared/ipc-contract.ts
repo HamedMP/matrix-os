@@ -18,6 +18,7 @@ import { LOCAL_CHAT_IMPORT_INVOKE, LOCAL_CHAT_IMPORT_EVENTS } from "./local-chat
 import { CHAT_ELECTRON_PREVIEW_INVOKE } from "./chat-electron-preview-ipc";
 import { MAC_TERMINAL_PROBE_INVOKE } from "./mac-terminal-probe-ipc";
 import { NativeAppOpenEventSchema } from "./native-app-open";
+import { SettingsConnectServiceSchema } from "@matrix-os/contracts";
 import { SHARED_APP_DEEP_LINK_EVENTS, SHARED_APP_DEEP_LINK_INVOKE } from "./shared-app-deep-link-ipc";
 import { NativeAppChatCancellationSchema, NativeAppChatCompletionSchema, NativeAppOpenChatEventSchema } from "./native-app-chat";
 import {
@@ -151,6 +152,9 @@ const STATE_KEYS = [
   "recents",
   "projectViews",
   "providerPreferences",
+  // Studio (spec 2781): separate from desktopShell so a downgraded build ignores Studio.
+  "studioShell",
+  "firstRun",
   // keyboardShortcuts is deliberately absent: only shortcuts:set may write it.
 ] as const;
 
@@ -462,6 +466,7 @@ export const INVOKE_CHANNELS = {
       z.strictObject({
         kind: z.literal("browser"),
         url: z.string().min(1).max(2_048),
+        route: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/).optional(),
         bounds: BoundsSchema,
         active: z.boolean().optional(),
       }),
@@ -494,6 +499,18 @@ export const INVOKE_CHANNELS = {
   },
   "embed:suspend-all": {
     request: Empty,
+    response: Ok,
+  },
+  // WS-9 C3: routed browser network log and DevTools, per computer slot.
+  "browser:network-log": {
+    request: z.object({ slot: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/) }).strict(),
+    response: z.object({ entries: z.array(z.object({
+      at: z.number(), method: z.string().max(16), url: z.string().max(2048), status: z.number().int().nullable(),
+      error: z.string().max(120).optional(), resourceType: z.string().max(40).optional(), via: z.string().max(63),
+    })).max(500) }),
+  },
+  "browser:open-devtools": {
+    request: z.object({ slot: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/), url: z.string().max(2048) }).strict(),
     response: Ok,
   },
   "embed:reload": {
@@ -580,6 +597,13 @@ export const EVENT_CHANNELS = {
   ...INSTALLED_APPS_EVENTS,
   "app:generate": AppGenerateEventSchema,
   "app:open": NativeAppOpenEventSchema,
+  // D29: an app opened Settings › Connect Apps with one service preselected.
+  "app:open-settings": z.object({
+    section: z.literal("integrations"),
+    connect: SettingsConnectServiceSchema,
+    runtimeSlot: z.string().min(1).max(64),
+    authGeneration: z.number().int().min(0),
+  }).strict(),
   "app:open-chat": NativeAppOpenChatEventSchema,
   "app:open-chat-cancel": NativeAppChatCancellationSchema,
   "analytics:capture": DesktopAnalyticsDetailSchema,

@@ -1,6 +1,7 @@
 import type { Transaction } from 'kysely';
 import type { PlatformDatabase } from '../db.js';
-export const ACCOUNT_DELETION_GRACE_MS = 5 * 24 * 60 * 60 * 1000;
+/** Shared with the deletion page and Native Mobile (spec 2792 LC-22). */
+export { ACCOUNT_DELETION_GRACE_MS } from '@matrix-os/contracts/lifecycle';
 export const ACCOUNT_DELETION_STEPS = ['billing', 'vps', 'integrations', 'apple', 'storage', 'data', 'clerk'] as const;
 export type AccountDeletionStep = typeof ACCOUNT_DELETION_STEPS[number];
 export interface AppleDeletionToken { clientId: string; token: string; tokenType: 'access_token' | 'refresh_token'; }

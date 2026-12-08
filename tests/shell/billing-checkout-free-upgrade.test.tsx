@@ -14,7 +14,7 @@ import { mockBrowserTimeZone } from "../helpers/browser-timezone.js";
  * generic outage, or the server's error string rendered instead of the fixed copy.
  */
 
-const posthogClientMock = vi.hoisted(() => ({ capturePostHogEvent: vi.fn(), capturePostHogLog: vi.fn() }));
+const posthogClientMock = vi.hoisted(() => ({ capturePostHogEvent: vi.fn(), capturePostHogLog: vi.fn(), getShellFeatureFlagSource: () => undefined }));
 vi.mock("../../shell/src/lib/posthog-client.js", () => posthogClientMock);
 
 async function loadBillingSection() {

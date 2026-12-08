@@ -11,6 +11,7 @@ import { createBotSessionsRepository } from "../../../packages/gateway/src/bots/
 import { createBotTasksRepository } from "../../../packages/gateway/src/bots/repositories/tasks.js";
 import { BotRuntimeRegistry, type BotRuntimeBinding } from "../../../packages/gateway/src/bots/runtime-registry.js";
 import { BOT, NOW, OWNER, createBotStateDatabase, insertChat } from "./bot-state-support.js";
+import { createRabbitActionGate } from "../../../packages/gateway/src/rabbits/action-gate.js";
 
 const RUNTIME = `runtime_${"e".repeat(32)}`;
 const REQUEST_ID = "018f0ce5-7b4a-7f95-a7c8-acae0dc5c5d1";
@@ -50,6 +51,7 @@ function setup(overrides: {
   publish?: () => Promise<void>;
   revalidateBinding?: () => Promise<boolean>;
   authorizeGroup?: import("../../../packages/gateway/src/bots/runtime-registry.js").GroupBotAuthorizer;
+  actionGate?: { assert(binding: never, request: BotToolRequest): Promise<void>; isPaused(binding: never): Promise<boolean> };
 } = {}) {
   const registry = new BotRuntimeRegistry();
   registry.bind(binding);
@@ -86,6 +88,7 @@ function setup(overrides: {
     now: () => new Date(NOW),
     ...(overrides.toolTimeoutMs ? { toolTimeoutMs: overrides.toolTimeoutMs } : {}),
     ...(overrides.maxTrackedRuns ? { maxTrackedRuns: overrides.maxTrackedRuns } : {}),
+    ...(overrides.actionGate ? { actionGate: overrides.actionGate } : {}),
   });
   return { actions, registry, events, tools, lifetime };
 }
@@ -596,5 +599,64 @@ describe("group bot broker fencing", () => {
       .resolves.toMatchObject({ ok: true, result: { revision: 3 } });
     await expect(actions.handleFrame(frame({ action: "bot.session.load", runId: binding.runId })))
       .resolves.toMatchObject({ ok: true, result: { messages: nextMessages } });
+  });
+});
+
+describe("rabbit action gate seam (FR-16)", () => {
+  const gateFor = (rule: "allow" | "ask" | "deny" | Error, profiled = true) => createRabbitActionGate({
+    decide: vi.fn(async () => { if (rule instanceof Error) throw rule; return { rule, profiled }; }),
+  }, { enabled: async () => true });
+
+  it("refuses a denied action before preflight, checkpoint or dispatch", async () => {
+    const prepare = vi.fn(async () => undefined);
+    const { actions, tools } = setup({ actionGate: gateFor("deny"), tools: { prepare } });
+    await expect(actions.handleFrame(tool())).resolves.toMatchObject({ ok: false, code: "denied" });
+    expect(prepare).not.toHaveBeenCalled();
+    expect(tools.dispatch).not.toHaveBeenCalled();
+    expect(await db.selectFrom("bot_tool_checkpoints").selectAll().execute()).toEqual([]);
+  });
+
+  it("refuses when the rabbit policy cannot be read, rather than allowing", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { actions, tools } = setup({ actionGate: gateFor(Object.assign(new Error("connection lost"), { code: "57P01" })) });
+    await expect(actions.handleFrame(tool())).resolves.toMatchObject({ ok: false, code: "unavailable" });
+    expect(tools.dispatch).not.toHaveBeenCalled();
+    expect(await db.selectFrom("bot_tool_checkpoints").selectAll().execute()).toEqual([]);
+  });
+
+  it("refuses every tool call of a paused rabbit", async () => {
+    const gate = createRabbitActionGate({ decide: vi.fn(async () => ({ rule: "allow" as const, profiled: true })) }, { enabled: async () => true, paused: async () => true });
+    const { actions, tools } = setup({ actionGate: gate });
+    await expect(actions.handleFrame(tool())).resolves.toMatchObject({ ok: false, code: "not_granted" });
+    expect(tools.dispatch).not.toHaveBeenCalled();
+    expect(await db.selectFrom("bot_tool_checkpoints").selectAll().execute()).toEqual([]);
+  });
+
+  it("refuses a rabbit's ask on a file write before preflight, checkpoint or dispatch, since nothing would ask the owner", async () => {
+    const prepare = vi.fn(async () => undefined);
+    const { actions, tools } = setup({ actionGate: gateFor("ask"), tools: { prepare } });
+    await expect(actions.handleFrame(tool())).resolves.toMatchObject({ ok: false, code: "not_granted" });
+    expect(prepare).not.toHaveBeenCalled();
+    expect(tools.dispatch).not.toHaveBeenCalled();
+    expect(await db.selectFrom("bot_tool_checkpoints").selectAll().execute()).toEqual([]);
+  });
+
+  it("leaves an ask to a capability that asks the owner itself, and an allow to run", async () => {
+    binding.capabilities = ["github.developer", "artifact.write"];
+    const prepare = vi.fn(async () => undefined);
+    const { actions, tools } = setup({ actionGate: gateFor("ask"), tools: { prepare } });
+    await expect(actions.handleFrame(tool({ capability: "github.developer", args: { action: "push", path: "repo", expectedHead: "a".repeat(40) } })))
+      .resolves.toMatchObject({ ok: true });
+    expect(prepare).toHaveBeenCalledOnce();
+    expect(tools.dispatch).toHaveBeenCalledOnce();
+    const allowed = setup({ actionGate: gateFor("allow") });
+    await expect(allowed.actions.handleFrame(tool({ toolCallId: "call_2" }))).resolves.toMatchObject({ ok: true });
+    expect(allowed.tools.dispatch).toHaveBeenCalledOnce();
+  });
+
+  it("does not refuse a file write of a bot that has no rabbit profile", async () => {
+    const { actions, tools } = setup({ actionGate: gateFor("ask", false) });
+    await expect(actions.handleFrame(tool())).resolves.toMatchObject({ ok: true });
+    expect(tools.dispatch).toHaveBeenCalledOnce();
   });
 });

@@ -156,17 +156,20 @@ export function MessageMetadata({
   timestamp,
   role,
   copyText,
+  actions,
 }: {
   content: string;
   timestamp: number;
   role: "Assistant" | "User" | "Scheduled task";
   copyText: ConversationPresentationCallbacks["copyText"];
+  actions?: React.ReactNode;
 }) {
   const date = Number.isFinite(timestamp) ? new Date(timestamp) : null;
   const isoTimestamp = date && !Number.isNaN(date.getTime()) ? date.toISOString() : null;
 
   return (
     <MessageFooter className="gap-1.5 opacity-0 transition-opacity duration-150 group-hover/message:opacity-100 group-focus-within/message:opacity-100 motion-reduce:transition-none">
+      {actions}
       <CopyAction text={content} target={`${role.toLowerCase()} message`} copyText={copyText} />
       {isoTimestamp ? (
         <time

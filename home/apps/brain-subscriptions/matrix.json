@@ -1,0 +1,48 @@
+{
+  "name": "Subscriptions",
+  "description": "What you pay for every month and year, when it renews, and whether you still use it.",
+  "category": "finance",
+  "icon": "brain-subscriptions",
+  "author": "system",
+  "version": "1.0.0",
+  "scope": "personal",
+  "storage": {
+    "tables": {
+      "subscriptions": {
+        "columns": {
+          "name": "text",
+          "amount_minor": "integer",
+          "currency": "text",
+          "cadence": "text",
+          "renews_on": "text",
+          "remind_days_before": "integer",
+          "cancel_url": "text",
+          "used_on": "text"
+        },
+        "indexes": [
+          "renews_on"
+        ]
+      }
+    }
+  },
+  "runtime": "vite",
+  "slug": "brain-subscriptions",
+  "runtimeVersion": "^1.0.0",
+  "listingTrust": "first_party",
+  "build": {
+    "install": "true",
+    "command": "vite build --base ./ --outDir dist",
+    "output": "dist",
+    "timeout": 180,
+    "sourceGlobs": [
+      "src/**",
+      "../_shared/**",
+      "../../_shared/**",
+      "index.html",
+      "matrix.json",
+      "vite.config.ts",
+      "../../system/icons/brain-subscriptions.png",
+      "../../system/icons/v3-*.png"
+    ]
+  }
+}

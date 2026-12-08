@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agents first</title>
+  <style>
+    :root { color-scheme: light dark; font-family: var(--font-sans, system-ui, sans-serif); }
+    body { margin: 0; background: var(--background, Canvas); color: var(--foreground, CanvasText); }
+    header { padding: 12px 16px; font-weight: 600; font-size: 14px; border-bottom: 1px solid var(--border, #8884); }
+    main { display: flex; gap: 12px; padding: 12px; overflow-x: auto; }
+    section { min-width: 220px; border: 1px solid var(--border, #8884); border-radius: 10px; padding: 10px; background: var(--card, transparent); }
+    h2 { margin: 0 0 8px; font-size: 13px; }
+    li { font-size: 13px; list-style: none; padding: 4px 0; }
+    ul { margin: 0; padding: 0; }
+    .status { color: var(--muted-foreground, GrayText); font-size: 12px; }
+    #notice { padding: 16px; font-size: 13px; color: var(--muted-foreground, GrayText); }
+  </style>
+</head>
+<body>
+  <header>Agents first</header>
+  <p id="notice" role="status">Loading terminals…</p>
+  <main id="columns" aria-live="polite"></main>
+  <script src="app.js"></script>
+</body>
+</html>

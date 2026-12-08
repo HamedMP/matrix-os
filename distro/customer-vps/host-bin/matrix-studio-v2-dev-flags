@@ -1,0 +1,8 @@
+# Studio v2 dev build ONLY (ENG-756, branch hamed/studio-v2-dev). Never on main or a PR branch.
+# Sourced by scripts/build-host-bundle.sh (bakes NEXT_PUBLIC_/VITE_ flags into the shell) and by
+# matrix-gateway / matrix-shell on the preview VPS (server gates read MATRIX_FLAGS).
+# Same list as the dev stack's devbuild.env; *_kill flags stay off (D19). An explicit env value wins.
+STUDIO_V2_DEV_FLAGS="all,-ws9_routed_browser_kill,-ws9_file_transfer_kill,studio_v2,studio_v2_terminals,terminal_direct_link,studio_v2_api,studio_v2_shell,studio_v2_first_run,studio_v2_agents,studio_v2_chat,chat_file_restore,studio_v2_rabbits,studio_v2_rabbits_webhooks,studio_v2_rabbits_triggers_poll,studio_v2_rabbits_world,studio_v2_rabbits_chat_hatch,studio_v2_brain,brain_company,brain_her,brain_personal_apps,studio_v2_ws9,studio_v2_office,studio_v2_team_org,team-invite-links,org-apps,org-app-roles,org-connectors,task-sources,studio_v2_discover,discover_voice,discover_capture,discover_public_links,studio_v2_store,matrix-store,matrix-store-install,matrix-store-publish,studio_v2_messaging,messaging-slack-routes,messaging-telegram-rabbit,studio_v2_voice,studio_v2_voice_local_stt,studio_v2_lifecycle,free-upgrade-enabled,plan-change,studio_v2_growth,studio_v2_mobile,ws17_push_actions,ws17_live_activities,ws17_widgets"
+export MATRIX_FLAGS="${MATRIX_FLAGS:-$STUDIO_V2_DEV_FLAGS}"
+export NEXT_PUBLIC_MATRIX_FLAGS="${NEXT_PUBLIC_MATRIX_FLAGS:-$STUDIO_V2_DEV_FLAGS}"
+export VITE_MATRIX_FLAGS="${VITE_MATRIX_FLAGS:-$STUDIO_V2_DEV_FLAGS}"

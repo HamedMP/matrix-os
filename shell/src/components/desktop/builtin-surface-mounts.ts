@@ -1,0 +1,11 @@
+// One import line per workstream that registers a built-in window through
+// `registerBuiltinSurface` (ws9-builtins.tsx). Keep this file additive: each
+// line imports a module whose top level calls `registerBuiltinSurface(...)`.
+import "../agents/agents-builtin";
+import "@/components/rabbits/rabbits-builtin";
+import "../brain/register-brain-surface";
+import "@/components/store/web-store-surface";
+import "@/components/discovery/discover-builtin";
+
+export {};
+import "../browser-app/register";

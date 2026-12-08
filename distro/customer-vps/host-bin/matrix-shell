@@ -5,6 +5,10 @@ source /opt/matrix/env/host.env
 if [ -r /opt/matrix/bin/matrix-owner-env ]; then
   source /opt/matrix/bin/matrix-owner-env
 fi
+# Studio v2 dev build only (ENG-756).
+if [ -r /opt/matrix/bin/matrix-studio-v2-dev-flags ]; then
+  source /opt/matrix/bin/matrix-studio-v2-dev-flags
+fi
 
 NODE_BIN="${MATRIX_NODE_BIN:-/opt/matrix/runtime/node/bin/node}"
 APP_DIR="${MATRIX_APP_DIR:-/opt/matrix/app}"

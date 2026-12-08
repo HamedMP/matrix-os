@@ -160,6 +160,19 @@ export function splitPaneInTree(node: PaneNode, paneId: string, dir: "horizontal
   return { ...node, children: [splitPaneInTree(node.children[0], paneId, dir), splitPaneInTree(node.children[1], paneId, dir)] };
 }
 
+/** Splits `paneId`, putting `pane` (for example one attached to an existing terminal) beside it. */
+export function splitPaneWithPane(
+  node: PaneNode,
+  paneId: string,
+  dir: "horizontal" | "vertical",
+  pane: Extract<PaneNode, { type: "pane" }>,
+): PaneNode {
+  if (node.type === "pane") {
+    return node.id === paneId ? { type: "split", direction: dir, children: [node, pane], ratio: 0.5 } : node;
+  }
+  return { ...node, children: [splitPaneWithPane(node.children[0], paneId, dir, pane), splitPaneWithPane(node.children[1], paneId, dir, pane)] };
+}
+
 export function closePaneInTree(node: PaneNode, paneId: string): PaneNode | null {
   if (node.type === "pane") return node.id === paneId ? null : node;
   const l = node.children[0], r = node.children[1];

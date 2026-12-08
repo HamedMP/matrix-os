@@ -1081,3 +1081,12 @@ describe("proxy auth: sign-in redirects", () => {
     expect(nextResponseRedirect).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("org invite join page is public (spec 2789 A3)", () => {
+  it("allows exactly /join/<22-char code>, nothing nested or malformed", () => {
+    expect(isPublicShellPath("/join/AbCdEfGhIjKlMnOpQrStUv")).toBe(true);
+    expect(isPublicShellPath("/join/AbCdEfGhIjKlMnOpQrStUv/x")).toBe(false);
+    expect(isPublicShellPath("/join/short")).toBe(false);
+    expect(isPublicShellPath("/join")).toBe(false);
+  });
+});

@@ -1,0 +1,175 @@
+import { createHash, randomUUID } from "node:crypto";
+import { safeAnalytics, type AgentsAnalytics } from "./analytics.js";
+import { sql, type Kysely, type Transaction } from "kysely";
+import type { RegisterWaitEdgeRequest, WaitEdge, WaitGraph } from "@matrix-os/contracts/agents-orchestration";
+import type { AgentsDatabase } from "./database.js";
+import { appendAgentEvent } from "./events.js";
+import { AgentsError } from "./errors.js";
+import type { InboxService } from "./inbox-service.js";
+
+/** LIV-3: a lease each poll renews; an expired edge is swept. */
+export const WAIT_LEASE_MS = 180_000;
+/** Spec Resource management: at most 4,096 edges per owner; the DFS visits at most that many nodes. */
+export const MAX_WAIT_EDGES = 4_096;
+
+type Vertex = string;
+const vertex = (kind: string, id: string): Vertex => `${kind}:${id}`;
+
+/**
+ * Finds a path target ⇝ waiter over the stored edges (DFS, at most 4,096 vertices).
+ * Returns the vertices of the cycle the new edge would close, or null.
+ */
+export function findCycle(edges: ReadonlyArray<{ from: Vertex; to: Vertex }>, waiter: Vertex, target: Vertex): Vertex[] | null {
+  const out = new Map<Vertex, Vertex[]>();
+  for (const edge of edges) {
+    const list = out.get(edge.from);
+    if (list) list.push(edge.to);
+    else out.set(edge.from, [edge.to]);
+  }
+  const parent = new Map<Vertex, Vertex | null>([[target, null]]);
+  const stack: Vertex[] = [target];
+  while (stack.length > 0 && parent.size <= MAX_WAIT_EDGES) {
+    const current = stack.pop()!;
+    if (current === waiter) {
+      const path: Vertex[] = [];
+      for (let at: Vertex | null = current; at !== null; at = parent.get(at) ?? null) path.unshift(at);
+      return [waiter, ...path.filter((entry, index) => index > 0 || entry !== waiter)];
+    }
+    for (const next of out.get(current) ?? []) {
+      if (parent.has(next)) continue;
+      parent.set(next, current);
+      stack.push(next);
+    }
+  }
+  return null;
+}
+
+export interface WaitGraphService {
+  /** LIV-4: insert under the owner's wait-graph lock after a cycle check; a cycle is 409 wait_cycle with the names. */
+  register(ownerId: string, edge: RegisterWaitEdgeRequest): Promise<WaitEdge>;
+  renew(ownerId: string, edgeId: string): Promise<void>;
+  release(ownerId: string, edgeId: string): Promise<void>;
+  get(ownerId: string): Promise<WaitGraph>;
+  /**
+   * Expired edges go; a cycle that formed anyway (status-derived waits, older bundles)
+   * becomes one Deadlock item naming it (LIV-4).
+   */
+  sweep(ownerId: string): Promise<{ expired: number; deadlocks: number }>;
+}
+
+export function createWaitGraphService(options: {
+  db: Kysely<AgentsDatabase>;
+  inbox: InboxService;
+  computerId: string | null;
+  now?: () => Date;
+  onChange?: (ownerId: string) => void;
+  analytics?: AgentsAnalytics;
+}): WaitGraphService {
+  const capture = safeAnalytics(options.analytics);
+  const { db, inbox } = options;
+  const now = options.now ?? (() => new Date());
+  const changed = (ownerId: string) => {
+    try {
+      options.onChange?.(ownerId);
+    } catch (error: unknown) {
+      console.warn("[agents] wait graph change listener failed:", error instanceof Error ? error.name : "unknown_error");
+    }
+  };
+
+  async function lock(trx: Transaction<AgentsDatabase>, ownerId: string): Promise<void> {
+    // First lock in the fixed order (LIV-6): wait graph → space → node → approval → inbox item → event sequence.
+    await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`matrix-agents-waitgraph:${ownerId}`}, 0))`.execute(trx);
+  }
+
+  async function liveEdges(trx: Transaction<AgentsDatabase> | Kysely<AgentsDatabase>, ownerId: string) {
+    return trx.selectFrom("agent_wait_edges").selectAll().where("owner_id", "=", ownerId).where("lease_expires_at", ">", now())
+      .limit(MAX_WAIT_EDGES).execute();
+  }
+
+  function toEdge(row: Awaited<ReturnType<typeof liveEdges>>[number]): WaitEdge {
+    return {
+      id: row.id, waiter: { kind: row.waiter_kind as WaitEdge["waiter"]["kind"], id: row.waiter_id, name: row.waiter_name },
+      target: { kind: row.target_kind as WaitEdge["target"]["kind"], id: row.target_id, name: row.target_name },
+      reason: row.reason as WaitEdge["reason"],
+      leaseExpiresAt: (row.lease_expires_at instanceof Date ? row.lease_expires_at : new Date(row.lease_expires_at)).toISOString(),
+    };
+  }
+
+  return {
+    async register(ownerId, edge) {
+      const at = now();
+      const result = await db.transaction().execute(async (trx) => {
+        await lock(trx, ownerId);
+        const rows = await liveEdges(trx, ownerId);
+        if (rows.length >= MAX_WAIT_EDGES) throw new AgentsError("rate_limited");
+        const names = new Map<Vertex, string>();
+        for (const row of rows) {
+          names.set(vertex(row.waiter_kind, row.waiter_id), row.waiter_name);
+          names.set(vertex(row.target_kind, row.target_id), row.target_name);
+        }
+        const waiter = vertex(edge.waiter.kind, edge.waiter.id);
+        const target = vertex(edge.target.kind, edge.target.id);
+        names.set(waiter, edge.waiter.name);
+        names.set(target, edge.target.name);
+        const cycle = waiter === target ? [waiter, waiter] : findCycle(rows.map((row) => ({ from: vertex(row.waiter_kind, row.waiter_id), to: vertex(row.target_kind, row.target_id) })), waiter, target);
+        if (cycle) {
+          // Names only (spec LIV-4); the new wait is refused and nothing is stored.
+          capture("agents_wait_cycle", { length: Math.max(1, cycle.length - 1) });
+          throw new AgentsError("wait_cycle", { cycle: cycle.map((entry) => names.get(entry) ?? "agent") });
+        }
+        const row = await trx.insertInto("agent_wait_edges").values({
+          id: randomUUID(), owner_id: ownerId, waiter_kind: edge.waiter.kind, waiter_id: edge.waiter.id, waiter_name: edge.waiter.name,
+          target_kind: edge.target.kind, target_id: edge.target.id, target_name: edge.target.name, reason: edge.reason,
+          lease_expires_at: new Date(at.getTime() + WAIT_LEASE_MS), created_at: at,
+        }).onConflict((conflict) => conflict.columns(["owner_id", "waiter_kind", "waiter_id", "target_kind", "target_id", "reason"])
+          .doUpdateSet({ lease_expires_at: sql`EXCLUDED.lease_expires_at` })).returningAll().executeTakeFirstOrThrow();
+        return toEdge(row);
+      });
+      return result;
+    },
+
+    async renew(ownerId, edgeId) {
+      const renewed = await db.updateTable("agent_wait_edges").set({ lease_expires_at: new Date(now().getTime() + WAIT_LEASE_MS) })
+        .where("owner_id", "=", ownerId).where("id", "=", edgeId).returning("id").executeTakeFirst();
+      if (!renewed) throw new AgentsError("not_found");
+    },
+
+    async release(ownerId, edgeId) {
+      await db.deleteFrom("agent_wait_edges").where("owner_id", "=", ownerId).where("id", "=", edgeId).execute();
+    },
+
+    async get(ownerId) {
+      const rows = await liveEdges(db, ownerId);
+      return { edges: rows.map(toEdge) };
+    },
+
+    async sweep(ownerId) {
+      const expired = (await db.deleteFrom("agent_wait_edges").where("owner_id", "=", ownerId).where("lease_expires_at", "<=", now())
+        .returning("id").execute()).length;
+      const rows = await liveEdges(db, ownerId);
+      let deadlocks = 0;
+      const seen = new Set<string>();
+      for (const row of rows) {
+        const cycle = findCycle(rows.filter((other) => other.id !== row.id).map((other) => ({ from: vertex(other.waiter_kind, other.waiter_id), to: vertex(other.target_kind, other.target_id) })),
+          vertex(row.waiter_kind, row.waiter_id), vertex(row.target_kind, row.target_id));
+        if (!cycle) continue;
+        const key = createHash("sha256").update([...new Set(cycle)].sort().join("|")).digest("hex").slice(0, 32);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const names = rows.reduce((map, edge) => map.set(vertex(edge.waiter_kind, edge.waiter_id), edge.waiter_name).set(vertex(edge.target_kind, edge.target_id), edge.target_name), new Map<string, string>());
+        const named = cycle.map((entry) => names.get(entry) ?? "agent");
+        const item = await inbox.upsert(ownerId, {
+          source: "watchdog", sourceRef: `deadlock:${key}`, kind: "deadlock", title: "Agents are waiting on each other",
+          preview: named.join(" → ").slice(0, 180), computerId: options.computerId, target: { kind: "none" },
+          actions: [{ type: "open", label: "Open" }, { type: "dismiss", label: "Dismiss" }],
+        });
+        if (item) {
+          deadlocks += 1;
+          await db.transaction().execute((trx) => appendAgentEvent(trx, { ownerId, type: "waitgraph.cycle", subjectKind: "wait_edge", subjectId: row.id, revision: 0, payload: { cycle: named }, at: now() }));
+        }
+      }
+      if (expired > 0 || deadlocks > 0) changed(ownerId);
+      return { expired, deadlocks };
+    },
+  };
+}

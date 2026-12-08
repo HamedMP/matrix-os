@@ -82,7 +82,8 @@ export interface ZellijRuntimeAdapter {
   findTabByInternalName?(
     sessionName: string,
     internalName: string,
-    options?: ZellijOperationOptions,
+    /** `includeEnded`: also find a tab whose program already exited (deletion only; restore wants live tabs). */
+    options?: ZellijOperationOptions & { includeEnded?: boolean },
   ): Promise<{ tabId: number; paneId: string } | undefined>;
   findTabsByInternalName?(
     sessionName: string,
@@ -323,10 +324,15 @@ export class TerminalRuntime {
       const workspaces = await this.listWorkspaces();
       const workspace = workspaces.find((candidate) => candidate.id === workspaceId);
       if (!workspace) throw new TerminalRuntimeError("not_found");
-      if (!existing && workspace.tabs.filter(tabOccupiesAdmission).length >= this.maxTabsPerWorkspace) {
+      // herdr-core tabs are rate-limited at the route, never count-capped (spec 2772 E4);
+      // the legacy counts bound Zellij tabs only.
+      const runtimeWorkspaces = await this.store.listRuntimeWorkspaces();
+      const zellijWorkspaceIds = new Set(runtimeWorkspaces.filter((candidate) => candidate.engine !== "herdr").map((candidate) => candidate.id));
+      const countsTowardCaps = zellijWorkspaceIds.has(workspaceId);
+      if (!existing && countsTowardCaps && workspace.tabs.filter(tabOccupiesAdmission).length >= this.maxTabsPerWorkspace) {
         throw new TerminalRuntimeError("capacity");
       }
-      if (!existing && workspaces.reduce(
+      if (!existing && countsTowardCaps && workspaces.filter((candidate) => zellijWorkspaceIds.has(candidate.id)).reduce(
         (count, candidate) => count + candidate.tabs.filter(tabOccupiesAdmission).length,
         0,
       ) >= this.maxTabsTotal) {
@@ -628,9 +634,11 @@ export class TerminalRuntime {
         let zellijTabId = terminalAlreadyExited ? null : tab.zellijTabId;
         if (removeCanonicalRecord && terminalAlreadyExited) {
           if (!this.zellij.findTabByInternalName) throw new TerminalRuntimeError("unavailable");
+          // Deleting removes the ended terminal and its retained output too.
           zellijTabId = (await this.zellij.findTabByInternalName(
             workspace.zellijSessionName,
             tab.zellijTabName,
+            { includeEnded: true },
           ))?.tabId ?? null;
         }
         if (zellijTabId === null && tab.status === "starting") {

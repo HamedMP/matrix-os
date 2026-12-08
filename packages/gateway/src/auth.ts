@@ -15,6 +15,7 @@ import {
   readJwtKeyConfig,
   validateSyncJwt,
 } from "./auth-jwt.js";
+import { API_TOKEN_CLAIMS_CONTEXT_KEY, verifyApiAccessJwt } from "./public-api/token-auth.js";
 import {
   AUTH_CONTEXT_READY_CONTEXT_KEY,
   InvalidRequestPrincipalError,
@@ -77,7 +78,8 @@ function tooManyRequests(c: Context) {
   return c.json({ error: "Too many requests" }, 429);
 }
 
-const PUBLIC_PATHS = ["/health", "/api/integrations/available"];
+// /api/mobile/actions authenticates in its handler by single-use action token plus device proof (spec 2794 §6).
+const PUBLIC_PATHS = ["/health", "/api/integrations/available", "/api/mobile/actions"];
 const PUBLIC_PREFIXES = [
   "/icons/",
   "/files/system/icons/",
@@ -104,6 +106,8 @@ const ROUTE_SCOPED_BEARER_PATHS = [
   "/api/internal/upgrade",
   "/api/internal/platform-speech/config",
   "/api/internal/platform-funded-ai/config",
+  // Spec 2773 K4: the platform pushes revoked token ids; the route checks the machine token.
+  "/api/internal/api-tokens/revoked",
 ];
 const ROUTE_SCOPED_SIGNATURE_PATHS = [
   "/api/internal/terminal-acceptance/run",
@@ -119,12 +123,14 @@ const WS_QUERY_TOKEN_PATHS = [
   "/ws/chats/events",
   "/ws/notifications",
   "/ws",
-  "/ws/voice",
+  "/ws/voice/session",
   "/ws/terminal/tab",
+  "/ws/browser/route",
   "/ws/terminal/herdr",
   "/ws/terminal/events",
+  "/ws/app-os",
+  "/ws/agents/stream",
   "/ws/onboarding",
-  "/ws/vocal",
 ];
 const WS_QUERY_TOKEN_PATH_PATTERNS = [
   /^\/api\/canvases\/[^/]+\/ws$/,
@@ -292,6 +298,12 @@ export function authMiddleware(
       return nextWithReady(c, next);
     }
 
+    // Public Discover interview links reach the host only through the platform relay; the route verifies its HMAC, freshness and single-use id.
+    if (c.req.method === "POST" && normalizedPath === "/api/internal/discovery/respondent" && c.req.header("x-matrix-discovery-signature") && c.req.header("x-matrix-discovery-timestamp")) {
+      if (!siteDataSignatureRateLimiter.check(getTrustedProxyClientIp(c))) return tooManyRequests(c);
+      return nextWithReady(c, next);
+    }
+
     // Matrix bridge/appservice callbacks and Hermes reply delivery use scoped
     // internal tokens checked by their route handlers. Bypass bearer auth only
     // for those token-bearing paths, while still rate-limiting failed attempts.
@@ -382,6 +394,17 @@ export function authMiddleware(
         return tooManyRequests(c);
       }
       return nextWithReady(c, next);
+    }
+
+    // Spec 2773 K3: `matrix-os-api` access tokens are accepted on the public API only;
+    // its routes check scope and computer. Anywhere else this audience fails below.
+    if (normalizedPath.startsWith("/api/v1/") && jwtKey) {
+      const bearer = c.req.header("Authorization")?.match(/^Bearer (\S+)$/)?.[1];
+      const claims = bearer && looksLikeJwt(bearer) ? await verifyApiAccessJwt(bearer, jwtKey) : null;
+      if (claims) {
+        c.set(API_TOKEN_CLAIMS_CONTEXT_KEY as never, claims as never);
+        return nextWithReady(c, next);
+      }
     }
 
     if (!token) {

@@ -27,9 +27,26 @@ export const FREE_PLAN_COPY = {
   settingUpLabel: "Setting up…",
   /** The setup button after a refused start, such as a full free plan. */
   retryLabel: "Try again",
+  /** Where the exact idle threshold is not known on screen (spec 2792 LC-4: it is deployment config). */
+  sleepWhenIdle:
+    "Your free computer sleeps when it has been idle for a while and wakes in a few seconds when you open it. Scheduled jobs wake it on time.",
   /** Sign-up page lead when the Free plan is open. */
   signUpLead: "Start on the Free plan. No card needed.",
 } as const;
 
 /** The provisioning response code for "free capacity is full" (`POST /api/auth/provision-runtime`, `POST /api/journey/retry-provision`). */
 export const FREE_CAPACITY_FULL_CODE = "busy" as const;
+
+/**
+ * The sleep sentence for a configured idle threshold (spec 2792 LC-4). The
+ * platform derives it from `MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES`, the same
+ * value the sleeper uses; `FREE_PLAN_COPY.sleep` stays for older clients.
+ */
+export function freePlanSleepSentence(idleMinutes: number): string {
+  const minutes = Math.max(1, Math.round(idleMinutes));
+  const span = minutes % 60 === 0 && minutes >= 120 ? `${minutes / 60} hours` : `${minutes} minutes`;
+  return `Your free computer sleeps after ${span} without use and wakes in a few seconds when you open it. Scheduled jobs wake it on time.`;
+}
+
+/** The Studio v2 idle threshold (spec 2792 LC-4, open question 1: 6 h). */
+export const FREE_TIER_IDLE_SLEEP_MINUTES_STUDIO_V2 = 360;

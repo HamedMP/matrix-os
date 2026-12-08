@@ -49,7 +49,7 @@ it("keeps HTTP and fresh WebSocket credentials on the pilot canonical origin", a
   await client.getWsToken();
   expect(getToken).toHaveBeenCalled();
   expect(fetchMock).toHaveBeenCalledWith(`${pilot}/api/auth/ws-token?runtime=review`, expect.objectContaining({ headers: expect.objectContaining({ Authorization: "Bearer current-clerk-fixture" }) }));
-  await client.healthCheck();
+  await client.waitForRuntimeAwake();
   expect(fetchMock).toHaveBeenLastCalledWith(`${pilot}/vm/pilot-box/health?runtime=review`, expect.anything());
 });
 

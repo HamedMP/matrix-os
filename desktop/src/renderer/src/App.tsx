@@ -1,3 +1,4 @@
+import "./features/studio-registrations";
 import { PreviewPairBanner } from "./features/preview/PreviewPairBanner";
 import { DevRunBanner } from "./features/preview/DevRunBanner";
 import { startDesktopProviderCatalogCoordinator } from "./features/chat/provider-catalog-coordinator";
@@ -8,11 +9,12 @@ import { GetStartedAnswersProvider, GettingStartedVisibilityProvider } from "@ma
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { useEffect } from "react";
 import { Toaster } from "sonner";
-import SignIn from "./features/signin/SignIn";
+import FirstRunGate from "./features/first-run/FirstRunGate";
 import MissionControl from "./features/mission-control/MissionControl";
 import DesktopUpdateExperience from "./features/updates/DesktopUpdateExperience";
 import GetStartedHost from "./features/get-started/GetStartedHost";
 import OnboardingWidgetHost from "./features/onboarding-widget/OnboardingWidgetHost";
+import DesktopMatrixAgentHost from "./features/matrix-agent/DesktopMatrixAgentHost";
 import DesktopSupportWidget from "./features/support/DesktopSupportWidget";
 import { DesktopDefaultOrganization } from "./features/collaboration/DesktopDefaultOrganization";
 import { useAppearance } from "./stores/appearance";
@@ -21,6 +23,10 @@ import { useConnection, wireConnectionEvents } from "./stores/connection";
 import { wireDesktopNotificationRouting } from "./lib/notification-routing";
 import { wireNativeAppOpening } from "./lib/native-app-opening";
 import { SharedAppDeepLinkOpener, wireSharedAppDeepLinks } from "./features/collaboration/shared-app-deep-links";
+import { DesktopStudioGalleryGate } from "./features/studio/StudioGallery";
+import AgentNotificationHost from "./features/agents/AgentNotificationHost";
+import { DesktopAccountEventsGate } from "./features/settings/DesktopAccountEvents";
+import { DesktopStudioFlagsBridge } from "./features/studio/use-desktop-studio-flags";
 
 export default function App() {
   const scope = useConnection((s) => JSON.stringify([s.platformHost, s.handle, s.runtimeSlot, s.authGeneration, s.status === "signed-out"]));
@@ -54,13 +60,14 @@ export default function App() {
         {status === "loading" ? (
           <MatrixBootScreen label="Connecting to your Matrix computer" />
         ) : status === "signed-out" ? (
-          <SignIn />
+          <FirstRunGate />
         ) : (
           <>
             {/* Outside the runtime gate: organizations come from the platform, not the computer. */}
             <DesktopDefaultOrganization />
             <SharedAppDeepLinkOpener />
             <RuntimeCompatibilityGate key={scope}><MissionControl /></RuntimeCompatibilityGate>
+            <DesktopMatrixAgentHost />
           </>
         )}
       </div>
@@ -70,6 +77,10 @@ export default function App() {
       </GetStartedHost>
       <DesktopSupportWidget />
       <DesktopUpdateExperience />
+      <DesktopStudioGalleryGate />
+      <AgentNotificationHost />
+      <DesktopAccountEventsGate />
+      <DesktopStudioFlagsBridge />
       <Toaster
         position="bottom-right"
         toastOptions={{

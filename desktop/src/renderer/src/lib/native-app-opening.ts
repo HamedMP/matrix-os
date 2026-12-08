@@ -1,6 +1,7 @@
 import { onEvent } from "./operator";
 import { useConnection } from "../stores/connection";
 import { useTabs } from "../stores/tabs";
+import { useUi } from "../stores/ui";
 import { useDesktopSurfaces } from "../stores/desktop-surfaces";
 import { openChatIndex } from "../features/mission-control/navigation-roots";
 import { acknowledgeNativeAppChatNavigation, useNativeAppChatNavigation } from "../features/chat/native-app-chat-navigation";
@@ -18,6 +19,16 @@ export function wireNativeAppOpening(): () => void {
     const tabId = useTabs.getState().openTab({ kind: "app", slug: request.slug, title: request.name, appIdentity: request.appIdentity });
     // Opening an existing minimized/closed tab also restores its presentation.
     // New surfaces remain owned by the shell's normal tab reconciliation.
+    useDesktopSurfaces.getState().activateSurface(tabId);
+  });
+  // D29: Settings › Connect Apps with the requested service preselected (WS-15 reads it).
+  const disposeSettings = onEvent("app:open-settings", (request) => {
+    const current = useConnection.getState();
+    if (current.status !== "signed-in" || request.runtimeSlot !== current.runtimeSlot
+      || request.authGeneration !== current.authGeneration) return;
+    useUi.getState().requestSettingsConnect(request.connect);
+    useUi.getState().requestSettingsSection(request.section);
+    const tabId = useTabs.getState().openTab({ kind: "settings", title: "Settings" });
     useDesktopSurfaces.getState().activateSurface(tabId);
   });
   const disposeChat = onEvent("app:open-chat", (request) => {
@@ -44,5 +55,5 @@ export function wireNativeAppOpening(): () => void {
       useNativeAppChatNavigation.getState().cancel(pending.requestId);
     }
   });
-  return () => { disposeApp(); disposeChat(); disposeChatCancellation(); disposeConnection(); };
+  return () => { disposeApp(); disposeSettings(); disposeChat(); disposeChatCancellation(); disposeConnection(); };
 }

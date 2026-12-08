@@ -179,6 +179,13 @@ export function createAppMenuTemplate({
     ...item("tabs.new-context", "New"),
     ...item("chat.new-thread", "New Agent Thread"),
     ...item("chat.open", "Open Chat"),
+    // Studio v2 (Q41/D9). The menu accelerator is how Ctrl+J reaches agent.toggle off macOS,
+    // where the input matcher leaves terminal control chords to the page.
+    ...item("agent.toggle", "Matrix Agent"),
+    ...item("agent.side-panel", "Matrix Agent Side Panel"),
+    ...item("brain.capture", "Quick Capture"),
+    // Carries talk bindings the input matcher leaves to the page (Ctrl-only letter chords).
+    ...item("voice.talk", "Talk to Matrix"),
     { type: "separator" },
     ...item("tabs.new", "New Tab"),
     ...item("tabs.close", "Close Tab"),

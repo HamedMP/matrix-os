@@ -78,7 +78,7 @@ export interface ChatState {
   /** Cancellable run from the selected canonical Chat detail, separate from admission/loading. */
   activeRunId?: string;
   /** Name of the currently-running tool, or null when the agent is just
-      generating text. Drives the global AgentStatusCard's stage label. */
+      generating text. */
   currentTool: string | null;
   connected: boolean;
   queue: QueuedMessage[];
@@ -143,6 +143,8 @@ export interface ChatSubmitOptions {
   modelOptions?: Array<{ id: string; value: string | boolean }>;
   effort?: string;
   accessSourceId?: string;
+  /** WS-5 A3: the message this turn replies to; the gateway quotes it. */
+  replyToMessageId?: string;
 }
 
 export function useChatState(): ChatState {

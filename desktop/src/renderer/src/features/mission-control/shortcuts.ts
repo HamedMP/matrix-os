@@ -1,3 +1,4 @@
+import { runStudioShortcut } from "../studio/studio-actions";
 import { useEffect } from "react";
 import { isMainShortcutAction, type MainShortcutActionId, type ShortcutActionId } from "@matrix-os/contracts/keyboard-shortcuts";
 import { requestChatSearchShortcut } from "@matrix-os/ui";
@@ -187,6 +188,16 @@ function openChatSearchOrPalette(): void {
 
 const noEvent = { preventDefault: () => undefined };
 
+/**
+ * Actions whose surfaces live in other features (the Matrix agent, voice, Brain
+ * capture) are announced as a window event; the owning feature subscribes to it.
+ */
+export const OWNED_SHORTCUT_EVENT = "matrix:shortcut-action";
+export type OwnedShortcutActionId = "agent.toggle" | "agent.side-panel" | "brain.capture" | "voice.talk" | "voice.dictate";
+function announce(id: OwnedShortcutActionId): () => void {
+  return () => { window.dispatchEvent(new CustomEvent(OWNED_SHORTCUT_EVENT, { detail: { id, phase: "down" } })); };
+}
+
 function switchTo(position: number): () => void {
   return () => switchToApp(position);
 }
@@ -227,6 +238,11 @@ const SHORTCUT_HANDLERS: Record<MainShortcutActionId, () => void> = {
   "tabs.close": () => handleCloseTopLevelTabShortcut(noEvent),
   "chat.new-thread": () => handleNewAgentRunShortcut(noEvent, useUi.getState(), useCodingAgentWorkspace.getState()),
   "chat.open": () => showApp({ kind: "chat", title: "Chat", closable: false }),
+  "agent.toggle": announce("agent.toggle"),
+  "agent.side-panel": announce("agent.side-panel"),
+  "brain.capture": announce("brain.capture"),
+  "voice.talk": announce("voice.talk"),
+  "voice.dictate": announce("voice.dictate"),
   "terminal.focus": () => handleTerminalFocusShortcut(noEvent),
   "terminal.window": () => {
     void invoke("terminal-window:open", {}).catch((error: unknown) => {
@@ -240,6 +256,7 @@ export function runShortcutAction(id: ShortcutActionId): void {
   if (isGetStartedBlocking()) return;
   // The Terminal window's own actions never reach the main window.
   if (!isMainShortcutAction(id)) return;
+  if (runStudioShortcut(id)) return;
   SHORTCUT_HANDLERS[id]();
 }
 

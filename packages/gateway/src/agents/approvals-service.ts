@@ -1,0 +1,397 @@
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { safeAnalytics, type AgentsAnalytics } from "./analytics.js";
+import { sql, type Kysely, type Selectable, type Transaction } from "kysely";
+import {
+  AgentApprovalSchema, APPROVAL_AWAIT_MAX_MS, APPROVAL_HOLD_DEFAULT_MS, DEFAULT_APPROVAL_OPTIONS,
+  type AgentApproval, type ApprovalActor, type AwaitApprovalResponse, type DecideApprovalRequest,
+  type DecideApprovalResponse, type RegisterApprovalRequest, type RevokeApprovalRequest,
+} from "@matrix-os/contracts/agents-orchestration";
+import type { AgentApprovalsTable, AgentsDatabase } from "./database.js";
+import { appendAgentEvent } from "./events.js";
+import { AgentsError } from "./errors.js";
+import type { InboxService } from "./inbox-service.js";
+
+/** Pending approvals per owner (spec Resource management). */
+export const MAX_PENDING_APPROVALS = 256;
+/** Held `await` polls in memory, one per pending approval at most. */
+export const MAX_HELD_AWAITS = 256;
+/** A decision that was never applied stops being returned after this. */
+const DECIDED_EXPIRY_MS = 30 * 60_000;
+const SOURCE = "approval";
+
+type Row = Selectable<AgentApprovalsTable>;
+/** `incarnation` is what the terminal runtime reports for the tab, never what a caller says. */
+export interface TerminalTabRef { workspaceId: string; tabId: string; incarnation?: string | null }
+/** A hook proves it raised the approval with the request id it made up (APR-1a). */
+export type ApprovalHookCaller = TerminalTabRef & { requestId: string };
+
+const digestOf = (value: string) => createHash("sha256").update("matrix-approval-request-v1\0").update(value).digest();
+/** What surfaces see of the hook's request id: stable per request, useless as the hook's proof. */
+function publicRequestId(requestId: string): string {
+  return digestOf(requestId).toString("hex").slice(0, 32);
+}
+
+function iso(value: Date | string | null): string | null {
+  if (value === null) return null;
+  return (value instanceof Date ? value : new Date(value)).toISOString();
+}
+
+export function approvalFromRow(row: Row): AgentApproval {
+  return AgentApprovalSchema.parse({
+    id: row.id, nodeId: row.node_id, workspaceId: row.workspace_id, tabId: row.tab_id, harness: row.harness,
+    requestId: publicRequestId(row.request_id), sessionGeneration: row.session_generation, actionSummary: row.action_summary,
+    actionDigest: row.action_digest, options: typeof row.options === "string" ? JSON.parse(row.options) : row.options,
+    state: row.state, decision: row.decision, decidedVia: row.decided_via, decisionId: row.client_request_id, revision: row.revision,
+    holdUntil: iso(row.hold_until as Date)!, expiresAt: iso(row.expires_at as Date)!, createdAt: iso(row.created_at as Date)!,
+    decidedAt: iso(row.decided_at as Date | null), appliedAt: iso(row.applied_at as Date | null),
+  });
+}
+
+export interface ApprovalsService {
+  /** The single writer; surfaces reach it through `ApprovalDecisionPort` (approvals/decision-port.ts). */
+  decide(ownerId: string, approvalId: string, request: DecideApprovalRequest, actor: ApprovalActor): Promise<DecideApprovalResponse>;
+  register(ownerId: string, tab: TerminalTabRef & { title: string }, input: RegisterApprovalRequest): Promise<AgentApproval>;
+  get(ownerId: string, approvalId: string): Promise<AgentApproval>;
+  /** Undo a decision the bridge has not consumed: back to pending (or expired past the hold). */
+  revoke(ownerId: string, approvalId: string, request: RevokeApprovalRequest, actor: ApprovalActor): Promise<AgentApproval>;
+  /** Long-poll for the bridge of the tab that raised it. Never longer than 60 s or the hold. */
+  await(ownerId: string, approvalId: string, hook: ApprovalHookCaller, timeoutMs: number, signal?: AbortSignal): Promise<AwaitApprovalResponse>;
+  applied(ownerId: string, approvalId: string, hook: ApprovalHookCaller, revision: number): Promise<AgentApproval>;
+  /**
+   * The pane answered (a later hook of the same agent session in the same tab): its pending
+   * approvals resolve elsewhere and its expired "Answer in the pane" items close. Returns how many.
+   */
+  paneResolved(ownerId: string, tab: TerminalTabRef, sessionGeneration: string): Promise<number>;
+  /** The tab has an open approval item (pending, or expired to "Answer in the pane"): its terminal "blocked" item stays away. */
+  hasOpenItemForTab(ownerId: string, tab: TerminalTabRef): Promise<boolean>;
+  /** Holds that passed: pending → expired with "Answer in the pane". */
+  sweep(ownerId: string): Promise<number>;
+  /** Polls held right now and approvals with a waiter entry (both bounded by MAX_HELD_AWAITS). */
+  stats(): { heldAwaits: number; waiterEntries: number };
+  close(): void;
+}
+
+export function createApprovalsService(options: {
+  db: Kysely<AgentsDatabase>;
+  inbox: InboxService;
+  computerId: string | null;
+  now?: () => Date;
+  onChange?: (ownerId: string) => void;
+  analytics?: AgentsAnalytics;
+}): ApprovalsService {
+  const capture = safeAnalytics(options.analytics);
+  const { db, inbox } = options;
+  const now = options.now ?? (() => new Date());
+  const waiters = new Map<string, Set<() => void>>();
+  let heldCount = 0;
+  let closed = false;
+
+  const changed = (ownerId: string) => {
+    try {
+      options.onChange?.(ownerId);
+    } catch (error: unknown) {
+      console.warn("[agents] approvals change listener failed:", error instanceof Error ? error.name : "unknown_error");
+    }
+  };
+
+  function wake(approvalId: string): void {
+    const set = waiters.get(approvalId);
+    if (!set) return;
+    waiters.delete(approvalId);
+    for (const resolve of set) resolve();
+  }
+
+  function nodeIdOf(tab: TerminalTabRef): string {
+    // `<computerId>:<workspaceId>:<tabId>:<incarnation>`, the same key as agent_nodes; "1" when the runtime reports none.
+    return `${options.computerId ?? "local"}:${tab.workspaceId}:${tab.tabId}:${tab.incarnation || "1"}`;
+  }
+
+  async function event(trx: Transaction<AgentsDatabase>, ownerId: string, row: Row, type: "approval.requested" | "approval.decided" | "approval.applied" | "approval.expired"): Promise<void> {
+    await appendAgentEvent(trx, { ownerId, type, subjectKind: "approval", subjectId: row.id, revision: row.revision, payload: { approval: approvalFromRow(row) }, at: now() });
+  }
+
+  async function load(trx: Transaction<AgentsDatabase> | Kysely<AgentsDatabase>, ownerId: string, approvalId: string): Promise<Row> {
+    const row = await trx.selectFrom("agent_approvals").selectAll().where("owner_id", "=", ownerId).where("id", "=", approvalId).executeTakeFirst();
+    if (!row) throw new AgentsError("not_found");
+    return row;
+  }
+
+  function assertHook(row: Row, hook: ApprovalHookCaller): void {
+    // APR-1a: one terminal can neither read nor apply another terminal's approval. The tab and
+    // its incarnation come from the runtime; the request id is known only to the hook that raised it.
+    if (row.node_id !== nodeIdOf(hook) || !timingSafeEqual(digestOf(row.request_id), digestOf(hook.requestId))) throw new AgentsError("forbidden");
+  }
+
+  /** Expires one hold in its own transaction; whoever wins the CAS wakes the bridge and counts it, once. */
+  async function expire(ownerId: string, row: Row): Promise<Row | null> {
+    const expired = await db.transaction().execute((trx) => expireIn(trx, ownerId, row));
+    if (!expired) return null;
+    wake(row.id);
+    changed(ownerId);
+    capture("agents_approval_decided", { harness: expired.harness, outcome: "expired" });
+    return expired;
+  }
+
+  /** pending → expired inside a transaction, and the item becomes "Answer in the pane" (APR-4). */
+  async function expireIn(trx: Transaction<AgentsDatabase>, ownerId: string, row: Row): Promise<Row | null> {
+    const expired = await trx.updateTable("agent_approvals").set({ state: "expired", revision: sql<number>`revision + 1` })
+      .where("id", "=", row.id).where("state", "=", "pending").returningAll().executeTakeFirst();
+    if (!expired) return null;
+    await inbox.upsertIn(trx, ownerId, {
+      source: SOURCE, sourceRef: row.id, kind: "question", title: "Answer in the pane",
+      preview: `${row.action_summary}`.slice(0, 180), harness: row.harness, computerId: options.computerId,
+      target: { kind: "terminal", workspaceId: row.workspace_id, tabId: row.tab_id },
+      actions: [{ type: "open", label: "Open" }],
+    });
+    await event(trx, ownerId, expired, "approval.expired");
+    return expired;
+  }
+
+  return {
+    async register(ownerId, tab, input) {
+      const at = now();
+      const holdMs = input.holdMs ?? APPROVAL_HOLD_DEFAULT_MS;
+      const nodeId = nodeIdOf(tab);
+      const result = await db.transaction().execute(async (trx) => {
+        const pending = await trx.selectFrom("agent_approvals").select(sql<string>`count(*)`.as("n"))
+          .where("owner_id", "=", ownerId).where("state", "=", "pending").executeTakeFirstOrThrow();
+        if (Number(pending.n) >= MAX_PENDING_APPROVALS) throw new AgentsError("rate_limited");
+        // Idempotent on (owner, node, request): a retried hook gets the same approval.
+        const inserted = await trx.insertInto("agent_approvals").values({
+          id: randomUUID(), owner_id: ownerId, node_id: nodeId, workspace_id: tab.workspaceId, tab_id: tab.tabId,
+          harness: input.harness, request_id: input.requestId, session_generation: input.sessionGeneration,
+          action_summary: input.actionSummary, action_digest: input.actionDigest,
+          options: JSON.stringify(input.options ?? DEFAULT_APPROVAL_OPTIONS), state: "pending", decision: null,
+          decided_via: null, client_request_id: null, revision: 1, hold_until: new Date(at.getTime() + holdMs),
+          expires_at: new Date(at.getTime() + DECIDED_EXPIRY_MS), created_at: at, decided_at: null, applied_at: null,
+        }).onConflict((conflict) => conflict.columns(["owner_id", "node_id", "request_id"]).doNothing()).returningAll().executeTakeFirst();
+        if (!inserted) return { row: await trx.selectFrom("agent_approvals").selectAll().where("owner_id", "=", ownerId)
+          .where("node_id", "=", nodeId).where("request_id", "=", input.requestId).executeTakeFirstOrThrow(), fresh: false };
+        // Push previews never carry command text (spec Security: third-party data flow); the card shows the summary.
+        // One item per blocked tab: the structured approval replaces the terminal's "blocked" item.
+        await inbox.resolveIn(trx, ownerId, "terminal", `${tab.workspaceId}:${tab.tabId}`);
+        await inbox.upsertIn(trx, ownerId, {
+          source: SOURCE, sourceRef: inserted.id, kind: "approval", title: tab.title,
+          preview: `${input.actionSummary}`.slice(0, 180), harness: input.harness, computerId: options.computerId,
+          target: { kind: "approval", approvalId: inserted.id, workspaceId: tab.workspaceId, tabId: tab.tabId },
+          actions: [{ type: "approve", label: "Approve" }, { type: "deny", label: "Deny" }, { type: "open", label: "Open" }],
+        });
+        await event(trx, ownerId, inserted, "approval.requested");
+        return { row: inserted, fresh: true };
+      });
+      if (result.fresh) changed(ownerId);
+      return approvalFromRow(result.row);
+    },
+
+    async get(ownerId, approvalId) {
+      return approvalFromRow(await load(db, ownerId, approvalId));
+    },
+
+    async await(ownerId, approvalId, hook, timeoutMs, signal) {
+      const row = await load(db, ownerId, approvalId);
+      assertHook(row, hook);
+      const respond = (current: Row, holdExpired: boolean): AwaitApprovalResponse => ({
+        state: current.state as AwaitApprovalResponse["state"],
+        // A decision is handed to the bridge only until it is applied (exactly-once apply is CAS'd in `applied`).
+        decision: current.state === "decided" ? (current.decision as AwaitApprovalResponse["decision"]) : null,
+        revision: current.revision,
+        holdExpired,
+      });
+      if (row.state !== "pending") return respond(row, row.state === "expired");
+      const holdLeft = (row.hold_until as Date).getTime() - now().getTime();
+      if (holdLeft <= 0) {
+        return respond(await expire(ownerId, row) ?? await load(db, ownerId, approvalId), true);
+      }
+      if (closed) throw new AgentsError("unavailable");
+      if (heldCount >= MAX_HELD_AWAITS) throw new AgentsError("rate_limited");
+      const wait = Math.max(0, Math.min(timeoutMs, APPROVAL_AWAIT_MAX_MS, holdLeft));
+      heldCount += 1;
+      try {
+        await new Promise<void>((resolve) => {
+          const done = () => {
+            clearTimeout(timer);
+            signal?.removeEventListener("abort", done);
+            // A poll that timed out or was aborted takes its entry with it: no empty sets pile up.
+            const current = waiters.get(approvalId);
+            if (current?.delete(done) && current.size === 0) waiters.delete(approvalId);
+            resolve();
+          };
+          const timer = setTimeout(done, wait);
+          signal?.addEventListener("abort", done, { once: true });
+          let set = waiters.get(approvalId);
+          if (!set) {
+            set = new Set();
+            waiters.set(approvalId, set);
+          }
+          set.add(done);
+        });
+      } finally {
+        heldCount -= 1;
+      }
+      const after = await load(db, ownerId, approvalId);
+      if (after.state === "pending" && (after.hold_until as Date).getTime() <= now().getTime()) {
+        return respond(await expire(ownerId, after) ?? await load(db, ownerId, approvalId), true);
+      }
+      return respond(after, false);
+    },
+
+    async decide(ownerId, approvalId, request, actor) {
+      const at = now();
+      const result = await db.transaction().execute(async (trx) => {
+        // APR-3: exactly one decision wins, checked in the write itself.
+        const row = await trx.updateTable("agent_approvals").set({
+          state: "decided", decision: request.decision, decided_via: actor.device ?? request.device, client_request_id: request.clientRequestId,
+          decided_at: at, revision: sql<number>`revision + 1`,
+        }).where("owner_id", "=", ownerId).where("id", "=", approvalId).where("state", "=", "pending")
+          .where("revision", "=", request.revision).where("action_digest", "=", request.actionDigest)
+          .where("session_generation", "=", request.sessionGeneration).where("hold_until", ">", at)
+          .returningAll().executeTakeFirst();
+        if (!row) {
+          const current = await load(trx, ownerId, approvalId);
+          // The same request again: return what it did, never apply twice (APR-8).
+          if (current.client_request_id === request.clientRequestId) return { row: current, replayed: true };
+          throw new AgentsError("stale_approval", { approval: approvalFromRow(current) });
+        }
+        await inbox.resolveIn(trx, ownerId, SOURCE, row.id);
+        await event(trx, ownerId, row, "approval.decided");
+        return { row, replayed: false };
+      }).catch((error: unknown) => {
+        // A concurrent duplicate of the same clientRequestId loses on the UNIQUE index: it is a replay.
+        if (error instanceof Error && /agent_approvals_owner_id_client_request_id_key|unique/i.test(error.message)) {
+          return load(db, ownerId, approvalId).then((current) => {
+            if (current.client_request_id === request.clientRequestId) return { row: current, replayed: true };
+            throw new AgentsError("stale_approval", { approval: approvalFromRow(current) });
+          });
+        }
+        throw error;
+      });
+      if (!result.replayed) {
+        wake(approvalId);
+        changed(ownerId);
+      }
+      return { approval: approvalFromRow(result.row), replayed: result.replayed };
+    },
+
+    async revoke(ownerId, approvalId, request, actor) {
+      const at = now();
+      const row = await db.transaction().execute(async (trx) => {
+        const current = await load(trx, ownerId, approvalId);
+        const pastHold = (current.hold_until as Date).getTime() <= at.getTime();
+        // Same revision rule as decide: only the standing decision, at the revision the person saw.
+        const revoked = await trx.updateTable("agent_approvals").set({
+          state: pastHold ? "expired" : "pending", decision: null, decided_via: null, client_request_id: null, decided_at: null,
+          revision: sql<number>`revision + 1`,
+        }).where("owner_id", "=", ownerId).where("id", "=", approvalId).where("state", "=", "decided")
+          .where("client_request_id", "=", request.decisionId).where("revision", "=", request.revision)
+          .returningAll().executeTakeFirst();
+        if (!revoked) {
+          // Consumed (applied) means the harness already has it: conflict, never a silent undo.
+          throw new AgentsError(current.state === "applied" ? "conflict" : "stale_approval", { approval: approvalFromRow(current) });
+        }
+        if (revoked.state === "pending") {
+          await inbox.upsertIn(trx, ownerId, {
+            source: SOURCE, sourceRef: revoked.id, kind: "approval", title: "Decision taken back",
+            preview: revoked.action_summary.slice(0, 180), harness: revoked.harness, computerId: options.computerId,
+            target: { kind: "approval", approvalId: revoked.id, workspaceId: revoked.workspace_id, tabId: revoked.tab_id },
+            actions: [{ type: "approve", label: "Approve" }, { type: "deny", label: "Deny" }, { type: "open", label: "Open" }],
+          });
+        }
+        await event(trx, ownerId, revoked, revoked.state === "pending" ? "approval.requested" : "approval.expired");
+        void actor;
+        return revoked;
+      });
+      wake(approvalId);
+      changed(ownerId);
+      return approvalFromRow(row);
+    },
+
+    async applied(ownerId, approvalId, hook, revision) {
+      const result = await db.transaction().execute(async (trx) => {
+        const current = await load(trx, ownerId, approvalId);
+        assertHook(current, hook);
+        const row = await trx.updateTable("agent_approvals").set({ state: "applied", applied_at: now(), revision: sql<number>`revision + 1` })
+          .where("id", "=", approvalId).where("state", "=", "decided").where("revision", "=", revision).returningAll().executeTakeFirst();
+        if (!row) {
+          if (current.state === "applied") return { row: current, fresh: false };
+          throw new AgentsError("stale_approval", { approval: approvalFromRow(current) });
+        }
+        await event(trx, ownerId, row, "approval.applied");
+        return { row, fresh: true };
+      });
+      if (result.fresh) {
+        changed(ownerId);
+        // The one place a decision counts as applied: the hook took it, exactly once.
+        capture("agents_approval_decided", { harness: result.row.harness, outcome: "applied" });
+      }
+      return approvalFromRow(result.row);
+    },
+
+    async hasOpenItemForTab(ownerId, tab) {
+      const row = await db.selectFrom("agent_inbox_items as i")
+        .innerJoin("agent_approvals as a", (join) => join.on(sql`a.id::text`, "=", sql.ref("i.source_ref")).onRef("a.owner_id", "=", "i.owner_id"))
+        .select("i.id").where("i.owner_id", "=", ownerId).where("i.source", "=", SOURCE).where("i.state", "in", ["open", "snoozed"])
+        .where("a.workspace_id", "=", tab.workspaceId).where("a.tab_id", "=", tab.tabId).limit(1).executeTakeFirst();
+      return Boolean(row);
+    },
+
+    async paneResolved(ownerId, tab, sessionGeneration) {
+      const nodeId = nodeIdOf(tab);
+      const result = await db.transaction().execute(async (trx) => {
+        const resolved = await trx.updateTable("agent_approvals").set({ state: "resolved_elsewhere", revision: sql<number>`revision + 1` })
+          .where("owner_id", "=", ownerId).where("node_id", "=", nodeId).where("session_generation", "=", sessionGeneration)
+          .where("state", "=", "pending").returningAll().execute();
+        for (const row of resolved) {
+          await inbox.resolveIn(trx, ownerId, SOURCE, row.id);
+          await event(trx, ownerId, row, "approval.expired");
+        }
+        // A hold that already passed left "Answer in the pane" open: the answer closes that item.
+        // The approval itself stays expired (no decision ever reached the hook).
+        const answered = await trx.selectFrom("agent_approvals as a")
+          .innerJoin("agent_inbox_items as i", (join) => join.on(sql`a.id::text`, "=", sql.ref("i.source_ref")).onRef("a.owner_id", "=", "i.owner_id"))
+          .select("a.id").where("a.owner_id", "=", ownerId).where("a.node_id", "=", nodeId).where("a.session_generation", "=", sessionGeneration)
+          .where("a.state", "=", "expired").where("i.source", "=", SOURCE).where("i.state", "in", ["open", "snoozed"])
+          .limit(MAX_PENDING_APPROVALS).execute();
+        let cleared = 0;
+        for (const row of answered) if (await inbox.resolveIn(trx, ownerId, SOURCE, row.id)) cleared += 1;
+        return { resolved, cleared };
+      });
+      for (const row of result.resolved) {
+        wake(row.id);
+        capture("agents_approval_decided", { harness: row.harness, outcome: "resolved_elsewhere" });
+      }
+      const count = result.resolved.length + result.cleared;
+      if (count > 0) changed(ownerId);
+      return count;
+    },
+
+    async sweep(ownerId) {
+      const due = await db.selectFrom("agent_approvals").selectAll().where("owner_id", "=", ownerId)
+        .where("state", "=", "pending").where("hold_until", "<=", now()).limit(100).execute();
+      let count = 0;
+      for (const row of due) if (await expire(ownerId, row)) count += 1;
+      // A decision the bridge never applied (the hook died) stops being handed out: decided → stale.
+      const abandoned = await db.transaction().execute(async (trx) => {
+        const rows = await trx.updateTable("agent_approvals").set({ state: "stale", revision: sql<number>`revision + 1` })
+          .where("owner_id", "=", ownerId).where("state", "=", "decided").where("expires_at", "<=", now())
+          .returningAll().execute();
+        for (const row of rows) await event(trx, ownerId, row, "approval.expired");
+        return rows;
+      });
+      for (const row of abandoned) capture("agents_approval_decided", { harness: row.harness, outcome: "stale" });
+      count += abandoned.length;
+      if (count > 0) changed(ownerId);
+      return count;
+    },
+
+    stats() {
+      return { heldAwaits: heldCount, waiterEntries: waiters.size };
+    },
+
+    close() {
+      closed = true;
+      // Held awaits resolve as timeouts; the bridge then falls back to the pane (APR-4).
+      for (const id of [...waiters.keys()]) wake(id);
+      waiters.clear();
+    },
+  };
+}

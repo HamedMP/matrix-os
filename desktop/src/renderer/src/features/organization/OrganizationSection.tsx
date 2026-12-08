@@ -19,6 +19,7 @@ import {
   RemoveMemberDialog,
   RenameOrganizationDialog,
 } from "./OrganizationDialogs";
+import { DesktopTeamPanel } from "./DesktopTeamPanel";
 import { OrganizationMark, initialsForOrganization } from "./OrganizationMark";
 import { OrganizationSwitcherMenu } from "./OrganizationSwitcher";
 import { useDesktopOrganizationDirectory } from "./useDesktopOrganizationDirectory";
@@ -224,6 +225,7 @@ export default function OrganizationSection() {
   return <>
     <div className="w-full">
       {actions.error ? <div role="alert" className="mb-4 rounded-lg border px-3 py-2 text-sm" style={{ borderColor: "var(--danger)", color: "var(--danger-text)" }}>{actions.error}</div> : null}
+      <DesktopTeamPanel organizationId={organization.organizationId} organizationName={organization.name} />
       <OrganizationSectionView
         organization={organization}
         currentActorId={currentActorId}

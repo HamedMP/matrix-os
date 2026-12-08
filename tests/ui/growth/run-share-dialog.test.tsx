@@ -1,0 +1,74 @@
+// @vitest-environment jsdom
+import React from "react";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import "@testing-library/jest-dom/vitest";
+import type { RunSharePreview } from "../../../packages/contracts/src/growth/index.js";
+import { RunShareDialog } from "../../../packages/ui/src/growth/RunShareDialog.js";
+import { GrowthClientError } from "../../../packages/ui/src/growth/growth-client.js";
+
+/**
+ * Share review (spec 2793 R-SHR-2). Faults detected: publishing before the
+ * owner reviews, removed steps still sent, the name shown by default, an
+ * optimistic publish, and Google material offered for sharing.
+ */
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
+});
+afterEach(() => cleanup());
+
+const PREVIEW: RunSharePreview = {
+  runRef: "main_tab-1-t1",
+  snapshot: {
+    title: "OpenCode finished a task", harness: "opencode", outcome: "completed", durationSeconds: 240,
+    steps: ["Ran the tests in [file path removed]", "Fixed null customer", "48 passed"],
+    removals: { path: 3, repository: 1, name: 2, email: 0, token: 0, host: 0, ip: 0 },
+  },
+};
+
+function client(overrides = {}) {
+  return {
+    previewRunShare: vi.fn(async () => PREVIEW),
+    publishRunShare: vi.fn(async () => ({ id: "opencode-finished-a-task-Ab3dE6gH9k", url: "https://matrix.page/s/opencode-finished-a-task-Ab3dE6gH9k" })),
+    revokeRunShare: vi.fn(async () => undefined),
+    ...overrides,
+  };
+}
+
+describe("RunShareDialog", () => {
+  it("leads with the removal summary and publishes only on Publish, without the removed steps or the name", async () => {
+    const c = client();
+    render(<RunShareDialog client={c} runRef="main_tab-1-t1" onClose={vi.fn()} />);
+    expect(await screen.findByText("Removed before anyone sees it: 3 paths, 1 repository, 2 names")).toBeInTheDocument();
+    expect(c.publishRunShare).not.toHaveBeenCalled();
+    expect(screen.getByRole("switch")).not.toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Remove step 2" }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Publish" })); });
+    expect(c.publishRunShare).toHaveBeenCalledWith({ runRef: "main_tab-1-t1", removeSteps: [1], showName: false });
+    expect(await screen.findByText("https://matrix.page/s/opencode-finished-a-task-Ab3dE6gH9k")).toBeInTheDocument();
+  });
+
+  it("cannot publish with every step removed", async () => {
+    render(<RunShareDialog client={client()} runRef="main_tab-1-t1" onClose={vi.fn()} />);
+    await screen.findByText(/Removed before anyone sees it/);
+    for (const index of [1, 2, 3]) fireEvent.click(screen.getByRole("button", { name: `Remove step ${index}` }));
+    expect(screen.getByRole("button", { name: "Publish" })).toBeDisabled();
+  });
+
+  it("explains a refused share (Google data) instead of offering Publish", async () => {
+    render(<RunShareDialog client={client({ previewRunShare: vi.fn(async () => { throw new GrowthClientError("forbidden"); }) })} runRef="x" onClose={vi.fn()} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/private Google data/);
+    expect(screen.queryByRole("button", { name: "Publish" })).not.toBeInTheDocument();
+  });
+
+  it("revokes the published page", async () => {
+    const c = client();
+    render(<RunShareDialog client={c} runRef="main_tab-1-t1" onClose={vi.fn()} />);
+    await screen.findByText(/Removed before anyone sees it/);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Publish" })); });
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Remove page" })); });
+    expect(c.revokeRunShare).toHaveBeenCalledWith({ id: "opencode-finished-a-task-Ab3dE6gH9k" });
+    expect(screen.getByText(/The page is gone/)).toBeInTheDocument();
+  });
+});

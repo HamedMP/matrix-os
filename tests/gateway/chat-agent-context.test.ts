@@ -270,6 +270,21 @@ describe("server-resolved Chat mention context", () => {
         .rejects.toMatchObject({ code: "context_unavailable" });
     });
 
+    // Fault: a reply in a recipe bot's chat reaches the bot without the quoted message.
+    it("carries a reply's server-quoted excerpt into a recipe bot's run", async () => {
+      const id = "bot_replycontext";
+      await agents.createRecipeBot(owner, { id, createHash: "d".repeat(64),
+        fields: { name: "Writing Bot", description: "", instructions: "Revise.", selection: botSelection },
+        recipeRef: { recipeId: "writing-bot", version: "1" } });
+      const bots = new ChatAgentContext({ repository, agents, enabled: () => true,
+        botChats: { directBot: async (_owner, chatId) => chatId === "chat_current" ? id : null },
+        replyResolver: async (_owner, _chatId, messageId) => messageId === "msg_quoted" ? { role: "assistant" as const, text: "Use exponential backoff" } : null });
+      const prepared = await bots.prepare(owner, "chat_current", { ...request, replyTo: { messageId: "msg_quoted" } } as never);
+      expect(prepared.context?.reply).toMatchObject({ role: "assistant" });
+      expect(JSON.stringify(prepared.context?.reply)).toContain("Use exponential backoff");
+      await expect(bots.prepare(owner, "chat_current", request)).resolves.toEqual({ selection: botSelection, interactionMode: "default", permissionMode: "default" });
+    });
+
     it("preserves exact owner subscription options through the canonical direct Bot adapter", async () => {
       const plan = { instanceId: "matrix_chatgpt_plan", model: "account-model", options: [
         { id: "accountId", value: "account_own" }, { id: "grantRevision", value: "3" },

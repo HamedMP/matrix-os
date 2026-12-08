@@ -12,6 +12,7 @@ import {
   type SupportChatProperties,
 } from "@matrix-os/contracts";
 import { subscribePostHogFlag, type FeatureFlagSource } from "@matrix-os/ui/feature-flags";
+import { redactJoinCodesBeforeSend } from "@/components/organization/redact-join-code";
 import { buildClientErrorReport, type ClientErrorProperties } from "./client-error-report";
 import { getGatewayUrl } from "./gateway";
 import { getMarketingAttributionProperties } from "./marketing-attribution";
@@ -297,6 +298,7 @@ export function initializeShellPostHog(
     ui_host: currentConfig.uiHost,
     defaults: "2026-01-30",
     capture_exceptions: true,
+    before_send: redactJoinCodesBeforeSend,
     capture_dead_clicks: false,
     rageclick: false,
     // Masked session replay: all inputs masked, opt-in text masking via

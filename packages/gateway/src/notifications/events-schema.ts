@@ -6,8 +6,10 @@ export type NotificationEventKind = "approval" | "question" | "reply_finished" |
 export interface NotificationEventsTable {
   id: string; owner_id: string; dedupe_key: string;
   kind: NotificationEventKind;
-  source: "canonical_chat" | "bot" | "coding_agent";
+  source: "canonical_chat" | "bot" | "coding_agent" | "agents";
   source_ref: string; chat_id: string | null; run_id: string | null; message_seq: number | null; thread_id: string | null;
+  /** Spec 2782 INB-10: the agent inbox item behind an `agents` row (v11). */
+  agent_item_id: ColumnType<string | null, string | null | undefined, string | null>;
   title: string; preview: string | null; urgency: "high" | "normal";
   state: "open" | "inline" | "delivered" | "sending" | "pushed" | "resolved" | "expired" | "suppressed" | "failed";
   phone_send_after: Timestamp | null;
@@ -42,6 +44,25 @@ export async function addCodingAgentNotifications(trx: Transaction<NotificationD
   await sql`CREATE INDEX notification_events_active_thread ON notification_events(owner_id,thread_id)
     WHERE state IN ('open','sending','pushed') AND source='coding_agent'`.execute(trx);
 }
+/**
+ * v11 (WS-4, spec 2782 INB-10): agent inbox items push through the same ledger.
+ * Additive: rows from older bundles (no agent_item_id) stay valid.
+ */
+export async function addAgentNotifications(trx: Transaction<NotificationDatabase>): Promise<void> {
+  await sql`ALTER TABLE notification_events
+    ADD COLUMN agent_item_id uuid,
+    DROP CONSTRAINT notification_events_source_check,
+    ADD CONSTRAINT notification_events_source_check CHECK (source IN ('canonical_chat','bot','coding_agent','agents')),
+    DROP CONSTRAINT notification_events_target_check,
+    ADD CONSTRAINT notification_events_target_check CHECK (
+      (source='coding_agent' AND thread_id IS NOT NULL AND chat_id IS NULL AND agent_item_id IS NULL)
+      OR (source='agents' AND agent_item_id IS NOT NULL AND thread_id IS NULL AND chat_id IS NULL)
+      OR (source NOT IN ('coding_agent','agents') AND thread_id IS NULL AND chat_id IS NOT NULL AND agent_item_id IS NULL)
+    )`.execute(trx);
+  await sql`CREATE INDEX notification_events_active_agent_item ON notification_events(owner_id,agent_item_id)
+    WHERE state IN ('open','sending','pushed') AND source='agents'`.execute(trx);
+}
+
 export interface NotificationAttemptsTable {
   id: string; event_id: string; channel: "expo_push" | "electron" | "web" | "mobile_live"; device_id: string | null;
   outcome: "sent" | "failed" | "displayed" | "inline" | "unavailable" | "timeout"; created_at: Timestamp;

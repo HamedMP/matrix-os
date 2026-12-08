@@ -1,0 +1,49 @@
+{
+  "name": "People",
+  "description": "Your personal CRM: who matters, when you last talked, and who to reach out to.",
+  "category": "productivity",
+  "icon": "brain-people",
+  "author": "system",
+  "version": "1.0.0",
+  "scope": "personal",
+  "storage": {
+    "tables": {
+      "people": {
+        "columns": {
+          "name": "text",
+          "relation": "text",
+          "last_contact_on": "text",
+          "last_contact_channel": "text",
+          "rhythm_days": "integer",
+          "birthday": "text",
+          "since": "text",
+          "notes": "text"
+        },
+        "indexes": [
+          "name",
+          "last_contact_on"
+        ]
+      }
+    }
+  },
+  "runtime": "vite",
+  "slug": "brain-people",
+  "runtimeVersion": "^1.0.0",
+  "listingTrust": "first_party",
+  "build": {
+    "install": "true",
+    "command": "vite build --base ./ --outDir dist",
+    "output": "dist",
+    "timeout": 180,
+    "sourceGlobs": [
+      "src/**",
+      "../_shared/**",
+      "../../_shared/**",
+      "index.html",
+      "matrix.json",
+      "vite.config.ts",
+      "../../system/icons/brain-people.png",
+      "../../system/icons/v3-*.png"
+    ]
+  }
+}

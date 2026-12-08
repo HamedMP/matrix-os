@@ -1,0 +1,78 @@
+// @vitest-environment jsdom
+import React from "react";
+import "@testing-library/jest-dom/vitest";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createAgentsClient } from "../../../packages/ui/src/agents/agents-client";
+import { createAgentsInboxStore, type AgentsInboxStore } from "../../../packages/ui/src/agents/inbox-store";
+import { ApprovalCard } from "../../../packages/ui/src/agents/ApprovalCard";
+import { useAgentToasts } from "../../../packages/ui/src/agents/agent-toasts";
+import { createAgentOrchestrationServices, type AgentOrchestrationServices } from "../../../packages/gateway/src/agents/services";
+import { createAgentsTestDb, OWNER, terminalItem } from "../../gateway/agents/support";
+import { gatewayTransport } from "./support";
+
+const DIGEST = "e".repeat(64);
+const CALLER = { sessionName: `matrix-w-${"4".repeat(32)}`, paneId: "1" };
+
+describe("approvals in the UI (real card, client, routes and service)", () => {
+  let fixture: Awaited<ReturnType<typeof createAgentsTestDb>>;
+  let services: AgentOrchestrationServices;
+  let store: AgentsInboxStore | null = null;
+
+  beforeEach(async () => {
+    fixture = await createAgentsTestDb();
+    services = await createAgentOrchestrationServices({ db: fixture.db, ownerId: OWNER, computerId: "main" });
+  });
+  afterEach(async () => {
+    cleanup();
+    store?.stop();
+    store = null;
+    await services.close();
+    await fixture.close();
+  });
+
+  const raise = () => services.approvals.register(OWNER, { workspaceId: "w1", tabId: "t1", title: "Claude Code" }, {
+    caller: CALLER, harness: "claude", requestId: `req-${Math.random().toString(16).slice(2)}`, sessionGeneration: "sess-123456789", actionSummary: "Bash: git push origin main", actionDigest: DIGEST,
+  });
+
+  it("shows the bound prompt and decides once; ⌘↵ approves once", async () => {
+    const approval = await raise();
+    const client = createAgentsClient(gatewayTransport(services));
+    render(<ApprovalCard client={client} approvalId={approval.id} device="mac" autoFocus />);
+    expect(await screen.findByText("Bash: git push origin main")).toBeInTheDocument();
+    expect(screen.getByText(/bound to this exact prompt · gen sess-123 · request [0-9a-f]{8} ·/)).toHaveTextContent(`digest ${DIGEST.slice(0, 8)}`);
+    fireEvent.keyDown(window, { key: "Enter", metaKey: true });
+    expect(await screen.findByTestId("approval-done")).toHaveTextContent("Approved on mac");
+    expect((await services.approvals.get(OWNER, approval.id)).decision).toBe("allow_once");
+  });
+
+  it("a losing surface keeps its choice next to the outcome: 'Already answered on …'", async () => {
+    const approval = await raise();
+    const client = createAgentsClient(gatewayTransport(services));
+    render(<ApprovalCard client={client} approvalId={approval.id} device="mac" />);
+    await screen.findByTestId("approval-card");
+    await services.approvalDecisions.decide({ approvalId: approval.id, revision: 1, decision: "deny", actionDigest: DIGEST, sessionGeneration: approval.sessionGeneration, clientRequestId: "phone-req-1", actor: { kind: "human", via: "mobile_action", device: "iPhone" } });
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    const conflict = await screen.findByTestId("approval-conflict");
+    expect(conflict).toHaveTextContent("Already answered on iPhone: Denied");
+    expect(conflict).toHaveTextContent("Your choice: Approved");
+  });
+
+  it("toasts only items that arrive live, never terminal ones (they have their own card), and clears when answered elsewhere", async () => {
+    await services.inbox.upsert(OWNER, terminalItem("w1:old", { source: "watchdog", kind: "stalled", title: "already open" }));
+    store = createAgentsInboxStore({ computers: [{ computerId: "main", name: "Main computer", client: createAgentsClient(gatewayTransport(services)) }] });
+    store.start();
+    const { result } = renderHook(() => useAgentToasts(store!));
+    await waitFor(() => expect(store!.getSnapshot()[0]!.status).toBe("ready"));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(result.current.toasts).toHaveLength(0);
+    await act(async () => { await services.inbox.upsert(OWNER, terminalItem("w1:t9")); });
+    const approval = await act(async () => raise());
+    await waitFor(() => expect(result.current.toasts.map((row) => row.item.source)).toEqual(["approval"]));
+    expect(result.current.needsYou).toBe(3);
+    await act(async () => {
+      await services.approvalDecisions.decide({ approvalId: approval.id, revision: 1, decision: "allow_once", actionDigest: DIGEST, sessionGeneration: approval.sessionGeneration, clientRequestId: "elsewhere-1", actor: { kind: "human", via: "voice" } });
+    });
+    await waitFor(() => expect(result.current.toasts).toHaveLength(0));
+  });
+});

@@ -1,4 +1,10 @@
 "use client";
+import { ChatBusyIndicator } from "./chat/ChatBusyIndicator";
+import { WebForkProvenance, WebMessageActions } from "./chat/WebMessageActions";
+import { WebChatBranchingScope } from "./chat/WebChatBranchingScope";
+import { routeBtw } from "./chat/web-btw-requests";
+import { withWebReply } from "./chat/web-reply-target";
+import { useWebArchiveStudio } from "./chat/use-web-archive-studio";
 import { PROJECT_SETUP_COLUMN_CLASS, PROJECT_SETUP_COMPOSER_CLASS } from "@matrix-os/ui";
 import { useWebProjectSetup } from "./chat/useWebProjectSetup";
 import { useRoutineOrigin, routineApprovalPlacement, RoutineOriginApprovals, RoutineReceipt, routineOriginChatEligible } from "@matrix-os/ui";
@@ -9,7 +15,7 @@ import { WebChatRailControls } from "./chat/WebChatRailControls";
 import { WebChatRailHeader, WEB_CHAT_RAIL_INSET } from "./chat/WebChatRailRows";
 import { ChatRailOrderContext, ChatRailOrderItem, ChatImportSourceFilter, filterChatsByImportSource, type ChatImportSourceFilterValue } from "@matrix-os/ui";
 import { WebChatLifecycleGroups, webChatLifecycleGroup } from "./chat/WebChatLifecycleGroups";
-import { ArchivedChatsPage, ChatRailSection, type ChatArchiveClient } from "@matrix-os/ui";
+import { APPROVE_PLAN_TEXT, ArchivedChatsPage, ChatRailSection, type ChatArchiveClient } from "@matrix-os/ui";
 import { WebChatSearchDialog } from "./chat/WebChatSearchDialog";
 import { useWebChatHistory, useInlineChatSearch, useWebChatRowShortcuts } from "./chat/useWebChatHistory";
 import { WebChatInspector } from "./chat/WebChatInspector";
@@ -336,6 +342,7 @@ function ChatAppContent({
     setProjectFocus({ identity: webProjects.identity, id: project.id });
     if (!mobile && projectHome?.id !== project.id) startNewChat(project.id);
   };
+  const archiveStudio = useWebArchiveStudio((id) => onSwitchConversation(id));
   const onSwitchConversation = (id: string) => { if (isCurrentAuthority && !isCurrentAuthority()) return; botDraftNavigation.clearNotice(); agentsNavigation?.close(); setArchivesOpen(false); switchConversation(id); };
   const composer = useChatComposerDraft(composerScope, draftIdentity, composerKey);
   const botDraftNavigation = useWebBotDraftNavigation({client:summaryClient,identityKey:authorityKey ?? projectGatewayUrl,scope:composerScope,sourceChatId:sessionId,newChatSequence,seed:composer.seedChatDraft,open:onSwitchConversation,
@@ -547,7 +554,7 @@ function ChatAppContent({
       return submit({ displayText: text, instanceId: botPresentation.selection.instanceId, model: botPresentation.selection.model,
         interactionMode: botPresentation.interactionMode, permissionMode: botPresentation.kind === "custom" ? mentionOptions?.permissionMode ?? botPresentation.permissionMode : "default", modelOptions: botPresentation.selection.options ?? [],
         ...((botPresentation.kind === "custom" ? botExecution.consentResources : mentionOptions?.resources)?.length ? { resources: botPresentation.kind === "custom" ? botExecution.consentResources : mentionOptions?.resources } : {}),
-        ...(mentionOptions?.clientRequestId ? { clientRequestId: mentionOptions.clientRequestId } : {}),
+        ...(mentionOptions?.clientRequestId ? { clientRequestId: mentionOptions.clientRequestId } : {}), ...(mentionOptions?.replyToMessageId ? { replyToMessageId: mentionOptions.replyToMessageId } : {}),
       });
     }
     if (!providerState.selected || !providerState.selectionAvailable) return Promise.resolve(false);
@@ -558,11 +565,11 @@ function ChatAppContent({
       ...(promptText === text ? {} : { promptText }),
       instanceId: providerState.selected.instanceId,
       model: providerState.selected.modelId,
-      interactionMode: providerState.selected.interactionMode,
+      interactionMode: mentionOptions?.interactionMode ?? providerState.selected.interactionMode,
       permissionMode: mentionOptions?.permissionMode ?? providerState.selected.permissionMode,
       ...(mentionOptions?.resources?.length ? { resources: mentionOptions.resources } : {}),
       ...(mentionOptions?.projectSkillProjectId ? { projectSkillProjectId: mentionOptions.projectSkillProjectId } : {}),
-      ...(mentionOptions?.clientRequestId ? { clientRequestId: mentionOptions.clientRequestId } : {}),
+      ...(mentionOptions?.clientRequestId ? { clientRequestId: mentionOptions.clientRequestId } : {}), ...(mentionOptions?.replyToMessageId ? { replyToMessageId: mentionOptions.replyToMessageId } : {}),
       modelOptions: providerState.selected.selectedOptions,
     });
   };
@@ -597,7 +604,7 @@ function ChatAppContent({
     mobile={mobile}
     editing={editingChat?.source === "rail" && editingChat.id === conv.id}
     renamePending={renamePending && editingChat?.id === conv.id}
-    onSelect={() => onSwitchConversation(conv.id)}
+    onSelect={() => onSwitchConversation(conv.id)} onOpenChat={onSwitchConversation}
     onRenameStart={!mobile && onRenameConversation && !renamePending ? () => setEditingChat({ id: conv.id, source: "rail" }) : undefined}
     onRenameCancel={() => setEditingChat(null)}
     onDelete={!mobile && deleteChat.open ? () => deleteChat.open?.({ id: conv.id, title: conv.title || conv.preview || "New chat" }) : undefined}
@@ -655,7 +662,7 @@ function ChatAppContent({
 
   const composerToolbar = !collaborationView && !botIdentityUnknown && !directBotId
     ? <WebChatComposerControls providerState={providerState} lockedInstanceId={boundProviderInstanceId} permissionModeRequest={permissionModeRequest} modelPickerRequest={modelPickerRequest}
-      onSetupAction={(instance, action) => { void runProviderSetupAction(instance, action); }} />
+      onSetupAction={(instance, action) => { void runProviderSetupAction(instance, action); }} chatId={sessionId} plan={{ canApprove: !busy && messages.at(-1)?.role === "assistant", draftEmpty: !composer.text.trim(), onApprove: () => { void submitWithHermesSetup(APPROVE_PLAN_TEXT, undefined, { interactionMode: "default" }); } }} />
     : undefined;
   // Electron Desktop's pane toggle at the top-left of the Chat pane; the phone drawer has its own close button.
   const sidebarToggle = mobile && sidebarOpen ? null : (
@@ -789,7 +796,7 @@ function ChatAppContent({
         onClose={() => setSearchOpen(false)} onSelect={onSwitchConversation} onProject={openProjectHome} onShared={onOpenSharedHome ? () => { if (isCurrentAuthority && !isCurrentAuthority()) return; setArchivesOpen(false); onOpenSharedHome(); } : undefined}
         onOpenArchived={() => setArchivesOpen(true)} onRestored={onRestored}/> : null}
       {!mobile && archivesOpen && archiveClient ? <div className="relative flex min-w-0 flex-1">{windowControls || !sidebarOpen ? <div className="absolute left-3 top-2 z-10 flex items-center">{windowControls}{!sidebarOpen ? sidebarToggle : null}</div> : null}<ArchivedChatsPage key={JSON.stringify([authorityKey, projectGatewayUrl])}
-        client={pageClient!} projects={webProjects.projects} onChanged={historyChanged} refreshVersion={projectArchiveVersion}/></div> : null}
+        client={pageClient!} projects={webProjects.projects} onChanged={historyChanged} refreshVersion={projectArchiveVersion} studio={archiveStudio}/></div> : null}
       {/* Main content */}
       <div hidden={archivesOpen && !mobile} className={archivesOpen && !mobile ? "hidden" : "contents"}><BotModelRecoveryProvider agentId={directBotId} client={agentClient} onSetup={openProviderSettings} onRefreshCatalog={providerState.refresh}><ChatAgentsContent client={agentClient} scopeKey={JSON.stringify([authorityKey, sessionId ?? "draft"])} onOpenBotChat={onSwitchConversation}
         providerCatalog={agentProviderCatalog} headerLeading={<>{windowControls}{sidebarToggle}</>}>
@@ -911,14 +918,14 @@ function ChatAppContent({
             projectHomeFullBleed={projectHome !== undefined && projectHomeView === "board"}
           /></>
         ) : (
-          <div className="flex flex-1 flex-col min-h-0">
+          <div className="relative flex flex-1 flex-col min-h-0">
             <ChatContextMenu chatId={sessionId} zIndex={SHELL_Z_INDEX.popover}>
-            <div className="contents">
+            <WebChatBranchingScope chatId={sessionId} refreshKey={messages.length} onSendToMain={(text) => composer.setText(text)}>
             <Conversation className={setupView ? "min-h-0" : undefined}>
               <ConversationContent className={setupView
                 ? `${PROJECT_SETUP_COLUMN_CLASS} justify-start gap-4 py-4`
                 : "min-h-full justify-end gap-5 px-4 py-5 md:px-0 mx-auto w-full max-w-[720px]"}>
-                <RoutineOriginApprovals state={routineOrigin} items={routineApprovals.earlier} notices={false} earlier />
+                <WebForkProvenance chatId={sessionId ?? null} onOpenChat={onSwitchConversation} /><RoutineOriginApprovals state={routineOrigin} items={routineApprovals.earlier} notices={false} earlier />
                 <BotTranscriptMessages groups={grouped}>{(group, groupIndex, scheduled) => {
                   const id = group.type === "tool_group" ? group.messages[0]!.id : group.message.id;
                   const inlineApprovals = routineApprovals.after.get(id);
@@ -930,7 +937,7 @@ function ChatAppContent({
                   const setupControls = msg.id === projectSetup.messageId ? projectSetup.controls : null;
                   const setupReply = setupControls && projectSetup.active && projectSetup.draft?.interview && msg.role === "assistant";
                   return (
-                    <div key={msg.id}>
+                    <div key={msg.id} className="group/ws5msg">
                       {msg.id === projectSetup.messageId ? projectSetup.note : null}
                       {msg.routineReceipt ? <RoutineReceipt sourceChatId={sessionId} receipt={msg.routineReceipt} text={msg.content} onOpenChat={onSwitchConversation}/> : msg.role === "user" || msg.scheduledMessage ? (
                         <Message from="user">
@@ -987,6 +994,7 @@ function ChatAppContent({
                     />
                       )}
                     {setupControls ? <div className={setupReply ? undefined : "mt-2.5"}>{setupControls(setupReply ? msg.content : undefined)}</div> : null}
+                    {!setupControls && (msg.role === "assistant" || msg.role === "user") ? <WebMessageActions messageId={msg.id} messageText={msg.content} onOpenChat={onSwitchConversation} /> : null}
                     <ChatContextReceipt context={ChatRunContextSchema.safeParse(msg.metadata?.chatRunContext).data} />
                     <BotTranscriptRunState placement={botTranscript} index={groupIndex}/>
                     {review}
@@ -1000,21 +1008,13 @@ function ChatAppContent({
                   </p>
                 ) : null)}
                 <BotTranscriptFallback placement={botTranscript}/>
-                {busy && (
-                  <div className="flex items-center gap-2.5 text-sm text-muted-foreground py-1">
-                    <div className="flex gap-1">
-                      <span className="size-1.5 rounded-full bg-foreground/40 animate-pulse" style={{ animationDelay: "0ms" }} />
-                      <span className="size-1.5 rounded-full bg-foreground/40 animate-pulse" style={{ animationDelay: "150ms" }} />
-                      <span className="size-1.5 rounded-full bg-foreground/40 animate-pulse" style={{ animationDelay: "300ms" }} />
-                    </div>
-                  </div>
-                )}
+                {busy && <ChatBusyIndicator />}
                 <RoutineOriginApprovals state={routineOrigin} items={routineApprovals.currentChanges} notices={false} label="Pending schedule changes" />
                 <RoutineOriginApprovals state={routineOrigin} items={[]} />
               </ConversationContent>
               <ConversationScrollButton />
             </Conversation>
-            </div>
+            </WebChatBranchingScope>
             </ChatContextMenu>
 
             {/* Suggestions + Input */}
@@ -1055,7 +1055,7 @@ function ChatAppContent({
                 busy={busy || projectSetup.pending}
                 activeRunId={activeRunId}
                 onAbortCurrent={onAbortCurrent}
-                onSubmit={submitWithHermesSetup}
+                onSubmit={(text, files, options) => routeBtw(sessionId, text) ? Promise.resolve(true) : submitWithHermesSetup(text, files, withWebReply(sessionId, options))}
                 draftRequest={activeDraftRequest}
                 onDraftConsumed={consumeDraftRequest}
                 setupAnswer={setupAnswer}

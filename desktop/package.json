@@ -35,6 +35,7 @@
     "@lezer/highlight": "^1.2.3",
     "@matrix-os/brand": "workspace:*",
     "@matrix-os/herdr-core-client": "workspace:*",
+    "@matrix-os/terminal-themes": "workspace:*",
     "@matrix-os/ui": "workspace:*",
     "@radix-ui/react-context-menu": "^2.2.16",
     "@radix-ui/react-dialog": "^1.1.15",
@@ -80,6 +81,7 @@
   "devDependencies": {
     "@expo-google-fonts/bricolage-grotesque": "^0.4.1",
     "@expo-google-fonts/geist": "^0.4.2",
+    "@matrix-os/client": "workspace:*",
     "@matrix-os/contracts": "workspace:*",
     "@resvg/resvg-js": "^2.6.2",
     "@tailwindcss/vite": "^4.1.18",

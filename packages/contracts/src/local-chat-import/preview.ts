@@ -2,7 +2,7 @@ import { LocalChatTransferError } from "#local-chat-import/client";
 import { z } from "zod/v4";
 import { readLocalChatJsonl, type LocalChatSourceEntry } from "#local-chat-import/jsonl";
 import { reconstructLocalChat } from "#local-chat-import/reconstruct";
-import { object, string, type ImportHarness, type ImportBlock } from "#local-chat-import/types";
+import { object, string, type ImportHarness, type LocalTranscriptHarness, type ImportBlock } from "#local-chat-import/types";
 import { isLocalChatTitleMetadata } from "#local-chat-import/title";
 const MAX_ENTRIES = 100_000;
 export interface LocalChatImportCounts {
@@ -11,7 +11,7 @@ export interface LocalChatImportCounts {
   unknownRecords: number; sourceIssues: number;
 }
 export interface LocalChatSourcePreview {
-  harness: ImportHarness; sourceId: string; sourceAgentId?: string; sourceHash: string; rawBytes: number;
+  harness: LocalTranscriptHarness; sourceId: string; sourceAgentId?: string; sourceHash: string; rawBytes: number;
   title: string; firstVisibleText: string; recordedDirectory?: string; repositoryUrl?: string;
   counts: LocalChatImportCounts; parserVersion: 1;
 }
@@ -31,10 +31,13 @@ function repositoryHint(value: unknown): string | undefined {
   catch (error: unknown) { if (!(error instanceof TypeError)) throw error; const safe=value.split(/[?#]/,1)[0]!; return /^git@[A-Za-z0-9.-]+:[^\s]+$/.test(safe) ? safe : undefined; }
 }
 /** Bounded counts and one local preview, never an in-memory copy of every message or private context. */
-export async function previewLocalChatSource(harness: ImportHarness, input: {
+export async function previewLocalChatSource(requested: ImportHarness, input: {
   chunks: AsyncIterable<Uint8Array>; rawSize: number; sourceHash(): string | Promise<string>; signal?: AbortSignal;
 }): Promise<LocalChatSourcePreview> {
-  if (!["codex", "claude"].includes(harness) || !Number.isSafeInteger(input.rawSize) || input.rawSize < 1 || input.rawSize > 20 * 1024 ** 3) throw new LocalChatPreviewError("invalid");
+  // Only local transcript harnesses have a file preview; a ChatGPT export is a staged archive.
+  if (requested !== "codex" && requested !== "claude") throw new LocalChatPreviewError("invalid");
+  const harness: LocalTranscriptHarness = requested;
+  if ( !Number.isSafeInteger(input.rawSize) || input.rawSize < 1 || input.rawSize > 20 * 1024 ** 3) throw new LocalChatPreviewError("invalid");
   const counts: LocalChatImportCounts = { humanInputs: 0, assistantResponses: 0, agentInputs: 0, toolCalls: 0, toolResults: 0,
     attachments: 0, externalReferences: 0, thinkingRecords: 0, contextRecords: 0, unknownRecords: 0, sourceIssues: 0 };
   let sourceId: string | undefined; let sourceAgentId: string | undefined; let identitySeen = false;

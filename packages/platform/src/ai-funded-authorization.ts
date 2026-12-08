@@ -37,6 +37,7 @@ import { evaluateFundedPriority, findConflictingActiveReservation, type FundedBi
 import { loadLockedFundingSources, reconcileExpiredPromotionalCredit } from "./ai-funded-reservation-sources.js";
 import { previewRuntimeOperationBusy } from "./preview-runtime-admission.js";
 import { isBoundedPreviewProvisioningClass } from "./preview-runtime-access.js";
+import { enforceFreeOwnerDailyCap } from "./growth/free-ai-policy.js";
 import {
   admitFreeDailySpend, assertFreeModel, grantFreeDailyAllowance, raiseEarlierFreeBudgetDefault, replaceRetiredFreeModelDefault, utcDayStart, type FreeAllowanceGrant, type FreeFundingConfig,
 } from "./free-tier/funded-policy.js";
@@ -330,6 +331,7 @@ export function createFundedAuthorize(deps: FundedAuthorizeDependencies) {
       // The balance update changes aggregate holds. The underlying grants and
       // existing source allocations remain locked until the new hold is inserted.
       const fundingSources = sourceAvailability.allocate(holdMicrousd);
+      if (free) await enforceFreeOwnerDailyCap(trx.executor, { ownerId: identity.ownerId, promotionalMicrousd: fundingSources.promotionalReservedMicrousd, addonBalanceMicrousd: exactInteger(reserved.addon_balance_microusd), at: reservedAt });
 
       const reservationId = FundedReferenceSchema.parse(deps.reservationIdFactory());
       const expiresAt = new Date(reservedAt.getTime() + deps.reservationTtlMs).toISOString();

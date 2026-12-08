@@ -30,6 +30,9 @@ import {
 } from './db.js';
 import type { ClerkAuth } from './clerk-auth.js';
 import { approvalPage, approvalSuccessPage } from './device-approval-page.js';
+import { deviceCodeRequestContext, registerDeviceDenyRoute } from './lifecycle/device-deny-route.js';
+import { lifecycleSwitchOpen } from './lifecycle/feature-gate.js';
+import { runtimeSelectionSourceKey } from './request-admission.js';
 import { isOwnedHeartbeatFresh } from './owned-machines/repository.js';
 import { registerSupportIdentityRoute } from './support-identity-routes.js';
 
@@ -41,6 +44,8 @@ const RATE_LIMIT_MAX_KEYS = 10_000;
 
 export interface AuthRoutesConfig {
   db: PlatformDB;
+  /** Server PostHog flags (Studio v2 lifecycle switch, spec 2792). */
+  flags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
   clerkAuth?: ClerkAuth;
   pilotCohortPolicy?: PilotCohortPolicy;
   jwtSecret: string;
@@ -99,6 +104,19 @@ function forwardedClientIp(c: import('hono').Context): string | null {
     .map((part) => part.trim())
     .find((part) => part.length > 0);
   return first ?? null;
+}
+
+/**
+ * The caller's address only from a verified source (trusted edge secret,
+ * Cloud Run's load balancer entry, or the direct connection), for the network
+ * shown on the approval page. Forwarding headers from anyone else are ignored,
+ * so a device-code request cannot pick the network the owner sees. Empty when
+ * no verified address exists; the page then shows no network.
+ */
+function verifiedClientIp(c: import('hono').Context): string {
+  const source = runtimeSelectionSourceKey(c, process.env.EDGE_ROUTER_SECRET);
+  const colon = source.indexOf(':');
+  return colon === -1 ? '' : source.slice(colon + 1);
 }
 
 function clientIp(c: import('hono').Context): string {
@@ -313,7 +331,7 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
       }
 
       try {
-        const issued = await flow.createDeviceCode();
+        const issued = await flow.createDeviceCode(await deviceCodeRequestContext(body, verifiedClientIp(c), { env: process.env, flags: config.flags }));
         const nativeRedirectUri = normalizeNativeRedirectUri(body.redirectUri);
         const verificationUrl = new URL(issued.verificationUri);
         if (nativeRedirectUri && isTrustedNativeDesktopClient(body.clientId)) {
@@ -372,6 +390,9 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
           case 'expired':
             captureAuthEvent("cli_device_token_expired");
             return c.json({ error: 'expired_token' }, 410);
+          case 'denied':
+            captureAuthEvent("cli_device_token_denied");
+            return c.json({ error: 'access_denied' }, 400);
           case 'approved':
             captureAuthEvent("cli_device_token_issued");
             return c.json({
@@ -397,7 +418,7 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
   );
 
   // GET /auth/device?user_code=ABCD-EFGH -- public; renders approval HTML.
-  app.get('/auth/device', (c) => {
+  app.get('/auth/device', async (c) => {
     const userCodeRaw = c.req.query('user_code') ?? '';
     const nativeRedirectUri = verifiedNativeRedirectUri(
       config.jwtSecret,
@@ -421,6 +442,15 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
       `device_csrf=${csrf}; Path=/auth/device; Max-Age=900; HttpOnly; SameSite=Strict${secure}`,
     );
     applyNoFrameHeaders(c, scriptNonce, { allowClerkCaptcha: true });
+    // Studio v2 (spec 2792 LC-2): show what is asking, and offer Deny.
+    let details = null;
+    if (await lifecycleSwitchOpen({ env: process.env, flags: config.flags })) {
+      try {
+        details = await flow.getApprovalDetails(userCodeRaw);
+      } catch (err: unknown) {
+        console.error('[auth/device] approval details failed:', err instanceof Error ? err.name : typeof err);
+      }
+    }
     return c.html(approvalPage(
       userCodeRaw,
       csrf,
@@ -428,6 +458,7 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
       scriptNonce,
       nativeRedirectUri,
       nativeRedirectSig,
+      details,
     ));
   });
 
@@ -528,6 +559,7 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
     },
   );
 
+  registerDeviceDenyRoute(app, { flow, clerkAuth: config.clerkAuth, env: process.env, flags: config.flags, readCsrfCookie, csrfMatches: csrfCookieMatchesForm, allowIp: (c) => rateLimit.check(clientIp(c)) });
   registerSupportIdentityRoute(app, config);
 
   // GET /api/me -- authed via sync JWT. Returns handle + gatewayUrl.

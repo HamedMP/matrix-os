@@ -40,6 +40,7 @@ export type EmbedManagerOptions = {
     allowedOrigins: string[];
     resolveNavigation?: (url: string) => RuntimeBrowserNavigationDecision;
     allowPublicNavigation?: boolean;
+    routedNavigation?: boolean;
     sharedAppTarget?: CollaborativeAppDirectoryItem;
     ownerAppParticipant?: import("@matrix-os/contracts").CollaborativeAppParticipant | null;
     onState: (state: "loading" | "ready" | "failed") => void;
@@ -121,9 +122,12 @@ export class EmbedManager {
       allowedOrigins?: string[];
       resolveNavigation?: (url: string) => RuntimeBrowserNavigationDecision;
       allowPublicNavigation?: boolean;
+      routedNavigation?: boolean;
       sharedAppTarget?: CollaborativeAppDirectoryItem;
       ownerAppParticipant?: import("@matrix-os/contracts").CollaborativeAppParticipant | null;
       retainOnFailure?: boolean;
+      /** Browser only: a routed computer partition (WS-9); otherwise `persist:browser`. */
+      partition?: string;
       onState?: (state: "loading" | "ready" | "failed") => void;
       onDispose?: () => void;
     },
@@ -140,7 +144,7 @@ export class EmbedManager {
         : kind === "code-editor"
           ? "persist:code-editor"
         : kind === "browser"
-          ? "persist:browser"
+          ? options?.partition ?? "persist:browser"
           : kind === "shared-app"
             ? this.sharedAppPartition(slug, id)
           : this.appPartition(options?.routeSlug ?? slug);
@@ -169,6 +173,7 @@ export class EmbedManager {
       allowedOrigins,
       resolveNavigation: options?.resolveNavigation,
       allowPublicNavigation: options?.allowPublicNavigation,
+      routedNavigation: options?.routedNavigation,
       sharedAppTarget: options?.sharedAppTarget,
       ownerAppParticipant: options?.ownerAppParticipant,
       onState: emitState,

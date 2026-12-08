@@ -257,6 +257,80 @@ export function createStripeBillingClient(options: {
     constructWebhookEvent(rawBody, signature, webhookSecret): StripeWebhookEvent {
       return stripe.webhooks.constructEvent(rawBody, signature, webhookSecret) as StripeWebhookEvent;
     },
+
+    async listBillingDetails(input) {
+      const [customer, invoices] = await Promise.all([
+        stripe.customers.retrieve(input.customerId, { expand: ['invoice_settings.default_payment_method'] }),
+        stripe.invoices.list({
+          customer: input.customerId, limit: input.limit,
+          ...(input.startingAfter ? { starting_after: input.startingAfter } : {}),
+          expand: ['data.lines'],
+        }),
+      ]);
+      const method = !customer.deleted ? customer.invoice_settings?.default_payment_method : null;
+      const card = method && typeof method === 'object' ? method.card : null;
+      return {
+        paymentMethod: card ? { brand: card.brand, last4: card.last4, expMonth: card.exp_month, expYear: card.exp_year } : null,
+        invoices: invoices.data.flatMap((invoice) => (invoice.id ? [{
+          id: invoice.id, created: invoice.created, amountPaid: invoice.amount_paid, amountDue: invoice.amount_due,
+          currency: invoice.currency, status: invoice.status ?? null, description: invoice.description ?? null,
+          firstLineDescription: invoice.lines?.data[0]?.description ?? null, pdfUrl: invoice.invoice_pdf ?? null,
+        }] : [])),
+        hasMore: invoices.has_more,
+      };
+    },
+
+    // Org billing (WS-11 D7). Every org object carries the explicit discriminator
+    // matrix_billing_kind=org_setup, so per-user webhook branches never see it.
+    async createOrganizationCustomer(input) {
+      const customer = await stripe.customers.create({
+        name: input.name.slice(0, 200),
+        metadata: { matrix_billing_kind: 'org_setup', organization_id: input.organizationId },
+      }, { idempotencyKey: input.idempotencyKey });
+      return { customerId: customer.id };
+    },
+
+    async createOrganizationSetupSession(input) {
+      const metadata = { matrix_billing_kind: 'org_setup', organization_id: input.organizationId };
+      const session = await stripe.checkout.sessions.create({
+        mode: 'setup',
+        currency: 'usd',
+        customer: input.customerId,
+        success_url: input.successUrl,
+        cancel_url: input.cancelUrl,
+        metadata,
+        setup_intent_data: { metadata },
+      }, { idempotencyKey: input.idempotencyKey });
+      if (!session.url) throw new Error('Stripe setup session missing redirect URL');
+      return { url: session.url, id: session.id };
+    },
+
+    async adoptOrganizationSetupCard(input) {
+      const session = await stripe.checkout.sessions.retrieve(input.setupSessionId, { expand: ['setup_intent'] });
+      const intent = session.setup_intent;
+      if (!intent || typeof intent === 'string' || intent.status !== 'succeeded' || session.customer !== input.customerId) return;
+      const paymentMethod = typeof intent.payment_method === 'string' ? intent.payment_method : intent.payment_method?.id;
+      if (!paymentMethod) return;
+      await stripe.customers.update(input.customerId, { invoice_settings: { default_payment_method: paymentMethod } });
+    },
+
+    async retrieveOrganizationBillingState(customerId) {
+      const customer = await stripe.customers.retrieve(customerId, { expand: ['invoice_settings.default_payment_method'] });
+      if ('deleted' in customer && customer.deleted) {
+        return { deleted: true, organizationId: null, card: null, latestInvoice: 'none' as const };
+      }
+      const method = customer.invoice_settings?.default_payment_method;
+      const card = method && typeof method !== 'string' && method.card ? { brand: method.card.brand, last4: method.card.last4 } : null;
+      const invoices = await stripe.invoices.list({ customer: customerId, limit: 1 });
+      const latest = invoices.data[0];
+      const nowSeconds = Math.floor(Date.now() / 1_000);
+      const latestInvoice = !latest ? 'none' as const
+        : latest.status === 'paid' ? 'paid' as const
+          : latest.status === 'open' && ((latest.attempt_count ?? 0) > 0 || (latest.due_date !== null && latest.due_date < nowSeconds)) ? 'open_past_due' as const
+            : latest.status === 'open' ? 'open' as const : 'none' as const;
+      const organizationId = customer.metadata?.matrix_billing_kind === 'org_setup' ? customer.metadata.organization_id ?? null : null;
+      return { deleted: false, organizationId, card, latestInvoice };
+    },
   };
 }
 

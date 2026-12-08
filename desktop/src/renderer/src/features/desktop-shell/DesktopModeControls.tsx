@@ -4,6 +4,7 @@ import AccountMenu from "../mission-control/AccountMenu";
 import RuntimeComputerMenu from "../runtime/RuntimeComputerMenu";
 import DesktopUpdateButton from "../updates/DesktopUpdateButton";
 import GettingStartedPopover from "../onboarding/GettingStartedPopover";
+import DesktopRabbitMark from "../matrix-agent/DesktopRabbitMark";
 import { openDesktopSupport } from "../support/DesktopSupportWidget";
 import { invoke } from "../../lib/operator";
 import { openCodingAgentThread } from "../../lib/project-chat";
@@ -44,7 +45,7 @@ export default function DesktopModeControls() {
   };
   return <div className="no-drag ml-auto flex h-full shrink-0 items-center border-l pl-3" style={{ borderColor: "var(--border-subtle)" }}>
     <DesktopTopBarActions onSearch={() => setPaletteOpen(true)} onSupport={openSupport} onTerminal={terminalWindowSupported ? openTerminalWindow : undefined}
-      inbox={<DesktopActivityInbox overlay={menuOverlay} scope={`${generation}:${runtimeSlot}`} load={loadActivity} terminalTabs={terminalTabs} onOpenTask={openAgentThread} onOpenTerminal={openTerminalSession} />}
+      agent={<DesktopRabbitMark />} inbox={<DesktopActivityInbox overlay={menuOverlay} scope={`${generation}:${runtimeSlot}`} load={loadActivity} terminalTabs={terminalTabs} onOpenTask={openAgentThread} onOpenTerminal={openTerminalSession} />}
       setup={<GettingStartedPopover />}
       computer={<RuntimeComputerMenu collapsed={false} />} update={<DesktopUpdateButton />} account={<AccountMenu collapsed compact whatsNew={whatsNew} />} />
   </div>;

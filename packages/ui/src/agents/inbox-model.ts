@@ -1,0 +1,176 @@
+/**
+ * Pure inbox state for one computer, plus the multi-computer derivation (INB-5).
+ * Reconciliation follows the linearizability rule: an incoming item replaces the
+ * local one only when its revision is at least as new.
+ */
+import { inboxPill, isNeedsYou, type ActivityInboxItem, type AgentNode, type InboxCounts } from "@matrix-os/contracts/agents-orchestration";
+
+/** Most rows a computer keeps in memory (spec: client store ≤ 1,000 rows per computer). */
+export const INBOX_CLIENT_MAX_ROWS = 1_000;
+
+export type InboxLoadStatus = "idle" | "loading" | "ready" | "error";
+export type InboxConnection = "connecting" | "live" | "reconnecting" | "offline";
+
+export interface ComputerInboxState {
+  computerId: string;
+  name: string;
+  status: InboxLoadStatus;
+  /** Allowlisted error code; anything else became "unknown". */
+  errorCode: string | null;
+  items: Readonly<Record<string, ActivityInboxItem>>;
+  counts: InboxCounts | null;
+  /** Highest stream seq applied. */
+  cursor: number;
+  connection: InboxConnection;
+  /** When this computer last answered (ms). */
+  answeredAt: number | null;
+  /** Spawned agents (A4): the same stream keeps them fresh. */
+  nodes: Readonly<Record<string, AgentNode>>;
+}
+
+export function emptyComputerInbox(computerId: string, name: string): ComputerInboxState {
+  return { computerId, name, status: "idle", errorCode: null, items: {}, counts: null, cursor: 0, connection: "connecting", answeredAt: null, nodes: {} };
+}
+
+const VISIBLE_STATES = new Set(["open"]);
+
+function isVisible(item: ActivityInboxItem, now: number): boolean {
+  if (VISIBLE_STATES.has(item.state)) return true;
+  return item.state === "snoozed" && item.snoozedUntil !== null && Date.parse(item.snoozedUntil) <= now;
+}
+
+function capped(items: Record<string, ActivityInboxItem>): Record<string, ActivityInboxItem> {
+  const values = Object.values(items);
+  if (values.length <= INBOX_CLIENT_MAX_ROWS) return items;
+  // Keep needs-you rows first, then the newest.
+  const kept = values.sort(compareInboxItems).slice(0, INBOX_CLIENT_MAX_ROWS);
+  return Object.fromEntries(kept.map((item) => [item.id, item]));
+}
+
+/** Applies a page from `inbox.list`: replaces what we hold for those ids. */
+export function applyInboxPage(state: ComputerInboxState, items: readonly ActivityInboxItem[], counts: InboxCounts, now: number, replace: boolean): ComputerInboxState {
+  const next: Record<string, ActivityInboxItem> = replace ? {} : { ...state.items };
+  for (const item of items) {
+    const current = next[item.id];
+    if (!current || current.revision <= item.revision) next[item.id] = item;
+  }
+  return {
+    ...state, status: "ready", errorCode: null, items: capped(next), counts,
+    cursor: Math.max(state.cursor, counts.seq), answeredAt: now,
+  };
+}
+
+/** Applies one item from the stream or an action response. Older revisions never overwrite newer ones. */
+export function applyInboxItem(state: ComputerInboxState, item: ActivityInboxItem, seq: number | null, now: number): ComputerInboxState {
+  const current = state.items[item.id];
+  const cursor = seq === null ? state.cursor : Math.max(state.cursor, seq);
+  if (current && current.revision > item.revision) return { ...state, cursor };
+  const stamped = seq === null ? item : { ...item, seq };
+  const items = { ...state.items };
+  if (isVisible(stamped, now)) items[item.id] = stamped;
+  else delete items[item.id];
+  return { ...state, items: capped(items), cursor, counts: recount(state.counts, items, cursor) };
+}
+
+export function applyReadMarks(state: ComputerInboxState, itemIds: readonly string[], readAt: string, device: string, seq: number): ComputerInboxState {
+  const items = { ...state.items };
+  for (const id of itemIds) {
+    const item = items[id];
+    if (item) items[id] = { ...item, readAt, readDevice: device };
+  }
+  return { ...state, items, cursor: Math.max(state.cursor, seq) };
+}
+
+function recount(previous: InboxCounts | null, items: Record<string, ActivityInboxItem>, seq: number): InboxCounts | null {
+  if (!previous) return previous;
+  // Counts from the server cover rows we may not hold (paging); adjust only the needs-you total we can see.
+  const visible = Object.values(items);
+  const needsYou = visible.filter((item) => isNeedsYou(item.kind)).length;
+  return { ...previous, needsYou: Math.max(needsYou, 0), open: Math.max(previous.open, visible.length), seq };
+}
+
+/** Needs-you first (INB-11), then newest. */
+export function compareInboxItems(a: ActivityInboxItem, b: ActivityInboxItem): number {
+  const rank = (item: ActivityInboxItem) => (isNeedsYou(item.kind) ? 0 : inboxPill(item.kind) === "failed" ? 1 : 2);
+  return rank(a) - rank(b) || Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || (a.id < b.id ? 1 : -1);
+}
+
+export interface InboxRowModel {
+  item: ActivityInboxItem;
+  computerId: string;
+  computerName: string;
+}
+
+export function inboxRows(computers: readonly ComputerInboxState[]): InboxRowModel[] {
+  return computers.flatMap((computer) => Object.values(computer.items).map((item) => ({ item, computerId: computer.computerId, computerName: computer.name })))
+    .sort((a, b) => compareInboxItems(a.item, b.item));
+}
+
+export type InboxSummary =
+  | { kind: "loading" }
+  | { kind: "caught_up"; scope: "single" | "all" }
+  | { kind: "partial"; answered: number; total: number; unreachable: string[] }
+  | { kind: "error"; code: string }
+  | { kind: "items"; needsYou: number; total: number; unreachable: string[] };
+
+/** How long a computer that missed its fan-out answer keeps cached rows before it counts as unreachable. */
+export const INBOX_UNREACHABLE_GRACE_MS = 5_000;
+
+/**
+ * INB-5: "You're all caught up" only when every reachable computer answered with
+ * zero items. A computer that has not answered is unreachable, never empty.
+ */
+export function summarizeInbox(computers: readonly ComputerInboxState[]): InboxSummary {
+  if (computers.length === 0) return { kind: "loading" };
+  const rows = inboxRows(computers);
+  const answered = computers.filter((computer) => computer.status === "ready");
+  const failed = computers.filter((computer) => computer.status === "error");
+  const pending = computers.filter((computer) => computer.status === "loading" || computer.status === "idle");
+  const unreachable = failed.map((computer) => computer.name);
+  if (rows.length > 0) {
+    return { kind: "items", needsYou: rows.filter((row) => isNeedsYou(row.item.kind)).length, total: rows.length, unreachable };
+  }
+  if (answered.length === 0 && failed.length === 0) return { kind: "loading" };
+  if (computers.length === 1 && failed.length === 1) return { kind: "error", code: computers[0]!.errorCode ?? "unknown" };
+  if (failed.length > 0 || pending.length > 0) {
+    // A computer still loading has not answered: it never counts as empty.
+    return { kind: "partial", answered: answered.length, total: computers.length, unreachable: [...unreachable, ...pending.map((computer) => computer.name)] };
+  }
+  return { kind: "caught_up", scope: computers.length === 1 ? "single" : "all" };
+}
+
+const ERROR_COPY: Record<string, string> = {
+  feature_disabled: "Activity is turned off on this computer.",
+  unavailable: "Activity unavailable",
+  network: "Can't reach this computer",
+  not_found: "Activity unavailable",
+};
+
+/** Client stores show only allowlisted codes mapped to copy; anything else is generic. */
+export function inboxErrorCopy(code: string | null): string {
+  return (code && ERROR_COPY[code]) || "Something went wrong";
+}
+
+const MINUTE = 60_000;
+export function formatAge(iso: string, now: number): string {
+  const elapsed = Math.max(0, now - Date.parse(iso));
+  if (elapsed < MINUTE) return "now";
+  if (elapsed < 60 * MINUTE) return `${Math.floor(elapsed / MINUTE)}m`;
+  if (elapsed < 24 * 60 * MINUTE) return `${Math.floor(elapsed / (60 * MINUTE))}h`;
+  return `${Math.floor(elapsed / (24 * 60 * MINUTE))}d`;
+}
+
+/** Applies a node from the list or the stream; an older revision never overwrites a newer one. */
+export function applyNode(state: ComputerInboxState, node: AgentNode, seq: number | null): ComputerInboxState {
+  const cursor = seq === null ? state.cursor : Math.max(state.cursor, seq);
+  const current = state.nodes[node.id];
+  if (current && current.revision > node.revision) return { ...state, cursor };
+  const nodes = { ...state.nodes };
+  if (node.state === "removed" || node.archived) delete nodes[node.id];
+  else nodes[node.id] = node;
+  return { ...state, nodes, cursor };
+}
+
+export function applyNodeList(state: ComputerInboxState, nodes: readonly AgentNode[]): ComputerInboxState {
+  return { ...state, nodes: Object.fromEntries(nodes.slice(0, INBOX_CLIENT_MAX_ROWS).map((node) => [node.id, node])) };
+}

@@ -39,6 +39,8 @@ export function ChatModelPicker({
   onNewChat,
   onOpenSettings,
   openRequest = 0,
+  compactLabel,
+  menuFooter,
 }: {
   catalog?: CanonicalProviderCatalog;
   choices: CanonicalProviderChoice[];
@@ -61,6 +63,10 @@ export function ChatModelPicker({
   onOpenSettings: () => void;
   /** Bumping this opens the picker when its trigger is visible. */
   openRequest?: number;
+  /** Studio v2 (3034:335): "Opus 5" then the effort in muted text; the full route stays in the tooltip. */
+  compactLabel?: { model: string; effort?: string };
+  /** Studio v2 (3034:346): rendered at the bottom of the menu, e.g. the effort control. */
+  menuFooter?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const content = useRef<HTMLDivElement>(null);
@@ -79,7 +85,12 @@ export function ChatModelPicker({
         className="relative flex h-8 min-w-0 max-w-[18rem] items-center gap-1.5 @max-[42rem]/chat-composer:w-8 @max-[42rem]/chat-composer:shrink-0 @max-[42rem]/chat-composer:justify-center @max-[42rem]/chat-composer:gap-0 @max-[42rem]/chat-composer:px-0 rounded-lg px-2 text-sm font-medium outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--composer-focus,var(--accent))] disabled:opacity-50"
         style={{ color: "var(--text-secondary)" }}>
         {triggerIcon}
-        <span data-slot="provider-model-label" className="truncate @max-[42rem]/chat-composer:hidden">{label}</span>
+        {compactLabel ? (
+          <span data-slot="provider-model-label" className="flex min-w-0 items-baseline gap-1 @max-[42rem]/chat-composer:hidden">
+            <span className="truncate" style={{ color: "var(--text-primary)" }}>{compactLabel.model}</span>
+            {compactLabel.effort ? <span className="shrink-0 font-normal" style={{ color: "var(--text-tertiary)" }}>{compactLabel.effort}</span> : null}
+          </span>
+        ) : <span data-slot="provider-model-label" className="truncate @max-[42rem]/chat-composer:hidden">{label}</span>}
         {loading ? <ChatProviderLoadingIndicator /> : null}
         {statusLabel ? <span className="shrink-0 @max-[42rem]/chat-composer:hidden">{statusLabel}</span> : null}
         <HugeiconsIcon icon={ChevronDown} size={13} strokeWidth={1.5} aria-hidden className="shrink-0 @max-[42rem]/chat-composer:hidden" />
@@ -112,6 +123,7 @@ export function ChatModelPicker({
           onSelect(choice);
           setOpen(false);
         }} />
+      {menuFooter ? <div className="border-t px-3 py-2.5" style={{ borderColor: "var(--border-default)" }}>{menuFooter}</div> : null}
     </Popover.Content></Popover.Portal>
   </Popover.Root>
     <button type="button" aria-label="Open Agents & providers settings" title="Agents & providers"

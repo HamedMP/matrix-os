@@ -425,6 +425,8 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
             detailRef.current = merged;
             setDetail(merged);
             setDetailError(null);
+            // A metadata-only update (rewind, Undo) may hide or restore messages: reread the transcript.
+            if (event.eventType === "chat.updated" && !event.content.content.messages) selectedRefresh.schedule(EVENT_INVALIDATION_COALESCE_MS);
           } else selectedRefresh.schedule();
         }
         return;
@@ -616,6 +618,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
           clientRequestId: draftRequestId ?? options.clientRequestId ?? requestId(), baseRevision: record.chat.revision,
           parts, selection, interactionMode: options.interactionMode!, permissionMode: options.permissionMode!,
           ...(projectSkillProjectId ? { executionRoot: { kind: "project" as const, projectId: projectSkillProjectId } } : {}),
+          ...(options.replyToMessageId ? { replyTo: { messageId: options.replyToMessageId } } : {}),
         };
         const requestScope = record.chat.id;
         let operation = record.activeRun && (options.resources?.length || projectSkillProjectId) ? "queue" as const : "send" as const;

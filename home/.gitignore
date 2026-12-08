@@ -4,6 +4,10 @@ system/logs/
 # Auth state (secrets)
 system/whatsapp-auth/
 
+# App approvals (belong to this computer)
+system/app-os-grants.json
+system/app-os-installations.json
+
 # Database (local state, not portable)
 *.sqlite
 *.sqlite-wal

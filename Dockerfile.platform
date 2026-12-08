@@ -105,6 +105,8 @@ COPY --from=builder --chown=matrix-platform:matrix-platform /app/packages/observ
 COPY --from=builder --chown=matrix-platform:matrix-platform /app/packages/brand/dist ./packages/brand/dist
 COPY --from=builder --chown=matrix-platform:matrix-platform /app/packages/platform/dist ./packages/platform/dist
 COPY --from=builder --chown=matrix-platform:matrix-platform /app/shell ./shell
+# Matrix Store first-party seed (spec 2786): the bundled Made by Matrix catalog.
+COPY --from=builder --chown=matrix-platform:matrix-platform /app/home/system/app-gallery.json ./home/system/app-gallery.json
 COPY --chown=matrix-platform:matrix-platform distro/customer-vps ./distro/customer-vps
 COPY --chown=matrix-platform:matrix-platform scripts/start-platform-cloud-run.sh ./scripts/start-platform-cloud-run.sh
 

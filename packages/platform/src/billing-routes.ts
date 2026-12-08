@@ -1,3 +1,5 @@
+import { LARGE_PLAN_SLUGS, largePlanSalesOpen } from './lifecycle/large-plans.js';
+import { matrixServerTypesForPlan } from '@matrix-os/contracts';
 import { rememberGoogleAttribution } from './billing/google-attribution-store.js';
 import { createStripeWebhookHandler } from './billing/webhook-handler.js';
 import { createBillingTrackingRoutes } from './billing/tracking-routes.js';
@@ -150,6 +152,11 @@ export interface BillingTelemetryOptions {
 export function createBillingRoutes(options: {
   db: PlatformDB;
   stripe: StripeBillingClient;
+  /** WS-11 org billing (D7): org events are routed here by an explicit discriminator, never to per-user branches. */
+  orgBillingWebhook?: {
+    match(event: StripeWebhookEvent): Promise<import('./org-billing/webhook.js').OrgBillingEvent | null>;
+    handle(event: import('./org-billing/webhook.js').OrgBillingEvent): Promise<void>;
+  } | null;
   env?: NodeJS.ProcessEnv;
   resolveClerkUserId: (c: Context) => Promise<string | null>;
   now?: () => Date;
@@ -173,6 +180,8 @@ export function createBillingRoutes(options: {
   ) => void;
   /** Writes an owner's plan to Clerk metadata after their entitlement write commits (ENG-520). */
   planSync?: Pick<OwnerPlanSync, 'schedule'>;
+  /** Server PostHog flags: `large-plan-sales` gates plans above Builder. */
+  flags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
 }): Hono {
   const app = new Hono();
   const env = options.env ?? process.env;
@@ -260,6 +269,10 @@ export function createBillingRoutes(options: {
     }
     const parsed = CheckoutRequestSchema.safeParse(body);
     if (!parsed.success) return c.json({ error: 'Invalid request' }, 400);
+    // 64 GB is contact-us / waitlist only while large-plan-sales is off (fail closed).
+    if (LARGE_PLAN_SLUGS.has(parsed.data.planSlug) && !await largePlanSalesOpen(options.flags, clerkUserId)) {
+      return c.json({ error: 'plan_unavailable' }, 409);
+    }
 
     const selectedPlan = DEFAULT_BILLING_PLAN_DEFINITIONS.find((plan) => plan.slug === parsed.data.planSlug);
     const serverType = selectedPlan
@@ -357,7 +370,10 @@ export function createBillingRoutes(options: {
       ) {
         return c.json({ error: 'Checkout is already starting', code: 'checkout_pending' }, 409);
       }
-      if (parsed.data.serverType && parsed.data.serverType !== serverType) {
+      // A client may name this plan's shape from either catalog while Studio v2 rolls
+      // out (spec 2792 LC-3); the server keeps choosing its own catalog's shape.
+      if (parsed.data.serverType && parsed.data.serverType !== serverType
+        && !matrixServerTypesForPlan(parsed.data.planSlug, parsed.data.regionSlug).includes(parsed.data.serverType)) {
         return c.json({ error: 'Invalid request' }, 400);
       }
       if (serverType && !developerToolsAllowedForServerType(serverType, developerTools)) {

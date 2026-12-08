@@ -1,3 +1,5 @@
+import { createChatMemoryContextSource } from "../memory/context-builder.js";
+import { createReplyResolver } from "./reply-reference.js";
 import { CanonicalChatOrchestrator } from "./orchestrator.js";
 import { ChatAgentStore } from "./agent-store.js";
 import { ChatAgentContext, ChatAgentContextError } from "./agent-context.js";
@@ -40,6 +42,8 @@ export async function createCanonicalChatRuntime(options: Omit<ConstructorParame
         return read(repository);
       })),
     ...(options.botChats ? { botChats: options.botChats } : {}),
+    memory: createChatMemoryContextSource(options.repository.kysely as never, process.env, options.repository),
+    replyResolver: createReplyResolver(options.repository.kysely as never),
   });
   return { agents, recipes, context, orchestrator: new CanonicalChatOrchestrator({ ...options, agentContext: context }) };
 }

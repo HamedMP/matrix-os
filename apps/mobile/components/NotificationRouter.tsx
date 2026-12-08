@@ -26,6 +26,7 @@ import { SELF_HOSTED_NOTIFICATION_OWNER } from "@/lib/notifications/native-state
 import { recordNotificationOpened } from "@/lib/notifications/requests";
 import { isNotificationSignOutInProgress } from "@/lib/notifications/sign-out";
 import { parseNotificationAlert } from "@/lib/notifications/wire";
+import { resolveStudioV2Mobile } from "@/lib/ws17-flags";
 import { useActiveGateway, type GatewaySession } from "@/lib/queries/use-active-gateway";
 import {
   chatExists,
@@ -164,10 +165,17 @@ export function NotificationRouter({ connected, selectedGatewayUrl, setGateway }
    * Opens a tap's destination. Each lookup can be slow, so after every one a
    * tap that a later tap has replaced stops without changing anything.
    */
-  const open = useCallback(async ({ handle: wanted, runtimeSlot: wantedSlot, target }: NotificationDestination, notificationId: string | undefined, isLatest: () => boolean) => {
+  const open = useCallback(async ({ handle: wanted, runtimeSlot: wantedSlot, target, agentItem }: NotificationDestination, notificationId: string | undefined, isLatest: () => boolean) => {
     const showChatList = () => {
       if (isLatest()) showChatListFromRoot(navigation, router);
     };
+    if (agentItem) {
+      // WS-4 agents pushes (D24) belong to the Studio v2 Inbox; without it, the chat list.
+      if (!isLatest()) return;
+      if (await resolveStudioV2Mobile()) router.push("/inbox" as never);
+      else showChatList();
+      return;
+    }
     try {
       const session = await gatewayFor(wanted, wantedSlot, isLatest);
       if (!isLatest()) return;

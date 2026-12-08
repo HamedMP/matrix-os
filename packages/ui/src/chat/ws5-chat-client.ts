@@ -1,0 +1,110 @@
+/**
+ * WS-5 chat SDK (spec 2783 "SDK"): `chats.create` (R19), master chats, and the branching calls added by later layers.
+ * swarm-stub: @matrix-os/client/chat from WS-2. This moves to `packages/client/src/chat/**` when WS-2 lands the
+ * package; the host transport keeps authentication, timeouts and response negotiation, as the other UI clients do.
+ */
+import {
+  CanonicalChatIdSchema, CanonicalChatRecordSchema, CanonicalChatRequestIdSchema, CanonicalForkChatRequestSchema,
+  CanonicalForkChatResponseSchema, type CanonicalForkChatRequest, type CanonicalForkChatResponse,
+  CanonicalChatRewindStateSchema, CanonicalRewindChatRequestSchema, CanonicalRewindChatResponseSchema, CanonicalUndoRewindRequestSchema,
+  CanonicalChatRewindIdSchema, type CanonicalChatRewind, type CanonicalRewindChatRequest, type CanonicalRewindChatResponse,
+  CanonicalCreateSideChatRequestSchema, CanonicalSideChatSnapshotSchema, CanonicalSideChatTurnRequestSchema,
+  type CanonicalCreateSideChatRequest, type CanonicalSideChatSnapshot, type CanonicalSideChatTurnRequest, ChatCreateRequestSchema, ChatMasterScopeSchema,
+  MasterChatListResponseSchema, MasterChatResponseSchema, chatCreatePrefill, chatCreateTarget, chatCreateTitle,
+  type CanonicalChatRecord, type ChatCreateRequest, type ChatMasterScope, type MasterChatResponse,
+} from "@matrix-os/contracts";
+
+export type Ws5ChatRequest = (path: string, method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", body?: unknown) => Promise<unknown>;
+
+export interface ChatCreateResult {
+  record: CanonicalChatRecord;
+  /** Text to place in the new chat's composer. Nothing is sent until the user presses Enter. */
+  prefill: string | null;
+  /** The computer and folder the caller asked for; the caller opens the chat there. */
+  target: { cwd?: string; computerId?: string };
+}
+
+export interface Ws5ChatClient {
+  /** R19 canonical entry point. `startTask`, `startWithContext` and `send` are thin wrappers. */
+  create(input: ChatCreateRequest, clientRequestId?: string): Promise<ChatCreateResult>;
+  startTask(input: Omit<ChatCreateRequest, "intent">): Promise<ChatCreateResult>;
+  startWithContext(input: Omit<ChatCreateRequest, "intent">): Promise<ChatCreateResult>;
+  ensureMaster(scope: ChatMasterScope): Promise<MasterChatResponse>;
+  listMasters(): Promise<MasterChatResponse[]>;
+  /** WS-14 `resolveDefaultMatrixChat`: idempotent on the server. */
+  resolveDefaultMatrixChat(): Promise<MasterChatResponse>;
+  /** R1 fork from a reply into a new private chat. Advertises the `chats.fork` capability. */
+  fork(chatId: string, input: CanonicalForkChatRequest): Promise<CanonicalForkChatResponse>;
+  /** The chat's current revision, read just before a revision-checked write. */
+  revision(chatId: string): Promise<number>;
+  rewind(chatId: string, input: CanonicalRewindChatRequest): Promise<CanonicalRewindChatResponse>;
+  undoRewind(chatId: string, rewindId: string, baseRevision: number): Promise<CanonicalRewindChatResponse>;
+  /** The newest rewind whose Undo is still available, or null. */
+  latestRewind(chatId: string): Promise<CanonicalChatRewind | null>;
+  /** R16 "Remember this chat". Advertises the `chats.memoryLearning` capability. */
+  memoryLearning(chatId: string): Promise<{ learning: "on" | "off"; shared: boolean }>;
+  setMemoryLearning(chatId: string, learning: "on" | "off"): Promise<"on" | "off">;
+  /** A5 `/btw` and "Fork side chat": the read-only side thread of a chat. */
+  sideChat: {
+    get(chatId: string): Promise<CanonicalSideChatSnapshot>;
+    create(chatId: string, input?: CanonicalCreateSideChatRequest): Promise<CanonicalSideChatSnapshot>;
+    ask(chatId: string, input: CanonicalSideChatTurnRequest): Promise<CanonicalSideChatSnapshot>;
+  };
+}
+
+const chatPath = (chatId: string) => `/api/chats/${encodeURIComponent(CanonicalChatIdSchema.parse(chatId))}`;
+
+function requestId(): string {
+  return `req_${globalThis.crypto.randomUUID().replaceAll("-", "")}`;
+}
+
+export function createWs5ChatClient(request: Ws5ChatRequest): Ws5ChatClient {
+  const create: Ws5ChatClient["create"] = async (inputValue, clientRequestId = requestId()) => {
+    const input = ChatCreateRequestSchema.parse(inputValue);
+    const record = CanonicalChatRecordSchema.parse(await request("/api/chats", "POST", {
+      clientRequestId: CanonicalChatRequestIdSchema.parse(clientRequestId),
+      title: chatCreateTitle(input),
+      ...(input.projectId ? { projectId: input.projectId } : {}),
+    }));
+    return { record, prefill: chatCreatePrefill(input), target: chatCreateTarget(input) };
+  };
+  const ensureMaster: Ws5ChatClient["ensureMaster"] = async (scope) =>
+    MasterChatResponseSchema.parse(await request("/api/chats/master", "POST", { scope: ChatMasterScopeSchema.parse(scope) }));
+  return {
+    create,
+    startTask: (input) => create({ ...input, intent: "task" }),
+    startWithContext: (input) => create({ ...input, intent: "context" }),
+    ensureMaster,
+    listMasters: async () => MasterChatListResponseSchema.parse(await request("/api/chats/master", "GET")).masters,
+    resolveDefaultMatrixChat: () => ensureMaster("global"),
+    fork: async (chatId, input) => CanonicalForkChatResponseSchema.parse(
+      await request(`${chatPath(chatId)}/fork`, "POST", CanonicalForkChatRequestSchema.parse(input))),
+    async revision(chatId) {
+      const detail = await request(`${chatPath(chatId)}?limit=1`, "GET") as { record?: { chat?: { revision?: unknown } } };
+      const value = detail.record?.chat?.revision;
+      if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) throw new Error("Chat revision unavailable");
+      return value;
+    },
+    rewind: async (chatId, input) => CanonicalRewindChatResponseSchema.parse(
+      await request(`${chatPath(chatId)}/rewind`, "POST", CanonicalRewindChatRequestSchema.parse(input))),
+    undoRewind: async (chatId, rewindId, baseRevision) => CanonicalRewindChatResponseSchema.parse(await request(
+      `${chatPath(chatId)}/rewinds/${encodeURIComponent(CanonicalChatRewindIdSchema.parse(rewindId))}/undo`, "POST",
+      CanonicalUndoRewindRequestSchema.parse({ baseRevision }))),
+    async memoryLearning(chatId) {
+      const value = await request(`${chatPath(chatId)}/memory-learning`, "GET") as { learning?: unknown; shared?: unknown };
+      return { learning: value.learning === "off" ? "off" : "on", shared: value.shared === true };
+    },
+    async setMemoryLearning(chatId, learning) {
+      const value = await request(`${chatPath(chatId)}/memory-learning`, "PATCH", { learning }) as { learning?: unknown };
+      return value.learning === "off" ? "off" : "on";
+    },
+    sideChat: {
+      get: async (chatId) => CanonicalSideChatSnapshotSchema.parse(await request(`${chatPath(chatId)}/side-chat`, "GET")),
+      create: async (chatId, input = {}) => CanonicalSideChatSnapshotSchema.parse(
+        await request(`${chatPath(chatId)}/side-chat`, "POST", CanonicalCreateSideChatRequestSchema.parse(input))),
+      ask: async (chatId, input) => CanonicalSideChatSnapshotSchema.parse(
+        await request(`${chatPath(chatId)}/side-chat/turns`, "POST", CanonicalSideChatTurnRequestSchema.parse(input))),
+    },
+    latestRewind: async (chatId) => CanonicalChatRewindStateSchema.parse(await request(`${chatPath(chatId)}/rewinds/latest`, "GET")).latest,
+  };
+}

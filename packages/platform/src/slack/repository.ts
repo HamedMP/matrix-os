@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { sql, type Kysely } from "kysely";
+import { sql, type Kysely, type Transaction } from "kysely";
 import type { SlackDatabase } from "./database.js";
 import type { SlackChannelBinding, SlackEmployeeLink, SlackInstallation, SlackReplyDestination } from "./types.js";
 
@@ -54,7 +54,8 @@ export class SlackRepository {
       if (!saved) throw new SlackRepositoryError("conflict");
     });
   }
-  async revokeInstallation(appId: string, teamId: string, options: { source?: "webhook" | "administrator" } = {}): Promise<void> {
+  /** `inTransaction` runs inside the revocation's transaction, so dependent cleanup commits (or fails) with it. */
+  async revokeInstallation(appId: string, teamId: string, options: { source?: "webhook" | "administrator"; inTransaction?: (trx: Transaction<SlackDatabase>) => Promise<void> } = {}): Promise<void> {
     await this.db.transaction().execute(async (trx) => {
       await sql`SELECT pg_advisory_xact_lock(hashtext(${`slack-install:${appId}`}))`.execute(trx);
       const installed = await trx.selectFrom("slack_installations").select(["organization_id", "state"]).where("app_id", "=", appId).where("team_id", "=", teamId).executeTakeFirst();
@@ -71,6 +72,7 @@ export class SlackRepository {
       for (const table of ["slack_employee_links", "slack_channel_bindings", "slack_link_challenges"] as const) {
         await trx.deleteFrom(table).where("app_id", "=", appId).where("team_id", "=", teamId).execute();
       }
+      await options.inTransaction?.(trx);
       // Incrementing this workspace's generation fences its in-flight callbacks.
       // Other workspaces' permits remain valid, including a first installation.
     });

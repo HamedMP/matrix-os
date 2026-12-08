@@ -1,11 +1,11 @@
 import { defineCommand } from "citty";
-import { createLocalChatHttpTransport, uploadLocalChatArchive, localChatImportErrorText, LocalChatPreviewError, type ImportHarness } from "@matrix-os/contracts/local-chat-import";
+import { createLocalChatHttpTransport, uploadLocalChatArchive, localChatImportErrorText, LocalChatPreviewError, type LocalTranscriptHarness } from "@matrix-os/contracts/local-chat-import";
 import { openLocalChatSource } from "../../import/local-chat-source.js";
 import { expandLocalPath } from "../file-transfer-client.js";
 import { requireCliAuthToken } from "../auth-state.js";
 import { resolveCliProfile } from "../profiles.js";
 import { formatCliError, formatCliSuccess } from "../output.js";
-export function localChatImportCommand(harness: ImportHarness) {
+export function localChatImportCommand(harness: LocalTranscriptHarness) {
   const name = harness === "codex" ? "Codex" : "Claude Code";
   return defineCommand({ meta: { name: harness, description: `Preview or import a selected ${name} transcript as private Chat history and an original archive` },
     args: {

@@ -2,7 +2,7 @@
 
 import { createCatalogAppPathResolver } from "@/lib/app-catalog-launch";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import type { AppEntry, AppWindow } from "@/hooks/useWindowManager";
 import { useWebDesktopTidy } from "./use-web-desktop-tidy";
 import { useDesktopConfigStore, type DesktopIconPlacement } from "@/stores/desktop-config";
@@ -11,6 +11,7 @@ import { buildWebDesktopIconApps, webGalleryLauncherIconUrl } from "@/lib/web-de
 import {
   DEFAULT_OS_VIEW_DESKTOP_APP_PATHS,
   createDefaultOsViewDesktopIcons,
+  desktopIconsOutsideFolders,
   fitOsViewDesktopIconsToViewport,
   snapOsViewDesktopIcon,
   normalizeOsViewDesktopAppPath,
@@ -34,6 +35,27 @@ import {
 import { useIconWithFallback } from "@/hooks/useIconWithFallback";
 import { getGatewayUrl } from "@/lib/gateway";
 import { WebDesktopHeader } from "./WebDesktopHeader";
+import {
+  DESKTOP_ICON_TILE_PX,
+  DesktopBackgroundContextMenu,
+  DesktopContextMenu,
+  DesktopFoldersLayer,
+  GetInfoDialog,
+  NewAppBadge,
+  NewAppToast,
+  moveToFolderMenuItems,
+  useNewAppArrivals,
+  useDesktopFolders,
+  type DesktopFolderAppRenderer,
+  RenameDialog,
+  buildAppMenuItems,
+  moveAppReferencesPatch,
+  openContextMenuFromKeyboard,
+  renamedAppPath,
+  type DesktopItemInfo,
+  type DesktopMenuItem,
+} from "@matrix-os/ui/desktop";
+import { useWebDesktopExtras } from "./use-web-desktop-extras";
 import type { WebDesktopSettingsSection } from "./WebDesktopControls";
 
 interface WebDesktopSurfaceProps {
@@ -55,6 +77,20 @@ interface WebDesktopSurfaceProps {
   desktopIcons?: DesktopIconPlacement[];
   onMoveDesktopIcon?: (path: string, x: number, y: number) => void;
   onRemoveDesktopIcon?: (path: string) => void;
+  /** Renames a user app; resolves with its (possibly new) slug once the server confirmed, else null. */
+  onRenameDesktopApp?: (app: AppEntry, name: string) => Promise<{ newSlug: string } | null>;
+  /** D-10 New app: opens the agent with a "build me an app" prompt. */
+  onCreateApp?: () => void;
+}
+
+/** Only apps under `apps/` have a manifest the gateway can rename. */
+function isRenamableApp(app: AppEntry): boolean {
+  return app.path.startsWith("apps/") && !app.sharedAppTarget;
+}
+
+function appKind(app: AppEntry): string {
+  if (app.sharedAppTarget) return "Shared app";
+  return app.path.startsWith("__") ? "Built-in app" : "App";
 }
 
 interface DesktopIconAppearance {
@@ -104,7 +140,7 @@ export function desktopAppearanceForApp(app: AppEntry): DesktopIconAppearance {
   return DEFAULT_APPEARANCE;
 }
 
-function DesktopAppIcon({ app, className = "", unframed = false }: { app: AppEntry; className?: string; unframed?: boolean }) {
+function DesktopAppIcon({ app, className = "", unframed = false, style }: { app: AppEntry; className?: string; unframed?: boolean; style?: CSSProperties }) {
   const appearance = desktopAppearanceForApp(app);
   const Glyph = appearance.icon;
   const iconUrl = osViewIconUrlForApp(app, getGatewayUrl());
@@ -113,7 +149,7 @@ function DesktopAppIcon({ app, className = "", unframed = false }: { app: AppEnt
     <span
       data-desktop-app-icon
       className={`flex items-center justify-center overflow-hidden ${showImage || unframed ? "border-0 shadow-none" : "border border-black/5 shadow-[0_5px_16px_rgba(0,0,0,0.16)]"} ${className}`}
-      style={{ background: showImage || unframed ? "transparent" : appearance.color, color: unframed ? "inherit" : appearance.iconColor }}
+      style={{ background: showImage || unframed ? "transparent" : appearance.color, color: unframed ? "inherit" : appearance.iconColor, ...style }}
     >
       {showImage && iconUrl ? (
         // Gateway-owned app icons can change at runtime and are already
@@ -134,8 +170,10 @@ function DesktopDestination({
   onOpen,
   placement,
   onMove,
-  onRemove,
-  onTidy,
+  menuItems,
+  tilePx,
+  onDragAt,
+  badge = false,
 }: {
   app: AppEntry;
   selected: boolean;
@@ -143,29 +181,14 @@ function DesktopDestination({
   onOpen: () => void;
   placement: DesktopIconPlacement;
   onMove?: (path: string, x: number, y: number) => void;
-  onRemove?: (path: string) => void;
-  onTidy: () => void;
+  menuItems: DesktopMenuItem[];
+  tilePx: number;
+  /** Where the dragged icon is now (grid coordinates), or null when the drag ends. */
+  onDragAt?: (point: { x: number; y: number } | null) => void;
+  badge?: boolean;
 }) {
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!menu) return;
-    const closeOnPress = (event: PointerEvent) => {
-      if (event.target instanceof Node && menuRef.current?.contains(event.target)) return;
-      setMenu(null);
-    };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setMenu(null);
-    };
-    window.addEventListener("pointerdown", closeOnPress, true);
-    window.addEventListener("keydown", closeOnEscape, true);
-    return () => {
-      window.removeEventListener("pointerdown", closeOnPress, true);
-      window.removeEventListener("keydown", closeOnEscape, true);
-    };
-  }, [menu]);
   return (
-    <>
+    <DesktopContextMenu items={menuItems} zIndex={SHELL_Z_INDEX.launchpad} label={app.name}>
       <button
         type="button"
         aria-label={app.name}
@@ -174,10 +197,6 @@ function DesktopDestination({
         style={{ left: placement.x, top: placement.y + 38 }}
         onClick={onSelect}
         onDoubleClick={onOpen}
-        onContextMenu={(event) => {
-          event.preventDefault();
-          setMenu({ x: event.clientX, y: event.clientY });
-        }}
         onPointerDown={(event) => {
           if (event.button !== 0 || !onMove) return;
           const target = event.currentTarget;
@@ -188,6 +207,7 @@ function DesktopDestination({
           const move = (moveEvent: PointerEvent) => {
             target.style.left = `${Math.max(0, placement.x + moveEvent.clientX - startX)}px`;
             target.style.top = `${38 + Math.max(0, placement.y + moveEvent.clientY - startY)}px`;
+            onDragAt?.({ x: placement.x + moveEvent.clientX - startX, y: placement.y + moveEvent.clientY - startY });
           };
           const end = () => {
             target.removeEventListener("pointermove", move);
@@ -196,6 +216,7 @@ function DesktopDestination({
             // React writes the new position; a drop that changes nothing must not leave the dragged one.
             target.style.left = `${placement.x}px`;
             target.style.top = `${placement.y + 38}px`;
+            onDragAt?.(null);
           };
           const up = (upEvent: PointerEvent) => {
             end();
@@ -208,6 +229,7 @@ function DesktopDestination({
           target.addEventListener("pointercancel", end);
         }}
         onKeyDown={(event) => {
+          if (openContextMenuFromKeyboard(event)) return;
           if (event.key !== "Enter") return;
           event.preventDefault();
           onOpen();
@@ -215,8 +237,10 @@ function DesktopDestination({
       >
       <DesktopAppIcon
         app={app}
-        className="relative size-12 rounded-[14px] transition-transform duration-150 group-hover:-translate-y-0.5"
+        className="relative rounded-[14px] transition-transform duration-150 group-hover:-translate-y-0.5"
+        style={{ width: tilePx, height: tilePx }}
       />
+      {badge ? <NewAppBadge /> : null}
       <span
         className="max-w-full truncate text-[12px] font-medium text-white"
         style={{ textShadow: "0 1px 2px rgba(0,0,0,.95), 0 0 3px rgba(0,0,0,.8)" }}
@@ -224,33 +248,7 @@ function DesktopDestination({
         {app.name}
       </span>
       </button>
-      {menu && onRemove ? (
-        <div ref={menuRef} role="menu" className="pointer-events-auto fixed min-w-48 rounded-xl border bg-popover p-1 text-popover-foreground shadow-lg" style={{ left: menu.x, top: menu.y, zIndex: SHELL_Z_INDEX.launchpad }}>
-          <button
-            type="button"
-            role="menuitem"
-            className="w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-accent"
-            onClick={() => {
-              onTidy();
-              setMenu(null);
-            }}
-          >
-            Tidy up
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-accent"
-            onClick={() => {
-              onRemove(placement.path);
-              setMenu(null);
-            }}
-          >
-            Remove {app.name} from Desktop
-          </button>
-        </div>
-      ) : null}
-    </>
+    </DesktopContextMenu>
   );
 }
 
@@ -312,8 +310,14 @@ export function WebDesktopSurface({
   desktopIcons,
   onMoveDesktopIcon,
   onRemoveDesktopIcon,
+  onRenameDesktopApp,
+  onCreateApp,
 }: WebDesktopSurfaceProps) {
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const extras = useWebDesktopExtras();
+  const preferencesOn = extras.status === "ready" && extras.state !== null;
+  const [info, setInfo] = useState<DesktopItemInfo | null>(null);
+  const [renaming, setRenaming] = useState<AppEntry | null>(null);
   const [viewport, setViewport] = useState(() => ({
     width: typeof window === "undefined" ? 1280 : window.innerWidth,
     height: typeof window === "undefined" ? 594 : Math.max(1, window.innerHeight - 126),
@@ -336,27 +340,81 @@ export function WebDesktopSurface({
     return () => window.removeEventListener("resize", updateViewport);
   }, []);
   const canonicalPlacements = desktopIcons ?? defaultPlacements;
-  const placedApps = useMemo(() => {
+  const folders = useDesktopFolders(extras);
+  const arrivals = useNewAppArrivals(extras);
+  const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null);
+  const appForPath = useMemo(() => {
     const resolvePath = createCatalogAppPathResolver(apps);
-    const appFor = (placement: DesktopIconPlacement) => {
-      const path = normalizeOsViewDesktopAppPath(resolvePath(placement.path));
+    return (storedPath: string): AppEntry | null => {
+      const path = normalizeOsViewDesktopAppPath(resolvePath(storedPath));
       const app = desktopApps.find((candidate) => (
         normalizeOsViewDesktopAppPath(candidate.path) === path
       )) ?? apps.find((candidate) => normalizeOsViewDesktopAppPath(candidate.path) === path);
       return app ? { ...app, path } : null;
     };
-    // An icon whose app is missing is not drawn, so it takes no slot from a visible one.
-    const known = canonicalPlacements.filter((placement) => appFor(placement) !== null);
+  }, [apps, desktopApps]);
+  const placedApps = useMemo(() => {
+    // An icon whose app is missing is not drawn, so it takes no slot from a visible one;
+    // an app inside a folder is drawn once, in the folder.
+    const known = desktopIconsOutsideFolders(canonicalPlacements, folders.folders)
+      .filter((placement) => appForPath(placement.path) !== null);
     return fitOsViewDesktopIconsToViewport(known, viewport).flatMap((placement) => {
-      const app = appFor(placement);
+      const app = appForPath(placement.path);
       return app ? [{ app, placement }] : [];
     });
-  }, [apps, canonicalPlacements, desktopApps, viewport]);
+  }, [appForPath, canonicalPlacements, folders.folders, viewport]);
   const placements = useMemo(() => placedApps.map(({ placement }) => placement), [placedApps]);
+  const sortEntries = useMemo(
+    () => placedApps.map(({ app, placement }) => ({ path: placement.path, name: app.name, kind: appKind(app) })),
+    [placedApps],
+  );
+  const showIcons = !preferencesOn || extras.state!.desktopExtras.preferences.showIcons;
+  const tilePx = DESKTOP_ICON_TILE_PX[preferencesOn ? extras.state!.desktopExtras.preferences.iconSize : "m"];
+  // Every launch path (tile, menu Open, folder) goes through here, so opening clears the New badge.
+  const openDestination = (app: AppEntry) => {
+    // Every open records openedAt (Sort by Date opened, Get info) and clears a New badge.
+    if (preferencesOn) arrivals.markOpened(app.path);
+    if (app.path === "__settings__") onOpenSettings("agents-providers");
+    else if (app.path === "__plugins__") onOpenSettings("integrations");
+    else onOpenApp(app.path, app.name);
+  };
+  const appMenuItems = (app: AppEntry, placement: DesktopIconPlacement) => buildAppMenuItems(app.name, {
+    open: () => openDestination(app),
+    ...(preferencesOn && onRenameDesktopApp && isRenamableApp(app) ? { rename: () => setRenaming(app) } : {}),
+    ...(preferencesOn ? {
+      getInfo: () => {
+        const meta = extras.state?.desktopExtras.iconMeta[placement.path];
+        setInfo({ name: app.name, kind: appKind(app), computer: "This computer", path: app.path, addedAt: meta?.addedAt, openedAt: meta?.openedAt });
+      },
+    } : {}),
+    ...(folders.available ? { moveToFolder: moveToFolderMenuItems(folders, placement.path) } : {}),
+    ...(onRemoveDesktopIcon ? { remove: () => onRemoveDesktopIcon(placement.path) } : {}),
+  });
+  const folderApps: DesktopFolderAppRenderer = {
+    name: (path) => appForPath(path)?.name ?? null,
+    icon: (path, size) => {
+      const app = appForPath(path);
+      return app ? <DesktopAppIcon app={app} className="rounded-[22%]" style={{ width: size, height: size }} /> : null;
+    },
+    open: (path) => {
+      const app = appForPath(path);
+      if (app) openDestination(app);
+    },
+  };
+  const iconCenter = (point: { x: number; y: number }) => ({ x: point.x + 32, y: point.y + 32 });
+  const trackIconDrag = (point: { x: number; y: number } | null) => {
+    setDragOverFolderId(point ? folders.folderAt(iconCenter(point))?.folderId ?? null : null);
+  };
   const { tidy, notice: tidyNotice } = useWebDesktopTidy(viewport, placements);
   // A full desktop has no free slot: the icon stays where it was dropped.
   const dropIcon = (path: string, x: number, y: number) => {
-    const slot = snapOsViewDesktopIcon(placements, path, { x, y }, viewport) ?? { x, y };
+    const folder = folders.folderAt(iconCenter({ x, y }));
+    if (folder) {
+      void folders.moveIntoFolder(folder.folderId, path);
+      return;
+    }
+    const folderSlots = folders.folders.map((entry) => ({ path: entry.folderId, x: entry.x, y: entry.y }));
+    const slot = snapOsViewDesktopIcon([...placements, ...folderSlots], path, { x, y }, viewport) ?? { x, y };
     const now = placements.find((icon) => icon.path === path);
     if (now && now.x === slot.x && now.y === slot.y) return;
     onMoveDesktopIcon?.(path, slot.x, slot.y);
@@ -404,29 +462,71 @@ export function WebDesktopSurface({
         rightActions={headerActions}
       />
 
-      {appMaximized ? null : <nav
-        aria-label="Desktop apps"
-        className="pointer-events-auto absolute inset-0 overflow-auto"
-        style={{ zIndex: SHELL_Z_INDEX.desktopIcons }}
+      {appMaximized ? null : <DesktopBackgroundContextMenu
+        extras={extras}
+        entries={sortEntries}
+        bounds={viewport}
+        zIndex={SHELL_Z_INDEX.launchpad}
+        handlers={{
+          ...(folders.available ? { newFolder: () => folders.createFolderInFreeSlot(viewport) } : {}),
+          ...(preferencesOn && onCreateApp ? { newApp: onCreateApp } : {}),
+          tidy: () => void tidy(),
+          changeBackground: () => onOpenSettings("appearance"),
+          ...(preferencesOn ? {
+            openInFiles: () => onOpenApp("__file-browser__", "Files"),
+            displaySettings: () => onOpenSettings("appearance"),
+          } : {}),
+        }}
       >
-        {placedApps.map(({ app, placement }) => (
-          <DesktopDestination
-            key={app.path}
-            app={app}
-            placement={placement}
-            onMove={onMoveDesktopIcon ? dropIcon : undefined}
-            onTidy={() => void tidy()}
-            onRemove={onRemoveDesktopIcon}
-            selected={selectedPath === app.path}
-            onSelect={() => setSelectedPath(app.path)}
-            onOpen={() => {
-              if (app.path === "__settings__") onOpenSettings("agents-providers");
-              else if (app.path === "__plugins__") onOpenSettings("integrations");
-              else onOpenApp(app.path, app.name);
-            }}
-          />
-        ))}
-      </nav>}
+        <nav
+          aria-label="Desktop apps"
+          className="pointer-events-auto absolute inset-0 overflow-auto"
+          style={{ zIndex: SHELL_Z_INDEX.desktopIcons }}
+        >
+          {showIcons ? placedApps.map(({ app, placement }) => (
+            <DesktopDestination
+              key={app.path}
+              app={app}
+              placement={placement}
+              onMove={onMoveDesktopIcon ? dropIcon : undefined}
+              menuItems={appMenuItems(app, placement)}
+              tilePx={tilePx}
+              onDragAt={folders.available ? trackIconDrag : undefined}
+              badge={arrivals.hasBadge(placement.path)}
+              selected={selectedPath === app.path}
+              onSelect={() => setSelectedPath(app.path)}
+              onOpen={() => openDestination(app)}
+            />
+          )) : null}
+          {showIcons ? (
+            <DesktopFoldersLayer
+              controller={folders}
+              apps={folderApps}
+              offsetY={38}
+              dragOverFolderId={dragOverFolderId}
+              tilePx={tilePx + 4}
+              labelStyle={{ color: "#fff", textShadow: "0 1px 2px rgba(0,0,0,.95), 0 0 3px rgba(0,0,0,.8)" }}
+              popoverZIndex={SHELL_Z_INDEX.launchpad}
+            />
+          ) : null}
+        </nav>
+      </DesktopBackgroundContextMenu>}
+      <GetInfoDialog info={info} onClose={() => setInfo(null)} />
+      <NewAppToast arrival={arrivals.arrival} onUndo={arrivals.undo} onDismiss={arrivals.dismiss} zIndex={SHELL_Z_INDEX.launchpad} />
+      <RenameDialog
+        open={renaming !== null}
+        currentName={renaming?.name ?? ""}
+        onClose={() => setRenaming(null)}
+        onRename={async (name) => {
+          if (!renaming || !onRenameDesktopApp) return false;
+          const renamed = await onRenameDesktopApp(renaming, name);
+          if (!renamed) return false;
+          // The app's folder moved: its icon, pin and icon record follow, or the icon would vanish.
+          const to = renamedAppPath(renaming.path, renamed.newSlug);
+          if (to && to !== renaming.path) await extras.update((latest) => moveAppReferencesPatch(latest, renaming.path, to));
+          return true;
+        }}
+      />
 
       {children ? <div className="pointer-events-auto absolute inset-0">{children}</div> : null}
 

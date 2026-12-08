@@ -1,0 +1,52 @@
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+
+import { useDecide } from "@/lib/inbox/use-decide";
+import { useInbox, type InboxState } from "@/lib/inbox/use-inbox";
+import type { DecisionView } from "@/lib/inbox/decide";
+import type { ApprovalOption } from "@/lib/inbox/contract";
+import type { MergedInboxItem } from "@/lib/inbox/model";
+import { useStudioComputers } from "@/lib/studio/use-studio-computers";
+
+export interface InboxContextValue {
+  inbox: InboxState;
+  computerCount: number;
+  /** Whether a computer's connection is down past the grace window (approve is disabled, MB-I4). */
+  isOffline: (computerId: string) => boolean;
+  decide: (item: MergedInboxItem, option: ApprovalOption) => Promise<void>;
+  undo: (item: MergedInboxItem) => Promise<"revoked" | "conflict" | "failed">;
+  viewOf: (item: MergedInboxItem) => DecisionView | undefined;
+  decidedItem: (computerId: string, itemId: string) => MergedInboxItem | undefined;
+}
+
+const InboxContext = createContext<InboxContextValue | null>(null);
+
+/** One inbox for every Studio v2 screen, so the tab badge, list and item agree (one ordered source per computer). */
+export function InboxProvider({ children }: { children: ReactNode }) {
+  const studio = useStudioComputers();
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 15_000);
+    return () => clearInterval(timer);
+  }, []);
+  const inbox = useInbox(studio.computers, now);
+  const { decide, undo, viewOf, decidedItem } = useDecide(() => void inbox.refresh());
+  const value: InboxContextValue = {
+    inbox,
+    computerCount: studio.computers.length,
+    isOffline: (computerId) => {
+      const view = studio.connection?.[computerId];
+      return view === "offline" || view === "reconnecting";
+    },
+    decide,
+    undo,
+    viewOf,
+    decidedItem,
+  };
+  return <InboxContext.Provider value={value}>{children}</InboxContext.Provider>;
+}
+
+export function useInboxContext(): InboxContextValue {
+  const value = useContext(InboxContext);
+  if (!value) throw new Error("useInboxContext needs InboxProvider");
+  return value;
+}

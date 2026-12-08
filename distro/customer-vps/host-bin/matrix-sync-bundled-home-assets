@@ -60,6 +60,7 @@ const userOwnedFiles = new Set([
   "system/user.md",
 ]);
 const userOwnedPrefixes = [
+  "brain/",
   "system/conversations/",
   "system/layouts/",
   "system/logs/",
@@ -259,6 +260,37 @@ function isSystemOwnedFirstPartyApp(slug) {
   }
 }
 
+const templateTrackedAppCache = new Map();
+
+/**
+ * An app this sync installed and the owner never replaced: its home manifest is byte-identical to the
+ * manifest hash we recorded, or to the shipped one. Such apps keep receiving updates even when their
+ * manifest has no `author: "system"` (app-gallery, profile). An owner-installed app that shares the
+ * slug has a different manifest, so it stays protected.
+ */
+function isTemplateTrackedApp(slug, installedManifest) {
+  if (!slug) return false;
+  if (templateTrackedAppCache.has(slug)) return templateTrackedAppCache.get(slug);
+  const rel = `apps/${slug}/matrix.json`;
+  let tracked = false;
+  try {
+    const homeManifestPath = join(homeDir, ...rel.split("/"));
+    const homeStat = lstatOrMissing(homeManifestPath);
+    if (homeStat && homeStat.isFile() && !homeStat.isSymbolicLink() && !hasUnsafeAncestor(homeDir, rel)) {
+      const homeHash = hashFile(homeManifestPath);
+      const templateManifestPath = join(templateDir, ...rel.split("/"));
+      const templateStat = lstatOrMissing(templateManifestPath);
+      tracked = installedManifest[rel] === homeHash
+        || Boolean(templateStat && templateStat.isFile() && !templateStat.isSymbolicLink() && hashFile(templateManifestPath) === homeHash);
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    logLines.push(`[${now}] Unable to check template ownership for ${slug}: ${message}`);
+  }
+  templateTrackedAppCache.set(slug, tracked);
+  return tracked;
+}
+
 function copyTemplateFile(templatePath, homePath) {
   const sourceStat = statSync(templatePath);
   mkdirSync(dirname(homePath), { recursive: true });
@@ -312,6 +344,16 @@ if (!existsSync(templateManifestPath)) {
 
     if (isProtectedUserPath(relPath)) {
       logSkipped(relPath, "protected user data");
+      continue;
+    }
+
+    // A-8 (spec 2785): an owner app may hold the same slug as a bundled app (e.g. a gallery-installed
+    // `subscriptions`). Never add or replace files inside an app whose home manifest is not the
+    // system-owned first-party one; a missing home manifest is a first install and proceeds.
+    const appSlug = appSlugForRelPath(relPath);
+    if (appSlug && lstatOrMissing(join(homeDir, "apps", ...appSlug.split("/"), "matrix.json"))
+      && !isSystemOwnedFirstPartyApp(appSlug) && !isTemplateTrackedApp(appSlug, installedManifest)) {
+      logSkipped(relPath, "owner app with the same slug");
       continue;
     }
 

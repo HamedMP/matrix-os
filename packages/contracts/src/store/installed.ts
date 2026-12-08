@@ -1,0 +1,49 @@
+import { z } from "zod/v4";
+import { StoreCreatorSchema, StoreIconSchema, StoreListingIdSchema, StoreSlugSchema, StoreWorksWithSchema } from "./listing.js";
+
+export const STORE_INSTALLED_PAGE_MAX = 100;
+
+/** R-MY-2/R-MY-3: one row per Store app installed on this computer, read from its manifest. */
+export const StoreInstalledAppSchema = z.strictObject({
+  slug: StoreSlugSchema,
+  listingId: StoreListingIdSchema,
+  name: z.string().min(1).max(80),
+  version: z.string().max(16),
+  creator: StoreCreatorSchema,
+  icon: StoreIconSchema,
+  worksWith: z.array(StoreWorksWithSchema).max(8),
+  launchPath: z.string().max(512),
+  firstParty: z.boolean(),
+  /** On the kill list: the app does not open (its data is kept) until the listing is released. */
+  quarantined: z.boolean().optional(),
+});
+export type StoreInstalledApp = z.infer<typeof StoreInstalledAppSchema>;
+
+export const StoreInstalledPageSchema = z.strictObject({
+  items: z.array(StoreInstalledAppSchema).max(STORE_INSTALLED_PAGE_MAX),
+  nextCursor: z.string().max(256).nullable(),
+  computer: z.strictObject({ name: z.string().min(1).max(80) }),
+});
+export type StoreInstalledPage = z.infer<typeof StoreInstalledPageSchema>;
+
+/** DELETE body (DELETE is a mutating endpoint: body-limited and validated). Data deletion lands with store_pending_drops. */
+export const StoreUninstallSchema = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("uninstall"), data: z.literal("keep") }),
+]);
+export type StoreUninstall = z.infer<typeof StoreUninstallSchema>;
+
+const TrashPathSchema = z.string().regex(/^\.trash\/[0-9a-f-]{36}$/);
+
+export const StoreUninstallResultSchema = z.strictObject({
+  slug: StoreSlugSchema,
+  undo: z.strictObject({ trashPath: TrashPathSchema, entryId: z.uuid(), expiresAt: z.iso.datetime() }),
+});
+export type StoreUninstallResult = z.infer<typeof StoreUninstallResultSchema>;
+
+export const StoreRestoreSchema = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("restore"), trashPath: TrashPathSchema, entryId: z.uuid() }),
+]);
+export type StoreRestore = z.infer<typeof StoreRestoreSchema>;
+
+/** R-MY-4: Undo is offered for 5 s after an uninstall. */
+export const STORE_UNDO_MS = 5_000;

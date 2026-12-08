@@ -1,0 +1,21 @@
+export { createMatrixClient, type MatrixClient, type MatrixClientOptions, type ClientCapabilities, type SystemDescription } from "./client.js";
+export { httpTransport, type ClientAuth, type HttpTransportOptions } from "./transport-http.js";
+export { DEFAULT_CALL_TIMEOUT_MS, MAX_CALL_TIMEOUT_MS, type CallOptions, type ClientTransport } from "./transport.js";
+export {
+  CLIENT_ERROR_CODES, CLIENT_ERROR_MESSAGES, GENERIC_ERROR_MESSAGE, MatrixClientError, clientErrorMessage, isMatrixClientError,
+  type ClientErrorCode,
+} from "./errors.js";
+export { createConnectionMonitor, OFFLINE_AFTER_MS, RECONNECTING_AFTER_MS, type ConnectionMonitor, type ConnectionState } from "./connection.js";
+export type { ClientFlags } from "./flags.js";
+export type { Computer, ComputersNamespace, ComputersPage } from "./computers.js";
+export { MAX_COMPUTER_CLIENTS, type ComputerClient, type SubscribeFn, type SubscribeHandlers } from "./computer-client.js";
+export { MAX_STREAM_MS, STREAM_SILENCE_MS, sseConnector } from "./stream-sse.js";
+export type { GatewayCallName, GatewayNamespaces, PlatformCallName, PlatformNamespaces } from "./namespaces.js";
+export {
+  RESUME_BACKOFF_INITIAL_MS, RESUME_BACKOFF_MAX_MS, subscribeWithResume,
+  type StreamConnection, type StreamConnector, type StreamHandlers, type SubscribeOptions, type Subscription,
+} from "./subscribe.js";
+export { createViewStateSync, VIEW_STATE_DEBOUNCE_MS, type ViewStateApi, type ViewStateSync } from "./views.js";
+export { createTokenAuth, EXCHANGE_TIMEOUT_MS } from "./transport-token.js";
+export type { TokensNamespace } from "./tokens.js";
+// Domain modules (spec 2773 S7): one export line each, owned by the domain workstream.

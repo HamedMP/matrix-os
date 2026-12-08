@@ -347,6 +347,7 @@ export {
   type ConnectPollOptions,
 } from "./integrations/connect-poll.js";
 export { WhatsAppSettingsPanel } from './messaging/WhatsAppSettingsPanel.js';
+export { SlackStorageNotice, useMessagingV2, SlackWorkspacePanel, MessagingOverviewList, RabbitChannelPanel, createMessagingClient, createFetchMessagingTransport, MessagingRequestError, type MessagingClient, type MessagingTransport } from './messaging/index.js';
 export type { LocalChatgptPlanClient, LocalChatgptPlanStatus } from "./agents-providers/local-chatgpt-plan-client.js";
 export { createMatrixAnthropicConnectionClient, type MatrixAnthropicConnectionClient } from "./agents-providers/matrix-anthropic-connection-client.js";
 
@@ -359,6 +360,7 @@ export { botSubmissionParts } from "./chat-agents/bots/bot-submission.js";
 export { ChatRailSection } from "./chat/ChatRailSection.js";
 export { SideChatPanel, type SideChatClient } from "./chat/SideChatPanel.js";
 export { ArchivedChatsPage, type ChatArchiveClient } from "./chat/ArchivedChatsPage.js";
+export { archivedPlaceLabel, archivedRestoredSentence, ARCHIVE_RESTORE_UNDO_MS, ARCHIVE_DELETE_HOLD_MS, type ArchivedStudioOptions } from "./chat/archive-studio.js";
 export { ChatArchiveFeedback, ChatLifecycleToast, type ChatArchiveNotice } from "./chat/ChatArchiveFeedback.js";
 export { requestChatArchiveUndoShortcut } from "./chat-archive-shortcut.js";
 export { ChatInspectorFileRoot, ChatMessageFileLink, ChatInspectorTabs, ChatInspectorNewTab, ChatInspectorFileHeader, InspectorToolIcon, type InspectorTabItem, type InspectorTool } from "./chat/ChatInspectorTabs.js";
@@ -448,3 +450,5 @@ export { GmailConnectionChoice } from "./integrations/GmailConnectionChoice.js";
 export { useGmailConnectionChoice } from "./integrations/use-gmail-connection-choice.js";
 
 export { NotificationSettingsPanel } from "./notifications/NotificationSettingsPanel.js";
+export * from "./chat/ws5-index.js";
+export * from "./memory/index.js";

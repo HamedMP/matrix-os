@@ -6,7 +6,7 @@ export type { LocalChatSourceEntry, LocalChatSourceRecord, LocalChatSourceIssue 
 export { reconstructLocalChat } from "#local-chat-import/reconstruct";
 export { isInjectedContext } from "#local-chat-import/blocks";
 export { isLocalChatTitleMetadata } from "#local-chat-import/title";
-export type { ImportHarness, ImportProjection, ImportSource, ImportBlock, ImportConversation } from "#local-chat-import/types";
+export type { ImportHarness, LocalTranscriptHarness, ImportProjection, ImportSource, ImportBlock, ImportConversation } from "#local-chat-import/types";
 
 export { uploadLocalChatArchive, LocalChatTransferError } from "#local-chat-import/client";
 export type { LocalChatImportPayload, LocalChatImportRequest, LocalChatUploadSource, LocalChatImportProgress } from "#local-chat-import/client";

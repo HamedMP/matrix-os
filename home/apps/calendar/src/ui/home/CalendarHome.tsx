@@ -1,0 +1,286 @@
+/**
+ * The Calendar Today home (Figma H.4 `3166:135354`, CAL-3), shown before
+ * Week/Month/Agenda when `studio_v2 && studio_v2_office` is on: today's
+ * timeline with Now and free gaps, the agent proposals to approve, and what
+ * comes next. Approve and Move open the composer; nothing is created or sent
+ * until the owner saves there. Decline waits 5 s with Undo before it applies.
+ */
+import { CalendarClock, CalendarDays, CalendarRange, Grid2x2, House, List, Plug, Plus, Users } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { AppFrame, AskRabbitBox, EmptyHome, connectAppsHint } from "../../../../_shared/office-ui";
+import { instantToMs, type CalendarEvent, type IsoInstant } from "../../../../_shared/office-accounts/types/calendar";
+import type { CalendarState } from "../../model";
+import { addDays, dayKeyAt, dayStartMs, instantAtWall } from "../../model/dates";
+import type { CalendarView } from "../../model/ranges";
+import { formatTime, formatWeekdayShort } from "../format";
+import { freeBusyRows, todayTimeline, toApprove, upcoming, type TimelineEntry } from "./home-model";
+import "./calendar-home.css";
+
+const RABBIT_SUGGESTIONS = ["Protect two focus blocks a day", "Move all 1:1s off Friday", "What's my week like?"] as const;
+
+/** How long a Decline can be undone before the proposal is dismissed (spec 2788 §4). */
+export const DECLINE_UNDO_MS = 5_000;
+
+export interface CalendarHomeProps {
+  state: CalendarState;
+  now: number;
+  canCreate: boolean;
+  onView: (view: CalendarView) => void;
+  onNew: () => void;
+  /** Opens the composer from a proposal (Approve and Move); the owner confirms there. */
+  onProposal: (proposalId: string) => void;
+  onDecline: (proposalId: string) => void;
+  /** H.5: opens Settings → Integrations to connect a calendar. */
+  onConnect?: () => void;
+  /**
+   * Reads events for a range without moving the grid (the store's `readEvents`), so
+   * Upcoming covers the next days whatever view the grid was left in.
+   */
+  readEvents?: (start: IsoInstant, end: IsoInstant) => Promise<CalendarEvent[]>;
+  /** Ask a rabbit: opens the Agent with the request. Proposals come back drawn dashed for approval. */
+  onAskRabbit?: (text: string) => void;
+}
+
+function minuteLabel(minute: number): string {
+  return `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
+}
+
+const NAV: Array<{ id: "today" | CalendarView; label: string; icon: ReactNode }> = [
+  { id: "today", label: "Today", icon: <House size={16} /> },
+  { id: "week", label: "Week", icon: <CalendarRange size={16} /> },
+  { id: "month", label: "Month", icon: <Grid2x2 size={16} /> },
+  { id: "agenda", label: "Agenda", icon: <List size={16} /> },
+];
+
+/** Upcoming looks this many days past today. */
+export const UPCOMING_DAYS = 7;
+
+/** Events from tomorrow for {@link UPCOMING_DAYS} days: null while loading, "failed" when a calendar could not be read. */
+function useUpcomingEvents(read: CalendarHomeProps["readEvents"], state: CalendarState, now: number): CalendarEvent[] | null | "failed" {
+  const today = dayKeyAt(now, state.timeZone);
+  const [loaded, setLoaded] = useState<{ key: string; events: CalendarEvent[] | "failed" } | null>(null);
+  const key = `${today}|${state.timeZone}`;
+  // Read again after a load or a write settles, keyed by a signature (readEvents itself
+  // updates the store's cache, so the events array alone would loop).
+  const changed = `${state.eventsStatus}|${state.events.length}|${state.pendingEventIds.length}`;
+  useEffect(() => {
+    if (!read) return undefined;
+    let live = true;
+    const start = instantAtWall(addDays(today, 1), 0, state.timeZone);
+    const end = instantAtWall(addDays(today, 1 + UPCOMING_DAYS), 0, state.timeZone);
+    read(start, end).then(
+      (found) => { if (live) setLoaded({ key, events: found }); },
+      (error: unknown) => {
+        console.warn("[calendar] upcoming unavailable", error instanceof Error ? error.name : "UnknownError");
+        if (live) setLoaded({ key, events: "failed" });
+      },
+    );
+    return () => { live = false; };
+  }, [read, key, today, state.timeZone, changed]);
+  if (!read) return state.events.slice();
+  return loaded !== null && loaded.key === key ? loaded.events : null;
+}
+
+export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal, onDecline, onAskRabbit, onConnect, readEvents }: CalendarHomeProps) {
+  // Declines waiting out their Undo window, oldest first. Each has its own timer; a second
+  // Decline never cancels the first, and leaving the home applies them (no Undo was chosen).
+  const [declining, setDeclining] = useState<string[]>([]);
+  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const onDeclineRef = useRef(onDecline);
+  useEffect(() => { onDeclineRef.current = onDecline; }, [onDecline]);
+  useEffect(() => {
+    const pending = timers.current;
+    return () => {
+      for (const [proposalId, timer] of pending) { clearTimeout(timer); onDeclineRef.current(proposalId); }
+      pending.clear();
+    };
+  }, []);
+  const startDecline = (proposalId: string) => {
+    if (timers.current.has(proposalId)) return;
+    timers.current.set(proposalId, setTimeout(() => {
+      timers.current.delete(proposalId);
+      setDeclining((list) => list.filter((id) => id !== proposalId));
+      onDeclineRef.current(proposalId);
+    }, DECLINE_UNDO_MS));
+    setDeclining((list) => [...list, proposalId]);
+  };
+  const undoDecline = () => {
+    const proposalId = declining.at(-1);
+    if (proposalId === undefined) return;
+    clearTimeout(timers.current.get(proposalId));
+    timers.current.delete(proposalId);
+    setDeclining((list) => list.filter((id) => id !== proposalId));
+  };
+
+  // "Free" needs today's events: the loaded range must hold now (not another week the owner visited).
+  const rangeHasToday = instantToMs(state.range.start) <= now && now < instantToMs(state.range.end);
+  const answered = rangeHasToday && state.accountsStatus === "ready" && state.eventsStatus === "ready" && state.unreadAccounts.length === 0;
+  const timeline = useMemo(() => todayTimeline({ events: state.events, proposals: state.proposals, timeZone: state.timeZone, now, allAccountsAnswered: answered }),
+    [state.events, state.proposals, state.timeZone, now, answered]);
+  const upcomingEvents = useUpcomingEvents(readEvents, state, now);
+  // Clashes are checked against today's events and the upcoming days read for the home; a
+  // proposal past what was read says its clashes could not be checked.
+  const clashEvents = useMemo(() => {
+    if (!Array.isArray(upcomingEvents)) return state.events;
+    const seen = new Set(state.events.map((event) => event.id));
+    return [...state.events, ...upcomingEvents.filter((event) => !seen.has(event.id))];
+  }, [state.events, upcomingEvents]);
+  const checkedUntil = Array.isArray(upcomingEvents)
+    ? dayStartMs(addDays(dayKeyAt(now, state.timeZone), 1 + UPCOMING_DAYS), state.timeZone)
+    : rangeHasToday && state.eventsStatus === "ready" ? instantToMs(state.range.end) : now;
+  const approvals = useMemo(() => toApprove(state.proposals, clashEvents, now, state.timeZone, checkedUntil).filter((item) => !declining.includes(item.proposal.id)),
+    [state.proposals, clashEvents, now, state.timeZone, checkedUntil, declining]);
+  const next = useMemo(() => upcoming(Array.isArray(upcomingEvents) ? upcomingEvents : [], state.proposals, state.timeZone, now), [upcomingEvents, state.proposals, state.timeZone, now]);
+  const visibleCalendars = state.calendars.filter((calendar) => calendar.visible).length;
+  const freeBusy = useMemo(() => freeBusyRows({
+    accounts: state.accounts, calendars: state.calendars, events: state.events, unreadAccounts: state.unreadAccounts, timeZone: state.timeZone, now,
+  }), [state.accounts, state.calendars, state.events, state.unreadAccounts, state.timeZone, now]);
+  const todayLabel = useMemo(() => new Intl.DateTimeFormat(undefined, { timeZone: state.timeZone, weekday: "short", month: "short", day: "numeric" }).format(new Date(now)), [state.timeZone, now]);
+
+  const nav = (
+    <div className="cal-home__nav">
+      <ul>
+        {NAV.map((entry) => (
+          <li key={entry.id}>
+            <button type="button" className="oui-home__nav-item" aria-current={entry.id === "today" ? "page" : undefined}
+              onClick={() => (entry.id === "today" ? undefined : onView(entry.id))}>
+              <span aria-hidden="true">{entry.icon}</span><span className="oui-home__nav-label">{entry.label}</span>
+            </button>
+          </li>
+        ))}
+        <li>
+          <button type="button" className="oui-home__nav-item" onClick={() => onView("week")}>
+            <span aria-hidden="true"><Users size={16} /></span><span className="oui-home__nav-label">Calendars</span>
+            {state.accountsStatus === "ready" && <span className="oui-home__nav-count">{visibleCalendars}</span>}
+          </button>
+        </li>
+      </ul>
+    </div>
+  );
+
+  const actions = (
+    <div className="oui-home__actions">
+      <button type="button" className="oui-button" onClick={() => onView("week")}><CalendarDays size={15} aria-hidden="true" /> Open week view</button>
+      <button type="button" className="oui-button oui-button--primary" onClick={onNew} disabled={!canCreate}><Plus size={15} aria-hidden="true" /> New event</button>
+    </div>
+  );
+
+  const row = (entry: TimelineEntry) => {
+    if (entry.kind === "now") return <li key="now" className="cal-home__row cal-home__row--now"><time>{minuteLabel(entry.minute)}</time><span>Now</span></li>;
+    if (entry.kind === "free") return <li key={entry.id} className="cal-home__row cal-home__row--free"><time>{minuteLabel(entry.minute)}</time><span>Free · {entry.minutes >= 60 ? `${Math.floor(entry.minutes / 60)} h${entry.minutes % 60 ? ` ${entry.minutes % 60} min` : ""}` : `${entry.minutes} min`}</span></li>;
+    return (
+      <li key={entry.id} className={`cal-home__row cal-home__row--${entry.kind}`} data-tentative={entry.tentative || undefined}>
+        <time>{minuteLabel(entry.minute)}</time>
+        <span className="cal-home__row-body">
+          <span className="cal-home__row-title">{entry.title}</span>
+          {entry.kind === "proposal" ? <span className="cal-home__row-sub">proposed by Assistant</span> : entry.tentative ? <span className="cal-home__row-sub">tentative</span> : null}
+        </span>
+      </li>
+    );
+  };
+
+  return (
+    <AppFrame className="cal-app" title="Calendar" titleIcon={<CalendarDays size={18} />} titleActions={actions} leftRail={nav} leftRailLabel="Calendar home">
+      {state.accountsStatus === "ready" && state.accounts.length === 0 ? (
+        <div className="cal-home cal-home--empty">
+          <EmptyHome
+            icon={<CalendarClock size={24} />}
+            headline="Connect a calendar"
+            description="See today, free-busy and proposals across your accounts."
+            primary={{ label: "Connect a calendar", icon: <Plug size={14} aria-hidden="true" />, onClick: () => onConnect?.() }}
+            hint={connectAppsHint("Google Calendar")}
+            {...(onAskRabbit ? { onAskRabbit: () => onAskRabbit(RABBIT_SUGGESTIONS[2]) } : {})}
+          />
+        </div>
+      ) : (
+      <div className="cal-home">
+        {onAskRabbit && (
+          <div className="cal-home__rabbit">
+            <AskRabbitBox example="Find an hour with Ana and Theo next week" suggestions={RABBIT_SUGGESTIONS} onSubmit={onAskRabbit} />
+          </div>
+        )}
+        <section className="cal-home__card cal-home__today" aria-labelledby="cal-home-today">
+          <h2 id="cal-home-today" className="oui-home__heading">Today <span className="oui-home__muted">{todayLabel}</span></h2>
+          {state.eventsStatus === "error" ? (
+            <p className="oui-home__muted" role="alert">Your events couldn't be loaded. Nothing was changed.</p>
+          ) : (
+            <ol className="cal-home__timeline" aria-busy={state.eventsStatus === "loading"}>{timeline.map(row)}</ol>
+          )}
+          {!answered && state.eventsStatus === "ready" && state.unreadAccounts.length > 0 && (
+            <p className="oui-home__muted">Free time isn't shown: {state.unreadAccounts.length === 1 ? "one account" : `${state.unreadAccounts.length} accounts`} couldn't be checked.</p>
+          )}
+        </section>
+        <div className="cal-home__side">
+          <section className="cal-home__card" aria-labelledby="cal-home-approve">
+            <h2 id="cal-home-approve" className="oui-home__heading">To approve {approvals.length > 0 && <span className="cal-home__count">{approvals.length}</span>}</h2>
+            {approvals.length === 0 ? (
+              <p className="oui-home__muted">Nothing to approve. When a rabbit proposes a time, it shows here.</p>
+            ) : (
+              <ul className="cal-home__approvals">
+                {approvals.map(({ proposal, clash, checked }) => (
+                  <li key={proposal.id} className="cal-home__approval" data-proposal-id={proposal.id}>
+                    <div className="cal-home__approval-head">
+                      <span className="cal-home__tag">Proposed</span>
+                      <span className="cal-home__approval-title">{proposal.title || "Proposed time"}</span>
+                      <span className="oui-home__muted">{formatWeekdayShort(dayKeyAt(instantToMs(proposal.start), state.timeZone))} {formatTime(instantToMs(proposal.start), state.timeZone)}</span>
+                    </div>
+                    <p className="oui-home__muted">{clash ?? (checked ? (proposal.note || "Proposed by the Assistant.") : "Couldn't check clashes for this day.")}</p>
+                    <div className="cal-home__approval-actions">
+                      <button type="button" className="oui-button oui-button--primary" onClick={() => onProposal(proposal.id)}>Approve</button>
+                      <button type="button" className="oui-button oui-button--ghost" onClick={() => onProposal(proposal.id)}>Move</button>
+                      <button type="button" className="oui-button oui-button--ghost" onClick={() => startDecline(proposal.id)}>Decline</button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+          {state.eventsStatus === "ready" && freeBusy.length > 0 && (
+            <section className="cal-home__card" aria-labelledby="cal-home-freebusy">
+              <h2 id="cal-home-freebusy" className="oui-home__heading cal-home__split">Free-busy across accounts <span className="oui-home__muted">8 AM – 6 PM</span></h2>
+              <ul className="cal-home__freebusy">
+                {freeBusy.map((row) => (
+                  <li key={row.accountId} className="cal-home__fb-row">
+                    <span className="cal-home__fb-label">{row.label}</span>
+                    {row.busy === null ? (
+                      <span className="oui-home__muted">couldn't check</span>
+                    ) : (
+                      <span className="cal-home__fb-track" role="img" aria-label={`${row.label}: ${row.busy.length} busy ${row.busy.length === 1 ? "block" : "blocks"} today`}>
+                        {row.busy.map((bar, index) => <span key={index} className="cal-home__fb-bar" style={{ left: `${bar.from * 100}%`, width: `${(bar.to - bar.from) * 100}%` }} />)}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          <section className="cal-home__card" aria-labelledby="cal-home-upcoming">
+            <h2 id="cal-home-upcoming" className="oui-home__heading">Upcoming</h2>
+            {upcomingEvents === "failed" && <p className="oui-home__muted" role="status">Couldn't check the next days.</p>}
+            {next.length === 0 ? (
+              <p className="oui-home__muted">{Array.isArray(upcomingEvents) ? "Nothing else this week." : " "}</p>
+            ) : (
+              <ul className="cal-home__upcoming">
+                {next.map((item) => (
+                  <li key={item.id}>
+                    <span className="cal-home__upcoming-day">{formatWeekdayShort(item.day)}</span>
+                    <span>{item.title}{item.allDay ? "" : ` · ${formatTime(item.start, state.timeZone)}`}{item.proposed ? " (proposed)" : ""}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
+        <div className="oui-home__live" aria-live="polite">
+          {declining.length > 0 && (
+            <div className="oui-home__undo" role="status">
+              <span>{declining.length === 1 ? "Proposal declined" : `${declining.length} proposals declined`}</span>
+              <button type="button" className="oui-button oui-button--ghost" onClick={undoDecline}>Undo</button>
+            </div>
+          )}
+        </div>
+      </div>
+      )}
+    </AppFrame>
+  );
+}

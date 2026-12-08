@@ -9,6 +9,15 @@ import type { OwnerCollaborationDatabase } from "../collaboration/database.js";
 import type { CompanyBrainDatabase, CompanyBrainDocumentsTable } from "./database.js";
 import { BrainRevisionSchema, BrainScopeIdSchema, BrainSourceIdSchema, PublishBrainSourceSchema, SearchBrainSchema, type PublishBrainSource, type SearchBrain } from "./schemas.js";
 
+/** Exactly the fields of one message addressed to Matrix (or Matrix's reply); strict, so context fields are refused. */
+export const CaptureMatrixMessageSchema = z.object({
+  approval: z.object({ ownerId: z.string().max(256), organizationId: z.string().max(256), scopeId: BrainScopeIdSchema }).strict(),
+  ...SlackBridgeEnvelopeSchema.shape.event.pick({ appId: true, teamId: true, channelId: true, eventId: true, ts: true, threadTs: true }).shape,
+  kind: z.enum(["dm", "mention", "thread_reply", "matrix_reply"]),
+  text: z.string().min(1).max(8_000),
+}).strict();
+export type CaptureMatrixMessage = z.infer<typeof CaptureMatrixMessageSchema>;
+
 export class CompanyBrainError extends Error {
   constructor(readonly code: "not_found" | "forbidden" | "conflict" | "capacity") {
     super("Company Brain request failed");
@@ -216,6 +225,28 @@ export class CompanyBrainService {
     const sourceId=createHash("sha256").update(JSON.stringify([input.appId,input.teamId,input.channelId,input.eventId])).digest("hex");
     const permalink=`https://app.slack.com/client/${input.teamId}/${input.channelId}/thread/${input.channelId}-${input.threadTs ?? input.ts}`;
     const source=PublishBrainSourceSchema.parse({sourceId,audienceScopeId:sourceScopeId,title:"Slack company thread",text:input.text,permalink,
+      sourceUpdatedAt:new Date(Number(input.ts)*1000).toISOString(),expectedRevision:0});
+    return this.writeSource(owner,source,"slack_thread",run);
+  }
+
+  /**
+   * Stores only a message sent to Matrix (a DM to Matrix, the @Matrix mention, a later reply in a
+   * thread Matrix has replied in) or Matrix's own reply (spec 2785 C-10, 2026-12-07 Slack decision).
+   * The schema is strict: anything carrying channel or thread context is rejected, never stored.
+   * Provenance stays `slack_thread` until the contract phase (7E-L2) so older bundles keep booting.
+   */
+  async captureMatrixMessage(sourceScopeId: string, runScopeId: string, actorId: string, raw: unknown) {
+    const input = CaptureMatrixMessageSchema.parse(raw);
+    const owner=await this.authorize(sourceScopeId,this.options.ownerId,"publish_snapshot",true);
+    const run=await this.authorize(runScopeId,actorId,"request_ai");
+    if (input.approval.ownerId !== owner.ownerId || input.approval.organizationId !== owner.organizationId || input.approval.scopeId !== owner.scopeId
+      || owner.resourceKind !== "project" || owner.membershipScopeId !== owner.scopeId || run.resourceKind !== "chat"
+      || run.membershipScopeId !== owner.scopeId || run.organizationId !== owner.organizationId || run.ownerId !== owner.ownerId
+      || run.authorityRuntimeId !== owner.authorityRuntimeId || run.authorityGeneration !== owner.authorityGeneration) throw new CompanyBrainError("forbidden");
+    const sourceId=createHash("sha256").update(JSON.stringify([input.appId,input.teamId,input.channelId,input.eventId,input.kind])).digest("hex");
+    const permalink=`https://app.slack.com/client/${input.teamId}/${input.channelId}/thread/${input.channelId}-${input.threadTs ?? input.ts}`;
+    const title = input.kind === "matrix_reply" ? "Matrix reply in Slack" : input.kind === "dm" ? "Slack DM to Matrix" : "Slack message to Matrix";
+    const source=PublishBrainSourceSchema.parse({sourceId,audienceScopeId:sourceScopeId,title,text:input.text,permalink,
       sourceUpdatedAt:new Date(Number(input.ts)*1000).toISOString(),expectedRevision:0});
     return this.writeSource(owner,source,"slack_thread",run);
   }

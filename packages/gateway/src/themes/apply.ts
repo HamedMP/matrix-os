@@ -1,0 +1,157 @@
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { dirname, join } from "node:path";
+import { BUILTIN_THEMES, THEME_ID_PATTERN, themeSourceOf, type ThemeActive, type ThemeFile } from "@matrix-os/contracts/theme-file";
+import { readAppTheme, readThemeFile, summarizeThemeFile } from "./catalog.js";
+import { capturePublicApiEvent } from "../public-api/analytics.js";
+
+export class ThemeConflictError extends Error {
+  constructor(readonly latestRevision: number) {
+    super("Theme changed elsewhere");
+    this.name = "ThemeConflictError";
+  }
+}
+export class ThemeRejectedError extends Error {
+  constructor() {
+    super("Theme is not available");
+    this.name = "ThemeRejectedError";
+  }
+}
+
+const MAX_THEME_JSON_BYTES = 256 * 1024;
+type ThemeJson = Record<string, unknown> & { appearance?: Record<string, unknown>; revision?: number; dataTheme?: ThemeFile | null };
+
+async function readThemeJson(path: string): Promise<ThemeJson> {
+  try {
+    const text = await readFile(path, "utf8");
+    if (text.length > MAX_THEME_JSON_BYTES) return {};
+    const value: unknown = JSON.parse(text);
+    return value && typeof value === "object" && !Array.isArray(value) ? value as ThemeJson : {};
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) return {};
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return {};
+    throw error;
+  }
+}
+
+const isBuiltin = (id: string) => BUILTIN_THEMES.some((theme) => theme.id === id) || id === "custom";
+const HEX = /^#[0-9a-fA-F]{6}$/;
+
+/**
+ * Single writer of `system/theme.json` appearance (spec 2773 T4): changes are
+ * serialized in process, checked against the top-level `revision`, and written
+ * atomically (temp file + rename). Every other field of the file is kept.
+ */
+export function createThemeStore(homePath: string) {
+  const path = join(homePath, "system", "theme.json");
+  let queue: Promise<unknown> = Promise.resolve();
+
+  async function active(): Promise<ThemeActive & { dataTheme: ThemeFile | null }> {
+    const json = await readThemeJson(path);
+    const appearance = json.appearance ?? {};
+    const requested = typeof appearance.themeId === "string" ? appearance.themeId : "matrix";
+    let themeId = requested;
+    let fellBack = false;
+    let dataTheme: ThemeFile | null = null;
+    if (themeSourceOf(requested) === "file") {
+      const read = await readThemeFile(homePath, requested.slice(5));
+      if (read.ok) dataTheme = read.file;
+      else { themeId = "matrix"; fellBack = true; }
+    } else if (themeSourceOf(requested) === "app") {
+      const read = await readAppTheme(homePath, requested);
+      if (read.ok) dataTheme = read.file;
+      else { themeId = "matrix"; fellBack = true; }
+    } else if (!isBuiltin(requested)) {
+      // An unknown id shows Matrix, never silently.
+      themeId = "matrix";
+      fellBack = requested !== "matrix";
+    }
+    const mode = appearance.mode === "dark" || appearance.mode === "system" ? appearance.mode : "light";
+    const accent = typeof appearance.accent === "string" && HEX.test(appearance.accent) ? appearance.accent.toLowerCase() : null;
+    const revision = typeof json.revision === "number" && Number.isSafeInteger(json.revision) && json.revision >= 0 ? json.revision : 0;
+    const raw = json.notice as { kind?: unknown; themeId?: unknown; at?: unknown } | undefined;
+    const notice = raw && raw.kind === "theme_missing" && typeof raw.themeId === "string" && THEME_ID_PATTERN.test(raw.themeId)
+      && raw.themeId.length <= 120 && typeof raw.at === "string" && raw.at.length <= 40 && Number.isFinite(Date.parse(raw.at))
+      ? { kind: "theme_missing" as const, themeId: raw.themeId, at: raw.at } : null;
+    return { themeId, mode, accent, revision, fellBack, dataTheme, ...(notice ? { notice } : {}) };
+  }
+
+  async function apply(patch: { baseRevision: number; themeId?: string; mode?: "light" | "dark" | "system"; accent?: string | null }) {
+    const run = queue.then(async () => {
+      const json = await readThemeJson(path);
+      const revision = typeof json.revision === "number" ? json.revision : 0;
+      if (patch.baseRevision !== revision) throw new ThemeConflictError(revision);
+      let dataTheme: ThemeFile | null | undefined;
+      if (patch.themeId !== undefined) {
+        if (themeSourceOf(patch.themeId) === "file" || themeSourceOf(patch.themeId) === "app") {
+          const app = themeSourceOf(patch.themeId) === "app";
+          const read = app ? await readAppTheme(homePath, patch.themeId) : await readThemeFile(homePath, patch.themeId.slice(5));
+          if (!read.ok) throw new ThemeRejectedError();
+          if (summarizeThemeFile(patch.themeId.slice(5), read, patch.themeId)?.status !== "ok") throw new ThemeRejectedError();
+          dataTheme = read.file;
+        } else if (!isBuiltin(patch.themeId)) {
+          throw new ThemeRejectedError();
+        } else {
+          dataTheme = null;
+        }
+      }
+      const appearance = { ...(json.appearance ?? {}) };
+      if (patch.themeId !== undefined) appearance.themeId = patch.themeId;
+      if (patch.mode !== undefined) appearance.mode = patch.mode;
+      if (patch.accent !== undefined) {
+        if (patch.accent === null) delete appearance.accent;
+        else appearance.accent = patch.accent.toLowerCase();
+      }
+      const next: ThemeJson = { ...json, appearance, revision: revision + 1, ...(dataTheme !== undefined ? { dataTheme } : {}) };
+      if (patch.mode === "light" || patch.mode === "dark") next.mode = patch.mode;
+      await mkdir(dirname(path), { recursive: true });
+      const temp = `${path}.${randomUUID()}.tmp`;
+      await writeFile(temp, `${JSON.stringify(next, null, 2)}\n`, { flag: "wx" });
+      await rename(temp, path);
+    });
+    const source = patch.themeId === undefined ? null : themeSourceOf(patch.themeId) === "app" ? "app" as const : themeSourceOf(patch.themeId) === "file" ? "file" as const : "builtin" as const;
+    if (source) {
+      run.then(
+        () => capturePublicApiEvent({ event: "theme_applied", properties: { source } }),
+        (error: unknown) => { if (error instanceof ThemeRejectedError) capturePublicApiEvent({ event: "theme_rejected", properties: { source } }); },
+      );
+    }
+    // The queue only orders writes; each caller sees its own failure through `run`.
+    queue = run.catch((error: unknown) => {
+      if (!(error instanceof ThemeConflictError || error instanceof ThemeRejectedError)) {
+        console.warn("[themes] apply failed", error instanceof Error ? error.name : "UnknownError");
+      }
+    });
+    await run;
+    return active();
+  }
+
+  /**
+   * Spec 2773 E7: when the applied file or app theme is gone, show Matrix
+   * instead of a copy of the deleted theme, and leave a one-time notice the
+   * shells turn into a toast. Queued with apply; returns whether it fell back.
+   */
+  async function fallBackIfMissing(): Promise<boolean> {
+    const run = queue.then(async () => {
+      const json = await readThemeJson(path);
+      const themeId = typeof json.appearance?.themeId === "string" ? json.appearance.themeId : null;
+      const source = themeId ? themeSourceOf(themeId) : null;
+      if (!themeId || (source !== "file" && source !== "app")) return false;
+      const read = source === "app" ? await readAppTheme(homePath, themeId) : await readThemeFile(homePath, themeId.slice(5));
+      if (read.ok || read.reason !== "missing") return false;
+      const revision = typeof json.revision === "number" ? json.revision : 0;
+      const next: ThemeJson = {
+        ...json, appearance: { ...json.appearance, themeId: "matrix" }, dataTheme: null, revision: revision + 1,
+        notice: { kind: "theme_missing", themeId, at: new Date().toISOString() },
+      };
+      const temp = `${path}.${randomUUID()}.tmp`;
+      await writeFile(temp, `${JSON.stringify(next, null, 2)}\n`, { flag: "wx" });
+      await rename(temp, path);
+      return true;
+    });
+    queue = run.catch((error: unknown) => console.warn("[themes] fallback failed", error instanceof Error ? error.name : "UnknownError"));
+    return await run;
+  }
+
+  return { active, apply, fallBackIfMissing };
+}

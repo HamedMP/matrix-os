@@ -53,17 +53,25 @@ import {
   removeSessionFromPaneTree,
   renameSessionInTree,
   setPaneSessionId,
+  splitPaneWithPane,
   terminalSessionName,
   type Tab,
   type TerminalLayout,
 } from "./terminal-layout";
 import { formatShellDisplayName } from "./TerminalSidebarItems";
+import { parkEphemeralTerminal, reclaimEphemeralTerminal } from "./parked-ephemeral-terminals";
+import { useWindowManager } from "@/hooks/useWindowManager";
 import { TERMINAL_UI_FONT_FAMILY } from "./terminal-typography";
 import { DesktopTerminalEmptyState, DesktopTerminalSessionHeader } from "./DesktopTerminalWorkspace";
 import { findEndedHerdrRefs, isHerdrRefKey } from "./herdr-shell-session";
 import { useDesktopTerminalSessionState } from "./useDesktopTerminalSessionState";
 import { useTerminalSessionCreate } from "./useTerminalSessionCreate";
 import { ShellSharedTerminal } from "./ShellSharedTerminal";
+import { useTerminalAddressOpen } from "./terminal-address-links";
+import { TerminalAddressHoverLayer } from "./TerminalAddressHoverLayer";
+import { TerminalQuickSearch } from "./TerminalQuickSearch";
+import { requestTerminalLineReveal } from "./terminal-line-reveal";
+import { TerminalAccountAppearanceSync } from "./TerminalAccountAppearance";
 
 export { TERMINAL_INPUT_EVENT };
 export type { TerminalInputEventDetail };
@@ -518,7 +526,13 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
     return () => {
       mountedRef.current = false;
       if (persistence === "ephemeral") {
-        destroyTerminalTabs(tabsRef.current.flatMap((tab) => getSessionIds(tab.paneTree)));
+        const sessionIds = tabsRef.current.flatMap((tab) => getSessionIds(tab.paneTree));
+        // A view switch unmounts the Terminal while its window stays open: park instead of ending setup.
+        if (launchTargetId && sessionIds.length > 0 && useWindowManager.getState().windows.some((w) => w.id === launchTargetId)) {
+          parkEphemeralTerminal(launchTargetId, { tabs: tabsRef.current, activeTabId: activeTabIdRef.current }, () => destroyTerminalTabs(sessionIds));
+          return;
+        }
+        destroyTerminalTabs(sessionIds);
         return;
       }
       if (!terminalLayoutDirtyRef.current) return;
@@ -551,6 +565,28 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
     ));
     setFocusRequestId((current) => current + 1);
   };
+
+  // Address links (spec 2772 C1): focus the pane already showing that terminal, else attach a new tab to it.
+  // Only the Terminal app whose window holds the clicked link sees the event.
+  // ⌘Enter opens beside the focused pane; "open at line" scrolls once the text shows.
+  useTerminalAddressOpen(containerRef, ({ sessionId, entry, split, revealLine }) => {
+    const showing = tabsRef.current.find((tab) => getPaneIdsForSession(tab.paneTree, sessionId).length > 0);
+    const active = tabsRef.current.find((tab) => tab.id === activeTabIdRef.current);
+    if (showing) {
+      setActiveTabId(showing.id);
+      requestPaneFocus(getPaneIdsForSession(showing.paneTree, sessionId)[0] ?? getFirstPaneId(showing.paneTree));
+    } else if (split && active) {
+      const beside = focusedPaneId && hasPaneId(active.paneTree, focusedPaneId) ? focusedPaneId : getFirstPaneId(active.paneTree);
+      const pane = { type: "pane" as const, id: genId(), cwd: entry.cwd, sessionId, compatMode: compatModeForShellSession(sessionId) };
+      const nextTabs = tabsRef.current.map((tab) => (tab.id === active.id
+        ? { ...tab, paneTree: splitPaneWithPane(tab.paneTree, beside, "horizontal", pane) }
+        : tab));
+      tabsRef.current = nextTabs;
+      setTabs(nextTabs);
+      requestPaneFocus(pane.id);
+    } else addTab(entry.cwd, entry.name, false, undefined, sessionId);
+    if (revealLine) requestTerminalLineReveal(sessionId, revealLine);
+  });
 
   const addTab = (cwd: string, label?: string, claude?: boolean, startupCommand?: string, sessionId?: string) => {
     const id = genId();
@@ -717,6 +753,13 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
       }
 
       if (persistence === "ephemeral") {
+        const parked = launchTargetId ? reclaimEphemeralTerminal(launchTargetId) : null;
+        if (parked && !cancelled) {
+          const nextActiveTab = parked.tabs.find((tab) => tab.id === parked.activeTabId) ?? parked.tabs[0];
+          setTabs(parked.tabs);
+          setActiveTabId(nextActiveTab?.id ?? null);
+          requestPaneFocus(nextActiveTab ? getFirstPaneId(nextActiveTab.paneTree) : null);
+        }
         if (!cancelled) setInitialized(true);
         return;
       }
@@ -1246,6 +1289,9 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
       onKeyDown={handleKeyDown}
     >
       <TerminalAppContext.Provider value={storeApi}>
+        {mobile ? null : <TerminalAddressHoverLayer containerRef={containerRef} />}
+        {mobile ? null : <TerminalQuickSearch containerRef={containerRef} />}
+        <TerminalAccountAppearanceSync />
         {mobile ? (embeddedChrome ? <TerminalEmbeddedToolbar /> : <TerminalWorkspaceChrome />) : null}
         {terminalDesign && !mobile ? <TerminalDesignTabStrip design={terminalDesign} instanceId={tabStripInstanceId} /> : null}
         <div

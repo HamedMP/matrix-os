@@ -15,6 +15,11 @@ import {
   type TerminalWorkspace,
 } from "@matrix-os/contracts";
 import { z } from "zod/v4";
+import { TerminalEngineSchema, type TerminalEngine } from "@matrix-os/contracts/terminal-engine";
+import { TerminalSpaceSlugSchema, terminalSpaceSlug } from "@matrix-os/contracts/terminal-search";
+import {
+  applyAddressFacts, extractAddressFacts, MAX_RETIRED_ADDRESS_SPACES, readAddressFacts, retireAddressSpace,
+} from "./address-facts.js";
 import { TerminalRuntimeError } from "./errors.js";
 import {
   LAUNCH_FACT_KEYS, launchFactsKey, readLaunchFacts, serializeLaunchFacts, type LaunchFacts,
@@ -49,10 +54,21 @@ const InternalTabSchema = TerminalTabSchema.omit({}).extend({
   // 2706), so the held-pane sweep asks Zellij about it only now and then. A
   // launch fact, kept like heldOnExit in the launch facts file.
   exitRecorded: z.boolean().optional(),
+  // The `<n>` of the tab's address `<computer>:<space>/<n>` (spec 2772 S1):
+  // assigned once, never reused in the workspace, so reordering other tabs never moves it.
+  // Saved in the address facts file, never in this one (see address-facts.ts).
+  addressNumber: z.number().int().min(1).max(99_999).optional(),
 }).strict();
 const InternalWorkspaceBaseSchema = z.object({
   id: TerminalWorkspaceIdSchema,
-  zellijSessionName: z.string().regex(/^matrix-w-[0-9a-f]{32}$/),
+  // `matrix-w-` runs on Zellij, `matrix-h-` on herdr-core (spec 2772 E2).
+  zellijSessionName: z.string().regex(/^matrix-[wh]-[0-9a-f]{32}$/),
+  // Absent in state written before spec 2772: such workspaces are Zellij.
+  engine: TerminalEngineSchema.optional(),
+  // The next tab address number and the `<space>` of this workspace's
+  // addresses (spec 2772 S1), assigned once. Address facts, like addressNumber.
+  nextAddressNumber: z.number().int().min(1).max(100_000).optional(),
+  addressSpace: TerminalSpaceSlugSchema.optional(),
   canonicalSize: TerminalGridSizeSchema,
   status: z.enum(["maintenance", "starting", "running", "degraded", "stopped"]),
   revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
@@ -68,6 +84,8 @@ const StateSchema = z.object({
   schemaVersion: z.literal(2),
   revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   workspaces: z.record(TerminalWorkspaceIdSchema, InternalWorkspaceSchema),
+  // Spaces of deleted workspaces, never given to another (an address fact).
+  retiredAddressSpaces: z.array(TerminalSpaceSlugSchema).max(MAX_RETIRED_ADDRESS_SPACES).optional(),
 }).strict();
 const SnapshotSchema = z.object({
   schemaVersion: z.literal(1),
@@ -97,6 +115,8 @@ export class TerminalStateCorruptError extends Error {
 
 export interface TerminalWorkspaceStoreOptions {
   homePath: string;
+  /** The engine new workspaces take (host `MATRIX_TERMINAL_ENGINE`); existing ones keep theirs. */
+  newWorkspaceEngine?: TerminalEngine;
   statePath?: string;
   now?: () => Date;
 }
@@ -106,15 +126,21 @@ export class TerminalWorkspaceStore {
   private readonly snapshotDirectory: string;
   private readonly launchFactsPath: string;
   private readonly now: () => Date;
+  private readonly newWorkspaceEngine: TerminalEngine;
   private writes: Promise<void> = Promise.resolve();
   /** The launch facts file as last written, so unchanged facts are not rewritten. */
   private writtenLaunchFacts: string | null = null;
+  private readonly addressFactsPath: string;
+  /** The address facts file as last written. */
+  private writtenAddressFacts: string | null = null;
 
   constructor(options: TerminalWorkspaceStoreOptions) {
     this.statePath = options.statePath ?? join(options.homePath, "system", "terminal-workspaces.json");
     this.snapshotDirectory = join(dirname(this.statePath), "terminal-workspaces", "scrollback");
     this.launchFactsPath = join(dirname(this.statePath), "terminal-workspaces", "launch-facts.json");
+    this.addressFactsPath = join(dirname(this.statePath), "terminal-workspaces", "address-facts.json");
     this.now = options.now ?? (() => new Date());
+    this.newWorkspaceEngine = options.newWorkspaceEngine ?? "zellij";
   }
 
   async ensureWorkspace(input: { projectId?: string } = {}): Promise<TerminalWorkspace> {
@@ -131,7 +157,7 @@ export class TerminalWorkspaceStore {
         ? {
             id,
             scope: "main",
-            zellijSessionName: zellijWorkspaceName(),
+            ...this.newWorkspaceIdentity(),
             canonicalSize: DEFAULT_SIZE,
             status: "starting",
             revision: 0,
@@ -143,7 +169,7 @@ export class TerminalWorkspaceStore {
             id,
             scope: "project",
             projectId,
-            zellijSessionName: zellijWorkspaceName(),
+            ...this.newWorkspaceIdentity(),
             canonicalSize: DEFAULT_SIZE,
             status: "starting",
             revision: 0,
@@ -155,6 +181,12 @@ export class TerminalWorkspaceStore {
       state.revision += 1;
       return this.toPublicWorkspace(workspace);
     });
+  }
+
+  private newWorkspaceIdentity(): { zellijSessionName: string; engine?: TerminalEngine } {
+    return this.newWorkspaceEngine === "herdr"
+      ? { zellijSessionName: herdrWorkspaceName(), engine: "herdr" }
+      : { zellijSessionName: zellijWorkspaceName() };
   }
 
   async createTab(workspaceIdInput: string, input: {
@@ -196,6 +228,7 @@ export class TerminalWorkspaceStore {
         zellijTabId: null,
         zellijPaneId: null,
         startupCommand,
+        ...nextAddress(workspace),
       });
       workspace.tabs[id] = tab;
       workspace.revision += 1;
@@ -240,12 +273,59 @@ export class TerminalWorkspaceStore {
         zellijTabId: null,
         zellijPaneId: null,
         migrationKey,
+        ...nextAddress(workspace),
       });
       workspace.tabs[id] = tab;
       workspace.revision += 1;
       workspace.updatedAt = now;
       state.revision += 1;
       return this.toPublicTab(tab);
+    });
+  }
+
+  /** Gives every tab without one an address number, oldest first. Idempotent. */
+  async assignAddressNumbers(): Promise<void> {
+    const state = await this.load();
+    const missing = Object.values(state.workspaces).some((workspace) => Object.values(workspace.tabs).some((tab) => tab.addressNumber === undefined));
+    if (!missing) return;
+    await this.mutate((current) => {
+      let changed = false;
+      for (const workspace of Object.values(current.workspaces)) {
+        const unnumbered = Object.values(workspace.tabs)
+          .filter((tab) => tab.addressNumber === undefined)
+          .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id));
+        for (const tab of unnumbered) {
+          const assigned = nextAddress(workspace);
+          if (assigned.addressNumber === undefined) break;
+          tab.addressNumber = assigned.addressNumber;
+          changed = true;
+        }
+      }
+      if (changed) current.revision += 1;
+    });
+  }
+
+  /**
+   * Gives each project workspace in `names` (workspace id to folder name)
+   * that has none its address space, once. A space another workspace holds,
+   * or a deleted workspace held, is never given again. Idempotent.
+   */
+  async assignAddressSpaces(names: ReadonlyMap<string, string>): Promise<void> {
+    await this.mutate((state) => {
+      const workspaces = Object.values(state.workspaces)
+        .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id));
+      const taken = new Set<string>([MAIN_ADDRESS_SPACE, ...(state.retiredAddressSpaces ?? [])]);
+      for (const workspace of workspaces) if (workspace.addressSpace) taken.add(workspace.addressSpace);
+      let changed = false;
+      for (const workspace of workspaces) {
+        const name = names.get(workspace.id);
+        if (workspace.scope !== "project" || workspace.addressSpace || name === undefined) continue;
+        const space = uniqueAddressSpace(terminalSpaceSlug(name), workspace.id, taken);
+        workspace.addressSpace = space;
+        taken.add(space);
+        changed = true;
+      }
+      if (changed) state.revision += 1;
     });
   }
 
@@ -631,6 +711,7 @@ export class TerminalWorkspaceStore {
       const existing = state.workspaces[workspaceId];
       if (!existing) throw new TerminalRuntimeError("not_found");
       delete state.workspaces[workspaceId];
+      retireAddressSpace(state, existing.addressSpace);
       state.revision += 1;
       return structuredClone(existing);
     });
@@ -684,6 +765,7 @@ export class TerminalWorkspaceStore {
       }
       const state = StateSchema.parse(JSON.parse(await readFile(this.statePath, "utf8")));
       await this.applyLaunchFacts(state);
+      applyAddressFacts(state, await readAddressFacts(this.addressFactsPath));
       return state;
     } catch (error) {
       if (isMissing(error)) return { schemaVersion: 2, revision: 0, workspaces: {} };
@@ -708,9 +790,9 @@ export class TerminalWorkspaceStore {
   }
 
   /**
-   * Writes the state the previous runtime can read (no launch facts), after
-   * the launch facts file. A crash between the two leaves facts for tabs the
-   * state does not list yet, which are ignored and dropped on the next write.
+   * Writes the state the previous runtime can read (no launch or address
+   * facts), after the facts files. A crash between them leaves facts for tabs
+   * the state does not list yet, which are ignored and dropped on the next write.
    */
   private async persist(state: State): Promise<void> {
     const parsed = StateSchema.parse(state);
@@ -729,6 +811,11 @@ export class TerminalWorkspaceStore {
     if (serialized !== this.writtenLaunchFacts) {
       await writeTextAtomic(this.launchFactsPath, serialized);
       this.writtenLaunchFacts = serialized;
+    }
+    const addressFacts = extractAddressFacts(parsed);
+    if (addressFacts !== this.writtenAddressFacts) {
+      await writeTextAtomic(this.addressFactsPath, addressFacts);
+      this.writtenAddressFacts = addressFacts;
     }
     await writeTextAtomic(this.statePath, `${JSON.stringify(parsed, null, 2)}\n`);
   }
@@ -771,6 +858,7 @@ export class TerminalWorkspaceStore {
       zellijPaneId: _paneId,
       zellijPaneAssignedAt: _paneAssignedAt,
       migrationKey: _migrationKey,
+      addressNumber: _addressNumber,
       startupCommand: _startupCommand,
       heldOnExit: _heldOnExit,
       exitRecorded: _exitRecorded,
@@ -821,6 +909,36 @@ function tabId(): `tt_${string}` {
 
 function zellijWorkspaceName(): string {
   return `matrix-w-${randomBytes(16).toString("hex")}`;
+}
+
+/**
+ * Takes the workspace's next address number. Tabs from before spec 2772 have
+ * none until `assignAddressNumbers` runs; numbers start after every one in use.
+ */
+function nextAddress(workspace: InternalWorkspace): { addressNumber?: number } {
+  const inUse = Object.values(workspace.tabs).reduce((max, tab) => Math.max(max, tab.addressNumber ?? 0), 0);
+  const next = Math.max(workspace.nextAddressNumber ?? 1, inUse + 1);
+  if (next > 99_999) return {};
+  workspace.nextAddressNumber = next + 1;
+  return { addressNumber: next };
+}
+
+export const MAIN_ADDRESS_SPACE = "main";
+
+/** `slug`, else `slug-<id tail>`, else that with a counter: never one in `taken`. */
+function uniqueAddressSpace(slug: string, workspaceId: string, taken: ReadonlySet<string>): string {
+  const base = slug === MAIN_ADDRESS_SPACE ? `${MAIN_ADDRESS_SPACE}-project` : slug;
+  if (!taken.has(base)) return base;
+  const suffixed = terminalSpaceSlug(`${base.slice(0, 56)}-${workspaceId.slice(-6)}`);
+  if (!taken.has(suffixed)) return suffixed;
+  for (let counter = 2; ; counter += 1) {
+    const candidate = terminalSpaceSlug(`${suffixed.slice(0, 56)}-${counter}`);
+    if (!taken.has(candidate)) return candidate;
+  }
+}
+
+function herdrWorkspaceName(): string {
+  return `matrix-h-${randomBytes(16).toString("hex")}`;
 }
 
 function zellijTabName(): string {

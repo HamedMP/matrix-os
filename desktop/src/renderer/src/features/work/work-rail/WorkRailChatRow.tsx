@@ -3,7 +3,7 @@ import {
   PinIcon,
   PinOffIcon,
 } from "lucide-react";
-import { isChatUnread, ChatContextMenu, ChatImportSourceIcon, chatStartTitle, compactChatStartLabel } from "@matrix-os/ui";
+import { isChatUnread, ChatContextMenu, chatMenuItems, ChatImportSourceIcon, chatStartTitle, compactChatStartLabel } from "@matrix-os/ui";
 import { OverflowingChatTitle } from "../OverflowingChatTitle";
 import { ChatTitleEditor } from "../../chat/ChatTitleEditor";
 import {
@@ -43,6 +43,7 @@ export function WorkRailChatRow({
   moveItems,
   moving = false,
   nowMs,
+  onFork,
 }: {
   record: ChatNavigationRecord;
   active: boolean;
@@ -66,6 +67,8 @@ export function WorkRailChatRow({
   moving?: boolean;
   /** When set, the row shows when the Chat started. */
   nowMs?: number;
+  /** WS-5 row Fork; absent when the flags are off or the rail belongs to another computer. */
+  onFork?: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
@@ -84,14 +87,16 @@ export function WorkRailChatRow({
   };
   const pinned = Boolean(record.chat.userState?.pinned);
   const agentState = resolveWorkRailAgentState(record);
-  const menuItems: RailChatAction[] = [
-    { label: pinned ? "Unpin" : "Pin", disabled: pinning, onSelect: onPin },
-    { label: "Rename", disabled: renameDisabled, onSelect: () => scheduleRename(20) },
-    ...(moveItems ? [{ label: "Move to project", disabled: moving || Boolean(record.activeRun), children: moveItems }] : []),
-    ...(onToggleRead ? [{ label: isChatUnread(record) ? "Mark as read" : "Mark as unread", disabled: readPending, onSelect: onToggleRead }] : []),
-    ...(onArchive ? [{ label: "Archive", disabled: Boolean(record.activeRun), onSelect: onArchive }] : []),
-    { label: "Delete", danger: true, disabled: Boolean(record.activeRun), onSelect: onDelete },
-  ];
+  // L10.1 order from the shared WS-5 builder; per-row pending states are applied on top.
+  const menuItems: RailChatAction[] = chatMenuItems("row", {
+    pinned, busy: Boolean(record.activeRun), onRename: () => scheduleRename(20), onPin,
+    ...(moveItems ? { moveItems } : {}),
+    ...(onToggleRead ? { onToggleRead, readLabel: isChatUnread(record) ? "Mark as read" as const : "Mark as unread" as const } : {}),
+    ...(onFork ? { onFork } : {}), ...(onArchive ? { onArchive } : {}), onDelete,
+  }).map((item) => item.label === "Rename" ? { ...item, disabled: renameDisabled }
+    : item.label === "Pin" || item.label === "Unpin" ? { ...item, disabled: pinning }
+    : item.label === "Move to project" ? { ...item, disabled: moving || Boolean(record.activeRun) }
+    : item.label.startsWith("Mark as") ? { ...item, disabled: readPending } : item);
   return (
     <ChatContextMenu hint={record.activeRun ? "Stop the chat first to move, archive or delete it." : undefined} chatId={record.chat.id} onContextMenuOpenChange={setContextMenuOpen} items={menuItems}>
       <div

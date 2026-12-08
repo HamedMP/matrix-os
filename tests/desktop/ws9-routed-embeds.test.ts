@@ -1,0 +1,184 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { EmbedService } from "@desktop/main/embeds/embed-service";
+import type { Bounds } from "@desktop/main/embeds/embed-manager";
+import { createBrowserRouter, routedPartitionFor } from "@desktop/main/browser-router/router";
+
+vi.mock("electron", () => ({
+  net: { request: vi.fn() },
+  session: { fromPartition: vi.fn() },
+}));
+
+const BOUNDS: Bounds = { x: 0, y: 0, width: 800, height: 600 };
+
+describe("WS-9 C2 routed browser router", () => {
+  it("points each computer's own partition at its own proxy, with no DIRECT and loopback not bypassed", async () => {
+    const configs: Array<{ partition: string; config: { proxyRules: string; proxyBypassRules?: string } }> = [];
+    const router = createBrowserRouter({
+      getGatewayOrigin: () => "https://app.example.test",
+      getToken: () => "token",
+      getAccount: () => "hamed",
+      sessionFor: (partition) => ({ setProxy: async (config) => { configs.push({ partition, config }); } }),
+      createClient: () => ({ open: vi.fn(), close: vi.fn(), state: () => "idle" }) as never,
+      startProxy: async () => ({ port: 51234, username: "matrix", password: "secret", close: async () => {} }),
+    });
+    const partition = routedPartitionFor("build", "hamed");
+    expect(partition).toMatch(/^persist:computer-[0-9a-f]{16}-build$/);
+    expect(await router.partitionFor("build")).toBe(partition);
+    expect(await router.partitionFor("build")).toBe(partition);
+    expect(configs).toEqual([{ partition, config: { proxyRules: "http=127.0.0.1:51234;https=127.0.0.1:51234", proxyBypassRules: "<-loopback>" } }]);
+    expect(configs[0]!.config.proxyRules).not.toContain("DIRECT");
+    expect(router.credentialFor("127.0.0.1", 51234)).toEqual({ username: "matrix", password: "secret" });
+    expect(router.credentialFor("127.0.0.1", 9999)).toBeNull();
+    expect(router.credentialFor("proxy.example.com", 51234)).toBeNull();
+    expect(() => routedPartitionFor("../browser", "hamed")).toThrow();
+    await router.close();
+  });
+
+  it("routes a 17th computer by closing the route unused the longest, proxy included", async () => {
+    const closedClients: string[] = [];
+    const closedProxies: number[] = [];
+    let nextPort = 52_000;
+    const router = createBrowserRouter({
+      getGatewayOrigin: () => "https://app.example.test",
+      getToken: () => "token",
+      getAccount: () => "hamed",
+      sessionFor: () => ({ setProxy: async () => {} }),
+      createClient: ({ runtimeSlot }) => ({ open: vi.fn(), close: () => closedClients.push(runtimeSlot), state: () => "routed" }) as never,
+      startProxy: async () => {
+        const port = nextPort;
+        nextPort += 1;
+        return { port, username: "matrix", password: "secret", close: async () => { closedProxies.push(port); } };
+      },
+    });
+    for (let index = 0; index < 16; index += 1) await router.partitionFor(`c${index}`);
+    // c0 is used again, so c1 is now the computer whose route went unused the longest.
+    await router.partitionFor("c0");
+    expect(await router.partitionFor("c16")).toBe(routedPartitionFor("c16", "hamed"));
+    expect(closedClients).toEqual(["c1"]);
+    expect(closedProxies).toEqual([52_001]);
+    expect(router.routedPartition("c1")).toBeNull();
+    expect(router.credentialFor("127.0.0.1", 52_001)).toBeNull();
+    expect(router.routedPartition("c0")).not.toBeNull();
+    // Going back to that computer routes it again, in place of the next one unused the longest.
+    expect(await router.partitionFor("c1")).toBe(routedPartitionFor("c1", "hamed"));
+    expect(closedClients).toEqual(["c1", "c2"]);
+    // Two new computers at once each make their own room: never more than 16 routes.
+    await Promise.all([router.partitionFor("c17"), router.partitionFor("c18")]);
+    expect(closedClients).toEqual(["c1", "c2", "c3", "c4"]);
+    expect(nextPort - 52_000 - closedProxies.length).toBe(16);
+    await router.close();
+  });
+
+  it("gives each account its own partitions, and closes every route on an auth change", async () => {
+    let account: string | null = "alice";
+    const closed: string[] = [];
+    let release!: () => void;
+    const router = createBrowserRouter({
+      getGatewayOrigin: () => "https://app.example.test",
+      getToken: () => "token",
+      getAccount: () => account,
+      sessionFor: () => ({ setProxy: async () => {} }),
+      createClient: ({ runtimeSlot }) => ({ open: vi.fn(), close: () => closed.push(runtimeSlot), state: () => "connected" }) as never,
+      startProxy: async () => ({ port: 51234, username: "matrix", password: "secret", close: async () => {} }),
+    });
+    const alicePrimary = await router.partitionFor("primary");
+    expect(router.state("primary")).toBe("connected");
+    await router.authChanged();
+    expect(closed).toEqual(["primary"]);
+    expect(router.state("primary")).toBe("idle");
+    account = "bob";
+    const bobPrimary = await router.partitionFor("primary");
+    expect(bobPrimary).not.toBe(alicePrimary);
+    account = null;
+    await expect(router.partitionFor("primary")).rejects.toThrow("Signed out");
+
+    // A route still being built when the account changes is thrown away, not handed to the next account.
+    account = "bob";
+    const slow = createBrowserRouter({
+      getGatewayOrigin: () => "https://app.example.test",
+      getToken: () => "token",
+      getAccount: () => account,
+      sessionFor: () => ({ setProxy: () => new Promise<void>((resolve) => { release = resolve; }) }),
+      createClient: ({ runtimeSlot }) => ({ open: vi.fn(), close: () => closed.push(`slow:${runtimeSlot}`), state: () => "connected" }) as never,
+      startProxy: async () => ({ port: 51235, username: "matrix", password: "secret", close: async () => {} }),
+    });
+    const building = slow.partitionFor("build");
+    await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+    await slow.authChanged();
+    release();
+    await expect(building).rejects.toThrow("Account changed");
+    expect(closed).toContain("slow:build");
+    expect(slow.state("build")).toBe("idle");
+    await router.close();
+  });
+});
+
+describe("WS-9 C2 routed browser embeds", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  function service(partitionFor: (slot: string) => Promise<string>) {
+    const embeds = new EmbedService({
+      getWindow: () => null,
+      getGatewayOrigin: () => "https://gateway.test",
+      getToken: () => "token",
+      emitState: vi.fn(),
+      routedBrowser: { partitionFor },
+    });
+    const internals = embeds as unknown as { manager: { open: (...args: unknown[]) => string } };
+    const open = vi.spyOn(internals.manager, "open").mockImplementation((...args) => (args[4] as { id: string }).id);
+    return { embeds, open };
+  }
+
+  it("opens a routed tab in the computer's partition, including the computer's localhost", async () => {
+    const { embeds, open } = service(async (slot) => `persist:computer-${slot}`);
+    const result = await embeds.open({ kind: "browser", url: "http://localhost:5173/recipes", route: "build", bounds: BOUNDS });
+    expect(result.state).toBe("loading");
+    expect(open).toHaveBeenCalledWith("browser", null, BOUNDS, "http://localhost:5173/recipes", expect.objectContaining({ partition: "persist:computer-build", routedNavigation: true }));
+  });
+
+  it("fails instead of going direct when the route cannot be set up, and refuses non-web schemes", async () => {
+    const { embeds, open } = service(async () => { throw new Error("route unavailable"); });
+    expect((await embeds.open({ kind: "browser", url: "https://example.com", route: "build", bounds: BOUNDS })).state).toBe("failed");
+    expect((await embeds.open({ kind: "browser", url: "file:///etc/passwd", route: "build", bounds: BOUNDS })).state).toBe("failed");
+    expect(open).not.toHaveBeenCalled();
+  });
+});
+
+describe("WS-9 C3 routed network log", () => {
+  it("keeps the last 500 requests, each marked with the route it went through", async () => {
+    const { createNetworkLog, NETWORK_LOG_CAP } = await import("@desktop/main/browser-router/network-log");
+    const log = createNetworkLog("build");
+    for (let index = 0; index < NETWORK_LOG_CAP + 25; index += 1) log.add({ at: index, method: "GET", url: `https://example.com/${index}`, status: 200 });
+    const entries = log.list();
+    expect(entries).toHaveLength(NETWORK_LOG_CAP);
+    expect(entries[0]!.url).toBe("https://example.com/25");
+    expect(entries.every((entry) => entry.via === "build")).toBe(true);
+  });
+
+  it("records a routed session's completed and failed requests per computer", async () => {
+    const listeners: { done?: (details: never) => void; failed?: (details: never) => void } = {};
+    const router = createBrowserRouter({
+      getGatewayOrigin: () => "https://app.example.test",
+      getToken: () => "token",
+      getAccount: () => "hamed",
+      sessionFor: () => ({
+        setProxy: async () => {},
+        webRequest: {
+          onCompleted: (listener) => { listeners.done = listener as never; },
+          onErrorOccurred: (listener) => { listeners.failed = listener as never; },
+        },
+      }),
+      createClient: () => ({ open: vi.fn(), close: vi.fn(), state: () => "connected" }) as never,
+      startProxy: async () => ({ port: 51236, username: "matrix", password: "secret", close: async () => {} }),
+    });
+    await router.partitionFor("build");
+    listeners.done!({ method: "GET", url: "http://localhost:5173/", statusCode: 200, timestamp: 1 } as never);
+    listeners.failed!({ method: "GET", url: "http://localhost:5173/x.js", error: "net::ERR_PROXY_CONNECTION_FAILED", timestamp: 2 } as never);
+    expect(router.networkLog("build")).toEqual([
+      { at: 1, method: "GET", url: "http://localhost:5173/", status: 200, via: "build" },
+      { at: 2, method: "GET", url: "http://localhost:5173/x.js", status: null, error: "net::ERR_PROXY_CONNECTION_FAILED", via: "build" },
+    ]);
+    expect(router.networkLog("other")).toEqual([]);
+    await router.close();
+  });
+});

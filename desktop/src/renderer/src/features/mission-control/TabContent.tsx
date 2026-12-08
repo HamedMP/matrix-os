@@ -9,13 +9,15 @@ import HomeTab from "./HomeTab";
 import AppLauncher from "../embeds/AppLauncher";
 import TerminalsTab from "../terminal/TerminalsTab";
 import EmbedHost from "../embeds/EmbedHost";
+import { tabEmbedPersistence } from "../embeds/tab-embed-persistence";
 import FilesWorkspace from "../files/FilesWorkspace";
 import WorkTab from "../work/WorkTab";
-import BrowserTab from "../browser/BrowserTab";
+import BrowserTab from "../browser/Ws9NativeBrowser";
 import DesktopEditorWorkspace from "../editor/DesktopEditorWorkspace";
 import NotesWorkspace from "../notes/NotesWorkspace";
 import DesktopChatCollaboration from "../chat/DesktopChatCollaboration";
 import { DesktopSharedTerminal } from "../terminal/DesktopSharedTerminal";
+import { StudioSurfacePane } from "../studio/StudioSurfacePane";
 
 export class TabErrorBoundary extends Component<{
   children: ReactNode;
@@ -68,7 +70,7 @@ export function TabPane({
     case "home":
       return <HomeTab active={active} layoutRevision={layoutRevision} visualScale={visualScale} />;
     case "browser":
-      return <BrowserTab active={active} layoutRevision={layoutRevision} visualScale={visualScale} />;
+      return <BrowserTab active={active} layoutRevision={layoutRevision} visualScale={visualScale} tabId={tab.id} />;
     case "work":
       return <WorkTab
         tabId={tab.id}
@@ -99,9 +101,9 @@ export function TabPane({
       return <WorkTab route="projects" active={active} visible={visible} />;
     case "app":
       return tab.sharedAppTarget
-        ? <EmbedHost kind="shared-app" target={tab.sharedAppTarget} active={active} visible={visible} layoutRevision={layoutRevision} visualScale={visualScale} />
+        ? <EmbedHost kind="shared-app" target={tab.sharedAppTarget} active={active} visible={visible} layoutRevision={layoutRevision} visualScale={visualScale} {...tabEmbedPersistence(tab.id)} />
         : tab.slug
-        ? <EmbedHost kind="app" slug={tab.slug} appIdentity={tab.appIdentity} active={active} visible={visible} layoutRevision={layoutRevision} visualScale={visualScale} />
+        ? <EmbedHost kind="app" slug={tab.slug} appIdentity={tab.appIdentity} active={active} visible={visible} layoutRevision={layoutRevision} visualScale={visualScale} {...tabEmbedPersistence(tab.id)} />
         : null;
     case "project":
       return <WorkTab route="project" projectSlug={tab.projectSlug} active={active} visible={visible} initialChatId={tab.chatId} initialChatTitle={tab.chatTitle} />;
@@ -117,6 +119,8 @@ export function TabPane({
       return <SettingsView automaticCreditRefreshEnabled={visible} active={active && visible} section={settingsSection} onSectionChange={onSettingsSectionChange} />;
     case "shared":
       return <DesktopChatCollaboration />;
+    case "studio":
+      return tab.studioRef ? <StudioSurfacePane tabId={tab.id} studioRef={tab.studioRef} active={active} /> : null;
     default:
       return null;
   }

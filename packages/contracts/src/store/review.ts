@@ -1,0 +1,94 @@
+import { z } from "zod/v4";
+import { StoreCategoryIdSchema, StoreListingIdSchema, StoreServiceIdSchema, StoreSlugSchema } from "./listing.js";
+
+export const STORE_ARTIFACT_MAX_BYTES = 8 * 1024 * 1024;
+export const STORE_ARTIFACT_MAX_FILES = 2000;
+
+/** The artifact: the clean copy minus left-out files, as a canonical JSON bundle addressed by sha256. */
+export const StoreArtifactSchema = z.strictObject({
+  format: z.literal("matrix-store-artifact/1"),
+  files: z.array(z.strictObject({ path: z.string().min(1).max(512).regex(/^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[^\0]+$/), base64: z.string().max(7_000_000) })).min(1).max(STORE_ARTIFACT_MAX_FILES),
+});
+export type StoreArtifact = z.infer<typeof StoreArtifactSchema>;
+
+/** R-RV-1: what a computer submits. The scrub summary carries counts and finding hashes, never values. */
+export const StoreSubmissionSchema = z.strictObject({
+  appSlug: StoreSlugSchema,
+  listing: z.strictObject({
+    name: z.string().trim().min(1).max(40),
+    category: StoreCategoryIdSchema,
+    tagline: z.string().trim().min(1).max(80),
+    about: z.string().trim().max(2000),
+    integrations: z.array(z.strictObject({ service: StoreServiceIdSchema, name: z.string().max(60), actions: z.array(z.string().regex(/^[a-z][a-z0-9_]{0,63}$/)).max(16), required: z.boolean(), withoutIt: z.string().max(120) })).max(8),
+  }),
+  visibility: z.enum(["public", "org", "link"]),
+  autoUpdate: z.boolean(),
+  scrubSummary: z.strictObject({ removed: z.number().int().min(0), kept: z.number().int().min(0), filesChecked: z.number().int().min(1), findingHashes: z.array(z.string().regex(/^[a-f0-9]{24}$/)).max(1000) }),
+  artifact: z.strictObject({ sha256: z.string().regex(/^[a-f0-9]{64}$/), base64: z.string().min(1).max(Math.ceil(STORE_ARTIFACT_MAX_BYTES / 3) * 4) }),
+  /** One id per submit attempt, reused on retry: a lost reply recovers the version already accepted. */
+  requestId: z.uuid().optional(),
+});
+export type StoreSubmission = z.infer<typeof StoreSubmissionSchema>;
+
+export const STORE_CHECK_IDS = ["manifest", "runtime", "secret_rescan", "capabilities", "remote_code", "size"] as const;
+export const StoreCheckIdSchema = z.enum(STORE_CHECK_IDS);
+export type StoreCheckId = z.infer<typeof StoreCheckIdSchema>;
+
+export const StoreVersionStateSchema = z.enum(["checks", "in_review", "live", "rejected", "withdrawn"]);
+export type StoreVersionState = z.infer<typeof StoreVersionStateSchema>;
+
+/** R-PS-1 / R-RV-3: one listing as its publisher sees it, with the latest version's timeline. */
+export const StorePublisherListingSchema = z.strictObject({
+  listingId: StoreListingIdSchema,
+  slug: StoreSlugSchema,
+  name: z.string().max(40),
+  visibility: z.enum(["public", "org", "link"]),
+  status: z.enum(["draft", "live", "removed"]),
+  installCount: z.number().int().min(0),
+  rating: z.strictObject({ average: z.number().min(0).max(5), count: z.number().int().min(0) }),
+  latest: z.strictObject({
+    versionId: z.string().max(120),
+    version: z.string().max(16),
+    state: StoreVersionStateSchema,
+    reviewRequired: z.boolean(),
+    submittedAt: z.iso.datetime(),
+    decidedAt: z.iso.datetime().nullable(),
+    checks: z.array(z.strictObject({ checkId: StoreCheckIdSchema, status: z.enum(["passed", "failed", "skipped"]), detail: z.string().max(80) })).max(16),
+    review: z.strictObject({ decision: z.enum(["approved", "rejected", "changes_requested"]), ruleId: z.string().max(16).nullable(), message: z.string().max(1000) }).nullable(),
+  }).nullable(),
+});
+export type StorePublisherListing = z.infer<typeof StorePublisherListingSchema>;
+
+export const StoreReviewDecisionSchema = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("decide"), baseRevision: z.number().int().min(1), decision: z.enum(["approved", "rejected", "changes_requested"]), ruleId: z.string().regex(/^\d{1,2}\.\d{1,2}$/).nullable(), message: z.string().trim().max(1000) }),
+]);
+export type StoreReviewDecision = z.infer<typeof StoreReviewDecisionSchema>;
+
+/** Remote-code and miner heuristics for automated checks (R-RV-1). Pure; reads text, fetches nothing. */
+export function detectRemoteCode(text: string): boolean {
+  return /\beval\s*\(\s*(?:await\s+)?(?:fetch|atob)\b/.test(text)
+    || /new\s+Function\s*\(\s*(?:await\s+)?(?:fetch|atob)\b/.test(text)
+    || /coinhive|cryptonight|stratum\+tcp:\/\//i.test(text);
+}
+
+/** What the platform signs (R-IN-9b): the version's identity, its artifact and its review state. */
+export function storeSignaturePayload(input: { listingId: string; versionId: string; artifactSha256: string; reviewState: string }): string {
+  return ["matrix-store-sig/1", input.listingId, input.versionId, input.artifactSha256, input.reviewState].join("\n");
+}
+
+export const StoreSignedArtifactSchema = z.strictObject({
+  listingId: StoreListingIdSchema,
+  versionId: z.string().max(120),
+  version: z.string().max(16),
+  slug: StoreSlugSchema,
+  name: z.string().max(40),
+  reviewState: z.literal("live"),
+  artifactSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  signature: z.string().regex(/^[A-Za-z0-9_-]{40,200}$/),
+  signingKeyId: z.string().regex(/^[a-z0-9-]{1,40}$/),
+  capabilities: z.array(z.strictObject({ id: StoreServiceIdSchema, name: z.string().max(60), optional: z.boolean(), actions: z.array(z.string().regex(/^[a-z][a-z0-9_]{0,63}$/)).max(16) })).max(8),
+  artifactBase64: z.string().min(1).max(Math.ceil(STORE_ARTIFACT_MAX_BYTES / 3) * 4),
+});
+export type StoreSignedArtifact = z.infer<typeof StoreSignedArtifactSchema>;
+
+export const StoreKeyringSchema = z.strictObject({ keys: z.array(z.strictObject({ id: z.string().regex(/^[a-z0-9-]{1,40}$/), publicKeyPem: z.string().max(2000) })).max(8) });

@@ -225,6 +225,7 @@ export class CanonicalChatOrchestrator {
     beforeRoutineCreationAdmission?: import("./turn-admission.js").TurnAdmissionOptions["beforeRoutineCreationAdmission"];
     executionRoots?: ChatExecutionRootResolver;
     agentContext?: ChatAgentContext;
+    ephemeralContext?: Pick<import("./chat-seams.js").ChatEphemeralContextPort, "forRun">;
     modelHistory?: GoogleModelHistoryReader;
     collaborationGuard?: {
       assertPersonalExecutionAllowed(owner: ChatOwner, chatId: string): Promise<void>;
@@ -667,8 +668,9 @@ export class CanonicalChatOrchestrator {
         resolvedRoot = await this.options.executionRoots.revalidate(owner, provenance);
       }
       const parts = chatMessageContentParts(message.parts);
+      const ephemeral = await this.options.ephemeralContext?.forRun(owner, run);
       const preparePrompt = (prompt: string) => contextPrompt(prompt, run.context, {
-        deferIntegrationGuidance: run.driverKind === "claude_code",
+        deferIntegrationGuidance: run.driverKind === "claude_code", ...(ephemeral?.length ? { ephemeral } : {}),
       });
       const candidate = typeof promptOverride === "object" ? preparePrompt(promptOverride.text) : undefined;
       const followUpFiltering = candidate !== undefined && fitsCanonicalProviderPrompt(candidate, adapter.driverKind);

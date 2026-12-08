@@ -8,7 +8,8 @@ import {
 } from "@matrix-os/contracts/app-files";
 import { getMimeType } from "../file-utils.js";
 import { AppFileError } from "./errors.js";
-import { appFileHomeLocation, isListableChild, lstatOrNull, resolveExistingAppFilePath } from "./paths.js";
+import { fileIdentity } from "./home-entries.js";
+import { appFileHomeLocation, isListableChild, lstatOrNull, resolveExistingAppFilePath, unlistedIdentities } from "./paths.js";
 
 /** Directory entries examined per listing. Beyond this the listing is truncated. */
 export const APP_FILE_LIST_SCAN_LIMIT = 10_000;
@@ -44,13 +45,13 @@ async function scanDirectory(homePath: string, dirPath: string, dir: string): Pr
   return { candidates, truncated };
 }
 
-async function describeCandidate(dirPath: string, candidate: Candidate): Promise<AppFileEntry | null> {
+async function describeCandidate(dirPath: string, candidate: Candidate, unlisted: ReadonlyMap<string, string>): Promise<AppFileEntry | null> {
   // lstat never follows a link; an entry replaced by a link or removed since the scan is skipped.
-  const info = await lstatOrNull(join(dirPath, candidate.name));
-  if (!info) return null;
+  const info = await lstatOrNull(join(dirPath, candidate.name), true);
+  if (!info || unlisted.has(fileIdentity(info))) return null;
   const kind = info.isDirectory() ? "dir" : info.isFile() ? "file" : null;
   if (kind !== candidate.kind) return null;
-  return { name: candidate.name, path: candidate.path, kind, size: kind === "dir" ? 0 : info.size, modifiedAt: modifiedAtFromMs(info.mtimeMs) };
+  return { name: candidate.name, path: candidate.path, kind, size: kind === "dir" ? 0 : Number(info.size), modifiedAt: modifiedAtFromMs(info.mtimeMs) };
 }
 
 /** Bounded, symlink-free listing: directories first, then by name. */
@@ -60,6 +61,7 @@ export async function listAppFiles(configuredHome: string, dir: string, limit: n
   const info = await lstat(dirPath);
   if (!info.isDirectory()) throw new AppFileError("invalid_request", "not a directory");
   const scan = await scanDirectory(homePath, dirPath, dir);
+  const unlisted = await unlistedIdentities(homePath);
   scan.candidates.sort(compareCandidates);
   const entries: AppFileEntry[] = [];
   let bytes = LIST_REPLY_OVERHEAD_BYTES;
@@ -68,7 +70,7 @@ export async function listAppFiles(configuredHome: string, dir: string, limit: n
   outer: while (index < scan.candidates.length) {
     const batch = scan.candidates.slice(index, index + LIST_STAT_BATCH);
     index += batch.length;
-    const described = await Promise.all(batch.map((candidate) => describeCandidate(dirPath, candidate)));
+    const described = await Promise.all(batch.map((candidate) => describeCandidate(dirPath, candidate, unlisted)));
     for (let offset = 0; offset < described.length; offset++) {
       const entry = described[offset];
       if (!entry) continue;

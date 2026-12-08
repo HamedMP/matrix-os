@@ -1,0 +1,51 @@
+/**
+ * Web Desktop / Web Canvas Studio registration host (spec 2781 R12, program D12). Imported once from
+ * app/providers.tsx before the first render. Each workstream adds ONE import line below for its own
+ * registration module, which exports `register<Name>Studio(host: StudioHost)`, called below with the
+ * shared host (`host.openTab(ref)`, `host.openSettings(pageId)`; program D13).
+ */
+import { registerChatMemoryStudio } from "@/components/memory/register-chat-memory-studio";
+import { registerStudioCommand } from "@matrix-os/ui/studio";
+import { registerApiStudioCommands } from "@matrix-os/ui/studio-commands"; // WS-2 ⌘K commands
+import { createShellApiCommandHost } from "@/lib/api-command-host"; // WS-2
+import { registerDiscoveryVoiceSurface } from "@matrix-os/ui/discovery"; // WS-12 registry (D23)
+import { ShellDiscoveryVoiceSurface } from "@/components/voice/ShellDiscoveryVoiceSurface"; // WS-14
+import { registerSettingsPage } from "@matrix-os/ui/settings";
+import { shellVoiceSettingsPage } from "@/components/voice/voice-settings-page"; // WS-14 Settings · Voice (LC-11)
+import { registerTerminalSettings } from "@matrix-os/ui/terminal-appearance"; // WS-1 Settings → Terminal (request ws1-settings-terminal-page)
+import { getGatewayUrl } from "@/lib/gateway";
+import { registerAgentsStudio } from "@/components/agents/studio-registrations";
+import { registerRabbitsWebStudio } from "@/components/rabbits/rabbits-registrations"; // WS-6
+import { registerBrainStudio } from "@/components/brain/brain-registrations";
+import { registerStoreStudio } from "@/components/store/store-studio-registrations";
+import { registerTeamStudio } from "@/components/organization/team-studio"; // WS-11 Team
+import { registerDiscoveryWebStudio } from "@/components/discovery/discovery-studio";
+import { registerVoiceStudio } from "../matrix-agent/studio-registrations";
+import { Server } from "lucide-react";
+import { registerStudioBuiltins, registerTabSurface, studioHost, tabSurfaces } from "@matrix-os/ui/studio";
+import { WebComputersPage } from "./WebComputersPage";
+
+const host = studioHost.host;
+registerStudioBuiltins();
+if (!tabSurfaces.get("computers")) registerTabSurface({ id: "computers", kind: "builtin", path: "__computers__", title: "Computers", icon: Server, component: WebComputersPage });
+
+// ── Workstream registrations: add your import at the top and one call here, e.g. ──
+// registerBrainStudio(host);
+registerAgentsStudio(host);
+registerRabbitsWebStudio(host); // WS-6
+registerDiscoveryWebStudio(host);
+registerVoiceStudio(host);
+registerChatMemoryStudio(host);
+void host;
+registerBrainStudio(host);
+registerStoreStudio(host);
+registerTeamStudio(host); // WS-11 Team
+// ── Workstream registrations (one line each, alphabetical by workstream) ──
+import "@matrix-os/ui/growth/studio"; // ws16 growth
+registerTerminalSettings(registerSettingsPage, { // WS-1
+  request: (path, init) => fetch(getGatewayUrl() + path, { ...init, signal: init?.signal ?? AbortSignal.timeout(10_000) }),
+  mode: () => (typeof document !== "undefined" && document.documentElement.classList.contains("dark") ? "dark" : "light"),
+});
+registerDiscoveryVoiceSurface(ShellDiscoveryVoiceSurface); // D23: WS-14 voice surface into WS-12 Discover
+registerApiStudioCommands(registerStudioCommand, createShellApiCommandHost(studioHost.host)); // WS-2 ⌘K commands (94b4e79958)
+registerSettingsPage(shellVoiceSettingsPage); // WS-14 Settings · Voice via WS-15 registry

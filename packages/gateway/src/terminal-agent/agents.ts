@@ -66,6 +66,8 @@ export interface TerminalRunInput {
   labels?: Record<string, string>;
   /** Longest wait for the agent to be ready for its task (1 to 60 s; default 60 s). */
   readyTimeoutMs?: number;
+  /** Called once the tab exists and is registered, before its first message (spec 2782 SPN-1: spawn answers at once). */
+  onStarted?: (started: { ref: TerminalRef; tab: TerminalTab; parent?: TerminalRef }) => void;
 }
 
 export interface TerminalRunResult {
@@ -82,15 +84,22 @@ export type TerminalChildrenWaitResult =
   /** `cursor`: names the children as this wait started, to pass back on the next check-in. */
   | { reason: "timeout"; cursor?: string };
 
-function sanitizeTag(value: string): string {
-  return value.replace(/[^A-Za-z0-9 _.:-]/g, "").slice(0, 80);
+/** Refused by the wait graph: waiting here would close a cycle (spec 2782 LIV-4). */
+export class TerminalWaitCycleError extends Error {
+  constructor(readonly cycle: readonly string[]) {
+    super("wait_cycle");
+    this.name = "TerminalWaitCycleError";
+  }
 }
 
-/** Herdr's `<hc from="t7 review">…</hc>` envelope, in Matrix's own tag. */
-export function terminalAgentEnvelope(from: { tabId: string; name: string }, text: string, reach?: string): string {
-  const reachAttribute = reach ? ` reach="${sanitizeTag(reach)}"` : "";
-  return `<matrix from="${sanitizeTag(`${from.tabId} ${from.name}`)}"${reachAttribute}>${text}</matrix>`;
-}
+/**
+ * Sees every child wait (spec 2782 LIV-3): registers the parent→child edges before the
+ * wait and returns their release. Throwing TerminalWaitCycleError refuses the wait.
+ */
+export type TerminalWaitObserver = (parent: TerminalRef, children: readonly TerminalRef[]) => Promise<() => Promise<void>>;
+
+export { terminalAgentEnvelope } from "./envelope.js";
+import { terminalAgentEnvelope } from "./envelope.js";
 
 /**
  * Agents in terminals, Herdr style: start one from a command or template with a
@@ -111,6 +120,7 @@ export function createTerminalAgents(options: {
   const now = options.now ?? Date.now;
   const admitWorkspace = options.admitWorkspace ?? (<T>(_workspaceId: string, operation: () => Promise<T>) => operation());
   const sleep = options.sleep ?? ((ms: number) => delay(ms).then(() => undefined));
+  let waitObserver: TerminalWaitObserver | null = null;
 
   async function findTab(ref: TerminalRef): Promise<TerminalTab | undefined> {
     const workspace = (await options.runtime.listWorkspaces()).find((candidate) => candidate.id === ref.workspaceId);
@@ -333,6 +343,11 @@ export function createTerminalAgents(options: {
         });
         throw error;
       }
+      try {
+        input.onStarted?.({ ref, tab, ...(parent ? { parent } : {}) });
+      } catch (error: unknown) {
+        console.warn("[gateway] terminal run start listener failed", error instanceof Error ? error.name : "unknown_error");
+      }
       if (!wrapped) return { ref, tab, ...(parent ? { parent } : {}) };
       // A caller with its own request deadline (hosted MCP) shortens the readiness wait.
       const readyTimeoutMs = Math.min(READY_TIMEOUT_MS, Math.max(1_000, input.readyTimeoutMs ?? READY_TIMEOUT_MS));
@@ -349,7 +364,14 @@ export function createTerminalAgents(options: {
       return { ref, tab, ...(parent ? { parent } : {}), firstMessage };
     },
 
-    async describe(ref: TerminalRef): Promise<TerminalAgentRecord | undefined> {
+    /** Ends this tab (spec 2782 SES-1 "Stop agent"); a tab that is already gone is a no-op. */
+    async stop(ref: TerminalRef): Promise<void> {
+      const tab = await findTab(ref);
+      if (!tab) return;
+      await admitWorkspace(ref.workspaceId, () => options.runtime.terminateTab(ref, tab.incarnation));
+    },
+
+        async describe(ref: TerminalRef): Promise<TerminalAgentRecord | undefined> {
       return options.registry.get(ref);
     },
 
@@ -384,6 +406,13 @@ export function createTerminalAgents(options: {
       return resolveCaller(caller);
     },
 
+    /** `resolveCaller` with the runtime's incarnation of that tab, so a reused tab id is not mistaken for the tab before it. */
+    async resolveCallerTab(caller: TerminalCaller): Promise<(TerminalRef & { incarnation?: string }) | undefined> {
+      const ref = await resolveCaller(caller);
+      const tab = ref ? await findTab(ref) : undefined;
+      return ref && tab ? { ...ref, ...(tab.incarnation ? { incarnation: tab.incarnation } : {}) } : undefined;
+    },
+
     /** Herdr's `wait --children any|all` for one parent. */
     waitChildren(parent: TerminalRef, input: {
       mode: "any" | "all"; timeoutMs: number; signal?: AbortSignal; cursor?: string;
@@ -395,7 +424,18 @@ export function createTerminalAgents(options: {
       }
       childWaitTotal += 1;
       childWaits.set(key, forParent + 1);
-      const wait = waitForChildren(parent, input).finally(() => {
+      const observer = waitObserver;
+      const wait = (async () => {
+        // The wait graph sees the edges for exactly as long as the wait runs.
+        const release = observer ? await observer(parent, (await options.registry.children(parent)).map((child) => child.ref)) : null;
+        try {
+          return await waitForChildren(parent, input);
+        } finally {
+          await release?.().catch((error: unknown) => {
+            console.warn("[gateway] wait edge release failed", error instanceof Error ? error.name : "unknown_error");
+          });
+        }
+      })().finally(() => {
         childWaitTotal -= 1;
         activeChildWaits.delete(wait);
         const left = (childWaits.get(key) ?? 1) - 1;
@@ -404,6 +444,12 @@ export function createTerminalAgents(options: {
       });
       activeChildWaits.add(wait);
       return wait;
+    },
+
+    /** Spec 2782 LIV-3: one observer (the agents wait graph); returns its removal. */
+    observeWaits(observer: TerminalWaitObserver): () => void {
+      waitObserver = observer;
+      return () => { if (waitObserver === observer) waitObserver = null; };
     },
 
     /** Ends child waits (as timeouts) and pending parent notes; resolves once the waits returned. */

@@ -1,0 +1,252 @@
+// @vitest-environment jsdom
+import React from "react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { RabbitProfileSchema, type RabbitPatchRequest, type RabbitProfile } from "../../../packages/contracts/src/rabbits/index.js";
+import { RabbitProfileView } from "../../../packages/ui/src/rabbits/RabbitProfileView.js";
+import type { RabbitMutation, RabbitsClient } from "../../../packages/ui/src/rabbits/rabbits-client.js";
+import { PROFILE_SAVE_DEBOUNCE_MS } from "../../../packages/ui/src/rabbits/use-rabbit-profile.js";
+import { chooseOption } from "./select-support.js";
+
+const at = new Date().toISOString();
+const profile = (revision: number, overrides: Partial<RabbitProfile> = {}) => RabbitProfileSchema.parse({
+  rabbitId: "bot_0123456789abcdef", handle: "pixel", name: "Pixel", career: "Frontend engineer", isMatrixRabbit: false, scope: "personal",
+  look: { colour: "sky", ears: "up", eyes: "pill", accessory: "headphones" }, status: { state: "working", asOf: at },
+  home: { computerId: null, label: "This Mac", kind: "matrix" }, today: { kind: "unknown" }, revision, createdAt: at, updatedAt: at,
+  pronouns: "they/them", purpose: null, aspirations: ["Ship the landing page"], traitChips: ["Tidy"], autonomy: "act_report", actionOverrides: {}, pausedUntil: null,
+  sliders: { careful_bold: 30, concise_thorough: 70, asks_does: 60, formal_casual: 80 }, ...overrides,
+});
+
+function client(update: (patch: RabbitPatchRequest) => Promise<RabbitMutation>) {
+  const call = (_rabbitId: string, patch: RabbitPatchRequest) => update(patch);
+  return {
+    profile: vi.fn(async () => profile(3)),
+    lifeEvents: vi.fn(async () => [{ kind: "hatched" as const, at, label: "Hatched" }]),
+    skills: vi.fn(async () => [{ area: "Frontend", level: 1, progress: 0, points: 0, caption: null }]),
+    needsYou: vi.fn(async () => []),
+    activity: vi.fn(async () => ({ runs: [{ taskId: "task_run000001", startedAt: at, tookMs: 65_000, trigger: "schedule" as const, status: "completed" as const, pendingApproval: false }], nextCursor: null })),
+    update: vi.fn(call),
+    memory: { list: vi.fn(async () => []) },
+  } as unknown as RabbitsClient & { update: ReturnType<typeof vi.fn> };
+}
+
+beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); });
+afterEach(() => { cleanup(); vi.useRealTimers(); });
+
+describe("RabbitProfileView (R.2)", () => {
+  it("renders identity, traits, honest empty needs and skills, and life events", async () => {
+    render(<RabbitProfileView client={client(async () => ({ ok: true, profile: profile(4) }))} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    expect(await screen.findByRole("heading", { name: /Pixel/ })).toBeTruthy();
+    expect(screen.getByText("Career · Frontend engineer")).toBeTruthy();
+    expect(screen.getByText("Autonomy · Act and report")).toBeTruthy();
+    expect(await screen.findByText("Level 1 · No measured results yet")).toBeTruthy();
+    expect(screen.getByText("Not measured yet.")).toBeTruthy();
+    expect(screen.getByRole("slider", { name: "Careful to Bold" }).getAttribute("aria-valuetext")).toBe("Mostly careful");
+    expect(await screen.findByText(/^Hatched ·/)).toBeTruthy();
+  });
+
+  it("applies a slider edit at once and saves it once after the debounce", async () => {
+    const view = client(async (patch) => ({ ok: true, profile: profile(4, { sliders: patch.sliders! }) }));
+    render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    const slider = await screen.findByRole("slider", { name: "Careful to Bold" });
+    fireEvent.change(slider, { target: { value: "90" } });
+    expect(slider.getAttribute("aria-valuetext")).toBe("Very bold");
+    expect(view.update).not.toHaveBeenCalled();
+    await act(async () => { vi.advanceTimersByTime(PROFILE_SAVE_DEBOUNCE_MS + 10); });
+    expect(view.update).toHaveBeenCalledTimes(1);
+    expect(view.update.mock.calls[0]![1]).toMatchObject({ baseRevision: 3, sliders: { careful_bold: 90 } });
+  });
+
+  it("still saves an edit when the view closes inside the debounce", async () => {
+    const view = client(async (patch) => ({ ok: true, profile: profile(4, { sliders: patch.sliders! }) }));
+    const { unmount } = render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    fireEvent.change(await screen.findByRole("slider", { name: "Careful to Bold" }), { target: { value: "90" } });
+    unmount();
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(view.update).toHaveBeenCalledTimes(1);
+    expect(view.update.mock.calls[0]![1]).toMatchObject({ baseRevision: 3, sliders: { careful_bold: 90 } });
+  });
+
+  it("does not save on leave while a conflict is unresolved", async () => {
+    const view = client(async () => ({ ok: false, conflict: profile(9) }));
+    const { unmount } = render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    fireEvent.change(await screen.findByRole("slider", { name: "Careful to Bold" }), { target: { value: "90" } });
+    await act(async () => { vi.advanceTimersByTime(PROFILE_SAVE_DEBOUNCE_MS + 10); await Promise.resolve(); });
+    expect(await screen.findByText(/changed somewhere else/)).toBeTruthy();
+    unmount();
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(view.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("brings unsaved edits back as a conflict when the profile is opened again (Codex P1)", async () => {
+    const view = client(async () => ({ ok: false, conflict: profile(9) }));
+    const first = render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    fireEvent.change(await screen.findByRole("slider", { name: "Careful to Bold" }), { target: { value: "90" } });
+    await act(async () => { vi.advanceTimersByTime(PROFILE_SAVE_DEBOUNCE_MS + 10); await Promise.resolve(); });
+    await screen.findByText(/changed somewhere else/);
+    first.unmount();
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    expect(await screen.findByText(/changed somewhere else/)).toBeTruthy();
+    expect(screen.getByRole("slider", { name: "Careful to Bold" }).getAttribute("value")).toBe("90");
+    expect(view.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("still saves an edit made while a save was running, after that save returns", async () => {
+    let finish: () => void = () => undefined;
+    const view = client((patch) => new Promise((resolve) => {
+      finish = () => resolve({ ok: true, profile: profile(4, { sliders: patch.sliders! }) });
+    }));
+    const { unmount } = render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    const slider = await screen.findByRole("slider", { name: "Careful to Bold" });
+    fireEvent.change(slider, { target: { value: "90" } });
+    await act(async () => { vi.advanceTimersByTime(PROFILE_SAVE_DEBOUNCE_MS + 10); });
+    fireEvent.change(screen.getByRole("slider", { name: "Careful to Bold" }), { target: { value: "10" } });
+    unmount();
+    await act(async () => { finish(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
+    expect(view.update).toHaveBeenCalledTimes(2);
+    expect(view.update.mock.calls[1]![1]).toMatchObject({ baseRevision: 4, sliders: { careful_bold: 10 } });
+  });
+
+  it("queues Pause behind a save and retries it on the fresher revision", async () => {
+    const view = client(async (patch) => ({ ok: true, profile: profile(4, { sliders: patch.sliders! }) }));
+    const pause = vi.fn(async (_id: string, revision: number) => revision === 4
+      ? { ok: true as const, profile: profile(5, { status: { state: "paused", asOf: at }, pausedUntil: "9999-12-31T00:00:00.000Z" }) }
+      : { ok: false as const, conflict: profile(4) });
+    Object.assign(view, { pause });
+    render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    fireEvent.change(await screen.findByRole("slider", { name: "Careful to Bold" }), { target: { value: "90" } });
+    await act(async () => { vi.advanceTimersByTime(PROFILE_SAVE_DEBOUNCE_MS + 10); });
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    await act(async () => { await vi.runAllTimersAsync(); });
+    expect(pause).toHaveBeenCalledWith("bot_0123456789abcdef", 4);
+    expect(pause.mock.calls.every(([, revision]) => revision === 4)).toBe(true);
+  });
+
+  it("keeps the user's value on conflict and resubmits with Use mine", async () => {
+    const view = client(async (patch) => patch.baseRevision === 3
+      ? { ok: false, conflict: profile(5, { sliders: { careful_bold: 10, concise_thorough: 70, asks_does: 60, formal_casual: 80 } }) }
+      : { ok: true, profile: profile(6, { sliders: patch.sliders! }) });
+    render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    const slider = await screen.findByRole("slider", { name: "Careful to Bold" });
+    fireEvent.change(slider, { target: { value: "90" } });
+    await act(async () => { vi.advanceTimersByTime(PROFILE_SAVE_DEBOUNCE_MS + 10); });
+    expect(await screen.findByText(/changed somewhere else/)).toBeTruthy();
+    expect((slider as HTMLInputElement).value).toBe("90");
+    fireEvent.click(screen.getByRole("button", { name: "Use mine" }));
+    await act(async () => { vi.advanceTimersByTime(PROFILE_SAVE_DEBOUNCE_MS + 10); });
+    expect(view.update).toHaveBeenCalledTimes(2);
+    expect(view.update.mock.calls[1]![1]).toMatchObject({ baseRevision: 5, sliders: { careful_bold: 90 } });
+  });
+});
+
+describe("AutonomyControl (R.11)", () => {
+  it("sets the level and a merge override through the human-only route", async () => {
+    const view = client(async () => ({ ok: true, profile: profile(4) }));
+    const setAutonomy = vi.fn(async () => ({ ok: true as const, profile: profile(4, { autonomy: "act_report", actionOverrides: { merge_pr: { rule: "ask" } } }) }));
+    (view as unknown as { setAutonomy: typeof setAutonomy }).setAutonomy = setAutonomy;
+    render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    await screen.findByRole("combobox", { name: "Merge a pull request" });
+    await chooseOption("Merge a pull request", "Ask");
+    await act(async () => { await Promise.resolve(); });
+    expect(setAutonomy).toHaveBeenCalledWith("bot_0123456789abcdef", { baseRevision: 3, autonomy: "act_report", overrides: { merge_pr: { rule: "ask" } } });
+    expect(await screen.findByText(/Act and report/, { selector: "[role=radio][aria-checked=true]" })).toBeTruthy();
+  });
+});
+
+describe("quick changes and failed saves (round 2)", () => {
+  it("keeps both of two quick override changes", async () => {
+    const view = client(async () => ({ ok: true, profile: profile(4) }));
+    let current = profile(3);
+    const setAutonomy = vi.fn(async (_id: string, input: { baseRevision: number; overrides: RabbitProfile["actionOverrides"]; autonomy: RabbitProfile["autonomy"] }) => {
+      current = profile(current.revision + 1, { autonomy: input.autonomy, actionOverrides: input.overrides });
+      return { ok: true as const, profile: current };
+    });
+    (view as unknown as { setAutonomy: typeof setAutonomy }).setAutonomy = setAutonomy;
+    render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    await screen.findByRole("combobox", { name: "Merge a pull request" });
+    await chooseOption("Merge a pull request", "Ask");
+    await chooseOption("Push to main", "Ask");
+    await act(async () => { await vi.runAllTimersAsync(); });
+    expect(setAutonomy.mock.calls.at(-1)![1].overrides).toEqual({ merge_pr: { rule: "ask" }, push_main: { rule: "ask" } });
+  });
+
+  it("does not retry a failed save on its own, and Retry sends it again", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const view = client(async () => { throw new Error("offline"); });
+    render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    fireEvent.change(await screen.findByRole("slider", { name: "Careful to Bold" }), { target: { value: "90" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(PROFILE_SAVE_DEBOUNCE_MS * 6); });
+    expect(view.update).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(PROFILE_SAVE_DEBOUNCE_MS + 10); });
+    expect(view.update).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("memory edits (round 4)", () => {
+  it("keeps the typed memory and says why when the save fails", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const view = client(async () => ({ ok: true, profile: profile(4) }));
+    const item = { itemId: "mem_0123456789abcdef", kind: "fact", content: "Prefers Tuesday releases", source: "chat", confirmed: true, pinned: false, revision: 1, updatedAt: at };
+    Object.assign(view, { memory: { list: vi.fn(async () => [item]), edit: vi.fn(async () => { throw new Error("offline"); }), pin: vi.fn() } });
+    render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Edit memory" }), { target: { value: "Prefers Wednesday releases" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save" })); });
+    expect((screen.getByRole("textbox", { name: "Edit memory" }) as HTMLInputElement).value).toBe("Prefers Wednesday releases");
+    expect(screen.getByText("That didn't save. Your text is still here.")).toBeTruthy();
+  });
+});
+
+describe("Simple mode and Activity (R.12, 3d.3)", () => {
+  it("shows two behaviour sliders, the needs and, behind Advanced, the compiled instructions", async () => {
+    render(<RabbitProfileView client={client(async () => ({ ok: true, profile: profile(4) }))} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    fireEvent.click(await screen.findByRole("tab", { name: "Simple" }));
+    expect(screen.getAllByRole("slider").map((slider) => slider.getAttribute("aria-label"))).toEqual(["Careful to Bold", "Asks first to Just does it"]);
+    expect(screen.queryByLabelText("Compiled instructions")).toBeNull();
+    const details = screen.getByText("Advanced").closest("details")!;
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+    expect((await screen.findByLabelText("Compiled instructions")).textContent).toContain("You are Pixel");
+  });
+
+  it("lists runs with how long they took and their trigger", async () => {
+    render(<RabbitProfileView client={client(async () => ({ ok: true, profile: profile(4) }))} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    fireEvent.click(await screen.findByRole("tab", { name: "Activity" }));
+    const row = await screen.findByRole("row", { name: /Schedule/ });
+    expect(row.textContent).toContain("1 min");
+    expect(row.textContent).toContain("Done");
+  });
+});
+
+describe("Needs you (R.10)", () => {
+  it("approves in one click and reloads the meters only after the server confirms", async () => {
+    const view = client(async () => ({ ok: true, profile: profile(4) }));
+    const item = { itemId: "in_needsyou001", need: "permissions" as const, title: "Approve before it continues", cause: "Merge PR #42 into main",
+      fix: { kind: "approve" as const, chatId: "chat_needsyou01", interactionId: "in_needsyou001", baseRevision: 1 }, since: at };
+    let pending = [item];
+    let release!: () => void;
+    const approve = vi.fn(() => new Promise<void>((resolve) => { release = () => { pending = []; resolve(); }; }));
+    Object.assign(view, { needsYou: vi.fn(async () => pending), approve });
+    render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    expect(approve).toHaveBeenCalledWith({ chatId: "chat_needsyou01", interactionId: "in_needsyou001", baseRevision: 1 });
+    const loadsBefore = (view.profile as ReturnType<typeof vi.fn>).mock.calls.length;
+    expect(screen.getByRole("button", { name: "Approving…" })).toBeTruthy();
+    await act(async () => { release(); });
+    expect((view.profile as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(loadsBefore);
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.queryByRole("heading", { name: "Needs you" })).toBeNull();
+  });
+
+  it("offers the item's one fix in its chat for anything that needs a conversation", async () => {
+    const view = client(async () => ({ ok: true, profile: profile(4) }));
+    Object.assign(view, { needsYou: vi.fn(async () => [{ itemId: "task_ny000002", need: "budget" as const, title: "Out of budget for today", cause: "It reached its daily budget.",
+      fix: { kind: "raise_budget" as const, chatId: "chat_needsyou01" }, since: at }]) });
+    const onOpenChat = vi.fn();
+    render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} onOpenChat={onOpenChat} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Raise budget" }));
+    expect(onOpenChat).toHaveBeenCalledWith("chat_needsyou01");
+  });
+});

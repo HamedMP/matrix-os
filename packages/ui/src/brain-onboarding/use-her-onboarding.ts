@@ -1,0 +1,86 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { BrainOnboardingStateSchema, brainErrorCopy, type BrainNotedChip, type BrainOnboardingState, type BrainOnboardingSummary } from "@matrix-os/contracts/brain";
+import { OnboardingRequestError, type OnboardingClient } from "./onboarding-client.js";
+
+export type HerPhase =
+  | { kind: "loading" }
+  | { kind: "error"; message: string }
+  | { kind: "session"; session: BrainOnboardingState }
+  | { kind: "done"; summary: BrainOnboardingSummary };
+
+/**
+ * Her onboarding state: resumes the active session at its stage (O-8), applies every write with the
+ * revision it was based on, and on a 409 adopts the server's current session instead of dropping it.
+ */
+export function useHerOnboarding(client: OnboardingClient) {
+  const [phase, setPhase] = useState<HerPhase>({ kind: "loading" });
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const sessionRef = useRef<BrainOnboardingState | null>(null);
+
+  const adopt = useCallback((session: BrainOnboardingState) => {
+    sessionRef.current = session;
+    setPhase({ kind: "session", session });
+  }, []);
+
+  const fail = useCallback((error: unknown) => {
+    if (error instanceof OnboardingRequestError && error.status === 409) {
+      const current = BrainOnboardingStateSchema.safeParse(error.current);
+      if (current.success) {
+        adopt(current.data);
+        setNotice("This changed in another window. You're seeing the latest.");
+        return;
+      }
+    }
+    setNotice(brainErrorCopy(error instanceof OnboardingRequestError ? error.code : undefined));
+  }, [adopt]);
+
+  useEffect(() => {
+    let cancelled = false;
+    client.start().then((session) => { if (!cancelled) adopt(session); }).catch((error: unknown) => {
+      if (!cancelled) setPhase({ kind: "error", message: brainErrorCopy(error instanceof OnboardingRequestError ? error.code : undefined) });
+    });
+    return () => { cancelled = true; };
+  }, [client, adopt]);
+
+  const run = useCallback(async (action: (session: BrainOnboardingState) => Promise<BrainOnboardingState | void>) => {
+    const session = sessionRef.current;
+    if (!session || busy) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const next = await action(session);
+      if (next) adopt(next);
+    } catch (error: unknown) {
+      fail(error);
+    } finally {
+      setBusy(false);
+    }
+  }, [adopt, busy, fail]);
+
+  return {
+    phase, busy, notice,
+    begin: () => run((s) => client.advance(s.id, s.revision, "life")),
+    answer: (text: string) => run((s) => client.answer(s.id, s.revision, text)),
+    updateNoted: (noted: BrainNotedChip[]) => run((s) => client.updateNoted(s.id, s.revision, noted)),
+    toLearned: () => run((s) => client.advance(s.id, s.revision, "learned")),
+    confirmLearned: () => run((s) => client.confirmLearned(s.id, s.revision)),
+    backToLife: () => run((s) => client.advance(s.id, s.revision, "life")),
+    /** Picks up turns made by voice on the gateway; adopts only a newer revision. */
+    refresh: async () => {
+      const current = sessionRef.current;
+      if (!current) return;
+      try {
+        const latest = await client.get();
+        if (latest && latest.revision > current.revision) adopt(latest);
+      } catch (error: unknown) {
+        console.debug("[brain] onboarding refresh failed:", error instanceof Error ? error.name : typeof error);
+      }
+    },
+    finish: () => run(async (s) => {
+      await client.complete(s.id, s.revision);
+      sessionRef.current = null;
+      setPhase({ kind: "done", summary: await client.summary() });
+    }),
+  };
+}

@@ -142,6 +142,17 @@ describe("durable private Slack personal transport",()=>{
    const row=await service.receive(next);await service.drain();expect(await db.selectFrom("slack_personal_inbox").select("state").where("id","=",row.eventId).executeTakeFirstOrThrow()).toEqual({state:"failed"});
   }
  });
+ it("asks the requester to approve in the DM while the run waits, and keeps waiting for the answer",async()=>{
+  const prompt=vi.fn(async()=>undefined);
+  const readResult=vi.fn(async()=>({status:"pending" as const,requestingActorId:envelope.ownerId,runId:"run_private",approval:{approvalId:"approval_1",summary:"Book a table"}}));
+  service=new SlackPersonalService({db,ownerId:envelope.ownerId,now:()=>now,resolvePersonalChat,submitPersonal,readResult,sendReply,prompt});
+  await service.receive(envelope);await service.drain();await service.drain();
+  expect(prompt).toHaveBeenCalledWith(expect.objectContaining({chatId:"chat_private"}),{chatId:"chat_private",runId:"run_private",approvalId:"approval_1",summary:"Book a table"});
+  // The platform contract accepts exactly this prompt shape.
+  const { SlackPromptRequestSchema } = await import("@matrix-os/contracts");
+  expect(SlackPromptRequestSchema.safeParse({kind:"approval",...(prompt.mock.calls[0] as unknown as [unknown,object])[1]}).success).toBe(true);
+  expect(sendReply).not.toHaveBeenCalled();
+ });
  it("retries unavailable admission but fails revoked admission without reacting",async()=>{
   const onAdmitted=vi.fn(),readResult=vi.fn(async()=>({status:"pending" as const,requestingActorId:envelope.ownerId}));
   service=new SlackPersonalService({db,ownerId:envelope.ownerId,now:()=>now,resolvePersonalChat,submitPersonal,readResult,sendReply,onAdmitted});

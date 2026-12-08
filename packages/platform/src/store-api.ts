@@ -1,22 +1,12 @@
 import { Hono } from 'hono';
-import { bodyLimit } from 'hono/body-limit';
-import { randomUUID } from 'node:crypto';
 import type { PlatformDB } from './db.js';
 import {
-  insertApp,
-  getApp,
   getAppBySlug,
   listApps,
   searchApps,
-  updateApp,
-  deleteApp,
-  incrementInstalls,
-  submitRating,
-  recordInstall,
   listCategories,
 } from './app-registry.js';
 
-const STORE_BODY_LIMIT = 8192;
 const MAX_STORE_LIMIT = 100;
 
 export function createStoreApi(db: PlatformDB): Hono {
@@ -63,85 +53,8 @@ export function createStoreApi(db: PlatformDB): Hono {
     return c.json(app);
   });
 
-  api.post('/apps', bodyLimit({ maxSize: STORE_BODY_LIMIT }), async (c) => {
-    const body = await c.req.json<{
-      name?: string;
-      slug?: string;
-      authorId?: string;
-      description?: string;
-      category?: string;
-      tags?: string[];
-      version?: string;
-      manifest?: unknown;
-      isPublic?: boolean;
-    }>();
-
-    if (!body.name || !body.authorId) {
-      return c.json({ error: 'name and authorId are required' }, 400);
-    }
-
-    const slug = body.slug ?? body.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-    const id = `app_${randomUUID().slice(0, 12)}`;
-
-    await insertApp(db, {
-      id,
-      name: body.name,
-      slug,
-      authorId: body.authorId,
-      description: body.description,
-      category: body.category ?? 'utility',
-      tags: body.tags ? JSON.stringify(body.tags) : undefined,
-      version: body.version ?? '1.0.0',
-      manifest: body.manifest ? JSON.stringify(body.manifest) : undefined,
-      isPublic: body.isPublic ?? false,
-    });
-
-    return c.json({ id, slug }, 201);
-  });
-
-  api.post('/apps/:id/rate', bodyLimit({ maxSize: STORE_BODY_LIMIT }), async (c) => {
-    const appId = c.req.param('id');
-    const body = await c.req.json<{ userId: string; rating: number; review?: string }>();
-
-    if (!body.userId || typeof body.rating !== 'number') {
-      return c.json({ error: 'userId and rating are required' }, 400);
-    }
-
-    if (body.rating < 1 || body.rating > 5) {
-      return c.json({ error: 'Rating must be between 1 and 5' }, 400);
-    }
-
-    await submitRating(db, {
-      appId,
-      userId: body.userId,
-      rating: body.rating,
-      review: body.review,
-    });
-
-    const app = await getApp(db, appId);
-    return c.json({ rating: app?.rating ?? 0, ratingsCount: app?.ratingsCount ?? 0 });
-  });
-
-  api.post('/apps/:id/install', bodyLimit({ maxSize: STORE_BODY_LIMIT }), async (c) => {
-    const appId = c.req.param('id');
-    let body: { userId?: string } = {};
-    try {
-      body = await c.req.json<{ userId?: string }>();
-    } catch (err: unknown) {
-      if (!(err instanceof SyntaxError)) {
-        console.warn('[platform/store] Failed to parse install body:', err);
-      }
-    }
-
-    if (body.userId) {
-      await recordInstall(db, appId, body.userId);
-    } else {
-      await incrementInstalls(db, appId);
-    }
-
-    const app = await getApp(db, appId);
-    return c.json({ installs: app?.installs ?? 0 });
-  });
+  // Spec 2786 S-A1: the unauthenticated POST /apps, /apps/:id/rate and /apps/:id/install
+  // handlers took author and user ids from the body. They are gone; the Store lives at /api/store/v2.
 
   api.get('/categories', async (c) => {
     const categories = await listCategories(db);

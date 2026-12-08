@@ -1,0 +1,157 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { insertUserMachine, type PlatformDB } from '../../../packages/platform/src/db.js';
+import { listOwnerMilestones, recordMilestone } from '../../../packages/platform/src/growth/milestone-repository.js';
+import { createMilestoneRuntimeRoutes } from '../../../packages/platform/src/growth/milestone-runtime-routes.js';
+import { buildPlatformRuntimeVerificationToken } from '../../../packages/platform/src/platform-token.js';
+import { createTestPlatformDb, destroyTestPlatformDb } from '../platform-db-test-helper.js';
+import { createScopedPlatformDbs, freeTierPostgresUrl, type ScopedPlatformDbs } from '../free-tier-postgres-helper.js';
+
+/**
+ * Owner milestones (spec 2793 R-ACT-3, §8). Faults detected: two reports both
+ * seeing `firstTime`, activation recorded twice or before a completed task, a
+ * report accepted without the runtime bearer or for another machine's handle,
+ * and prompt or file content reaching PostHog.
+ */
+const T0 = new Date('2026-12-08T09:00:00.000Z');
+const SECRET = 'p'.repeat(40);
+const OWNER = 'user_ava';
+
+describe('milestone repository', () => {
+  let db: PlatformDB;
+  beforeEach(async () => { ({ db } = await createTestPlatformDb()); });
+  afterEach(async () => { await destroyTestPlatformDb(db); });
+
+  it('sees firstTime exactly once under 50 concurrent reports, and activates once', async () => {
+    const results = await Promise.all(Array.from({ length: 50 }, (_, index) =>
+      recordMilestone(db, { clerkUserId: OWNER, milestone: 'agent_task_completed', at: new Date(T0.getTime() + index), harness: 'opencode' })));
+    expect(results.filter((result) => result.firstTime)).toHaveLength(1);
+    expect(results.filter((result) => result.activated)).toHaveLength(1);
+    const rows = await listOwnerMilestones(db, OWNER);
+    expect(rows.find((row) => row.milestone === 'agent_task_completed')).toMatchObject({ count: 50, firstAt: T0.toISOString() });
+    expect(rows.find((row) => row.milestone === 'activated')).toMatchObject({ count: 1, harness: 'opencode' });
+  });
+
+  it('never activates on agent_started alone', async () => {
+    expect(await recordMilestone(db, { clerkUserId: OWNER, milestone: 'agent_started', at: T0 })).toEqual({ firstTime: true, activated: false, count: 1 });
+    expect((await listOwnerMilestones(db, OWNER)).map((row) => row.milestone)).toEqual(['agent_started']);
+  });
+});
+
+describe('milestone runtime route', () => {
+  let db: PlatformDB;
+  const capture = vi.fn();
+  beforeEach(async () => {
+    ({ db } = await createTestPlatformDb());
+    capture.mockClear();
+    for (const [machineId, owner, handle] of [['m-ava', OWNER, 'ava'], ['m-bob', 'user_bob', 'bob']] as const) {
+      await insertUserMachine(db, { machineId, clerkUserId: owner, handle, status: 'running', imageVersion: 'b1',
+        provisionedAt: T0.toISOString(), activationState: 'authorized' });
+    }
+  });
+  afterEach(async () => { await destroyTestPlatformDb(db); });
+
+  const token = (handle: string, machineId: string) =>
+    buildPlatformRuntimeVerificationToken({ handle, machineId, runtimeSlot: 'primary' }, SECRET, 1);
+  const app = (enabled = true) => createMilestoneRuntimeRoutes({
+    db, platformSecret: SECRET, gates: { umbrellaOn: true, enabled: async () => enabled }, capture, now: () => T0,
+  });
+  const report = { milestone: 'agent_task_completed', runRef: 'tab_1-turn_2', harness: 'opencode', occurredAt: T0.toISOString(), durationSeconds: 42 };
+  const post = (handle: string, bearer: string | undefined, body: unknown = report, a = app()) =>
+    a.request(`/internal/growth/runtimes/${handle}/milestones`, {
+      method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body),
+      headers: { 'content-type': 'application/json', ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) },
+    });
+
+  it('records with the runtime bearer and reports activation once', async () => {
+    const first = await post('ava', token('ava', 'm-ava'));
+    expect(await first.json()).toEqual({ milestone: 'agent_task_completed', firstTime: true, activated: true, count: 1 });
+    const second = await post('ava', token('ava', 'm-ava'), { ...report, runRef: 'tab_1-turn_3' });
+    expect(await second.json()).toMatchObject({ firstTime: false, activated: false, count: 2 });
+    expect(capture).toHaveBeenCalledWith('matrix_activated', OWNER, expect.objectContaining({ harness: 'opencode', duration_seconds: 42 }));
+    expect(capture.mock.calls.filter(([event]) => event === 'matrix_activated')).toHaveLength(1);
+    expect(JSON.stringify(capture.mock.calls)).not.toMatch(/tab_1|turn/);
+  });
+
+  it('answers a retried report (lost response) with the first result and does not count it again', async () => {
+    const first = await (await post('ava', token('ava', 'm-ava'))).json();
+    const retry = await (await post('ava', token('ava', 'm-ava'))).json();
+    expect(first).toEqual({ milestone: 'agent_task_completed', firstTime: true, activated: true, count: 1 });
+    expect(retry).toEqual(first);
+    // The replay is not counted again in analytics either.
+    expect(capture.mock.calls.filter(([event]) => event === 'matrix_activated')).toHaveLength(1);
+    expect((await listOwnerMilestones(db, OWNER)).find((row) => row.milestone === 'agent_task_completed')?.count).toBe(1);
+  });
+
+  it('records week2_return once, only for an active day on days 8 to 14 after sign-up', async () => {
+    const { ensurePlatformUser } = await import('../../../packages/platform/src/db.js');
+    await ensurePlatformUser(db, { clerkId: OWNER, handle: 'ava', displayName: 'Ava Lee', email: 'ava@example.com', containerId: 'clerk:ava' });
+    await db.executor.updateTable('users').set({ created_at: new Date(T0.getTime() - 3 * 86_400_000).toISOString() as never }).where('clerk_id', '=', OWNER).execute();
+    await post('ava', token('ava', 'm-ava'), { milestone: 'active_day', runRef: 'day-2026-12-08', occurredAt: T0.toISOString() });
+    expect((await listOwnerMilestones(db, OWNER)).map((row) => row.milestone)).toEqual(['active_day']);
+    await db.executor.updateTable('users').set({ created_at: new Date(T0.getTime() - 9 * 86_400_000).toISOString() as never }).where('clerk_id', '=', OWNER).execute();
+    await post('ava', token('ava', 'm-ava'), { milestone: 'active_day', runRef: 'day-2026-12-09', occurredAt: T0.toISOString() });
+    await post('ava', token('ava', 'm-ava'), { milestone: 'active_day', runRef: 'day-2026-12-10', occurredAt: T0.toISOString() });
+    expect((await listOwnerMilestones(db, OWNER)).find((row) => row.milestone === 'week2_return')).toMatchObject({ count: 1 });
+    expect(capture.mock.calls.filter(([event]) => event === 'matrix_week2_return')).toEqual([['matrix_week2_return', OWNER, { days_after_signup: 9 }]]);
+  });
+
+  it('checks a second runtime slot against its own machine when the gateway names the slot', async () => {
+    await insertUserMachine(db, { machineId: 'm-ava-2', clerkUserId: OWNER, handle: 'ava', status: 'running', imageVersion: 'b1',
+      runtimeSlot: 'second', provisionedAt: T0.toISOString(), activationState: 'authorized' });
+    const secondToken = buildPlatformRuntimeVerificationToken({ handle: 'ava', machineId: 'm-ava-2', runtimeSlot: 'second' }, SECRET, 1);
+    const send = (query: string, bearer: string) => app().request(`/internal/growth/runtimes/ava/milestones${query}`, {
+      method: 'POST', body: JSON.stringify(report), headers: { 'content-type': 'application/json', authorization: `Bearer ${bearer}` },
+    });
+    expect((await send('?runtimeSlot=second', secondToken)).status).toBe(200);
+    // Without the slot the primary runtime is meant, so the second runtime's token does not match.
+    expect((await send('', secondToken)).status).toBe(401);
+    expect((await send('?runtimeSlot=Bad_Slot', secondToken)).status).toBe(401);
+  });
+
+  it('writes nothing for an owner whose account deletion has started', async () => {
+    const secret = 'milestone-deletion-secret-with-32-bytes';
+    vi.stubEnv('ACCOUNT_DELETION_SECRET', secret);
+    try {
+      const { AccountDeletionRepository } = await import('../../../packages/platform/src/account-deletion/repository.js');
+      await new AccountDeletionRepository(db.kysely, { secret, now: () => T0 }).accept({ clerkUserId: OWNER, appleTokens: [] }, false);
+      expect((await post('ava', token('ava', 'm-ava'))).status).toBe(401);
+      expect(await listOwnerMilestones(db, OWNER)).toEqual([]);
+      expect(await db.executor.selectFrom('growth_milestone_receipts').selectAll().execute()).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('refuses a missing or other-machine bearer with 401', async () => {
+    expect((await post('ava', undefined)).status).toBe(401);
+    expect((await post('ava', token('bob', 'm-bob'))).status).toBe(401);
+    expect((await post('nobody', token('ava', 'm-ava'))).status).toBe(401);
+    expect(await listOwnerMilestones(db, OWNER)).toHaveLength(0);
+  });
+
+  it('validates the body, limits it to 8 KiB, and answers 503 when the gate is off', async () => {
+    expect((await post('ava', token('ava', 'm-ava'), { ...report, milestone: 'activated' })).status).toBe(400);
+    expect((await post('ava', token('ava', 'm-ava'), { ...report, runRef: '../x' })).status).toBe(400);
+    expect((await post('ava', token('ava', 'm-ava'), { ...report, pad: 'x'.repeat(9000) })).status).toBe(400);
+    expect((await post('ava', token('ava', 'm-ava'), report, app(false))).status).toBe(503);
+  });
+
+  it('clamps a report far from the platform clock to the platform clock', async () => {
+    await post('ava', token('ava', 'm-ava'), { ...report, occurredAt: '2020-01-01T00:00:00.000Z' });
+    expect((await listOwnerMilestones(db, OWNER))[0]?.firstAt).toBe(T0.toISOString());
+  });
+});
+
+describe.skipIf(!freeTierPostgresUrl)('milestones against real Postgres', () => {
+  let scoped: ScopedPlatformDbs;
+  beforeAll(async () => { scoped = await createScopedPlatformDbs('growth_milestones', 2); });
+  afterAll(async () => { await scoped?.close(); });
+
+  it('sees firstTime once across independent pools', async () => {
+    const [a, b] = scoped.pools as [PlatformDB, PlatformDB];
+    const results = await Promise.all(Array.from({ length: 50 }, (_, index) =>
+      recordMilestone(index % 2 ? a : b, { clerkUserId: 'user_race', milestone: 'agent_task_completed', at: T0 })));
+    expect(results.filter((result) => result.firstTime)).toHaveLength(1);
+    expect(results.filter((result) => result.activated)).toHaveLength(1);
+  });
+});

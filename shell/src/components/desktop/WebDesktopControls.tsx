@@ -13,6 +13,7 @@ import { useTerminalAgentEvents } from "@/stores/terminal-agent-events";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
 import { UserButton } from "../UserButton";
 import { GettingStartedPopover, type GettingStartedDestination } from "../onboarding/GettingStartedPopover";
+import { ShellRabbitMark } from "../matrix-agent/ShellRabbitMark";
 import { subscribeComputersChanged } from "@/lib/computers-changed";
 
 export type WebDesktopSettingsSection = "appearance" | "billing" | "integrations" | "agents-providers" | "organization";
@@ -33,7 +34,7 @@ async function loadActivity(): Promise<unknown> {
 export function WebDesktopControls({ onOpenSettings, onOpenCommandPalette, onOpenSupport, onOpenFirstWork }: WebDesktopControlsProps) {
   const gateway = getGatewayUrl();
   return <DesktopTopBarActions onSearch={onOpenCommandPalette} onSupport={onOpenSupport}
-    inbox={<WebAgentInbox gateway={gateway} />}
+    agent={<ShellRabbitMark />} inbox={<WebAgentInbox gateway={gateway} />}
     setup={<GettingStartedPopover onOpenSettings={onOpenSettings} onOpenFirstWork={onOpenFirstWork} />}
     computer={<WebComputerMenu gateway={gateway} />} account={<UserButton variant="menubar" onOpenSettings={onOpenSettings} />} />;
 }

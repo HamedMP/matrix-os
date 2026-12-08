@@ -1,0 +1,143 @@
+import fc from "fast-check";
+import { describe, expect, it } from "vitest";
+import type { ApprovalDecision, ApprovalState } from "@matrix-os/contracts/agents-orchestration";
+import { bootstrapAgentsDatabase } from "../../../packages/gateway/src/agents/database.js";
+import { createInboxService } from "../../../packages/gateway/src/agents/inbox-service.js";
+import { createApprovalsService } from "../../../packages/gateway/src/agents/approvals-service.js";
+import { createAgentsTestDb, OWNER } from "./support.js";
+
+/**
+ * Model-based test of the real approvals service against the TLA+ model
+ * (specs/2782-agents-orchestration/models/ApprovalLifecycle.tla): random
+ * interleavings of reads, decisions from three surfaces, replays, the hold
+ * passing, the pane answering, the bridge applying and the sweep. After every
+ * step the service must agree with the model and keep its invariants.
+ */
+const SURFACES = ["studio", "phone", "channel"] as const;
+type Surface = (typeof SURFACES)[number];
+type Command =
+  | { kind: "read"; surface: Surface }
+  | { kind: "decide"; surface: Surface; decision: ApprovalDecision }
+  | { kind: "replay"; surface: Surface }
+  | { kind: "holdPasses" }
+  | { kind: "pane" }
+  | { kind: "bridge" }
+  | { kind: "sweep" }
+  | { kind: "decidedExpires" };
+
+const command: fc.Arbitrary<Command> = fc.oneof(
+  fc.record({ kind: fc.constant("read" as const), surface: fc.constantFrom(...SURFACES) }),
+  fc.record({ kind: fc.constant("decide" as const), surface: fc.constantFrom(...SURFACES), decision: fc.constantFrom<ApprovalDecision>("allow_once", "allow_session", "deny") }),
+  fc.record({ kind: fc.constant("replay" as const), surface: fc.constantFrom(...SURFACES) }),
+  fc.constant({ kind: "holdPasses" as const }),
+  fc.constant({ kind: "pane" as const }),
+  fc.constant({ kind: "bridge" as const }),
+  fc.constant({ kind: "sweep" as const }),
+  fc.constant({ kind: "decidedExpires" as const }),
+);
+
+const TERMINAL: ReadonlySet<ApprovalState> = new Set(["applied", "resolved_elsewhere", "stale", "expired"]);
+const DIGEST = "d".repeat(64);
+const TAB = { workspaceId: "w1", tabId: "t1" };
+
+describe("approvals service matches the TLA+ approval lifecycle", () => {
+  it("keeps the model's invariants over random interleavings", async () => {
+    await fc.assert(fc.asyncProperty(fc.array(command, { minLength: 1, maxLength: 14 }), async (commands) => {
+      const fixture = await createAgentsTestDb();
+      try {
+        await bootstrapAgentsDatabase(fixture.db);
+        let clock = Date.parse("2026-12-08T03:00:00Z");
+        const now = () => new Date(clock);
+        const service = createApprovalsService({ db: fixture.db, inbox: createInboxService({ db: fixture.db, now }), computerId: "main", now });
+        const approval = await service.register(OWNER, { ...TAB, title: "Claude Code" }, {
+          caller: { sessionName: `matrix-w-${"3".repeat(32)}`, paneId: "1" }, harness: "claude", requestId: "model",
+          sessionGeneration: "g", actionSummary: "Bash: rm -rf build", actionDigest: DIGEST, holdMs: 60_000,
+        });
+        // Model state.
+        let state: ApprovalState = "pending";
+        let wins = 0;
+        let applies = 0;
+        let winner: Surface | null = null;
+        const base = new Map<Surface, number>();
+        let bridgeRevision = 0;
+        let holdPassed = false;
+        for (const step of commands) {
+          const current = await service.get(OWNER, approval.id);
+          if (TERMINAL.has(state)) expect(current.state).toBe(state);
+          switch (step.kind) {
+            case "read":
+              base.set(step.surface, current.revision);
+              break;
+            case "decide": {
+              const seen = base.get(step.surface);
+              if (seen === undefined) break;
+              const request = { decision: step.decision, actionDigest: DIGEST, sessionGeneration: "g", revision: seen, clientRequestId: `client-${step.surface}`, device: step.surface };
+              const shouldWin = state === "pending" && seen === current.revision && !holdPassed;
+              const result = await service.decide(OWNER, approval.id, request, { kind: "human", via: "studio", device: step.surface }).then(
+                (value) => ({ ok: true as const, value }), (error: unknown) => ({ ok: false as const, error }));
+              if (shouldWin) {
+                expect(result.ok).toBe(true);
+                if (result.ok) expect(result.value.replayed).toBe(false);
+                state = "decided"; wins += 1; winner = step.surface;
+              } else if (winner === step.surface) {
+                // Same clientRequestId again: the stored result, no write.
+                expect(result.ok && result.value.replayed).toBe(true);
+              } else {
+                expect(result.ok).toBe(false);
+                if (!result.ok) expect(result.error).toMatchObject({ code: "stale_approval" });
+              }
+              break;
+            }
+            case "replay":
+              if (winner === step.surface) {
+                const replay = await service.decide(OWNER, approval.id, { decision: "allow_once", actionDigest: DIGEST, sessionGeneration: "g", revision: 1, clientRequestId: `client-${step.surface}`, device: step.surface }, { kind: "human", via: "studio", device: step.surface });
+                expect(replay.replayed).toBe(true);
+              }
+              break;
+            case "holdPasses":
+              if (!holdPassed) { clock += 61_000; holdPassed = true; }
+              break;
+            case "pane":
+              await service.paneResolved(OWNER, TAB, "g");
+              if (state === "pending") state = "resolved_elsewhere";
+              break;
+            case "bridge": {
+              const answer = await service.await(OWNER, approval.id, { ...TAB, requestId: "model" }, 0);
+              if (state === "pending" && holdPassed) state = "expired";
+              if (answer.state === "decided" && answer.decision) {
+                bridgeRevision = answer.revision;
+                await service.applied(OWNER, approval.id, { ...TAB, requestId: "model" }, bridgeRevision);
+                state = "applied"; applies += 1;
+              }
+              break;
+            }
+            case "sweep":
+              await service.sweep(OWNER);
+              if (state === "pending" && holdPassed) state = "expired";
+              break;
+            case "decidedExpires":
+              clock += 31 * 60_000; holdPassed = true;
+              await service.sweep(OWNER);
+              if (state === "decided") state = "stale";
+              if (state === "pending") state = "expired";
+              break;
+            default: {
+              const exhaustive: never = step;
+              throw new Error(String(exhaustive));
+            }
+          }
+          const after = await service.get(OWNER, approval.id);
+          // The service agrees with the model, and the model's invariants hold on the real row.
+          expect(after.state).toBe(state);
+          expect(wins).toBeLessThanOrEqual(1);
+          expect(applies).toBeLessThanOrEqual(1);
+          expect(after.decision !== null).toBe(after.state === "decided" || after.state === "applied" || (after.state === "stale" && wins === 1));
+          if (applies === 1) expect(wins).toBe(1);
+        }
+        service.close();
+      } finally {
+        await fixture.close();
+      }
+    }), { numRuns: 40 });
+  }, 240_000);
+});
