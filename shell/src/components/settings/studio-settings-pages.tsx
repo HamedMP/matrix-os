@@ -75,7 +75,8 @@ const PAGES: SettingsPage[] = [
       const { IntegrationsSection } = await import("./sections/IntegrationsSection");
       return function ConnectPage({ context }) {
         const host = ctx(context);
-        return <IntegrationsSection active={host.open} onOpenGithubDisconnectTerminal={host.onOpenGithubDisconnectTerminal} />;
+        // MCP lives on its own page in this frame, so it is mounted once (Codex review P1).
+        return <IntegrationsSection active={host.open} onOpenGithubDisconnectTerminal={host.onOpenGithubDisconnectTerminal} showMcp={false} />;
       };
     },
   },

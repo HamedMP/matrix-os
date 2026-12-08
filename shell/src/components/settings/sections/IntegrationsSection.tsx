@@ -23,9 +23,11 @@ import { ShellExternalMcpApprovalsSection } from "@/components/ShellExternalMcpA
 const GATEWAY = getGatewayUrl();
 
 // react-doctor-disable-next-line react-doctor/prefer-useReducer -- the available/connected lists, load/error flags, and the many independent per-action progress flags (connecting, disconnecting, checkingStatus, renaming, etc.) are distinct UI concerns, not a single cohesive state machine; a reducer would not simplify them.
-export function IntegrationsSection({ active = true, onOpenGithubDisconnectTerminal }: {
+export function IntegrationsSection({ active = true, onOpenGithubDisconnectTerminal, showMcp = true }: {
   active?: boolean;
   onOpenGithubDisconnectTerminal?: (sessionId: string) => void;
+  /** The Studio frame has its own MCP & connectors page, so Connect apps leaves MCP out there. */
+  showMcp?: boolean;
 } = {}) {
   const [available, setAvailable] = useState<IntegrationCatalogItem[]>([]);
   const [connected, setConnected] = useState<ConnectedService[]>([]);
@@ -476,8 +478,8 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
               <IntegrationMarketplace services={services} connectedIds={connectedIds} connectingId={connecting}
                 rowPresentation={service => service.id === GITHUB_DEVELOPER_SERVICE_ID ? developer : undefined}
                 onConnect={id => { if (id === "gmail") gmailChoice.request(method => void handleConnect(id, undefined, method)); else if (id !== GITHUB_DEVELOPER_SERVICE_ID) void handleConnect(id); }} />
-              {!loading ? <CustomMcpServersPanel connectedApps={connected} appNames={Object.fromEntries(available.map(service => [service.id, service.name]))} /> : null}
-              {!loading ? <ShellExternalMcpApprovalsSection /> : null}
+              {!loading && showMcp ? <CustomMcpServersPanel connectedApps={connected} appNames={Object.fromEntries(available.map(service => [service.id, service.name]))} /> : null}
+              {!loading && showMcp ? <ShellExternalMcpApprovalsSection /> : null}
             </>
           );
         }}

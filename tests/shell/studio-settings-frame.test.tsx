@@ -55,7 +55,7 @@ vi.mock("../../shell/src/components/settings/sections/ChannelsSection.js", () =>
   ChannelsSection: () => <div>Channel settings</div>,
 }));
 vi.mock("../../shell/src/components/settings/sections/IntegrationsSection.js", () => ({
-  IntegrationsSection: () => <div>Integration settings</div>,
+  IntegrationsSection: ({ showMcp = true }: { showMcp?: boolean }) => <div>Integration settings{showMcp ? " with MCP" : ""}</div>,
 }));
 vi.mock("../../shell/src/components/settings/sections/SkillsSection.js", () => ({
   SkillsSection: () => <div>Skill settings</div>,
@@ -143,6 +143,13 @@ describe("Settings panel with the Studio v2 frame", () => {
     expect(await screen.findByText("MCP servers panel")).toBeTruthy();
     const nav = screen.getByRole("navigation", { name: "Settings" });
     expect(within(nav).getByRole("button", { name: "MCP & connectors" }).getAttribute("aria-current")).toBe("page");
+  });
+
+  it("mounts MCP once: Connect apps leaves it to the MCP page in this frame (Codex review P1)", async () => {
+    const { Settings } = await import("../../shell/src/components/Settings.js");
+    render(<Settings open defaultSection={"integrations" as never} onOpenChange={() => {}} />);
+    expect(await screen.findByText("Integration settings")).toBeTruthy();
+    expect(screen.queryByText(/with MCP/)).toBeNull();
   });
 
   it("switches pages from the nav", async () => {
