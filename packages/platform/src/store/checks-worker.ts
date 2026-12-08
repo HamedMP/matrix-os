@@ -2,8 +2,11 @@ import { createHash } from 'node:crypto';
 import { sql } from 'kysely';
 import {
   STORE_ARTIFACT_JSON_MAX_BYTES,
+  STORE_REQUIRED_CHECK_IDS,
+  StoreError,
   analyzeAppCapabilities,
   detectExternalResources,
+  detectObfuscation,
   detectRemoteCode,
   scanDeterministicSecrets,
   validateStoreArtifact,
@@ -21,6 +24,7 @@ function looksLikeText(bytes: Buffer): boolean {
 }
 
 type CheckRow = { checkId: StoreCheckId; status: 'passed' | 'failed' | 'skipped'; detail: string };
+const NOT_REACHED = { status: 'skipped', detail: 'not_reached' } as const;
 
 /** R-RV-1 automated checks over the stored artifact. Pure over the files; fetches nothing. */
 export function runStoreChecks(files: { path: string; bytes: Buffer }[], declared: { id: string; actions: string[] }[], totalBytes: number): CheckRow[] {
@@ -30,12 +34,11 @@ export function runStoreChecks(files: { path: string; bytes: Buffer }[], declare
   // passes here is one a computer installs. A check the validation did not reach is `skipped`
   // (never a pass); the version is rejected by the check that failed.
   const shape = validateStoreArtifact(files);
-  const notReached: Pick<CheckRow, 'status' | 'detail'> = { status: 'skipped', detail: 'not_reached' };
   const runtimeKnown = shape.ok || (shape.check === 'manifest' && (shape.detail === 'invalid_build' || shape.detail === 'missing_built_entry' || shape.detail === 'missing_index_html'));
   rows.push(shape.ok ? { checkId: 'manifest', status: 'passed', detail: 'has_entry' }
-    : shape.check === 'manifest' ? { checkId: 'manifest', status: 'failed', detail: shape.detail } : { checkId: 'manifest', ...notReached });
+    : shape.check === 'manifest' ? { checkId: 'manifest', status: 'failed', detail: shape.detail } : { checkId: 'manifest', ...NOT_REACHED });
   rows.push(runtimeKnown ? { checkId: 'runtime', status: 'passed', detail: 'static_or_vite' }
-    : !shape.ok && shape.check === 'runtime' ? { checkId: 'runtime', status: 'failed', detail: shape.detail } : { checkId: 'runtime', ...notReached });
+    : !shape.ok && shape.check === 'runtime' ? { checkId: 'runtime', status: 'failed', detail: shape.detail } : { checkId: 'runtime', ...NOT_REACHED });
   // A secret the creator restored, or one the on-device check missed, fails here (R-RV-1).
   // Only text is rescanned. A binary file is not scanned here and this pass is no proof that it is
   // safe: it is in the artifact because its owner kept it knowingly in the on-device privacy check,
@@ -53,17 +56,48 @@ export function runStoreChecks(files: { path: string; bytes: Buffer }[], declare
       if (!unused.delete(`${integration.service}.${action}`)) undeclared = true;
     }
   }
-  const capabilitiesProblem = !analysis.ok ? 'nothing_analyzed'
+  const capabilitiesProblem = !analysis.ok ? (analysis.filesAnalyzed === 0 ? 'nothing_analyzed' : 'too_many_actions')
     : undeclared ? 'undeclared_integration' : unused.size > 0 ? 'unused_declared_integration' : null;
   rows.push(capabilitiesProblem
     ? { checkId: 'capabilities', status: 'failed', detail: capabilitiesProblem }
     : { checkId: 'capabilities', status: 'passed', detail: 'declared_matches_code' });
   rows.push(texts.some(t => detectRemoteCode(t.text)) ? { checkId: 'remote_code', status: 'failed', detail: 'remote_code' } : { checkId: 'remote_code', status: 'passed', detail: 'none' });
+  let obfuscation: string | null = null;
+  for (const text of texts) {
+    obfuscation = detectObfuscation(text);
+    if (obfuscation) break;
+  }
+  rows.push(obfuscation ? { checkId: 'obfuscation', status: 'failed', detail: obfuscation } : { checkId: 'obfuscation', status: 'passed', detail: 'none' });
   rows.push(texts.some(detectExternalResources) ? { checkId: 'external_resources', status: 'failed', detail: 'external_resource' }
     : { checkId: 'external_resources', status: 'passed', detail: 'none' });
   rows.push(totalBytes > STORE_ARTIFACT_JSON_MAX_BYTES ? { checkId: 'size', status: 'failed', detail: 'too_large' }
     : !shape.ok && shape.check === 'size' ? { checkId: 'size', status: 'failed', detail: shape.detail } : { checkId: 'size', status: 'passed', detail: 'within_limit' });
   return rows;
+}
+
+async function checkStoredArtifact(artifacts: StoreArtifactStore, digest: string | null, capabilities: unknown): Promise<CheckRow[]> {
+  let bytes: Uint8Array | null;
+  try { bytes = digest ? await artifacts.get(digest) : null; }
+  catch (error) {
+    if (!(error instanceof StoreError) || error.code !== 'too_large') throw error;
+    return [{ checkId: 'size', status: 'failed', detail: 'too_large' }];
+  }
+  if (!bytes) return [{ checkId: 'integrity', status: 'failed', detail: 'artifact_missing' }];
+  if (createHash('sha256').update(bytes).digest('hex') !== digest) {
+    return [{ checkId: 'integrity', status: 'failed', detail: 'sha_mismatch' }];
+  }
+  const integrity = { checkId: 'integrity', status: 'passed', detail: 'sha_matches' } as const;
+  let artifact: ReturnType<typeof decodeArtifact>;
+  try { artifact = decodeArtifact(bytes); }
+  catch (error) {
+    if (!(error instanceof StoreError)) throw error;
+    if (error.code === 'too_large') return [integrity, { checkId: 'size', status: 'failed', detail: 'too_large' }];
+    if (error.code === 'invalid_request') return [integrity, { checkId: 'manifest', status: 'failed', detail: 'invalid_artifact' }];
+    throw error;
+  }
+  const files = artifact.files.map(f => ({ path: f.path, bytes: Buffer.from(f.base64, 'base64') }));
+  const declared = (typeof capabilities === 'string' ? JSON.parse(capabilities) : capabilities) as { id: string; actions: string[] }[];
+  return [integrity, ...runStoreChecks(files, declared, bytes.length)];
 }
 
 /**
@@ -88,21 +122,12 @@ export async function runChecksOnce(db: PlatformDB, artifacts: StoreArtifactStor
     return { ...version, revision: lease.revision };
   });
   if (!claimed) return null;
-  const bytes = claimed.artifact_sha256 ? await artifacts.get(claimed.artifact_sha256) : null;
-  let rows: CheckRow[];
-  if (!bytes) rows = [{ checkId: 'integrity', status: 'failed', detail: 'artifact_missing' }];
-  else if (createHash('sha256').update(bytes).digest('hex') !== claimed.artifact_sha256) {
-    rows = [{ checkId: 'integrity', status: 'failed', detail: 'sha_mismatch' }];
-  } else {
-    const artifact = decodeArtifact(bytes);
-    const files = artifact.files.map(f => ({ path: f.path, bytes: Buffer.from(f.base64, 'base64') }));
-    const declared = (typeof claimed.capabilities === 'string' ? JSON.parse(claimed.capabilities) : claimed.capabilities) as { id: string; actions: string[] }[];
-    rows = [{ checkId: 'integrity', status: 'passed', detail: 'sha_matches' }, ...runStoreChecks(files, declared, bytes.length)];
-  }
+  const results = await checkStoredArtifact(artifacts, claimed.artifact_sha256, claimed.capabilities);
+  const rows = STORE_REQUIRED_CHECK_IDS.map(checkId => results.find(row => row.checkId === checkId) ?? { checkId, ...NOT_REACHED });
   const at = now().toISOString();
   return db.transaction(async trx => {
     // StorePublish.tla LiveOnlyAfterChecks: every check ran and passed; a skipped check never goes live.
-    const passed = rows.length > 0 && rows.every(r => r.status === 'passed');
+    const passed = rows.every(r => r.status === 'passed');
     const next = !passed ? 'rejected' : claimed.review_required || !signer ? 'in_review' : 'live';
     if (passed && !signer) rows.push({ checkId: 'signer', status: 'skipped', detail: 'signer_unavailable' });
     // The fence comes first and takes the row lock: a worker whose claim was superseded (its lease

@@ -197,7 +197,8 @@ export const StoreSubmissionSchema = z.strictObject({
 });
 export type StoreSubmission = z.infer<typeof StoreSubmissionSchema>;
 
-export const STORE_CHECK_IDS = ["integrity", "manifest", "runtime", "secret_rescan", "capabilities", "remote_code", "external_resources", "size", "signer"] as const;
+export const STORE_REQUIRED_CHECK_IDS = ["integrity", "manifest", "runtime", "secret_rescan", "capabilities", "remote_code", "obfuscation", "external_resources", "size"] as const;
+export const STORE_CHECK_IDS = [...STORE_REQUIRED_CHECK_IDS, "signer"] as const;
 export const StoreCheckIdSchema = z.enum(STORE_CHECK_IDS);
 export type StoreCheckId = z.infer<typeof StoreCheckIdSchema>;
 
@@ -239,6 +240,30 @@ export function detectRemoteCode(text: string): boolean {
 }
 
 const APP_CODE = /\.(?:html?|[cm]?[jt]sx?|vue|svelte)$/i;
+const SCRIPT_SOURCE = /\.[cm]?[jt]sx?$/i;
+const DECODED_EVALUATION = /\b(?:eval|new\s+Function)\s*\(\s*(?:await\s+)?(?:(?:atob|decodeURI(?:Component)?|unescape|String\.(?:fromCharCode|fromCodePoint))\s*\(|Buffer\.from\s*\()/;
+const ENCODED_ESCAPE = /\\(?:x[\da-f]{2}|u(?:[\da-f]{4}|\{[\da-f]{1,6}\}))/gi;
+
+/** R-RV-1 static heuristics over the bounded script files shipped in an artifact. */
+export function detectObfuscation({ path, text }: { path: string; text: string }): string | null {
+  if (!APP_CODE.test(path)) return null;
+  if (DECODED_EVALUATION.test(text)) return "decoded_code";
+  let escapeCount = 0;
+  let escapedUnits = 0;
+  for (const [escape] of text.matchAll(ENCODED_ESCAPE)) {
+    escapeCount += 1;
+    escapedUnits += escape.length;
+    if (escapeCount >= 16 && escapedUnits / text.length > 0.6) return "escaped_javascript";
+  }
+  if (SCRIPT_SOURCE.test(path)) {
+    // At least 128 KiB on one line and less than 2% whitespace.
+    for (const [, line] of text.matchAll(/(?:^|[\r\n])([^\r\n]{131072,})/g)) {
+      if (line && (line.length - line.replace(/\s/g, "").length) / line.length < 0.02) return "dense_javascript";
+    }
+  }
+  return null;
+}
+
 const APP_MARKUP = /\.(?:html?|[jt]sx|vue|svelte)$/i;
 const EXTERNAL_FETCH = /(?<![\w$.])(?:(?:window|globalThis)\.)?fetch\s*\(\s*["'`]\s*(?:https?:)?\/\//i;
 const EXTERNAL_CSS = /(?:\burl\s*\(\s*["']?|@import\s*["'])\s*(?:https?:)?\/\//i;

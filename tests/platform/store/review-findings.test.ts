@@ -333,7 +333,7 @@ describe('a checks worker that lost its claim writes nothing (Codex P1)', () => 
     expect(await runChecksOnce(db, artifacts, testSigner, () => new Date(T0 + 3 * 60_000))).toBe(versionId);
     expect(await state(versionId)).toBe('live');
     const finished = await checksOf(versionId);
-    expect(finished).toHaveLength(8);
+    expect(finished).toHaveLength(9);
     stale.release();
     expect(await first).toBeNull();
     expect(await state(versionId)).toBe('live');
@@ -487,6 +487,22 @@ describe('required automated Store checks', () => {
     const bytes = Buffer.from("MatrixOS.integrations.google_calendar.list_events({});");
     const rows = runStoreChecks([{ path: 'app.js', bytes }], [{ id: 'google_calendar', actions: ['list_events', 'create_event'] }], bytes.length);
     expect(rows.find(row => row.checkId === 'capabilities')).toMatchObject({ status: 'failed', detail: 'unused_declared_integration' });
+  });
+
+  it.each([
+    ['dense source', 'const data=[' + '0,'.repeat(80_000) + '0];', 'dense_javascript'],
+    ['hex and Unicode escapes', 'const label = "' + (String.raw`\x61\u0062`).repeat(40) + '";', 'escaped_javascript'],
+    ['evaluation of decoded text', 'eval(decodeURIComponent("%31%2b%32"));', 'decoded_code'],
+  ])('fails an explicit obfuscation check for %s', (_name, text, detail) => {
+    const bytes = Buffer.from(text);
+    const checks = runStoreChecks([{ path: 'index.html', bytes: Buffer.from('<p>App</p>') }, { path: 'app.js', bytes }], [], bytes.length);
+    expect(checks.find(row => row.checkId === 'obfuscation')).toEqual({ checkId: 'obfuscation', status: 'failed', detail });
+  });
+
+  it('records an obfuscation pass for ordinary bundled JavaScript', () => {
+    const bytes = Buffer.from('const greeting="hello";console.log(greeting);');
+    const checks = runStoreChecks([{ path: 'index.html', bytes: Buffer.from('<p>App</p>') }, { path: 'app.js', bytes }], [], bytes.length);
+    expect(checks.find(row => row.checkId === 'obfuscation')).toEqual({ checkId: 'obfuscation', status: 'passed', detail: 'none' });
   });
 
   it('flags high-entropy secrets in key-like assignments at medium confidence', () => {

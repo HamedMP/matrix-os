@@ -44,7 +44,9 @@ describe('platform store review pipeline (S-B4, R-RV-1..3)', () => {
     expect(await runChecksOnce(db, artifacts, testSigner)).toBe(versionId);
     let [mine] = await listPublisherListings(db, 'user_sam');
     expect(mine?.latest?.state).toBe('in_review');
-    expect(mine?.latest?.checks.length).toBe(8);
+    expect(mine?.latest?.checks.map(c => c.checkId)).toEqual([
+      'capabilities', 'external_resources', 'integrity', 'manifest', 'obfuscation', 'remote_code', 'runtime', 'secret_rescan', 'size',
+    ]);
     expect(mine?.latest?.checks).toContainEqual({ checkId: 'integrity', status: 'passed', detail: 'sha_matches' });
     expect(mine?.latest?.checks.every(c => c.status === 'passed')).toBe(true);
     const v = await db.executor.selectFrom('store_listing_versions').select('revision').where('id', '=', versionId).executeTakeFirstOrThrow();
@@ -157,9 +159,27 @@ describe('platform store review pipeline (S-B4, R-RV-1..3)', () => {
 
   it('a missing artifact is a failed check, so zero passing checks never moves a version to live', async () => {
     const empty = memoryArtifacts();
-    const { versionId } = await submitStoreVersion(db, empty, { ownerId: 'user_eve', handle: 'eve', submission: submission('ghost', goodFiles, { visibility: 'link' }) });
-    await runChecksOnce(db, memoryArtifacts(), testSigner);
-    expect((await db.executor.selectFrom('store_listing_versions').select('state').where('id', '=', versionId).executeTakeFirstOrThrow()).state).toBe('rejected');
+    const { versionId } = await submitStoreVersion(db, empty, { ownerId: 'user_ghost', handle: 'ghost', submission: submission('ghost', goodFiles, { visibility: 'link' }) });
+    expect(await runChecksOnce(db, memoryArtifacts(), testSigner)).toBe(versionId);
+    const [listing] = await listPublisherListings(db, 'user_ghost');
+    expect(listing?.latest?.state).toBe('rejected');
+    const required = ['capabilities', 'external_resources', 'integrity', 'manifest', 'obfuscation', 'remote_code', 'runtime', 'secret_rescan', 'size'];
+    expect(listing?.latest?.checks.map(c => c.checkId)).toEqual(required);
+    expect(listing?.latest?.checks.find(c => c.checkId === 'integrity')).toMatchObject({ status: 'failed', detail: 'artifact_missing' });
+    expect(listing?.latest?.checks.filter(c => c.checkId !== 'integrity').every(c => c.status === 'skipped')).toBe(true);
+  });
+
+  it('requires an integration declared only in the manifest to appear on the listing', async () => {
+    const files = { 'index.html': '<p>Calendar app</p>', 'matrix.json': JSON.stringify({ permissions: ['google_calendar.list_events', 'database'] }) };
+    const listed = submission('listed-permission', files, { visibility: 'link' });
+    const omitted = submission('omitted-permission', files, { visibility: 'link', listing: { ...listed.listing, integrations: [] } });
+    for (const [body, expected] of [[listed, 'live'], [omitted, 'rejected']] as const) {
+      const { versionId } = await submitStoreVersion(db, artifacts, { ownerId: 'user_manifest_grant', handle: 'calendar', submission: body });
+      expect(await runChecksOnce(db, artifacts, testSigner)).toBe(versionId);
+      const listing = (await listPublisherListings(db, 'user_manifest_grant')).find(row => row.slug === body.appSlug);
+      expect(listing?.latest?.state).toBe(expected);
+      expect(listing?.latest?.checks.find(c => c.checkId === 'capabilities')?.status).toBe(expected === 'live' ? 'passed' : 'failed');
+    }
   });
 
   it.each([
