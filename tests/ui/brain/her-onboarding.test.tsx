@@ -36,6 +36,7 @@ function fakeClient(options: { notedBy?: BrainOnboardingState["notedBy"]; voiceB
       return bump({ stage });
     }),
     complete: vi.fn(async () => { client.completed = true; return bump({ stage: "done" }); }),
+    confirmLearned: vi.fn(async () => bump({ stage: "suggestions" })),
     suggestions: async () => ({ suggestions, counts: counts() }),
     decide: vi.fn(async (id: string, decision) => {
       suggestions = suggestions.map((s) => (s.id !== id ? s : { ...s, revision: s.revision + 1, status: decision === "accept" ? "accepted" : decision === "not_now" ? "declined" : "pending", undoUntil: decision === "undo" ? null : new Date(Date.now() + 5_000).toISOString() }));
@@ -63,6 +64,10 @@ describe("Her onboarding (typed path)", () => {
     expect(await screen.findByRole("button", { name: "Remove Sam" })).toBeInTheDocument();
     expect(screen.getByText("Where do you live?")).toBeInTheDocument();
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "That's it" })); });
+    expect(await screen.findByText("Here's what I learned")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "People" })).toHaveTextContent("Sam");
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Looks right" })); });
+    expect(client.confirmLearned).toHaveBeenCalledOnce();
     expect(await screen.findByText("Here's what I can set up for you")).toBeInTheDocument();
     expect(screen.getByText("0 added · 0 not now")).toBeInTheDocument();
     await act(async () => { fireEvent.click(screen.getAllByRole("button", { name: "Accept" })[0]!); });
