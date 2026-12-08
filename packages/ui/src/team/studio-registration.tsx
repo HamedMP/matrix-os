@@ -8,8 +8,10 @@
  * and active organization through `registerTeamStudioWith`.
  */
 import type { ComponentType } from "react";
+import { STUDIO_LOCAL_COMPUTER_ID } from "@matrix-os/contracts/studio";
 import { UserPlus, Users } from "lucide-react";
 import { registerRailItem, registerSidebarPane, registerStudioCommand, registerTabSurface, type TabSurfaceProps } from "../studio/registry/registries.js";
+import type { StudioHost } from "../studio/registry/studio-host.js";
 import type { TeamClient } from "./team-client.js";
 import { TeamSettingsPanel } from "./TeamSettingsPanel.js";
 import { TeamSidebar } from "./TeamSidebar.js";
@@ -17,12 +19,6 @@ import type { OrgMembershipEventSource } from "./useTeamRoster.js";
 
 export const TEAM_STUDIO_FLAG = "studio_v2_team_org";
 export const TEAM_TAB_PATH = "__team__";
-
-/** swarm-stub: StudioHost from WS-3 (interfaces D13); bounded builtin params land with D12. */
-export interface StudioHost {
-  openTab(ref: { kind: "builtin"; path: string; params?: Record<string, string> } | Record<string, unknown>): void;
-  openSettings(pageId: string): void;
-}
 
 export interface ActiveOrganization {
   organizationId: string;
@@ -41,13 +37,13 @@ export interface TeamStudioEnvironment {
   copyText?(text: string): void;
 }
 
+/** Team is platform data, not a computer's: its tab lives on the local Studio. */
 export function teamTabRef(organizationId: string) {
-  return { kind: "builtin" as const, path: TEAM_TAB_PATH, params: { organizationId } };
+  return { kind: "builtin" as const, computerId: STUDIO_LOCAL_COMPUTER_ID, path: TEAM_TAB_PATH, params: { organizationId } };
 }
 
 function readOrganizationId(ref: TabSurfaceProps["ref"]): string | null {
-  const params = (ref as { params?: Record<string, unknown> }).params;
-  const value = params?.organizationId;
+  const value = ref.kind === "builtin" ? ref.params?.organizationId : undefined;
   return typeof value === "string" && /^org_[A-Za-z0-9]{5,123}$/.test(value) ? value : null;
 }
 
@@ -91,8 +87,7 @@ export function registerTeamStudioWith(host: StudioHost, environment: TeamStudio
   const disposers = [
     registerRailItem({ id: "team", label: "Team", icon: Users, flag: TEAM_STUDIO_FLAG, onSelect: openTeam }),
     registerSidebarPane({ id: "team", railId: "team", title: "Team", component: SidebarPane, flag: TEAM_STUDIO_FLAG }),
-    // swarm-stub: `__team__` is valid once D12 opens STUDIO_BUILTIN_PATHS to any `__[a-z0-9-]+__`.
-    registerTabSurface({ id: "builtin:__team__", kind: "builtin", path: TEAM_TAB_PATH as never, component: TeamTab, flag: TEAM_STUDIO_FLAG }),
+    registerTabSurface({ id: "builtin:__team__", kind: "builtin", path: TEAM_TAB_PATH, component: TeamTab, flag: TEAM_STUDIO_FLAG }),
     registerStudioCommand({ id: "team.open", title: "Open Team", group: "Team", icon: Users, keywords: ["team", "people", "members"], flag: TEAM_STUDIO_FLAG, run: openTeam }),
     registerStudioCommand({ id: "team.invite", title: "Invite people", group: "Team", icon: UserPlus, keywords: ["invite", "member", "organization"], flag: TEAM_STUDIO_FLAG, run: () => host.openSettings("organization") }),
   ];

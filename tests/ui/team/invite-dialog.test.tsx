@@ -143,7 +143,7 @@ describe("Team Studio registration (D12/D13)", () => {
       expect(sidebarPanes.get("team")?.railId).toBe("team");
       expect(tabSurfaces.get("builtin:__team__")?.path).toBe("__team__");
       railItems.get("team")!.onSelect!();
-      expect(host.openTab).toHaveBeenCalledWith({ kind: "builtin", path: "__team__", params: { organizationId: org } });
+      expect(host.openTab).toHaveBeenCalledWith({ kind: "builtin", computerId: "local", path: "__team__", params: { organizationId: org } });
       studioCommands.get("team.invite")!.run();
       expect(host.openSettings).toHaveBeenCalledWith("organization");
     } finally {

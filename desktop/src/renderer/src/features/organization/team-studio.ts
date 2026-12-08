@@ -2,8 +2,9 @@
  * Electron Desktop registration module for WS-11 Team (spec 2789 R-05, program D12/D13).
  * Imported once from `features/studio-registrations.ts`.
  */
-import { createFetchTeamTransport, createTeamClient, registerTeamStudioWith, type ActiveOrganization, type OrgMembershipEventSource, type StudioHost } from "@matrix-os/ui/team";
+import { createFetchTeamTransport, createTeamClient, registerTeamStudioWith, type ActiveOrganization, type OrgMembershipEventSource } from "@matrix-os/ui/team";
 import { useFeatureFlag } from "@matrix-os/ui/feature-flags";
+import type { StudioHost } from "@matrix-os/ui/studio";
 import { useState } from "react";
 import { useConnection } from "../../stores/connection";
 import { useDesktopOrganizations } from "../collaboration/useDesktopOrganizations";
@@ -52,9 +53,3 @@ export function registerTeamStudio(host: StudioHost): () => void {
     },
   });
 }
-
-// swarm-stub: StudioHost from WS-3 (D13) is not wired yet; register with a host that opens Settings › Organization.
-registerTeamStudio({
-  openTab: () => console.warn("[team] Studio host has no openTab yet"),
-  openSettings: () => console.warn("[team] Studio host has no openSettings yet"),
-});

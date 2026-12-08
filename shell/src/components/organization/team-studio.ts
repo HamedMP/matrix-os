@@ -6,7 +6,8 @@
  */
 import { useOrganization } from "@clerk/nextjs";
 import { useFeatureFlag } from "@matrix-os/ui/feature-flags";
-import { createFetchTeamTransport, createTeamClient, registerTeamStudioWith, type ActiveOrganization, type OrgMembershipEventSource, type StudioHost } from "@matrix-os/ui/team";
+import type { StudioHost } from "@matrix-os/ui/studio";
+import { createFetchTeamTransport, createTeamClient, registerTeamStudioWith, type ActiveOrganization, type OrgMembershipEventSource } from "@matrix-os/ui/team";
 import { useEffect, useMemo, useState } from "react";
 import { getShellFeatureFlagSource } from "@/lib/posthog-client";
 
@@ -54,9 +55,3 @@ export function registerTeamStudio(host: StudioHost): () => void {
     },
   });
 }
-
-// swarm-stub: StudioHost from WS-3 (D13) is not wired yet.
-registerTeamStudio({
-  openTab: () => console.warn("[team] Studio host has no openTab yet"),
-  openSettings: () => console.warn("[team] Studio host has no openSettings yet"),
-});
