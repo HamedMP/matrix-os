@@ -13,7 +13,7 @@ export async function cliApiClient(args: Record<string, unknown>, options: { ses
 }
 
 /** The client plus, for an `mtx_` token, the scopes it holds (null with a session: all of the owner's). */
-export async function cliApiConnection(args: Record<string, unknown>, options: { session?: boolean } = {}) {
+export async function cliApiConnection(args: Record<string, unknown>, options: { session?: boolean; transport?: "cli" | "mcp" } = {}) {
   const profile = await resolveCliProfile(args);
   const envToken = process.env.MATRIX_TOKEN?.trim();
   let auth: ClientAuth;
@@ -27,5 +27,12 @@ export async function cliApiConnection(args: Record<string, unknown>, options: {
   } else {
     auth = { kind: "bearer", token: await requireCliAuthToken(profile) };
   }
-  return { client: createMatrixClient({ platformUrl: profile.platformUrl, gatewayUrl: profile.gatewayUrl, auth }), scopes };
+  // Tells the gateway which client sent a call, for its sampled public_api_call event (spec 2773).
+  const transport = options.transport ?? "cli";
+  const tagged: typeof fetch = (input, init) => {
+    const headers = new Headers(init?.headers);
+    headers.set("x-matrix-transport", transport);
+    return fetch(input, { ...init, headers, signal: init?.signal ?? AbortSignal.timeout(60_000) });
+  };
+  return { client: createMatrixClient({ platformUrl: profile.platformUrl, gatewayUrl: profile.gatewayUrl, auth, fetch: tagged }), scopes };
 }

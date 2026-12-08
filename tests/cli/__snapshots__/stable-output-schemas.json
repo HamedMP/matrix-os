@@ -1099,6 +1099,15 @@
             "skin": {
               "type": "boolean"
             },
+            "killReason": {
+              "type": "string",
+              "enum": [
+                "security",
+                "abuse",
+                "broken",
+                "policy"
+              ]
+            },
             "shortcut": {
               "type": "string",
               "maxLength": 32
