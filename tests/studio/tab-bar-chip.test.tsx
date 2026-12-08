@@ -18,16 +18,17 @@ function bar(tabs: TabView[]) {
 }
 
 describe("tab computer chip", () => {
-  it("shows only the computer icon when every tab is on one computer", () => {
+  // Figma section 89 (Tab · computer, Show mark off): with one computer the tab carries no computer chip at all;
+  // the computer is named in the tab's tooltip.
+  it("shows no computer chip when every tab is on one computer", () => {
     bar([
       { id: "a", title: "Terminal", kind: "terminal", computer: main },
       { id: "b", title: "Agents", kind: "app", computer: main },
     ]);
     const tab = screen.getByRole("tab", { name: /Terminal/ });
     expect(tab).not.toHaveTextContent("Main Computer");
-    expect(tab.querySelector("[data-icon-only='true']")).not.toBeNull();
-    // A tab's children are presentational; the chip's label still names the tab's computer.
-    expect(screen.getByRole("tab", { name: /Agents.*Main Computer, connected/i })).toBeInTheDocument();
+    expect(tab.querySelector(".st-machine-chip")).toBeNull();
+    expect(tab.closest(".st-tab")).toHaveAttribute("title", "Terminal · Main Computer");
   });
 
   it("names the computer on every tab when tabs come from different computers", () => {

@@ -172,6 +172,23 @@
 /* Tabs on one computer: dot + icon only, so the title keeps the room (Hamed P0 item 9) */
 .st-machine-chip[data-icon-only="true"] { height: 18px; padding: 0 2px; gap: 3px; border: 0; background: transparent; flex: none; }
 
+/* Computer identity (Figma section 89): mark `3431:237118` (tint tile, accent border) and the active tab's underline */
+[data-color="violet"], [data-accent="violet"] { --st-computer-accent: var(--studio-computer-violet); --st-computer-tint: var(--studio-computer-tint-violet); }
+[data-color="brown"], [data-accent="brown"] { --st-computer-accent: var(--studio-computer-brown); --st-computer-tint: var(--studio-computer-tint-brown); }
+[data-color="pink"], [data-accent="pink"] { --st-computer-accent: var(--studio-computer-pink); --st-computer-tint: var(--studio-computer-tint-pink); }
+[data-color="yellow"], [data-accent="yellow"] { --st-computer-accent: var(--studio-computer-yellow); --st-computer-tint: var(--studio-computer-tint-yellow); }
+[data-color="cyan"], [data-accent="cyan"] { --st-computer-accent: var(--studio-computer-cyan); --st-computer-tint: var(--studio-computer-tint-cyan); }
+[data-color="lime"], [data-accent="lime"] { --st-computer-accent: var(--studio-computer-lime); --st-computer-tint: var(--studio-computer-tint-lime); }
+[data-color="fuchsia"], [data-accent="fuchsia"] { --st-computer-accent: var(--studio-computer-fuchsia); --st-computer-tint: var(--studio-computer-tint-fuchsia); }
+[data-color="slate"], [data-accent="slate"] { --st-computer-accent: var(--studio-computer-slate); --st-computer-tint: var(--studio-computer-tint-slate); }
+.st-computer-mark {
+  display: inline-flex; align-items: center; justify-content: center; flex: none; line-height: 1; border-radius: 4px;
+  background: var(--st-computer-tint); border: 1px solid color-mix(in srgb, var(--st-computer-accent) 45%, transparent);
+}
+.st-computer-mark[data-size="sm"] { width: 16px; height: 16px; font-size: 10px; }
+.st-computer-mark[data-size="lg"] { width: 28px; height: 28px; font-size: 16px; border-radius: 7px; }
+.st-tab[data-selected="true"][data-accent] { box-shadow: inset 0 -2px 0 var(--st-computer-accent); }
+
 /* Status bar item `3031:635` */
 .st-status-item {
   display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 6px; border-radius: var(--studio-radius-sm); border: 0;

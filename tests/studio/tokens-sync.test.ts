@@ -28,9 +28,27 @@ describe("Studio tokens", () => {
     }
   });
 
-  it("has all 73 Studio variables in both Light and Dark", () => {
-    expect(exportJson.variables).toHaveLength(73);
-    expect(STUDIO_TOKEN_KEYS).toHaveLength(73 + (exportJson.brandAliases?.length ?? 0));
+  // Computer identity (Figma section 89 `3431:237035`): 8 accents + their tile tints, none of them a status color.
+  it("has the 8 computer identity colors and tints, distinct from every status color", () => {
+    const colors = ["violet", "brown", "pink", "yellow", "cyan", "lime", "fuchsia", "slate"] as const;
+    expect(STUDIO_TOKENS.light["computer-violet"]).toBe("#7c3aed");
+    expect(STUDIO_TOKENS.dark["computer-violet"]).toBe("#a78bfa");
+    expect(STUDIO_TOKENS.light["computer-tint-violet"]).toBe("#7c3aed24");
+    expect(STUDIO_TOKENS.dark["computer-tint-violet"]).toBe("#a78bfa38");
+    for (const mode of ["light", "dark"] as const) {
+      const statuses = new Set(["working", "needs-you", "done", "failed", "info"].map((s) => STUDIO_TOKENS[mode][`status-${s}` as keyof typeof STUDIO_TOKENS.light]));
+      for (const color of colors) {
+        const accent = STUDIO_TOKENS[mode][`computer-${color}` as keyof typeof STUDIO_TOKENS.light];
+        expect(accent).toMatch(/^#[0-9a-f]{6}$/);
+        expect(statuses.has(accent)).toBe(false);
+        expect(STUDIO_TOKENS[mode][`computer-tint-${color}` as keyof typeof STUDIO_TOKENS.light]).toBe(`${accent}${mode === "light" ? "24" : "38"}`);
+      }
+    }
+  });
+
+  it("has all 89 Studio variables in both Light and Dark", () => {
+    expect(exportJson.variables).toHaveLength(89);
+    expect(STUDIO_TOKEN_KEYS).toHaveLength(89 + (exportJson.brandAliases?.length ?? 0));
     for (const key of STUDIO_TOKEN_KEYS) {
       expect(STUDIO_TOKENS.light[key]).toBeTruthy();
       expect(STUDIO_TOKENS.dark[key]).toBeTruthy();

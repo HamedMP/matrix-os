@@ -1,0 +1,61 @@
+// @vitest-environment jsdom
+// Computer identity (Figma section 89 `3431:237035`; requests/computer-identity-tabs.md): each computer gets an
+// emoji + color, deterministic per id (Main computer = 🐇 violet), distinct colors while there are colors left.
+// Tabs show the mark (not a name chip) when tabs span computers; with one computer there is no mark.
+import React from "react";
+import "@testing-library/jest-dom/vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { assignComputerIdentities, COMPUTER_COLORS, COMPUTER_EMOJI, TabBar, type TabView } from "@matrix-os/ui/studio";
+
+afterEach(cleanup);
+
+describe("computer identity", () => {
+  it("Main computer is 🐇 violet; others are deterministic and use distinct colors", () => {
+    const ids = ["computer:primary", "ssh:build-server", "local", "computer:preview-1"];
+    const first = assignComputerIdentities(ids);
+    expect(first.get("computer:primary")).toEqual({ emoji: "🐇", color: "violet" });
+    expect(assignComputerIdentities(ids)).toEqual(first);
+    expect(new Set([...first.values()].map((identity) => identity.color)).size).toBe(ids.length);
+    expect(new Set([...first.values()].map((identity) => identity.emoji)).size).toBe(ids.length);
+    for (const identity of first.values()) {
+      expect(COMPUTER_COLORS).toContain(identity.color);
+      expect(COMPUTER_EMOJI).toContain(identity.emoji);
+    }
+  });
+
+  it("a computer keeps its identity when others come and go", () => {
+    const alone = assignComputerIdentities(["ssh:build-server"]).get("ssh:build-server");
+    const together = assignComputerIdentities(["ssh:build-server", "ssh:kiki-staging"]).get("ssh:build-server");
+    expect(together).toEqual(alone);
+  });
+});
+
+describe("tab computer marks", () => {
+  const main = { name: "Main computer", kind: "matrix" as const, connection: "connected" as const, identity: { emoji: "🐇", color: "violet" as const } };
+  const mac = { name: "This Mac", kind: "local" as const, connection: "connected" as const, identity: { emoji: "🦊", color: "brown" as const } };
+  const bar = (tabs: TabView[], activeId = tabs[0]!.id) => render(<TabBar tabs={tabs} activeId={activeId} onActivate={vi.fn()} onClose={vi.fn()} />);
+
+  it("shows each tab's computer mark when tabs span computers, and the active tab's accent", () => {
+    bar([
+      { id: "a", title: "warp-fix · claude", kind: "terminal", computer: main },
+      { id: "b", title: "noble · shell", kind: "terminal", computer: mac },
+    ]);
+    expect(screen.getByRole("tab", { name: /warp-fix/ })).toHaveAccessibleName(/Main computer/);
+    expect(screen.getByRole("tab", { name: /warp-fix/ })).toHaveTextContent("🐇");
+    expect(screen.getByRole("tab", { name: /noble/ })).toHaveAccessibleName(/This Mac/);
+    expect(screen.getByRole("tab", { name: /noble/ })).toHaveTextContent("🦊");
+    expect(screen.getByRole("tab", { name: /warp-fix/ })).not.toHaveTextContent("Main computer");
+    expect(screen.getByRole("tab", { name: /warp-fix/ }).closest(".st-tab")).toHaveAttribute("data-accent", "violet");
+  });
+
+  it("shows no mark and no name with one computer", () => {
+    bar([
+      { id: "a", title: "Terminal", kind: "terminal", computer: main },
+      { id: "b", title: "Agents", kind: "app", computer: main },
+    ]);
+    expect(screen.getByRole("tab", { name: /Terminal/ })).not.toHaveTextContent("🐇");
+    expect(screen.getByRole("tab", { name: /Terminal/ })).not.toHaveTextContent("Main computer");
+    expect(screen.getByRole("tab", { name: /Terminal/ }).closest(".st-tab")).not.toHaveAttribute("data-accent");
+  });
+});

@@ -5,7 +5,9 @@ import { STUDIO_KIND_ICONS } from "../icon-map.js";
 import { IconButton } from "../primitives/IconButton.js";
 import { Status } from "../primitives/Status.js";
 import { MachineChip } from "../primitives/MachineChip.js";
-import type { MachineConnection } from "../primitives/primitive-model.js";
+import { machineConnectionLabel, type MachineConnection } from "../primitives/primitive-model.js";
+import { ComputerMark } from "../primitives/ComputerMark.js";
+import type { ComputerIdentity } from "../computers/computer-identity.js";
 import type { StudioComputerIconKind } from "../icon-map.js";
 
 export type TabBadge = "none" | "dirty" | "working" | "needs-you" | "done";
@@ -15,7 +17,8 @@ export interface TabView {
   title: string;
   kind: StudioTabKind;
   badge?: TabBadge;
-  computer: { name: string; kind: StudioComputerIconKind; connection: MachineConnection };
+  /** `identity` (emoji + color) replaces the name chip when tabs span computers (Figma section 89). */
+  computer: { name: string; kind: StudioComputerIconKind; connection: MachineConnection; identity?: ComputerIdentity };
   /** One accent pulse (first working terminal of first run). */
   pulse?: boolean;
 }
@@ -36,13 +39,18 @@ export interface TabProps extends TabView {
   onContextMenu?: (event: MouseEvent<HTMLDivElement>) => void;
   onDragStart?: (event: DragEvent<HTMLDivElement>) => void;
   onDrop?: (event: DragEvent<HTMLDivElement>) => void;
-  /** Name the computer on the tab (tabs from different computers are open); otherwise icon only. */
+  /** Mark the computer on the tab (tabs from different computers are open); with one computer, nothing. */
   showComputerName?: boolean;
 }
 
-/** Figma Tab `3031:481`: 28 px pill, kind icon, label, machine chip, badge, close. */
+/**
+ * Figma Tab `3031:481` / Tab · computer `3431:237266`: 28 px pill; with tabs on several computers, the computer's
+ * mark leads and the active tab is underlined in its color (or a named chip when no identity is known).
+ */
 export function Tab({ id, title, kind, badge = "none", computer, pulse, active, onActivate, onClose, onContextMenu, onDragStart, onDrop, showComputerName = true }: TabProps) {
   const Icon = KIND_ICON[kind];
+  const computerLabel = `${computer.name}, ${machineConnectionLabel(computer.connection)}`;
+  const mark = showComputerName && computer.identity ? computer.identity : null;
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onActivate(); }
     if (event.key === "Delete") { event.preventDefault(); onClose(); }
@@ -52,6 +60,7 @@ export function Tab({ id, title, kind, badge = "none", computer, pulse, active, 
       className="st-tab"
       data-selected={active ? "true" : undefined}
       data-pulse={pulse ? "true" : undefined}
+      data-accent={mark ? mark.color : undefined}
       draggable
       title={`${title} · ${computer.name}`}
       onAuxClick={(event) => { if (event.button === 1) onClose(); }}
@@ -70,10 +79,11 @@ export function Tab({ id, title, kind, badge = "none", computer, pulse, active, 
         onClick={onActivate}
         onKeyDown={onKeyDown}
       >
+        {mark ? <ComputerMark identity={mark} label={computerLabel} /> : null}
         {badge === "working" ? <Status status="working" /> : <Icon aria-hidden strokeWidth={1.75} />}
         <span className="st-tab-label">{title}</span>
         {badge === "dirty" || badge === "needs-you" || badge === "done" ? <span className="st-tab-badge" data-badge={badge} role="img" aria-label={badge === "dirty" ? "Unsaved" : badge === "done" ? "Done" : "Needs you"} /> : null}
-        <MachineChip name={computer.name} kind={computer.kind} connection={computer.connection} compact iconOnly={!showComputerName} />
+        {showComputerName && !mark ? <MachineChip name={computer.name} kind={computer.kind} connection={computer.connection} compact /> : null}
       </button>
       <button type="button" className="st-tab-close" aria-label={`Close ${title}`} tabIndex={-1} onClick={onClose}>
         <X aria-hidden strokeWidth={1.75} />

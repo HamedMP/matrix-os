@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MessageSquare, Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import {
-  buildCurrentComputer, buildSessionTree, displayComputerName, SetupChecklist, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, EmptyState, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
+  assignComputerIdentities, buildCurrentComputer, buildSessionTree, displayComputerName, SetupChecklist, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, EmptyState, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
   ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, RailPaneHost, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
   type SidebarRow,
 } from "@matrix-os/ui/studio";
@@ -168,8 +168,11 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const rows = useMemo(() => buildSessionTree({ computers, selection: selection === "all" ? "all" : selection, collapsed, filter: search }), [computers, selection, collapsed, search]);
   const visibleTabs = useMemo(() => visibleStudioTabs(tabs, hidden), [tabs, hidden]);
   const thisDevice = localComputers.find((entry) => entry.id === "local");
-  const localChip = useMemo(() => (thisDevice ? { name: thisDevice.label, kind: thisDevice.kind, connection: thisDevice.connection } : undefined), [thisDevice]);
-  const tabViews = useMemo(() => desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection }, localChip), [visibleTabs, data.label, data.kind, connection, localChip]);
+  // Computer identity (Figma section 89): one deterministic emoji + color per computer, shared by every tab.
+  const computerIds = computers.map((entry) => entry.id).join("\n");
+  const identities = useMemo(() => assignComputerIdentities(computerIds.split("\n")), [computerIds]);
+  const localChip = useMemo(() => (thisDevice ? { name: thisDevice.label, kind: thisDevice.kind, connection: thisDevice.connection, identity: identities.get(thisDevice.id) } : undefined), [thisDevice, identities]);
+  const tabViews = useMemo(() => desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection, identity: identities.get(computerId) }, localChip), [visibleTabs, data.label, data.kind, connection, identities, computerId, localChip]);
   const activeTabEntry = tabs.find((t) => t.id === activeTabId);
   const activeProject = activeTabEntry?.projectSlug ?? null;
   const projectPath = data.projects.find((p) => p.slug === activeProject)?.localPath ?? null;

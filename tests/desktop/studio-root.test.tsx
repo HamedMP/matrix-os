@@ -117,8 +117,8 @@ describe("Electron Studio root", () => {
       useTabs.getState().openTab({ kind: "terminal", title: "api", sessionName: "main:t1" });
       render(<DesktopStudioRoot onViewChange={vi.fn()} />);
       // jsdom's platform is not a Mac, so the local computer is "This computer".
-      expect(screen.getByRole("tab", { name: /zsh.*This computer/ })).toBeInTheDocument();
-      expect(screen.getByRole("tab", { name: /api.*Main computer/ })).toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: /zsh/ })).toHaveAccessibleName(/This computer/);
+      expect(screen.getByRole("tab", { name: /api/ })).toHaveAccessibleName(/Main computer/);
       act(() => { runStudioShortcut("app.switch-1"); });
       expect(screen.getByRole("group", { name: "zsh pane" })).toHaveTextContent("This computer");
     } finally {

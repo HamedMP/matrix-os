@@ -9,7 +9,7 @@ const STUDIO_KIND: Record<TabKind, StudioTabKind> = {
   vscode: "builtin", notes: "app", apps: "app", app: "app", settings: "builtin", shared: "chat", studio: "builtin",
 };
 
-export interface StudioComputerChip { name: string; kind: TabView["computer"]["kind"]; connection: TabView["computer"]["connection"] }
+export type StudioComputerChip = TabView["computer"];
 
 /**
  * Electron tabs → Studio tab strip entries; each tab carries its computer's chip (R10): a terminal on this
