@@ -143,6 +143,18 @@ export function nativeFilesProvider(api: ApiClient): FilesProvider {
         }
       },
       async restore(receipt) { try { await api.post("/api/files/trash/restore", receipt); } catch (error: unknown) { throw asFilesError(error); } },
+      /** A move's source goes to Trash only while it still holds the bytes that were copied. */
+      async trashIfUnchanged(path, expect, signal) {
+        try {
+          const body = await api.post<{ trashPath?: unknown; entryId?: unknown }>("/api/files/delete-if-unchanged", { path, expect }, { signal, timeoutMs: 30_000 });
+          if (typeof body.trashPath !== "string") throw new FilesProviderError("unavailable");
+          return { trashPath: body.trashPath, ...(typeof body.entryId === "string" ? { entryId: body.entryId } : {}) };
+        } catch (error: unknown) {
+          if (signal?.aborted) throw error;
+          if (error instanceof AppError && error.httpStatus === 409) return "changed";
+          throw asFilesError(error);
+        }
+      },
     },
     versions: {
       async list(path) {
