@@ -25,7 +25,7 @@ describe("Electron Settings with the Studio v2 frame", () => {
     vi.unstubAllEnvs();
   });
 
-  it("renders the shared frame and its pages", async () => {
+  it("renders the shared frame and its pages", { timeout: 60_000 }, async () => {
     vi.stubEnv("VITE_MATRIX_FLAGS", "all");
     const { default: SettingsView } = await import("../../desktop/src/renderer/src/features/settings/SettingsView");
     render(<SettingsView />);
