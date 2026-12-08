@@ -274,6 +274,18 @@ describe("Calendar office home recovery", () => {
     expect(screen.queryByRole("button", { name: /ask a rabbit/ })).toBeNull();
     expect(screen.getByText(/^AI access is not turned on for Calendar/)).toBeTruthy();
   });
+
+  it("caps the Home rabbit input at the length the Assistant reads", async () => {
+    Object.assign(bridge, flag);
+    render(<App />);
+    const input = await screen.findByRole<HTMLInputElement>("textbox", { name: "Ask a rabbit" });
+    await waitFor(() => expect(input.disabled).toBe(false));
+    expect.soft(input.maxLength).toBe(1_000);
+    const constraint = " Keep Friday clear.";
+    fireEvent.change(input, { target: { value: "x".repeat(1_000 - constraint.length) + constraint } });
+    fireEvent.click(screen.getByRole("button", { name: "Draft it" }));
+    await waitFor(() => expect(bridge.prompts[0]).toContain(constraint));
+  });
 });
 
 describe("Calendar app journey", () => {

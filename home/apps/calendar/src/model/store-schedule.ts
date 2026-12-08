@@ -44,7 +44,7 @@ import {
 } from "./drafts";
 import { ownerBusyBlocks } from "./owner-busy";
 import type { CalendarPersistence } from "./preferences";
-import { mergeProposals, parseProposals, proposalsFromSlots, type Proposal, type ProposalSource } from "./proposals";
+import { MAX_PROPOSALS, mergeProposals, parseProposals, proposalsFromSlots, sortProposals, type Proposal, type ProposalSource } from "./proposals";
 import { MAX_SLOT_RESULTS, busyOverlays, findSlots, isSlotDuration } from "./slots";
 import {
   MAX_BUSY_BLOCKS,
@@ -170,14 +170,14 @@ export interface ScheduleActions {
   receiveProposals(raw: unknown, source?: ProposalSource): Proposal[];
   /** Reads the agent's proposals from the proposals table. */
   loadAgentProposals(): Promise<void>;
-  /** Removes the proposal, using the row id captured before any deferred decline. */
-  dismissProposal(proposalId: string, rowId?: string): void;
+  /** Dismisses the proposal, using the copy captured before any deferred decline. */
+  dismissProposal(proposal: string | Proposal): Promise<void>;
   clearProposals(source?: ProposalSource): void;
   /** Removes a proposal after it became an event (also deletes its stored row). */
   proposalUsed(proposalId: string): void;
   /** True when a draft from this proposal id was saved as an event (the most recent `MAX_USED_PROPOSALS`). */
   wasProposalUsed(proposalId: string): boolean;
-  /** True when the owner dismissed this proposal instead of adding it. */
+  /** True while an owner decline is being saved and after it succeeds. */
   wasProposalDismissed(proposalId: string): boolean;
 }
 
@@ -290,16 +290,49 @@ export function createScheduleActions(ctx: StoreContext, persistence: CalendarPe
   // Ids of proposals dismissed or used, so a table read that was out when its row was deleted cannot put it back.
   const removedProposals: string[] = [];
 
-  function removeProposal(proposalId: string, capturedRowId?: string): void {
+  function removeProposal(proposalId: string): void {
     remember(removedProposals, proposalId);
-    const proposal = ctx.get().proposals.find((item) => item.id === proposalId);
-    const rowId = capturedRowId ?? (proposal?.source === "agent" ? proposal.rowId : undefined);
-    ctx.set((state) => ({ ...state, proposals: state.proposals.filter((item) => item.id !== proposalId) }));
-    if (rowId) {
-      persistence.deleteProposal(rowId).catch((error: unknown) => {
-        ctx.report("delete proposal", error);
+    ctx.set((state) => ({
+      ...state,
+      proposals: state.proposals.filter((item) => item.id !== proposalId),
+      proposalDeclines: state.proposalDeclines.filter(({ proposal }) => proposal.id !== proposalId),
+    }));
+  }
+
+  function removingProposal(id: string): boolean {
+    return removedProposals.includes(id)
+      || ctx.get().proposalDeclines.some(({ proposal, status }) => proposal.id === id && status === "saving");
+  }
+
+  async function dismissProposal(ref: string | Proposal): Promise<void> {
+    const proposal = typeof ref === "string" ? ctx.get().proposals.find(({ id }) => id === ref) : ref;
+    if (!proposal || removingProposal(proposal.id)) return;
+    const rowId = proposal.source === "agent" ? proposal.rowId : undefined;
+    if (!rowId) { removeProposal(proposal.id); return; }
+    const otherDeclines = (state: CalendarState) => state.proposalDeclines.filter((entry) => entry.proposal.id !== proposal.id);
+    ctx.set((state) => ({
+      ...state,
+      proposals: state.proposals.filter(({ id }) => id !== proposal.id),
+      proposalDeclines: [...otherDeclines(state), { proposal, status: "saving" }],
+    }));
+    try {
+      await persistence.deleteProposal(rowId);
+    } catch (error: unknown) {
+      ctx.report("delete proposal", error);
+      if (removedProposals.includes(proposal.id)) return;
+      ctx.set((state) => {
+        const others = otherDeclines(state);
+        const failed = [...others.filter(({ status }) => status === "failed"), { proposal, status: "failed" as const }];
+        return {
+          ...state,
+          proposals: state.proposals.some(({ id }) => id === proposal.id)
+            ? state.proposals : sortProposals([proposal, ...state.proposals.slice(0, MAX_PROPOSALS - 1)]),
+          proposalDeclines: [...others.filter(({ status }) => status === "saving"), ...failed.slice(-MAX_PROPOSALS)],
+        };
       });
+      return;
     }
+    removeProposal(proposal.id);
   }
 
   return {
@@ -341,7 +374,7 @@ export function createScheduleActions(ctx: StoreContext, persistence: CalendarPe
         return false;
       }
       // A dismissed (declined) proposal stays closed, even from an Assistant answer holding the object.
-      if (removedProposals.includes(proposal.id)) return false;
+      if (removingProposal(proposal.id)) return false;
       const draftBase = base(proposal.calendarId);
       if (!draftBase) return false;
       return open(draftFromProposal(proposal, draftBase), { proposalId: proposal.id, proposalSource: proposal.source });
@@ -444,7 +477,7 @@ export function createScheduleActions(ctx: StoreContext, persistence: CalendarPe
     },
 
     receiveProposals(raw, source = "agent") {
-      const proposals = parseProposals(raw, source);
+      const proposals = parseProposals(raw, source).filter(({ id }) => !removingProposal(id));
       ctx.set((state) => ({ ...state, proposals: mergeProposals(state.proposals, proposals, source) }));
       return proposals;
     },
@@ -455,24 +488,30 @@ export function createScheduleActions(ctx: StoreContext, persistence: CalendarPe
       try {
         const rows = await persistence.loadProposals();
         if (token !== proposalsToken) return;
-        const removed = new Set(removedProposals);
-        const proposals = parseProposals(rows, "agent").filter((proposal) => !removed.has(proposal.id));
+        const proposals = parseProposals(rows, "agent").filter(({ id }) => !removingProposal(id));
         ctx.set((state) => ({ ...state, proposals: mergeProposals(state.proposals, proposals, "agent") }));
       } catch (error: unknown) {
         ctx.report("load proposals", error);
       }
     },
 
-    dismissProposal: removeProposal,
+    dismissProposal,
     proposalUsed(proposalId) {
       remember(usedProposals, proposalId);
+      const proposal = ctx.get().proposals.find(({ id }) => id === proposalId);
+      const rowId = proposal?.source === "agent" ? proposal.rowId : undefined;
       removeProposal(proposalId);
+      if (rowId) {
+        persistence.deleteProposal(rowId).catch((error: unknown) => {
+          ctx.report("delete proposal", error);
+        });
+      }
     },
     wasProposalUsed(proposalId) {
       return usedProposals.includes(proposalId);
     },
     wasProposalDismissed(proposalId) {
-      return removedProposals.includes(proposalId) && !usedProposals.includes(proposalId);
+      return removingProposal(proposalId) && !usedProposals.includes(proposalId);
     },
 
     clearProposals(source) {

@@ -9,11 +9,13 @@ import { CalendarClock, CalendarDays, CalendarRange, Grid2x2, House, List, Plug,
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { AppFrame, AskRabbitBox, EmptyHome, connectAppsHint } from "../../../../_shared/office-ui";
 import { instantToMs, type CalendarEvent } from "../../../../_shared/office-accounts/types/calendar";
+import { MAX_REQUEST_CHARS } from "../../agent/prompt";
 import { eventReadKey, type CalendarEventRead, type CalendarState, type CalendarStore } from "../../model";
 import { addDays, dayKeyAt, dayStartMs, instantAtWall } from "../../model/dates";
 import type { CalendarView } from "../../model/ranges";
 import { formatTime, formatWeekdayShort } from "../format";
 import { freeBusyRows, todayTimeline, toApprove, uncheckedAccounts, upcoming, type TimelineEntry } from "./home-model";
+import { DeclineFeedback } from "./DeclineFeedback";
 import { usePendingDeclines, type PendingDeclines } from "./pending-declines";
 import "./calendar-home.css";
 
@@ -115,7 +117,8 @@ function useHomeEvents(read: CalendarHomeProps["readEvents"], state: CalendarSta
 export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal, onDecline, onAskRabbit, onConnect, onRecheckAccounts, readEvents, declines, aiUnavailable = null, aiChecking = false }: CalendarHomeProps) {
   // Pending declines live in the Calendar app (they survive switching to Week); standalone, the home keeps its own.
   const own = usePendingDeclines(onDecline);
-  const { declining, start: startDecline, undo: undoDecline } = declines ?? own;
+  const pending = declines ?? own;
+  const { declining, start: startDecline } = pending;
 
   // Grid events can still display while the home's read catches up, without vouching for free time.
   const homeRead = useHomeEvents(readEvents, state, now);
@@ -174,7 +177,7 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
   const rabbit = onAskRabbit && (
     <div className="cal-home__rabbit">
       <AskRabbitBox example="Find an hour with Ana and Theo next week" suggestions={RABBIT_SUGGESTIONS}
-        onSubmit={onAskRabbit} unavailable={aiUnavailable} busy={aiChecking} />
+        onSubmit={onAskRabbit} unavailable={aiUnavailable} busy={aiChecking} maxLength={MAX_REQUEST_CHARS} />
     </div>
   );
 
@@ -284,14 +287,7 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
             )}
           </section>
         </div>
-        <div className="oui-home__live" aria-live="polite">
-          {declining.length > 0 && (
-            <div className="oui-home__undo" role="status">
-              <span>{declining.length === 1 ? "Proposal declined" : `${declining.length} proposals declined`}</span>
-              <button type="button" className="oui-button oui-button--ghost" onClick={undoDecline}>Undo</button>
-            </div>
-          )}
-        </div>
+        <DeclineFeedback pending={pending} attempts={state.proposalDeclines} onRetry={onDecline} />
       </div>
       )}
     </AppFrame>

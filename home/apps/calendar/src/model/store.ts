@@ -16,7 +16,7 @@ import {
   type IsoInstant,
 } from "../../../_shared/office-accounts/types/calendar";
 import { applyCalendarVisibility, listingFrom } from "./calendar-list";
-import { cacheKey, eventReadKey, eventsInRange, freshEntry, markStale, putEntry, rangeComplete, touchEntries, type EventCache } from "./cache";
+import { cacheKey, eventReadKey, eventsInRange, freshEntry, markStale, putEntry, rangeComplete, retainCalendarAccounts, sameCalendarAccount, touchEntries, type EventCache } from "./cache";
 import { dayKeyAt, isDayKey, resolveTimeZone, type DayKey } from "./dates";
 import {
   DEFAULT_PREFERENCES,
@@ -218,8 +218,8 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
 
   /** The same request while one is in flight returns that request instead of fetching twice. */
   function loadEvents(loadOptions: { force?: boolean } = {}): Promise<void> {
-    const { range, calendars } = state;
-    const key = [range.start, range.end, loadOptions.force ? "force" : "", ...calendars.filter((c) => c.visible).map((c) => c.id)].join("|");
+    const { range, calendars, timeZone } = state;
+    const key = `${loadOptions.force === true}:${eventReadKey(range.start, range.end, timeZone, calendars)}`;
     if (inflight?.key === key) return inflight.promise;
     const promise = runLoadEvents(loadOptions).finally(() => {
       if (inflight?.promise === promise) inflight = null;
@@ -229,7 +229,7 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
   }
 
   interface Fetched {
-    results: PromiseSettledResult<{ calendarIds: string[]; events: CalendarEvent[] }>[];
+    results: PromiseSettledResult<{ accountId: string; calendarIds: string[]; events: CalendarEvent[] }>[];
     /** When the reply was asked for, so a later reply for an overlapping range wins. */
     askedAt: number;
     /**
@@ -255,7 +255,7 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
       const connection = ctx.connectionFor(accountId);
       if (!connection) throw new ProviderError("not_connected");
       const events = await connection.provider.listEvents({ calendarIds, start, end });
-      return { calendarIds, events };
+      return { accountId, calendarIds, events };
     }));
     return { results, askedAt, mark, seq, askedDuring };
   }
@@ -272,7 +272,7 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
     const confirmed = writeLog.endRead(fetched.mark);
     const stored = storeResults(current, fetched, confirmed, start, end, action);
     const pending = rebasePending(current.pending, stored.replies, fetched.seq, fetched.askedDuring);
-    return { state: { ...current, pending, cache: reapplyPending(stored.cache, pending) }, error: stored.error };
+    return { state: { ...current, pending, cache: reapplyPending(stored.cache, pending, current.calendars) }, error: stored.error };
   }
 
   function storeResults(
@@ -299,10 +299,13 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
         error ??= ctx.report(action, result.reason);
         continue;
       }
-      for (const calendarId of result.value.calendarIds) {
-        const events = withConfirmedWrites(result.value.events.filter((event) => event.calendarId === calendarId), confirmed, calendarId, startMs, endMs);
+      const { accountId, calendarIds, events: fetchedEvents } = result.value;
+      for (const calendarId of calendarIds) {
+        const calendar = { id: calendarId, accountId };
+        if (!current.calendars.some((listed) => sameCalendarAccount(listed, calendar))) continue;
+        const events = withConfirmedWrites(fetchedEvents.filter((event) => event.calendarId === calendarId), confirmed, calendar, startMs, endMs);
         nextCache = putEntry(nextCache, { calendarId, start, end, events, fetchedAt: fetched.askedAt }, { keep });
-        replies.push({ calendarId, startMs, endMs, events });
+        replies.push({ calendar, startMs, endMs, events });
       }
     }
     return { cache: nextCache, replies, error };
@@ -393,6 +396,7 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
       ...current,
       accounts: listed.map((connection) => ({ ...connection.account })),
       calendars: applyCalendarVisibility(calendars, current.preferences),
+      cache: retainCalendarAccounts(current.cache, current.calendars, calendars),
       accountsStatus: error && calendars.length === 0 ? "error" : "ready",
       accountsError: error,
       unreadAccounts,

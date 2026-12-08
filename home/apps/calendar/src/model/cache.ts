@@ -43,6 +43,12 @@ export interface EventCache {
   order: string[];
 }
 
+export type CalendarReadScope = Pick<CalendarInfo, "id" | "accountId">;
+
+export function sameCalendarAccount(a: CalendarReadScope, b: CalendarReadScope): boolean {
+  return a.id === b.id && a.accountId === b.accountId;
+}
+
 export function emptyCache(): EventCache {
   return { entries: {}, order: [] };
 }
@@ -53,8 +59,19 @@ export function cacheKey(calendarId: string, start: IsoInstant, end: IsoInstant)
 
 /** Identity of a complete read of the visible calendars for one range. */
 export function eventReadKey(start: IsoInstant, end: IsoInstant, timeZone: string, calendars: readonly CalendarInfo[]): string {
-  const ids = calendars.filter((calendar) => calendar.visible).map((calendar) => calendar.id).sort();
-  return JSON.stringify([start, end, timeZone, ids]);
+  const scopes = calendars.filter((calendar) => calendar.visible)
+    .sort((a, b) => a.id.localeCompare(b.id) || a.accountId.localeCompare(b.accountId))
+    .map(({ id, accountId }) => [id, accountId]);
+  return JSON.stringify([start, end, timeZone, scopes]);
+}
+
+/** A different account may have a different view of the same shared calendar. */
+export function retainCalendarAccounts(cache: EventCache, before: readonly CalendarInfo[], after: readonly CalendarInfo[]): EventCache {
+  const accounts = Object.fromEntries(after.map(({ id, accountId }) => [id, accountId]));
+  const changed = new Set(before.filter(({ id, accountId }) => accounts[id] !== accountId).map(({ id }) => id));
+  if (changed.size === 0) return cache;
+  const order = cache.order.filter((key) => !changed.has(cache.entries[key].calendarId));
+  return { order, entries: Object.fromEntries(order.map((key) => [key, cache.entries[key]])) };
 }
 
 function entryKey(entry: EventCacheEntry): string {

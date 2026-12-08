@@ -10,11 +10,17 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { clearOfficeHomeMemory } from "../../../../home/apps/_shared/office-ui/home/office-home-client";
 import { render } from "@testing-library/react";
 import React from "react";
-import { CalendarHome } from "../../../../home/apps/calendar/src/ui/home/CalendarHome";
-import { NOW, setup, settle } from "./helpers";
+import App from "../../../../home/apps/calendar/src/App";
+import { createMemoryPersistence } from "../../../../home/apps/calendar/src/model/preferences";
+import { createCalendarStore } from "../../../../home/apps/calendar/src/model/store";
+import { CalendarApp } from "../../../../home/apps/calendar/src/ui/CalendarApp";
+import { CalendarHome, DECLINE_UNDO_MS } from "../../../../home/apps/calendar/src/ui/home/CalendarHome";
+import { ACCOUNT, NOW, setup, settle } from "./helpers";
+import { FakeMatrixOS } from "../app-flow-bridge";
+import { calendarInfo, FakeCalendarProvider } from "../model/fake-provider";
 import { event } from "../model/fixtures";
 
-afterEach(() => { cleanup(); clearOfficeHomeMemory(); vi.useRealTimers(); });
+afterEach(() => { cleanup(); clearOfficeHomeMemory(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 const on = { features: { office_v2: true } };
 const proposal = { id: "p1", start: "2026-11-25T16:00:00Z", end: "2026-11-25T16:30:00Z", title: "Kickoff with Ana", note: "Ana asked for a kickoff" };
@@ -139,6 +145,38 @@ describe("Calendar Today home reads its own day (Codex P1)", () => {
 });
 
 describe("Calendar Today home freshness (Codex P1)", () => {
+  it("checks a shared calendar again when a different account starts serving it", async () => {
+    const empty = new FakeCalendarProvider([calendarInfo("shared")]);
+    const busy = new FakeCalendarProvider([calendarInfo("shared")]);
+    const other = { ...ACCOUNT, id: "google:other@example.com", address: "other@example.com", displayName: "Other account" };
+    const meeting = event({ id: "shared/review", calendarId: "shared", title: "Shared review", start: "2026-11-23T17:00:00Z", end: "2026-11-23T18:00:00Z" });
+    busy.events = [meeting];
+    let serving = { account: ACCOUNT, provider: empty };
+    const store = createCalendarStore({
+      connect: async () => [serving],
+      persistence: createMemoryPersistence({ preferences: { timeZone: "America/New_York" } }),
+      now: () => NOW,
+    });
+    render(<CalendarApp store={store} now={() => NOW} officeBridge={on} />);
+    await act(() => store.init());
+    expect(await screen.findByText("Free · 8 h")).toBeTruthy();
+
+    empty.holdReads = true;
+    empty.events = [{ ...meeting, id: "shared/older", title: "Previous account review" }];
+    let previousRead!: Promise<void>;
+    await act(async () => { previousRead = store.loadEvents({ force: true }); });
+    serving = { account: other, provider: busy };
+    busy.holdReads = true;
+    let switching!: Promise<void>;
+    await act(async () => { switching = store.loadAccounts(); });
+    expect.soft(screen.queryByText("Free · 8 h")).toBeNull();
+    expect.soft(busy.callsTo("listEvents").length).toBeGreaterThan(0);
+    await act(async () => { busy.holdReads = false; busy.releaseReads(); await switching; });
+    await act(async () => { empty.holdReads = false; empty.releaseReads(); await previousRead; });
+    expect.soft(store.getSnapshot().events.map((item) => item.title)).toEqual(["Shared review"]);
+    expect(screen.getByText("Shared review")).toBeTruthy();
+  });
+
   // Fault: Today read once and kept showing that read while it stayed open.
   it("reads its day again when the window comes back", async () => {
     const { store } = await setup({ officeBridge: on, preferences: { view: "day" } });
@@ -146,7 +184,7 @@ describe("Calendar Today home freshness (Codex P1)", () => {
     cleanup();
     const read = vi.fn(store.readEventRange);
     render(<CalendarHome state={store.getSnapshot()} now={NOW} canCreate onView={() => undefined} onNew={() => undefined}
-      onProposal={() => undefined} onDecline={() => undefined} readEvents={read} />);
+      onProposal={() => undefined} onDecline={async () => undefined} readEvents={read} />);
     await settle();
     const before = read.mock.calls.length;
     act(() => { window.dispatchEvent(new Event("focus")); });
@@ -162,6 +200,45 @@ describe("Calendar Today home freshness (Codex P1)", () => {
     fireEvent.click(within(card).getByRole("button", { name: "Check again" }));
     expect(loadAccounts).toHaveBeenCalled();
   });
+});
+
+it("restores a failed decline and lets the owner retry the stored deletion", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
+  const bridge = Object.assign(new FakeMatrixOS(), on);
+  const row = { id: proposal.id, title: proposal.title, start_at: proposal.start, end_at: proposal.end };
+  bridge.tables.calendar_proposals.push(row);
+  const pending = Promise.withResolvers<{ ok: true }>();
+  const remove = vi.spyOn(bridge.db, "delete").mockImplementationOnce(() => pending.promise);
+  vi.stubGlobal("MatrixOS", bridge);
+  const app = render(<App />);
+  const title = () => screen.queryByText(proposal.title, { selector: ".cal-home__approval-title" });
+  await screen.findByText(proposal.title, { selector: ".cal-home__approval-title" });
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  vi.setSystemTime(NOW);
+  fireEvent.click(screen.getByRole("button", { name: "Decline" }));
+  await act(() => vi.advanceTimersByTimeAsync(DECLINE_UNDO_MS));
+  expect(remove).toHaveBeenCalledWith("calendar_proposals", proposal.id);
+  expect.soft(screen.queryByText("Declining proposal…")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  const nextRow = { ...row, id: "p2", title: "Next review", start_at: "2026-11-26T16:00:00Z", end_at: "2026-11-26T16:30:00Z" };
+  await act(() => bridge.writeRow("calendar_proposals", nextRow));
+  expect(screen.getByText(nextRow.title, { selector: ".cal-home__approval-title" })).toBeTruthy();
+  expect(title()).toBeNull();
+
+  await act(async () => { pending.reject(new Error("storage unavailable")); });
+  expect.soft(title()).toBeTruthy();
+  const retry = screen.getByRole("button", { name: "Retry" });
+  await act(async () => { fireEvent.click(retry); });
+  expect(bridge.tables.calendar_proposals).toEqual([nextRow]);
+  expect(title()).toBeNull();
+  app.unmount();
+  vi.useRealTimers();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
+  render(<App />);
+  expect(await screen.findByText(nextRow.title, { selector: ".cal-home__approval-title" })).toBeTruthy();
+  expect(title()).toBeNull();
 });
 
 describe("Calendar Today home Upcoming", () => {

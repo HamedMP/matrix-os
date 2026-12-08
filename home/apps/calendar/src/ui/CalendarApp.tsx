@@ -7,6 +7,7 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } fro
 import { CalendarDays } from "lucide-react";
 import { AppFrame, ShortcutSheet, aiAccessMessage, openIntegrationsSettings, useAiAccess, useOfficeHomeFlag, useShortcutSheet, type AiAccessBridge, type ConnectBridge, type OfficeHomeBridge } from "../../../_shared/office-ui";
 import { CalendarHome } from "./home/CalendarHome";
+import { DeclineFeedback } from "./home/DeclineFeedback";
 import { usePendingDeclines } from "./home/pending-declines";
 import { instantToMs, type EventResponse } from "../../../_shared/office-accounts/types/calendar";
 import { dayKeyAt, defaultCalendar, type CalendarStore } from "../model";
@@ -290,15 +291,7 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
             marker={state.draft ? null : marker}
           />
           {sheet}
-          {/* A Decline made on Today keeps its Undo after switching to the grid (spec 2788 §4). */}
-          {declines.declining.length > 0 && (
-            <div className="oui-home__live" aria-live="polite">
-              <div className="oui-home__undo" role="status">
-                <span>{declines.declining.length === 1 ? "Proposal declined" : `${declines.declining.length} proposals declined`}</span>
-                <button type="button" className="oui-button oui-button--ghost" onClick={declines.undo}>Undo</button>
-              </div>
-            </div>
-          )}
+          <DeclineFeedback pending={declines} attempts={state.proposalDeclines} onRetry={store.dismissProposal} />
         </div>
       </AppFrame>
       )}
