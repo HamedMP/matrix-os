@@ -378,7 +378,7 @@ Every frame in section 61 (`3142:108007`) and section 62 (`3142:108011`) is list
 - `POST /webhooks/slack/interactions`
 - `POST /webhooks/telegram/:pathSecret`
 - Home to platform: `POST /internal/slack/progress`, `POST /internal/slack/spend`, `POST /internal/messaging/notify`
-- Platform to home (gateway): `POST /api/messaging/rabbit/inbound-media`, `POST /api/messaging/rabbit/speak`, and decisions on the existing `POST /api/chats/:chatId/runs/:runId/approvals/:approvalId` through `whatsapp/agent-client.ts` (R-W7)
+- Platform to home (gateway): `POST /api/messaging/rabbit/inbound-media`, `POST /api/messaging/rabbit/speak`, and decisions on `POST /api/chats/:chatId/runs/:runId/approvals/:approvalId` through `whatsapp/agent-client.ts` (R-W7). After a conflict, an authenticated GET on the same path reads the recorded outcome for that owner's exact approval.
 
 **SDK** (`@matrix-os/client`, namespace module `packages/client/src/namespaces/messaging.ts`):
 

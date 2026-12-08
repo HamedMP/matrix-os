@@ -67,6 +67,7 @@ function routeService(overrides: Partial<CanonicalChatRouteService> = {}): Canon
       runs: [],
       activities: [],
     })),
+    getApprovalOutcome: vi.fn(async () => null),
     admitTurn: vi.fn(async () => {
       throw new Error("not configured");
     }),
