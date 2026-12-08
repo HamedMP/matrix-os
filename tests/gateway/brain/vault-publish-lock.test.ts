@@ -1,9 +1,9 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ownerFileLockLocation } from "@matrix-os/contracts/owner-file-lock";
-import { assertInsideVault } from "../../../packages/gateway/src/brain/path-policy.js";
+import { assertInsideVault, readVaultFile } from "../../../packages/gateway/src/brain/path-policy.js";
 import { VaultService } from "../../../packages/gateway/src/brain/vault-service.js";
 import { observeLocalFile, replaceIfUnchanged } from "../../../packages/sync-client/src/daemon/local-replace.js";
 
@@ -46,6 +46,15 @@ describe("Brain note publication and sync", () => {
       ? service.write({ path: original, baseEtag, content: "stale draft" })
       : service.move(original, destination, baseEtag);
   }
+
+  it.each([12, 13])("reads through EOF or refuses the whole growing note at the %i-byte limit", async (limit) => {
+    const file = await readVaultFile(home, from, limit, async (...args) => {
+      await assertInsideVault(...args);
+      await appendFile(from, " added");
+    });
+    expect(file).not.toBeNull();
+    expect(file!.bytes?.toString("utf8") ?? null).toBe(limit === 13 ? "initial added" : null);
+  });
 
   it.each(["save", "rename"] as const)("keeps the newer note when sync advances the base before %s takes the lock", async (operation) => {
     const staged = join(home, "sync-stage");

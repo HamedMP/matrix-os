@@ -129,12 +129,18 @@ export async function readVaultFile(homePath: string, absolute: string, maxBytes
     if (!info.isFile()) throw new BrainError("invalid");
     await check(homePath, absolute, handle);
     if (info.size > maxBytes) return { info, bytes: null };
-    const buffer = Buffer.alloc(Math.min(maxBytes, info.size) + 1);
+    let buffer = Buffer.alloc(info.size + 1);
     let length = 0;
     while (length < buffer.byteLength) {
       const { bytesRead } = await handle.read(buffer, length, buffer.byteLength - length, length);
       if (bytesRead === 0) break;
       length += bytesRead;
+      if (length === buffer.byteLength && length <= maxBytes) {
+        // An append overtook fstat. Continue to EOF, keeping one byte to detect overflow.
+        const expanded = Buffer.alloc(maxBytes + 1);
+        buffer.copy(expanded);
+        buffer = expanded;
+      }
     }
     // Grew past the cap after the size check: treated like any other oversized file.
     if (length > maxBytes) return { info, bytes: null };
