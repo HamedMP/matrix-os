@@ -55,12 +55,8 @@ export interface BrainRouteOptions {
   now?: () => Date;
 }
 
-/**
- * Wire limit for a save. JSON doubles quotes, backslashes and newlines, so a 1 MiB note can take
- * 2 MiB as a string; the rest is room for the path and etag. The 1 MiB content limit is enforced
- * on the decoded note (`BrainWriteNoteRequestSchema`, `VaultService.write`).
- */
-const NOTE_PUT_LIMIT = 2 * BRAIN_NOTE_MAX_BYTES + 64 * 1024;
+/** Six wire bytes per decoded byte for JSON escapes, plus the path and request envelope. */
+const NOTE_PUT_LIMIT = 6 * BRAIN_NOTE_MAX_BYTES + 64 * 1024;
 /** Frames waiting for a slow event-stream client before it is disconnected. */
 export const SSE_QUEUE_MAX_BYTES = 256 * 1024;
 const SMALL_LIMIT = 16 * 1024;
