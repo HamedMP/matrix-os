@@ -234,8 +234,8 @@ export function createFreeRuntimeProvisioner(deps: FreeRuntimeProvisionerDeps) {
   async function claimFreeSlot(trx: PlatformDB, clerkUserId: string): Promise<'busy' | null> {
     const at = now();
     await takeCapacityLock(trx);
-    if (deps.capacity && await deps.capacity.admit(trx, { clerkUserId, at }) === 'busy') return 'busy';
     if (await countsAsFreeOwner(trx, clerkUserId, at, config.maxProvisionAttempts)) return null;
+    if (deps.capacity && await deps.capacity.admit(trx, { clerkUserId, at }) === 'busy') return 'busy';
     return await countFreeOwners(trx, at, config.maxProvisionAttempts) >= config.maxRuntimes ? 'busy' : null;
   }
 
@@ -330,10 +330,10 @@ export function createFreeRuntimeProvisioner(deps: FreeRuntimeProvisionerDeps) {
         }
       }
       // The build claim's decision (claimFreeSlot), read without its lock.
+      if (free && await countsAsFreeOwner(db, clerkUserId, at, config.maxProvisionAttempts)) return 'open';
       if (deps.capacity) {
         if (!deps.capacity.peek || await deps.capacity.peek(db, { clerkUserId, at }) === 'busy') return 'full';
       }
-      if (free && await countsAsFreeOwner(db, clerkUserId, at, config.maxProvisionAttempts)) return 'open';
       return await countFreeOwners(db, at, config.maxProvisionAttempts) >= config.maxRuntimes ? 'full' : 'open';
     },
     /**
