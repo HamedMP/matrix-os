@@ -141,6 +141,36 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
     }
   });
 
+  it("a short outage after a long one still holds and sends its keys (Greptile #4132)", async () => {
+    renderView();
+    await act(async () => undefined);
+    await attach("observer");
+    fireEvent.press(screen.getByTestId("session-take-control"));
+    await act(async () => undefined);
+    await attach("writer");
+    jest.useFakeTimers();
+    try {
+      const socket = last();
+      socket.open = false;
+      await act(async () => { socket.options.onStatus?.("closed"); });
+      fireEvent.press(screen.getByTestId("key-up"));
+      act(() => { jest.advanceTimersByTime(5_100); });
+      socket.open = true;
+      await attach("writer");
+      await act(async () => undefined);
+      // Back in control without typing; then a short outage.
+      socket.open = false;
+      await act(async () => { socket.options.onStatus?.("closed"); });
+      fireEvent.press(screen.getByTestId("key-escape"));
+      socket.open = true;
+      await attach("writer");
+      await act(async () => undefined);
+      expect(socket.sent).toEqual(["\x1b"]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it("shows the exit code and Restart for an ended session", async () => {
     renderView();
     await act(async () => undefined);

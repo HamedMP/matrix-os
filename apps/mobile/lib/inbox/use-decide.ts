@@ -22,6 +22,25 @@ function newClientRequestId(): string {
  * plays (skipped under reduced motion), and the decision is sent at once
  * (open question 52). One clientRequestId per item, so a retry applies once.
  */
+/** Decisions kept per Inbox (MB-I4): the newest stay; an in-flight one is never evicted. */
+export const MAX_DECISION_VIEWS = 64;
+
+/** Adds `view` at `key` and evicts the oldest settled views past the cap. */
+export function withDecisionView(current: Record<string, DecisionView>, key: string, view: DecisionView): Record<string, DecisionView> {
+  const next: Record<string, DecisionView> = { ...current };
+  delete next[key];
+  next[key] = view;
+  const keys = Object.keys(next);
+  let excess = keys.length - MAX_DECISION_VIEWS;
+  for (const candidate of keys) {
+    if (excess <= 0) break;
+    if (candidate === key || next[candidate]?.phase === "sending") continue;
+    delete next[candidate];
+    excess -= 1;
+  }
+  return next;
+}
+
 export function useDecide(onSettled?: () => void) {
   const client = useMobileClient();
   const reduceMotion = useReduceMotion();
@@ -30,7 +49,7 @@ export function useDecide(onSettled?: () => void) {
 
   const decide = useCallback(async (item: MergedInboxItem, option: ApprovalOption) => {
     const key = `${item.computerId}/${item.id}`;
-    setViews((current) => ({ ...current, [key]: { phase: "sending", option } }));
+    setViews((current) => withDecisionView(current, key, { phase: "sending", option }));
     if (option !== "deny" && !reduceMotion) successHaptic();
     let requestId = requestIds.get(key);
     if (!requestId) {
@@ -46,11 +65,11 @@ export function useDecide(onSettled?: () => void) {
         client.computer(item.computerId).agents.approvals.decide(approvalId, decisionRequest(item, option, requestId)),
         settle,
       ]);
-      setViews((current) => ({ ...current, [key]: viewForResult(option, result) }));
+      setViews((current) => withDecisionView(current, key, viewForResult(option, result)));
       onSettled?.();
     } catch (error: unknown) {
       console.warn("[inbox] decision failed", error instanceof Error ? error.name : typeof error);
-      setViews((current) => ({ ...current, [key]: { phase: "failed", option } }));
+      setViews((current) => withDecisionView(current, key, { phase: "failed", option }));
     }
   }, [client, onSettled, reduceMotion, requestIds]);
 
