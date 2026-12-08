@@ -19,6 +19,23 @@ function messageOf(error: unknown): string {
   return error instanceof DiscoveryClientError ? error.message : "Something went wrong. Try again.";
 }
 
+/** Every programme (an owner has at most 1,000): follows the list's pages. */
+async function allProgrammes(client: DiscoveryClient, signal?: AbortSignal): Promise<Programme[]> {
+  const items: Programme[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < 10; page++) {
+    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- pages depend on the previous cursor
+    const result = await client.programmes.list({ limit: 100, ...(cursor ? { cursor } : {}) }, signal);
+    items.push(...result.items);
+    if (!result.nextCursor) break;
+    cursor = result.nextCursor;
+  }
+  return items;
+}
+
+/** The programme list also refreshes on its own clock: another window's new programme has no event in the selected one. */
+export const PROGRAMME_LIST_REFRESH_MS = 30_000;
+
 /**
  * Discover state for one window. Reads status and programmes, then the
  * selected programme's overview, and follows the programme's event cursor
@@ -45,9 +62,10 @@ export function useDiscovery(client: DiscoveryClient, options: { pollMs?: number
 
   const refreshRoot = useCallback(async (signal?: AbortSignal) => {
     try {
-      const [nextStatus, list] = await Promise.all([client.status(signal), client.programmes.list({ limit: 100 }, signal)]);
+      const [nextStatus, items] = await Promise.all([client.status(signal), allProgrammes(client, signal)]);
+      const list = { items };
       setStatus(nextStatus);
-      setProgrammes(list.items);
+      setProgrammes(items);
       setSelectedId((current) => (current && list.items.some((p) => p.id === current) ? current : list.items.find((p) => p.status === "active")?.id ?? list.items[0]?.id ?? null));
       setLoad({ kind: "ready" });
       ready.current = true;
@@ -84,14 +102,15 @@ export function useDiscovery(client: DiscoveryClient, options: { pollMs?: number
     return () => controller.abort();
   }, [refreshRoot]);
 
-  // With no programme selected (first run), keep refreshing the list so a programme
-  // created in another window shows up.
+  // Keep refreshing the programme list so a programme created in another window shows up:
+  // at the poll rate on first run, and every 30 s once a programme is selected.
   useEffect(() => {
-    if (selectedId || load.kind !== "ready") return;
+    if (load.kind !== "ready") return;
+    const every = selectedId ? (options.pollMs ? options.pollMs * 6 : PROGRAMME_LIST_REFRESH_MS) : options.pollMs ?? DISCOVERY_EVENT_POLL_MS;
     const timer = setInterval(() => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       void refreshRoot();
-    }, options.pollMs ?? DISCOVERY_EVENT_POLL_MS);
+    }, every);
     return () => clearInterval(timer);
   }, [selectedId, load.kind, refreshRoot, options.pollMs]);
 
