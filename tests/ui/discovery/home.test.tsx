@@ -15,6 +15,8 @@ describe("DiscoverApp against the real gateway routes", () => {
   let actor: "admin" | "member";
   /** Paths (by suffix) that answer 500 while set: a flaky host for background reads. */
   let failing: string[] = [];
+  /** When set, programme creation waits on it (a slow network). */
+  let createGate: Promise<void> | null = null;
 
   function client() {
     const app = new Hono().route("/api/discovery", runtime.routes);
@@ -24,6 +26,7 @@ describe("DiscoverApp against the real gateway routes", () => {
       fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
         const request = new Request(input, init);
         const path = new URL(request.url).pathname;
+        if (request.method === "POST" && path.endsWith("/programmes") && createGate) await createGate;
         if (failing.some((suffix) => path.endsWith(suffix))) return new Response(JSON.stringify({ error: "server_error" }), { status: 500, headers: { "content-type": "application/json" } });
         return app.request(request);
       }) as typeof fetch,
@@ -126,5 +129,26 @@ describe("DiscoverApp against the real gateway routes", () => {
     expect(await screen.findByRole("heading", { name: "First" })).toBeTruthy();
     await runtime.programmes!.create("owner_1", { title: "Second", teams: ["Ops"], weeks: 4 });
     await waitFor(() => expect(screen.getAllByText("Second").length).toBeGreaterThan(0), { timeout: 6000 });
+  });
+
+  it("keeps the create dialog until a slow create finishes, so it cannot close a newer form", async () => {
+    let release!: () => void;
+    createGate = new Promise<void>((r) => { release = r; });
+    try {
+      render(<DiscoverApp client={client()} pollMs={60_000} />);
+      fireEvent.click(await screen.findByRole("button", { name: "Plan interviews" }));
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.change(within(dialog).getByPlaceholderText("Finance ops discovery"), { target: { value: "Slow programme" } });
+      fireEvent.change(within(dialog).getByPlaceholderText("Finance, Operations, Sales"), { target: { value: "Finance" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Create programme" }));
+      expect(await within(dialog).findByRole("button", { name: "Creating…" })).toBeTruthy();
+      expect((within(dialog).getByRole("button", { name: "Cancel" }) as HTMLButtonElement).disabled).toBe(true);
+      fireEvent.keyDown(dialog, { key: "Escape" });
+      expect(screen.getByRole("dialog")).toBeTruthy();
+      release();
+      expect(await screen.findByRole("heading", { name: "Slow programme" })).toBeTruthy();
+    } finally {
+      createGate = null;
+    }
   });
 });
