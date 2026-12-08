@@ -69,4 +69,11 @@ describe("BillingCheckoutPanel free plan refusal", () => {
     expect(await screen.findByText("Upgrades for free computers are coming soon.")).toBeTruthy();
     expect(screen.queryByText(/user_machines/)).toBeNull();
   });
+
+  it("tells a Builder buyer the plan is full and to join the waitlist, never a generic failure (Codex review P1)", async () => {
+    mockCheckoutResponse({ error: "builder_waitlist" });
+    const onCheckoutNavigate = await clickPay();
+    expect(await screen.findByText(/Builder is full right now/)).toBeTruthy();
+    expect(onCheckoutNavigate).not.toHaveBeenCalled();
+  });
 });
