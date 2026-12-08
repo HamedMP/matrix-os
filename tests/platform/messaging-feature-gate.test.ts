@@ -32,6 +32,11 @@ describe("messaging feature gate (WS-2 featureGate stub)", () => {
     expect(await createMessagingFeatureGate({ env: {} }).isEnabled("studio_v2", "user_1")).toBe(false);
   });
 
+  it("ignores MATRIX_FLAGS in production so it cannot bypass a kill switch", async () => {
+    const gate = createMessagingFeatureGate({ env: { NODE_ENV: "production", MATRIX_FLAGS: "all" } });
+    expect(await gate.isEnabled("studio_v2", "user_1")).toBe(false);
+  });
+
   it("answers 503 unavailable, not 404, while off", async () => {
     const gate = createMessagingFeatureGate({ env: { MATRIX_FLAGS: "studio_v2" } });
     const app = new Hono().use("/x", gate.require("studio_v2_messaging", () => "user_1")).get("/x", (c) => c.text("ok"));

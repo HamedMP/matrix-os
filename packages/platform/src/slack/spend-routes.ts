@@ -26,13 +26,13 @@ export function createSlackSpendRoutes(options: SlackAppRouteOptions & { spend: 
   async function access(c: Context, write: boolean) {
     const actor = ActorIdSchema.safeParse(await options.resolveActor(c));
     if (!actor.success) return { error: fail(c, "forbidden", 401) } as const;
-    if (!await options.gate.isEnabled("studio_v2_messaging", actor.data)) return { error: fail(c, "unavailable", 503) } as const;
     const team = SlackTeamParamSchema.safeParse({ teamId: c.req.param("teamId") });
     if (!team.success) return { error: fail(c, "invalid", 422) } as const;
     const installed = await options.repository.getInstallation(options.config.appId, team.data.teamId);
     if (!installed || installed.state !== "active" || !await options.isCurrentMember({ actorId: actor.data, organizationId: installed.organizationId })) {
       return { error: fail(c, "forbidden", 403) } as const;
     }
+    if (!await options.gate.isEnabled("studio_v2_messaging", installed.organizationId)) return { error: fail(c, "unavailable", 503) } as const;
     const admin = await options.requireOrgAdmin({ actorId: actor.data, organizationId: installed.organizationId });
     if (write && !admin) return { error: fail(c, "forbidden", 403) } as const;
     return { actorId: actor.data, orgId: installed.organizationId, admin } as const;

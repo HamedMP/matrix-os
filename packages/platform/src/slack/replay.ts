@@ -53,8 +53,8 @@ export class SlackReplayStore {
     const now = this.now();
     const key = this.keys[0]!;
     return this.db.transaction().execute(async (trx) => {
-      // Caps are enforced in the insert's transaction, serialized per user.
-      await sql`SELECT pg_advisory_xact_lock(hashtext(${`slack-replay:${event.appId}:${event.teamId}:${event.userId}`}))`.execute(trx);
+      // Caps are enforced in the insert's transaction, serialized per workspace (the workspace cap spans users).
+      await sql`SELECT pg_advisory_xact_lock(hashtext(${`slack-replay:${event.appId}:${event.teamId}`}))`.execute(trx);
       const counts = await trx.selectFrom("slack_pending_replays").select([
         sql<string>`count(*) FILTER (WHERE slack_user_id = ${event.userId})::text`.as("user"),
         sql<string>`count(*)::text`.as("workspace"),
@@ -85,6 +85,13 @@ export class SlackReplayStore {
       }
     }
     return events;
+  }
+
+  /** People with live held messages, so a periodic pass can retry replays that failed or raced a link. */
+  async pendingUsers(limit = 20): Promise<Array<{ appId: string; teamId: string; slackUserId: string }>> {
+    const rows = await this.db.selectFrom("slack_pending_replays").select(["app_id", "team_id", "slack_user_id"]).distinct()
+      .where("expires_at", ">", this.now()).orderBy("app_id").orderBy("team_id").orderBy("slack_user_id").limit(limit).execute();
+    return rows.map((row) => ({ appId: row.app_id, teamId: row.team_id, slackUserId: row.slack_user_id }));
   }
 
   async sweep(): Promise<number> {
