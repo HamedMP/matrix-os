@@ -202,6 +202,18 @@ describe("Docs home content (HOME-2)", () => {
     expect(state.rows.map((r) => r.path)).toContain("Documents/a.docx");
   });
 
+  // Fault: an undo that lost a race silently does nothing, or says something generic.
+  it("says Couldn't undo · Changed elsewhere when the undo conflicts", async () => {
+    installOfficeHome(true, { rows: [row("Documents/a.docx")] });
+    const officeHome = (window as unknown as { MatrixOS: { officeHome: { restore: () => Promise<unknown> } } }).MatrixOS.officeHome;
+    officeHome.restore = async () => { throw bridgeError("conflict"); };
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: "Remove a.docx from Recent" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    expect(await screen.findByText("Couldn't undo · Changed elsewhere")).toBeTruthy();
+  });
+
   // Fault: opening a document does not reach the office home (no dual-write).
   it("records an opened document in the office home as well as the slot", async () => {
     const { state } = installOfficeHome(false, { rows: [] }, { "Documents/plan.docx": await docxFromParagraphs(["x"]) }, "Documents/plan.docx");
