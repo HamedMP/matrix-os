@@ -37,3 +37,16 @@ it("keeps the request id after a failure so the retry replays the same fork", as
   await forkWholeChatOnce("chat_retry_same", async (id) => { sent.push(id); return id; });
   expect(sent[1]).toBe(sent[0]);
 });
+
+// Fault (Codex r3 P2): fifty other chats evict an unresolved fork's id, so the next click sends a fresh request and both
+// can create a copy.
+// Runs last: it fills the module's bounded id table.
+it("never evicts an unresolved fork id; a new chat's fork is refused at capacity instead", async () => {
+  const first = wholeChatForkRequestId("chat_cap_unresolved");
+  for (let i = 0; i < 60; i++) {
+    try { wholeChatForkRequestId(`chat_cap_other_${i}`); } catch { break; }
+  }
+  expect(wholeChatForkRequestId("chat_cap_unresolved")).toBe(first);
+  expect(() => wholeChatForkRequestId("chat_cap_brand_new")).toThrow("ForkBusy");
+  await expect(forkWholeChatOnce("chat_cap_brand_new", async () => "never")).rejects.toThrow("ForkBusy");
+});
