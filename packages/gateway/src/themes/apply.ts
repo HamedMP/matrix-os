@@ -122,5 +122,32 @@ export function createThemeStore(homePath: string) {
     return active();
   }
 
-  return { active, apply };
+  /**
+   * Spec 2773 E7: when the applied file or app theme is gone, show Matrix
+   * instead of a copy of the deleted theme, and leave a one-time notice the
+   * shells turn into a toast. Queued with apply; returns whether it fell back.
+   */
+  async function fallBackIfMissing(): Promise<boolean> {
+    const run = queue.then(async () => {
+      const json = await readThemeJson(path);
+      const themeId = typeof json.appearance?.themeId === "string" ? json.appearance.themeId : null;
+      const source = themeId ? themeSourceOf(themeId) : null;
+      if (!themeId || (source !== "file" && source !== "app")) return false;
+      const read = source === "app" ? await readAppTheme(homePath, themeId) : await readThemeFile(homePath, themeId.slice(5));
+      if (read.ok || read.reason !== "missing") return false;
+      const revision = typeof json.revision === "number" ? json.revision : 0;
+      const next: ThemeJson = {
+        ...json, appearance: { ...json.appearance, themeId: "matrix" }, dataTheme: null, revision: revision + 1,
+        notice: { kind: "theme_missing", themeId, at: new Date().toISOString() },
+      };
+      const temp = `${path}.${randomUUID()}.tmp`;
+      await writeFile(temp, `${JSON.stringify(next, null, 2)}\n`, { flag: "wx" });
+      await rename(temp, path);
+      return true;
+    });
+    queue = run.catch((error: unknown) => console.warn("[themes] fallback failed", error instanceof Error ? error.name : "UnknownError"));
+    return await run;
+  }
+
+  return { active, apply, fallBackIfMissing };
 }
