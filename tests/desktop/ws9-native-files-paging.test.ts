@@ -42,6 +42,24 @@ describe("WS-9 Electron Files paging", () => {
     expect(calls.filter((path) => !path.includes("cursor"))).toHaveLength(2);
   });
 
+  it("trashes a moved source only if it is unchanged, so an Electron move can finish (Codex r2 P0)", async () => {
+    const posts: Array<{ path: string; body: unknown }> = [];
+    const answers: Array<unknown> = [{ trashPath: ".trash/a.md", entryId: "e1" }, new AppError("conflict" as never, { httpStatus: 409 })];
+    const api = {
+      async post(path: string, body: unknown) {
+        posts.push({ path, body });
+        const next = answers.shift();
+        if (next instanceof AppError) throw next;
+        return next;
+      },
+    } as never;
+    const mutate = nativeFilesProvider(api).mutate!;
+    const expect1 = { size: 3, sha256: "a".repeat(64) };
+    await expect(mutate.trashIfUnchanged!("a.md", expect1)).resolves.toEqual({ trashPath: ".trash/a.md", entryId: "e1" });
+    expect(posts[0]).toEqual({ path: "/api/files/delete-if-unchanged", body: { path: "a.md", expect: expect1 } });
+    await expect(mutate.trashIfUnchanged!("b.md", expect1)).resolves.toBe("changed");
+  });
+
   it("keeps a first-page 409 an ordinary error", async () => {
     const { api } = apiAnswering([new AppError("conflict" as never, { httpStatus: 409 })]);
     const error = await nativeFilesProvider(api).list("").catch((caught: unknown) => caught);

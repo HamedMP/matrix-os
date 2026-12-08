@@ -605,7 +605,7 @@ if (!gotLock) {
           getToken: () => auth.getToken(),
           getAuthGeneration: () => auth.getStatus().authGeneration,
         },
-        routedBrowser: activeComputerOnly((ws9Router = registerWs9Main({ getGatewayOrigin: () => auth.getGatewayOrigin(), getToken: () => auth.getToken(), getAccount: () => { const status = auth.getStatus(); return status.signedIn ? status.handle : null; } })), () => { const status = auth.getStatus(); return status.signedIn ? status.runtimeSlot : null; }),
+        routedBrowser: activeComputerOnly((ws9Router = registerWs9Main({ getGatewayOrigin: () => auth.getGatewayOrigin(), getToken: () => auth.getToken(), getAccount: () => { const status = auth.getStatus(); return status.signedIn ? status.handle : null; }, onRouteState: (event) => sendEvent("browser:route-state", event) })), () => { const status = auth.getStatus(); return status.signedIn ? status.runtimeSlot : null; }),
         renewBrowserProductSession: () => createNativeAppGatewayRequester({
           getGatewayOrigin: () => auth.getGatewayOrigin(), getToken: () => auth.getToken(),
           getAuthGeneration: () => auth.getStatus().authGeneration,
