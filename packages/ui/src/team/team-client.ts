@@ -14,6 +14,7 @@ import {
   AppViewerSchema,
   CollaborativeAppDirectoryResponseSchema,
   SharedWithMePageSchema,
+  ShareLinkDefaultsSchema,
   CreateInviteLinkResultSchema,
   FdeCustomerListSchema,
   InviteLandingSchema,
@@ -31,6 +32,7 @@ import {
   type InviteLanding,
   type SharedWithMeInput,
   type SharedWithMePage,
+  type ShareLinkDefaults,
   type CreateInviteLinkResult,
   type FdeEngagement,
   type OrganizationGroup,
@@ -166,6 +168,11 @@ export interface TeamClient {
   sharing: {
     /** Items others shared with the caller (creator-hosted apps today; documents when WS-10 sources land). */
     sharedWithMe(input?: SharedWithMeInput): Promise<SharedWithMePage>;
+    /** Defaults for new share links (Settings › Shared links). */
+    defaults: {
+      get(): Promise<ShareLinkDefaults>;
+      update(input: ShareLinkDefaults): Promise<ShareLinkDefaults>;
+    };
   };
   fde: {
     /** Customer orgs the caller serves as an FDE (switcher "Customers · as FDE"). */
@@ -232,6 +239,10 @@ export function createTeamClient(transport: TeamTransport): TeamClient {
       },
     },
     sharing: {
+      defaults: {
+        get: async () => parsed(ShareLinkDefaultsSchema, await call(transport, "GET", "/api/share-links/defaults")),
+        update: async (input) => parsed(ShareLinkDefaultsSchema, await call(transport, "PUT", "/api/share-links/defaults", input)),
+      },
       async sharedWithMe(input = {}) {
         // Only apps are shared through this read today; asking for documents alone is an empty page, never an error.
         if (input.kinds && !input.kinds.includes("app")) return { items: [] };

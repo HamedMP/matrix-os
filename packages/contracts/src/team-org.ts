@@ -320,3 +320,38 @@ export const AccessDecisionInputSchema = z.discriminatedUnion("decision", [
 export type AppViewer = z.infer<typeof AppViewerSchema>;
 export type AccessRequest = z.infer<typeof AccessRequestSchema>;
 export type AccessDecisionInput = z.infer<typeof AccessDecisionInputSchema>;
+
+// ---------------------------------------------------------------------------
+// Settings › Shared links — layer C1 (spec 2789 R-27, frame 18.14)
+// ---------------------------------------------------------------------------
+
+export const ShareLinkKindSchema = z.enum(["preview", "chat", "terminal", "artifact", "rabbit_template", "app_public", "run_page", "invite_link"]);
+
+/** One link the user created, as its owning workstream's `ShareLinkSource` reports it. */
+export const ShareLinkSchema = z.object({
+  kind: ShareLinkKindSchema,
+  id: z.string().min(1).max(128).regex(/^[A-Za-z0-9_:.-]+$/),
+  title: z.string().min(1).max(200),
+  subtitle: z.string().max(200).optional(),
+  access: z.string().min(1).max(120),
+  expiresAt: z.iso.datetime().nullable(),
+  views: z.number().int().nonnegative().nullable(),
+}).strict();
+
+export const ShareLinkExpirySchema = z.enum(["1h", "24h", "7d", "30d", "never"]);
+
+export const ShareLinkDefaultsSchema = z.object({
+  expiry: ShareLinkExpirySchema,
+  requireSignIn: z.boolean(),
+  revision: z.number().int().nonnegative(),
+}).strict();
+
+export const UpdateShareLinkDefaultsInputSchema = z.object({
+  expiry: ShareLinkExpirySchema,
+  requireSignIn: z.boolean(),
+  revision: z.number().int().nonnegative(),
+}).strict();
+
+export type ShareLink = z.infer<typeof ShareLinkSchema>;
+export type ShareLinkKind = z.infer<typeof ShareLinkKindSchema>;
+export type ShareLinkDefaults = z.infer<typeof ShareLinkDefaultsSchema>;

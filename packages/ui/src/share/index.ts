@@ -25,3 +25,5 @@ export { deriveShareAudience, orgLevelFor, type ShareAudience, type ShareAudienc
 export { configureShareAudienceLayout, configureShareAccessRequests, useShareAudienceLayout } from "./share-layout";
 export { RequestsBanner, type AccessRequestSource } from "./RequestsBanner";
 export { openShareDialog, useShareDialogRequests, type ShareDialogRef } from "./share-dialog-requests";
+export { registerShareLinkSource, shareLinkSources, type ShareLinkSource } from "./share-link-sources";
+export { deriveSharedLinks, expiresLabel, type SharedLinksView, type SourceResult } from "./shared-links-model";

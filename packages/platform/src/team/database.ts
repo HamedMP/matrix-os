@@ -90,7 +90,15 @@ export interface OrganizationAccessRequestsTable {
   revision: Generated<number>;
 }
 
+export interface ShareLinkDefaultsTable {
+  actor_id: string;
+  expiry: "1h" | "24h" | "7d" | "30d" | "never";
+  require_sign_in: boolean;
+  revision: number;
+}
+
 export interface TeamOrgDatabase extends OrganizationPlatformDatabase {
+  share_link_defaults: ShareLinkDefaultsTable;
   organization_access_requests: OrganizationAccessRequestsTable;
   organization_groups: OrganizationGroupsTable;
   organization_group_members: OrganizationGroupMembersTable;
@@ -100,8 +108,8 @@ export interface TeamOrgDatabase extends OrganizationPlatformDatabase {
 }
 
 export const TEAM_ORG_SCHEMA_REVISION = {
-  generation: 2,
-  fingerprint: "ws11-team-org-a3-access-requests-v2",
+  generation: 3,
+  fingerprint: "ws11-team-org-c1-share-link-defaults-v3",
 } as const;
 
 export async function bootstrapTeamOrgDatabase(db: Kysely<TeamOrgDatabase>): Promise<void> {
@@ -213,6 +221,14 @@ async function createTeamOrgTables(db: Transaction<TeamOrgDatabase>): Promise<vo
   await sql`
     CREATE INDEX IF NOT EXISTS idx_organization_access_requests_subject_created
       ON organization_access_requests(subject_ref, created_at)
+  `.execute(db);
+  await sql`
+    CREATE TABLE IF NOT EXISTS share_link_defaults (
+      actor_id TEXT PRIMARY KEY CHECK (char_length(actor_id) BETWEEN 1 AND 128),
+      expiry TEXT NOT NULL CHECK (expiry IN ('1h', '24h', '7d', '30d', 'never')),
+      require_sign_in BOOLEAN NOT NULL,
+      revision INTEGER NOT NULL CHECK (revision > 0)
+    )
   `.execute(db);
   await sql`
     CREATE TABLE IF NOT EXISTS organization_settings (

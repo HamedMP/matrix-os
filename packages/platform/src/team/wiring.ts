@@ -21,6 +21,7 @@ import { TeamInvites, type TeamInviteUpstream } from "./invites.js";
 import { TeamAppAccess } from "./app-access.js";
 import { createTeamAppAccessRoutes } from "./app-access-routes.js";
 import { createTeamJoinRoutes } from "./join-routes.js";
+import { createShareLinkRoutes } from "./share-link-routes.js";
 import { TeamJoin, type JoinUpstream } from "./join.js";
 import { createTeamRosterRoutes } from "./roster-routes.js";
 import { runtimeSelectionSourceKey } from "../request-admission.js";
@@ -93,6 +94,7 @@ export async function createTeamOrg(options: {
     await bootstrapFdeFleetDatabase(options.db as unknown as Kysely<FdeFleetDatabase>);
     engagements = new FdeEngagements(options.db as unknown as Kysely<FdeFleetDatabase>);
     routes.route("/", createFdeRoutes({ gate, resolveActor: options.resolveActor, engagements }));
+    routes.route("/", createShareLinkRoutes({ gate, resolveActor: options.resolveActor, db: options.db }));
     const now = options.now ?? (() => new Date());
     groups = new TeamGroups(options.db, now);
     const clerk = options.env.CLERK_SECRET_KEY ? new ClerkOrganizationUpstreamClient({ secretKey: options.env.CLERK_SECRET_KEY, now }) : undefined;
