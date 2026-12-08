@@ -12,7 +12,7 @@ import { AppManifestSchema } from "../../../packages/gateway/src/app-runtime/man
 import { registerStoreRoutes, type StoreRuntime } from "../../../packages/gateway/src/store/routes.js";
 import { verifySignedArtifact } from "../../../packages/gateway/src/store/artifact-verify.js";
 import { installCommunityApp, replaceWithTrash } from "../../../packages/gateway/src/store/community-installer.js";
-import { trashEmpty, trashList } from "../../../packages/gateway/src/trash.js";
+import { fileDelete, trashEmpty, trashList } from "../../../packages/gateway/src/trash.js";
 import { registerAppRuntimeRoutes } from "../../../packages/gateway/src/server/app-runtime-routes.js";
 import { isTrustedFirstPartyApp, readAppCapabilityAccess } from "../../../packages/gateway/src/app-capabilities/policy.js";
 
@@ -69,7 +69,7 @@ let currentListing: InstallableListing;
 /** The Store of the last build(): one gateway process. */
 let runtime: StoreRuntime;
 let orgGate: { decision: "instant" | "approval_required"; risk: "low" | "broad"; reasons: string[] } | null = null;
-function build(artifact: StoreSignedArtifact | (() => StoreSignedArtifact)) {
+function build(artifact: StoreSignedArtifact | (() => StoreSignedArtifact | Promise<StoreSignedArtifact>)) {
   currentListing = listing;
   const app = new Hono();
   app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
@@ -77,7 +77,7 @@ function build(artifact: StoreSignedArtifact | (() => StoreSignedArtifact)) {
     url: "http://platform.test", machine: { token: "t", handle: "maya" },
     fetchImpl: async (url, init) => {
       const path = decodeURIComponent(new URL(String(url)).pathname);
-      if (path.endsWith("/artifact")) return Response.json(typeof artifact === "function" ? artifact() : artifact);
+      if (path.endsWith("/artifact")) return Response.json(typeof artifact === "function" ? await artifact() : artifact);
       if (path === `/api/store/v2/listings/${currentListing.id}`) return Response.json(currentListing);
       if (path.endsWith("/store/installs")) { installReports.push(`installed ${(JSON.parse(String(init?.body)) as { listingId: string }).listingId}`); return Response.json({ recorded: true }); }
       if (init?.method === "DELETE" && path.endsWith("/install")) { installReports.push(`uninstalled ${path.split("/").at(-2)}`); return Response.json({ removed: true }); }
@@ -359,6 +359,59 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>Garden</html>");
     expect((await post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: true, version: "1.1.0" })).status).toBe(200);
     expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>v2</html>");
+  });
+
+  it("an update cannot publish after its exact installed version disappears during download", async () => {
+    const entered = Promise.withResolvers<void>();
+    const downloaded = Promise.withResolvers<StoreSignedArtifact>();
+    let hold = false;
+    const app = build(() => {
+      if (!hold) return signed(GOOD);
+      entered.resolve();
+      return downloaded.promise;
+    });
+    expect((await install(app)).state).toBe("installed");
+    hold = true;
+    const update = post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: false });
+    await entered.promise;
+    // The owner can also remove the folder outside the Store, through the File API.
+    try {
+      expect((await fileDelete(homePath, "apps/garden", { withUndo: true })).ok).toBe(true);
+    } finally {
+      downloaded.resolve(signed(GOOD, { version: "1.1.0" }, privateKey, "14141414-2222-4333-8444-555555555555"));
+    }
+    const result = await update;
+    expect(result.status).toBe(409);
+    expect(await result.json()).toEqual({ error: "conflict" });
+    expect(await readdir(join(homePath, "apps"))).not.toContain("garden");
+  });
+
+  it("an uninstall of the same slug is busy while an update owns it", async () => {
+    const entered = Promise.withResolvers<void>();
+    const downloaded = Promise.withResolvers<StoreSignedArtifact>();
+    let hold = false;
+    const app = build(() => {
+      if (!hold) return signed(GOOD);
+      entered.resolve();
+      return downloaded.promise;
+    });
+    expect((await install(app)).state).toBe("installed");
+    hold = true;
+    const update = post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: false });
+    await entered.promise;
+    try {
+      const result = await app.request("/api/store/installed/garden", {
+        method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "uninstall", data: "keep" }),
+      });
+      expect(await result.json()).toEqual({ error: "busy" });
+      const restore = await post(app, "/api/store/installed/garden/restore", {
+        type: "restore", trashPath: ".trash/12345678-2222-4333-8444-555555555555", entryId: "12345678-2222-4333-8444-555555555555",
+      });
+      expect(await restore.json()).toEqual({ error: "busy" });
+    } finally {
+      downloaded.resolve(signed(GOOD, { version: "1.1.0" }, privateKey, "15151515-2222-4333-8444-555555555555"));
+      await update;
+    }
   });
 
   it("two updates of the same app in the same millisecond publish it once, with every file; the second is busy", async () => {

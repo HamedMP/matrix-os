@@ -14,7 +14,7 @@ import type { StoreDrafts } from "./drafts.js";
 import { registerStorePublishRoutes } from "./publish-routes.js";
 import { keyringFromEnv } from "./artifact-verify.js";
 import { createStoreKillListPoller } from "./kill-list.js";
-import { createStoreUpdates } from "./updates.js";
+import { createStoreAppMutationGuard, createStoreUpdates } from "./updates.js";
 import { createStoreInstallJobs, type StoreInstallJobs } from "./install-jobs.js";
 import { reconcileInterruptedInstalls, type StoreAppRegistry } from "./community-installer.js";
 import { createStoreStagingSweeper } from "./staging.js";
@@ -254,6 +254,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     } catch (error) { return mapStoreError(c, error); }
   });
 
+  const mutateApp = createStoreAppMutationGuard();
   const installed = createStoreInstalled({ homePath: options.homePath, gallery, onUninstalled: app => reportUninstalled(app.listingId), onRestored: app => reportInstalled(app.listingId) });
   const computerName = () => (options.computer?.() ?? { name: env.MATRIX_HANDLE || "This computer" }).name;
 
@@ -269,7 +270,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
       const body = StoreUninstallSchema.safeParse(await readBody(c));
       if (!slug.success || !body.success) throw new StoreError("invalid_request");
       await ready;
-      return c.json(await installed.uninstall(slug.data));
+      return c.json(await mutateApp(slug.data, () => installed.uninstall(slug.data)));
     } catch (error) { return mapStoreError(c, error); }
   });
 
@@ -296,7 +297,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
       const body = UpdateSchema.safeParse(await readBody(c));
       if (!slug.success || !body.success) throw new StoreError("invalid_request");
       await ready;
-      return c.json(await updates.update(slug.data, body.data.allowNewAccess, body.data.version, body.data.newAccess));
+      return c.json(await mutateApp(slug.data, () => updates.update(slug.data, body.data.allowNewAccess, body.data.version, body.data.newAccess)));
     } catch (error) { return mapStoreError(c, error); }
   });
 
@@ -306,7 +307,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
       const body = StoreRestoreSchema.safeParse(await readBody(c));
       if (!slug.success || !body.success) throw new StoreError("invalid_request");
       await ready;
-      await installed.restore(slug.data, body.data.trashPath, body.data.entryId);
+      await mutateApp(slug.data, () => installed.restore(slug.data, body.data.trashPath, body.data.entryId));
       return c.json({ slug: slug.data, restored: true });
     } catch (error) { return mapStoreError(c, error); }
   });

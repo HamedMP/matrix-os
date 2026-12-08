@@ -254,7 +254,7 @@ export type CapabilityGrant = { services: Record<string, string[]> };
  */
 export type DecideGrant = (live: CapabilityGrant | null) => StoreSignedArtifact["capabilities"];
 
-export async function installCommunityApp(options: { homePath: string; signed: StoreSignedArtifact; files: VerifiedFile[]; manifest: Record<string, unknown>; skipped: readonly string[]; jobId: string; onProgress?: InstallProgress; replaceExisting?: ReplaceExisting; decideGrant?: DecideGrant; tables?: StoreAppRegistry | null }): Promise<{ path: string; slug: string }> {
+export async function installCommunityApp(options: { homePath: string; signed: StoreSignedArtifact; files: VerifiedFile[]; manifest: Record<string, unknown>; skipped: readonly string[]; jobId: string; onProgress?: InstallProgress; replaceExisting?: ReplaceExisting; checkReplacement?: () => Promise<void>; decideGrant?: DecideGrant; tables?: StoreAppRegistry | null }): Promise<{ path: string; slug: string }> {
   const { homePath, signed } = options;
   const slug = signed.slug;
   const stagingRoot = join(homePath, "data/store-staging/installs");
@@ -289,7 +289,8 @@ export async function installCommunityApp(options: { homePath: string; signed: S
     // The same checks run again below, under the lock that publishes.
     await withOwnerFileMutation(homePath, async () => {
       await assertSlugNotHeldByAnotherListing(homePath, slug, signed.listingId);
-      if (!options.replaceExisting && await pathExists(target)) throw new StoreError("conflict");
+      if (Boolean(options.replaceExisting) !== await pathExists(target)) throw new StoreError("conflict");
+      await options.checkReplacement?.();
       options.decideGrant?.(await readCapabilityGrant(homePath, slug));
     });
     // Outside the owner-file lock (a database call). Tables left by an install that fails later are
@@ -305,12 +306,12 @@ export async function installCommunityApp(options: { homePath: string; signed: S
       const skip = new Set(options.skipped);
       const granted = options.decideGrant ? options.decideGrant(previousGrant) : signed.capabilities.filter(c => !skip.has(c.id));
       // An update moves the previous version to Trash first (recoverable); a fresh install never overwrites.
-      const occupied = await pathExists(target);
-      if (occupied && !options.replaceExisting) throw new StoreError("conflict");
-      const replaceExisting = occupied ? options.replaceExisting ?? null : null;
+      const replaceExisting = options.replaceExisting;
+      if (Boolean(replaceExisting) !== await pathExists(target)) throw new StoreError("conflict");
+      await options.checkReplacement?.();
       // From here the app, its grant and its record change. What they were is on disk first: a
       // gateway that stops before the publish puts them back at its next start.
-      const checkpoint: InstallCheckpoint = { slug, listingId: signed.listingId, startedAt: new Date().toISOString(), replacing: replaceExisting !== null, previousGrant, previousRecord, trash: null };
+      const checkpoint: InstallCheckpoint = { slug, listingId: signed.listingId, startedAt: new Date().toISOString(), replacing: Boolean(replaceExisting), previousGrant, previousRecord, trash: null };
       await writeInstallCheckpoint(homePath, checkpoint);
       let restoreOld: (() => Promise<boolean>) | null = null;
       // Published, or everything is back as it was: only then is the checkpoint removed.
