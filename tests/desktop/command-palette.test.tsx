@@ -378,6 +378,15 @@ describe("CommandPalette", () => {
     expect(screen.queryByText("Open Agents")).toBeNull();
   });
 
+  // Visual QA bugs/studio-palette-no-files-197e0661bb.md: typing "Files" found nothing.
+  it("offers Open Files, which opens the Files tab", () => {
+    render(<CommandPalette />);
+
+    fireEvent.click(screen.getByText("Open Files"));
+
+    expect(useTabs.getState().openTab).toHaveBeenCalledWith({ kind: "files", title: "Files", slug: "files", closable: false });
+  });
+
   it("opens the native App Launcher without creating an Apps tab", () => {
     render(<CommandPalette />);
 
