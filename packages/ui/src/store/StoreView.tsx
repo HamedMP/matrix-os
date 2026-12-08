@@ -126,7 +126,7 @@ function ListingPage({ client, id, inventory, iconUrl, actions }: {
 }) {
   const [state, retry] = useStoreLoad(`listing:${id}`, signal => client.listing(id, signal));
   return render(state, retry, listing => (
-    <StoreListingDetail listing={listing} inventory={inventory} iconUrl={iconUrl} onGet={actions.onGet} onOpen={actions.onOpen}
+    <StoreListingDetail listing={listing} inventory={inventory} iconUrl={iconUrl} onGet={actions.onGet} onOpen={actions.onOpen} onUpdateSystem={actions.onUpdateSystem}
       share={<ShareButton listing={listing} />} reviews={<StoreReviews client={client} listing={listing} />} />
   ));
 }
