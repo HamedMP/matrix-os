@@ -1,0 +1,44 @@
+"use client";
+
+import { useRef } from "react";
+import { createPortal } from "react-dom";
+import { useMatrixAgent, useMatrixAgentStore } from "./matrix-agent-store.js";
+import { rabbitAriaLabel } from "./rabbit-attention.js";
+import { RabbitGlyph } from "./RabbitGlyph.js";
+import { RabbitBadge } from "./RabbitBadge.js";
+
+/** Press longer than this and the rabbit holds to talk instead of opening the sheet. */
+export const HOLD_TO_TALK_MS = 350;
+
+/**
+ * Web Mobile rabbit (spec surface matrix, Q10): a fixed bottom-right button above the
+ * dock and the home indicator. Tap opens the agent sheet; press and hold talks.
+ */
+export function MobileRabbitFab({ zIndex, onHoldStart, onHoldEnd }: { zIndex: number; onHoldStart?: () => void; onHoldEnd?: () => void }) {
+  const store = useMatrixAgentStore();
+  const attention = useMatrixAgent((snapshot) => snapshot.attention);
+  const open = useMatrixAgent((snapshot) => snapshot.open);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const holding = useRef(false);
+  if (open || typeof document === "undefined") return null;
+  const clear = () => { if (timer.current) clearTimeout(timer.current); timer.current = null; };
+  return createPortal(<button type="button" aria-label={rabbitAriaLabel(attention)} data-state={attention.state} data-testid="mobile-rabbit"
+    className="matrix-agent-bubble matrix-agent-fab" style={{ zIndex }}
+    onContextMenu={(event) => event.preventDefault()}
+    onPointerDown={() => {
+      clear();
+      holding.current = false;
+      if (onHoldStart) timer.current = setTimeout(() => { holding.current = true; onHoldStart(); }, HOLD_TO_TALK_MS);
+    }}
+    onPointerUp={() => {
+      clear();
+      if (holding.current) { holding.current = false; onHoldEnd?.(); return; }
+      store.open({ surface: "overlay" });
+    }}
+    onPointerCancel={() => { clear(); if (holding.current) { holding.current = false; onHoldEnd?.(); } }}
+    onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); store.open({ surface: "overlay" }); } }}>
+    {attention.state === "working" ? <span aria-hidden="true" className="matrix-agent-ring" /> : null}
+    <RabbitGlyph size={22} />
+    <RabbitBadge />
+  </button>, document.body);
+}
