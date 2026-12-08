@@ -43,20 +43,25 @@ export const BrainOnboardingStateSchema = z.object({
 export type BrainOnboardingState = z.infer<typeof BrainOnboardingStateSchema>;
 
 /** Typed or transcribed utterance text only: never source content (O-2). */
+/** Every write names the session it was based on, so a stale tab can never change a newer session. */
+const SessionRef = { sessionId: z.string().uuid(), baseRevision: z.number().int().positive() };
+
 export const BrainOnboardingAnswerSchema = z.object({
-  baseRevision: z.number().int().positive(),
+  ...SessionRef,
   text: z.string().trim().min(1).refine((value) => encoder.encode(value).byteLength <= BRAIN_ONBOARDING_TURN_MAX_BYTES, "turn too large"),
 });
 
 export const BrainOnboardingNotedUpdateSchema = z.object({
-  baseRevision: z.number().int().positive(),
+  ...SessionRef,
   noted: z.array(BrainNotedChipSchema).max(BRAIN_NOTED_MAX),
 });
 
 export const BrainOnboardingAdvanceSchema = z.object({
-  baseRevision: z.number().int().positive(),
+  ...SessionRef,
   stage: BrainOnboardingStageSchema,
 });
+
+export const BrainOnboardingCompleteSchema = z.object(SessionRef);
 
 /** Personal apps Her onboarding can suggest (slugs per spec A-8). Rabbits and routines arrive with WS-6. */
 export const BRAIN_SUGGESTABLE_APPS = ["brain-people", "brain-subscriptions", "events", "birthdays", "chores"] as const;

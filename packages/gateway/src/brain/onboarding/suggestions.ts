@@ -37,7 +37,8 @@ export function suggestApps(noted: readonly BrainNotedChip[]): Array<{ app: App;
   }
   if (noted.some((chip) => chip.kind === "place" || chip.kind === "interest")) out.push({ app: "events", why: "Keep trips, tickets and plans in one place." });
   out.push({ app: "brain-subscriptions", why: "See what you pay for every month, and what renews soon." });
-  return out;
+  // Names are up to 80 characters each; keep every explanation within the contract's 160.
+  return out.map((entry) => ({ ...entry, why: entry.why.length <= 160 ? entry.why : `${entry.why.slice(0, 159).trimEnd()}…` }));
 }
 
 function toSuggestion(row: { id: string; payload: unknown; status: string; revision: number; undo_until: Date | null }): BrainSuggestion {

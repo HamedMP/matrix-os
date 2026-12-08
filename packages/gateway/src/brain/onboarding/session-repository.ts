@@ -72,7 +72,7 @@ export class BrainOnboardingService {
     return started;
   }
 
-  private async write(ownerId: string, baseRevision: number, patch: { stage?: BrainOnboardingStage; noted?: BrainNotedChip[]; transcript?: unknown[]; status?: "completed" }): Promise<BrainOnboardingState> {
+  private async write(ownerId: string, sessionId: string, baseRevision: number, patch: { stage?: BrainOnboardingStage; noted?: BrainNotedChip[]; transcript?: unknown[]; status?: "completed" }): Promise<BrainOnboardingState> {
     const row = await this.db.updateTable("brain_onboarding_sessions")
       .set({
         ...(patch.stage ? { stage: patch.stage } : {}),
@@ -81,7 +81,7 @@ export class BrainOnboardingService {
         ...(patch.status ? { status: patch.status } : {}),
         revision: sql`revision + 1`,
       })
-      .where("owner_id", "=", ownerId).where("status", "=", "active").where("revision", "=", baseRevision)
+      .where("owner_id", "=", ownerId).where("id", "=", sessionId).where("status", "=", "active").where("revision", "=", baseRevision)
       .returningAll().executeTakeFirst();
     if (!row) throw new BrainOnboardingConflict(await this.get(ownerId));
     return toState(row as unknown as Record<string, unknown>);
@@ -94,28 +94,28 @@ export class BrainOnboardingService {
   }
 
   /** One typed or transcribed turn: Noted chips from it, then Matrix's next question. */
-  async answerTurn(ownerId: string, baseRevision: number, text: string): Promise<BrainOnboardingState> {
+  async answerTurn(ownerId: string, sessionId: string, baseRevision: number, text: string): Promise<BrainOnboardingState> {
     const state = await this.active(ownerId);
-    if (state.revision !== baseRevision) throw new BrainOnboardingConflict(state);
+    if (state.id !== sessionId || state.revision !== baseRevision) throw new BrainOnboardingConflict(state);
     const chips = state.notedBy.kind === "model" ? await extractNoted(text, this.answer, AbortSignal.timeout(15_000)) : await extractNoted(text, null, AbortSignal.timeout(1_000));
     const seen = new Set(state.noted.map((chip) => `${chip.kind}:${chip.label.toLowerCase()}`));
     const noted = [...state.noted, ...chips.filter((chip) => !seen.has(`${chip.kind}:${chip.label.toLowerCase()}`))].slice(0, 50);
     const at = this.now().toISOString();
     const transcript = [...state.transcript, { role: "person", text, at }, { role: "matrix", text: nextQuestion(noted), at }].slice(-TRANSCRIPT_MAX);
-    return this.write(ownerId, baseRevision, { noted, transcript, ...(state.stage === "hello" ? { stage: "life" as const } : {}) });
+    return this.write(ownerId, sessionId, baseRevision, { noted, transcript, ...(state.stage === "hello" ? { stage: "life" as const } : {}) });
   }
 
-  async updateNoted(ownerId: string, baseRevision: number, noted: BrainNotedChip[]): Promise<BrainOnboardingState> {
-    return this.write(ownerId, baseRevision, { noted });
+  async updateNoted(ownerId: string, sessionId: string, baseRevision: number, noted: BrainNotedChip[]): Promise<BrainOnboardingState> {
+    return this.write(ownerId, sessionId, baseRevision, { noted });
   }
 
   /** Moves to a stage. Done is final and goes through `complete`. */
-  async advance(ownerId: string, baseRevision: number, stage: BrainOnboardingStage): Promise<BrainOnboardingState> {
+  async advance(ownerId: string, sessionId: string, baseRevision: number, stage: BrainOnboardingStage): Promise<BrainOnboardingState> {
     if (stage === "done" || !BRAIN_ONBOARDING_STAGES.includes(stage)) throw new BrainError("invalid");
-    return this.write(ownerId, baseRevision, { stage });
+    return this.write(ownerId, sessionId, baseRevision, { stage });
   }
 
-  async complete(ownerId: string, baseRevision: number): Promise<BrainOnboardingState> {
-    return this.write(ownerId, baseRevision, { stage: "done", status: "completed" });
+  async complete(ownerId: string, sessionId: string, baseRevision: number): Promise<BrainOnboardingState> {
+    return this.write(ownerId, sessionId, baseRevision, { stage: "done", status: "completed" });
   }
 }
