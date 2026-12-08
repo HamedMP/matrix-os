@@ -182,7 +182,9 @@ export function createApprovalsService(options: {
         }).onConflict((conflict) => conflict.columns(["owner_id", "node_id", "request_id"]).doNothing()).returningAll().executeTakeFirst();
         if (!inserted) {
           // The hook never saw the first reply and asks again: the same card, and proof that the hook still waits.
-          const renewed = await trx.updateTable("agent_approvals").set({ hook_lease_until: lease }).where("owner_id", "=", ownerId)
+          const renewed = await trx.updateTable("agent_approvals").set({
+            hook_lease_until: sql<Date>`GREATEST(hook_lease_until, ${lease}::timestamptz)`, hook_lease_poll_id: null,
+          }).where("owner_id", "=", ownerId)
             .where("node_id", "=", nodeId).where("request_id", "=", input.requestId).where("state", "=", "pending").returningAll().executeTakeFirst();
           return { row: renewed ?? await trx.selectFrom("agent_approvals").selectAll().where("owner_id", "=", ownerId)
             .where("node_id", "=", nodeId).where("request_id", "=", input.requestId).executeTakeFirstOrThrow(), fresh: false };
@@ -232,8 +234,11 @@ export function createApprovalsService(options: {
       const wait = Math.max(0, Math.min(timeoutMs, APPROVAL_AWAIT_MAX_MS, holdLeft));
       // The poll is the hook's proof that it waits: the card answers for the poll and a little after.
       // No revision change: the card a person is looking at stays the one they can answer.
-      const leased = await db.updateTable("agent_approvals").set({ hook_lease_until: new Date(at.getTime() + wait + APPROVAL_HOOK_LEASE_MS) })
-        .where("id", "=", approvalId).where("state", "=", "pending").returning("id").executeTakeFirst();
+      const pollId = randomUUID();
+      const until = new Date(at.getTime() + wait + APPROVAL_HOOK_LEASE_MS);
+      const leased = await db.updateTable("agent_approvals").set({
+        hook_lease_until: sql<Date>`GREATEST(hook_lease_until, ${until}::timestamptz)`, hook_lease_poll_id: pollId,
+      }).where("owner_id", "=", ownerId).where("id", "=", approvalId).where("state", "=", "pending").returning("id").executeTakeFirst();
       if (!leased) {
         const current = await load(db, ownerId, approvalId);
         return respond(current, current.state === "expired");
@@ -259,6 +264,7 @@ export function createApprovalsService(options: {
             waiters.set(approvalId, set);
           }
           set.add(done);
+          if (signal?.aborted) done();
         });
         // A decision that committed after the reads above woke nobody (no waiter yet): look once
         // more now that one is registered, so it is handed over at once and not when the poll ends.
@@ -279,8 +285,11 @@ export function createApprovalsService(options: {
       if (signal?.aborted) {
         // The hook hung up. If it does not poll again shortly, it is gone and the pane has the prompt.
         await db.updateTable("agent_approvals")
-          .set({ hook_lease_until: sql<Date>`LEAST(hook_lease_until, ${new Date(now().getTime() + ABANDONED_POLL_LEASE_MS)}::timestamptz)` })
-          .where("id", "=", approvalId).where("state", "=", "pending").execute();
+          .set({
+            hook_lease_until: sql<Date>`LEAST(hook_lease_until, ${new Date(now().getTime() + ABANDONED_POLL_LEASE_MS)}::timestamptz)`,
+            hook_lease_poll_id: null,
+          }).where("owner_id", "=", ownerId).where("id", "=", approvalId).where("state", "=", "pending")
+            .where("hook_lease_poll_id", "=", pollId).execute();
       }
       return respond(after, false);
     },

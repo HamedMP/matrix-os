@@ -188,6 +188,29 @@ describe("round 2: a card answers only while its hook waits (Codex R2 P1-4)", ()
     await expect(service.decide(OWNER, approval.id, decision(approval, "late-3"), HUMAN)).rejects.toMatchObject({ code: "stale_approval" });
   });
 
+  it.each([0, 1_000])("keeps a replacement poll answerable after the old poll disconnects (%i ms later)", async (delay) => {
+    const approval = await register("overlapping-polls");
+    const old = new AbortController();
+    const replacement = new AbortController();
+    const first = service.await(OWNER, approval.id, hook("overlapping-polls"), 30_000, old.signal);
+    await vi.waitFor(() => expect(service.stats().heldAwaits).toBe(1));
+    clock += delay;
+    const second = service.await(OWNER, approval.id, hook("overlapping-polls"), 30_000, replacement.signal);
+    try {
+      await vi.waitFor(() => expect(service.stats().heldAwaits).toBe(2));
+      old.abort();
+      await first;
+      clock += 6_000;
+      await expect(service.decide(OWNER, approval.id, decision(approval, "replacement-answer"), HUMAN))
+        .resolves.toMatchObject({ approval: { state: "decided" } });
+      await expect(second).resolves.toMatchObject({ state: "decided" });
+    } finally {
+      old.abort();
+      replacement.abort();
+      await Promise.allSettled([first, second]);
+    }
+  });
+
   it("the sweep turns a card whose hook is gone into 'Answer in the pane' without waiting for the hold", async () => {
     const approval = await register("lease-4");
     expect(await service.sweep(OWNER)).toBe(0);

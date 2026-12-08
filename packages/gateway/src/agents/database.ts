@@ -69,6 +69,8 @@ export interface AgentApprovalsTable {
   applied_at: Timestamp | null;
   /** The card takes an answer only until this (the hook renews it while it waits); null until the hook's next poll. */
   hook_lease_until: Timestamp | null;
+  /** Identifies the poll allowed to shorten this lease when it disconnects. */
+  hook_lease_poll_id: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 export interface AgentNodesTable {
@@ -547,6 +549,11 @@ async function addApprovalHookLease(trx: Transaction<AgentsDatabase>): Promise<v
   await sql`ALTER TABLE agent_approvals ADD COLUMN hook_lease_until timestamptz`.execute(trx);
 }
 
+/** Give each renewal a distinct owner, including renewals with identical deadlines. */
+async function addApprovalHookLeasePoll(trx: Transaction<AgentsDatabase>): Promise<void> {
+  await sql`ALTER TABLE agent_approvals ADD COLUMN hook_lease_poll_id uuid`.execute(trx);
+}
+
 /** BRD-1 broadcasts (C5). */
 async function createBroadcasts(trx: Transaction<AgentsDatabase>): Promise<void> {
   await sql`CREATE TABLE agent_broadcasts (
@@ -741,6 +748,7 @@ export const AGENTS_MIGRATIONS: readonly AgentsMigration[] = [
   { version: 14, name: "race_launch_claim", up: addRaceLaunchClaim },
   { version: 15, name: "approval_hook_lease", up: addApprovalHookLease },
   { version: 16, name: "broadcast_attempt_claims", up: addBroadcastAttemptClaims },
+  { version: 17, name: "approval_hook_lease_poll_id", up: addApprovalHookLeasePoll },
 ];
 
 const SCHEMA_LOCK = "matrix-agents-schema";
