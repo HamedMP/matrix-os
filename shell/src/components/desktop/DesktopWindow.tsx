@@ -24,6 +24,7 @@ import { TerminalApp } from "@/components/terminal/TerminalApp";
 import { TrafficLights } from "./DesktopDockControls";
 import type { CollaborativeAppDirectoryItem } from "@matrix-os/contracts";
 import { sharedAppWindowPath, sharedAppWindowTitle } from "@/lib/shared-app-target";
+import { AgentsWindow } from "@/components/agents/AgentsWindow";
 
 export function hasActiveWindowInteraction(
   drag: unknown | null,
@@ -229,6 +230,8 @@ export function DesktopWindow({
           />
         ) : win.path === "__file-browser__" ? (
           <FileBrowser windowId={win.id} />
+        ) : win.path === "__agents__" ? (
+          <AgentsWindow />
         ) : win.path === "__preview-window__" ? (
           <PreviewWindow />
         ) : win.path === "__chat__" ? (

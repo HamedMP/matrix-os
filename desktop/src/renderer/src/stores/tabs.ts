@@ -23,6 +23,7 @@ export type TabKind =
   | "apps"
   | "app"
   | "settings"
+  | "agents"
   | "shared";
 
 export type WorkRoute = "chat" | "projects" | "project";

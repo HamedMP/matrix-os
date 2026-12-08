@@ -36,6 +36,7 @@ const SURFACE_ICON: Record<TabKind, LucideIcon> = {
   apps: LayoutGrid,
   app: LayoutGrid,
   settings: Settings,
+  agents: Blocks,
   shared: UsersIcon,
 };
 

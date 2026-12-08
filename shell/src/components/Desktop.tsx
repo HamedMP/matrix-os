@@ -664,6 +664,13 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
         execute: () => openWindow("Files", "__file-browser__"),
       },
       {
+        id: "action:open-agents",
+        label: "Open Agents",
+        group: "Actions",
+        keywords: ["agents", "inbox", "activity", "needs you"],
+        execute: () => openWindow("Agents", "__agents__"),
+      },
+      {
         id: "action:toggle-vocal",
         label: "Toggle Aoede",
         group: "Actions",

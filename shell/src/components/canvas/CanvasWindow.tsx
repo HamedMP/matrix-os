@@ -28,6 +28,7 @@ import {
   Win98TitleBarChrome,
   WinXpTitleBarChrome,
 } from "../window/DesignTitleBarChrome";
+import { AgentsWindow } from "@/components/agents/AgentsWindow";
 
 const CANVAS_WINDOW_MOTION_MS = 280;
 const CANVAS_WINDOW_MOTION_CSS = `
@@ -508,6 +509,8 @@ export function CanvasWindow({ win, iconUrl, hidden = false, deferAppContent = f
         />
       ) : win.path === "__file-browser__" ? (
         <FileBrowser windowId={win.id} mobile={isMobile} />
+      ) : win.path === "__agents__" ? (
+        <AgentsWindow />
       ) : win.path === "__preview-window__" ? (
         <PreviewWindow />
       ) : win.path === "__chat__" ? (

@@ -6,6 +6,7 @@ import TaskWorkspace from "../workspace/TaskWorkspace";
 import TerminalView from "../terminal/TerminalView";
 import SettingsView, { type SettingsSectionId } from "../settings/SettingsView";
 import HomeTab from "./HomeTab";
+import AgentsTab from "../agents/AgentsTab";
 import AppLauncher from "../embeds/AppLauncher";
 import TerminalsTab from "../terminal/TerminalsTab";
 import EmbedHost from "../embeds/EmbedHost";
@@ -117,6 +118,8 @@ export function TabPane({
       return <SettingsView automaticCreditRefreshEnabled={visible} active={active && visible} section={settingsSection} onSectionChange={onSettingsSectionChange} />;
     case "shared":
       return <DesktopChatCollaboration />;
+    case "agents":
+      return <AgentsTab />;
     default:
       return null;
   }

@@ -365,6 +365,8 @@ export default function CommandPalette() {
                 keywords={["preferences", "services", "integrations", "account", "runtime"]}
                 onSelect={() => run(() => openTab({ kind: "settings", title: "Settings" }))}
               />
+              <PaletteItem icon={<Sparkles size={14} />} label="Open Agents" keywords={["agents", "inbox", "activity", "needs you"]}
+                onSelect={() => run(() => openTab({ kind: "agents", title: "Agents" }))} />
             </Command.Group>
           ) : null}
 

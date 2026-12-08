@@ -1,0 +1,143 @@
+/**
+ * swarm-stub: `@matrix-os/client` agents namespace (`agents.inbox.*`, `agents.stream.subscribe`)
+ * from WS-2. Same shapes as 2782 Contracts; the integrator swaps this for
+ * `client.computer(slot).agents` once `packages/client` lands. Every response is
+ * parsed with the contract schemas, so a drifting gateway fails closed here.
+ */
+import {
+  AgentsErrorCodeSchema, InboxActResponseSchema, InboxCountsSchema, InboxListResponseSchema,
+  parseAgentsServerFrame,
+  type ActivityInboxItem, type AgentsErrorCode, type AgentsServerFrame, type InboxActRequest, type InboxCounts,
+  type InboxFilter, type InboxListResponse,
+} from "@matrix-os/contracts/agents-orchestration";
+
+const REQUEST_TIMEOUT_MS = 10_000;
+
+/** A surface's way to reach one computer's gateway (Web: same origin; Electron: platform host + runtime slot). */
+export interface AgentsTransport {
+  request(path: string, init: RequestInit): Promise<Response>;
+  /** Absolute ws(s) URL for a gateway path, with whatever auth the surface needs. */
+  socketUrl(path: string): string | Promise<string>;
+  createSocket?(url: string): AgentsSocket;
+}
+
+/** The part of a WebSocket the client uses. Frames come only from our own gateway socket, never from postMessage. */
+export interface AgentsSocket {
+  readonly readyState: number;
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+  addEventListener(type: "open" | "close" | "error" | "message", listener: (event: { data?: unknown; origin?: string }) => void): void;
+}
+
+export class AgentsClientError extends Error {
+  constructor(readonly code: AgentsErrorCode | "network" | "unknown", readonly status?: number) {
+    super(code);
+    this.name = "AgentsClientError";
+  }
+}
+
+export interface AgentsClient {
+  inbox: {
+    list(input?: { filter?: InboxFilter; cursor?: string; limit?: number; signal?: AbortSignal }): Promise<InboxListResponse>;
+    counts(input?: { signal?: AbortSignal }): Promise<InboxCounts>;
+    act(itemId: string, request: InboxActRequest): Promise<ActivityInboxItem>;
+    markRead(input: { itemIds?: string[]; upToSeq?: number; device: string }): Promise<{ itemIds: string[] }>;
+  };
+  stream: {
+    /** Opens `/ws/agents/stream`; returns a socket the caller owns. Frames are parsed and bounded. */
+    open(input: { cursor: number | null; onFrame(frame: AgentsServerFrame): void; onOpen?(): void; onClose(): void }): { send(frame: { type: "ping" } | { type: "resume"; cursor: number }): void; close(): void };
+  };
+}
+
+async function errorFrom(response: Response): Promise<AgentsClientError> {
+  try {
+    const body = (await response.json()) as { error?: unknown };
+    const code = AgentsErrorCodeSchema.safeParse(body.error);
+    return new AgentsClientError(code.success ? code.data : "unknown", response.status);
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) return new AgentsClientError("unknown", response.status);
+    throw error;
+  }
+}
+
+export function createAgentsClient(transport: AgentsTransport): AgentsClient {
+  async function request<T>(path: string, init: RequestInit, parse: (value: unknown) => T, signal?: AbortSignal): Promise<T> {
+    const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+    let response: Response;
+    try {
+      response = await transport.request(path, {
+        ...init,
+        headers: { Accept: "application/json", ...(init.body ? { "Content-Type": "application/json" } : {}) },
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      });
+    } catch (error: unknown) {
+      if (error instanceof Error && error.name === "AbortError" && signal?.aborted) throw error;
+      throw new AgentsClientError("network");
+    }
+    if (!response.ok) throw await errorFrom(response);
+    return parse(await response.json());
+  }
+
+  return {
+    inbox: {
+      list(input = {}) {
+        const query = new URLSearchParams();
+        if (input.filter) query.set("filter", input.filter);
+        if (input.cursor) query.set("cursor", input.cursor);
+        if (input.limit) query.set("limit", String(input.limit));
+        const suffix = query.size ? `?${query.toString()}` : "";
+        return request(`/api/agents/inbox${suffix}`, { method: "GET" }, (value) => InboxListResponseSchema.parse(value), input.signal);
+      },
+      counts(input = {}) {
+        return request("/api/agents/inbox/counts", { method: "GET" }, (value) => InboxCountsSchema.parse(value), input.signal);
+      },
+      act(itemId, body) {
+        return request(`/api/agents/inbox/${encodeURIComponent(itemId)}/actions`, { method: "POST", body: JSON.stringify(body) },
+          (value) => InboxActResponseSchema.parse(value).item);
+      },
+      markRead(body) {
+        return request("/api/agents/inbox/read", { method: "POST", body: JSON.stringify(body) },
+          (value) => value as { itemIds: string[] });
+      },
+    },
+    stream: {
+      open({ cursor, onFrame, onOpen, onClose }) {
+        const path = `/ws/agents/stream${cursor === null ? "" : `?after=${cursor}`}`;
+        let socket: AgentsSocket | null = null;
+        let closed = false;
+        const finish = () => {
+          if (closed) return;
+          closed = true;
+          onClose();
+        };
+        void Promise.resolve().then(() => transport.socketUrl(path)).then((url) => {
+          if (closed) return;
+          const opened = transport.createSocket ? transport.createSocket(url) : (new WebSocket(url) as unknown as AgentsSocket);
+          socket = opened;
+          opened.addEventListener("open", () => onOpen?.());
+          const socketOrigin = new URL(url).origin;
+          opened.addEventListener("message", (event) => {
+            // Only frames from the socket we opened; an empty origin is what some runtimes report for WebSockets.
+            if (event.origin && event.origin !== socketOrigin) return;
+            if (typeof event.data !== "string") return;
+            const frame = parseAgentsServerFrame(event.data);
+            if (frame) onFrame(frame);
+          });
+          opened.addEventListener("close", finish);
+        }, (error: unknown) => {
+          console.warn("[agents] stream URL unavailable:", error instanceof Error ? error.name : "unknown_error");
+          finish();
+        });
+        return {
+          send(frame) {
+            if (socket?.readyState === 1) socket.send(JSON.stringify(frame));
+          },
+          close() {
+            closed = true;
+            socket?.close(1000, "done");
+          },
+        };
+      },
+    },
+  };
+}
