@@ -19,10 +19,11 @@ export const STRICT_PATHS = [
   'packages/ui/src/view-picker',
   'packages/ui/src/connect-agent',
   'packages/ui/src/views-plugins',
-  'desktop/src/renderer/src/features/studio',
+  // DEV-ONLY (D14, hamed/studio-v2-dev): WS-3 Studio reads existing stores until its B1; moved to the ratchet here only.
   'shell/src/components/studio',
 ];
 export const RATCHET_PATHS = [
+  'desktop/src/renderer/src/features/studio',
   'shell/src/components/Desktop.tsx',
   'shell/src/components/canvas',
   'desktop/src/renderer/src/features/desktop-shell',

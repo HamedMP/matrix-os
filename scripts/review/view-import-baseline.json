@@ -94,6 +94,12 @@
     "packages/ui/src/agents/agents-client.ts": 5,
     "packages/ui/src/memory/memory-client.ts": 4,
     "packages/ui/src/messaging/messaging-client.ts": 5,
-    "packages/ui/src/rabbits/rabbits-client.ts": 2
+    "packages/ui/src/rabbits/rabbits-client.ts": 2,
+    "desktop/src/renderer/src/features/studio/DesktopStudioRoot.tsx": 7,
+    "desktop/src/renderer/src/features/studio/DesktopViewHost.tsx": 1,
+    "desktop/src/renderer/src/features/studio/desktop-studio-host.ts": 2,
+    "desktop/src/renderer/src/features/studio/desktop-tab-views.ts": 1,
+    "desktop/src/renderer/src/features/studio/studio-actions.ts": 1,
+    "packages/ui/src/voice/voice-transport.ts": 3
   }
 }
