@@ -15,6 +15,7 @@ export function buildMergedOpenApiDocument() {
   };
 }
 
+/** Compact, one line: the artifact is generated and checked by test, and stays small in diffs. */
 export function serializeOpenApi(document: unknown): string {
-  return `${JSON.stringify(document, null, 2)}\n`;
+  return `${JSON.stringify(document)}\n`;
 }
