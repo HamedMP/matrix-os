@@ -51,11 +51,13 @@
   font-size: 13px;
 }
 .mdisc-aside { width: 228px; flex: none; padding: 12px 8px; border-right: 1px solid var(--mdisc-border); overflow-y: auto; }
-.mdisc-main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--mdisc-card); container-type: inline-size; }
+.mdisc-main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--mdisc-card); }
+.mdisc-studio .mdisc-main { container-type: inline-size; }
 .st-shell[data-sidebar="open"]:has(> .st-shell-sidebar .mdisc-rail-nav) .mdisc-studio > .mdisc-aside { display: none; }
 .mdisc-studio .mdisc-header { min-height: 44px; padding: 8px 16px; }
 .mdisc-studio .mdisc-header h2 { font: var(--studio-text-body-medium); }
 .mdisc-studio .mdisc-header > .mdisc-muted { font: var(--studio-text-small); }
+.mdisc-header-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .mdisc-studio .mdisc-stat { padding: 14px 16px; }
 .mdisc-studio .mdisc-stats { gap: 12px; }
 .mdisc-studio .mdisc-stat-value { font-size: 24px; line-height: 32px; }

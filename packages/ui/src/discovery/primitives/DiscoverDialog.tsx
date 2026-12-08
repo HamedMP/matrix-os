@@ -1,7 +1,6 @@
-import { createContext, useContext } from "react";
+import { useContext } from "react";
 import { Dialog, type DialogProps } from "../../Dialog.js";
-
-export const DiscoveryStudioContext = createContext(false);
+import { DiscoveryStudioContext } from "./studio-context.js";
 
 export function DiscoverDialog(props: DialogProps) {
   const studio = useContext(DiscoveryStudioContext);

@@ -17,6 +17,7 @@ describe("DiscoverApp against the real gateway routes", () => {
   let failing: string[] = [];
   /** When set, programme creation waits on it (a slow network). */
   let createGate: Promise<void> | null = null;
+  const pendingRequests = new Set<Promise<Response>>();
 
   function client() {
     const app = new Hono().route("/api/discovery", runtime.routes);
@@ -28,7 +29,13 @@ describe("DiscoverApp against the real gateway routes", () => {
         const path = new URL(request.url).pathname;
         if (request.method === "POST" && path.endsWith("/programmes") && createGate) await createGate;
         if (failing.some((suffix) => path.endsWith(suffix))) return new Response(JSON.stringify({ error: "server_error" }), { status: 500, headers: { "content-type": "application/json" } });
-        return app.request(request);
+        const response = Promise.resolve(app.request(request));
+        pendingRequests.add(response);
+        try {
+          return await response;
+        } finally {
+          pendingRequests.delete(response);
+        }
       }) as typeof fetch,
     });
   }
@@ -44,6 +51,9 @@ describe("DiscoverApp against the real gateway routes", () => {
   });
   afterEach(async () => {
     cleanup();
+    // Aborting a renderer request does not interrupt an in-process Hono handler.
+    // Drain those handlers before destroying the PGlite connection they use.
+    await Promise.allSettled(pendingRequests);
     await runtime.close();
     await handle.destroy();
   });
@@ -87,14 +97,32 @@ describe("DiscoverApp against the real gateway routes", () => {
   it("keeps programme controls in the Studio pane when the Team rail owns navigation", async () => {
     await runtime.programmes!.create("owner_1", { title: "Ops", teams: ["Ops"], weeks: 4 });
     await runtime.programmes!.create("owner_1", { title: "Finance", teams: ["Finance"], weeks: 4 });
-    const { container } = render(<DiscoverApp client={client()} studio hideNav pollMs={60_000} />);
+    const discoveryClient = client();
+    const { container, rerender } = render(<DiscoverApp client={discoveryClient} studio hideNav pollMs={60_000} />);
 
     const picker = await screen.findByRole("combobox", { name: "Programme" });
     expect(picker.textContent).toMatch(/Ops|Finance/);
     expect(container.querySelector(".mdisc-root.mdisc-studio")).toBeTruthy();
     expect(screen.queryByRole("navigation", { name: "Discovery" })).toBeNull();
+    rerender(<DiscoverApp client={discoveryClient} studio hideNav initialView="settings" pollMs={60_000} />);
     fireEvent.click(screen.getByRole("button", { name: "New programme" }));
     expect((await screen.findByRole("dialog")).classList.contains("st-dialog-host")).toBe(true);
+  });
+
+  it("opens the report and interview wizard from the Studio Home header", async () => {
+    await runtime.programmes!.create("owner_1", { title: "Finance ops discovery", teams: ["Finance"], weeks: 4 });
+    render(<DiscoverApp client={client()} studio pollMs={60_000} />);
+
+    expect(await screen.findByRole("heading", { name: "Finance ops discovery" })).toBeTruthy();
+    const header = screen.getByRole("heading", { name: "Finance ops discovery" }).closest("header")!;
+    expect(within(header).queryByRole("button", { name: "New programme" })).toBeNull();
+    fireEvent.click(within(header).getByRole("button", { name: "Share report" }));
+    expect(screen.getByRole("tab", { name: "Report", selected: true })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Create report v1" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^Programmes/ }));
+    fireEvent.click(within(header).getByRole("button", { name: "New interview" }));
+    expect(screen.getByRole("list", { name: "Steps" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Publish" })).toBeTruthy();
   });
 
   it("does not offer programme creation to a member", async () => {

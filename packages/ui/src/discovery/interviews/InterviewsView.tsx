@@ -24,10 +24,10 @@ type DetailTab = (typeof ADMIN_TABS)[number]["id"];
 
 /** Interviews for one programme: list, 78.2 create/edit, 78.3 invite. `N` starts a new interview. */
 /** `changeSeq` bumps when the programme's events report changes: the list (never an open draft) reloads. */
-export function InterviewsView({ client, programme, isAdmin, now, changeSeq = 0 }: { client: DiscoveryClient; programme: Programme; isAdmin: boolean; now: () => number; changeSeq?: number }) {
+export function InterviewsView({ client, programme, isAdmin, now, changeSeq = 0, startNewInterview = false }: { client: DiscoveryClient; programme: Programme; isAdmin: boolean; now: () => number; changeSeq?: number; startNewInterview?: boolean }) {
   const [items, setItems] = useState<Interview[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [mode, setMode] = useState<Mode>({ kind: "list" });
+  const [mode, setMode] = useState<Mode>(() => isAdmin && startNewInterview ? { kind: "edit", interview: null } : { kind: "list" });
 
   const load = useCallback(async (signal?: AbortSignal) => {
     try {
