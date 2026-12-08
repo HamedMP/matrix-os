@@ -43,4 +43,14 @@ describe("app site client", () => {
     expect(api.post).not.toHaveBeenCalled();
   });
 
+  it("reads how many verified Store release files a publish shares, and rejects a malformed count", async () => {
+    const api = transport();
+    api.get = vi.fn(async () => ({ verifiedFileCount: 12 })) as SiteTransport["get"];
+    const client = createSiteClient(api);
+    expect(await client.publishFiles!("launch", new AbortController().signal)).toEqual({ verifiedFileCount: 12 });
+    expect(api.get).toHaveBeenCalledWith("/api/apps/launch/site/publish-files", expect.any(Object));
+    api.get = vi.fn(async () => ({ verifiedFileCount: "12", files: ["notes.txt"] })) as SiteTransport["get"];
+    await expect(createSiteClient(api).publishFiles!("launch", new AbortController().signal)).rejects.toThrow();
+  });
+
 });

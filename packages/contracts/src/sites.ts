@@ -45,6 +45,9 @@ export const SiteSlugAvailabilitySchema = z.object({
   suggestions: z.array(SiteSlugSchema).max(2),
 }).strict();
 export type SiteSlugAvailability = z.infer<typeof SiteSlugAvailabilitySchema>;
+/** How many verified Store release files a publish shares; null for an app that is built at publish time or has no verified list. */
+export const SitePublishFilesSchema = z.object({ verifiedFileCount: z.number().int().min(1).max(SITE_MAX_FILES).nullable() }).strict();
+export type SitePublishFiles = z.infer<typeof SitePublishFilesSchema>;
 export const SiteReferenceSchema = z.union([SiteIdSchema, SiteSlugSchema]);
 export const SiteUrlSchema = z.url().refine((value) => {
   const url = new URL(value);
