@@ -101,12 +101,17 @@ export const DISCOVERY_MIGRATIONS: readonly DiscoveryMigration[] = [{ version: 1
  * gateways booting against one database apply each version once.
  */
 export async function runDiscoveryMigrations(db: DiscoveryDb, migrations: readonly DiscoveryMigration[] = DISCOVERY_MIGRATIONS): Promise<number[]> {
-  await sql`
-    CREATE TABLE IF NOT EXISTS discovery_schema_migrations (
-      version INTEGER PRIMARY KEY CHECK (version > 0),
-      applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
-    )
-  `.execute(db);
+  // The ledger table is created under the same lock as the migrations, so two gateways
+  // starting on a fresh database cannot race on its creation.
+  await db.transaction().execute(async (trx) => {
+    await sql`SELECT pg_advisory_xact_lock(hashtext('discovery_schema_migrations'))`.execute(trx);
+    await sql`
+      CREATE TABLE IF NOT EXISTS discovery_schema_migrations (
+        version INTEGER PRIMARY KEY CHECK (version > 0),
+        applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )
+    `.execute(trx);
+  });
   const applied: number[] = [];
   for (const migration of migrations) {
     const ran = await db.transaction().execute(async (trx) => {
