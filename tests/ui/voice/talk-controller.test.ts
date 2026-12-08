@@ -66,9 +66,23 @@ describe("talk controller", () => {
     socket.receive({ type: "ready", epoch: 4, seq: 1, sessionId: "vs_one", persona: "juniper", audioLocality: "cloud", output: { codec: "pcm_s16le", sampleRateHz: 16000 }, maxSessionMs: 1000 });
     say(new Uint8Array([4, 4]));
     const audio = socket.sent.filter((frame) => frame.type === "audio");
-    expect(audio.map((frame) => atob(frame.data as string).charCodeAt(0))).toEqual([1, 2, 3, 4]);
-    expect(audio.map((frame) => frame.seq)).toEqual([1, 2, 3, 4]);
+    // The pre-roll goes as one coalesced frame (bytes in order), then live audio frame by frame.
+    const bytes = (frame: Record<string, unknown>) => Array.from(atob(frame.data as string), (char) => char.charCodeAt(0));
+    expect(audio.map(bytes)).toEqual([[1, 1, 2, 2, 3, 3], [4, 4]]);
+    expect(audio.map((frame) => frame.seq)).toEqual([1, 2]);
     expect(store.getState()).toMatchObject({ phase: "listening", bufferingBeforeReady: false });
+  });
+
+  it("sends a full pre-roll in a few frames, so the gateway's frame rate limit is never hit", async () => {
+    const { controller, socket, say } = setup();
+    await controller.start("hands_free");
+    for (let index = 0; index < 75; index += 1) say(new Uint8Array(1_280).fill(index % 250));
+    socket.open();
+    socket.receive({ type: "ready", epoch: 4, seq: 1, sessionId: "vs_one", persona: "juniper", audioLocality: "cloud", output: { codec: "pcm_s16le", sampleRateHz: 16000 }, maxSessionMs: 1000 });
+    const audio = socket.sent.filter((frame) => frame.type === "audio");
+    expect(audio.length).toBeLessThanOrEqual(6);
+    for (const frame of audio) expect(atob(frame.data as string).length).toBeLessThanOrEqual(19_200);
+    expect(audio.reduce((total, frame) => total + atob(frame.data as string).length, 0)).toBe(75 * 1_280);
   });
 
   it("stops playback locally on barge-in, then sends interrupt", async () => {

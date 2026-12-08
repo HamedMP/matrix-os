@@ -61,6 +61,34 @@ export interface TalkDefaults {
  */
 export type TalkTrack = (event: "voice_session_started" | "voice_session_ended" | "voice_barge_in" | "voice_error", properties: Record<string, string | number | boolean>) => void;
 
+/** Joins PCM chunks, in order, into pieces of at most `limit` bytes (even, so samples never split). */
+function coalesce(chunks: readonly Uint8Array[], limit: number): Uint8Array[] {
+  const max = limit - (limit % 2);
+  const out: Uint8Array[] = [];
+  let parts: Uint8Array[] = [];
+  let size = 0;
+  const flush = () => {
+    if (size === 0) return;
+    const joined = new Uint8Array(size);
+    let offset = 0;
+    for (const part of parts) { joined.set(part, offset); offset += part.length; }
+    out.push(joined);
+    parts = [];
+    size = 0;
+  };
+  for (const chunk of chunks) {
+    for (let start = 0; start < chunk.length;) {
+      const take = Math.min(chunk.length - start, max - size);
+      parts.push(chunk.subarray(start, start + take));
+      size += take;
+      start += take;
+      if (size === max) flush();
+    }
+  }
+  flush();
+  return out;
+}
+
 export function durationBucket(ms: number): string {
   return ms < 30_000 ? "under_30s" : ms < 120_000 ? "under_2m" : ms < 600_000 ? "under_10m" : "10m_plus";
 }
@@ -248,8 +276,9 @@ export function createTalkController({ transport, audio, store, surface, onLevel
         const ptt = store.getState().turnMode === "push_to_talk";
         // Push-to-talk held (or released) before ready: replay start, audio, stop in order.
         if (ptt && (holding || (releasedBeforeReady && queued.length > 0))) sendFrame({ type: "capture", state: "started" });
-        // Audio said before `ready` goes once, in order, so the first word is not lost.
-        for (const chunk of queued) sendAudio(chunk);
+        // Audio said before `ready` goes once, in order, so the first word is not lost: coalesced into
+        // frames up to the audio frame limit, so up to 3 s of pre-roll is a handful of frames, not 75.
+        for (const chunk of coalesce(queued, VOICE_SESSION_LIMITS.maxAudioFrameBytes)) sendAudio(chunk);
         if (ptt && releasedBeforeReady && !holding && queued.length > 0) sendFrame({ type: "capture", state: "stopped" });
         releasedBeforeReady = false;
         if (pausedLocal) sendFrame({ type: "pause" });
