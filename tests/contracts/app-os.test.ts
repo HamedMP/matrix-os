@@ -38,6 +38,7 @@ import {
   type AppOsTransport,
   type MatrixAppOs,
 } from "@matrix-os/contracts/app-os";
+import { DOMAIN_OPERATIONS, DOMAIN_SCOPES } from "../../packages/contracts/src/public-api/domains/index";
 
 const ref = { workspaceId: `tws_${"a".repeat(32)}`, tabId: `tt_${"b".repeat(32)}` };
 const herdrRef = { workspaceId: HERDR_TERMINAL_WORKSPACE_ID, tabId: ref.tabId };
@@ -55,7 +56,8 @@ describe("App OS scopes", () => {
   });
 
   it("keeps each scope in the approved tier and warns for every risky one", () => {
-    const tiers = Object.fromEntries(Object.entries(APP_OS_SCOPES).map(([scope, { tier }]) => [scope, tier]));
+    // Domain scopes (spec 2773 S7) are checked by tests/public-api/bindings.test.ts.
+    const tiers = Object.fromEntries(Object.entries(APP_OS_SCOPES).filter(([scope]) => !Object.hasOwn(DOMAIN_SCOPES, scope)).map(([scope, { tier }]) => [scope, tier]));
     expect(tiers).toEqual({
       "terminal.list": "ordinary", "terminal.observe": "risky", "terminal.control": "risky",
       "chats.read": "ordinary", "chats.organize": "ordinary", "chats.send": "risky",
@@ -808,7 +810,7 @@ describe.each([
       { name: "terminal.tabs.list", state: "needs_approval" }, { name: "Bad Name", state: "available" }, { name: "notes.add", state: "odd" },
     ] }) as never });
     const description = plain(await matrix.os.describe()) as { operations: { name: string; state: string }[] };
-    const states = Object.fromEntries(description.operations.map(({ name, state }) => [name, state]));
+    const states = Object.fromEntries(description.operations.filter(({ name }) => !Object.hasOwn(DOMAIN_OPERATIONS, name)).map(({ name, state }) => [name, state]));
     expect(states).toEqual({
       "notes.list": "available", "notes.add": "unavailable", "terminal.tabs.list": "needs_approval",
       "terminal.events": "unavailable", "terminal.tab.attach": "unavailable", "permissions.request": "unavailable",
