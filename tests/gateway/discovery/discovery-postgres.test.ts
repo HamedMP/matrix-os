@@ -253,6 +253,12 @@ describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: interview and sessi
   });
   afterEach(async () => { await runtime.close(); await pg.destroy(db); });
   const call = (path: string, init: Parameters<typeof req>[1] = {}) => app.request(req(`/api/discovery/programmes/${pid}${path}`, init));
+  /** Invites the member and returns their "I agree, start" body for the card they see now. */
+  const agree = async (actor: `member:${string}`) => {
+    await runtime.interviews!.invite(pid, iid, { people: [{ kind: "member", actorId: actor.slice(7), displayName: "Member", roleLabel: "", teamLabel: "" }], message: "", dueAt: null });
+    const mine = await (await call(`/interviews/${iid}/mine`, { actor })).json();
+    return { mode: "text", consent: { decision: "agreed", policyVersion: CONSENT_POLICY_VERSION, cardHash: mine.consentCard.cardHash } };
+  };
 
   it("refuses invitations that wait behind an archive which commits first", async () => {
     let release!: () => void;
@@ -271,6 +277,7 @@ describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: interview and sessi
   });
 
   it("refuses a start that waits behind an archive which commits first", async () => {
+    const body = await agree("member:late");
     let release!: () => void;
     const held = new Promise<void>((r) => { release = r; });
     const archive = db.transaction().execute(async (trx) => {
@@ -278,7 +285,7 @@ describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: interview and sessi
       await held;
     });
     await new Promise((r) => setTimeout(r, 100));
-    const started = call(`/interviews/${iid}/sessions`, { method: "POST", actor: "member:late", body: { mode: "text", consent: { decision: "agreed", policyVersion: CONSENT_POLICY_VERSION } } });
+    const started = call(`/interviews/${iid}/sessions`, { method: "POST", actor: "member:late", body });
     await new Promise((r) => setTimeout(r, 200));
     release();
     await archive;
@@ -299,7 +306,7 @@ describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: interview and sessi
   });
 
   it("keeps a session whose resume commits while the expiry sweep is running", async () => {
-    const begin = await call(`/interviews/${iid}/sessions`, { method: "POST", actor: "member:sweep", body: { mode: "text", consent: { decision: "agreed", policyVersion: CONSENT_POLICY_VERSION } } });
+    const begin = await call(`/interviews/${iid}/sessions`, { method: "POST", actor: "member:sweep", body: await agree("member:sweep") });
     const session = await begin.json();
     await sql`UPDATE discovery_interview_sessions SET last_active_at = now() - interval '40 days' WHERE id = ${session.id}`.execute(db);
     let release!: () => void;
@@ -321,8 +328,9 @@ describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: interview and sessi
   it("never leaves a started interview with a declined invitation", async () => {
     const actors = ["member:a1", "member:a2", "member:a3", "member:a4"] as const;
     await Promise.all(actors.map(async (actor) => {
+      const body = await agree(actor);
       const [started, declined] = await Promise.all([
-        call(`/interviews/${iid}/sessions`, { method: "POST", actor, body: { mode: "text", consent: { decision: "agreed", policyVersion: CONSENT_POLICY_VERSION } } }),
+        call(`/interviews/${iid}/sessions`, { method: "POST", actor, body }),
         call(`/interviews/${iid}/decline`, { method: "POST", actor, body: { policyVersion: CONSENT_POLICY_VERSION } }),
       ]);
       // Decline then start is allowed ("Answer in writing instead"); neither may fail with a server error.
@@ -333,7 +341,7 @@ describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: interview and sessi
   });
 
   it("leaves no transcript behind when a delete races the last answer", async () => {
-    const begin = await call(`/interviews/${iid}/sessions`, { method: "POST", actor: "member:jo", body: { mode: "text", consent: { decision: "agreed", policyVersion: CONSENT_POLICY_VERSION } } });
+    const begin = await call(`/interviews/${iid}/sessions`, { method: "POST", actor: "member:jo", body: await agree("member:jo") });
     const session = await begin.json();
     const first = await (await app.request(req(`/api/discovery/sessions/${session.id}/answers`, { method: "POST", actor: "member:jo", body: { baseRevision: session.revision, text: "By email" } }))).json();
     const [answered, deleted] = await Promise.all([

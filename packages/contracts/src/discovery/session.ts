@@ -73,10 +73,22 @@ export function consentCardText(input: { interviewer: string; maxMinutes: number
   ].join("\n");
 }
 
+/** SHA-256 (hex) of the exact consent card text a person was shown. */
+export const ConsentCardHashSchema = z.string().regex(/^[a-f0-9]{64}$/);
+
+/** The card as shown: its text and the hash that an agreement must send back. */
+export const ConsentCardSchema = z.strictObject({ policyVersion: z.string(), text: z.string().max(2_000), cardHash: ConsentCardHashSchema });
+export type ConsentCard = z.infer<typeof ConsentCardSchema>;
+
+/**
+ * "I agree, start". `cardHash` is the hash of the card the person saw; if the card has changed
+ * since, the start answers 409 `revision_conflict` with the current card and records nothing.
+ */
 export const StartSessionRequestSchema = z.strictObject({
   mode: z.literal("text"),
-  consent: z.strictObject({ decision: z.literal("agreed"), policyVersion: z.literal(CONSENT_POLICY_VERSION) }),
+  consent: z.strictObject({ decision: z.literal("agreed"), policyVersion: z.literal(CONSENT_POLICY_VERSION), cardHash: ConsentCardHashSchema }),
 });
+export type StartSessionRequest = z.infer<typeof StartSessionRequestSchema>;
 
 export const DeclineRequestSchema = z.strictObject({
   policyVersion: z.literal(CONSENT_POLICY_VERSION),
@@ -132,19 +144,22 @@ export const MyInterviewSchema = z.strictObject({
   invited: z.boolean(),
   session: RespondentSessionSchema.nullable(),
   declined: z.boolean(),
-  consentCard: z.strictObject({ policyVersion: z.string(), text: z.string().max(2_000) }),
+  consentCard: ConsentCardSchema,
 });
 export type MyInterview = z.infer<typeof MyInterviewSchema>;
 
-/** Shared transcripts as the programme sees them: attribution label, never identity, only after Share. */
+/**
+ * Shared transcripts as the programme sees them: attribution label, never identity, only after Share.
+ * Timing is coarse on purpose: the day it was shared, and no duration or per-line times, so it
+ * cannot be matched against the named invitation list (which shows status, never times either).
+ */
 export const SharedTranscriptSchema = z.strictObject({
   sessionId: SessionIdSchema,
   attribution: z.string().max(160),
-  sharedAt: z.iso.datetime(),
-  minutes: z.number().int().nonnegative(),
-  segments: z.array(TranscriptSegmentSchema.omit({ edited: true })).max(SESSION_LIMITS.segmentsMax),
+  sharedOn: z.iso.date(),
+  segments: z.array(TranscriptSegmentSchema.omit({ edited: true, at: true })).max(SESSION_LIMITS.segmentsMax),
 });
-/** Shared transcripts newest first, 100 per page; `nextCursor` reads the next (older) page. */
+/** Shared transcripts newest first, 100 per page; `nextCursor` (the last session id) reads the next (older) page. */
 export const SHARED_TRANSCRIPTS_PAGE = 100;
 export const TranscriptCursorSchema = z.string().regex(/^[A-Za-z0-9_-]{1,200}$/);
 export const SharedTranscriptListSchema = z.strictObject({ items: z.array(SharedTranscriptSchema).max(SHARED_TRANSCRIPTS_PAGE), nextCursor: TranscriptCursorSchema.nullable() });

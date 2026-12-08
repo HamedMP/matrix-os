@@ -121,11 +121,14 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
   let sweeping: Promise<unknown> | null = null;
   const timer = setInterval(() => {
     if (sweeping) return;
-    sweeping = Promise.all([pruneDiscoveryEvents(db, now()), sessions.sweepExpired(now())])
-      .catch((error: unknown) => warn("discovery_sweep_failed", error))
-      .finally(() => {
-        sweeping = null;
-      });
+    // Each part reports its own failure, and the guard stays until both have settled:
+    // a failed prune must not start a second sweep on top of one still running.
+    sweeping = Promise.allSettled([
+      pruneDiscoveryEvents(db, now()).catch((error: unknown) => warn("discovery_event_prune_failed", error)),
+      sessions.sweepExpired(now()).catch((error: unknown) => warn("discovery_session_sweep_failed", error)),
+    ]).finally(() => {
+      sweeping = null;
+    });
   }, options.sweepIntervalMs ?? DISCOVERY_SWEEP_INTERVAL_MS);
   timer.unref?.();
 
