@@ -27,6 +27,7 @@ import { TeamJoin, type JoinUpstream } from "./join.js";
 import { createTeamMembershipHook, sweepUnresolvedRevokes } from "./membership-hook.js";
 import type { MembershipProjectionHook } from "../organizations/commands.js";
 import { createTeamRosterRoutes } from "./roster-routes.js";
+import { appOrigin } from "../origins.js";
 import { runtimeSelectionSourceKey } from "../request-admission.js";
 import type { TeamMemberProfile } from "./roster-read.js";
 
@@ -47,10 +48,14 @@ export interface TeamOrgComposition {
   shutdown(): Promise<void>;
 }
 
+/**
+ * Where join links and Clerk's emailed redirect point: the app shell (`appOrigin()`), which serves
+ * `/join/<code>`. PLATFORM_PUBLIC_URL is the API host and is never used here. Anything that is not
+ * https (or localhost in development) falls back to the production app.
+ */
 export function resolveAppOrigin(env: Readonly<Record<string, string | undefined>>): string {
-  const raw = env.MATRIX_APP_ORIGIN ?? env.PLATFORM_PUBLIC_URL ?? "https://app.matrix-os.com";
   try {
-    const url = new URL(raw);
+    const url = new URL(appOrigin(env as NodeJS.ProcessEnv));
     return url.protocol === "https:" || url.hostname === "localhost" || url.hostname.endsWith(".localhost") ? url.origin : "https://app.matrix-os.com";
   } catch (error: unknown) {
     if (!(error instanceof TypeError)) throw error;
