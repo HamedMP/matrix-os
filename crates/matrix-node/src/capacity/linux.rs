@@ -63,6 +63,64 @@ impl LinuxSampler {
     }
 }
 
+/// A cgroup v2 memory limit that applies to this node, and what is used
+/// under it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CgroupLimit {
+    pub max_bytes: u64,
+    pub current_bytes: u64,
+}
+
+impl LinuxSampler {
+    /// The tightest `memory.max` among this process's cgroup and its
+    /// ancestors (cgroup v2). `None` when nothing limits it, which is the
+    /// normal case outside containers and resource-limited services.
+    fn cgroup_limit(&self) -> Option<CgroupLimit> {
+        let membership = read_text(&self.proc_root.join("self/cgroup"))?;
+        let relative = cgroup_v2_path(&membership)?;
+        let root = self.sys_root.join("fs/cgroup");
+        let mut dir = root.join(relative.trim_start_matches('/'));
+        let mut tightest: Option<CgroupLimit> = None;
+        // Bounded walk up to the cgroup root.
+        for _ in 0..64 {
+            let limit = read_text(&dir.join("memory.max")).and_then(|text| text.trim().parse::<u64>().ok());
+            let current =
+                read_text(&dir.join("memory.current")).and_then(|text| text.trim().parse::<u64>().ok());
+            if let (Some(max_bytes), Some(current_bytes)) = (limit, current) {
+                if tightest.is_none_or(|known| max_bytes < known.max_bytes) {
+                    tightest = Some(CgroupLimit { max_bytes, current_bytes });
+                }
+            }
+            if dir == root || !dir.pop() || !dir.starts_with(&root) {
+                break;
+            }
+        }
+        tightest
+    }
+}
+
+/// The path of the cgroup v2 membership line, `0::/user.slice/...`.
+pub fn cgroup_v2_path(membership: &str) -> Option<&str> {
+    membership
+        .lines()
+        .find_map(|line| line.strip_prefix("0::"))
+        .filter(|path| path.starts_with('/') && !path.contains(".."))
+}
+
+/// Inside a memory-limited cgroup the host's free memory is not this
+/// node's to give: report the limit as the total and what is left under it
+/// as available, so placement does not schedule into a box that is full.
+pub fn apply_cgroup_limit(memory: Memory, limit: Option<CgroupLimit>) -> Memory {
+    match limit {
+        Some(limit) if limit.max_bytes < memory.total_bytes => Memory {
+            total_bytes: limit.max_bytes,
+            available_bytes: memory.available_bytes.min(limit.max_bytes.saturating_sub(limit.current_bytes)),
+            ..memory
+        },
+        _ => memory,
+    }
+}
+
 impl Sampler for LinuxSampler {
     fn sample(&mut self) -> Result<Sample> {
         let meminfo_path = self.proc_root.join("meminfo");
@@ -71,6 +129,7 @@ impl Sampler for LinuxSampler {
         let memory = parse_meminfo(&meminfo).ok_or_else(|| {
             Error::local(format!("{} has no MemTotal, so memory cannot be measured.", meminfo_path.display()))
         })?;
+        let memory = apply_cgroup_limit(memory, self.cgroup_limit());
         let pressure = read_text(&self.proc_root.join("pressure/memory"))
             .and_then(|text| parse_psi_memory(&text))
             .unwrap_or(PressureReading::Unknown);
@@ -358,6 +417,51 @@ SwapFree:        3145728 kB
             ]
         );
         assert!(sample.disk.free_bytes > 0);
+    }
+
+    #[test]
+    fn a_memory_limited_cgroup_caps_what_the_node_reports() {
+        const GIB: u64 = 1024 * 1024 * 1024;
+        let root = tempfile::tempdir().unwrap();
+        let (proc_root, sys_root) = (root.path().join("proc"), root.path().join("sys"));
+        fs::create_dir_all(proc_root.join("self")).unwrap();
+        fs::write(proc_root.join("meminfo"), MEMINFO).unwrap();
+        fs::write(proc_root.join("self/cgroup"), "0::/user.slice/user-1000.slice/matrix.service\n").unwrap();
+        let cgroup = sys_root.join("fs/cgroup");
+        let leaf = cgroup.join("user.slice/user-1000.slice/matrix.service");
+        fs::create_dir_all(&leaf).unwrap();
+        // The leaf has no limit of its own; its parent allows 2 GiB, of
+        // which 1.5 GiB is used. The host has ~9.4 GiB available.
+        fs::write(leaf.join("memory.max"), "max\n").unwrap();
+        fs::write(leaf.join("memory.current"), "1000\n").unwrap();
+        let parent = cgroup.join("user.slice/user-1000.slice");
+        fs::write(parent.join("memory.max"), format!("{}\n", 2 * GIB)).unwrap();
+        fs::write(parent.join("memory.current"), format!("{}\n", 3 * GIB / 2)).unwrap();
+        fs::write(cgroup.join("user.slice/memory.max"), "max\n").unwrap();
+
+        let mut sampler = LinuxSampler::new(&proc_root, &sys_root, root.path());
+        let memory = sampler.sample().unwrap().memory;
+        assert_eq!(memory.total_bytes, 2 * GIB);
+        assert_eq!(memory.available_bytes, GIB / 2);
+
+        // Without a limit the host figures stand.
+        fs::write(parent.join("memory.max"), "max\n").unwrap();
+        let memory = sampler.sample().unwrap().memory;
+        assert_eq!(memory.total_bytes, 16_303_428 * 1024);
+        assert_eq!(memory.available_bytes, 9_876_540 * 1024);
+    }
+
+    #[test]
+    fn cgroup_membership_parsing_ignores_v1_lines_and_odd_paths() {
+        assert_eq!(cgroup_v2_path("0::/user.slice/a.service\n"), Some("/user.slice/a.service"));
+        assert_eq!(cgroup_v2_path("12:memory:/docker/abc\n0::/\n"), Some("/"));
+        assert_eq!(cgroup_v2_path("12:memory:/docker/abc\n"), None);
+        assert_eq!(cgroup_v2_path("0::/../../etc\n"), None);
+        assert_eq!(cgroup_v2_path(""), None);
+        let memory = parse_meminfo(MEMINFO).unwrap();
+        let roomy = CgroupLimit { max_bytes: u64::MAX, current_bytes: 0 };
+        assert_eq!(apply_cgroup_limit(memory.clone(), Some(roomy)), memory);
+        assert_eq!(apply_cgroup_limit(memory.clone(), None), memory);
     }
 
     #[test]

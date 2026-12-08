@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 const MAX_OUTPUT_BYTES: u64 = 256 * 1024;
 const POLL: Duration = Duration::from_millis(20);
+const DRAIN_GRACE: Duration = Duration::from_secs(1);
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct ToolOutput {
@@ -47,23 +48,29 @@ pub fn run_with_timeout(command: &mut Command, timeout: Duration) -> Result<Tool
         let _ = child.kill();
         let _ = child.wait();
     }
-    let [stdout, stderr] =
-        readers.map(|reader| reader.and_then(|handle| handle.join().ok()).unwrap_or_default());
+    // A descendant of the tool can keep the pipes open after the tool
+    // itself is gone. The deadline covers that too: take what the readers
+    // have within a short grace, and leave a stuck reader behind.
+    let [stdout, stderr] = readers
+        .map(|reader| reader.and_then(|output| output.recv_timeout(DRAIN_GRACE).ok()).unwrap_or_default());
     match status {
         Some(status) => Ok(ToolOutput { success: status.success(), stdout, stderr }),
         None => Err(ToolError::TimedOut),
     }
 }
 
-fn spawn_reader(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<String> {
+fn spawn_reader(mut pipe: impl Read + Send + 'static) -> std::sync::mpsc::Receiver<String> {
+    let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut bytes = Vec::new();
         // A read error just ends the capture; the exit status still decides.
         let _ = pipe.by_ref().take(MAX_OUTPUT_BYTES).read_to_end(&mut bytes);
         // Keep draining past the cap so the tool never blocks on a full pipe.
         let _ = std::io::copy(&mut pipe, &mut std::io::sink());
-        String::from_utf8_lossy(&bytes).into_owned()
-    })
+        // The receiver is gone if the caller already gave up on this pipe.
+        let _ = sender.send(String::from_utf8_lossy(&bytes).into_owned());
+    });
+    receiver
 }
 
 #[cfg(test)]
@@ -90,6 +97,15 @@ mod tests {
         let result = run_with_timeout(&mut sh("exec sleep 30"), Duration::from_millis(200));
         assert_eq!(result, Err(ToolError::TimedOut));
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_descendant_holding_the_pipes_open_does_not_outlast_the_deadline() {
+        // The shell exits at once; its background child keeps stdout open.
+        let started = Instant::now();
+        let result = run_with_timeout(&mut sh("sleep 30 & echo started"), Duration::from_secs(5));
+        assert!(result.is_ok_and(|output| output.success));
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
     }
 
     #[test]

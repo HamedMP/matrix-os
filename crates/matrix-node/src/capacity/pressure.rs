@@ -117,6 +117,12 @@ impl PressureTracker {
             (PressureLevel::Pressured, pressured)
         } else if was == PressureLevel::Ok {
             (PressureLevel::Ok, Vec::new())
+        } else if some.is_some_and(|v| v >= PSI_SOME_PRESSURED) || growing {
+            // Recovering, but a sustained-rule threshold is crossed again.
+            // It has not lasted two minutes yet, so it is no reason on its
+            // own, but the machine is not clear either: restart recovery.
+            self.clear_since = None;
+            (PressureLevel::Pressured, Vec::new())
         } else {
             // Below every threshold: hold `pressured` until it has stayed
             // clear for the recovery window, so the level does not flap.
@@ -263,6 +269,23 @@ mod tests {
         assert_eq!(tracker.observe(&psi(0.0, 0.0), 4 * MIN).level, PressureLevel::Pressured);
         assert_eq!(tracker.observe(&psi(0.0, 0.0), 6 * MIN + 59_000).level, PressureLevel::Pressured);
         assert_eq!(tracker.observe(&psi(0.0, 0.0), 7 * MIN).level, PressureLevel::Ok);
+    }
+
+    #[test]
+    fn pressure_rising_again_during_recovery_restarts_the_three_minutes() {
+        let mut tracker = PressureTracker::new();
+        assert_eq!(tracker.observe(&psi(0.0, 5.0), 0).level, PressureLevel::Pressured);
+        assert_eq!(tracker.observe(&psi(0.0, 0.0), MIN).level, PressureLevel::Pressured);
+        // `some` crosses its threshold again at 2 min: not yet sustained,
+        // but it must not count as a clear minute.
+        assert_eq!(tracker.observe(&psi(12.0, 0.0), 2 * MIN).level, PressureLevel::Pressured);
+        assert_eq!(tracker.observe(&psi(0.0, 0.0), 3 * MIN).level, PressureLevel::Pressured);
+        assert_eq!(
+            tracker.observe(&psi(0.0, 0.0), 4 * MIN + 1).level,
+            PressureLevel::Pressured,
+            "three minutes after the first clear sample is too early"
+        );
+        assert_eq!(tracker.observe(&psi(0.0, 0.0), 6 * MIN).level, PressureLevel::Ok);
     }
 
     #[test]
