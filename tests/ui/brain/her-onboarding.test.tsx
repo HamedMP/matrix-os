@@ -3,7 +3,7 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { BrainOnboardingState, BrainSuggestion } from "@matrix-os/contracts/brain";
+import type { BrainEntity, BrainOnboardingState, BrainSuggestion } from "@matrix-os/contracts/brain";
 import { HerOnboarding } from "../../../packages/ui/src/brain-onboarding/HerOnboarding";
 import { OnboardingRequestError, type OnboardingClient } from "../../../packages/ui/src/brain-onboarding/onboarding-client";
 
@@ -18,6 +18,12 @@ function fakeClient(options: { notedBy?: BrainOnboardingState["notedBy"]; voiceB
   let suggestions: BrainSuggestion[] = [
     { id: "22222222-2222-4222-8222-222222222222", kind: "app", app: "brain-people", title: "People", why: "Keep in touch with Sam.", status: "pending", revision: 1, undoUntil: null },
     { id: "33333333-3333-4333-8333-333333333333", kind: "app", app: "brain-subscriptions", title: "Subscriptions", why: "See what you pay.", status: "pending", revision: 1, undoUntil: null },
+  ];
+  let learned: BrainEntity[] = [
+    { id: "44444444-4444-4444-8444-444444444444", kind: "subscription", status: "candidate", revision: 1, evidence: [],
+      data: { name: "Netflix", domain: "netflix.com", amountMinor: 1399, currency: "EUR", cadence: "monthly", nextRenewal: null, lastUsedAt: null } },
+    { id: "55555555-5555-4555-8555-555555555555", kind: "subscription", status: "candidate", revision: 1, evidence: [],
+      data: { name: "Gym", domain: "gym.example", amountMinor: 3000, currency: "EUR", cadence: "monthly", nextRenewal: null, lastUsedAt: null } },
   ];
   const bump = (patch: Partial<BrainOnboardingState>) => (session = { ...session, ...patch, revision: session.revision + 1 });
   const counts = () => ({
@@ -37,6 +43,8 @@ function fakeClient(options: { notedBy?: BrainOnboardingState["notedBy"]; voiceB
     }),
     complete: vi.fn(async () => { client.completed = true; return bump({ stage: "done" }); }),
     confirmLearned: vi.fn(async () => bump({ stage: "suggestions" })),
+    learnedEntities: vi.fn(async () => learned),
+    dismissEntity: vi.fn(async (id: string) => { learned = learned.filter((entity) => entity.id !== id); }),
     suggestions: async () => ({ suggestions, counts: counts() }),
     decide: vi.fn(async (id: string, decision) => {
       suggestions = suggestions.map((s) => (s.id !== id ? s : { ...s, revision: s.revision + 1, status: decision === "accept" ? "accepted" : decision === "not_now" ? "declined" : "pending", undoUntil: decision === "undo" ? null : new Date(Date.now() + 5_000).toISOString() }));
@@ -66,6 +74,12 @@ describe("Her onboarding (typed path)", () => {
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "That's it" })); });
     expect(await screen.findByText("Here's what I learned")).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "People" })).toHaveTextContent("Sam");
+    const fromSources = await screen.findByRole("region", { name: "Subscriptions" });
+    expect(fromSources).toHaveTextContent("Netflix");
+    expect(fromSources).toHaveTextContent("€13.99 a month");
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Remove Gym" })); });
+    expect(client.dismissEntity).toHaveBeenCalledWith("55555555-5555-4555-8555-555555555555", 1);
+    expect(screen.getByRole("region", { name: "Subscriptions" })).not.toHaveTextContent("Gym");
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Looks right" })); });
     expect(client.confirmLearned).toHaveBeenCalledOnce();
     expect(await screen.findByText("Here's what I can set up for you")).toBeInTheDocument();
