@@ -8,3 +8,4 @@ import { registerStudioBuiltins } from "@matrix-os/ui/studio";
 registerStudioBuiltins();
 
 // ── Workstream registrations (one line each, alphabetical by workstream) ──
+import "@matrix-os/ui/growth/studio"; // ws16 growth
