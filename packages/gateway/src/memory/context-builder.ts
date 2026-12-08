@@ -23,6 +23,7 @@ export interface ChatMemoryContextSource {
   forRun(owner: MemoryOwner, chatId: string): Promise<ChatMemoryForRun | undefined>;
   /** The same selection for a stated scope, with no usage recorded. */
   forChat(owner: MemoryOwner, chat: ChatScope): Promise<ChatMemoryContext | undefined>;
+  recordUsage(memoryIds: readonly string[], chatId: string): void;
   close(): Promise<void>;
 }
 
@@ -64,6 +65,7 @@ export function createChatMemoryContextSource(db: Kysely<unknown>, env: Readonly
       };
     },
     forChat: async (owner, chat) => (await select(owner, chat))?.context,
+    recordUsage: usage.enqueue,
     close: usage.close,
   };
 }

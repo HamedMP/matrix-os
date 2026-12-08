@@ -44,5 +44,8 @@ export async function createCanonicalChatRuntime(options: Omit<ConstructorParame
     ...(options.botChats ? { botChats: options.botChats } : {}),
     memory,
   });
-  return { agents, recipes, context, closeMemoryUsage: memory.close, orchestrator: new CanonicalChatOrchestrator({ ...options, agentContext: context }) };
+  return {
+    agents, recipes, context, recordMemoryUsage: memory.recordUsage, closeMemoryUsage: memory.close,
+    orchestrator: new CanonicalChatOrchestrator({ ...options, agentContext: context }),
+  };
 }
