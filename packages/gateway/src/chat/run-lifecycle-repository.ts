@@ -6,6 +6,7 @@ import { appendAssistantAttachment } from "./assistant-attachment-repository.js"
 import { finishRun } from "./finish-run-repository.js";
 import { appendAssistantDelta, type AssistantDeltaInput, type AssistantDeltaWriteHook, type AssistantDeltaTransact } from "./assistant-delta-repository.js";
 import { assertInputClaim, getChatInputState, pendingInputTransition } from "./input-submission.js";
+import { inheritResumedSessionPrivacy } from "../memory/chat-sharing.js";
 import {
   CanonicalChatIdSchema,
   AgentAttachmentSchema,
@@ -145,6 +146,7 @@ export class ChatRunLifecycleRepository {
     const row = await this.kysely.selectFrom("chat_run_adapter_state")
       .innerJoin("chat_runs", "chat_runs.id", "chat_run_adapter_state.run_id")
       .select([
+        "chat_runs.id as run_id",
         "chat_run_adapter_state.schema_version",
         "chat_run_adapter_state.state",
         "chat_runs.execution_root_fingerprint",
@@ -187,6 +189,7 @@ export class ChatRunLifecycleRepository {
       .executeTakeFirst();
     if (!row) return null;
     return {
+      runId: row.run_id,
       schemaVersion: row.schema_version,
       state: parseJson(row.state),
       settings: { selection: CanonicalChatModelSelectionSchema.parse(parseJson(row.selection)),
@@ -195,6 +198,22 @@ export class ChatRunLifecycleRepository {
         executionRootFingerprint: row.execution_root_fingerprint,
       }),
     };
+  }
+
+  /**
+   * For a run claimed before its checkpoint was loaded (a queued turn): under the chat lock, the run inherits the
+   * resumed session's private-memory provenance. False when that checkpoint was invalidated meanwhile (rewind or
+   * sharing); the run must then start a fresh session.
+   */
+  async bindResumeCheckpoint(ownerInput: ChatOwner, input: { chatId: string; runId: string; sourceRunId: string }): Promise<boolean> {
+    const owner = validateOwner(ownerInput);
+    const chatId = CanonicalChatIdSchema.parse(input.chatId);
+    [input.runId, input.sourceRunId].forEach(requireSafeRef);
+    return this.transact(async (trx) => {
+      if (!await selectOwnedChat(trx, owner, chatId, true)) return false;
+      return inheritResumedSessionPrivacy(trx as unknown as Transaction<unknown>,
+        { chatId, runId: input.runId, sourceRunId: input.sourceRunId });
+    });
   }
 
   async getInputState(owner: ChatOwner, input: { chatId: string; runId: string; requestId: string }) {

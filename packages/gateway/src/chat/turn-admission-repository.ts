@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { verifyClaudeNativeRecoveryGeneration, type ClaudeNativeRecoveryAdmissionFence } from "./claude-native-recovery-store.js";
 import { NATIVE_SCHEDULED_INPUT_TEXT, nativeScheduledRequestHash, nativeScheduledRequestId, NativeScheduledSourceSchema, readNativeScheduledSource, sameNativeScheduledRun, type NativeScheduledSource } from "./native-scheduled-source.js";
 import { associateAdmittedDriveChat } from "./drive-project-database.js";
+import { inheritResumedSessionPrivacy } from "../memory/chat-sharing.js";
 import { chatContextRequestHash } from "./agent-context.js";
 import {
   chatMessageContentParts, CanonicalChatIdSchema, CanonicalChatMessageSchema, CanonicalChatRunSchema,
@@ -189,6 +190,10 @@ async function admitOwnedChatTurn(deps: TurnAdmissionDependencies, ownerInput: C
           state: jsonb(input.adapterState.state),
           byte_count: stateBytes,
         }).execute();
+        // The admitted run holds what the resumed session was given; a checkpoint invalidated since it was loaded
+        // (rewind, or the chat was shared) is never resumed.
+        if (!await inheritResumedSessionPrivacy(trx as unknown as Transaction<unknown>, { chatId: input.chatId, runId: run.id,
+          sourceRunId: input.adapterState.sourceRunId })) throw new ChatConflictError(input.chatId, Number(current.revision));
       }
 
       const revision = input.baseRevision + 1;
