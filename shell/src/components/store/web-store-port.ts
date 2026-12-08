@@ -5,10 +5,12 @@ import { gatewayAssetUrl, getGatewayUrl } from "@/lib/gateway";
 
 const REQUEST_TIMEOUT_MS = 10_000;
 
-async function getJson(path: string, signal: AbortSignal, init: RequestInit = {}): Promise<unknown> {
+type JsonGet = (path: string, signal: AbortSignal, init?: RequestInit) => Promise<unknown>;
+
+async function requestJson(base: string, path: string, signal: AbortSignal, init: RequestInit = {}): Promise<unknown> {
   let response: Response;
   try {
-    response = await fetch(`${getGatewayUrl()}${path}`, {
+    response = await fetch(`${base}${path}`, {
       cache: "no-store",
       ...init,
       headers: { Accept: "application/json", ...(init.body ? { "Content-Type": "application/json" } : {}) },
@@ -32,8 +34,15 @@ function query(params: StoreCatalogQuery | Record<string, string | undefined>): 
   return text ? `?${text}` : "";
 }
 
-/** Web Desktop / Web Canvas transport for the Store, on the current computer's gateway. */
-export function createWebStorePort(openApp: (path: string, name: string) => void, buildWithMatrix: (prompt: string) => void = () => undefined): StorePort {
+export interface WebStorePortOptions {
+  /** Another computer's gateway (Web Mobile's selected home computer), as an http(s) URL; default: this page's gateway. */
+  baseUrl?: string;
+}
+
+/** Web Desktop / Web Canvas / Web Mobile transport for the Store, on the current (or the given) computer's gateway. */
+export function createWebStorePort(openApp: (path: string, name: string) => void, buildWithMatrix: (prompt: string) => void = () => undefined, options: WebStorePortOptions = {}): StorePort {
+  const base = options.baseUrl?.replace(/\/+$/, "");
+  const getJson: JsonGet = (path, signal, init) => requestJson(base ?? getGatewayUrl(), path, signal, init);
   return {
     flags: signal => getJson("/api/store/flags", signal),
     home: signal => getJson("/api/store/catalog/home", signal),
@@ -63,8 +72,12 @@ export function createWebStorePort(openApp: (path: string, name: string) => void
     installPlan: (listingId, signal) => getJson("/api/store/installs/plan", signal, { method: "POST", body: JSON.stringify({ listingId }) }),
     installStart: (body: StoreInstallStart) => getJson("/api/store/installs", new AbortController().signal, { method: "POST", body: JSON.stringify(body) }),
     installJob: (jobId, signal) => getJson(`/api/store/installs/${encodeURIComponent(jobId)}`, signal),
-    connect: connectWeb,
-    iconUrl: (icon: StoreIcon) => icon.type === "system" ? gatewayAssetUrl(`/icons/${encodeURIComponent(icon.slug)}.png`) ?? "" : "",
+    connect: (service, signal) => connectWeb(getJson, service, signal),
+    iconUrl: (icon: StoreIcon) => {
+      if (icon.type !== "system") return "";
+      const path = `/icons/${encodeURIComponent(icon.slug)}.png`;
+      return base ? `${base}${path}` : gatewayAssetUrl(path) ?? "";
+    },
     openApp,
   };
 }
@@ -80,7 +93,7 @@ function connections(value: unknown): ConnectPollConnection[] {
 }
 
 /** R-IN-3 on Web: a popup on the existing connect flow, then a 2 s readiness poll for at most 5 minutes. */
-async function connectWeb(service: string, signal: AbortSignal): Promise<"connected" | StoreConnectFailure> {
+async function connectWeb(getJson: JsonGet, service: string, signal: AbortSignal): Promise<"connected" | StoreConnectFailure> {
   const popup = window.open("about:blank", "_blank", "width=600,height=720");
   if (!popup) return "cancelled";
   try {
