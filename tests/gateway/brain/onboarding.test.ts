@@ -7,6 +7,11 @@ import { createBrainHarness, type BrainHarness } from "./brain-test-support.js";
 
 const json = (body: unknown) => JSON.stringify(body);
 const session = async (res: Response) => BrainOnboardingStateSchema.parse((await res.json()).session);
+async function confirmAfterTalk(h: BrainHarness, from: { id: string; revision: number }) {
+  const learned = await session(await h.request("/onboarding/stage", { method: "POST", body: json({ sessionId: from.id, baseRevision: from.revision, stage: "learned" }) }));
+  return session(await h.request("/onboarding/learned/confirm", { method: "POST", body: json({ sessionId: learned.id, baseRevision: learned.revision }) }));
+}
+
 /** Walks a new session to its end the way the screens do: talk, Looks right, finish. */
 async function finish(h: BrainHarness, from: { id: string; revision: number }) {
   let at = from;
@@ -109,7 +114,8 @@ describe("Her onboarding suggestions (C6/C8)", () => {
     const h = await make({ answer: null, appPlacer: { placeNew: async (slug: string) => { placed.push(slug); return "added" as const; } } });
     try {
       const started = BrainOnboardingStateSchema.parse((await (await h.request("/onboarding/start", { method: "POST" })).json()).session);
-      await h.request("/onboarding/answers", { method: "POST", body: json({ sessionId: started.id, baseRevision: started.revision, text: "My daughter Mia and I live in Porto." }) });
+      const answered = await session(await h.request("/onboarding/answers", { method: "POST", body: json({ sessionId: started.id, baseRevision: started.revision, text: "My daughter Mia and I live in Porto." }) }));
+      await confirmAfterTalk(h, answered);
       const list = await (await h.request("/onboarding/suggestions")).json();
       const apps = list.suggestions.map((s: { app: string }) => s.app);
       expect(apps).toEqual(expect.arrayContaining(["brain-people", "birthdays", "chores", "events", "brain-subscriptions"]));
@@ -127,7 +133,7 @@ describe("Her onboarding suggestions (C6/C8)", () => {
       const counts = (await (await h.request("/onboarding/suggestions")).json()).counts;
       expect(counts).toEqual({ accepted: 1, declined: 0, pending: list.suggestions.length - 1 });
       const summary = await (await h.request("/onboarding/summary")).json();
-      expect(summary).toEqual({ apps: [{ app: "brain-people", title: "People", path: "apps/brain-people/index.html" }], notes: 0, noted: 2 });
+      expect(summary).toEqual({ apps: [{ app: "brain-people", title: "People", path: "apps/brain-people/index.html" }], notes: 3, noted: 2 });
     } finally {
       await h.close();
     }
@@ -173,7 +179,8 @@ describe("Suggestions only for installed apps (Greptile #4167)", () => {
     try {
       await rm(join(h.home, "apps/chores"), { recursive: true });
       const started = BrainOnboardingStateSchema.parse((await (await h.request("/onboarding/start", { method: "POST" })).json()).session);
-      await h.request("/onboarding/answers", { method: "POST", body: json({ sessionId: started.id, baseRevision: started.revision, text: "My daughter Mia and I live in Porto." }) });
+      const answered = await session(await h.request("/onboarding/answers", { method: "POST", body: json({ sessionId: started.id, baseRevision: started.revision, text: "My daughter Mia and I live in Porto." }) }));
+      await confirmAfterTalk(h, answered);
       const list = await (await h.request("/onboarding/suggestions")).json();
       const apps = list.suggestions.map((s: { app: string }) => s.app);
       expect(apps).toContain("brain-people");
