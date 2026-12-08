@@ -56,12 +56,28 @@ export function createSlackSettingsRoutes(options: SlackSettingsRouteOptions): H
     const checkedAt = now().toISOString();
     const workspaces: SlackWorkspaceSummary[] = [];
     let gated = 0;
-    for (const row of await options.routeSettings.activeInstallations(options.appId)) {
-      if (workspaces.length >= 20) break;
-      if (!await options.isCurrentMember({ actorId, organizationId: row.organization_id })) continue;
-      if (!await options.gate.isEnabled("studio_v2_messaging", row.organization_id)) { gated += 1; continue; }
-      workspaces.push({ teamId: row.team_id, teamName: null, state: row.state, installedAt: new Date(row.updated_at).toISOString(),
-        linkedPeople: await options.routeSettings.linkedPeople(options.appId, row.team_id), checkedAt });
+    // Page through every active workspace (bounded), so later teams never disappear behind a global page.
+    // Membership and the flag are checked once per organization in this request.
+    const allowed = new Map<string, "member" | "gated" | "no">();
+    let after: string | undefined;
+    for (let page = 0; page < 25 && workspaces.length < 20; page++) {
+      const rows = await options.routeSettings.activeInstallations(options.appId, after);
+      if (!rows.length) break;
+      after = rows.at(-1)!.team_id;
+      for (const row of rows) {
+        if (workspaces.length >= 20) break;
+        let access = allowed.get(row.organization_id);
+        if (!access) {
+          access = !await options.isCurrentMember({ actorId, organizationId: row.organization_id }) ? "no"
+            : await options.gate.isEnabled("studio_v2_messaging", row.organization_id) ? "member" : "gated";
+          allowed.set(row.organization_id, access);
+        }
+        if (access === "gated") gated += 1;
+        if (access !== "member") continue;
+        workspaces.push({ teamId: row.team_id, teamName: null, state: row.state, installedAt: new Date(row.updated_at).toISOString(),
+          linkedPeople: await options.routeSettings.linkedPeople(options.appId, row.team_id), checkedAt });
+      }
+      if (rows.length < 200) break;
     }
     // Every workspace the caller belongs to is off: the feature is unavailable, not empty.
     if (!workspaces.length && gated) return fail(c, "unavailable", 503);
