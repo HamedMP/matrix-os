@@ -19,15 +19,19 @@ function doneSummary(result: TransferResult): string {
 }
 
 /** F-9 progress panel: route, %, bytes, ETA and Cancel (36.5). */
-export function TransferPanel({ from, to, move, progress, result, onCancel, onDismiss }: {
+export function TransferPanel({ from, to, move, progress, result, putBack, onCancel, onDismiss, onPutOriginalsBack }: {
   from: string;
   to: string;
   move: boolean;
   progress: TransferProgress | null;
   result: TransferResult | null;
+  putBack?: "running" | "done" | "failed";
   onCancel: () => void;
   onDismiss: () => void;
+  /** After a move that trashed files: restore them on the source (the copies stay). */
+  onPutOriginalsBack?: () => void;
 }) {
+  const canPutBack = Boolean(onPutOriginalsBack && result?.sourceTrashReceipts?.length) && putBack !== "done";
   const percent = progress && progress.totalBytes > 0 ? Math.round((progress.doneBytes / progress.totalBytes) * 100)
     : progress && progress.totalEntries > 0 ? Math.round((progress.doneEntries / progress.totalEntries) * 100) : 0;
   const eta = progress ? transferEta(progress, Date.now()) : null;
@@ -44,6 +48,11 @@ export function TransferPanel({ from, to, move, progress, result, onCancel, onDi
           {result.status === "done" ? doneSummary(result)
             : result.status === "cancelled" ? `Cancelled · ${result.copied} copied`
               : `${result.failed.length} couldn't be copied${result.failed.some((entry) => entry.reason === "too_large") ? " (files over 10 MB need the direct transfer)" : ""}. The source is unchanged.`}
+          {putBack === "done" ? ` · Originals are back on ${from}; the copies on ${to} stay.` : null}
+          {putBack === "failed" ? ` · Some originals couldn't be put back; they are in ${from}'s Trash.` : null}
+          {canPutBack ? (
+            <button type="button" className="ml-2 rounded border px-2 py-0.5" disabled={putBack === "running"} onClick={onPutOriginalsBack}>Put originals back</button>
+          ) : null}
         </p>
       ) : (
         <>
