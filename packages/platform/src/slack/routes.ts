@@ -211,6 +211,7 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
       track({ event: "messaging_slack_route_refused", reason: settings.connectDm ? "unlinked" : "connect_off" });
       if (!settings.connectDm) return true;
       await messaging.replay.hold(inbound);
+      // A link may have completed while this message was being held; the periodic replay pass picks it up.
       if (await messaging.routeSettings.claimNotice(appId, teamId, `connect:${inbound.userId}`)) {
         track({ event: "messaging_slack_connect_sent" });
         const linkToken = createHmac("sha256", options.config.signingSecret).update(`matrix-slack-link-v1:${appId}:${teamId}:${inbound.eventId}:${inbound.userId}`).digest("base64url");

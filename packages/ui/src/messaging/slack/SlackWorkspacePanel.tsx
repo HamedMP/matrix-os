@@ -4,6 +4,7 @@ import { MessagingRequestError, type MessagingClient } from "../messaging-client
 import { Switch } from "./MessagingSwitch.js";
 import { SlackChannelsTable } from "./SlackChannelsTable.js";
 import { SlackSpendTable } from "./SlackSpendTable.js";
+import { Button } from "../../Button.js";
 
 /**
  * Spec 2795 B1, Figma 42.2 (3141:87813): Slack status pill, Workspace group (3141:87783)
@@ -64,13 +65,16 @@ export function SlackWorkspacePanel({ client }: { client: MessagingClient }) {
   const pending = useRef<SlackRouteSettings | null>(null);
   const [tab, setTab] = useState<"workspace" | "channels" | "spend">("workspace");
 
+  // The selected workspace survives refreshes; a removed one falls back to the first.
+  const selected = useRef<string | null>(null);
   const refresh = useCallback(async () => {
     setLoad({ state: "loading" });
     try {
       const workspaces = await client.slack.workspaces();
-      const workspace = workspaces[0];
+      const workspace = workspaces.find((candidate) => candidate.teamId === selected.current) ?? workspaces[0];
       if (!workspace) { setLoad({ state: "empty" }); return; }
-      setLoad({ state: "ready", workspace, settings: await client.slack.routes.get(workspace.teamId) });
+      selected.current = workspace.teamId;
+      setLoad({ state: "ready", workspace, workspaces, settings: await client.slack.routes.get(workspace.teamId) });
     } catch (error: unknown) {
       // Off or not deployed: the Slack panel stays out of the way instead of erroring.
       setLoad(error instanceof MessagingRequestError && error.status === 503 ? { state: "unavailable" } : { state: "error" });
@@ -113,7 +117,8 @@ export function SlackWorkspacePanel({ client }: { client: MessagingClient }) {
   };
 
   if (load.state !== "ready") return <PanelStatus state={load.state} showSkeleton={showSkeleton} onRetry={() => void refresh()} />;
-  const { workspace, settings } = load;
+  const { workspace, workspaces, settings } = load;
+  const choose = (teamId: string) => { if (teamId === workspace.teamId) return; selected.current = teamId; pending.current = null; setConflict(null); setSaveError(false); void refresh(); };
   const readOnly = !settings.canEdit;
   return (
     <section aria-label="Slack">
@@ -123,12 +128,22 @@ export function SlackWorkspacePanel({ client }: { client: MessagingClient }) {
           {`Installed · ${workspace.teamName ?? workspace.teamId}`}
         </span>
       </div>
+      {workspaces.length > 1 ? (
+        <div role="group" aria-label="Slack workspaces" style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
+          {workspaces.map((candidate) => (
+            <Button size="sm" variant={candidate.teamId === workspace.teamId ? "primary" : "secondary"} key={candidate.teamId} type="button"
+              aria-pressed={candidate.teamId === workspace.teamId} onClick={() => choose(candidate.teamId)}>
+              {candidate.teamName ?? candidate.teamId}
+            </Button>
+          ))}
+        </div>
+      ) : null}
       <div role="tablist" aria-label="Slack settings" style={{ display: "flex", gap: 12, marginBottom: 16 }}>
         {(["workspace", "channels", "spend"] as const).map((id) => (
-          <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
+          <Button size="sm" variant="secondary" key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
             style={{ fontSize: 13, fontWeight: tab === id ? 600 : 400, borderBottom: tab === id ? "2px solid currentColor" : "2px solid transparent", background: "none" }}>
             {id === "workspace" ? "Workspace" : id === "channels" ? "Channels" : "Spend"}
-          </button>
+          </Button>
         ))}
       </div>
       {tab === "spend" ? <SlackSpendTable client={client} teamId={workspace.teamId} /> : tab === "channels" ? <SlackChannelsTable client={client} teamId={workspace.teamId} /> : <>
@@ -136,14 +151,14 @@ export function SlackWorkspacePanel({ client }: { client: MessagingClient }) {
       {conflict ? (
         <div role="alert" style={{ ...group, padding: 12, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
           <span style={{ fontSize: 13 }}>Changed elsewhere.</span>
-          <button type="button" onClick={() => void save(settings, conflict.revision)}>Keep mine</button>
-          <button type="button" onClick={() => { pending.current = null; setLoad({ ...load, settings: conflict }); setConflict(null); }}>Use theirs</button>
+          <Button size="sm" variant="secondary" type="button" onClick={() => void save(settings, conflict.revision)}>Keep mine</Button>
+          <Button size="sm" variant="secondary" type="button" onClick={() => { pending.current = null; setLoad({ ...load, settings: conflict }); setConflict(null); }}>Use theirs</Button>
         </div>
       ) : null}
       {saveError ? (
         <div role="alert" style={{ ...group, padding: 12, display: "flex", gap: 12, alignItems: "center" }}>
           <span style={{ fontSize: 13 }}>Couldn't save. Your change is still shown.</span>
-          <button type="button" onClick={() => void save(settings, settings.revision)}>Try again</button>
+          <Button size="sm" variant="secondary" type="button" onClick={() => void save(settings, settings.revision)}>Try again</Button>
         </div>
       ) : null}
       <WorkspaceGroups workspace={workspace} settings={settings} readOnly={readOnly} change={change} />
@@ -195,7 +210,7 @@ function PanelStatus({ state, showSkeleton, onRetry }: { state: "loading" | "una
     return (
       <section aria-label="Slack" style={{ ...group, padding: 16 }}>
         <p style={{ margin: 0, fontSize: 13 }} role="alert">Slack settings are unavailable right now.</p>
-        <button type="button" onClick={onRetry} style={{ marginTop: 8 }}>Try again</button>
+        <Button size="sm" variant="secondary" type="button" onClick={onRetry} style={{ marginTop: 8 }}>Try again</Button>
       </section>
     );
   }

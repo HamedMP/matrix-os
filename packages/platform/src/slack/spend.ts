@@ -92,6 +92,14 @@ export class SlackSpendRepository {
 
   /** Idempotent: a duplicate settle returns the first result and changes nothing. */
   async settle(key: Key, microusd: number | null): Promise<{ status: "settled" | "not_billed"; microusd: number | null; capMicrousd: number | null }> {
+    // Unknown cost is not settlement (R-S11 "billing…"): the reservation keeps counting against the cap
+    // instead of settling as $0, until the 24 h leak sweep releases it.
+    if (microusd === null) {
+      const event = await this.db.selectFrom("slack_spend_events").selectAll().where("app_id", "=", key.appId).where("team_id", "=", key.teamId)
+        .where("event_id", "=", key.eventId).executeTakeFirst();
+      if (!event || event.state === "refused") return { status: "not_billed", microusd: null, capMicrousd: null };
+      return { status: "settled", microusd: event.state === "settled" && event.microusd !== null ? n(event.microusd) : null, capMicrousd: await this.capFor(event.org_id, event.actor_id) };
+    }
     const result = await this.db.transaction().execute(async (trx) => {
       const event = await trx.updateTable("slack_spend_events").set({ state: "settled", microusd, settled_at: this.now() })
         .where("app_id", "=", key.appId).where("team_id", "=", key.teamId).where("event_id", "=", key.eventId).where("state", "=", "reserved").returningAll().executeTakeFirst();
@@ -124,11 +132,13 @@ export class SlackSpendRepository {
     await this.db.deleteFrom("slack_requester_spend").where("month", "<", spendMonths(at).at(-1)!).execute();
   }
 
-  async list(orgId: string, month: string, cursor: string | undefined, limit = 50): Promise<{ rows: SlackSpendRow[]; nextCursor: string | null }> {
+  /** `onlyActorId`: a member sees their own row, filtered in the query before the page limit. */
+  async list(orgId: string, month: string, cursor: string | undefined, limit = 50, onlyActorId?: string): Promise<{ rows: SlackSpendRow[]; nextCursor: string | null }> {
     const defaultCap = (await this.policy(orgId)).defaultCapMicrousd;
     const rows = await this.db.selectFrom("slack_requester_spend as s").leftJoin("slack_spend_caps as c", (join) => join.onRef("c.org_id", "=", "s.org_id").onRef("c.actor_id", "=", "s.actor_id"))
       .select(["s.actor_id", "s.requests", "s.spend_microusd", "s.reserved_microusd", "s.revision", "c.cap_microusd", "c.revision as cap_revision"])
       .where("s.org_id", "=", orgId).where("s.month", "=", month).$if(cursor !== undefined, (query) => query.where("s.actor_id", ">", cursor!))
+      .$if(onlyActorId !== undefined, (query) => query.where("s.actor_id", "=", onlyActorId!))
       .orderBy("s.actor_id").limit(limit + 1).execute();
     const names = await this.names(orgId, rows.slice(0, limit).map((row) => row.actor_id));
     return {
