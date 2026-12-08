@@ -168,7 +168,8 @@ pub fn poll_until_done(
         let remaining = deadline - waited;
         let short_client;
         let client = if remaining < crate::http::CALL_TIMEOUT {
-            short_client = PlatformClient::with_timeout(client.base(), remaining.max(Duration::from_secs(1)));
+            short_client =
+                PlatformClient::with_timeout(client.base(), remaining.max(Duration::from_millis(100)));
             &short_client
         } else {
             client
