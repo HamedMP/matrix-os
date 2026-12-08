@@ -240,6 +240,12 @@ fn execute(
         "config_loaded",
         &[("configDir", json!(paths.config_dir)), ("platformUrl", json!(config.platform_url))],
     );
+    // `install` records the directories this shell resolves; every other
+    // command follows the installed service.
+    let paths = match invocation.command {
+        Command::Install => paths,
+        _ => install::with_installed_state_dir(paths),
+    };
     let ctx = Context { paths, config, logger, env };
 
     match invocation.command {

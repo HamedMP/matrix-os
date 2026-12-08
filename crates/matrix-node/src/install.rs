@@ -45,6 +45,24 @@ pub struct InstallRecord {
     pub pending_sha256: Option<String>,
     #[serde(default)]
     pub pending_version: Option<String>,
+    /// The state directory the service was installed with. The service
+    /// keeps using it whatever a later shell's environment says, so every
+    /// command about the installed node uses it too.
+    #[serde(default)]
+    pub state_dir: Option<PathBuf>,
+}
+
+/// `paths` with the state directory of the installed service, if there is
+/// one. Without it, a shell that resolves another state directory would
+/// look for the running node's state, log and scratch files where the
+/// service never writes them (and an update would never see it healthy).
+pub fn with_installed_state_dir(mut paths: NodePaths) -> NodePaths {
+    // A missing or unreadable record changes nothing here; the command
+    // that needs the record reports that itself.
+    if let Ok(Some(InstallRecord { state_dir: Some(state_dir), .. })) = InstallRecord::load(&paths) {
+        paths.state_dir = state_dir;
+    }
+    paths
 }
 
 impl InstallRecord {
@@ -232,6 +250,7 @@ pub fn install(ctx: &Context<'_, '_>, out: &mut dyn Write) -> Result<()> {
         service_sha256: record.as_ref().and_then(|record| record.service_sha256.clone()),
         pending_sha256: None,
         pending_version: None,
+        state_dir: Some(ctx.paths.state_dir.clone()),
     };
     installed.save(&ctx.paths)?;
     let mut service =
@@ -455,6 +474,7 @@ mod tests {
             service_sha256: None,
             pending_sha256: None,
             pending_version: None,
+            state_dir: None,
         }
     }
 

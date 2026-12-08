@@ -346,6 +346,39 @@ fn a_state_file_that_is_not_matrix_nodes_survives_uninstall() {
 }
 
 #[test]
+fn a_shell_with_another_state_directory_still_sees_and_stops_the_installed_node() {
+    let home = tempfile::tempdir().expect("home");
+    let _cleanup = Cleanup { home: home.path().to_path_buf() };
+    let platform = approving_platform();
+    pair(home.path(), &platform);
+    let install = svc(home.path(), &platform.url, &["install"]);
+    assert!(install.status.success(), "{}", stderr(&install));
+    wait_until("a heartbeat to be recorded", || {
+        state(home.path()).is_some_and(|state| state["lastOkAt"].is_string())
+    });
+
+    // A later shell resolves a different state directory. The node was
+    // installed with the first one, and that is where it reports.
+    let elsewhere = home.path().join("other-state");
+    let other_shell = |args: &[&str]| {
+        node(home.path(), &platform.url)
+            .env("MATRIX_NODE_SERVICE_MANAGER", "none")
+            .env("PATH", "/usr/bin:/bin")
+            .env("XDG_STATE_HOME", &elsewhere)
+            .args(args)
+            .output()
+            .expect("run matrix-node")
+    };
+    let status = other_shell(&["status", "--json"]);
+    assert!(stdout(&status).contains("\"running\": true"), "{}", stdout(&status));
+    assert!(stdout(&status).contains("\"lastHeartbeatAt\""), "{}", stdout(&status));
+    let stop = other_shell(&["stop"]);
+    assert!(stop.status.success(), "{}", stderr(&stop));
+    wait_until("the node to stop", || running_pid(home.path()).is_none());
+    assert!(!elsewhere.exists(), "nothing was created in the other directory");
+}
+
+#[test]
 fn uninstall_on_a_machine_that_was_never_installed_is_harmless() {
     let home = tempfile::tempdir().expect("home");
     std::fs::write(home.path().join("notes.txt"), "mine").expect("user file");
