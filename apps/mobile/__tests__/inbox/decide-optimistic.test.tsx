@@ -124,3 +124,17 @@ describe("decision views stay bounded (Greptile #4132)", () => {
     expect(views.k0).toBeUndefined();
   });
 });
+
+describe("a request that changed before the answer arrived (Codex run 2 P1)", () => {
+  it("shows it as changed and answers the next tap as a new decision", async () => {
+    mockDecide.mockClear();
+    mockResult = async () => ({ outcome: "changed" });
+    const { result } = renderHook(() => useDecide());
+    await act(async () => { await result.current.decide({ ...item, id: "c1" }, "allow_once"); });
+    expect(result.current.viewOf({ ...item, id: "c1" })).toEqual({ phase: "changed" });
+    mockResult = async () => ({ outcome: "applied", decisionId: "dec_c1", revision: 7 });
+    await act(async () => { await result.current.decide({ ...item, id: "c1" }, "allow_once"); });
+    expect(mockDecide).toHaveBeenCalledTimes(2);
+    expect(mockDecide.mock.calls[0]![1].clientRequestId).not.toBe(mockDecide.mock.calls[1]![1].clientRequestId);
+  });
+});

@@ -73,6 +73,7 @@ export default function InboxItemRoute() {
           ) : null}
           {undoFailed ? <MBanner testID="inbox-item-undo-failed" tone="error" message="Couldn't undo. Your answer still stands; try again." /> : null}
           {view?.phase === "failed" ? <MBanner testID="inbox-item-failed" tone="error" message="Couldn't send your answer. Try again." /> : null}
+          {view?.phase === "changed" ? <MBanner testID="inbox-item-changed" tone="info" message="This request changed. Look again before you answer." /> : null}
           {item.approval && view?.phase !== "applied" && view?.phase !== "elsewhere" ? (
             <MApprovalCard
               title={item.title}

@@ -71,6 +71,8 @@ export function useDecide(onSettled?: () => void) {
       if (view.phase === "applied" && view.undo === "available") {
         setDecided((current) => ({ ...keepNewest(current, MAX_DECIDED - 1), [key]: item }));
       }
+      // A changed request is a new question: the next tap is a new decision with its own id.
+      if (view.phase === "changed") requestIds.delete(key);
       onSettled?.();
     } catch (error: unknown) {
       console.warn("[inbox] decision failed", error instanceof Error ? error.name : typeof error);
