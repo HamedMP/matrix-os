@@ -338,3 +338,8 @@ Decisions made while the swarm runs. Each names the request, the contract, and w
   - `openFile` is implemented by WS-3 through the Studio host, on the computer in `computerId`.
   - The context changes when the active tab changes. Components must not cache it across renders.
   - WS-9 adapts its `render(ctx)` tabs to that component shape in its own files and adds the `@matrix-os/ui/files/right-panel-tabs` package export. WS-5 (Changes), WS-4 (Tests & CI, 83.7/83.8) and later tabs use the same props.
+- **D23 · Cross-workstream dependencies in PR stacks (request `ws7-stack-plan`).** Never stack one workstream's PR on another workstream's PR branch, and never carry another workstream's unmerged feature commits in a PR. D21 shared program commits are the only exception.
+  - Tonight a workstream opens draft stacks only for layers whose base is `main` plus D21 shared commits.
+  - Layers that build on another workstream's unmerged code stay on the branch and are listed in the status file as "PR after WS-<n> lands". They become a sequential follow-on stack once the producer's stack is on `main`, as CLAUDE.md allows.
+  - Producers that others build on open first: WS-3 (registries, host), WS-9 (`registerBuiltinSurface`), WS-14 (voice kit), WS-11 (team slots), WS-15 (Settings registry), WS-1, and WS-2 once ENG-635 lands.
+  - Priority tonight stays the dev build; opening PRs comes second.
