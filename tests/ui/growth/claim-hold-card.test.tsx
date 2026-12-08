@@ -1,0 +1,93 @@
+// @vitest-environment jsdom
+import React from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import "@testing-library/jest-dom/vitest";
+import type { HoldView, WaitlistEntry } from "../../../packages/contracts/src/growth/index.js";
+import { ClaimHoldCard } from "../../../packages/ui/src/growth/ClaimHoldCard.js";
+import { WaitlistCard } from "../../../packages/ui/src/growth/WaitlistCard.js";
+import { GrowthClientError, type GrowthClient } from "../../../packages/ui/src/growth/growth-client.js";
+
+/**
+ * 81.2 ClaimHoldCard (spec 2793 R-WL-6, R-WL-7). Faults detected: a countdown
+ * not derived from `expiresAt`, an optimistic claim, an expired hold that still
+ * offers Claim, and an invited owner who never sees the claim in-app.
+ */
+const NOW = Date.parse("2026-12-08T09:00:00.000Z");
+const HOLD: HoldView = {
+  region: { id: "eu-de", label: "Europe" }, state: "held",
+  expiresAt: new Date(NOW + (47 * 60 + 12) * 60_000).toISOString(), starterCreditMicrousd: 5_000_000, sleepAfterMinutes: 360,
+};
+
+function client(overrides: Partial<GrowthClient> = {}): GrowthClient {
+  return {
+    getFreeCapacity: vi.fn(), getMyWaitlist: vi.fn(), joinWaitlist: vi.fn(), leaveWaitlist: vi.fn(), getHold: vi.fn(),
+    claimHold: vi.fn(async () => ({ state: "claimed" as const, region: "eu-de", next: "provision_free" as const })),
+    ...overrides,
+  };
+}
+
+afterEach(() => { cleanup(); vi.useRealTimers(); });
+
+describe("ClaimHoldCard (81.2)", () => {
+  it("shows the countdown from expiresAt, the region, starter credit and sleep threshold", () => {
+    render(<ClaimHoldCard client={client()} hold={HOLD} claim={{ region: "eu-de" }} onClaimed={vi.fn()} now={() => NOW} />);
+    expect(screen.getByText("Held for you for 47 h 12 min")).toBeInTheDocument();
+    expect(screen.getByText(/in Europe with \$5 of starter AI credit/)).toBeInTheDocument();
+    expect(screen.getByText(/sleep after 6 hours idle/)).toBeInTheDocument();
+  });
+
+  it("omits the credit clause without a campaign amount", () => {
+    const { starterCreditMicrousd: _omit, ...hold } = HOLD;
+    void _omit;
+    render(<ClaimHoldCard client={client()} hold={hold} claim={{ region: "eu-de" }} onClaimed={vi.fn()} now={() => NOW} />);
+    expect(screen.queryByText(/starter AI credit/)).not.toBeInTheDocument();
+  });
+
+  it("claims with a pending state and hands over only after the platform confirms", async () => {
+    let resolve!: () => void;
+    const claimHold = vi.fn(() => new Promise<{ state: "claimed"; region: string; next: "provision_free" }>((done) => {
+      resolve = () => done({ state: "claimed", region: "eu-de", next: "provision_free" });
+    }));
+    const onClaimed = vi.fn();
+    render(<ClaimHoldCard client={client({ claimHold })} hold={HOLD} claim={{ region: "eu-de" }} onClaimed={onClaimed} now={() => NOW} />);
+    fireEvent.click(screen.getByRole("button", { name: "Claim my computer" }));
+    expect(screen.getByRole("button", { name: "Claiming…" })).toBeDisabled();
+    expect(onClaimed).not.toHaveBeenCalled();
+    await act(async () => { resolve(); });
+    expect(onClaimed).toHaveBeenCalledWith({ state: "claimed", region: "eu-de", next: "provision_free" });
+  });
+
+  it("turns into Join again when the platform says the hold expired", async () => {
+    const onJoinAgain = vi.fn();
+    const claimHold = vi.fn(async () => { throw new GrowthClientError("hold_expired"); });
+    render(<ClaimHoldCard client={client({ claimHold })} hold={HOLD} claim={{ region: "eu-de" }} onClaimed={vi.fn()} onJoinAgain={onJoinAgain} now={() => NOW} />);
+    fireEvent.click(screen.getByRole("button", { name: "Claim my computer" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Join again" }));
+    expect(onJoinAgain).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the expired state once the clock passes expiresAt, without a Claim button", () => {
+    render(<ClaimHoldCard client={client()} hold={HOLD} claim={{ region: "eu-de" }} onClaimed={vi.fn()} now={() => NOW + 48 * 3_600_000} />);
+    expect(screen.getByText("This invite has expired")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Claim my computer" })).not.toBeInTheDocument();
+  });
+});
+
+describe("WaitlistCard with a hold", () => {
+  it("shows the invited owner the claim card in-app", async () => {
+    const entry: WaitlistEntry = {
+      id: "8d3c2a52-5b7e-4f7e-9d2b-7c1f3a1d2e4f", region: HOLD.region, useCase: "coding", status: "invited",
+      eta: { kind: "email" }, joinedAt: "2026-12-01T09:00:00.000Z", hold: { ...HOLD, expiresAt: new Date(Date.now() + 3_600_000).toISOString() },
+    };
+    const c = client({
+      getFreeCapacity: vi.fn(async () => ({
+        region: HOLD.region, state: "full" as const, wouldBePosition: 3, eta: { kind: "email" as const },
+        waitlistFull: false, accountEmail: "ava@example.com", computedAt: "2026-12-08T09:00:00.000Z",
+      })),
+      getMyWaitlist: vi.fn(async () => ({ entries: [entry] })),
+    });
+    render(<WaitlistCard client={c} onClaimed={vi.fn()} />);
+    expect(await screen.findByRole("button", { name: "Claim my computer" })).toBeInTheDocument();
+  });
+});
