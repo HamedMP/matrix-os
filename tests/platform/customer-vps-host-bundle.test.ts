@@ -1344,13 +1344,7 @@ test -d "$MATRIX_HOME/.config"
     expect(syncAgent).toContain('version_comparison="$(compare_host_bundle_versions "$remote_version" "$cur")"');
     expect(syncAgent).toContain('if [ "$version_comparison" = "older" ]; then');
     expect(syncAgent).toContain('Ignoring older channel release: $remote_version (current: $cur)');
-    expect(syncAgent).toContain([
-      'if [ "$version_comparison" = "older" ]; then',
-      '    log "Ignoring older channel release: $remote_version (current: $cur)"',
-      '    rm -f "$UPDATE_MARKER" "$UPDATE_ERROR_MARKER"',
-      '    return 0',
-      '  fi',
-    ].join('\n'));
+    // The host downgrade target suite executes the older-channel poll and checks both marker files.
   });
 
   it('sync agent installs bundled messaging systemd units during updates', () => {

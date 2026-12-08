@@ -42,13 +42,19 @@ if admit_terminal_engine_downgrade "$TEST_ROOT/target"; then echo ADMITTED; else
 );
 
 
-it.each(["restart", "older-channel-poll"])("retains a terminal rollback refusal after %s", async (action) => {
+it.each([
+  ["restart", "terminal_rollback_blocked", true],
+  ["older-channel-poll", "terminal_rollback_blocked", true],
+  ["older-channel-poll", "checksum_mismatch", false],
+] as const)("reconciles %s with a prior %s error", async (action, code, retained) => {
   const root = await mkdtemp(join(tmpdir(), "mx-terminal-refusal-"));
   try {
     for (const dir of ["app", "staging/update-transaction"]) await mkdir(join(root, dir), { recursive: true });
-    const refused = JSON.stringify({ code: "terminal_rollback_blocked", version: "v2026.12.08-1" });
+    const refused = JSON.stringify({ code, version: "v2026.12.08-1" });
     const marker = join(root, "app/.update-error.json");
     await writeFile(marker, refused);
+    const available = join(root, "app/.update-available.json");
+    await writeFile(available, JSON.stringify({ version: "v2026.12.08-1" }));
     await writeFile(join(root, "app/BUNDLE_VERSION"), "v2026.12.08-2\n");
     await writeFile(join(root, "staging/update-transaction/support-helper.present"), "");
     await writeFile(join(root, "staging/update-transaction/state"), "mutating\n");
@@ -63,6 +69,8 @@ manifest_url() { echo fixture; }
 running_gateway_version() { cat "$VERSION_FILE"; }
 ` + (action === "restart" ? "recover_interrupted_update" : "check_for_update"));
     await exec("bash", [script], { env: { ...process.env, TEST_ROOT: root } });
-    expect(await readFile(marker, "utf8")).toBe(refused);
+    if (retained) expect(await readFile(marker, "utf8")).toBe(refused);
+    else await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
+    if (action === "older-channel-poll") await expect(readFile(available)).rejects.toMatchObject({ code: "ENOENT" });
   } finally { await rm(root, { recursive: true, force: true }); }
 });
