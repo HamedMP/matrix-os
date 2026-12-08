@@ -109,6 +109,24 @@ describe("PlanCards", () => {
 });
 
 describe("RegionPicker", () => {
+  it("uses one tab stop and moves focus and selection with arrow keys", () => {
+    const onSelect = vi.fn();
+    const { rerender } = render(<RegionPicker selected="region_fsn1" onSelect={onSelect} allowed={["region_fsn1", "region_ash"]} />);
+    const [europe, america] = screen.getAllByRole("radio");
+    expect([europe!.tabIndex, america!.tabIndex]).toEqual([0, -1]);
+    europe!.focus();
+    fireEvent.keyDown(europe!, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(america);
+    expect(onSelect).toHaveBeenLastCalledWith("region_ash");
+
+    rerender(<RegionPicker selected="region_ash" onSelect={onSelect} allowed={["region_fsn1", "region_ash"]} />);
+    expect([europe!.tabIndex, america!.tabIndex]).toEqual([-1, 0]);
+    expect(america!.getAttribute("aria-checked")).toBe("true");
+    fireEvent.keyDown(america!, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(europe);
+    expect(onSelect).toHaveBeenLastCalledWith("region_fsn1");
+  });
+
   it("shows a latency figure only for a finished probe, and EU data residency", () => {
     render(<RegionPicker selected="region_fsn1" onSelect={() => undefined} latencies={{ region_fsn1: 17.6 }} />);
     const options = screen.getAllByRole("radio");
