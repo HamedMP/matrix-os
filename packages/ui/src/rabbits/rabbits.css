@@ -222,7 +222,11 @@
   0% { transform: rotate(0); } 15% { transform: rotate(-8deg); } 30% { transform: rotate(8deg); } 45% { transform: rotate(-5deg); }
   60% { transform: rotate(0) scale(1.04); } 80% { transform: scale(0.96, 1.05); opacity: 1; } 100% { transform: translateY(8px) scale(0.9); opacity: 0; }
 }
-@media (prefers-reduced-motion: reduce) { .matrix-hatch-egg-shell { animation: none; } }
+/* In flight: wobble in place until the rabbit exists; the crack-and-land above plays only after success. */
+.matrix-hatch-egg[data-pending] { cursor: progress; }
+.matrix-hatch-egg[data-pending] .matrix-hatch-egg-shell { animation: matrix-hatch-wobble-wait 0.9s ease-in-out infinite; }
+@keyframes matrix-hatch-wobble-wait { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-6deg); } 75% { transform: rotate(6deg); } }
+@media (prefers-reduced-motion: reduce) { .matrix-hatch-egg-shell, .matrix-hatch-egg[data-pending] .matrix-hatch-egg-shell { animation: none; } }
 @container (max-width: 760px) { .matrix-hatch-body { grid-template-columns: minmax(0, 1fr); } .matrix-hatch-preview { display: none; } }
 .matrix-rabbit-sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .matrix-rabbit-overrides { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 13px; }

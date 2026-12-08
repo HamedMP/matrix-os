@@ -150,7 +150,7 @@ export function HatchFlow({ client, onHatched, onCancel, templateId }: {
         </div>
         <LivePreviewCard payload={hatch.payload} stepLabel={STEP_LABEL[hatch.step]} />
       </div>
-      {egg ? <EggAnimation onDone={finish} reducedMotion={prefersReducedMotion()} /> : null}
+      {egg || hatch.hatching ? <EggAnimation onDone={finish} reducedMotion={prefersReducedMotion()} pending={!egg} /> : null}
     </div>
   );
 }

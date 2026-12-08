@@ -316,6 +316,24 @@ describe("HatchFlow (R.3–R.5c)", () => {
     expect(server.current().payload.autonomy).toBe("full");
   });
 
+  it("wobbles the egg while a slow Hatch is in flight, then lands it when the rabbit exists (Codex r5 P2, FR-11)", async () => {
+    const { server, onHatched } = await open();
+    let land!: () => void;
+    server.client.drafts.hatch.mockImplementationOnce(() => new Promise((resolve) => {
+      land = () => resolve({ rabbitId: "bot_0123456789abcdef", draftId: server.current().draftId, operation: "created" as const });
+    }));
+    fireEvent.change(screen.getByLabelText("What is your rabbit for?"), { target: { value: "Keep CI green" } });
+    for (let step = 0; step < 4; step += 1) fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Hatch" })); await Promise.resolve(); });
+    expect(screen.getByRole("status", { name: "Hatching your rabbit" })).toBeTruthy();
+    act(() => { vi.advanceTimersByTime(EGG_DURATION_MS + 10); });
+    expect(onHatched).not.toHaveBeenCalled();
+    await act(async () => { land(); await Promise.resolve(); });
+    expect(screen.getByRole("button", { name: /Hatching\. Click to skip\./ })).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onHatched).toHaveBeenCalledTimes(1);
+  });
+
   it("hatches, plays the egg, and Esc skips it", async () => {
     const { server, onHatched } = await open();
     fireEvent.change(screen.getByLabelText("What is your rabbit for?"), { target: { value: "Keep CI green" } });
