@@ -188,6 +188,11 @@
 .st-computer-mark[data-size="sm"] { width: 16px; height: 16px; font-size: 10px; }
 .st-computer-mark[data-size="lg"] { width: 28px; height: 28px; font-size: 16px; border-radius: 7px; }
 .st-tab[data-selected="true"][data-accent] { box-shadow: inset 0 -2px 0 var(--st-computer-accent); }
+/* Status bar · computers `3432:237192`: overlapping marks, then "N computers" */
+.st-mark-stack-row { display: inline-flex; align-items: center; gap: 6px; }
+.st-mark-stack { display: inline-flex; align-items: center; }
+.st-mark-stack > .st-computer-mark + .st-computer-mark { margin-left: -5px; }
+.st-mark-stack > .st-computer-mark { box-shadow: 0 0 0 1.5px var(--studio-surface-chrome); }
 /* Computer hover card `3432:237297` (portaled to <body>, so it stays above and outside the scrolling tab strip) */
 .st-computer-card {
   position: fixed; z-index: 60; width: 280px; padding: 12px; display: flex; flex-direction: column; gap: 10px; pointer-events: none;

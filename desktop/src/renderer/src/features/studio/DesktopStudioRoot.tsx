@@ -171,6 +171,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // Computer identity (Figma section 89): one deterministic emoji + color per computer, shared by every tab.
   const computerIds = computers.map((entry) => entry.id).join("\n");
   const identities = useMemo(() => assignComputerIdentities(computerIds.split("\n")), [computerIds]);
+  const computerMarks = useMemo(() => [...identities.values()], [identities]);
   const localChip = useMemo(() => (thisDevice ? { name: thisDevice.label, kind: thisDevice.kind, connection: thisDevice.connection, identity: identities.get(thisDevice.id) } : undefined), [thisDevice, identities]);
   const tabViews = useMemo(() => desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection, identity: identities.get(computerId) }, localChip), [visibleTabs, data.label, data.kind, connection, identities, computerId, localChip]);
   const activeTabEntry = tabs.find((t) => t.id === activeTabId);
@@ -319,7 +320,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             onWidthChange={(width) => setLayout({ rightPanel: { ...layout.rightPanel, width } })}
           />
         ) : undefined}
-        statusBar={<StatusBar isFlagOn={isFlagOn} left={<FleetStatus health={health} popoverOpen={popoverOpen} wrapHealth={(segment) => (
+        statusBar={<StatusBar isFlagOn={isFlagOn} left={<FleetStatus health={health} marks={computerMarks} popoverOpen={popoverOpen} wrapHealth={(segment) => (
           <ComputersPopover
             open={popoverOpen}
             onOpenChange={setPopoverOpen}

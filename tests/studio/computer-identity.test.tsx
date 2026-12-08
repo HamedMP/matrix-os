@@ -31,6 +31,20 @@ describe("computer identity", () => {
   });
 });
 
+// Figma Status bar · computers `3432:237192`: many computers → stacked marks + "N computers"; one → plain.
+describe("status bar computer marks", () => {
+  it("stacks the computers' marks when there are several, and none for one", async () => {
+    const { FleetStatus } = await import("@matrix-os/ui/studio");
+    const health = { tone: "ok" as const, text: "3 computers", reconnecting: 0 };
+    const marks = [{ emoji: "🐇", color: "violet" as const }, { emoji: "🦊", color: "brown" as const }, { emoji: "🐙", color: "pink" as const }];
+    const view = render(<FleetStatus health={health as never} marks={marks} />);
+    expect(screen.getByText("3 computers").closest(".st-status-item")).toHaveTextContent("🐇🦊🐙");
+    view.unmount();
+    render(<FleetStatus health={{ ...health, text: "Main computer" } as never} marks={marks.slice(0, 1)} />);
+    expect(screen.getByText("Main computer").closest(".st-status-item")).not.toHaveTextContent("🐇");
+  });
+});
+
 describe("sidebar computer marks", () => {
   it("each computer row leads with the same mark the tabs use; none with one computer", async () => {
     const { StudioSidebar, FIXTURE_COMPUTERS, assignComputerIdentities: assign } = await import("@matrix-os/ui/studio");
