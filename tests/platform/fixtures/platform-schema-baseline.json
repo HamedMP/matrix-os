@@ -4389,6 +4389,26 @@
       "numeric_scale": 0
     },
     {
+      "table_name": "device_codes",
+      "column_name": "trusted_native_client_id",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "character_maximum_length": null,
+      "numeric_precision": null,
+      "numeric_scale": null
+    },
+    {
+      "table_name": "device_codes",
+      "column_name": "approved_via_clerk",
+      "data_type": "boolean",
+      "is_nullable": "YES",
+      "column_default": null,
+      "character_maximum_length": null,
+      "numeric_precision": null,
+      "numeric_scale": null
+    },
+    {
       "table_name": "discovery_email_codes",
       "column_name": "slug",
       "data_type": "text",

@@ -80,6 +80,23 @@ describe("no accounts left (5.6b)", () => {
     expect((await (await routes().request("/api/ai/accounts/exhausted")).json()).prompts).toHaveLength(0);
   });
 
+  it("logs malformed choice JSON and leaves the owner's prompt unanswered", async () => {
+    await switcher().onLimitSignal(await signal("66666666-6666-4666-8666-666666666666"));
+    const [prompt] = await prompts.pending();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const res = await routes().request(`/api/ai/accounts/exhausted/${prompt!.eventId}/choice`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: "{",
+      });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: "invalid_request" });
+      expect(await prompts.pending()).toEqual([prompt]);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("[ai-accounts]"), "SyntaxError");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("resumes a waiting session once, after the reset, and keeps waiting while WS-4 is not there", async () => {
     await switcher().onLimitSignal(await signal("55555555-5555-4555-8555-555555555555"));
     const [prompt] = await prompts.pending();

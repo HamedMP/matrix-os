@@ -22,6 +22,42 @@ const JWT_SECRET = 'test-secret-at-least-32-characters-long';
 const FLAGS = 'studio_v2,studio_v2_lifecycle';
 const EDGE_SECRET = 'edge-secret-for-device-deny-tests';
 
+function startApprovalScript(html: string, fetch: (url: string) => Promise<Response>) {
+  const element = () => ({
+    disabled: false, hidden: false, textContent: '', style: { display: '' }, dataset: {},
+    appendChild: vi.fn(), addEventListener: vi.fn(),
+  });
+  const approve = element();
+  const deny = element();
+  const form = element();
+  const signin = element();
+  const status = element();
+  const elements: Record<string, ReturnType<typeof element>> = {
+    'confirm-button': approve, 'deny-button': deny, 'confirm-area': form,
+    'signin-area': signin, 'deny-area': element(), status,
+  };
+  const mountSignUp = vi.fn();
+  const source = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)]
+    .map((match) => match[1]).find((body) => body?.includes('async function submitApproval'))!;
+  const handlers = new Script(source + '\n;({ submitApproval, submitDenial, continueDeviceOnboarding })')
+    .runInNewContext({
+      fetch, URL, URLSearchParams, AbortController, console,
+      window: {
+        location: new URL('https://platform.matrix-os.test/auth/device'),
+        setTimeout, clearTimeout, Clerk: { session: { getToken: async () => 'clerk-alice' }, mountSignUp },
+      },
+      document: {
+        addEventListener: vi.fn(), getElementById: (id: string) => elements[id] ?? null,
+        createElement: element, querySelector: () => null,
+      },
+    }) as {
+      submitApproval(event: { preventDefault(): void }): Promise<void>;
+      submitDenial(): Promise<void>;
+      continueDeviceOnboarding(): Promise<void>;
+    };
+  return { ...handlers, approve, deny, form, signin, status, mountSignUp };
+}
+
 describe('device approval: what is asking, and Deny', () => {
   let db: PlatformDB;
   let app: ReturnType<typeof createApp>;
@@ -90,14 +126,42 @@ describe('device approval: what is asking, and Deny', () => {
     expect((await (await details(wrongSecret.userCode)).json()).ipPrefix).toBeNull();
   });
 
-  it('Deny sends one request at a time and keeps a finished denial on screen', async () => {
+  it.each(['approve', 'deny'] as const)('disables both device actions while %s is in flight and lets the owner retry on failure', async (first) => {
     const code = await newCode({ kind: 'cli' });
     const { html } = await page(code.userCode);
-    const handler = html.slice(html.indexOf('async function submitDenial()'), html.indexOf("document.addEventListener('DOMContentLoaded'"));
-    expect(handler).toContain('if (!window.Clerk || denyInFlight || deviceDenied) return;');
-    // The token request sits inside try, so a Clerk failure shows the denial error.
-    expect(handler.indexOf('try {')).toBeLessThan(handler.indexOf('await clerkTokenOrNull()'));
-    expect(handler).toContain('if (deviceDenied) return;');
+    const pending = Promise.withResolvers<Response>();
+    const requestStarted = Promise.withResolvers<void>();
+    const failed = () => Response.json({ error: 'invalid_user_code' }, { status: 404 });
+    const fetch = vi.fn(async (url: string) => {
+      if (url.startsWith('/auth/device/details')) return Response.json({});
+      if (url.startsWith('/api/auth/computers')) return Response.json({ items: [] });
+      if (url === '/api/auth/app-session') return new Response(null, { status: 204 });
+      if (fetch.mock.calls.length === 1) {
+        requestStarted.resolve();
+        return pending.promise;
+      }
+      return failed();
+    });
+    const pageScript = startApprovalScript(html, fetch);
+    await pageScript.continueDeviceOnboarding();
+    fetch.mockClear();
+    const actions = {
+      approve: () => pageScript.submitApproval({ preventDefault: vi.fn() }),
+      deny: () => pageScript.submitDenial(),
+    };
+    const action = actions[first]();
+    try {
+      expect(pageScript.approve.disabled).toBe(true);
+      expect(pageScript.deny.disabled).toBe(true);
+      await requestStarted.promise;
+      await actions[first === 'approve' ? 'deny' : 'approve']();
+      expect(fetch.mock.calls.map(([url]) => url)).toEqual([`/auth/device/${first}`]);
+    } finally {
+      pending.resolve(failed());
+      await action;
+    }
+    expect(pageScript.approve.disabled).toBe(false);
+    expect(pageScript.deny.disabled).toBe(false);
   });
 
   // Codex review P0: the public page embedded these for anyone holding the URL
@@ -181,7 +245,8 @@ describe('device approval: what is asking, and Deny', () => {
     expect(render).toContain('textContent');
     expect(render).not.toContain('innerHTML');
     // Only after a session token exists.
-    const onboarding = html.slice(html.indexOf('async function continueDeviceOnboarding()'), html.indexOf('async function continueDeviceOnboarding()') + 600);
+    const onboardingStart = html.indexOf('async function continueDeviceOnboarding()');
+    const onboarding = html.slice(onboardingStart, html.indexOf('async function submitApproval(', onboardingStart));
     expect(onboarding.indexOf('if (!token)')).toBeLessThan(onboarding.indexOf('loadDeviceDetails(token)'));
     expect(onboarding.indexOf('loadDeviceDetails(token)')).toBeGreaterThan(-1);
     // Progress shows before the details read, and the computer check waits for it.
@@ -231,22 +296,39 @@ describe('device approval: what is asking, and Deny', () => {
     expect(statuses.at(-1)).toBe(429);
   });
 
-  it('makes the next poll answer access_denied, once, and refuses a later approval', async () => {
+  it('lets a signed-in owner deny from a source whose anonymous details quota is exhausted', async () => {
+    const code = await newCode({ kind: 'cli' });
+    const { csrf } = await page(code.userCode);
+    expect((await details(code.userCode, {})).status).toBe(401);
+    let status = 401;
+    for (let index = 0; index < 110 && status !== 429; index += 1) {
+      status = (await details(code.userCode, {})).status;
+    }
+    expect(status).toBe(429);
+
+    const denied = await deny(code.userCode, csrf);
+    expect(denied.status).toBe(200);
+    expect(await denied.json()).toEqual({ denied: true });
+  });
+
+  it('answers access_denied to every poll in the window, so a lost response cannot turn a denial into an expiry (Codex review P1)', async () => {
     const code = await newCode({ kind: 'cli' });
     const { csrf } = await page(code.userCode);
     expect((await poll(code.deviceCode)).status).toBe(428);
     const denied = await deny(code.userCode, csrf);
     expect(denied.status).toBe(200);
-    const res = await poll(code.deviceCode);
-    expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'access_denied' });
-    expect((await poll(code.deviceCode)).status).toBe(410);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const res = await poll(code.deviceCode);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: 'access_denied' });
+    }
     const approve = await app.request('/auth/device/approve', {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded', authorization: 'Bearer clerk-alice', cookie: `device_csrf=${csrf}` },
       body: new URLSearchParams({ userCode: code.userCode, csrf }).toString(),
     });
-    expect(approve.status).toBe(404);
+    // Refused: the denied code reads as expired to an approval.
+    expect([404, 410]).toContain(approve.status);
   });
 
   it('refuses Deny without the CSRF double-submit or a session, and leaves the code pending', async () => {
@@ -287,11 +369,31 @@ describe('device approval: what is asking, and Deny', () => {
     expect((await gated.request(`/auth/device?user_code=${code.userCode}`).then((r) => r.text()))).not.toContain('id="deny-button"');
   });
 
-  it('never brings Approve back after a denial (the page guards pending setup)', async () => {
+  it('keeps the denial on screen when pending onboarding returns an auth error', async () => {
     const code = await newCode({ kind: 'cli' });
     const { html } = await page(code.userCode);
-    const confirm = html.slice(html.indexOf('function showConfirm()'), html.indexOf('function showConfirm()') + 80);
-    expect(confirm).toContain('if (deviceDenied) return;');
+    const inventory = Promise.withResolvers<Response>();
+    const inventoryStarted = Promise.withResolvers<void>();
+    const fetch = vi.fn(async (url: string) => {
+      if (url.startsWith('/auth/device/details')) return Response.json({});
+      if (url === '/auth/device/deny') return Response.json({ denied: true });
+      expect(url).toBe('/api/auth/computers?include=owned');
+      inventoryStarted.resolve();
+      return inventory.promise;
+    });
+    const pageScript = startApprovalScript(html, fetch);
+    const onboarding = pageScript.continueDeviceOnboarding();
+    await inventoryStarted.promise;
+    await pageScript.submitDenial();
+    inventory.resolve(new Response(null, { status: 401 }));
+    await onboarding;
+    await pageScript.submitApproval({ preventDefault: vi.fn() });
+
+    expect(pageScript.status.textContent).toBe('Sign-in denied. Nothing was connected.');
+    expect(pageScript.form.style.display).toBe('none');
+    expect(pageScript.signin.style.display).toBe('none');
+    expect(pageScript.mountSignUp).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledTimes(3);
   });
 
   it('limits Deny to 10 per minute per owner with a bounded window map', () => {
@@ -397,8 +499,9 @@ describe('denial during a platform rollback', () => {
     at += 1_000;
     await f.createDeviceCode(); // runs the expired-code cleanup
     expect(await f.getApprovalDetails(code.userCode)).toBeNull();
+    // Every poll in the window gets the denial, so a lost response cannot become an expiry.
     expect(await f.pollDeviceCode(code.deviceCode)).toEqual({ status: 'denied' });
-    expect(await f.pollDeviceCode(code.deviceCode)).toEqual({ status: 'expired' });
+    expect(await f.pollDeviceCode(code.deviceCode)).toEqual({ status: 'denied' });
   });
 
   it('drops an unpolled denial once the code\'s original lifetime has passed', async () => {

@@ -18,7 +18,11 @@ export type SettingsGroupId = (typeof SETTINGS_GROUPS)[number]["id"];
 
 /** What a host passes every page (open state, host callbacks); pages read only what they need. */
 export type SettingsHostContext = Readonly<Record<string, unknown>>;
-export interface SettingsPageProps { context: SettingsHostContext }
+export interface SettingsPageProps {
+  context: SettingsHostContext;
+  /** The tab a deep link named (for example "agent-access"); pages without tabs ignore it. */
+  tab?: string;
+}
 
 export interface SettingsPage {
   id: string;

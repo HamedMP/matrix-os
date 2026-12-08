@@ -103,11 +103,9 @@ export interface FreeCapacityPort {
   /**
    * The same decision for the Free offer (`GET /billing/offers`), asked
    * outside any transaction: it must take no lock and write nothing. Advisory;
-   * `admit` still decides under the capacity lock. Optional so a port that
-   * predates it (WS-16, decision D6) still compiles; without it the offer fails
-   * closed to `full`, because open could promise a place `admit` refuses.
+   * `admit` still decides under the capacity lock.
    */
-  peek?(db: PlatformDB, input: { clerkUserId: string; at: Date }): Promise<'ok' | 'busy'>;
+  peek(db: PlatformDB, input: { clerkUserId: string; at: Date }): Promise<'ok' | 'busy'>;
 }
 
 const CAPACITY_LOCK_KEY = 'matrix:free-tier:runtime-capacity';
@@ -231,8 +229,8 @@ export function createFreeRuntimeProvisioner(deps: FreeRuntimeProvisionerDeps) {
   async function claimFreeSlot(trx: PlatformDB, clerkUserId: string): Promise<'busy' | null> {
     const at = now();
     await takeCapacityLock(trx);
-    if (deps.capacity && await deps.capacity.admit(trx, { clerkUserId, at }) === 'busy') return 'busy';
     if (await countsAsFreeOwner(trx, clerkUserId, at, config.maxProvisionAttempts)) return null;
+    if (deps.capacity && await deps.capacity.admit(trx, { clerkUserId, at }) === 'busy') return 'busy';
     return await countFreeOwners(trx, at, config.maxProvisionAttempts) >= config.maxRuntimes ? 'busy' : null;
   }
 
@@ -324,10 +322,8 @@ export function createFreeRuntimeProvisioner(deps: FreeRuntimeProvisionerDeps) {
         if (inviteRequired && !await hasRedeemableFreeTierInvite(db, clerkUserId)) return 'closed';
       }
       // The build claim's decision (claimFreeSlot), read without its lock.
-      if (deps.capacity) {
-        if (!deps.capacity.peek || await deps.capacity.peek(db, { clerkUserId, at }) === 'busy') return 'full';
-      }
       if (free && await countsAsFreeOwner(db, clerkUserId, at, config.maxProvisionAttempts)) return 'open';
+      if (deps.capacity && await deps.capacity.peek(db, { clerkUserId, at }) === 'busy') return 'full';
       return await countFreeOwners(db, at, config.maxProvisionAttempts) >= config.maxRuntimes ? 'full' : 'open';
     },
     /**

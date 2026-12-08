@@ -22,6 +22,7 @@ import {
   getSettlingCheckoutAttempt,
   resolveCheckoutAttempt,
   upsertBillingEntitlement,
+  type BillingCheckoutAttemptRecord,
   type PlatformDB,
 } from './db.js';
 import {
@@ -50,6 +51,7 @@ import { createRedditAttributionExpiry } from './reddit-purchase-attribution.js'
 import {
   MAX_STRIPE_API_TIMEOUT_MS,
   type StripeBillingClient,
+  type StripeCheckoutSessionProjection,
   type StripeWebhookEvent,
 } from './billing/stripe-client.js';
 import {
@@ -193,6 +195,7 @@ export function createBillingRoutes(options: {
 }): Hono {
   const app = new Hono();
   const env = options.env ?? process.env;
+  const runtimeCatalog = loadRuntimeCatalog(env);
   const cardTrialDays = resolveCardTrialDays(env);
   const starterTrialDays = resolveStarterTrialDays(env);
   const primaryPrebillingRequired = env.CUSTOMER_VPS_ENABLED === 'true'
@@ -224,21 +227,93 @@ export function createBillingRoutes(options: {
     }
   }
 
+  async function retrieveOwnedCheckout(stripeSessionId: string, clerkUserId: string) {
+    if (options.stripe.apiTimeoutMs > MAX_STRIPE_API_TIMEOUT_MS) {
+      throw new Error('stripe_timeout_exceeds_budget');
+    }
+    const session = await options.stripe.retrieveCheckoutSession(stripeSessionId);
+    if (session.clerkUserId !== clerkUserId) throw new Error('checkout_session_owner_mismatch');
+    return session;
+  }
+
+  function checkoutPricePlan(session: StripeCheckoutSessionProjection) {
+    return session.priceId ? loadStripePriceCatalog(env).priceToPlan.get(session.priceId) : undefined;
+  }
+
+  async function settleProviderCheckout(
+    stripeSessionId: string,
+    clerkUserId: string,
+    status: 'complete' | 'expired',
+  ): Promise<boolean> {
+    const resolvedAt = now().toISOString();
+    if (status === 'complete') return resolveCheckoutAttempt(options.db, stripeSessionId, 'paid', resolvedAt);
+    return options.db.transaction(async (trx) => {
+      const resolved = await resolveCheckoutAttempt(trx, stripeSessionId, 'expired', resolvedAt, true);
+      if (!resolved) return false;
+      await options.prebilling?.expireCheckout(trx, { stripeSessionId, clerkUserId, now: resolvedAt });
+      return true;
+    });
+  }
+
+  async function expireOpenCheckout(stripeSessionId: string, clerkUserId: string) {
+    if (options.stripe.apiTimeoutMs > MAX_STRIPE_API_TIMEOUT_MS) {
+      throw new Error('stripe_timeout_exceeds_budget');
+    }
+    if (!options.stripe.expireCheckoutSession) throw new Error('stripe_checkout_expiry_unavailable');
+    const session = await options.stripe.expireCheckoutSession(stripeSessionId);
+    if (session.clerkUserId !== clerkUserId) throw new Error('checkout_session_owner_mismatch');
+    if (session.status === 'open') throw new Error('checkout_session_still_open');
+    const resolved = await settleProviderCheckout(stripeSessionId, clerkUserId, session.status);
+    return { status: session.status, resolved };
+  }
+
+  async function refuseClosedLargeCheckout(c: Context, attempt: BillingCheckoutAttemptRecord) {
+    const result = attempt.status === 'open' && attempt.stripeSessionId
+      ? await expireOpenCheckout(attempt.stripeSessionId, attempt.clerkUserId)
+      : undefined;
+    if (result?.status === 'complete') {
+      return c.json({ error: 'Checkout is already starting', code: 'checkout_pending' }, 409);
+    }
+    return c.json({ error: 'plan_unavailable' }, 409);
+  }
+
   async function preparedCheckoutResponse(
     c: Context,
     clerkUserId: string,
     attempt: NonNullable<Awaited<ReturnType<typeof getActiveCheckoutAttempt>>>,
     retryFailed = false,
   ) {
-    // A metal plan is built after payment: it has no server prepared before billing.
-    if (attempt.runtimeSlot !== 'primary' || attempt.serverType === METAL_SERVER_TYPE) {
-      if (!attempt.checkoutUrl) throw new Error('checkout_url_missing');
-      return c.json({ url: attempt.checkoutUrl }, 200);
+    let { planSlug, checkoutUrl } = attempt;
+    if (!planSlug) {
+      if (!attempt.stripeSessionId || attempt.status !== 'open') {
+        return c.json(BILLING_UNAVAILABLE_RESPONSE, 503);
+      }
+      const session = await retrieveOwnedCheckout(attempt.stripeSessionId, clerkUserId);
+      if (session.status !== 'open') {
+        await settleProviderCheckout(attempt.stripeSessionId, clerkUserId, session.status);
+        if (session.status === 'complete') {
+          return c.json({ error: 'Checkout is already starting', code: 'checkout_pending' }, 409);
+        }
+        return c.json({ error: 'Checkout unavailable' }, 404);
+      }
+      planSlug = checkoutPricePlan(session)?.planSlug ?? null;
+      if (!planSlug) throw new Error('checkout_session_selection_missing');
+      checkoutUrl = session.url;
     }
-    if (!options.prebilling) {
-      if (primaryPrebillingRequired) return c.json(BILLING_UNAVAILABLE_RESPONSE, 503);
-      if (!attempt.checkoutUrl) throw new Error('checkout_url_missing');
-      return c.json({ url: attempt.checkoutUrl }, 200);
+    if (LARGE_PLAN_SLUGS.has(planSlug) && !await largePlanSalesOpen(options.flags, clerkUserId)) {
+      return refuseClosedLargeCheckout(c, attempt);
+    }
+    // A metal plan is built after payment: it has no server prepared before billing.
+    if (attempt.serverType === METAL_SERVER_TYPE) {
+      if (!checkoutUrl) throw new Error('checkout_url_missing');
+      return c.json({ url: checkoutUrl }, 200);
+    }
+    if (attempt.runtimeSlot !== 'primary' || !options.prebilling) {
+      if (attempt.runtimeSlot === 'primary' && primaryPrebillingRequired) {
+        return c.json(BILLING_UNAVAILABLE_RESPONSE, 503);
+      }
+      if (!checkoutUrl) throw new Error('checkout_url_missing');
+      return c.json({ url: checkoutUrl }, 200);
     }
     let status = await options.prebilling.getPreparationStatus({
       checkoutAttemptId: attempt.id,
@@ -259,10 +334,10 @@ export function createBillingRoutes(options: {
     if (status === 'preparing') {
       return c.json({ status: 'preparing', attemptId: attempt.id }, 202);
     }
-    if (status !== 'ready' || !attempt.checkoutUrl) {
+    if (status !== 'ready' || !checkoutUrl) {
       return c.json(BILLING_UNAVAILABLE_RESPONSE, 503);
     }
-    return c.json({ url: attempt.checkoutUrl }, 200);
+    return c.json({ url: checkoutUrl }, 200);
   }
 
   app.post('/checkout', bodyLimit({ maxSize: BILLING_BODY_LIMIT }), async (c) => {
@@ -280,18 +355,37 @@ export function createBillingRoutes(options: {
     if (!parsed.success) return c.json({ error: 'Invalid request' }, 400);
     // 64 GB is contact-us / waitlist only while large-plan-sales is off (fail closed).
     if (LARGE_PLAN_SLUGS.has(parsed.data.planSlug) && !await largePlanSalesOpen(options.flags, clerkUserId)) {
+      try {
+        const attempt = await getActiveCheckoutAttempt(options.db, clerkUserId, parsed.data.runtimeSlot);
+        if (attempt?.status === 'open' && attempt.stripeSessionId) {
+          let planSlug = attempt.planSlug;
+          if (!planSlug) {
+            const session = await retrieveOwnedCheckout(attempt.stripeSessionId, clerkUserId);
+            if (session.status !== 'open') {
+              await settleProviderCheckout(attempt.stripeSessionId, clerkUserId, session.status);
+            } else {
+              planSlug = checkoutPricePlan(session)?.planSlug ?? null;
+            }
+          }
+          if (planSlug && LARGE_PLAN_SLUGS.has(planSlug)) return await refuseClosedLargeCheckout(c, attempt);
+        }
+      } catch (err: unknown) {
+        logEvent('ERROR', 'billing.closed_checkout_reconciliation_failed', { clerkUserId, errorName: errorNameOf(err) });
+        return c.json(BILLING_UNAVAILABLE_RESPONSE, 503);
+      }
       return c.json({ error: 'plan_unavailable' }, 409);
     }
 
     const selectedPlan = DEFAULT_BILLING_PLAN_DEFINITIONS.find((plan) => plan.slug === parsed.data.planSlug);
     const serverType = selectedPlan
-      ? resolveServerType(loadRuntimeCatalog(env), selectedPlan.defaultCatalogSku, parsed.data.regionSlug)
-        ?? undefined
-      : undefined;
+      ? resolveServerType(runtimeCatalog, selectedPlan.defaultCatalogSku, parsed.data.regionSlug)
+      : null;
+    // No machine for this plan in this region: refuse before any attempt or Stripe call.
+    if (!serverType) return c.json({ error: 'plan_unavailable_in_region' }, 409);
     const developerToolsWereOmitted = typeof body === 'object'
       && body !== null
       && !Object.hasOwn(body, 'developerTools');
-    const developerTools = developerToolsWereOmitted && serverType
+    const developerTools = developerToolsWereOmitted
       ? defaultDeveloperToolsForServerType(serverType)
       : parsed.data.developerTools;
 
@@ -374,7 +468,7 @@ export function createBillingRoutes(options: {
           items: [{ priceId: existingSubscription.stripePriceId, quantity: 1 }],
         }, {
           priceCatalog: loadStripePriceCatalog(env),
-          runtimeCatalog: loadRuntimeCatalog(env),
+          runtimeCatalog,
           now: currentTime,
         });
         if (getRuntimeAccessDecision(existingEntitlement, currentTime).runtimeProxyAllowed) {
@@ -404,7 +498,7 @@ export function createBillingRoutes(options: {
         && !matrixServerTypesForPlan(parsed.data.planSlug, parsed.data.regionSlug).includes(parsed.data.serverType)) {
         return c.json({ error: 'Invalid request' }, 400);
       }
-      if (serverType && !developerToolsAllowedForServerType(serverType, developerTools)) {
+      if (!developerToolsAllowedForServerType(serverType, developerTools)) {
         return c.json({ error: 'Invalid request' }, 400);
       }
       if (primaryPrebillingRequired && !onMetal && parsed.data.runtimeSlot === 'primary' && !prebilling) {
@@ -418,7 +512,7 @@ export function createBillingRoutes(options: {
         planSlug: parsed.data.planSlug,
         billingInterval: parsed.data.interval,
         regionSlug: parsed.data.regionSlug,
-        ...(serverType ? { serverType } : {}),
+        serverType,
       };
       // Resolved once per request, before the claim transaction (PostHog is never asked inside it).
       const newCardTrials = parsed.data.runtimeSlot === 'primary'
@@ -447,31 +541,20 @@ export function createBillingRoutes(options: {
         if (isLegacyOpenAttempt) {
           const legacyStripeSessionId = attempt.attempt.stripeSessionId;
           if (!legacyStripeSessionId) throw new Error('checkout_session_id_missing');
-          const session = await options.stripe.retrieveCheckoutSession(legacyStripeSessionId);
-          if (session.clerkUserId !== clerkUserId) {
-            throw new Error('checkout_session_owner_mismatch');
-          }
+          const session = await retrieveOwnedCheckout(legacyStripeSessionId, clerkUserId);
           if (session.status === 'complete') {
-            await resolveCheckoutAttempt(
-              options.db,
-              legacyStripeSessionId,
-              'paid',
-              currentTime.toISOString(),
-            );
+            await settleProviderCheckout(legacyStripeSessionId, clerkUserId, session.status);
             return c.json({ error: 'Checkout is already starting', code: 'checkout_pending' }, 409);
           }
           if (session.status === 'expired') {
-            await resolveCheckoutAttempt(
-              options.db,
-              legacyStripeSessionId,
-              'expired',
-              currentTime.toISOString(),
-            );
+            await settleProviderCheckout(legacyStripeSessionId, clerkUserId, session.status);
             attempt = await claimAttempt();
           } else {
-            const recoveredPlan = session.priceId
-              ? loadStripePriceCatalog(env).priceToPlan.get(session.priceId)
-              : undefined;
+            const recoveredPlan = checkoutPricePlan(session);
+            if (recoveredPlan && LARGE_PLAN_SLUGS.has(recoveredPlan.planSlug)
+              && !await largePlanSalesOpen(options.flags, clerkUserId)) {
+              return await refuseClosedLargeCheckout(c, attempt.attempt);
+            }
             const recoveredRegion = HistoricalBillingRegionSlugSchema.safeParse(session.regionSlug);
             if (!session.url || !recoveredPlan || !recoveredRegion.success) {
               throw new Error('checkout_session_selection_missing');
@@ -496,6 +579,10 @@ export function createBillingRoutes(options: {
         }
       }
       if (!attempt.claimed) {
+        if (attempt.attempt.planSlug && LARGE_PLAN_SLUGS.has(attempt.attempt.planSlug)
+          && !await largePlanSalesOpen(options.flags, clerkUserId)) {
+          return await refuseClosedLargeCheckout(c, attempt.attempt);
+        }
         if (attempt.selectionMatches && attempt.attempt.status === 'open' && attempt.attempt.checkoutUrl) {
           return c.json({ url: attempt.attempt.checkoutUrl }, 200);
         }
@@ -523,7 +610,7 @@ export function createBillingRoutes(options: {
       }
       const customer = await getBillingCustomerByClerkUserId(options.db, clerkUserId);
       let preparation: { intentId: string; expiresAt: string } | undefined;
-      if (prebilling && serverType && parsed.data.runtimeSlot === 'primary') {
+      if (prebilling && parsed.data.runtimeSlot === 'primary') {
         try {
           preparation = await prebilling.createIntent({
             checkoutAttemptId: attempt.attempt.id,
@@ -639,38 +726,10 @@ export function createBillingRoutes(options: {
       if (activeAttempt.status !== 'open' || !activeAttempt.stripeSessionId) {
         return c.json({ error: 'Checkout is already starting', code: 'checkout_pending' }, 409);
       }
-      if (!options.stripe.expireCheckoutSession) throw new Error('stripe_checkout_expiry_unavailable');
-      const session = await options.stripe.expireCheckoutSession(activeAttempt.stripeSessionId);
-      if (session.clerkUserId !== clerkUserId) throw new Error('checkout_session_owner_mismatch');
-      const resolvedAt = now().toISOString();
-      if (session.status === 'complete') {
-        await resolveCheckoutAttempt(
-          options.db,
-          activeAttempt.stripeSessionId,
-          'paid',
-          resolvedAt,
-        );
+      const { status, resolved: abandoned } = await expireOpenCheckout(activeAttempt.stripeSessionId, clerkUserId);
+      if (status === 'complete') {
         return c.json({ error: 'Checkout is already starting', code: 'checkout_pending' }, 409);
       }
-      if (session.status !== 'expired') {
-        return c.json(BILLING_UNAVAILABLE_RESPONSE, 503);
-      }
-      const abandoned = await options.db.transaction(async (trx) => {
-        const resolved = await resolveCheckoutAttempt(
-          trx,
-          activeAttempt.stripeSessionId!,
-          'expired',
-          resolvedAt,
-          true,
-        );
-        if (!resolved) return false;
-        await options.prebilling?.expireCheckout(trx, {
-          stripeSessionId: activeAttempt.stripeSessionId!,
-          clerkUserId,
-          now: resolvedAt,
-        });
-        return true;
-      });
       if (abandoned) {
         emitTelemetry(BILLING_CHECKOUT_EXPIRED_EVENT, {
           distinctId: clerkUserId,
@@ -722,7 +781,7 @@ export function createBillingRoutes(options: {
       if (!attempt || attempt.id !== parsed.data.attemptId) {
         return c.json({ error: 'Checkout unavailable' }, 404);
       }
-      return preparedCheckoutResponse(c, clerkUserId, attempt);
+      return await preparedCheckoutResponse(c, clerkUserId, attempt);
     } catch (err: unknown) {
       logEvent('ERROR', 'billing.checkout_status_failed', { clerkUserId, errorName: errorNameOf(err) });
       return c.json(BILLING_UNAVAILABLE_RESPONSE, 503);
@@ -780,6 +839,7 @@ export function createBillingRoutes(options: {
     resolvePublicRecurringPrice,
     resolveRuntimePlacement,
     ...(options.resolveFreePlanEligibility ? { resolveFreePlanEligibility: options.resolveFreePlanEligibility } : {}),
+    ...(options.builderAvailability ? { builderAvailability: options.builderAvailability } : {}),
   }));
 
   app.post('/webhooks/stripe', bodyLimit({ maxSize: STRIPE_WEBHOOK_BODY_LIMIT }), createStripeWebhookHandler(options, emitTelemetry));

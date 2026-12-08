@@ -48,6 +48,7 @@ import type { ServerFeatureFlags } from './feature-flags/server-flags.js';
 import { createSocialFeedApi } from './social-api.js';
 import type { ClerkAuth } from './clerk-auth.js';
 import type { MatrixProvisioner } from './matrix-provisioning.js';
+import { createFreeTierIdleSleepMinutesResolver } from './free-tier/config.js';
 import { createAuthRoutes } from './auth-routes.js';
 import { issueSyncJwt, verifySyncJwt } from './sync-jwt.js';
 import {
@@ -834,6 +835,9 @@ export function createApp(deps: {
     legacyContainerRoutingEnabled,
     freePlanAvailable: Boolean(deps.freeTier?.provisioner),
     freeSignupOffer: Boolean(deps.freeTier?.provisioner) && deps.freeTier?.config.inviteRequired === false,
+    resolveFreeSleepMinutes: deps.freeTier?.provisioner
+      ? createFreeTierIdleSleepMinutesResolver({ env: appEnv, flags: deps.flags })
+      : undefined,
     proxyTimeoutMs: PROXY_TIMEOUT_MS,
     authShellProxyTimeoutMs: AUTH_SHELL_PROXY_TIMEOUT_MS,
     codeServerPort: CODE_SERVER_PORT,

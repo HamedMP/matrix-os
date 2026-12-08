@@ -5,6 +5,7 @@ import { FREE_PLAN_PRESENTATION, freePlanCardSummary } from '@matrix-os/contract
 import { getUserMachine, insertUserMachine, upsertBillingEntitlement, type PlatformDB } from '../../../packages/platform/src/db.js';
 import { buildFreeEntitlement } from '../../../packages/platform/src/free-tier/free-entitlement.js';
 import { loadFreeTierIdleSleepMinutes } from '../../../packages/platform/src/free-tier/config.js';
+import type { ServerFeatureFlags } from '../../../packages/platform/src/feature-flags/server-flags.js';
 import { createMetalHostsRepository } from '../../../packages/platform/src/substrates/metal-hosts-repository.js';
 import { createMetalSleeper } from '../../../packages/platform/src/substrates/metal-sleeper.js';
 import type { OnDemandRuntimeSubstrate, StopRuntimeResult } from '../../../packages/platform/src/substrates/types.js';
@@ -51,14 +52,15 @@ describe('free computer idle threshold', () => {
     return machineId;
   }
 
-  function sleeperWith(env: NodeJS.ProcessEnv) {
+  function sleeperWith(env: NodeJS.ProcessEnv, flags?: ServerFeatureFlags) {
     const stop = vi.fn(async (): Promise<StopRuntimeResult> => ({ state: 'stopping' }));
     const substrate: OnDemandRuntimeSubstrate = {
       kind: 'metal', startsOnDemand: true, resolveUpstream: () => null, stop,
       ensureRunning: vi.fn(async () => ({ state: 'running' as const })), isSuspended: vi.fn(async () => true),
     };
     const sleeper = createMetalSleeper({
-      db, substrate, env, log: () => undefined, readLifecycle: vi.fn(async () => ({ ok: true as const, status: IDLE })),
+      db, substrate, env, ...(flags ? { flags } : {}),
+      log: () => undefined, readLifecycle: vi.fn(async () => ({ ok: true as const, status: IDLE })),
     });
     return { sleeper, stop };
   }
@@ -80,6 +82,24 @@ describe('free computer idle threshold', () => {
     const { sleeper } = sleeperWith({});
     await sleeper.sleepTick(NOW);
     expect((await getUserMachine(db, idle))?.status).toBe('suspended');
+  });
+
+  it('switches a running sleeper to the 60-minute threshold when the platform rollout closes', async () => {
+    const idle = await seedIdle(61 * MINUTE);
+    let enabled = true;
+    const evaluate = vi.fn(async () => enabled);
+    const flags = { configured: true, evaluate, onFlagChange: () => () => undefined, shutdown: async () => undefined };
+    const { sleeper, stop } = sleeperWith(STUDIO, flags);
+
+    await sleeper.sleepTick(NOW);
+    expect(stop).not.toHaveBeenCalled();
+
+    enabled = false;
+    await sleeper.sleepTick(new Date(NOW.getTime() + MINUTE));
+    expect((await getUserMachine(db, idle))?.status).toBe('suspended');
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(evaluate).toHaveBeenNthCalledWith(1, 'studio-v2-lifecycle', { distinctId: 'platform:studio-v2-lifecycle' });
+    expect(evaluate).toHaveBeenNthCalledWith(2, 'studio-v2-lifecycle', { distinctId: 'platform:studio-v2-lifecycle' });
   });
 
   it('follows an explicit MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES where the lifecycle capability is installed', async () => {

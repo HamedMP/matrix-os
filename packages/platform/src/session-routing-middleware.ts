@@ -106,6 +106,7 @@ import {
   isCodeDomainStaticAssetPath,
   isViteAppAssetPath,
   readAppAssetRouteToken,
+  setVerifiedHumanDeviceProxyHeader,
   shouldForwardProxyHeader,
 } from './session-routing-proxy.js';
 import {
@@ -173,6 +174,7 @@ interface CreateSessionRoutingMiddlewareOpts {
   freePlanAvailable?: boolean;
   /** Free signup needs no invite, so the public sign-up hero may describe the Free plan. */
   freeSignupOffer?: boolean;
+  resolveFreeSleepMinutes?: () => Promise<number>;
   proxyTimeoutMs: number;
   authShellProxyTimeoutMs: number;
   codeServerPort: number;
@@ -290,6 +292,10 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
     logRouteError,
     substrates,
   } = opts;
+  async function freePlanPageOptions() {
+    return { freePlanAvailable, freeSignupOffer, freeSleepMinutes: await opts.resolveFreeSleepMinutes?.() };
+  }
+
   const browserProofOptions = {
     browserApprovalsEnabled: browserApprovals.policy.kind === 'global',
     browserApprovalDevScope: browserApprovals.policy.kind === 'scoped' ? browserApprovals.policy.scope : undefined,
@@ -387,7 +393,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
       applyAuthPageHeaders(c, scriptNonce, applyNoStoreHeaders);
       const authMode = c.req.path.startsWith('/sign-up') ? 'sign-up' : 'sign-in';
       return c.html(
-        getAuthPage(publishableKey, authMode, scriptNonce, buildPostAuthRedirectPath(c.req.url), appOrigin(appEnv), { freePlanAvailable, freeSignupOffer }),
+        getAuthPage(publishableKey, authMode, scriptNonce, buildPostAuthRedirectPath(c.req.url), appOrigin(appEnv), await freePlanPageOptions()),
         200,
       );
     }
@@ -820,7 +826,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
       }
       const scriptNonce = randomBytes(16).toString('base64');
       applyAuthPageHeaders(c, scriptNonce, applyNoStoreHeaders);
-      return c.html(getAuthPage(publishableKey, authMode, scriptNonce, routineChatTarget ?? buildPostAuthRedirectPath(c.req.url), appOrigin(appEnv), { freePlanAvailable, freeSignupOffer }));
+      return c.html(getAuthPage(publishableKey, authMode, scriptNonce, routineChatTarget ?? buildPostAuthRedirectPath(c.req.url), appOrigin(appEnv), await freePlanPageOptions()));
     }
 
     if (isAppDomain && !accessClaims) {
@@ -952,14 +958,15 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
       headers.set('x-forwarded-proto', 'https');
       headers.set('accept-encoding', 'identity');
       // No `connection: close`: the customer VPS pool reuses warm TLS connections.
-      // Capability-only requests must not inherit the platform's internal
-      // runtime credential. The gateway authorizes this exact stream path by
-      // validating its opaque token against the live native-app session.
+      // The gateway authorizes scoped API requests and capability-only native streams
+      // and mobile actions with their own credentials.
+      const runtimeToken = platformSecret && !scopedBearer && !explicitVmRouteHasNativeAppStreamCapability && !explicitVmRouteHasMobileActionCapability
+        ? buildRuntimeAuthToken(machine, platformSecret) : undefined;
       if (scopedBearer) {
         // The gateway independently verifies the same scope-limited credential.
         headers.set('authorization', `Bearer ${scopedBearer}`);
-      } else if (platformSecret && !explicitVmRouteHasNativeAppStreamCapability && !explicitVmRouteHasMobileActionCapability) {
-        headers.set('authorization', `Bearer ${buildRuntimeAuthToken(machine, platformSecret)}`);
+      } else if (platformSecret && runtimeToken) {
+        headers.set('authorization', `Bearer ${runtimeToken}`);
         if (identity.userId) {
           headers.set('x-platform-user-id', identity.userId);
           headers.set('x-platform-verified', buildRuntimeUserProof(machine, identity.userId, platformSecret));
@@ -970,6 +977,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
       }
       if (!scopedBearer && shouldMarkNativeAppSession(identity, authHeader, cookieHeader, platformJwtSecret)) {
         headers.set(NATIVE_APP_SESSION_PROXY_HEADER, '1');
+        setVerifiedHumanDeviceProxyHeader(headers, identity, runtimeToken);
       }
       applyUpstreamCredentials(headers, resolution.upstream);
 
@@ -1165,8 +1173,10 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
         headers.set('accept-encoding', 'identity');
         // No `connection: close`: the customer VPS pool reuses warm TLS connections.
       }
-      if (platformSecret && !pilotAppCapability) {
-        headers.set('authorization', `Bearer ${buildRuntimeAuthToken(runningMachine, platformSecret)}`);
+      const runtimeToken = platformSecret && !pilotAppCapability
+        ? buildRuntimeAuthToken(runningMachine, platformSecret) : undefined;
+      if (platformSecret && runtimeToken) {
+        headers.set('authorization', `Bearer ${runtimeToken}`);
         const platformUserId =
           identity.source === 'static-route' ? runningMachine.clerkUserId : identity.userId;
         if (platformUserId) {
@@ -1181,6 +1191,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
       }
       if (isAppDomain && shouldMarkNativeAppSession(identity, authHeader, cookieHeader, platformJwtSecret)) {
         headers.set(NATIVE_APP_SESSION_PROXY_HEADER, '1');
+        setVerifiedHumanDeviceProxyHeader(headers, identity, runtimeToken);
       }
       withholdValidatorsBesideLogin(headers, identity, cookieHeader);
       applyUpstreamCredentials(headers, resolution.upstream);
@@ -1400,8 +1411,10 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
       headers.set('accept-encoding', 'identity');
       headers.set('connection', 'close');
     }
-    if (platformSecret && isAppDomain && !pilotAppCapability) {
-      headers.set('authorization', `Bearer ${buildPlatformVerificationToken(record.handle, platformSecret)}`);
+    const runtimeToken = platformSecret && isAppDomain && !pilotAppCapability
+      ? buildPlatformVerificationToken(record.handle, platformSecret) : undefined;
+    if (platformSecret && runtimeToken) {
+      headers.set('authorization', `Bearer ${runtimeToken}`);
       const platformUserId =
         identity.source === 'static-route' ? record.clerkUserId : identity.userId;
       if (platformUserId) {
@@ -1413,6 +1426,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
     }
     if (isAppDomain && shouldMarkNativeAppSession(identity, authHeader, cookieHeader, platformJwtSecret)) {
       headers.set(NATIVE_APP_SESSION_PROXY_HEADER, '1');
+      setVerifiedHumanDeviceProxyHeader(headers, identity, runtimeToken);
     }
     withholdValidatorsBesideLogin(headers, identity, cookieHeader);
 

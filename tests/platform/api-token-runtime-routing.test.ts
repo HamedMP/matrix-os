@@ -297,16 +297,30 @@ describe("scoped tokens through the platform runtime proxy", () => {
     const { app: buildGateway } = await gateway();
     const fetch = vi.fn(async (url: string, init?: RequestInit) => {
       expect(new URL(url).hostname).toBe(BUILD);
-      return buildGateway.fetch(new Request(url, init));
+      const response = await buildGateway.fetch(new Request(url, init));
+      const headers = new Headers(response.headers);
+      headers.set("set-cookie", "matrix_app_session__alice_build=upstream; Path=/");
+      return new Response(response.body, { status: response.status, headers });
     });
     vi.stubGlobal("fetch", fetch);
     const { secret } = await mint(platformApp);
     const jwt = await accessToken(platformApp, secret);
-    const call = await request(platformApp, "/vm/alice-build/api/v1/system.describe", jwt);
+    const scopedHeaders = {
+      host: HOST,
+      authorization: `Bearer ${jwt}`,
+      cookie: "__session=clerk-session; matrix_app_session__alice_build=inbound",
+      "x-platform-user-id": "user_bob",
+      "x-platform-verified": "inbound-owner-proof",
+      "x-matrix-verified-human-device": "inbound-device-proof",
+      "x-matrix-native-app-session": "1",
+    };
+    const call = await platformApp.request("/vm/alice-build/api/v1/system.describe", { method: "POST", headers: scopedHeaders });
     expect(call.status).toBe(200);
+    expect(call.headers.has("set-cookie")).toBe(false);
     expect(await call.json()).toMatchObject({ ok: true });
-    const stream = await request(platformApp, `/vm/alice-build${STREAM}`, jwt, "GET");
+    const stream = await platformApp.request(`/vm/alice-build${STREAM}`, { headers: scopedHeaders });
     expect(stream.status).toBe(200);
+    expect(stream.headers.has("set-cookie")).toBe(false);
     expect(stream.headers.get("content-type")).toContain("text/event-stream");
     expect(stream.headers.get("x-accel-buffering")).toBe("no");
     await stream.body?.cancel();
@@ -314,8 +328,11 @@ describe("scoped tokens through the platform runtime proxy", () => {
     const routed = fetch.mock.calls.filter(([url]) => new URL(url).pathname.startsWith("/api/v1/"));
     expect(routed).toHaveLength(2);
     for (const [, init] of routed) {
-      expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${jwt}`);
-      expect(new Headers(init?.headers).has("x-platform-user-id")).toBe(false);
+      const headers = new Headers(init?.headers);
+      expect(headers.get("authorization")).toBe(`Bearer ${jwt}`);
+      for (const name of ["cookie", "x-platform-user-id", "x-platform-verified", "x-matrix-verified-human-device", "x-matrix-native-app-session"]) {
+        expect(headers.has(name), name).toBe(false);
+      }
     }
     expect((await request(platformApp, "/vm/alice-primary/api/v1/system.describe", jwt)).status).toBe(403);
     expect((await request(platformApp, "/vm/bob-build/api/v1/system.describe", jwt)).status).toBe(404);

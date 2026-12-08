@@ -83,6 +83,18 @@ describe("loadFleetUsage", () => {
     vi.restoreAllMocks();
   });
 
+  it("settles at the deadline even when a loader ignores the abort signal (Codex review P1)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const started = Date.now();
+    const parts = await loadFleetUsage({
+      computers, cache: createFleetUsageCache(), range: "30", timeZone: "UTC", timeoutMs: 30,
+      load: (computer) => computer.id === "build" ? new Promise(() => undefined) : Promise.resolve(snapshot([])),
+    });
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(parts.find((part) => part.computerId === "build")?.stale).toBe(true);
+    vi.restoreAllMocks();
+  });
+
   it("keeps the snapshot cache bounded at 64", () => {
     const cache = createFleetUsageCache();
     for (let index = 0; index < 100; index += 1) cache.set(`c${index}`, { snapshot: snapshot([]), observedAt: NOW.toISOString() });
@@ -141,6 +153,19 @@ describe("indexed history: today, sessions and partial spend", () => {
     expect(result.summary.requests).toBe(5);
     expect(result.dayTimeZone).toBe("UTC");
     expect(result.sessionsUnknown).toBe(true);
+  });
+
+  it("says the range is not covered instead of 'No AI usage yet' (Codex review P1)", async () => {
+    render(<AiUsagePage computers={[computers[0]!]} load={async () => indexed([day("2026-12-08", 4)]) as never} timeZone="UTC" />);
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "90d" }), { button: 0 });
+    expect(await screen.findByText(/This range isn't available for This computer yet/)).toBeTruthy();
+    expect(screen.queryByText("No AI usage yet")).toBeNull();
+  });
+
+  it("names the one computer it shows instead of offering 'All computers' (Codex review P1)", async () => {
+    render(<AiUsagePage computers={[computers[0]!]} load={async () => snapshot([event("a", "claude-opus-5", 1_000)])} timeZone="UTC" />);
+    expect(await screen.findByText("Usage on This computer")).toBeTruthy();
+    expect(screen.queryByText("All computers")).toBeNull();
   });
 
   it("shows sessions as unavailable, a zone note, and a partial total", async () => {

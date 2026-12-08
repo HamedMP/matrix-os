@@ -1,4 +1,6 @@
-import { featureGateOpen } from '../lifecycle/feature-gate.js';
+import { featureGateOpen, lifecycleSwitchOpen } from '../lifecycle/feature-gate.js';
+import type { ServerFeatureFlags } from '../feature-flags/server-flags.js';
+import { FREE_TIER_IDLE_SLEEP_MINUTES_STUDIO_V2 } from '@matrix-os/contracts/free-plan-copy';
 import { z } from 'zod/v4';
 
 /**
@@ -74,22 +76,25 @@ export function loadConfiguredFreeTier(
 }
 
 /** Spec 2792 LC-4 / Q1: the free computer sleeps after 6 h idle under Studio v2; 60 min before it. */
-import { FREE_TIER_IDLE_SLEEP_MINUTES_STUDIO_V2 } from '@matrix-os/contracts/free-plan-copy';
 export { FREE_TIER_IDLE_SLEEP_MINUTES_STUDIO_V2 };
 export const FREE_TIER_IDLE_SLEEP_MINUTES_LEGACY = 60;
 const IdleSleepMinutesSchema = z.coerce.number().int().min(15).max(1440);
 
-/**
- * The idle threshold the sleeper and every Free screen use. Where the Studio
- * v2 lifecycle capability is installed it is 360 minutes (spec 2792 LC-4,
- * open question 1), or `MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES` (15-1440) when
- * set. Without the capability it stays 60, because today's Free screens
- * promise 60 minutes. Invalid throws at startup either way.
- */
-export function loadFreeTierIdleSleepMinutes(env: NodeJS.ProcessEnv): number {
+function loadStudioIdleSleepMinutes(env: NodeJS.ProcessEnv): number {
   const raw = env.MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES?.trim();
   const parsed = raw ? IdleSleepMinutesSchema.safeParse(raw) : undefined;
   if (parsed && !parsed.success) throw new Error('MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES must be a whole number from 15 to 1440');
-  if (!featureGateOpen(env)) return FREE_TIER_IDLE_SLEEP_MINUTES_LEGACY;
   return parsed?.data ?? FREE_TIER_IDLE_SLEEP_MINUTES_STUDIO_V2;
+}
+
+/** Threshold for callers without a runtime flag service. */
+export function loadFreeTierIdleSleepMinutes(env: NodeJS.ProcessEnv): number {
+  const studioMinutes = loadStudioIdleSleepMinutes(env);
+  return featureGateOpen(env) ? studioMinutes : FREE_TIER_IDLE_SLEEP_MINUTES_LEGACY;
+}
+
+/** Validate the override at startup and resolve the platform-wide policy when used. */
+export function createFreeTierIdleSleepMinutesResolver(deps: { env: NodeJS.ProcessEnv; flags?: ServerFeatureFlags }) {
+  const studioMinutes = loadStudioIdleSleepMinutes(deps.env);
+  return async () => await lifecycleSwitchOpen(deps) ? studioMinutes : FREE_TIER_IDLE_SLEEP_MINUTES_LEGACY;
 }

@@ -19,9 +19,11 @@ function escapeHtmlAttr(value: string): string {
  * What a failed approval tells the person. The page runs this exact function
  * (embedded with toString), so an expired code says how to get a new one.
  */
-export function deviceApprovalFailureMessage(status: number, code: unknown): string {
+export function deviceApprovalFailureMessage(status: number, code: unknown, isNativeApp = false): string {
   if (status === 410 || code === 'expired_token' || code === 'invalid_user_code') {
-    return 'This code has expired. Run matrix login again on your computer to get a new code.';
+    return isNativeApp
+      ? 'This code has expired. Start sign-in again from Matrix OS to get a new code.'
+      : 'This code has expired. Run matrix login again on your computer to get a new code.';
   }
   if (code === 'computer_unavailable') {
     return 'That computer is offline or unavailable. Choose another computer, or start it and try again.';
@@ -72,6 +74,8 @@ export function approvalPage(
     var runtimeReady = false;
     var selectedRuntimeSlot = '';
     var computerSelectionRequired = true;
+    var deviceAction = null;
+    var deviceDenied = false;
     var clerkAppearance = {
       variables: {
         colorPrimary: '${desktopPalette.forest}',
@@ -105,6 +109,7 @@ export function approvalPage(
     }
 
     function redirectToBillingSetup() {
+      if (deviceDenied) return;
       window.location.assign(billingSetupPath());
     }
 
@@ -129,22 +134,22 @@ export function approvalPage(
       if (status) status.textContent = message;
     }
 
-    function setBusy(isBusy) {
-      var button = document.getElementById('confirm-button');
-      if (button) {
-        button.disabled = isBusy || !runtimeReady;
-        button.textContent = isBusy ? 'Connecting...' : 'Approve and connect';
+    function updateActionButtons() {
+      var actionsDisabled = deviceDenied || deviceAction !== null;
+      var form = document.getElementById('confirm-area');
+      var approve = document.getElementById('confirm-button');
+      if (approve) {
+        approve.disabled = actionsDisabled || !runtimeReady || form?.style.display === 'none';
+        approve.textContent = deviceAction === 'approve' ? 'Connecting...' : 'Approve and connect';
       }
+      var deny = document.getElementById('deny-button');
+      if (deny) deny.disabled = actionsDisabled;
     }
 
     function setConfirmReady(isReady) {
       var form = document.getElementById('confirm-area');
-      var confirm = document.getElementById('confirm-button');
       if (form) form.style.display = isReady ? 'block' : 'none';
-      if (confirm) {
-        confirm.disabled = true;
-        if (isReady) confirm.disabled = false;
-      }
+      updateActionButtons();
     }
 
     function updateSignedInIdentity() {
@@ -191,7 +196,7 @@ export function approvalPage(
       var select = document.getElementById('computer-select');
       selectedRuntimeSlot = select?.value || '';
       runtimeReady = Boolean(selectedRuntimeSlot);
-      setBusy(false);
+      updateActionButtons();
     }
 
     function renderComputers(payload) {
@@ -232,7 +237,8 @@ export function approvalPage(
         });
         if (response.status === 401 || response.status === 403) return 'auth';
         if (!response.ok) return 'error';
-        return renderComputers(await response.json()) ? 'ok' : 'empty';
+        var payload = await response.json();
+        return !deviceDenied && renderComputers(payload) ? 'ok' : 'empty';
       } catch (err) {
         console.error('[matrix] Computer inventory failed', err instanceof Error ? err.message : String(err));
         return 'error';
@@ -331,6 +337,7 @@ export function approvalPage(
     }
 
     function showAuth() {
+      if (deviceDenied) return;
       if (authMode === 'sign-in') {
         showSignIn();
         return;
@@ -342,9 +349,6 @@ export function approvalPage(
       if (!window.Clerk || !window.Clerk.session) return null;
       return await window.Clerk.session.getToken();
     }
-
-    // Set once Deny succeeds: setup requests still in flight must not bring Approve back.
-    var deviceDenied = false;
 
     function setDenyVisible(visible) {
       var area = document.getElementById('deny-area');
@@ -390,6 +394,7 @@ export function approvalPage(
           credentials: 'same-origin',
           cache: 'no-store',
         });
+        if (deviceDenied) return;
         if (res.status === 401 || res.status === 403 || res.status === 404 || res.status === 503) {
           // Signed out, nothing pending under this code, or the feature is off: no details and no Deny.
           setDenyVisible(false);
@@ -406,8 +411,10 @@ export function approvalPage(
     }
 
     async function continueDeviceOnboarding() {
+      if (deviceDenied) return;
       try {
         var token = await clerkTokenOrNull();
+        if (deviceDenied) return;
         if (!token) {
           setDenyVisible(false);
           showAuth();
@@ -417,7 +424,9 @@ export function approvalPage(
         // The progress line goes up first, so a slow details read never leaves the page blank.
         showLoadingState('Checking your Matrix computer...');
         await loadDeviceDetails(token);
+        if (deviceDenied) return;
         var computerState = await loadComputers(token);
+        if (deviceDenied) return;
         if (computerState === 'auth') {
           showAuth();
           return;
@@ -439,6 +448,7 @@ export function approvalPage(
           body: JSON.stringify({ redirectTo: deviceReturnPath() }),
           credentials: 'same-origin',
         });
+        if (deviceDenied) return;
         if (res.ok) {
           computerSelectionRequired = false;
           runtimeReady = true;
@@ -448,7 +458,6 @@ export function approvalPage(
         if (res.status === 402 || res.status === 404) {
           // New and unprovisioned clients continue through browser billing and return here afterward.
           // With the request details on screen, the owner can deny first instead of being sent away.
-          if (deviceDenied) return;
           var denyArea = document.getElementById('deny-area');
           if (denyArea && !denyArea.hidden) {
             renderActionState('Approve after setup', 'Set up your Matrix computer, then come back here to approve. Or deny this sign-in now.', 'Continue setup', redirectToBillingSetup);
@@ -465,10 +474,11 @@ export function approvalPage(
     }
 
     async function submitApproval(event) {
-      if (!window.Clerk) return;
       event.preventDefault();
+      if (!window.Clerk || deviceAction !== null || deviceDenied) return;
+      deviceAction = 'approve';
       setStatus('');
-      setBusy(true);
+      updateActionButtons();
 
       try {
         if (!runtimeReady) {
@@ -504,6 +514,7 @@ export function approvalPage(
 
         if (res.ok) {
           var html = await res.text();
+          if (deviceDenied) return;
           document.open();
           document.write(html);
           document.close();
@@ -511,17 +522,19 @@ export function approvalPage(
         }
 
         var failure = await res.json().catch(function() { return null; });
-        setStatus(deviceApprovalFailureMessage(res.status, failure && failure.error));
+        if (!deviceDenied) setStatus(deviceApprovalFailureMessage(res.status, failure && failure.error, ${isNativeApp}));
       } catch (err) {
         console.error('[matrix] Device approval failed', err instanceof Error ? err.message : String(err));
-        setStatus('Could not authorize this device. Refresh and try again.');
+        if (!deviceDenied) setStatus('Could not authorize this device. Refresh and try again.');
       } finally {
-        setBusy(false);
+        deviceAction = null;
+        if (!deviceDenied) updateActionButtons();
       }
     }
 
     function initClerk() {
       window.Clerk.load().then(function() {
+        if (deviceDenied) return;
         updateSignedInIdentity();
         if (window.Clerk.user && window.Clerk.session) {
           continueDeviceOnboarding();
@@ -529,18 +542,14 @@ export function approvalPage(
           showAuth();
         }
       }).catch(function() {
-        setStatus('Could not load signup. Refresh and try again.');
+        if (!deviceDenied) setStatus('Could not load signup. Refresh and try again.');
       });
     }
 
-    // One Deny request at a time; a finished denial is never overwritten by a later response.
-    var denyInFlight = false;
-
     async function submitDenial() {
-      if (!window.Clerk || denyInFlight || deviceDenied) return;
-      denyInFlight = true;
-      var denyButton = document.getElementById('deny-button');
-      if (denyButton) denyButton.disabled = true;
+      if (!window.Clerk || deviceAction !== null || deviceDenied) return;
+      deviceAction = 'deny';
+      updateActionButtons();
       setStatus('');
       try {
         var token = await clerkTokenOrNull();
@@ -554,11 +563,9 @@ export function approvalPage(
           body: new URLSearchParams({ userCode: userCode, csrf: csrf }),
           credentials: 'same-origin',
         });
-        if (deviceDenied) return;
         if (res.ok) {
           deviceDenied = true;
-          var form = document.getElementById('confirm-area');
-          if (form) form.style.display = 'none';
+          setConfirmReady(false);
           setDenyVisible(false);
           var signinArea = document.getElementById('signin-area');
           if (signinArea) signinArea.style.display = 'none';
@@ -570,8 +577,8 @@ export function approvalPage(
         console.error('[matrix] Device denial failed', err instanceof Error ? err.message : String(err));
         if (!deviceDenied) setStatus('Could not deny this sign-in. Refresh and try again.');
       } finally {
-        denyInFlight = false;
-        if (denyButton && !deviceDenied) denyButton.disabled = false;
+        deviceAction = null;
+        if (!deviceDenied) updateActionButtons();
       }
     }
 
