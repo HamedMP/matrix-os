@@ -5,18 +5,32 @@ export interface OfficeFeatureGate {
 
 export const OFFICE_FLAG = "studio_v2_office";
 
+const KILL_SWITCH_VALUES: readonly string[] = ["0", "off", "false"];
+
 /**
- * Reads `studio_v2_office` through the composer's `public-api.featureGate`
- * port when it is provided (PostHog and the platform snapshot included), and
- * through the {@link officeHomeEnabled} stub only when it is not. Read on every
- * request, so a port provided after this module started is still used. A gate
- * that throws counts as off.
+ * The host kill switch (spec 2788 §5 Flags): `MATRIX_OFFICE_HOME` set to `0`,
+ * `off` or `false` (any case, surrounding spaces ignored) turns the office home
+ * off on this host, whatever any flag source says.
+ */
+export function officeHomeKilled(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+  const value = env.MATRIX_OFFICE_HOME?.trim().toLowerCase();
+  return value !== undefined && KILL_SWITCH_VALUES.includes(value);
+}
+
+/**
+ * The host kill switch ({@link officeHomeKilled}) is checked first, before any
+ * flag source. Then `studio_v2_office` is read through the composer's
+ * `public-api.featureGate` port when it is provided (PostHog and the platform
+ * snapshot included), and through the {@link officeHomeEnabled} stub only when
+ * it is not. Read on every request, so a port provided after this module
+ * started is still used. A gate that throws counts as off.
  */
 export function createOfficeGate(
   port: () => OfficeFeatureGate | null,
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): () => Promise<boolean> {
   return async () => {
+    if (officeHomeKilled(env)) return false;
     const gate = port();
     if (!gate) return officeHomeEnabled(env);
     try {
@@ -35,7 +49,7 @@ export function createOfficeGate(
  * `createFeatureGate({ env }).isEnabled("studio_v2_office")`, spec 2773 F1).
  * Until it lands on main this follows the same contract minus the platform
  * snapshot, so the swap is mechanical:
- * - the host kill switch `MATRIX_OFFICE_HOME=off` turns the flag off, whatever else says;
+ * - the host kill switch (`MATRIX_OFFICE_HOME=0`, `off` or `false`) turns the flag off, whatever else says;
  * - `MATRIX_FLAGS` is a comma list of flag names, `all` turns every flag on, `-name` forces one off;
  * - a flag is on only when its parent chain is on (`studio_v2` → `studio_v2_office`);
  * - anything else is off. Routes answer 503 `unavailable` when off, never 404.
@@ -58,7 +72,7 @@ function parseMatrixFlags(value: string | undefined): Map<string, boolean> {
 }
 
 export function officeHomeEnabled(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
-  if (env.MATRIX_OFFICE_HOME?.trim().toLowerCase() === "off") return false;
+  if (officeHomeKilled(env)) return false;
   const flags = parseMatrixFlags(env.MATRIX_FLAGS);
   return CHAIN.every((flag) => flags.get(flag) === true);
 }

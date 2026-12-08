@@ -1,11 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono, type Context } from "hono";
-import { Kysely } from "kysely";
+import { Kysely, sql } from "kysely";
 import {
-  OFFICE_HOME_BASE_PATH, OFFICE_HOME_BRIDGE_PATH, OfficeHomeListResponseSchema, OFFICE_HOME_ERROR_MESSAGES,
+  OFFICE_HOME_BASE_PATH, OFFICE_HOME_BRIDGE_PATH, OFFICE_HOME_MAX_PINNED, OfficeHomeListResponseSchema, OFFICE_HOME_ERROR_MESSAGES,
 } from "../../../../packages/contracts/src/office-home";
 import { createTestPGlite } from "../../../helpers/pglite-test-helper.js";
 import { bootstrapOfficeHomeDatabase, type OfficeHomeDatabase } from "../../../../packages/gateway/src/office/home/database.js";
@@ -68,10 +68,43 @@ describe("/api/office/home", () => {
     expect(listed.items[0]?.state).toBe("missing");
   });
 
+  // Fault: a home that cannot be reached answers 200 with every card missing, and 404 to a touch.
+  it("answers 503 unavailable, not missing files, when the home cannot be reached", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect((await post(`${OFFICE_HOME_BASE_PATH}/touch`, { app: "docs", path: "docs/plan.docx", edited: false })).status).toBe(200);
+    await rm(home, { recursive: true, force: true });
+    const listed = await post(`${OFFICE_HOME_BASE_PATH}/list`, { app: "docs", view: "recent" });
+    expect(listed.status).toBe(503);
+    expect(await listed.json()).toEqual({ error: { code: "unavailable", message: OFFICE_HOME_ERROR_MESSAGES.unavailable } });
+    expect((await post(`${OFFICE_HOME_BASE_PATH}/touch`, { app: "docs", path: "docs/plan.docx", edited: false })).status).toBe(503);
+    expect((await bridge({ app: "docs", input: { kind: "home.touch", path: "docs/plan.docx", intent: "save" } })).status).toBe(503);
+    warn.mockRestore();
+  });
+
   // Fault: touch accepts a path outside the home or a file that does not exist.
   it("refuses touch on a missing or escaping path", async () => {
     expect((await post(`${OFFICE_HOME_BASE_PATH}/touch`, { app: "docs", path: "docs/nope.docx", edited: false })).status).toBe(404);
     expect((await post(`${OFFICE_HOME_BASE_PATH}/touch`, { app: "docs", path: "../x.docx", edited: false })).status).toBe(400);
+  });
+
+  // Fault: a route drops the touch intent, so a save or an anchor update is stored as an open (reorders Recent, credits nobody, adds a row).
+  it("passes the touch intent through the REST and bridge routes", async () => {
+    type Item = { path: string; lastOpenedAt: string; lastEditedBy: unknown };
+    const anchor = { kind: "paragraph", index: 2, label: "Intro, paragraph 2" };
+    await writeFile(join(home, "docs", "other.docx"), "x");
+    await writeFile(join(home, "docs", "third.docx"), "x");
+    const { item: opened } = await (await post(`${OFFICE_HOME_BASE_PATH}/touch`, { app: "docs", path: "docs/plan.docx", edited: false })).json() as { item: Item };
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await post(`${OFFICE_HOME_BASE_PATH}/touch`, { app: "docs", path: "docs/other.docx", edited: false });
+    const saved = await bridge({ app: "docs", input: { kind: "home.touch", path: "docs/plan.docx", intent: "save" } });
+    expect(saved.status).toBe(200);
+    expect(((await saved.json()) as { item: Item }).item).toMatchObject({ lastOpenedAt: opened.lastOpenedAt, lastEditedBy: { kind: "owner", label: "You" } });
+    const left = await post(`${OFFICE_HOME_BASE_PATH}/touch`, { app: "docs", path: "docs/plan.docx", intent: "anchor", anchor });
+    expect(((await left.json()) as { item: Item & { anchor: unknown } }).item).toMatchObject({ anchor, lastOpenedAt: opened.lastOpenedAt });
+    expect((await post(`${OFFICE_HOME_BASE_PATH}/touch`, { app: "docs", path: "docs/third.docx", intent: "anchor", anchor })).status).toBe(404);
+    expect((await bridge({ app: "docs", input: { kind: "home.touch", path: "docs/plan.docx", intent: "anchor" } })).status).toBe(400);
+    const listed = OfficeHomeListResponseSchema.parse(await (await post(`${OFFICE_HOME_BASE_PATH}/list`, { app: "docs", view: "recent" })).json());
+    expect(listed.items.map((i) => i.path)).toEqual(["docs/other.docx", "docs/plan.docx"]);
   });
 
   // Fault: a member or peer reads the owner's rows.
@@ -117,6 +150,20 @@ describe("/api/office/home", () => {
   // Fault: Shared/Org/Trash claim an empty success before their sources exist.
   it("answers unavailable for views whose source does not exist yet", async () => {
     expect((await post(`${OFFICE_HOME_BASE_PATH}/list`, { app: "docs", view: "shared" })).status).toBe(503);
+  });
+
+  // Fault: a pin past the pin cap is reported as "changed elsewhere" (409) or as a server fault, so the home offers a retry that can never work.
+  it("maps a pin past the pin cap to 422 limit with a generic body", async () => {
+    const repository = new OfficeHomeRepository(db);
+    const entries = Array.from({ length: OFFICE_HOME_MAX_PINNED + 1 }, (_, i) => ({ path: `docs/pin-${i}.docx`, openedAt: new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString() }));
+    for (let i = 0; i < entries.length; i += 100) await repository.import(OWNER, "docs", entries.slice(i, i + 100));
+    await sql`UPDATE office_home_items SET pinned_at = last_opened_at WHERE path <> 'docs/pin-0.docx'`.execute(db);
+    const row = await db.selectFrom("office_home_items").select(["id", "revision"]).where("path", "=", "docs/pin-0.docx").executeTakeFirstOrThrow();
+    const refused = await post(`${OFFICE_HOME_BASE_PATH}/pin`, { app: "docs", id: row.id, pinned: true, baseRevision: Number(row.revision) });
+    expect(refused.status).toBe(422);
+    expect(await refused.json()).toEqual({ error: { code: "limit", message: OFFICE_HOME_ERROR_MESSAGES.limit } });
+    const viaBridge = await bridge({ app: "docs", input: { kind: "home.pin", id: row.id, pinned: true, baseRevision: Number(row.revision) } });
+    expect(viaBridge.status).toBe(422);
   });
 
   // Fault: a stale pin is accepted over the REST route.
@@ -194,5 +241,8 @@ describe("officeHomeEnabled (swarm-stub of WS-2 featureGate)", () => {
     expect(officeHomeEnabled({ MATRIX_FLAGS: "all" })).toBe(true);
     expect(officeHomeEnabled({ MATRIX_FLAGS: "all,-studio_v2_office" })).toBe(false);
     expect(officeHomeEnabled({ MATRIX_FLAGS: "all", MATRIX_OFFICE_HOME: "off" })).toBe(false);
+    expect(officeHomeEnabled({ MATRIX_FLAGS: "all", MATRIX_OFFICE_HOME: "0" })).toBe(false);
+    expect(officeHomeEnabled({ MATRIX_FLAGS: "all", MATRIX_OFFICE_HOME: " False " })).toBe(false);
+    expect(officeHomeEnabled({ MATRIX_FLAGS: "all", MATRIX_OFFICE_HOME: "1" })).toBe(true);
   });
 });

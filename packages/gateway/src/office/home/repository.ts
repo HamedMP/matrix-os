@@ -1,16 +1,26 @@
 /**
  * The only writer of `office_home_items` (spec 2788 §4 Linearizability).
- * `pin` and `remove` are single revision-checked UPDATEs; `touch` and
- * `import` are idempotent upserts. Eviction runs in the same transaction as
- * the write that grew the table. No network or filesystem call happens inside
- * a transaction here.
+ * `pin`, `remove` and `restore` check the revision in their UPDATE; `touch`
+ * and `import` are idempotent upserts. No network or filesystem call happens
+ * inside a transaction here.
+ *
+ * Capacity, per (owner, app):
+ * - at most `OFFICE_HOME_MAX_ROWS` live rows. Every write that can add a live
+ *   row (an open or save of a new or removed file, an import, a restore) holds
+ *   the owner/app advisory lock and makes room in its own transaction by
+ *   deleting the oldest unpinned live rows, never the row it wrote;
+ * - at most `OFFICE_HOME_MAX_PINNED` pinned rows. Pinned rows are never
+ *   evicted, so a pin past the cap is refused (`limit`) under the same lock.
+ *   That leaves rows to evict, so opening a file never fails for room;
+ * - removed rows are outside both the count and the eviction while they wait
+ *   for their Undo, and are deleted once past their retention.
  */
 import { randomUUID } from "node:crypto";
 import { posix } from "node:path";
 import { sql, type Selectable } from "kysely";
 import {
-  OFFICE_HOME_MAX_ROWS,
-  type OfficeActor, type OfficeAnchor, type OfficeApp, type OfficeHomeItem, type OfficeSource,
+  OFFICE_HOME_MAX_PINNED, OFFICE_HOME_MAX_ROWS,
+  type OfficeActor, type OfficeAnchor, type OfficeApp, type OfficeHomeItem, type OfficeHomeTouchIntent, type OfficeSource,
 } from "@matrix-os/contracts/office-home";
 import type { OfficeHomeDatabase, OfficeHomeDb, OfficeHomeTrx } from "./database.js";
 import { OfficeHomeError } from "./errors.js";
@@ -63,11 +73,16 @@ export interface OfficeHomeTouch {
   path: string;
   source: OfficeSource;
   anchor?: OfficeAnchor | undefined;
-  /** Set when the open changed the file; `by` names who. */
-  edited: boolean;
+  /** What the touch records; `open` when omitted. See `OfficeHomeTouchIntentSchema`. */
+  intent?: OfficeHomeTouchIntent | undefined;
+  /** With `open`: the open also changed the file. A `save` always records an edit. */
+  edited?: boolean | undefined;
+  /** Who edited, for a `save` or an edited `open`; the owner when omitted. */
   by?: OfficeActor | undefined;
   at?: Date;
 }
+
+const OWNER_ACTOR: OfficeActor = { kind: "owner", label: "You" };
 
 export interface OfficeHomePage { records: OfficeHomeRecord[]; last: OfficeHomeKeyset | null; hasMore: boolean }
 
@@ -104,15 +119,20 @@ export class OfficeHomeRepository {
   }
 
   /**
-   * Upserts the row for (owner, app, path), bumps its revision and clears a
-   * removal, so reopening a removed file brings it back. In the same
-   * transaction, rows beyond {@link OFFICE_HOME_MAX_ROWS} are evicted: removed
-   * rows first, then the oldest unpinned ones. The touched row is never evicted.
+   * Records an open or a save of (owner, app, path); an `anchor` touch goes to
+   * {@link moveAnchor}. Upserts the row, bumps its revision and clears a
+   * removal, so reopening (or saving) a removed file brings it back. Only an
+   * `open` moves the row in Recent: a `save` keeps `last_opened_at` and records
+   * the edit and who made it. In the same transaction, rows beyond
+   * {@link OFFICE_HOME_MAX_ROWS} are evicted, oldest unpinned first. The
+   * touched row is never evicted.
    */
   async touch(input: OfficeHomeTouch): Promise<OfficeHomeRecord> {
     const at = input.at ?? this.clock();
+    const intent = input.intent ?? "open";
+    if (intent === "anchor") return this.moveAnchor(input, at);
     const name = posix.basename(input.path).slice(0, 255);
-    const by = input.edited ? (input.by ?? { kind: "owner", label: "You" }) : null;
+    const by = intent === "save" || input.edited === true ? (input.by ?? OWNER_ACTOR) : null;
     return this.db.transaction().execute(async (trx) => {
       await lockOwnerApp(trx, input.ownerId, input.app);
       const row = await trx.insertInto("office_home_items").values({
@@ -124,7 +144,7 @@ export class OfficeHomeRepository {
         created_at: at, updated_at: at,
       }).onConflict((oc) => oc.columns(["owner_id", "app", "path"]).doUpdateSet((eb) => ({
         name, source: input.source, source_label: OFFICE_SOURCE_LABELS[input.source],
-        last_opened_at: at,
+        last_opened_at: intent === "open" ? at : eb.ref("office_home_items.last_opened_at"),
         last_edited_at: by ? at : eb.ref("office_home_items.last_edited_at"),
         last_edited_by_kind: by ? by.kind : eb.ref("office_home_items.last_edited_by_kind"),
         last_edited_by_label: by ? by.label : eb.ref("office_home_items.last_edited_by_label"),
@@ -135,25 +155,59 @@ export class OfficeHomeRepository {
         revision: sql`office_home_items.revision + 1`,
         updated_at: at,
       }))).returningAll().executeTakeFirstOrThrow();
-      await evict(trx, input.ownerId, input.app, row.id);
-      // Removed rows outlive their undo window by a margin, then go.
-      await trx.deleteFrom("office_home_items")
-        .where("owner_id", "=", input.ownerId).where("app", "=", input.app)
-        .where("removed_at", "<", new Date(at.getTime() - OFFICE_HOME_REMOVED_TTL_MS)).execute();
+      await makeRoom(trx, input.ownerId, input.app, row.id);
+      await purgeRemoved(trx, input.ownerId, input.app, at);
       return toRecord(row);
     });
   }
 
-  /** Pins or unpins one live row, only at `baseRevision`. */
+  /**
+   * Records where the owner left a file: one UPDATE of the anchor of a live
+   * row. Nothing is reordered, created or brought back from a removal, so an
+   * anchor that lands after another file's open cannot move Recent. A file
+   * with no live row is `not_found`.
+   */
+  private async moveAnchor(input: OfficeHomeTouch, at: Date): Promise<OfficeHomeRecord> {
+    if (!input.anchor) throw new OfficeHomeError("invalid_request");
+    const row = await this.db.updateTable("office_home_items")
+      .set({ anchor: JSON.stringify(input.anchor), revision: sql`revision + 1`, updated_at: at })
+      .where("owner_id", "=", input.ownerId).where("app", "=", input.app).where("path", "=", input.path)
+      .where("removed_at", "is", null)
+      .returningAll().executeTakeFirst();
+    if (!row) throw new OfficeHomeError("not_found");
+    return toRecord(row);
+  }
+
+  /**
+   * Pins or unpins one live row, only at `baseRevision` (checked in the
+   * UPDATE). A pin holds the owner/app lock and is refused with `limit` when
+   * it would leave more than {@link OFFICE_HOME_MAX_PINNED} pinned rows.
+   * Removed rows that keep their pin for an Undo count too, so the Undo never
+   * brings back one pin too many; removals past their retention are deleted
+   * first, so they hold a pin no longer than that. A missing or stale row
+   * keeps its own answer (`not_found`, `conflict`) at the cap.
+   */
   async pin(ownerId: string, app: OfficeApp, id: string, pinned: boolean, baseRevision: number): Promise<OfficeHomeRecord> {
     const at = this.clock();
-    const row = await this.db.updateTable("office_home_items")
-      .set({ pinned_at: pinned ? at : null, revision: sql`revision + 1`, updated_at: at })
-      .where("owner_id", "=", ownerId).where("app", "=", app).where("id", "=", id)
-      .where("revision", "=", baseRevision).where("removed_at", "is", null)
-      .returningAll().executeTakeFirst();
-    if (row) return toRecord(row);
-    throw new OfficeHomeError(await this.missOrConflict(ownerId, app, id));
+    return this.db.transaction().execute(async (trx) => {
+      if (pinned) {
+        await lockOwnerApp(trx, ownerId, app);
+        await purgeRemoved(trx, ownerId, app, at);
+      }
+      const row = await trx.updateTable("office_home_items")
+        .set({ pinned_at: pinned ? at : null, revision: sql`revision + 1`, updated_at: at })
+        .where("owner_id", "=", ownerId).where("app", "=", app).where("id", "=", id)
+        .where("revision", "=", baseRevision).where("removed_at", "is", null)
+        .returningAll().executeTakeFirst();
+      if (!row) throw new OfficeHomeError(await missOrConflict(trx, ownerId, app, id));
+      if (pinned) {
+        const pins = await trx.selectFrom("office_home_items").select(sql<string>`count(*)`.as("n"))
+          .where("owner_id", "=", ownerId).where("app", "=", app).where("pinned_at", "is not", null).executeTakeFirst();
+        // Throwing rolls the pin back.
+        if (Number(pins?.n ?? 0) > OFFICE_HOME_MAX_PINNED) throw new OfficeHomeError("limit");
+      }
+      return toRecord(row);
+    });
   }
 
   /** Removes one live row from Recent, only at `baseRevision`. A repeated remove never refreshes the tombstone. */
@@ -165,24 +219,34 @@ export class OfficeHomeRepository {
       .where("revision", "=", baseRevision).where("removed_at", "is", null)
       .returning("revision").executeTakeFirst();
     if (row) return Number(row.revision);
-    throw new OfficeHomeError(await this.missOrConflict(ownerId, app, id));
+    throw new OfficeHomeError(await missOrConflict(this.db, ownerId, app, id));
   }
 
   /**
-   * Undoes a remove (the 5 s undo of spec 2788 §4), only at `baseRevision`:
-   * the row comes back with its pin and its place in Recent (same opened time).
+   * Undoes a remove (the 5 s undo of spec 2788 §4), only at `baseRevision`
+   * (checked in the UPDATE): the row comes back with its pin and its place in
+   * Recent (same opened time). It adds a live row, so it holds the owner/app
+   * lock and makes room like every other growth path: if other files took the
+   * list to the cap meanwhile, the oldest unpinned row goes, never the
+   * restored one.
    */
   async restore(ownerId: string, app: OfficeApp, id: string, baseRevision: number): Promise<OfficeHomeRecord> {
     const at = this.clock();
-    const row = await this.db.updateTable("office_home_items")
-      .set({ removed_at: null, revision: sql`revision + 1`, updated_at: at })
-      .where("owner_id", "=", ownerId).where("app", "=", app).where("id", "=", id)
-      .where("revision", "=", baseRevision).where("removed_at", "is not", null)
-      .returningAll().executeTakeFirst();
-    if (row) return toRecord(row);
-    const current = await this.db.selectFrom("office_home_items").select(["removed_at"])
-      .where("owner_id", "=", ownerId).where("app", "=", app).where("id", "=", id).executeTakeFirst();
-    throw new OfficeHomeError(!current ? "not_found" : "conflict");
+    return this.db.transaction().execute(async (trx) => {
+      await lockOwnerApp(trx, ownerId, app);
+      const row = await trx.updateTable("office_home_items")
+        .set({ removed_at: null, revision: sql`revision + 1`, updated_at: at })
+        .where("owner_id", "=", ownerId).where("app", "=", app).where("id", "=", id)
+        .where("revision", "=", baseRevision).where("removed_at", "is not", null)
+        .returningAll().executeTakeFirst();
+      if (!row) {
+        const current = await trx.selectFrom("office_home_items").select(["removed_at"])
+          .where("owner_id", "=", ownerId).where("app", "=", app).where("id", "=", id).executeTakeFirst();
+        throw new OfficeHomeError(!current ? "not_found" : "conflict");
+      }
+      await makeRoom(trx, ownerId, app, row.id);
+      return toRecord(row);
+    });
   }
 
   /**
@@ -209,41 +273,63 @@ export class OfficeHomeRepository {
       const inserted = await trx.insertInto("office_home_items").values(values)
         .onConflict((oc) => oc.columns(["owner_id", "app", "path"]).doNothing())
         .returning("id").execute();
-      await evict(trx, ownerId, app, null);
+      await makeRoom(trx, ownerId, app, null);
       return inserted.length;
     });
   }
+}
 
-  private async missOrConflict(ownerId: string, app: OfficeApp, id: string): Promise<"not_found" | "conflict"> {
-    const current = await this.db.selectFrom("office_home_items").select(["removed_at"])
-      .where("owner_id", "=", ownerId).where("app", "=", app).where("id", "=", id).executeTakeFirst();
-    return !current || current.removed_at !== null ? "not_found" : "conflict";
-  }
+/** Why a revision-checked UPDATE of a live row matched nothing. Reads on the caller's connection. */
+async function missOrConflict(db: OfficeHomeDb, ownerId: string, app: OfficeApp, id: string): Promise<"not_found" | "conflict"> {
+  const current = await db.selectFrom("office_home_items").select(["removed_at"])
+    .where("owner_id", "=", ownerId).where("app", "=", app).where("id", "=", id).executeTakeFirst();
+  return !current || current.removed_at !== null ? "not_found" : "conflict";
 }
 
 /**
- * Serializes the writes that can grow one owner's app list (touch, import), so
- * two concurrent inserts near the cap cannot both see room and leave it over.
- * Held until the transaction ends; taken before any row is written.
+ * Serializes the writes that can grow one owner's app list (an open or save,
+ * an import, a restore) and the pins, so two of them near a cap cannot both
+ * see room and leave it over. Held until the transaction ends; taken before
+ * any row is written.
  */
 async function lockOwnerApp(trx: OfficeHomeTrx, ownerId: string, app: OfficeApp): Promise<void> {
   await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`matrix-office-home:${ownerId}:${app}`}, 0))`.execute(trx);
 }
 
+/** Deletes removed rows past their retention: they outlive the Undo window by a margin, then go. */
+async function purgeRemoved(trx: OfficeHomeTrx, ownerId: string, app: OfficeApp, at: Date): Promise<void> {
+  await trx.deleteFrom("office_home_items")
+    .where("owner_id", "=", ownerId).where("app", "=", app)
+    .where("removed_at", "<", new Date(at.getTime() - OFFICE_HOME_REMOVED_TTL_MS)).execute();
+}
+
 /**
- * Keeps at most {@link OFFICE_HOME_MAX_ROWS} live rows per (owner, app) by
- * deleting the oldest unpinned live rows. Removed rows are not counted and
- * never evicted here: they stay for their Undo window and are cleaned by the
- * 30 s tombstone rule in `touch`. The touched row is never evicted.
+ * The capacity rule of every growth path (open, save, import, restore), run
+ * under the owner/app lock in the transaction that added the rows: at most
+ * {@link OFFICE_HOME_MAX_ROWS} live rows per (owner, app). The oldest unpinned
+ * live rows beyond the cap are deleted; `keepId` (the row just written) is
+ * never one of them. Removed rows are not counted and never evicted here: they
+ * stay for their Undo and go by the retention rule ({@link purgeRemoved}).
+ *
+ * Pinned rows are never evicted. The pin cap ({@link OFFICE_HOME_MAX_PINNED})
+ * keeps enough rows evictable, so this always finds room; if it cannot (rows
+ * pinned by another writer of the table), the write is refused with `limit`
+ * and rolled back instead of growing the list.
  */
-async function evict(trx: OfficeHomeTrx, ownerId: string, app: OfficeApp, keepId: string | null): Promise<void> {
+async function makeRoom(trx: OfficeHomeTrx, ownerId: string, app: OfficeApp, keepId: string | null): Promise<void> {
   const keep = keepId ?? "00000000-0000-0000-0000-000000000000";
-  await sql`
-    DELETE FROM office_home_items WHERE id IN (
-      SELECT id FROM office_home_items
-      WHERE owner_id = ${ownerId} AND app = ${app} AND pinned_at IS NULL AND removed_at IS NULL AND id <> ${keep}::uuid
-      ORDER BY last_opened_at ASC, id ASC
-      LIMIT GREATEST(0, (SELECT count(*) FROM office_home_items WHERE owner_id = ${ownerId} AND app = ${app} AND removed_at IS NULL) - ${OFFICE_HOME_MAX_ROWS})
+  const result = await sql<{ live: string | number }>`
+    WITH live AS (
+      SELECT count(*) AS n FROM office_home_items WHERE owner_id = ${ownerId} AND app = ${app} AND removed_at IS NULL
+    ), evicted AS (
+      DELETE FROM office_home_items WHERE id IN (
+        SELECT id FROM office_home_items
+        WHERE owner_id = ${ownerId} AND app = ${app} AND pinned_at IS NULL AND removed_at IS NULL AND id <> ${keep}::uuid
+        ORDER BY last_opened_at ASC, id ASC
+        LIMIT GREATEST(0, (SELECT n FROM live) - ${OFFICE_HOME_MAX_ROWS})
+      ) RETURNING id
     )
+    SELECT (SELECT n FROM live) - (SELECT count(*) FROM evicted) AS live
   `.execute(trx);
+  if (Number(result.rows[0]?.live ?? 0) > OFFICE_HOME_MAX_ROWS) throw new OfficeHomeError("limit");
 }
