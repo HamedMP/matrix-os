@@ -55,6 +55,8 @@ export const PLATFORM_FEATURE_FLAGS = {
   messagingWhatsappRabbit: 'messaging-whatsapp-rabbit',
   messagingTelegramRabbit: 'messaging-telegram-rabbit',
   messagingSlackRoutes: 'messaging-slack-routes',
+  /** Studio v2 lifecycle (spec 2792, ENG-771): offers, device Deny and details, billing details. */
+  studioV2Lifecycle: 'studio-v2-lifecycle',
 } as const;
 
 export type PlatformFeatureFlag = (typeof PLATFORM_FEATURE_FLAGS)[keyof typeof PLATFORM_FEATURE_FLAGS];

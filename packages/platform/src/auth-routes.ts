@@ -31,7 +31,7 @@ import {
 import type { ClerkAuth } from './clerk-auth.js';
 import { approvalPage, approvalSuccessPage } from './device-approval-page.js';
 import { deviceCodeRequestContext, registerDeviceDenyRoute } from './lifecycle/device-deny-route.js';
-import { featureGateOpen } from './lifecycle/feature-gate.js';
+import { lifecycleSwitchOpen } from './lifecycle/feature-gate.js';
 import { isOwnedHeartbeatFresh } from './owned-machines/repository.js';
 import { registerSupportIdentityRoute } from './support-identity-routes.js';
 
@@ -43,6 +43,8 @@ const RATE_LIMIT_MAX_KEYS = 10_000;
 
 export interface AuthRoutesConfig {
   db: PlatformDB;
+  /** Server PostHog flags (Studio v2 lifecycle switch, spec 2792). */
+  flags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
   clerkAuth?: ClerkAuth;
   pilotCohortPolicy?: PilotCohortPolicy;
   jwtSecret: string;
@@ -315,7 +317,7 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
       }
 
       try {
-        const issued = await flow.createDeviceCode(deviceCodeRequestContext(body, clientIp(c), process.env));
+        const issued = await flow.createDeviceCode(await deviceCodeRequestContext(body, clientIp(c), { env: process.env, flags: config.flags }));
         const nativeRedirectUri = normalizeNativeRedirectUri(body.redirectUri);
         const verificationUrl = new URL(issued.verificationUri);
         if (nativeRedirectUri && isTrustedNativeDesktopClient(body.clientId)) {
@@ -428,7 +430,7 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
     applyNoFrameHeaders(c, scriptNonce, { allowClerkCaptcha: true });
     // Studio v2 (spec 2792 LC-2): show what is asking, and offer Deny.
     let details = null;
-    if (featureGateOpen(process.env)) {
+    if (await lifecycleSwitchOpen({ env: process.env, flags: config.flags })) {
       try {
         details = await flow.getApprovalDetails(userCodeRaw);
       } catch (err: unknown) {
@@ -543,7 +545,7 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
     },
   );
 
-  registerDeviceDenyRoute(app, { flow, clerkAuth: config.clerkAuth, env: process.env, readCsrfCookie, csrfMatches: csrfCookieMatchesForm, allowIp: (c) => rateLimit.check(clientIp(c)) });
+  registerDeviceDenyRoute(app, { flow, clerkAuth: config.clerkAuth, env: process.env, flags: config.flags, readCsrfCookie, csrfMatches: csrfCookieMatchesForm, allowIp: (c) => rateLimit.check(clientIp(c)) });
   registerSupportIdentityRoute(app, config);
 
   // GET /api/me -- authed via sync JWT. Returns handle + gatewayUrl.

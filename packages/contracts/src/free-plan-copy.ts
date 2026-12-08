@@ -27,6 +27,9 @@ export const FREE_PLAN_COPY = {
   settingUpLabel: "Setting up…",
   /** The setup button after a refused start, such as a full free plan. */
   retryLabel: "Try again",
+  /** Where the exact idle threshold is not known on screen (spec 2792 LC-4: it is deployment config). */
+  sleepWhenIdle:
+    "Your free computer sleeps when it has been idle for a while and wakes in a few seconds when you open it. Scheduled jobs wake it on time.",
   /** Sign-up page lead when the Free plan is open. */
   signUpLead: "Start on the Free plan. No card needed.",
 } as const;

@@ -11,7 +11,6 @@ import {
   type MatrixHostedBillingRegionSlug,
   type SubstrateKind,
 } from '@matrix-os/contracts';
-import { lifecycleFlagEnabled } from '@matrix-os/contracts/lifecycle';
 
 export const BILLING_GRACE_PERIOD_MS = 3 * 24 * 60 * 60 * 1000;
 
@@ -234,12 +233,16 @@ function runtimeCatalogFrom(machineProfiles: readonly (typeof MATRIX_HOSTED_MACH
 }
 
 const DEFAULT_RUNTIME_CATALOG: RuntimeCatalog = runtimeCatalogFrom(MATRIX_HOSTED_MACHINE_PROFILES);
-/** Builder 32 GB and Max 64 GB, sold only while `studio_v2_lifecycle` is on (spec 2792 LC-3). */
+/**
+ * Builder 32 GB and Max 64 GB (spec 2792 LC-3). Which Hetzner shapes a
+ * deployment sells is infrastructure config, not a rollout flag:
+ * `MATRIX_RUNTIME_CATALOG=studio-v2` selects it; unset keeps today's shapes.
+ */
 const STUDIO_V2_RUNTIME_CATALOG: RuntimeCatalog = runtimeCatalogFrom(MATRIX_STUDIO_V2_MACHINE_PROFILES);
 
 export function loadRuntimeCatalog(env: NodeJS.ProcessEnv): RuntimeCatalog {
   const raw = env.MATRIX_RUNTIME_CATALOG_JSON;
-  if (!raw) return lifecycleFlagEnabled('studio_v2_lifecycle', env.MATRIX_FLAGS) ? STUDIO_V2_RUNTIME_CATALOG : DEFAULT_RUNTIME_CATALOG;
+  if (!raw) return env.MATRIX_RUNTIME_CATALOG?.trim() === 'studio-v2' ? STUDIO_V2_RUNTIME_CATALOG : DEFAULT_RUNTIME_CATALOG;
   try {
     const parsed = JSON.parse(raw) as Partial<RuntimeCatalog>;
     if (!Array.isArray(parsed.profiles)) return DEFAULT_RUNTIME_CATALOG;

@@ -61,7 +61,7 @@ import { useStudioFlag } from "@/lib/matrix-client";
 import { SettingsFrame as StudioSettingsFrame } from "@matrix-os/ui/settings";
 import { ensureShellSettingsPages, HOSTED_ONLY_FLAG } from "./settings/studio-settings-pages";
 import { ensureShellUsageSegment } from "./settings/studio-status-usage";
-import { studioLifecycleEnabled } from "@/lib/billing";
+import { useStudioLifecycleEnabled } from "@/lib/billing";
 
 // Studio v2 (spec 2792 LC-11): pages for the shared frame; listed only when the flags are on.
 ensureShellSettingsPages();
@@ -237,6 +237,7 @@ function SettingsFrame({
   billingActive,
   showBillingSection,
 }: SettingsFrameProps) {
+  const studioLifecycle = useStudioLifecycleEnabled();
   const onboardingMode = onboardingDefaultInstalls !== undefined;
   const mobile=useMobileViewport();
   const canonicalDefaultSection = normalizeSettingsSectionId(defaultSection);
@@ -286,7 +287,7 @@ function SettingsFrame({
     : standardFrameSections;
   const [activeSection, setActiveSection] = useState<SectionId>(openingSection);
   // Studio v2 frame: registered pages only. Onboarding and locked billing keep today's frame.
-  const studioFrame = studioLifecycleEnabled() && !onboardingMode && !resolvedLockedSection;
+  const studioFrame = studioLifecycle && !onboardingMode && !resolvedLockedSection;
   const [studioSection, setStudioSection] = useState<string>(openingSection);
   // Tracks prior open/link state so section adjustment below can detect an
   // explicit navigation request. Uses the React-documented "store previous
