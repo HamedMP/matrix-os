@@ -121,4 +121,34 @@ describe.skipIf(skip)("herdr facts", () => {
     const listed = await core.hcJson(["ls"]) as { terminals: unknown[] };
     expect(listed.terminals).toHaveLength(3);
   }, 30_000);
+
+  // Detects: a launch path that calls createTab directly (agent runs, canvas, project
+  // tasks) starting herdr processes without any bound once the route returns 429.
+  it("herdr tab creation over the runtime-wide rate limit is refused until the window passes (E4)", async () => {
+    const core: ScratchCore = await createScratchCore(hc!);
+    cleanups.push(() => core.dispose());
+    await core.start();
+    const homePath = join(core.root, "home-matrix");
+    await mkdir(join(homePath, "system"), { recursive: true });
+    const herdr = new HerdrCoreRuntimeAdapter({
+      socketPath: core.socketPath, homePath,
+      mode: { managed: true, expectedVersion: PINNED_HC_VERSION, startUnit: async () => undefined },
+    });
+    cleanups.push(async () => herdr.close());
+    let clock = Date.parse("2026-12-08T01:00:00.000Z");
+    const store = new TerminalWorkspaceStore({ homePath, newWorkspaceEngine: "herdr", now: () => new Date(clock) });
+    const runtime = new TerminalRuntime({
+      store, zellij: createEngineRoutingAdapter({ herdr }),
+      herdrTabCreateRate: { maxAttempts: 2, windowMs: 60_000 },
+    });
+    cleanups.push(() => runtime.shutdown());
+    const workspace = await runtime.ensureWorkspace({});
+    await runtime.createTab(workspace.id, { name: "a", cwd: "" });
+    await runtime.createTab(workspace.id, { name: "b", cwd: "", command: ["sh", "-c", "exec sh"] });
+    await expect(runtime.createTab(workspace.id, { name: "c", cwd: "" })).rejects.toMatchObject({ code: "capacity" });
+    expect(((await core.hcJson(["ls"])) as { terminals: unknown[] }).terminals).toHaveLength(2);
+    clock += 60_001;
+    await runtime.createTab(workspace.id, { name: "d", cwd: "" });
+    expect(((await core.hcJson(["ls"])) as { terminals: unknown[] }).terminals).toHaveLength(3);
+  }, 30_000);
 });
