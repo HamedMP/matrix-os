@@ -2,7 +2,11 @@ import { Text, View } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 
 import { Button, PressableScale } from "@/components/ui";
+import { AnalyticsMask } from "@/lib/analytics";
 import { mTokens } from "@/lib/m-tokens";
+
+// The mask is a View that also hides its contents from session replay; typed as one so it takes a style.
+const MaskedView = AnalyticsMask as unknown as typeof View;
 
 export interface MInboxRowProps {
   title: string;
@@ -30,11 +34,12 @@ export function MInboxRow({ title, detail, age, state, actionLabel, outcome, act
         <Text style={styles.initial}>{detail.slice(0, 1).toUpperCase()}</Text>
         <View style={[styles.dot, { backgroundColor: dot }]} />
       </View>
-      <View style={styles.text}>
+      {/* Item titles can hold commands, paths and URLs: never in session replay. */}
+      <MaskedView style={styles.text} testID={testID ? `${testID}-private` : undefined}>
         <Text numberOfLines={2} style={styles.title}>{title}</Text>
         <Text numberOfLines={2} style={styles.detail}>{detail}</Text>
         <Text style={styles.age}>{age}</Text>
-      </View>
+      </MaskedView>
       {outcome ? (
         <Text testID={testID ? `${testID}-outcome` : undefined} style={styles.outcome} numberOfLines={2}>{outcome}</Text>
       ) : state === "done" ? null : (
