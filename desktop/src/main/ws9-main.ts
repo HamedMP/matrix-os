@@ -1,4 +1,26 @@
-import { app, session, type Session } from "electron";
+import { app, session, type Session, type WebContents } from "electron";
+import type { NetworkLogEntry } from "./browser-router/network-log";
+
+export interface RoutedBrowserTools {
+  networkLog(slot: string): NetworkLogEntry[];
+  openDevTools(slot: string, url: string): boolean;
+}
+
+const ws9Tools = new WeakMap<BrowserRouter, RoutedBrowserTools>();
+
+/** For the IPC handlers: the routed browser's network log and DevTools (null before the router exists). */
+export function routedBrowserTools(router: BrowserRouter | undefined): RoutedBrowserTools | null {
+  return router ? ws9Tools.get(router) ?? null : null;
+}
+
+function sameOrigin(left: string, right: string): boolean {
+  try {
+    return new URL(left).origin === new URL(right).origin;
+  } catch (error: unknown) {
+    if (error instanceof TypeError) return false;
+    throw error;
+  }
+}
 import { createBrowserRouter, type BrowserRouter } from "./browser-router/router";
 
 /**
@@ -28,10 +50,27 @@ export function registerWs9Main(deps: { getGatewayOrigin: () => string; getToken
     callback(credential.username, credential.password);
   });
 
+  // Routed pages, for "Open DevTools" (bounded by the embed manager's own view cap).
+  const routedContents = new Set<WebContents>();
   app.on("web-contents-created", (_event, contents) => {
     if (!routedSessions.has(contents.session)) return;
     contents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
+    routedContents.add(contents);
+    contents.once("destroyed", () => routedContents.delete(contents));
   });
+
+  /** C3: a detached Chromium DevTools window for the routed page showing `url` on that computer. */
+  const openDevTools = (slot: string, url: string): boolean => {
+    const partition = router.routedPartition(slot);
+    if (!partition) return false;
+    const routedSession = session.fromPartition(partition);
+    const pages = [...routedContents].filter((contents) => !contents.isDestroyed() && contents.session === routedSession);
+    const page = pages.find((contents) => contents.getURL() === url) ?? pages.find((contents) => sameOrigin(contents.getURL(), url));
+    if (!page) return false;
+    page.openDevTools({ mode: "detach" });
+    return true;
+  };
+  ws9Tools.set(router, { networkLog: (slot) => router.networkLog(slot), openDevTools });
 
   app.on("before-quit", () => {
     void router.close().catch((error: unknown) => {

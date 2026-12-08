@@ -41,7 +41,7 @@ import {
   createNativeAppGatewayRequester,
 } from "./embeds/native-app-bridge";
 import { createNativeAppOwnerRequesters } from "./embeds/native-app-owner-requesters";
-import { registerWs9Main, resetRoutedBrowser } from "./ws9-main";
+import { registerWs9Main, resetRoutedBrowser, routedBrowserTools } from "./ws9-main";
 import {
   abortCodingAgentThread,
   createCodingAgentSourcePullRequest,
@@ -861,7 +861,7 @@ if (!gotLock) {
         take: notificationLinks.take,
       });
       registerIpcHandlers(ipcMain, {
-        authorizeSender,
+        authorizeSender, routedBrowserTools: () => routedBrowserTools(ws9Router),
         // Windows is out of scope for the Terminal window (spec 651).
         openTerminalWindow: () => process.platform === "win32"
           ? Promise.reject(new Error("invalid request"))

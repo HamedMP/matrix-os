@@ -3,9 +3,15 @@ import { BrowserApp, newBrowserTabId, type BrowserAppPersistence, type BrowserCo
 import { useWs9Flags } from "@matrix-os/ui/desktop";
 import { normalizeBrowserUrl, type BrowserTabsState } from "@matrix-os/contracts";
 import EmbedHost from "../embeds/EmbedHost";
+import { invoke } from "../../lib/operator";
+import { releaseParkedEmbed } from "../embeds/embed-parking";
+import { tabEmbedPersistence } from "../embeds/tab-embed-persistence";
+import { nativeFilesProvider } from "../files/Ws9NativeFiles";
+import type { FilesProvider } from "@matrix-os/ui/files-explorer";
 import BrowserTab from "./BrowserTab";
 import { useConnection } from "../../stores/connection";
 import { useRuntimeComputers } from "../../stores/runtime-computers";
+import { useBrowserNavigation } from "../../stores/browser-navigation";
 
 const TABS_KEY = "matrix.ws9.browser.tabs.v1:native";
 const LEGACY_SESSION_KEY = "matrix.desktop.browser.session.v1";
@@ -55,9 +61,12 @@ const persistence: BrowserAppPersistence = {
   },
 };
 
-function Ws9NativeBrowser({ active, layoutRevision, visualScale }: { active: boolean; layoutRevision?: string; visualScale?: number }) {
+function Ws9NativeBrowser({ active, layoutRevision, visualScale, tabId }: { active: boolean; layoutRevision?: string; visualScale?: number; tabId?: string }) {
   const activeSlot = useConnection((state) => state.runtimeSlot);
   const runtimeComputers = useRuntimeComputers((state) => state.computers);
+  // Chat and help links ask for a page through the shared navigation store, as with today's Browser.
+  const navigationRequest = useBrowserNavigation((state) => state.pending);
+  const consumeNavigation = useBrowserNavigation((state) => state.consume);
   const refresh = useRuntimeComputers((state) => state.refresh);
   useEffect(() => { void refresh(); }, [refresh]);
   const computers = useMemo<BrowserComputer[]>(() => {
@@ -75,22 +84,48 @@ function Ws9NativeBrowser({ active, layoutRevision, visualScale }: { active: boo
     return [...matrix, { id: THIS_MAC, name: "This Mac", kind: "this_mac", status: "online", streamed: false }];
   }, [activeSlot, runtimeComputers]);
 
+  // C3 file:// on a Matrix computer reads its Files API; one provider per computer, stable across renders.
+  const api = useConnection((state) => state.api);
+  const fileProviders = useMemo(() => {
+    const providers = new Map<string, FilesProvider>();
+    if (!api) return providers;
+    for (const entry of computers) {
+      if (entry.kind === "cloud") providers.set(entry.id, nativeFilesProvider(api.forRuntime(entry.id.slice("computer:".length))));
+    }
+    return providers;
+  }, [api, computers]);
+  const filesFor = useCallback((entry: BrowserComputer) => fileProviders.get(entry.id) ?? null, [fileProviders]);
+  const routedTools = useMemo(() => ({
+    networkLog: async (entry: BrowserComputer) => (await invoke("browser:network-log", { slot: entry.id.slice("computer:".length) })).entries,
+    openDevTools: (entry: BrowserComputer, url: string) => {
+      void invoke("browser:open-devtools", { slot: entry.id.slice("computer:".length), url }).catch((error: unknown) => {
+        console.warn("[browser] DevTools didn't open:", error instanceof Error ? error.name : "UnknownError");
+      });
+    },
+  }), []);
+
   return (
     <BrowserApp
       platform="electron"
+      filesFor={filesFor}
+      routedTools={routedTools}
       computers={computers}
       persistence={persistence}
+      navigationRequest={navigationRequest}
+      onNavigationHandled={consumeNavigation}
+      onTabClosed={(pageTabId) => { if (tabId) releaseParkedEmbed(tabEmbedPersistence(tabId, pageTabId).persistKey); }}
       active={active}
       renderStreamed={() => null}
       renderPage={(tab, computer, pageActive) => computer?.kind === "this_mac"
-        ? <EmbedHost kind="browser" url={tab.url} active={pageActive} layoutRevision={layoutRevision} visualScale={visualScale} />
-        : <EmbedHost kind="browser" url={tab.url} route={tab.computerId.slice("computer:".length)} active={pageActive} layoutRevision={layoutRevision} visualScale={visualScale} />}
+        ? <EmbedHost kind="browser" url={tab.url} active={pageActive} layoutRevision={layoutRevision} visualScale={visualScale} {...(tabId ? tabEmbedPersistence(tabId, tab.tabId) : {})} />
+        : <EmbedHost kind="browser" url={tab.url} route={tab.computerId.slice("computer:".length)} active={pageActive} layoutRevision={layoutRevision} visualScale={visualScale} {...(tabId ? tabEmbedPersistence(tabId, tab.tabId) : {})} />}
     />
   );
 }
 
 /** WS-9 C1/C2: the routed Browser app while `studio_v2_ws9` is on (and routing is not killed); otherwise today's Browser. */
-export default function NativeBrowserGate(props: { active: boolean; layoutRevision?: string; visualScale?: number }) {
+/** `tabId` is the Desktop/Studio tab hosting the Browser; its pages survive a presentation switch (#4137). */
+export default function NativeBrowserGate({ tabId, ...props }: { active: boolean; layoutRevision?: string; visualScale?: number; tabId?: string }) {
   const api = useConnection((state) => state.api);
   const runtimeSlot = useConnection((state) => state.runtimeSlot);
   const loadFlags = useCallback(async () => {
@@ -98,6 +133,6 @@ export default function NativeBrowserGate(props: { active: boolean; layoutRevisi
     return api.get<unknown>("/api/ws9/flags");
   }, [api]);
   const flags = useWs9Flags(api ? `native:${runtimeSlot}` : null, api ? loadFlags : null);
-  if (flags?.studio_v2_ws9 && !flags.ws9_routed_browser_kill) return <Ws9NativeBrowser {...props} />;
+  if (flags?.studio_v2_ws9 && !flags.ws9_routed_browser_kill) return <Ws9NativeBrowser {...props} tabId={tabId} />;
   return <BrowserTab {...props} />;
 }

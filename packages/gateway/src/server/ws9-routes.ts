@@ -4,12 +4,19 @@ import { listApps } from "../apps.js";
 import { createAppsCreatedWatcher } from "../apps-created/watcher.js";
 import { createNewAppPlacer, type NewAppPlacementRepository } from "../apps-created/placement.js";
 import { FEATURE_GATE_PORT, setWs9FeatureGateSource, ws9FlagOn } from "../os-view-state/ws9-feature-gate.js";
-import { registerFileVersionRoutes } from "../files/versions-routes.js";
+import { registerFileJobRoutes } from "../file-jobs/routes.js";
+import { recoverBatchRenames } from "../file-jobs/batch-rename.js";
+import { projectWriteAdmission, registerFileVersionRoutes, type ProjectWriteAdmit } from "../files/versions-routes.js";
 import { registerBrowserRouteRoutes } from "../browser-route/routes.js";
 import { createFileTagsRecentsRepository } from "../files/tags-recents-repository.js";
 import { registerFileTagsRecentsRoutes } from "../files/tags-recents-routes.js";
 import type { FileChangeEvent } from "../watcher.js";
-import { defineStudioV2Port, type StudioV2ModuleContext, type StudioV2ModuleHandle } from "./studio-v2-startup.js";
+// Type-only: importing the composer's values would pull the whole gateway graph into
+// modules (and jsdom tests) that only need WS-9's routes.
+import type { StudioV2ModuleContext, StudioV2ModuleHandle, StudioV2Port } from "./studio-v2-startup.js";
+
+/** Same id and shape as the composer's built-in `gateway.productAnalytics` port. */
+const PRODUCT_ANALYTICS_PORT: StudioV2Port<{ capture(event: string, properties: Record<string, string | number | boolean>): void }> = { id: "gateway.productAnalytics" };
 import type { NewAppPlacementResult } from "../apps-created/placement.js";
 
 /**
@@ -20,7 +27,7 @@ import type { NewAppPlacementResult } from "../apps-created/placement.js";
 export interface DesktopIconsPlaceNewPort {
   placeNew(slug: string): Promise<NewAppPlacementResult>;
 }
-export const DESKTOP_ICONS_PLACE_NEW_PORT = defineStudioV2Port<DesktopIconsPlaceNewPort>("desktop.icons.placeNew");
+export const DESKTOP_ICONS_PLACE_NEW_PORT: StudioV2Port<DesktopIconsPlaceNewPort> = { id: "desktop.icons.placeNew" };
 
 /**
  * WS-9 (spec 2787) gateway wiring, mounted with one line in `server.ts`.
@@ -37,6 +44,8 @@ export interface Ws9RouteDeps {
   watcher?: { on(listener: (event: FileChangeEvent) => void): void };
   osViewState?: NewAppPlacementRepository | null;
   onOsViewChanged?: (ownerId: string, state: OsViewStateResponse) => void;
+  /** The project write fence for version restores (shared/recovering projects refuse as the write route does). */
+  admitWrite?: ProjectWriteAdmit;
 }
 
 export interface Ws9Routes {
@@ -66,7 +75,7 @@ export function registerWs9Routes(app: Hono, deps: Ws9RouteDeps = {}): Ws9Routes
   });
 
   const { homePath, ownerId, watcher, osViewState } = deps;
-  if (homePath) registerFileVersionRoutes(app, { homePath, enabled: workstreamOn });
+  if (homePath) registerFileVersionRoutes(app, { homePath, enabled: workstreamOn, ...(deps.admitWrite ? { admitWrite: deps.admitWrite } : {}) });
   if (!homePath || !ownerId || !watcher || !osViewState) {
     return { close() {}, placer: null };
   }
@@ -106,6 +115,20 @@ export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promi
       console.error("[ws9] File tags and recents unavailable:", error instanceof Error ? error.message : String(error));
     }
   }
+  // A batch rename a crash interrupted is rolled back before anything can touch those files.
+  try {
+    if (await recoverBatchRenames(ctx.homePath)) console.warn("[ws9] Rolled back an interrupted batch rename");
+  } catch (error: unknown) {
+    console.error("[ws9] Batch rename recovery failed:", error instanceof Error ? error.name : "UnknownError");
+  }
+  // Product events through the composer's analytics port (read lazily; enums and counts only).
+  const track = (event: string, properties: Record<string, string | number | boolean>) => {
+    try {
+      ctx.ports.get(PRODUCT_ANALYTICS_PORT)?.capture(event, properties);
+    } catch (error: unknown) {
+      console.warn("[ws9] Product event dropped:", error instanceof Error ? error.name : "UnknownError");
+    }
+  };
   // D25: flags come from WS-2's gate through the composer port, read lazily on each check.
   const releaseGate = setWs9FeatureGateSource(() => ctx.ports.get(FEATURE_GATE_PORT));
   const browserRoute = registerBrowserRouteRoutes({
@@ -113,6 +136,7 @@ export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promi
     upgradeWebSocket: ctx.upgradeWebSocket,
     requirePrincipal: ctx.requirePrincipal,
     enabled: () => routedBrowserEnabled(ctx.env),
+    onRouteState: (state) => track("ws9_route_state", { state }),
     selfPorts: [Number(ctx.env.PORT ?? 4000), Number(ctx.env.MATRIX_SHELL_PORT ?? 3000)].filter((port) => Number.isInteger(port) && port > 0),
   });
   const routes = registerWs9Routes(ctx.app, {
@@ -121,9 +145,16 @@ export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promi
     ownerId: ctx.ownerId,
     watcher: ctx.watcher,
     osViewState: ctx.osViewState,
+    admitWrite: projectWriteAdmission(ctx.officeDocuments?.projectPathAdmission, (c) => ctx.requirePrincipal(c).userId),
     onOsViewChanged: (ownerId, state) => ctx.broadcastToOwner(ownerId, { type: "os-view:changed", revision: state.revision, updatedAt: state.updatedAt }),
   });
   if (routes.placer) ctx.ports.provide(DESKTOP_ICONS_PLACE_NEW_PORT, routes.placer);
+  registerFileJobRoutes(ctx.app, {
+    homePath: ctx.homePath,
+    enabled: async () => (await ws9FlagOn(WS9_FLAGS.umbrella, ctx.env)) && ws9FlagOn(WS9_FLAGS.workstream, ctx.env),
+    ownerOf: (c) => ctx.requirePrincipal(c).userId,
+    onJob: (kind, outcome) => track("ws9_file_job", { kind, outcome }),
+  });
   if (tagsRecents) {
     registerFileTagsRecentsRoutes(ctx.app, {
       homePath: ctx.homePath,
