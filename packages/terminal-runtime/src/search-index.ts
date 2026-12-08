@@ -36,6 +36,7 @@ interface IndexedTerminal {
   lines: string[];
   bytes: number;
   at: number;
+  outputObservedAt: number;
 }
 
 /** One read of a terminal's text, from its start until the engine answers. */
@@ -127,10 +128,17 @@ export class TerminalSearchIndex {
   /** Stores a terminal's text, trimmed to the caps, and evicts past the byte and terminal caps. */
   put(terminalKey: string, text: readonly string[]): void {
     if (this.closed) return;
+    const previous = this.terminals.get(terminalKey);
     this.forget(terminalKey);
     const lines = text.slice(-SEARCH_LINES_PER_TERMINAL).map((line) => line.slice(0, SEARCH_LINE_CHARS));
     const bytes = lines.reduce((sum, line) => sum + SEARCH_ROW_OVERHEAD_BYTES + line.length * 2, SEARCH_TERMINAL_OVERHEAD_BYTES);
-    this.terminals.set(terminalKey, { lines, bytes, at: this.now() });
+    const at = this.now();
+    const unchanged = previous && previous.lines.length === lines.length && lines.every((line, i) => line === previous.lines[i]);
+    // The core supplies text without timestamps. The first nonempty screen is
+    // newly observed. Later reads advance activity only when that screen changes.
+    let outputObservedAt = previous?.outputObservedAt ?? 0;
+    if (!unchanged && (previous || lines.some(Boolean))) outputObservedAt = at;
+    this.terminals.set(terminalKey, { lines, bytes, at, outputObservedAt });
     this.bytes += bytes;
     while ((this.bytes > this.maxBytes || this.terminals.size > this.maxTerminals) && this.terminals.size > 1) {
       const oldest = this.terminals.keys().next().value;
@@ -147,6 +155,10 @@ export class TerminalSearchIndex {
   /** Whether the terminal's text is in the index (read and not evicted). */
   holds(entry: TerminalDirectoryEntry): boolean {
     return this.terminals.has(this.keyOf(entry));
+  }
+
+  outputObservedAt(entry: TerminalDirectoryEntry): number {
+    return this.terminals.get(this.keyOf(entry))?.outputObservedAt ?? 0;
   }
 
   /** Forgets a terminal's text and cancels a capture of it still running. */

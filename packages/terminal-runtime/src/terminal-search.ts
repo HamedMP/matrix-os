@@ -163,12 +163,14 @@ export function createTerminalSearch(options: {
       // Also purges a replaced tab's text: its key carries the old incarnation.
       index.retain(new Set(live.map((entry) => index.keyOf(entry))));
       const since = request.since ? Date.parse(request.since) : undefined;
-      const listedScope = live.filter((entry) => (since === undefined || Date.parse(entry.updatedAt) >= since)
-        && (!request.agentsOnly || entry.agent !== undefined || AGENT_STATUSES.has(entry.status)));
-      const { failedKeys } = await index.refresh(listedScope, began);
-      const scope = listedScope.filter(current);
-      // Not searched: not read in time, or read and then evicted past the byte cap.
-      const unsearched = scope.filter((entry) => failedKeys.has(index.keyOf(entry)) || !index.holds(entry)).length;
+      const candidates = live.filter((entry) => !request.agentsOnly || entry.agent !== undefined || AGENT_STATUSES.has(entry.status));
+      const { failedKeys } = await index.refresh(candidates, began);
+      const refreshed = candidates.filter(current);
+      const scope = refreshed.filter((entry) => since === undefined
+        || Math.max(Date.parse(entry.updatedAt), Date.parse(entry.statusAt), index.outputObservedAt(entry)) >= since);
+      // An unread terminal might have printed recently even if its metadata is old.
+      const unread = (entry: TerminalDirectoryEntry) => failedKeys.has(index.keyOf(entry)) || !index.holds(entry);
+      const unsearched = scope.filter(unread).length;
       const keys = new Map(scope.map((entry) => [searchIndexKey(entry), index.keyOf(entry)]));
       const rows = index.search(request.q, scope, request.computer)
         .map((hit) => ({ hit, terminalKey: keys.get(searchIndexKey(hit.entry))! }));
@@ -177,7 +179,7 @@ export function createTerminalSearch(options: {
         rows,
         searchedTerminals: scope.length - unsearched,
         // More ends than the index remembers happened meanwhile: terminals were left out unread.
-        partial: unsearched > 0 || !index.knowsEndsSince(began),
+        partial: refreshed.some(unread) || !index.knowsEndsSince(began),
         bytes: rows.reduce((sum, row) => sum + hitBytes(row.hit), 0),
         expiresAt: now() + SEARCH_SNAPSHOT_TTL_MS,
       };

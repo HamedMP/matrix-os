@@ -151,6 +151,26 @@ const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))); });
 
 describe("terminal search service", () => {
+  it("finds fresh output from an old terminal without treating repeated captures as new output", async () => {
+    const day = 86_400_000;
+    let now = Date.parse("2026-12-10T12:00:00Z");
+    let lines = ["prior output"];
+    const search = createTerminalSearch({
+      directory: listing(() => [entry(1)]), capture: async () => lines, now: () => now,
+    });
+    try {
+      await search.search({ q: "prior", limit: 10 });
+      now += 2 * day;
+      const recent = (q: string) => search.search({ q, limit: 10, since: new Date(now - day).toISOString() });
+      expect((await recent("prior")).hits).toHaveLength(0);
+      lines = ["prior output", "deploy finished"];
+      now += 6_000;
+      expect((await recent("deploy")).hits).toMatchObject([{ line: "deploy finished" }]);
+      now += 2 * day;
+      expect((await recent("deploy")).hits).toHaveLength(0);
+    } finally { search.close(); }
+  });
+
   it("the index holds nothing on disk, and filters agents only and since", async () => {
     const homePath = await mkdtemp(join(tmpdir(), "msrch-"));
     roots.push(homePath);
