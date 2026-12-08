@@ -173,6 +173,7 @@ import { enableOwnerSharedAi } from "./startup/collaboration.js";
 import type { ScopeRuntimeHost } from "./scope-runtime-host/index.js";
 import { startScopeRuntimeHost } from "./startup/scope-runtime-host.js";
 import { startBots, type BotServices } from "./startup/bots.js";
+import { startRabbits } from "./startup/rabbits.js";
 import { createCompanyBotSetup } from "./startup/slack-company.js";
 import { startOwnerSlack } from "./startup/slack-owner.js";
 import { startChatUsageAnalytics } from "./startup/chat-usage.js";
@@ -1559,6 +1560,7 @@ export async function createGateway(config: GatewayConfig) {
       await chatUsageRuntime.classifier.close();
       chatUsageRuntime = undefined;
     }
+    app.route("/", (await startRabbits({ ownerDb: chatRepository.kysely, agents: chatAgents, getPrincipal: (c) => requireRequestPrincipal(c) })).routes);
     canonicalChatProviderCatalog = composePhaseCatalog(baseCanonicalChatProviderCatalog, canonicalPhaseDiscovery.canonical, base => {
       const sourceCatalog = matrixAnthropicRuntime?.service
         ? withMatrixAnthropicProviderInstances(base, aiProviderService,
