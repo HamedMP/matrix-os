@@ -34,6 +34,8 @@ class WhatsAppCheckpointOutcomeUnknown extends Error {
 
 export function createWhatsAppService(deps: {
   config: WhatsAppConfig; repository: Repository; agent: WhatsAppAgentClient;
+  /** R-U1 "Ask before acting on messages": true only when the owner turned asking off. */
+  allowFullAccess?: (owner: string) => Promise<boolean>;
   now?: () => number; send?: (sender: string, text: string) => Promise<string>;
   react?: (sender: string, messageId: string, emoji: WhatsAppProcessingReaction) => Promise<void>;
   logError?: (error: unknown) => void;
@@ -199,9 +201,10 @@ export function createWhatsAppService(deps: {
     if (job.expiresAt <= now() || !await associationValid(job.sender, payload.owner, payload.connectionId)) { await repo.finish(job.id, job.fence, 'failed'); return; }
     const connection = await repo.getConnection(payload.owner);
     if (!await saveCheckpoint(job, job.payload)) return;
+    const fullAccess = deps.allowFullAccess ? await deps.allowFullAccess(payload.owner) : true;
     const checkpoint = await agent.start({ owner: payload.owner, sender: job.sender, messageId: job.id, text: payload.text ?? '',
       ...(payload.preparedAdmission ? { preparedAdmission: payload.preparedAdmission } : {}),
-      ...(connection?.chatId ? { chatId: connection.chatId } : {}), ...(connection?.machineId ? { machineId: connection.machineId } : {}), allowFullAccess: true },
+      ...(connection?.chatId ? { chatId: connection.chatId } : {}), ...(connection?.machineId ? { machineId: connection.machineId } : {}), allowFullAccess: fullAccess },
       // Switching WhatsApp off stops a turn that is still being prepared.
       async () => await enabled() && await associationValid(job.sender, payload.owner!, payload.connectionId!)
         && await saveCheckpoint(job, job.payload),
