@@ -1,8 +1,11 @@
 /**
- * WS-7's Studio registrations for Web Desktop / Web Canvas, imported once by
- * components/studio/studio-registrations.ts. The rail item and commands are flag-gated by the Studio host.
+ * WS-7's Studio registrations for Web Desktop / Web Canvas (program D12/D13), called once from
+ * components/studio/studio-registrations.ts with the shared Studio host. The `__brain__` window
+ * itself mounts through WS-9's registerBuiltinSurface (register-brain-surface.tsx).
  */
-import { registerBrainStudio } from "@matrix-os/ui/brain-studio";
-import { useWindowManager } from "@/hooks/useWindowManager";
+import type { StudioHost } from "@matrix-os/ui/studio";
+import { registerBrainStudio as registerBrainEntries } from "@matrix-os/ui/brain-studio";
 
-registerBrainStudio({ openBrain: () => useWindowManager.getState().openWindow("Brain", "__brain__", 0) });
+export function registerBrainStudio(host: StudioHost): () => void {
+  return registerBrainEntries(host);
+}

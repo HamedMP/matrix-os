@@ -1,33 +1,38 @@
 import { Brain, NotebookPen } from "lucide-react";
+import { STUDIO_LOCAL_COMPUTER_ID } from "@matrix-os/contracts/studio";
 import { registerRailItem, registerStudioCommand } from "../studio/registry/registries.js";
-
-export interface BrainStudioActions {
-  /** Opens the Brain surface (Web: the `__brain__` window; Electron: the Brain tab). */
-  openBrain(): void;
-  /** Opens quick capture; omitted until the host has a capture overlay. */
-  openCapture?(): void;
-}
+import type { StudioHost } from "../studio/registry/studio-host.js";
 
 /** Brain's own flag; the Studio host hides every entry whose flag resolves off (R7). */
 export const BRAIN_STUDIO_FLAG = "studio_v2_brain";
+export const BRAIN_BUILTIN_PATH = "__brain__";
+
+export interface BrainStudioOptions {
+  /** The computer whose `~/brain` opens; the local computer until the host passes the active one. */
+  computerId?: () => string;
+}
 
 /**
- * Mounts Brain into Studio from WS-7's own files: the "brain" rail slot and its ⌘K commands.
- * Returns one function that removes everything it registered. Idempotent per call site.
+ * Mounts Brain into Studio from WS-7's own files (program D12/D13): the "brain" rail slot and its
+ * ⌘K commands, opening the `__brain__` built-in tab through the shared Studio host. Hosts register
+ * the tab surface component themselves. Returns one function that removes everything registered here.
  */
-export function registerBrainStudio(actions: BrainStudioActions): () => void {
+export function registerBrainStudio(host: StudioHost, options: BrainStudioOptions = {}): () => void {
+  const computerId = options.computerId ?? (() => STUDIO_LOCAL_COMPUTER_ID);
+  const open = (view?: "capture") => host.openTab(
+    { kind: "builtin", computerId: computerId(), path: BRAIN_BUILTIN_PATH, ...(view ? { params: { view } } : {}) },
+    { title: "Brain", focus: true },
+  );
   const undo = [
-    registerRailItem({ id: "brain", label: "Brain", icon: Brain, flag: BRAIN_STUDIO_FLAG, onSelect: actions.openBrain }),
+    registerRailItem({ id: "brain", label: "Brain", icon: Brain, flag: BRAIN_STUDIO_FLAG, onSelect: () => open() }),
     registerStudioCommand({
       id: "brain.open", title: "Open Brain", group: "Brain", icon: Brain, flag: BRAIN_STUDIO_FLAG,
-      keywords: ["notes", "vault", "second brain", "search"], run: actions.openBrain,
+      keywords: ["notes", "vault", "second brain", "search"], run: () => open(),
+    }),
+    registerStudioCommand({
+      id: "brain.capture", title: "Capture to Brain", group: "Brain", icon: NotebookPen, flag: BRAIN_STUDIO_FLAG,
+      shortcut: "⌘⇧C", keywords: ["capture", "quick note", "remember"], run: () => open("capture"),
     }),
   ];
-  if (actions.openCapture) {
-    undo.push(registerStudioCommand({
-      id: "brain.capture", title: "Capture to Brain", group: "Brain", icon: NotebookPen, flag: BRAIN_STUDIO_FLAG,
-      shortcut: "⌘⇧C", keywords: ["capture", "quick note", "remember"], run: actions.openCapture,
-    }));
-  }
   return () => { for (const remove of undo.reverse()) remove(); };
 }

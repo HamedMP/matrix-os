@@ -5,24 +5,27 @@ import { registerBrainStudio } from "../../../packages/ui/src/brain/studio-regis
 describe("Brain Studio registration", () => {
   afterEach(() => { railItems.clear(); studioCommands.clear(); });
 
-  it("takes the brain rail slot after rabbits and adds flagged commands, and removes them all", () => {
-    const openBrain = vi.fn();
-    const openCapture = vi.fn();
-    const remove = registerBrainStudio({ openBrain, openCapture });
+  it("takes the brain rail slot after rabbits, opens the __brain__ tab through the host, and removes everything", () => {
+    const host = { openTab: vi.fn(), openSettings: vi.fn() };
+    const remove = registerBrainStudio(host, { computerId: () => "computer:abc" });
     railItems.register({ id: "rabbits", label: "Rabbits", icon: (() => null) as never });
     railItems.register({ id: "apps", label: "Apps", icon: (() => null) as never });
     expect(railItems.list().map((item) => item.id)).toEqual(["rabbits", "brain", "apps"]);
     expect(railItems.get("brain")?.flag).toBe("studio_v2_brain");
     railItems.get("brain")?.onSelect?.();
-    expect(openBrain).toHaveBeenCalledOnce();
+    expect(host.openTab).toHaveBeenLastCalledWith({ kind: "builtin", computerId: "computer:abc", path: "__brain__" }, { title: "Brain", focus: true });
+    studioCommands.get("brain.capture")?.run();
+    expect(host.openTab).toHaveBeenLastCalledWith({ kind: "builtin", computerId: "computer:abc", path: "__brain__", params: { view: "capture" } }, { title: "Brain", focus: true });
     expect(studioCommands.get("brain.capture")).toMatchObject({ shortcut: "⌘⇧C", flag: "studio_v2_brain" });
     remove();
     expect(railItems.get("brain")).toBeUndefined();
     expect(studioCommands.list()).toEqual([]);
   });
 
-  it("omits the capture command when the host has no overlay", () => {
-    registerBrainStudio({ openBrain: vi.fn() });
-    expect(studioCommands.list().map((command) => command.id)).toEqual(["brain.open"]);
+  it("defaults to the local computer", () => {
+    const host = { openTab: vi.fn(), openSettings: vi.fn() };
+    registerBrainStudio(host);
+    studioCommands.get("brain.open")?.run();
+    expect(host.openTab.mock.calls[0]![0]).toMatchObject({ computerId: "local" });
   });
 });
