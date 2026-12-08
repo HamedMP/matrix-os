@@ -1,6 +1,6 @@
 import type { z } from "zod/v4";
 import {
-  RabbitConnectionStatusSchema, RabbitLinkStartSchema, SlackChannelPageSchema, type RabbitChannel, SlackRouteSettingsSchema, SlackWorkspaceListSchema,
+  RabbitConnectionStatusSchema, RabbitLinkStartSchema, SlackChannelPageSchema, SlackSpendPageSchema, type RabbitChannel, type SlackSpendPage, SlackRouteSettingsSchema, SlackWorkspaceListSchema,
   type RabbitConnectionStatus, type RabbitLinkStart, type SlackRouteSettings, type SlackRouteSettingsUpdate, type SlackWorkspaceSummary,
 } from "@matrix-os/contracts";
 
@@ -41,6 +41,12 @@ export interface MessagingClient {
     grants: {
       set(teamId: string, channelId: string, grantId: string, access: "read" | "write"): Promise<void>;
       remove(teamId: string, channelId: string, grantId: string): Promise<void>;
+    };
+    spend: {
+      list(teamId: string, month?: string): Promise<SlackSpendPage>;
+      /** `null` returns the person to the org default. */
+      setCap(teamId: string, actorId: string, capMicrousd: number | null, baseRevision: number): Promise<"ok" | "conflict">;
+      setDefaultCap(teamId: string, defaultCapMicrousd: number, baseRevision: number): Promise<"ok" | "conflict">;
     };
   };
   rabbit: {
@@ -98,6 +104,19 @@ export function createMessagingClient(transport: MessagingTransport): MessagingC
           }
         },
       },
+      spend: {
+        async list(teamId, month) {
+          if (month !== undefined && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new MessagingRequestError(422);
+          return SlackSpendPageSchema.parse(await transport.get(teamPath(teamId, `/spend${month ? `?month=${month}` : ""}`)));
+        },
+        async setCap(teamId, actorId, capMicrousd, baseRevision) {
+          if (!/^user_[A-Za-z0-9_-]{1,120}$/.test(actorId)) throw new MessagingRequestError(422);
+          return conflictAware(() => transport.put(teamPath(teamId, `/spend/caps/${actorId}`), { capMicrousd, baseRevision }));
+        },
+        async setDefaultCap(teamId, defaultCapMicrousd, baseRevision) {
+          return conflictAware(() => transport.put(teamPath(teamId, "/spend/policy"), { defaultCapMicrousd, baseRevision }));
+        },
+      },
       grants: {
         async set(teamId, channelId, grantId, access) { await transport.put(teamPath(teamId, `/channels/${channelPath(channelId)}/grants/${grantPath(grantId)}`), { access }); },
         async remove(teamId, channelId, grantId) { await transport.delete(teamPath(teamId, `/channels/${channelPath(channelId)}/grants/${grantPath(grantId)}`)); },
@@ -129,4 +148,12 @@ export function createFetchMessagingTransport(getToken: () => Promise<string | n
   }
   return { get: (path) => send("GET", path), put: (path, body) => send("PUT", path, body), post: (path, body) => send("POST", path, body),
     delete: async (path) => { await send("DELETE", path); } };
+}
+
+async function conflictAware(run: () => Promise<unknown>): Promise<"ok" | "conflict"> {
+  try { await run(); return "ok"; }
+  catch (error: unknown) {
+    if (error instanceof MessagingRequestError && error.status === 409) return "conflict";
+    throw error;
+  }
 }

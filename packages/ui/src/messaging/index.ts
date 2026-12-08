@@ -7,3 +7,4 @@ export { MessagingOverviewList, whatsAppRowDetail, slackRowDetail, telegramRowDe
 export { TelegramChannelPanel } from './TelegramChannelPanel.js';
 export { RabbitChannelPanel, remainingLabel } from './RabbitChannelPanel.js';
 export { SlackChannelsTable, RUNS_ON } from './slack/SlackChannelsTable.js';
+export { SlackSpendTable, usageTone } from './slack/SlackSpendTable.js';
