@@ -18,7 +18,10 @@ import { createTeamOrgGate, type TeamOrgGate } from "./feature-gate.js";
 import { TeamGroups } from "./groups.js";
 import { createTeamInviteRoutes } from "./invite-routes.js";
 import { TeamInvites, type TeamInviteUpstream } from "./invites.js";
+import { createTeamJoinRoutes } from "./join-routes.js";
+import { TeamJoin, type JoinUpstream } from "./join.js";
 import { createTeamRosterRoutes } from "./roster-routes.js";
+import { runtimeSelectionSourceKey } from "../request-admission.js";
 import type { TeamMemberProfile } from "./roster-read.js";
 
 export const INVITE_SWEEP_INTERVAL_MS = 10 * 60_000;
@@ -31,6 +34,7 @@ export interface TeamOrgComposition {
   orgOwnership: OrgOwnership | null;
   invites: TeamInvites | null;
   groups: TeamGroups | null;
+  join: TeamJoin | null;
   shutdown(): Promise<void>;
 }
 
@@ -53,6 +57,7 @@ export async function createTeamOrg(options: {
   resolveActor: ActorResolver;
   resolveMemberProfiles?(actorIds: readonly string[]): Promise<Map<string, TeamMemberProfile>>;
   inviteUpstream?: TeamInviteUpstream;
+  joinUpstream?: JoinUpstream;
   startTimers?: boolean;
   now?: () => Date;
 }): Promise<TeamOrgComposition> {
@@ -73,13 +78,31 @@ export async function createTeamOrg(options: {
 
   let groups: TeamGroups | null = null;
   let invites: TeamInvites | null = null;
+  let join: TeamJoin | null = null;
   if (options.db) {
     await bootstrapTeamOrgDatabase(options.db);
     const now = options.now ?? (() => new Date());
     groups = new TeamGroups(options.db, now);
-    const upstream = options.inviteUpstream
-      ?? (options.env.CLERK_SECRET_KEY ? new ClerkOrganizationUpstreamClient({ secretKey: options.env.CLERK_SECRET_KEY, now }) : undefined);
+    const clerk = options.env.CLERK_SECRET_KEY ? new ClerkOrganizationUpstreamClient({ secretKey: options.env.CLERK_SECRET_KEY, now }) : undefined;
+    const upstream = options.inviteUpstream ?? clerk;
+    const joinUpstream = options.joinUpstream ?? clerk;
     invites = new TeamInvites({ db: options.db, groups, appOrigin: resolveAppOrigin(options.env), now, ...(upstream ? { upstream } : {}) });
+    const resolveProfiles = options.resolveMemberProfiles;
+    join = new TeamJoin({
+      db: options.db,
+      now,
+      ...(joinUpstream ? { upstream: joinUpstream } : {}),
+      ...(resolveProfiles ? { resolveInviterName: async (actorId: string) => (await resolveProfiles([actorId])).get(actorId)?.displayName ?? null } : {}),
+      ...(organizations ? { reconcileOrganization: async (organizationId: string) => { await organizations.projection.reconcile(organizationId); } } : {}),
+    });
+    routes.route("/", createTeamJoinRoutes({
+      gate,
+      resolveActor: options.resolveActor,
+      available: Boolean(organizations),
+      join,
+      sourceKey: (c) => runtimeSelectionSourceKey(c, options.env.EDGE_ROUTER_SECRET),
+      ...access,
+    }));
     routes.route("/", createTeamInviteRoutes({
       gate,
       resolveActor: options.resolveActor,
@@ -92,11 +115,12 @@ export async function createTeamOrg(options: {
 
   let sweepTimer: ReturnType<typeof setInterval> | undefined;
   let sweeping: Promise<unknown> | undefined;
-  if (options.startTimers && invites) {
+  if (options.startTimers && invites && join) {
     const sweeper = invites;
+    const joiner = join;
     sweepTimer = setInterval(() => {
       if (sweeping) return;
-      sweeping = sweeper.expireDue()
+      sweeping = Promise.all([sweeper.expireDue(), joiner.retryAwaitingUpstream()])
         .catch((error: unknown) => console.warn("[team] invite expiry sweep failed", error instanceof Error ? error.name : "UnknownError"))
         .finally(() => { sweeping = undefined; });
     }, INVITE_SWEEP_INTERVAL_MS);
@@ -109,6 +133,7 @@ export async function createTeamOrg(options: {
     orgOwnership: organizations ? createOrgOwnership(organizations.repository) : null,
     invites,
     groups,
+    join,
     async shutdown() {
       if (sweepTimer) clearInterval(sweepTimer);
       sweepTimer = undefined;

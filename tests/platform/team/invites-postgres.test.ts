@@ -7,6 +7,7 @@ import { bootstrapTeamOrgDatabase, type TeamOrgDatabase } from "../../../package
 import { TeamGroups } from "../../../packages/platform/src/team/groups.js";
 import { TeamOrgError } from "../../../packages/platform/src/team/http.js";
 import { TeamInvites } from "../../../packages/platform/src/team/invites.js";
+import { TeamJoin } from "../../../packages/platform/src/team/join.js";
 
 const { Pool } = pg;
 const connectionString = process.env.MATRIX_TEST_POSTGRES_URL;
@@ -103,5 +104,25 @@ describe.skipIf(!connectionString)("team groups and invites on real PostgreSQL (
     expect(settled.filter((result) => result.status === "fulfilled")).toHaveLength(5);
     const pending = await db.selectFrom("organization_invites").select((eb) => eb.fn.countAll<string>().as("count")).where("state", "=", "pending").executeTakeFirstOrThrow();
     expect(Number(pending.count)).toBe(500);
+  });
+
+  it("ten people racing for a 1-use link: exactly one joins and the link is used up", async () => {
+    const { url, invite } = await invites().createLink({ organizationId: org, organizationSlug: "race", actorId: admin, role: "org:member", groupIds: [], expiresInDays: 7, maxUses: 1, requireApproval: false });
+    const code = url.split("/").pop()!;
+    const joined: string[] = [];
+    const join = new TeamJoin({
+      db,
+      upstream: {
+        createMembership: async (_org, actorId) => { joined.push(actorId); },
+        listVerifiedEmails: async () => [],
+        revokeInvitation: async () => undefined,
+      },
+    });
+    const results = await Promise.all(Array.from({ length: 10 }, (_, index) => join.accept(code, `user_racer${String(index).padStart(19, "0")}`)));
+    expect(results.filter((result) => result.status === "joined")).toHaveLength(1);
+    expect(results.filter((result) => result.status === "invalid")).toHaveLength(9);
+    expect(joined).toHaveLength(1);
+    const row = await db.selectFrom("organization_invites").select(["use_count", "state"]).where("invite_id", "=", invite.inviteId).executeTakeFirstOrThrow();
+    expect(row).toEqual({ use_count: 1, state: "exhausted" });
   });
 });
