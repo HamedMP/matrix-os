@@ -46,3 +46,12 @@ export async function requireOrgAdmin(deps: OrgAccessDeps, input: { organization
   if (access.role !== "org:admin") throw new TeamOrgError("forbidden", "Forbidden");
   return access;
 }
+
+/**
+ * Refreshes an org's roles from Clerk and fails closed (503) when the refresh is not verified, so an
+ * admin-only check never runs on a stored role that may be up to 60 s old.
+ */
+export async function reconcileOrFail(projection: Pick<OrganizationMembershipProjection, "reconcile">, organizationId: string): Promise<void> {
+  const result = await projection.reconcile(organizationId);
+  if (!result.verified) throw new TeamOrgError("unavailable", "Organizations unavailable");
+}
