@@ -13,6 +13,7 @@ import { InterviewService, type DiscoveryInboxPort, type DiscoveryMailerPort } f
 import { loadOrCreateDiscoveryHostKey, type DiscoveryHostKey } from "../discovery/host-key.js";
 import type { VoicePersonasPort } from "../discovery/routes/interviews.js";
 import { DiscoveryError } from "../discovery/errors.js";
+import { SessionService } from "../discovery/session-service.js";
 import type { RequestPrincipal } from "../request-principal.js";
 
 export const DISCOVERY_SWEEP_INTERVAL_MS = 60 * 60 * 1000;
@@ -94,6 +95,7 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
     return hostKey;
   };
   const interviews = new InterviewService({ db, hostKey: loadHostKey, inbox: options.inbox ?? null, mailer: options.mailer ?? null, now, warn });
+  const sessions = new SessionService({ db, interviews, now });
   const overview = new OverviewService(programmes, {
     interviews: (pid) => interviews.coverage(pid),
     counts: async () => ({ interviews: await interviews.countAll(await programmes.activeIds()) }),
@@ -110,6 +112,7 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
     host,
     rabbitsAvailable: Boolean(options.rabbits),
     interviews,
+    sessions,
     ...(options.personas ? { personas: options.personas } : {}),
     warn,
   });
