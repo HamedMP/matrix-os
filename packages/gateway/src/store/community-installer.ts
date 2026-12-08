@@ -7,7 +7,7 @@ import { StoreError, StoreSlugSchema, validateStoreStorage, type StoreSignedArti
 import { isReservedAppBridgeIdentity } from "@matrix-os/contracts/app-gallery-bridge-policy";
 import { withOwnerFileMutation } from "../owner-file-mutations.js";
 import { AppManifestSchema } from "../app-runtime/manifest-schema.js";
-import type { AppRegistry } from "../app-db-registry.js";
+import { hasAppCommit, type AppRegistry } from "../app-db-registry.js";
 import { createAppDb } from "../app-db.js";
 import { listApps } from "../apps.js";
 import { normalizeAppStorageSlug } from "../app-db-types.js";
@@ -80,6 +80,25 @@ export function createStoreNamespaceLookup(databaseUrl: string): StoreNamespaceL
 }
 
 /**
+ * Whether the registration that carried this commit marker for the app committed in the owner
+ * database. It rejects (`unavailable`) when the database cannot answer.
+ */
+export type StoreCommitLookup = (slug: string, token: string) => Promise<boolean>;
+
+export function createStoreCommitLookup(databaseUrl: string): StoreCommitLookup {
+  return async (slug, token) => {
+    const { db, kysely } = createAppDb(databaseUrl, { connectionTimeoutMillis: 2000 });
+    try {
+      return await kysely.transaction().execute(async transaction => {
+        await sql`SET LOCAL statement_timeout = '2s'`.execute(transaction);
+        return hasAppCommit(transaction, slug, token);
+      });
+    } catch (error) { throw new StoreError("unavailable", error); }
+    finally { await db.destroy(); }
+  };
+}
+
+/**
  * For a slug no install record or reservation of this listing holds yet. The owner database keeps
  * an app's schema, registry row and key-value data after its folder is gone (moved to Trash in
  * Files, say), so a namespace that exists there is some other app's data: `conflict`, before
@@ -125,6 +144,8 @@ export async function provisionStoreAppTables(
    * rejects after the publication succeeded, the commit failed and the caller takes it back.
    */
   publish?: () => Promise<void>,
+  /** Committed with the tables: after a stop, it tells whether this publication's transaction committed. */
+  commitToken?: string,
 ): Promise<boolean> {
   const parsed = validateStoreStorage(app.manifest.storage);
   if (!parsed.success) throw new StoreError("incompatible", parsed.error);
@@ -134,7 +155,7 @@ export async function provisionStoreAppTables(
   let ran = false;
   let publication: { error: unknown } | null = null;
   try {
-    await registry.register({ slug: normalizeAppStorageSlug(app.slug), name: app.name, version: app.version, tables }, publish && (async () => {
+    await registry.register({ slug: normalizeAppStorageSlug(app.slug), name: app.name, version: app.version, tables, ...(commitToken ? { commitToken } : {}) }, publish && (async () => {
       ran = true;
       try { await publish(); }
       catch (error) { publication = { error }; throw error; }
@@ -291,11 +312,15 @@ async function readRecordObject(homePath: string, slug: string): Promise<Record<
 export async function retireCapabilityGrant(homePath: string, slug: string, undo: { entryId: string; createdRecord: boolean }): Promise<boolean> {
   const record = await readRecordObject(homePath, slug);
   if (!record) return false;
-  const grant = await readCapabilityGrant(homePath, slug);
+  const live = await readCapabilityGrant(homePath, slug);
+  // A replay of the same uninstall (replayInterruptedUninstalls) may find the entry already out
+  // of the policy: what was kept for this Trash entry the first time is still the grant.
+  const earlier = RetiredGrantSchema.safeParse(record.retired).data;
+  const grant = live ?? (earlier?.entryId === undo.entryId ? earlier.grant : null);
   const retired = RetiredGrantSchema.parse({ entryId: undo.entryId, grant, createdRecord: undo.createdRecord });
   // The record first: a stop between the two writes leaves the entry in the policy, never lost.
   await writeAtomic(installRecordPath(homePath, slug), JSON.stringify({ ...record, retired }));
-  if (grant) await restoreCapabilityGrant(homePath, slug, null);
+  if (live) await restoreCapabilityGrant(homePath, slug, null);
   return true;
 }
 
@@ -473,8 +498,17 @@ export async function installCommunityApp(options: { homePath: string; signed: S
     signal?.throwIfAborted();
     // Set once the app is published: how to take that back if the tables then fail to commit.
     let takeBack: (() => Promise<void>) | null = null;
+    // An app with tables is published inside the transaction that creates them. Its checkpoint
+    // carries that transaction's commit marker and stays until the commit: a gateway that stops
+    // in between asks the database, at its next start, whether to keep the new app or put the
+    // old one back (reconcileInterruptedInstalls).
+    const commitToken = hasTables ? randomUUID() : null;
+    const commit = { awaited: false };
     const publish = () => withOwnerFileMutation(homePath, async () => {
       signal?.throwIfAborted();
+      // An earlier publication of this app that is still waiting for that answer is decided
+      // first, at the next start: publishing over it would overwrite what the decision needs.
+      if ((await readInstallCheckpoints(homePath)).some(saved => saved.slug === slug && saved.checkpoint?.commit)) throw new StoreError("unavailable");
       const recordPath = installRecordPath(homePath, slug);
       const previousGrant = await readCapabilityGrant(homePath, slug);
       const previousRecord = await readRecordFile(recordPath);
@@ -490,17 +524,22 @@ export async function installCommunityApp(options: { homePath: string; signed: S
       await options.checkReplacement?.();
       // From here the app, its grant and its record change. What they were is on disk first: a
       // gateway that stops before the publish puts them back at its next start.
-      const checkpoint: InstallCheckpoint = { slug, listingId: signed.listingId, startedAt: new Date().toISOString(), replacing: Boolean(replaceExisting), previousGrant, previousRecord, trash: null };
+      let checkpoint: InstallCheckpoint = {
+        slug, listingId: signed.listingId, startedAt: new Date().toISOString(), replacing: Boolean(replaceExisting), previousGrant, previousRecord, trash: null,
+        commit: commitToken ? { token: commitToken, versionId: signed.versionId } : null,
+      };
       signal?.throwIfAborted();
       await writeInstallCheckpoint(homePath, checkpoint);
       let restoreOld: (() => Promise<boolean>) | null = null;
-      // Published, or everything is back as it was: only then is the checkpoint removed.
+      // Published (and committed, when it has tables), or everything is back as it was: only then
+      // is the checkpoint removed.
       let settled = false;
       try {
         if (replaceExisting) {
           const replaced = await replaceExisting(target);
           restoreOld = replaced.restore;
-          await writeInstallCheckpoint(homePath, { ...checkpoint, trash: replaced.trash });
+          checkpoint = { ...checkpoint, trash: replaced.trash };
+          await writeInstallCheckpoint(homePath, checkpoint);
         }
         // A community app that is granted nothing takes no entry (and has no access without one).
         const written = await writeCapabilityGrants(homePath, slug, granted, [], "none");
@@ -516,7 +555,9 @@ export async function installCommunityApp(options: { homePath: string; signed: S
         signal?.throwIfAborted();
         await rename(stage, target);
         settled = true;
+        commit.awaited = commitToken !== null;
         const restorePrevious = restoreOld;
+        const published = checkpoint;
         // Runs under a later hold of the lock. What the owner changed in between is theirs: the
         // new version is moved back to private staging only while it is still the folder published
         // here, and the grant is put back only while it is still the one written here.
@@ -524,12 +565,14 @@ export async function installCommunityApp(options: { homePath: string; signed: S
           const manifestNow = await readBoundedJsonFileWithIdentity(join(target, "matrix.json"), MAX_APP_MANIFEST_BYTES);
           const versionNow = z.object({ installed_from: z.object({ store: VersionRefSchema }) }).safeParse(manifestNow?.value).data?.installed_from.store.versionId;
           if (versionNow !== signed.versionId) throw new StoreError("conflict");
-          await writeInstallCheckpoint(homePath, checkpoint);
+          // With where the previous app went: a stop in the middle of this is finished at the next start.
+          await writeInstallCheckpoint(homePath, published);
           await rename(target, stage);
           if (!await restoreCapabilityGrantIfUnchanged(homePath, slug, written, previousGrant)) console.warn("[store] grant changed during the install; the owner's grant is kept");
           await writeRecordText(homePath, slug, previousRecord);
           if (restorePrevious && !await restorePrevious()) throw new StoreError("unavailable");
           await removeInstallCheckpoint(homePath, slug);
+          commit.awaited = false;
         };
       } catch (error) {
         // Nothing was published. Put everything back: the grant entry, the previous record, and
@@ -546,7 +589,7 @@ export async function installCommunityApp(options: { homePath: string; signed: S
         settled = grantBack && appBack;
         throw error;
       } finally {
-        if (settled) await removeInstallCheckpoint(homePath, slug).catch((cleanupError: unknown) => console.warn("[store] install checkpoint not removed", cleanupError instanceof Error ? cleanupError.name : "UnknownError"));
+        if (settled && !commit.awaited) await removeInstallCheckpoint(homePath, slug).catch((cleanupError: unknown) => console.warn("[store] install checkpoint not removed", cleanupError instanceof Error ? cleanupError.name : "UnknownError"));
       }
     });
     // The tables are created or migrated, the app is published, and only then are the tables
@@ -557,7 +600,7 @@ export async function installCommunityApp(options: { homePath: string; signed: S
       const provisioned = await provisionStoreAppTables(options.tables, { slug, name: signed.name, version: signed.version, manifest }, async () => {
         await options.onProgress?.("tables");
         await publish();
-      });
+      }, commitToken ?? undefined);
       if (!provisioned) {
         if (!owned && await options.namespaceExists?.(namespace)) throw new StoreError("conflict");
         await options.onProgress?.("tables");
@@ -570,6 +613,9 @@ export async function installCommunityApp(options: { homePath: string; signed: S
       if (undo) await withOwnerFileMutation(homePath, undo).catch((undoError: unknown) => console.warn("[store] publication could not be taken back", undoError instanceof Error ? undoError.name : "UnknownError"));
       throw error;
     }
+    // The tables are committed with the app in place: the checkpoint has nothing left to decide.
+    // One that cannot be removed is cleared at the next start, which finds the commit marker.
+    if (commit.awaited) await withOwnerFileMutation(homePath, () => removeInstallCheckpoint(homePath, slug)).catch((cleanupError: unknown) => console.warn("[store] install checkpoint not removed", cleanupError instanceof Error ? cleanupError.name : "UnknownError"));
     await options.onProgress?.("published");
     return { path: `apps/${slug}`, slug };
   } catch (error) {
@@ -595,8 +641,8 @@ async function writeRecordText(homePath: string, slug: string, text: string | nu
   await writeAtomic(path, text);
 }
 
-/** The app an interrupted update moved to Trash, when the checkpoint was written before the move returned. */
-async function findTrashedApp(homePath: string, slug: string, since: string): Promise<{ trashPath: string; entryId?: string } | null> {
+/** The app an interrupted update or uninstall moved to Trash at or after `since`: the newest such entry. */
+export async function findTrashedApp(homePath: string, slug: string, since: string): Promise<{ trashPath: string; entryId?: string } | null> {
   const moved = (await trashList(homePath)).entries
     .filter(entry => entry.type === "directory" && entry.originalPath.replace(/^\/+/, "").replace(/\/+$/, "") === `apps/${slug}` && entry.deletedAt >= since)
     .sort((a, b) => b.deletedAt.localeCompare(a.deletedAt))[0];
@@ -614,29 +660,68 @@ async function findTrashedApp(homePath: string, slug: string, since: string): Pr
  *   version is in place with a record for another version, or with no grant entry at all (a
  *   rollback that put the app back but could not finish), are those two put back. A grant entry
  *   that exists is never overwritten here.
+ * - The app folder is the new version and the checkpoint has a commit marker: the app was
+ *   published inside the transaction that creates its tables, and the stop was around its commit.
+ *   The owner database says which side. Committed: the new app stays. Not committed (the database
+ *   rolled the tables back): the new app goes to Trash and everything is put back as in the first
+ *   case, so the app and its schema are the same version again. No answer: `pending`.
  * A checkpoint is removed once its app is consistent. When the Trash entry is gone the old app
  * cannot come back; its record and grant still do (the app counts as uninstalled, data kept). A
  * step that fails for another reason leaves the checkpoint for the next start (`pending`).
  */
-export async function reconcileInterruptedInstalls(homePath: string): Promise<{ restored: string[]; cleared: string[]; pending: string[] }> {
+export async function reconcileInterruptedInstalls(
+  homePath: string,
+  /**
+   * `committed` asks the owner database for a commit marker. Left out, it is the database of
+   * DATABASE_URL (the one the gateway's app registry writes to); null means there is none.
+   */
+  options: { committed?: StoreCommitLookup | null } = {},
+): Promise<{ restored: string[]; cleared: string[]; pending: string[] }> {
   const result = { restored: [] as string[], cleared: [] as string[], pending: [] as string[] };
+  const lookup = options.committed !== undefined ? options.committed
+    : process.env.DATABASE_URL ? createStoreCommitLookup(process.env.DATABASE_URL) : null;
   for (const { slug, checkpoint } of await readInstallCheckpoints(homePath)) {
     try {
+      // Asked before the owner-file lock is taken (a database round trip). null: no answer.
+      let committed: boolean | null = null;
+      if (checkpoint?.commit && lookup) {
+        committed = await lookup(normalizeAppStorageSlug(slug), checkpoint.commit.token).catch((error: unknown) => {
+          console.warn("[store] commit marker not read", error instanceof StoreError ? error.code : error instanceof Error ? error.name : "UnknownError");
+          return null;
+        });
+      }
       const outcome = await withOwnerFileMutation(homePath, async (): Promise<"restored" | "cleared" | "pending"> => {
         // Not a checkpoint this Store wrote: nothing can be put back from it.
         if (!checkpoint) { await removeInstallCheckpoint(homePath, slug); return "cleared"; }
         let restored = false;
+        let putBack = true;
+        // Where an update's previous app went. Looked up before anything else goes to Trash.
+        const previousApp = async () => checkpoint.replacing ? checkpoint.trash ?? await findTrashedApp(homePath, slug, checkpoint.startedAt) : null;
+        let trash: Awaited<ReturnType<typeof previousApp>> | undefined;
         if (await pathExists(join(homePath, "apps", slug))) {
+          putBack = false;
           const manifest = await readBoundedJsonFileWithIdentity(join(homePath, "apps", slug, "matrix.json"), MAX_APP_MANIFEST_BYTES);
           const installed = z.object({ installed_from: z.object({ store: VersionRefSchema }) }).safeParse(manifest?.value).data?.installed_from.store.versionId ?? null;
           const previous = recordedVersion(checkpoint.previousRecord);
-          if (installed !== null && installed === previous) {
+          if (checkpoint.commit && installed === checkpoint.commit.versionId) {
+            // The new version is visible, and the stop was somewhere around the commit of its
+            // tables. Without the database's answer nothing is decided (the next start asks again).
+            if (committed === null) return "pending";
+            if (!committed) {
+              // Its tables were never committed: it leaves (to Trash), and the state from before
+              // the install or update comes back below.
+              trash = await previousApp();
+              if (!(await fileDelete(homePath, `apps/${slug}`)).ok) return "pending";
+              putBack = true;
+            }
+          } else if (installed !== null && installed === previous) {
             if (recordedVersion(await readRecordFile(installRecordPath(homePath, slug))) !== previous) await writeRecordText(homePath, slug, checkpoint.previousRecord);
             if (checkpoint.previousGrant && await readCapabilityGrant(homePath, slug) === null) await restoreCapabilityGrant(homePath, slug, checkpoint.previousGrant);
           }
-        } else {
+        }
+        if (putBack) {
           if (checkpoint.replacing) {
-            const trash = checkpoint.trash ?? await findTrashedApp(homePath, slug, checkpoint.startedAt);
+            if (trash === undefined) trash = await previousApp();
             if (trash) {
               const back = await trashRestore(homePath, trash.trashPath, trash.entryId);
               // 404: the Trash was emptied. Anything else may work at the next start.

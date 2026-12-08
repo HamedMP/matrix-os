@@ -11,7 +11,7 @@ import { isGalleryInstall } from "./installed.js";
 import { resolveWithinHome } from "../path-security.js";
 import { withOwnerFileMutation } from "../owner-file-mutations.js";
 // From the contracts, not the gallery service: that module resolves bundled files when it loads.
-import { createStoreStateFile, removeInstallCheckpoint, writeInstallCheckpoint } from "./staging.js";
+import { createStoreStateFile, readInstallCheckpoints, removeInstallCheckpoint, writeInstallCheckpoint } from "./staging.js";
 import { readBoundedJsonFileWithIdentity } from "../bounded-json-file.js";
 import { MAX_APP_MANIFEST_BYTES } from "../app-runtime/app-index.js";
 import { GALLERY_APP_TABLES } from "@matrix-os/contracts/app-gallery";
@@ -69,6 +69,15 @@ export interface StoreInstallJobTiming { deadlineMs?: number; noProgressMs?: num
 
 function actionSet(caps: readonly { id: string; actions: readonly string[] }[]): string {
   return caps.flatMap(c => c.actions.map(a => `${c.id}.${a}`)).sort().join(",");
+}
+
+/**
+ * Whether a job was started with the permission review this request made: the same declared
+ * access, and the same services left out ("Install without"). Order is not a difference.
+ */
+function sameChoices(inputs: NonNullable<JobEntry["inputs"]>, skipped: readonly string[], declared: JobListing["worksWith"]): boolean {
+  const key = (ids: readonly string[]) => [...new Set(ids)].sort().join(",");
+  return key(inputs.skipped) === key(skipped) && actionSet(inputs.integrations) === actionSet(declared);
 }
 
 /** The downloaded version and its declared access must be the ones the owner saw in the plan. */
@@ -150,8 +159,14 @@ export function createStoreInstallJobs(options: {
     return next;
   }
 
+  /**
+   * Whether the app this job installs is on the computer as this job would leave it: its record
+   * and its manifest name this listing and version. Read from disk, whatever the job says.
+   */
   async function committed(entry: JobEntry): Promise<boolean> {
-    if (!home || entry.job.state !== "publishing") return false;
+    if (!home) return false;
+    // A checkpoint the start-up reconcile left is a publication it could not decide yet.
+    if ((await readInstallCheckpoints(home)).some(saved => saved.slug === entry.slug)) return false;
     const record = await readInstallRecord(home, entry.slug);
     if (record?.listingId !== entry.job.listingId || record.version !== entry.job.version) return false;
     const path = `apps/${entry.slug}`;
@@ -163,9 +178,11 @@ export function createStoreInstallJobs(options: {
     return provenance?.listingId === record.listingId && provenance.versionId === record.versionId;
   }
 
+  const publishingStep = (job: StoreInstallJob) => job.firstParty ? 3 : 4;
   const stalled = (job: StoreInstallJob) => ({
-    state: "failed" as const, errorCode: "stalled" as const, failedStep: Math.min(job.stepsDone, job.firstParty ? 3 : 4),
+    state: "failed" as const, errorCode: "stalled" as const, failedStep: Math.min(job.stepsDone, publishingStep(job)),
   });
+  const stalledWhilePublishing = (job: StoreInstallJob) => job.state === "failed" && job.errorCode === "stalled" && job.failedStep === publishingStep(job);
 
   /**
    * The app is published, so the job is installed: saved before anything else can fail or time
@@ -223,7 +240,9 @@ export function createStoreInstallJobs(options: {
         for (const [id, entry] of entries) if (now() - Date.parse(entry.job.updatedAt) >= JOB_RETENTION_MS) entries.delete(id);
       });
       for (const entry of [...jobs.values()]) {
-        if (terminal(entry.job)) continue;
+        // A finished job is final, except one saved as `stalled` at its publishing step: the
+        // watchdog of an earlier gateway could save that while the app was being published.
+        if (terminal(entry.job) && !stalledWhilePublishing(entry.job)) continue;
         // Published before the stop, with only the result unsaved: installed, nothing to run again.
         const installed = await committed(entry).catch((error: unknown) => {
           console.warn("[store] could not verify recovered install", error instanceof Error ? error.name : "UnknownError");
@@ -234,6 +253,7 @@ export function createStoreInstallJobs(options: {
           if (job) await reportInstalled(job);
           continue;
         }
+        if (terminal(entry.job)) continue;
         // Queued, or interrupted while it ran: `options.recovered` has put its half-done changes
         // back, so it runs again from its saved inputs. Not while installs are paused.
         const resumable = options.canResumeQueued?.() !== false && queue.length < MAX_RUNNING_INSTALLS + MAX_QUEUED_INSTALLS;
@@ -406,9 +426,21 @@ export function createStoreInstallJobs(options: {
     }
   }
 
+  /**
+   * The watchdog fired. A job that is publishing is left as it is: the publication cannot be
+   * aborted and may still succeed, so `stalled` would be a result nobody knows yet (a client stops
+   * polling on it, and a restart would keep it). Its task settles it either way (pump). Decided
+   * inside the save, in order with the transition that may be entering "publishing" right now.
+   */
   async function expire(id: string): Promise<void> {
-    const entry = jobs.get(id);
-    if (entry) await transition(id, stalled(entry.job));
+    const next = await save(entries => {
+      const entry = entries.get(id);
+      if (!entry || terminal(entry.job) || entry.job.state === "publishing") return undefined;
+      const job: StoreInstallJob = { ...entry.job, ...stalled(entry.job), revision: entry.job.revision + 1, updatedAt: new Date(now()).toISOString() };
+      entries.set(id, { ...entry, job });
+      return job;
+    });
+    if (next) options.onChange?.(next);
   }
 
   function pump(): void {
@@ -418,6 +450,7 @@ export function createStoreInstallJobs(options: {
       const controller = new AbortController();
       const run = listing.firstParty ? runFirstParty : runCommunity;
       let published = false;
+      let timedOut = false;
       let reporting: Promise<void> | undefined;
       const apply = async () => {
         controller.signal.throwIfAborted();
@@ -436,6 +469,7 @@ export function createStoreInstallJobs(options: {
       const task = options.mutateApp ? options.mutateApp(listing.slug, apply) : apply();
       const onTimeout = () => {
         if (controller.signal.aborted) return;
+        timedOut = true;
         controller.abort();
         void expire(id).catch((error: unknown) => console.warn("[store] install deadline could not be saved", error instanceof Error ? error.name : "UnknownError"))
           .finally(() => { active.delete(work); pump(); });
@@ -450,6 +484,10 @@ export function createStoreInstallJobs(options: {
           if (!published && !controller.signal.aborted) {
             await transition(id, { state: "failed", errorCode: failureCode(error), failedStep: 0 });
           }
+        }).then(async () => {
+          // The watchdog left a publication open (expire). Its outcome is known now: not published.
+          const entry = jobs.get(id);
+          if (timedOut && !published && entry) await transition(id, stalled(entry.job));
         }).catch((error: unknown) => {
           console.warn("[store] install failure could not be saved", error instanceof Error ? error.name : "UnknownError");
         }).finally(() => {
@@ -494,9 +532,14 @@ export function createStoreInstallJobs(options: {
       const result = await save(entries => {
         if (closed) throw new StoreError("busy");
         let pending = 0;
-        for (const { job } of entries.values()) {
+        for (const { job, inputs } of entries.values()) {
           if (terminal(job)) continue;
-          if (job.listingId === stored.listing.id && job.version === stored.listing.version) return { job, created: false };
+          if (job.listingId === stored.listing.id && job.version === stored.listing.version) {
+            // The same install only when it grants what this dialog reviewed. Another window's
+            // choices are never this one's result: `conflict`, and the owner reviews again.
+            if (!inputs || !sameChoices(inputs, skipped, stored.listing.worksWith)) throw new StoreError("conflict");
+            return { job, created: false };
+          }
           pending += 1;
         }
         if (queue.length >= MAX_QUEUED_INSTALLS || pending >= MAX_RUNNING_INSTALLS + MAX_QUEUED_INSTALLS || unsettled.size >= MAX_RETAINED_JOBS) throw new StoreError("busy");

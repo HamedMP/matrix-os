@@ -205,24 +205,93 @@ describe.skipIf(process.platform !== "linux")("an install job tells the truth ab
   }
   const savedJob = async (id: string) => (JSON.parse(await readFile(join(homePath, "data/store-staging/jobs/state.json"), "utf8")) as { job: StoreInstallJob }[]).find(entry => entry.job.id === id)?.job;
 
-  it("a watchdog that fires while the copy is finishing does not leave a published app reported as failed", async () => {
+  /** The copy publishes the app, then takes longer than the deadline to return. */
+  function slowAfterPublishing() {
     const real = realGallery();
     const published = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
-    // The copy publishes the app, then takes longer than the deadline to return.
-    const slow: AppGalleryService = { list: () => real.list(), install: async id => { const result = await real.install(id); published.resolve(); await release.promise; return result; } };
-    const { app } = buildRuntime({ gallery: slow, installJobTiming: { deadlineMs: 150 } });
+    const gallery: AppGalleryService = { list: () => real.list(), install: async id => { const result = await real.install(id); published.resolve(); await release.promise; return result; } };
+    return { gallery, published: published.promise, release: () => release.resolve() };
+  }
+
+  it("a watchdog that fires while the copy is finishing never reports or saves the publication as failed (Codex r5)", async () => {
+    const slow = slowAfterPublishing();
+    const { app } = buildRuntime({ gallery: slow.gallery, installJobTiming: { deadlineMs: 150 } });
     const { id } = await startJob(app, "folio");
-    await published.promise;
+    await slow.published;
     try {
-      // The deadline passes with the app already visible.
-      expect(await waitForState(app, id, "failed")).toMatchObject({ errorCode: "stalled" });
+      // The deadline passes with the app already visible. A client that polls now must not be
+      // told the install failed (it would stop polling), and neither must the saved job say so.
+      await new Promise(r => setTimeout(r, 450));
+      expect(await readJob(app, id)).toMatchObject({ state: "publishing", errorCode: null, failedStep: null });
+      expect(await savedJob(id)).toMatchObject({ state: "publishing", errorCode: null });
       expect(JSON.parse(await readFile(join(homePath, "apps/folio/matrix.json"), "utf8")).slug).toBe("folio");
-    } finally { release.resolve(); }
+    } finally { slow.release(); }
     expect(await waitForState(app, id, "installed")).toMatchObject({ launchPath: "apps/folio", errorCode: null, failedStep: null, stepsDone: 4 });
     expect(await savedJob(id)).toMatchObject({ state: "installed", launchPath: "apps/folio" });
     // The grant the dialog listed is still in place for the app that is there.
     expect(await policyApps()).toEqual(["folio"]);
+  });
+
+  it("a gateway that restarts after that watchdog fired finds the published app: installed, not failed (Codex r5)", async () => {
+    const slow = slowAfterPublishing();
+    const { app } = buildRuntime({ gallery: slow.gallery, installJobTiming: { deadlineMs: 150 } });
+    const { id } = await startJob(app, "folio");
+    await slow.published;
+    try {
+      await new Promise(r => setTimeout(r, 450));
+      // A new process over the same home: the saved job only.
+      const restarted = buildRuntime();
+      expect(await waitForState(restarted.app, id, "installed")).toMatchObject({ launchPath: "apps/folio", errorCode: null, stepsDone: 4 });
+    } finally { slow.release(); }
+  });
+
+  it("a publication that fails after the watchdog fired is then failed, with nothing left behind", async () => {
+    const real = realGallery();
+    const reached = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const failing: AppGalleryService = { list: () => real.list(), install: async () => { reached.resolve(); await release.promise; throw new Error("disk full"); } };
+    const { app } = buildRuntime({ gallery: failing, installJobTiming: { deadlineMs: 150 } });
+    const { id } = await startJob(app, "folio");
+    await reached.promise;
+    await new Promise(r => setTimeout(r, 450));
+    expect(await readJob(app, id)).toMatchObject({ state: "publishing", errorCode: null });
+    release.resolve();
+    expect(await waitForState(app, id, "failed")).toMatchObject({ errorCode: "stalled", launchPath: null });
+    expect(await savedJob(id)).toMatchObject({ state: "failed", errorCode: "stalled" });
+    expect(await readdir(homePath)).not.toContain("apps");
+    expect(await policyApps()).toEqual([]);
+  });
+
+  describe("a job an earlier gateway saved as stalled while it was publishing (Codex r5)", () => {
+    const statePath = () => join(homePath, "data/store-staging/jobs/state.json");
+    /** Installs folio, then rewrites its saved job to what the old watchdog left. */
+    async function savedAsStalled(): Promise<string> {
+      const first = buildRuntime();
+      const done = await installStarter(first.app, "folio");
+      expect(done.state).toBe("installed");
+      await first.runtime.close();
+      const entries = JSON.parse(await readFile(statePath(), "utf8")) as { job: StoreInstallJob }[];
+      for (const entry of entries) entry.job = { ...entry.job, state: "failed", errorCode: "stalled", failedStep: 3, stepsDone: 3, launchPath: null };
+      await writeFile(statePath(), JSON.stringify(entries));
+      return done.id;
+    }
+
+    it("is installed at the next start when the app is on the computer", async () => {
+      const id = await savedAsStalled();
+      const restarted = buildRuntime();
+      await restarted.runtime.ready;
+      expect(await readJob(restarted.app, id)).toMatchObject({ state: "installed", launchPath: "apps/folio", errorCode: null, failedStep: null, stepsDone: 4 });
+      expect(await savedJob(id)).toMatchObject({ state: "installed" });
+    });
+
+    it("stays failed when the app is not there", async () => {
+      const id = await savedAsStalled();
+      await rm(join(homePath, "apps/folio"), { recursive: true });
+      const restarted = buildRuntime();
+      await restarted.runtime.ready;
+      expect(await readJob(restarted.app, id)).toMatchObject({ state: "failed", errorCode: "stalled", launchPath: null });
+    });
   });
 
   it("a stalled install that never published stays failed", async () => {
@@ -257,7 +326,8 @@ describe.skipIf(process.platform !== "linux")("an install job tells the truth ab
       closers.push(() => jobs.close());
       const { id } = await jobs.start(stored(), []);
       expect(await settled(jobs, id)).toMatchObject({ state: "installed", launchPath: "apps/folio" });
-      expect(seen).toHaveLength(2);
+      // The report runs right after the result is saved; it reads the saved job before it notes both.
+      await vi.waitFor(() => expect(seen).toHaveLength(2));
       expect(seen[0]).toMatchObject({ id, state: "installed", launchPath: "apps/folio" });
       expect(seen[1]).toMatchObject({ id, state: "installed", launchPath: "apps/folio" });
     });

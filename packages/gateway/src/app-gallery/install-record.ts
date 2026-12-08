@@ -12,7 +12,12 @@ export const GALLERY_INSTALL_RECORDS = "app-gallery-installs";
 const MAX_RECORD_BYTES = 512;
 const IdSchema = z.string().regex(/^[a-z][a-z0-9-]{0,47}$/);
 const RecordSchema = z.discriminatedUnion("state", [
-  z.strictObject({ id: IdSchema, state: z.literal("installed"), at: z.iso.datetime() }),
+  /**
+   * Written right before the manifest is published. `dev`/`ino` identify the folder it was written
+   * for: a stop before the manifest leaves that folder recognisable as the gallery's own
+   * unfinished copy. Records from before this was kept have neither.
+   */
+  z.strictObject({ id: IdSchema, state: z.literal("installed"), at: z.iso.datetime(), dev: z.number().int().min(0).optional(), ino: z.number().int().min(0).optional() }),
   /**
    * A copy is under way, or stopped before its manifest. `dev`/`ino` identify the folder the
    * gallery created for it; they are missing only between writing this record and that mkdir.

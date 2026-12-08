@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { APP_DB_BUILTIN_COLUMNS } from "@matrix-os/contracts/app-data";
 import { observePostgresPoolErrors } from "@matrix-os/observability/postgres";
 import { Kysely, PostgresDialect, sql } from "kysely";
@@ -52,6 +53,21 @@ export interface AppDbWithKysely {
 export async function createAppSchemaOn(executor: Kysely<any>, slug: string): Promise<void> {
   parseAppSlug(slug);
   await sql.raw(`CREATE SCHEMA IF NOT EXISTS "${slug}"`).execute(executor);
+}
+
+/**
+ * The commit markers of app registrations: one row per app, the token of the last registration
+ * that asked for one (app-db-registry: `commitToken`, `hasAppCommit`).
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- see createAppSchemaOn.
+export async function createAppCommitMarkersOn(executor: Kysely<any>): Promise<void> {
+  await sql`
+    CREATE TABLE IF NOT EXISTS public._app_commits (
+      slug         text PRIMARY KEY,
+      token        text NOT NULL,
+      committed_at timestamptz NOT NULL DEFAULT now()
+    )
+  `.execute(executor);
 }
 
 /**
@@ -115,25 +131,79 @@ export async function createAppTableOn(
   if (indexes) {
     for (const col of indexes) {
       if (!isSafeName(col)) throw new Error(`Invalid index column name: ${col}`);
-      const idxName = `idx_${schema}_${table}_${col}`.replace(/-/g, "_");
-      await sql
-        .raw(
-          `CREATE INDEX IF NOT EXISTS "${idxName}" ON ${fullTable} ("${col}")`,
-        )
-        .execute(executor);
+      await ensureColumnIndex(executor, schema, table, col, false);
     }
   }
 
   if (uniqueIndexes) {
     for (const col of uniqueIndexes) {
       if (!isSafeName(col)) throw new Error(`Invalid unique index column name: ${col}`);
-      const idxName = `uidx_${schema}_${table}_${col}`.replace(/-/g, "_");
-      await sql
-        .raw(
-          `CREATE UNIQUE INDEX IF NOT EXISTS "${idxName}" ON ${fullTable} ("${col}")`,
-        )
-        .execute(executor);
+      await ensureColumnIndex(executor, schema, table, col, true);
     }
+  }
+}
+
+/** PostgreSQL cuts a longer identifier to this many bytes, without an error. */
+const MAX_IDENTIFIER_BYTES = 63;
+
+/**
+ * Whether the table has the declared index: a valid plain B-tree index on exactly this column,
+ * unique or not as declared, whatever it is called.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- see createAppSchemaOn.
+async function hasColumnIndex(executor: Kysely<any>, schema: string, table: string, column: string, unique: boolean): Promise<boolean> {
+  const found = await sql<{ present: boolean }>`
+    SELECT EXISTS (
+      SELECT 1
+      FROM pg_catalog.pg_index i
+      JOIN pg_catalog.pg_class idx ON idx.oid = i.indexrelid
+      JOIN pg_catalog.pg_am am ON am.oid = idx.relam
+      JOIN pg_catalog.pg_class tbl ON tbl.oid = i.indrelid
+      JOIN pg_catalog.pg_namespace ns ON ns.oid = tbl.relnamespace
+      JOIN pg_catalog.pg_attribute att ON att.attrelid = tbl.oid AND att.attnum = i.indkey[0]
+      WHERE ns.nspname = ${schema} AND tbl.relname = ${table} AND att.attname = ${column}
+        AND i.indisunique = ${unique} AND i.indisvalid AND i.indnatts = 1
+        AND i.indpred IS NULL AND i.indexprs IS NULL AND am.amname = 'btree'
+    ) AS present
+  `.execute(executor);
+  return found.rows[0]?.present === true;
+}
+
+/**
+ * Creates the declared index on one column unless the table already has it.
+ *
+ * The name was always `<prefix>_<schema>_<table>_<column>`. That is not one name per index: past
+ * 63 bytes PostgreSQL cuts it, and "b_c" + "d" joins to the same text as "b" + "c_d". With
+ * `IF NOT EXISTS`, the second index of such a pair was skipped and its rule never enforced. So:
+ * - An index with the declared definition is kept under whatever name it has (installs from
+ *   before keep theirs; nothing is renamed or dropped).
+ * - A new index takes the old name only when it fits and is free. Otherwise its name is cut to
+ *   fit and ends in a hash of the schema, table and column.
+ * - The definition is checked again after the create. A name that is still taken by something
+ *   else fails the call: a declared rule is never reported as created when it was not.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- see createAppSchemaOn.
+async function ensureColumnIndex(executor: Kysely<any>, schema: string, table: string, column: string, unique: boolean): Promise<void> {
+  if (await hasColumnIndex(executor, schema, table, column, unique)) return;
+  const prefix = unique ? "uidx" : "idx";
+  const legacy = `${prefix}_${schema}_${table}_${column}`.replace(/-/g, "_");
+  let name = legacy;
+  const taken = Buffer.byteLength(legacy) > MAX_IDENTIFIER_BYTES || (await sql<{ taken: boolean }>`
+    SELECT EXISTS (
+      SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace ns ON ns.oid = c.relnamespace
+      WHERE ns.nspname = ${schema} AND c.relname = ${legacy}
+    ) AS taken
+  `.execute(executor)).rows[0]?.taken !== false;
+  if (taken) {
+    // Safe names are ASCII, so characters are bytes: 4 + 1 + 20 + 1 + 20 + 1 + 16 = 63 at most.
+    const hash = createHash("sha256").update(`${prefix}\0${schema}\0${table}\0${column}`).digest("hex").slice(0, 16);
+    name = `${prefix}_${table.slice(0, 20)}_${column.slice(0, 20)}_${hash}`.replace(/-/g, "_");
+  }
+  await sql
+    .raw(`CREATE ${unique ? "UNIQUE " : ""}INDEX IF NOT EXISTS "${name}" ON "${schema}"."${table}" ("${column}")`)
+    .execute(executor);
+  if (!await hasColumnIndex(executor, schema, table, column, unique)) {
+    throw new Error(`Declared index could not be created: ${schema}.${table}.${column}`);
   }
 }
 
@@ -190,6 +260,8 @@ export function createAppDb(opts: string | { dialect: any }, options: { connecti
           PRIMARY KEY (app, key)
         )
       `.execute(kysely);
+
+      await createAppCommitMarkersOn(kysely);
 
       await sql`
         CREATE TABLE IF NOT EXISTS public.users (
