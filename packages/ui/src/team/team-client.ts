@@ -28,6 +28,7 @@ import {
   OrganizationGroupSchema,
   OrganizationInviteListSchema,
   OrganizationInviteSchema,
+  OrganizationPayerSchema,
   RevokeInviteResultSchema,
   TeamRosterPageSchema,
   type AcceptInviteResult,
@@ -49,6 +50,9 @@ import {
   type OrganizationGroup,
   type OrganizationInvite,
   type OrganizationManagementRole,
+  type OrganizationPayer,
+  type PayerChangeInput,
+  type PayerDecisionInput,
   type TeamRosterPage,
 } from "@matrix-os/contracts";
 import type { z } from "zod/v4";
@@ -76,6 +80,11 @@ export const TEAM_SAFE_SERVER_MESSAGES: ReadonlySet<string> = new Set([
   "Changed elsewhere",
   "Team not found",
   "Invite not found",
+  "Invite a customer admin first",
+  "Billing changes aren't available yet",
+  "Billing is unavailable. Try again.",
+  "No FDE organization serves this customer",
+  "More than one FDE organization serves this customer",
 ]);
 
 export class TeamClientError extends Error {
@@ -225,6 +234,12 @@ export interface TeamClient {
     provision(organizationId: string, input: { quoteId: string; digest: string; idempotencyKey: string }): Promise<FleetBatch>;
     batch(organizationId: string, batchId: string): Promise<FleetBatch>;
     view(organizationId: string, cursor?: string): Promise<FleetView>;
+    payer: {
+      get(organizationId: string): Promise<OrganizationPayer>;
+      /** An FDE's change waits for a customer admin; a customer admin's applies now. */
+      requestChange(organizationId: string, input: PayerChangeInput): Promise<OrganizationPayer>;
+      decide(organizationId: string, input: PayerDecisionInput): Promise<OrganizationPayer>;
+    };
   };
   join: {
     landing(code: string): Promise<InviteLanding>;
@@ -321,6 +336,11 @@ export function createTeamClient(transport: TeamTransport): TeamClient {
       provision: async (organizationId, input) => parsed(FleetBatchSchema, await call(transport, "POST", `${orgPath(organizationId)}/fleet/batches`, input)),
       view: async (organizationId, cursor) => parsed(FleetViewSchema, await call(transport, "GET", `${orgPath(organizationId)}/fleet${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`)),
       batch: async (organizationId, batchId) => parsed(FleetBatchSchema, await call(transport, "GET", `${orgPath(organizationId)}/fleet/batches/${encodeURIComponent(batchId)}`)),
+      payer: {
+        get: async (organizationId) => parsed(OrganizationPayerSchema, await call(transport, "GET", `${orgPath(organizationId)}/payer`)),
+        requestChange: async (organizationId, input) => parsed(OrganizationPayerSchema, await call(transport, "POST", `${orgPath(organizationId)}/payer`, input)),
+        decide: async (organizationId, input) => parsed(OrganizationPayerSchema, await call(transport, "POST", `${orgPath(organizationId)}/payer/decide`, input)),
+      },
     },
     fde: {
       customers: async () => parsed(FdeCustomerListSchema, await call(transport, "GET", "/api/fde/customers")).customers,

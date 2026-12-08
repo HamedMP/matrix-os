@@ -172,3 +172,39 @@ export const FleetViewSchema = z.object({
 
 export type FleetComputerRow = z.infer<typeof FleetComputerRowSchema>;
 export type FleetView = z.infer<typeof FleetViewSchema>;
+
+// ---------------------------------------------------------------------------
+// D5: per-customer payer with customer-admin approval (spec 2789 R-46).
+
+export const OrganizationPayerKindSchema = z.enum(["customer", "fde_org"]);
+
+export const OrganizationPayerSchema = z.object({
+  organizationId: CollaborationOrganizationIdSchema,
+  /** Who pays now: "Customer pays" or "<FDE org> pays and re-bills". */
+  payer: z.object({
+    kind: OrganizationPayerKindSchema,
+    payerOrganizationId: CollaborationOrganizationIdSchema.optional(),
+    label: z.string().min(1).max(200),
+  }).strict(),
+  /** A change waiting on a customer admin who is not an FDE here; null once decided or after 7 days. */
+  pending: z.object({
+    kind: OrganizationPayerKindSchema,
+    payerOrganizationId: CollaborationOrganizationIdSchema.optional(),
+    label: z.string().min(1).max(200),
+    requestedByName: z.string().min(1).max(200).optional(),
+    expiresAt: z.iso.datetime(),
+  }).strict().nullable(),
+  canRequest: z.boolean(),
+  canDecide: z.boolean(),
+  /** False until WS-15 billing is wired: requests can wait, approval answers "unavailable". */
+  billingAvailable: z.boolean(),
+  revision: z.number().int().positive(),
+}).strict();
+
+export const PayerChangeInputSchema = z.object({ kind: OrganizationPayerKindSchema, revision: z.number().int().positive() }).strict();
+export const PayerDecisionInputSchema = z.object({ decision: z.enum(["approve", "deny"]), revision: z.number().int().positive() }).strict();
+
+export type OrganizationPayer = z.infer<typeof OrganizationPayerSchema>;
+export type OrganizationPayerKind = z.infer<typeof OrganizationPayerKindSchema>;
+export type PayerChangeInput = z.infer<typeof PayerChangeInputSchema>;
+export type PayerDecisionInput = z.infer<typeof PayerDecisionInputSchema>;

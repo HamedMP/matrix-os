@@ -10,7 +10,7 @@
 import type { ComponentType } from "react";
 import { STUDIO_LOCAL_COMPUTER_ID } from "@matrix-os/contracts/studio";
 import { Link2, Server, UserPlus, Users } from "lucide-react";
-import { FleetProvisionSurface, FleetViewSurface } from "../fleet/FleetProvisionSurface.js";
+import { FleetProvisionSurface, FleetViewSurface, PayerSettingsSurface } from "../fleet/FleetProvisionSurface.js";
 import { registerShareLinkSource } from "../share/share-link-sources.js";
 import { createInviteLinkShareSource } from "./invite-link-source.js";
 import { SharedLinksSettings } from "./SharedLinksSettings.js";
@@ -26,6 +26,7 @@ export const TEAM_TAB_PATH = "__team__";
 export const SHARED_LINKS_TAB_PATH = "__shared-links__";
 export const FLEET_PROVISION_TAB_PATH = "__fleet-provision__";
 export const FLEET_TAB_PATH = "__fleet__";
+export const FLEET_PAYER_TAB_PATH = "__fleet-payer__";
 
 /**
  * Settings › Shared links (18.14) as a WS-15 settings page.
@@ -127,7 +128,16 @@ export function registerTeamStudioWith(host: StudioHost, environment: TeamStudio
     return <FleetViewSurface client={environment.client} organizationId={organizationId}
       onProvision={() => host.openTab({ kind: "builtin", computerId: STUDIO_LOCAL_COMPUTER_ID, path: FLEET_PROVISION_TAB_PATH, params: { organizationId } })} />;
   };
+  const PayerTab: ComponentType<TabSurfaceProps> = ({ tabRef }) => {
+    const active = environment.useActiveOrganization();
+    const organizationId = readOrganizationId(tabRef) ?? active?.organizationId ?? null;
+    if (!organizationId) return <p style={{ padding: 24 }}>Switch to the customer organization first.</p>;
+    return <PayerSettingsSurface client={environment.client} organizationId={organizationId} />;
+  };
   const disposers = [
+    registerTabSurface({ id: "builtin:__fleet-payer__", kind: "builtin", path: FLEET_PAYER_TAB_PATH, title: "Who pays", icon: Server, component: PayerTab, flag: "fde_fleets" }),
+    registerStudioCommand({ id: "fleet.payer", title: "Who pays for this customer", group: "Team", icon: Server, keywords: ["billing", "payer", "fde", "invoice"], flag: "fde_fleets",
+      run: () => openForActiveOrg(FLEET_PAYER_TAB_PATH) }),
     registerTabSurface({ id: "builtin:__fleet__", kind: "builtin", path: FLEET_TAB_PATH, title: "Fleet", icon: Server, component: FleetViewTab, flag: "fde_fleets" }),
     registerStudioCommand({ id: "fleet.open", title: "Open fleet", group: "Team", icon: Server, keywords: ["fleet", "fde", "computers", "health"], flag: "fde_fleets", run: () => openForActiveOrg(FLEET_TAB_PATH) }),
     registerTabSurface({ id: "builtin:__fleet-provision__", kind: "builtin", path: FLEET_PROVISION_TAB_PATH, title: "Provision computers", icon: Server, component: FleetTab, flag: "fde_fleets" }),

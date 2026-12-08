@@ -31,6 +31,8 @@ import { createFdeRoutes } from "../fde-fleet/routes.js";
 import { createFleetRoutes } from "../fde-fleet/fleet-routes.js";
 import { FleetQuotesAndBatches } from "../fde-fleet/quotes-batches.js";
 import { FleetTemplates } from "../fde-fleet/templates.js";
+import { OrganizationPayers, type OrganizationPayerBilling } from "../fde-fleet/payer.js";
+import { createPayerRoutes } from "../fde-fleet/payer-routes.js";
 import type { TeamMemberProfile } from "./roster-read.js";
 
 export const INVITE_SWEEP_INTERVAL_MS = 10 * 60_000;
@@ -68,6 +70,8 @@ export async function createTeamOrg(options: {
   resolveMemberProfiles?(actorIds: readonly string[]): Promise<Map<string, TeamMemberProfile>>;
   inviteUpstream?: TeamInviteUpstream;
   joinUpstream?: JoinUpstream;
+  /** WS-15 `billing.setOrganizationPayer`; until it is wired, payer requests wait and approval answers 503. */
+  payerBilling?: OrganizationPayerBilling;
   startTimers?: boolean;
   now?: () => Date;
 }): Promise<TeamOrgComposition> {
@@ -108,6 +112,14 @@ export async function createTeamOrg(options: {
       ...(resolveProfiles ? { resolveNames: async (actorIds: readonly string[]) => new Map([...(await resolveProfiles(actorIds)).entries()]
         .flatMap(([actorId, profile]) => (profile.displayName ? [[actorId, profile.displayName] as const] : []))) } : {}),
     }));
+    const payers = new OrganizationPayers({
+      db: fleetDb,
+      ...(options.payerBilling ? { billing: options.payerBilling } : {}),
+      ...(options.now ? { now: options.now } : {}),
+      ...(resolveProfiles ? { resolveNames: async (actorIds: readonly string[]) => new Map([...(await resolveProfiles(actorIds)).entries()]
+        .flatMap(([actorId, profile]) => (profile.displayName ? [[actorId, profile.displayName] as const] : []))) } : {}),
+    });
+    routes.route("/", createPayerRoutes({ gate, resolveActor: options.resolveActor, db: fleetDb, payers, projection: access.projection }));
     routes.route("/", createShareLinkRoutes({ gate, resolveActor: options.resolveActor, db: options.db }));
     const now = options.now ?? (() => new Date());
     groups = new TeamGroups(options.db, now);

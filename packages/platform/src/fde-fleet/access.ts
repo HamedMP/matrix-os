@@ -8,12 +8,12 @@ import { TeamOrgError } from "../team/http.js";
 import type { FdeFleetDatabase } from "./database.js";
 import { fleetPermissionsFor } from "./permissions.js";
 
-export async function requireFleetPermission(db: Kysely<FdeFleetDatabase>, input: {
+/** The actor's fleet permissions in an org; not_found when they are not a current member. */
+export async function fleetPermissionSet(db: Kysely<FdeFleetDatabase>, input: {
   organizationId: string;
   actorId: string;
-  permission: FleetPermission;
   isCurrentMember(input: { organizationId: string; actorId: string }): Promise<boolean>;
-}): Promise<void> {
+}): Promise<ReadonlySet<FleetPermission>> {
   if (!(await input.isCurrentMember({ organizationId: input.organizationId, actorId: input.actorId }))) {
     throw new TeamOrgError("not_found", "Organization not found");
   }
@@ -26,7 +26,16 @@ export async function requireFleetPermission(db: Kysely<FdeFleetDatabase>, input
       .executeTakeFirst(),
   ]);
   const role = membership?.role === "org:admin" ? "org:admin" : membership ? "org:member" : null;
-  if (!fleetPermissionsFor({ role, engagement: engagement?.state ?? null }).has(input.permission)) {
-    throw new TeamOrgError("forbidden", "Forbidden");
-  }
+  return fleetPermissionsFor({ role, engagement: engagement?.state ?? null });
+}
+
+export async function requireFleetPermission(db: Kysely<FdeFleetDatabase>, input: {
+  organizationId: string;
+  actorId: string;
+  permission: FleetPermission;
+  isCurrentMember(input: { organizationId: string; actorId: string }): Promise<boolean>;
+}): Promise<ReadonlySet<FleetPermission>> {
+  const permissions = await fleetPermissionSet(db, input);
+  if (!permissions.has(input.permission)) throw new TeamOrgError("forbidden", "Forbidden");
+  return permissions;
 }
