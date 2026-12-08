@@ -30,31 +30,28 @@ export async function appendDiscoveryEvent(
 
 export type DiscoveryEventListener = (event: DiscoveryEvent) => void;
 
-/** Rows whose writing transaction is older than every transaction still running: none of those can add another row. */
-const settled = sql<boolean>`tx < pg_snapshot_xmin(pg_current_snapshot())`;
+const lastPosition = (programmeId: string) => sql<string>`greatest(
+  coalesce((SELECT max(cursor_seq) FROM discovery_events WHERE programme_id = ${programmeId} AND cursor_seq IS NOT NULL), 0),
+  coalesce((SELECT pruned_through FROM discovery_event_watermarks WHERE programme_id = ${programmeId}), 0)
+)`;
 
 /**
- * Gives settled events their public position. One numberer per programme at a time (advisory
+ * Gives visible, committed events their public position. One numberer per programme at a time (advisory
  * lock, taken in a transaction that holds nothing else, so it cannot join a writer deadlock).
- * Every row still unnumbered, or not yet written, belongs to a transaction at least as new as
- * the snapshot's oldest running one, so it is numbered later and above: a position, once
- * visible, never gains a lower neighbour. Numbering continues from the highest position ever
- * given, including pruned ones.
+ * The statement takes its snapshot after obtaining the lock. A row outside that snapshot
+ * gets a later position when it becomes visible, even if its insert position is lower.
  */
 async function numberDiscoveryEvents(db: DiscoveryDb, programmeId: string): Promise<void> {
-  await db.transaction().execute(async (trx) => {
+  await db.transaction().setIsolationLevel("read committed").execute(async (trx) => {
     await sql`SELECT pg_advisory_xact_lock(hashtext(${`discovery_events:${programmeId}`}))`.execute(trx);
     await sql`
       WITH base AS (
-        SELECT greatest(
-          coalesce((SELECT max(cursor_seq) FROM discovery_events WHERE programme_id = ${programmeId}), 0),
-          coalesce((SELECT pruned_through FROM discovery_event_watermarks WHERE programme_id = ${programmeId}), 0)
-        ) AS last
+        SELECT ${lastPosition(programmeId)} AS last
       ),
       ready AS (
-        SELECT seq, row_number() OVER (ORDER BY tx, seq) AS rn
+        SELECT seq, row_number() OVER (ORDER BY seq) AS rn
         FROM discovery_events
-        WHERE programme_id = ${programmeId} AND cursor_seq IS NULL AND ${settled}
+        WHERE programme_id = ${programmeId} AND cursor_seq IS NULL
       )
       UPDATE discovery_events AS e SET cursor_seq = base.last + ready.rn
       FROM ready, base
@@ -63,10 +60,14 @@ async function numberDiscoveryEvents(db: DiscoveryDb, programmeId: string): Prom
   });
 }
 
-export async function listDiscoveryEvents(db: DiscoveryDb, programmeId: string, after: number, limit = DISCOVERY_EVENT_PAGE_MAX): Promise<DiscoveryEventPage> {
+export async function listDiscoveryEvents(db: DiscoveryDb, programmeId: string, after: number | "latest", limit = DISCOVERY_EVENT_PAGE_MAX): Promise<DiscoveryEventPage> {
   const bounded = Math.min(Math.max(limit, 1), DISCOVERY_EVENT_PAGE_MAX);
-  const pending = await db.selectFrom("discovery_events").select("seq").where("programme_id", "=", programmeId).where("cursor_seq", "is", null).where(settled).limit(1).executeTakeFirst();
+  const pending = await db.selectFrom("discovery_events").select("seq").where("programme_id", "=", programmeId).where("cursor_seq", "is", null).limit(1).executeTakeFirst();
   if (pending) await numberDiscoveryEvents(db, programmeId);
+  if (after === "latest") {
+    const head = await db.selectNoFrom(lastPosition(programmeId).as("cursor")).executeTakeFirstOrThrow();
+    return { items: [], cursor: Number(head.cursor), gap: false };
+  }
   // The watermark and page must share a snapshot. Keep the watermark row even
   // if retention removed the entire page.
   const watermark = db.selectNoFrom(

@@ -14,7 +14,8 @@ export type DiscoveryPrincipalResolver = (c: Context) => DiscoveryActor;
 /**
  * swarm-stub: resolveOrgPrincipal(actorId, orgId) from WS-11.
  * Until the org host lands, the host computer's owner administers every
- * programme on it, and any other authenticated principal is a member.
+ * programme on it. Other authenticated principals get the member role
+ * so they can respond to their own invitations. Planning reads require admin.
  */
 export function createOwnerPrincipalResolver(options: { ownerIds: readonly string[]; getPrincipal?: (c: Context) => RequestPrincipal | null }): DiscoveryPrincipalResolver {
   const owners = new Set(options.ownerIds);

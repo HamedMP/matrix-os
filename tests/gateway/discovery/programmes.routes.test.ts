@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Hono } from "hono";
 import { PROGRAMME_LIMITS, ProgrammeDetailSchema, ProgrammeOverviewSchema, DiscoveryStatusSchema, DiscoveryEventPageSchema } from "../../../packages/contracts/src/discovery/index.js";
 import { startDiscovery, type DiscoveryRuntime } from "../../../packages/gateway/src/startup/discovery.js";
+import { createOwnerPrincipalResolver } from "../../../packages/gateway/src/discovery/principal.js";
 import { createTestDb, headerActor, programmeBody, req, staticGate } from "./helpers.js";
 
 describe("/api/discovery programmes", () => {
@@ -13,7 +14,11 @@ describe("/api/discovery programmes", () => {
   beforeEach(async () => {
     handle = await createTestDb();
     gate = staticGate("all");
-    runtime = await startDiscovery({ kysely: handle.db, ownerId: "owner_1", hostLabel: "Hamed's computer", gate, resolveActor: headerActor });
+    const resolveActor = createOwnerPrincipalResolver({
+      ownerIds: ["owner_1"],
+      getPrincipal: (c) => c.req.header("x-test-actor") === "none" ? null : { userId: headerActor(c).actorId, source: "platform-verified" },
+    });
+    runtime = await startDiscovery({ kysely: handle.db, ownerId: "owner_1", hostLabel: "Hamed's computer", gate, resolveActor });
     app = new Hono().route("/api/discovery", runtime.routes);
   });
   afterEach(async () => { await runtime.close(); await handle.destroy(); });
@@ -47,8 +52,29 @@ describe("/api/discovery programmes", () => {
     expect((await create("none")).status).toBe(401);
     expect((await create("member")).status).toBe(403);
     const pid = (await (await create()).json()).programme.id;
-    expect((await app.request(req(`/api/discovery/programmes/${pid}`, { actor: "member" }))).status).toBe(200);
     expect((await app.request(req(`/api/discovery/programmes/${pid}`, { method: "PATCH", actor: "member", body: { baseRevision: 1, title: "x" } }))).status).toBe(403);
+  });
+
+  it.each(["list", "detail", "overview", "events", "latest cursor"])("denies planning reads of %s through the owner-role stub", async (kind) => {
+    const pid = (await (await create()).json()).programme.id;
+    const path = "/api/discovery/programmes" + ({
+      list: "",
+      detail: `/${pid}`,
+      overview: `/${pid}/overview`,
+      events: `/${pid}/events`,
+      "latest cursor": `/${pid}/events?after=latest`,
+    } as Record<string, string>)[kind];
+    const member = await app.request(req(path, { actor: "member" }));
+    expect(member.status).toBe(403);
+    expect(await member.json()).toEqual({ error: "forbidden" });
+    expect((await app.request(req(path))).status).toBe(200);
+  });
+
+  it("reports the member role without programme counts", async () => {
+    await create();
+    const member = DiscoveryStatusSchema.parse(await (await app.request(req("/api/discovery/status", { actor: "member" }))).json());
+    expect(member.role).toBe("member");
+    expect(Object.values(member.counts).every((count) => count === 0)).toBe(true);
   });
 
   it("rejects bodies over 64 KiB with 413 and invalid bodies with a generic 400", async () => {
@@ -104,6 +130,16 @@ describe("/api/discovery programmes", () => {
     const next = DiscoveryEventPageSchema.parse(await (await app.request(req(`/api/discovery/programmes/${pid}/events?after=${page.cursor}`))).json());
     expect(next.items).toEqual([]);
     expect(next.gap).toBe(false);
+  });
+
+  it("opens at the latest cursor without returning history and polls the next change", async () => {
+    const pid = (await (await create()).json()).programme.id;
+    const base = `/api/discovery/programmes/${pid}`;
+    const head = DiscoveryEventPageSchema.parse(await (await app.request(req(`${base}/events?after=latest`))).json());
+    expect(head).toEqual({ cursor: 1, items: [], gap: false });
+    await app.request(req(base, { method: "PATCH", body: { baseRevision: 1, title: "Changed after opening" } }));
+    const next = DiscoveryEventPageSchema.parse(await (await app.request(req(`${base}/events?after=${head.cursor}`))).json());
+    expect(next.items.map((event) => event.payload.revision)).toEqual([2]);
   });
 
   it("reports status with live counts and degraded kill switches", async () => {

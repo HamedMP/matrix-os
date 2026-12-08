@@ -71,14 +71,12 @@ export async function migrateDiscoveryCoreV1(trx: DiscoveryTrx): Promise<void> {
       type TEXT NOT NULL CHECK (type ~ '^[a-z_]{1,32}\\.[a-z_]{1,32}$'),
       payload JSONB NOT NULL CHECK (${jsonObject("payload", 4096)}),
       at TIMESTAMPTZ NOT NULL,
-      -- The writing transaction: events are numbered only once no older transaction can still add one.
-      tx XID8 NOT NULL DEFAULT pg_current_xact_id(),
       -- The public cursor position, assigned after commit (see events.ts). seq is only insert order.
       cursor_seq BIGINT CHECK (cursor_seq IS NULL OR cursor_seq > 0)
     )
   `).execute(trx);
   await sql`CREATE UNIQUE INDEX idx_discovery_events_cursor ON discovery_events(programme_id, cursor_seq) WHERE cursor_seq IS NOT NULL`.execute(trx);
-  await sql`CREATE INDEX idx_discovery_events_unnumbered ON discovery_events(programme_id, tx, seq) WHERE cursor_seq IS NULL`.execute(trx);
+  await sql`CREATE INDEX idx_discovery_events_unnumbered ON discovery_events(programme_id, seq) WHERE cursor_seq IS NULL`.execute(trx);
   await sql`CREATE INDEX idx_discovery_events_at ON discovery_events(at)`.execute(trx);
 
   await sql.raw(`
