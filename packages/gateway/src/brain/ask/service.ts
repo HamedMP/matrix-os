@@ -10,6 +10,9 @@ import type { VaultIndex } from "../indexer/vault-index.js";
 import { BrainRateLimiter } from "../rate-limit.js";
 import { resolveCitations } from "./citations.js";
 import { buildAskPrompt } from "./prompt.js";
+import type { BrainAppSources } from "../search/app-sources.js";
+
+const MAX_APP_SOURCES = 3;
 
 /** The model behind Ask: the owner's chosen route. Tool-free text in, text out. */
 export interface BrainAnswerPort {
@@ -21,6 +24,8 @@ export interface BrainAskOptions {
   db: Kysely<BrainDatabase>;
   index: VaultIndex;
   answer: BrainAnswerPort | null;
+  /** First-party app rows (Subscriptions, People, Events, …) as extra sources for "all" scope. */
+  apps?: BrainAppSources | null;
   now?: () => number;
   timeoutMs?: number;
 }
@@ -48,7 +53,7 @@ export class BrainAskService {
   }
 
   /** Retrieval only: the sources Ask would use, so the UI can show them before the answer. */
-  async retrieve(raw: BrainAskRequest): Promise<{ sources: BrainAskSource[]; searched: number; rows: Row[] }> {
+  async retrieve(raw: BrainAskRequest): Promise<{ sources: BrainAskSource[]; searched: number; googleOrigin: boolean[] }> {
     const request = BrainAskRequestSchema.parse(raw);
     const sourceId = await this.options.index.sourceId();
     let query = this.options.db.selectFrom("brain_items")
@@ -72,11 +77,21 @@ export class BrainAskService {
         .where("source_id", "=", sourceId).where("deleted_at", "is", null).where("path", "=", request.scope.path).execute()) as Row[];
     }
     const searched = paths ? paths.length : await this.options.index.liveCount();
-    const sources = rows.map((row, i) => ({
-      n: i + 1, itemId: row.id, type: "note" as const, title: row.title, path: row.path,
-      excerpt: excerptFor(row.body, request.question), occurredAt: new Date(row.occurred_at).toISOString(),
-    }));
-    return { sources, searched, rows };
+    const apps = request.scope.kind === "all" && this.options.apps ? await this.options.apps.retrieve(request.question, MAX_APP_SOURCES) : [];
+    rows = rows.slice(0, BRAIN_ASK_MAX_SNIPPETS - apps.length);
+    const sources: BrainAskSource[] = [
+      ...rows.map((row) => ({
+        type: "note" as const, itemId: row.id, title: row.title, path: row.path,
+        excerpt: excerptFor(row.body, request.question), occurredAt: new Date(row.occurred_at).toISOString(),
+      })),
+      ...apps.map((row) => ({
+        type: "app" as const, itemId: `${row.slug}:${row.id}`, title: row.title, path: null, appSlug: row.slug, appLabel: row.label,
+        excerpt: row.text, occurredAt: row.updatedAt,
+      })),
+    ].map((source, i) => ({ n: i + 1, ...source }));
+    // Aligned with `sources` for the S-6 check; app rows are owner-entered, never Google-origin.
+    const googleOrigin = [...rows.map((row) => row.google_origin), ...apps.map(() => false)];
+    return { sources, searched, googleOrigin };
   }
 
   private async neighbourhood(sourceId: string, path: string): Promise<string[]> {
@@ -109,7 +124,7 @@ export class BrainAskService {
     const route = this.options.answer ? await this.options.answer.describe(signal) : null;
     if (!route?.available || !this.options.answer) return finish({ ...base, status: "no_route", sources: retrieved.sources, route: null });
     // S-6: Google-origin snippets reach a model only when the route is authorized for them.
-    const allowed = retrieved.sources.filter((_, i) => route.allowsGoogleData || !retrieved.rows[i]!.google_origin);
+    const allowed = retrieved.sources.filter((_, i) => route.allowsGoogleData || !retrieved.googleOrigin[i]);
     const sources = allowed.map((source, i) => ({ ...source, n: i + 1 }));
     const droppedGoogle = retrieved.sources.length - sources.length;
     const scope = { searched: { note: retrieved.searched }, droppedGoogle };

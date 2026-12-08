@@ -7,11 +7,14 @@ export interface CitationListProps {
   /** Numbers the answer cited; cited sources are marked. */
   cited: readonly number[];
   nowMs: number;
-  onOpenNote(path: string): void;
+  /** Opens a source: its note, or the app that holds an app row. */
+  onOpenSource(source: BrainAskSource): void;
+  /** Whether app rows can open (the host passed an app opener). */
+  canOpenApps?: boolean;
 }
 
 /** The numbered sources an answer can cite (A5 "Sources · N"). Every card opens its note. */
-export function CitationList({ sources, cited, nowMs, onOpenNote }: CitationListProps) {
+export function CitationList({ sources, cited, nowMs, onOpenSource, canOpenApps = false }: CitationListProps) {
   if (sources.length === 0) return null;
   const citedSet = new Set(cited);
   return (
@@ -21,13 +24,13 @@ export function CitationList({ sources, cited, nowMs, onOpenNote }: CitationList
         {sources.map((source) => (
           <li key={source.itemId}>
             <button type="button" className={`mxb-source${citedSet.has(source.n) ? " mxb-source--cited" : ""}`}
-              disabled={!source.path} onClick={() => source.path && onOpenNote(source.path)}
+              disabled={!source.path && !(source.appSlug && canOpenApps)} onClick={() => onOpenSource(source)}
               aria-label={`Source ${source.n}: ${source.title}`}>
               <span className="mxb-source__n">{source.n}</span>
               <FileText size={14} aria-hidden="true" className="mxb-source__icon" />
               <span className="mxb-source__text">
                 <span className="mxb-source__title">{source.title}</span>
-                <span className="mxb-source__meta">Note · edited {formatAgo(source.occurredAt, nowMs) || "recently"}</span>
+                <span className="mxb-source__meta">{source.type === "app" ? source.appLabel ?? "App" : "Note"} · edited {formatAgo(source.occurredAt, nowMs) || "recently"}</span>
               </span>
             </button>
           </li>

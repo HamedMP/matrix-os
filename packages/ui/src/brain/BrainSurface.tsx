@@ -142,7 +142,7 @@ function SecondaryView({ store, state, nowMs, onOpenApp }: { store: BrainStore; 
     case "ask":
       return (
         <AskView key={state.ask?.nonce ?? 0} client={store.client} nowMs={nowMs} initialQuestion={state.ask?.question}
-          scope={state.ask?.scope} onOpenNote={open} onSearch={() => store.showSearch()} />
+          scope={state.ask?.scope} onOpenNote={open} onOpenApp={onOpenApp} onSearch={() => store.showSearch()} />
       );
     default: return null;
   }

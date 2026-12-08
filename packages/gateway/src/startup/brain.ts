@@ -148,11 +148,12 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
         });
         if (await vault.isInitialized()) ensureWatcher();
         let indexedCount = 0;
-        const search = new BrainSearchService({ db, index, computerName, apps: new BrainAppSources(db, options.homePath, computerName) });
+        const apps = new BrainAppSources(db, options.homePath, computerName);
+        const search = new BrainSearchService({ db, index, computerName, apps });
         runtime.index = {
           search,
           graph: new BrainGraphService(db, index),
-          ask: new BrainAskService({ db, index, answer: options.answer ?? null }),
+          ask: new BrainAskService({ db, index, answer: options.answer ?? null, apps }),
           links: new BrainLinksService({ db, vault, index }),
           state: () => {
             void index.liveCount().then((count) => { indexedCount = count; }, (error: unknown) => {
