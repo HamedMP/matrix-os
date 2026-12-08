@@ -343,3 +343,9 @@ Decisions made while the swarm runs. Each names the request, the contract, and w
   - Layers that build on another workstream's unmerged code stay on the branch and are listed in the status file as "PR after WS-<n> lands". They become a sequential follow-on stack once the producer's stack is on `main`, as CLAUDE.md allows.
   - Producers that others build on open first: WS-3 (registries, host), WS-9 (`registerBuiltinSurface`), WS-14 (voice kit), WS-11 (team slots), WS-15 (Settings registry), WS-1, and WS-2 once ENG-635 lands.
   - Priority tonight stays the dev build; opening PRs comes second.
+- **D24 · Agent pushes through `notification_events` (request `ws4-agent-push`).** By ownership.md, WS-4 is first in the `notifications/**` migration order, so WS-4 makes all three changes itself, additively and TDD:
+  1. The migration takes the next version after `main`'s highest (11 today). It adds `agent_item_id uuid` and widens the source check to include `agents`. An `agents` row requires `agent_item_id`; rows written by older bundles stay valid.
+  2. `AttentionPushSchema.target` gains `{ type: "agent_item", itemId, approvalId? }`, and `AttentionPhoneDataSchema` follows.
+  3. An `agents` source adapter, with presence routing as for `coding_agent` and no command text in the preview.
+
+  The reserved versions are WS-4 11, WS-17 12 and WS-13 13. On rebase, a branch renumbers to stay in that order above `main`. WS-17's app must accept the new phone-data target, with unknown targets ignored and never crashing.
