@@ -18,6 +18,9 @@ import { BrainDailyService } from "../brain/daily-service.js";
 import { BrainAskService, type BrainAnswerPort } from "../brain/ask/service.js";
 import { createBrainSearchPort, type BrainSearchPort } from "../brain/search-port.js";
 
+/** Paths with index work queued at once; beyond it the watcher rescans instead. */
+export const MAX_INDEX_QUEUE = 2_000;
+
 export interface StartBrainOptions {
   app: Hono;
   homePath: string;
@@ -78,6 +81,11 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
         // the file, so a delayed hook can never publish an older snapshot over a newer one.
         const indexing = new Map<string, Promise<void>>();
         const indexPath = (path: string): Promise<void> => {
+          // Bounded: past the cap the path is left to a rescan (which re-reads every file) rather than queued.
+          if (!indexing.has(path) && indexing.size >= MAX_INDEX_QUEUE) {
+            watcher?.requestRescan();
+            return Promise.resolve();
+          }
           const next = (indexing.get(path) ?? Promise.resolve())
             .then(async () => { await indexFromDisk(options.homePath, index, path); })
             .catch((error: unknown) => console.warn("[brain] index update failed:", error instanceof Error ? error.name : typeof error));
