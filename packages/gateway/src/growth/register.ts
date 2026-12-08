@@ -50,15 +50,15 @@ export async function registerGrowth(options: RegisterGrowthOptions): Promise<Ga
     log(`[growth] milestone outbox bootstrap failed: ${error instanceof Error ? error.name : 'unknown'}`);
     return mountUnavailable();
   }
-  const milestones = createMilestoneOutbox({
-    db: options.db, platform: options.platform ?? loadGrowthPlatformClient(env), log,
-  });
+  const platform = options.platform ?? loadGrowthPlatformClient(env);
+  const milestones = createMilestoneOutbox({ db: options.db, platform, log });
   milestones.start();
 
   const ownerIds = [...(options.ownerIds ?? []), env.MATRIX_USER_ID, env.MATRIX_CLERK_USER_ID]
     .filter((id): id is string => Boolean(id));
   const principalConfig = readPrincipalRuntimeConfig(env);
   options.app.get('/api/growth/milestones', async (c) => {
+    c.header('Cache-Control', 'no-store');
     try {
       const principal = requireRequestPrincipal(c, principalConfig);
       if (!(ownerIds.length ? ownerIds.includes(principal.userId) : principal.source === 'dev-default')) {
@@ -69,7 +69,9 @@ export async function registerGrowth(options: RegisterGrowthOptions): Promise<Ga
       return c.json({ error: GROWTH_ERROR_MESSAGES.unauthorized, code: 'unauthorized' }, 401);
     }
     try {
-      const body: MilestoneList = await milestones.list();
+      if (!platform) return c.json(unavailable(), 503);
+      const [durable, local] = await Promise.all([platform.listOwnerMilestones(), milestones.list()]);
+      const body: MilestoneList = { milestones: durable, recentConfirmations: local.milestones, pending: local.pending };
       return c.json(body);
     } catch (error: unknown) {
       log(`[growth] milestone list failed: ${error instanceof Error ? error.name : 'unknown'}`);

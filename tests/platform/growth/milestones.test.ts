@@ -35,6 +35,12 @@ describe('milestone repository', () => {
     expect(await recordMilestone(db, { clerkUserId: OWNER, milestone: 'agent_started', at: T0 })).toEqual({ firstTime: true, activated: false, count: 1 });
     expect((await listOwnerMilestones(db, OWNER)).map((row) => row.milestone)).toEqual(['agent_started']);
   });
+
+  it('keeps the duration of the first occurrence in the durable owner list', async () => {
+    await recordMilestone(db, { clerkUserId: OWNER, milestone: 'agent_started', at: T0, durationSeconds: 42 });
+    await recordMilestone(db, { clerkUserId: OWNER, milestone: 'agent_started', at: new Date(T0.getTime() + 1), durationSeconds: 5 });
+    expect(await listOwnerMilestones(db, OWNER)).toMatchObject([{ milestone: 'agent_started', firstDurationSeconds: 42 }]);
+  });
 });
 
 describe('milestone runtime route', () => {
@@ -98,6 +104,23 @@ describe('milestone runtime route', () => {
     expect(await (await second(new Date('2026-12-08T23:59:59Z'))).json()).toMatchObject({ count: 1 });
     expect(await (await second(new Date('2026-12-09T00:00:00Z'))).json()).toMatchObject({ count: 2 });
     expect((await listOwnerMilestones(db, OWNER)).find(row => row.milestone === 'active_day')?.count).toBe(2);
+  });
+
+  it('replays the same active-day receipt when clock correction crosses midnight', async () => {
+    const before = new Date('2026-12-08T23:59:59Z');
+    const after = new Date('2026-12-09T00:00:01Z');
+    let serverTime = before;
+    const runtime = createMilestoneRuntimeRoutes({
+      db, platformSecret: SECRET, gates: { umbrellaOn: true, enabled: async () => true }, now: () => serverTime,
+    });
+    const activeReport = { milestone: 'active_day', runRef: 'old-clock-report', occurredAt: '2020-01-01T00:00:00Z' };
+    const first = await (await post('ava', token('ava', 'm-ava'), activeReport, runtime)).json();
+    expect(first).toMatchObject({ firstTime: true, count: 1 });
+    serverTime = after;
+    expect(await (await post('ava', token('ava', 'm-ava'), activeReport, runtime)).json()).toEqual(first);
+    expect(await (await post('ava', token('ava', 'm-ava'), {
+      ...activeReport, runRef: 'today-report', occurredAt: after.toISOString(),
+    }, runtime)).json()).toMatchObject({ firstTime: false, count: 2 });
   });
 
   it('checks a second runtime slot against its own machine when the gateway names the slot', async () => {
