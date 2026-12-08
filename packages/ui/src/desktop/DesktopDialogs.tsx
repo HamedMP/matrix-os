@@ -116,15 +116,20 @@ export function RenameDialog({
 }
 
 // swarm-stub: Toast with Undo from WS-3 (packages/ui/src/studio). Same contract: message + Undo for 5 s.
-export function DesktopUndoToast({ pending, onDismiss, zIndex = 1000 }: { pending: DesktopUndo | null; onDismiss: () => void; zIndex?: number }) {
+/** Each toast slot sits this far above the previous one, so two Undo toasts never cover each other. */
+const TOAST_SLOT_PX = 52;
+
+export function DesktopUndoToast({ pending, onDismiss, zIndex = 1000, slot = 0 }: { pending: DesktopUndo | null; onDismiss: () => void; zIndex?: number; slot?: number }) {
   if (!pending) return null;
   return (
     <div
       role="status"
       aria-live="polite"
       data-desktop-undo-toast
-      className="pointer-events-auto fixed bottom-24 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-lg border px-3 py-2 text-[13px] shadow-lg"
+      data-toast-slot={slot}
+      className="pointer-events-auto fixed left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-lg border px-3 py-2 text-[13px] shadow-lg"
       style={{
+        bottom: 96 + slot * TOAST_SLOT_PX,
         zIndex,
         background: "var(--bg-overlay, var(--bg-surface, var(--popover)))",
         color: "var(--text-primary, var(--popover-foreground))",
@@ -138,14 +143,14 @@ export function DesktopUndoToast({ pending, onDismiss, zIndex = 1000 }: { pendin
   );
 }
 
-/** D-9: "Added to your desktop" with Undo, through the same toast slot as Sort's Undo. */
+/** D-9: "Added to your desktop" with Undo, one slot above Sort's Undo so both stay usable. */
 export function NewAppToast({ arrival, onUndo, onDismiss, zIndex }: {
   arrival: { path: string; message: string } | null;
   onUndo: () => void;
   onDismiss: () => void;
   zIndex?: number;
 }) {
-  return <DesktopUndoToast pending={arrival ? { id: 0, message: arrival.message, undo: onUndo } : null} onDismiss={onDismiss} zIndex={zIndex} />;
+  return <DesktopUndoToast pending={arrival ? { id: 0, message: arrival.message, undo: onUndo } : null} onDismiss={onDismiss} zIndex={zIndex} slot={1} />;
 }
 
 /** The "New" badge on a just-created app's tile, cleared on first open. */
