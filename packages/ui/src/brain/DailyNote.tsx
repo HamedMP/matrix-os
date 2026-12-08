@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight, NotebookPen } from "lucide-react";
 import { brainErrorCopy, type BrainDailyResponse } from "@matrix-os/contracts/brain";
+import { formatShortcut } from "../studio/primitives/primitive-model.js";
+import { BRAIN_CAPTURE_SHORTCUT } from "./capture-request.js";
 import { BrainRequestError, type BrainClient } from "./brain-client.js";
 import { useDelayedFlag } from "./use-delayed-flag.js";
 import { shiftDate } from "./brain-format.js";
@@ -119,7 +121,7 @@ export function DailyNote({ client, date, today, changeSeq, editor, onOpened, on
         <button type="button" className="mxb-icon-button" aria-label="Previous day" onClick={() => onChangeDate(shiftDate(date, -1))}><ChevronLeft size={15} aria-hidden="true" /></button>
         <button type="button" className="mxb-icon-button" aria-label="Next day" onClick={() => onChangeDate(shiftDate(date, 1))}><ChevronRight size={15} aria-hidden="true" /></button>
         <button type="button" className="mxb-button" disabled={date === today} onClick={() => onChangeDate(today)}>Today</button>
-        <button type="button" className="mxb-button" onClick={onCapture} title="Capture to Brain (⌘⇧C)"><NotebookPen size={14} aria-hidden="true" /> Capture</button>
+        <button type="button" className="mxb-button" onClick={onCapture} title={`Capture to Brain (${formatShortcut(BRAIN_CAPTURE_SHORTCUT)})`}><NotebookPen size={14} aria-hidden="true" /> Capture</button>
       </header>
       <div className="mxb-daily__body">
         <div className="mxb-daily__note">

@@ -1,4 +1,4 @@
-/* Graph colours come only from Studio tokens (light and dark follow the host theme). */
+/* Graph colors follow the host palette. */
 .mxb-root {
   --mxb-graph-note: var(--text-tertiary, var(--mxb-faint));
   --mxb-graph-person: var(--success, var(--mxb-accent));
@@ -7,6 +7,15 @@
   --mxb-graph-edge: var(--border-subtle, var(--mxb-border));
   --mxb-graph-label: var(--text-secondary, var(--mxb-muted));
   --mxb-graph-ring: var(--focus-ring, var(--mxb-focus));
+}
+[data-studio-v2] .mxb-root--studio {
+  --mxb-graph-note: var(--studio-text-faint);
+  --mxb-graph-person: var(--studio-status-done);
+  --mxb-graph-project: var(--studio-status-info);
+  --mxb-graph-daily: var(--studio-tint-text-done);
+  --mxb-graph-edge: var(--studio-border-default);
+  --mxb-graph-label: var(--studio-text-muted);
+  --mxb-graph-ring: var(--studio-ring);
 }
 .mxb-graph { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
 .mxb-graph__header { display: flex; align-items: center; gap: 8px; height: 48px; padding: 0 16px; border-bottom: 1px solid var(--mxb-border); flex: none; }

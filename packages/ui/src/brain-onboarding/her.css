@@ -17,6 +17,20 @@
 }
 .her-root *, .her-root *::before, .her-root *::after { box-sizing: border-box; }
 .her-root :focus-visible { outline: 2px solid var(--focus-ring, var(--matrix-ring)); outline-offset: 2px; }
+[data-studio-v2] .mxb-root--studio .her-root {
+  --her-text: var(--studio-text-primary);
+  --her-muted: var(--studio-text-muted);
+  --her-surface: var(--studio-surface-base);
+  --her-sunken: var(--studio-surface-sunken);
+  --her-border: var(--studio-border-default);
+  --her-primary: var(--studio-action-primary);
+  --her-on-primary: var(--studio-action-primary-fg);
+  --her-ok: var(--studio-status-done);
+  --her-ok-muted: var(--studio-tint-done);
+  --her-ok-text: var(--studio-tint-text-done);
+  --her-danger: var(--studio-tint-text-failed);
+  font-family: var(--studio-font-sans);
+}
 .her-topbar { display: flex; align-items: center; gap: 16px; height: 48px; padding: 0 20px; flex: none; }
 .her-brand { font-weight: 600; flex: 1; }
 .her-progress { display: flex; gap: 4px; list-style: none; margin: 0; padding: 0; }

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BrainGraph } from "@matrix-os/contracts/brain";
 import { GraphView } from "../../../packages/ui/src/brain/graph/GraphView.js";
@@ -48,5 +48,36 @@ describe("GraphView", () => {
     unmount();
     render(<GraphView loadGraph={vi.fn().mockResolvedValue(graph({ nodes: [], edges: [] }))} currentPath={null} onOpenNote={vi.fn()} />);
     expect(await screen.findByText(/No notes to show yet/)).toBeTruthy();
+  });
+
+  it("repaints settled graph labels when Studio Appearance changes", async () => {
+    const root = document.documentElement;
+    const context = {
+      fillStyle: "", setTransform: vi.fn(), clearRect: vi.fn(), translate: vi.fn(), scale: vi.fn(),
+      beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), stroke: vi.fn(), arc: vi.fn(), fill: vi.fn(),
+      fillText: vi.fn(function (this: { fillStyle: string }) { return this.fillStyle; }),
+    };
+    const getContext = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as unknown as CanvasRenderingContext2D);
+    const loadGraph = vi.fn().mockResolvedValue(graph());
+    try {
+      root.dataset.studioV2 = "";
+      root.dataset.studioTheme = "light";
+      render(<GraphView loadGraph={loadGraph} currentPath={null} onOpenNote={vi.fn()} />);
+      const canvas = await screen.findByLabelText("Graph of 2 notes");
+      canvas.parentElement!.style.setProperty("--mxb-graph-label", "#333333");
+      await waitFor(() => expect(context.fillText.mock.results.at(-1)?.value).toBe("#333333"));
+      await waitFor(() => expect(screen.queryByText(/arranging/)).toBeNull());
+      await act(async () => { await new Promise(requestAnimationFrame); });
+
+      canvas.parentElement!.style.setProperty("--mxb-graph-label", "#eeeeee");
+      root.dataset.studioTheme = "dark";
+      await waitFor(() => expect(context.fillText.mock.results.at(-1)?.value).toBe("#eeeeee"));
+      expect(loadGraph).toHaveBeenCalledTimes(1);
+    } finally {
+      cleanup();
+      delete root.dataset.studioTheme;
+      delete root.dataset.studioV2;
+      getContext.mockRestore();
+    }
   });
 });
