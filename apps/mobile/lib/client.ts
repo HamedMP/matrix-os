@@ -111,7 +111,11 @@ export interface ComputerClient {
 }
 
 export interface MobileMatrixClient {
-  computers: { list(): Promise<StudioComputer[]> };
+  computers: {
+    list(): Promise<StudioComputer[]>;
+    /** The last list was one page of a longer one: computers past it were not listed (or checked). */
+    incomplete(): boolean;
+  };
   computer(computerId: string): ComputerClient;
 }
 
@@ -172,6 +176,8 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
    * A screen restored from the launch cache can ask for a computer before this
    * client listed any: list once, then look again (still unknown → rejected).
    */
+  let incomplete = false;
+
   async function knownEntry(computerId: string) {
     const entry = known.get(computerId);
     if (entry) return entry;
@@ -186,6 +192,7 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
 
   async function list(): Promise<StudioComputer[]> {
     const connection = await deps.getConnection();
+    let cut = false;
     const next = new Map<string, { computer: StudioComputer; token: () => Promise<string | null> }>();
     if (!deps.isHosted(connection.url)) {
       const computer: StudioComputer = {
@@ -202,6 +209,7 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
       const token = await deps.getToken();
       if (!token) throw new Error(COMPUTER_UNAVAILABLE);
       const inventory = await deps.listInventory(token);
+      cut = inventory.hasMore;
       for (const item of inventory.items) {
         const computer: StudioComputer = {
           id: computerIdOf(item.handle, item.runtimeSlot),
@@ -219,6 +227,7 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
     const live = new Set([...next.values()].map((entry) => connectorKey(entry.computer)));
     for (const key of connectors.keys()) if (!live.has(key)) connectors.delete(key);
     known = next;
+    incomplete = cut;
     return [...next.values()].map((entry) => entry.computer);
   }
 
@@ -313,7 +322,7 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
     };
   }
 
-  return { computers: { list }, computer };
+  return { computers: { list, incomplete: () => incomplete }, computer };
 }
 
 /**

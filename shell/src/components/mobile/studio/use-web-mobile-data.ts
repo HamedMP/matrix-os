@@ -103,7 +103,7 @@ export function useWebMobileData(now: number): WebMobileData {
     states,
     totals: studioTotals(reachable.map((computer) => states[computer.id] ?? { kind: "loading" })),
     // Every computer takes part, so one that was never checked keeps "All caught up" away.
-    inbox: mergeInbox(computers.map((computer) => ({ id: computer.id, label: computer.label })), inboxStates, now),
+    inbox: mergeInbox(computers.map((computer) => ({ id: computer.id, label: computer.label })), inboxStates, now, { listIncomplete: computersQuery.data?.incomplete ?? false }),
     connection,
     updatedAt,
     loading: computersQuery.isPending,

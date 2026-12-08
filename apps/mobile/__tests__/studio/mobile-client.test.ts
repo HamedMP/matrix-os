@@ -226,3 +226,14 @@ describe("approval revoke through the client (D16)", () => {
     expect(revokeApproval).toHaveBeenCalledWith("https://app.matrix-os.com/vm/alice", expect.any(Function), "apr_1", expect.objectContaining({ decisionId: "dec_0001", revision: 5 }));
   });
 });
+
+describe("an account with more computers than one list page (Greptile #4134, Native parity)", () => {
+  it("says the computer list was cut, so the Inbox can refuse All caught up", async () => {
+    const client = createMobileMatrixClient(deps({ listInventory: async () => ({ ...inventory, hasMore: true }) }));
+    await client.computers.list();
+    expect(client.computers.incomplete()).toBe(true);
+    const whole = createMobileMatrixClient(deps());
+    await whole.computers.list();
+    expect(whole.computers.incomplete()).toBe(false);
+  });
+});
