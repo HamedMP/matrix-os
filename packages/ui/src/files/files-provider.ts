@@ -1,6 +1,11 @@
 import {
   FilesSearchResultSchema,
   FilesTextSearchResultSchema,
+  FilesRecentsResponseSchema,
+  FilesTagsResponseSchema,
+  type FileTag,
+  type FilesRecentsResponse,
+  type FilesTagsResponse,
   type FilesSearchResult,
   type FilesTextSearchResult,
   FileVersionsResponseSchema,
@@ -35,6 +40,18 @@ export interface FilesProvider {
   rawUrl?(path: string): string;
   /** Up to `maxBytes` of a file, for previews and Quick Look. */
   read?(path: string, maxBytes: number, signal?: AbortSignal): Promise<Blob>;
+  /** F-1 colour tags on this computer. */
+  tags?: {
+    inDir(dir: string): Promise<FilesTagsResponse>;
+    withTag(tag: FileTag): Promise<FilesTagsResponse>;
+    set(path: string, tag: FileTag, on: boolean): Promise<void>;
+    move(from: string, to: string): Promise<void>;
+  };
+  /** F-1 Recent: files opened on this computer. */
+  recents?: {
+    list(): Promise<FilesRecentsResponse>;
+    record(path: string): Promise<void>;
+  };
   /** F-16 project text search (ripgrep on the computer). */
   textSearch?(query: { q: string; path: string; caseSensitive: boolean; wholeWord: boolean; regex: boolean }, signal: AbortSignal): Promise<FilesTextSearchResult>;
   /** F-7 name/content search on this computer. */
@@ -120,6 +137,16 @@ export function createGatewayFilesProvider(
       if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
       return readBounded(response, maxBytes);
     },
+    tags: {
+      inDir: (dir) => getJson(fetchFn, `${gatewayUrl}/api/files/tags?${new URLSearchParams({ dir })}`).then((body) => FilesTagsResponseSchema.parse(body)),
+      withTag: (tag) => getJson(fetchFn, `${gatewayUrl}/api/files/tags?${new URLSearchParams({ tag })}`).then((body) => FilesTagsResponseSchema.parse(body)),
+      set: (path, tag, on) => postJson(fetchFn, `${gatewayUrl}/api/files/tags`, { path, tag, on }).then(() => undefined),
+      move: (from, to) => postJson(fetchFn, `${gatewayUrl}/api/files/tags/move`, { from, to }).then(() => undefined),
+    },
+    recents: {
+      list: () => getJson(fetchFn, `${gatewayUrl}/api/files/recents`).then((body) => FilesRecentsResponseSchema.parse(body)),
+      record: (path) => postJson(fetchFn, `${gatewayUrl}/api/files/recents`, { path }).then(() => undefined),
+    },
     async textSearch(query, signal) {
       const params = new URLSearchParams({
         q: query.q, path: query.path,
@@ -199,6 +226,18 @@ export function createGatewayFilesProvider(
       },
     },
   };
+}
+
+async function getJson(fetchFn: typeof fetch, url: string): Promise<unknown> {
+  let response: Response;
+  try {
+    response = await fetchFn(url, { cache: "no-store", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  } catch (error: unknown) {
+    console.warn("[files] Request failed:", error instanceof Error ? error.name : "UnknownError");
+    throw new FilesProviderError("offline");
+  }
+  if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
+  return response.json();
 }
 
 async function postJson(fetchFn: typeof fetch, url: string, body: unknown): Promise<unknown> {
