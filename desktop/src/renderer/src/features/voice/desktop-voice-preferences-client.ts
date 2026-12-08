@@ -1,6 +1,7 @@
 import { VoicePreferencesSchema } from "@matrix-os/contracts/voice-preferences";
 import type { VoicePreferencesClient } from "@matrix-os/ui/voice-settings";
 import type { ApiClient } from "../../lib/api";
+import type { DesktopRequestSession } from "../../../../shared/request-session";
 import { AppError } from "../../../../shared/app-error";
 import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "../../stores/runtime-generation";
 
@@ -8,7 +9,10 @@ import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "../../stor
 // The API client resolves the runtime and bearer at request time, so this client is bound to
 // the account/computer generation it was created in: after a switch it sends nothing and
 // discards any answer that settles late, so one computer's settings never land on another.
-export function createDesktopVoicePreferencesClient(api: ApiClient): VoicePreferencesClient {
+export function createDesktopVoicePreferencesClient(base: ApiClient, session?: DesktopRequestSession): VoicePreferencesClient {
+  // Bound to the session it was created in: the trusted core cancels its requests once another
+  // account or computer is selected, even if the bearer changes before a request leaves.
+  const api = session ? base.forSession(session) : base;
   const generation = captureRuntimeGeneration();
   const current = () => isCurrentRuntimeGeneration(generation);
   return {

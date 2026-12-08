@@ -22,7 +22,8 @@ export default function DesktopTalkLayer() {
   const platformHost = useConnection((state) => state.platformHost);
   const runtimeSlot = useConnection((state) => state.runtimeSlot);
   const transport = useMemo(() => (api ? createDesktopVoiceTransport({ api, platformHost, runtimeSlot }) : null), [api, platformHost, runtimeSlot]);
-  const preferences = useMemo(() => (api ? createDesktopVoicePreferencesClient(api) : null), [api]);
+  const authGeneration = useConnection((state) => state.authGeneration);
+  const preferences = useMemo(() => (api ? createDesktopVoicePreferencesClient(api, { authGeneration, runtimeSlot }) : null), [api, authGeneration, runtimeSlot]);
   if (!transport || !preferences) return null;
   return <TalkLayer key={`${platformHost}:${runtimeSlot}`} transport={transport} preferencesClient={preferences} />;
 }
