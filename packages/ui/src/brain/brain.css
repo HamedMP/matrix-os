@@ -154,7 +154,7 @@
   padding: 8px 8px 8px 12px; pointer-events: auto;
   border: 1px solid var(--mxb-border); border-radius: 8px;
   background: var(--mxb-raised); color: var(--mxb-text);
-  box-shadow: 0 6px 24px rgb(0 0 0 / 0.12);
+  box-shadow: 0 6px 24px color-mix(in srgb, var(--mxb-text) 12%, transparent);
 }
 .mxb-toast--error { border-color: var(--mxb-danger); }
 .mxb-toast__action {
@@ -314,12 +314,13 @@
 
 /* ── Daily note (A3) ────────────────────────────────────────────────── */
 .mxb-daily { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.mxb-daily__bar { display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 12px 0 16px; border-bottom: 1px solid var(--mxb-border); flex: none; }
+.mxb-daily__bar { display: flex; align-items: center; gap: 6px; height: 46px; padding: 0 16px 0 20px; border-bottom: 1px solid var(--mxb-border); flex: none; }
 .mxb-daily__crumb { font-weight: 600; }
+.mxb-daily__weekday { color: var(--mxb-muted); font-size: 12px; }
 .mxb-daily__bar .mxb-button { display: inline-flex; align-items: center; gap: 6px; }
 .mxb-daily__body { display: flex; flex: 1; min-height: 0; }
 .mxb-daily__note { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
-.mxb-daily__title { margin: 0; padding: 24px 24px 4px; font-size: 26px; font-weight: 600; letter-spacing: -0.01em; }
+.mxb-daily__title { margin: 0; padding: 32px max(24px, calc((100% - 720px) / 2)) 4px; font-size: 26px; font-weight: 600; letter-spacing: -0.01em; }
 .mxb-daily__side {
   width: 260px; flex: none; overflow-y: auto; padding: 14px 12px;
   display: flex; flex-direction: column; gap: 10px; border-left: 1px solid var(--mxb-border);
@@ -338,7 +339,7 @@
 
 /* ── Ask (A5) ───────────────────────────────────────────────────────── */
 .mxb-ask { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.mxb-ask__bar { display: flex; align-items: baseline; gap: 8px; height: 40px; line-height: 40px; padding: 0 16px; border-bottom: 1px solid var(--mxb-border); flex: none; }
+.mxb-ask__bar { display: flex; align-items: baseline; gap: 8px; height: 46px; line-height: 46px; padding: 0 16px; border-bottom: 1px solid var(--mxb-border); flex: none; }
 .mxb-ask__body { display: flex; flex: 1; min-height: 0; }
 .mxb-ask__thread { display: flex; flex-direction: column; flex: 1; min-width: 0; overflow-y: auto; padding: 20px max(20px, 6%); }
 .mxb-ask__turn { display: flex; flex-direction: column; gap: 10px; }
@@ -412,3 +413,22 @@
 .mxb-settings__source-main { display: flex; flex-direction: column; gap: 2px; }
 .mxb-settings__source-name { font-weight: 500; }
 .mxb-settings__source-meta { color: var(--mxb-muted); font-size: 12px; }
+
+/* ── Month (A3) ─────────────────────────────────────────────────────── */
+.mxb-cal { padding: 2px 2px 6px; }
+.mxb-cal__title { margin: 0 0 8px; font-size: 13px; font-weight: 600; }
+.mxb-cal__row, .mxb-cal__days { display: grid; grid-template-columns: repeat(7, 1fr); row-gap: 2px; }
+.mxb-cal__weekday { color: var(--mxb-faint); font-size: 11px; text-align: center; padding-bottom: 4px; }
+.mxb-cal__day {
+  position: relative; display: grid; place-items: center; height: 30px; margin: 0 1px;
+  border: 0; border-radius: 6px; background: transparent; color: var(--mxb-text);
+  font: inherit; font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer;
+}
+.mxb-cal__day:hover { background: var(--mxb-hover); }
+.mxb-cal__day[data-today="true"] { box-shadow: inset 0 0 0 1px var(--mxb-text); }
+.mxb-cal__day.is-open, .mxb-cal__day.is-open:hover { background: var(--mxb-primary); color: var(--mxb-on-primary); box-shadow: none; }
+.mxb-cal__day.has-note::after {
+  content: ""; position: absolute; bottom: 3px; left: 50%; width: 4px; height: 4px; margin-left: -2px;
+  border-radius: 50%; background: var(--mxb-accent);
+}
+.mxb-cal__day.is-open.has-note::after { background: var(--mxb-on-primary); }
