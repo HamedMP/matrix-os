@@ -529,4 +529,18 @@ describe("Telegram rabbit (C2)", () => {
     expect(() => readTelegramConfig({ TELEGRAM_BOT_TOKEN: `123456:${"A".repeat(35)}`, TELEGRAM_BOT_USERNAME: "matrix_rabbit",
       TELEGRAM_WEBHOOK_SECRET: secret, TELEGRAM_WEBHOOK_PATH_SECRET: path })).toThrow();
   });
+
+  it.each([
+    ["ABot", false],
+    ["AbBot", true],
+    ["A" + "_".repeat(28) + "bOt", true],
+    ["A" + "_".repeat(29) + "bOt", false],
+  ] as const)("validates the Telegram bot username length with or without @ (%s)", (username, valid) => {
+    for (const prefix of ["", "@"]) {
+      const read = () => readTelegramConfig({ TELEGRAM_BOT_TOKEN: config.botToken, TELEGRAM_BOT_USERNAME: prefix + username,
+        TELEGRAM_WEBHOOK_SECRET: secret, TELEGRAM_WEBHOOK_PATH_SECRET: path });
+      if (valid) expect(read()?.botUsername).toBe(username);
+      else expect(read).toThrow("Telegram configuration is invalid");
+    }
+  });
 });

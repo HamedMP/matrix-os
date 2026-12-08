@@ -18,7 +18,7 @@ const secretList = z.string().max(600).transform((value) => value.split(",").map
   .pipe(z.array(z.string().regex(/^[A-Za-z0-9_-]{32,256}$/)).min(1).max(2));
 const ConfigSchema = z.object({
   botToken: z.string().regex(/^\d{5,20}:[A-Za-z0-9_-]{30,100}$/),
-  botUsername: z.string().regex(/^[A-Za-z][A-Za-z0-9_]{3,30}bot$/i),
+  botUsername: z.string().regex(/^[A-Za-z][A-Za-z0-9_]{1,28}bot$/i),
   webhookSecrets: secretList,
   pathSecrets: secretList,
 });
