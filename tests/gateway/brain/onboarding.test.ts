@@ -232,3 +232,28 @@ describe("C5 Looks right (O-4)", () => {
     }
   });
 });
+
+describe("Suggestions only for installed apps (Greptile #4167)", () => {
+  it("offers no app that is missing from ~/apps, and refuses to accept one removed since", async () => {
+    const { rm } = await import("node:fs/promises");
+    const { join } = await import("node:path");
+    const { createBrainHarness: make } = await import("./brain-test-support.js");
+    const h = await make({ answer: null });
+    try {
+      await rm(join(h.home, "apps/chores"), { recursive: true });
+      const started = BrainOnboardingStateSchema.parse((await (await h.request("/onboarding/start", { method: "POST" })).json()).session);
+      await h.request("/onboarding/answers", { method: "POST", body: json({ sessionId: started.id, baseRevision: started.revision, text: "My daughter Mia and I live in Porto." }) });
+      const list = await (await h.request("/onboarding/suggestions")).json();
+      const apps = list.suggestions.map((s: { app: string }) => s.app);
+      expect(apps).toContain("brain-people");
+      expect(apps).not.toContain("chores");
+      await rm(join(h.home, "apps/brain-people"), { recursive: true });
+      const people = list.suggestions.find((s: { app: string }) => s.app === "brain-people");
+      const res = await h.request(`/onboarding/suggestions/${people.id}/decision`, { method: "POST", body: json({ decision: "accept", baseRevision: people.revision }) });
+      expect(res.status).toBe(404);
+      expect((await (await h.request("/onboarding/summary")).json()).apps).toEqual([]);
+    } finally {
+      await h.close();
+    }
+  });
+});

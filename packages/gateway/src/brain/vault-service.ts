@@ -226,7 +226,10 @@ export class VaultService {
     const target = await resolveVaultPath(this.homePath, to, "note");
     await mkdir(dirname(target), { recursive: true });
     await resolveVaultPath(this.homePath, to, "note");
-    const note = await withOwnerFileMutation(this.homePath, () => withOwnerFilePublishLock(this.homePath, source, async (lock) => {
+    // Both files are locked, in path order, so the sync daemon cannot create the destination between
+    // the existence check and the rename (and two renames can never deadlock on each other).
+    const [first, second] = source < target ? [source, target] : [target, source];
+    const note = await withOwnerFileMutation(this.homePath, () => withOwnerFilePublishLock(this.homePath, first, (firstLock) => withOwnerFilePublishLock(this.homePath, second, async (secondLock) => {
       const current = await this.readAbsolute(from, source);
       if (!current) throw new BrainError("not_found");
       if (current.etag !== baseEtag) throw new BrainNoteConflict(current);
@@ -236,10 +239,11 @@ export class VaultService {
       } catch (error: unknown) {
         if (errorCode(error) !== "ENOENT") throw error;
       }
-      await lock.assertHeld();
+      await firstLock.assertHeld();
+      await secondLock.assertHeld();
       await rename(source, target);
       return current;
-    }));
+    })));
     await this.runHook(() => this.hooks?.afterRemove(from));
     await this.runHook(() => this.hooks?.afterWrite(to, note.content, note.etag, new Date()));
     this.onChange({ path: from, change: "deleted", etag: null });

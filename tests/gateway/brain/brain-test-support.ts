@@ -36,8 +36,16 @@ export interface BrainHarness {
 }
 
 /** A gateway-shaped app: auth middleware sets the principal, then the real Brain startup mounts its routes. */
-export async function createBrainHarness(options: { db?: "none"; principal?: string | null; answer?: BrainAnswerPort | null; appPlacer?: BrainAppPlacer | null; watchVault?: boolean; voicePorts?: () => HerVoicePorts | null; env?: Record<string, string> } = {}): Promise<BrainHarness> {
+export async function createBrainHarness(options: { db?: "none"; principal?: string | null; answer?: BrainAnswerPort | null; appPlacer?: BrainAppPlacer | null; watchVault?: boolean; voicePorts?: () => HerVoicePorts | null; env?: Record<string, string>; installApps?: boolean } = {}): Promise<BrainHarness> {
   const home = await mkdtemp(join(tmpdir(), "brain-home-"));
+  // The five suggestable apps ship in home/apps, so a real home has them; tests can opt out.
+  if (options.installApps !== false) {
+    const { mkdir: makeDir, writeFile: write } = await import("node:fs/promises");
+    for (const slug of ["brain-people", "brain-subscriptions", "events", "birthdays", "chores"]) {
+      await makeDir(join(home, "apps", slug), { recursive: true });
+      await write(join(home, "apps", slug, "matrix.json"), JSON.stringify({ name: slug }));
+    }
+  }
   const store = options.db === "none" ? null : await createBrainDb();
   const app = new Hono();
   app.use("*", async (c, next) => {

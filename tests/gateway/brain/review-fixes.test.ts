@@ -132,3 +132,42 @@ describe("Greptile #4164 fixes", () => {
     }
   });
 });
+
+describe("Greptile #4165 second review", () => {
+  it("never re-appends a capture that was undone while a replay was in flight", async () => {
+    const h = await createBrainHarness();
+    try {
+      const body = { clientCaptureId: randomUUID(), text: "only once", localDate: "2026-12-08", localTime: "09:00" };
+      const saved = await (await h.request("/captures", { method: "POST", body: json(body) })).json();
+      await h.db.updateTable("brain_captures").set({ status: "pending" }).where("id", "=", saved.id).execute();
+      const [replay, undo] = await Promise.all([
+        h.request("/captures", { method: "POST", body: json(body) }),
+        h.request(`/captures/${saved.id}/undo`, { method: "POST" }),
+      ]);
+      expect(replay.status).toBe(200);
+      expect(undo.status).toBe(200);
+      const content = await readFile(join(h.home, "brain/Daily/2026-12-08.md"), "utf8");
+      const row = await h.db.selectFrom("brain_captures").select("status").where("id", "=", saved.id).executeTakeFirstOrThrow();
+      // Whatever order they ran in, the note agrees with the row: undone means the text is gone.
+      expect(row.status).toBe("undone");
+      expect(content).not.toContain("only once");
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("stops removing missing notes between batches once paused", async () => {
+    const store = await createBrainDb();
+    try {
+      await bootstrapBrainDatabase(store.db);
+      const { VaultIndex } = await import("../../../packages/gateway/src/brain/indexer/vault-index.js");
+      const index = new VaultIndex(store.db, OWNER);
+      for (let i = 0; i < 1_500; i += 1) await index.upsertNote(`Inbox/n${i}.md`, "x", `e${i}`, new Date());
+      // Paused after the first batch began: the first 1,000 are removed, the rest wait for resume.
+      const removed = await index.removeNotes(Array.from({ length: 1_500 }, (_, i) => `Inbox/n${i}.md`), () => true);
+      expect(removed).toBe(1_000);
+    } finally {
+      await store.destroy();
+    }
+  });
+});
