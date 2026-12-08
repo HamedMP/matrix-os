@@ -1,11 +1,16 @@
 import type { Context, Hono } from "hono";
-import type { StudioV2ModuleHandle, StudioV2StartupContext } from "../server/studio-v2-startup.js";
+import type { StudioV2ModuleHandle } from "../server/studio-v2-startup.js";
 import { createUsageSummaryRoutes, type UsageSummaryRouteOptions } from "../ai-usage/summary-route.js";
 import type { Kysely } from "kysely";
 import { createSignOutReadinessRoutes, homeMirrorReadinessSource } from "../account/sign-out-readiness.js";
 import { AccountPoolRepository } from "../ai-accounts/repository.js";
 import { createAccountPoolRoutes, poolCandidatesFromAccounts } from "../ai-accounts/pool-routes.js";
 import { BudgetRepository, createBudgetRoutes } from "../ai-accounts/budgets.js";
+import { SwitchEventRepository, createAccountSwitcher, createSwitchRoutes, type AccountSwitchPort } from "../ai-accounts/switch-events.js";
+import type { StudioV2ModuleContext, StudioV2Port } from "../server/studio-v2-startup.js";
+
+/** WS-4 calls this at the next turn boundary after a limit (spec 2792 LC-19, decision D20). */
+export const ACCOUNT_SWITCH_PORT: StudioV2Port<AccountSwitchPort> = { id: "ws15.account-switch" };
 
 /**
  * The one composer for WS-15 gateway routes (spec 2792 "Integration
@@ -19,7 +24,7 @@ export function registerStudioLifecycleRoutes(app: Hono, options: UsageSummaryRo
   ownerDb?: Kysely<any>;
   /** Provider V3 accounts, for the pool's "Add an account" list. */
   providerAccounts?: () => Promise<ReadonlyArray<{ id: string; vendor: string; authMethod: string | null; accountLabel: string | null; state: string }>>;
-}): { close(): void } {
+}): { close(): void; switcher: AccountSwitchPort } {
   const usageSummary = createUsageSummaryRoutes(options);
   app.route("/", usageSummary.routes);
   app.route("/", createSignOutReadinessRoutes({
@@ -56,8 +61,28 @@ export function registerStudioLifecycleRoutes(app: Hono, options: UsageSummaryRo
     getOwnerId: options.getOwnerId,
     ...(options.env ? { env: options.env } : {}),
   }));
+  const switchEvents = options.ownerDb ? new SwitchEventRepository(options.ownerDb) : null;
+  const switchesReady = switchEvents
+    ? switchEvents.bootstrap().then(() => switchEvents, (error: unknown) => {
+      console.error("[ai-accounts] switch events unavailable", error instanceof Error ? error.name : typeof error);
+      return null;
+    })
+    : Promise.resolve(null);
+  app.route("/", createSwitchRoutes({
+    events: () => switchesReady, runtimeOwnerId: options.runtimeOwnerId, getOwnerId: options.getOwnerId,
+    ...(options.env ? { env: options.env } : {}),
+  }));
+  const switcher = createAccountSwitcher({ pool: () => poolReady, events: () => switchesReady, env: options.env ?? process.env });
+  const sweep = setInterval(() => {
+    void switchesReady.then((events) => events?.sweep(new Date())).catch((error: unknown) => {
+      console.warn("[ai-accounts] switch event sweep failed", error instanceof Error ? error.name : typeof error);
+    });
+  }, 24 * 60 * 60_000);
+  sweep.unref?.();
   return {
+    switcher,
     close() {
+      clearInterval(sweep);
       usageSummary.close();
     },
   };
@@ -67,9 +92,9 @@ export function registerStudioLifecycleRoutes(app: Hono, options: UsageSummaryRo
  * WS-15's Studio v2 gateway module (decision D18): one line in
  * STUDIO_V2_MODULES. The routes still answer 503 while the flag is off.
  */
-export async function startLifecycleStudio(ctx: StudioV2StartupContext): Promise<StudioV2ModuleHandle> {
+export async function startLifecycleStudio(ctx: StudioV2ModuleContext): Promise<StudioV2ModuleHandle> {
   const getOwnerId = (c: Context) => ctx.optionalPrincipal(c)?.userId ?? null;
-  return registerStudioLifecycleRoutes(ctx.app, {
+  const registered = registerStudioLifecycleRoutes(ctx.app, {
     homePath: ctx.homePath,
     runtimeOwnerId: ctx.ownerId,
     getOwnerId,
@@ -79,4 +104,6 @@ export async function startLifecycleStudio(ctx: StudioV2StartupContext): Promise
     providerAccounts: async () => (await ctx.aiProviders.getSnapshot()).accounts,
     env: ctx.env as NodeJS.ProcessEnv,
   });
+  ctx.ports.provide(ACCOUNT_SWITCH_PORT, registered.switcher);
+  return { close: registered.close };
 }
