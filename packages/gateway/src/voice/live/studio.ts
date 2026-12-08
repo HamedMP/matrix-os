@@ -1,4 +1,5 @@
 import { defineStudioV2Port, type StudioV2ModuleContext, type StudioV2ModuleHandle } from "../../server/studio-v2-startup.js";
+import type { RequestPrincipal } from "../../request-principal.js";
 import { createVoicePreferencesStore } from "../preferences-store.js";
 import { createVoiceRuntime, type VoiceRuntime } from "./runtime.js";
 import { registerVoiceSessionWebSocket } from "./ws.js";
@@ -20,13 +21,34 @@ const FEATURE_GATE_PORT = defineStudioV2Port<{ isEnabled(flag: string): Promise<
  * STUDIO_V2_MODULES so it closes first: live sessions get `ended{server_shutdown}`
  * while the rest of the gateway is still up.
  */
+const MAX_OWNER_IDS = 8;
+
+/**
+ * The owner fence, from the owner the gateway already resolved for the composer
+ * (`MATRIX_USER_ID`, else `MATRIX_CLERK_USER_ID`; its dev principal in local dev).
+ * Reading `MATRIX_USER_ID` here instead let every signed-in principal through on a
+ * host that names its owner only by `MATRIX_CLERK_USER_ID`. With no owner known
+ * nobody is the owner in production; outside it, only the gateway's own dev principal.
+ */
+export function voiceOwnerFence(ctx: Pick<StudioV2ModuleContext, "ownerId" | "ownerIds" | "env">): (principal: RequestPrincipal) => boolean {
+  const owners = new Set<string>();
+  const resolved: ReadonlyArray<string | undefined> = [ctx.ownerId, ...(Array.isArray(ctx.ownerIds) ? ctx.ownerIds : [])];
+  for (const candidate of resolved.slice(0, MAX_OWNER_IDS)) {
+    const id = typeof candidate === "string" ? candidate.trim() : "";
+    if (id) owners.add(id);
+  }
+  const production = ctx.env.NODE_ENV === "production";
+  return (principal) => {
+    if (owners.size > 0) return owners.has(principal.userId);
+    return !production && principal.source === "dev-default";
+  };
+}
+
 export async function startVoiceStudio(ctx: StudioV2ModuleContext): Promise<StudioV2ModuleHandle> {
-  const configuredOwner = ctx.env.MATRIX_USER_ID;
   const runtime = createVoiceRuntime({
     env: ctx.env as NodeJS.ProcessEnv,
     getPrincipal: (c) => ctx.requirePrincipal(c),
-    // A configured owner id must match; local dev has a single principal.
-    isOwner: (principal) => !configuredOwner || principal.userId === configuredOwner,
+    isOwner: voiceOwnerFence(ctx),
     preferences: createVoicePreferencesStore({ homePath: ctx.homePath }),
     featureGate: () => ctx.ports.get(FEATURE_GATE_PORT),
   });
