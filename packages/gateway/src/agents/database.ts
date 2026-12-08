@@ -205,6 +205,19 @@ export interface AgentReviewRecipientsTable {
   state: string;
 }
 
+export interface AgentHandoffsTable {
+  id: string;
+  owner_id: string;
+  client_request_id: string;
+  from_node_id: string;
+  from_name: string;
+  to_node_id: string;
+  to_name: string;
+  computer_id: string | null;
+  delivered: boolean;
+  created_at: Timestamp;
+}
+
 export interface AgentDecisionsTable {
   id: string;
   owner_id: string;
@@ -303,6 +316,7 @@ export interface AgentsDatabase {
   agent_review_batches: AgentReviewBatchesTable;
   agent_review_comments: AgentReviewCommentsTable;
   agent_review_recipients: AgentReviewRecipientsTable;
+  agent_handoffs: AgentHandoffsTable;
   agents_schema_migrations: AgentsSchemaMigrationsTable;
 }
 
@@ -544,6 +558,23 @@ async function createReviewBatches(trx: Transaction<AgentsDatabase>): Promise<vo
   )`.execute(trx);
 }
 
+/** ORC-2 handoffs (C2). */
+async function createHandoffs(trx: Transaction<AgentsDatabase>): Promise<void> {
+  await sql`CREATE TABLE agent_handoffs (
+    id uuid PRIMARY KEY,
+    owner_id text NOT NULL CHECK (char_length(owner_id) BETWEEN 1 AND 128),
+    client_request_id text NOT NULL CHECK (char_length(client_request_id) <= 64),
+    from_node_id text NOT NULL CHECK (char_length(from_node_id) <= 400),
+    from_name text NOT NULL CHECK (char_length(from_name) <= 64),
+    to_node_id text NOT NULL CHECK (char_length(to_node_id) <= 400),
+    to_name text NOT NULL CHECK (char_length(to_name) <= 64),
+    computer_id text CHECK (char_length(computer_id) <= 64),
+    delivered boolean NOT NULL,
+    created_at timestamptz NOT NULL,
+    UNIQUE (owner_id, client_request_id)
+  )`.execute(trx);
+}
+
 /** ORC-3 decision gates (C2). */
 async function createDecisions(trx: Transaction<AgentsDatabase>): Promise<void> {
   await sql`CREATE TABLE agent_decisions (
@@ -631,6 +662,7 @@ export const AGENTS_MIGRATIONS: readonly AgentsMigration[] = [
   { version: 7, name: "broadcasts", up: createBroadcasts },
   { version: 8, name: "decisions", up: createDecisions },
   { version: 9, name: "review_batches", up: createReviewBatches },
+  { version: 10, name: "handoffs", up: createHandoffs },
 ];
 
 const SCHEMA_LOCK = "matrix-agents-schema";
