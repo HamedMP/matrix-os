@@ -311,7 +311,7 @@ The expand steps use `ADD COLUMN IF NOT EXISTS` and nullable or defaulted column
   - WS-3 the `packages/ui` primitives (ContextMenu, Toast with Undo, Dialog, Tabs) and the registries `registerTabSurface`, `registerSidebarRowMenu` and `registerStudioCommand` (spec 2781);
   - WS-4 `agents.sessions.listArchived`, `restore`, `deleteForever` and `send`, and the inbox model for R11 cards;
   - WS-3/WS-9 `projects.listArchived`, `restore` and `deleteForever` for L11;
-  - WS-6 `RabbitMemoryService` (spec 2784: `client.rabbits.memory.{pin,unpin,edit,forget}`, which wraps `bot_memory_items` and its new `pinned_at`), used for the Rabbits tab and for upkeep;
+  - WS-6 `RabbitMemoryService` (spec 2784: `client.rabbits.memory.{list,pin,unpin,edit,forget}`, which wraps `bot_memory_items` and its new `pinned_at`), used for the Rabbits tab and for upkeep;
   - WS-14 `speech.dictation.open(opts) → DictationHandle` (spec 2791), which streams partial and final text;
   - WS-7 the Brain Memory section host and `BrainSearchPort`, which kernel `memory_search` delegates conversation and notes search to (spec 2785);
   - WS-4 the `InboxSource` interface `{source, list(cursor), subscribe(onChange)}`;

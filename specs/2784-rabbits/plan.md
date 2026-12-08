@@ -172,6 +172,7 @@ The 30 family/plush full-body renders land in B5.
   - an own-account run records tokens with a null price and no dollars;
   - "today" respects the owner's time zone across midnight.
 - `tests/gateway/rabbits/memory-pin-edit.test.ts`:
+  - WS-5's actual consumer pages through live memories, never sees a forgotten memory, and is refused for a foreign rabbit;
   - pin, edit and forget are revision-checked;
   - a forgotten item cannot be edited;
   - the existing `forget`/`confirm` routes are unchanged.
@@ -402,7 +403,7 @@ Needs WS-4's spawn API and wait graph, and WS-9's streamed browser and recording
 | C3 | `feat(rabbits): teach a task and save as skill` | `gateway/src/rabbits/skill-writer.ts`, `ui/src/rabbits/TeachTask.tsx`, `ui/src/rabbits/SaveAsSkill.tsx` | The recording stops at 10 min; the skill path goes through `resolveWithinHome` + `SAFE_SLUG` and uses an exclusive create (`wx`); the skill appears in the inventory; e2e `teach-task` | 34.9 `3148:93273` |
 | C4 | `refactor(rabbits): remove bot copy and finish the rename` | `ui/src/chat-agents/AgentRecipesPanel.tsx`, `ui/src/agents-providers/BotUseAuthorizationPanel.tsx`, the copy test `tests/ui/rabbits/rabbit-copy.test.ts`; Agents tab mount (+1 line) | The copy scan renders the real components and finds no "bot" in rabbit surfaces' text; the Agents page Rabbits tab renders `RabbitGallery` | 3d.1 `3043:6398` |
 | C5 | `feat(rabbits): add the Schedules page` (**only if spec FR-39 is confirmed**) | `ui/src/rabbits/schedules/{SchedulesPage,SchedulesTable,NewScheduleSheet,ScheduleRuns}.tsx`, `gateway/src/rabbits/schedules-routes.ts`, `client/src/rabbits/schedules.ts`; rail registration (+1 line) | A new schedule shows its next three runs from `compileRruleSubset` (real function); "Run once now" creates one run on real PG; a This Mac schedule shows the sleep warning; e2e `schedules-page` | 3e.1–3e.4 `3045:7290/7727/8318/8842` |
-| C6 | Reserved for a layer split off by the size rule | — | — | — |
+| C6 | `rabbits.tasks.run` for Brain and Discover, with typed input and output, approved effects and bounded duration | Add the owner-scoped gateway task port and share the DTO in the rabbit contracts | Test a valid consumer task, invalid result, timeout and forbidden effect with no execution | WS-7 and WS-12 call the port |
 
 **Contract step (follow-up, not in these stacks).** Remove `avatarSeed` reads two host releases after A2, and record it in this ticket.
 
@@ -410,7 +411,7 @@ Needs WS-4's spawn API and wait graph, and WS-9's streamed browser and recording
 
 - **Wave 1:** A1 → A6. A1 can start once WS-2 L2 and WS-3 L1 have merged (program Wave 0). A4 waits for #3614/#3616 (or ships with chat-led mode behind its own flag `studio_v2_rabbits_chat_hatch`). Nothing in Stack A depends on a Wave 2 or Wave 3 workstream: WS-9, WS-11, WS-13, WS-14 and WS-16 interfaces are optional with a stated fallback.
 - **Wave 2:** B1 → B6.
-- **Wave 3:** C1 → C4.
+- **Wave 3:** C1 → C4, optional C5, then C6 for the Brain and Discover task port.
 - A quality week follows each wave, with recorded walkthroughs on Web Canvas, Web Desktop and Electron Desktop.
 
 ## Interfaces this plan blocks on

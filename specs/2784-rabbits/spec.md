@@ -472,7 +472,7 @@ SDK in `@matrix-os/client`, reached per computer as `client.computer(slot).rabbi
 | Namespace | Methods |
 |---|---|
 | `needs` | `get`, `fix` |
-| `memory` | `pin`, `unpin`, `edit`, `forget` |
+| `memory` | `list`, `pin`, `unpin`, `edit`, `forget` |
 | `drafts` | `create`, `get`, `update`, `dryRun`, `hatch`, `discard` |
 | `templates` | `list`, `import`, `export` |
 | `warrens` | `list`, `create`, `get`, `update`, `remove`, `members.*`, `cards.*`, `memory.*` |
@@ -570,6 +570,7 @@ The bot outbox events (`bots/events.ts`) stay as they are. The rabbit projector 
   - `WorkerTree` (34.7);
   - the Agents page tab slot.
 - WS-5: `memory upkeep` over `RabbitMemoryService`.
+  - A3 provides `memory.list({ rabbitId, cursor?, limit? })` over the owner-scoped `RabbitMemoryService`. It returns an opaque cursor and at most 50 live memories. Chat's Rabbits tab and upkeep use the same permission check and paged reader.
 - WS-8: store listing kind `rabbit_template`.
 - WS-9:
   - the Canvas context-menu host (L10.x on Canvas; Stack A uses WS-3's row menu instead);
