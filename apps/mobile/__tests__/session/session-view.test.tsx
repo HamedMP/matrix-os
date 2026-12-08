@@ -52,13 +52,13 @@ const takeControl = async (leaseEpoch?: number) => {
   await attach("writer", leaseEpoch);
 };
 
-function renderView(onRestart: (() => Promise<string | null>) | null = async () => "next") {
+function renderView(onRestart: (() => Promise<string | null>) | null = async () => "next", status: "working" | "done" = "working") {
   return render(
     <SessionView
       computerId="alice:primary"
       computerLabel="Main computer"
       sessionId={REF}
-      session={{ id: REF, computerId: "alice:primary", kind: "terminal", name: "fix-ci", agent: "claude", status: "working" }}
+      session={{ id: REF, computerId: "alice:primary", kind: "terminal", name: "fix-ci", agent: "claude", status }}
       siblings={[]}
       onRestart={onRestart ?? undefined}
     />,
@@ -71,6 +71,14 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
     mockConnect.mockClear();
   });
   afterEach(cleanup);
+
+  it("opens a completed terminal from Studio as ended without retrying its socket", () => {
+    renderView(null, "done");
+    expect(screen.getByText("Ended")).toBeTruthy();
+    expect(screen.getByText("Restart unavailable")).toBeTruthy();
+    expect(screen.queryByTestId("session-retry")).toBeNull();
+    expect(mockConnect).not.toHaveBeenCalled();
+  });
 
   it("opens as an observer and never steals the session", async () => {
     renderView();

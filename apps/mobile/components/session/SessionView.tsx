@@ -36,13 +36,16 @@ export function SessionView({ computerId, computerLabel, session, sessionId, sib
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const surface = useRef<TerminalSurfaceHandle | null>(null);
-  const connection = useSessionConnection(computerId, sessionId, surface);
+  const listedEnded = session?.kind === "terminal" && session.status === "done";
+  const connection = useSessionConnection(computerId, sessionId, surface, !listedEnded);
   const [ctrlArmed, setCtrlArmed] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const { mode } = connection;
-  const showAttaching = useAfter(mode.phase === "attaching", mTokens.skeletonDelayMs);
-  const showReconnecting = useAfter(mode.phase === "reconnecting", RECONNECTING_AFTER_MS);
-  const controlling = mode.phase === "controlling" || (mode.phase === "reconnecting" && mode.resumeTo === "controlling");
+  const phase = listedEnded ? "ended" : mode.phase;
+  const showAttaching = useAfter(phase === "attaching", mTokens.skeletonDelayMs);
+  const showReconnecting = useAfter(phase === "reconnecting", RECONNECTING_AFTER_MS);
+  const controlling = phase === "controlling" || (phase === "reconnecting" && mode.resumeTo === "controlling");
+  const ended = phase === "ended";
   const title = session ? (session.agent ? `${session.name} · ${session.agent}` : session.name) : "Session";
 
   const typed = (data: string) => {
@@ -60,11 +63,11 @@ export function SessionView({ computerId, computerLabel, session, sessionId, sib
         </PressableScale>
         <View style={styles.titleBox}>
           <Text numberOfLines={1} accessibilityRole="header" style={styles.title}>{title}</Text>
-          <Text numberOfLines={1} style={styles.subtitle}>{`${computerLabel} · ${controlling ? "You're typing" : "Watching"}`}</Text>
+          <Text numberOfLines={1} style={styles.subtitle}>{ended ? computerLabel : `${computerLabel} · ${controlling ? "You're typing" : "Watching"}`}</Text>
         </View>
-        {mode.phase === "observing" ? (
+        {phase === "observing" ? (
           <Button testID="session-take-control" label={mode.leaseRevoked ? "Resume here" : "Take control"} onPress={connection.takeControl} />
-        ) : mode.phase === "controlling" ? (
+        ) : phase === "controlling" ? (
           <Button testID="session-release-control" label="Watch" variant="secondary" onPress={connection.releaseControl} />
         ) : null}
       </View>
@@ -118,15 +121,15 @@ export function SessionView({ computerId, computerLabel, session, sessionId, sib
             <Text style={styles.overlayText}>Attaching…</Text>
           </View>
         ) : null}
-        {mode.phase === "ended" || mode.phase === "failed" ? (
-          <View style={styles.overlay} testID={`session-${mode.phase}`}>
+        {ended || phase === "failed" ? (
+          <View style={styles.overlay} testID={`session-${phase}`}>
             <Text style={styles.overlayTitle}>
-              {mode.phase === "ended" ? `Ended${mode.exitCode !== null ? ` · exit ${mode.exitCode}` : ""}` : "Can't reach this session"}
+              {ended ? `Ended${mode.exitCode !== null ? ` · exit ${mode.exitCode}` : ""}` : "Can't reach this session"}
             </Text>
             <Text style={styles.overlayText}>
-              {mode.phase === "ended" ? "Its output stays on the computer." : "The computer didn't answer in time."}
+              {ended ? "Its output stays on the computer." : "The computer didn't answer in time."}
             </Text>
-            {mode.phase === "ended" && onRestart ? (
+            {ended && onRestart ? (
               <Button
                 testID="session-restart"
                 label="Restart"
@@ -140,8 +143,8 @@ export function SessionView({ computerId, computerLabel, session, sessionId, sib
                 }}
               />
             ) : null}
-            {mode.phase === "ended" && !onRestart ? <Text style={styles.overlayText}>Restart unavailable</Text> : null}
-            {mode.phase === "failed" ? (
+            {ended && !onRestart ? <Text style={styles.overlayText}>Restart unavailable</Text> : null}
+            {phase === "failed" ? (
               <Button testID="session-retry" label="Retry" onPress={connection.retry} />
             ) : null}
           </View>

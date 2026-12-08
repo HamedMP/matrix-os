@@ -26,7 +26,7 @@ export function InboxProvider({ children }: { children: ReactNode }) {
     const timer = setInterval(() => setNow(Date.now()), 15_000);
     return () => clearInterval(timer);
   }, []);
-  const inbox = useInbox(studio.computers, now);
+  const inbox = useInbox(studio, now);
   const { decide, viewOf } = useDecide(() => void inbox.refresh());
   const value: InboxContextValue = {
     inbox,

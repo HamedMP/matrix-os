@@ -45,7 +45,13 @@ export interface SessionConnection {
  * dropped socket reconnects watching, and keys typed while it was down are
  * reported as not sent, never replayed (MB-V7, tightened: see session-mode.ts).
  */
-export function useSessionConnection(computerId: string, sessionId: string, surface: { current: SessionSurface | null }): SessionConnection {
+export function useSessionConnection(
+  computerId: string,
+  sessionId: string,
+  surface: { current: SessionSurface | null },
+  /** False when the socket must stay closed, such as for a terminal already listed as done. */
+  active: boolean = true,
+): SessionConnection {
   const client = useMobileClient();
   const [mode, dispatch] = useReducer(reduceSessionMode, INITIAL_SESSION_MODE);
   const [held, setHeld] = useState<HeldInput>(EMPTY_HELD_INPUT);
@@ -98,8 +104,9 @@ export function useSessionConnection(computerId: string, sessionId: string, surf
 
   // An ended terminal is not attached again until Restart or Retry (Greptile #4132).
   const ended = mode.phase === "ended";
+  const attached = active;
   useEffect(() => {
-    if (ended) return;
+    if (ended || !attached) return;
     let active = true;
     const timeout = setTimeout(() => {
       if (active) dispatch({ type: "socket-failed" });
@@ -148,7 +155,7 @@ export function useSessionConnection(computerId: string, sessionId: string, surf
       connection.current?.detach();
       connection.current = null;
     };
-  }, [client, computerId, sessionId, wantsControl, attempt, onFrame, ended]);
+  }, [client, computerId, sessionId, wantsControl, attempt, onFrame, ended, attached]);
 
   // A key the open socket refused is retried on that same socket, in order. Keys typed while the
   // socket was down never reach here: every attach drops them before the session controls again.

@@ -17,7 +17,7 @@ const item = (id: string, over: Partial<InboxItem> = {}): InboxItem => ({
 const computers = [{ id: "a:primary", label: "Main computer" }, { id: "a:mac", label: "This Mac" }];
 
 function inbox(states: Record<string, ComputerInboxState>): InboxState {
-  return { merged: mergeInbox(computers, states, NOW), states, loading: false, refresh: jest.fn(async () => undefined) };
+  return { merged: mergeInbox(computers, states, NOW), states, loading: false, inventoryFailed: false, refresh: jest.fn(async () => undefined) };
 }
 
 function renderInbox(value: InboxState) {
