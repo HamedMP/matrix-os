@@ -240,7 +240,6 @@ import { createHermesRoutes } from "./routes/hermes.js";
 import { createSettingsRoutes } from "./routes/settings.js";
 import { startGatewayPlugins } from "./server/plugin-startup.js";
 import { registerSettingsRoutes } from "./server/settings-routes.js";
-import { registerWs9Routes } from "./server/ws9-routes.js";
 import { createGatewayHomeMirrorLifecycle } from "./sync/home-mirror-lifecycle.js";
 import { initializeSyncInfrastructure } from "./sync/infrastructure.js";
 
@@ -1777,7 +1776,6 @@ export async function createGateway(config: GatewayConfig) {
   // Persistent collection is opt-in per computer until product review approves a general rollout (spec 651).
   const usageHistoryEnabled = process.env.MATRIX_AI_USAGE_HISTORY === "true";
   const usageHistory = usageHistoryEnabled && kyselyInstance && terminalRuntimeOwnerId ? startUsageHistory({db:kyselyInstance,owner:terminalRuntimeOwnerId,home:homePath}) : undefined;
-  const ws9Routes = registerWs9Routes(app, { homePath, ownerId: process.env.MATRIX_USER_ID, watcher, osViewState: osViewStateRepository, onOsViewChanged: (ownerId, state) => broadcastToOwner(ownerId, { type: "os-view:changed", revision: state.revision, updatedAt: state.updatedAt }) });
   registerSettingsRoutes({
     app, homePath, settingsRoutes, botServices, runtimeOwnerId: terminalRuntimeOwnerId, usageHistory, usageHistoryEnabled,
     getStartedEnabled: process.env.MATRIX_GET_STARTED_ENABLED === "true",
@@ -1948,7 +1946,6 @@ export async function createGateway(config: GatewayConfig) {
       customMcp.stop();
       await processManager.shutdownAll();
       await forwardTunnelHub.close();
-      ws9Routes.close();
       await watcher.close();
       await homeMirrorLifecycle.mirror?.stop();
       await homeMirrorLifecycle.startup?.catch((err: unknown) => {

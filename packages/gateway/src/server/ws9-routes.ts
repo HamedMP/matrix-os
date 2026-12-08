@@ -6,6 +6,7 @@ import { createNewAppPlacer, type NewAppPlacementRepository } from "../apps-crea
 import { ws9FlagEnabled } from "../os-view-state/ws9-feature-gate.js";
 import { registerFileVersionRoutes } from "../files/versions-routes.js";
 import type { FileChangeEvent } from "../watcher.js";
+import type { StudioV2ModuleHandle, StudioV2StartupContext } from "./studio-v2-startup.js";
 
 /**
  * WS-9 (spec 2787) gateway wiring, mounted with one line in `server.ts`.
@@ -56,4 +57,17 @@ export function registerWs9Routes(app: Hono, deps: Ws9RouteDeps = {}): Ws9Routes
   const appsCreated = createAppsCreatedWatcher({ watcher, homePath, placeNew: placer.placeNew });
   void appsCreated.reconcileRecent();
   return { close: () => appsCreated.close() };
+}
+
+/** WS-9 entry in the Studio v2 startup composer (D18). */
+export async function startDesktopFilesStudio(ctx: StudioV2StartupContext): Promise<StudioV2ModuleHandle> {
+  const routes = registerWs9Routes(ctx.app, {
+    env: ctx.env,
+    homePath: ctx.homePath,
+    ownerId: ctx.ownerId,
+    watcher: ctx.watcher,
+    osViewState: ctx.osViewState,
+    onOsViewChanged: (ownerId, state) => ctx.broadcastToOwner(ownerId, { type: "os-view:changed", revision: state.revision, updatedAt: state.updatedAt }),
+  });
+  return { close: () => routes.close() };
 }
