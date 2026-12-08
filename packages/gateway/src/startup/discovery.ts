@@ -19,6 +19,7 @@ import { createPlatformPublicLinks, type DiscoveryPublicLinksPort } from "../dis
 import { discoveryEnabled as relayGateOpen } from "../discovery/feature-gate.js";
 import { AnalysisService, type DiscoveryAnalysisPort } from "../discovery/analysis-service.js";
 import type { RequestPrincipal } from "../request-principal.js";
+import type { StudioV2ModuleHandle, StudioV2StartupContext } from "../server/studio-v2-startup.js";
 
 export const DISCOVERY_SWEEP_INTERVAL_MS = 60 * 60 * 1000;
 
@@ -180,4 +181,30 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
       if (sweeping) await sweeping;
     },
   };
+}
+
+/**
+ * Discover's entry in the Studio v2 composer (program D18): mounts `/api/discovery`
+ * and the signed relay path, and closes the worker and sweeper on shutdown, before
+ * the owner pool closes (modules close in reverse start order).
+ */
+export async function startDiscoveryStudio(ctx: StudioV2StartupContext): Promise<StudioV2ModuleHandle> {
+  const discovery = await startDiscovery({
+    kysely: ctx.kysely,
+    ownerId: ctx.ownerId ?? "default",
+    ownerIds: ctx.ownerIds,
+    hostLabel: ctx.handle ?? "this computer",
+    homePath: ctx.homePath,
+    gate: createEnvDiscoveryFeatureGate(ctx.env),
+    getPrincipal: (c) => ctx.optionalPrincipal(c),
+    ...(ctx.env.MATRIX_SYNC_RUNTIME_TOKEN ? { relaySecret: ctx.env.MATRIX_SYNC_RUNTIME_TOKEN } : {}),
+    platform: {
+      ...(ctx.env.PLATFORM_INTERNAL_URL ? { url: ctx.env.PLATFORM_INTERNAL_URL } : {}),
+      ...(ctx.handle ? { handle: ctx.handle } : {}),
+      ...(ctx.env.MATRIX_RUNTIME_SLOT ? { runtimeSlot: ctx.env.MATRIX_RUNTIME_SLOT } : {}),
+    },
+  });
+  ctx.app.route("/api/discovery", discovery.routes);
+  ctx.app.route("/", discovery.relayRoutes);
+  return { close: () => discovery.close() };
 }
