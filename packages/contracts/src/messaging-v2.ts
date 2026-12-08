@@ -269,3 +269,26 @@ export function slackSpendLine(microusd: number | null, capMicrousd: number | nu
   return `${microusd === null ? "billing…" : formatMicrousd(microusd)} · billed to you${cap}`;
 }
 export const SLACK_SPEND_LINE = /^(\$\d+\.\d{2}|billing…) · billed to you( · cap \$\d+(\.\d{2})?\/month)?$/;
+
+/** R-W6 (Figma 41.2): reminders, "done" and "needs you" pings the rabbit sends first. Ids and text only, never secrets. */
+export const MessagingNotifyRequestSchema = z.object({
+  kind: z.enum(["reminder", "done", "needs_you"]),
+  text: z.string().min(1).max(600),
+  chatId: z.string().regex(/^[A-Za-z0-9_.:-]{1,160}$/).optional(),
+  dedupeKey: z.string().regex(/^[A-Za-z0-9_.:-]{1,128}$/),
+}).strict();
+export type MessagingNotifyRequest = z.infer<typeof MessagingNotifyRequestSchema>;
+export const MessagingNotifyResultSchema = z.object({ status: z.enum(["queued", "duplicate", "disabled", "full"]) }).strict();
+const ClockSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+export const RabbitPreferencesSchema = z.object({
+  voiceReplies: z.boolean(),
+  messageFirst: z.boolean(),
+  askBeforeActing: z.boolean(),
+  quietStart: ClockSchema,
+  quietEnd: ClockSchema,
+  timezone: z.string().min(1).max(64).regex(/^[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+){0,2}$|^UTC$/),
+  revision: z.number().int().min(0),
+}).strict();
+export type RabbitPreferences = z.infer<typeof RabbitPreferencesSchema>;
+export const RabbitPreferencesUpdateSchema = RabbitPreferencesSchema.omit({ revision: true }).extend({ baseRevision: z.number().int().min(0) }).strict();
+export const DEFAULT_RABBIT_PREFERENCES: RabbitPreferences = { voiceReplies: true, messageFirst: true, askBeforeActing: true, quietStart: "22:00", quietEnd: "08:00", timezone: "UTC", revision: 0 };
