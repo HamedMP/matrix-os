@@ -87,7 +87,6 @@ export async function readTeamRoster(deps: TeamRosterDeps, input: {
           displayName: member.displayName ?? profile?.displayName ?? member.actorId,
           ...(emailAddress ? { emailAddress } : {}),
           role: viewerRole(member.role),
-          joinedAt: member.sourceUpdatedAt.toISOString(),
           ...(fdeLabels.has(member.actorId) ? { fde: fdeLabels.get(member.actorId) ? { homeOrganizationName: fdeLabels.get(member.actorId)! } : {} } : {}),
         };
       }),

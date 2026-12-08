@@ -30,7 +30,8 @@ export const TeamMemberSchema = z.object({
   displayName: z.string().trim().min(1).max(200),
   emailAddress: z.email().max(320).optional(),
   role: OrganizationManagementRoleSchema,
-  joinedAt: z.iso.datetime(),
+  /** Omitted until the projection keeps the membership's creation time (its update time is not a join date). */
+  joinedAt: z.iso.datetime().optional(),
   /** Set for a forward-deployed engineer: shown as "Name (FDE, <home org>)" (spec 2789 R-41). */
   fde: z.object({ homeOrganizationName: z.string().min(1).max(200).optional() }).strict().optional(),
 }).strict();
@@ -130,8 +131,9 @@ export const OrganizationInviteSchema = z.discriminatedUnion("kind", [
   }).strict(),
 ]);
 
+/** Every pending invite plus the 100 most recent closed ones. */
 export const OrganizationInviteListSchema = z.object({
-  invites: z.array(OrganizationInviteSchema).max(TEAM_PENDING_INVITES_PER_ORG),
+  invites: z.array(OrganizationInviteSchema).max(TEAM_PENDING_INVITES_PER_ORG + 100),
 }).strict();
 
 export const CreateEmailInvitesInputSchema = z.object({
