@@ -10,7 +10,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AppFrame, AskRabbitBox, EmptyHome } from "../../../../_shared/office-ui";
 import { instantToMs, type CalendarEvent, type IsoInstant } from "../../../../_shared/office-accounts/types/calendar";
 import type { CalendarState } from "../../model";
-import { addDays, dayKeyAt, instantAtWall } from "../../model/dates";
+import { addDays, dayKeyAt, dayStartMs, instantAtWall } from "../../model/dates";
 import type { CalendarView } from "../../model/ranges";
 import { formatTime, formatWeekdayShort } from "../format";
 import { freeBusyRows, todayTimeline, toApprove, upcoming, type TimelineEntry } from "./home-model";
@@ -117,9 +117,19 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
   const answered = rangeHasToday && state.accountsStatus === "ready" && state.eventsStatus === "ready" && state.unreadAccounts.length === 0;
   const timeline = useMemo(() => todayTimeline({ events: state.events, proposals: state.proposals, timeZone: state.timeZone, now, allAccountsAnswered: answered }),
     [state.events, state.proposals, state.timeZone, now, answered]);
-  const approvals = useMemo(() => toApprove(state.proposals, state.events, now, state.timeZone).filter((item) => !declining.includes(item.proposal.id)),
-    [state.proposals, state.events, now, state.timeZone, declining]);
   const upcomingEvents = useUpcomingEvents(readEvents, state, now);
+  // Clashes are checked against today's events and the upcoming days read for the home; a
+  // proposal past what was read says its clashes could not be checked.
+  const clashEvents = useMemo(() => {
+    if (!Array.isArray(upcomingEvents)) return state.events;
+    const seen = new Set(state.events.map((event) => event.id));
+    return [...state.events, ...upcomingEvents.filter((event) => !seen.has(event.id))];
+  }, [state.events, upcomingEvents]);
+  const checkedUntil = Array.isArray(upcomingEvents)
+    ? dayStartMs(addDays(dayKeyAt(now, state.timeZone), 1 + UPCOMING_DAYS), state.timeZone)
+    : rangeHasToday && state.eventsStatus === "ready" ? instantToMs(state.range.end) : now;
+  const approvals = useMemo(() => toApprove(state.proposals, clashEvents, now, state.timeZone, checkedUntil).filter((item) => !declining.includes(item.proposal.id)),
+    [state.proposals, clashEvents, now, state.timeZone, checkedUntil, declining]);
   const next = useMemo(() => upcoming(Array.isArray(upcomingEvents) ? upcomingEvents : [], state.proposals, state.timeZone, now), [upcomingEvents, state.proposals, state.timeZone, now]);
   const visibleCalendars = state.calendars.filter((calendar) => calendar.visible).length;
   const freeBusy = useMemo(() => freeBusyRows({
@@ -206,14 +216,14 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
               <p className="oui-home__muted">Nothing to approve. When a rabbit proposes a time, it shows here.</p>
             ) : (
               <ul className="cal-home__approvals">
-                {approvals.map(({ proposal, clash }) => (
+                {approvals.map(({ proposal, clash, checked }) => (
                   <li key={proposal.id} className="cal-home__approval" data-proposal-id={proposal.id}>
                     <div className="cal-home__approval-head">
                       <span className="cal-home__tag">Proposed</span>
                       <span className="cal-home__approval-title">{proposal.title || "Proposed time"}</span>
                       <span className="oui-home__muted">{formatWeekdayShort(dayKeyAt(instantToMs(proposal.start), state.timeZone))} {formatTime(instantToMs(proposal.start), state.timeZone)}</span>
                     </div>
-                    <p className="oui-home__muted">{clash ?? (proposal.note || "Proposed by the Assistant.")}</p>
+                    <p className="oui-home__muted">{clash ?? (checked ? (proposal.note || "Proposed by the Assistant.") : "Couldn't check clashes for this day.")}</p>
                     <div className="cal-home__approval-actions">
                       <button type="button" className="oui-button oui-button--primary" onClick={() => onProposal(proposal.id)}>Approve</button>
                       <button type="button" className="oui-button oui-button--ghost" onClick={() => onProposal(proposal.id)}>Move</button>
@@ -245,8 +255,9 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
           )}
           <section className="cal-home__card" aria-labelledby="cal-home-upcoming">
             <h2 id="cal-home-upcoming" className="oui-home__heading">Upcoming</h2>
+            {upcomingEvents === "failed" && <p className="oui-home__muted" role="status">Couldn't check the next days.</p>}
             {next.length === 0 ? (
-              <p className="oui-home__muted">{state.eventsStatus === "ready" ? "Nothing else this week." : " "}</p>
+              <p className="oui-home__muted">{Array.isArray(upcomingEvents) ? "Nothing else this week." : " "}</p>
             ) : (
               <ul className="cal-home__upcoming">
                 {next.map((item) => (

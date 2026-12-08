@@ -8,7 +8,10 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { clearOfficeHomeMemory } from "../../../../home/apps/_shared/office-ui/home/office-home-client";
-import { setup, settle } from "./helpers";
+import { render } from "@testing-library/react";
+import React from "react";
+import { CalendarHome } from "../../../../home/apps/calendar/src/ui/home/CalendarHome";
+import { NOW, setup, settle } from "./helpers";
 
 afterEach(() => { cleanup(); clearOfficeHomeMemory(); vi.useRealTimers(); });
 
@@ -94,6 +97,28 @@ describe("Calendar Today home Upcoming", () => {
     await settle();
     const upcomingSection = screen.getByRole("heading", { name: "Upcoming" }).closest("section")!;
     await waitFor(() => expect(within(upcomingSection).getByText(/^Dinner/)).toBeTruthy());
+    expect(within(upcomingSection).queryByText("Nothing else this week.")).toBeNull();
+  });
+
+  // Fault: a proposal for tomorrow is checked only against today's events and shows no clash.
+  it("names tomorrow's clash for a proposal while the grid is in Day view", async () => {
+    const { store } = await setup({ officeBridge: on, preferences: { view: "day" } });
+    act(() => { store.receiveProposals([{ ...proposal, id: "p-dinner", title: "Late sync", start: "2026-11-24T23:15:00Z", end: "2026-11-24T23:45:00Z" }]); });
+    await settle();
+    await waitFor(() => expect(screen.getByText("Clashes with Dinner")).toBeTruthy());
+  });
+
+  // Fault: a failed read of the next days reads as an empty week.
+  it("says it couldn't check the next days when that read fails", async () => {
+    const { store } = await setup({ officeBridge: on, preferences: { view: "day" } });
+    await settle();
+    cleanup();
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    render(<CalendarHome state={store.getSnapshot()} now={NOW} canCreate onView={() => undefined} onNew={() => undefined}
+      onProposal={() => undefined} onDecline={() => undefined} readEvents={() => Promise.reject(new Error("calendar unreadable"))} />);
+    await settle();
+    const upcomingSection = screen.getByRole("heading", { name: "Upcoming" }).closest("section")!;
+    await waitFor(() => expect(within(upcomingSection).getByText("Couldn't check the next days.")).toBeTruthy());
     expect(within(upcomingSection).queryByText("Nothing else this week.")).toBeNull();
   });
 });
