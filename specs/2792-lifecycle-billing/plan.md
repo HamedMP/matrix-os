@@ -95,7 +95,7 @@ Adopt the existing ENG-606 PRs as a native stack (`gh stack link` after verifyin
 | L | Title | Files owned | Failing tests first | Acceptance | Frames | Depends on |
 |---|---|---|---|---|---|---|
 | F1 | `feat(system): computer full dialog that queues work` | `gateway/src/system/capacity-routes.ts`, `contracts/src/lifecycle/capacity.ts`, `client/src/system/capacity.ts`, `ui/src/billing/ComputerFullDialog.tsx`, tests | The launch is never failed; it shows the queue position from WS-4. Memory comes from cgroup stats with `observedAt`. "Stop an idle session" lists sessions idle for 1 h or more | `computer-full-queue.spec.ts` on Electron | L13.4 | WS-4 `spawn.queued` (interface gap) |
-| F2 | `feat(billing): upgrade Builder to Max in place` | `platform/src/lifecycle/plan-change-*.ts`, migration addition (`plan_changes`), `contracts/src/lifecycle/plan-change.ts`, `client/src/billing/plan-change.ts`, `ui/src/billing/PlanChangeDialog.tsx`, tests | Only one open change per owner (partial unique index under 20 concurrent requests). A disk-shrinking target is refused before shutdown. A resize failure → 3 retries → refund at 2 h with the same idempotency key. The entitlement changes only after resize confirmation. No Stripe or Hetzner call inside a transaction | `builder-to-max.spec.ts` on staging | L13.4, 3g.16 | flag `plan-change` |
+| F2 | `feat(billing): upgrade Builder to Max in place` | `platform/src/lifecycle/plan-change-*.ts`, migration addition (`plan_changes`), `contracts/src/lifecycle/plan-change.ts`, `client/src/billing/plan-change.ts`, `ui/src/billing/PlanChangeDialog.tsx`, tests | Only one open change per owner (partial unique index under 20 concurrent requests). A disk-shrinking target is refused before shutdown. A resize failure → 3 retries → at 2 h, revert the subscription to `from_price_id` with no proration, then refund the proration invoice (spec failure table). A failure test with Stripe test clocks checks after recovery that the subscription item is on the Builder price, no new invoice exists, the upgrade invoice is refunded, and the next renewal bills Builder; a crash between revert and refund resumes at refund. The entitlement changes only after resize confirmation. No Stripe or Hetzner call inside a transaction | `builder-to-max.spec.ts` on staging | L13.4, 3g.16 | flag `plan-change` |
 | F3 | `refactor(billing): retire the free-upgrade refusal, card trials and legacy checkout shapes` | `contracts/src/billing-catalog.ts`, `free-plan-copy.ts`, `platform/src/free-tier/free-checkout-guard.ts`, `billing-routes.ts`, `billing-status-route.ts`, `billing/{checkout-schemas,trial-policy}.ts`, `shell/.../FreePlanBillingPanel.tsx`, `apps/mobile/app/settings-detail/billing.tsx` | Equivalent-coverage proof recorded. Checkout rejects legacy types; recovery still accepts them. No active card trial exists (query recorded) before the trial path is removed | One stable release after `free-upgrade-enabled` is on for everyone | — | B1-B4 GA |
 
 ## Order and waves (program spec 2780)
@@ -117,3 +117,12 @@ Each of these can be flipped without a deploy:
 - `MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES` (env; a restart restores 60)
 
 Turning a flag off stops new work only. Leased workers finish or roll back anything in flight.
+
+## Public docs deliverable
+
+Required by the constitution (documentation-driven development) and the 2780 quality bar §7.
+
+- **What:** a separate PR in `FinnaAI/matrix-os-site` under `content/docs/` covering plans and pricing, the free computer, plan changes, usage, the account pool, and account deletion, with the self-host equivalents. Copy follows the shipped UI; no provider names or internal paths.
+- **Owner:** the WS-15 builder (ENG-771), reviewed by Hamed. ENG-702 (website) does not cover it.
+- **When:** drafted with the last user-visible layer of each stack, merged before `studio_v2_lifecycle` passes internal rollout.
+- **Done when:** the pages are live on matrix-os.com/docs and the site PR is linked from ENG-771 and from that last layer's PR body.

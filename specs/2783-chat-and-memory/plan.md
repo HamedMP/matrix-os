@@ -356,3 +356,12 @@ Size limits:
 - If a layer goes over, split UI from gateway only when the gateway half already ships an SDK method plus an e2e test against the API, so each half is still a working slice.
 
 Every layer runs `typecheck`, `check:patterns`, `test`, and react-doctor (`shell`, `desktop`, `packages/ui`). The production shell build is required when `shell/` changes. Each UI layer names its Figma frame and component node ids (listed per layer above), attaches a side-by-side comparison checked by an agent and then by a human, live evidence for every affected surface (Web Desktop, Web Canvas, Electron Desktop, Web Mobile where listed), and reaches Greptile 5/5. A WS-5 layer does not start while a WS-5 high bug from the dev build is open.
+
+## Public docs deliverable
+
+Required by the constitution (documentation-driven development) and the 2780 quality bar §7.
+
+- **What:** a separate PR in `FinnaAI/matrix-os-site` under `content/docs/` covering Rewind and branching, terminal-to-chat, and memory controls. Copy follows the shipped UI; no provider names or internal paths.
+- **Owner:** the WS-5 builder (ENG-761), reviewed by Hamed. ENG-702 (website) does not cover it.
+- **When:** drafted with the last user-visible layer of each stack, merged before `studio_v2_chat` passes internal rollout.
+- **Done when:** the pages are live on matrix-os.com/docs and the site PR is linked from ENG-761 and from that last layer's PR body.
