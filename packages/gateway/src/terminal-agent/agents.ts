@@ -1,11 +1,12 @@
-import { randomBytes } from "node:crypto";
+import { createChildWaitPoller, type TerminalChildrenWaitResult } from "./child-observations.js";
+export type { TerminalChildWaitObservation, TerminalChildrenWaitResult } from "./child-observations.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { TerminalRefSchema, type TerminalRef, type TerminalTab, type TerminalWorkspace } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 import type { TerminalAgentRegistry, TerminalAgentRecord, TerminalFirstMessage } from "./registry.js";
 import { MAX_TERMINAL_LABELS, TerminalLabelKeySchema, TerminalLabelValueSchema } from "./registry.js";
 import type { TerminalAgentStatusSource } from "./status-source.js";
-import { reportPredatesSend, terminalRefKey } from "./status-source.js";
+import { terminalRefKey } from "./status-source.js";
 import type { TerminalTemplates } from "./templates.js";
 import { captureTerminalScreen, TERMINAL_SEND_TEXT_MAX_CHARS, TerminalAgentVerbError, type TerminalAgentStatus, type TerminalAgentVerbs } from "./verbs.js";
 import { TerminalWaitCapacityError } from "./wait.js";
@@ -14,8 +15,6 @@ const READY_TIMEOUT_MS = 60_000;
 // Child waits each poll the registry and runtime; bound them like single-tab waits.
 const MAX_CHILD_WAITS = 64;
 const MAX_CHILD_WAITS_PER_PARENT = 4;
-const MAX_CHILD_WAIT_BASELINES = 256;
-const CHILD_WAIT_BASELINE_TTL_MS = 10 * 60_000;
 const READY_POLL_MS = 500;
 const SCREEN_SETTLE_MS = 3_000;
 const MAX_FIRST_MESSAGE_CHARS = TERMINAL_SEND_TEXT_MAX_CHARS;
@@ -23,8 +22,6 @@ const MAX_FIRST_MESSAGE_CHARS = TERMINAL_SEND_TEXT_MAX_CHARS;
 const ENVELOPE_RESERVE_CHARS = 256;
 /** The longest report a child may send, so the enveloped text still fits one send. */
 export const TERMINAL_REPORT_MAX_CHARS = TERMINAL_SEND_TEXT_MAX_CHARS - ENVELOPE_RESERVE_CHARS;
-// As for single-tab waits: after a send, older reports describe the previous turn.
-const SEND_TURN_GRACE_MS = 15_000;
 // A record this young may belong to a tab created after the pass listed tabs.
 const PRUNE_GRACE_MS = 60_000;
 // A note to a parent waits this long for a person's draft, then retries next pass.
@@ -83,13 +80,6 @@ export interface TerminalRunResult {
   parent?: TerminalRef;
   firstMessage?: TerminalFirstMessage;
 }
-
-export type TerminalChildrenWaitResult =
-  | { reason: "changed"; child: TerminalRef; status?: TerminalAgentStatus; exited?: boolean; reported?: boolean }
-  | { reason: "idle" }
-  | { reason: "none" }
-  /** `cursor`: names the children as this wait started, to pass back on the next check-in. */
-  | { reason: "timeout"; cursor?: string };
 
 /** Refused by the wait graph: waiting here would close a cycle (spec 2782 LIV-4). */
 export class TerminalWaitCycleError extends Error {
@@ -223,90 +213,8 @@ export function createTerminalAgents(options: {
   };
   // Child waits in progress: bounded, released when each wait ends.
   const childWaits = new Map<string, number>();
-  // Starting child states for waits that will check in again: bounded, oldest first out, TTL.
-  const childWaitBaselines = new Map<string, {
-    parentKey: string;
-    facts: Map<string, { ref: TerminalRef; status?: TerminalAgentStatus; live: boolean; reports: number }>;
-    expiresAt: number;
-  }>();
   let childWaitTotal = 0;
-
-  async function waitForChildren(parent: TerminalRef, input: {
-    mode: "any" | "all"; timeoutMs: number; signal?: AbortSignal; cursor?: string;
-  }): Promise<TerminalChildrenWaitResult> {
-    const deadline = now() + input.timeoutMs;
-    const snapshot = async () => {
-      const children = await options.registry.children(parent);
-      const statuses = await options.status.list();
-      const facts = new Map<string, { ref: TerminalRef; status?: TerminalAgentStatus; live: boolean; reports: number }>();
-      for (const child of children) {
-        const tab = await findTab(child.ref);
-        const live = Boolean(tab && tab.status !== "exited" && tab.status !== "failed");
-        const entry = statuses.get(terminalRefKey(child.ref));
-        // A report older than the child's latest task belongs to the previous turn.
-        const sentAt = options.status.sentAt?.(child.ref);
-        const previousTurn = entry !== undefined && sentAt !== undefined
-          && reportPredatesSend(entry, sentAt) && now() - sentAt < SEND_TURN_GRACE_MS;
-        const status = previousTurn ? "working" : entry?.status;
-        const key = terminalRefKey(child.ref);
-        facts.set(key, { ref: child.ref, live, reports: reportCounts.get(key) ?? 0, ...(status ? { status } : {}) });
-      }
-      return facts;
-    };
-    // A follow-up check-in continues from the caller's baseline, so news that arrived
-    // between two requests is still news.
-    const parentKey = terminalRefKey(parent);
-    const remembered = input.cursor ? childWaitBaselines.get(input.cursor) : undefined;
-    const initial = remembered && remembered.parentKey === parentKey && remembered.expiresAt > now()
-      ? remembered.facts
-      : await snapshot();
-    if (initial.size === 0) return { reason: "none" };
-    // Each child's latest observed state: a helper that went back to work and blocked
-    // again is news, though its status matches the one the wait started with.
-    const seen = new Map(initial);
-    const timedOut = (): TerminalChildrenWaitResult => {
-      // Keep the starting states server-side, under a short cursor, so a check-in's
-      // request stays small however many children there are.
-      const cursor = input.cursor && remembered ? input.cursor : `wc_${randomBytes(16).toString("hex")}`;
-      childWaitBaselines.delete(cursor);
-      childWaitBaselines.set(cursor, { parentKey, facts: seen, expiresAt: now() + CHILD_WAIT_BASELINE_TTL_MS });
-      for (const [key, entry] of childWaitBaselines) {
-        if (childWaitBaselines.size <= MAX_CHILD_WAIT_BASELINES && entry.expiresAt > now()) break;
-        childWaitBaselines.delete(key);
-      }
-      return { reason: "timeout", cursor };
-    };
-    for (;;) {
-      if (input.signal?.aborted || closing.signal.aborted) return timedOut();
-      const current = await snapshot();
-      if (input.mode === "all") {
-        // A child without status counts as working until it exits.
-        const working = [...current.values()].some((child) => child.live && (child.status === undefined || child.status === "working"));
-        if (!working) return { reason: "idle" };
-      } else {
-        // A helper added since the wait (or its cursor) began is watched from its start:
-        // live, no reports, no status. What it did before this poll is news, and the
-        // others' unread changes are kept as they were.
-        for (const [key, child] of current) {
-          if (!seen.has(key)) seen.set(key, { ref: child.ref, live: true, reports: 0 });
-        }
-        for (const [key, before] of seen) {
-          const child = current.get(key);
-          // A child whose record is gone was removed: that is its exit.
-          if (!child) return { reason: "changed", child: before.ref, exited: true };
-          if (before.live && !child.live) return { reason: "changed", child: child.ref, exited: true };
-          if (child.reports !== before.reports) return { reason: "changed", child: child.ref, reported: true };
-          if (child.status !== before.status && child.status !== "working") {
-            return { reason: "changed", child: child.ref, ...(child.status ? { status: child.status } : {}) };
-          }
-          // Only a move to working is left: remember it, so a later block is news.
-          if (child.status !== before.status) seen.set(key, child);
-        }
-      }
-      if (now() >= deadline) return timedOut();
-      await sleep(Math.min(READY_POLL_MS * 2, Math.max(1, deadline - now())));
-    }
-  }
+  const waitForChildren = createChildWaitPoller({ ...options, now, sleep, reportCounts, closing: closing.signal });
 
   return {
     async run(input: TerminalRunInput, admitFirstMessage?: FirstMessageAdmission): Promise<TerminalRunResult> {

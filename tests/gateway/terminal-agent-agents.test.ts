@@ -291,7 +291,8 @@ describe("terminal agents: limits, vanished children and admission", () => {
     h.statuses.set(child.ref.tabId, "working");
     const waiting = h.agents.waitChildren(parent, { mode: "any", timeoutMs: 5_000 });
     await h.registry.prune(new Set());
-    await expect(waiting).resolves.toEqual({ reason: "changed", child: child.ref, exited: true });
+    await expect(waiting).resolves.toMatchObject({ reason: "changed", child: child.ref, exited: true,
+      observations: [{ kind: "exit", child: child.ref }] });
   });
 
   it("notes a removed child once, keeps a young record, and keeps the record while the note is owed", async () => {
@@ -492,7 +493,8 @@ describe("terminal agents: registry capacity and child baselines", () => {
     h.statuses.set(child.ref.tabId, "done");
     const cursor = first.reason === "timeout" ? first.cursor : undefined;
     await expect(h.agents.waitChildren(parent, { mode: "any", timeoutMs: 0, ...(cursor ? { cursor } : {}) }))
-      .resolves.toEqual({ reason: "changed", child: child.ref, status: "done" });
+      .resolves.toMatchObject({ reason: "changed", child: child.ref, status: "done",
+        observations: [{ kind: "status", child: child.ref, status: "done" }] });
     // A cursor only describes its own parent's children.
     await expect(h.agents.waitChildren({ workspaceId, tabId: child.ref.tabId }, { mode: "any", timeoutMs: 0, ...(cursor ? { cursor } : {}) }))
       .resolves.toEqual({ reason: "none" });
@@ -516,7 +518,8 @@ describe("terminal agents: registry capacity and child baselines", () => {
     h.statuses.set(second.ref.tabId, "blocked");
     const next = quiet.reason === "timeout" ? quiet.cursor : undefined;
     await expect(h.agents.waitChildren(parent, { mode: "any", timeoutMs: 0, ...(next ? { cursor: next } : {}) }))
-      .resolves.toEqual({ reason: "changed", child: second.ref, status: "blocked" });
+      .resolves.toMatchObject({ reason: "changed", child: second.ref, status: "blocked",
+        observations: [{ kind: "status", child: second.ref, status: "blocked" }] });
   });
 });
 
@@ -550,7 +553,7 @@ describe("terminal agents: reports, notes and shutdown", () => {
 
     const cursor = first.reason === "timeout" ? first.cursor : undefined;
     await expect(h.agents.waitChildren(parent, { mode: "any", timeoutMs: 1_000, ...(cursor ? { cursor } : {}) }))
-      .resolves.toEqual({ reason: "changed", child: child.ref, reported: true });
+      .resolves.toMatchObject({ reason: "changed", child: child.ref, reported: true, observations: [] });
   });
 
   it("gives a parent note a short, deferrable hold", async () => {
