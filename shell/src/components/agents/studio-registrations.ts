@@ -1,0 +1,25 @@
+import {
+  STUDIO_RAIL_ICONS, railItems, registerRailItem, registerStudioCommand, registerTabSurface, studioCommands, tabSurfaces,
+  type StudioHost,
+} from "@matrix-os/ui/studio";
+import { useAgentsNeedsYou } from "@matrix-os/ui/agents";
+import { AgentsWindow } from "./AgentsWindow";
+import { webAgentsInbox } from "./shared";
+
+const FLAG = "studio_v2_agents";
+/** The gateway this page talks to; WS-3's computers store names it once it lands. */
+const THIS_COMPUTER = "computer:primary";
+
+/** WS-4 Studio entries for Web Desktop / Web Canvas: Agents rail item with the needs-you dot, `__agents__` tab, ⌘K. Idempotent (HMR). */
+export function registerAgentsStudio(host: StudioHost): void {
+  const openAgents = () => host.openTab({ kind: "builtin", computerId: THIS_COMPUTER, path: "__agents__" }, { title: "Agents", focus: true });
+  if (!railItems.get("agents")) {
+    registerRailItem({ id: "agents", label: "Agents", icon: STUDIO_RAIL_ICONS.agents, flag: FLAG, onSelect: openAgents, useBadge: () => useAgentsNeedsYou(webAgentsInbox) });
+  }
+  if (!tabSurfaces.get("builtin:__agents__")) {
+    registerTabSurface({ id: "builtin:__agents__", kind: "builtin", path: "__agents__", flag: FLAG, component: AgentsWindow });
+  }
+  if (!studioCommands.get("agents.open")) {
+    registerStudioCommand({ id: "agents.open", title: "Open Agents", group: "Agents", flag: FLAG, keywords: ["agents", "inbox", "activity", "needs you"], run: openAgents });
+  }
+}

@@ -6,3 +6,4 @@ export { AgentsPage } from "./AgentsPage.js";
 export { InboxEmpty } from "./InboxEmpty.js";
 export { InboxRow, InboxCard } from "./InboxRow.js";
 export { useAgentsInbox } from "./use-agents-inbox.js";
+export { createSharedAgentsInbox, useAgentsNeedsYou, type SharedAgentsInbox } from "./shared-inbox.js";

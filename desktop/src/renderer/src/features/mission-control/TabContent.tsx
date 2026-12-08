@@ -6,6 +6,7 @@ import TaskWorkspace from "../workspace/TaskWorkspace";
 import TerminalView from "../terminal/TerminalView";
 import SettingsView, { type SettingsSectionId } from "../settings/SettingsView";
 import HomeTab from "./HomeTab";
+// swarm-mount (WS-4): remove when WS-3 renders Electron tab surfaces.
 import AgentsTab from "../agents/AgentsTab";
 import AppLauncher from "../embeds/AppLauncher";
 import TerminalsTab from "../terminal/TerminalsTab";
