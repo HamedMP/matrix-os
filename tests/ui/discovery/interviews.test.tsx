@@ -154,6 +154,15 @@ describe("Interviews: plan, publish and invite (78.2, 78.3)", () => {
     }
   });
 
+  it("says invitations were saved but not sent when this computer has no mailer", async () => {
+    await runtime.close();
+    runtime = await startDiscovery({ kysely: handle.db, ownerId: "owner_1", hostLabel: "this computer", gate: staticGate("all"), resolveActor: headerActor, hostKey: hostKeyFromBytes(randomBytes(32)) });
+    const field = await publishedInterview();
+    fireEvent.change(field, { target: { value: "a@acme.example, b@acme.example" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send 2 invites" }));
+    expect(await screen.findByText("2 invited · saved, not sent: delivery is not set up on this computer yet")).toBeTruthy();
+  });
+
   it("does not fire N while typing in a field", async () => {
     render(<DiscoverApp client={client()} pollMs={60_000} />);
     fireEvent.click(await screen.findByRole("button", { name: /^Interviews/ }));
