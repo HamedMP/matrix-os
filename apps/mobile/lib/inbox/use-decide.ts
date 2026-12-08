@@ -4,7 +4,7 @@ import { Platform } from "react-native";
 import { useMobileClient } from "@/lib/client";
 import type { ApprovalOption } from "@/lib/inbox/contract";
 import { HITSTOP_MS, decisionRequest, viewForResult, type DecisionView } from "@/lib/inbox/decide";
-import { MAX_DECISION_VIEWS, keepNewest, withDecisionView } from "@matrix-os/contracts/mobile";
+import { MAX_DECISION_VIEWS, decisionRequestKey, decisionScopeOf, decisionViewApplies, keepNewest, withDecisionView, type DecisionScope } from "@matrix-os/contracts/mobile";
 import type { MergedInboxItem } from "@/lib/inbox/model";
 import { successHaptic } from "@/lib/haptics";
 import { useReduceMotion } from "@/lib/use-reduce-motion";
@@ -47,16 +47,25 @@ export function useDecide(onSettled?: () => void) {
   // approval or drop the row, and Undo still needs both (D16).
   const [decided, setDecided] = useState<Record<string, MergedInboxItem>>({});
   const [requestIds] = useState(() => new Map<string, string>());
+  // The approval and revision each view answered: a reopened approval asks again (Codex run 3 P1-5).
+  const [scopes] = useState(() => new Map<string, DecisionScope>());
 
   const decide = useCallback(async (item: MergedInboxItem, option: ApprovalOption) => {
     const key = `${item.computerId}/${item.id}`;
+    const scope = decisionScopeOf(item);
+    if (scope) {
+      scopes.delete(key);
+      if (scopes.size >= 512) scopes.delete(scopes.keys().next().value as string);
+      scopes.set(key, scope);
+    }
+    const requestKey = scope ? decisionRequestKey(key, scope) : key;
     setViews((current) => withDecisionView(current, key, { phase: "sending", option }));
     if (option !== "deny" && !reduceMotion) successHaptic();
-    let requestId = requestIds.get(key);
+    let requestId = requestIds.get(requestKey);
     if (!requestId) {
       if (requestIds.size >= 512) requestIds.clear();
       requestId = newClientRequestId();
-      requestIds.set(key, requestId);
+      requestIds.set(requestKey, requestId);
     }
     const settle = reduceMotion ? Promise.resolve() : new Promise((resolve) => setTimeout(resolve, HITSTOP_MS));
     try {
@@ -71,12 +80,14 @@ export function useDecide(onSettled?: () => void) {
       if (view.phase === "applied" && view.undo === "available") {
         setDecided((current) => ({ ...keepNewest(current, MAX_DECIDED - 1), [key]: item }));
       }
+      // A changed request is a new question: the next tap is a new decision with its own id.
+      if (view.phase === "changed") requestIds.delete(requestKey);
       onSettled?.();
     } catch (error: unknown) {
       console.warn("[inbox] decision failed", error instanceof Error ? error.name : typeof error);
       setViews((current) => withDecisionView(current, key, { phase: "failed", option }));
     }
-  }, [client, onSettled, reduceMotion, requestIds]);
+  }, [client, onSettled, reduceMotion, requestIds, scopes]);
 
   /** Undo an applied approval while the agent has not resumed (D16). A conflict means it already acted. */
   const undo = useCallback(async (item: MergedInboxItem): Promise<"revoked" | "conflict" | "failed"> => {
@@ -91,7 +102,8 @@ export function useDecide(onSettled?: () => void) {
       const result = await client.computer(item.computerId).agents.approvals.revoke(approvalId, { decisionId, revision, device: DEVICE_LABEL });
       if (result.outcome === "revoked") {
         // The approval is pending again; a new decision gets a new clientRequestId.
-        requestIds.delete(key);
+        const scope = scopes.get(key);
+        requestIds.delete(scope ? decisionRequestKey(key, scope) : key);
         setViews((current) => without(current, key));
         setDecided((current) => without(current, key));
         onSettled?.();
@@ -104,9 +116,13 @@ export function useDecide(onSettled?: () => void) {
       setViews((current) => ({ ...current, [key]: { ...view, undo: "available" } }));
       return "failed";
     }
-  }, [client, decided, onSettled, requestIds, views]);
+  }, [client, decided, onSettled, requestIds, scopes, views]);
 
-  const viewOf = useCallback((item: MergedInboxItem): DecisionView | undefined => views[`${item.computerId}/${item.id}`], [views]);
+  const viewOf = useCallback((item: MergedInboxItem): DecisionView | undefined => {
+    const key = `${item.computerId}/${item.id}`;
+    const view = views[key];
+    return view && decisionViewApplies(view, scopes.get(key), item) ? view : undefined;
+  }, [scopes, views]);
   /** The item a decision applied to, while it can still be undone (the list may no longer have it). */
   const decidedItem = useCallback((computerId: string, itemId: string): MergedInboxItem | undefined => decided[`${computerId}/${itemId}`], [decided]);
   return { decide, undo, viewOf, decidedItem };

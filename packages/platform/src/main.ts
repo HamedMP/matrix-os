@@ -164,6 +164,7 @@ import {
   resolveAppDomainIdentity,
 } from './session-routing-identity.js';
 import { createSessionRoutingMiddleware } from './session-routing-middleware.js';
+import { createMobileActionRelayAdmission } from './mobile-action-relay.js';
 import { runtimeProxyBodyLimit } from './runtime-proxy-fetch.js';
 import { createPlatformSubstrateRegistry } from './substrates/platform-substrates.js';
 import type { SubstrateRegistry } from './substrates/registry.js';
@@ -822,7 +823,8 @@ export function createApp(deps: {
   // - app.matrix-os.com -> Clerk session -> Matrix OS shell/gateway
   // - code.matrix-os.com -> Clerk session -> code-server on the user's VPS
   // A ten-minute dictation and a document save are larger than the general limit; only their exact paths get more.
-  app.use('*', runtimeProxyBodyLimit(PROXY_BODY_LIMIT), createSessionRoutingMiddleware({
+  // The credential-less push-action relay gets less: a per-source limit and 1 KiB, before any lookup or buffering.
+  app.use('*', createMobileActionRelayAdmission({ edgeSecret: appEnv.EDGE_ROUTER_SECRET }), runtimeProxyBodyLimit(PROXY_BODY_LIMIT), createSessionRoutingMiddleware({
     db,
     docker,
     orchestrator,

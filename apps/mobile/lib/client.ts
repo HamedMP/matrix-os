@@ -20,6 +20,7 @@ import { MAX_INBOX_ITEMS_PER_COMPUTER } from "@/lib/inbox/model";
 import {
   Ws4ApprovalSchema,
   Ws4InboxItemSchema,
+  isWaitingWs4Item,
   Ws4InboxListSchema,
   decisionResultFromWs4,
   inboxItemFromWs4,
@@ -64,6 +65,7 @@ import {
 import {
   createTerminalSession,
   fetchTerminalSessions,
+  isValidTerminalSessionName,
   renameTerminalSession,
   type TerminalSession,
 } from "@/lib/requests/terminals";
@@ -75,6 +77,7 @@ import {
 } from "@/lib/storage";
 import {
   SUMMARY_MAX_IN_FLIGHT,
+  createRequestLimiter,
   computerIdOf,
   sessionStatusFromTerminal,
   type ComputerSummary,
@@ -96,7 +99,8 @@ export interface MobileClientDeps {
   renameTerminal: (baseUrl: string, token: () => Promise<string | null>, ref: { workspaceId: string; tabId: string; revision: number }, name: string) => Promise<void>;
   createTerminal: (baseUrl: string, token: () => Promise<string | null>, name: string) => Promise<string>;
   terminalConnector: (baseUrl: string, token: () => Promise<string | null>) => TerminalConnector;
-  inboxList: (baseUrl: string, token: () => Promise<string | null>, cursor?: string | null) => Promise<InboxListResponse>;
+  /** `run` schedules each HTTP read on the client's shared limit (SUMMARY_MAX_IN_FLIGHT). */
+  inboxList: (baseUrl: string, token: () => Promise<string | null>, cursor: string | null, run: RequestRunner) => Promise<InboxListResponse>;
   decideApproval: (baseUrl: string, token: () => Promise<string | null>, approvalId: string, request: ApprovalDecisionRequest) => Promise<ApprovalDecisionResult>;
   agentsJson: <T>(baseUrl: string, token: () => Promise<string | null>, path: string, init: { method: "GET" | "POST"; body?: unknown; query?: Record<string, string> }, parse: (value: unknown) => T) => Promise<T>;
   revokeApproval: (baseUrl: string, token: () => Promise<string | null>, approvalId: string, request: ApprovalRevokeRequest) => Promise<ApprovalRevokeResult>;
@@ -151,8 +155,12 @@ export interface ComputerClient {
   };
   studio: { computerSummary(): Promise<ComputerSummary> };
   sessions: {
-    /** Revision-checked rename of a terminal tab. */
-    rename(session: Pick<StudioSession, "id" | "revision">, name: string): Promise<void>;
+    /**
+     * Revision-checked rename of a terminal tab. With `gateway`, it is sent only
+     * to that gateway: a queued edit never lands on another one listed under the
+     * same computer id (`self:primary`).
+     */
+    rename(session: Pick<StudioSession, "id" | "revision">, name: string, options?: { gateway?: string }): Promise<void>;
   };
   terminals: {
     /** Creates a terminal tab in the computer's `main` workspace; returns its session id. */
@@ -191,25 +199,20 @@ export class SessionRefusedError extends Error {
   }
 }
 
+/** The computer id now names another gateway than the one an edit was made for. */
+export class GatewayChangedError extends Error {
+  constructor() {
+    super("Gateway changed.");
+    this.name = "GatewayChangedError";
+  }
+}
+
 export function isPermanentRefusal(error: unknown): boolean {
   return error instanceof AuthenticatedRequestError && error.status !== undefined && [400, 404, 409, 410, 422].includes(error.status);
 }
 
-/** A counting semaphore: at most `limit` tasks run at once. */
-function createLimiter(limit: number) {
-  let active = 0;
-  const queue: (() => void)[] = [];
-  return async function run<T>(task: () => Promise<T>): Promise<T> {
-    if (active >= limit) await new Promise<void>((resolve) => queue.push(resolve));
-    active += 1;
-    try {
-      return await task();
-    } finally {
-      active -= 1;
-      queue.shift()?.();
-    }
-  };
-}
+/** Runs one HTTP read on the client's shared request limit. */
+export type RequestRunner = <T>(task: () => Promise<T>) => Promise<T>;
 
 function toSession(computerId: string, terminal: TerminalSession): StudioSession {
   return {
@@ -224,8 +227,12 @@ function toSession(computerId: string, terminal: TerminalSession): StudioSession
   };
 }
 
+function connectorKey(computer: Pick<StudioComputer, "id" | "baseUrl">): string {
+  return `${computer.id}@${computer.baseUrl}`;
+}
+
 export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixClient {
-  const limit = createLimiter(SUMMARY_MAX_IN_FLIGHT);
+  const limit = createRequestLimiter(SUMMARY_MAX_IN_FLIGHT);
   // Bounded by the inventory limit (20) plus one self-hosted entry.
   let known = new Map<string, { computer: StudioComputer; token: () => Promise<string | null> }>();
   // One terminal connector per listed computer; cleared when the list changes.
@@ -278,7 +285,9 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
         next.set(computer.id, { computer, token: deps.getToken });
       }
     }
-    for (const id of connectors.keys()) if (!next.has(id)) connectors.delete(id);
+    // Connectors are keyed by computer and address: a new self-hosted gateway (also self:primary) never reuses the old one.
+    const live = new Set([...next.values()].map((entry) => connectorKey(entry.computer)));
+    for (const key of connectors.keys()) if (!live.has(key)) connectors.delete(key);
     known = next;
     return [...next.values()].map((entry) => entry.computer);
   }
@@ -350,16 +359,17 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
         },
         inbox: {
           // Follows the cursor up to the memory cap; a non-null nextCursor means the list was cut there.
-          list: () => limit(async () => {
+          // Each HTTP read takes its own slot (`limit` is handed in), so no slot is held around nested reads.
+          list: async () => {
             const entry = await entryOf();
-            let page = await deps.inboxList(entry.computer.baseUrl, entry.token, null);
+            let page = await deps.inboxList(entry.computer.baseUrl, entry.token, null, limit);
             const items = [...page.items];
             while (page.nextCursor !== null && items.length < MAX_INBOX_ITEMS_PER_COMPUTER) {
-              page = await deps.inboxList(entry.computer.baseUrl, entry.token, page.nextCursor);
+              page = await deps.inboxList(entry.computer.baseUrl, entry.token, page.nextCursor, limit);
               items.push(...page.items);
             }
             return { items: items.slice(0, MAX_INBOX_ITEMS_PER_COMPUTER), nextCursor: page.nextCursor };
-          }),
+          },
         },
         approvals: {
           decide: async (approvalId, request) => {
@@ -388,10 +398,13 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
         }),
       },
       sessions: {
-        rename: async (session, name) => {
+        rename: async (session, name, options) => {
           const entry = await knownEntry(computerId);
           const [workspaceId, tabId] = session.id.split(":");
           if (!entry || !workspaceId || !tabId || session.revision === undefined) throw new Error(COMPUTER_UNAVAILABLE);
+          if (options?.gateway !== undefined && entry.computer.baseUrl !== options.gateway) throw new GatewayChangedError();
+          // A name the computer would reject is refused here, before it can be queued or sent.
+          if (!isValidTerminalSessionName(name)) throw new SessionRefusedError();
           try {
             await deps.renameTerminal(entry.computer.baseUrl, entry.token, { workspaceId, tabId, revision: session.revision }, name);
           } catch (error: unknown) {
@@ -409,10 +422,11 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
         connect: async (options) => {
           const entry = await knownEntry(computerId);
           if (!entry) throw new Error(COMPUTER_UNAVAILABLE);
-          let connector = connectors.get(computerId);
+          const key = connectorKey(entry.computer);
+          let connector = connectors.get(key);
           if (!connector) {
             connector = deps.terminalConnector(entry.computer.baseUrl, entry.token);
-            connectors.set(computerId, connector);
+            connectors.set(key, connector);
           }
           return connector.connect(options);
         },
@@ -438,14 +452,16 @@ export function defaultMobileClientDeps(getToken: () => Promise<string | null>, 
     renameTerminal: (baseUrl, token, ref, name) => renameTerminalSession(token, baseUrl, ref, name),
     createTerminal: (baseUrl, token, name) => createTerminalSession(token, baseUrl, name),
     terminalConnector: (baseUrl, token) => new MobileTerminalClient(new GatewayClient(baseUrl, token)),
-    inboxList: async (baseUrl, token, cursor = null) => {
-      const read = async <T,>(path: string, parse: (value: unknown) => T, query?: Record<string, string>): Promise<T | typeof UNSUPPORTED> => fetchAuthenticatedResponse(
+    inboxList: async (baseUrl, token, cursor, run) => {
+      // Each read (the page and every approval) takes its own slot on the shared limit.
+      // The request helper wraps errors thrown while reading, so "unsupported" travels as a value.
+      const read = async <T,>(path: string, parse: (value: unknown) => T, query?: Record<string, string>): Promise<T | typeof UNSUPPORTED> => run(() => fetchAuthenticatedResponse(
         { url: buildGatewayRequestUrl(baseUrl, path, query), token, errorMessage: INBOX_UNAVAILABLE, timeoutMs: 10_000, expectedStatuses: [404] },
         async (response) => (response.status === 404 ? UNSUPPORTED : parse(await response.json())),
-      );
+      ));
       const list = await read("/api/agents/inbox", (value) => Ws4InboxListSchema.parse(value), cursor ? { limit: "100", cursor } : { limit: "100" });
       if (list === UNSUPPORTED) throw new FeatureUnsupportedError();
-      const wires = list.items.map((item) => Ws4InboxItemSchema.safeParse(item)).flatMap((parsed) => (parsed.success && parsed.data.state === "open" ? [parsed.data] : []));
+      const wires = list.items.map((item) => Ws4InboxItemSchema.safeParse(item)).flatMap((parsed) => (parsed.success && isWaitingWs4Item(parsed.data) ? [parsed.data] : []));
       // The card needs the approval itself (digest, generation, hold); at most 4 reads at a time.
       const approvals = await mapWithConcurrency(wires, 4, async (wire) => {
         const id = wire.target.kind === "approval" ? wire.target.approvalId : undefined;

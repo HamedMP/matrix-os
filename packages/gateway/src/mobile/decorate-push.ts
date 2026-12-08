@@ -42,7 +42,7 @@ export interface DecoratePushDeps {
 
 /**
  * `mobile.decoratePush` (spec 2794 §7): adds the category, thread id and a
- * single-use action token, only for a device that registered `actions_v1`,
+ * single-use action token, only for an iOS device that registered `actions_v1`,
  * only for a human-decidable approval with at most 200 diff lines. Anything
  * else gets a plain push (thread id only), so older apps and older
  * computers keep working.
@@ -66,7 +66,8 @@ export function createPushDecorator(deps: DecoratePushDeps) {
       allowed: ["approve", "deny"],
       expiresAt,
     });
-    // No room for another live token: the push goes out without buttons.
+    // No token: the owner has no iOS registration for this device (Android never gets
+    // buttons, whatever it once registered), or no room for another live token.
     if (!minted) return plain;
     return {
       ...plain,

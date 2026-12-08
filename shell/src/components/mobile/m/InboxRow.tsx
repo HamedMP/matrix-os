@@ -5,7 +5,8 @@ export function WebInboxRow({ title, detail, age, actionLabel, outcome, onAction
   title: string; detail: string; age: string; actionLabel: string; outcome: string | null; onAction: () => void; testId: string;
 }) {
   return (
-    <div data-testid={testId} className="flex min-h-[60px] items-center gap-3 px-4 py-3">
+    // ph-no-capture: item titles can hold commands, paths and URLs; never in session replay.
+    <div data-testid={testId} className="ph-no-capture flex min-h-[60px] items-center gap-3 px-4 py-3">
       <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-secondary text-sm font-medium" aria-hidden>
         {detail.slice(0, 1).toUpperCase()}
       </span>

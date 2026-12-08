@@ -8,7 +8,7 @@ const item = {
 const mockUndo = jest.fn(async () => "failed" as const);
 jest.mock("../../lib/inbox/inbox-context", () => ({
   useInboxContext: () => ({
-    inbox: { merged: { needsYou: [item], earlier: [] } },
+    inbox: { merged: { needsYou: [item], earlier: [] }, states: { "a:primary": { kind: "ok" } }, refresh: jest.fn() },
     decide: jest.fn(),
     undo: mockUndo,
     viewOf: () => ({ phase: "applied", option: "allow_once", decisionId: "dec_0001", revision: 2, undo: "available" }),

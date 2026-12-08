@@ -11,4 +11,3 @@ export const STUDIO_TABS = [
 ] as const satisfies readonly { route: string; label: string; icon: IconData }[];
 
 export type StudioTabRoute = (typeof STUDIO_TABS)[number]["route"];
-

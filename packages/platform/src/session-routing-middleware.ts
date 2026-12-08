@@ -22,6 +22,7 @@ import { browserApprovalProofHeader } from './browser-chat-approval-proof.js';
 import { authenticatedPreviewDriveProxyProof } from './preview-drive-proxy-proof.js';
 import { PREVIEW_DRIVE_TURN_PROOF_HEADER } from './preview-drive-turn-proof.js';
 import { parseChatShareRoute, proxyChatShare } from './chat-share-proxy.js';
+import { isMobileActionRelayRequest } from './mobile-action-relay.js';
 import { fetchRuntimeProxy, shouldReleaseRuntimeProxyTimeout } from "./runtime-proxy-fetch.js";
 export { fetchRuntimeProxy } from "./runtime-proxy-fetch.js";
 import type { Context, MiddlewareHandler } from 'hono';
@@ -661,9 +662,8 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
       explicitVmRoute && hasExplicitVmNativeAppStreamCapability(c.req.method, explicitVmRoute),
     );
     // Spec 2794 §6: a push action reaches the gateway without Clerk; the gateway checks the action token and device proof.
-    const explicitVmRouteHasMobileActionCapability = Boolean(
-      explicitVmRoute && c.req.method === 'POST' && explicitVmRoute.upstreamPath === '/api/mobile/actions',
-    );
+    // The same test gates the relay's source limit and 1 KiB cap, mounted ahead of this middleware.
+    const explicitVmRouteHasMobileActionCapability = Boolean(explicitVmRoute) && isMobileActionRelayRequest(c.req.method, path);
     const explicitVmRouteHasCredentiallessCapability =
       explicitVmRouteHasValidAppAssetToken || explicitVmRouteHasNativeAppStreamCapability
       || explicitVmRouteHasMobileActionCapability;
