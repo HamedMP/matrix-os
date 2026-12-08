@@ -1,10 +1,14 @@
 /**
  * Electron Desktop's Studio registration host (spec 2781 R12, program D12). Imported once from App.tsx
  * before the first render. Each workstream adds ONE import line below for its own registration module;
- * the module calls `registerRailItem`, `registerTabSurface`, … from `@matrix-os/ui/studio` itself.
+ * the module exports `register<Name>Studio(host: StudioHost)` and is called below with the shared host
+ * (`host.openTab(ref)`, `host.openSettings(pageId)`; program D13).
  */
-import { registerStudioBuiltins } from "@matrix-os/ui/studio";
+import { registerStudioBuiltins, studioHost } from "@matrix-os/ui/studio";
 
+const host = studioHost.host;
 registerStudioBuiltins();
 
-// ── Workstream registrations (one line each, alphabetical by workstream) ──
+// ── Workstream registrations: add your import at the top and one call here, e.g. ──
+// registerBrainStudio(host);
+void host;
