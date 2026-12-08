@@ -1,0 +1,172 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { coarseIpPrefix } from '@matrix-os/contracts/lifecycle';
+import { createTestPlatformDb, destroyTestPlatformDb } from '../native-platform-db-test-helper.js';
+import type { PlatformDB } from '../../../packages/platform/src/db.js';
+import { createOrchestrator } from '../../../packages/platform/src/orchestrator.js';
+import { createApp } from '../../../packages/platform/src/main.js';
+import { createClerkAuth } from '../../../packages/platform/src/clerk-auth.js';
+import { createDenyLimiter, DENY_LIMIT_PER_MINUTE } from '../../../packages/platform/src/lifecycle/device-deny-route.js';
+import { cliClientMetadata, pollForToken } from '../../../packages/sync-client/src/auth/oauth.js';
+
+/**
+ * Spec 2792 LC-2 (C2), through the real platform routes and PGlite. User
+ * outcome: `matrix login` shows the same code in both places, the approval
+ * page says what is asking, and Deny makes the CLI stop with "Sign-in
+ * denied.". Faults caught: Deny without the CSRF double-submit or a session,
+ * a denied code later approved, raw metadata reaching the page unescaped,
+ * the full IP shown, and old clients without metadata breaking.
+ */
+const JWT_SECRET = 'test-secret-at-least-32-characters-long';
+const FLAGS = 'studio_v2,studio_v2_lifecycle';
+
+describe('device approval: what is asking, and Deny', () => {
+  let db: PlatformDB;
+  let app: ReturnType<typeof createApp>;
+
+  beforeEach(async () => {
+    ({ db } = await createTestPlatformDb());
+    vi.stubEnv('PLATFORM_JWT_SECRET', JWT_SECRET);
+    vi.stubEnv('NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', 'pk_test_device_deny');
+    vi.stubEnv('MATRIX_FLAGS', FLAGS);
+    const docker = { listNetworks: vi.fn().mockResolvedValue([{ Name: 'matrixos-net' }]) };
+    const clerkAuth = createClerkAuth({
+      verifyToken: async (token) => {
+        if (token === 'clerk-alice') return { sub: 'user_alice' };
+        throw new Error('invalid clerk token');
+      },
+    });
+    app = createApp({ db, orchestrator: createOrchestrator({ db, docker: docker as never }), clerkAuth });
+  });
+
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await destroyTestPlatformDb(db);
+  });
+
+  async function newCode(client?: unknown) {
+    const res = await app.request('/api/auth/device/code', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.77' },
+      body: JSON.stringify({ clientId: 'matrixos-cli', ...(client === undefined ? {} : { client }) }),
+    });
+    expect(res.status).toBe(200);
+    return await res.json() as { deviceCode: string; userCode: string };
+  }
+
+  async function page(userCode: string) {
+    const res = await app.request(`/auth/device?user_code=${userCode}`);
+    const csrf = (res.headers.get('set-cookie') ?? '').match(/device_csrf=([^;]+)/)![1]!;
+    return { html: await res.text(), csrf };
+  }
+
+  function deny(userCode: string, csrf: string, extra: { token?: string | null; cookie?: string } = {}) {
+    const headers: Record<string, string> = {
+      'content-type': 'application/x-www-form-urlencoded',
+      cookie: extra.cookie ?? `device_csrf=${csrf}`,
+    };
+    if (extra.token !== null) headers.authorization = `Bearer ${extra.token ?? 'clerk-alice'}`;
+    return app.request('/auth/device/deny', { method: 'POST', headers, body: new URLSearchParams({ userCode, csrf }).toString() });
+  }
+
+  function poll(deviceCode: string) {
+    return app.request('/api/auth/device/token', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ deviceCode, clientId: 'matrixos-cli' }),
+    });
+  }
+
+  it('shows the code, the client kind, the command, the computer and a /24 network, escaped', async () => {
+    const code = await newCode({ kind: 'cli', label: 'matrix login', hostLabel: 'ava-mbp (work)' });
+    const { html } = await page(code.userCode);
+    expect(html).toContain('What is asking to sign in');
+    expect(html).toContain(code.userCode);
+    expect(html).toContain('Matrix CLI');
+    expect(html).toContain('matrix login');
+    expect(html).toContain('ava-mbp (work)');
+    expect(html).toContain('203.0.113.0/24');
+    expect(html).not.toContain('203.0.113.77');
+    expect(html).toContain('id="deny-button"');
+  });
+
+  it('ignores invalid metadata and still serves old clients', async () => {
+    const hostile = await newCode({ kind: 'cli', label: '<script>alert(1)</script>' });
+    expect((await page(hostile.userCode)).html).not.toContain('<script>alert(1)');
+    const old = await newCode();
+    const { html } = await page(old.userCode);
+    expect(html).toContain('id="device-details"');
+    expect(html).not.toContain('Matrix CLI</dd>');
+  });
+
+  it('makes the next poll answer access_denied, once, and refuses a later approval', async () => {
+    const code = await newCode({ kind: 'cli' });
+    const { csrf } = await page(code.userCode);
+    expect((await poll(code.deviceCode)).status).toBe(428);
+    const denied = await deny(code.userCode, csrf);
+    expect(denied.status).toBe(200);
+    const res = await poll(code.deviceCode);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'access_denied' });
+    expect((await poll(code.deviceCode)).status).toBe(410);
+    const approve = await app.request('/auth/device/approve', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', authorization: 'Bearer clerk-alice', cookie: `device_csrf=${csrf}` },
+      body: new URLSearchParams({ userCode: code.userCode, csrf }).toString(),
+    });
+    expect(approve.status).toBe(404);
+  });
+
+  it('refuses Deny without the CSRF double-submit or a session, and leaves the code pending', async () => {
+    const code = await newCode({ kind: 'cli' });
+    const { csrf } = await page(code.userCode);
+    expect((await deny(code.userCode, csrf, { cookie: 'device_csrf=other' })).status).toBe(403);
+    expect((await deny(code.userCode, csrf, { token: null })).status).toBe(401);
+    expect((await deny(code.userCode, csrf, { token: 'forged' })).status).toBe(401);
+    expect((await poll(code.deviceCode)).status).toBe(428);
+  });
+
+  it('answers 503 unavailable while the lifecycle flag is off', async () => {
+    const code = await newCode({ kind: 'cli' });
+    const { csrf, html } = await page(code.userCode);
+    vi.stubEnv('MATRIX_FLAGS', '');
+    expect((await deny(code.userCode, csrf)).status).toBe(503);
+    expect(html).toContain('id="deny-button"');
+    expect((await page(code.userCode)).html).not.toContain('id="deny-button"');
+  });
+
+  it('limits Deny to 10 per minute per owner with a bounded window map', () => {
+    let at = 0;
+    const limiter = createDenyLimiter(() => at, 3);
+    for (let index = 0; index < DENY_LIMIT_PER_MINUTE; index += 1) expect(limiter.allow('user_a')).toBe(true);
+    expect(limiter.allow('user_a')).toBe(false);
+    at += 60_000;
+    expect(limiter.allow('user_a')).toBe(true);
+    for (const owner of ['user_b', 'user_c', 'user_d', 'user_e']) limiter.allow(owner);
+    expect(limiter.size()).toBeLessThanOrEqual(3);
+  });
+});
+
+describe('coarse IP prefix and CLI metadata', () => {
+  it('reduces IPv4 to /24 and IPv6 to /48, and refuses anything else', () => {
+    expect(coarseIpPrefix('203.0.113.77')).toBe('203.0.113.0/24');
+    expect(coarseIpPrefix('::ffff:198.51.100.9')).toBe('198.51.100.0/24');
+    expect(coarseIpPrefix('2001:db8:abcd:12::1')).toBe('2001:db8:abcd::/48');
+    expect(coarseIpPrefix('2001:db8::1')).toBe('2001:db8:0::/48');
+    for (const bad of ['', 'not-an-ip', '999.1.1.1', '1.2.3', '::1::2', null]) expect(coarseIpPrefix(bad)).toBeNull();
+  });
+
+  it('sends a bounded, sanitized host label', () => {
+    expect(cliClientMetadata('ava-mbp')).toEqual({ kind: 'cli', label: 'matrix login', hostLabel: 'ava-mbp' });
+    expect(cliClientMetadata('<x>'.repeat(40)).hostLabel?.length).toBeLessThanOrEqual(64);
+    expect(cliClientMetadata('<>')).toEqual({ kind: 'cli', label: 'matrix login' });
+  });
+
+  it('stops the CLI with "Sign-in denied." when the poll answers access_denied', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ error: 'access_denied' }, { status: 400 }));
+    vi.useFakeTimers();
+    const pending = pollForToken({ platformUrl: 'https://platform.test', clientId: 'matrixos-cli' }, 'dev_code', 1, 60, '/nonexistent/auth.json');
+    const assertion = expect(pending).rejects.toMatchObject({ message: 'Sign-in denied.', code: 'login_failed' });
+    await vi.advanceTimersByTimeAsync(1_000);
+    await assertion;
+    vi.useRealTimers();
+    fetchMock.mockRestore();
+  });
+});
