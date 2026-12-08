@@ -23,7 +23,8 @@ export interface UsageTotals {
   tokens: number;
   input: number;
   cachedInput: number;
-  cacheWrite: number;
+  /** Older reports may omit this category. */
+  cacheWrite?: number;
   output: number;
   requests: number;
   estimatedUsd: number | null;

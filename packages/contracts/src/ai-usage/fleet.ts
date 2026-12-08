@@ -57,7 +57,11 @@ function addTotals(target: UsageTotals, source: UsageTotals): void {
   target.tokens += source.tokens;
   target.input += source.input;
   target.cachedInput += source.cachedInput;
-  target.cacheWrite += source.cacheWrite;
+  if (target.cacheWrite !== undefined && source.cacheWrite !== undefined) {
+    target.cacheWrite += source.cacheWrite;
+  } else {
+    delete target.cacheWrite;
+  }
   target.output += source.output;
   target.requests += source.requests;
   target.unpriced += source.unpriced;

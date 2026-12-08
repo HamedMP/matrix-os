@@ -40,12 +40,14 @@ function summaryFromDaily(daily: readonly DailyRow[], endDay: string, days: numb
   const keys = new Set(empty.daily.map((row) => row.day));
   const rows = daily.filter((row) => keys.has(row.day));
   const priced = rows.filter((row) => row.estimatedUsd !== null);
+  const cacheWrite = rows.reduce<number | undefined>((sum, row) =>
+    sum === undefined || row.cacheWrite === undefined ? undefined : sum + row.cacheWrite, 0);
   return {
     ...empty,
     tokens: rows.reduce((sum, row) => sum + row.tokens, 0),
     input: rows.reduce((sum, row) => sum + row.input, 0),
     cachedInput: rows.reduce((sum, row) => sum + row.cachedInput, 0),
-    cacheWrite: rows.reduce((sum, row) => sum + row.cacheWrite, 0),
+    cacheWrite,
     output: rows.reduce((sum, row) => sum + row.output, 0),
     requests: rows.reduce((sum, row) => sum + row.requests, 0),
     estimatedUsd: priced.length ? priced.reduce((sum, row) => sum + (row.estimatedUsd ?? 0), 0) : null,

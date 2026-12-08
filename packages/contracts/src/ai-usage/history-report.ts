@@ -63,7 +63,7 @@ const totals = (): UsageTotals => ({
 function add(t: UsageTotals, e: UsageEvent) {
   t.input += e.input;
   t.cachedInput += e.cachedInput;
-  t.cacheWrite += e.cacheWrite;
+  t.cacheWrite = (t.cacheWrite ?? 0) + e.cacheWrite;
   t.output += e.output;
   t.tokens += e.input + e.cachedInput + e.cacheWrite + e.output;
   t.requests++;

@@ -62,13 +62,15 @@ function UsageHead({ usage, view, sessionsUnknown, dayZoneNote }: { usage: Fleet
 
 function Totals({ usage }: { usage: FleetUsage }) {
   const { summary } = usage;
-  const items: Array<[string, number]> = [
+  const items: Array<[string, number | undefined]> = [
     ["Processed tokens", summary.tokens], ["Cached input", summary.cachedInput],
-    ["Uncached input", summary.input], ["Output", summary.output],
+    ["Uncached input", summary.input], ["Cache writes", summary.cacheWrite], ["Output", summary.output],
   ];
   return (
     <dl className="mx-usage-totals">
-      {items.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{number(value)}</dd></div>)}
+      {items.map(([label, value]) => (
+        <div key={label}><dt>{label}</dt><dd>{value === undefined ? "Unavailable" : number(value)}</dd></div>
+      ))}
     </dl>
   );
 }
