@@ -3,7 +3,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod/v4';
 import { StoreCatalogQuerySchema, StoreError, StoreOrgActionSchema, StoreOrgIdSchema, StoreInstallRecordSchema, StoreKillActionSchema, StoreReviewDecisionSchema, StoreSubmissionSchema, StoreListingIdSchema, StoreRatingSetSchema, StoreSearchQuerySchema, storeErrorStatus } from '@matrix-os/contracts/store';
 import { authenticateStoreMachine } from './machine-auth.js';
-import { listStoreReviews, recordStoreInstall, setStoreRating } from './ratings-repository.js';
+import { listStoreReviews, recordStoreInstall, recordStoreUninstall, setStoreRating } from './ratings-repository.js';
 import type { StoreArtifactStore } from './artifact-store.js';
 import { decideStoreReview, listPublisherListings, reviewQueue, signedArtifactFor, submitStoreVersion } from './submissions.js';
 import type { StoreSigner } from './signing.js';
@@ -150,7 +150,17 @@ export function createStoreMachineRoutes(options: { db: PlatformDB | null; platf
       const id = StoreListingIdSchema.safeParse(c.req.param('id'));
       if (!id.success) throw new StoreError('invalid_request');
       if (!options.artifacts || !options.signer) throw new StoreError('unavailable');
-      return c.json(await signedArtifactFor(options.db!, options.artifacts, options.signer, id.data, machine.ownerId));
+      return c.json(await signedArtifactFor(options.db!, options.artifacts, options.signer, id.data, machine.ownerId, { machineId: machine.machineId }));
+    } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
+  });
+
+  // The computer uninstalled the app: its owner stops being eligible to rate it (R-DT-5).
+  app.delete('/listings/:id/install', async c => {
+    try {
+      const machine = await authenticateStoreMachine(c, options.db, options.platformSecret);
+      const id = StoreListingIdSchema.safeParse(c.req.param('id'));
+      if (!id.success) throw new StoreError('invalid_request');
+      return c.json({ removed: await recordStoreUninstall(options.db!, { listingId: id.data, ownerId: machine.ownerId, machineId: machine.machineId }) });
     } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
   });
 

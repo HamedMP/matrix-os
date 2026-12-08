@@ -13,6 +13,8 @@ export interface StorePlatformClient {
   /** Machine-bound calls: need the computer's runtime credential; absent credentials are `unavailable`. */
   setRating?(id: string, body: StoreRatingSet): Promise<{ average: number; count: number }>;
   recordInstall?(listingId: string, source: "search" | "category" | "made_for_you" | "link" | "org" | "other"): Promise<void>;
+  /** The app was uninstalled from this computer: its owner stops being eligible to rate it. */
+  recordUninstall?(listingId: string): Promise<void>;
   submit?(submission: StoreSubmission): Promise<{ listingId: string; versionId: string; version: string; reviewRequired: boolean }>;
   publisherListings?(): Promise<StorePublisherListing[]>;
   artifact?(listingId: string): Promise<StoreSignedArtifact>;
@@ -60,7 +62,7 @@ export function createStorePlatformClient(options: StorePlatformClientOptions): 
   const doFetch = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? STORE_PLATFORM_TIMEOUT_MS;
 
-  async function get(path: string, params: Record<string, string | undefined>, missingIsNull: boolean, init?: { method: "PUT" | "POST" | "GET"; body?: unknown; timeoutMs?: number; maxBytes?: number }): Promise<unknown | null> {
+  async function get(path: string, params: Record<string, string | undefined>, missingIsNull: boolean, init?: { method: "PUT" | "POST" | "GET" | "DELETE"; body?: unknown; timeoutMs?: number; maxBytes?: number }): Promise<unknown | null> {
     const target = new URL(path, base);
     for (const [key, value] of Object.entries(params)) if (value !== undefined) target.searchParams.set(key, value);
     try {
@@ -180,6 +182,11 @@ export function createStorePlatformClient(options: StorePlatformClientOptions): 
       const machine = options.machine;
       if (!machine) throw new StoreError("unavailable");
       await get(`/internal/containers/${encodeURIComponent(machine.handle)}/store/installs`, { runtimeSlot: machine.runtimeSlot }, false, { method: "POST", body: { listingId, source } });
+    },
+    async recordUninstall(listingId) {
+      const machine = options.machine;
+      if (!machine) throw new StoreError("unavailable");
+      await get(`/internal/containers/${encodeURIComponent(machine.handle)}/store/listings/${encodeURIComponent(listingId)}/install`, { runtimeSlot: machine.runtimeSlot }, false, { method: "DELETE" });
     },
     async listing(id) {
       const body = await get(`/api/store/v2/listings/${encodeURIComponent(id)}`, {}, true);

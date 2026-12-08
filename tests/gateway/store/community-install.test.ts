@@ -51,7 +51,11 @@ type Registered = { slug: string; tables: Record<string, { columns: Record<strin
 let registered: Registered[];
 let appRegistry: { register(app: Registered): Promise<void> } | null;
 
+/** What this computer told the platform about its installs, in order. */
+let installReports: string[];
+
 beforeEach(async () => {
+  installReports = [];
   registered = [];
   appRegistry = { register: async app => { registered.push({ slug: app.slug, tables: app.tables }); } };
   root = await mkdtemp(join(await realpath(tmpdir()), "matrix-store-community-"));
@@ -71,11 +75,12 @@ function build(artifact: StoreSignedArtifact | (() => StoreSignedArtifact)) {
   app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
   const platform = createStorePlatformClient({
     url: "http://platform.test", machine: { token: "t", handle: "maya" },
-    fetchImpl: async url => {
+    fetchImpl: async (url, init) => {
       const path = decodeURIComponent(new URL(String(url)).pathname);
       if (path.endsWith("/artifact")) return Response.json(typeof artifact === "function" ? artifact() : artifact);
       if (path === `/api/store/v2/listings/${currentListing.id}`) return Response.json(currentListing);
-      if (path.endsWith("/store/installs")) return Response.json({ recorded: true });
+      if (path.endsWith("/store/installs")) { installReports.push(`installed ${(JSON.parse(String(init?.body)) as { listingId: string }).listingId}`); return Response.json({ recorded: true }); }
+      if (init?.method === "DELETE" && path.endsWith("/install")) { installReports.push(`uninstalled ${path.split("/").at(-2)}`); return Response.json({ removed: true }); }
       if (path.endsWith("/store/orgs")) return Response.json({ items: orgGate ? [{ id: "org_acme", name: "Acme Studio", role: "member" }] : [] });
       if (path.endsWith("/store/gate")) return Response.json(orgGate);
       return Response.json({ items: [], nextCursor: null, asOf: new Date().toISOString(), stale: false });
@@ -446,6 +451,16 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
       expect((await post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: false })).status).toBe(503);
       expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>v2</html>");
     });
+  });
+
+  it("tells the platform when an app is uninstalled and when an Undo brings it back, in order (Codex P1)", async () => {
+    const app = build(signed(GOOD));
+    expect((await install(app)).state).toBe("installed");
+    const removed = await (await app.request("/api/store/installed/garden", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "uninstall", data: "keep" }) })).json() as { undo: { trashPath: string; entryId: string } };
+    expect((await post(app, "/api/store/installed/garden/restore", { type: "restore", trashPath: removed.undo.trashPath, entryId: removed.undo.entryId })).status).toBe(200);
+    for (let i = 0; i < 50 && installReports.length < 3; i += 1) await new Promise(r => setTimeout(r, 10));
+    // The platform decides who may rate from these: uninstalled ends it, the Undo restores it.
+    expect(installReports).toEqual([`installed ${LISTING_ID}`, `uninstalled ${LISTING_ID}`, `installed ${LISTING_ID}`]);
   });
 
   describe("an install the gateway stopped in the middle of is put back at the next start (Codex P1)", () => {

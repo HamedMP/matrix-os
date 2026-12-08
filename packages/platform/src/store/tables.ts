@@ -90,6 +90,11 @@ export interface StoreRatingsTable {
   updated_at: string;
 }
 
+/**
+ * One row per listing, owner and computer. Delivered (artifact served, install not confirmed):
+ * `removed_at = installed_at`. Installed: `removed_at` null. Uninstalled: `removed_at` later than
+ * `installed_at`. See ratings-repository.ts.
+ */
 export interface StoreInstallsTable {
   listing_id: string;
   owner_clerk_id: string;

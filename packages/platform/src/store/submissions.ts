@@ -4,6 +4,7 @@ import { StoreArtifactSchema, StoreError, type StoreArtifact, type StoreCheckId,
 import type { PlatformDB } from '../db.js';
 import type { StoreArtifactStore } from './artifact-store.js';
 import { resolveOrgRole } from './org-store.js';
+import { recordStoreDelivery } from './ratings-repository.js';
 
 export function decodeArtifact(bytes: Uint8Array): StoreArtifact {
   let parsed: unknown;
@@ -206,8 +207,11 @@ async function mayDownloadArtifact(db: PlatformDB, listing: { visibility: 'publi
  * A live version's artifact for a computer to install (R-IN-9b), signed over its live review state.
  * Only a `live` listing the caller is entitled to is served; anything else is not_found, so a
  * listing id alone never proves a private listing exists. `ownerId` is the machine's owner.
+ * This is the delivery point: with `delivery` (the computer being served), the delivery is on
+ * record before the bytes are returned, which is what lets that computer confirm an install later
+ * (recordStoreInstall). An artifact that cannot be recorded as delivered is not served.
  */
-export async function signedArtifactFor(db: PlatformDB, artifacts: StoreArtifactStore, signer: { keyId: string; sign(input: { listingId: string; versionId: string; artifactSha256: string; reviewState: string }): string }, listingId: string, ownerId: string) {
+export async function signedArtifactFor(db: PlatformDB, artifacts: StoreArtifactStore, signer: { keyId: string; sign(input: { listingId: string; versionId: string; artifactSha256: string; reviewState: string }): string }, listingId: string, ownerId: string, delivery?: { machineId: string; now?: Date }) {
   const row = await db.executor.selectFrom('store_listings as l').innerJoin('store_listing_versions as v', 'v.id', 'l.live_version_id').innerJoin('store_publishers as p', 'p.id', 'l.publisher_id')
     .select(['l.id', 'l.slug', 'l.name', 'l.visibility', 'l.org_id', 'p.owner_clerk_id', 'v.id as versionId', 'v.version', 'v.state', 'v.artifact_sha256', 'v.capabilities', 'l.first_party'])
     .where('l.id', '=', listingId).where('l.status', '=', 'live').executeTakeFirst();
@@ -215,6 +219,7 @@ export async function signedArtifactFor(db: PlatformDB, artifacts: StoreArtifact
   if (!await mayDownloadArtifact(db, row, ownerId)) throw new StoreError('not_found');
   const bytes = await artifacts.get(row.artifact_sha256);
   if (!bytes) throw new StoreError('unavailable');
+  if (delivery) await recordStoreDelivery(db, { listingId: row.id, versionId: row.versionId, ownerId, machineId: delivery.machineId, ...(delivery.now ? { now: delivery.now } : {}) });
   return {
     listingId: row.id, versionId: row.versionId, version: row.version, slug: row.slug, name: row.name, reviewState: 'live' as const,
     artifactSha256: row.artifact_sha256,

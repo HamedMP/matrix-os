@@ -28,7 +28,12 @@ async function isGalleryInstall(homePath: string, id: string, launchPath: string
  * gallery's live install state, never a stored copy. Uninstall moves only a Store-installed app's
  * folder to Trash (its data stays); Undo restores it with the Trash entry's id.
  */
-export function createStoreInstalled(options: { homePath: string; gallery: AppGalleryService; now?: () => number }) {
+export function createStoreInstalled(options: {
+  homePath: string; gallery: AppGalleryService; now?: () => number;
+  /** After an uninstall moved the app out, and after an Undo put a Store app back (for the platform's install record). */
+  onUninstalled?: (app: { slug: string; listingId: string }) => void;
+  onRestored?: (app: { slug: string; listingId: string }) => void;
+}) {
   const now = options.now ?? Date.now;
   async function list(): Promise<StoreInstalledApp[]> {
     const apps = await options.gallery.list();
@@ -60,6 +65,7 @@ export function createStoreInstalled(options: { homePath: string; gallery: AppGa
       if (!moved.ok || !moved.trashPath || !moved.entryId) {
         throw new StoreError(moved.status === 404 ? "not_found" : moved.status === 409 ? "conflict" : "unavailable");
       }
+      options.onUninstalled?.({ slug, listingId: app.listingId });
       return { slug, undo: { trashPath: moved.trashPath, entryId: moved.entryId, expiresAt: new Date(now() + STORE_UNDO_MS).toISOString() } };
     },
     async restore(slug: string, trashPath: string, entryId: string): Promise<void> {
@@ -72,6 +78,13 @@ export function createStoreInstalled(options: { homePath: string; gallery: AppGa
       const restored = await trashRestore(options.homePath, trashPath, entryId);
       if (!restored.ok) throw new StoreError(restored.status === 404 ? "not_found" : restored.status === 409 ? "conflict" : restored.status === 403 ? "forbidden" : "unavailable");
       if (restored.restoredTo !== `apps/${slug}`) throw new StoreError("conflict");
+      // The app is back whatever happens next; telling the platform is best effort.
+      try {
+        const app = (await list()).find(item => item.slug === slug);
+        if (app) options.onRestored?.({ slug, listingId: app.listingId });
+      } catch (error) {
+        console.warn("[store] restored app not reported", error instanceof Error ? error.name : "UnknownError");
+      }
     },
   };
 }

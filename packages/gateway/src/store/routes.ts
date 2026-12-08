@@ -177,16 +177,22 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
   const ready = reconcileInterruptedInstalls(options.homePath).then(result => {
     if (result.restored.length > 0 || result.pending.length > 0) console.warn("[store] interrupted installs", `restored=${result.restored.length}`, `pending=${result.pending.length}`);
   }, (error: unknown) => console.warn("[store] install recovery failed", error instanceof Error ? error.name : "UnknownError"));
+  // The platform's record of this computer's installs: analytics, update offers and who may rate
+  // (R-MY-3: the installed manifest stays the source of truth). Reports are best effort and go
+  // out one at a time in the order things happened, so an Undo right after an uninstall is never
+  // overtaken by it. Each call has the platform client's timeout.
+  let reports: Promise<void> = Promise.resolve();
+  const report = (what: string, send: () => Promise<void>): void => {
+    reports = reports.then(send).catch((error: unknown) => console.warn(`[store] ${what} not reported`, error instanceof StoreError ? error.code : "UnknownError"));
+  };
+  const reportInstalled = (listingId: string): void => { if (platform?.recordInstall) report("install", () => platform.recordInstall!(listingId, "other")); };
+  const reportUninstalled = (listingId: string): void => { if (platform?.recordUninstall) report("uninstall", () => platform.recordUninstall!(listingId)); };
   const jobs = createStoreInstallJobs({
     gallery,
     homePath: options.homePath,
     tables: options.appRegistry ?? null,
     ...(platform?.artifact ? { community: { homePath: options.homePath, download: (listingId: string) => platform.artifact!(listingId), keyring } } : {}),
-    // Analytics and update offers only (R-MY-3); the installed manifest stays the source of truth.
-    onInstalled: job => {
-      if (!platform?.recordInstall) return;
-      platform.recordInstall(job.listingId, "other").catch((error: unknown) => console.warn("[store] install record failed", error instanceof StoreError ? error.code : "UnknownError"));
-    },
+    onInstalled: job => reportInstalled(job.listingId),
   });
   const requireInstallSwitch = () => { if (!isStoreFlagEnabled("matrix_store_install", env)) throw new StoreError("paused"); };
 
@@ -247,7 +253,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     } catch (error) { return mapStoreError(c, error); }
   });
 
-  const installed = createStoreInstalled({ homePath: options.homePath, gallery });
+  const installed = createStoreInstalled({ homePath: options.homePath, gallery, onUninstalled: app => reportUninstalled(app.listingId), onRestored: app => reportInstalled(app.listingId) });
   const computerName = () => (options.computer?.() ?? { name: env.MATRIX_HANDLE || "This computer" }).name;
 
   app.get("/api/store/installed", async c => {
