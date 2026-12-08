@@ -12,3 +12,4 @@ export * from "./primitives/MachineChip.js";
 export * from "./primitives/StatusItem.js";
 export * from "./primitives/SidebarSearch.js";
 export * from "./StudioGallery.js";
+export * from "./registry/index.js";
