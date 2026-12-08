@@ -107,7 +107,18 @@ export interface StoreInstallEventsTable {
   day: string;
 }
 
+export interface OrgStorePoliciesTable { org_id: string; install_policy: Generated<'low_risk_instant' | 'admin_all' | 'anything'>; revision: Generated<number> }
+export interface OrgStoreRequestsTable {
+  id: string; org_id: string; requester_clerk_id: string; requester_name: Generated<string>; listing_id: string; reason: Generated<string>;
+  scopes: Json<unknown>; status: Generated<'pending' | 'approved' | 'declined' | 'expired'>; decided_by: string | null; revision: Generated<number>;
+  created_at: string; decided_at: string | null;
+}
+export interface OrgStoreListingApprovalsTable { org_id: string; listing_id: string; enabled: Generated<boolean>; revision: Generated<number> }
+
 export interface StoreTables {
+  org_store_policies: OrgStorePoliciesTable;
+  org_store_requests: OrgStoreRequestsTable;
+  org_store_listing_approvals: OrgStoreListingApprovalsTable;
   store_publishers: StorePublishersTable;
   store_listings: StoreListingsTable;
   store_listing_versions: StoreListingVersionsTable;

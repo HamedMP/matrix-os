@@ -15,6 +15,7 @@ export async function cleanupStoreAccountData(trx: PlatformDB, owner: string, id
     WHERE l.id = r.listing_id`.execute(trx.executor);
   await sql`DELETE FROM store_ratings WHERE user_id IN (${ids})`.execute(trx.executor);
   await sql`DELETE FROM store_installs WHERE owner_clerk_id IN (${ids})`.execute(trx.executor);
+  await sql`DELETE FROM org_store_requests WHERE requester_clerk_id IN (${ids})`.execute(trx.executor);
   await sql`UPDATE store_listings SET status = 'removed', revision = revision + 1
     WHERE visibility <> 'public' AND publisher_id IN (SELECT id FROM store_publishers WHERE owner_clerk_id = ${owner})`.execute(trx.executor);
   await sql`UPDATE store_publishers SET owner_clerk_id = NULL, display_name = 'Former Matrix user' WHERE owner_clerk_id = ${owner}`.execute(trx.executor);

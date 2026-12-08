@@ -142,6 +142,42 @@ export async function migrateMatrixStore(db: PlatformMigrationExecutor): Promise
   await sql`ALTER TABLE store_listing_versions ADD COLUMN IF NOT EXISTS lease_until TEXT`.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_store_versions_state ON store_listing_versions(state, lease_until)`.execute(db);
 
+  // Org store (S-C1/S-C2): per-org install policy, member requests, admin approvals.
+  await sql`
+    CREATE TABLE IF NOT EXISTS org_store_policies (
+      org_id TEXT PRIMARY KEY,
+      install_policy TEXT NOT NULL DEFAULT 'low_risk_instant' CONSTRAINT org_store_policies_policy_check CHECK (install_policy IN ('low_risk_instant', 'admin_all', 'anything')),
+      revision INTEGER NOT NULL DEFAULT 1
+    )
+  `.execute(db);
+  await sql`
+    CREATE TABLE IF NOT EXISTS org_store_requests (
+      id TEXT PRIMARY KEY,
+      org_id TEXT NOT NULL,
+      requester_clerk_id TEXT NOT NULL,
+      requester_name TEXT NOT NULL DEFAULT '',
+      listing_id TEXT NOT NULL REFERENCES store_listings(id),
+      reason TEXT NOT NULL DEFAULT '' CONSTRAINT org_store_requests_reason_check CHECK (length(reason) <= 280),
+      scopes JSONB NOT NULL DEFAULT '[]'::jsonb,
+      status TEXT NOT NULL DEFAULT 'pending' CONSTRAINT org_store_requests_status_check CHECK (status IN ('pending', 'approved', 'declined', 'expired')),
+      decided_by TEXT,
+      revision INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      decided_at TEXT
+    )
+  `.execute(db);
+  await sql`CREATE UNIQUE INDEX IF NOT EXISTS uq_org_store_requests_pending ON org_store_requests(org_id, requester_clerk_id, listing_id) WHERE status = 'pending'`.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS idx_org_store_requests_queue ON org_store_requests(org_id, status, created_at)`.execute(db);
+  await sql`
+    CREATE TABLE IF NOT EXISTS org_store_listing_approvals (
+      org_id TEXT NOT NULL,
+      listing_id TEXT NOT NULL REFERENCES store_listings(id),
+      enabled BOOLEAN NOT NULL DEFAULT true,
+      revision INTEGER NOT NULL DEFAULT 1,
+      PRIMARY KEY (org_id, listing_id)
+    )
+  `.execute(db);
+
   // Migrate: legacy registry rows are hidden, never surfaced unverified.
   await sql`
     INSERT INTO store_publishers (id, owner_clerk_id, display_name, kind, created_at)

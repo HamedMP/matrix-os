@@ -43,9 +43,10 @@ beforeEach(async () => {
   await mkdir(join(homePath, "system"), { recursive: true });
   await writeFile(join(homePath, "system/app-capabilities.json"), JSON.stringify({ apps: { "my-crm": { services: { hubspot: ["list_contacts"] } } } }));
 });
-afterEach(async () => { await rm(root, { recursive: true, force: true }); });
+afterEach(async () => { orgGate = null; await rm(root, { recursive: true, force: true }); });
 
 let currentListing: StoreListing;
+let orgGate: { decision: "instant" | "approval_required"; risk: "low" | "broad"; reasons: string[] } | null = null;
 function build(artifact: StoreSignedArtifact | (() => StoreSignedArtifact)) {
   currentListing = listing;
   const app = new Hono();
@@ -57,6 +58,8 @@ function build(artifact: StoreSignedArtifact | (() => StoreSignedArtifact)) {
       if (path.endsWith("/artifact")) return Response.json(typeof artifact === "function" ? artifact() : artifact);
       if (path === `/api/store/v2/listings/${LISTING_ID}`) return Response.json(currentListing);
       if (path.endsWith("/store/installs")) return Response.json({ recorded: true });
+      if (path.endsWith("/store/orgs")) return Response.json({ items: orgGate ? [{ id: "org_acme", name: "Acme Studio", role: "member" }] : [] });
+      if (path.endsWith("/store/gate")) return Response.json(orgGate);
       return Response.json({ items: [], nextCursor: null, asOf: new Date().toISOString(), stale: false });
     },
   });
@@ -139,5 +142,18 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     expect((await (await app.request("/api/store/updates")).json()).items[0]).toMatchObject({ edited: true, toVersion: "1.2.0" });
     expect((await update(true)).status).toBe(409);
     expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>my tweaks</html>");
+  });
+
+  it("an org member's broad install waits for the admin (approval_required), and installs once approved", async () => {
+    orgGate = { decision: "approval_required", risk: "broad", reasons: ["gmail"] };
+    const app = build(signed(GOOD));
+    const plan = StoreInstallPlanSchema.parse(await (await post(app, "/api/store/installs/plan", { listingId: LISTING_ID })).json());
+    expect(plan.org).toEqual({ id: "org_acme", name: "Acme Studio", decision: "approval_required", reasons: ["gmail"] });
+    const refused = await post(app, "/api/store/installs", { type: "start", planId: plan.planId, planRevision: 1, skipped: [] });
+    expect(refused.status).toBe(423);
+    expect(await refused.json()).toEqual({ error: "approval_required" });
+    expect(await readdir(homePath)).not.toContain("apps");
+    orgGate = { decision: "instant", risk: "broad", reasons: ["gmail"] };
+    expect((await install(app)).state).toBe("installed");
   });
 });

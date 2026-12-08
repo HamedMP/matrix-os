@@ -3,6 +3,10 @@ import {
   StoreInstallJobSchema,
   StoreSearchPageSchema,
   StorePublishDraftSchema,
+  StoreOrgMembershipSchema,
+  StoreOrgStoreSchema,
+  type StoreOrgAction,
+  type StoreOrgStore,
   StorePublisherListingSchema,
   type StorePublisherListing,
   StorePublishableAppSchema,
@@ -55,6 +59,9 @@ export interface StorePort {
   draftAction(id: string, action: "scrub" | "refresh" | "discard" | "submit" | "new-version"): Promise<unknown>;
   publisherListings(signal: AbortSignal): Promise<unknown>;
   updates(signal: AbortSignal): Promise<unknown>;
+  orgs(signal: AbortSignal): Promise<unknown>;
+  orgStore(orgId: string, signal: AbortSignal): Promise<unknown>;
+  orgAction(orgId: string, action: StoreOrgAction): Promise<unknown>;
   updateApp(slug: string, allowNewAccess: boolean): Promise<unknown>;
   uninstall(slug: string): Promise<unknown>;
   restore(slug: string, undo: { trashPath: string; entryId: string }): Promise<unknown>;
@@ -110,6 +117,9 @@ export interface StoreClient {
   /** null when this computer cannot reach the Store platform (never an empty success). */
   publisherListings(signal: AbortSignal): Promise<StorePublisherListing[] | null>;
   updates(signal: AbortSignal): Promise<StoreUpdate[]>;
+  orgs(signal: AbortSignal): Promise<{ id: string; name: string; role: "admin" | "member" }[]>;
+  orgStore(orgId: string, signal: AbortSignal): Promise<StoreOrgStore>;
+  orgAction(orgId: string, action: StoreOrgAction): Promise<unknown>;
   updateApp(slug: string, allowNewAccess: boolean): Promise<{ version: string }>;
   draftDiscard(id: string): Promise<void>;
   uninstall(slug: string): Promise<StoreUninstallResult>;
@@ -165,6 +175,9 @@ export function createStoreClient(port: StorePort): StoreClient {
       const page = parse(z.object({ items: z.array(StorePublisherListingSchema).max(50), available: z.boolean() }), await port.publisherListings(signal));
       return page.available ? page.items : null;
     },
+    orgs: async signal => parse(z.object({ items: z.array(StoreOrgMembershipSchema).max(20) }), await port.orgs(signal)).items,
+    orgStore: async (orgId, signal) => parse(StoreOrgStoreSchema, await port.orgStore(orgId, signal)),
+    orgAction: (orgId, action) => port.orgAction(orgId, action),
     updates: async signal => parse(z.object({ items: z.array(UpdateSchema).max(50) }), await port.updates(signal)).items,
     updateApp: async (slug, allow) => parse(z.object({ version: z.string().max(16) }), await port.updateApp(slug, allow)),
     draftDiscard: async id => { await port.draftAction(id, "discard"); },

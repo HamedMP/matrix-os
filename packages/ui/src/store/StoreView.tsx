@@ -13,6 +13,7 @@ import { StoreReviews } from "./StoreReviews.js";
 import { MyApps } from "./MyApps.js";
 import type { StoreInitialView } from "./store-launch.js";
 import { Publishing } from "./Publishing.js";
+import { OrgStore } from "./OrgStore.js";
 import { StoreSearchPageView } from "./StoreSearch.js";
 import { useStoreSearch, type StoreSearchFilters } from "./use-store-search.js";
 import { StoreAppIcon, StoreAppRow, StoreGetButton, StoreIntegrationChip, StoreMeta, StoreCreatorAvatar } from "./StoreParts.js";
@@ -25,6 +26,7 @@ type Route =
   | { kind: "search"; q: string }
   | { kind: "my-apps" }
   | { kind: "publishing" }
+  | { kind: "org"; orgId: string }
   | { kind: "listing"; id: string; from: Route };
 
 export interface StoreViewProps {
@@ -165,6 +167,8 @@ function RouteBody({ route, setRoute, client, port, home, retryHome, inventory, 
       ));
     case "publishing":
       return <Publishing client={client} />;
+    case "org":
+      return <OrgStore client={client} orgId={route.orgId} />;
     case "my-apps":
       return <MyApps client={client} port={port} inventory={inventory} onBrowse={() => setRoute({ kind: "discover" })} onChanged={retryHome} />;
     case "search":
@@ -190,6 +194,8 @@ export function StoreView({ port, initialView = "discover" }: StoreViewProps) {
   const [home, retryHome] = useStoreLoad("home", signal => client.home(signal));
   const [inventory, refreshInventory] = useStoreLoad("inventory", signal => client.connections(signal));
   const [installing, setInstalling] = useState<StoreListingView | null>(null);
+  // R-OR-1: the <Org> store tab appears for org members only.
+  const [orgs] = useStoreLoad("orgs", signal => client.orgs(signal));
   const [listingRevision, setListingRevision] = useState(0);
   const [query, setQuery] = useState("");
   const onInstalled = useCallback(() => { retryHome(); setListingRevision(n => n + 1); }, [retryHome]);
@@ -227,9 +233,12 @@ export function StoreView({ port, initialView = "discover" }: StoreViewProps) {
       <header className="mxs-header">
         <h1 className="mxs-header__title">Matrix Store</h1>
         <nav className="mxs-tabs" aria-label="Matrix Store">
-          <button type="button" className="mxs-tab" aria-current={route.kind !== "my-apps" && route.kind !== "publishing" && (route.kind !== "listing" || route.from.kind !== "my-apps") ? "page" : undefined} onClick={() => setRoute({ kind: "discover" })}>Discover</button>
+          <button type="button" className="mxs-tab" aria-current={route.kind !== "my-apps" && route.kind !== "publishing" && route.kind !== "org" && (route.kind !== "listing" || route.from.kind !== "my-apps") ? "page" : undefined} onClick={() => setRoute({ kind: "discover" })}>Discover</button>
           <button type="button" className="mxs-tab" aria-current={route.kind === "my-apps" ? "page" : undefined} onClick={() => setRoute({ kind: "my-apps" })}>My apps</button>
           <button type="button" className="mxs-tab" aria-current={route.kind === "publishing" ? "page" : undefined} onClick={() => setRoute({ kind: "publishing" })}>Publishing</button>
+          {orgs.status === "ready" && orgs.value[0] ? (
+            <button type="button" className="mxs-tab" aria-current={route.kind === "org" ? "page" : undefined} onClick={() => setRoute({ kind: "org", orgId: orgs.value[0]!.id })}>{orgs.value[0].name} store</button>
+          ) : null}
         </nav>
       </header>
       <div className="mxs-toolbar">

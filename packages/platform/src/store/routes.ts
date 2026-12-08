@@ -1,12 +1,13 @@
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod/v4';
-import { StoreCatalogQuerySchema, StoreError, StoreInstallRecordSchema, StoreReviewDecisionSchema, StoreSubmissionSchema, StoreListingIdSchema, StoreRatingSetSchema, StoreSearchQuerySchema, storeErrorStatus } from '@matrix-os/contracts/store';
+import { StoreCatalogQuerySchema, StoreError, StoreOrgActionSchema, StoreOrgIdSchema, StoreInstallRecordSchema, StoreReviewDecisionSchema, StoreSubmissionSchema, StoreListingIdSchema, StoreRatingSetSchema, StoreSearchQuerySchema, storeErrorStatus } from '@matrix-os/contracts/store';
 import { authenticateStoreMachine } from './machine-auth.js';
 import { listStoreReviews, recordStoreInstall, setStoreRating } from './ratings-repository.js';
 import type { StoreArtifactStore } from './artifact-store.js';
 import { decideStoreReview, listPublisherListings, reviewQueue, signedArtifactFor, submitStoreVersion } from './submissions.js';
 import type { StoreSigner } from './signing.js';
+import { decideOrgRequest, getOrgStore, listUserOrgs, orgInstallGate, requestOrgApproval, setOrgApproval, setOrgPolicy } from './org-store.js';
 import { searchPublicCatalog } from './search-repository.js';
 import type { PlatformDB } from '../db.js';
 import { createBoundedRateLimiter, runtimeSelectionSourceKey } from '../request-admission.js';
@@ -136,6 +137,45 @@ export function createStoreMachineRoutes(options: { db: PlatformDB | null; platf
       if (!id.success) throw new StoreError('invalid_request');
       if (!options.artifacts || !options.signer) throw new StoreError('unavailable');
       return c.json(await signedArtifactFor(options.db!, options.artifacts, options.signer, id.data, machine.ownerId));
+    } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
+  });
+
+  // ── Org store (S-C1/S-C2): the machine's owner acts as themself in their orgs ──
+  const orgId = (c: Context) => { const id = StoreOrgIdSchema.safeParse(c.req.param('orgId')); if (!id.success) throw new StoreError('invalid_request'); return id.data; };
+  app.get('/orgs', async c => {
+    try {
+      const machine = await authenticateStoreMachine(c, options.db, options.platformSecret);
+      return c.json({ items: await listUserOrgs(options.db!, machine.ownerId) });
+    } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
+  });
+  app.get('/orgs/:orgId/store', async c => {
+    try {
+      const machine = await authenticateStoreMachine(c, options.db, options.platformSecret);
+      return c.json(await getOrgStore(options.db!, machine.ownerId, orgId(c)));
+    } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
+  });
+  app.get('/orgs/:orgId/store/gate', async c => {
+    try {
+      const machine = await authenticateStoreMachine(c, options.db, options.platformSecret);
+      const listingId = StoreListingIdSchema.safeParse(c.req.query('listingId'));
+      if (!listingId.success) throw new StoreError('invalid_request');
+      return c.json(await orgInstallGate(options.db!, machine.ownerId, orgId(c), listingId.data));
+    } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
+  });
+  app.post('/orgs/:orgId/store/actions', async c => {
+    try {
+      const machine = await authenticateStoreMachine(c, options.db, options.platformSecret);
+      const id = orgId(c);
+      const action = StoreOrgActionSchema.safeParse(await readJson(c));
+      if (!action.success) throw new StoreError('invalid_request');
+      const a = action.data;
+      switch (a.type) {
+        case 'set_policy': return c.json({ revision: await setOrgPolicy(options.db!, machine.ownerId, id, a.policy, a.baseRevision) });
+        case 'request': return c.json(await requestOrgApproval(options.db!, { userId: machine.ownerId, userName: machine.handle, orgId: id, listingId: a.listingId, reason: a.reason }));
+        case 'decide': return c.json(await decideOrgRequest(options.db!, { userId: machine.ownerId, orgId: id, requestId: a.requestId, baseRevision: a.baseRevision, decision: a.decision }));
+        case 'set_approval': await setOrgApproval(options.db!, machine.ownerId, id, a.listingId, a.enabled); return c.json({ ok: true });
+        default: { const exhaustive: never = a; throw new StoreError('invalid_request', exhaustive); }
+      }
     } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
   });
 

@@ -64,6 +64,9 @@ export function createElectronStorePort(api: ApiClient, runtimeSlot: string, pla
     },
     publisherListings: signal => get("/api/store/publisher/listings", signal),
     updates: signal => get("/api/store/updates", signal),
+    orgs: signal => get("/api/store/orgs", signal),
+    orgStore: (orgId, signal) => get(`/api/store/orgs/${encodeURIComponent(orgId)}`, signal),
+    orgAction: (orgId, action) => post(`/api/store/orgs/${encodeURIComponent(orgId)}/actions`, action),
     updateApp: (slug, allowNewAccess) => post(`/api/store/installed/${encodeURIComponent(slug)}/update`, { type: "update", allowNewAccess }),
     uninstall: async slug => {
       runtime ??= api.forRuntime(runtimeSlot);

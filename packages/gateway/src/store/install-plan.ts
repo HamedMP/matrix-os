@@ -25,7 +25,7 @@ export function createStoreInstallPlans(options: {
   const now = options.now ?? Date.now;
   const cache = new StoreCatalogCache<StoredPlan>(PLAN_CACHE_MAX, PLAN_TTL_MS, now);
   return {
-    create(listing: StoreListingView, minMatrixVersion: string | null = null): StoreInstallPlan {
+    create(listing: StoreListingView, minMatrixVersion: string | null = null, org: StoreInstallPlan["org"] = null): StoreInstallPlan {
       const computer = options.computer();
       const incompatible = minMatrixVersion && computer.version !== "unknown" && compareVersions(computer.version, minMatrixVersion) < 0
         ? { minVersion: minMatrixVersion, currentVersion: computer.version }
@@ -42,6 +42,7 @@ export function createStoreInstallPlans(options: {
         permissions: listing.worksWith.filter(s => s.actions.length > 0).map(s => ({ service: s.id, serviceName: s.name, actions: s.actions })),
         firstParty: listing.firstParty,
         alreadyInstalled: listing.installed,
+        org,
         incompatible,
         expiresAt: new Date(now() + PLAN_TTL_MS).toISOString(),
       };
@@ -54,6 +55,8 @@ export function createStoreInstallPlans(options: {
       if (!stored || !stored.fresh) throw new StoreError("conflict");
       if (stored.value.plan.planRevision !== planRevision) throw new StoreError("conflict");
       if (stored.value.plan.incompatible) throw new StoreError("incompatible");
+      // R-OR-5: an org member's broad install waits for the admin; the plan is resumed after approval.
+      if (stored.value.plan.org?.decision === "approval_required") throw new StoreError("approval_required");
       return stored.value;
     },
   };

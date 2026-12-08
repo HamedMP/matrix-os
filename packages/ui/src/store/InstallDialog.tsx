@@ -11,6 +11,7 @@ import {
 import { Dialog } from "../Dialog.js";
 import { StoreAppIcon, StoreIntegrationChip } from "./StoreParts.js";
 import { StoreRequestError, type StoreClient, type StorePort } from "./store-port.js";
+import { OrgApprovalRequest } from "./OrgApprovalRequest.js";
 import { humanizeAction, installSteps, isServiceConnected, isTerminal, joinNames, progressLines, skippedServices, type InstallStep } from "./install-model.js";
 
 const JOB_POLL_MS = 400;
@@ -150,7 +151,8 @@ function ProgressStep({ plan, job, onHide, onRetry, onOpen }: { plan: StoreInsta
   );
 }
 
-function InstallBody({ planError, plan, step, steps, job, inventory, connect, starting, onRetryPlan, onConnect, onStep, onInstall, onClose, onRetryInstall, onOpen }: {
+function InstallBody({ client, planError, plan, step, steps, job, inventory, connect, starting, onRetryPlan, onConnect, onStep, onInstall, onClose, onRetryInstall, onOpen }: {
+  client: StoreClient;
   planError: string | null; plan: StoreInstallPlan | null; step: InstallStep | null; steps: InstallStep[]; job: StoreInstallJob | null;
   inventory: InstallDialogProps["inventory"]; connect: ConnectState; starting: boolean;
   onRetryPlan(): void; onConnect(service: string): void; onStep(step: InstallStep): void; onInstall(): void; onClose(): void;
@@ -165,6 +167,7 @@ function InstallBody({ planError, plan, step, steps, job, inventory, connect, st
     );
   }
   if (!plan || !step) return <p className="mxs-muted" aria-busy="true">Preparing the install…</p>;
+  if (plan.org?.decision === "approval_required") return <OrgApprovalRequest client={client} plan={{ ...plan, org: plan.org }} />;
   if (plan.incompatible) {
     return <div className="mxs-banner" role="alert">Needs Matrix {plan.incompatible.minVersion} or newer · {plan.computer.name} runs {plan.incompatible.currentVersion}. Update {plan.computer.name} from Settings → System.</div>;
   }
@@ -258,7 +261,7 @@ export function InstallDialog({ listing, client, port, inventory, refreshInvento
         <div><h2 className="mxs-dialog__title">Get {listing.name}</h2>{plan ? <p className="mxs-muted">Installs on {plan.computer.name}</p> : null}</div>
         <button type="button" className="mxs-btn mxs-btn--ghost mxs-dialog__close" aria-label="Close" onClick={onClose}>✕</button>
       </header>
-      <InstallBody planError={planError} plan={plan} step={step} steps={steps} job={job} inventory={inventory} connect={connect} starting={starting}
+      <InstallBody client={client} planError={planError} plan={plan} step={step} steps={steps} job={job} inventory={inventory} connect={connect} starting={starting}
         onRetryPlan={() => setAttempt(n => n + 1)} onConnect={startConnect} onStep={setStep} onInstall={install} onClose={onClose}
         onRetryInstall={() => { setJob(null); setAttempt(n => n + 1); }} onOpen={onOpen} />
     </Dialog>

@@ -1,0 +1,71 @@
+import { z } from "zod/v4";
+import { StoreListingIdSchema } from "./listing.js";
+
+export const StoreOrgIdSchema = z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/);
+export const StoreOrgPolicySchema = z.enum(["low_risk_instant", "admin_all", "anything"]);
+export type StoreOrgPolicy = z.infer<typeof StoreOrgPolicySchema>;
+
+/**
+ * R-OR-3: a version is broad-access if it declares mail read or send, files outside its own app,
+ * payments or finance, CRM writes or admin scopes. Pure over declared capabilities; computed on the
+ * server for every decision.
+ */
+const BROAD_SERVICES = new Set(["gmail", "outlook", "mail", "google_drive", "dropbox", "onedrive", "box", "stripe", "quickbooks", "xero", "bokio", "plaid", "paypal"]);
+const CRM_SERVICES = new Set(["hubspot", "salesforce", "pipedrive", "attio"]);
+const ADMIN_ACTION = /(?:^|_)(?:admin|delete_user|manage_members|set_role)(?:_|$)/;
+
+export function classifyStoreRisk(capabilities: readonly { id: string; actions: readonly string[] }[]): { risk: "low" | "broad"; reasons: string[] } {
+  const reasons: string[] = [];
+  for (const capability of capabilities) {
+    if (capability.actions.length === 0) continue;
+    if (BROAD_SERVICES.has(capability.id)) reasons.push(capability.id);
+    else if (CRM_SERVICES.has(capability.id) && capability.actions.some(a => !/^(?:list|get|search|read)_/.test(a))) reasons.push(`${capability.id} writes`);
+    else if (capability.actions.some(a => ADMIN_ACTION.test(a))) reasons.push(`${capability.id} admin`);
+  }
+  return { risk: reasons.length ? "broad" : "low", reasons };
+}
+
+/** The org install gate (R-OR-2): low-risk apps install instantly by default; broad ones need an approval. */
+export function orgInstallDecision(policy: StoreOrgPolicy, risk: "low" | "broad", approved: boolean): "instant" | "approval_required" {
+  if (approved || policy === "anything") return "instant";
+  if (policy === "admin_all") return "approval_required";
+  return risk === "low" ? "instant" : "approval_required";
+}
+
+export const StoreOrgRequestSchema = z.strictObject({
+  id: z.uuid(),
+  listingId: StoreListingIdSchema,
+  listingName: z.string().max(40),
+  requester: z.string().max(80),
+  reason: z.string().max(280),
+  scopes: z.array(z.string().max(130)).max(32),
+  status: z.enum(["pending", "approved", "declined", "expired"]),
+  revision: z.number().int().min(1),
+  createdAt: z.iso.datetime(),
+});
+export type StoreOrgRequest = z.infer<typeof StoreOrgRequestSchema>;
+
+export const StoreOrgStoreSchema = z.strictObject({
+  org: z.strictObject({ id: StoreOrgIdSchema, name: z.string().max(200) }),
+  role: z.enum(["admin", "member"]),
+  memberCount: z.number().int().min(0),
+  policy: StoreOrgPolicySchema,
+  policyRevision: z.number().int().min(1),
+  /** Admins only; members get their own pending requests. Paginated at 20. */
+  queue: z.array(StoreOrgRequestSchema).max(20),
+  approved: z.array(z.strictObject({ listingId: StoreListingIdSchema, name: z.string().max(40), enabled: z.boolean(), revision: z.number().int().min(1) })).max(100),
+});
+export type StoreOrgStore = z.infer<typeof StoreOrgStoreSchema>;
+
+export const StoreOrgMembershipSchema = z.strictObject({ id: StoreOrgIdSchema, name: z.string().max(200), role: z.enum(["admin", "member"]) });
+
+export const StoreOrgActionSchema = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("set_policy"), baseRevision: z.number().int().min(1), policy: StoreOrgPolicySchema }),
+  z.strictObject({ type: z.literal("request"), listingId: StoreListingIdSchema, reason: z.string().trim().max(280) }),
+  z.strictObject({ type: z.literal("decide"), requestId: z.uuid(), baseRevision: z.number().int().min(1), decision: z.enum(["approved", "declined"]) }),
+  z.strictObject({ type: z.literal("set_approval"), listingId: StoreListingIdSchema, enabled: z.boolean() }),
+]);
+export type StoreOrgAction = z.infer<typeof StoreOrgActionSchema>;
+
+export const STORE_ORG_PENDING_MAX = 200;
+export const STORE_ORG_REQUEST_TTL_MS = 14 * 24 * 60 * 60 * 1000;
