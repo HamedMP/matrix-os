@@ -5,7 +5,7 @@
 // Studio written into desktopShell (breaks downgrade).
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@desktop/renderer/src/lib/operator", () => ({ invoke: vi.fn(async () => ({ value: null })), onEvent: vi.fn(() => () => {}) }));
@@ -153,13 +153,39 @@ describe("Electron Studio root", () => {
     act(() => { runStudioShortcut("tabs.close"); });
     expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "a input" }));
 
-    useTabs.getState().openTab({ kind: "terminal", title: "c", sessionName: "c" });
-    const outside = document.createElement("input");
-    document.body.appendChild(outside);
-    outside.focus();
+    // Visual QA (c9060f89b6): Ctrl+N left focus on the rail button. Studio chrome doesn't hold focus against a
+    // tab change; an open dialog (the palette, a confirm) does.
+    act(() => { useTabs.getState().openTab({ kind: "terminal", title: "c", sessionName: "c" }); });
+    screen.getByRole("button", { name: /^Studio/ }).focus();
     act(() => { runStudioShortcut("app.switch-1"); });
-    expect(document.activeElement).toBe(outside);
-    outside.remove();
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "a input" }));
+
+    const dialog = document.createElement("dialog");
+    dialog.setAttribute("open", "");
+    const inDialog = document.createElement("input");
+    dialog.appendChild(inDialog);
+    document.body.appendChild(dialog);
+    inDialog.focus();
+    act(() => { runStudioShortcut("app.switch-9"); });
+    expect(document.activeElement).toBe(inDialog);
+    dialog.remove();
+  });
+
+  // Visual QA (c9060f89b6): after Ctrl+T focus stayed on <body>: the terminal's input appears only after it
+  // attaches, later than the tab change.
+  it("focuses the active pane's input when it appears after the tab change", async () => {
+    const { useFocusActivePane } = await import("@desktop/renderer/src/features/studio/desktop-studio-hooks");
+    function Host({ late }: { late: boolean }) {
+      useFocusActivePane("x");
+      return <div className="st-tab-panels"><div role="tabpanel" aria-labelledby="st-tab-x">{late ? <textarea aria-label="late input" /> : null}</div></div>;
+    }
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => setTimeout(() => cb(0), 16) as unknown as number);
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => clearTimeout(id));
+    const view = render(<Host late={false} />);
+    (document.activeElement as HTMLElement | null)?.blur();
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1200)); });
+    view.rerender(<Host late />);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "late input" })));
   });
 
   it("renders the shared workspace tabs and keeps background tabs mounted", () => {
