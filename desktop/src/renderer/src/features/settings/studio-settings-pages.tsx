@@ -47,7 +47,7 @@ const PAGES: SettingsPage[] = [
       };
     },
   },
-  { id: "usage", group: "ai", order: 1, label: "AI usage", icon: icon(Sparkles), load: async () => (await import("./sections/AiUsageSection")).default },
+  { id: "usage", group: "ai", order: 1, label: "AI usage", icon: icon(Sparkles), keywords: ["cost", "tokens", "spend"], load: async () => (await import("./sections/AiUsageStudioPage")).default },
   {
     id: "mcp", group: "ai", order: 2, label: "MCP & connectors", icon: icon(Server), keywords: ["mcps", "servers"],
     load: async () => {
