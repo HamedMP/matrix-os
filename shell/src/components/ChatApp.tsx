@@ -916,7 +916,7 @@ function ChatAppContent({
         ) : (
           <div className="flex flex-1 flex-col min-h-0">
             <ChatContextMenu chatId={sessionId} zIndex={SHELL_Z_INDEX.popover}>
-            <WebChatBranchingScope chatId={sessionId}>
+            <WebChatBranchingScope chatId={sessionId} transcriptKey={messages.length}>
             <Conversation className={setupView ? "min-h-0" : undefined}>
               <ConversationContent className={setupView
                 ? `${PROJECT_SETUP_COLUMN_CLASS} justify-start gap-4 py-4`

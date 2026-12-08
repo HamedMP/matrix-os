@@ -21,11 +21,11 @@ export function desktopWs5Request(api: ApiClient): Ws5ChatRequest {
  * Electron Desktop wiring for the 34.12 message action bar (WS-5 A1). Returns transcript callbacks to spread into
  * the canonical transcript; empty when the flags are off, so nothing renders.
  */
-export function useDesktopChatBranching(api: ApiClient | null | undefined, chatId: string | null, onTranscriptChanged?: () => void) {
+export function useDesktopChatBranching(api: ApiClient | null | undefined, chatId: string | null, onTranscriptChanged?: () => void, transcriptKey?: number) {
   const [flagSource] = useState(createDesktopFeatureFlagSource);
   const enabled = useStudioV2Chat(flagSource);
   const client = useMemo(() => (api && enabled === true ? createWs5ChatClient(desktopWs5Request(api)) : null), [api, enabled]);
-  const branching = useChatBranching({ client, chatId, ...(onTranscriptChanged ? { onTranscriptChanged } : {}) });
+  const branching = useChatBranching({ client, chatId, ...(onTranscriptChanged ? { onTranscriptChanged } : {}), ...(transcriptKey !== undefined ? { transcriptKey } : {}) });
   return (openChat: (chatId: string, title?: string) => void): Pick<ConversationPresentationCallbacks, "renderMessageActions" | "renderMessageAfter"> => {
     if (!client) return {};
     return {
