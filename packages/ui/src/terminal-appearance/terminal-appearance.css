@@ -69,3 +69,10 @@
 .matrix-terminal-import__files { margin: 0; padding-left: 18px; color: var(--matrix-muted-fg); }
 .matrix-terminal-import__files [data-ok="false"] { color: var(--matrix-warning); }
 .matrix-terminal-import__outcome { color: var(--matrix-success); }
+
+/* The whole Terminal looks panel */
+.matrix-terminal-looks { display: flex; flex-direction: column; gap: 16px; }
+.matrix-terminal-looks__conflict { display: flex; gap: 8px; align-items: center; font-size: 12px; }
+.matrix-terminal-looks__conflict span { flex: 1 1 auto; }
+.matrix-terminal-looks__error { font-size: 12px; color: var(--matrix-destructive); }
+.matrix-terminal-looks__edit { align-self: flex-start; }
