@@ -365,3 +365,8 @@ Hamed wants Herdr's model in Matrix: an agent (or you) can open a new pane or ta
   - NO trial of any kind (Hamed, 2026-12-07): free plan or paid plan only;
   - referral: a friend gets $5 credit (confirmed);
   - waitlist: 48 h claim window (confirmed).
+
+## Machine capacity (Hamed, 2026-12-08)
+- Builder ($100, 32 GB) and Max ($200, 64 GB) run as VMs on Matrix bare metal.
+- When metal is full, Builder goes to a waitlist in every region (no Hetzner overflow).
+- When metal is full, Max overflows to 32 GB (CX53 in the EU, CCX33 in the US) with a note: "Running on 32 GB until a 64 GB machine frees up". It moves to metal automatically, and the user confirms before any restart.

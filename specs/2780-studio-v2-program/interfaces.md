@@ -353,6 +353,12 @@ Decisions made while the swarm runs. Each names the request, the contract, and w
   - Every other module's flag check reads that port lazily.
   - Only when the port is null (WS-2 not on `main` yet) does a module fall back to its D5 `MATRIX_FLAGS` stub, which fails closed.
   - A flag that matters on a VPS therefore works through PostHog as soon as WS-2 lands, with no per-workstream change.
+- **D29 · Apps open Settings › Connect Apps (request `ws10-settings-connect-route`, Codex P0 on #4142).** The only allowed Settings deep link from an app is `settings://integrations?connect=<service>`, with `<service>` from the closed list `google_calendar | gmail | google_drive | outlook` (Zod enum).
+  - Anything else under `settings://` is refused. No free-form paths.
+  - WS-9 accepts it in both `openApp` routers: Electron `desktop/src/shared/native-app-open.ts` / `NativeAppOpenRequestSchema`, and the Web shell's app-bridge launch router used by Desktop and Canvas.
+  - The routers open Settings at the `integrations` section with the service preselected, through the existing open-Settings-section path (`StudioHost.openSettings` in Studio).
+  - WS-15 owns the section and makes `connect=<service>` preselect a card.
+  - Tests on both hosts: the link reaches the section, and an unknown service or path is refused.
 - **D26 · Composer built-in ports.** The composer provides `gateway.productAnalytics` (`PRODUCT_ANALYTICS_PORT`) from `server.ts`'s `captureGatewayProductEvent` before modules start. Events carry enums, counts and booleans only.
 - **D27 · Restacking without the shared rebase state.** `gh stack rebase` keeps one paused-rebase state for all worktrees, and a single conflict blocks every pane. Tonight, restack with plain `git rebase --onto <parent> <old-parent> <layer>` in your own worktree, layer by layer, and tag old heads first. Use `gh stack` only for the short `init`/`add`/`submit`/`link` steps, under the flock. Verify each layer's parent before pushing with `--force-with-lease`.
 - **D28 · ChatGPT import (request `ws16-chatgpt-import-harness`).** By ownership.md row 20, WS-16 owns `gateway/src/chat/local-import/**` and `contracts/src/local-chat-import/**`, so WS-16 adds harness `chatgpt` and `source_kind: chatgpt_export`, read from disk staging under `$MATRIX_HOME/.cache/imports/<jobId>/`.
