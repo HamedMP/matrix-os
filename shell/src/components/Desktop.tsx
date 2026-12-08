@@ -8,6 +8,7 @@ import { useCatalogAppShortcuts } from "@/hooks/useCatalogAppShortcuts";
 import { useFileWatcher } from "@/hooks/useFileWatcher";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { useSettingsNavigation } from "@/hooks/useSettingsNavigation";
+import { useSettingsLinkRequests } from "@/stores/settings-link-requests";
 import { useCommandStore } from "@/stores/commands";
 import { useDesktopMode } from "@/stores/desktop-mode";
 import { useVocalStore } from "@/stores/vocal";
@@ -151,6 +152,13 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
   const [interacting, setInteracting] = useState(false);
   const [taskBoardOpen, setTaskBoardOpen] = useState(false);
   const { settingsOpen, settingsDefaultSection, settingsNavigationRequestId, setSettingsOpen, openSettings, toggleSettings } = useSettingsNavigation();
+  // D29: an app asked for Settings › Connect Apps (its service stays in the store for that section).
+  const settingsLinkRequest = useSettingsLinkRequests((state) => state.request);
+  useEffect(() => {
+    if (!settingsLinkRequest) return;
+    useSettingsLinkRequests.getState().consume(settingsLinkRequest.id);
+    openSettings(settingsLinkRequest.section);
+  }, [openSettings, settingsLinkRequest]);
   const [minimizingIds, setMinimizingIds] = useState<Set<string>>(new Set());
   const [firstRunStatus, setFirstRunStatus] = useState<DesktopFirstRunStatus>("checking");
   // Shell hydration always uses the shared Matrix brand surface. Theme-specific
