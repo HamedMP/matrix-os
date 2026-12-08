@@ -74,7 +74,7 @@ export function WebChatComposerControls({ providerState, lockedInstanceId, permi
       />
       <ChatComposerOptionControls controls={controls} openRequest={permissionModeRequest} menuSide="top" menuZIndex={SHELL_Z_INDEX.popover} />
       {planEnabled && selected ? (
-        <PlanModeControl supported={planModeSupported(selected.interactionModes)} on={selected.interactionMode === PLAN_INTERACTION_MODE}
+        <PlanModeControl supported={planModeSupported(selected.interactionModes, selected.driverKind)} on={selected.interactionMode === PLAN_INTERACTION_MODE}
           onToggle={() => providerState.selectInteractionMode(nextPlanInteractionMode(selected.interactionMode))}
           canApprove={plan?.canApprove} draftEmpty={plan?.draftEmpty}
           onApprove={plan ? () => { providerState.selectInteractionMode("default"); plan.onApprove(); } : undefined} />
