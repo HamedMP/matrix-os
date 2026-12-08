@@ -1,10 +1,10 @@
 import { hostname } from "node:os";
 import { Hono } from "hono";
 import type { StudioV2ModuleContext, StudioV2ModuleHandle } from "../server/studio-v2-startup.js";
-import { BRAIN_CAPTURE_PORT, BRAIN_SEARCH_PORT, FEATURE_GATE_PORT } from "../brain/ports.js";
 import { BRAIN_ONBOARDING_BUILT_IN_AI_ID, createKernelBrainAnswer } from "../brain/ask/kernel-answer.js";
 import type { Kysely } from "kysely";
 import type { BrainDatabase } from "../brain/database.js";
+import { BRAIN_CAPTURE_PORT, BRAIN_SEARCH_PORT, FEATURE_GATE_PORT, FREE_ONBOARDING_ALLOWANCE, FREE_ONBOARDING_ALLOWANCE_PORT, type BrainPorts } from "../brain/ports.js";
 import { BrainEventBus } from "../brain/events.js";
 import { createBrainFeatureGate, isBrainIngestKilled, type BrainFeatureGate } from "../brain/flags.js";
 import { bootstrapBrainDatabase } from "../brain/migrations.js";
@@ -39,6 +39,7 @@ export interface StartBrainOptions {
   ownerIds: readonly string[];
   env?: Readonly<Record<string, string | undefined>>;
   flags?: BrainFeatureGate;
+  ports?: BrainPorts;
   /** The model behind Ask; null means Ask answers `no_route` and search still works. */
   answer?: BrainAnswerPort | null;
   onboardingAnswer?: BrainAnswerPort | null;
@@ -134,7 +135,10 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
       });
     }
     runtime = { vault, events, index: null, capture: { captures, daily: new BrainDailyService(vault, captures), vault }, settings, answer: options.answer ?? null,
-      onboarding: { sessions: new BrainOnboardingService(db, options.onboardingAnswer ?? null, undefined, events), suggestions: new BrainSuggestionService(db, options.appPlacer ?? null, undefined, (app) => isOwnerAppInstalled(options.homePath, app)) },
+      onboarding: {
+        sessions: new BrainOnboardingService(db, options.onboardingAnswer ?? null, undefined, options.ports?.[FREE_ONBOARDING_ALLOWANCE], events),
+        suggestions: new BrainSuggestionService(db, options.appPlacer ?? null, undefined, (app) => isOwnerAppInstalled(options.homePath, app)),
+      },
       entities: ownerId ? new BrainEntityRepository(db, vault, (owner, change) => events.append(owner, { type: "brain.entity.changed", payload: change })) : null };
     if (ownerId) {
       try {
@@ -322,6 +326,13 @@ export async function startBrainStudio(ctx: StudioV2ModuleContext): Promise<Stud
     flags: { isEnabled: (flag) => (ctx.ports.get(FEATURE_GATE_PORT) ?? fallback).isEnabled(flag) },
     answer: createKernelBrainAnswer({ appAi: () => ctx.appAiRoutes ?? null }),
     onboardingAnswer: createKernelBrainAnswer({ appAi: () => ctx.appAiRoutes ?? null, builtIn: BRAIN_ONBOARDING_BUILT_IN_AI_ID }),
+    // Lifecycle can start after Brain. Read its allowance port when Her handles a turn.
+    ports: {
+      [FREE_ONBOARDING_ALLOWANCE]: {
+        reserve: (ownerId, turnId) => ctx.ports.get(FREE_ONBOARDING_ALLOWANCE_PORT)?.reserve(ownerId, turnId) ?? Promise.resolve("exhausted" as const),
+        release: async (ownerId, turnId) => { await ctx.ports.get(FREE_ONBOARDING_ALLOWANCE_PORT)?.release(ownerId, turnId); },
+      },
+    },
   });
   try {
     if (brain.capturePort) ctx.ports.provide(BRAIN_CAPTURE_PORT, brain.capturePort);

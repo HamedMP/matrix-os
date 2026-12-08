@@ -7,6 +7,8 @@ import { z } from "zod/v4";
 import type { BrainEventBus } from "../events.js";
 import type { BrainDatabase } from "../database.js";
 import { BrainError } from "../errors.js";
+import { awaitBrainOperation } from "../abort.js";
+import type { FreeOnboardingAllowance } from "../ports.js";
 import type { BrainAnswerPort } from "../ask/service.js";
 import { extractNoted, nextQuestion, NOTED_BY_LOCAL_RULES, type BrainNotedBy } from "./noted-extractor.js";
 
@@ -14,6 +16,7 @@ const EDITABLE_STAGES: readonly BrainOnboardingStage[] = ["hello", "life", "sour
 const SESSION_TTL_MS = 14 * 24 * 60 * 60_000;
 const TRANSCRIPT_MAX = 40;
 const MODEL_TURN_TIMEOUT_MS = 15_000;
+const ALLOWANCE_TIMEOUT_MS = 1_000;
 /** Sessions with a turn in flight (one gateway serves one owner; this is a hard bound, not a target). */
 const TURNS_MAX = 1_000;
 /** Longer than any turn can run (model timeout plus the write): past this a slot counts as abandoned. */
@@ -52,7 +55,8 @@ export class BrainOnboardingService {
 
   constructor(
     private readonly db: Kysely<BrainDatabase>, private readonly answer: BrainAnswerPort | null,
-    private readonly now: () => Date = () => new Date(), private readonly events?: Pick<BrainEventBus, "appendCommitted">,
+    private readonly now: () => Date = () => new Date(), private readonly allowance?: FreeOnboardingAllowance,
+    private readonly events?: Pick<BrainEventBus, "appendCommitted">,
   ) {}
 
   async reportStage(ownerId: string, session: BrainOnboardingState): Promise<BrainOnboardingState> {
@@ -97,7 +101,9 @@ export class BrainOnboardingService {
   async start(ownerId: string): Promise<BrainOnboardingState> {
     const existing = await this.get(ownerId);
     if (existing) return existing;
-    const route = this.answer ? await this.answer.describe(AbortSignal.timeout(5_000)).catch((error: unknown) => {
+    const answer = this.allowance ? this.answer : null;
+    const signal = AbortSignal.timeout(5_000);
+    const route = answer ? await awaitBrainOperation(signal, () => answer.describe(signal)).catch((error: unknown) => {
       console.warn("[brain] onboarding route check failed:", error instanceof Error ? error.name : typeof error);
       return null;
     }) : null;
@@ -174,9 +180,28 @@ export class BrainOnboardingService {
     if (!this.admitTurn(sessionId)) throw new BrainOnboardingConflict(state);
     const admittedAt = this.turns.get(sessionId);
     try {
-      // The route is resolved for this turn, not remembered from start: a missing route or a model
-      // failure falls back to the local rules inside extractNoted, so chips never block the talk.
-      const { chips, by } = await extractNoted(text, this.answer, AbortSignal.timeout(MODEL_TURN_TIMEOUT_MS));
+      const allowance = this.allowance;
+      const turnId = `${sessionId}:${baseRevision}`;
+      const signal = AbortSignal.timeout(MODEL_TURN_TIMEOUT_MS);
+      let reserved = false;
+      const release = async () => {
+        try {
+          await awaitBrainOperation(AbortSignal.timeout(ALLOWANCE_TIMEOUT_MS), () => allowance!.release(ownerId, turnId));
+        } catch (error: unknown) {
+          console.warn("[brain] onboarding allowance release failed:", error instanceof Error ? error.name : typeof error);
+        }
+      };
+      const { chips, by } = await extractNoted(text, allowance ? this.answer : null, signal, async () => {
+        const deadline = AbortSignal.any([signal, AbortSignal.timeout(ALLOWANCE_TIMEOUT_MS)]);
+        return await awaitBrainOperation(deadline, async () => {
+          const outcome = await allowance!.reserve(ownerId, turnId);
+          if (outcome !== "ok") return false;
+          if (deadline.aborted) { await release(); return false; }
+          reserved = true;
+          return true;
+        });
+      });
+      if (reserved && by.kind === "local_rules") await release();
       const seen = new Set(state.noted.map((chip) => `${chip.kind}:${chip.label.toLowerCase()}`));
       const noted = [...state.noted, ...chips.filter((chip) => !seen.has(`${chip.kind}:${chip.label.toLowerCase()}`))].slice(0, 50);
       const at = this.now().toISOString();
