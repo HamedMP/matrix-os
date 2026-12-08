@@ -18,6 +18,26 @@ import { StoreCatalogCache } from "./catalog-cache.js";
 import { listCommunityInstalls } from "./community-installs.js";
 import type { StorePlatformClient } from "./platform-client.js";
 
+interface SearchCursor { o: number; r: string | null; s: number; d: boolean }
+
+function encodeSearchCursor(cursor: SearchCursor): string {
+  return Buffer.from(JSON.stringify(cursor)).toString("base64url");
+}
+
+function decodeSearchCursor(value: string | undefined): SearchCursor {
+  if (!value) return { o: 0, r: null, s: 0, d: false };
+  try {
+    const parsed = JSON.parse(Buffer.from(value, "base64url").toString("utf8")) as Partial<SearchCursor>;
+    const valid = Number.isInteger(parsed.o) && parsed.o! >= 0 && parsed.o! <= 1000 && Number.isInteger(parsed.s) && parsed.s! >= 0 && parsed.s! <= 24
+      && typeof parsed.d === "boolean" && (parsed.r === null || (typeof parsed.r === "string" && /^[A-Za-z0-9_.-]{1,200}$/.test(parsed.r)));
+    if (!valid) throw new StoreError("invalid_request");
+    return parsed as SearchCursor;
+  } catch (error) {
+    if (error instanceof StoreError) throw error;
+    throw new StoreError("invalid_request", error);
+  }
+}
+
 /** Fixed publish date for bundled starters: they ship with the OS, so they are never "new this week". */
 export const FIRST_PARTY_PUBLISHED_AT = "2026-12-01T00:00:00.000Z";
 const SECTION_MAX = 12;
@@ -133,42 +153,49 @@ export function createStoreCatalogService(options: {
       return { ...result.page, items: result.page.items.map(l => view(l, byId)) };
     },
 
+    /**
+     * Search pages never drop results: a gateway cursor walks the bundled starters first, then the
+     * platform's pages, remembering how many items of the current platform page were already shown.
+     */
     async search(query) {
       const mode = query.match ?? "all";
       const terms = storeSearchTerms(query.q);
       if (terms.length === 0) throw new StoreError("invalid_request");
+      const cursor = decodeSearchCursor(query.cursor);
       const local = await firstParty();
       const byId = new Map(local.map(l => [l.id, l]));
       const passesFilters = (l: StoreListingView) => (!query.category || l.category === query.category)
         && (!query.worksWith?.length || query.worksWith.every(id => l.worksWith.some(s => s.id === id)));
-      // Only bundled starters are searched locally; community listings come from the platform search (S-A2 platform).
-      let remote: StoreSearchPage | null = null;
-      let failed = false;
-      if (options.platform?.search) {
-        try { remote = await options.platform.search(query); }
-        catch (error) { if (!(error instanceof StoreError)) throw error; failed = true; }
+      const localHits = local.filter(passesFilters)
+        .map(listing => ({ listing, match: matchStoreListing(listing, terms, mode) }))
+        .filter((h): h is { listing: StoreListingView; match: NonNullable<typeof h.match> } => h.match !== null)
+        .sort((a, b) => b.match.score - a.match.score || b.listing.installCount - a.listing.installCount)
+        .map(h => ({ listing: h.listing, matched: h.match.matched }));
+      const items: StoreSearchPage["items"] = localHits.slice(cursor.o, cursor.o + 24);
+      const localOffset = cursor.o + items.length;
+      let remote = cursor.r;
+      let skip = cursor.s;
+      let remoteDone = cursor.d || !options.platform?.search;
+      let stale = false;
+      let asOf = new Date(now()).toISOString();
+      for (let fetches = 0; items.length < 24 && !remoteDone && fetches < 3; fetches += 1) {
+        let page: StoreSearchPage;
+        try { page = await options.platform!.search!({ ...query, ...(remote ? { cursor: remote } : { cursor: undefined }) }); }
+        catch (error) { if (!(error instanceof StoreError)) throw error; stale = true; break; }
+        asOf = page.asOf;
+        const rest = page.items.slice(skip);
+        const need = 24 - items.length;
+        for (const item of rest.slice(0, need)) if (!byId.has(item.listing.id)) items.push({ listing: view(item.listing, byId), matched: item.matched });
+        if (rest.length > need) { skip += need; break; }
+        remote = page.nextCursor;
+        skip = 0;
+        if (!remote) remoteDone = true;
       }
-      const seen = new Set<string>();
-      const hits: { listing: StoreListingView; matched: StoreSearchPage["items"][number]["matched"]; score: number }[] = [];
-      if (!query.cursor) {
-        for (const listing of local) {
-          if (!passesFilters(listing)) continue;
-          const match = matchStoreListing(listing, terms, mode);
-          if (match) { hits.push({ listing, ...match }); seen.add(listing.id); }
-        }
-      }
-      for (const item of remote?.items ?? []) {
-        if (seen.has(item.listing.id)) continue;
-        seen.add(item.listing.id);
-        hits.push({ listing: view(item.listing, byId), matched: item.matched, score: 0 });
-      }
-      hits.sort((a, b) => b.score - a.score || b.listing.installCount - a.listing.installCount);
+      const more = localOffset < localHits.length || !remoteDone;
       return {
-        items: hits.slice(0, 24).map(({ listing, matched }) => ({ listing, matched })),
-        nextCursor: remote?.nextCursor ?? null,
-        asOf: remote?.asOf ?? new Date(now()).toISOString(),
-        stale: failed || (remote?.stale ?? false),
-        match: mode,
+        items: items.slice(0, 24),
+        nextCursor: more && !stale ? encodeSearchCursor({ o: localOffset, r: remote, s: skip, d: remoteDone }) : null,
+        asOf, stale, match: mode,
       };
     },
 

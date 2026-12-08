@@ -3,6 +3,24 @@ import type { AppGalleryService } from "../app-gallery/service.js";
 import { fileDelete, trashRestore } from "../trash.js";
 import { FIRST_PARTY_PUBLISHED_AT } from "./catalog-service.js";
 import { listCommunityInstalls } from "./community-installs.js";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+
+/**
+ * The gallery's installed flag only says a manifest with that slug exists. A Store install is the
+ * gallery's own manifest in exactly apps/<id>: icon gallery-<id>, first-party, not imported.
+ */
+async function isGalleryInstall(homePath: string, id: string, launchPath: string | undefined): Promise<boolean> {
+  if (launchPath !== `apps/${id}`) return false;
+  try {
+    const manifest = JSON.parse(await readFile(join(homePath, "apps", id, "matrix.json"), "utf8")) as Record<string, unknown>;
+    return manifest.icon === `gallery-${id}` && manifest.listingTrust === "first_party" && !("installed_from" in manifest) && !("forked_from" in manifest);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR" || error instanceof SyntaxError) return false;
+    throw error;
+  }
+}
 
 /**
  * My apps (R-MY-1..4). The computer's manifests are the source of truth (R-MY-3): the list is the
@@ -17,7 +35,9 @@ export function createStoreInstalled(options: { homePath: string; gallery: AppGa
       slug: app.slug, listingId: app.listingId, name: app.name, version: app.version, creator: { kind: "person", name: "Community" },
       icon: { type: "system", slug: "app" }, worksWith: [], launchPath: app.path, firstParty: false,
     }));
-    return [...community, ...apps.filter(app => app.installed && app.launchPath).map(app => {
+    const verified: typeof apps = [];
+    for (const app of apps) if (app.installed && await isGalleryInstall(options.homePath, app.id, app.launchPath)) verified.push(app);
+    return [...community, ...verified.map(app => {
       const listing = firstPartyListingFromGalleryApp(app, FIRST_PARTY_PUBLISHED_AT);
       return {
         slug: app.id, listingId: listing.id, name: app.installedName ?? app.name, version: listing.version, creator: listing.creator,

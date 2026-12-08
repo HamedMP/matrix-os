@@ -137,4 +137,14 @@ describe.skipIf(process.platform !== "linux")("gateway store install (first-part
     expect(res.status).toBe(404);
     expect(await readdir(join(homePath, "apps"))).toEqual(["my-own-app"]);
   });
+
+  it("My apps never lists an owner-built app that merely shares a starter's name (Greptile #4109)", async () => {
+    await mkdirP(join(homePath, "apps/folio"), { recursive: true });
+    await writeFile(join(homePath, "apps/folio/matrix.json"), JSON.stringify({ name: "My Folio", slug: "folio", runtime: "vite" }));
+    const app = build();
+    expect(StoreInstalledPageSchema.parse(await (await app.request("/api/store/installed")).json()).items).toEqual([]);
+    const res = await app.request("/api/store/installed/folio", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "uninstall", data: "keep" }) });
+    expect(res.status).toBe(404);
+    expect(JSON.parse(await readFile(join(homePath, "apps/folio/matrix.json"), "utf8")).name).toBe("My Folio");
+  });
 });
