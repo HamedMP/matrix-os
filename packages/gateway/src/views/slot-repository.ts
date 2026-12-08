@@ -35,6 +35,16 @@ export class ViewSlotLimitError extends Error {
   }
 }
 
+// A legacy 32-character ID can also be the true ID of an app. Give those
+// canonical rows a distinct key so even a failed migration cannot expose the old row.
+const LEGACY_ID = /^view:[a-z0-9][a-z0-9-]{31}\.[a-z0-9-]{1,48}$/;
+const CANONICAL_PREFIX = "canonical:";
+const QUARANTINE_PREFIX = "legacy:";
+const storedViewId = (id: string) => LEGACY_ID.test(id) ? CANONICAL_PREFIX + id : id;
+const visibleViewId = (id: string) => id.startsWith(CANONICAL_PREFIX) ? id.slice(CANONICAL_PREFIX.length) : id;
+const legacyRow = sql<boolean>`view_id ~ ${LEGACY_ID.source}`;
+const visibleRow = sql<boolean>`view_id NOT LIKE ${QUARANTINE_PREFIX + "%"} AND NOT (${legacyRow})`;
+
 function iso(value: Date | string): string {
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
 }
@@ -76,25 +86,51 @@ export class ViewSlotRepository {
     await sql`ALTER TABLE os_view_slots ADD COLUMN IF NOT EXISTS crashed_at TIMESTAMPTZ`.execute(this.db);
   }
 
+  /** Move each old row once. Unclaimed or ambiguous documents stay stored under an unreachable key. */
+  async migrateLegacyIds(ownerId: string, loadMapping: () => Promise<(legacyId: string) => string | null>): Promise<void> {
+    const legacyRows = (db: Kysely<ViewSlotDatabase>) =>
+      db.selectFrom("os_view_slots").select("view_id").where("owner_id", "=", ownerId).where(legacyRow);
+    if (!await legacyRows(this.db).limit(1).executeTakeFirst()) return;
+    const resolve = await loadMapping();
+    await this.db.transaction().execute(async (trx) => {
+      await sql`SELECT pg_advisory_xact_lock(hashtext(${`os_view_slots:${ownerId}`}))`.execute(trx);
+      const rows = await legacyRows(trx).limit(MAX_VIEW_SLOTS_PER_OWNER).execute();
+      for (const { view_id: id } of rows) {
+        const view = resolve(id);
+        const key = view ? storedViewId(view) : QUARANTINE_PREFIX + id;
+        const updated = await sql`
+          UPDATE os_view_slots SET view_id = ${key}
+          WHERE owner_id = ${ownerId} AND view_id = ${id}
+            AND NOT EXISTS (SELECT 1 FROM os_view_slots WHERE owner_id = ${ownerId} AND view_id = ${key})
+        `.execute(trx);
+        if (!updated.numAffectedRows) {
+          await trx.updateTable("os_view_slots").set({ view_id: QUARANTINE_PREFIX + id })
+            .where("owner_id", "=", ownerId).where("view_id", "=", id).execute();
+        }
+      }
+    });
+  }
+
   /** Views of an owner marked crashed (3 crashes in 10 minutes), until the owner turns them on again. */
   async crashed(ownerId: string): Promise<Set<string>> {
     const rows = await this.db.selectFrom("os_view_slots").select("view_id")
-      .where("owner_id", "=", ownerId).where("crashed_at", "is not", null).limit(MAX_VIEW_SLOTS_PER_OWNER).execute();
-    return new Set(rows.map((row) => row.view_id));
+      .where("owner_id", "=", ownerId).where(visibleRow).where("crashed_at", "is not", null).limit(MAX_VIEW_SLOTS_PER_OWNER).execute();
+    return new Set(rows.map((row) => visibleViewId(row.view_id)));
   }
 
   /**
    * Records a crash in one statement: keeps the crashes of the last 10 minutes
    * (at most 3) and marks the view crashed at the third. Returns whether it is now crashed.
    */
-  async recordCrash(ownerId: string, viewId: string, at: Date = new Date()): Promise<boolean> {
+  async recordCrash(ownerId: string, view: string, at: Date = new Date()): Promise<boolean> {
+    const viewId = storedViewId(view);
     return await this.db.transaction().execute(async (trx) => {
       await sql`SELECT pg_advisory_xact_lock(hashtext(${`os_view_slots:${ownerId}`}))`.execute(trx);
       const result = await sql<{ crashed: boolean }>`
         INSERT INTO os_view_slots (owner_id, view_id, crash_times)
         SELECT ${ownerId}, ${viewId}, ARRAY[${at.toISOString()}::timestamptz]
         WHERE EXISTS (SELECT 1 FROM os_view_slots WHERE owner_id = ${ownerId} AND view_id = ${viewId})
-           OR (SELECT count(*) FROM os_view_slots WHERE owner_id = ${ownerId}) < ${MAX_VIEW_SLOTS_PER_OWNER}
+           OR (SELECT count(*) FROM os_view_slots WHERE owner_id = ${ownerId} AND view_id NOT LIKE ${QUARANTINE_PREFIX + "%"}) < ${MAX_VIEW_SLOTS_PER_OWNER}
         ON CONFLICT (owner_id, view_id) DO UPDATE SET
           crash_times = (
             SELECT COALESCE(array_agg(t ORDER BY t), '{}') FROM (
@@ -119,7 +155,7 @@ export class ViewSlotRepository {
 
   async get(ownerId: string, viewId: string): Promise<ViewState> {
     const row = await this.db.selectFrom("os_view_slots").selectAll()
-      .where("owner_id", "=", ownerId).where("view_id", "=", viewId).executeTakeFirst();
+      .where("owner_id", "=", ownerId).where("view_id", "=", storedViewId(viewId)).executeTakeFirst();
     if (!row) return { view: viewId, revision: 0, document: {}, updatedAt: null };
     return { view: viewId, revision: row.revision, document: parseDocument(row.document), updatedAt: iso(row.updated_at) };
   }
@@ -127,15 +163,16 @@ export class ViewSlotRepository {
   /** Disabled view ids of an owner (bounded by the slot cap). */
   async disabled(ownerId: string): Promise<Set<string>> {
     const rows = await this.db.selectFrom("os_view_slots").select("view_id")
-      .where("owner_id", "=", ownerId).where("enabled", "=", false).limit(MAX_VIEW_SLOTS_PER_OWNER).execute();
-    return new Set(rows.map((row) => row.view_id));
+      .where("owner_id", "=", ownerId).where(visibleRow).where("enabled", "=", false).limit(MAX_VIEW_SLOTS_PER_OWNER).execute();
+    return new Set(rows.map((row) => visibleViewId(row.view_id)));
   }
 
   /**
    * Writes the document if the stored revision is `baseRevision` (0 = no slot
    * yet). Throws `ViewSlotConflictError` with the latest revision otherwise.
    */
-  async patch(ownerId: string, viewId: string, baseRevision: number, document: Record<string, unknown>): Promise<number> {
+  async patch(ownerId: string, view: string, baseRevision: number, document: Record<string, unknown>): Promise<number> {
+    const viewId = storedViewId(view);
     const bytes = viewStateBytes(document);
     if (bytes > MAX_VIEW_STATE_BYTES) throw new ViewSlotTooLargeError();
     const text = JSON.stringify(document);
@@ -145,7 +182,7 @@ export class ViewSlotRepository {
         const inserted = await sql<{ revision: number }>`
           INSERT INTO os_view_slots (owner_id, view_id, revision, document, bytes)
           SELECT ${ownerId}, ${viewId}, 1, ${text}::jsonb, ${bytes}
-          WHERE (SELECT count(*) FROM os_view_slots WHERE owner_id = ${ownerId}) < ${MAX_VIEW_SLOTS_PER_OWNER}
+          WHERE (SELECT count(*) FROM os_view_slots WHERE owner_id = ${ownerId} AND view_id NOT LIKE ${QUARANTINE_PREFIX + "%"}) < ${MAX_VIEW_SLOTS_PER_OWNER}
           ON CONFLICT (owner_id, view_id) DO NOTHING
           RETURNING revision
         `.execute(trx);
@@ -168,14 +205,15 @@ export class ViewSlotRepository {
   }
 
   /** Sets enabled; creates the slot when needed (counts toward the cap). Idempotent. */
-  async setEnabled(ownerId: string, viewId: string, enabled: boolean): Promise<void> {
+  async setEnabled(ownerId: string, view: string, enabled: boolean): Promise<void> {
+    const viewId = storedViewId(view);
     await this.db.transaction().execute(async (trx) => {
       await sql`SELECT pg_advisory_xact_lock(hashtext(${`os_view_slots:${ownerId}`}))`.execute(trx);
       const result = await sql<{ view_id: string }>`
         INSERT INTO os_view_slots (owner_id, view_id, enabled)
         SELECT ${ownerId}, ${viewId}, ${enabled}
         WHERE EXISTS (SELECT 1 FROM os_view_slots WHERE owner_id = ${ownerId} AND view_id = ${viewId})
-           OR (SELECT count(*) FROM os_view_slots WHERE owner_id = ${ownerId}) < ${MAX_VIEW_SLOTS_PER_OWNER}
+           OR (SELECT count(*) FROM os_view_slots WHERE owner_id = ${ownerId} AND view_id NOT LIKE ${QUARANTINE_PREFIX + "%"}) < ${MAX_VIEW_SLOTS_PER_OWNER}
         ON CONFLICT (owner_id, view_id) DO UPDATE SET enabled = EXCLUDED.enabled, updated_at = now(),
           -- Turning a view on again is the owner's retry after a crash.
           crash_times = CASE WHEN EXCLUDED.enabled THEN '{}' ELSE os_view_slots.crash_times END,

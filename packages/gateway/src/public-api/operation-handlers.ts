@@ -7,7 +7,7 @@ import type { RequestPrincipal } from "../request-principal.js";
  * Who is calling: the owner (owner sessions and access tokens on the public API) or an installed
  * app or view through App OS, which may only reach what belongs to it (Codex P0 on views.state).
  */
-export type OperationCaller = { kind: "owner" } | { kind: "app"; identity: string };
+export type OperationCaller = { kind: "owner" } | { kind: "app"; identity: string; binding: string };
 
 /** What a domain handler gets besides its input: the flag gate, so it can answer `unavailable` while its flag is off, and the caller. */
 export interface OperationContext {
@@ -45,7 +45,7 @@ export function createOperationHandlerLookup(context: Pick<OperationContext, "is
     const handler = registry.get(operation);
     return handler && ((principal, input, app, signal) => handler(principal, input, {
       ...context,
-      caller: !app || app.binding === OWNER_APP_BINDING ? { kind: "owner" } : { kind: "app", identity: app.identity },
+      caller: !app || app.binding === OWNER_APP_BINDING ? { kind: "owner" } : { kind: "app", identity: app.identity, binding: app.binding },
       signal,
     }));
   };

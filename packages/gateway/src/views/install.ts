@@ -4,9 +4,10 @@ import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { APP_OS_SCOPES, type AppOsScope } from "@matrix-os/contracts/app-os";
 import {
-  MAX_VIEW_CONTRIBUTIONS, VIEW_INSTALL_PREVIEW_TTL_MS, VIEW_UNDO_TTL_MS, ViewContributionSchema,
+  INSTALLED_VIEW_ID_PATTERN, MAX_VIEW_CONTRIBUTIONS, VIEW_INSTALL_PREVIEW_TTL_MS, VIEW_UNDO_TTL_MS, ViewContributionSchema,
   type ViewInstallPreview, type ViewInstallResult, type ViewUninstallResult,
 } from "@matrix-os/contracts/view-registry";
+import { declaresView, installedViewId } from "./installed.js";
 import { listUniqueAppManifests } from "../app-runtime/app-index.js";
 import { AppManifestSchema, SAFE_SLUG } from "../app-runtime/manifest-schema.js";
 import { invalidateAppIndexCache } from "../app-runtime/app-index.js";
@@ -262,7 +263,7 @@ export function createViewInstaller(options: {
         previewId: id, expiresAt: new Date(expiresAt).toISOString(),
         app: parsed.data.slug, title: parsed.data.name.slice(0, 64), publisher: (parsed.data.author ?? parsed.data.slug).slice(0, 64),
         version: parsed.data.version.slice(0, 32), sha: fetched.sha, digest: await digestOf(outputDir, files),
-        views: contributions.map((c) => ({ id: `view:${parsed.data.slug.slice(0, 32)}.${c.data!.id}` as never, title: c.data!.title })),
+        views: contributions.map((c) => ({ id: installedViewId(parsed.data.slug, c.data!.id), title: c.data!.title })),
         permissions: declared.map((scope) => ({
           scope, title: APP_OS_SCOPES[scope].title, risky: APP_OS_SCOPES[scope].tier === "risky",
           ...(installed ? { granted: installed.granted.includes(scope) } : {}),
@@ -356,11 +357,10 @@ export function createViewInstaller(options: {
     await ready;
     await sweepUndo();
     if ((await listUndo(undoRoot)).records.length >= MAX_UNDO) throw new ViewInstallError("busy");
-    const match = /^view:([a-z0-9-]{1,32})\.([a-z0-9-]{1,48})$/.exec(viewId);
+    const match = INSTALLED_VIEW_ID_PATTERN.exec(viewId);
     if (!match) throw new ViewInstallError("invalid");
     const apps = await listUniqueAppManifests(appsDir);
-    const app = apps.find((entry) => entry.slug.slice(0, 32) === match[1]
-      && ((entry.manifest as { contributes?: { views?: { id?: unknown }[] } }).contributes?.views ?? []).some((view) => view?.id === match[2]));
+    const app = apps.find((entry) => entry.slug === match[1] && declaresView(entry.manifest, match[2]!));
     if (!app) throw new ViewInstallError("expired");
     // Only a view this installer put there; an app the owner or the agent built is not removed here.
     try {
