@@ -54,7 +54,8 @@ function useSiblings(path: string | null, files: Partial<Pick<MatrixOSFiles, "li
     );
     return () => { live = false; };
   }, [path, files, enabled]);
-  return found !== null && found.path === path ? found.entries : [];
+  // Flag off: the shipped panel, even if suggestions were loaded while it was on.
+  return enabled && found !== null && found.path === path ? found.entries : [];
 }
 
 /** Earlier versions of the open document from WS-9, when the host has them. */
@@ -69,7 +70,7 @@ function useVersions(path: string | null, api: FilesVersionsApi | null, enabled:
     );
     return () => { live = false; };
   }, [path, api, enabled]);
-  return found !== null && found.path === path ? found.versions : [];
+  return enabled && found !== null && found.path === path ? found.versions : [];
 }
 
 function bridgeFiles(): Pick<MatrixOSFiles, "read"> | undefined {
