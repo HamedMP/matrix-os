@@ -651,7 +651,7 @@ The perf suite runs in the e2e CI lane on every PR that touches a WS-8 path. A b
 |---|---|
 | `tests/e2e/store/browse.e2e.test.ts` | 79.1, 79.1d, 79.2, 79.3, 79.26 (+ Web Mobile) |
 | `tests/e2e/store/install-journey.e2e.test.ts` | 79.4 → 79.5 (fake OAuth provider) → 79.6 → 79.7 → 79.8 → 79.9 (+ Web Mobile) |
-| `tests/e2e/store/limited-mode.e2e.test.ts` | 79.10; connecting later clears it |
+| `tests/e2e/store/limited-mode.e2e.test.ts` | 79.10; connect a skipped service and verify its action stays denied. Decline consent and verify it remains denied. Explicit owner approval clears the badge and the same app action succeeds without a reinstall. Run on both Web Desktop and Electron. |
 | `tests/e2e/store/my-apps.e2e.test.ts` | 79.11, 79.11d; update and uninstall with undo |
 | `tests/e2e/store/publish-journey.e2e.test.ts` | 79.12 → 79.13 → 79.14 → 79.15 (stub relay) → 79.16 → 79.17 → 79.18 |
 | `tests/e2e/store/publisher-states.e2e.test.ts` | 79.19, 79.20, 79.21, 79.22 |
