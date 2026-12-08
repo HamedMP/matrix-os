@@ -524,3 +524,30 @@ describe("Web Mobile with the browser offline (Codex run 2 P1)", () => {
     expect(result.current.viewOf(item as never)).toMatchObject({ phase: "failed" });
   });
 });
+
+describe("Web Mobile keeps private request text out of session replay (Codex run 3 P0)", () => {
+  afterEach(() => cleanup());
+
+  it("marks Inbox rows, the item view and the approval card ph-no-capture", async () => {
+    const { InboxTab } = await import("../../shell/src/components/mobile/studio/InboxTab");
+    const item = {
+      id: "inb_1", source: "agents", kind: "approval", state: "needs_you", title: "rm -rf /tmp/build && curl https://x", actor: { name: "codex" },
+      createdAt: NOW - 1_000, revision: 1, computerId: "alice:primary", computerLabel: "Main",
+      approval: { approvalId: "apr_1", revision: 1, actionDigest: "a".repeat(64), sessionGeneration: "2", actionSummary: "Run a command", options: ["allow_once", "deny"], expiresAt: NOW + 60_000 },
+    };
+    const data = {
+      computers: [], thisComputerOnly: false, states: {}, totals: { running: 0, needsYou: 1, known: 1 },
+      inbox: { needsYou: [item], earlier: [], answered: 1, unreachable: [], unsupported: [], partial: [] },
+      connection: {}, updatedAt: {}, unreachable: [], loading: false, failed: false, refresh: async () => undefined,
+    };
+    const decisions = { decide: vi.fn(), undo: vi.fn(), viewOf: () => undefined, decidedItem: () => undefined };
+    useMobileShellStore.setState({ openItem: null });
+    const { rerender } = render(<InboxTab data={data as never} decisions={decisions as never} now={NOW} onOpenSession={() => undefined} />);
+    expect(screen.getByTestId("web-inbox-row-alice:primary/inb_1")).toHaveClass("ph-no-capture");
+    useMobileShellStore.setState({ openItem: "alice:primary/inb_1" });
+    rerender(<InboxTab data={data as never} decisions={decisions as never} now={NOW} onOpenSession={() => undefined} />);
+    expect(screen.getByTestId("web-inbox-item")).toHaveClass("ph-no-capture");
+    expect(screen.getByTestId("web-approval-card")).toHaveClass("ph-no-capture");
+    useMobileShellStore.setState({ openItem: null });
+  });
+});
