@@ -37,10 +37,31 @@ describe("address link provider", () => {
     provider.provideLinks(1, callback);
     const [[link]] = callback.mock.calls[0]!;
     link.activate(new MouseEvent("click"), link.text);
-    expect(attach).toHaveBeenCalledWith({ id: "t3" }, "main:site/3");
+    expect(attach).toHaveBeenCalledWith({ id: "t3" }, "main:site/3", expect.any(MouseEvent));
     // The provider holds no reference to any terminal input path.
     expect(input).not.toHaveBeenCalled();
     expect(Object.keys(link)).not.toContain("send");
+  });
+
+  // Fault detected (review of #4088): only one buffer row was scanned, so an
+  // address that wrapped at the right edge was never a link.
+  it("links an address that wraps onto the next row, from either row", () => {
+    const rows = [
+      { text: "see main:s", isWrapped: false },
+      { text: "ite/3 ok", isWrapped: true },
+      { text: "main:site/9", isWrapped: false },
+    ];
+    const provider = createTerminalAddressLinkProvider({
+      buffer: { active: { getLine: (y: number) => (rows[y] ? { isWrapped: rows[y]!.isWrapped, translateToString: (trim?: boolean) => (trim ? rows[y]!.text.trimEnd() : rows[y]!.text) } : undefined) } },
+    }, { resolve: (address) => (address === "main:site/3" ? { id: "t3" } : undefined), attach: vi.fn() });
+    for (const row of [1, 2]) {
+      const callback = vi.fn();
+      provider.provideLinks(row, callback);
+      expect(callback.mock.calls[0]![0]).toEqual([expect.objectContaining({ text: "main:site/3", range: { start: { x: 5, y: 1 }, end: { x: 5, y: 2 } } })]);
+    }
+    const third = vi.fn();
+    provider.provideLinks(3, third);
+    expect(third).toHaveBeenCalledWith(undefined);
   });
 
   it("reports no links for empty or missing lines", () => {
