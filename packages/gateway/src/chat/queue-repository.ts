@@ -1243,6 +1243,7 @@ export class ChatQueueRepository {
         && sharedScope?.parent_scope_id != null;
       const updatedChat = await trx.updateTable("chats").set({
         revision,
+        last_turn_revision: revision,
         message_count: sql<number>`message_count + 1`,
         ...(!run.context?.agent ? {
           current_selection: jsonb(selection),

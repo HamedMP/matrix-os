@@ -130,3 +130,13 @@ it("rejects a retry of a rewound turn under the admission lock, and allows it ag
   expect((await h.chats.getTurnRunContext(h.owner(), chatId, second.turn.id))?.message.id).toBe(second.message.id);
   expect((await retry("req_retry_restored")).run.attempt).toBe(2);
 });
+
+it("expires Undo after a new turn even when its outbox events have been pruned", async () => {
+  const first = await admitFailedTurn(1, "first");
+  await admitFailedTurn(2, "second");
+  const rewind = await rewindThrough(first.message.id, "req_rw_admission_boundary");
+  await admitFailedTurn(3, "new work");
+  await sql`DELETE FROM chat_outbox WHERE chat_id=${chatId} AND revision > ${rewind.revisionAfter}`.execute(h.fixture.db);
+  await expect(undo(rewind)).rejects.toMatchObject({ status: 409 });
+  expect(await h.request(`/api/chats/${chatId}/rewinds/latest`, "GET")).toEqual({ latest: null });
+});
