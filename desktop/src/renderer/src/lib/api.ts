@@ -2,11 +2,12 @@
 // Authorization header injected by the trusted core at the network layer —
 // this module never sees the credential. Every call has a timeout.
 import { AppError, classifyHttpStatus, classifyTransportError, safeErrorDetail } from "../../../shared/app-error";
-import { chatFundingVersionUrl } from "@matrix-os/contracts";
+import { CanonicalChatRunIdSchema, chatFundingVersionUrl } from "@matrix-os/contracts";
 import { isRoutineOriginPath, botCreationFailureReason, type BotCreationFailureReason } from "@matrix-os/ui";
 import { DESKTOP_REQUEST_SESSION_HEADER, desktopRequestSessionKey, type DesktopRequestSession } from "../../../shared/request-session";
 
 const API_TIMEOUT_MS = 10_000;
+const REWIND_REQUEST_TIMEOUT_MS = 30_000;
 
 export function buildGatewayUrl(baseUrl: string, path: string, runtimeSlot: string): string {
   const base = baseUrl.replace(/\/$/, "");
@@ -127,7 +128,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
             ...(/^\/api\/chats(?:[/?]|$)/.test(path) ? { "X-Matrix-Chat-Metadata": "1" } : {}),
             ...(sessionScope ? { [DESKTOP_REQUEST_SESSION_HEADER]: desktopRequestSessionKey(sessionScope) } : {}) },
         } : {}),
-        signal: signalWithTimeout(callerSignal, requestOptions?.timeoutMs ?? API_TIMEOUT_MS),
+        signal: signalWithTimeout(callerSignal, requestOptions?.timeoutMs ?? (path.endsWith("/rewind") ? REWIND_REQUEST_TIMEOUT_MS : API_TIMEOUT_MS)),
       });
     } catch (err: unknown) {
       throw new AppError(classifyTransportError(err), { cause: err });
@@ -142,18 +143,25 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       // Extract the gateway's safe error CODE (e.g. invalid_session_request) so
       // callers can surface a specific reason instead of only the generic copy.
       let detail: string | undefined;
+      let activeRunId: string | undefined;
       let reason: BotCreationFailureReason | undefined;
       try {
-        const body = (await response.clone().json()) as { error?: unknown; code?: unknown };
+        const body = (await response.clone().json()) as { error?: unknown; code?: unknown; activeRunId?: unknown };
         const botPath = /^\/api\/chat-agents(?:[/?]|$)/.test(path);
         const err = body.error ?? (botPath ? body : undefined);
         // Some routes pair a human `error` string with a top-level safe `code` slug.
         detail = safeErrorDetail(typeof err === "object" && err ? (err as { code?: unknown }).code : err) ?? safeErrorDetail(body.code);
         if (botPath) reason = botCreationFailureReason(body);
+        if (response.status === 409 && detail === "chat_busy" && /\/rewind(?:\?|$)/.test(path)) {
+          const run = CanonicalChatRunIdSchema.safeParse(body.activeRunId);
+          if (run.success) activeRunId = run.data;
+        }
       } catch (error: unknown) {
         console.warn("[api] Error response metadata unavailable:", error instanceof Error ? error.name : "UnknownError");
       }
-      throw new AppError(classifyHttpStatus(response.status), { detail, reason, httpStatus: response.status });
+      throw new AppError(classifyHttpStatus(response.status), {
+        detail, reason, httpStatus: response.status, ...(activeRunId ? { cause: { activeRunId } } : {}),
+      });
     }
     return response;
   }

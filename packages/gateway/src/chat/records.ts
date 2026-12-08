@@ -355,7 +355,7 @@ export function toActivities(
   });
 }
 
-export function toOutbox(row: Selectable<ChatOutboxTable>): ChatOutboxEvent {
+export function toOutbox(row: Omit<Selectable<ChatOutboxTable>, "revision_run_id">): ChatOutboxEvent {
   return {
     cursor: Number(row.cursor),
     chatId: row.chat_id,

@@ -271,6 +271,7 @@ export interface ChatOutboxTable {
   chat_id: string;
   revision: number;
   event_type: string;
+  revision_run_id: Generated<string | null>;
   payload: JsonValue;
   created_at: Timestamp;
 }
@@ -778,6 +779,7 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
       created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )
   `.execute(db);
+  await sql`ALTER TABLE chat_outbox ADD COLUMN IF NOT EXISTS revision_run_id TEXT`.execute(db);
   // Pre-release previews wrote draft parts into messages and captured outbox
   // content. Remove those optional drafts once, keeping the reply and cursor.
   // The column and cleanup commit together so a failed upgrade can retry.
@@ -859,6 +861,7 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
   `.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_chat_messages_search ON chat_messages USING GIN (to_tsvector('simple', search_text)) WHERE state = 'committed'`.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_chat_outbox_owner_cursor ON chat_outbox(owner_type, owner_id, cursor)`.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS idx_chat_outbox_chat_revision ON chat_outbox(chat_id, revision)`.execute(db);
   await bootstrapChatReadState(db);
   await bootstrapChatDriveProjects(db);
   await bootstrapChatExecutionDefaults(db);
