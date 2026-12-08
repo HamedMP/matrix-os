@@ -16,6 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { GrowthClientError, type GrowthClient } from "./growth-client.js";
 import { deriveWaitlistView, type WaitlistView } from "./waitlist-view.js";
 import { ClaimHoldCard } from "./ClaimHoldCard.js";
+import { useOnline } from "./use-online.js";
 
 /**
  * 81.1 "Free plan at capacity · join the waitlist" (Figma `3209:183576`, spec
@@ -63,20 +64,6 @@ const styles = {
   skeleton: { display: "inline-block", width: 140, height: 16, borderRadius: 4, background: "var(--matrix-muted)" },
   error: { margin: 0, fontSize: "0.8125rem", color: "var(--matrix-destructive)" },
 } satisfies Record<string, CSSProperties>;
-
-function useOnline(): boolean {
-  const [online, setOnline] = useState(() => (typeof navigator === "undefined" ? true : navigator.onLine !== false));
-  useEffect(() => {
-    const update = () => setOnline(navigator.onLine !== false);
-    window.addEventListener("online", update);
-    window.addEventListener("offline", update);
-    return () => {
-      window.removeEventListener("online", update);
-      window.removeEventListener("offline", update);
-    };
-  }, []);
-  return online;
-}
 
 function errorCodeOf(error: unknown): string {
   return error instanceof GrowthClientError ? error.code : "unavailable";

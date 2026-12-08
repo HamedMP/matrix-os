@@ -5,6 +5,7 @@ import { formatHoldRemaining, type HoldClaimRequest, type HoldClaimResponse, typ
 import { Button } from "../Button.js";
 import { RecipeRabbit } from "../chat-agents/RecipeRabbit.js";
 import { GrowthClientError, type GrowthClient } from "./growth-client.js";
+import { useOnline } from "./use-online.js";
 
 /**
  * 81.2 "Waitlist · you're in" (Figma `3209:183623`, spec 2793 R-WL-6, R-WL-7).
@@ -110,7 +111,7 @@ export function ClaimHoldCard({ client, hold, claim, onClaimed, onJoinAgain, joi
   }, []);
 
   const expired = hold.state !== "claimed" && (refused === "expired" || hold.state === "expired" || Date.parse(hold.expiresAt) <= current);
-  const online = typeof navigator === "undefined" || navigator.onLine !== false;
+  const online = useOnline();
 
   async function onClaim() {
     if (pending) return;
