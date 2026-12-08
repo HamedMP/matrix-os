@@ -7,3 +7,4 @@ export * from "./use-desktop-preferences-menu";
 export * from "./DesktopBackgroundContextMenu";
 export * from "./use-desktop-folders";
 export * from "./DesktopFolders";
+export * from "./ws9-flags";
