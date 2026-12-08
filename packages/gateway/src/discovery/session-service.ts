@@ -374,6 +374,43 @@ export class SessionService {
   }
 
   /** What the programme can read: shared sessions only, labelled by R12 attribution. */
+  /**
+   * Expiry (R9/R39): an unshared session idle for SESSION_LIMITS.unsharedIdleDays, or an
+   * abandoned one past its resume window, loses its content. The state moves along the
+   * transition table (active goes through abandoned) and the invitation shows `expired`.
+   * Bounded per call; the hourly sweep calls it again for the rest.
+   */
+  async sweepExpired(now: Date = this.now(), batch = 200): Promise<number> {
+    const idleCutoff = new Date(now.getTime() - SESSION_LIMITS.unsharedIdleDays * 86_400_000);
+    const rows = await this.options.db.selectFrom("discovery_interview_sessions")
+      .select(["id", "programme_id", "interview_id", "invitation_id", "state"])
+      .where((eb) => eb.or([
+        eb.and([eb("state", "in", ["consented", "active", "paused", "ended", "failed"]), eb("last_active_at", "<", idleCutoff)]),
+        eb.and([eb("state", "=", "abandoned"), eb.or([eb("resume_expires_at", "<", now), eb.and([eb("resume_expires_at", "is", null), eb("last_active_at", "<", idleCutoff)])])]),
+      ]))
+      .limit(batch).execute();
+    let expired = 0;
+    for (const row of rows) {
+      const done = await this.options.db.transaction().execute(async (trx) => {
+        if (row.state === "active") {
+          const moved = await trx.updateTable("discovery_interview_sessions").set({ state: "abandoned", updated_at: now }).where("id", "=", row.id).where("state", "=", "active").returning("id").executeTakeFirst();
+          if (!moved) return false;
+        }
+        const updated = await trx.updateTable("discovery_interview_sessions")
+          .set((eb) => ({ state: "deleted", revision: eb("revision", "+", 1) as never, updated_at: now }))
+          .where("id", "=", row.id).where("state", "in", sourcesFor("deleted"))
+          .returning("revision").executeTakeFirst();
+        if (!updated) return false;
+        await trx.deleteFrom("discovery_transcript_segments").where("session_id", "=", row.id).execute();
+        await trx.updateTable("discovery_invitations").set({ status: "expired", progress: null, updated_at: now }).where("id", "=", row.invitation_id).where("status", "<>", "done").execute();
+        await appendDiscoveryEvent(trx, row.programme_id, "session.state", { sessionId: row.id, interviewId: row.interview_id, state: "deleted", revision: Number(updated.revision) }, now);
+        return true;
+      });
+      if (done) expired += 1;
+    }
+    return expired;
+  }
+
   /** Newest first, one page at a time; the cursor is (shared_at, id) of the last row returned. */
   async sharedTranscripts(programmeId: string, interviewId: string, cursor: string | null = null, pageSize: number = SHARED_TRANSCRIPTS_PAGE): Promise<{ items: SharedTranscript[]; nextCursor: string | null }> {
     const after = cursor ? decodeTranscriptCursor(cursor) : null;

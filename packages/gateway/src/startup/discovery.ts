@@ -121,7 +121,7 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
   let sweeping: Promise<unknown> | null = null;
   const timer = setInterval(() => {
     if (sweeping) return;
-    sweeping = pruneDiscoveryEvents(db, now())
+    sweeping = Promise.all([pruneDiscoveryEvents(db, now()), sessions.sweepExpired(now())])
       .catch((error: unknown) => warn("discovery_sweep_failed", error))
       .finally(() => {
         sweeping = null;
