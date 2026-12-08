@@ -93,7 +93,8 @@ export function ProjectSearchPanel({ computer, root, onOpenAt }: {
       <div className="min-h-0 flex-1 overflow-y-auto p-1">
         {state.status === "searching" ? <p role="status" className="p-2 text-[12px] opacity-60">Searching…</p> : null}
         {state.status === "error" ? <p role="status" className="p-2 text-[12px] opacity-60">Search didn't finish. Try again.</p> : null}
-        {result?.status === "unavailable" ? <p role="status" className="p-2 text-[12px] opacity-70">Regular expressions need ripgrep on {computer.name}. Turn off .* to search the text.</p> : null}
+        {result?.status === "unavailable" && result.reason === "regex_needs_ripgrep" ? <p role="status" className="p-2 text-[12px] opacity-70">Regular expressions need ripgrep on {computer.name}. Turn off .* to search the text.</p> : null}
+        {result?.status === "unavailable" && result.reason === "search_failed" ? <p role="status" className="p-2 text-[12px] opacity-70">That search couldn't run. Check the pattern and try again.</p> : null}
         {result?.status === "ok" && result.total === 0 ? <p role="status" className="p-2 text-[12px] opacity-60">No results</p> : null}
         {result?.status === "ok" && result.total > 0 ? (
           <>

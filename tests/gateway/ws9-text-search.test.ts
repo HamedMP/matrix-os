@@ -128,4 +128,9 @@ describe("WS-9 B6 project text search", () => {
     expect(result.timedOut).toBe(true);
     expect(result.total).toBeLessThan(5);
   });
+
+  it.runIf(hasRipgrep)("reports an invalid regular expression as a failed search, not zero results", async () => {
+    const result = await createTextSearch(homePath).search({ ...base, q: "a(", regex: true });
+    expect(result).toEqual({ status: "unavailable", reason: "search_failed" });
+  });
 });

@@ -150,7 +150,10 @@ export function createTextSearch(homePath: string, deps: { rgPath?: string; now?
         total += 1;
         if (total >= TEXT_SEARCH_MAX_MATCHES) { truncated = true; finish(result("ripgrep", files, total, true, timedOut)); }
       });
-      child.on("close", () => finish(result("ripgrep", files, total, truncated, timedOut)));
+      // ripgrep exits 1 for "no matches" and 2 for an error (such as an invalid regex): an error is never an empty result.
+      child.on("close", (code) => finish(code === 2 && total === 0 && !timedOut
+        ? { status: "unavailable", reason: "search_failed" }
+        : result("ripgrep", files, total, truncated, timedOut)));
     });
   }
 
