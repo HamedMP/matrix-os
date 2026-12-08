@@ -3,7 +3,14 @@ import { bodyLimit } from 'hono/body-limit';
 import {
   APP_OS_OPERATIONS, appOsFailure, type AppOsCallName, type AppOsCallReply, type AppOsErrorCode, type AppOsOperation,
 } from '@matrix-os/contracts/app-os';
-import { isPublicApiOperationName, type PublicApiOperationName, type StudioV2Flag } from '@matrix-os/contracts/public-api';
+import {
+  API_TOKEN_AUDIENCE, API_TOKEN_ISSUER, ApiAccessClaimsSchema, PUBLIC_API_BINDINGS, isPublicApiOperationName, isTokenGrantableScope,
+  type PublicApiOperationName, type StudioV2Flag,
+} from '@matrix-os/contracts/public-api';
+import { appOsScopeSatisfied, type AppOsScope } from '@matrix-os/contracts/app-os';
+import { jwtVerify } from 'jose';
+import { sql } from 'kysely';
+import { ensureApiTokenSchema } from '../api-tokens/repository.js';
 import type { ClerkAuth } from '../clerk-auth.js';
 import type { PlatformDB } from '../db.js';
 import { getActiveUserMachineByHandle, getPlatformUserByHandle } from '../db.js';
@@ -61,6 +68,38 @@ export function createPlatformPublicApiRoutes(deps: PlatformPublicApiDeps): Hono
     },
   };
 
+  /**
+   * A `matrix-os-api` access JWT (spec 2773 K3): the owner it acts for, if it
+   * holds the operation's scope, the operation is granted to tokens, and the
+   * token is still live. Anything else is not a token caller.
+   */
+  async function tokenOwner(c: Context, name: PublicApiOperationName): Promise<string | 'denied' | null> {
+    const bearer = c.req.header('authorization')?.match(/^Bearer (\S+)$/)?.[1];
+    if (!bearer || bearer.split('.').length !== 3 || !deps.platformJwtSecret || deps.platformJwtSecret.length < 32) return null;
+    let claims;
+    try {
+      const { payload } = await jwtVerify(bearer, new TextEncoder().encode(deps.platformJwtSecret), {
+        issuer: API_TOKEN_ISSUER, audience: API_TOKEN_AUDIENCE, algorithms: ['HS256'], clockTolerance: 30,
+      });
+      const parsed = ApiAccessClaimsSchema.safeParse(payload);
+      if (!parsed.success) return null;
+      claims = parsed.data;
+    } catch (err: unknown) {
+      if (err instanceof Error && /^ERR_J(WT|WS|OSE)/.test((err as Error & { code?: string }).code ?? '')) return null;
+      throw err;
+    }
+    const operation = APP_OS_OPERATIONS[name] as AppOsOperation;
+    const binding = (PUBLIC_API_BINDINGS as Record<string, { grantableTo: readonly string[] }>)[name];
+    const scope = operation.scope as AppOsScope | null;
+    if (!scope || binding?.grantableTo.includes('token') !== true || !isTokenGrantableScope(scope)
+      || !appOsScopeSatisfied(claims.scp as AppOsScope[], scope)) return 'denied';
+    await ensureApiTokenSchema(deps.db);
+    const live = await sql<{ id: string }>`
+      SELECT id FROM api_tokens WHERE id = ${claims.tid} AND owner_clerk_id = ${claims.sub} AND revoked_at IS NULL AND expires_at > now()
+    `.execute(deps.db.executor);
+    return live.rows.length > 0 ? claims.sub : 'denied';
+  }
+
   async function identify(c: Context): Promise<AppDomainIdentity | null | 'error'> {
     try {
       return await resolveIdentity({
@@ -96,13 +135,25 @@ export function createPlatformPublicApiRoutes(deps: PlatformPublicApiDeps): Hono
     const handler: PlatformCall | undefined = handlers[name]
       ?? (domain ? (userId, input, flags) => domain({ clerkUserId: userId, flags }, input) : undefined);
     if (!handler) return failure(c, 'unavailable');
-    const identity = await identify(c);
-    if (identity === 'error') return failure(c, 'unavailable');
-    if (!identity) {
-      c.header('Cache-Control', 'no-store');
-      return c.json(appOsFailure('denied'), 401);
+    let owner: string;
+    try {
+      const fromToken = await tokenOwner(c, name);
+      if (fromToken === 'denied') return failure(c, 'denied');
+      if (fromToken) owner = fromToken;
+      else {
+        const identity = await identify(c);
+        if (identity === 'error') return failure(c, 'unavailable');
+        if (!identity) {
+          c.header('Cache-Control', 'no-store');
+          return c.json(appOsFailure('denied'), 401);
+        }
+        owner = identity.userId;
+      }
+    } catch (err: unknown) {
+      deps.logRouteError('/api/v1 token', err);
+      return failure(c, 'unavailable');
     }
-    const flags = await deps.gate.resolved(identity.userId);
+    const flags = await deps.gate.resolved(owner);
     if (!flags.studio_v2_api) return failure(c, 'unavailable');
     let body: unknown = {};
     try {
@@ -118,7 +169,7 @@ export function createPlatformPublicApiRoutes(deps: PlatformPublicApiDeps): Hono
     const input = operation.input.safeParse(body);
     if (!input.success) return failure(c, 'invalid_request');
     try {
-      const reply = await handler(identity.userId, input.data, flags);
+      const reply = await handler(owner, input.data, flags);
       if (!reply.ok) {
         c.header('Cache-Control', 'no-store');
         return c.json(reply, STATUS[reply.error.code]);

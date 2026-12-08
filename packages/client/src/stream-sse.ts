@@ -46,6 +46,12 @@ export function sseConnector<E>(options: {
           headers, credentials: options.auth.kind === "session" ? "include" : "omit",
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(MAX_STREAM_MS)]),
         });
+        if (response.status === 401 || response.status === 403 || response.status === 404) {
+          ended = true;
+          if (silence) clearTimeout(silence);
+          handlers.onFatal?.(response.status === 401 ? "unauthorized" : response.status === 403 ? "denied" : "not_found");
+          return;
+        }
         if (!response.ok || !response.body) return end();
         handlers.onOpen();
         touch();

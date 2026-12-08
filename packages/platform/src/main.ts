@@ -569,6 +569,7 @@ export function createApp(deps: {
   app.route('/', createPlatformPublicApiRoutes({ db, clerkAuth, platformJwtSecret, platformSecret, legacyContainerRoutingEnabled,
     gate: studioGate, logRouteError: logPlatformRouteError }));
   app.route('/', createApiTokenRoutes({ db, clerkAuth, platformJwtSecret, legacyContainerRoutingEnabled, gate: studioGate, logRouteError: logPlatformRouteError,
+    edgeSecret: appEnv.EDGE_ROUTER_SECRET,
     pushRevocation: createRevocationPush({ platformSecret, computersOf: async (owner) => (await listUserRuntimeComputersByClerkId(db, owner, 21))
       .map((computer) => ({ handle: computer.handle, gatewayUrl: getGatewayUrlForHandle(computer.handle) })) }) }));
   if (deps.ownedMachineRoutes) app.route('/', deps.ownedMachineRoutes);

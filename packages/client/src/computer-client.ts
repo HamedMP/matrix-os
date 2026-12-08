@@ -16,6 +16,8 @@ export interface SubscribeHandlers<E> {
   onEvent(event: E, frame: { seq: number; cursor: StreamCursor }): void;
   /** Refetch your snapshot after a gap; resolve with its cursor. */
   resync(): Promise<StreamCursor | undefined>;
+  /** The stream was refused for good (unauthorized, denied, not found). */
+  onError?(code: "unauthorized" | "denied" | "not_found"): void;
 }
 export type SubscribeFn = <E = unknown>(operation: AppOsSubscribeName, handlers: SubscribeHandlers<E>) => Subscription;
 import { httpTransport, type ClientAuth } from "./transport-http.js";
@@ -56,6 +58,7 @@ export function sseSubscribe(base: () => Promise<string>, auth: ClientAuth, conn
     return subscribeWithResume({
       ...(handlers.after ? { after: handlers.after } : {}),
       onEvent: handlers.onEvent as never, resync: handlers.resync, connection,
+      ...(handlers.onError ? { onError: handlers.onError } : {}),
       connect: (after, streamHandlers) => {
         let inner: { close(): void } | null = null;
         let closed = false;
