@@ -158,19 +158,25 @@ it("rejects a clientRequestId that already created an unrelated chat", async () 
   expect(chats.rows[0]?.count).toBe("1");
 });
 
-// Fault: a replayed request id answers with a fork of another parent, cut or model selection.
-it("returns the same fork only for the same parent, cut and selection", async () => {
+// Fault: a replayed request id silently accepts changes to the parent, cut, model choice or title.
+it("returns the same fork only for the same parent, cut, selection and normalized title", async () => {
   const selection = { instanceId: "inst_claude", model: "claude-opus-5" };
-  const first = await fork({ clientRequestId: "req_fork_bound", throughMessageId: ids[3] });
+  const request = { clientRequestId: "req_fork_bound", throughMessageId: ids[3], title: "Keep this title" };
+  const first = await fork(request);
   expect(first.status).toBe(201);
-  const forkId = (await first.json()).record.chat.id;
-  expect((await fork({ clientRequestId: "req_fork_bound", throughMessageId: ids[5] })).status).toBe(409);
-  expect((await fork({ clientRequestId: "req_fork_bound" })).status).toBe(409);
-  expect((await fork({ clientRequestId: "req_fork_bound", throughMessageId: ids[3], selection })).status).toBe(409);
+  const { id: forkId, title } = (await first.json()).record.chat;
+  expect(title).toBe(request.title);
+  expect((await fork({ ...request, throughMessageId: ids[5] })).status).toBe(409);
+  expect((await fork({ ...request, throughMessageId: undefined })).status).toBe(409);
+  expect((await fork({ ...request, selection })).status).toBe(409);
+  const changedTitle = await fork({ ...request, title: "A different title" });
+  expect(changedTitle.status).toBe(409);
+  expect((await changedTitle.json()).error).toMatchObject({ code: "chat_conflict" });
+  expect((await fork({ ...request, title: undefined })).status).toBe(409);
   const other = await h.chats.create(h.owner(), { id: "chat_fork_other_parent", clientRequestId: "req_fork_other_parent", title: "Other" });
   const otherIds = await seedChatMessages(h.fixture.db, other.chat.id, 4);
-  expect((await fork({ clientRequestId: "req_fork_bound", throughMessageId: otherIds[1] }, other.chat.id)).status).toBe(409);
-  const again = await fork({ clientRequestId: "req_fork_bound", throughMessageId: ids[3] });
+  expect((await fork({ ...request, throughMessageId: otherIds[1] }, other.chat.id)).status).toBe(409);
+  const again = await fork({ ...request, title: `  ${request.title}  ` });
   expect(again.status).toBe(201);
   expect((await again.json()).record.chat.id).toBe(forkId);
   const copied = await sql<{ count: string }>`SELECT count(*)::text AS count FROM chat_messages WHERE chat_id=${forkId}`.execute(h.fixture.db);
