@@ -137,6 +137,31 @@ describe('device approval: what is asking, and Deny', () => {
     expect((await page(code.userCode)).html).not.toContain('id="deny-button"');
   });
 
+  it('answers 503 when the PostHog switch is off for the owner', async () => {
+    const flags = { configured: true, evaluate: vi.fn(async () => false), onFlagChange: () => () => undefined, shutdown: async () => undefined };
+    const gated = createApp({
+      db, orchestrator: createOrchestrator({ db, docker: { listNetworks: vi.fn().mockResolvedValue([{ Name: 'matrixos-net' }]) } as never }),
+      clerkAuth: createClerkAuth({ verifyToken: async () => ({ sub: 'user_alice' }) }), flags,
+    });
+    const code = await newCode({ kind: 'cli' });
+    const { csrf } = await page(code.userCode);
+    const res = await gated.request('/auth/device/deny', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', authorization: 'Bearer clerk-alice', cookie: `device_csrf=${csrf}` },
+      body: new URLSearchParams({ userCode: code.userCode, csrf }).toString(),
+    });
+    expect(res.status).toBe(503);
+    expect(flags.evaluate).toHaveBeenCalledWith('studio-v2-lifecycle', { distinctId: 'user_alice' });
+    expect((await gated.request(`/auth/device?user_code=${code.userCode}`).then((r) => r.text()))).not.toContain('id="deny-button"');
+  });
+
+  it('never brings Approve back after a denial (the page guards pending setup)', async () => {
+    const code = await newCode({ kind: 'cli' });
+    const { html } = await page(code.userCode);
+    const confirm = html.slice(html.indexOf('function showConfirm()'), html.indexOf('function showConfirm()') + 80);
+    expect(confirm).toContain('if (deviceDenied) return;');
+  });
+
   it('limits Deny to 10 per minute per owner with a bounded window map', () => {
     let at = 0;
     const limiter = createDenyLimiter(() => at, 3);
