@@ -11,8 +11,9 @@ import { createClaimRoutes } from './claim-routes.js';
 import { releaseExpiredHolds } from './holds-repository.js';
 import { paceInvites } from './invite-pacer.js';
 import { sendDueInvites } from './outbox-sender.js';
+import { pruneWaitlistHistory } from './retention.js';
 import type { GrowthMailer } from './growth-mailer.js';
-import { startGrowthWorkers, type GrowthWorker } from './workers.js';
+import { startGrowthWorkers, type GrowthWorker, type RunningWorkers } from './workers.js';
 
 /**
  * WS-16 platform composition (spec 2793 §9): one call from `main.ts`. With the
@@ -56,7 +57,7 @@ export function registerGrowthRoutes(app: Hono<any>, deps: RegisterGrowthDeps): 
     ...(maxProvisionAttempts ? { maxProvisionAttempts } : {}),
   }));
   app.route('/', createClaimRoutes({
-    db: deps.db, gates, resolveUserId: deps.resolveUserId,
+    db: deps.db, gates, resolveUserId: deps.resolveUserId, sleepAfterMinutes: config.sleepAfterMinutes,
     ...(telemetry ? { telemetry } : {}),
     ...(deps.env.PLATFORM_SECRET ? { operatorSecret: deps.env.PLATFORM_SECRET } : {}),
     ...(maxProvisionAttempts ? { maxProvisionAttempts } : {}),
@@ -71,17 +72,16 @@ function telemetryFor(capture: RegisterGrowthDeps['capture']): GrowthTelemetry |
 /**
  * Background passes (spec 2793 §9): hold sweeper (60 s), invite pacer
  * (5 min) and, once a mailer exists (Q14), the outbox sender (30 s). Only on
- * worker-role platforms; one line in platform-startup registers the stop.
+ * worker-role platforms; the startup owner drains the returned handle.
  */
 export function registerGrowthWorkers(input: {
   db: PlatformDB;
   env: NodeJS.ProcessEnv;
   flags?: ServerFeatureFlags;
   enabled: boolean;
-  registerCleanup: (cleanup: () => Promise<void>) => void;
   capture?: RegisterGrowthDeps['capture'];
   mailer?: GrowthMailer;
-}): void {
+}): RunningWorkers | undefined {
   const gates = createGrowthGates({ env: input.env, ...(input.flags ? { flags: input.flags } : {}) });
   if (!input.enabled || !gates.umbrellaOn) return;
   const loaded = loadGrowthConfig(input.env);
@@ -97,6 +97,7 @@ export function registerGrowthWorkers(input: {
         telemetry?.capture('matrix_waitlist_hold_expired', hold.clerkUserId, { region: hold.regionId });
       }
     }) },
+    { name: 'waitlist-retention', intervalMs: 60 * 60_000, run: pruneWaitlistHistory },
     // Not single-flight: each invitation takes the owner's deletion lock, then the capacity lock, in its
     // own transaction. A pass-wide transaction would hold the capacity lock while taking the next
     // owner's lock and could deadlock with a free admission. Concurrent passes stay exact because room
@@ -108,11 +109,11 @@ export function registerGrowthWorkers(input: {
   const appOrigin = input.env.MATRIX_APP_ORIGIN ?? 'https://app.matrix-os.com';
   if (input.mailer && loaded.config.clerkSecretKey) {
     const emails = createClerkVerifiedEmailReader({ secretKey: loaded.config.clerkSecretKey });
+    const { claimTokenKey } = loaded.config;
     const mailer = input.mailer;
     workers.push({ name: 'outbox-sender', intervalMs: 30_000, singleFlight: false, run: gated(async (db, at) => {
-      await sendDueInvites({ db, mailer, emails, now: () => at, claimUrl: (token) => `${appOrigin}/claim/${token}` });
+      await sendDueInvites({ db, mailer, emails, claimTokenKey, now: () => at, claimUrl: (token) => `${appOrigin}/claim/${token}` });
     }) });
   }
-  const running = startGrowthWorkers({ db: input.db, workers });
-  input.registerCleanup(() => running.stop());
+  return startGrowthWorkers({ db: input.db, workers });
 }

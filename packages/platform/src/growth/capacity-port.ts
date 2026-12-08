@@ -28,7 +28,7 @@ export interface FreeCapacityPort {
 export interface RegionOccupancy {
   region: FreeRegion;
   admitted: number;
-  /** Unclaimed, unexpired holds; zero until holds land (A2). */
+  /** Reservations still taking a place before admission. */
   holds: number;
   state: FreeRegionState;
 }
@@ -40,7 +40,7 @@ export const CLAIMED_HOLD_RESERVE_MS = 30 * 60_000;
 
 /**
  * Holds that still take a place in the region: unclaimed and not past the
- * claim grace, or claimed recently by an owner who is not admitted yet.
+ * claim grace, or claimed recently, for owners who are not admitted yet.
  * `excludeOwner` leaves out the caller's own hold during their admission.
  */
 export async function countActiveHolds(
@@ -55,8 +55,10 @@ export async function countActiveHolds(
     .where('h.released_at', 'is', null)
     .where(sql<boolean>`(
       (h.claimed_at IS NULL AND h.expires_at::timestamptz > ${graceCutoff}::timestamptz)
-      OR (h.claimed_at IS NOT NULL AND h.claimed_at::timestamptz > ${claimedCutoff}::timestamptz
-        AND NOT EXISTS (SELECT 1 FROM billing_entitlements e WHERE e.clerk_user_id = h.clerk_user_id AND e.source = 'free'))
+      OR (h.claimed_at IS NOT NULL AND h.claimed_at::timestamptz > ${claimedCutoff}::timestamptz)
+    )`)
+    .where(sql<boolean>`NOT EXISTS (
+      SELECT 1 FROM billing_entitlements e WHERE e.clerk_user_id = h.clerk_user_id AND e.source = 'free'
     )`);
   if (input.excludeOwner) query = query.where('h.clerk_user_id', '<>', input.excludeOwner);
   const row = await query.executeTakeFirstOrThrow();

@@ -75,6 +75,7 @@ import { createJourneyRoutes, createJourneyUserResolver } from './journey-routes
 import { createGuardianInternalRoutes } from './guardian/internal-routes.js';
 import { registerGrowthRoutes } from './growth/register.js';
 import { createInternalGrowthClassifier } from './growth/internal-analytics.js';
+import { CLAIM_PATH, captureClaimArrival } from './growth/claim-routes.js';
 import { createJourneyLoader } from './journey-loader.js';
 import { createJourneyProvisioner } from './journey-provisioning.js';
 import {
@@ -443,6 +444,7 @@ export function createApp(deps: {
     }
   });
 
+  app.use(CLAIM_PATH, captureClaimArrival());
   app.use('*', createPilotCohortAccessGuard({ policy: pilotCohortPolicy, clerkAuth: deps.clerkAuth,
     jwtSecret: process.env.PLATFORM_JWT_SECRET ?? '' }));
 
