@@ -103,6 +103,18 @@ describe('activation detector', () => {
     expect(h.reports.filter((report) => report.milestone === 'agent_started')).toHaveLength(1);
   });
 
+  it('reports one active day per UTC day from terminal activity', () => {
+    const days: string[] = [];
+    let now = Date.parse('2026-12-08T10:00:00.000Z');
+    const detector = createActivationDetector({ report: () => {}, now: () => now, onActiveDay: (day) => days.push(day),
+      evidence: { sentAt: () => undefined, lastInputAt: () => undefined } });
+    const status = (seq: number) => detector.handle({ type: 'event', seq, event: { kind: 'status', ref: REF, status: 'working' } });
+    status(1); status(2);
+    now += 86_400_000;
+    status(3);
+    expect(days).toEqual(['2026-12-08', '2026-12-09']);
+  });
+
   it('caps the per-tab map at 1,024 entries', () => {
     const h = harness();
     for (let index = 0; index < DETECTOR_MAX_TABS + 50; index += 1) {

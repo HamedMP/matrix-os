@@ -95,3 +95,21 @@ export async function listOwnerMilestones(db: PlatformDB, clerkUserId: string): 
     lastAt: new Date(row.last_at).toISOString(), count: Number(row.count), harness: row.harness as HarnessId | null,
   }));
 }
+
+/**
+ * R-ACT-6: `week2_return` is set once, when an active day falls on days 8-14
+ * after sign-up (the platform user's creation). Returns the day number when it
+ * was set for the first time.
+ */
+export async function recordWeek2ReturnIfDue(db: PlatformDB, input: { clerkUserId: string; at: Date }): Promise<{ days: number } | null> {
+  const user = await db.executor.selectFrom('users').select('created_at')
+    .where('clerk_id', '=', input.clerkUserId).executeTakeFirst();
+  if (!user) return null;
+  const days = Math.floor((input.at.getTime() - new Date(user.created_at as unknown as string).getTime()) / 86_400_000);
+  if (days < 8 || days > 14) return null;
+  const existing = await db.executor.selectFrom('growth_owner_milestones').select('milestone')
+    .where('clerk_user_id', '=', input.clerkUserId).where('milestone', '=', 'week2_return').executeTakeFirst();
+  if (existing) return null;
+  const result = await recordMilestone(db, { clerkUserId: input.clerkUserId, milestone: 'week2_return', at: input.at });
+  return result.firstTime ? { days } : null;
+}

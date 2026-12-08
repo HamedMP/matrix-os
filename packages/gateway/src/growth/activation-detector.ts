@@ -48,6 +48,8 @@ export interface PromptEvidence {
 
 export interface ActivationDetectorOptions {
   report: (report: MilestoneReport, tab: TerminalRef) => void;
+  /** R-ACT-6: called at most once per UTC day when the owner's terminals change. */
+  onActiveDay?: (day: string) => void;
   evidence: PromptEvidence;
   now?: () => number;
   harnessFor?: (tabName: string | undefined) => HarnessId;
@@ -147,8 +149,17 @@ export function createActivationDetector(options: ActivationDetectorOptions): Ac
     remember(id, state);
   }
 
+  let activeDay = '';
+  function noteActivity(): void {
+    const day = new Date(now()).toISOString().slice(0, 10);
+    if (day === activeDay) return;
+    activeDay = day;
+    options.onActiveDay?.(day);
+  }
+
   return {
     handle(frame) {
+      if (frame.type === 'event' && frame.event.kind !== 'removed') noteActivity();
       if (frame.type === 'snapshot') {
         for (const tab of frame.tabs) seed(tab);
         return;

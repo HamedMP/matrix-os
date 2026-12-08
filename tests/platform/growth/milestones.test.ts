@@ -80,6 +80,19 @@ describe('milestone runtime route', () => {
     expect((await listOwnerMilestones(db, OWNER)).find((row) => row.milestone === 'agent_task_completed')?.count).toBe(1);
   });
 
+  it('records week2_return once, only for an active day on days 8 to 14 after sign-up', async () => {
+    const { ensurePlatformUser } = await import('../../../packages/platform/src/db.js');
+    await ensurePlatformUser(db, { clerkId: OWNER, handle: 'ava', displayName: 'Ava Lee', email: 'ava@example.com', containerId: 'clerk:ava' });
+    await db.executor.updateTable('users').set({ created_at: new Date(T0.getTime() - 3 * 86_400_000).toISOString() as never }).where('clerk_id', '=', OWNER).execute();
+    await post('ava', token('ava', 'm-ava'), { milestone: 'active_day', runRef: 'day-2026-12-08', occurredAt: T0.toISOString() });
+    expect((await listOwnerMilestones(db, OWNER)).map((row) => row.milestone)).toEqual(['active_day']);
+    await db.executor.updateTable('users').set({ created_at: new Date(T0.getTime() - 9 * 86_400_000).toISOString() as never }).where('clerk_id', '=', OWNER).execute();
+    await post('ava', token('ava', 'm-ava'), { milestone: 'active_day', runRef: 'day-2026-12-09', occurredAt: T0.toISOString() });
+    await post('ava', token('ava', 'm-ava'), { milestone: 'active_day', runRef: 'day-2026-12-10', occurredAt: T0.toISOString() });
+    expect((await listOwnerMilestones(db, OWNER)).find((row) => row.milestone === 'week2_return')).toMatchObject({ count: 1 });
+    expect(capture.mock.calls.filter(([event]) => event === 'matrix_week2_return')).toEqual([['matrix_week2_return', OWNER, { days_after_signup: 9 }]]);
+  });
+
   it('refuses a missing or other-machine bearer with 401', async () => {
     expect((await post('ava', undefined)).status).toBe(401);
     expect((await post('ava', token('bob', 'm-bob'))).status).toBe(401);
