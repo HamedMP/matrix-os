@@ -93,7 +93,8 @@ function InboxItemView({ item, view, offline, now, onBack, decisions, onOpenSess
     if ((await decisions.undo(target)) === "failed") setUndoFailed(true);
   };
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 pt-[max(env(safe-area-inset-top),12px)]">
+    // ph-no-capture: the request text can hold commands, paths and URLs; never in session replay.
+    <div data-testid="web-inbox-item" className="ph-no-capture flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 pt-[max(env(safe-area-inset-top),12px)]">
       <button type="button" onClick={onBack} className="min-h-11 self-start text-sm font-medium">Back</button>
       {!item ? <p data-testid="web-inbox-item-gone">This item is no longer waiting. It was answered or cleared on another device.</p> : (
         <>
@@ -134,7 +135,7 @@ function WebApprovalCard({ item, busy, offline, now, onDecide }: { item: MergedI
   // An answer to a computer that is not reachable could not apply (MB-I4): wait for it.
   const disabled = busy || offline;
   return (
-    <div data-testid="web-approval-card" className="flex flex-col gap-2 rounded-[14px] bg-secondary p-4">
+    <div data-testid="web-approval-card" className="ph-no-capture flex flex-col gap-2 rounded-[14px] bg-secondary p-4">
       <p>{approval.actionSummary}</p>
       <p className="text-xs text-muted-foreground">
         {live ? `Bound to this exact prompt · gen ${approval.sessionGeneration} · ${approval.actionDigest.slice(0, 8)} · expires in ${remaining(approval.expiresAt, now)}` : "The agent stopped waiting. Answer in the pane."}
