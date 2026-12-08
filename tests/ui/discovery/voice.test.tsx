@@ -70,4 +70,15 @@ describe("Answer by voice (A4) through the registered voice surface", () => {
     expect(await screen.findByText("In the shared inbox", {}, { timeout: 8_000 })).toBeTruthy();
     expect(await screen.findByRole("heading", { name: "Who checks it?" })).toBeTruthy();
   }, 20_000);
+
+  it("puts a typed answer the voice module never accepted back into the text box", async () => {
+    unregister = registerDiscoveryVoiceSurface(({ onClose }: DiscoveryVoiceSurfaceProps) => (
+      <button type="button" onClick={() => onClose("failed", { unsentAnswer: "It arrives by email" })}>Fail with unsent answer</button>
+    ));
+    await startInterview();
+    fireEvent.click(await screen.findByRole("button", { name: "Answer in writing" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Answer by voice" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Fail with unsent answer" }));
+    await waitFor(() => expect((screen.getByLabelText("Your answer") as HTMLTextAreaElement).value).toBe("It arrives by email"));
+  });
 });

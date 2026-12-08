@@ -11,7 +11,8 @@ export interface DiscoveryVoiceSurfaceProps {
   /** The socket is up; Discover then speaks the current question. */
   onConnected: () => void;
   /** The person stopped voice, or the session ended or failed. */
-  onClose: (reason: "stopped" | "ended" | "failed") => void;
+  /** `unsentAnswer`: a typed answer (mic denied) the voice module had not accepted before closing. */
+  onClose: (reason: "stopped" | "ended" | "failed", detail?: { unsentAnswer?: string }) => void;
 }
 export type DiscoveryVoiceSurface = ComponentType<DiscoveryVoiceSurfaceProps>;
 

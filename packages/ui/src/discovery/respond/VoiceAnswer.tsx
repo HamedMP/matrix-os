@@ -8,7 +8,7 @@ import { useDiscoveryVoiceSurface } from "./voice-surface.js";
 const REFRESH_MS = 2_000;
 
 /** A4 "Answer by voice": opens a voice turn for this session; answers land server-side, so the transcript refreshes while it is open. */
-export function VoiceAnswer({ sessionId, voice, disabled, onRefresh }: { sessionId: string; voice: NonNullable<RespondentTransport["voice"]>; disabled: boolean; onRefresh: () => void }) {
+export function VoiceAnswer({ sessionId, voice, disabled, onRefresh, onUnsentAnswer }: { sessionId: string; voice: NonNullable<RespondentTransport["voice"]>; disabled: boolean; onRefresh: () => void; onUnsentAnswer?: (text: string) => void }) {
   const Surface = useDiscoveryVoiceSurface();
   const [open, setOpen] = useState<VoiceOpen | null>(null);
   const [starting, setStarting] = useState(false);
@@ -40,9 +40,11 @@ export function VoiceAnswer({ sessionId, voice, disabled, onRefresh }: { session
       setMessage(cause instanceof DiscoveryClientError ? cause.message : discoveryErrorMessage("voice_unavailable"));
     }
   };
-  const close = (reason: "stopped" | "ended" | "failed") => {
+  const close = (reason: "stopped" | "ended" | "failed", detail?: { unsentAnswer?: string }) => {
     setOpen(null);
     if (reason === "failed") setMessage(discoveryErrorMessage("voice_unavailable"));
+    // A typed answer the voice module never accepted goes back into the text box, so nothing is lost.
+    if (detail?.unsentAnswer?.trim()) onUnsentAnswer?.(detail.unsentAnswer);
     onRefresh();
   };
 

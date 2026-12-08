@@ -55,7 +55,7 @@ export function LiveInterview({ session, now, busy, voice, onAnswer, onPause, on
               ? <button type="button" className="mdisc-button" disabled={busy} onClick={onResume}><Play size={14} aria-hidden="true" /> Resume</button>
               : <button type="button" className="mdisc-button" disabled={busy} onClick={onPause}><Pause size={14} aria-hidden="true" /> Pause</button>}
             <button type="button" className="mdisc-button mdisc-button-dark" disabled={paused || busy || !text.trim()} onClick={() => void submit()}>Send answer</button>
-            {voice && onRefresh ? <VoiceAnswer sessionId={session.id} voice={voice} disabled={paused || busy} onRefresh={onRefresh} /> : null}
+            {voice && onRefresh ? <VoiceAnswer sessionId={session.id} voice={voice} disabled={paused || busy} onRefresh={onRefresh} onUnsentAnswer={setText} /> : null}
             <button type="button" className="mdisc-button mdisc-button-danger" disabled={busy} onClick={onEnd}><Square size={14} aria-hidden="true" /> End interview</button>
           </div>
         </div>
