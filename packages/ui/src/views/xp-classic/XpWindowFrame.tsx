@@ -10,7 +10,6 @@ export function XpWindowFrame({ title, active, x, y, w, h, z, onFocus, onMinimiz
 }) {
   return (
     <section
-      role="region"
       aria-label={title}
       onPointerDown={onFocus}
       style={{ position: "absolute", left: x, top: y, width: w, height: h, zIndex: z, display: "flex", flexDirection: "column",

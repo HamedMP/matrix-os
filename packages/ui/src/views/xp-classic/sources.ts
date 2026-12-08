@@ -1,11 +1,16 @@
 import type { MatrixClient } from "@matrix-os/client";
-import { XP_CLASSIC_VIEW_ID } from "@matrix-os/contracts/view-registry";
+import { WIN11_VIEW_ID, XP_CLASSIC_VIEW_ID } from "@matrix-os/contracts/view-registry";
 import type { XpLayout } from "./model";
 import type { XpLayoutStore } from "./useXpLayout";
 import type { XpTerminalList } from "./XpClassicView";
 
-/** XP Classic's data through the public SDK only (spec 2773 L1): terminals and its own views.state slot. */
-export function xpClassicSourcesFor(client: MatrixClient): { loadTerminals(): Promise<XpTerminalList>; layoutStore: XpLayoutStore } {
+export interface WindowedViewSources { loadTerminals(): Promise<XpTerminalList>; layoutStore: XpLayoutStore }
+
+/**
+ * A windowed skin's data through the public SDK only (spec 2773 L1): the
+ * terminals on this computer and the view's own views.state slot.
+ */
+export function windowedViewSourcesFor(client: MatrixClient, viewId: typeof XP_CLASSIC_VIEW_ID | typeof WIN11_VIEW_ID): WindowedViewSources {
   return {
     loadTerminals: async () => {
       const list = await client.terminal.tabs.list({});
@@ -17,11 +22,16 @@ export function xpClassicSourcesFor(client: MatrixClient): { loadTerminals(): Pr
     },
     layoutStore: {
       get: async () => {
-        const slot = await client.views.state.get({ view: XP_CLASSIC_VIEW_ID });
+        const slot = await client.views.state.get({ view: viewId });
         return { revision: slot.revision, document: slot.document };
       },
       patch: async (baseRevision: number, document: XpLayout) =>
-        (await client.views.state.patch({ view: XP_CLASSIC_VIEW_ID, baseRevision, document: document as never })).revision,
+        (await client.views.state.patch({ view: viewId, baseRevision, document: document as never })).revision,
     },
   };
 }
+
+/** XP Classic's sources: its own slot is view:matrix.xp-classic. */
+export const xpClassicSourcesFor = (client: MatrixClient) => windowedViewSourcesFor(client, XP_CLASSIC_VIEW_ID);
+/** Win11's sources: its own slot is view:matrix.win11. */
+export const win11SourcesFor = (client: MatrixClient) => windowedViewSourcesFor(client, WIN11_VIEW_ID);
