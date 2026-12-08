@@ -58,6 +58,17 @@ describe("Slack spend per requester (R-S11)", () => {
     expect(await spend.settle(key("Ev1"), 100)).toMatchObject({ status: "settled", microusd: null });
   });
 
+  it("keeps the cap's revision when it returns to the default, so a stale page still conflicts (Greptile #4149)", async () => {
+    expect(await spend.setCap("org_1", "user_theo", { capMicrousd: 5_000_000, baseRevision: 0 }, "user_admin")).toBe("ok");
+    expect(await spend.setCap("org_1", "user_theo", { capMicrousd: null, baseRevision: 1 }, "user_admin")).toBe("ok");
+    expect(await spend.capFor("org_1", "user_theo")).toBe(20_000_000);
+    expect(await spend.setCap("org_1", "user_theo", { capMicrousd: 8_000_000, baseRevision: 2 }, "user_admin")).toBe("ok");
+    // A page still holding revision 1 (or 0) cannot overwrite the newer cap.
+    expect(await spend.setCap("org_1", "user_theo", { capMicrousd: null, baseRevision: 1 }, "user_admin")).toBe("conflict");
+    expect(await spend.setCap("org_1", "user_theo", { capMicrousd: 1_000_000, baseRevision: 0 }, "user_admin")).toBe("conflict");
+    expect(await spend.capFor("org_1", "user_theo")).toBe(8_000_000);
+  });
+
   it("keeps a per-person cap with revisions and falls back to the org default", async () => {
     expect(await spend.setCap("org_1", "user_theo", { capMicrousd: 5_000_000, baseRevision: 0 }, "user_admin")).toBe("ok");
     expect(await spend.setCap("org_1", "user_theo", { capMicrousd: 6_000_000, baseRevision: 0 }, "user_admin")).toBe("conflict");

@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState, type CSSProperties } from "react";
+import { useCallback, useRef, useEffect, useState, type CSSProperties } from "react";
 import { formatMicrousd, type SlackSpendPage, type SlackSpendRow } from "@matrix-os/contracts";
 import type { MessagingClient } from "../messaging-client.js";
 import { Button } from "../../Button.js";
+import { MessagingSelect } from "../MessagingSelect.js";
 
 /**
  * Spec 2795 B6 (R-S11), Figma 42.4 (3141:88506): spend by requester for a month (the current month and
@@ -42,8 +43,16 @@ export function SlackSpendTable({ client, teamId }: { client: MessagingClient; t
   const [page, setPage] = useState<SlackSpendPage | null>(null);
   const [failed, setFailed] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  // The month on screen: a slower response for another month never replaces it.
+  const shownMonth = useRef<string | undefined>(undefined);
   const load = useCallback(async (month?: string) => {
-    try { setPage(await client.slack.spend.list(teamId, month)); setFailed(false); }
+    shownMonth.current = month;
+    try {
+      const next = await client.slack.spend.list(teamId, month);
+      if (shownMonth.current !== month) return;
+      shownMonth.current = next.month;
+      setPage(next); setFailed(false);
+    }
     catch (error: unknown) {
       console.warn("[messaging] Slack spend unavailable", error instanceof Error ? error.name : "UnknownError");
       setFailed(true);
@@ -55,7 +64,9 @@ export function SlackSpendTable({ client, teamId }: { client: MessagingClient; t
     if (!page?.nextCursor) return;
     try {
       const next = await client.slack.spend.list(teamId, page.month, page.nextCursor);
-      setPage({ ...page, rows: [...page.rows, ...next.rows], nextCursor: next.nextCursor });
+      // Ignore a page for a month that is no longer shown; append to the latest state, not a stale copy.
+      if (shownMonth.current !== page.month) return;
+      setPage((current) => current && current.month === page.month ? { ...current, rows: [...current.rows, ...next.rows], nextCursor: next.nextCursor } : current);
     } catch (error: unknown) {
       console.warn("[messaging] more Slack spend unavailable", error instanceof Error ? error.name : "UnknownError");
       setNotice("Couldn't load more people. Try again.");
@@ -82,9 +93,8 @@ export function SlackSpendTable({ client, teamId }: { client: MessagingClient; t
           <h4 style={{ fontSize: 14, fontWeight: 600, margin: 0 }}>Spend by requester</h4>
           <p style={{ ...muted, margin: "2px 0 0" }}>Every Slack request is billed to the person who asked, with a monthly cap.</p>
         </div>
-        <select aria-label="Month" value={page.month} onChange={(event) => void load(event.target.value)}>
-          {page.months.map((month) => <option key={month} value={month}>{monthLabel(month)}</option>)}
-        </select>
+        <MessagingSelect label="Month" value={page.month} options={page.months.map((month) => ({ value: month, label: monthLabel(month) }))}
+          onChange={(month) => void load(month)} />
       </div>
       {notice ? <p role="alert" style={{ fontSize: 12 }}>{notice}</p> : null}
       {page.rows.length === 0 ? (
@@ -99,11 +109,10 @@ export function SlackSpendTable({ client, teamId }: { client: MessagingClient; t
               <span>{formatMicrousd(row.spendMicrousd)}{row.reservedMicrousd > 0 ? <span style={muted}> · billing…</span> : null}</span>
               <UsageBar row={row} />
               {page.canEdit ? (
-                <select aria-label={`Monthly cap for ${row.name ?? "this member"}`} value={row.customCap ? String(row.capMicrousd) : "default"}
-                  onChange={(event) => void save(() => client.slack.spend.setCap(teamId, row.actorId, event.target.value === "default" ? null : Number(event.target.value), row.revision))}>
-                  <option value="default">{`Default (${formatMicrousd(page.policy.defaultCapMicrousd).replace(/\.00$/, "")})`}</option>
-                  {CAP_CHOICES.map((cap) => <option key={cap} value={String(cap)}>{`cap ${formatMicrousd(cap).replace(/\.00$/, "")}`}</option>)}
-                </select>
+                <MessagingSelect label={`Monthly cap for ${row.name ?? "this member"}`} value={row.customCap ? String(row.capMicrousd) : "default"}
+                  options={[{ value: "default", label: `Default (${formatMicrousd(page.policy.defaultCapMicrousd).replace(/\.00$/, "")})` },
+                    ...CAP_CHOICES.map((cap) => ({ value: String(cap), label: `cap ${formatMicrousd(cap).replace(/\.00$/, "")}` }))]}
+                  onChange={(value) => void save(() => client.slack.spend.setCap(teamId, row.actorId, value === "default" ? null : Number(value), row.revision))} />
               ) : <span style={muted}>{`cap ${formatMicrousd(row.capMicrousd).replace(/\.00$/, "")}`}</span>}
             </div>
           ))}
@@ -115,11 +124,9 @@ export function SlackSpendTable({ client, teamId }: { client: MessagingClient; t
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px 14px", fontSize: 13 }}>
           <span>Default monthly cap per person</span>
           {page.canEdit ? (
-            <select aria-label="Default monthly cap per person" value={String(page.policy.defaultCapMicrousd)}
-              onChange={(event) => void save(() => client.slack.spend.setDefaultCap(teamId, Number(event.target.value), page.policy.revision))}>
-              {[...new Set([...CAP_CHOICES, page.policy.defaultCapMicrousd])].sort((a, b) => a - b).map((cap) =>
-                <option key={cap} value={String(cap)}>{formatMicrousd(cap).replace(/\.00$/, "")}</option>)}
-            </select>
+            <MessagingSelect label="Default monthly cap per person" value={String(page.policy.defaultCapMicrousd)}
+              options={[...new Set([...CAP_CHOICES, page.policy.defaultCapMicrousd])].sort((a, b) => a - b).map((cap) => ({ value: String(cap), label: formatMicrousd(cap).replace(/\.00$/, "") }))}
+              onChange={(value) => void save(() => client.slack.spend.setDefaultCap(teamId, Number(value), page.policy.revision))} />
           ) : <span>{formatMicrousd(page.policy.defaultCapMicrousd).replace(/\.00$/, "")}</span>}
         </div>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px 14px", fontSize: 13, borderTop: "1px solid var(--matrix-border, var(--border))" }}>
