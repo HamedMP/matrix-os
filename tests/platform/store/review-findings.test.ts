@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Readable } from 'node:stream';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
-import { StoreSearchPageSchema, type StoreSubmission } from '../../../packages/contracts/src/store/index.js';
+import { STORE_ARTIFACT_JSON_MAX_BYTES, scanDeterministicSecrets, StoreSearchPageSchema, type StoreSubmission } from '../../../packages/contracts/src/store/index.js';
 import type { PlatformDB } from '../../../packages/platform/src/db.js';
-import { memoryArtifacts, sweepOrphanArtifacts } from '../../../packages/platform/src/store/artifact-store.js';
+import { memoryArtifacts, objectStoreArtifacts, sweepOrphanArtifacts } from '../../../packages/platform/src/store/artifact-store.js';
 import { createStoreChecksWorker, runChecksOnce, runStoreChecks } from '../../../packages/platform/src/store/checks-worker.js';
 import { createStoreRoutes } from '../../../packages/platform/src/store/routes.js';
 import { decideStoreReview, listPublisherListings, reviewQueue, signedArtifactFor, submitStoreVersion } from '../../../packages/platform/src/store/submissions.js';
@@ -18,6 +19,7 @@ import { createTestPlatformDb, destroyTestPlatformDb } from '../platform-db-test
 /** A fake private-key header assembled at runtime so no key-shaped literal is committed. */
 const PEM_HEADER = ['-----BEGIN', 'PRIVATE KEY-----'].join(' ');
 let db: PlatformDB;
+const testSigner = resolveStoreSigner({ NODE_ENV: 'test' })!;
 const artifacts = memoryArtifacts(64);
 
 function submission(slug: string, files: Record<string, string>, overrides: Partial<StoreSubmission> = {}, integrations: StoreSubmission['listing']['integrations'] = []): StoreSubmission {
@@ -29,7 +31,7 @@ function submission(slug: string, files: Record<string, string>, overrides: Part
   };
 }
 const ok = { 'index.html': '<html>ok</html>' };
-async function drain(versionId: string) { for (let i = 0; i < 20 && (await runChecksOnce(db, artifacts)) !== versionId; i += 1) { /* next queued */ } }
+async function drain(versionId: string) { for (let i = 0; i < 20 && (await runChecksOnce(db, artifacts, testSigner)) !== versionId; i += 1) { /* next queued */ } }
 async function state(versionId: string) { return (await db.executor.selectFrom('store_listing_versions').select('state').where('id', '=', versionId).executeTakeFirstOrThrow()).state; }
 
 beforeAll(async () => { ({ db } = await createTestPlatformDb({ serializeTransactions: true })); }, 60_000);
@@ -89,8 +91,44 @@ describe('Greptile #4108 regressions', () => {
     await eraseOwnerPlatformData(db, 'user_gone');
     expect(await state(v2.versionId)).toBe('withdrawn');
     const rev = (await db.executor.selectFrom('store_listing_versions').select('revision').where('id', '=', v2.versionId).executeTakeFirstOrThrow()).revision;
-    await expect(decideStoreReview(db, { versionId: v2.versionId, baseRevision: rev, reviewerId: 'r', decision: 'approved', ruleId: null, message: '' })).rejects.toMatchObject({ code: 'conflict' });
+    await expect(decideStoreReview(db, { versionId: v2.versionId, baseRevision: rev, reviewerId: 'r', signer: testSigner, decision: 'approved', ruleId: null, message: '' })).rejects.toMatchObject({ code: 'conflict' });
     expect((await db.executor.selectFrom('store_listings').select('status').where('id', '=', v1.listingId).executeTakeFirstOrThrow()).status).toBe('removed');
+  });
+
+  it('erasure releases private artifact bytes and preserves public and shared objects', async () => {
+    const past = Date.now() - 25 * 60 * 60_000;
+    const store = memoryArtifacts(8, () => past);
+    const submit = async (ownerId: string, slug: string, visibility: StoreSubmission['visibility'], contents: string) => {
+      const body = submission(slug, { 'index.html': contents }, { visibility });
+      const result = await submitStoreVersion(db, store, {
+        ownerId, handle: 'erasure', submission: body, now: new Date(past),
+      });
+      return { ...result, sha: body.artifact.sha256 };
+    };
+    const publicVersion = await submit('user_erase_artifacts', 'mixed', 'public', 'Public release');
+    expect(await runChecksOnce(db, store, testSigner)).toBe(publicVersion.versionId);
+    const { revision } = await db.executor.selectFrom('store_listing_versions').select('revision').where('id', '=', publicVersion.versionId).executeTakeFirstOrThrow();
+    await decideStoreReview(db, { versionId: publicVersion.versionId, baseRevision: revision, reviewerId: 'r', signer: testSigner, decision: 'approved', ruleId: null, message: '' });
+    const privateUpdate = await submit('user_erase_artifacts', 'mixed', 'link', 'Private update');
+    const privateListing = await submit('user_erase_artifacts', 'private', 'link', 'Private listing');
+    const shared = await submit('user_erase_artifacts', 'shared-bytes', 'link', 'Duplicate content');
+    await submit('user_retain_artifact', 'shares-bytes', 'link', 'Duplicate content');
+
+    await eraseOwnerPlatformData(db, 'user_erase_artifacts');
+    const reference = async (id: string) => (await db.executor.selectFrom('store_listing_versions')
+      .select(['artifact_sha256', 'state']).where('id', '=', id).executeTakeFirstOrThrow());
+    for (const { versionId } of [privateUpdate, privateListing, shared]) {
+      expect(await reference(versionId)).toEqual({ artifact_sha256: null, state: 'withdrawn' });
+    }
+    expect(await reference(publicVersion.versionId)).toEqual({ artifact_sha256: publicVersion.sha, state: 'live' });
+
+    expect(await sweepOrphanArtifacts(db, store)).toEqual({ deleted: 2, nextCursor: null });
+    await expect(store.get(privateUpdate.sha)).resolves.toBeNull();
+    await expect(store.get(privateListing.sha)).resolves.toBeNull();
+    await expect(store.get(publicVersion.sha)).resolves.not.toBeNull();
+    await expect(store.get(shared.sha)).resolves.not.toBeNull();
+    // Resolve the other owner's pending submission before later tests drain the shared queue.
+    await runChecksOnce(db, store, testSigner);
   });
 
   it('reviewers see the pending version\'s details, not the live listing\'s', async () => {
@@ -109,7 +147,7 @@ describe('Greptile #4108 regressions', () => {
     expect(await createStoreSwitch(flags(undefined))()).toBe(false);
     expect(await createStoreSwitch(flags(true))()).toBe(true);
     const app = new Hono();
-    const stop = mountMatrixStore(app, { db, platformSecret: 's'.repeat(40), env: {} as NodeJS.ProcessEnv, featureFlags: flags(false) });
+    const stop = mountMatrixStore(app, { db, platformSecret: 's'.repeat(40), env: {} as NodeJS.ProcessEnv, signer: testSigner, featureFlags: flags(false) });
     expect((await app.request('/api/store/v2/catalog')).status).toBe(503);
     expect(await (await app.request('/internal/containers/h/store/submissions', { method: 'POST' })).json()).toEqual({ error: 'paused' });
     await stop();
@@ -248,7 +286,7 @@ describe('artifact objects follow accepted submissions (Codex P1)', () => {
     const orphan = 'c'.repeat(64);
     await store.put(orphan, Buffer.from('never referenced'));
     clock += 25 * HOUR;
-    const worker = createStoreChecksWorker({ db, artifacts: store, intervalMs: 5, now: () => clock });
+    const worker = createStoreChecksWorker({ db, artifacts: store, signer: testSigner, intervalMs: 5, now: () => clock });
     for (let i = 0; i < 200 && await store.get(orphan); i += 1) await new Promise(r => setTimeout(r, 10));
     await worker.stop();
     expect(await store.get(orphan)).toBeNull();
@@ -280,7 +318,7 @@ describe('a checks worker that lost its claim writes nothing (Codex P1)', () => 
   }
   const checksOf = (versionId: string) => db.executor.selectFrom('store_checks').select(['check_id', 'status', 'detail_code']).where('version_id', '=', versionId).orderBy('check_id').execute();
   async function queued(slug: string) {
-    for (let i = 0; i < 50 && await runChecksOnce(db, artifacts); i += 1) { /* earlier tests' versions */ }
+    for (let i = 0; i < 50 && await runChecksOnce(db, artifacts, testSigner); i += 1) { /* earlier tests' versions */ }
     const sub = submission(slug, ok, { visibility: 'link' });
     const { versionId } = await submitStoreVersion(db, artifacts, { ownerId: `user_${slug}`, handle: slug, submission: sub });
     return { versionId, bytes: Buffer.from(sub.artifact.base64, 'base64') };
@@ -290,12 +328,12 @@ describe('a checks worker that lost its claim writes nothing (Codex P1)', () => 
     const { versionId } = await queued('fence-done');
     // The first worker reads an object store that has lost the artifact, and stalls past its lease.
     const stale = slowStore(null);
-    const first = runChecksOnce(db, stale.store, () => new Date(T0));
+    const first = runChecksOnce(db, stale.store, testSigner, () => new Date(T0));
     await stale.reading;
-    expect(await runChecksOnce(db, artifacts, () => new Date(T0 + 3 * 60_000))).toBe(versionId);
+    expect(await runChecksOnce(db, artifacts, testSigner, () => new Date(T0 + 3 * 60_000))).toBe(versionId);
     expect(await state(versionId)).toBe('live');
     const finished = await checksOf(versionId);
-    expect(finished).toHaveLength(6);
+    expect(finished).toHaveLength(7);
     stale.release();
     expect(await first).toBeNull();
     expect(await state(versionId)).toBe('live');
@@ -305,10 +343,10 @@ describe('a checks worker that lost its claim writes nothing (Codex P1)', () => 
   it('a worker whose lease was taken over writes nothing while the new holder is still working', async () => {
     const { versionId, bytes } = await queued('fence-running');
     const stale = slowStore(null);
-    const first = runChecksOnce(db, stale.store, () => new Date(T0));
+    const first = runChecksOnce(db, stale.store, testSigner, () => new Date(T0));
     await stale.reading;
     const holder = slowStore(bytes);
-    const second = runChecksOnce(db, holder.store, () => new Date(T0 + 3 * 60_000));
+    const second = runChecksOnce(db, holder.store, testSigner, () => new Date(T0 + 3 * 60_000));
     await holder.reading;
     stale.release();
     expect(await first).toBeNull();
@@ -376,5 +414,91 @@ describe('store artifact entitlement (Codex P0)', () => {
     await listing('org-orphan', 'org', null);
     await expect(download('org-orphan', 'user_maya')).rejects.toMatchObject({ code: 'not_found' });
     await expect(download('org-orphan', 'user_sam')).resolves.toMatchObject({ listingId: 'org-orphan' });
+  });
+});
+
+describe('object store artifact reads', () => {
+  const sha = 'a'.repeat(64);
+  const bytes = Buffer.from('artifact contents');
+  const getFrom = (body: Readable | ReadableStream<Uint8Array>) => objectStoreArtifacts({
+    putObject: async () => ({}),
+    getObject: async () => ({ body }),
+  }).get(sha);
+
+  it('reads a Node Readable through the adapter', async () => {
+    await expect(getFrom(Readable.from([bytes.subarray(0, 5), bytes.subarray(5)]))).resolves.toEqual(bytes);
+  });
+
+  it('still reads Web streams', async () => {
+    await expect(getFrom(new ReadableStream({ start(c) { c.enqueue(bytes); c.close(); } }))).resolves.toEqual(bytes);
+  });
+
+  it('stops a Node stream when its chunks exceed the byte cap', async () => {
+    const body = Readable.from([Buffer.alloc(STORE_ARTIFACT_JSON_MAX_BYTES), bytes]);
+    await expect(getFrom(body)).rejects.toMatchObject({ code: 'too_large' });
+    expect(body.destroyed).toBe(true);
+  });
+
+  it.each(['node', 'web'])('aborts a stalled %s body after headers arrive', async kind => {
+    const deadline = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal);
+    const body = new Readable({ read() { /* awaiting the next chunk */ } });
+    const cancel = vi.fn();
+    const web = new ReadableStream<Uint8Array>({ cancel });
+    try {
+      const pending = expect(getFrom(kind === 'node' ? body : web)).rejects.toMatchObject({ code: 'unavailable' });
+      const abort = new Promise<void>(resolve => setImmediate(() => { deadline.abort(); resolve(); }));
+      await Promise.all([pending, abort]);
+      if (kind === 'node') expect(body.destroyed).toBe(true);
+      else expect(cancel).toHaveBeenCalledOnce();
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+});
+
+describe('required automated Store checks', () => {
+  const check = (path: string, text: string) => runStoreChecks([
+    { path: 'index.html', bytes: Buffer.from('<html>Local app</html>') },
+    { path, bytes: Buffer.from(text) },
+  ], [], text.length).find(row => row.checkId === 'external_resources');
+
+  it.each([
+    ['script.html', '<script src="https://cdn.example.com/app.js"></script>'],
+    ['style.html', "<link rel='stylesheet' href='https://cdn.example.com/app.css'>"],
+    ['image.html', '<img src=http://cdn.example.com/image.png>'],
+    ['frame.html', '<iframe src="//cdn.example.com/frame.html"></iframe>'],
+    ['app.css', '@import "https://cdn.example.com/font.css";'],
+    ['app.js', 'await fetch(`https://api.example.com/events`);'],
+  ])('fails CSP-blocked external resources in %s', (path, text) => {
+    expect(check(path, text)).toMatchObject({ status: 'failed', detail: 'external_resource' });
+  });
+
+  it.each([
+    ['app.js', 'fetch("/local.json"); window.MatrixOS.proxyFetch("https://api.example.com/events");'],
+    ['page.html', '<img src="local.png"><a href="https://example.com/">Help</a>'],
+    ['README.md', 'For example: fetch("https://api.example.com/events");'],
+  ])('allows local assets, bridge calls and examples in %s', (path, text) => {
+    expect(check(path, text)).toMatchObject({ status: 'passed' });
+  });
+
+  it('fails a declared action the app does not use alongside one it uses', () => {
+    const bytes = Buffer.from("MatrixOS.integrations.google_calendar.list_events({});");
+    const rows = runStoreChecks([{ path: 'app.js', bytes }], [{ id: 'google_calendar', actions: ['list_events', 'create_event'] }], bytes.length);
+    expect(rows.find(row => row.checkId === 'capabilities')).toMatchObject({ status: 'failed', detail: 'unused_declared_integration' });
+  });
+
+  it('flags high-entropy secrets in key-like assignments at medium confidence', () => {
+    const value = 'aZ6bYt7NcDRmQ0v5E+pxK3Ws9qV4Hk2Lo';
+    const hex = 'f7d01c86a092e447db199f6668de5eab';
+    const text = `const authKey = "${value}";
+const key = "${hex}";`;
+    expect(scanDeterministicSecrets(text).filter(hit => hit.ruleId === 'secret.high-entropy')).toMatchObject([
+      { kind: 'secret', line: 1, confidence: 'medium' },
+      { kind: 'secret', line: 2, confidence: 'medium' },
+    ]);
+    const ordinary = `const key = "${'a'.repeat(36)}";
+const integrity = "${value}";`;
+    expect(scanDeterministicSecrets(ordinary)).toEqual([]);
   });
 });
