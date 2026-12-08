@@ -34,6 +34,10 @@ const REQUEST_TIMEOUT_MS = 10_000;
 export interface TerminalAddressOpenDetail {
   sessionId: string;
   entry: TerminalDirectoryEntry;
+  /** ⌘Enter in ⌘P: open beside the focused pane instead of in a new tab. */
+  split?: boolean;
+  /** ⌘⇧F: scroll the terminal to the line with this text once it shows. */
+  revealLine?: string;
 }
 
 export interface TerminalAddressHoverDetail {
