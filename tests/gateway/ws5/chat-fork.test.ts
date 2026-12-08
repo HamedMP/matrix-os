@@ -178,6 +178,24 @@ it("does not recreate a deleted fork when its request is retried", async () => {
   expect((await fork({ ...request, clientRequestId: "req_fork_deleted_new" })).status).toBe(201);
 });
 
+// Fault: a retry whose first response was lost answers 404 once the parent is deleted, although the fork it created survives.
+it("replays a committed fork after its parent is deleted, and still requires the parent to create one", async () => {
+  const request = { clientRequestId: "req_fork_orphan", throughMessageId: ids[3] };
+  const first = CanonicalForkChatResponseSchema.parse(await (await fork(request)).json());
+  const parent = (await h.chats.get(h.owner(), parentId))!;
+  const archived = await h.chats.update(h.owner(), parentId, { baseRevision: parent.chat.revision, lifecycle: "archived" });
+  await h.chats.hardDelete(h.owner(), { chatId: parentId, archivedRevision: archived.chat.revision, clientRequestId: "req_delete_parent" });
+
+  const retried = await fork(request);
+  expect(retried.status).toBe(201);
+  const body = CanonicalForkChatResponseSchema.parse(await retried.json());
+  expect([body.record.chat.id, body.copiedMessages, body.parent.chatId]).toEqual([first.record.chat.id, 4, parentId]);
+  expect((await fork({ ...request, clientRequestId: "req_fork_orphan_new" })).status).toBe(404);
+  // Another caller's request id never replays this caller's receipt.
+  h.actAs("user_ws5_other");
+  expect((await fork(request)).status).toBe(404);
+});
+
 // Fault: a database bootstrapped with the earlier cascading receipt reference keeps deleting receipts with their fork.
 it("moves an existing cascading receipt reference to a tombstone on bootstrap", async () => {
   await sql`ALTER TABLE chat_fork_receipts DROP CONSTRAINT chat_fork_receipts_fork_chat_id_fkey`.execute(h.fixture.db);

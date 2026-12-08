@@ -73,6 +73,11 @@ export class ChatForkRepository {
     const result = await this.chats.withTransaction(async (scoped) => {
       const tx = scoped.kysely as Transaction<ChatDatabase>;
       await sql`SET LOCAL statement_timeout = '5s'`.execute(tx);
+      // The caller's own receipt answers a retry first: the fork outlives its parent, so a parent deleted or no
+      // longer shared after the first attempt never turns that committed fork into a 404. Creating needs the parent.
+      const digest = forkRequestDigest(parentChatId, request);
+      const replayed = await this.replayedFork(tx, forker, request.clientRequestId, digest);
+      if (replayed) return replayed;
       await lockGoogleContexts(tx);
       // The authorized parent row stays share-locked until commit: a rewind (FOR UPDATE) or a delete of the
       // parent waits, so cut validation and the copy read one state. Other forks of the parent are not blocked.
@@ -87,9 +92,6 @@ export class ChatForkRepository {
       if (!parentRow) throw new ChatNotFoundError(parentChatId);
       if (await hasGoogleContextMarker(tx, parentRow.owner_id, parentChatId)) throw new ChatForkGoogleContextError();
 
-      const digest = forkRequestDigest(parentChatId, request);
-      const replayed = await this.replayedFork(tx, forker, request.clientRequestId, digest);
-      if (replayed) return replayed;
       const sameOwner = parentRow.owner_type === forker.type && parentRow.owner_id === forker.ownerId;
       const projectId = sameOwner && parentRow.project_id && await scoped.canAccessProject(forker, parentRow.project_id)
         ? parentRow.project_id : undefined;
