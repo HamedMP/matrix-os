@@ -139,3 +139,16 @@ describe("tokens on platform operations", () => {
     expect((await list(reader.jwt)).status).toBe(403);
   });
 });
+
+describe("platform view kill list (B6)", () => {
+  // Fault: anyone can read or a computer can't read the kill list.
+  it("serves the list only with the computer's machine proof", async () => {
+    const target = app();
+    const get = (token?: string) => target.request("/internal/containers/alice/view-kill-list", { headers: token ? { authorization: `Bearer ${token}` } : {} });
+    expect((await get()).status).toBe(401);
+    expect((await get("wrong")).status).toBe(401);
+    const ok = await get(buildPlatformVerificationToken("alice", SECRET));
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ version: 1, views: [] });
+  });
+});
