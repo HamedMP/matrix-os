@@ -96,7 +96,10 @@ export function useSessionConnection(computerId: string, sessionId: string, surf
     }
   }, [surface]);
 
+  // An ended terminal is not attached again until Restart or Retry (Greptile #4132).
+  const ended = mode.phase === "ended";
   useEffect(() => {
+    if (ended) return;
     let active = true;
     const timeout = setTimeout(() => {
       if (active) dispatch({ type: "socket-failed" });
@@ -145,7 +148,7 @@ export function useSessionConnection(computerId: string, sessionId: string, surf
       connection.current?.detach();
       connection.current = null;
     };
-  }, [client, computerId, sessionId, wantsControl, attempt, onFrame]);
+  }, [client, computerId, sessionId, wantsControl, attempt, onFrame, ended]);
 
   // A key the open socket refused is retried on that same socket, in order. Keys typed while the
   // socket was down never reach here: every attach drops them before the session controls again.

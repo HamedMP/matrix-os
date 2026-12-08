@@ -265,3 +265,42 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
     expect(mockReplace).toHaveBeenCalledWith("/session/alice%3Aprimary/next");
   });
 });
+
+describe("the keyboard on Android (Greptile #4132)", () => {
+  afterEach(cleanup);
+
+  it("pads the session above the keyboard on both platforms, so the prompt and key bar stay visible", async () => {
+    const { Platform } = jest.requireActual("react-native");
+    const original = Platform.OS;
+    Object.defineProperty(Platform, "OS", { configurable: true, get: () => "android" });
+    try {
+      renderView();
+      await act(async () => undefined);
+      const { KeyboardAvoidingView } = jest.requireMock("react-native-keyboard-controller");
+      const avoiding = screen.UNSAFE_getAllByType(KeyboardAvoidingView);
+      expect(avoiding.length).toBeGreaterThan(0);
+      expect(avoiding[0]!.props.behavior).toBe("padding");
+    } finally {
+      Object.defineProperty(Platform, "OS", { configurable: true, get: () => original });
+    }
+  });
+});
+
+describe("an ended session stays put (Greptile #4132)", () => {
+  beforeEach(() => {
+    sockets.length = 0;
+    mockConnect.mockClear();
+  });
+  afterEach(cleanup);
+
+  it("does not reconnect after the terminal exits; only Restart starts again", async () => {
+    renderView();
+    await act(async () => undefined);
+    await attach("observer");
+    await takeControl();
+    const attempts = mockConnect.mock.calls.length;
+    await act(async () => { last().options.onMessage({ type: "exit", exitCode: 0 }); });
+    await act(async () => undefined);
+    expect(mockConnect.mock.calls.length).toBe(attempts);
+  });
+});
