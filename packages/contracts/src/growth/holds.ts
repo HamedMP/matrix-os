@@ -17,6 +17,8 @@ export const HoldViewSchema = z.strictObject({
   region: z.strictObject({ id: GrowthRegionIdSchema, label: z.string().min(1).max(64) }),
   state: HoldStateSchema,
   expiresAt: z.iso.datetime(),
+  /** Platform time at the read, for client countdown offset. */
+  serverNow: z.iso.datetime().optional(),
   /** Starter credit from the active campaign (A3); absent until campaigns are on. */
   starterCreditMicrousd: z.number().int().min(0).max(1_000_000_000).optional(),
   /** WS-15's configured sleep threshold, in minutes. */

@@ -245,6 +245,7 @@ The platform migration file is `packages/platform/src/database/migrations/growth
 | `growth_owner_milestones` | PK (`clerk_user_id`, `milestone`), `first_at`, `last_at`, `count`, `harness` | Milestones: computer_ready, agent_started, agent_task_completed, activated, active_day, week2_return, run_shared, referral_signup, chats_imported |
 | `growth_run_shares` | `id` (slug + 10 base62), `clerk_user_id`, `snapshot` jsonb (≤ 64 KiB), `show_name`, `ref_code`, `indexable`, `created_at`, `revoked_at`, `view_count` | At most 50 active shares per owner |
 | `growth_referral_codes` / `growth_referrals` | `code` PK, `clerk_user_id` unique / `referee_clerk_user_id` PK, `code`, `referrer`, `signed_up_at`, `computer_ready_at`, `activated_at`, `reward_state`, `reject_reason` | Monthly cap counted from `ai_funded_promotion_claims` |
+| `growth_gmail_grants` | `clerk_user_id` PK, `granted_at` | At most 90 public grants under one advisory lock |
 
 Attribution has no WS-16 table: it lives in WS-15's `lifecycle_attribution` with the added `ref` key (Q0).
 
@@ -290,6 +291,7 @@ On the gateway (bootstrapped like `bootstrapChatSharing`), `growth_milestone_out
 | `/api/admin/growth/*` | Fleet-admin staff (spec 2789) + role | 4 KiB | Every mutation is audited |
 | `/internal/ai-funded/campaigns` | Operator bearer (existing pattern) | 4 KiB | |
 | `POST /internal/growth/runtimes/:handle/milestones` and `/run-shares[/:id]` | Runtime bearer (`authenticatedRuntimeMachine`) | 8 KiB / 80 KiB | Handle checked against the bearer's machine |
+| `POST /internal/growth/runtimes/:handle/gmail-grant` and `/gmail-grant/release` | Runtime bearer (`authenticateRuntime`) | 1 KiB | Handle and slot select the owner. Public acquisition requires the owner's Gmail flag. Release is allowed while acquisition is paused. |
 | `GET matrix.page/s/:shareId` (edge → platform) | Public | n/a | Per-source limiter of 60 per minute (`createBoundedRateLimiter`); CSP `default-src 'none'; img-src 'self'; style-src 'self'`; `X-Robots-Tag: noindex` unless `indexable`; `Cache-Control: no-store` |
 | `matrix-os.com/r/:code` (site repo) | Public | n/a | Redirect only; code validated by regex; unknown code redirects without `ref` |
 | Gateway `GET /api/growth/{first-run,credit-state,milestones}`, `POST /api/growth/first-run/dismiss`, `POST /api/agent-runs/:runRef/share[/publish]`, `DELETE /api/run-shares/:id` | Request-principal owner helpers | 2 KiB (DELETE included) | Zod on params; `runRef` matches `^[A-Za-z0-9_-]{1,64}$` |

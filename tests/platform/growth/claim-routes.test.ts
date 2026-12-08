@@ -4,8 +4,10 @@ import { HoldViewSchema, WaitlistEntrySchema } from '../../../packages/contracts
 import type { PlatformDB } from '../../../packages/platform/src/db.js';
 import { createClaimRoutes, type ClaimRouteDeps } from '../../../packages/platform/src/growth/claim-routes.js';
 import { createWaitlistRoutes } from '../../../packages/platform/src/growth/waitlist-routes.js';
+import { createCampaign, patchCampaign } from '../../../packages/platform/src/growth/campaign-repository.js';
+import { patchFreeAiPolicy } from '../../../packages/platform/src/growth/free-ai-policy.js';
 import { loadGrowthConfig } from '../../../packages/platform/src/growth/config.js';
-import { inviteNext, rotateClaimToken } from '../../../packages/platform/src/growth/holds-repository.js';
+import { HOLD_DURATION_MS, inviteNext, rotateClaimToken } from '../../../packages/platform/src/growth/holds-repository.js';
 import { joinWaitlist } from '../../../packages/platform/src/growth/waitlist-repository.js';
 import { destroyTestPlatformDb, growthDb, REGION } from './growth-test-db.js';
 
@@ -64,6 +66,37 @@ describe('claim routes', () => {
     expect(await claim.json()).toEqual({ state: 'claimed', region: REGION.id, next: 'provision_free' });
   });
 
+  it('projects the same starter credit, sleep threshold and server clock from both hold reads', async () => {
+    const config = loadGrowthConfig({ PLATFORM_SECRET: SECRET, MATRIX_FREE_SLEEP_AFTER_MINUTES: '95' });
+    if (!config.ok) throw new Error('config');
+    deps.sleepAfterMinutes = config.config.sleepAfterMinutes;
+    const campaign = await createCampaign(db, {
+      campaignId: 'test-starter', audience: 'free', amountMicrousd: 7_000_000, budgetMicrousd: 70_000_000,
+      maxClaims: 10, updatedBy: 'ops', at: T0,
+    });
+    await patchFreeAiPolicy(db, { baseRevision: 1, starterCampaignId: campaign.campaignId, updatedBy: 'ops', at: T0 });
+    const invited = await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });
+    if (invited.kind !== 'invited') throw new Error('unexpected');
+    const token = (await rotateClaimToken(db, invited.holds[0]!.holdId))!;
+    const waitlist = createWaitlistRoutes({ ...deps, config: config.config });
+    const readToken = async () => HoldViewSchema.parse(await (await call(`/api/growth/waitlist/claim/${token}`)).json());
+    const readInApp = async () => {
+      const mine = await (await waitlist.request('/api/growth/waitlist/me', { headers: { 'x-test-user': 'user_a' } })).json();
+      return WaitlistEntrySchema.parse(mine.entries[0]).hold;
+    };
+
+    const tokenView = await readToken();
+    expect(tokenView).toMatchObject({
+      starterCreditMicrousd: 7_000_000, sleepAfterMinutes: 95, serverNow: T0.toISOString(),
+    });
+    expect(await readInApp()).toEqual(tokenView);
+
+    await patchCampaign(db, { campaignId: campaign.campaignId, patch: { baseRevision: campaign.revision, state: 'paused' }, updatedBy: 'ops', at: T0 });
+    const paused = await readToken();
+    expect(paused).not.toHaveProperty('starterCreditMicrousd');
+    expect(await readInApp()).toEqual(paused);
+  });
+
   it('refuses a leaked claim link for another owner with 403', async () => {
     const result = await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });
     if (result.kind !== 'invited') throw new Error('unexpected');
@@ -83,6 +116,19 @@ describe('claim routes', () => {
     expect((await expired.json()).code).toBe('hold_expired');
     expect((await call(`/api/growth/waitlist/claim/${'A'.repeat(43)}`)).status).toBe(404);
     expect((await call('/api/growth/waitlist/claim/short')).status).toBe(404);
+  });
+
+  it('uses the arrival time for a claim that crosses expiry during authentication', async () => {
+    const expires = T0.getTime() + 30_000;
+    await inviteNext(db, { regionId: REGION.id, count: 1, at: new Date(expires - HOLD_DURATION_MS), invitedBy: 'ops' });
+    const resolveUserId = deps.resolveUserId;
+    deps.resolveUserId = async (c) => {
+      now = new Date(expires + 1);
+      return resolveUserId(c);
+    };
+
+    const response = await call('/api/growth/waitlist/claim', { method: 'POST', body: JSON.stringify({ region: REGION.id }) });
+    expect(response.status).toBe(200);
   });
 
   it('limits claim bodies to 1 KiB and validates their shape', async () => {

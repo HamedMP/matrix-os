@@ -10,6 +10,7 @@ import {
 } from '@matrix-os/contracts/growth';
 import type { PlatformDB } from '../db.js';
 import { withAccountDeletionAdmission } from '../account-deletion/admission.js';
+import { releaseExpiredHoldForRejoin } from './holds-repository.js';
 
 /**
  * Waitlist entries (spec 2793 R-WL-2, R-WL-3). One active entry per owner and
@@ -29,6 +30,7 @@ export interface WaitlistEntryRecord {
 }
 
 const ACTIVE: WaitlistEntryStatus[] = ['waiting', 'invited'];
+const ENTRY_FIELDS = ['id', 'region_id', 'clerk_user_id', 'use_case', 'status', 'seq', 'created_at'] as const;
 const ETA_WINDOW_MS = 7 * 86_400_000;
 
 function toRecord(row: {
@@ -51,7 +53,14 @@ export async function joinWaitlist(db: PlatformDB, input: {
   // The account-deletion fence first (program lock order): a join that races an
   // account deletion either lands before the erasure or is refused after it.
   return withAccountDeletionAdmission(db, input.clerkUserId, async (trx) => {
-    const existing = await getActiveEntry(trx, input.clerkUserId, input.regionId);
+    let existing = await getActiveEntry(trx, input.clerkUserId, input.regionId);
+    if (existing?.status === 'invited') {
+      await releaseExpiredHoldForRejoin(trx, { entryId: existing.id, at: input.now });
+      // The hold may have been claimed while this request waited for its row.
+      const current = await trx.executor.selectFrom('growth_waitlist_entries').select(ENTRY_FIELDS)
+        .where('id', '=', existing.id).where('status', 'in', [...ACTIVE, 'claimed']).executeTakeFirst();
+      existing = current ? toRecord(current) : null;
+    }
     if (existing) return { kind: 'existing', entry: existing };
     // Joins in one region are serialised, so the 10,000-entry cap is exact and
     // every stored position stays inside the contract.
@@ -71,7 +80,7 @@ export async function joinWaitlist(db: PlatformDB, input: {
       })
       .onConflict((oc) => oc.columns(['region_id', 'clerk_user_id'])
         .where('status', 'in', ACTIVE).doNothing())
-      .returning(['id', 'region_id', 'clerk_user_id', 'use_case', 'status', 'seq', 'created_at'])
+      .returning(ENTRY_FIELDS)
       .executeTakeFirst();
     if (inserted) return { kind: 'joined', entry: toRecord(inserted) };
     const winner = await getActiveEntry(trx, input.clerkUserId, input.regionId);
@@ -82,7 +91,7 @@ export async function joinWaitlist(db: PlatformDB, input: {
 
 export async function getActiveEntry(db: PlatformDB, clerkUserId: string, regionId: string): Promise<WaitlistEntryRecord | null> {
   const row = await db.executor.selectFrom('growth_waitlist_entries')
-    .select(['id', 'region_id', 'clerk_user_id', 'use_case', 'status', 'seq', 'created_at'])
+    .select(ENTRY_FIELDS)
     .where('clerk_user_id', '=', clerkUserId).where('region_id', '=', regionId).where('status', 'in', ACTIVE)
     .executeTakeFirst();
   return row ? toRecord(row) : null;

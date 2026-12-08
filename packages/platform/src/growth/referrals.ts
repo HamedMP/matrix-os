@@ -147,21 +147,26 @@ export async function settleReferralRewards(db: PlatformDB, input: {
   return result;
 }
 
-export async function referralSummary(db: PlatformDB, input: { clerkUserId: string; linkOrigin: string; amounts: { friend: number; referrer: number } }): Promise<ReferralSummary> {
-  const code = await ensureReferralCode(db, input.clerkUserId);
+export async function readReferralProgress(db: PlatformDB, clerkUserId: string): Promise<Pick<ReferralSummary, 'invited' | 'joined' | 'earnedMicrousd'>> {
   const counts = await db.executor.selectFrom('growth_referrals')
     .select([
       sql<string>`count(*)`.as('invited'),
       sql<string>`count(*) FILTER (WHERE computer_ready_at IS NOT NULL)`.as('joined'),
     ])
-    .where('referrer_clerk_user_id', '=', input.clerkUserId).executeTakeFirstOrThrow();
+    .where('referrer_clerk_user_id', '=', clerkUserId).executeTakeFirstOrThrow();
   const earned = await db.executor.selectFrom('ai_funded_promotion_claims')
     .select(sql<string>`COALESCE(SUM(amount_microusd), 0)`.as('earned'))
-    .where('campaign_id', '=', REFERRAL_CAMPAIGN_ID).where('clerk_user_id', '=', input.clerkUserId)
+    .where('campaign_id', '=', REFERRAL_CAMPAIGN_ID).where('clerk_user_id', '=', clerkUserId)
     .where('reason_key', 'like', 'referrer_%').executeTakeFirstOrThrow();
+  return { invited: Number(counts.invited), joined: Number(counts.joined), earnedMicrousd: Number(earned.earned) };
+}
+
+export async function referralSummary(db: PlatformDB, input: { clerkUserId: string; linkOrigin: string; amounts: { friend: number; referrer: number } }): Promise<ReferralSummary> {
+  const code = await ensureReferralCode(db, input.clerkUserId);
+  const progress = await readReferralProgress(db, input.clerkUserId);
   return {
-    code, link: `${input.linkOrigin}/r/${code}`, invited: Number(counts.invited), joined: Number(counts.joined),
-    earnedMicrousd: Number(earned.earned), friendMicrousd: input.amounts.friend, referrerMicrousd: input.amounts.referrer,
+    code, link: `${input.linkOrigin}/r/${code}`, ...progress,
+    friendMicrousd: input.amounts.friend, referrerMicrousd: input.amounts.referrer,
     monthlyCapMicrousd: REFERRAL_MONTHLY_CAP_MICROUSD,
   };
 }

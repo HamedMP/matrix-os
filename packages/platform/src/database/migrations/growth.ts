@@ -64,7 +64,7 @@ export async function migrateGrowth(db: PlatformMigrationExecutor): Promise<void
 
   // A2: 48 h holds. A hold counts against its region's cap until it is
   // claimed (and the owner is admitted) or released. Only the sha256 of the
-  // claim token is stored; it is rotated each time an invite email is sent.
+  // claim token is stored; invite retries reuse the same token generation.
   await sql`
     CREATE TABLE IF NOT EXISTS growth_waitlist_holds (
       id UUID PRIMARY KEY,
@@ -198,6 +198,13 @@ export async function migrateGrowth(db: PlatformMigrationExecutor): Promise<void
   await sql`
     CREATE INDEX IF NOT EXISTS growth_referrals_pending ON growth_referrals (signed_up_at)
     WHERE friend_reward_state = 'pending' OR referrer_reward_state = 'pending'
+  `.execute(db);
+  // E2 (R-GM-2): one active public Gmail grant per owner.
+  await sql`
+    CREATE TABLE IF NOT EXISTS growth_gmail_grants (
+      clerk_user_id TEXT PRIMARY KEY CHECK (clerk_user_id ~ '^user_[A-Za-z0-9_-]{1,150}$'),
+      granted_at TIMESTAMPTZ NOT NULL
+    )
   `.execute(db);
 }
 
@@ -397,4 +404,9 @@ export interface GrowthMilestoneReceiptsTable {
   activated: boolean;
   count: number;
   created_at: ColumnType<string, string | undefined, never>;
+}
+
+export interface GrowthGmailGrantsTable {
+  clerk_user_id: string;
+  granted_at: ColumnType<string, string, never>;
 }
