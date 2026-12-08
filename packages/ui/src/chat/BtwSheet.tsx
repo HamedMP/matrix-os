@@ -5,8 +5,10 @@ import { SideChatPanel, type SideChatClient } from "./SideChatPanel.js";
  * 34.12 "/btw side chat · Doesn't interrupt the main plan". An overlay anchored to the chat; it never pushes the
  * transcript. The side chat reads the main chat (up to the fork point) and never changes it.
  */
-export function BtwSheet({ open, asking, error, revision, chatId, chatTitle, client, onClose, onSendToMain, placement = "chat" }: {
+export function BtwSheet({ open, asking, error, revision, chatId, chatTitle, client, onClose, onSendToMain, onRetry, placement = "chat" }: {
   open: boolean; asking: boolean; error: string | null; revision: number;
+  /** Sends the failed question again. */
+  onRetry?: (() => void) | null;
   chatId: string; chatTitle?: string; client: SideChatClient | null;
   onClose(): void; onSendToMain(text: string): void;
   /** `chat`: bottom-right of the chat pane; `composer`: just above the composer card. */
@@ -26,7 +28,12 @@ export function BtwSheet({ open, asking, error, revision, chatId, chatTitle, cli
         </button>
       </header>
       {asking ? <p role="status" className="px-3 py-2 text-xs" style={{ color: "var(--text-secondary)" }}>Asking on the side…</p> : null}
-      {error ? <p role="alert" className="px-3 py-2 text-xs" style={{ color: "var(--danger)" }}>{error}</p> : null}
+      {error ? (
+        <p role="alert" className="flex items-center gap-2 px-3 py-2 text-xs" style={{ color: "var(--danger)" }}>
+          {error}
+          {onRetry ? <button type="button" className="underline" onClick={onRetry}>Retry</button> : null}
+        </p>
+      ) : null}
       {asking ? null : <SideChatPanel key={`${chatId}:${revision}`} chatId={chatId} {...(chatTitle ? { chatTitle } : {})} client={client} onSendToMain={onSendToMain} />}
     </aside>
   );

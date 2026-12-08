@@ -137,6 +137,7 @@ function useArchivedChatActions(client: ChatArchiveClient, removeRows: (ids: rea
   // L11.3 + coyote time: a confirmed delete forever is held for 5 s before anything is sent. Undo, or leaving the
   // page, cancels it and nothing is lost.
   const [heldDelete, setHeldDelete] = useState<Row[] | null>(null);
+  const heldRows = useRef<Row[] | null>(null);
   const holdTimer = useRef<number | null>(null);
   useEffect(() => () => { if (holdTimer.current !== null) window.clearTimeout(holdTimer.current); }, []);
   const apply = async (targets: Row[], action: "restore" | "delete") => {
@@ -202,14 +203,19 @@ function useArchivedChatActions(client: ChatArchiveClient, removeRows: (ids: rea
   const toggle = (row: Row) => setSelected(previous => previous.some(item => item.chat.id === row.chat.id)
     ? previous.filter(item => item.chat.id !== row.chat.id) : previous.length < MAX_ROWS ? [...previous, row] : previous);
   const clearForSearch = () => { setSelected([]); setDeleting(null); setError(null); };
-  const holdDelete = (rows: Row[]) => {
+  const holdDelete = (added: Row[]) => {
     if (holdTimer.current !== null) window.clearTimeout(holdTimer.current);
     setDeleting(null);
+    // A second confirmation during the hold joins the pending one instead of cancelling it.
+    const pending = heldRows.current ?? [];
+    const rows = [...pending, ...added.filter((row) => !pending.some((held) => held.chat.id === row.chat.id))];
+    heldRows.current = rows;
     setHeldDelete(rows);
     // A confirmed deletion waits for a running archive action instead of being dropped by its lock.
     const fire = () => {
       if (locked.current) { holdTimer.current = window.setTimeout(fire, 250); return; }
       holdTimer.current = null;
+      heldRows.current = null;
       setHeldDelete(null);
       void apply(rows, "delete");
     };
@@ -218,6 +224,7 @@ function useArchivedChatActions(client: ChatArchiveClient, removeRows: (ids: rea
   const cancelHeldDelete = () => {
     if (holdTimer.current !== null) window.clearTimeout(holdTimer.current);
     holdTimer.current = null;
+    heldRows.current = null;
     setHeldDelete(null);
   };
   return { selected, setSelected, deleting, setDeleting, undo, dismissUndo: () => setUndo(null), busy: operation === "applying", error, apply, undoRestore, toggle, clearForSearch,

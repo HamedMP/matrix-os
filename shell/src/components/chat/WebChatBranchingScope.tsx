@@ -31,7 +31,7 @@ export function WebChatBranchingScope({ chatId, refreshKey = 0, chatTitle, onSen
         <MemoryRememberedNotices client={enabled ? memoryClient : null} chatId={enabled ? chatId! : null} refreshKey={refreshKey}
           onOpenMemory={() => { window.open(`${getGatewayUrl()}/memory`, "_blank", "noopener"); }} />
         {enabled && replyTarget ? <ReplyChip label={replyTarget.label} onClear={() => setWebReplyTarget(chatId!, null)} /> : null}
-        {enabled ? <BtwSheet open={btw.open} asking={btw.asking} error={btw.error} revision={btw.revision} chatId={chatId!}
+        {enabled ? <BtwSheet open={btw.open} asking={btw.asking} error={btw.error} onRetry={btw.retry} revision={btw.revision} chatId={chatId!}
           {...(chatTitle ? { chatTitle } : {})} client={btw.panelClient} onClose={btw.close} onSendToMain={(text) => onSendToMain?.(text)} /> : null}
       </div>
     </WebChatBranchingContext.Provider>
