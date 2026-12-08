@@ -71,6 +71,20 @@ describe("createOfficeThumbnailer", () => {
     expect((await thumbnail("docs/model.xlsx")).kind).toBe("sheet");
   });
 
+  // Fault (Codex r8 P2): a warm card reads the whole file (up to 10 MiB) before the cache is asked.
+  it("answers a warm thumbnail from the file version without opening the file", async () => {
+    const thumbnail = createOfficeThumbnailer({ homePath: home, engine });
+    const first = await thumbnail("docs/contract.docx");
+    const open = vi.spyOn(fs, "open");
+    expect(await thumbnail("docs/contract.docx")).toEqual(first);
+    expect(open).not.toHaveBeenCalled();
+    // A changed file is a miss: it is read through its descriptor again.
+    await utimes(join(home, "docs", "contract.docx"), new Date(), new Date(Date.now() + 5_000));
+    await thumbnail("docs/contract.docx");
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(runs).toEqual(["documentThumbnail", "documentThumbnail"]);
+  });
+
   // Fault: a missing file, an escaping path or an unsupported type reaches the engine.
   it("refuses missing, escaping and unsupported paths without running the engine", async () => {
     await writeFile(join(home, "docs", "notes.txt"), "x");

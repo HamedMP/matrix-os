@@ -11,7 +11,7 @@
  */
 import { stat } from "node:fs/promises";
 import {
-  OFFICE_HOME_LIST_TIMEOUT_MS,
+  OFFICE_HOME_LIST_TIMEOUT_MS, OFFICE_HOME_TIMEOUT_MS,
   type OfficeActor, type OfficeAnchor, type OfficeApp, type OfficeHomeChangedEvent, type OfficeHomeCounts,
   type OfficeHomeItem, type OfficeHomeListResponse, type OfficeHomeTouchIntent, type OfficeHomeView, type OfficeSource, type OfficeThumbnail,
 } from "@matrix-os/contracts/office-home";
@@ -92,6 +92,15 @@ export class OfficeHomeService {
     return OfficeDeadline.after(this.listTimeoutMs);
   }
 
+  /**
+   * The deadline of a write (touch, pin, remove, restore, import). The
+   * repository gets it too: it starts no write and commits none once it has
+   * passed, and bounds every statement in the database.
+   */
+  writeDeadline(): OfficeDeadline {
+    return OfficeDeadline.after(OFFICE_HOME_TIMEOUT_MS);
+  }
+
   async list(ownerId: string, input: OfficeHomeListInput, deadline = this.listDeadline()): Promise<OfficeHomeListResponse> {
     // Shared with me, Org and Trash come from WS-11 and WS-9 (plan layer O4).
     // Until those sources exist the views are unavailable and their counts
@@ -123,7 +132,11 @@ export class OfficeHomeService {
    * see `OfficeHomeTouchIntentSchema`. The file must be there: `not_found` only
    * when it is confirmed gone, `unavailable` when that cannot be told.
    */
-  async touch(ownerId: string, input: OfficeHomeTouchInput): Promise<OfficeHomeItem> {
+  async touch(ownerId: string, input: OfficeHomeTouchInput, deadline = this.writeDeadline()): Promise<OfficeHomeItem> {
+    return withinOfficeHomeDeadline(deadline, () => this.recordTouch(ownerId, input, deadline));
+  }
+
+  private async recordTouch(ownerId: string, input: OfficeHomeTouchInput, deadline: OfficeDeadline): Promise<OfficeHomeItem> {
     await this.requireHome();
     const file = await this.fileState(input.path);
     if (file.state === "forbidden") throw new OfficeHomeError("forbidden");
@@ -137,37 +150,45 @@ export class OfficeHomeService {
       throw new OfficeHomeError("not_found");
     }
     const { editedAt, ...rest } = input;
-    const record = await this.options.repository.touch({ ownerId, ...rest, ...(editedAt ? { editedAt: new Date(editedAt) } : {}) });
+    const record = await this.options.repository.touch({ ownerId, ...rest, ...(editedAt ? { editedAt: new Date(editedAt) } : {}) }, deadline);
     this.changed(input.app, record.revision);
     return withState(record, "ok");
   }
 
-  async pin(ownerId: string, input: { app: OfficeApp; id: string; pinned: boolean; baseRevision: number }): Promise<OfficeHomeItem> {
-    const record = await this.options.repository.pin(ownerId, input.app, input.id, input.pinned, input.baseRevision);
-    this.changed(input.app, record.revision);
-    return withState(record, "ok");
+  async pin(ownerId: string, input: { app: OfficeApp; id: string; pinned: boolean; baseRevision: number }, deadline = this.writeDeadline()): Promise<OfficeHomeItem> {
+    return withinOfficeHomeDeadline(deadline, async () => {
+      const record = await this.options.repository.pin(ownerId, input.app, input.id, input.pinned, input.baseRevision, deadline);
+      this.changed(input.app, record.revision);
+      return withState(record, "ok");
+    });
   }
 
-  async remove(ownerId: string, input: { app: OfficeApp; id: string; baseRevision: number }): Promise<{ removed: true; revision: number }> {
-    const revision = await this.options.repository.remove(ownerId, input.app, input.id, input.baseRevision);
-    this.changed(input.app, revision);
-    return { removed: true, revision };
+  async remove(ownerId: string, input: { app: OfficeApp; id: string; baseRevision: number }, deadline = this.writeDeadline()): Promise<{ removed: true; revision: number }> {
+    return withinOfficeHomeDeadline(deadline, async () => {
+      const revision = await this.options.repository.remove(ownerId, input.app, input.id, input.baseRevision, deadline);
+      this.changed(input.app, revision);
+      return { removed: true, revision };
+    });
   }
 
-  async restore(ownerId: string, input: { app: OfficeApp; id: string; baseRevision: number }): Promise<OfficeHomeItem> {
-    const record = await this.options.repository.restore(ownerId, input.app, input.id, input.baseRevision);
-    this.changed(input.app, record.revision);
-    return withState(record, "ok");
+  async restore(ownerId: string, input: { app: OfficeApp; id: string; baseRevision: number }, deadline = this.writeDeadline()): Promise<OfficeHomeItem> {
+    return withinOfficeHomeDeadline(deadline, async () => {
+      const record = await this.options.repository.restore(ownerId, input.app, input.id, input.baseRevision, deadline);
+      this.changed(input.app, record.revision);
+      return withState(record, "ok");
+    });
   }
 
-  async import(ownerId: string, input: { app: OfficeApp; entries: readonly { path: string; openedAt: string; source?: OfficeSource | undefined }[] }): Promise<{ imported: number }> {
+  async import(ownerId: string, input: { app: OfficeApp; entries: readonly { path: string; openedAt: string; source?: OfficeSource | undefined }[] }, deadline = this.writeDeadline()): Promise<{ imported: number }> {
     // Old slots may name files that are gone, so only the name is checked
     // here; `list` marks a gone file `missing`.
     const entries = input.entries.filter((entry) => resolveWithinHome(this.options.homePath, entry.path) !== null
       && !isLexicallyDeniedFileApiPath(this.options.homePath, entry.path));
-    const imported = await this.options.repository.import(ownerId, input.app, entries);
-    if (imported > 0) this.changed(input.app, 1);
-    return { imported };
+    return withinOfficeHomeDeadline(deadline, async () => {
+      const imported = await this.options.repository.import(ownerId, input.app, entries, deadline);
+      if (imported > 0) this.changed(input.app, 1);
+      return { imported };
+    });
   }
 
   async thumbnail(path: string, deadline?: OfficeDeadline): Promise<{ thumbnail: OfficeThumbnail }> {

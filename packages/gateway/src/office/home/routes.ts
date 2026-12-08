@@ -48,10 +48,15 @@ async function readJson(context: Context): Promise<{ ok: true; value: unknown } 
   }
 }
 
-function createAdmission(options: OfficeHomeRouteOptions): MiddlewareHandler {
+/**
+ * `admitWhenOff`: the bridge lets the owner through with the gate off, so `home.enabled` can answer
+ * the decision itself; every other bridge kind still answers `unavailable`.
+ */
+function createAdmission(options: OfficeHomeRouteOptions, admitWhenOff = false): MiddlewareHandler {
   const enabled = options.enabled ?? (() => officeHomeEnabled());
   return async (context, next) => {
-    if (!(await enabled()) || !options.service || !options.homePath) return fail(context, "unavailable");
+    const on = await enabled();
+    if ((!on && !admitWhenOff) || !options.service || !options.homePath) return fail(context, "unavailable");
     let owner: string | null;
     try { owner = options.resolveOwner(context); }
     catch (error: unknown) {
@@ -60,6 +65,7 @@ function createAdmission(options: OfficeHomeRouteOptions): MiddlewareHandler {
     }
     if (!owner || !options.ownerIds.includes(owner)) return fail(context, "forbidden");
     context.set("officeHomeOwner" as never, options.ownerIds[0] as never);
+    context.set("officeHomeOff" as never, !on as never);
     await next();
   };
 }
@@ -104,14 +110,14 @@ export function createOfficeHomeRoutes(options: OfficeHomeRouteOptions): Hono {
   return routes;
 }
 
-async function runBridge(service: OfficeHomeService, owner: string, app: OfficeApp, input: OfficeBridgeInput, deadline?: OfficeDeadline): Promise<unknown> {
+async function runBridge(service: OfficeHomeService, owner: string, app: OfficeApp, input: OfficeBridgeInput, deadline: OfficeDeadline): Promise<unknown> {
   switch (input.kind) {
     case "home.list": return service.list(owner, { app, view: input.view, source: input.source, cursor: input.cursor, limit: input.limit ?? 24 }, deadline);
-    case "home.touch": return { item: await service.touch(owner, { app, path: input.path, source: input.source ?? "matrix_home", anchor: input.anchor, intent: input.intent, edited: input.edited, editedAt: input.editedAt }) };
-    case "home.pin": return { item: await service.pin(owner, { app, id: input.id, pinned: input.pinned, baseRevision: input.baseRevision }) };
-    case "home.remove": return service.remove(owner, { app, id: input.id, baseRevision: input.baseRevision });
-    case "home.restore": return { item: await service.restore(owner, { app, id: input.id, baseRevision: input.baseRevision }) };
-    case "home.import": return service.import(owner, { app, entries: input.entries });
+    case "home.touch": return { item: await service.touch(owner, { app, path: input.path, source: input.source ?? "matrix_home", anchor: input.anchor, intent: input.intent, edited: input.edited, editedAt: input.editedAt }, deadline) };
+    case "home.pin": return { item: await service.pin(owner, { app, id: input.id, pinned: input.pinned, baseRevision: input.baseRevision }, deadline) };
+    case "home.remove": return service.remove(owner, { app, id: input.id, baseRevision: input.baseRevision }, deadline);
+    case "home.restore": return { item: await service.restore(owner, { app, id: input.id, baseRevision: input.baseRevision }, deadline) };
+    case "home.import": return service.import(owner, { app, entries: input.entries }, deadline);
     case "thumbnail": return service.thumbnail(input.path, deadline);
     default: {
       const unreachable: never = input;
@@ -129,7 +135,7 @@ async function runBridge(service: OfficeHomeService, owner: string, app: OfficeA
  */
 export function createOfficeHomeBridgeRoutes(options: OfficeHomeRouteOptions): Hono {
   const routes = new Hono();
-  const admission = createAdmission(options);
+  const admission = createAdmission(options, true);
   const appAllowed = options.appAllowed ?? appFilesAllowed;
   // One entry per office app (at most four), so the map is bounded by the schema.
   const inFlight = new Map<OfficeSuiteApp, number>();
@@ -141,6 +147,9 @@ export function createOfficeHomeBridgeRoutes(options: OfficeHomeRouteOptions): H
     const parsed = OfficeBridgeRequestSchema.safeParse(body.value);
     if (!parsed.success) return fail(context, (app === "calendar" || app === "mail") ? "forbidden" : "invalid_request");
     const { app: officeApp, input } = parsed.data;
+    if (context.get("officeHomeOff" as never)) {
+      return input.kind === "home.enabled" ? context.json({ enabled: false }, 200) : fail(context, "unavailable");
+    }
     if (input.kind !== "home.import" && JSON.stringify(body.value).length > OFFICE_HOME_REQUEST_MAX_BYTES) return fail(context, "too_large");
     const current = inFlight.get(officeApp) ?? 0;
     if (current >= OFFICE_HOME_BRIDGE_MAX_IN_FLIGHT) return fail(context, "unavailable");
@@ -150,10 +159,11 @@ export function createOfficeHomeBridgeRoutes(options: OfficeHomeRouteOptions): H
         // Admission already checked the gate and the owner; the flag is all this kind reveals.
         if (input.kind === "home.enabled") return { enabled: true };
         const service = options.service as OfficeHomeService;
+        // Every kind runs under one deadline that starts before the manifest admission and
+        // covers the service call, so a stalled request always gives its slot back.
         const deadline = input.kind === "home.list" ? service.listDeadline()
-          : input.kind === "thumbnail" ? OfficeDeadline.after(OFFICE_THUMBNAIL_TIMEOUT_MS) : undefined;
-        const checkApp = () => appAllowed(options.homePath as string, officeApp);
-        if (!(await (deadline ? withinOfficeHomeDeadline(deadline, checkApp) : checkApp()))) throw new OfficeHomeError("forbidden");
+          : input.kind === "thumbnail" ? OfficeDeadline.after(OFFICE_THUMBNAIL_TIMEOUT_MS) : service.writeDeadline();
+        if (!(await withinOfficeHomeDeadline(deadline, () => appAllowed(options.homePath as string, officeApp)))) throw new OfficeHomeError("forbidden");
         return runBridge(service, ownerOf(context), officeApp as OfficeApp, input, deadline);
       });
     } finally {

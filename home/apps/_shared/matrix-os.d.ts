@@ -172,8 +172,8 @@ export type OfficeHomeThumbnail =
   | { kind: "sheet"; cols: number; rows: number; filled: string; headerRow: boolean };
 /** Rejections carry `name: "OfficeHomeBridgeError"` and a `code` (`conflict`, `not_found`, `unavailable`, ...). */
 export interface MatrixOSOfficeHome {
-  /** Resolves when the office home is on for this host; rejects (`unavailable`) when it is off. Docs, Sheets, Calendar and Mail. */
-  enabled(): Promise<{ enabled: true }>;
+  /** Whether the office home is on for this host; `false` is the gateway's decision, a rejection is a failure to ask. Docs, Sheets, Calendar and Mail. */
+  enabled(): Promise<{ enabled: boolean }>;
   list(options: { view: OfficeHomeView; source?: OfficeHomeSource; cursor?: string; limit?: number }): Promise<OfficeHomeListReply>;
   /**
    * `intent`: "open" (default) moves the file to the top of Recent; "anchor" only
