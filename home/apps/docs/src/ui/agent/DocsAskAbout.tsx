@@ -106,8 +106,12 @@ export function DocsAskAbout({ session, editor, assistantSlot, onOpenAssistant, 
     const rect = anchorOf(target);
     if (!rect || quote === "") return;
     const at = placeAskCard(rect, viewport(), CHIP_GAP);
-    setCard({ selection: target, quote, label: askContextLabel({ kind: "text", text: quote, anchor: { label: "", ref: "" } }), at, status: "idle", question: "", result: null, failure: null });
-  }, [chipShown, editor, anchorOf]);
+    setCard({ selection: target, quote, label: askContextLabel({ kind: "text", text: quote, anchor: { label: "", ref: "" } }), at,
+      // AI off for Docs: say so at once (with how to turn it on) instead of after a question.
+      ...(access !== "available" && access !== "checking"
+        ? { status: "failed" as const, question: "", result: null, failure: aiAccessMessage(access, "Docs", "docs") }
+        : { status: "idle" as const, question: "", result: null, failure: null }) });
+  }, [chipShown, editor, anchorOf, access]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -172,7 +176,7 @@ export function DocsAskAbout({ session, editor, assistantSlot, onOpenAssistant, 
   const chipAt = chipRect ? { top: chipRect.bottom + CHIP_GAP, left: Math.max(8, chipRect.left) } : null;
   const cardRect = card ? anchorOf(card.selection) : null;
   const cardAt = card ? (cardRect ? placeAskCard(cardRect, viewport(), CHIP_GAP) : card.at) : null;
-  const fixed = (at: { top: number; left: number }): CSSProperties => ({ position: "fixed", top: at.top, left: at.left });
+  const fixed = (at: { top: number; left: number; maxHeight?: number }): CSSProperties => ({ position: "fixed", top: at.top, left: at.left, ...(at.maxHeight ? { maxHeight: at.maxHeight } : {}) });
   return (
     <>
       {chipAt && <AskAboutChip style={fixed(chipAt)} onAsk={open} shortcut={shortcutLabel()} />}

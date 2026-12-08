@@ -211,6 +211,15 @@ describe("Docs home content (HOME-2)", () => {
     await waitFor(() => expect(state.rows[51]?.pinnedAt).not.toBeNull());
   });
 
+  // Fault: removing a pinned file leaves its pin in the Pinned count.
+  it("drops a removed pinned file from the Pinned count", async () => {
+    installOfficeHome(true, { rows: [{ ...row("Documents/a.docx"), pinnedAt: "2026-12-01T00:00:00.000Z" }, row("Documents/b.docx")] });
+    renderApp();
+    expect((await screen.findByRole("button", { name: /^Pinned/ })).textContent).toContain("1");
+    fireEvent.click((await screen.findAllByRole("button", { name: "Remove a.docx from Recent" }))[0]!);
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Pinned/ }).textContent).toContain("0"));
+  });
+
   // Fault: removing from Recent has no undo, or Undo does not bring the file back.
   it("removes from Recent at once and offers Undo", async () => {
     const { state } = installOfficeHome(true, { rows: [row("Documents/a.docx"), row("Documents/b.docx")] });
@@ -323,6 +332,22 @@ describe("Docs Continue (HOME-3)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Back to Docs home" }));
     await waitFor(() => expect(touched).toContainEqual(expect.objectContaining({ path: "Documents/plan.docx", anchor: expect.objectContaining({ kind: "paragraph", index: 1 }) })));
     expect(state).toBeTruthy();
+  });
+
+  // Fault: closing the app window (or opening another file) never records where the owner was.
+  it("records the paragraph when the window is hidden", async () => {
+    const bytes = await docxFromParagraphs(["Intro", "Body text"]);
+    const touched: unknown[] = [];
+    installOfficeHome(true, { rows: [row("Documents/plan.docx", { anchor: { kind: "paragraph", index: 1, label: "Paragraph 2" } })] }, { "Documents/plan.docx": bytes });
+    const officeHome = (window as unknown as { MatrixOS: { officeHome: { touch: (input: unknown) => Promise<unknown> } } }).MatrixOS.officeHome;
+    const original = officeHome.touch;
+    officeHome.touch = async (input) => { touched.push(input); return original(input); };
+    renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+    await findSurface();
+    await waitFor(() => expect(caretBlockText()).toBe("Body text"));
+    window.dispatchEvent(new Event("pagehide"));
+    await waitFor(() => expect(touched).toContainEqual(expect.objectContaining({ path: "Documents/plan.docx", anchor: expect.objectContaining({ kind: "paragraph", index: 1 }) })));
   });
 });
 

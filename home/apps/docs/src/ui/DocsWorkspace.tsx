@@ -18,7 +18,7 @@ import { useDocVersion } from "./hooks";
 import { OutlinePane } from "./OutlinePane";
 import { COMPACT_QUERY, NARROW_QUERY, mediaMatches, outlineVisible, useMediaQuery } from "./pane-layout";
 import type { AssistantRequest, AssistantRequestId, DocsPanelId } from "./panel-types";
-import { anchorBlockId, type ResumeRequest } from "./home-anchor";
+import { anchorBlockId, paragraphAnchor, type ParagraphAnchor, type ResumeRequest } from "./home-anchor";
 import { DocsAskAbout } from "./agent/DocsAskAbout";
 import { ReferenceLayer } from "./ReferenceLayer";
 import { useReviewController } from "./review/index";
@@ -61,12 +61,19 @@ export interface DocsWorkspaceProps {
   /** Opened from the home's Continue card: go to the anchor, and open the Assistant when asked (spec 2788 HOME-3). */
   resume?: ResumeRequest | null;
   /** Called with the block the caret is in when the owner leaves for the home, so it can record where they left off. */
-  onLeave?: (caretBlockId: string | null) => void;
+  /**
+   * Where the owner left a document (spec 2788 HOME-3): called on Home or Close, when
+   * another document replaces this one, and when the app window is hidden or closed.
+   */
+  onLeave?: (left: { path: string; anchor: ParagraphAnchor }) => void;
   /** "Ask about this" on a selection (spec 2788 ASK-1), on with `studio_v2_office`. */
   askAbout?: boolean;
   /** Ask a rabbit from the home (HOME-7): run this edit once in the Assistant; it arrives as tracked changes. */
   assistantStart?: { prompt: string } | null;
 }
+
+/** How long the caret rests before its paragraph is remembered for Continue. */
+const LEAVE_TRACK_DEBOUNCE_MS = 400;
 
 export function DocsWorkspace({ session, state, file, pickDocument, resume, onLeave, askAbout = false, assistantStart = null }: DocsWorkspaceProps) {
   const toast = useToast();
@@ -188,6 +195,45 @@ export function DocsWorkspace({ session, state, file, pickDocument, resume, onLe
       setAssistantRequest({ id });
     },
   };
+  // The caret's paragraph, kept as the owner moves (debounced), so leaving by any path
+  // records it from the document being left, not the one that replaces it.
+  const leaveRef = useRef<{ documentKey: number; path: string; anchor: ParagraphAnchor } | null>(null);
+  const onLeaveRef = useRef(onLeave);
+  const trackNow = useRef<(() => void) | null>(null);
+  useEffect(() => { onLeaveRef.current = onLeave; }, [onLeave]);
+  const trackPath = state.path;
+  const trackKey = state.documentKey;
+  useEffect(() => {
+    if (!editor || !onLeaveRef.current || trackPath === null) return undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const track = () => {
+      // Only while this document is still the open one: never read another document's caret.
+      if (session.getState().documentKey !== trackKey) return;
+      const blockId = editor.getSnapshot().selection?.focus.blockId;
+      const document = session.document;
+      if (!blockId || !document) return;
+      const anchor = paragraphAnchor(document, blockId);
+      if (anchor) leaveRef.current = { documentKey: trackKey, path: trackPath, anchor };
+    };
+    trackNow.current = track;
+    const unsubscribe = editor.subscribe(() => { clearTimeout(timer); timer = setTimeout(track, LEAVE_TRACK_DEBOUNCE_MS); });
+    return () => { clearTimeout(timer); trackNow.current = null; unsubscribe(); };
+  }, [editor, session, trackPath, trackKey]);
+  /** Reports the last place the owner was; `fresh` first reads the caret now (Home, Close, window hidden). */
+  const flushLeave = useCallback((fresh: boolean) => {
+    if (fresh) trackNow.current?.();
+    const left = leaveRef.current;
+    leaveRef.current = null;
+    if (left) onLeaveRef.current?.({ path: left.path, anchor: left.anchor });
+  }, []);
+  // Another document replaced this one, or the window is going away.
+  useEffect(() => () => flushLeave(false), [trackKey, flushLeave]);
+  useEffect(() => {
+    const onHide = () => flushLeave(true);
+    window.addEventListener("pagehide", onHide);
+    return () => window.removeEventListener("pagehide", onHide);
+  }, [flushLeave]);
+
   const fileControls: FileControls = {
     newBlank: file.newBlank,
     newFromMarkdown: file.newFromMarkdown,
@@ -197,7 +243,7 @@ export function DocsWorkspace({ session, state, file, pickDocument, resume, onLe
     saveCopy: () => void saveCopy(),
     downloadCopy: () => void downloadCopy(),
     exportAs,
-    close: () => { onLeave?.(editor?.getSnapshot().selection?.focus.blockId ?? null); file.home(); },
+    close: () => { flushLeave(true); file.home(); },
   };
   const tabs = useDocsRibbon({ session, state, editor, snapshot, review, contentVersion, derivedVersion, controls, file: fileControls });
 

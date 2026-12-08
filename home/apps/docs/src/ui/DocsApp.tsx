@@ -36,7 +36,7 @@ import { FilePickerDialog } from "./FilePickerDialog";
 import { DOCS_ACCEPT } from "./accept";
 import { StartScreen } from "./StartScreen";
 import { DocsHomeScreen } from "./DocsHome";
-import { paragraphAnchor, type ResumeRequest } from "./home-anchor";
+import { type ParagraphAnchor, type ResumeRequest } from "./home-anchor";
 import { type SessionHandles, useDocsSession, useDocumentActions, useRecentDocuments } from "./use-docs-session";
 import { useOpenRequests } from "./use-open-requests";
 
@@ -110,15 +110,12 @@ function DocsHome({ handles, files, author, folderMemory, bridge }: { handles: S
   // Ask a rabbit belongs to the new document it created.
   const [rabbitPrompt, setRabbitPrompt] = useDocumentBound<{ prompt: string }>(session);
   /** Records where the owner leaves the document, for the home's Continue card (spec 2788 HOME-3). */
-  const recordAnchor = useCallback((caretBlockId: string | null) => {
-    const document = session.document;
-    if (!officeHomeOn || !officeHome || state.path === null || document === null || caretBlockId === null) return;
-    const anchor = paragraphAnchor(document, caretBlockId);
-    if (anchor === null) return;
-    officeHome.touch({ path: state.path, anchor, edited: false }).catch((error: unknown) => {
+  const recordAnchor = useCallback((left: { path: string; anchor: ParagraphAnchor }) => {
+    if (!officeHomeOn || !officeHome) return;
+    officeHome.touch({ path: left.path, anchor: left.anchor, edited: false }).catch((error: unknown) => {
       console.warn("docs: could not record where you left off", error instanceof Error ? error.name : error);
     });
-  }, [session, officeHomeOn, officeHome, state.path]);
+  }, [officeHomeOn, officeHome]);
   const resolver = useRef<((path: string | null) => void) | null>(null);
   const settlePicker = useCallback((path: string | null) => {
     const resolve = resolver.current;
@@ -206,7 +203,8 @@ function DocsHome({ handles, files, author, folderMemory, bridge }: { handles: S
           loading={state.status === "loading"}
           error={state.status === "error" ? state.error : null}
           onOpenPath={(path) => void openPath(path)}
-          onResume={(path, request) => void openPath(path).then(() => setResume(request))}
+          // Resume belongs to the file it was asked for: if another open replaced it meanwhile, drop it.
+          onResume={(path, request) => void openPath(path).then(() => { if (session.getState().path === path) setResume(request); })}
           onOpenPicker={commands.openFromMatrix}
           onNewBlank={commands.newBlank}
           onTemplate={(id) => void actions.newFromTemplate(id)}
