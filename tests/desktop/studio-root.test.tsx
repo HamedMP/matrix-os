@@ -96,6 +96,25 @@ describe("Electron Studio root", () => {
     expect(screen.getByTestId("pane")).toHaveAttribute("data-in-studio", "true");
   });
 
+  // Item 15 follow-up: every tab carried the Matrix computer's chip, so a This Mac terminal said "Main computer"
+  // in its tab and pane header.
+  it("a This Mac terminal names This Mac in its tab and pane header", async () => {
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    useConnection.setState({ handle: "hamed" });
+    try {
+      useTabs.getState().openTab({ kind: "terminal", title: "zsh", sessionName: "local:t9" });
+      useTabs.getState().openTab({ kind: "terminal", title: "api", sessionName: "main:t1" });
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      // jsdom's platform is not a Mac, so the local computer is "This Computer".
+      expect(screen.getByRole("tab", { name: /zsh.*This Computer/ })).toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: /api.*Main computer/ })).toBeInTheDocument();
+      act(() => { runStudioShortcut("app.switch-1"); });
+      expect(screen.getByRole("group", { name: "zsh pane" })).toHaveTextContent("This Computer");
+    } finally {
+      useConnection.setState({ handle: null });
+    }
+  });
+
   // Integration row 11 (Figma 3b.1): a Studio terminal showed the legacy floating "Pane controls" bar, with no
   // title, directory, computer or close.
   it("a terminal tab gets the Studio pane header with its directory and one close", async () => {

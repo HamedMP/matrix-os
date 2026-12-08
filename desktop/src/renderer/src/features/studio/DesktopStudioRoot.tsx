@@ -156,7 +156,9 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const computers = useMemo(() => [computer, ...localComputers, ...computersToTree(fleet, Date.now(), new Set([computerId]))], [computer, localComputers, fleet, computerId]);
   const rows = useMemo(() => buildSessionTree({ computers, selection: selection === "all" ? "all" : selection, collapsed, filter: search }), [computers, selection, collapsed, search]);
   const visibleTabs = useMemo(() => visibleStudioTabs(tabs, hidden), [tabs, hidden]);
-  const tabViews = useMemo(() => desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection }), [visibleTabs, data.label, data.kind, connection]);
+  const thisDevice = localComputers.find((entry) => entry.id === "local");
+  const localChip = useMemo(() => (thisDevice ? { name: thisDevice.label, kind: thisDevice.kind, connection: thisDevice.connection } : undefined), [thisDevice]);
+  const tabViews = useMemo(() => desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection }, localChip), [visibleTabs, data.label, data.kind, connection, localChip]);
   const activeTabEntry = tabs.find((t) => t.id === activeTabId);
   const activeProject = activeTabEntry?.projectSlug ?? null;
   const projectPath = data.projects.find((p) => p.slug === activeProject)?.localPath ?? null;
