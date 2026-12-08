@@ -1,0 +1,52 @@
+import type { DesktopMenuItem } from "../desktop/desktop-menu-model";
+
+/**
+ * The Files right-click menu (spec 2787 F-11), in Figma 36.6 order. Items whose
+ * interface is missing (WS-5 Ask agent, WS-1 Terminal here, WS-11 Share link,
+ * compress/extract jobs) are simply absent.
+ */
+export interface FileMenuHandlers {
+  open?: () => void;
+  openWith?: DesktopMenuItem[];
+  askAgent?: () => void;
+  compress?: () => void;
+  extract?: () => void;
+  duplicate?: () => void;
+  rename?: () => void;
+  /** Several selected: batch rename instead of rename. */
+  batchRename?: () => void;
+  tags?: DesktopMenuItem[];
+  shareLink?: () => void;
+  versionHistory?: () => void;
+  copyPath?: () => void;
+  trash?: () => void;
+}
+
+const act = (id: string, label: string, onSelect: (() => void) | undefined, extra: { danger?: boolean; shortcut?: string } = {}): DesktopMenuItem[] =>
+  onSelect ? [{ kind: "action", id, label, onSelect, ...extra }] : [];
+
+export function buildFileMenuItems(handlers: FileMenuHandlers): DesktopMenuItem[] {
+  const groups: DesktopMenuItem[][] = [
+    [
+      ...act("open", "Open", handlers.open),
+      ...(handlers.openWith && handlers.openWith.length > 0 ? [{ kind: "submenu", id: "open-with", label: "Open with", items: handlers.openWith } as const] : []),
+      ...act("ask-agent", "Ask agent", handlers.askAgent),
+    ],
+    [
+      ...act("compress", "Compress", handlers.compress),
+      ...act("extract", "Extract", handlers.extract),
+      ...act("duplicate", "Duplicate", handlers.duplicate),
+      ...act("rename", "Rename", handlers.rename),
+      ...act("batch-rename", "Rename…", handlers.batchRename),
+      ...(handlers.tags && handlers.tags.length > 0 ? [{ kind: "submenu", id: "tags", label: "Tags", items: handlers.tags } as const] : []),
+    ],
+    [
+      ...act("share-link", "Share link…", handlers.shareLink),
+      ...act("version-history", "Version history", handlers.versionHistory),
+      ...act("copy-path", "Copy path", handlers.copyPath),
+    ],
+    act("trash", "Move to Trash", handlers.trash, { danger: true, shortcut: "⌘⌫" }),
+  ];
+  return groups.filter((group) => group.length > 0)
+    .flatMap((group, index) => index === 0 ? group : [{ kind: "separator", id: `file-separator-${index}` } as const, ...group]);
+}

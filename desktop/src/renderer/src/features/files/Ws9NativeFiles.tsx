@@ -58,6 +58,21 @@ function nativeFilesProvider(api: ApiClient): FilesProvider {
         throw asFilesError(error);
       }
     },
+    mutate: {
+      async mkdir(path) { try { await api.post("/api/files/mkdir", { path }); } catch (error: unknown) { throw asFilesError(error); } },
+      async rename(from, to) { try { await api.post("/api/files/rename", { from, to }); } catch (error: unknown) { throw asFilesError(error); } },
+      async duplicate(path) { try { await api.post("/api/files/duplicate", { path }); } catch (error: unknown) { throw asFilesError(error); } },
+      async trash(path) {
+        try {
+          const body = await api.post<{ trashPath?: unknown; entryId?: unknown }>("/api/files/delete", { path, withUndo: true });
+          if (typeof body.trashPath !== "string") throw new FilesProviderError("unavailable");
+          return { trashPath: body.trashPath, ...(typeof body.entryId === "string" ? { entryId: body.entryId } : {}) };
+        } catch (error: unknown) {
+          throw asFilesError(error);
+        }
+      },
+      async restore(receipt) { try { await api.post("/api/files/trash/restore", receipt); } catch (error: unknown) { throw asFilesError(error); } },
+    },
     versions: {
       async list(path) {
         try {
