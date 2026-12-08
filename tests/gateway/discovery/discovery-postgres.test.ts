@@ -285,6 +285,18 @@ describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: interview and sessi
     expect(await db.selectFrom("discovery_interview_sessions").selectAll().execute()).toEqual([]);
   });
 
+  it("returns the saved due date east of UTC (pg reads DATE as local midnight)", async () => {
+    const tz = process.env.TZ;
+    process.env.TZ = "Asia/Tokyo";
+    try {
+      await call(`/interviews/${iid}/invitations`, { method: "POST", body: { people: [{ kind: "external", email: "d@acme.example", displayName: "D", roleLabel: "", teamLabel: "Finance" }], dueAt: "2026-12-20" } });
+      const list = await (await call(`/interviews/${iid}/invitations`)).json();
+      expect(list.items[0].dueAt).toBe("2026-12-20");
+    } finally {
+      process.env.TZ = tz;
+    }
+  });
+
   it("never leaves a started interview with a declined invitation", async () => {
     const actors = ["member:a1", "member:a2", "member:a3", "member:a4"] as const;
     await Promise.all(actors.map(async (actor) => {
