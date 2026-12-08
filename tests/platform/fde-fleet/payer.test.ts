@@ -148,6 +148,77 @@ describe("per-customer payer (spec 2789 D5)", () => {
     expect(billing.setOrganizationPayer).not.toHaveBeenCalled();
   });
 
+  /** An approval whose billing call stays open until `finish()`: the claim is written, the process has not come back. */
+  async function approveAndStall(call: Awaited<ReturnType<typeof app>>) {
+    let finish!: () => void;
+    billing.setOrganizationPayer.mockImplementationOnce(() => new Promise<void>((resolve) => { finish = () => resolve(); }));
+    const response = call("POST", `/api/organizations/${customer}/payer/decide`, { decision: "approve", revision: (await read(call)).revision });
+    await vi.waitFor(() => expect(billing.setOrganizationPayer).toHaveBeenCalledTimes(1));
+    return { response, finish };
+  }
+
+  // PayerBilling.tla NoDeadPayerRequest: a claim abandoned past the request's 7 days must not block the org for good.
+  it("lets a new request replace a claim abandoned past its 7 days, and applies nothing for the late approver", async () => {
+    const call = await app();
+    await call("POST", `/api/organizations/${customer}/payer`, { kind: "fde_org", revision: (await read(call)).revision });
+    actor = rosa;
+    const stalled = await approveAndStall(call);
+    expect((await read(call)).pending?.kind).toBe("fde_org"); // being applied: still shown
+
+    clock = new Date(clock.getTime() + 7 * DAY + 1_000); // past the 7 days and the claim's lease
+    const abandoned = await read(call);
+    expect(abandoned.pending).toBeNull();
+    expect((await call("POST", `/api/organizations/${customer}/payer/decide`, { decision: "approve", revision: abandoned.revision })).status).toBe(409);
+    actor = hamed;
+    expect((await call("POST", `/api/organizations/${customer}/payer`, { kind: "fde_org", revision: abandoned.revision })).status).toBe(202);
+    const replaced = await read(call);
+    expect(replaced.pending).toMatchObject({ kind: "fde_org", expiresAt: new Date(clock.getTime() + 7 * DAY).toISOString() });
+
+    // The first approver's billing call returns only now: its claim is gone, so nothing is applied.
+    stalled.finish();
+    const late = await stalled.response;
+    expect(late.status).toBe(409);
+    expect(await late.json()).toEqual({ error: "Changed elsewhere" });
+    expect(await read(call)).toMatchObject({ payer: { kind: "customer" }, pending: { kind: "fde_org" }, revision: replaced.revision });
+    expect(await auditActions()).toEqual(["fleet.payer.requested", "fleet.payer.requested"]);
+  });
+
+  it("keeps a claim that is past its 7 days while its lease is still running", async () => {
+    const call = await app();
+    await call("POST", `/api/organizations/${customer}/payer`, { kind: "fde_org", revision: (await read(call)).revision });
+    clock = new Date(clock.getTime() + 7 * DAY - 60_000);
+    actor = rosa;
+    const stalled = await approveAndStall(call);
+    clock = new Date(clock.getTime() + 2 * 60_000); // the 7 days have passed, the 5-minute lease has not
+    const held = await read(call);
+    expect(held.pending?.kind).toBe("fde_org");
+    actor = hamed;
+    expect((await call("POST", `/api/organizations/${customer}/payer`, { kind: "fde_org", revision: held.revision })).status).toBe(409);
+    stalled.finish();
+    expect((await stalled.response).status).toBe(200);
+    expect(await read(call)).toMatchObject({ payer: { kind: "fde_org" }, pending: null });
+  });
+
+  it("tells a slow approver that nothing was applied when another approval took over its lapsed claim", async () => {
+    const call = await app();
+    await call("POST", `/api/organizations/${customer}/payer`, { kind: "fde_org", revision: (await read(call)).revision });
+    actor = rosa;
+    const stalled = await approveAndStall(call);
+    clock = new Date(clock.getTime() + 6 * 60_000); // the lease lapsed; the request is still live
+    expect((await call("POST", `/api/organizations/${customer}/payer/decide`, { decision: "approve", revision: (await read(call)).revision })).status).toBe(200);
+    const applied = await read(call);
+    expect(applied).toMatchObject({ payer: { kind: "fde_org", payerOrganizationId: home }, pending: null });
+
+    stalled.finish();
+    const late = await stalled.response;
+    expect(late.status).toBe(409);
+    expect(await late.json()).toEqual({ error: "Changed elsewhere" });
+    expect((await read(call)).revision).toBe(applied.revision);
+    expect(await auditActions()).toEqual(["fleet.payer.requested", "fleet.payer.approved"]); // applied once
+    const keys = billing.setOrganizationPayer.mock.calls.map((args) => (args[0] as { idempotencyKey: string }).idempotencyKey);
+    expect(new Set(keys).size).toBe(2);
+  });
+
   it("refuses a request in an org with no customer admin instead of leaving it pending", async () => {
     const call = await app();
     actor = mona;

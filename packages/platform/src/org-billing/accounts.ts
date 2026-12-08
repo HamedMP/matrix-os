@@ -4,7 +4,8 @@
  *  - R2: one Stripe customer per org. The stored id is read before calling Stripe; a created id is
  *    stored only `WHERE stripe_customer_id IS NULL`; a losing id is logged for cleanup.
  *  - R3: state comes from Stripe's current view of the customer (default card, latest invoice), read
- *    outside any transaction and written with a revision check, never from event order.
+ *    outside any transaction and written with a revision check, never from event order. A write that
+ *    loses the revision check reads the row and Stripe again before it retries.
  *  - R1: only a customer stored for this org, whose metadata names this org, can change its state.
  *  - R4: `requireActive` is the server-side check wherever money is committed.
  *  - R5: an org with a Stripe customer can't be deleted until billing is removed.
@@ -84,14 +85,16 @@ export class OrganizationBillingAccounts {
       return;
     }
     if (event.setupSessionId) await this.deps.stripe.adoptOrganizationSetupCard({ customerId: event.customerId, setupSessionId: event.setupSessionId });
-    const stripe = await this.deps.stripe.retrieveOrganizationBillingState(event.customerId);
-    if (!stripe.deleted && stripe.organizationId !== organizationId) {
-      console.warn("[org-billing] customer metadata names another org; ignored", { organizationId });
-      return;
-    }
+    // Every attempt reads the row, then Stripe, then writes at that row's revision. A lost write must
+    // not reuse its Stripe read: the winner may have stored a newer one (PayerBilling.tla, SyncRetryRereadsStripe).
     for (let attempt = 0; attempt < MAX_WRITE_ATTEMPTS; attempt += 1) {
       const current = attempt === 0 ? row : await this.row(organizationId);
       if (!current || current.stripe_customer_id !== event.customerId) return;
+      const stripe = await this.deps.stripe.retrieveOrganizationBillingState(event.customerId);
+      if (!stripe.deleted && stripe.organizationId !== organizationId) {
+        console.warn("[org-billing] customer metadata names another org; ignored", { organizationId });
+        return;
+      }
       const next = nextState(current, stripe);
       const written = await this.deps.db.updateTable("organization_billing_accounts")
         .set({ ...next, revision: sql`revision + 1`, updated_at: new Date() })

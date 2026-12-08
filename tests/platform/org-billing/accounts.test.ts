@@ -91,6 +91,40 @@ describe("org billing accounts (WS-11 D7)", () => {
     expect(await accounts.account(org)).toEqual({ organizationId: org, state: "none" });
   });
 
+  // PayerBilling.tla AccountWriteNeverGoesBack: a handler that lost its write must not retry with its old Stripe read.
+  it("stores Stripe's final state when two webhook handlers interleave and the slower one retries (R3)", async () => {
+    await accounts.startSetup(org, "Acme Studio");
+    await accounts.syncFromStripe(org, { customerId: "cus_test1", setupSessionId: "cs_test_cus_test1" });
+    expect((await accounts.account(org)).state).toBe("active");
+    const readsBefore = stripe.retrieveOrganizationBillingState.mock.calls.length;
+    // Handler A reads the row and Stripe ("active"). Before A writes, the invoice fails and handler B
+    // reads the same row revision and Stripe ("past_due") and writes first.
+    stripe.retrieveOrganizationBillingState.mockImplementationOnce(async (customerId: string) => {
+      const readByA = stripe.state.get(customerId)!;
+      stripe.state.set(customerId, { ...readByA, latestInvoice: "open_past_due" });
+      await accounts.syncFromStripe(org, { customerId });
+      return readByA;
+    });
+    await accounts.syncFromStripe(org, { customerId: "cus_test1" });
+    expect(stripe.state.get("cus_test1")!.latestInvoice).toBe("open_past_due");
+    expect((await accounts.account(org)).state).toBe("past_due");
+    // A read Stripe again for its second attempt: A twice, B once.
+    expect(stripe.retrieveOrganizationBillingState.mock.calls.length - readsBefore).toBe(3);
+  });
+
+  it("checks the customer's org again on a retry and drops the write when it no longer names this org (R1)", async () => {
+    await accounts.startSetup(org, "Acme Studio");
+    stripe.state.set("cus_test1", { deleted: false, organizationId: org, card: { brand: "visa", last4: "4242" }, latestInvoice: "paid" });
+    stripe.retrieveOrganizationBillingState.mockImplementationOnce(async (customerId: string) => {
+      const read = stripe.state.get(customerId)!;
+      stripe.state.set(customerId, { ...read, organizationId: other });
+      await sql`UPDATE organization_billing_accounts SET revision = revision + 1 WHERE organization_id = ${org}`.execute(db);
+      return read;
+    });
+    await accounts.syncFromStripe(org, { customerId: "cus_test1" });
+    expect(await accounts.account(org)).toEqual({ organizationId: org, state: "setup_pending" });
+  });
+
   it("ignores an event whose customer is not this org's (R1)", async () => {
     await accounts.startSetup(org, "Acme Studio");
     stripe.state.set("cus_other", { deleted: false, organizationId: other, card: { brand: "visa", last4: "1111" }, latestInvoice: "paid" });

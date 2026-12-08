@@ -5,7 +5,10 @@
  *
  * No lock is held across the billing call (§11): a decision claims the request with a
  * revision-checked UPDATE (one winner), calls billing outside any transaction, then applies the
- * change or puts the request back. A claim left by a crash is reclaimable after APPLY_LEASE_MS.
+ * change or puts the request back. A claim left by a crash is reclaimable after APPLY_LEASE_MS, and
+ * once the request's 7 days have also passed a new request replaces it. A holder that comes back
+ * after its claim was taken loses the revision check, applies nothing and answers "Changed elsewhere".
+ * The protocol is model-checked in specs/2789-team-org-sharing/models/PayerBilling.tla.
  */
 import type { OrganizationPayer, OrganizationPayerKind } from "@matrix-os/contracts";
 import { sql, type Kysely } from "kysely";
@@ -104,7 +107,14 @@ export class OrganizationPayers {
         })
         .where("organization_id", "=", input.organizationId)
         .where("revision", "=", input.revision)
-        .where((eb) => eb.or([eb("pending_kind", "is", null), eb.and([eb("pending_state", "=", "waiting"), eb("pending_expires_at", "<=", now)])]))
+        // Replaces nothing, or a request past its 7 days that is waiting or whose claim was abandoned.
+        .where((eb) => eb.or([
+          eb("pending_kind", "is", null),
+          eb.and([eb("pending_expires_at", "<=", now), eb.or([
+            eb("pending_state", "=", "waiting"),
+            eb.and([eb("pending_state", "=", "applying"), eb("applying_since", "<", new Date(now.getTime() - APPLY_LEASE_MS))]),
+          ])]),
+        ]))
         .where((eb) => eb.or([eb("payer_kind", "!=", target.kind), eb("payer_organization_id", "is distinct from", target.payerOrganizationId)]))
         .returning(["revision"])
         .executeTakeFirst();
@@ -186,14 +196,17 @@ export class OrganizationPayers {
       if (error instanceof TeamOrgError && error.code === "conflict") throw error;
       throw new TeamOrgError("unavailable", "Billing is unavailable. Try again.");
     }
-    await this.deps.db.transaction().execute(async (trx) => {
-      const applied = await trx.updateTable("organization_payers")
+    const applied = await this.deps.db.transaction().execute(async (trx) => {
+      const row = await trx.updateTable("organization_payers")
         .set({ payer_kind: target.kind, payer_organization_id: target.payerOrganizationId, ...CLEARED_PENDING, revision: sql`revision + 1` })
         .where("organization_id", "=", input.organizationId).where("revision", "=", revision).where("pending_state", "=", "applying")
         .returning("organization_id").executeTakeFirst();
-      // Billing already holds the change; a lost claim here means the lease lapsed and a retry re-sends the same key.
-      if (applied) await audit(trx, input.organizationId, input.actorId, input.action, target);
+      if (row) await audit(trx, input.organizationId, input.actorId, input.action, target);
+      return Boolean(row);
     });
+    // The claim is gone: its lease lapsed during the billing call and another approval or a new request
+    // took the row. This call changed nothing, so it must not report success.
+    if (!applied) throw new TeamOrgError("conflict", "Changed elsewhere");
   }
 
   private async resolveTarget(trx: Kysely<FdeFleetDatabase>, input: { organizationId: string; actorId: string; kind: OrganizationPayerKind; actorIsCustomerAdmin: boolean }): Promise<Target> {
@@ -219,7 +232,10 @@ export class OrganizationPayers {
 
   private livePending(row: Row): (Target & { expiresAt: Date }) | null {
     if (!row.pending_kind || !row.pending_expires_at) return null;
-    if (row.pending_state === "waiting" && row.pending_expires_at.getTime() <= this.now().getTime()) return null;
+    // Past its 7 days a request is gone unless a claim on it is still inside its lease (same test as requestChange).
+    const now = this.now().getTime();
+    const claimHeld = row.pending_state === "applying" && row.applying_since !== null && row.applying_since.getTime() >= now - APPLY_LEASE_MS;
+    if (row.pending_expires_at.getTime() <= now && !claimHeld) return null;
     return { kind: row.pending_kind, payerOrganizationId: row.pending_payer_organization_id, expiresAt: row.pending_expires_at };
   }
 

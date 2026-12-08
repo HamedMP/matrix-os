@@ -4,18 +4,21 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { bootstrapPlatformOrganizationDatabase } from "../../../packages/platform/src/organizations/database.js";
 import { bootstrapTeamOrgDatabase } from "../../../packages/platform/src/team/database.js";
 import { bootstrapFdeFleetDatabase, type FdeFleetDatabase } from "../../../packages/platform/src/fde-fleet/database.js";
-import { OrganizationPayers, PAYER_REQUEST_TTL_MS } from "../../../packages/platform/src/fde-fleet/payer.js";
+import { APPLY_LEASE_MS, OrganizationPayers, PAYER_REQUEST_TTL_MS } from "../../../packages/platform/src/fde-fleet/payer.js";
 import { TeamOrgError } from "../../../packages/platform/src/team/http.js";
 import { createTestPlatformDb, destroyTestPlatformDb, type TestPlatformDb } from "../platform-db-test-helper.js";
 
 /**
  * Model-based test of the payer protocol (spec 2789 R-46, layer D5) against the real service:
- * random interleavings of FDE requests, customer-admin changes and decisions, billing outages and
- * the 7-day lapse. Invariants on the stored rows and the billing calls:
+ * random interleavings of FDE requests, customer-admin changes and decisions, billing outages,
+ * approvers that die after their claim, and the 7-day lapse. The protocol's interleavings of
+ * concurrent admins are checked in specs/2789-team-org-sharing/models/PayerBilling.tla.
+ * Invariants on the stored rows and the billing calls:
  *  - the payer only changes after billing accepted that exact change (billing is the outside truth);
  *  - billing is told at most once per stored revision (one idempotency key per claim);
  *  - every applied change has exactly one audit row, and nothing is applied without one;
- *  - a lapsed request is never applied.
+ *  - a lapsed request is never applied;
+ *  - no dead request: when the view shows no pending change, a request for the other payer goes through.
  */
 const home = "org_2modelhome00000000000001";
 const DAY = 24 * 60 * 60_000;
@@ -26,6 +29,7 @@ type Op =
   | { kind: "adminChange"; target: "customer" | "fde_org" }
   | { kind: "decide"; approve: boolean }
   | { kind: "billing"; up: boolean }
+  | { kind: "abandon" }
   | { kind: "wait"; days: number };
 
 const target = fc.constantFrom("customer" as const, "fde_org" as const);
@@ -34,6 +38,7 @@ const opArb: fc.Arbitrary<Op> = fc.oneof(
   fc.record({ kind: fc.constant("adminChange" as const), target }),
   fc.record({ kind: fc.constant("decide" as const), approve: fc.boolean() }),
   fc.record({ kind: fc.constant("billing" as const), up: fc.boolean() }),
+  fc.record({ kind: fc.constant("abandon" as const) }),
   fc.record({ kind: fc.constant("wait" as const), days: fc.constantFrom(1, 4, 8) }),
 );
 
@@ -92,8 +97,15 @@ describe("payer: model-based test against OrganizationPayers (quality bar §9)",
       for (const op of ops) {
         if (op.kind === "billing") billingUp = op.up;
         else if (op.kind === "wait") clock = new Date(clock.getTime() + op.days * DAY);
-        else if (op.kind === "fdeRequest") {
-          await payers.requestChange({ organizationId: org, actorId: fde, kind: op.target, revision: await revision(), actorIsCustomerAdmin: false }).catch(expected);
+        else if (op.kind === "abandon") {
+          // An approver's process dies right after its claim: the same write as decide("approve"), and nothing after it.
+          await sql`UPDATE organization_payers SET pending_state = 'applying', applying_since = ${clock}, revision = revision + 1
+            WHERE organization_id = ${org} AND pending_state = 'waiting' AND pending_expires_at > ${clock}`.execute(db);
+        } else if (op.kind === "fdeRequest") {
+          const before = await payers.view(org, { canRequest: true, canDecide: true });
+          const result = await payers.requestChange({ organizationId: org, actorId: fde, kind: op.target, revision: before.revision, actorIsCustomerAdmin: false }).catch(expected);
+          // No dead request: when the view shows no pending change, a request for the other payer goes through.
+          if (!before.pending && op.target !== before.payer.kind) expect(result).toBe("pending");
         } else if (op.kind === "adminChange") {
           await payers.requestChange({ organizationId: org, actorId: admin, kind: op.target, revision: await revision(), actorIsCustomerAdmin: true }).catch(expected);
         } else {
@@ -113,15 +125,23 @@ describe("payer: model-based test against OrganizationPayers (quality bar §9)",
         expect(audit.rows.map((row) => row.detail.kind)).toEqual(accepted.map((call) => call.kind));
         // The stored payer is the last change billing accepted (or the default).
         expect(view.payer.kind).toBe(accepted.at(-1)?.kind ?? "customer");
-        // A waiting request never outlives its 7 days in the view.
-        if (view.pending) expect(Date.parse(view.pending.expiresAt) - clock.getTime()).toBeLessThanOrEqual(PAYER_REQUEST_TTL_MS);
+        // A request never outlives its 7 days in the view, unless a claim on it is still inside its lease.
+        if (view.pending) {
+          expect(Date.parse(view.pending.expiresAt) - clock.getTime()).toBeLessThanOrEqual(PAYER_REQUEST_TTL_MS);
+          const claimed = await db.selectFrom("organization_payers").select(["pending_state", "applying_since"]).where("organization_id", "=", org).executeTakeFirstOrThrow();
+          const inLease = claimed.pending_state === "applying" && claimed.applying_since !== null && claimed.applying_since.getTime() >= clock.getTime() - APPLY_LEASE_MS;
+          if (!inLease) expect(Date.parse(view.pending.expiresAt)).toBeGreaterThan(clock.getTime());
+        }
       }
     }), {
       numRuns: 40,
-      // Random runs seldom wait out the 7 days between a request and an approval, or fail billing mid-approval: pin both.
+      // Random runs seldom wait out the 7 days between a request and an approval, fail billing mid-approval,
+      // or abandon a claim and then let it expire or take it over: pin them.
       examples: [
         [[{ kind: "fdeRequest", target: "fde_org" }, { kind: "wait", days: 8 }, { kind: "decide", approve: true }]],
         [[{ kind: "fdeRequest", target: "fde_org" }, { kind: "billing", up: false }, { kind: "decide", approve: true }, { kind: "billing", up: true }, { kind: "decide", approve: true }]],
+        [[{ kind: "fdeRequest", target: "fde_org" }, { kind: "abandon" }, { kind: "wait", days: 8 }, { kind: "decide", approve: true }, { kind: "fdeRequest", target: "fde_org" }, { kind: "decide", approve: true }]],
+        [[{ kind: "fdeRequest", target: "fde_org" }, { kind: "abandon" }, { kind: "wait", days: 1 }, { kind: "decide", approve: true }]],
       ],
     });
   }, 120_000);
