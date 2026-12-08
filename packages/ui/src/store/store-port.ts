@@ -52,7 +52,7 @@ export interface StorePort {
   draftCreate(appSlug: string): Promise<unknown>;
   draftGet(id: string, signal: AbortSignal): Promise<unknown>;
   draftPatch(id: string, patch: StoreDraftPatch): Promise<unknown>;
-  draftAction(id: string, action: "scrub" | "refresh" | "discard" | "submit"): Promise<unknown>;
+  draftAction(id: string, action: "scrub" | "refresh" | "discard" | "submit" | "new-version"): Promise<unknown>;
   publisherListings(signal: AbortSignal): Promise<unknown>;
   uninstall(slug: string): Promise<unknown>;
   restore(slug: string, undo: { trashPath: string; entryId: string }): Promise<unknown>;
@@ -104,7 +104,7 @@ export interface StoreClient {
   draftCreate(appSlug: string): Promise<StorePublishDraft>;
   draftGet(id: string, signal: AbortSignal): Promise<StorePublishDraft>;
   draftPatch(id: string, patch: StoreDraftPatch): Promise<StorePublishDraft>;
-  draftAction(id: string, action: "scrub" | "refresh" | "submit"): Promise<StorePublishDraft>;
+  draftAction(id: string, action: "scrub" | "refresh" | "submit" | "new-version"): Promise<StorePublishDraft>;
   /** null when this computer cannot reach the Store platform (never an empty success). */
   publisherListings(signal: AbortSignal): Promise<StorePublisherListing[] | null>;
   draftDiscard(id: string): Promise<void>;
