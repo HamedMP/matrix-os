@@ -395,6 +395,8 @@
     {"table_name":"device_codes","column_name":"client_host_label","data_type":"text","is_nullable":"YES","column_default":null,"character_maximum_length":null,"numeric_precision":null,"numeric_scale":null},
     {"table_name":"device_codes","column_name":"request_ip_prefix","data_type":"text","is_nullable":"YES","column_default":null,"character_maximum_length":null,"numeric_precision":null,"numeric_scale":null},
     {"table_name":"device_codes","column_name":"denied_at","data_type":"bigint","is_nullable":"YES","column_default":null,"character_maximum_length":null,"numeric_precision":64,"numeric_scale":0},
+    {"table_name":"device_codes","column_name":"trusted_native_client_id","data_type":"text","is_nullable":"YES","column_default":null,"character_maximum_length":null,"numeric_precision":null,"numeric_scale":null},
+    {"table_name":"device_codes","column_name":"approved_via_clerk","data_type":"boolean","is_nullable":"YES","column_default":null,"character_maximum_length":null,"numeric_precision":null,"numeric_scale":null},
     {"table_name":"free_tier_admission_refusals","column_name":"clerk_user_id","data_type":"text","is_nullable":"NO","column_default":null,"character_maximum_length":null,"numeric_precision":null,"numeric_scale":null},
     {"table_name":"free_tier_admission_refusals","column_name":"reason","data_type":"text","is_nullable":"NO","column_default":null,"character_maximum_length":null,"numeric_precision":null,"numeric_scale":null},
     {"table_name":"free_tier_admission_refusals","column_name":"hour_start","data_type":"timestamp with time zone","is_nullable":"NO","column_default":null,"character_maximum_length":null,"numeric_precision":null,"numeric_scale":null},

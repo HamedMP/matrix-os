@@ -7,10 +7,12 @@ import {
 } from './session-cookies.js';
 import { RuntimeSlotSchema } from './customer-vps-schema.js';
 import { timingSafeTokenEquals } from './platform-token.js';
+import type { AppDomainIdentity } from './session-routing-identity.js';
 
 export const EDGE_SECRET_HEADER = 'x-matrix-edge-secret';
 export const APP_ASSET_ROUTE_TOKEN_PARAM = 'matrix_asset_token';
 export const APP_ASSET_ROUTE_OMITTED_QUERY_PARAMS = [APP_ASSET_ROUTE_TOKEN_PARAM] as const;
+const VERIFIED_HUMAN_DEVICE_PROXY_HEADER = 'x-matrix-verified-human-device';
 
 const SENSITIVE_PROXY_HEADERS = new Set([
   'authorization',
@@ -20,6 +22,7 @@ const SENSITIVE_PROXY_HEADERS = new Set([
   'cookie',
   EDGE_SECRET_HEADER,
   NATIVE_APP_SESSION_PROXY_HEADER,
+  VERIFIED_HUMAN_DEVICE_PROXY_HEADER,
   PLATFORM_SESSION_PROXY_HEADER,
   'x-matrix-code-proxy-token',
   'x-matrix-custom-mcp-approval-proof',
@@ -542,4 +545,21 @@ export function buildForwardedProxyHeaders(requestHeaders: Record<string, string
 export function shouldForwardProxyHeader(key: string, value: string | undefined): value is string {
   const lowerKey = key.toLowerCase();
   return lowerKey !== 'host' && !SENSITIVE_PROXY_HEADERS.has(lowerKey) && Boolean(value);
+}
+
+export function setVerifiedHumanDeviceProxyHeader(
+  headers: Headers,
+  identity: AppDomainIdentity,
+  runtimeToken: string | undefined,
+): void {
+  const device = identity.verifiedHumanDevice;
+  if (!runtimeToken || !identity.userId || identity.source !== 'auth'
+    || identity.sessionProvenance !== 'clerk-device' || !device
+    || device.expiresAt <= Math.floor(Date.now() / 1000)) return;
+
+  const { client, expiresAt } = device;
+  const digest = createHmac('sha256', runtimeToken)
+    .update(`matrix-human-device:v1\0${identity.userId}\0${client}\0${expiresAt}`)
+    .digest('hex');
+  headers.set(VERIFIED_HUMAN_DEVICE_PROXY_HEADER, `${client}.${expiresAt}.${digest}`);
 }
