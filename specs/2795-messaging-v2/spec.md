@@ -241,7 +241,7 @@ Every frame in section 61 (`3142:108007`) and section 62 (`3142:108011`) is list
 - **R-X2 One writer per state.** Route settings, bindings, grants, caps, preferences and connections are revision-checked (`WHERE revision = :base`).
 - **R-X3 Exactly-once approvals.** Slack buttons, WhatsApp and Telegram buttons, approval pages and Studio all decide through one writer per approval kind:
   - Chat approvals: the canonical service `submitApproval` (`gateway/src/chat/routes.ts:246`, route at `:891`).
-  - Coding-agent approvals: WS-4 `agents.approvals.decide`, echoing `actionDigest`, `sessionGeneration`, `baseRevision` and `clientRequestId` (spec 2782 APR-2).
+  - Coding-agent approvals: WS-4 `agents.approvals.decide` (the `ApprovalDecisionPort`, spec 2782 APR-8) with `revision`, `decision`, `actionDigest`, `sessionGeneration` and `clientRequestId`.
 
   The first decision wins, and the others show "Already decided in <surface>".
 
