@@ -1,6 +1,6 @@
 import type { Context } from 'hono';
 import { GoogleDataRequestSchema, GoogleDataStampSchema, ResolvedGoogleRouteSchema, routeDigest,
-  type GoogleDataRequest, type GoogleDataStamp } from '../profiles.js';
+  type GoogleDataRequest, type GoogleDataStamp, type ResolvedGoogleRoute } from '../profiles.js';
 import type { GoogleDataAuthority } from '../authority.js';
 import type { GoogleDataRepository } from '../repository.js';
 import { GOOGLE_PROCESSING_HEADER, verifyGoogleProcessingEnvelope, type GoogleProcessingEnvelope } from './envelope.js';
@@ -20,6 +20,8 @@ export interface GoogleCollectionAdmissionDependencies {
   app?: {
     ownsNativeGmailAccount(ownerId: string, googleAccountId: string): Promise<boolean>;
     repository: Pick<GoogleDataRepository, 'listReviewedProfiles'>;
+    route: ResolvedGoogleRoute;
+    checkGrant(input: { ownerId: string; appId: string; action: string }, signal: AbortSignal): Promise<boolean>;
   };
   now?: () => Date;
 }
@@ -40,7 +42,8 @@ async function guarded<T>(work: () => Promise<T>): Promise<T> {
 /** Receiver of a trusted machine assertion, not remote live-run attestation.
  * Chat composition must check its live registry/generation and durably mark
  * Google context before minting. App composition must check the host's app
- * grant before signing; this receiver resolves the distinct app consent.
+ * grant before signing. This receiver resolves the distinct app consent and
+ * rechecks the grant against the source runtime before dispatch and release.
  * Host account-deletion admission must cover the
  * actual operation; repeated lookups cannot atomically fence external dispatch.
  * This helper performs no collection, approves no provider and stores no body. */
@@ -83,11 +86,12 @@ export function createGoogleCollectionAdmission(deps: GoogleCollectionAdmissionD
         // attachment access by minting a claim under a narrower text profile.
         const action = JSON.parse(body) as { service?: unknown; action?: unknown; connectionId?: unknown };
         if (action?.service !== 'gmail' || typeof action.action !== 'string') deny();
+        const appId = 'appId' in envelope ? envelope.appId : undefined;
         const chatClaim = 'appId' in envelope ? undefined : envelope;
         let request: GoogleDataRequest;
         if ('appId' in envelope) {
           if (!deps.app || action.connectionId !== googleAccountId) deny();
-          const resolved = await resolveGmailAppCollectionRequest(deps.app.repository, envelope, action.action);
+          const resolved = await resolveGmailAppCollectionRequest(deps.app.repository, envelope, action.action, deps.app.route);
           if (!resolved) deny();
           request = resolved;
         } else {
@@ -117,12 +121,18 @@ export function createGoogleCollectionAdmission(deps: GoogleCollectionAdmissionD
           await activeAccount(sendSignal); matchesClaim(checked, sendSignal);
           if (JSON.stringify(checked) !== JSON.stringify(original)) deny();
         }
+        const actionId = action.action;
+        async function revalidateForUse(sendSignal?: AbortSignal) {
+          await revalidate(sendSignal);
+          if (appId && await deps.app?.checkGrant({ ownerId, appId, action: actionId }, sendSignal ?? signal) !== true) deny();
+          current(sendSignal);
+        }
         // One-use consumption follows current authority. A refusal after commit
         // intentionally burns this nonce; no collection or fresh grant follows.
         await deps.ledger.consume(envelope);
         await activeAccount();
         await revalidate();
-        return { beforeSend: signal => guarded(() => revalidate(signal)), release: () => guarded(revalidate) };
+        return { beforeSend: signal => guarded(() => revalidateForUse(signal)), release: () => guarded(revalidateForUse) };
       });
     },
   };

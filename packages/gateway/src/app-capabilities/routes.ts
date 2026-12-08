@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { AppCapabilityRequestSchema, MAX_APP_CAPABILITY_BYTES } from "@matrix-os/contracts";
 import { BotIntegrationError, type BotIntegrationClient } from "../bots/integration-client.js";
-import { gmailAppActionAllowed } from "../google-data/runtime/app-collection.js";
+import { nativeGmailAppActionAllowed } from "./gmail-grant-routes.js";
 import { validateActionParams } from "../integrations/parameter-validation.js";
 import { appCapabilityActionAllowed, appCapabilityIntegrationsAvailable, appCapabilityServiceAllowed, readAppCapabilityAccess } from "./policy.js";
 
@@ -86,7 +86,7 @@ export function createAppCapabilityRoutes(options: Options): Hono {
         if (!appCapabilityActionAllowed(current, input.service, input.action)) return context.json(failures.denied, 403);
         const account = accounts[0]!;
         const nativeGmail = input.service === "gmail" && account.connectionMethod === "matrix";
-        if (nativeGmail && ((current?.kind !== "trusted-default" && !current?.firstParty) || !gmailAppActionAllowed(input.action))) {
+        if (nativeGmail && !nativeGmailAppActionAllowed(current, input.action)) {
           return context.json(failures.denied, 403);
         }
         signal.throwIfAborted();

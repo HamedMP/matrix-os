@@ -14,7 +14,7 @@ const SUMMARY_MASK = "id,historyId,messages(id,threadId,labelIds,snippet,interna
 
 function fakeClient() {
   // Separate mocks per method: vi.fn(sharedMock) would share one call record.
-  const reply = () => vi.fn(async (_request: Record<string, unknown>) => ({ id: "reply" }));
+  const reply = () => vi.fn(async (_request: Record<string, unknown>): Promise<unknown> => ({ id: "reply" }));
   const client = { proxyGet: reply(), proxyPost: reply(), proxyPut: reply(), proxyDelete: reply(), proxyPatch: reply() };
   const calls = () => Object.values(client).reduce((sum, fn) => sum + fn.mock.calls.length, 0);
   return { client, calls, pipedream: client as unknown as PipedreamConnectClient };
@@ -96,13 +96,14 @@ describe("gmail draft writes build MIME from validated parameters", () => {
     ["create_html_draft", draft, "proxyPost", `${BASE}/drafts`, undefined, { to: draft.to, cc: draft.cc, bcc: draft.bcc, subject: draft.subject, bodyHtml: draft.bodyHtml, bodyText: draft.bodyText, attachments: draft.attachments }],
     ["create_html_draft", { subject: "", bodyHtml: "", bodyText: "" }, "proxyPost", `${BASE}/drafts`, undefined, { subject: "", bodyHtml: "", bodyText: "" }],
     ["create_reply_draft", reply, "proxyPost", `${BASE}/drafts`, "thread_9", { ...draft, inReplyTo: reply.inReplyTo, references: reply.references }],
-    ["update_draft", { ...reply, draftId: "r-55" }, "proxyPut", `${BASE}/drafts/r-55`, "thread_9", { ...draft, inReplyTo: reply.inReplyTo, references: reply.references }],
-    ["update_draft", { draftId: "r-55", subject: "New", bodyHtml: "<b>x</b>", bodyText: "x" }, "proxyPut", `${BASE}/drafts/r-55`, undefined, { subject: "New", bodyHtml: "<b>x</b>", bodyText: "x" }],
+    ["update_draft", { ...reply, draftId: "r-55", expectedMessageId: "m-55" }, "proxyPut", `${BASE}/drafts/r-55`, "thread_9", { ...draft, inReplyTo: reply.inReplyTo, references: reply.references }],
+    ["update_draft", { draftId: "r-55", expectedMessageId: "m-55", subject: "New", bodyHtml: "<b>x</b>", bodyText: "x" }, "proxyPut", `${BASE}/drafts/r-55`, undefined, { subject: "New", bodyHtml: "<b>x</b>", bodyText: "x" }],
   ] as [string, Record<string, unknown>, "proxyPost" | "proxyPut", string, string | undefined, MimeMessageInput][])(
     "%s sends the exact draft resource", async (actionId, params, method, url, threadId, mime) => {
       const { client, calls, pipedream } = fakeClient();
+      if (method === "proxyPut") client.proxyGet.mockResolvedValueOnce({ id: "r-55", message: { id: "m-55" } });
       await run(actionId, params, pipedream);
-      expect(calls()).toBe(1);
+      expect(calls()).toBe(method === "proxyPut" ? 2 : 1);
       expect(client[method]).toHaveBeenCalledWith({ ...identity, url,
         body: { message: { raw: expect.stringMatching(/^[A-Za-z0-9_-]+$/), ...(threadId ? { threadId } : {}) } } });
       const call = client[method].mock.calls[0]![0] as { body: { message: { raw: string } } };
@@ -126,7 +127,7 @@ describe("gmail draft writes build MIME from validated parameters", () => {
 
 const injection = ["", "../x", "?q", "\n", "x\n", "a/b", "a%2Fb", "a#b", "a b", "x".repeat(129)];
 const idParams: [string, string, Record<string, unknown>][] = [
-  ["update_draft", "draftId", { draftId: "d", subject: "", bodyHtml: "", bodyText: "" }],
+  ["update_draft", "draftId", { draftId: "d", expectedMessageId: "m", subject: "", bodyHtml: "", bodyText: "" }],
   ["delete_draft", "draftId", { draftId: "d" }],
   ["get_thread", "threadId", { threadId: "t" }],
   ["get_label", "labelId", { labelId: "l" }],
@@ -196,8 +197,8 @@ describe("gmail compose and triage parameter validation", () => {
     ["create_reply_draft", { ...reply, references: Array.from({ length: 21 }, (_, i) => `<${i}@e>`) }],
     ["create_reply_draft", { ...reply, references: ["<ok@e>", "bad"] }],
     ["update_draft", { ...draft }],
-    ["update_draft", { draftId: "d", bodyHtml: "", bodyText: "" }],
-    ["update_draft", { draftId: "d", subject: "", bodyHtml: "", bodyText: "", inReplyTo: "<a@b>\n" }],
+    ["update_draft", { draftId: "d", expectedMessageId: "m", bodyHtml: "", bodyText: "" }],
+    ["update_draft", { draftId: "d", expectedMessageId: "m", subject: "", bodyHtml: "", bodyText: "", inReplyTo: "<a@b>\n" }],
     ["send_draft", {}],
     ["send_draft", { draftId: "d", raw: "U3ViamVjdDogaGk" }],
     ["delete_draft", { draftId: "d", messageId: "m" }],

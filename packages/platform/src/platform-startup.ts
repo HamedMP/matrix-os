@@ -3,6 +3,7 @@ import { loadNativeMobileTarget, type NativeMobileTarget } from '@matrix-os/cont
 import type { ManagedGoogleRouteResolveRequest, GoogleQualifiedFundedRoute } from '@matrix-os/contracts';
 import { loadGmailPipedreamAttemptConfig } from "./gmail-pipedream-attempt-config.js";
 import { createConfiguredPlatformGmail, initializeOwnedIntegrationDb, requiresPlatformGmailRuntime } from './native-gmail-startup.js';
+import { createGmailAppGrantCheck } from './gmail-app-grant.js';
 import { parseIsolatedChatEnvelope } from "@matrix-os/contracts";
 import { z } from 'zod/v4';
 import { createAccountDeletionMutationGuard } from './account-deletion/integration-admission.js';
@@ -155,7 +156,7 @@ import { createOwnedMachinesRuntime, type OwnedMachinesRuntime } from './owned-m
 import { loadOwnedMachinesConfig } from './owned-machines/config.js';
 import { selectProvisionIdentityForClerkUser } from './provisioning-identity.js';
 import { createPreviewPairRuntimeOnlyService } from './preview-pair/candidate-runtime.js';
-import { createPlatformGoogleCollectionAdmission, type InternalGoogleCollectionAdmission } from './google-collection-admission.js';
+import { createPlatformGoogleCollectionAdmission, type GatewayGoogleCollectionAdmissionOptions, type InternalGoogleCollectionAdmission } from './google-collection-admission.js';
 import { startGuardianPurgeTimer } from './guardian/purge-timer.js';
 
 interface GatewayPlatformUser {
@@ -249,7 +250,7 @@ interface GatewayPipedreamModule {
 }
 
 interface GatewayIntegrationRoutesModule {
-  createGoogleCollectionAdmissionForPlatform(input: { db: GatewayPlatformDb; machineTokenForHandle(handle: string, context: Context): string }): InternalGoogleCollectionAdmission;
+  createGoogleCollectionAdmissionForPlatform(input: GatewayGoogleCollectionAdmissionOptions<GatewayPlatformDb>): InternalGoogleCollectionAdmission;
   authorizeInternalJevLabels(c: Context): Promise<boolean>;
   createIntegrationRoutes(opts: {
     nativeMobileTarget?: NativeMobileTarget;
@@ -777,6 +778,8 @@ async function startPlatformServerWithCleanup(
       ...(googleQualifiedRuntime ? { resolveManagedRoute: googleQualifiedRuntime.resolveManagedRoute } : {}),
       db: trustedPlatformDb,
       googleCollection: createPlatformGoogleCollectionAdmission({ integrationDb: trustedPlatformDb, platformSecret,
+        gmailConfig: gmail.collectionConfig, checkAppGrant: createGmailAppGrantCheck({ db, platformSecret,
+          fetchDispatcher: customerVpsProxyDispatcher, getSubstrates: () => substrateRegistry }),
         createAdmission: createGoogleCollectionAdmissionForPlatform }),
       pipedream,
       nativeGmail: gmail.oauth,

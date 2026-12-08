@@ -4,6 +4,7 @@ import type { PlatformDb, UsersTable, ConnectedServicesTable } from '../platform
 import { GoogleCollectionRefusedError, type GoogleCollectionAdmission } from '../integrations/collection-hook.js';
 import { connectedAccountMethod } from '../integrations/connection-projection.js';
 import { createGoogleCollectionAdmission } from './runtime/collection-admission.js';
+import { nativeGmailAppCollectionRoute } from './runtime/app-collection.js';
 
 type CanonicalConnection = Pick<ConnectedServicesTable, 'id' | 'user_id' | 'service' | 'status'>
   & Partial<Pick<ConnectedServicesTable, 'pipedream_account_id'>>;
@@ -29,12 +30,16 @@ export function createGoogleCollectionAdmissionForPlatform(options: {
   db: GoogleCollectionPlatformDb;
   /** The machine token authenticated for this request's handle (owned computers sign with their own); never request JSON/headers. */
   machineTokenForHandle(handle: string, context: Context): string | Promise<string>;
+  gmailConfig?: { clientId: string };
+  checkAppGrant?: (c: Context, input: { ownerId: string; appId: string; action: string }, signal: AbortSignal) => Promise<boolean>;
   now?: () => Date;
 }): GoogleCollectionAdmission {
   const { db } = options; const services = db?.googleData;
   if (!services || ![services.repository?.snapshot, services.authority?.assertAuthorized, services.authority?.revalidate,
     services.requestLedger?.consume, db.getUserById, db.getUserByClerkId, db.getConnectedService,
     options.machineTokenForHandle].every(value => typeof value === 'function')) deny();
+  const appRoute = options.gmailConfig?.clientId ? nativeGmailAppCollectionRoute(options.gmailConfig.clientId) : undefined;
+  const checkAppGrant = options.checkAppGrant;
   return {
     async admit(c, rawConnection, path) {
       try {
@@ -67,8 +72,9 @@ export function createGoogleCollectionAdmissionForPlatform(options: {
             return { ownerId: expected.ownerId, machineToken };
           },
           ownsGmailAccount,
-          app: { repository: services.repository,
-            ownsNativeGmailAccount: (ownerId, googleAccountId) => ownsGmailAccount(ownerId, googleAccountId, true) },
+          ...(appRoute && checkAppGrant ? { app: { repository: services.repository, route: appRoute,
+            checkGrant: (input, signal) => checkAppGrant(c, input, signal),
+            ownsNativeGmailAccount: (ownerId, googleAccountId) => ownsGmailAccount(ownerId, googleAccountId, true) } } : {}),
         });
         return await receiver.admit({ context: c, ownerId: expected.ownerId, googleAccountId: connection.id, path, body });
       } catch (error: unknown) {

@@ -7,6 +7,7 @@ import { validateActionParams } from "./parameter-validation.js";
 import { BoundedPipedreamReadError } from "./pipedream-bounded-get.js";
 import { DriveContentError } from "./drive-content.js";
 import { executeCatalogBoundAction } from "./catalog-bound-action.js";
+import { assertGmailDraftVersion } from "./gmail-draft-version.js";
 
 export class IntegrationActionNotImplementedError extends Error {
   readonly serviceId: string;
@@ -148,16 +149,21 @@ export async function executeIntegrationAction(opts: {
             ...(headers ? { headers } : {}),
           }, ...control),
         };
-      case "PUT":
+      case "PUT": {
+        const body = api.mapBody ? api.mapBody(params ?? {}) : (params ?? {});
+        if (serviceId === "gmail" && actionId === "update_draft") {
+          await assertGmailDraftVersion(pipedream, { externalUserId, accountId, url }, params, control);
+        }
         return {
           data: await pipedream.proxyPut({
             externalUserId,
             accountId,
             url,
-            body: api.mapBody ? api.mapBody(params ?? {}) : (params ?? {}),
+            body,
             ...(headers ? { headers } : {}),
           }, ...control),
         };
+      }
       case "PATCH":
         return {
           data: await pipedream.proxyPatch({

@@ -190,7 +190,7 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
     let lease: Awaited<ReturnType<typeof admitGoogleCollection>>;
 
     try {
-      lease = await admitGoogleCollection(deps.googleCollection, c, uid, connection, "/call");
+      lease = await admitGoogleCollection(deps.googleCollection, c, uid, connection, "/call", action);
       const { data, summary } = await executeIntegrationAction({
         pipedream,
         externalUserId: externalId,

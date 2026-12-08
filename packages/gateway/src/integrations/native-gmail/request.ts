@@ -1,6 +1,7 @@
 import { z } from 'zod/v4';
 import { boundedOperation } from '../../bounded-operation.js';
 import { admitGmailSend, type BeforeGmailSend } from '../gmail-send-admission.js';
+import { encodeGmailRequestBody } from '../gmail-request-body.js';
 
 export const NATIVE_GMAIL_ACCOUNT = /^gmail_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export function isNativeGmailAccount(id: string): boolean { return id.startsWith('gmail_'); }
@@ -27,6 +28,7 @@ const writePath = /^\/gmail\/v1\/users\/me\/(?:labels|drafts|drafts\/send|messag
 /** One stored draft: replaced with PUT or discarded with DELETE (the Mail app's draft lifecycle). Draft ids never
  * reach sent or received mail; `send` is the send endpoint, not a draft. */
 export const draftPath = /^\/gmail\/v1\/users\/me\/drafts\/(?!send$)[A-Za-z0-9_-]{1,128}$/;
+export const GMAIL_DRAFT_VERSION_FIELDS = 'id,message(id)';
 const threadListPath = '/gmail/v1/users/me/threads';
 const batchModifyPath = '/gmail/v1/users/me/messages/batchModify';
 const deleteLabelPath = /^\/gmail\/v1\/users\/me\/labels\/Label_[A-Za-z0-9_-]{1,122}$/;
@@ -34,7 +36,7 @@ const queryKeys = new Set(['q', 'maxResults', 'pageToken', 'labelIds', 'startHis
 const Attachment = z.object({ size: z.number().int().min(0).max(1024 * 1024), data: z.string().max(1398104).regex(/^[A-Za-z0-9_-]*={0,2}$/) });
 
 function allowedPath(method: string, pathname: string, nativeLabelCleanup: boolean): boolean {
-  if (method === 'GET') return readPath.test(pathname);
+  if (method === 'GET') return readPath.test(pathname) || draftPath.test(pathname);
   if (method === 'POST') return writePath.test(pathname);
   if (method === 'PUT') return draftPath.test(pathname);
   if (method === 'DELETE') return draftPath.test(pathname) || nativeLabelCleanup && deleteLabelPath.test(pathname);
@@ -59,6 +61,9 @@ export function gmailApiTarget(input: Omit<NativeGmailRequest, 'accountId'>, met
   if (method === 'PUT' && input.body === undefined) throw new NativeGmailRequestError();
   if (method === 'DELETE' && (input.body !== undefined || Object.keys(input.params ?? {}).length || target.search)) throw new NativeGmailRequestError();
   for (const [key, value] of Object.entries(input.params ?? {})) target.searchParams.set(key, value);
+  // Only the metadata projection for the edit-version check may read one draft.
+  if (method === 'GET' && draftPath.test(target.pathname) &&
+    (target.searchParams.size !== 1 || target.searchParams.get('fields') !== GMAIL_DRAFT_VERSION_FIELDS)) throw new NativeGmailRequestError();
   for (const [key, value] of target.searchParams) {
     if (!queryKeys.has(key) || value.length > 4096 || /[\x00-\x1f\x7f]/.test(value)) throw new NativeGmailRequestError();
     if (key === 'maxResults' && (!/^\d{1,3}$/.test(value) || Number(value) < 1 || Number(value) > 500)) throw new NativeGmailRequestError();
@@ -87,16 +92,18 @@ export function emptyGmailReply(response: Response, target: URL, method: string,
 export function createNativeGmailRequest(options: { oauth: GmailTokenSource; fetcher?: typeof fetch }) {
   return async (input: NativeGmailRequest, method: string, maxBytes = 2 * 1024 * 1024, callerSignal?: AbortSignal, beforeSend?: BeforeGmailSend): Promise<unknown> => {
     let target: URL;
-    try { target = gmailTarget(input, method); }
+    let body: string | undefined;
+    try {
+      target = gmailTarget(input, method);
+      body = encodeGmailRequestBody(target, method, input.body, true);
+    }
     catch (error) {
       if (error instanceof NativeGmailRequestError) throw error;
-      console.warn('[native-gmail] Target rejected:', error instanceof Error ? error.name : 'Unknown error');
+      console.warn('[native-gmail] Request rejected:', error instanceof Error ? error.name : 'Unknown error');
       throw new NativeGmailRequestError();
     }
     const attachment = target.pathname.includes('/attachments/');
     if (attachment) maxBytes = Math.min(maxBytes, 1400 * 1024);
-    const body = input.body === undefined ? undefined : JSON.stringify(input.body);
-    if (body && Buffer.byteLength(body) > 128 * 1024) throw new NativeGmailRequestError();
     return boundedOperation(async signal => {
       const token = await options.oauth.token({ externalUserId: input.externalUserId, accountId: input.accountId }, signal);
       await admitGmailSend(signal, beforeSend);

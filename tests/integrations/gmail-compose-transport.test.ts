@@ -26,7 +26,7 @@ const CASES: Array<{ action: string; params: Record<string, unknown>; method: st
   { action: "list_drafts", params: { query: "is:draft" }, method: "GET", path: "/drafts" },
   { action: "create_html_draft", params: draft, method: "POST", path: "/drafts" },
   { action: "create_reply_draft", params: { ...draft, threadId: "t1", inReplyTo: "<m1@example.com>" }, method: "POST", path: "/drafts" },
-  { action: "update_draft", params: { ...draft, draftId: "r1" }, method: "PUT", path: "/drafts/r1" },
+  { action: "update_draft", params: { ...draft, draftId: "r1", expectedMessageId: "m1" }, method: "PUT", path: "/drafts/r1" },
   { action: "delete_draft", params: { draftId: "r1" }, method: "DELETE", path: "/drafts/r1" },
   { action: "send_draft", params: { draftId: "r1" }, method: "POST", path: "/drafts/send" },
   { action: "batch_modify", params: { messageIds: ["m1", "m2"], addLabelIds: ["TRASH"] }, method: "POST", path: "/messages/batchModify" },
@@ -45,15 +45,23 @@ function reply(url: string, method: string): Response {
   return method === "DELETE" || path.endsWith("/messages/batchModify") ? new Response(null, { status: 204 }) : Response.json({ id: "ok" });
 }
 
+function withDraftVersion(respond: typeof reply, url: string, method: string) {
+  const requested = new URL(url).origin === "https://api.pipedream.com" ? proxiedTarget(url) : new URL(url);
+  if (method === "GET" && requested.pathname.endsWith("/drafts/r1") && requested.searchParams.get("fields") === "id,message(id)") {
+    return Response.json({ id: "r1", message: { id: "m1" } });
+  }
+  return respond(url, method);
+}
+
 function nativeClient(respond = reply) {
-  const fetcher = vi.fn(async (url: string, init: RequestInit) => respond(url, init.method ?? "GET"));
+  const fetcher = vi.fn(async (url: string, init: RequestInit) => withDraftVersion(respond, url, init.method ?? "GET"));
   const legacy = {} as unknown as PipedreamConnectClient;
   const client = createNativeGmailClient({ legacy, oauth: { token: async () => "secret" }, fetcher: fetcher as unknown as typeof fetch });
   return { client, fetcher };
 }
 
 function guardedClient(respond = reply) {
-  const fetcher = vi.fn(async (url: string, init: RequestInit) => respond(url, init.method ?? "GET"));
+  const fetcher = vi.fn(async (url: string, init: RequestInit) => withDraftVersion(respond, url, init.method ?? "GET"));
   const guarded = createGuardedPipedreamGmailRequest({ projectId: "proj", environment: "development", getAccessToken: async () => "pd", fetcher: fetcher as unknown as typeof fetch });
   const via = (method: string) => (opts: never, beforeSend: never, signal?: AbortSignal) => guarded(opts, method, beforeSend, signal);
   const client = { proxyGet: via("GET"), proxyPost: via("POST"), proxyPut: via("PUT"), proxyPatch: via("PATCH"), proxyDelete: via("DELETE") } as unknown as PipedreamConnectClient;
@@ -77,7 +85,7 @@ describe("Mail actions through the native Gmail transport", () => {
   it.each(CASES)("$action reaches Gmail as $method $path", async ({ action, params, method, path }) => {
     const { client, fetcher } = nativeClient();
     await run(client, NATIVE, action, params);
-    const [url, init] = fetcher.mock.calls[0]!;
+    const [url, init] = fetcher.mock.calls.at(-1)!;
     expect(init.method).toBe(method);
     expect(new URL(url).pathname).toBe(`/gmail/v1/users/me${path}`);
   });
@@ -107,7 +115,7 @@ describe.each([
   it.each([
     ["send_draft", { draftId: "r1" }],
     ["create_html_draft", draft],
-    ["update_draft", { ...draft, draftId: "r1" }],
+    ["update_draft", { ...draft, draftId: "r1", expectedMessageId: "m1" }],
   ] as const)("%s does not take an empty 204 for success", async (action, params) => {
     const { client } = transport(() => new Response(null, { status: 204 }));
     await expect(run(client, account, action, params)).rejects.toThrow("Gmail request unavailable");
@@ -123,7 +131,7 @@ describe("Mail actions through the guarded Pipedream transport", () => {
   it.each(CASES)("$action reaches Gmail as $method $path", async ({ action, params, method, path }) => {
     const { client, fetcher } = guardedClient();
     await run(client, PIPEDREAM, action, params);
-    const [url, init] = fetcher.mock.calls[0]!;
+    const [url, init] = fetcher.mock.calls.at(-1)!;
     expect(init.method).toBe(method);
     expect(proxiedTarget(url).pathname).toBe(`/gmail/v1/users/me${path}`);
   });
@@ -218,10 +226,10 @@ describe("Google data consent for the Mail actions", () => {
   // Fault: the consent map throws for a Mail action, so the consent path refuses it before admission.
   it("names the data kinds of every Mail action; drafts that can carry attachments need attachment consent", () => {
     for (const { action } of CASES) expect(googleCollectionActionKinds(action)).toContain("google-derived-context");
-    for (const action of ["get_thread", "create_html_draft", "create_reply_draft", "update_draft"]) {
+    for (const action of ["get_thread", "create_html_draft", "create_reply_draft", "update_draft", "send_draft"]) {
       expect(googleCollectionActionKinds(action)).toContain("gmail-attachments");
     }
-    for (const action of ["list_threads_query", "get_label", "list_drafts", "delete_draft", "send_draft", "batch_modify"]) {
+    for (const action of ["list_threads_query", "get_label", "list_drafts", "delete_draft", "batch_modify"]) {
       expect(googleCollectionActionKinds(action)).not.toContain("gmail-attachments");
     }
   });

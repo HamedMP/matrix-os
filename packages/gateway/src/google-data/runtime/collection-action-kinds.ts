@@ -7,9 +7,9 @@ const attachmentKinds: GoogleDataKind[] = ['gmail-metadata', 'gmail-content', 'g
 const textActions = ['get_profile', 'list_threads', 'get_thread_ids', 'list_messages', 'get_message_text',
   'send_email', 'create_draft', 'search', 'list_labels', 'list_history', 'create_label', 'modify_message', 'delete_unused_label',
   // Mail app (spec 2788): listings, labels, draft lifecycle and label changes carry no attachment bytes.
-  'list_threads_query', 'get_label', 'list_drafts', 'delete_draft', 'send_draft', 'batch_modify'];
-/** Full thread reads may hold inline attachment bytes; draft writes may carry the owner's attachments. */
-const attachmentActions = ['get_message', 'get_attachment', 'get_thread', 'create_html_draft', 'create_reply_draft', 'update_draft'];
+  'list_threads_query', 'get_label', 'list_drafts', 'delete_draft', 'batch_modify'];
+/** Full reads and draft writes may carry attachments. Sending a stored draft can transmit attachments by ID alone. */
+const attachmentActions = ['get_message', 'get_attachment', 'get_thread', 'create_html_draft', 'create_reply_draft', 'update_draft', 'send_draft'];
 
 /** Closed trusted map, independently checked by host and receiver. Full message
  * reads may contain inline attachment bytes; only the preflighted text action

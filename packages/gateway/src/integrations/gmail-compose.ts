@@ -86,6 +86,7 @@ const createReplyDraftSchema = z.strictObject({ ...draftShape, ...threadingShape
   .refine(withinRecipientLimit).refine(fitsRequest);
 const updateDraftSchema = z.strictObject({
   draftId: gmailId,
+  expectedMessageId: gmailId,
   ...draftShape,
   threadId: threadingShape.threadId.optional(),
   inReplyTo: threadingShape.inReplyTo.optional(),
@@ -154,6 +155,7 @@ const pathId = (value: unknown) => encodeURIComponent(gmailId.parse(value));
 
 function mimeInput(p: Record<string, unknown>): MimeMessageInput {
   const draft = p as Partial<MimeMessageInput>;
+  const references = draft.references?.length ? draft.references : draft.inReplyTo ? [draft.inReplyTo] : undefined;
   return {
     ...(draft.to ? { to: draft.to } : {}),
     ...(draft.cc ? { cc: draft.cc } : {}),
@@ -163,7 +165,7 @@ function mimeInput(p: Record<string, unknown>): MimeMessageInput {
     bodyHtml: String(draft.bodyHtml ?? ""),
     ...(draft.attachments ? { attachments: draft.attachments } : {}),
     ...(draft.inReplyTo !== undefined ? { inReplyTo: draft.inReplyTo } : {}),
-    ...(draft.references?.length ? { references: draft.references } : {}),
+    ...(references ? { references } : {}),
   };
 }
 
@@ -266,10 +268,11 @@ const GMAIL_WRITES: Record<string, ServiceAction> = {
     directApi: { method: "POST", url: `${BASE}/drafts`, mapBody: draftResource },
   },
   update_draft: {
-    description: "Replace the whole content of an unsent draft, attachments included. Nothing is sent",
+    description: "Replace the whole content of an unsent draft, attachments included. Requires the message id captured when editing began. Nothing is sent",
     risk: "write",
     params: {
       draftId: idParam("Draft id"),
+      expectedMessageId: idParam("Draft's message.id captured when editing began, or returned by the last successful save"),
       ...draftParams,
       threadId: { ...threadingParams.threadId!, required: false },
       inReplyTo: { ...threadingParams.inReplyTo!, required: false },
@@ -307,6 +310,10 @@ const GMAIL_WRITES: Record<string, ServiceAction> = {
 
 /** Write map keyed by service id, merged by `integrationWriteActions`. */
 export const GMAIL_COMPOSE_WRITE_ACTIONS: Record<string, Record<string, ServiceAction>> = { gmail: GMAIL_WRITES };
+
+export function isGmailComposeAction(action: string): boolean {
+  return Object.hasOwn(GMAIL_COMPOSE_READ_ACTIONS, action) || Object.hasOwn(GMAIL_WRITES, action);
+}
 
 /** Per-action reply caps (bytes) above the 256 KiB default. */
 export const GMAIL_COMPOSE_REPLY_BYTES: Readonly<Record<string, number>> = {

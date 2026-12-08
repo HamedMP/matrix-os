@@ -107,7 +107,7 @@ export function createIntegrationReadCallRoutes(options: {
       // This request gate does not qualify Jev onward processing.
       if (binding) validateJevBoundRead({ ownerId: uid, externalUserId: user.pipedream_external_id,
         connection: selected.connection, binding, action, params, pipedream: options.pipedream, signal: c.req.raw.signal });
-      lease = await admitGoogleCollection(options.googleCollection, c, uid, selected.connection, "/read-call");
+      lease = await admitGoogleCollection(options.googleCollection, c, uid, selected.connection, "/read-call", action);
       if (binding) {
         const data = await executeJevBoundRead({ ownerId: uid, externalUserId: user.pipedream_external_id,
           connection: selected.connection, binding, action, params, pipedream: options.pipedream, signal: c.req.raw.signal, beforeSend: lease?.beforeSend });
