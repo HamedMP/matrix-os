@@ -13,6 +13,7 @@ import { unbindPublicApi } from "../../packages/gateway/src/public-api/define-ro
 import { decideTokenCall } from "../../packages/gateway/src/public-api/token-admission";
 import { registerPublicApi } from "../../packages/gateway/src/public-api/register";
 import * as git from "../../packages/gateway/src/views/git-fetch";
+import { createWatcher } from "../../packages/gateway/src/watcher";
 
 afterEach(() => {
   unbindPublicApi();
@@ -109,6 +110,58 @@ it("delivers Git and state changes to an SDK views.events subscriber after snaps
     await rm(home, { recursive: true, force: true });
   }
 }, 30_000);
+
+it("notifies an SDK subscriber when a local manifest changes its contributed views", async () => {
+  const home = await mkdtemp(join(tmpdir(), "local-view-events-"));
+  const appDir = join(home, "apps", "local");
+  await mkdir(appDir, { recursive: true });
+  const manifestPath = join(appDir, "matrix.json");
+  const writeManifest = (title: string) => writeFile(manifestPath, JSON.stringify({
+    name: "Local", slug: "local", version: "1.0.0", runtime: "static", runtimeVersion: "^1.0.0",
+    contributes: { views: [{ id: "main", title, entry: "index.html" }] },
+  }));
+  await writeManifest("Original title");
+  const watcher = createWatcher(home);
+  const fileChange = vi.fn();
+  watcher.on(fileChange);
+  const app = new Hono();
+  app.use("*", async (c, next) => { markAuthContextReady(c); await next(); });
+  const api = registerPublicApi(app, {
+    env: { NODE_ENV: "test", MATRIX_FLAGS: "all" }, homePath: home, terminal: null, terminalOwnerIds: [], watcher,
+  });
+  const computer = createMatrixClient({
+    platformUrl: "", gatewayUrl: "http://gw", localSlot: "primary", auth: { kind: "session" },
+    fetch: ((input: RequestInfo | URL, init?: RequestInit) => app.request(String(input).replace("http://gw", ""), init)) as typeof fetch,
+  }).computer("primary");
+  const id = "view:local.main";
+  const event = vi.fn();
+  let subscription: ReturnType<typeof computer.subscribe> | undefined;
+  try {
+    const snapshot = await computer.views.list();
+    expect(snapshot.items.find((view) => view.id === id)?.title).toBe("Original title");
+    subscription = computer.subscribe("views.events", {
+      after: snapshot.cursor, onEvent: event, resync: async () => (await computer.views.list()).cursor,
+    });
+    // Chokidar ignores its initial scan. Retry the edit until its polling
+    // observes the existing manifest changing.
+    await vi.waitFor(async () => {
+      if (!fileChange.mock.calls.length) await writeManifest("Edited title");
+      expect(fileChange).toHaveBeenCalledWith(
+        expect.objectContaining({ path: "apps/local/matrix.json", event: "change" }),
+      );
+    }, { timeout: 15_000, interval: 500 });
+    await vi.waitFor(() => expect(event).toHaveBeenCalledWith(
+      expect.objectContaining({ view: id, revision: 1 }),
+      expect.anything(),
+    ), { timeout: 5000 });
+    expect((await computer.views.list()).items.find((view) => view.id === id)?.title).toBe("Edited title");
+  } finally {
+    subscription?.close();
+    await api.close();
+    await watcher.close();
+    await rm(home, { recursive: true, force: true });
+  }
+}, 25_000);
 
 it("does not grant views.events to Admin tokens", () => {
   const claims = { tid: "tok_aaaaaaaaaaaaaaaaaaaa", cmp: null, scp: TOKEN_SCOPE_BUNDLES.admin.scopes } as unknown as ApiAccessClaims;

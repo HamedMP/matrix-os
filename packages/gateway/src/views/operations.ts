@@ -8,6 +8,8 @@ import { listViews } from "./registry.js";
 import { resolveInstalledApp } from "../app-os/trust.js";
 import { listUniqueAppManifests } from "../app-runtime/app-index.js";
 import { declaresView, listInstalledViews } from "./installed.js";
+import { watchInstalledViews } from "./installed-events.js";
+import type { Watcher } from "../watcher.js";
 import type { ViewKillListClient } from "./kill-list.js";
 import { createViewInstaller, ViewInstallError, type ViewInstallErrorCode } from "./install.js";
 import type { AppOsErrorCode } from "@matrix-os/contracts/app-os";
@@ -32,7 +34,12 @@ const INSTALL_ERRORS: Record<ViewInstallErrorCode, Exclude<AppOsErrorCode, "appr
  * created on first use, because the owner database may start after the
  * public API; without it every view operation answers `unavailable`.
  */
-export function registerViewOperations(deps: { kysely: () => Kysely<any> | null; homePath?: string | null; killList?: ViewKillListClient }): { close(): Promise<void> } {
+export function registerViewOperations(deps: {
+  kysely: () => Kysely<any> | null;
+  homePath?: string | null;
+  killList?: ViewKillListClient;
+  watcher?: Watcher;
+}): { close(): Promise<void> } {
   const installer = deps.homePath ? createViewInstaller({ homePath: deps.homePath }) : null;
   const events = registerViewListEvents();
   let ready: Promise<ViewSlotRepository> | null = null;
@@ -61,14 +68,20 @@ export function registerViewOperations(deps: { kysely: () => Kysely<any> | null;
   const gated = async (enabled: Promise<boolean>) => (await enabled) ? null : appOsFailure("unavailable");
 
   const homePath = deps.homePath;
+  const installedWatch = homePath && deps.watcher ? watchInstalledViews({
+    homePath, watcher: deps.watcher, ready: installer!.ready(), changed: events.catalogChanged,
+  }) : null;
   const stopKillWatch = homePath ? deps.killList?.watch((changed) => {
     void listInstalledViews(homePath).then(({ items }) => {
-      events.killListChanged(items.filter((view) => changed.includes(view.id)).map((view) => view.id));
+      events.catalogChanged(items.filter((view) => changed.includes(view.id)).map((view) => view.id));
     }).catch((error: unknown) => {
       console.warn("[views] kill list event failed", error instanceof Error ? error.name : "UnknownError");
     });
   }) : undefined;
-  const notify = (ownerId: string) => (views: readonly ViewId[]) => events.changed(ownerId, views);
+  const notify = (ownerId: string) => (views: readonly ViewId[]) => {
+    if (installedWatch) installedWatch.refresh();
+    else events.changed(ownerId, views);
+  };
 
   registerOperationHandler("views.list", async (principal, _input, ctx) => {
     const off = await gated(ctx.isEnabled("studio_v2_api"));
@@ -78,6 +91,7 @@ export function registerViewOperations(deps: { kysely: () => Kysely<any> | null;
     const cursor = ctx.caller.kind === "owner" ? events.cursor(principal.userId) : undefined;
     const repository = await slots(principal.userId);
     const third = await ctx.isEnabled("studio_v2_third_party_views");
+    if (third) await installedWatch?.ready;
     const result = await listViews({
       disabled: async () => repository ? repository.disabled(principal.userId) : new Set(),
       crashed: async () => repository ? repository.crashed(principal.userId) : new Set(),
@@ -189,6 +203,7 @@ export function registerViewOperations(deps: { kysely: () => Kysely<any> | null;
     async close() {
       stopKillWatch?.();
       events.close();
+      await installedWatch?.close();
       await installer?.close();
     },
   };
