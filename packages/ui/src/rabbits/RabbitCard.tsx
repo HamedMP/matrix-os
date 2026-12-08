@@ -7,7 +7,6 @@ import { isRabbitStatusStale, type RabbitSummary } from "@matrix-os/contracts/ra
 import { RabbitAvatar } from "./RabbitAvatar.js";
 import { RabbitStatePill } from "./RabbitStatePill.js";
 import { RABBIT_STATE_LABEL, formatRabbitToday } from "./rabbit-format.js";
-import { avatarStatusFor } from "./rabbit-presentation.js";
 
 /** R.1 card: avatar, name, role line, status pill, computer chip, today's cost and the Needs bar. */
 export function RabbitCard({ rabbit, now, stale = false, onOpen, onIntent, menu }: {
@@ -37,7 +36,7 @@ export function RabbitCard({ rabbit, now, stale = false, onOpen, onIntent, menu 
       <button type="button" className="matrix-rabbit-card-open" aria-label={label} disabled={!onOpen}
         onClick={() => onOpen?.(rabbit)} onPointerEnter={startIntent} onPointerLeave={cancelIntent} onFocus={startIntent} onBlur={cancelIntent} />
       <header className="matrix-rabbit-card-head">
-        <RabbitAvatar look={rabbit.look} status={avatarStatusFor(rabbit.status.state)} size={48} />
+        <RabbitAvatar look={rabbit.look} size={48} />
         <div className="matrix-rabbit-card-title">
           <span className="matrix-rabbit-card-name">{rabbit.name}</span>
           <span className="matrix-rabbit-card-role">{rabbit.isMatrixRabbit ? `${rabbit.career} · everywhere` : rabbit.career}</span>

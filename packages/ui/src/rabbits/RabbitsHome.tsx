@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import type { RabbitSummary } from "@matrix-os/contracts/rabbits";
 import { RabbitGallery } from "./RabbitGallery.js";
@@ -162,6 +162,22 @@ function RabbitsHomeOwnInventory(props: RabbitsHomeProps) {
   return <RabbitsHomeBody {...props} inventory={inventory} />;
 }
 
+/** The template catalog's size for the sidebar (R.1 "Rabbit templates · 24"). Unknown until it loads; a failure hides it. */
+function useTemplateCount(client: RabbitComputerSource["client"] | undefined): number | null {
+  const [count, setCount] = useState<number | null>(null);
+  useEffect(() => {
+    if (!client) return;
+    const controller = new AbortController();
+    client.templates(controller.signal).then((templates) => setCount(templates.length), (error: unknown) => {
+      if (controller.signal.aborted) return;
+      console.warn("[rabbits] template count unavailable", error instanceof RabbitsClientError ? error.code : "UnknownError");
+      setCount(null);
+    });
+    return () => { controller.abort(); };
+  }, [client]);
+  return count;
+}
+
 function RabbitsHomeBody({ computers, inventory, source, navigation = "sidebar", initialView = "gallery", onOpenChat, navigationTarget, studio = false }: RabbitsHomeProps & { inventory: RabbitInventory }) {
   const { slices, rabbits, refresh } = inventory;
   const recordComputer = computers[0];
@@ -176,8 +192,9 @@ function RabbitsHomeBody({ computers, inventory, source, navigation = "sidebar",
   const onRetire = (rabbit: RabbitSummary) => { setView({ kind: "gallery" }); actions.onRetire(rabbit); };
   const onNewRabbit = recordComputer ? () => setView({ kind: "hatch", computerId: recordComputer.id }) : undefined;
   const onTemplates = recordComputer ? () => setView({ kind: "templates", computerId: recordComputer.id }) : undefined;
+  const templateCount = useTemplateCount(navigation === "none" ? undefined : recordComputer?.client);
   const sidebar = <RabbitSidebar rabbits={visible} currentId={view.kind === "profile" ? view.rabbitId : undefined} onOpen={onOpen}
-    onNewRabbit={onNewRabbit} onTemplates={onTemplates}
+    onNewRabbit={onNewRabbit} onTemplates={onTemplates} {...(templateCount ? { templateCount } : {})}
     warrens={warrens.list} onOpenWarren={(warrenId) => setView({ kind: "warren", warrenId })}
     onNewWarren={recordComputer ? async (name) => {
       const created = await warrens.create(name);
