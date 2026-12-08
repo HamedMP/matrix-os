@@ -207,9 +207,12 @@ export default function TerminalView({
   const api = useConnection((state) => state.api);
   const pasteApi = sessionName.startsWith("local:") ? null : api;
   const terminalThemeId = useTerminalAppearance((state) => state.themeId);
-  const terminalTheme = getDesktopTerminalXtermTheme(terminalThemeId);
+  const accountXtermTheme = useTerminalAppearance((state) => state.account?.xtermTheme ?? null);
+  const terminalTheme = getDesktopTerminalXtermTheme(terminalThemeId, accountXtermTheme);
   const latestTerminalThemeIdRef = useRef(terminalThemeId);
   latestTerminalThemeIdRef.current = terminalThemeId;
+  const latestAccountThemeRef = useRef(accountXtermTheme);
+  latestAccountThemeRef.current = accountXtermTheme;
   const hostRef = useRef<HTMLDivElement>(null);
   const [stateSessionName, setStateSessionName] = useState(sessionName);
   const termRef = useRef<Terminal | null>(null);
@@ -231,7 +234,7 @@ export default function TerminalView({
     const terminal = termRef.current;
     const attachment = attachmentRef.current;
     if (!terminal || !attachment) return;
-    const facts = terminalDisplayFacts(terminal, getDesktopTerminalXtermTheme(latestTerminalThemeIdRef.current));
+    const facts = terminalDisplayFacts(terminal, getDesktopTerminalXtermTheme(latestTerminalThemeIdRef.current, latestAccountThemeRef.current));
     const key = JSON.stringify(facts);
     if (key === sentFactsRef.current) return;
     sentFactsRef.current = key;
@@ -316,7 +319,7 @@ export default function TerminalView({
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const theme = getDesktopTerminalXtermTheme(latestTerminalThemeIdRef.current);
+    const theme = getDesktopTerminalXtermTheme(latestTerminalThemeIdRef.current, latestAccountThemeRef.current);
     const screenReaderMode = navigator.webdriver === true;
     const terminal = new Terminal({
       allowProposedApi: true,
@@ -618,12 +621,12 @@ export default function TerminalView({
   useEffect(() => {
     const terminal = termRef.current;
     if (!terminal) return;
-    const theme = getDesktopTerminalXtermTheme(terminalThemeId);
+    const theme = getDesktopTerminalXtermTheme(terminalThemeId, accountXtermTheme);
     terminal.options.theme = theme;
     applyTerminalSurfaceTheme(terminal.element, theme.background);
     gridPresentationRef.current?.schedule();
     sendDisplayFacts();
-  }, [sendDisplayFacts, terminalThemeId]);
+  }, [accountXtermTheme, sendDisplayFacts, terminalThemeId]);
 
   // Attach lifecycle — only the active tab holds the live socket (L4).
   useEffect(() => {
