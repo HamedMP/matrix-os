@@ -462,6 +462,7 @@ export const INVOKE_CHANNELS = {
       z.strictObject({
         kind: z.literal("browser"),
         url: z.string().min(1).max(2_048),
+        route: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/).optional(),
         bounds: BoundsSchema,
         active: z.boolean().optional(),
       }),

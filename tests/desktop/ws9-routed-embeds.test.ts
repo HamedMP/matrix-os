@@ -1,0 +1,79 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { EmbedService } from "@desktop/main/embeds/embed-service";
+import type { Bounds } from "@desktop/main/embeds/embed-manager";
+import { createBrowserRouter, routedPartitionFor } from "@desktop/main/browser-router/router";
+import { migrateLegacyBrowserSession } from "../../desktop/src/renderer/src/features/browser/Ws9NativeBrowser";
+
+vi.mock("electron", () => ({
+  net: { request: vi.fn() },
+  session: { fromPartition: vi.fn() },
+}));
+
+const BOUNDS: Bounds = { x: 0, y: 0, width: 800, height: 600 };
+
+describe("WS-9 C2 routed browser router", () => {
+  it("points each computer's own partition at its own proxy, with no DIRECT and loopback not bypassed", async () => {
+    const configs: Array<{ partition: string; config: { proxyRules: string; proxyBypassRules?: string } }> = [];
+    const router = createBrowserRouter({
+      getGatewayOrigin: () => "https://app.example.test",
+      getToken: () => "token",
+      sessionFor: (partition) => ({ setProxy: async (config) => { configs.push({ partition, config }); } }),
+      createClient: () => ({ open: vi.fn(), close: vi.fn(), state: () => "idle" }) as never,
+      startProxy: async () => ({ port: 51234, username: "matrix", password: "secret", close: async () => {} }),
+    });
+    expect(await router.partitionFor("build")).toBe("persist:computer-build");
+    expect(await router.partitionFor("build")).toBe("persist:computer-build");
+    expect(configs).toEqual([{ partition: "persist:computer-build", config: { proxyRules: "http=127.0.0.1:51234;https=127.0.0.1:51234", proxyBypassRules: "<-loopback>" } }]);
+    expect(configs[0]!.config.proxyRules).not.toContain("DIRECT");
+    expect(router.credentialFor("127.0.0.1", 51234)).toEqual({ username: "matrix", password: "secret" });
+    expect(router.credentialFor("127.0.0.1", 9999)).toBeNull();
+    expect(router.credentialFor("proxy.example.com", 51234)).toBeNull();
+    expect(() => routedPartitionFor("../browser")).toThrow();
+    await router.close();
+  });
+});
+
+describe("WS-9 C2 routed browser embeds", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  function service(partitionFor: (slot: string) => Promise<string>) {
+    const embeds = new EmbedService({
+      getWindow: () => null,
+      getGatewayOrigin: () => "https://gateway.test",
+      getToken: () => "token",
+      emitState: vi.fn(),
+      routedBrowser: { partitionFor },
+    });
+    const internals = embeds as unknown as { manager: { open: (...args: unknown[]) => string } };
+    const open = vi.spyOn(internals.manager, "open").mockImplementation((...args) => (args[4] as { id: string }).id);
+    return { embeds, open };
+  }
+
+  it("opens a routed tab in the computer's partition, including the computer's localhost", async () => {
+    const { embeds, open } = service(async (slot) => `persist:computer-${slot}`);
+    const result = await embeds.open({ kind: "browser", url: "http://localhost:5173/recipes", route: "build", bounds: BOUNDS });
+    expect(result.state).toBe("loading");
+    expect(open).toHaveBeenCalledWith("browser", null, BOUNDS, "http://localhost:5173/recipes", expect.objectContaining({ partition: "persist:computer-build" }));
+  });
+
+  it("fails instead of going direct when the route cannot be set up, and refuses non-web schemes", async () => {
+    const { embeds, open } = service(async () => { throw new Error("route unavailable"); });
+    expect((await embeds.open({ kind: "browser", url: "https://example.com", route: "build", bounds: BOUNDS })).state).toBe("failed");
+    expect((await embeds.open({ kind: "browser", url: "file:///etc/passwd", route: "build", bounds: BOUNDS })).state).toBe("failed");
+    expect(open).not.toHaveBeenCalled();
+  });
+});
+
+describe("WS-9 C1 Electron tab migration", () => {
+  it("moves the old session's tabs to This Mac once and removes the old key", () => {
+    const store = new Map<string, string>([["matrix.desktop.browser.session.v1", JSON.stringify({
+      tabs: [{ id: "a", url: "https://example.com/" }, { id: "b", url: "javascript:alert(1)" }, { id: "c", url: null }],
+      activeId: "a",
+    })]]);
+    const storage = { getItem: (key: string) => store.get(key) ?? null, removeItem: (key: string) => { store.delete(key); } };
+    const migrated = migrateLegacyBrowserSession(storage);
+    expect(migrated?.tabs.map((tab) => [tab.mode, tab.computerId, tab.url])).toEqual([["this_mac", "local", "https://example.com/"]]);
+    expect(store.has("matrix.desktop.browser.session.v1")).toBe(false);
+    expect(migrateLegacyBrowserSession(storage)).toBeNull();
+  });
+});
