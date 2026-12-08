@@ -2,7 +2,7 @@ import { hostname } from "node:os";
 import { Hono } from "hono";
 import type { StudioV2ModuleContext, StudioV2ModuleHandle } from "../server/studio-v2-startup.js";
 import { BRAIN_CAPTURE_PORT, BRAIN_SEARCH_PORT, FEATURE_GATE_PORT } from "../brain/ports.js";
-import { createKernelBrainAnswer } from "../brain/ask/kernel-answer.js";
+import { BRAIN_ONBOARDING_BUILT_IN_AI_ID, createKernelBrainAnswer } from "../brain/ask/kernel-answer.js";
 import type { Kysely } from "kysely";
 import type { BrainDatabase } from "../brain/database.js";
 import { BrainEventBus } from "../brain/events.js";
@@ -41,6 +41,7 @@ export interface StartBrainOptions {
   flags?: BrainFeatureGate;
   /** The model behind Ask; null means Ask answers `no_route` and search still works. */
   answer?: BrainAnswerPort | null;
+  onboardingAnswer?: BrainAnswerPort | null;
   /** Tests and perf lanes may start without the vault watcher (default on). */
   watchVault?: boolean;
   /** WS-9 desktop.icons.placeNew; null leaves accepted apps in the launcher only. */
@@ -133,7 +134,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
       });
     }
     runtime = { vault, events, index: null, capture: { captures, daily: new BrainDailyService(vault, captures), vault }, settings, answer: options.answer ?? null,
-      onboarding: { sessions: new BrainOnboardingService(db, options.answer ?? null), suggestions: new BrainSuggestionService(db, options.appPlacer ?? null, undefined, (app) => isOwnerAppInstalled(options.homePath, app)) },
+      onboarding: { sessions: new BrainOnboardingService(db, options.onboardingAnswer ?? null), suggestions: new BrainSuggestionService(db, options.appPlacer ?? null, undefined, (app) => isOwnerAppInstalled(options.homePath, app)) },
       entities: ownerId ? new BrainEntityRepository(db, vault, (owner, change) => events.append(owner, { type: "brain.entity.changed", payload: change })) : null };
     if (ownerId) {
       try {
@@ -320,6 +321,7 @@ export async function startBrainStudio(ctx: StudioV2ModuleContext): Promise<Stud
     app, homePath: ctx.homePath, db: ctx.kysely, ownerIds: ctx.ownerIds, env: ctx.env,
     flags: { isEnabled: (flag) => (ctx.ports.get(FEATURE_GATE_PORT) ?? fallback).isEnabled(flag) },
     answer: createKernelBrainAnswer({ appAi: () => ctx.appAiRoutes ?? null }),
+    onboardingAnswer: createKernelBrainAnswer({ appAi: () => ctx.appAiRoutes ?? null, builtIn: BRAIN_ONBOARDING_BUILT_IN_AI_ID }),
   });
   try {
     if (brain.capturePort) ctx.ports.provide(BRAIN_CAPTURE_PORT, brain.capturePort);
