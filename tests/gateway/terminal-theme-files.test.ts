@@ -209,8 +209,9 @@ describe.each([
 
   it("the routes answer with a generic error that names no path", async () => {
     const { files, untouched } = await redirected();
+    const notifyOwner = vi.fn();
     const routes = new Hono().route("/api/terminal/themes", createTerminalThemeRoutes({
-      files, getPrincipal: () => ({ userId: "owner", source: "jwt" }), terminalOwnerIds: ["owner"], enabled: () => true,
+      files, getPrincipal: () => ({ userId: "owner", source: "jwt" }), terminalOwnerIds: ["owner"], enabled: () => true, notifyOwner,
     }));
     const json = { "content-type": "application/json" };
     const responses = await Promise.all([
@@ -223,6 +224,7 @@ describe.each([
       expect(response.status).toBe(503);
       expect(await response.json()).toEqual({ error: "runtime_unavailable" });
     }
+    expect(notifyOwner, "a failed write announces nothing").not.toHaveBeenCalled();
     await untouched();
   });
 });
@@ -263,17 +265,43 @@ describe("terminal theme directory checks", () => {
 });
 
 describe("theme routes", () => {
-  function app(files: TerminalThemeFiles, userId = "owner") {
+  function app(files: TerminalThemeFiles, userId = "owner", notifyOwner = vi.fn()) {
     return new Hono().route("/api/terminal/themes", createTerminalThemeRoutes({
-      files, getPrincipal: () => ({ userId, source: "jwt" }), terminalOwnerIds: ["owner"], enabled: () => true,
+      files, getPrincipal: () => ({ userId, source: "jwt" }), terminalOwnerIds: ["owner"], enabled: () => true, notifyOwner,
     }));
   }
+
+  // Fault detected (Codex review r2 P1-7): theme writes had no production notification, so
+  // editing the selected palette left the owner's other windows on the old colors.
+  it("each successful create, update and delete announces a generic terminal-themes:changed to the owner", async () => {
+    const { files } = await store();
+    const notifyOwner = vi.fn();
+    const routes = app(files, "owner", notifyOwner);
+    const json = { "content-type": "application/json" };
+    const announced = () => notifyOwner.mock.calls.at(-1);
+
+    expect((await routes.request("/api/terminal/themes", { method: "POST", headers: json, body: JSON.stringify({ themes: [input("Night Owl")] }) })).status).toBe(201);
+    expect(notifyOwner).toHaveBeenCalledTimes(1);
+    expect(announced()).toEqual(["owner", { type: "terminal-themes:changed", updatedAt: expect.any(String) }]);
+    expect(Number.isNaN(Date.parse(announced()![1].updatedAt))).toBe(false);
+
+    expect((await routes.request("/api/terminal/themes/night-owl", { method: "PUT", headers: json, body: JSON.stringify({ ...input("Night Owl"), background: "#101010" }) })).status).toBe(200);
+    expect(notifyOwner).toHaveBeenCalledTimes(2);
+    expect((await routes.request("/api/terminal/themes/night-owl", { method: "DELETE" })).status).toBe(200);
+    expect(notifyOwner).toHaveBeenCalledTimes(3);
+    expect(announced()).toEqual(["owner", { type: "terminal-themes:changed", updatedAt: expect.any(String) }]);
+
+    // Nothing changed: no announcement.
+    expect((await routes.request("/api/terminal/themes/night-owl", { method: "DELETE" })).status).toBe(404);
+    expect((await routes.request("/api/terminal/themes", { method: "POST", headers: json, body: JSON.stringify({ themes: [] }) })).status).toBe(400);
+    expect(notifyOwner).toHaveBeenCalledTimes(3);
+  });
 
   // Detects a flag check that is not awaited: a pending Promise is truthy and would leave the routes on.
   it("every theme route answers 503 when the async feature gate says off", async () => {
     const { files } = await store();
     const off = new Hono().route("/api/terminal/themes", createTerminalThemeRoutes({
-      files, getPrincipal: () => ({ userId: "owner", source: "jwt" }), terminalOwnerIds: ["owner"], enabled: async () => false,
+      files, getPrincipal: () => ({ userId: "owner", source: "jwt" }), terminalOwnerIds: ["owner"], enabled: async () => false, notifyOwner: vi.fn(),
     }));
     expect((await off.request("/api/terminal/themes")).status).toBe(503);
     const created = await off.request("/api/terminal/themes", {

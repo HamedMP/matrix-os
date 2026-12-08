@@ -212,6 +212,7 @@ export function registerShellTerminalRoutes(options: ShellTerminalRouteOptions) 
     files: new TerminalThemeFiles({ homePath, reservedIds: BUILTIN_TERMINAL_THEME_IDS }),
     getPrincipal: (c) => requireRequestPrincipal(c),
     terminalOwnerIds: terminalRuntimeOwnerIds,
+    notifyOwner: (ownerId, event) => options.notifyOwner(ownerId, event),
   }));
   app.route("/api/terminal/search", createTerminalSearchRoutes({
     runtime: terminalWorkspaceRuntime,
