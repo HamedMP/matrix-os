@@ -9,6 +9,7 @@ import {
   InterviewListSchema,
   InterviewResultsSchema,
   IdeaListSchema,
+  InterviewAnalyticsSchema,
   IdeaSchema,
   type IdeaInput,
   type IdeaStatus,
@@ -145,6 +146,10 @@ export function createDiscoveryClient(options: DiscoveryClientOptions) {
         call(InvitationBatchResultSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/invitations`, { method: "POST", body: batch }),
       remind: (programmeId: string, interviewId: string, invitationIds: string[]) =>
         call(RemindResultSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/invitations/remind`, { method: "POST", body: { invitationIds } }),
+    },
+    analytics: {
+      interviews: (programmeId: string | null, signal?: AbortSignal) => call(InterviewAnalyticsSchema, `/analytics/interviews${programmeId ? `?programmeId=${enc(programmeId)}` : ""}`, { signal }),
+      interviewsCsvUrl: (programmeId: string | null) => resolveUrl(`/api/discovery/analytics/interviews.csv${programmeId ? `?programmeId=${enc(programmeId)}` : ""}`),
     },
     ideas: {
       list: (programmeId: string, signal?: AbortSignal) => call(IdeaListSchema, `/programmes/${enc(programmeId)}/ideas`, { signal }),

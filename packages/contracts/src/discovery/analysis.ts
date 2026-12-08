@@ -229,3 +229,20 @@ export function coverageFromAnswers(questionsPerTopic: ReadonlyMap<string, numbe
   if (asked === 0 || answered === 0) return "not_covered";
   return answered >= asked ? "full" : "partial";
 }
+
+/** R13 interview analytics (78.8): counts only; session rows carry status, never content. */
+export const InterviewAnalyticsSchema = z.strictObject({
+  window: z.strictObject({ from: z.iso.datetime(), to: z.iso.datetime(), weeks: z.number().int().positive() }),
+  programmeId: z.string().nullable(),
+  started: z.number().int().nonnegative(),
+  completed: z.number().int().nonnegative(),
+  abandoned: z.number().int().nonnegative(),
+  declined: z.number().int().nonnegative(),
+  averageMinutes: z.number().nonnegative().nullable(),
+  targetMinutes: z.number().nonnegative().nullable(),
+  perWeek: z.array(z.strictObject({ weekStart: z.iso.date(), completed: z.number().int().nonnegative() })).max(26),
+  perInterview: z.array(z.strictObject({ interviewId: z.string(), title: z.string().max(120), programmeTitle: z.string().max(120), invited: z.number().int().nonnegative(), done: z.number().int().nonnegative(), inProgress: z.number().int().nonnegative() })).max(500),
+  sessions: z.array(z.strictObject({ interviewTitle: z.string().max(120), state: z.string().max(20), minutes: z.number().int().nonnegative().nullable(), at: z.iso.datetime() })).max(500),
+});
+export type InterviewAnalytics = z.infer<typeof InterviewAnalyticsSchema>;
+export const ANALYTICS_DEFAULT_WEEKS = 6;

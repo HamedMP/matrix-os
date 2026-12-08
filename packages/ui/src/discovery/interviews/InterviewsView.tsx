@@ -6,13 +6,14 @@ import { EmptyTile } from "../empty/EmptyTiles.js";
 import { StatusPill } from "../primitives/StatusPill.js";
 import { useSingleKeyShortcut } from "../use-shortcut.js";
 import { InterviewWizard } from "./InterviewWizard.js";
+import { InterviewAnalyticsView } from "./InterviewAnalyticsView.js";
 import { InviteManager } from "./InviteManager.js";
 import { RespondentFlow } from "../respond/RespondentFlow.js";
 import { memberTransport } from "../respond/transport.js";
 import { ResultsView } from "../results/ResultsView.js";
 import { SharedTranscripts } from "../results/SharedTranscripts.js";
 
-type Mode = { kind: "list" } | { kind: "edit"; interview: Interview | null } | { kind: "detail"; interviewId: string };
+type Mode = { kind: "list" } | { kind: "edit"; interview: Interview | null } | { kind: "detail"; interviewId: string } | { kind: "analytics" };
 
 const STATUS_TONE = { draft: "neutral", published: "success", archived: "neutral" } as const;
 const STATUS_LABEL = { draft: "Draft", published: "Published", archived: "Archived" } as const;
@@ -61,6 +62,7 @@ export function InterviewsView({ client, programme, isAdmin, now }: { client: Di
     );
   }
 
+  if (mode.kind === "analytics") return <InterviewAnalyticsView client={client} programmeId={programme.id} programmeTitle={programme.title} onBack={() => setMode({ kind: "list" })} />;
   if (mode.kind === "detail") {
     const interview = items?.find((item) => item.id === mode.interviewId);
     if (!interview) return null;
@@ -72,16 +74,17 @@ export function InterviewsView({ client, programme, isAdmin, now }: { client: Di
   if (items.length === 0) {
     return <div className="mdisc-tile-wrap"><EmptyTile kind="interviews" {...(isAdmin ? { onAction: startNew } : {})} actionDisabledReason="Only programme admins plan interviews" /></div>;
   }
-  return <InterviewList items={isAdmin ? items : items.filter((item) => item.status === "published")} isAdmin={isAdmin} onNew={startNew} onOpen={(item) => setMode(item.status === "draft" && isAdmin ? { kind: "edit", interview: item } : { kind: "detail", interviewId: item.id })} />;
+  return <InterviewList items={isAdmin ? items : items.filter((item) => item.status === "published")} isAdmin={isAdmin} onNew={startNew} onAnalytics={() => setMode({ kind: "analytics" })} onOpen={(item) => setMode(item.status === "draft" && isAdmin ? { kind: "edit", interview: item } : { kind: "detail", interviewId: item.id })} />;
 }
 
-function InterviewList({ items, isAdmin, onNew, onOpen }: { items: Interview[]; isAdmin: boolean; onNew: () => void; onOpen: (item: Interview) => void }) {
+function InterviewList({ items, isAdmin, onNew, onOpen, onAnalytics }: { items: Interview[]; isAdmin: boolean; onNew: () => void; onOpen: (item: Interview) => void; onAnalytics: () => void }) {
   return (
     <div className="mdisc-interviews">
       <header className="mdisc-card-head">
         <h3>Interviews</h3>
         <span className="mdisc-muted">{items.length}</span>
-        {isAdmin ? <button type="button" className="mdisc-button mdisc-button-dark mdisc-push" onClick={onNew} title="New interview (N)"><Plus size={14} aria-hidden="true" /> New interview</button> : null}
+        {isAdmin ? <button type="button" className="mdisc-button mdisc-push" onClick={onAnalytics}>Analytics</button> : null}
+        {isAdmin ? <button type="button" className="mdisc-button mdisc-button-dark" onClick={onNew} title="New interview (N)"><Plus size={14} aria-hidden="true" /> New interview</button> : null}
       </header>
       <ul className="mdisc-interview-list">
         {items.map((item) => (

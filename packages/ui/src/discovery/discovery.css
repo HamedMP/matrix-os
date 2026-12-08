@@ -285,3 +285,6 @@
 .mdisc-return dt { font-size: 11px; color: var(--mdisc-muted); text-transform: uppercase; letter-spacing: 0.06em; }
 .mdisc-return dd { margin: 4px 0 0; font-weight: 600; }
 .mdisc-risks { margin: 0; padding-left: 18px; }
+.mdisc-weeks { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; height: 160px; align-items: end; }
+.mdisc-weeks li { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; height: 100%; }
+.mdisc-week-bar { width: 100%; max-width: 36px; min-height: 2px; border-radius: 4px 4px 0 0; background: var(--mdisc-success); }

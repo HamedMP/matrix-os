@@ -26,6 +26,7 @@ import { registerPrivacyRoutes } from "./privacy.js";
 import { registerQuestionnaireRoutes } from "./questionnaires.js";
 import { registerIdeaRoutes } from "./ideas.js";
 import type { IdeaService } from "../idea-service.js";
+import type { AnalyticsService } from "../analytics-service.js";
 import type { QuestionnaireService } from "../questionnaire-service.js";
 
 export const DISCOVERY_JSON_BODY_LIMIT = 64 * 1024;
@@ -45,6 +46,7 @@ export interface DiscoveryRouteDeps {
   privacy?: PrivacyService;
   questionnaires?: QuestionnaireService;
   ideas?: IdeaService;
+  analytics?: AnalyticsService;
   personas?: VoicePersonasPort;
   warn?: (event: string, error: unknown) => void;
 }
@@ -110,6 +112,20 @@ export function createDiscoveryRoutes(deps: DiscoveryRouteDeps): Hono {
     if (!links) degraded.push("public_links_off");
     const status: DiscoveryStatus = { enabled: true, role: actor.role, host: deps.host, degraded, counts: await deps.overview.counts() };
     return c.json(status);
+  });
+
+  const AnalyticsQuerySchema = z.strictObject({ programmeId: ProgrammeIdSchema.optional(), weeks: z.coerce.number().int().min(1).max(26).optional() });
+  app.get("/analytics/interviews", async (c) => {
+    requireAdmin(deps.resolveActor(c));
+    if (!deps.analytics) throw new DiscoveryError("unavailable");
+    const query = parse(AnalyticsQuerySchema, c.req.query());
+    return c.json(await deps.analytics.interviews(query.programmeId ?? null, query.weeks));
+  });
+  app.get("/analytics/interviews.csv", async (c) => {
+    requireAdmin(deps.resolveActor(c));
+    if (!deps.analytics) throw new DiscoveryError("unavailable");
+    const query = parse(AnalyticsQuerySchema, c.req.query());
+    return c.body(await deps.analytics.interviewsCsv(query.programmeId ?? null, query.weeks), 200, { "content-type": "text/csv; charset=utf-8", "content-disposition": 'attachment; filename="interview-analytics.csv"' });
   });
 
   app.get("/programmes", async (c) => {
