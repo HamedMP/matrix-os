@@ -25,6 +25,8 @@ import {
   TopBar,
 } from "./OSWindow";
 import { BotDetailsContext, SurfaceChromeContext, type SurfaceChromeSpec } from "./SurfaceChrome";
+import SurfaceIcon from "./SurfaceIcon";
+import { OSWindowStudioHeader, STUDIO_WINDOW_HEADER_HEIGHT } from "./StudioWindowHeader";
 import { HostedWorkSidebar, HOSTED_WORK_SIDEBAR_WIDTH } from "../work/HostedWorkSidebar";
 import { WorkSurfaceRuntimeProvider } from "../work/WorkSurfaceRuntime";
 import { MATRIX_FILE_DRAG_TYPE } from "../chat/attachments/matrix-file-attachment";
@@ -81,7 +83,10 @@ export default function DesktopSurfaceFrame({
   onMinimize,
   onMaximize,
   onBoundsChange,
+  studioChrome,
 }: {
+  /** WS-9 `studio_v2_ws9`: windows get the Figma 8.3 identity header; `subtitle` names the computer. */
+  studioChrome?: { subtitle: string };
   tab: Tab;
   surface: DesktopSurface;
   active: boolean;
@@ -247,10 +252,25 @@ export default function DesktopSurfaceFrame({
   const workChatTitle = isWorkSurface && tab.chatId
     ? surfaceChrome?.title ?? tab.chatTitle ?? "Chat"
     : undefined;
-  const showsSurfaceTopBar = isWindow
+  const studioHeader = isWindow && studioChrome ? (
+    <OSWindowStudioHeader
+      title={typeof workChatTitle === "string" ? workChatTitle : tab.title}
+      subtitle={studioChrome.subtitle}
+      icon={<SurfaceIcon tab={tab} size={14} />}
+      actions={surfaceChrome?.leftActions || surfaceChrome?.rightActions
+        ? <>{surfaceChrome.leftActions}{surfaceChrome.rightActions}</>
+        : undefined}
+      panelLabel={isWorkSurface ? "Toggle Chat sidebar" : "Toggle sidebar"}
+      onClose={onClose}
+      onMinimize={onMinimize}
+      onMaximize={onMaximize}
+      onDragStart={(event) => startPointerInteraction(event)}
+    />
+  ) : null;
+  const showsSurfaceTopBar = !studioHeader && (isWindow
     || isWorkSurface
     || Boolean(workChatTitle)
-    || Boolean(surfaceChrome && (!isWorkSurface || surfaceChrome.rightActions));
+    || Boolean(surfaceChrome && (!isWorkSurface || surfaceChrome.rightActions)));
 
   const frame = (
     <SurfaceChromeContext.Provider value={surfaceChromeHost}>
@@ -264,6 +284,8 @@ export default function DesktopSurfaceFrame({
       ) : undefined}
       safeAreaLayout={sidebarOwnsChrome ? "sidebar" : "pane"}
       topBarReservesSafeArea={isWindow || !isWorkSurface}
+      header={studioHeader}
+      headerHeight={STUDIO_WINDOW_HEADER_HEIGHT}
       topBar={showsSurfaceTopBar ? (
         <TopBar
           title={surfaceChrome?.hideTitle ? undefined : workChatTitle ?? (sidebarHidesTitle && !surfaceChrome?.showTitle ? undefined : surfaceChrome ? surfaceChrome.title : tab.title)}

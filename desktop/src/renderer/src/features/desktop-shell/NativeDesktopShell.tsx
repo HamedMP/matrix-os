@@ -16,6 +16,10 @@ import { useElectronStoreEnabled } from "../store/use-electron-store-enabled";
 import { bundledDesktopIconForPath, desktopTabsWithLiveAppArtwork } from "./bundled-app-icons";
 import DesktopSurfaceFrame from "./DesktopSurfaceFrame";
 import DesktopTaskbar from "./DesktopTaskbar";
+import StudioDock from "./StudioDock";
+import { studioDockPinsFrom } from "./studio-dock-pins";
+import { useNativeWs9Flags } from "./use-native-ws9-flags";
+import { useActiveComputerLabel } from "./use-active-computer-label";
 import { NATIVE_DESKTOP_LAYOUT } from "../../design/layering";
 import DesktopBackground from "./DesktopBackground";
 import DesktopLaunchpad from "./DesktopLaunchpad";
@@ -335,8 +339,18 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
     });
     return [...fixed, ...generated];
   }, [installedApps, openRoot, openTab, platformHost, runtimeSlot, storeEnabled]);
+  const ws9Flags = useNativeWs9Flags();
+  const computerLabel = useActiveComputerLabel();
+  const studioChrome = useMemo(
+    () => (ws9Flags?.studio_v2_ws9 ? { subtitle: computerLabel } : undefined),
+    [computerLabel, ws9Flags?.studio_v2_ws9],
+  );
+  const studioDockPins = useMemo(
+    () => (ws9Flags?.studio_v2_ws9 ? studioDockPinsFrom(destinations) : null),
+    [destinations, ws9Flags?.studio_v2_ws9],
+  );
   // An icon whose app is missing is not drawn, so it takes no slot from a visible one.
-  const extras = useNativeDesktopExtras(api);
+  const extras = useNativeDesktopExtras(api, { runtimeSlot, authGeneration });
   const folders = useDesktopFolders(extras);
   const arrivals = useNewAppArrivals(extras);
   // Every launch path (tile, menu Open, folder) clears the New badge.
@@ -552,6 +566,7 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
               onMinimize={() => minimizeApp(tab.id)}
               onMaximize={() => maximizeApp(tab.id)}
               onBoundsChange={(bounds) => moveAppWindow(tab.id, bounds)}
+              studioChrome={studioChrome}
             />
           );
           })}
@@ -569,7 +584,18 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
           onSwitchOsView={setDesktopMode}
         />
       ) : null}
-      {!tabWorkspaceActive ? (
+      {!tabWorkspaceActive && studioDockPins ? (
+        <StudioDock
+          tabs={displayTabs}
+          surfaces={surfaces}
+          activeTabId={activeTabId}
+          leading={studioDockPins.leading}
+          trailing={studioDockPins.trailing}
+          launcherOpen={launcherOpen}
+          onOpenApps={toggleAppLauncher}
+          onActivate={focusApp}
+        />
+      ) : !tabWorkspaceActive ? (
         <DesktopTaskbar
           tabs={displayTabs}
           surfaces={surfaces}
