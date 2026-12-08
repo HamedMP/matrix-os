@@ -1,57 +1,56 @@
-import type { MatrixFundedCredentialProvider } from "../../funded-ai-credential-manager.js";
-import { resolveKernelCredentialSources, type KernelCredentialAccessSourceId } from "../../kernel-credentials.js";
-import { generateSideChatText, SIDE_CHAT_MODEL_ID } from "../../chat/side-chat-generation.js";
+import type { AppAiRouteRuntime } from "../../app-ai/runtime.js";
 import type { BrainAnswerPort, BrainAnswerRoute } from "./service.js";
 
-const LABELS = {
-  matrix_included: "Matrix AI",
-  owner_anthropic_key: "Your Anthropic key",
-  owner_anthropic_profile: "Your Anthropic account",
-  owner_claude_profile: "Your Claude account",
-} as const satisfies Record<KernelCredentialAccessSourceId, string>;
+/**
+ * Brain's identity in the owner's app-AI policy (`system/app-ai.json`).
+ *
+ * Grant decision: Brain needs the same owner grant as any other app. The only first-party rule the
+ * app-AI runtime has is the default for the shipped office apps, which applies while no owner policy
+ * exists and the installed copy under `~/apps` is the trusted first-party one. Brain is a built-in,
+ * not an installed app, so that rule cannot vouch for it, and no default is invented here: until the
+ * owner lists `brain` under app AI, Ask has no route and answers `no_route`.
+ */
+export const BRAIN_APP_AI_ID = "brain";
 
-const routeIdFor = (id: KernelCredentialAccessSourceId) => `${id}:${SIDE_CHAT_MODEL_ID}`;
+const UNAVAILABLE: BrainAnswerRoute = { available: false, label: "", allowsGoogleData: false };
 
 /**
- * Ask on the owner's kernel AI access (the credential their Matrix agent already uses), through the
- * same tool-free completion path as side chat (Matrix AI via the funded API route). Google-origin
- * snippets are not sent in v1 (no google-data inference grant yet).
+ * Ask on the owner's selected app-AI route (Q-3, S-5): the route their app-AI policy fixes, else
+ * their active route. Tool-free text in, text out. Google-origin snippets are not sent in v1 (no
+ * google-data inference grant yet).
  *
- * One route per ask: `describe` resolves the access source and reports it, and `complete` sends the
- * prompt only to that same access source. If the owner's selection changed in between, or the route
- * is not one this adapter described, completion fails and no snippet leaves the computer.
+ * One route per ask: `describe` resolves the selected route and reports its label (the privacy page
+ * shows the same one), and `complete` generates only while the selection still resolves to that
+ * route. If the grant, the selection or its availability changed in between, or the route is not
+ * one this adapter described, completion fails and no snippet leaves the computer.
+ *
+ * `appAi` is read per call because app AI starts after Brain in gateway startup; until it has
+ * started (or when it failed to), Ask has no route.
  */
-export function createKernelBrainAnswer(options: {
-  homePath: string;
-  fundedProvider?: MatrixFundedCredentialProvider;
-  env?: NodeJS.ProcessEnv;
-}): BrainAnswerPort {
-  const env = options.env ?? process.env;
+export function createKernelBrainAnswer(options: { appAi: () => AppAiRouteRuntime | null }): BrainAnswerPort {
   return {
     async describe(signal) {
-      signal.throwIfAborted();
-      const sources = await resolveKernelCredentialSources(options.homePath, env, options.fundedProvider);
-      const id = sources.selectedAccessSourceId;
-      const state = id === "matrix_included" ? sources.matrixIncluded.state : id === "owner_anthropic_key" ? sources.ownerApiKey.state : sources.ownerProfile.state;
-      return { available: state === "ready" || state === "unverified", label: LABELS[id], allowsGoogleData: false, routeId: routeIdFor(id) };
+      const appAi = options.appAi();
+      if (!appAi) return UNAVAILABLE;
+      try {
+        const route = await appAi.resolveRoute(BRAIN_APP_AI_ID, signal);
+        return route ? { available: true, label: route.label, allowsGoogleData: false, routeId: route.id } : UNAVAILABLE;
+      } catch (error: unknown) {
+        // An unreadable policy or provider state is not a route: fail closed, keep the cause server-side.
+        console.warn("[brain] ask route unavailable:", error instanceof Error ? error.name : typeof error);
+        return UNAVAILABLE;
+      }
     },
     async complete(prompt, signal, route) {
-      const accessSourceId = describedAccessSource(route);
-      if (!accessSourceId) throw new Error("BrainAskRouteUnavailable");
-      // Same completion path as side chat: Matrix AI goes through the funded API completion (it cannot
-      // launch the SDK); owner credentials use the kernel's tool-free app text. The access source is
-      // resolved once there and must be the described one, or nothing is sent.
-      return (await generateSideChatText({ homePath: options.homePath, fundedCredentialProvider: options.fundedProvider,
-        expectedAccessSourceId: accessSourceId, env }, prompt, signal)).text;
+      const appAi = options.appAi();
+      if (!appAi || !route?.available || !route.routeId) throw new Error("BrainAskRouteUnavailable");
+      try {
+        return (await appAi.generateOnRoute({ app: BRAIN_APP_AI_ID, routeId: route.routeId, prompt }, signal)).text;
+      } catch (error: unknown) {
+        // One generic failure for the caller; the route and its provider are never named.
+        console.warn("[brain] ask completion refused or failed:", error instanceof Error ? error.name : typeof error);
+        throw new Error("BrainAskRouteUnavailable");
+      }
     },
   };
-}
-
-/** The access source of a route this adapter described as available, with the label it showed; otherwise null. */
-function describedAccessSource(route: BrainAnswerRoute | undefined): KernelCredentialAccessSourceId | null {
-  if (!route?.available) return null;
-  for (const id of Object.keys(LABELS) as KernelCredentialAccessSourceId[]) {
-    if (route.routeId === routeIdFor(id) && route.label === LABELS[id]) return id;
-  }
-  return null;
 }

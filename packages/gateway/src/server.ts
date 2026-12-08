@@ -1261,7 +1261,9 @@ export async function createGateway(config: GatewayConfig) {
       : integrationRoutes ? createLocalIntegrationTransport(integrationRoutes) : null,
   }));
   app.route("/api/admin", createAdminControlRoutes({ service: adminControlService }));
-  const brain = await startBrain({ app, homePath, db: kyselyInstance, ownerIds: terminalRuntimeOwnerIds, answer: createKernelBrainAnswer({ homePath, fundedProvider: fundedCredentialProvider }) });
+  // App AI starts further down; Ask has no route (and sends nothing) until it is bound there.
+  let brainAppAi: ReturnType<typeof registerAppAiCapabilities>["routeRuntime"] | null = null;
+  const brain = await startBrain({ app, homePath, db: kyselyInstance, ownerIds: terminalRuntimeOwnerIds, answer: createKernelBrainAnswer({ appAi: () => brainAppAi }) });
   app.route("/api/support-growth", createDraftActionRoutes({ service: draftActionService }));
 
 
@@ -1470,6 +1472,7 @@ export async function createGateway(config: GatewayConfig) {
     hermesRuntimeSource: agentRuntimeServices.systemRuntimeSources.hermes,
     chatGptPlanSource: appSubscriptionSource,
   });
+  brainAppAi = appAiRuntime.routeRuntime;
   const canonicalExecutableDriverKinds = executableChatDrivers(codingAgentProviders, Boolean(codingAgentThreadStore));
   const chatDriveContext = await registerGatewayProjectDriveRoutes(app, { repository: chatRepository, collaborationReady: gatewayCollaboration !== null });
   const {
