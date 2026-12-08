@@ -14,7 +14,7 @@ const CORE_APP_OS_SCOPE_NAMES = [
   "settings.write",
   "system.read",
   "computers.read",
-  "views.state", "views.install",
+  "views.state", "views.install", "themes.write",
 ] as const;
 type DomainScope = keyof typeof DOMAIN_SCOPES;
 /** Core scopes, then the scopes domains add in `public-api/domains` (spec 2773 S7). */
@@ -87,6 +87,7 @@ const CORE_APP_OS_SCOPES: Record<(typeof CORE_APP_OS_SCOPE_NAMES)[number], AppOs
   "system.read": { tier: "ordinary", title: "See the Matrix version and enabled features", warning: "" },
   "computers.read": { tier: "ordinary", title: "See your computers and their status", warning: "" },
   "views.state": { tier: "ordinary", title: "See your views and keep view settings", warning: "" },
+  "themes.write": { tier: "ordinary", title: "Change your theme, mode and accent", warning: "" },
   "views.install": {
     tier: "risky", humanOnly: true,
     title: "Install, enable and remove views",

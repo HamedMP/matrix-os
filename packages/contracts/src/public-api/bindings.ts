@@ -48,6 +48,18 @@ const coreBindings = {
   "views.disable": {
     title: "Disable a view", stability: "stable", grantableTo: [], http: true, cli: { group: "views", verb: "disable", positional: ["view"] },
   },
+  "themes.list": {
+    title: "List themes", stability: "stable", grantableTo: ["app", "view", "token"], http: true,
+    cli: { group: "theme", verb: "ls", aliases: ["list"] }, mcp: { server: "core" },
+  },
+  "themes.active": {
+    title: "Show the applied theme", stability: "stable", grantableTo: ["app", "view", "token"], http: true,
+    cli: { group: "theme", verb: "show" }, mcp: { server: "core" },
+  },
+  "themes.apply": {
+    title: "Apply a theme, mode or accent", stability: "stable", grantableTo: ["view", "token"], http: true,
+    cli: { group: "theme", verb: "set" },
+  },
   "terminal.tabs.list": {
     title: "List terminal tabs", stability: "stable", grantableTo: ["app", "view", "token"], http: true,
     cliExempt: "served by the existing `matrix shell list`",

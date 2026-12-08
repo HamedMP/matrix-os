@@ -6,6 +6,7 @@ import { createFeatureGate, type FeatureGate } from "./feature-gate.js";
 import { PUBLIC_API_PREFIX, createPublicApiRoutes, type PublicApiHandle } from "./routes.js";
 import { createSystemDescriber } from "./system.js";
 import { registerViewOperations } from "../views/operations.js";
+import { registerThemeOperations } from "../themes/operations.js";
 import type { Kysely } from "kysely";
 import { createOperationHandlerLookup } from "./operation-handlers.js";
 import type { AppOsOperationHandler } from "../app-os/dispatch.js";
@@ -31,6 +32,8 @@ export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "desc
   fetch?: typeof fetch;
   /** The owner database, once it is up. Views (and later tokens' audit) live there. */
   ownerDb?: () => Kysely<any> | null;
+  /** The owner's home, for themes. */
+  homePath?: string;
 }): PublicApiRegistration {
   const gate = createFeatureGate({
     env: deps.env,
@@ -46,5 +49,6 @@ export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "desc
   app.route(PUBLIC_API_PREFIX, handle.routes);
   bindPublicApi(handle);
   registerViewOperations({ kysely: deps.ownerDb ?? (() => null) });
+  registerThemeOperations({ homePath: deps.homePath ?? null });
   return { gate, describeSystem, handle, operationHandler };
 }

@@ -15,6 +15,7 @@ import {
 import { isHerdrTerminalRef } from "#herdr-terminals";
 import { SystemDescriptionSchema } from "#public-api/system";
 import { DOMAIN_OPERATIONS } from "#public-api/domains/index";
+import { HexColorSchema, ThemeActiveSchema, ThemeIdSchema, ThemeListSchema } from "#theme-file";
 import { ViewIdSchema, ViewListSchema, ViewStateDocumentSchema, ViewStateSchema } from "#view-registry";
 
 /**
@@ -244,6 +245,29 @@ const coreOperations = {
     since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "views.install",
     input: z.strictObject({ view: ViewIdSchema }),
     output: z.object({ view: ViewIdSchema, enabled: z.boolean() }),
+  },
+  /** Themes as data (spec 2773 T1-T6). `has` filters to themes that define a layer, e.g. `terminal` for WS-1. */
+  "themes.list": {
+    since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "system.read",
+    input: z.strictObject({ has: z.enum(["chrome", "terminal", "editor"]).optional() }),
+    output: ThemeListSchema,
+  },
+  /** The applied theme and the light/dark mode signal. */
+  "themes.active": {
+    since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "system.read",
+    input: z.strictObject({}),
+    output: ThemeActiveSchema,
+  },
+  /** The single writer of `system/theme.json` appearance; revision-checked. */
+  "themes.apply": {
+    since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "themes.write",
+    input: z.strictObject({
+      baseRevision: z.number().int().min(0),
+      themeId: ThemeIdSchema.optional(),
+      mode: z.enum(["light", "dark", "system"]).optional(),
+      accent: HexColorSchema.nullable().optional(),
+    }),
+    output: ThemeActiveSchema,
   },
   /** Version, effective Studio v2 flags and the operations this server knows (spec 2773 F2). */
   "system.describe": {
