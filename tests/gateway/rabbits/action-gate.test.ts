@@ -1,6 +1,8 @@
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { sql } from "kysely";
 import fc from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -11,9 +13,11 @@ import { resolveBotWorkspaceRoot } from "../../../packages/gateway/src/chat/bot-
 import { createRabbitActionPolicy, createRabbitPauseReader, matchesPathGlob } from "../../../packages/gateway/src/rabbits/action-policy.js";
 import { createRabbitActionGate, rabbitActionsFor } from "../../../packages/gateway/src/rabbits/action-gate.js";
 import { BotBrokerActionError } from "../../../packages/gateway/src/bots/broker-actions.js";
+import { createGithubDeveloperService } from "../../../packages/gateway/src/bots/github-developer-service.js";
 import { createRabbitHarness, OWNER } from "./support.js";
 
 type Harness = Awaited<ReturnType<typeof createRabbitHarness>>;
+const exec = promisify(execFile);
 let harness: Harness | undefined;
 afterEach(async () => { await harness?.close(); harness = undefined; });
 
@@ -240,6 +244,53 @@ describe("final effect guard (a Deny or Pause that lands during the tool's own w
     const gate = createRabbitActionGate(policy, { enabled: async () => true, paused: createRabbitPauseReader(h.db) });
     await expect(gate.assertEffect(bot(pixel.id), push)).rejects.toEqual(new BotBrokerActionError(change === "pause" ? "not_granted" : "denied"));
     expect(reads).toBe(1);
+  });
+
+  it("never moves the branch when the owner's Pause is saved while a commit rechecks its file fingerprint (Codex r6 P1-2)", async () => {
+    harness = await createRabbitHarness();
+    const h = harness;
+    const pixel = await h.createAgent(OWNER, "Pixel", 11);
+    const profile = await (await h.request(`/api/rabbits/${pixel.id}/profile`)).json() as { profile: { revision: number } };
+    const root = await mkdtemp(join(tmpdir(), "matrix-rabbit-commit-"));
+    try {
+      const home = join(root, "owner"), workspace = join(root, "workspace"), repo = join(workspace, "repo");
+      await mkdir(home); await mkdir(repo, { recursive: true });
+      await writeFile(join(home, ".gitconfig"), "[user]\n name = Owner Example\n email = owner@example.com\n");
+      await exec("git", ["init", "-b", "matrix/work"], { cwd: repo });
+      await exec("git", ["config", "remote.origin.url", "git@github.com:owner/private-test.git"], { cwd: repo });
+      await writeFile(join(repo, "first.txt"), "first\n");
+      await exec("git", ["add", "first.txt"], { cwd: repo });
+      await exec("git", ["-c", "user.name=Seed", "-c", "user.email=seed@example.com", "commit", "-m", "seed"], { cwd: repo });
+      const head = (await exec("git", ["rev-parse", "HEAD"], { cwd: repo })).stdout.trim();
+      await writeFile(join(repo, "demo.txt"), "approved bytes\n");
+
+      const gate = createRabbitActionGate(createRabbitActionPolicy(h.db), { enabled: async () => true, paused: createRabbitPauseReader(h.db) });
+      let committed = false, pauses = 0;
+      const commands: string[] = [];
+      // The first Git command after the commit object exists is the service's fingerprint recheck: Pause lands there.
+      const service = createGithubDeveloperService({ homePath: home, status: async () => ({ ready: true, user: "owner" }),
+        run: async (command, args, options) => {
+          commands.push(args.find(arg => ["commit-tree", "update-ref", "reset"].includes(arg)) ?? "read");
+          if (committed && pauses === 0) {
+            pauses += 1;
+            const paused = await h.request(`/api/rabbits/${pixel.id}/pause`, { method: "POST", body: JSON.stringify({ baseRevision: profile.profile.revision }), headers: { "content-type": "application/json" } });
+            expect(paused.status).toBe(200);
+          }
+          const result = await exec(command, args, options);
+          if (args.includes("commit-tree")) committed = true;
+          return result;
+        } });
+      try {
+        const request = { capability: "github.developer", toolCallId: "call_7", args: { action: "commit", path: "repo", expectedHead: head, files: ["demo.txt"], message: "approved" } } as const;
+        const plan = await service.inspect(workspace, request.args, new AbortController().signal);
+        await expect(service.execute(workspace, request.args, new AbortController().signal,
+          { plan, assertCurrent: () => gate.assertEffect(bot(pixel.id), request as never) })).rejects.toEqual(new BotBrokerActionError("not_granted"));
+        expect(pauses).toBe(1);
+        expect(commands).toContain("commit-tree");
+        expect(commands).not.toContain("update-ref");
+        expect((await exec("git", ["rev-parse", "HEAD"], { cwd: repo })).stdout.trim()).toBe(head);
+      } finally { await service.close(); }
+    } finally { await rm(root, { recursive: true, force: true }); }
   });
 
   it("answers pause and every rule of a call from one profile row", async () => {
