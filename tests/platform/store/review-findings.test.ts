@@ -3,8 +3,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Hono } from 'hono';
 import { StoreSearchPageSchema, type StoreSubmission } from '../../../packages/contracts/src/store/index.js';
 import type { PlatformDB } from '../../../packages/platform/src/db.js';
-import { memoryArtifacts } from '../../../packages/platform/src/store/artifact-store.js';
-import { runChecksOnce, runStoreChecks } from '../../../packages/platform/src/store/checks-worker.js';
+import { memoryArtifacts, sweepOrphanArtifacts } from '../../../packages/platform/src/store/artifact-store.js';
+import { createStoreChecksWorker, runChecksOnce, runStoreChecks } from '../../../packages/platform/src/store/checks-worker.js';
 import { createStoreRoutes } from '../../../packages/platform/src/store/routes.js';
 import { decideStoreReview, listPublisherListings, reviewQueue, signedArtifactFor, submitStoreVersion } from '../../../packages/platform/src/store/submissions.js';
 import { resolveStoreSigner } from '../../../packages/platform/src/store/signing.js';
@@ -179,6 +179,89 @@ describe('platform checks accept only what a computer installs (Codex P1)', () =
     const { versionId } = await submitStoreVersion(db, artifacts, { ownerId: 'user_vite', handle: 'v', submission: submission('unbuilt', { 'index.html': '<html>src</html>', 'matrix.json': JSON.stringify({ runtime: 'vite' }) }, { visibility: 'link' }) });
     await drain(versionId);
     expect(await state(versionId)).toBe('rejected');
+  });
+});
+
+/**
+ * Codex P1: the object store is written only for a submission that can be accepted, and objects no
+ * version refers to are swept, so refused or raced uploads do not pile up.
+ */
+describe('artifact objects follow accepted submissions (Codex P1)', () => {
+  const HOUR = 60 * 60_000;
+  function counting() {
+    const inner = memoryArtifacts(64);
+    const puts: string[] = [];
+    return { puts, store: { ...inner, put: async (sha: string, bytes: Uint8Array) => { puts.push(sha); await inner.put(sha, bytes); } } };
+  }
+  const v2 = (slug: string, overrides: Partial<StoreSubmission> = {}) => submission(slug, { ...ok, 'v2.txt': slug }, { visibility: 'link', ...overrides });
+
+  it('a second submission while one is pending is refused before anything is uploaded', async () => {
+    const { store, puts } = counting();
+    const first = submission('early-pending', ok, { visibility: 'link' });
+    await submitStoreVersion(db, store, { ownerId: 'user_early', handle: 'e', submission: first });
+    await expect(submitStoreVersion(db, store, { ownerId: 'user_early', handle: 'e', submission: v2('early-pending') })).rejects.toMatchObject({ code: 'conflict' });
+    expect(puts).toEqual([first.artifact.sha256]);
+  });
+
+  it('a retried request, a full version history and a removed listing upload nothing', async () => {
+    const { store, puts } = counting();
+    const requestId = '7c1f3c2e-4a5d-4e6f-8a7b-1c2d3e4f5a6b';
+    const accepted = await submitStoreVersion(db, store, { ownerId: 'user_cap', handle: 'c', submission: submission('early-cap', ok, { visibility: 'link', requestId }) });
+    await drain(accepted.versionId);
+    expect(puts).toHaveLength(1);
+    // The same request again, even with other bytes, is the version already accepted.
+    expect(await submitStoreVersion(db, store, { ownerId: 'user_cap', handle: 'c', submission: v2('early-cap', { requestId }) })).toEqual(accepted);
+    // 200 versions on record: the listing takes no more.
+    await sql`INSERT INTO store_listing_versions (id, listing_id, version, state, submitted_at)
+      SELECT 'cap-' || n, ${accepted.listingId}, '0.' || n || '.0', 'rejected', '2020-01-01T00:00:00.000Z' FROM generate_series(1, 199) AS n`.execute(db.executor);
+    await expect(submitStoreVersion(db, store, { ownerId: 'user_cap', handle: 'c', submission: v2('early-cap') })).rejects.toMatchObject({ code: 'busy' });
+    await db.executor.updateTable('store_listings').set({ status: 'removed' }).where('id', '=', accepted.listingId).execute();
+    await expect(submitStoreVersion(db, store, { ownerId: 'user_cap', handle: 'c', submission: v2('early-cap') })).rejects.toMatchObject({ code: 'conflict' });
+    expect(puts).toHaveLength(1);
+  });
+
+  it('the sweep removes only objects no version refers to that are older than 24 hours', async () => {
+    let clock = Date.UTC(2099, 0, 1);
+    const store = memoryArtifacts(64, () => clock);
+    const kept = submission('sweep-kept', ok, { visibility: 'link' });
+    await submitStoreVersion(db, store, { ownerId: 'user_sweep', handle: 's', submission: kept });
+    const orphan = 'a'.repeat(64), recent = 'b'.repeat(64);
+    await store.put(orphan, Buffer.from('lost a race'));
+    clock += 25 * HOUR;
+    await store.put(recent, Buffer.from('upload in flight'));
+    expect(await sweepOrphanArtifacts(db, store, { now: () => clock })).toMatchObject({ deleted: 1 });
+    expect(await store.get(orphan)).toBeNull();
+    expect(await store.get(recent)).not.toBeNull();
+    // Referenced by a version, however old: kept.
+    expect(await store.get(kept.artifact.sha256)).not.toBeNull();
+    // A run is bounded: it deletes at most `maxDeletes` and reports where to continue.
+    for (let i = 0; i < 5; i += 1) await store.put(`${i}`.repeat(64), Buffer.from(`old ${i}`));
+    clock += 25 * HOUR;
+    const bounded = await sweepOrphanArtifacts(db, store, { now: () => clock, maxDeletes: 2 });
+    expect(bounded.deleted).toBe(2);
+    expect((await store.list!()).objects.map(o => o.sha256)).toContain(kept.artifact.sha256);
+  });
+
+  it('the checks worker runs the sweep on its own schedule and stops with it', async () => {
+    let clock = Date.UTC(2099, 1, 1);
+    const store = memoryArtifacts(64, () => clock);
+    const orphan = 'c'.repeat(64);
+    await store.put(orphan, Buffer.from('never referenced'));
+    clock += 25 * HOUR;
+    const worker = createStoreChecksWorker({ db, artifacts: store, intervalMs: 5, now: () => clock });
+    for (let i = 0; i < 200 && await store.get(orphan); i += 1) await new Promise(r => setTimeout(r, 10));
+    await worker.stop();
+    expect(await store.get(orphan)).toBeNull();
+    // Stopped: nothing is swept afterwards.
+    await store.put(orphan, Buffer.from('again'));
+    clock += 25 * HOUR;
+    await new Promise(r => setTimeout(r, 40));
+    expect(await store.get(orphan)).not.toBeNull();
+  });
+
+  it('a store that cannot list objects is left alone', async () => {
+    const { list: _list, ...plain } = memoryArtifacts(4);
+    expect(await sweepOrphanArtifacts(db, plain)).toEqual({ deleted: 0, nextCursor: null });
   });
 });
 

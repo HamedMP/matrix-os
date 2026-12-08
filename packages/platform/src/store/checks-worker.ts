@@ -8,7 +8,7 @@ import {
   type StoreCheckId,
 } from '@matrix-os/contracts/store';
 import type { PlatformDB } from '../db.js';
-import type { StoreArtifactStore } from './artifact-store.js';
+import { sweepOrphanArtifacts, type StoreArtifactStore } from './artifact-store.js';
 import { decodeArtifact, goLive } from './submissions.js';
 
 export const CHECK_LEASE_MS = 2 * 60_000;
@@ -109,16 +109,39 @@ export async function runChecksOnce(db: PlatformDB, artifacts: StoreArtifactStor
   });
 }
 
-/** Runs every 15 s until stopped; stop() waits for the pass in flight, and a crash is reclaimed by the lease. */
-/** `enabled` is the Store rollout switch: while it is closed the worker idles. */
-export function createStoreChecksWorker(options: { db: PlatformDB; artifacts: StoreArtifactStore; intervalMs?: number; enabled?: () => Promise<boolean> }) {
+export const ORPHAN_SWEEP_INTERVAL_MS = 60 * 60_000;
+/** While a sweep still has pages of the store to read, the next page is read a minute later. */
+const ORPHAN_SWEEP_NEXT_PAGE_MS = 60_000;
+
+/**
+ * Runs every 15 s until stopped; stop() waits for the pass in flight, and a crash is reclaimed by
+ * the lease. `enabled` is the Store rollout switch: while it is closed the worker idles. The same
+ * loop runs the orphan artifact sweep (one bounded page, hourly), so stop() waits for it too.
+ */
+export function createStoreChecksWorker(options: { db: PlatformDB; artifacts: StoreArtifactStore; intervalMs?: number; sweepEveryMs?: number; enabled?: () => Promise<boolean>; now?: () => number }) {
+  const clock = options.now ?? Date.now;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let stopped = false;
   let inFlight: Promise<unknown> = Promise.resolve();
+  let nextSweepAt = 0;
+  let sweepCursor: string | null = null;
+  const sweep = async (): Promise<void> => {
+    if (stopped || clock() < nextSweepAt) return;
+    nextSweepAt = clock() + (options.sweepEveryMs ?? ORPHAN_SWEEP_INTERVAL_MS);
+    try {
+      const swept = await sweepOrphanArtifacts(options.db, options.artifacts, { now: clock, cursor: sweepCursor });
+      sweepCursor = swept.nextCursor;
+      if (sweepCursor) nextSweepAt = Math.min(nextSweepAt, clock() + ORPHAN_SWEEP_NEXT_PAGE_MS);
+      if (swept.deleted > 0) console.log(`[store] removed ${swept.deleted} unreferenced artifact(s)`);
+    } catch (error) {
+      sweepCursor = null;
+      console.warn('[store] orphan artifact sweep failed', error instanceof Error ? error.name : 'UnknownError');
+    }
+  };
   const tick = () => {
     if (stopped) return;
     inFlight = (options.enabled ? options.enabled() : Promise.resolve(true))
-      .then(open => (open ? runChecksOnce(options.db, options.artifacts) : null))
+      .then(async open => { if (!open) return; await runChecksOnce(options.db, options.artifacts); await sweep(); })
       .catch((error: unknown) => console.warn('[store] checks pass failed', error instanceof Error ? error.name : 'UnknownError'))
       .finally(() => { if (!stopped) timer = setTimeout(tick, options.intervalMs ?? 15_000); });
   };

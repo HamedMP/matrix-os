@@ -20,24 +20,53 @@ function nextVersion(previous: string | undefined): string {
   return `${major}.${minor + 1}.0`;
 }
 
+type SubmissionResult = { listingId: string; versionId: string; version: string; reviewRequired: boolean };
+
 /**
- * R-RV-1/R-RV-2: stores the artifact by sha256 (outside any transaction), then records the
- * publisher, listing and a new version in `checks` in one transaction. Human review is required for
- * a public listing's first live version and for any version that adds capabilities.
+ * Whether a listing takes a new version, from what is on record: a removed listing and a listing
+ * with a pending version refuse (`conflict`), 200 versions is the limit (`busy`), and a request id
+ * already accepted is answered with that version (`replay`). It writes nothing. It runs before the
+ * upload (so a refused submission stores no object) and again under the listing row lock (the
+ * decision that counts). A listing that does not exist yet takes its first version.
  */
-export async function submitStoreVersion(db: PlatformDB, artifacts: StoreArtifactStore, input: { ownerId: string; handle: string; submission: StoreSubmission; now?: Date }): Promise<{ listingId: string; versionId: string; version: string; reviewRequired: boolean }> {
+async function acceptSubmission(db: PlatformDB, listingId: string, requestId: string | undefined) {
+  const listing = await db.executor.selectFrom('store_listings').select('status').where('id', '=', listingId).executeTakeFirst();
+  if (listing?.status === 'removed') throw new StoreError('conflict');
+  const readVersions = () => db.executor.selectFrom('store_listing_versions').select(['version', 'capabilities', 'state']).where('listing_id', '=', listingId).orderBy('submitted_at', 'desc').execute();
+  if (requestId) {
+    const accepted = await db.executor.selectFrom('store_listing_versions').select(['id', 'version', 'review_required'])
+      .where('listing_id', '=', listingId).where(sql<boolean>`manifest->>'requestId' = ${requestId}`).executeTakeFirst();
+    if (accepted) return { replay: { listingId, versionId: accepted.id, version: accepted.version, reviewRequired: accepted.review_required } satisfies SubmissionResult, versions: [] as Awaited<ReturnType<typeof readVersions>> };
+  }
+  const versions = await readVersions();
+  if (versions.some(v => v.state === 'checks' || v.state === 'in_review')) throw new StoreError('conflict');
+  if (versions.length >= 200) throw new StoreError('busy');
+  return { replay: null, versions };
+}
+
+/**
+ * R-RV-1/R-RV-2: decides from the record whether the submission can be accepted, then stores the
+ * artifact by sha256 (outside any transaction), then records the publisher, listing and a new
+ * version in `checks` in one transaction that decides again under the listing row lock. Two
+ * submissions racing past the first decision can leave one unreferenced object; the orphan sweep
+ * (sweepOrphanArtifacts) removes it. Human review is required for a public listing's first live
+ * version and for any version that adds capabilities.
+ */
+export async function submitStoreVersion(db: PlatformDB, artifacts: StoreArtifactStore, input: { ownerId: string; handle: string; submission: StoreSubmission; now?: Date }): Promise<SubmissionResult> {
   const bytes = Buffer.from(input.submission.artifact.base64, 'base64');
   if (createHash('sha256').update(bytes).digest('hex') !== input.submission.artifact.sha256) throw new StoreError('invalid_request');
   decodeArtifact(bytes);
-  // No network call inside the transaction: the object store write happens first (orphans are swept).
-  await artifacts.put(input.submission.artifact.sha256, bytes);
-  const now = (input.now ?? new Date()).toISOString();
   const s = input.submission;
+  const publisherId = `person:${createHash('sha256').update(input.ownerId).digest('hex').slice(0, 24)}`;
+  const listingId = `${publisherId.slice(7, 19)}:${s.appSlug}`;
+  const early = await acceptSubmission(db, listingId, s.requestId);
+  if (early.replay) return early.replay;
+  // No network call inside the transaction: the object store write happens before it.
+  await artifacts.put(s.artifact.sha256, bytes);
+  const now = (input.now ?? new Date()).toISOString();
   return db.transaction(async trx => {
-    const publisherId = `person:${createHash('sha256').update(input.ownerId).digest('hex').slice(0, 24)}`;
     await trx.executor.insertInto('store_publishers').values({ id: publisherId, owner_clerk_id: input.ownerId, display_name: input.handle, kind: 'person', org_id: null, created_at: now })
       .onConflict(oc => oc.column('id').doNothing()).execute();
-    const listingId = `${publisherId.slice(7, 19)}:${s.appSlug}`;
     const capabilities = s.listing.integrations.map(i => ({ id: i.service, name: i.name, optional: !i.required, actions: i.actions }));
     // A new listing starts as a hidden draft. An existing listing is not touched here: the pending
     // version carries its own details and capabilities, applied only when it goes live (goLive).
@@ -47,18 +76,11 @@ export async function submitStoreVersion(db: PlatformDB, artifacts: StoreArtifac
       accent: null, works_with: '[]', works_with_names: '', highlights: '[]',
       visibility: 'link', org_id: null, link_token_hash: null, status: 'draft', live_version_id: null, published_at: null, created_at: now, updated_at: now,
     }).onConflict(oc => oc.column('id').doNothing()).execute();
-    const listing = await trx.executor.selectFrom('store_listings').select(['live_version_id', 'status']).where('id', '=', listingId).forUpdate().executeTakeFirstOrThrow();
-    if (listing.status === 'removed') throw new StoreError('conflict');
-    // A retry of an accepted submission (its reply was lost) returns that version. The listing row
-    // lock above serializes submissions per listing, so this read cannot race an insert.
-    if (s.requestId) {
-      const accepted = await trx.executor.selectFrom('store_listing_versions').select(['id', 'version', 'review_required'])
-        .where('listing_id', '=', listingId).where(sql<boolean>`manifest->>'requestId' = ${s.requestId}`).executeTakeFirst();
-      if (accepted) return { listingId, versionId: accepted.id, version: accepted.version, reviewRequired: accepted.review_required };
-    }
-    const versions = await trx.executor.selectFrom('store_listing_versions').select(['version', 'capabilities', 'state']).where('listing_id', '=', listingId).orderBy('submitted_at', 'desc').execute();
-    if (versions.some(v => v.state === 'checks' || v.state === 'in_review')) throw new StoreError('conflict');
-    if (versions.length >= 200) throw new StoreError('busy');
+    // The listing row lock serializes submissions per listing, so the decision below cannot race an
+    // insert. A retry of an accepted submission (its reply was lost) returns that version.
+    await trx.executor.selectFrom('store_listings').select('id').where('id', '=', listingId).forUpdate().executeTakeFirstOrThrow();
+    const { replay, versions } = await acceptSubmission(trx, listingId, s.requestId);
+    if (replay) return replay;
     const live = versions.find(v => v.state === 'live');
     const liveCaps = new Set(((typeof live?.capabilities === 'string' ? JSON.parse(live.capabilities) : live?.capabilities) as { id: string; actions: string[] }[] | undefined ?? []).flatMap(c => c.actions.map(a => `${c.id}.${a}`)));
     const grows = capabilities.some(c => c.actions.some(a => !liveCaps.has(`${c.id}.${a}`)));
