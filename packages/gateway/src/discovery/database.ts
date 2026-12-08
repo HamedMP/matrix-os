@@ -9,6 +9,7 @@ import { migrateDiscoveryIdeasV7 } from "./migrations/v7-ideas.js";
 import { migrateDiscoveryProjectsV8 } from "./migrations/v8-projects.js";
 import { migrateDiscoveryAdoptionV9 } from "./migrations/v9-adoption.js";
 import { migrateDiscoveryReportsV10 } from "./migrations/v10-reports.js";
+import { migrateDiscoveryInterviewPublishedCheckV11 } from "./migrations/v11-interview-published-check.js";
 
 type Timestamp = ColumnType<Date, Date | string, Date | string>;
 type Json<T> = ColumnType<T, string, string>;
@@ -63,6 +64,7 @@ export interface DiscoveryEventsTable {
   type: string;
   payload: Json<Record<string, unknown>>;
   at: Timestamp;
+  tx: Generated<string>;
 }
 
 export interface DiscoveryEventWatermarksTable {
@@ -344,6 +346,7 @@ export const DISCOVERY_MIGRATIONS: readonly DiscoveryMigration[] = [
   { version: 8, up: migrateDiscoveryProjectsV8 },
   { version: 9, up: migrateDiscoveryAdoptionV9 },
   { version: 10, up: migrateDiscoveryReportsV10 },
+  { version: 11, up: migrateDiscoveryInterviewPublishedCheckV11 },
 ];
 
 /**

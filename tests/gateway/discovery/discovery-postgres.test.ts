@@ -10,7 +10,6 @@ import { hostKeyFromBytes } from "../../../packages/gateway/src/discovery/host-k
 import { startDiscovery, type DiscoveryRuntime } from "../../../packages/gateway/src/startup/discovery.js";
 import { headerActor, programmeBody, req, staticGate } from "./helpers.js";
 
-const settledWithin = async (promise: Promise<unknown>, ms: number) => Promise.race([promise.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), ms))]);
 
 describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: concurrency", () => {
   let pg: Awaited<ReturnType<typeof createPostgresSchema>>;
@@ -25,7 +24,7 @@ describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: concurrency", () =>
     expect([...results[0], ...results[1]].sort((x, y) => x - y)).toEqual((await a.selectFrom("discovery_schema_migrations").select("version").orderBy("version").execute()).map((r) => r.version));
   });
 
-  it("commits a programme's events in seq order, so a cursor never passes a later commit", async () => {
+  it("never lets a cursor pass an event whose transaction commits later", async () => {
     const db = connect();
     await runDiscoveryMigrations(db);
     const now = new Date();
@@ -33,17 +32,22 @@ describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: concurrency", () =>
     const pid = "dpg_aaaaaaaaaaaaaaaaaaaaaaaaaa";
     let releaseFirst!: () => void;
     const held = new Promise<void>((r) => { releaseFirst = r; });
+    let inserted!: () => void;
+    const firstInserted = new Promise<void>((r) => { inserted = r; });
     const first = db.transaction().execute(async (trx) => {
       await appendDiscoveryEvent(trx, pid, "programme.updated", { n: 1 }, new Date());
+      inserted();
       await held;
     });
-    await new Promise((r) => setTimeout(r, 100));
-    const second = db.transaction().execute(async (trx) => appendDiscoveryEvent(trx, pid, "programme.updated", { n: 2 }, new Date()));
-    expect(await settledWithin(second, 300)).toBe(false);
-    expect((await listDiscoveryEvents(db, pid, 0)).items).toEqual([]);
+    await firstInserted;
+    // A later writer is not blocked (no lock to deadlock on) and commits first.
+    await db.transaction().execute(async (trx) => appendDiscoveryEvent(trx, pid, "programme.updated", { n: 2 }, new Date()));
+    const early = await listDiscoveryEvents(db, pid, 0);
+    expect(early.items).toEqual([]);
+    expect(early.cursor).toBe(0);
     releaseFirst();
-    await Promise.all([first, second]);
-    expect((await listDiscoveryEvents(db, pid, 0)).items.map((e) => e.payload.n)).toEqual([1, 2]);
+    await first;
+    expect((await listDiscoveryEvents(db, pid, early.cursor)).items.map((e) => e.payload.n)).toEqual([1, 2]);
   });
 });
 
