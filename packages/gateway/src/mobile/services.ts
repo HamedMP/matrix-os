@@ -6,7 +6,7 @@ import type { ApprovalDecisionPort } from "./approval-port.js";
 import { createPushDecorator, type DecoratePushInput, type PushApprovalFacts, type PushDecoration } from "./decorate-push.js";
 import { createMobileFeatureGate, type MobileFeatureGate, type PlatformFlagReader } from "./feature-gate.js";
 import { createRateLimiter } from "./rate-limit.js";
-import { registerMobileRoutes } from "./routes.js";
+import { registerMobileRoutes, registerUnavailableMobileRoutes } from "./routes.js";
 import { bootstrapMobileDatabase, type MobileDatabase } from "./schema.js";
 
 const TOKEN_SWEEP_MS = 10 * 60 * 1000;
@@ -104,7 +104,11 @@ export function createMobileServices(options: MobileServicesOptions): MobileServ
       return decoratePush({ ownerId, pushToken, approval });
     },
     register(app) {
-      if (!tokens || !devices) return;
+      if (!tokens || !devices) {
+        console.error("[mobile] owner database unavailable; mobile routes answer 503");
+        registerUnavailableMobileRoutes(app);
+        return;
+      }
       registerMobileRoutes(app, {
         tokens,
         devices,

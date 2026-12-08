@@ -11,6 +11,7 @@ import { Button, Icon, PressableScale } from "@/components/ui";
 import { BackIcon } from "@/components/ui/icons";
 import { elsewhereMessage, optionLabel } from "@/lib/inbox/decide";
 import { useInboxContext } from "@/lib/inbox/inbox-context";
+import type { MergedInboxItem } from "@/lib/inbox/model";
 import { parseInboxItemParams } from "@/lib/inbox/routes";
 import { mTokens } from "@/lib/m-tokens";
 import { sessionHref } from "@/lib/studio/session-routes";
@@ -23,6 +24,12 @@ export default function InboxItemRoute() {
   const insets = useSafeAreaInsets();
   const { inbox, decide, undo, viewOf, decidedItem, isOffline } = useInboxContext();
   const [now, setNow] = useState(() => Date.now());
+  const [undoFailed, setUndoFailed] = useState(false);
+  const runUndo = async (target: MergedInboxItem) => {
+    setUndoFailed(false);
+    // A failed Undo leaves the answer in effect: say so and keep Undo for another try.
+    if ((await undo(target)) === "failed") setUndoFailed(true);
+  };
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1_000);
     return () => clearInterval(timer);
@@ -61,9 +68,10 @@ export default function InboxItemRoute() {
               tone="info"
               message={view.undo === "gone" && view.decisionId ? "Already applied. The agent acted on it." : `${optionLabel(view.option)}. The agent continues.`}
               actionLabel={view.undo === "available" ? "Undo" : undefined}
-              onAction={view.undo === "available" ? () => void undo(item) : undefined}
+              onAction={view.undo === "available" ? () => void runUndo(item) : undefined}
             />
           ) : null}
+          {undoFailed ? <MBanner testID="inbox-item-undo-failed" tone="error" message="Couldn't undo. Your answer still stands; try again." /> : null}
           {view?.phase === "failed" ? <MBanner testID="inbox-item-failed" tone="error" message="Couldn't send your answer. Try again." /> : null}
           {item.approval && view?.phase !== "applied" && view?.phase !== "elsewhere" ? (
             <MApprovalCard
