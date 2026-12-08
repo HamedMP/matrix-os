@@ -1,0 +1,65 @@
+import type { CSSProperties } from "react";
+import { mascotBadge } from "@matrix-os/brand";
+import { RABBIT_NEED_KINDS, rabbitNeedsBar, type RabbitNeedKind, type RabbitNeedMeter, type RabbitNeeds } from "@matrix-os/contracts/rabbits";
+
+const NEED_LABEL: Record<RabbitNeedKind, string> = { information: "Information", permissions: "Permissions", budget: "Budget", access: "Access" };
+const NOTE_LABEL = { no_daily_limit: "No daily limit", not_measured: "Not measured yet", nothing_connected: "Nothing connected yet" } as const;
+
+function valueText(kind: RabbitNeedKind, meter: RabbitNeedMeter): string {
+  if (meter.value === null) return `${NEED_LABEL[kind]}: ${meter.note ? NOTE_LABEL[meter.note] : "Not measured yet"}`;
+  return `${NEED_LABEL[kind]} ${meter.value}%${meter.blocking ? ", blocking" : ""}`;
+}
+
+function Track({ meter }: { meter: RabbitNeedMeter }) {
+  const style = { width: `${meter.value ?? 0}%`, ...(meter.blocking ? { "--rabbit-tone": mascotBadge.needs_you } : {}) } as CSSProperties;
+  return <span className="matrix-rabbit-needs-track" aria-hidden="true"><span className="matrix-rabbit-needs-fill" data-blocking={meter.blocking || undefined} style={style} /></span>;
+}
+
+/** The card's single Needs bar (FR-2): the lowest meter, blocking first, read as text. */
+export function NeedsBar({ needs }: { needs: RabbitNeeds | undefined }) {
+  const bar = needs ? rabbitNeedsBar(needs) : null;
+  if (!needs || !bar) {
+    return (
+      <div className="matrix-rabbit-needs" data-needs="unmeasured">
+        <span className="matrix-rabbit-needs-label">Needs</span>
+        <span className="matrix-rabbit-needs-value">Not measured yet</span>
+        <span className="matrix-rabbit-needs-track" aria-hidden="true" />
+      </div>
+    );
+  }
+  const meter = needs[bar.kind];
+  return (
+    <div className="matrix-rabbit-needs">
+      <meter className="matrix-rabbit-sr-only" aria-label="Needs" min={0} max={100} value={bar.value} aria-valuetext={`Needs: ${valueText(bar.kind, meter)}`} />
+      <span className="matrix-rabbit-needs-label" aria-hidden="true">Needs</span>
+      <span className="matrix-rabbit-needs-value">{bar.blocking ? `${NEED_LABEL[bar.kind]} · ` : ""}{bar.value}%</span>
+      <Track meter={meter} />
+    </div>
+  );
+}
+
+/** R.2/R.10 four meters (FR-14); a null meter says why instead of showing a number. */
+export function NeedsMeters({ needs }: { needs: RabbitNeeds | undefined }) {
+  if (!needs) return <p className="matrix-rabbit-empty-line">Not measured yet.</p>;
+  return (
+    <div className="matrix-rabbit-meters">
+      {RABBIT_NEED_KINDS.map((kind) => {
+        const meter = needs[kind];
+        return meter.value === null ? (
+          <div key={kind} className="matrix-rabbit-needs">
+            <span className="matrix-rabbit-needs-label">{NEED_LABEL[kind]}</span>
+            <span className="matrix-rabbit-needs-value">{meter.note ? NOTE_LABEL[meter.note] : "Not measured yet"}</span>
+            <span className="matrix-rabbit-needs-track" aria-hidden="true" />
+          </div>
+        ) : (
+          <div key={kind} className="matrix-rabbit-needs" data-blocking={meter.blocking || undefined}>
+            <meter className="matrix-rabbit-sr-only" aria-label={NEED_LABEL[kind]} min={0} max={100} value={meter.value} aria-valuetext={valueText(kind, meter)} />
+            <span className="matrix-rabbit-needs-label" aria-hidden="true">{NEED_LABEL[kind]}</span>
+            <span className="matrix-rabbit-needs-value">{meter.blocking ? "Needs you · " : ""}{meter.value}%</span>
+            <Track meter={meter} />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
