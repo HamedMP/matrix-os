@@ -36,10 +36,12 @@ export interface TabProps extends TabView {
   onContextMenu?: (event: MouseEvent<HTMLDivElement>) => void;
   onDragStart?: (event: DragEvent<HTMLDivElement>) => void;
   onDrop?: (event: DragEvent<HTMLDivElement>) => void;
+  /** Name the computer on the tab (tabs from different computers are open); otherwise icon only. */
+  showComputerName?: boolean;
 }
 
 /** Figma Tab `3031:481`: 28 px pill, kind icon, label, machine chip, badge, close. */
-export function Tab({ id, title, kind, badge = "none", computer, pulse, active, onActivate, onClose, onContextMenu, onDragStart, onDrop }: TabProps) {
+export function Tab({ id, title, kind, badge = "none", computer, pulse, active, onActivate, onClose, onContextMenu, onDragStart, onDrop, showComputerName = true }: TabProps) {
   const Icon = KIND_ICON[kind];
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onActivate(); }
@@ -71,7 +73,7 @@ export function Tab({ id, title, kind, badge = "none", computer, pulse, active, 
         {badge === "working" ? <Status status="working" /> : <Icon aria-hidden strokeWidth={1.75} />}
         <span className="st-tab-label">{title}</span>
         {badge === "dirty" || badge === "needs-you" || badge === "done" ? <span className="st-tab-badge" data-badge={badge} role="img" aria-label={badge === "dirty" ? "Unsaved" : badge === "done" ? "Done" : "Needs you"} /> : null}
-        <MachineChip name={computer.name} kind={computer.kind} connection={computer.connection} compact />
+        <MachineChip name={computer.name} kind={computer.kind} connection={computer.connection} compact iconOnly={!showComputerName} />
       </button>
       <button type="button" className="st-tab-close" aria-label={`Close ${title}`} tabIndex={-1} onClick={onClose}>
         <X aria-hidden strokeWidth={1.75} />
@@ -93,6 +95,8 @@ export interface TabBarProps {
 /** Figma Tab bar `3097:51103`. Arrow keys move between tabs; drag reorders. */
 export function TabBar({ tabs, activeId, onActivate, onClose, onNew, onMove, trailing }: TabBarProps) {
   const dragging = useRef<string | null>(null);
+  // Titles come first: the computer is named on tabs only when they span more than one computer.
+  const mixedComputers = new Set(tabs.map((tab) => tab.computer.name)).size > 1;
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
     const index = tabs.findIndex((tab) => tab.id === activeId);
@@ -110,6 +114,7 @@ export function TabBar({ tabs, activeId, onActivate, onClose, onNew, onMove, tra
           <Tab
             key={tab.id}
             {...tab}
+            showComputerName={mixedComputers}
             active={tab.id === activeId}
             onActivate={() => onActivate(tab.id)}
             onClose={() => onClose(tab.id)}
