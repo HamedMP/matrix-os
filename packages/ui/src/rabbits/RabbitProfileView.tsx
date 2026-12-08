@@ -11,6 +11,7 @@ import { ActivityTab } from "./ActivityTab.js";
 import { SimpleProfileView } from "./SimpleProfileView.js";
 import { NeedsYouCard } from "./NeedsYouCard.js";
 import { RabbitStatePill } from "./RabbitStatePill.js";
+import { RabbitWorkSection } from "./RabbitWorkSection.js";
 import { formatRabbitToday } from "./rabbit-format.js";
 import { avatarStatusFor } from "./rabbit-presentation.js";
 import type { RabbitsClient } from "./rabbits-client.js";
@@ -137,7 +138,8 @@ function ProfileHeader({ profile, state, onRetire }: { profile: RabbitProfile; s
       </div>
       <div className="matrix-rabbit-profile-actions">
         {state.saving ? <span className="matrix-rabbit-saving" role="status">Saving…</span> : null}
-        <button type="button" onClick={paused ? state.resume : state.pause}>{paused ? "Resume" : "Pause"}</button>
+        {/* The rabbit is the built-in assistant: Pause would save without effect, so it is offered only to resume. */}
+        {!profile.isMatrixRabbit || paused ? <button type="button" onClick={paused ? state.resume : state.pause}>{paused ? "Resume" : "Pause"}</button> : null}
         {onRetire && !profile.isMatrixRabbit ? <button type="button" onClick={() => onRetire(profile)}>Retire</button> : null}
       </div>
     </header>
@@ -165,14 +167,24 @@ function FullProfile({ profile, state, client, rabbitId }: { profile: RabbitProf
   return (
     <div className="matrix-rabbit-profile-columns">
       <div>
-        <TraitsSection profile={profile} edit={state.edit} />
+        {profile.isMatrixRabbit ? (
+          <section className="matrix-rabbit-section" aria-labelledby="rabbit-builtin">
+            <h2 id="rabbit-builtin">Personality</h2>
+            <p className="matrix-rabbit-caption">The rabbit is your built-in assistant. Its personality and autonomy are built in; you can change its look.</p>
+          </section>
+        ) : <TraitsSection profile={profile} edit={state.edit} />}
         <section className="matrix-rabbit-section" aria-labelledby="rabbit-needs">
           <h2 id="rabbit-needs">Needs</h2>
           <NeedsMeters needs={profile.needs} />
         </section>
-        <AutonomyControl profile={profile} onChange={state.setAutonomy} />
+        {profile.isMatrixRabbit ? null : <AutonomyControl profile={profile} onChange={state.setAutonomy} />}
       </div>
       <div>
+        {profile.isMatrixRabbit ? null : (
+          <RabbitWorkSection work={state.work}>
+            <p className="matrix-rabbit-caption">{profile.home.dedicated && profile.home.computerId ? "Own computer" : "Shared computer"}</p>
+          </RabbitWorkSection>
+        )}
         <section className="matrix-rabbit-section" aria-labelledby="rabbit-skills">
           <h2 id="rabbit-skills">Skills</h2>
           <p className="matrix-rabbit-caption">Bars fill only from measured results</p>

@@ -19,12 +19,14 @@ import { createBotAccessHandlers } from "../../../packages/gateway/src/bots/acce
 import { BotBrokerActionError } from "../../../packages/gateway/src/bots/broker-actions.js";
 import type { OwnerBotDatabase } from "../../../packages/gateway/src/bots/database.js";
 import { createBotStateTransactions, type BotStateTransactions } from "../../../packages/gateway/src/bots/events.js";
-import { BotIntegrationError, createBotIntegrationClient, type BotIntegrationConnection } from "../../../packages/gateway/src/bots/integration-client.js";
+import { BotIntegrationError, createBotIntegrationClient, createPlatformIntegrationTransport, type BotIntegrationConnection } from "../../../packages/gateway/src/bots/integration-client.js";
 import { approvalDigest, createBotIntegrationTools, effectOf } from "../../../packages/gateway/src/bots/integration-tools.js";
 import { createBotInteractionService } from "../../../packages/gateway/src/bots/interactions.js";
 import { createBotRecipeCatalog, type BotRecipe } from "../../../packages/gateway/src/bots/recipe-catalog.js";
 import { createBotBindingsRepository } from "../../../packages/gateway/src/bots/repositories/bindings.js";
+import { createBotApprovalsRepository } from "../../../packages/gateway/src/bots/repositories/approvals.js";
 import { createBotGrantsRepository } from "../../../packages/gateway/src/bots/repositories/grants.js";
+import { createRabbitActionGate } from "../../../packages/gateway/src/rabbits/action-gate.js";
 import { createBotTasksRepository } from "../../../packages/gateway/src/bots/repositories/tasks.js";
 import type { BotRuntimeBinding } from "../../../packages/gateway/src/bots/runtime-registry.js";
 import type { ChatDatabase } from "../../../packages/gateway/src/chat/database.js";
@@ -83,7 +85,8 @@ function successful(result: BotToolResult): Extract<BotToolResult, { ok: true }>
   return result;
 }
 
-function setup(call: import("vitest").Mock<BotIntegrationClient["call"]> = vi.fn<BotIntegrationClient["call"]>(async () => ({ data: { threads: [{ id: "t1", subject: "Hello" }] }, summary: "1 thread" })), beforeTransaction?: (number: number) => Promise<void>, assertSource?: (binding: BotRuntimeBinding, signal?: AbortSignal) => Promise<void>, homePath?: string, recipe = RECIPE) {
+function setup(call: import("vitest").Mock<BotIntegrationClient["call"]> = vi.fn<BotIntegrationClient["call"]>(async () => ({ data: { threads: [{ id: "t1", subject: "Hello" }] }, summary: "1 thread" })), beforeTransaction?: (number: number) => Promise<void>, assertSource?: (binding: BotRuntimeBinding, signal?: AbortSignal) => Promise<void>, homePath?: string, recipe = RECIPE,
+  assertEffect?: Parameters<typeof createBotIntegrationTools>[0]["assertEffect"]) {
   const transact = fixtureTransactions(beforeTransaction);
   const client = { inventory: vi.fn(async () => connected), call,
     describe: vi.fn<BotIntegrationClient["describe"]>(async () => []),
@@ -93,7 +96,7 @@ function setup(call: import("vitest").Mock<BotIntegrationClient["call"]> = vi.fn
     callAppAction: vi.fn<BotIntegrationClient["callAppAction"]>(async () => { throw new Error("Unexpected app transport"); }),
   };
   const tools = createBotIntegrationTools({
-    client, transact, ...(homePath ? { homePath } : {}), recipes: createBotRecipeCatalog([recipe]), assertSource,
+    client, transact, ...(homePath ? { homePath } : {}), recipes: createBotRecipeCatalog([recipe]), assertSource, ...(assertEffect ? { assertEffect } : {}),
     agents: { get: vi.fn(async () => ({ id: BOT, recipeRef: { recipeId: "mail-helper", version: "1" } }) as never) },
     now: () => toolClock,
   });
@@ -705,6 +708,123 @@ describe("bot integration tools", () => {
     aborted.abort();
     const { tools } = setup(vi.fn(async () => { throw new BotIntegrationError("unavailable"); }));
     await expect(tools.call(binding, read, aborted.signal)).rejects.toEqual(new BotBrokerActionError("timeout"));
+  });
+});
+
+describe("final rabbit effect guard on the provider call", () => {
+  // The owner's Deny or Pause can be saved after the broker's last check, while the call claims its approval and
+  // re-reads its grant. Driven through the real dispatcher, with the real gate reading a rule the test flips.
+  it.each([
+    ["a send", "deny", "denied"], ["a send", "pause", "not_granted"], ["a read", "pause", "not_granted"],
+  ] as const)("never makes %s when the owner's %s lands after the approval claim, before the grant is re-read", async (kind, change, code) => {
+    await grant(WORK);
+    const args = kind === "a send" ? send : read;
+    const state = { rule: "allow" as "allow" | "deny", paused: false };
+    const gate = createRabbitActionGate({ decide: async () => ({ rule: state.rule, profiled: true }) },
+      { enabled: async () => true, paused: async () => state.paused });
+    let entered!: () => void, release!: () => void, holding = false;
+    const started = new Promise<void>(resolve => { entered = resolve; }), held = new Promise<void>(resolve => { release = resolve; });
+    const provider = vi.fn(async () => ({ data: { id: "m1" } }));
+    // The source recheck is the first step after the approval claim, so holding it holds the real call right there.
+    const { tools, interactions } = setup(provider, undefined, async () => { if (holding) { holding = false; entered(); await held; } }, undefined, RECIPE,
+      (bound, call) => gate.assertEffect(bound, { capability: "integration.call", args: call }));
+    const dispatcher = createBotToolDispatcher({ homePath: tmpdir(), integrations: tools });
+    const request = (toolCallId: string) => BotToolRequestSchema.parse({ toolCallId, capability: "integration.call", args });
+    const signal = new AbortController().signal;
+    let approvalId: string | undefined;
+    if (kind === "a send") {
+      await dispatcher.dispatch(binding, request("call_ask"), signal);
+      const [approval] = await pending();
+      await interactions.resolve(OWNER, CHAT, approval!.interaction_id, { kind: "approval", baseRevision: 1, decision: "approve" });
+      approvalId = approval!.interaction_id;
+    }
+    holding = true;
+    const result = dispatcher.dispatch({ ...binding, runId: "run_mail2" }, request("call_effect"), signal);
+    await started;
+    try {
+      if (approvalId) expect((await createBotApprovalsRepository(db).get({ ownerId: OWNER, approvalId }))?.claimedAt).not.toBeNull();
+      if (change === "pause") state.paused = true; else state.rule = "deny";
+    } finally { release(); }
+    await expect(result).rejects.toEqual(new BotBrokerActionError(code));
+    expect(provider).not.toHaveBeenCalled();
+  });
+
+  it("never sends an approved calendar invitation after the owner denies external messages (Codex P0)", async () => {
+    const CALENDAR: BotIntegrationConnection = { connectionId: "conn_cal", service: "google_calendar", label: "Work" };
+    connected = [WORK, CALENDAR];
+    await grant(CALENDAR, ["read", "write"]);
+    const recipe = { ...RECIPE, integrations: [{ service: "google_calendar", effects: ["read", "write"], required: true }] } as BotRecipe;
+    const denied = new Set<string>();
+    const gate = createRabbitActionGate({ decide: async ({ action }) => ({ rule: denied.has(action) ? "deny" : "allow", profiled: true }) },
+      { enabled: async () => true });
+    const provider = vi.fn(async () => ({ data: { id: "event_1" } }));
+    const { tools, interactions } = setup(provider, undefined, undefined, undefined, recipe,
+      (bound, call) => gate.assertEffect(bound, { capability: "integration.call", args: call }));
+    const dispatcher = createBotToolDispatcher({ homePath: tmpdir(), integrations: tools });
+    const invite = { service: "google_calendar", action: "create_event_with_attendees", connectionId: CALENDAR.connectionId, params: {
+      summary: "Sync", start: "2026-09-29T09:00:00Z", end: "2026-09-29T09:30:00Z", attendees: [{ email: "guest@example.com" }], sendUpdates: "all" } };
+    const request = (toolCallId: string) => BotToolRequestSchema.parse({ toolCallId, capability: "integration.call", args: invite });
+    const signal = new AbortController().signal;
+    await dispatcher.dispatch(binding, request("call_ask"), signal);
+    const [approval] = await pending();
+    await interactions.resolve(OWNER, CHAT, approval!.interaction_id, { kind: "approval", baseRevision: 1, decision: "approve" });
+    // The owner approved this invitation, then set "message people outside" to Deny before the rabbit's next run.
+    denied.add("message_external");
+    await expect(dispatcher.dispatch({ ...binding, runId: "run_mail2" }, request("call_effect"), signal)).rejects.toEqual(new BotBrokerActionError("denied"));
+    expect(provider).not.toHaveBeenCalled();
+  });
+
+  it("makes the call when nothing changed, asking the guard after the grant is re-read", async () => {
+    await grant(WORK);
+    const order: string[] = [];
+    const provider = vi.fn(async () => { order.push("provider"); return { data: { threads: [] } }; });
+    const { tools } = setup(provider, undefined, async () => { order.push("source"); }, undefined, RECIPE, async (_bound, call) => { order.push(`guard:${call.action}`); });
+    const dispatcher = createBotToolDispatcher({ homePath: tmpdir(), integrations: tools });
+    await dispatcher.dispatch(binding, BotToolRequestSchema.parse({ toolCallId: "call_read", capability: "integration.call", args: read }), new AbortController().signal);
+    expect(order).toEqual(["source", "source", "guard:list_threads", "provider"]);
+  });
+
+  it.each(["deny", "pause"] as const)("refuses an approved send if %s lands while waiting for the platform pacer", async (change) => {
+    await grant(WORK);
+    const state = { denied: false, paused: false };
+    const gate = createRabbitActionGate(
+      { decide: async () => ({ rule: state.denied ? "deny" : "allow", profiled: true }) },
+      { enabled: async () => true, paused: async () => state.paused },
+    );
+    const startSend = vi.fn(async () => Response.json({ data: { id: "sent" } }));
+    const inventory = [{ id: WORK.connectionId, service: WORK.service, account_label: WORK.label, status: "active" }];
+    const transport = createPlatformIntegrationTransport({
+      baseUrl: "https://platform.internal/i", machineToken: "test",
+      fetchImpl: async (url) => String(url).endsWith("/call") ? startSend() : Response.json(inventory),
+    });
+    const queued = Promise.withResolvers<void>();
+    const pacedClient = createBotIntegrationClient((owner, request) => {
+      if (request.path === "/call") queued.resolve();
+      return transport(owner, request);
+    });
+    const { tools, interactions } = setup(vi.fn(pacedClient.call), undefined, undefined, undefined, RECIPE,
+      (bound, args) => gate.assertEffect(bound, { capability: "integration.call", args }));
+    const dispatcher = createBotToolDispatcher({ homePath: tmpdir(), integrations: tools });
+    const request = (toolCallId: string) => BotToolRequestSchema.parse({ toolCallId, capability: "integration.call", args: send });
+    const signal = new AbortController().signal;
+    await dispatcher.dispatch(binding, request("call_ask"), signal);
+    const [approval] = await pending();
+    await interactions.resolve(OWNER, CHAT, approval!.interaction_id, { kind: "approval", baseRevision: 1, decision: "approve" });
+
+    // Freeze the pacer's monotonic clock while a recent start holds the next slot.
+    const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+    try {
+      await pacedClient.inventory(OWNER);
+      const effect = dispatcher.dispatch({ ...binding, runId: "run_mail2" }, request("call_effect"), signal);
+      const check = expect(effect).rejects.toEqual(new BotBrokerActionError(change === "deny" ? "denied" : "not_granted"));
+      await queued.promise;
+      expect(startSend).not.toHaveBeenCalled();
+      state.denied = change === "deny";
+      state.paused = change === "pause";
+      clock.mockReturnValue(1_000);
+      await check;
+      expect(startSend).not.toHaveBeenCalled();
+    } finally { clock.mockRestore(); }
   });
 });
 

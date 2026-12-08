@@ -12,6 +12,18 @@ export interface RabbitActionDecision {
   profiled: boolean;
 }
 
+export interface RabbitEffectInput { ownerId: string; botId: string; actions: readonly string[] }
+
+/** What the final effect guard decides from: one committed state of the rabbit's profile. */
+export interface RabbitEffectSnapshot {
+  /** FR-35: the rabbit is paused at the moment of the read. */
+  paused: boolean;
+  /** See RabbitActionDecision.profiled. */
+  profiled: boolean;
+  /** The effective rule of each action, in the order given. */
+  rules: RabbitActionRule[];
+}
+
 /**
  * FR-16 effect boundary: the bot runtime asks this before an effect runs.
  * `ask` means create a bot_approvals interaction and wait; `deny` refuses.
@@ -21,27 +33,107 @@ export interface RabbitActionDecision {
 export interface RabbitActionPolicy {
   /** The effective rule, and whether a rabbit profile set it. */
   decide(input: RabbitActionInput): Promise<RabbitActionDecision>;
+  /** Pause and the effective rule of every given action, all from one read of the rabbit's profile row. */
+  snapshot(input: RabbitEffectInput): Promise<RabbitEffectSnapshot>;
   /** The effective rule alone. */
   check(input: RabbitActionInput): Promise<RabbitActionRule>;
 }
 
 const RULE_RANK = { allow: 0, ask: 1, deny: 2 } as const;
 
-/** `edit_path` glob: `**` any depth, `*` one segment, `{a,b}` alternatives. */
-export function matchesPathGlob(glob: string, path: string): boolean {
-  let pattern = "";
+/**
+ * One step of a compiled glob. `char` takes exactly that character, `segment` any character but `/`, `any` every
+ * character (a path may hold line separators and anything else the artifact writer accepts), and `split` takes
+ * nothing and continues at each of its targets.
+ */
+type GlobStep =
+  | { kind: "char"; char: string; next: number }
+  | { kind: "segment" | "any"; next: number }
+  | { kind: "split"; next: number[] }
+  | { kind: "end" };
+type GlobPart = { kind: "char"; char: string } | { kind: "star" } | { kind: "globstar" } | { kind: "globstarSlash" } | { kind: "group"; options: GlobPart[][] };
+
+/** Reads a glob into its parts, or null for an unclosed group (the contract refuses such globs on save). */
+function parsePathGlob(glob: string): GlobPart[] | null {
+  const parts: GlobPart[] = [];
+  // A comma is an alternative only inside one brace group; anywhere else it is a literal comma in the file name.
+  let group: GlobPart[][] | undefined;
   for (let index = 0; index < glob.length; index += 1) {
     const char = glob[index]!;
+    const into = group ? group[group.length - 1]! : parts;
     if (char === "*" && glob[index + 1] === "*") {
-      pattern += glob[index + 2] === "/" ? "(?:.*/)?" : ".*";
-      index += glob[index + 2] === "/" ? 2 : 1;
-    } else if (char === "*") pattern += "[^/]*";
-    else if (char === "{") pattern += "(?:";
-    else if (char === "}") pattern += ")";
-    else if (char === ",") pattern += "|";
-    else pattern += char.replace(/[.+^$()|[\]\\]/g, "\\$&");
+      const slash = glob[index + 2] === "/";
+      into.push({ kind: slash ? "globstarSlash" : "globstar" });
+      index += slash ? 2 : 1;
+    } else if (char === "*") into.push({ kind: "star" });
+    else if (char === "{" && !group) group = [[]];
+    else if (char === "}" && group) { parts.push({ kind: "group", options: group }); group = undefined; }
+    else if (char === "," && group) group.push([]);
+    else into.push({ kind: "char", char });
   }
-  return new RegExp(`^${pattern}$`).test(path);
+  return group ? null : parts;
+}
+
+/** Appends the steps for `parts` so that they continue at step `next`; returns the step they start at. */
+function compilePathGlob(steps: GlobStep[], parts: readonly GlobPart[], next: number): number {
+  const add = (step: GlobStep) => steps.push(step) - 1;
+  /** Zero or more of one consuming step, then `after`. */
+  const repeat = (kind: "segment" | "any", after: number) => {
+    const loop = add({ kind: "split", next: [after] });
+    (steps[loop] as { next: number[] }).next.push(add({ kind, next: loop }));
+    return loop;
+  };
+  let start = next;
+  for (let index = parts.length - 1; index >= 0; index -= 1) {
+    const part = parts[index]!;
+    if (part.kind === "char") start = add({ kind: "char", char: part.char, next: start });
+    else if (part.kind === "star") start = repeat("segment", start);
+    else if (part.kind === "globstar") start = repeat("any", start);
+    // `**/` is any number of whole leading directories, including none.
+    else if (part.kind === "globstarSlash") start = add({ kind: "split", next: [start, repeat("any", add({ kind: "char", char: "/", next: start }))] });
+    else {
+      const after = start;
+      start = add({ kind: "split", next: part.options.map(option => compilePathGlob(steps, option, after)) });
+    }
+  }
+  return start;
+}
+
+/**
+ * `edit_path` glob: `**` any depth, `*` one segment, `{a,b}` alternatives; every other character is itself.
+ *
+ * Matched by walking the path once while tracking every step the glob could be at, so the work is bounded by
+ * glob length times path length whatever the pattern: no rule can make the gate backtrack. No regular expression
+ * is involved, so nothing in a path (a line separator, `?`, `$`) is read as anything but a character.
+ */
+export function matchesPathGlob(glob: string, path: string): boolean {
+  const parts = parsePathGlob(glob);
+  if (!parts) return false;
+  const steps: GlobStep[] = [{ kind: "end" }];
+  const start = compilePathGlob(steps, parts, 0);
+  /** Adds a step to the set, following splits through to the steps that take a character (or the end). */
+  const reach = (set: Set<number>, from: number) => {
+    const pending = [from];
+    while (pending.length > 0) {
+      const index = pending.pop()!;
+      if (set.has(index)) continue;
+      set.add(index);
+      const step = steps[index]!;
+      if (step.kind === "split") pending.push(...step.next);
+    }
+  };
+  let current = new Set<number>();
+  reach(current, start);
+  for (let index = 0; index < path.length && current.size > 0; index += 1) {
+    const char = path[index]!;
+    const following = new Set<number>();
+    for (const at of current) {
+      const step = steps[at]!;
+      if (step.kind === "any" || (step.kind === "segment" && char !== "/") || (step.kind === "char" && step.char === char)) reach(following, step.next);
+    }
+    current = following;
+  }
+  return current.has(0);
 }
 
 /** For a concrete `edit_path:<path>`, the most restrictive override whose glob matches it. */
@@ -61,23 +153,45 @@ export function createRabbitActionPolicy<Database>(db: Kysely<Database>, options
   ownerRules?: (ownerId: string) => Promise<Partial<Record<string, "ask" | "deny">>>;
   /** Org policy denies (WS-11). */
   orgDenies?: (ownerId: string) => Promise<readonly string[]>;
+  /** The moment a pause is measured against. */
+  now?: () => Date;
 } = {}): RabbitActionPolicy {
-  async function decide({ ownerId, botId, action, amountMicroUsd }: RabbitActionInput): Promise<RabbitActionDecision> {
-    const result = await sql<{ autonomy: RabbitAutonomy; action_overrides: unknown }>`
-      SELECT autonomy, action_overrides FROM rabbit_profiles WHERE owner_id = ${ownerId} AND rabbit_id = ${botId} AND archived_at IS NULL`.execute(db);
+  const now = options.now ?? (() => new Date());
+  /**
+   * The rabbit's live profile row, read in one statement: its rules and whether it is paused are the same committed
+   * state. The owner's and the org's rules are read first, so this read is the last thing awaited before an answer.
+   */
+  async function read(ownerId: string, botId: string) {
+    const ownerRules = (await options.ownerRules?.(ownerId)) ?? {};
+    const orgDenies = (await options.orgDenies?.(ownerId)) ?? [];
+    const result = await sql<{ autonomy: RabbitAutonomy; action_overrides: unknown; paused: boolean }>`
+      SELECT autonomy, action_overrides, (paused_until IS NOT NULL AND paused_until > ${now().toISOString()}) AS paused
+      FROM rabbit_profiles WHERE owner_id = ${ownerId} AND rabbit_id = ${botId} AND archived_at IS NULL`.execute(db);
     const row = result.rows[0];
-    const overrides = RabbitActionOverridesSchema.safeParse(row?.action_overrides);
-    const rule = resolveActionRule({
-      level: row?.autonomy ?? "ask_all",
-      action,
-      ...(amountMicroUsd !== undefined ? { amountMicroUsd } : {}),
-      overrides: pathOverride(overrides.success ? overrides.data : {}, action),
-      ownerRules: (await options.ownerRules?.(ownerId)) ?? {},
-      orgDenies: (await options.orgDenies?.(ownerId)) ?? [],
-    });
-    return { rule, profiled: row !== undefined };
+    const overrides = RabbitActionOverridesSchema.safeParse(row?.action_overrides ?? {});
+    const rule = (action: string, amountMicroUsd?: number): RabbitActionRule => {
+      // A legacy or damaged rule must never turn a stored Deny into the level's default Allow.
+      if (!overrides.success) return "deny";
+      return resolveActionRule({
+        level: row?.autonomy ?? "ask_all",
+        action,
+        ...(amountMicroUsd !== undefined ? { amountMicroUsd } : {}),
+        overrides: pathOverride(overrides.data, action),
+        ownerRules,
+        orgDenies,
+      });
+    };
+    return { rule, paused: row?.paused === true, profiled: row !== undefined };
   }
-  return { decide, check: async (input) => (await decide(input)).rule };
+  async function decide({ ownerId, botId, action, amountMicroUsd }: RabbitActionInput): Promise<RabbitActionDecision> {
+    const profile = await read(ownerId, botId);
+    return { rule: profile.rule(action, amountMicroUsd), profiled: profile.profiled };
+  }
+  async function snapshot({ ownerId, botId, actions }: RabbitEffectInput): Promise<RabbitEffectSnapshot> {
+    const profile = await read(ownerId, botId);
+    return { paused: profile.paused, profiled: profile.profiled, rules: actions.map(action => profile.rule(action)) };
+  }
+  return { decide, snapshot, check: async (input) => (await decide(input)).rule };
 }
 
 /** Whether a live rabbit is paused at this moment (FR-35). */
@@ -86,5 +200,49 @@ export function createRabbitPauseReader<Database>(db: Kysely<Database>, now: () 
     const result = await sql<{ paused: number }>`SELECT 1 AS paused FROM rabbit_profiles WHERE owner_id = ${ownerId} AND rabbit_id = ${botId}
       AND archived_at IS NULL AND paused_until IS NOT NULL AND paused_until > ${now().toISOString()}`.execute(db);
     return result.rows.length > 0;
+  };
+}
+
+type PauseExecutor = import("kysely").QueryExecutorProvider;
+type PauseColumn = import("kysely").Expression<string>;
+
+/**
+ * The same pause for a caller that must decide it together with its own write (the routine scheduler, FR-35): as a
+ * condition inside its query, and as a locked read inside its transaction. A read apart from the write leaves a gap
+ * in which the owner's pause commits and the write still goes through.
+ *
+ * Never paused while rabbits are off, and never before the rabbit ledger exists (rabbits never migrated on this
+ * owner database). Any other read failure reaches the caller, whose statement or transaction then changes nothing.
+ */
+export function createRabbitPauseHold(options: { enabled(): Promise<boolean> }) {
+  /** `to_regclass` answers a missing table as NULL instead of an error, which would abort the caller's transaction. */
+  async function ledger(executor: PauseExecutor): Promise<boolean> {
+    if (!(await options.enabled())) return false;
+    const result = await sql<{ present: boolean }>`SELECT to_regclass('rabbit_profiles') IS NOT NULL AS present`.execute(executor);
+    return result.rows[0]?.present === true;
+  }
+  return {
+    /**
+     * SQL for "the bot in these columns is a rabbit paused at `now`", or null when no rabbit can be paused. Put in the
+     * WHERE of a paged scan, before its LIMIT, so held rows never fill the page.
+     */
+    async condition(executor: PauseExecutor, bot: { ownerId: PauseColumn; botId: PauseColumn; now: string }) {
+      if (!(await ledger(executor))) return null;
+      return sql<boolean>`EXISTS (SELECT 1 FROM rabbit_profiles paused_rabbit
+        WHERE paused_rabbit.owner_id = ${bot.ownerId} AND paused_rabbit.rabbit_id = ${bot.botId}
+        AND paused_rabbit.archived_at IS NULL AND paused_rabbit.paused_until > ${bot.now})`;
+    },
+    /**
+     * Reads the pause inside the caller's transaction and holds the profile row share-locked until it ends. A pause
+     * is an UPDATE of that row, so the two are serialized: a pause that committed first is read here, and one that
+     * comes after waits for the caller's commit. A bot with no rabbit profile is not paused.
+     */
+    async locked(transaction: PauseExecutor, bot: { ownerId: string; botId: string; now: string }): Promise<boolean> {
+      if (!(await ledger(transaction))) return false;
+      const result = await sql<{ paused: boolean }>`
+        SELECT (paused_until IS NOT NULL AND paused_until > ${bot.now}) AS paused FROM rabbit_profiles
+        WHERE owner_id = ${bot.ownerId} AND rabbit_id = ${bot.botId} AND archived_at IS NULL FOR SHARE`.execute(transaction);
+      return result.rows[0]?.paused === true;
+    },
   };
 }

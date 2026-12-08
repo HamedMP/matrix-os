@@ -44,6 +44,17 @@ export async function startRabbitsStudio(ctx: StudioV2ModuleContext): Promise<St
     env: ctx.env,
     featureGate,
   });
-  ctx.app.route("/", runtime.routes);
+  try {
+    ctx.app.route("/", runtime.routes);
+  } catch (error: unknown) {
+    // The composer refuses routes once this start has outlived its deadline (a slow migration). It gets no handle
+    // from a start that throws, so the runtime built above (sweeper, run-admission callback) is closed here.
+    try {
+      await runtime.close();
+    } catch (closeError: unknown) {
+      console.warn("[rabbits] unmounted runtime failed to close", closeError instanceof Error ? closeError.name : "UnknownError");
+    }
+    throw error;
+  }
   return { close: runtime.close };
 }

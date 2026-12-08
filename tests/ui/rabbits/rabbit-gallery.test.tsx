@@ -25,11 +25,17 @@ const renderGallery = (slices: RabbitSlice[], props: Partial<React.ComponentProp
   render(<RabbitGallery slices={slices} rabbits={mergeRabbitSlices(slices)} onRetry={props.onRetry ?? (() => undefined)} {...props} />);
 
 describe("RabbitGallery (R.1, R.13)", () => {
-  it("shows The rabbit first and 'Make your first rabbit' when nothing was hatched", () => {
+  it("shows The rabbit with the normal gallery when it is the only card", () => {
     renderGallery([slice([theRabbit])], { onNewRabbit: () => undefined });
-    expect(screen.getByRole("heading", { name: "Make your first rabbit" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Make your first rabbit" })).toBeNull();
     expect(screen.getAllByRole("article")).toHaveLength(1);
     expect(screen.getByText("1 rabbit")).toBeTruthy();
+  });
+
+  it("shows the Hatch invitation when the gallery is empty", () => {
+    renderGallery([slice([])], { onNewRabbit: () => undefined });
+    expect(screen.getByRole("heading", { name: "Make your first rabbit" })).toBeTruthy();
+    expect(screen.queryByRole("article")).toBeNull();
   });
 
   it("renders a card per rabbit with role, pill text, computer chip and unknown cost as a dash", () => {

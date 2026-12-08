@@ -196,6 +196,54 @@ export const RABBIT_MIGRATIONS: readonly RabbitMigration[] = [
       `.execute(trx);
     },
   },
+  {
+    version: 7,
+    name: "rabbit_instruction_sync",
+    // Additive and nullable: older bundles ignore both columns.
+    async up(trx) {
+      // sha256 of each character block the system wrote, or is about to write, into the agent's instructions.
+      // NULL until the first character edit decides what, if anything, the system wrote before.
+      await sql`ALTER TABLE rabbit_profiles ADD COLUMN IF NOT EXISTS character_block_hashes TEXT[]
+        CHECK (character_block_hashes IS NULL OR cardinality(character_block_hashes) <= 8)`.execute(trx);
+      // The profile revision of the newest character edit the agent's instructions do not hold yet; NULL when in step.
+      await sql`ALTER TABLE rabbit_profiles ADD COLUMN IF NOT EXISTS instructions_pending_revision BIGINT
+        CHECK (instructions_pending_revision IS NULL OR instructions_pending_revision > 0)`.execute(trx);
+      await sql`CREATE INDEX IF NOT EXISTS rabbit_profiles_instructions_pending ON rabbit_profiles(owner_id, rabbit_id)
+        WHERE instructions_pending_revision IS NOT NULL`.execute(trx);
+    },
+  },
+  {
+    version: 8,
+    name: "rabbit_hatch_draft_template",
+    // Additive and nullable: older bundles ignore the column, and drafts from before it have no template.
+    async up(trx) {
+      // The server-owned template a draft started from, so a client can find its unfinished draft again.
+      // No index: an owner's drafts are few (10 unfinished, hatched ones kept 30 days), read through the primary key's owner prefix.
+      await sql`ALTER TABLE rabbit_hatch_drafts ADD COLUMN IF NOT EXISTS template_id TEXT
+        CHECK (template_id IS NULL OR template_id ~ '^[a-z0-9][a-z0-9-]{1,47}$')`.execute(trx);
+    },
+  },
+  {
+    version: 9,
+    name: "rabbit_work_fields",
+    // Additive: older bundles ignore the columns; existing rabbits get no role, no work identity and a shared home.
+    async up(trx) {
+      await sql`
+        ALTER TABLE rabbit_profiles
+          ADD COLUMN IF NOT EXISTS role TEXT CHECK (char_length(role) BETWEEN 1 AND 60),
+          ADD COLUMN IF NOT EXISTS work_identity JSONB CHECK (jsonb_typeof(work_identity) = 'object' AND octet_length(work_identity::text) <= 512),
+          ADD COLUMN IF NOT EXISTS home_dedicated BOOLEAN NOT NULL DEFAULT false
+      `.execute(trx);
+    },
+  },
+  {
+    version: 10,
+    name: "rabbit_hatch_confirmation",
+    // An older claim has no proof of confirmation and resumes with the safe defaults.
+    async up(trx) {
+      await sql`ALTER TABLE rabbit_hatch_drafts ADD COLUMN IF NOT EXISTS hatch_settings_confirmed BOOLEAN`.execute(trx);
+    },
+  },
 ];
 
 export type RabbitSchemaMode = "current" | "read_compatible";

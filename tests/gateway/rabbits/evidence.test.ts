@@ -51,6 +51,48 @@ describe("activity (FR-19, 3d.3)", () => {
     expect((await harness.request(`/api/rabbits/${pixel.id}/activity`, { user: OTHER })).status).toBe(404);
     expect((await harness.request(`/api/rabbits/${pixel.id}/activity?cursor=%21%21`)).status).toBe(400);
   });
+
+  it("opens one run with its tool steps and pending approval, owner-scoped, never its arguments (Codex r5 P1-6)", async () => {
+    const { RabbitRunDetailSchema } = await import("../../../packages/contracts/src/rabbits/index.js");
+    harness = await createRabbitHarness();
+    const pixel = await harness.createAgent(OWNER, "Pixel", 1);
+    const scout = await harness.createAgent(OWNER, "Scout", 2);
+    await insertChat(harness.db, "chat_rundetail1", OWNER);
+    await sql`INSERT INTO bot_tasks (task_id, owner_id, bot_id, chat_id, status, budget, active_ms, created_at, updated_at)
+      VALUES ('task_detail001', ${OWNER}, ${pixel.id}, 'chat_rundetail1', 'completed', '{}'::jsonb, 1200, now() - interval '5 minutes', now())`.execute(harness.db);
+    const steps: Array<[string, string, string, string]> = [
+      ["ckpt_detail0001", "integration.describe", "read", "observed_complete"],
+      ["ckpt_detail0002", "github.developer", "write", "dispatched"],
+    ];
+    for (const [index, [id, capability, effect, phase]] of steps.entries()) {
+      await sql`INSERT INTO bot_tool_checkpoints (checkpoint_id, owner_id, task_id, run_id, tool_call_id, action, action_hash, effect_class, phase, created_at, updated_at)
+        VALUES (${id}, ${OWNER}, 'task_detail001', 'run_detail1', ${`call_${index}`},
+          ${JSON.stringify({ capability, argsHash: "a".repeat(64), secret: "sk-should-never-leave" })}::jsonb, ${"b".repeat(64)}, ${effect}, ${phase},
+          now() - ${`${4 - index} minutes`}::interval, now())`.execute(harness.db);
+    }
+    await sql`INSERT INTO bot_interactions (interaction_id, owner_id, bot_id, chat_id, task_id, kind, payload, responder_actor_id, blocking, status, expires_at, created_at)
+      VALUES ('in_detail00001', ${OWNER}, ${pixel.id}, 'chat_rundetail1', 'task_detail001', 'approval', ${JSON.stringify({ preview: "Push   fix/header" })}::jsonb,
+        ${OWNER}, true, 'pending', now() + interval '1 hour', now())`.execute(harness.db);
+
+    const response = await harness.request(`/api/rabbits/${pixel.id}/activity/task_detail001`);
+    expect(response.status).toBe(200);
+    const body = await response.text();
+    expect(body).not.toContain("sk-should-never-leave");
+    expect(body).not.toContain("argsHash");
+    const detail = RabbitRunDetailSchema.parse(JSON.parse(body));
+    expect(detail.run).toMatchObject({ taskId: "task_detail001", status: "completed", pendingApproval: true, tookMs: 1200 });
+    expect(detail.steps).toEqual([
+      { capability: "integration.describe", effect: "read", phase: "observed_complete", at: expect.any(String) },
+      { capability: "github.developer", effect: "write", phase: "dispatched", at: expect.any(String) },
+    ]);
+    expect(detail.approval).toEqual({ interactionId: "in_detail00001", chatId: "chat_rundetail1", baseRevision: expect.any(Number), preview: "Push fix/header" });
+
+    // Another owner, another rabbit's run, and malformed IDs never read it.
+    expect((await harness.request(`/api/rabbits/${pixel.id}/activity/task_detail001`, { user: OTHER })).status).toBe(404);
+    expect((await harness.request(`/api/rabbits/${scout.id}/activity/task_detail001`)).status).toBe(404);
+    expect((await harness.request(`/api/rabbits/${pixel.id}/activity/task_missing0001`)).status).toBe(404);
+    expect((await harness.request(`/api/rabbits/${pixel.id}/activity/not-a-task`)).status).toBe(400);
+  });
 });
 
 describe("Needs you items (FR-15, R.10)", () => {

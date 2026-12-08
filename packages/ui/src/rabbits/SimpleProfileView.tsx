@@ -16,7 +16,7 @@ export function SimpleProfileView({ profile, edit }: { profile: RabbitProfile; e
     <div className="matrix-rabbit-simple">
       <section className="matrix-rabbit-section" aria-labelledby="rabbit-behaves">
         <h2 id="rabbit-behaves">How it behaves</h2>
-        {simple.map((slider) => (
+        {profile.isMatrixRabbit ? <p className="matrix-rabbit-caption">The rabbit is your built-in assistant; how it behaves is built in.</p> : simple.map((slider) => (
           <label key={slider.key} className="matrix-rabbit-slider">
             <span>{slider.left}</span>
             <input type="range" min={0} max={100} value={sliders[slider.key]} aria-label={`${slider.left} to ${slider.right}`}

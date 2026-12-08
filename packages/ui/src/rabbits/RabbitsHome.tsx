@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import type { RabbitSummary } from "@matrix-os/contracts/rabbits";
 import { RabbitGallery } from "./RabbitGallery.js";
 import { HatchFlow } from "./hatch/HatchFlow.js";
@@ -10,23 +11,9 @@ import { useWarrens } from "./use-warrens.js";
 import { RabbitProfileView } from "./RabbitProfileView.js";
 import { RabbitSidebar } from "./RabbitSidebar.js";
 import { RabbitsClientError } from "./rabbits-client.js";
-import { useRabbits, type RabbitComputerSource } from "./use-rabbits.js";
-import { useRetireUndo } from "./use-retire-undo.js";
-
-/** New rabbit: the 34.1 template gallery first; a template or "Start from scratch" opens Hatch. */
-function NewRabbitFlow({ computer, onClose, onHatched }: {
-  computer: RabbitComputerSource;
-  onClose: () => void;
-  onHatched: (rabbitId: string) => void;
-}) {
-  const [step, setStep] = useState<{ kind: "templates" } | { kind: "hatch"; templateId?: string }>({ kind: "templates" });
-  if (step.kind === "templates") {
-    return <TemplateGallery client={computer.client} onClose={onClose} onScratch={() => setStep({ kind: "hatch" })}
-      onPick={(template) => setStep({ kind: "hatch", templateId: template.templateId })} />;
-  }
-  return <HatchFlow key={step.templateId ?? "scratch"} client={computer.client} {...(step.templateId ? { templateId: step.templateId } : {})}
-    onCancel={onClose} onHatched={(result) => onHatched(result.rabbitId)} />;
-}
+import { useRabbits, type RabbitComputerSource, type RabbitInventory, type RabbitsInventorySource } from "./use-rabbits.js";
+import { isRetireHidden, useRetireUndo } from "./use-retire-undo.js";
+import { RabbitStudioPresentation } from "./studio-rabbit-navigation.js";
 
 function Toasts({ undo, error, onDismiss }: { undo: { label: string; run: () => void } | null; error: string | null; onDismiss: () => void }) {
   return (
@@ -43,7 +30,8 @@ function Toasts({ undo, error, onDismiss }: { undo: { label: string; run: () => 
  */
 type HomeView =
   | { kind: "gallery" }
-  | { kind: "creating" }
+  | { kind: "templates"; computerId: string }
+  | { kind: "hatch"; computerId: string; templateId?: string }
   | { kind: "profile"; computerId: string; rabbitId: string }
   | { kind: "warren"; warrenId: string }
   | { kind: "relationships" }
@@ -79,7 +67,7 @@ function useRabbitActions(computers: readonly RabbitComputerSource[], refresh: (
   };
 }
 
-function HomeMain({ view, setView, recordComputer, visible, slices, refresh, onOpen, onRetire, onNewRabbit, onOpenChat, actions, warrens }: {
+function HomeMain({ view, setView, recordComputer, visible, slices, refresh, onOpen, onRetire, onNewRabbit, onTemplates, onOpenChat, actions, warrens }: {
   view: HomeView;
   setView: (view: HomeView) => void;
   recordComputer: RabbitComputerSource | undefined;
@@ -89,7 +77,8 @@ function HomeMain({ view, setView, recordComputer, visible, slices, refresh, onO
   onOpen: (rabbit: RabbitSummary) => void;
   onRetire: (rabbit: RabbitSummary) => void;
   onNewRabbit?: () => void;
-  onOpenChat?: (chatId: string) => void;
+  onTemplates?: () => void;
+  onOpenChat?: (computerId: string, chatId: string) => void;
   actions: ReturnType<typeof useRabbitActions>;
   warrens: ReturnType<typeof useWarrens>;
 }) {
@@ -98,10 +87,22 @@ function HomeMain({ view, setView, recordComputer, visible, slices, refresh, onO
   // Warrens, relationships and the routine talk to the record computer, so they offer only its rabbits.
   const local = visible.filter((rabbit) => actions.computerOf(rabbit) === recordComputer?.id);
   switch (view.kind) {
-    case "creating":
-      if (!recordComputer) break;
-      return <NewRabbitFlow computer={recordComputer} onClose={back}
-        onHatched={(rabbitId) => { setView({ kind: "profile", computerId: recordComputer.id, rabbitId }); refresh(); }} />;
+    case "templates":
+    case "hatch":
+      if (recordComputer?.id !== view.computerId) {
+        return <div className="matrix-rabbits-stale" role="status">
+          Switch back to the computer where you started this draft.
+          <button type="button" className="matrix-rabbit-back" onClick={back}>Back to rabbits</button>
+        </div>;
+      }
+      if (view.kind === "templates") {
+        return <TemplateGallery client={recordComputer.client} onClose={back}
+          onScratch={() => setView({ kind: "hatch", computerId: view.computerId })}
+          onPick={(template) => setView({ kind: "hatch", computerId: view.computerId, templateId: template.templateId })} />;
+      }
+      return <HatchFlow key={view.templateId ?? "scratch"} client={recordComputer.client}
+        {...(view.templateId ? { templateId: view.templateId } : {})} onCancel={back}
+        onHatched={({ rabbitId }) => { setView({ kind: "profile", computerId: view.computerId, rabbitId }); refresh(); }} />;
     case "relationships":
       if (!client) break;
       return <RelationshipsGraph client={client} rabbits={local} onBack={back} />;
@@ -117,7 +118,8 @@ function HomeMain({ view, setView, recordComputer, visible, slices, refresh, onO
       // The fetched profile has no computer; retire it on the computer this view was opened from.
       const computerId = view.computerId;
       return <RabbitProfileView key={`${view.computerId}:${view.rabbitId}`} client={profileClient} rabbitId={view.rabbitId}
-        onBack={back} onRetire={(rabbit) => onRetire({ ...rabbit, computerId } as RabbitSummary)} onOpenChat={onOpenChat} />;
+        onBack={back} onRetire={(rabbit) => onRetire({ ...rabbit, computerId } as RabbitSummary)}
+        onOpenChat={onOpenChat ? (chatId) => onOpenChat(computerId, chatId) : undefined} />;
     }
     case "gallery":
       break;
@@ -126,51 +128,79 @@ function HomeMain({ view, setView, recordComputer, visible, slices, refresh, onO
       return unreachable;
     }
   }
-  return <RabbitGallery slices={slices} rabbits={visible} onRetry={refresh} onOpen={onOpen} onNewRabbit={onNewRabbit}
+  return <RabbitGallery slices={slices} rabbits={visible} onRetry={refresh} onOpen={onOpen} onNewRabbit={onNewRabbit} onTemplates={onTemplates}
     menu={{ onOpen, onPauseToggle: actions.onPauseToggle, onRetire }}
     {...(client ? { onRelationships: () => setView({ kind: "relationships" }), onRoutine: () => setView({ kind: "routine" }) } : {})} />;
 }
 
-export function RabbitsHome({ computers, initialView = "gallery", onOpenChat }: {
+interface RabbitsHomeProps {
   /** Memoized by the host; one entry per signed-in Matrix computer. The first is the record computer for new rabbits. */
   computers: readonly RabbitComputerSource[];
+  /** A host-owned inventory (Agents 3c.1 shares it with its count badge). Given, Rabbits fetches nothing of its own. */
+  source?: RabbitsInventorySource;
+  /** "none" embeds the views in a host that owns navigation: no Rabbits sidebar, inline or portaled. */
+  navigation?: "sidebar" | "none";
   /** "hatch" opens straight into New rabbit (the command and the New… menu). */
   initialView?: "gallery" | "hatch";
-  /** Opens a rabbit's chat (Needs you fixes); hosts without chat tabs omit it. */
-  onOpenChat?: (chatId: string) => void;
-}) {
-  const { slices, rabbits, refresh } = useRabbits(computers);
+  /** Opens the rabbit's chat on the computer that supplied its profile. */
+  onOpenChat?: (computerId: string, chatId: string) => void;
+  /** Mounted Studio sidebar target supplied to the active tab. Standalone views render the same sidebar inline. */
+  navigationTarget?: HTMLElement | null;
+  studio?: boolean;
+}
+
+export function RabbitsHome(props: RabbitsHomeProps) {
+  return props.source
+    ? <RabbitsHomeBody {...props} computers={props.source.computers} inventory={props.source.inventory} />
+    : <RabbitsHomeOwnInventory {...props} />;
+}
+
+function RabbitsHomeOwnInventory(props: RabbitsHomeProps) {
+  const inventory = useRabbits(props.computers);
+  return <RabbitsHomeBody {...props} inventory={inventory} />;
+}
+
+function RabbitsHomeBody({ computers, inventory, navigation = "sidebar", initialView = "gallery", onOpenChat, navigationTarget, studio = false }: RabbitsHomeProps & { inventory: RabbitInventory }) {
+  const { slices, rabbits, refresh } = inventory;
   const recordComputer = computers[0];
   const warrens = useWarrens(recordComputer?.client);
-  const [view, setView] = useState<HomeView>(initialView === "hatch" && recordComputer ? { kind: "creating" } : { kind: "gallery" });
+  const [view, setView] = useState<HomeView>(initialView === "hatch" && recordComputer
+    ? { kind: "hatch", computerId: recordComputer.id } : { kind: "gallery" });
   const actions = useRabbitActions(computers, refresh);
   const visible = useMemo(() => {
-    const hidden = new Set(actions.retire.hidden);
-    return rabbits.filter((rabbit) => !hidden.has(`${rabbit.computerId}:${rabbit.rabbitId}`));
-  }, [rabbits, actions.retire.hidden]);
+    const hidden = new Map(actions.retire.hidden.map((entry) => [entry.key, entry]));
+    const requestedAt = new Map(slices.map((slice) => [slice.computerId, slice.requestedAt]));
+    // A committed retire hides a rabbit only in lists fetched before it; a fresher list that has it means a restore.
+    return rabbits.filter((rabbit) => !isRetireHidden(hidden.get(`${rabbit.computerId}:${rabbit.rabbitId}`), requestedAt.get(rabbit.computerId)));
+  }, [rabbits, slices, actions.retire.hidden]);
 
   const onOpen = (rabbit: RabbitSummary) => setView({ kind: "profile", computerId: actions.computerOf(rabbit), rabbitId: rabbit.rabbitId });
   const onRetire = (rabbit: RabbitSummary) => { setView({ kind: "gallery" }); actions.onRetire(rabbit); };
-  const onNewRabbit = recordComputer ? () => setView({ kind: "creating" }) : undefined;
+  const onNewRabbit = recordComputer ? () => setView({ kind: "hatch", computerId: recordComputer.id }) : undefined;
+  const onTemplates = recordComputer ? () => setView({ kind: "templates", computerId: recordComputer.id }) : undefined;
+  const sidebar = <RabbitSidebar rabbits={visible} currentId={view.kind === "profile" ? view.rabbitId : undefined} onOpen={onOpen}
+    onNewRabbit={onNewRabbit} onTemplates={onTemplates}
+    warrens={warrens.list} onOpenWarren={(warrenId) => setView({ kind: "warren", warrenId })}
+    onNewWarren={recordComputer ? async (name) => {
+      const created = await warrens.create(name);
+      if (!created.ok) return created.error;
+      setView({ kind: "warren", warrenId: created.warrenId });
+      return null;
+    } : undefined} />;
 
   return (
-    <div className="matrix-rabbits-host">
-      <div className="matrix-rabbits-home">
-        <RabbitSidebar rabbits={visible} currentId={view.kind === "profile" ? view.rabbitId : undefined} onOpen={onOpen} onNewRabbit={onNewRabbit}
-          warrens={warrens.list} onOpenWarren={(warrenId) => setView({ kind: "warren", warrenId })}
-          onNewWarren={recordComputer ? async (name) => {
-            const created = await warrens.create(name);
-            if (!created.ok) return created.error;
-            setView({ kind: "warren", warrenId: created.warrenId });
-            return null;
-          } : undefined} />
-        <div className="matrix-rabbits-main">
-          <HomeMain view={view} setView={setView} recordComputer={recordComputer} visible={visible} slices={slices} refresh={refresh}
-            onOpen={onOpen} onRetire={onRetire} onNewRabbit={onNewRabbit} onOpenChat={onOpenChat} actions={actions} warrens={warrens} />
-          <Toasts undo={actions.retire.toast ? { label: actions.retire.toast.label, run: () => actions.retire.undo(actions.retire.toast!.key) } : null}
-            error={actions.error} onDismiss={actions.dismiss} />
+    <div className="matrix-rabbits-host" data-rabbits-studio={studio || undefined}>
+      <RabbitStudioPresentation.Provider value={studio}>
+        <div className="matrix-rabbits-home" data-external-navigation={navigation === "none" || Boolean(navigationTarget) || undefined}>
+          {navigation === "none" ? null : navigationTarget ? createPortal(sidebar, navigationTarget) : sidebar}
+          <div className="matrix-rabbits-main">
+            <HomeMain view={view} setView={setView} recordComputer={recordComputer} visible={visible} slices={slices} refresh={refresh}
+              onOpen={onOpen} onRetire={onRetire} onNewRabbit={onNewRabbit} onTemplates={onTemplates} onOpenChat={onOpenChat} actions={actions} warrens={warrens} />
+            <Toasts undo={actions.retire.toast ? { label: actions.retire.toast.label, run: () => actions.retire.undo(actions.retire.toast!.key) } : null}
+              error={actions.error} onDismiss={actions.dismiss} />
+          </div>
         </div>
-      </div>
+      </RabbitStudioPresentation.Provider>
     </div>
   );
 }
