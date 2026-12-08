@@ -33,12 +33,52 @@ export function apiClientTransport(api: ApiClient): ClientTransport {
   };
 }
 
+const jsonResponse = (body: unknown, status: number) =>
+  new Response(JSON.stringify(body ?? null), { status, headers: { "content-type": "application/json" } });
+
+/**
+ * A `fetch` for `@matrix-os/client` that goes through Electron's signed-in ApiClient
+ * (Codex P1): event streams via openStream, JSON via get/post/delete. The renderer's own
+ * origin is a file: page, so a plain fetch would never reach Matrix.
+ */
+export function electronFetch(api: ApiClient): typeof fetch {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, "https://matrix.invalid");
+    const path = `${url.pathname}${url.search}`;
+    const headers = new Headers(init?.headers);
+    const method = (init?.method ?? "GET").toUpperCase();
+    try {
+      if (method === "GET" && headers.get("accept")?.includes("text/event-stream")) {
+        return await api.openStream(path, { accept: "text/event-stream" });
+      }
+      const body = typeof init?.body === "string" && init.body.length > 0 ? JSON.parse(init.body) as unknown : undefined;
+      if (method === "GET") return jsonResponse(await api.get<unknown>(path), 200);
+      if (method === "POST") return jsonResponse(await api.post<unknown>(path, body ?? {}), 200);
+      if (method === "DELETE") return jsonResponse(await api.delete<unknown>(path, body), 200);
+      return jsonResponse({ ok: false, error: { code: "invalid_request" } }, 400);
+    } catch (error: unknown) {
+      if (error instanceof AppError) {
+        // offline/timeout surface as network failures, so the SDK reports them as such.
+        if (error.category === "offline" || error.category === "timeout") throw new TypeError(error.category);
+        const status = error.httpStatus ?? 503;
+        return jsonResponse({ ok: false, error: { code: STATUS_CODES[status] ?? "unavailable" } }, status);
+      }
+      throw error;
+    }
+  }) as typeof fetch;
+}
+
 const clients = new WeakMap<ApiClient, MatrixClient>();
 /** One client per ApiClient (a signed-in computer); dropped with it on sign-out or computer switch. */
 export function matrixClientFor(api: ApiClient): MatrixClient {
   let client = clients.get(api);
   if (!client) {
-    client = createMatrixClient({ platformUrl: "", auth: { kind: "session" }, gatewayTransport: apiClientTransport(api), capabilities: { localTerminals: true, embeds: true, routedBrowser: true } });
+    client = createMatrixClient({
+      // The app domain serves platform operations itself and forwards the rest to the computer.
+      platformUrl: "", gatewayUrl: "", auth: { kind: "session" }, fetch: electronFetch(api),
+      gatewayTransport: apiClientTransport(api), platformTransport: apiClientTransport(api),
+      capabilities: { localTerminals: true, embeds: true, routedBrowser: true },
+    });
     clients.set(api, client);
   }
   return client;
