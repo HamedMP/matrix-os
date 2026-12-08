@@ -12,21 +12,24 @@ export type BrainMoveIdentity = { dev: string; ino: string; birthtimeNs: string;
 export type BrainFileMove = FileMove & { identity?: BrainMoveIdentity };
 export type BrainMoveSettlement = { from: string; to: string; outcome: "published" | "rolled_back" };
 
+/** Publish locks the caller already holds, so Brain does not take Files' own endpoint locks again. */
+export type HeldPublishLocks = ReadonlyArray<{ absolutePath: string; lock: { assertHeld(): Promise<void> } }>;
+
 type BrainMovePlan =
   | { kind: "untracked" }
   | { kind: "blocked" }
   | {
     kind: "tracked";
     /** Legacy (D34): verifies the whole batch published on disk. */
-    commit(): Promise<void>;
+    commit(heldLocks?: HeldPublishLocks): Promise<void>;
     /** D55: one confirmed outcome per final entry; Brain keeps unsettled entries pending. */
-    settle?(entry: BrainMoveSettlement): Promise<void>;
+    settle?(entry: BrainMoveSettlement, heldLocks?: HeldPublishLocks): Promise<void>;
   };
 export type TrackedBrainMovePlan = Extract<BrainMovePlan, { kind: "tracked" }>;
 
 export interface BrainFileMovesPort {
   /** Called with validated home-relative paths under the owner-file mutation guard. */
-  prepare(ownerId: string, moves: readonly BrainFileMove[]): Promise<BrainMovePlan>;
+  prepare(ownerId: string, moves: readonly BrainFileMove[], heldLocks?: HeldPublishLocks): Promise<BrainMovePlan>;
   /** D55: reconciles recorded intents with the disk; the caller holds the owner-file guard. */
   recover?(ownerId: string): Promise<{ pending: number }>;
 }
@@ -54,14 +57,14 @@ export async function identityAt(path: string): Promise<BrainMoveIdentity | null
  * Reports one confirmed outcome. A producer without `settle` (D34) only learns of a publication,
  * through `commit()`. A failed settlement leaves Brain's intent pending; it is never retried here.
  */
-export async function settleBrainMove(plan: TrackedBrainMovePlan, entry: BrainMoveSettlement): Promise<void> {
-  if (plan.settle) return plan.settle(entry);
-  if (entry.outcome === "published") return plan.commit();
+export async function settleBrainMove(plan: TrackedBrainMovePlan, entry: BrainMoveSettlement, heldLocks?: HeldPublishLocks): Promise<void> {
+  if (plan.settle) return heldLocks ? plan.settle(entry, heldLocks) : plan.settle(entry);
+  if (entry.outcome === "published") return heldLocks ? plan.commit(heldLocks) : plan.commit();
 }
 
-async function settleQuietly(plan: TrackedBrainMovePlan, entry: BrainMoveSettlement): Promise<void> {
+async function settleQuietly(plan: TrackedBrainMovePlan, entry: BrainMoveSettlement, heldLocks?: HeldPublishLocks): Promise<void> {
   try {
-    await settleBrainMove(plan, entry);
+    await settleBrainMove(plan, entry, heldLocks);
   } catch (error: unknown) {
     console.warn("[files] Brain kept a file move pending:", entry.outcome, error instanceof Error ? error.name : "UnknownError");
   }
@@ -83,14 +86,14 @@ export function attachBrainFileMoves(app: Hono, source: BrainFileMovesSource): (
 export const brainFileMovesFor = (app: Hono) => sources.get(app)?.() ?? null;
 export const inBrainVault = (path: string) => path === "brain" || path.startsWith("brain/");
 
-export type PrepareBrainFileMoves = (moves: readonly BrainFileMove[]) => Promise<BrainMovePlan>;
+export type PrepareBrainFileMoves = (moves: readonly BrainFileMove[], heldLocks?: HeldPublishLocks) => Promise<BrainMovePlan>;
 
 export function prepareBrainFileMoves(source: BrainFileMovesSource, ownerId: string | undefined): PrepareBrainFileMoves {
-  return async (moves) => {
+  return async (moves, heldLocks) => {
     const port = await source();
     if (!port) return { kind: "untracked" };
     if (!ownerId) throw new Error("Missing file owner");
-    return port.prepare(ownerId, moves);
+    return heldLocks ? port.prepare(ownerId, moves, heldLocks) : port.prepare(ownerId, moves);
   };
 }
 
@@ -118,12 +121,13 @@ export async function renameBrainFile(
       const stat = await lstat(fromPath, { bigint: true });
       const identity = brainMoveIdentity(stat);
       if (!identity) return { ok: false, error: "Invalid path", status: 400 };
-      const plan = await prepare([{ ...move, identity }]);
+      const heldLocks: HeldPublishLocks = [{ absolutePath: first!, lock: firstLock }, { absolutePath: second!, lock: secondLock }];
+      const plan = await prepare([{ ...move, identity }], heldLocks);
       if (plan.kind === "blocked" || (plan.kind === "tracked" && !inBrainVault(move.to))) {
         return { ok: false, error: "Brain content cannot be moved here", status: 409 };
       }
       const tracked = plan.kind === "tracked" ? plan : null;
-      const settle = (outcome: BrainMoveSettlement["outcome"]) => tracked ? settleQuietly(tracked, { ...move, outcome }) : undefined;
+      const settle = (outcome: BrainMoveSettlement["outcome"]) => tracked ? settleQuietly(tracked, { ...move, outcome }, heldLocks) : undefined;
 
       const assertHeld = async () => {
         await firstLock.assertHeld();
@@ -146,7 +150,7 @@ export async function renameBrainFile(
       if (tracked) {
         try {
           if (!sameIdentity(await identityAt(toPath), identity)) throw new Error("Published entry is not the prepared one");
-          await settleBrainMove(tracked, { ...move, outcome: "published" });
+          await settleBrainMove(tracked, { ...move, outcome: "published" }, heldLocks);
         } catch (error: unknown) {
           await assertHeld();
           const restored = await renameWithinHomeWithoutReplacing(home, move.to, move.from, stat);
