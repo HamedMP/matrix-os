@@ -56,6 +56,7 @@ const coreBindings = {
     title: "Show the applied theme", stability: "stable", grantableTo: ["app", "view", "token"], http: true,
     cli: { group: "theme", verb: "show" }, mcp: { server: "core" },
   },
+  "themes.events": { title: "Follow theme changes", stability: "beta", grantableTo: ["app", "view", "token"], http: true },
   "themes.apply": {
     title: "Apply a theme, mode or accent", stability: "stable", grantableTo: ["view", "token"], http: true,
     cli: { group: "theme", verb: "set" },

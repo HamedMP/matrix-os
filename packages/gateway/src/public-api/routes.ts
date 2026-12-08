@@ -135,13 +135,13 @@ export function createPublicCallRunner(deps: Pick<PublicApiDeps, "dispatch" | "t
     }) : null;
     if (!log) return appOsFailure("unavailable");
     const entry = { tokenId: caller.claims.tid, tokenName: caller.claims.tname, operation, targetSummary: targetSummary(parsed.data), computer: runtimeSlot };
+    // Budget first, so a token without the scope cannot write audit rows as fast as it can send.
+    if (!limiter.take(caller.claims.tid)) return appOsFailure("busy");
     if (!decideTokenCall({ claims: caller.claims, operation, scope, runtimeSlot }).allowed) {
-      await log.record(entry, "denied", "denied");
+      await log.record(entry, "denied", "denied").catch((error: unknown) => {
+        console.warn("[public-api] audit write failed", error instanceof Error ? error.name : "UnknownError");
+      });
       return appOsFailure("denied");
-    }
-    if (!limiter.take(caller.claims.tid)) {
-      await log.record(entry, "denied", "busy");
-      return appOsFailure("busy");
     }
     let id: string;
     try { id = await log.record(entry, "pending"); }
@@ -176,6 +176,8 @@ export interface PublicApiHandle {
   extraRoutes(): readonly ExtraApiRoute[];
   /** Ends every open stream (gateway shutdown). */
   closeStreams(): void;
+  /** Ends the open streams of revoked tokens. */
+  closeTokenStreams(tokenIds: readonly string[]): void;
 }
 
 /**
@@ -209,6 +211,7 @@ export function createPublicApiRoutes(deps: PublicApiDeps): PublicApiHandle {
     routes,
     extraRoutes: () => extra,
     closeStreams: () => streams.closeAll(),
+    closeTokenStreams: (tokenIds) => streams.closeTokenStreams(tokenIds),
     defineApiRoute(app, operation, route) {
       if (!isGatewayCall(operation)) throw new Error(`defineApiRoute: ${operation} has no public gateway binding`);
       if (!route.path.startsWith("/api/") || route.path.startsWith(`${PUBLIC_API_PREFIX}/`)) {

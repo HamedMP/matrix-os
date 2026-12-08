@@ -23,6 +23,8 @@ export interface PublicApiRegistration {
   handle: PublicApiHandle;
   /** Pass to `registerAppOs`, so apps reach domain operations through the same handlers. */
   operationHandler: (operation: AppOsCallName) => AppOsOperationHandler | undefined;
+  /** Ends streams and stops the theme watcher (gateway shutdown). */
+  close(): void;
   /** External agent activity (22.3); null until the owner database is up. */
   auditLog: () => Promise<ExternalActionLog | null>;
 }
@@ -71,7 +73,9 @@ export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "desc
   app.route(PUBLIC_API_PREFIX, handle.routes);
   bindPublicApi(handle);
   registerViewOperations({ kysely: ownerDb });
-  app.route(REVOCATION_PATH, createRevocationRoutes({ machineToken: () => deps.env.UPGRADE_TOKEN }));
+  app.route(REVOCATION_PATH, createRevocationRoutes({
+    machineToken: () => deps.env.UPGRADE_TOKEN, onRevoked: (tokenIds) => handle.closeTokenStreams(tokenIds),
+  }));
   // 22.3: owner only (the binding grants it to no token, app or view).
   registerOperationHandler("tokens.activity", async (_principal, input, ctx) => {
     if (!await ctx.isEnabled("studio_v2_api")) return appOsFailure("unavailable");
@@ -83,6 +87,16 @@ export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "desc
     const items = await log.page({ ...(input.tokenId ? { tokenId: input.tokenId } : {}), ...(input.before ? { before: input.before } : {}) });
     return { ok: true, result: { items, nextBefore: items.length === 50 ? items.at(-1)!.id : null } };
   });
-  registerThemeOperations({ homePath: deps.homePath ?? null });
-  return { gate, describeSystem, handle, operationHandler, auditLog };
+  const themes = registerThemeOperations({ homePath: deps.homePath ?? null });
+  // 90 days or 100k rows, and crash-left `pending` rows become `unknown` (spec 2773 K5).
+  const sweep = setInterval(() => {
+    void auditLog().then((log) => log?.sweep()).catch((error: unknown) => {
+      console.warn("[public-api] audit sweep failed", error instanceof Error ? error.name : "UnknownError");
+    });
+  }, 5 * 60_000);
+  sweep.unref?.();
+  return {
+    gate, describeSystem, handle, operationHandler, auditLog,
+    close() { clearInterval(sweep); handle.closeStreams(); themes.close(); },
+  };
 }

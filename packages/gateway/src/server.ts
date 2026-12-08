@@ -1932,7 +1932,7 @@ export async function createGateway(config: GatewayConfig) {
       workspaceSessionRuntimeBridge.close();
       // Herdr viewers, terminal event subscribers and waiters, then herdr-core, before the runtime client goes.
       herdrViewers?.drain();
-      publicApi.handle.closeStreams();
+      publicApi.close();
       await appOs.close();
       await terminalAgentServices?.close();
       await herdrSessions?.close();

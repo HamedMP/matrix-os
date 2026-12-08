@@ -162,5 +162,9 @@ export function openAppOsSource(
   switch (operation) {
     case "terminal.tab.attach": return openTerminalTab(deps.terminal, principal, AppOsTerminalAttachInputSchema.parse(input), sink);
     case "terminal.events": return openTerminalEvents(deps, principal, sink);
+    // Public API streams (spec 2773 S5) are served at /api/v1/stream/<operation>, not on this socket.
+    default:
+      sink.end("unavailable");
+      return Promise.resolve(null);
   }
 }

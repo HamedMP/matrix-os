@@ -9,7 +9,8 @@ export const API_TOKEN_CLAIMS_CONTEXT_KEY = "apiTokenClaims";
 
 /** Token ids revoked on the platform, pushed to this gateway (A4); capped and expiring. */
 const MAX_REVOKED = 10_000;
-const REVOKED_TTL_MS = 5 * 60_000;
+/** Longer than an access JWT's life (300 s) plus the 30 s clock tolerance, so a revoked JWT never comes back. */
+const REVOKED_TTL_MS = 7 * 60_000;
 const revoked = new Map<string, number>();
 export function markApiTokenRevoked(tokenId: string, now = Date.now()): void {
   revoked.delete(tokenId);

@@ -82,6 +82,9 @@ try {
     "src/lib/node-runtime-guard.mjs",
     "node_modules/@matrix-os/contracts/package.json",
     "node_modules/@matrix-os/contracts/src/collaboration.ts",
+    // Spec 2773: the API commands and `matrix mcp` reach Matrix through the SDK.
+    "node_modules/@matrix-os/client/package.json",
+    "node_modules/@matrix-os/client/src/index.ts",
   ]) {
     if (!files.has(required)) {
       throw new Error(`Packed package is missing ${required}`);

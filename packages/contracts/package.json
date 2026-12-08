@@ -42,6 +42,7 @@
     "./public-api": "./src/public-api/index.ts",
     "./view-registry": "./src/view-registry.ts",
     "./theme-file": "./src/theme-file.ts",
+    "./cli-map": "./src/cli-map.ts",
     "./app-data": "./src/app-data.ts",
     "./owner-file-lock": "./src/owner-file-lock.ts",
     "./office-open-with": "./src/office-open-with.ts",

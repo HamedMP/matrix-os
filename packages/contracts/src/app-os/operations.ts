@@ -17,6 +17,7 @@ import { SystemDescriptionSchema } from "#public-api/system";
 import { DOMAIN_OPERATIONS } from "#public-api/domains/index";
 import { HexColorSchema, ThemeActiveSchema, ThemeIdSchema, ThemeListSchema } from "#theme-file";
 import { ExternalActionSchema } from "#public-api/tokens";
+import { StreamSubscribeInputSchema } from "#public-api/stream";
 import { ViewIdSchema, ViewListSchema, ViewStateDocumentSchema, ViewStateSchema } from "#view-registry";
 
 /**
@@ -258,6 +259,12 @@ const coreOperations = {
     since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "system.read",
     input: z.strictObject({}),
     output: ThemeActiveSchema,
+  },
+  /** Theme files or the applied theme changed (T4: a dropped file shows within 2 s). S5 cursor stream. */
+  "themes.events": {
+    since: 1, kind: "subscribe", target: "gateway", surfaces: "all", scope: "system.read",
+    input: StreamSubscribeInputSchema,
+    event: z.object({ kind: z.enum(["catalog", "active"]) }),
   },
   /** The single writer of `system/theme.json` appearance; revision-checked. */
   "themes.apply": {

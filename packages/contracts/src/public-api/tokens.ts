@@ -91,6 +91,8 @@ export const ApiAccessClaimsSchema = z.object({
   tname: z.string().min(1).max(MAX_TOKEN_NAME_CHARS),
   scp: z.array(z.string().max(64)).max(64),
   cmp: z.array(ComputerSlot).max(50).nullable(),
+  /** Expiry (epoch seconds); a token's streams end here. */
+  exp: z.number().int().optional(),
 });
 export type ApiAccessClaims = z.infer<typeof ApiAccessClaimsSchema>;
 

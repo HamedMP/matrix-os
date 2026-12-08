@@ -73,7 +73,7 @@ describe("published CLI package runners", () => {
     // failure of tsx's optional fsevents fatal unless the CLI itself declares
     // fsevents optional. Do not remove this entry or the bundle declaration.
     expect(pkg.optionalDependencies).toEqual({ fsevents: "~2.3.3" });
-    expect(pkg.bundledDependencies).toEqual(["@matrix-os/contracts"]);
+    expect(pkg.bundledDependencies).toEqual(["@matrix-os/client", "@matrix-os/contracts"]);
     expect(pkg.dependencies).not.toHaveProperty("fsevents");
   });
 
