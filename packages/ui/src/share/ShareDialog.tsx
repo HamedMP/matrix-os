@@ -56,30 +56,8 @@ export function ShareDialog({ share, appName, ownerName, ownerInitial, organizat
       </header>
       {requests}
       <AudienceStatus audience={audience} onRetry={share.retry} />
-      <div className="flex items-center gap-2.5 py-1" data-testid="share-owner-row">
-        <span aria-hidden="true" className="flex size-7 items-center justify-center rounded-full bg-[var(--share-muted)] text-[11px]">{ownerInitial}</span>
-        <span className="min-w-0 flex-1 truncate text-[13px]">{ownerName ? `${ownerName} (you)` : "You"}</span>
-        <span className="rounded px-1.5 py-0.5 text-[11px] text-[var(--share-subtle-fg)] ring-1 ring-[var(--share-border)]">Owner</span>
-      </div>
-      <div className="flex flex-col divide-y divide-[var(--share-border)] rounded-lg border border-[var(--share-border)]">
-        {audience.orgRow.visible && organization ? (
-          <div className="flex flex-col gap-1.5 p-2.5" data-testid="share-org-row">
-            <div className="flex items-center justify-between text-xs text-[var(--share-subtle-fg)]">
-              <span>{audience.orgRow.subtitle}</span>
-              {audience.orgRow.level ? <span aria-label={`Org access: ${audience.orgRow.level}`}>{audience.orgRow.level}</span> : null}
-            </div>
-            {organization.content}
-          </div>
-        ) : null}
-        <div className="flex items-center gap-2.5 p-2.5" data-testid="share-public-row">
-          <Globe aria-hidden="true" className="size-4 shrink-0" />
-          <div className="min-w-0 flex-1">
-            <div className="text-[13px] font-medium">Public link</div>
-            <div className="truncate text-xs text-[var(--share-subtle-fg)]">{audience.publicRow.subtitle}</div>
-          </div>
-          <Switch checked={audience.publicRow.on} onCheckedChange={togglePublic} label="Public link" disabled={!audience.publicRow.togglable || share.operation !== null || audience.status !== "ready"} />
-        </div>
-      </div>
+      <OwnerRow ownerName={ownerName} ownerInitial={ownerInitial} />
+      <AudienceRows audience={audience} organization={organization} onTogglePublic={togglePublic} disabled={share.operation !== null} />
       {share.error && ["publish", "unpublish"].includes(share.error.operation) ? <InlineError>{share.error.message}</InlineError> : null}
       {share.pendingSwitch && share.pageMode !== "none" ? (
         <ModeSwitchConfirm current={share.pageMode} target={share.pendingSwitch.to} invitedCount={null}
@@ -96,6 +74,45 @@ export function ShareDialog({ share, appName, ownerName, ownerInitial, organizat
         <ShareButton variant="primary" onClick={onClose}>Done</ShareButton>
       </footer>
     </section>
+  );
+}
+
+function OwnerRow({ ownerName, ownerInitial }: { ownerName?: string; ownerInitial: string }) {
+  return (
+    <div className="flex items-center gap-2.5 py-1" data-testid="share-owner-row">
+      <span aria-hidden="true" className="flex size-7 items-center justify-center rounded-full bg-[var(--share-muted)] text-[11px]">{ownerInitial}</span>
+      <span className="min-w-0 flex-1 truncate text-[13px]">{ownerName ? `${ownerName} (you)` : "You"}</span>
+      <span className="rounded px-1.5 py-0.5 text-[11px] text-[var(--share-subtle-fg)] ring-1 ring-[var(--share-border)]">Owner</span>
+    </div>
+  );
+}
+
+function AudienceRows({ audience, organization, onTogglePublic, disabled }: {
+  audience: ShareAudience;
+  organization: ShareDialogProps["organization"];
+  onTogglePublic: (next: boolean) => void;
+  disabled: boolean;
+}) {
+  return (
+    <div className="flex flex-col divide-y divide-[var(--share-border)] rounded-lg border border-[var(--share-border)]">
+      {audience.orgRow.visible && organization ? (
+        <div className="flex flex-col gap-1.5 p-2.5" data-testid="share-org-row">
+          <div className="flex items-center justify-between text-xs text-[var(--share-subtle-fg)]">
+            <span>{audience.orgRow.subtitle}</span>
+            {audience.orgRow.level ? <span aria-label={`Org access: ${audience.orgRow.level}`}>{audience.orgRow.level}</span> : null}
+          </div>
+          {organization.content}
+        </div>
+      ) : null}
+      <div className="flex items-center gap-2.5 p-2.5" data-testid="share-public-row">
+        <Globe aria-hidden="true" className="size-4 shrink-0" />
+        <div className="min-w-0 flex-1">
+          <div className="text-[13px] font-medium">Public link</div>
+          <div className="truncate text-xs text-[var(--share-subtle-fg)]">{audience.publicRow.subtitle}</div>
+        </div>
+        <Switch checked={audience.publicRow.on} onCheckedChange={onTogglePublic} label="Public link" disabled={!audience.publicRow.togglable || disabled || audience.status !== "ready"} />
+      </div>
+    </div>
   );
 }
 

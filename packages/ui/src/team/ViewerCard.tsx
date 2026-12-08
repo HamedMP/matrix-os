@@ -31,7 +31,12 @@ function RequestForm({ onRequest }: { onRequest(message: string): Promise<boolea
     <form style={{ marginTop: 14, display: "grid", gap: 8 }} onSubmit={(event) => {
       event.preventDefault();
       setState("sending");
-      void onRequest(message.trim()).then((ok) => setState(ok ? "sent" : "failed"));
+      onRequest(message.trim())
+        .then((ok) => setState(ok ? "sent" : "failed"))
+        .catch((error: unknown) => {
+          console.warn("[team] access request failed", error instanceof Error ? error.name : "UnknownError");
+          setState("failed");
+        });
     }}>
       <textarea value={message} maxLength={ACCESS_REQUEST_MESSAGE_MAX} onChange={(event) => setMessage(event.target.value)} rows={3}
         placeholder="Add a note (optional)" aria-label="Note to the owner"
