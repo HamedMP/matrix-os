@@ -58,7 +58,11 @@ export const HatchDraftCreateRequestSchema = z.object({
   clientRequestId: CanonicalChatRequestIdSchema,
   source: HatchDraftSourceSchema.default("blank"),
   payload: HatchDraftPayloadSchema.optional(),
-}).strict();
+  /** Start from a server-owned template (FR-24); the server fills the payload, never the client. */
+  templateId: z.string().regex(/^[a-z0-9][a-z0-9-]{1,47}$/).optional(),
+}).strict().refine((value) => value.templateId === undefined || (value.source === "template" && value.payload === undefined), {
+  message: "A template draft takes its content from the server",
+});
 export const HatchDraftPatchRequestSchema = z.object({
   baseRevision: Revision,
   step: HatchStepSchema.optional(),

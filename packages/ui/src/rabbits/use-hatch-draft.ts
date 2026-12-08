@@ -10,7 +10,8 @@ export const HATCH_AUTOSAVE_MS = 400;
  * updates in the same render), then autosaves after 400 ms against the
  * draft's revision. Saves run one at a time; back and forward never lose input.
  */
-export function useHatchDraft(client: RabbitsClient, source: HatchDraft["source"] = "blank") {
+export function useHatchDraft(client: RabbitsClient, options: { templateId?: string } = {}) {
+  const templateId = options.templateId;
   const [draft, setDraft] = useState<HatchDraft | null>(null);
   const [payload, setPayload] = useState<HatchDraftPayload>({});
   const [step, setStep] = useState<HatchStep>("purpose");
@@ -25,11 +26,13 @@ export function useHatchDraft(client: RabbitsClient, source: HatchDraft["source"
 
   useEffect(() => {
     let cancelled = false;
-    client.drafts.create({ clientRequestId: createRequestId, source }).then(
+    client.drafts.create(templateId ? { clientRequestId: createRequestId, source: "template", templateId } : { clientRequestId: createRequestId, source: "blank" }).then(
       (created) => {
         if (cancelled) return;
         latest.current = created;
         setDraft(created);
+        // A template (or a resumed draft) starts with the server's content; local edits made meanwhile win.
+        setPayload((current) => ({ ...created.payload, ...current }));
       },
       (failure: unknown) => {
         const message = failure instanceof RabbitsClientError && failure.code === "capacity"
@@ -38,7 +41,7 @@ export function useHatchDraft(client: RabbitsClient, source: HatchDraft["source"
       },
     );
     return () => { cancelled = true; };
-  }, [client, source, createRequestId]);
+  }, [client, templateId, createRequestId]);
 
   const saveNow = useCallback(async (nextStep?: HatchStep): Promise<HatchDraft | null> => {
     const current = latest.current;

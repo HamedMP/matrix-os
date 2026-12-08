@@ -5,7 +5,8 @@ import {
   RabbitConflictBodySchema, RabbitErrorBodySchema, RabbitGetResponseSchema, RabbitLifeEventSchema, RabbitListResponseSchema,
   RabbitMemoryItemResponseSchema, RabbitMemoryListResponseSchema, RabbitProfileResponseSchema,
   HatchCommitResponseSchema, HatchDraftResponseSchema, RabbitActivityResponseSchema, RabbitNeedsYouResponseSchema, RabbitSkillsResponseSchema,
-  type RabbitNeedsYouItem, type RabbitRun, type RabbitSkill,
+  RabbitTemplateListResponseSchema,
+  type RabbitNeedsYouItem, type RabbitRun, type RabbitSkill, type RabbitTemplateSummary,
   type HatchCommitResponse, type HatchDraft, type HatchDraftPayload, type HatchStep,
   type RabbitErrorCode, type RabbitLifeEvent, type RabbitListResponse, type RabbitMemoryItem, type RabbitPatchRequest,
   type RabbitProfile, type RabbitSummary,
@@ -37,11 +38,12 @@ export interface RabbitsClient {
   lifeEvents(rabbitId: string, signal?: AbortSignal): Promise<RabbitLifeEvent[]>;
   skills(rabbitId: string, signal?: AbortSignal): Promise<RabbitSkill[]>;
   needsYou(rabbitId: string, signal?: AbortSignal): Promise<RabbitNeedsYouItem[]>;
+  templates(signal?: AbortSignal): Promise<RabbitTemplateSummary[]>;
   /** One-click approve (FR-15) through the existing bot interaction route; it admits the continuation once. */
   approve(item: { chatId: string; interactionId: string; baseRevision: number }): Promise<void>;
   activity(rabbitId: string, cursor?: string, signal?: AbortSignal): Promise<{ runs: RabbitRun[]; nextCursor: string | null }>;
   drafts: {
-    create(input: { clientRequestId: string; source?: HatchDraft["source"]; payload?: HatchDraftPayload }): Promise<HatchDraft>;
+    create(input: { clientRequestId: string; source?: HatchDraft["source"]; payload?: HatchDraftPayload; templateId?: string }): Promise<HatchDraft>;
     update(draftId: string, input: { baseRevision: number; step?: HatchStep; payload?: HatchDraftPayload }): Promise<HatchDraft>;
     hatch(draftId: string, input: { baseRevision: number; clientRequestId: string }): Promise<HatchCommitResponse>;
   };
@@ -164,6 +166,9 @@ export function createRabbitsClient(options: {
     },
     async unarchive(rabbitId) {
       return parse(RabbitProfileResponseSchema, await send("POST", `/api/rabbits/${id(rabbitId)}/unarchive`, {})).profile;
+    },
+    async templates(signal) {
+      return parse(RabbitTemplateListResponseSchema, await request("/api/rabbits/templates", signal)).templates;
     },
     async needsYou(rabbitId, signal) {
       return parse(RabbitNeedsYouResponseSchema, await request(`/api/rabbits/${id(rabbitId)}/needs/items`, signal)).items;
