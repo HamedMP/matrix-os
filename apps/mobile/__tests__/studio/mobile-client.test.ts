@@ -20,6 +20,9 @@ function deps(over: Partial<MobileClientDeps> = {}): MobileClientDeps {
     hostedUrl: "https://app.matrix-os.com",
     listInventory: async () => inventory,
     listTerminals: async () => [],
+    renameTerminal: async () => undefined,
+    createTerminal: async () => "main:t1",
+    terminalConnector: () => ({ connect: async () => null }),
     now: () => 5_000,
     ...over,
   };
@@ -63,6 +66,15 @@ describe("mobile Matrix client adapter", () => {
       ["w:2", "idle", undefined, undefined],
       ["w:3", "done", undefined, undefined],
     ]);
+  });
+
+  it("renames a terminal tab with its revision on the right computer", async () => {
+    const renameTerminal = jest.fn(async () => undefined);
+    const client = createMobileMatrixClient(deps({ renameTerminal }));
+    await client.computers.list();
+    await client.computer("alice:mac").sessions.rename({ id: "w:7", revision: 4 }, "new name");
+    expect(renameTerminal).toHaveBeenCalledWith("https://app.matrix-os.com/vm/alice?runtime=mac", expect.any(Function), { workspaceId: "w", tabId: "7", revision: 4 }, "new name");
+    await expect(client.computer("alice:mac").sessions.rename({ id: "bad", revision: 1 }, "x")).rejects.toThrow();
   });
 
   it("rejects a summary for a computer it does not know", async () => {
