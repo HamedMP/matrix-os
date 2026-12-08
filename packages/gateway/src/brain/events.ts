@@ -69,10 +69,21 @@ export class BrainEventBus {
     return this.subscribers.size;
   }
 
-  /** Persists then fans out. Returns the stored event. */
-  async append(ownerId: string, input: AppendableEvent): Promise<BrainEvent> {
+  private appendTail: Promise<unknown> = Promise.resolve();
+
+  /**
+   * Persists then fans out, one append at a time, so sequence numbers are assigned and published in
+   * the same order: an earlier event can never arrive after a later one and be skipped by a cursor.
+   */
+  append(ownerId: string, input: AppendableEvent): Promise<BrainEvent> {
     const payload = JSON.stringify(input.payload);
-    if (Buffer.byteLength(payload) > BRAIN_EVENT_PAYLOAD_MAX_BYTES) throw new BrainError("too_large");
+    if (Buffer.byteLength(payload) > BRAIN_EVENT_PAYLOAD_MAX_BYTES) return Promise.reject(new BrainError("too_large"));
+    const run = this.appendTail.then(() => this.appendNow(ownerId, input, payload));
+    this.appendTail = run.catch((error: unknown) => logFailure("event append", error));
+    return run;
+  }
+
+  private async appendNow(ownerId: string, input: AppendableEvent, payload: string): Promise<BrainEvent> {
     const row = await this.db.insertInto("brain_events")
       .values({ owner_id: ownerId, type: input.type, payload: sql`${payload}::jsonb` })
       .returning(["seq", "created_at"])
