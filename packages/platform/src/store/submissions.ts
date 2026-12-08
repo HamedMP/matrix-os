@@ -105,7 +105,7 @@ export async function submitStoreVersion(db: PlatformDB, artifacts: StoreArtifac
     await trx.executor.insertInto('store_listing_versions').values({
       id: versionId, listing_id: listingId, version, risk: 'low', capabilities: JSON.stringify(capabilities),
       manifest: JSON.stringify({ name: s.listing.name, tagline: s.listing.tagline, description: s.listing.about || s.listing.tagline, category: s.listing.category, visibility: s.visibility, ...(s.requestId ? { requestId: s.requestId } : {}) }),
-      min_matrix_version: null, artifact_sha256: s.artifact.sha256, artifact_bytes: bytes.length, signature: null, signing_key_id: null,
+      min_matrix_version: s.minMatrixVersion ?? null, artifact_sha256: s.artifact.sha256, artifact_bytes: bytes.length, signature: null, signing_key_id: null,
       scrub_summary: JSON.stringify(s.scrubSummary), release_notes: null, state: 'checks', review_required: reviewRequired,
       auto_update: s.autoUpdate, submitted_at: now, decided_at: null,
     }).execute();

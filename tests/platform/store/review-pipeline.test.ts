@@ -12,6 +12,7 @@ import { decideStoreReview, listPublisherListings, signedArtifactFor, submitStor
 import { resolveStoreSigner } from '../../../packages/platform/src/store/signing.js';
 import { createStorePlatformClient } from '../../../packages/gateway/src/store/platform-client.js';
 import { verifySignedArtifact } from '../../../packages/gateway/src/store/artifact-verify.js';
+import { createStoreInstallPlans } from '../../../packages/gateway/src/store/install-plan.js';
 import { StoreSignedArtifactSchema } from '../../../packages/contracts/src/store/index.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from '../platform-db-test-helper.js';
 
@@ -38,6 +39,39 @@ beforeAll(async () => { ({ db } = await createTestPlatformDb()); }, 60_000);
 afterAll(async () => { await destroyTestPlatformDb(db); });
 
 describe('platform store review pipeline (S-B4, R-RV-1..3)', () => {
+  it('uses the live submission minimum version to block an older computer', async () => {
+    const ownerId = 'user_minimum_version';
+    const machine = { handle: 'minimum-version', machineId: '4bad2c15-4f4a-4bfc-9815-e6f039965502', runtimeSlot: 'primary' };
+    const platformSecret = 'minimum-version-test-secret'.repeat(2);
+    await insertUserMachine(db, { ...machine, clerkUserId: ownerId, status: 'running', provisionedAt: new Date().toISOString() });
+    const token = buildPlatformSyncVerificationToken(machine, platformSecret, 1);
+    const hono = new Hono();
+    hono.route('/internal/containers/:handle/store', createStoreMachineRoutes({ db, platformSecret, artifacts, signer: testSigner }));
+    hono.route('/api/store/v2', createStoreRoutes({ db, sourceKey: () => 't' }));
+    const client = createStorePlatformClient({
+      url: 'https://platform.example', machine: { ...machine, token },
+      fetchImpl: async (target, init) => hono.request(new Request(target, init)),
+    });
+
+    const first = await client.submit!(submission('min-version', goodFiles));
+    expect(await runChecksOnce(db, artifacts, testSigner)).toBe(first.versionId);
+    const { revision } = await db.executor.selectFrom('store_listing_versions').select('revision').where('id', '=', first.versionId).executeTakeFirstOrThrow();
+    await decideStoreReview(db, { versionId: first.versionId, baseRevision: revision, reviewerId: 'r', signer: testSigner, decision: 'approved', ruleId: null, message: '' });
+    expect(await client.listing(first.listingId)).not.toHaveProperty('minMatrixVersion');
+
+    const update = submission('min-version', goodFiles, { minMatrixVersion: '2.1.0' });
+    await expect(client.submit!({ ...update, minMatrixVersion: 'latest' })).rejects.toMatchObject({ code: 'invalid_request' });
+    const second = await client.submit!(update);
+    expect(await client.listing(first.listingId)).not.toHaveProperty('minMatrixVersion');
+    expect(await runChecksOnce(db, artifacts, testSigner)).toBe(second.versionId);
+    const live = (await client.listing(first.listingId))!;
+    expect(live).toMatchObject({ version: second.version, minMatrixVersion: '2.1.0' });
+    const plans = createStoreInstallPlans({ computer: { name: 'Test computer', version: '2.0.0' } });
+    const plan = plans.create({ ...live, installed: false }, live.minMatrixVersion);
+    expect(plan.incompatible).toEqual({ minVersion: '2.1.0', currentVersion: '2.0.0' });
+    expect(() => plans.take(plan.planId, plan.planRevision)).toThrow(expect.objectContaining({ code: 'incompatible' }));
+  });
+
   it('a public first publish passes checks, waits for human review, then goes live and is listed', async () => {
     const { versionId, reviewRequired, listingId } = await submitStoreVersion(db, artifacts, { ownerId: 'user_sam', handle: 'sam', submission: submission('garden', goodFiles) });
     expect(reviewRequired).toBe(true);

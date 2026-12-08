@@ -1,7 +1,7 @@
 import { z } from "zod/v4";
 import { CollaborativeAppManifestDeclarationSchema } from "../collaboration-capabilities.js";
 import { SitePublishingSchema } from "../sites.js";
-import { StoreCategoryIdSchema, StoreListingIdSchema, StoreServiceIdSchema, StoreSlugSchema } from "./listing.js";
+import { StoreCategoryIdSchema, StoreListingIdSchema, StoreServiceIdSchema, StoreSlugSchema, StoreVersionNumberSchema } from "./listing.js";
 
 /** The 25 MB budget applies to the sum of decoded file bytes. */
 export const STORE_ARTIFACT_MAX_BYTES = 25_000_000;
@@ -190,6 +190,7 @@ export const StoreSubmissionSchema = z.strictObject({
   }),
   visibility: z.enum(["public", "org", "link"]),
   autoUpdate: z.boolean(),
+  minMatrixVersion: StoreVersionNumberSchema.optional(),
   scrubSummary: z.strictObject({ removed: z.number().int().min(0), kept: z.number().int().min(0), filesChecked: z.number().int().min(1), findingHashes: z.array(z.string().regex(/^[a-f0-9]{24}$/)).max(1000) }),
   artifact: z.strictObject({ sha256: z.string().regex(/^[a-f0-9]{64}$/), base64: z.string().min(1).max(STORE_ARTIFACT_BASE64_MAX_BYTES) }),
   /** One id per submit attempt, reused on retry: a lost reply recovers the version already accepted. */
