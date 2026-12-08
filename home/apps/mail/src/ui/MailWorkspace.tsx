@@ -41,6 +41,8 @@ export interface MailWorkspaceProps {
   timeZone?: string;
   /** Defaults to `MatrixOS.ai`; null turns the mail agent off. */
   ai?: MailAi | null;
+  /** Outlook mailboxes waiting for direct Graph, shown as "coming soon" in the rail (MAIL-8). */
+  comingSoon?: readonly string[];
 }
 
 function runtimeZone(): string {
@@ -54,7 +56,7 @@ function runtimeZone(): string {
 
 const defaultNow = () => Date.now();
 
-export function MailWorkspace({ store, entries, bridge = hostBridge(), now = defaultNow, timeZone, ai }: MailWorkspaceProps) {
+export function MailWorkspace({ store, entries, bridge = hostBridge(), now = defaultNow, timeZone, ai, comingSoon = [] }: MailWorkspaceProps) {
   const state = useMailState(store);
   const agent = useMailAgent(store, entries, ai);
   const toast = useToast();
@@ -187,7 +189,7 @@ export function MailWorkspace({ store, entries, bridge = hostBridge(), now = def
           minSize={LAYOUT_LIMITS.rail.min}
           maxSize={LAYOUT_LIMITS.rail.max}
           onSizeChange={(rail) => resize({ rail })}
-          first={<FolderRail state={state} homeActive={homeOpen} onHome={() => setHomeOpen(true)} />}
+          first={<FolderRail state={state} homeActive={homeOpen} onHome={() => setHomeOpen(true)} comingSoon={comingSoon} />}
           second={homeOpen ? (
             <section className="mail-home-pane" aria-label="Mail home">
               <MailHome

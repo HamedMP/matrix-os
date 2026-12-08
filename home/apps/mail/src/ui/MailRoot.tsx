@@ -35,10 +35,10 @@ function LoadingFrame({ label }: { label: string }) {
   );
 }
 
-function Connected({ entries, ...props }: MailRootProps & { entries: MailAccountEntry[] }) {
+function Connected({ entries, comingSoon, ...props }: MailRootProps & { entries: MailAccountEntry[]; comingSoon?: string[] }) {
   const store = useMailStore(entries, props.createStore);
   if (!store) return <LoadingFrame label="Opening mail" />;
-  return <MailWorkspace store={store} entries={entries} bridge={props.bridge} now={props.now} timeZone={props.timeZone} />;
+  return <MailWorkspace store={store} entries={entries} bridge={props.bridge} now={props.now} timeZone={props.timeZone} {...(comingSoon ? { comingSoon } : {})} />;
 }
 
 function hostConnectBridge(): ConnectBridge | undefined {
@@ -51,7 +51,20 @@ export function MailRoot(props: MailRootProps) {
     case "loading":
       return <LoadingFrame label="Finding your mail accounts" />;
     case "ready":
-      return <Connected {...props} entries={status.entries} />;
+      return <Connected {...props} entries={status.entries} {...(status.comingSoon ? { comingSoon: status.comingSoon } : {})} />;
+    case "outlook_soon":
+      return (
+        <AppFrame className="mail-app" title="Mail" titleIcon={<Mail size={18} />}>
+          <div className="mail-onboarding">
+            <EmptyState
+              icon={<Mail />}
+              headline="Outlook mail is coming soon"
+              description={`${status.labels.join(", ")} ${status.labels.length === 1 ? "is" : "are"} connected. Mail will open Outlook mailboxes soon; Gmail works today.`}
+              action={{ label: "Check again", onClick: reload }}
+            />
+          </div>
+        </AppFrame>
+      );
     case "empty":
       // H.5 mail card and REF.6: Settings → Integrations connects the account; Mail never sees credentials.
       return (

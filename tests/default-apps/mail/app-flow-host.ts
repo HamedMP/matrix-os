@@ -209,7 +209,7 @@ export function fakeHost(options: { connected?: Array<{ service: string; account
         ai,
         openApp,
         // Mail runs behind the office flag (spec 2788 §7).
-        features: { office_v2: true },
+        features: { office_v2: true, outlook_mail: true },
       };
     },
   };
