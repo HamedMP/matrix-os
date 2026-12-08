@@ -1,7 +1,8 @@
-import { createContext, useCallback, useContext, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { DiscoveryView } from "@matrix-os/contracts/discovery";
 import { DiscoverySidebarGroup } from "./sidebar/DiscoverySidebarGroup.js";
+import { discoverNavigationTitle, publishDiscoverOrganizationName, useDiscoverOrganizationName } from "./organization-names.js";
 
 type Slot = { organizationId: string; element: HTMLElement; setClaimed: (claimed: boolean) => void };
 const changes = new EventTarget();
@@ -25,8 +26,10 @@ export function DiscoverTabNavigation({ organizationId, children }: { organizati
  * counts: `/status` counts the whole computer, not this organization (org-scoped counts wait on
  * the organization's Discover host, WS-11 OrgComputerRef).
  */
-export function DiscoverTeamSlot({ organizationId, onOpen }: { organizationId: string; onOpen: (view: DiscoveryView) => void }) {
+export function DiscoverTeamSlot({ organizationId, organizationName, onOpen }: { organizationId: string; organizationName?: string; onOpen: (view: DiscoveryView) => void }) {
   const [claimed, setClaimed] = useState(false);
+  useEffect(() => { publishDiscoverOrganizationName(organizationId, organizationName); }, [organizationId, organizationName]);
+  const name = useDiscoverOrganizationName(organizationId);
   const attach = useCallback((element: HTMLDivElement | null) => {
     if (!element) return;
     const slot = { element, organizationId, setClaimed };
@@ -40,7 +43,18 @@ export function DiscoverTeamSlot({ organizationId, onOpen }: { organizationId: s
     };
   }, [organizationId]);
   // The slot carries the Studio rail styling and palette for the tab navigation portaled into it.
-  return <><div ref={attach} className="mdisc-team-slot mdisc-rail-nav" />{claimed ? null : <DiscoverySidebarGroup rail title="Discovery" counts={null} active={null} onSelect={onOpen} />}</>;
+  return <><div ref={attach} className="mdisc-team-slot mdisc-rail-nav" />{claimed ? null : <DiscoverySidebarGroup rail title={discoverNavigationTitle(name)} counts={null} active={null} onSelect={onOpen} />}</>;
+}
+
+/** A collapsed Team rail renders no group, but still publishes the live organization name (D65). */
+export function DiscoverOrganizationName({ organizationId, organizationName }: { organizationId: string; organizationName?: string }) {
+  useEffect(() => { publishDiscoverOrganizationName(organizationId, organizationName); }, [organizationId, organizationName]);
+  return null;
+}
+
+/** The navigation title for the active Discover tab: its organization's live name, or none (personal). */
+export function useDiscoverNavigationTitle(): string {
+  return discoverNavigationTitle(useDiscoverOrganizationName(useContext(ActiveOrganization)));
 }
 
 /**

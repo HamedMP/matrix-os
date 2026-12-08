@@ -174,7 +174,7 @@ it("shows the focused Title after New interview from a scrolled Home", async () 
 it.each(["desktop", "canvas"])("reaches Home and its actions through a minimum-size Web %s window", async (presentation) => {
   const page = await open(`w=320&h=200&host=${presentation}`);
   try {
-    const programme = page.getByRole("combobox", { name: "Programme" });
+    const programme = page.getByRole("combobox", { name: "Program" });
     await programme.selectOption({ label: spacedTitle });
     const header = page.getByRole("heading", { name: spacedTitle, exact: true });
     await header.waitFor();
@@ -201,7 +201,7 @@ it.each(["desktop", "canvas"])("reaches Home and its actions through a minimum-s
     expect.soft(titleBox.y + titleBox.height).toBeLessThanOrEqual(clip.y + clip.height);
     expect.soft(await viewport.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
 
-    await page.getByRole("button", { name: /^Programmes/ }).click();
+    await page.getByRole("button", { name: /^Programs/ }).click();
     await page.getByRole("button", { name: "Share report", exact: true }).click();
     const reportTab = page.getByRole("tab", { name: "Report", exact: true });
     await expect.poll(() => reportTab.evaluate((node) => node === document.activeElement)).toBe(true);
@@ -220,7 +220,7 @@ it("keeps a saved report and its actions inside a 320px Web window", async () =>
     const header = page.locator(".mdisc-header");
     await expect.poll(() => header.isVisible()).toBe(true);
     const host = await hostBox(page);
-    for (const name of ["Share report", "New interview", "New programme"]) {
+    for (const name of ["Share report", "New interview", "New program"]) {
       const box = (await header.getByRole("button", { name }).boundingBox())!;
       expect(box.x).toBeGreaterThanOrEqual(host.x);
       expect(box.x + box.width).toBeLessThanOrEqual(host.x + host.width);
@@ -260,6 +260,25 @@ it("keeps a populated opportunity title above its hours and Automate action at 3
     expect(title.width).toBeGreaterThanOrEqual(150);
     expect(Math.min(automate.y, hours.y)).toBeGreaterThanOrEqual(title.y + title.height);
     expect(await row.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+  } finally {
+    await page.close();
+  }
+});
+
+it("gives opportunity titles a real column in a Studio pane (Figma 78.1)", async () => {
+  // The Figma 78.1 tab content area is 1132 × 832; titles there sit on one line beside the chips.
+  const page = await open("studio=1&w=1132&h=832");
+  try {
+    const row = page.locator(".mdisc-opp").filter({ hasText: opportunityTitle });
+    await row.waitFor();
+    const title = row.getByRole("button", { name: new RegExp(opportunityTitle) });
+    // Font-independent: the title track wins over the evidence chips (glyph widths vary by host font).
+    const box = (await title.boundingBox())!;
+    const chips = (await row.locator(".mdisc-chips").boundingBox())!;
+    expect(box.width).toBeGreaterThanOrEqual(240);
+    expect(box.width).toBeGreaterThanOrEqual(chips.width);
+    // Figma 78.1 sets opportunity titles in medium weight, not bold.
+    expect(await title.locator("strong").evaluate((node) => getComputedStyle(node).fontWeight)).toBe("500");
   } finally {
     await page.close();
   }
@@ -348,7 +367,7 @@ it.each([spacedTitle, unbrokenTitle])("keeps the Studio picker title on one line
   const page = await open("studio=1&w=600&h=700");
   try {
     await page.setViewportSize({ width: 600, height: 900 });
-    const picker = page.getByRole("combobox", { name: "Programme" });
+    const picker = page.getByRole("combobox", { name: "Program" });
     await expect.poll(() => picker.isVisible()).toBe(true);
     await picker.click();
     const option = page.getByRole("option", { name: title, exact: true });

@@ -96,6 +96,7 @@ export function registerTeamStudioWith(host: StudioHost, environment: TeamStudio
         {...(isFlagOn ? { isFlagOn } : {})}
         client={environment.client}
         organizationId={organization.organizationId}
+        organizationName={organization.name}
         onOpenOverview={() => host.openTab(teamTabRef(organization.organizationId), { title: "Team" })}
         {...(environment.events ? { events: environment.events(organization.organizationId) } : {})}
       />

@@ -4,7 +4,7 @@ import { useRegistry } from "../studio/registry/create-registry.js";
 import { visibleEntries } from "../studio/registry/registries.js";
 import { SidebarSearch } from "../studio/primitives/SidebarSearch.js";
 import type { TeamClient } from "./team-client.js";
-import { teamSidebarGroups } from "./team-sidebar-groups.js";
+import { teamSidebarGroups, type TeamSidebarGroupProps } from "./team-sidebar-groups.js";
 import { deriveTeamSidebar, type TeamSidebarSection } from "./team-sidebar-model.js";
 import { useTeamRoster, type OrgMembershipEventSource } from "./useTeamRoster.js";
 
@@ -52,13 +52,12 @@ function Section({ section }: { section: TeamSidebarSection }) {
 
 const FLAG_UNAVAILABLE = () => false;
 
-export function TeamSidebar({ client, organizationId, events, onOpenOverview, isFlagOn = FLAG_UNAVAILABLE }: {
+export function TeamSidebar({ client, organizationId, organizationName, events, onOpenOverview, isFlagOn = FLAG_UNAVAILABLE }: {
   client: TeamClient;
-  organizationId: string;
   events?: OrgMembershipEventSource;
   onOpenOverview?: () => void;
   isFlagOn?: (flag: string) => boolean;
-}) {
+} & TeamSidebarGroupProps) {
   const roster = useTeamRoster({ client, organizationId, ...(events ? { events } : {}) });
   const groups = useGroups(client, organizationId);
   const slots = visibleEntries(useRegistry(teamSidebarGroups), isFlagOn);
@@ -86,7 +85,7 @@ export function TeamSidebar({ client, organizationId, events, onOpenOverview, is
           {item.detail ? <span style={detail}>{item.detail}</span> : null}
         </button>
       ))}
-      {query.trim() ? null : slots.map((slot) => <slot.component key={slot.id} organizationId={organizationId} />)}
+      {query.trim() ? null : slots.map((slot) => <slot.component key={slot.id} organizationId={organizationId} organizationName={organizationName} />)}
       {view?.noMatches ? <p style={{ ...detail, margin: "8px" }}>No one matches “{query.trim()}”</p> : null}
       {view?.sections.map((section) => <Section key={section.id} section={section} />)}
       {roster.view.kind === "error" ? <p role="alert" style={{ ...detail, margin: 8 }}>Couldn't load your team</p> : null}

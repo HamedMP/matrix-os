@@ -70,7 +70,7 @@ export function InterviewAnalyticsView({ client, programmeId, programmeTitle, on
         <span className="mdisc-muted">/</span>
         <h3>Analytics</h3>
         <select aria-label="Scope" value={scope} onChange={(e) => setScope(e.target.value as "all" | "programme")}>
-          <option value="all">All programmes · last 6 weeks</option>
+          <option value="all">All programs · last 6 weeks</option>
           <option value="programme">{programmeTitle} · last 6 weeks</option>
         </select>
         <a className="mdisc-button mdisc-push" href={client.analytics.interviewsCsvUrl(scoped)} download><Download size={14} aria-hidden="true" /> Export CSV</a>

@@ -112,7 +112,7 @@ it("updates the hosted Discover palette for the tab and the Team navigation port
     await page.setContent(`<html data-studio-v2 data-studio-theme="light"><style>*{box-sizing:border-box}html,body{height:100%;margin:0}html{--background:#fff;--card:#fff;--foreground:#111}${css.join("\n")}</style>${markup}</html>`);
     const surface = page.locator(".mdisc-studio .mdisc-main");
     const rail = page.locator(".mdisc-team-slot .mdisc-nav");
-    const row = rail.getByRole("button", { name: /^Programmes/ });
+    const row = rail.getByRole("button", { name: /^Programs/ });
     expect(await rail.isVisible()).toBe(true);
     expect(await surface.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe("rgb(255, 255, 255)");
     // Studio rail rows: 28px rows on the selected sidebar token.

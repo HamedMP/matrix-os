@@ -10,7 +10,7 @@ import { CreateProgrammeDialog } from "./home/CreateProgrammeDialog.js";
 import { DiscoveryHome } from "./home/DiscoveryHome.js";
 import { FirstDiscovery } from "./home/FirstDiscovery.js";
 import { DiscoverySidebarGroup } from "./sidebar/DiscoverySidebarGroup.js";
-import { DiscoverNavigationLocation } from "./DiscoverTeamNavigation.js";
+import { DiscoverNavigationLocation, useDiscoverNavigationTitle } from "./DiscoverTeamNavigation.js";
 import { InterviewsView } from "./interviews/InterviewsView.js";
 import { FilteredInvitations } from "./interviews/FilteredInvitations.js";
 import { PrivacySettings } from "./settings/PrivacySettings.js";
@@ -113,6 +113,7 @@ function useDestination(initialView: DiscoveryView) {
 
 function DiscoverWorkspace({ state, client, captureAvailable, hideNav, studio, surfaceClass, now, initialView }: { state: DiscoveryState; client: DiscoveryClient; captureAvailable: boolean; hideNav: boolean; studio: boolean; surfaceClass: string; now: () => number; initialView: DiscoveryView }) {
   const { view, homeAction, go, openHomeAction: goHomeAction, scrollRef } = useDestination(initialView);
+  const navTitle = useDiscoverNavigationTitle();
   /** A home count's filter (#4210); any other navigation clears it. */
   const [filter, setFilter] = useState<InvitationFilter | null>(null);
   const setView = (next: DiscoveryView) => { setFilter(null); go(next); };
@@ -138,7 +139,7 @@ function DiscoverWorkspace({ state, client, captureAvailable, hideNav, studio, s
         <DiscoverNavigationLocation>
           {(placement) => <>
             {/* `/status` counts the whole computer: none in an organization's Team sidebar. */}
-            <DiscoverySidebarGroup title="Discovery" counts={placement === "team" ? null : status.counts} active={view} onSelect={setView} />
+            <DiscoverySidebarGroup title={navTitle} counts={placement === "team" ? null : status.counts} active={view} onSelect={setView} />
             {studio ? null : <ProgrammePicker state={state} />}
           </>}
         </DiscoverNavigationLocation>
@@ -172,7 +173,7 @@ const PROGRAMME_VIEWS: Partial<Record<DiscoveryView, (props: ProgrammeViewProps)
   questionnaires: ({ client, programme, isAdmin, captureAvailable }) => <QuestionnairesView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} desktopCapable={captureAvailable} />,
   settings: ({ client, programme, isAdmin }) => (isAdmin
     ? <div className="mdisc-settings-stack"><PrivacySettings client={client} /><PeopleAndRoles key={programme.id} client={client} programmeId={programme.id} /></div>
-    : <EmptyState title="Discovery settings" body="Only programme admins change these." />),
+    : <EmptyState title="Settings" body="Only program admins change these." />),
 };
 
 function ViewContent({ view, state, client, programme, isAdmin, captureAvailable, now, onOpen, onCreate, filter, onClearFilter, homeAction }: {
@@ -192,7 +193,7 @@ function ViewContent({ view, state, client, programme, isAdmin, captureAvailable
   if (!programme) {
     return isAdmin
       ? <FirstDiscovery captureAvailable={captureAvailable} onChoose={onCreate} />
-      : <EmptyState title="No discovery programmes yet" body="An admin starts a programme. You will get an inbox item when you are invited." />;
+      : <EmptyState title="No discovery programs yet" body="An admin starts a program. You will get an inbox item when you are invited." />;
   }
   if (view === "programmes") {
     if (state.overview?.programme.id === programme.id) {
@@ -204,7 +205,7 @@ function ViewContent({ view, state, client, programme, isAdmin, captureAvailable
   if (render) return render({ client, programme, isAdmin, captureAvailable, now, changeSeq: state.changeSeq, filter, onClearFilter, homeAction });
   const empty = VIEW_EMPTY[view];
   if (empty) return <div className="mdisc-tile-wrap"><EmptyTile kind={empty} /></div>;
-  return <EmptyState title={DISCOVERY_VIEW_LABELS[view]} body="Nothing here yet for this programme." />;
+  return <EmptyState title={DISCOVERY_VIEW_LABELS[view]} body="Nothing here yet for this program." />;
 }
 
 function ProgrammeActions({ studio, view, onHomeAction, onCreate }: {
@@ -226,7 +227,7 @@ function ProgrammeActions({ studio, view, onHomeAction, onCreate }: {
         <Button tone={tone} size="sm" variant="outline" onClick={() => onHomeAction("share-report")}><ExternalLink size={icon} aria-hidden="true" /> Share report</Button>
         <Button tone={tone} size="sm" onClick={() => onHomeAction("new-interview")}><Plus size={icon} aria-hidden="true" /> New interview</Button>
       </> : null}
-      {create ? <Button tone={tone} size="sm" variant="outline" onClick={onCreate}><Plus size={icon} aria-hidden="true" /> New programme</Button> : null}
+      {create ? <Button tone={tone} size="sm" variant="outline" onClick={onCreate}><Plus size={icon} aria-hidden="true" /> New program</Button> : null}
     </div>
   );
 }
@@ -248,7 +249,7 @@ function ProgrammePicker({ state, studio = false }: { state: DiscoveryState; stu
   if (studio) {
     return (
       <Select value={state.selectedId ?? ""} onValueChange={state.setSelectedId}>
-        <SelectTrigger tone="studio" size="sm" className="mdisc-studio-picker" aria-label="Programme"><SelectValue /></SelectTrigger>
+        <SelectTrigger tone="studio" size="sm" className="mdisc-studio-picker" aria-label="Program"><SelectValue /></SelectTrigger>
         <SelectContent position="popper" className="mdisc-studio-picker-menu">
           {state.programmes.map((p) => <SelectItem key={p.id} value={p.id}>{p.title}{p.status === "archived" ? " (archived)" : ""}</SelectItem>)}
         </SelectContent>
@@ -257,7 +258,7 @@ function ProgrammePicker({ state, studio = false }: { state: DiscoveryState; stu
   }
   return (
     <label className="mdisc-field mdisc-programme-pick">
-      <span>Programme</span>
+      <span>Program</span>
       <select value={state.selectedId ?? ""} onChange={(event) => state.setSelectedId(event.target.value)}>
         {state.programmes.map((p) => <option key={p.id} value={p.id}>{p.title}{p.status === "archived" ? " (archived)" : ""}</option>)}
       </select>

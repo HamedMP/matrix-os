@@ -141,7 +141,7 @@ describe("Interviews: plan, publish and invite (78.2, 78.3)", () => {
       expect((screen.getByRole("button", { name: "Close" }) as HTMLButtonElement).disabled).toBe(true);
       // Leave through the sidebar instead, then start a new draft.
       const nav = screen.getByRole("navigation", { name: "Discovery" });
-      fireEvent.click(within(nav).getByRole("button", { name: /^Programmes/ }));
+      fireEvent.click(within(nav).getByRole("button", { name: /^Programs/ }));
       fireEvent.click(within(nav).getByRole("button", { name: /^Interviews/ }));
       fireEvent.click(await screen.findByRole("button", { name: /New interview/ }));
       expect(await screen.findByText("New interview", { selector: "strong" })).toBeTruthy();

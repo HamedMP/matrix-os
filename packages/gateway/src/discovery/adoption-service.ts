@@ -25,7 +25,7 @@ import type { InterviewService } from "./interview-service.js";
 
 const AnswersSchema = z.record(z.string(), ReadinessAnswerSchema);
 const NEXT_ACTIONS: Record<MaturityArea, string> = {
-  strategy: "Write down two or three outcomes this programme should change, with an owner each",
+  strategy: "Write down two or three outcomes this program should change, with an owner each",
   data: "Connect the event log of one core process so the map shows measured steps",
   technology: "List the systems each process touches and which ones have an API",
   people: "Pick an AI champion in each team and run the 'Bring the team along' playbook",
