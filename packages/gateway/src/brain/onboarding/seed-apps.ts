@@ -14,8 +14,9 @@ export async function seedPeopleApp(db: Kysely<any>, noted: readonly BrainNotedC
     WHERE table_schema = 'brain-people' AND table_name = 'people'`.execute(db);
   const present = new Set(columns.rows.map((row) => row.column_name));
   if (!present.has("name")) return 0;
-  return db.transaction().execute(async (trx) => {
-    const existing = await sql<{ name: string }>`SELECT lower(name) AS name FROM "brain-people".people`.execute(trx);
+  return inTransaction(db, async (trx) => {
+    const names = people.map((chip) => chip.label.toLowerCase());
+    const existing = await sql<{ name: string }>`SELECT DISTINCT lower(name) AS name FROM "brain-people".people WHERE lower(name) = ANY(${names}::text[])`.execute(trx);
     const known = new Set(existing.rows.map((row) => row.name));
     let added = 0;
     for (const chip of people) {
