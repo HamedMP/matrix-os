@@ -1,0 +1,194 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createTalkController, VoiceTransportError, type TalkAudio, type VoiceSocketLike, type VoiceTransport } from "../../../packages/ui/src/voice/talk-controller";
+import { createTalkStore } from "../../../packages/ui/src/voice/talk-store";
+
+class FakeSocket implements VoiceSocketLike {
+  readyState = 0;
+  sent: Array<Record<string, unknown>> = [];
+  onopen: VoiceSocketLike["onopen"] = null;
+  onmessage: VoiceSocketLike["onmessage"] = null;
+  onclose: VoiceSocketLike["onclose"] = null;
+  onerror: VoiceSocketLike["onerror"] = null;
+  closed = false;
+  send(data: string) { this.sent.push(JSON.parse(data)); }
+  close() { this.closed = true; this.readyState = 3; }
+  open() { this.readyState = 1; this.onopen?.({}); }
+  receive(frame: object) { this.onmessage?.({ data: JSON.stringify(frame) }); }
+}
+
+function setup(options: { micError?: Error; createError?: Error; defaults?: () => { turnMode: "hands_free" | "push_to_talk"; persona: "juniper" | "sage" | "ember" | "atlas"; interruptBySpeaking: boolean } } = {}) {
+  const socket = new FakeSocket();
+  const transport: VoiceTransport = {
+    capabilities: vi.fn(),
+    createSession: vi.fn(async () => {
+      if (options.createError) throw options.createError;
+      return { sessionId: "vs_one", ticket: "t".repeat(43), wsPath: "/ws/voice/session" as const, epoch: 4, limits: { maxSessionMs: 1, idleTimeoutMs: 1, maxFrameBytes: 1, preRollMs: 3000 } };
+    }),
+    openSocket: vi.fn(() => socket),
+    endSession: vi.fn(async () => undefined),
+  };
+  let chunk: ((pcm: Uint8Array) => void) | null = null;
+  let level: ((value: number) => void) | null = null;
+  const mic = { isLive: () => true, stop: vi.fn(async () => undefined) };
+  const playing = { value: false };
+  const playback = { enqueue: vi.fn(() => { playing.value = true; }), playedMs: () => 180, isPlaying: () => playing.value, flush: vi.fn(() => { playing.value = false; }), close: vi.fn(async () => undefined) };
+  const audio: TalkAudio = {
+    startMic: vi.fn(async (handlers) => {
+      if (options.micError) throw options.micError;
+      chunk = handlers.onChunk; level = handlers.onLevel;
+      return mic;
+    }),
+    createPlayback: vi.fn(() => playback),
+  };
+  const store = createTalkStore();
+  const controller = createTalkController({ transport, audio, store, surface: "web_desktop", ...(options.defaults ? { defaults: options.defaults } : {}) });
+  return { socket, transport, audio, store, controller, mic, playback, say: (pcm: Uint8Array, value = 0.3) => { level?.(value); chunk?.(pcm); } };
+}
+
+afterEach(() => { vi.useRealTimers(); });
+
+describe("talk controller", () => {
+  it("paints connecting before any await", () => {
+    const { controller, store } = setup();
+    void controller.start("hands_free");
+    expect(store.getState().phase).toBe("connecting");
+  });
+
+  it("sends audio captured before ready once, in order, after ready", async () => {
+    const { controller, store, socket, say } = setup();
+    await controller.start("hands_free");
+    say(new Uint8Array([1, 1]));
+    say(new Uint8Array([2, 2]));
+    expect(store.getState().bufferingBeforeReady).toBe(true);
+    socket.open();
+    expect(socket.sent[0]).toMatchObject({ type: "start", turnMode: "hands_free", input: { sampleRateHz: 16000 } });
+    say(new Uint8Array([3, 3]));
+    socket.receive({ type: "ready", epoch: 4, seq: 1, sessionId: "vs_one", persona: "juniper", audioLocality: "cloud", output: { codec: "pcm_s16le", sampleRateHz: 16000 }, maxSessionMs: 1000 });
+    say(new Uint8Array([4, 4]));
+    const audio = socket.sent.filter((frame) => frame.type === "audio");
+    expect(audio.map((frame) => atob(frame.data as string).charCodeAt(0))).toEqual([1, 2, 3, 4]);
+    expect(audio.map((frame) => frame.seq)).toEqual([1, 2, 3, 4]);
+    expect(store.getState()).toMatchObject({ phase: "listening", bufferingBeforeReady: false });
+  });
+
+  it("stops playback locally on barge-in, then sends interrupt", async () => {
+    const { controller, store, socket, say, playback } = setup();
+    await controller.start("hands_free");
+    socket.open();
+    socket.receive({ type: "ready", epoch: 4, seq: 1, sessionId: "vs_one", persona: "juniper", audioLocality: "cloud", output: { codec: "pcm_s16le", sampleRateHz: 16000 }, maxSessionMs: 1000 });
+    socket.receive({ type: "response.segment", epoch: 4, seq: 2, responseId: "vresp_r1", text: "Here is your week", final: false });
+    socket.receive({ type: "response.audio", epoch: 4, seq: 3, responseId: "vresp_r1", data: btoa("\u0000\u0001\u0000\u0001") });
+    expect(playback.enqueue).toHaveBeenCalledTimes(1);
+    const frame = new Uint8Array(1280); // 40 ms
+    say(frame); say(frame);
+    expect(playback.flush).not.toHaveBeenCalled();
+    say(frame);
+    expect(playback.flush).toHaveBeenCalledTimes(1);
+    expect(socket.sent.find((sent) => sent.type === "interrupt")).toEqual({ type: "interrupt", responseId: "vresp_r1", playedThroughMs: 180 });
+    expect(store.getState().responseId).toBeNull();
+  });
+
+  it("ignores reply audio from an older epoch", async () => {
+    const { controller, socket, playback } = setup();
+    await controller.start("hands_free");
+    socket.open();
+    socket.receive({ type: "response.audio", epoch: 3, seq: 9, responseId: "vresp_old", data: btoa("\u0000\u0001") });
+    expect(playback.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("falls back with a designed state when the microphone is denied, and nothing is opened", async () => {
+    const { controller, store, transport } = setup({ micError: Object.assign(new Error("denied"), { name: "NotAllowedError" }) });
+    await controller.start("hands_free");
+    expect(store.getState()).toMatchObject({ phase: "error", error: { code: "microphone_denied" } });
+    expect(transport.createSession).not.toHaveBeenCalled();
+  });
+
+  it("says why when talk is unavailable or the gateway is older", async () => {
+    const { controller, store, mic } = setup({ createError: new VoiceTransportError("update_required") });
+    await controller.start("push_to_talk");
+    expect(store.getState().error?.message).toBe("Update your computer to use talk.");
+    expect(mic.stop).toHaveBeenCalled();
+  });
+
+  it("releases the mic and playback and ends the session on stop", async () => {
+    const { controller, store, socket, mic, playback, transport } = setup();
+    await controller.start("hands_free");
+    socket.open();
+    await controller.stop();
+    expect(socket.sent.at(-1)).toEqual({ type: "end", reason: "user" });
+    expect(mic.stop).toHaveBeenCalled();
+    expect(playback.close).toHaveBeenCalled();
+    expect(socket.closed).toBe(true);
+    expect(store.getState().open).toBe(false);
+    expect(transport.endSession).toHaveBeenCalledWith("vs_one");
+  });
+
+  it("starts with the saved mode and voice, and never barges in when interrupt-by-speaking is off", async () => {
+    const { controller, store, socket, say, playback } = setup({ defaults: () => ({ turnMode: "push_to_talk", persona: "ember", interruptBySpeaking: false }) });
+    await controller.start();
+    expect(store.getState()).toMatchObject({ turnMode: "push_to_talk", persona: "ember" });
+    socket.open();
+    expect(socket.sent[0]).toMatchObject({ type: "start", turnMode: "push_to_talk", persona: "ember" });
+    socket.receive({ type: "ready", epoch: 4, seq: 1, sessionId: "vs_one", persona: "ember", audioLocality: "cloud", output: { codec: "pcm_s16le", sampleRateHz: 16000 }, maxSessionMs: 1000 });
+    socket.receive({ type: "response.audio", epoch: 4, seq: 2, responseId: "vresp_r1", data: btoa("\u0000\u0001") });
+    const frame = new Uint8Array(1280);
+    for (let index = 0; index < 6; index += 1) say(frame);
+    expect(playback.flush).not.toHaveBeenCalled();
+    controller.interrupt();
+    expect(playback.flush).toHaveBeenCalledTimes(1);
+    expect(socket.sent.find((sent) => sent.type === "interrupt")).toMatchObject({ responseId: "vresp_r1" });
+  });
+});
+
+describe("pause (HR-5)", () => {
+  it("releases the mic at once and reopens it on resume, in the same session", async () => {
+    const { controller, socket, mic, audio, transport } = setup();
+    await controller.start("hands_free");
+    socket.open();
+    await controller.pause();
+    expect(mic.stop).toHaveBeenCalledTimes(1);
+    expect(socket.sent.at(-1)).toEqual({ type: "pause" });
+    await controller.resume();
+    expect(audio.startMic).toHaveBeenCalledTimes(2);
+    expect(socket.sent.at(-1)).toEqual({ type: "resume" });
+    expect(transport.createSession).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("owner interview (WS-7 Her onboarding)", () => {
+  it("opens an interview session on the brief, through the same transport", async () => {
+    const { controller, transport } = setup();
+    await controller.start(undefined, undefined, { interview: { briefId: "her-life" } });
+    expect(transport.createSession).toHaveBeenCalledWith({ mode: "interview", turnMode: "hands_free", surface: "web_desktop", briefId: "her-life" }, expect.anything());
+  });
+});
+
+describe("push-to-talk (TK-1)", () => {
+  const READY = { type: "ready", epoch: 4, seq: 1, sessionId: "vs_one", persona: "juniper", audioLocality: "cloud", output: { codec: "pcm_s16le", sampleRateHz: 16000 }, maxSessionMs: 1000 };
+
+  it("holds to talk and releases to send; a held key before ready opens the turn at ready", async () => {
+    const { controller, socket } = setup({ defaults: () => ({ turnMode: "push_to_talk", persona: "juniper", interruptBySpeaking: true }) });
+    await controller.press();
+    socket.open();
+    expect(socket.sent.some((frame) => frame.type === "capture")).toBe(false);
+    socket.receive(READY);
+    expect(socket.sent.filter((frame) => frame.type === "capture")).toEqual([{ type: "capture", state: "started" }]);
+    controller.release();
+    expect(socket.sent.at(-1)).toEqual({ type: "capture", state: "stopped" });
+    await controller.press();
+    expect(socket.sent.at(-1)).toEqual({ type: "capture", state: "started" });
+    controller.release();
+    expect(socket.sent.at(-1)).toEqual({ type: "capture", state: "stopped" });
+  });
+
+  it("taps hands-free talk on and off", async () => {
+    const { controller, store, socket } = setup();
+    await controller.press();
+    socket.open();
+    controller.release();
+    expect(store.getState().open).toBe(true);
+    expect(socket.sent.some((frame) => frame.type === "capture")).toBe(false);
+    await controller.press();
+    expect(store.getState().open).toBe(false);
+  });
+});
