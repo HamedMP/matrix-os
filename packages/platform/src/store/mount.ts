@@ -34,14 +34,20 @@ function pausedWhenClosed<E extends Env>(open: () => Promise<boolean>): Middlewa
   };
 }
 
+const SEED_DRAIN_MS = 10_000;
+
 /**
  * Mounts the public catalog and machine routes, starts the checks worker and seeds the bundled
  * catalog. Mount before session routing: both route groups authenticate themselves and keep their
- * own body limits (a submission carries an 8 MB artifact). Returns the shutdown for the worker.
+ * own body limits (a submission carries an 8 MB artifact). Returns the shutdown: it stops the
+ * worker and waits for the first-party seed (bounded), so the seed never runs or logs after the
+ * app has shut down.
  */
 export function mountMatrixStore<E extends Env>(app: Hono<E>, deps: {
   db: PlatformDB; edgeSecret?: string; platformSecret: string; sitesObjectStore?: CustomerVpsObjectStore;
   env: NodeJS.ProcessEnv; featureFlags?: ServerFeatureFlags;
+  /** How long shutdown waits for an unfinished seed (a database that never becomes ready). */
+  seedDrainMs?: number;
 }): () => Promise<void> {
   const open = createStoreSwitch(deps.featureFlags);
   const signer = resolveStoreSigner(deps.env);
@@ -51,9 +57,17 @@ export function mountMatrixStore<E extends Env>(app: Hono<E>, deps: {
   app.use('/internal/containers/:handle/store/*', pausedWhenClosed<E>(open));
   app.route('/api/store/v2', createStoreRoutes({ db: deps.db, edgeSecret: deps.edgeSecret, cursorSecret: deps.platformSecret || undefined, keyring, killSigner: signer }));
   app.route('/internal/containers/:handle/store', createStoreMachineRoutes({ db: deps.db, platformSecret: deps.platformSecret, artifacts, signer }));
-  void deps.db.ready.then(() => seedStoreFromBundledGallery(deps.db))
-    .catch((error: unknown) => console.warn('[store] first-party seed failed', error instanceof Error ? error.name : 'UnknownError'));
-  if (!artifacts) return async () => undefined;
-  const worker = createStoreChecksWorker({ db: deps.db, artifacts, enabled: open });
-  return () => worker.stop();
+  let stopping = false;
+  const seeding: Promise<void> = deps.db.ready
+    .then(async () => { if (!stopping) await seedStoreFromBundledGallery(deps.db); })
+    .catch((error: unknown) => { if (!stopping) console.warn('[store] first-party seed failed', error instanceof Error ? error.name : 'UnknownError'); });
+  const worker = artifacts ? createStoreChecksWorker({ db: deps.db, artifacts, enabled: open }) : null;
+  return async () => {
+    stopping = true;
+    await worker?.stop();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const bound = new Promise<void>(resolve => { timer = setTimeout(resolve, deps.seedDrainMs ?? SEED_DRAIN_MS); });
+    try { await Promise.race([seeding, bound]); }
+    finally { clearTimeout(timer); }
+  };
 }
