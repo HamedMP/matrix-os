@@ -33,12 +33,11 @@ describe("TalkBar", () => {
     expect(screen.getByTestId("talk-bar")).toHaveStyle({ zIndex: "665" });
   });
 
-  it("picks a voice, pauses and ends", () => {
+  it("shows the voice on the shared picker, pauses and ends", () => {
     const control = controller();
     render(<TalkBar controller={control} zIndex={665} />);
     act(() => { talkStore.dispatch({ type: "open", turnMode: "hands_free" }); });
-    fireEvent.change(screen.getByRole("combobox", { name: "Voice" }), { target: { value: "atlas" } });
-    expect(control.setPersona).toHaveBeenCalledWith("atlas");
+    expect(screen.getByRole("combobox", { name: "Voice" })).toHaveTextContent("Juniper");
     fireEvent.click(screen.getByRole("button", { name: "Pause" }));
     expect(control.pause).toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "End talk" }));

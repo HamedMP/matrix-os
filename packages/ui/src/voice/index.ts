@@ -1,6 +1,6 @@
 export { INITIAL_TALK_STATE, reduceTalk, talkError, talkPhaseLabel, type TalkCaption, type TalkError, type TalkEvent, type TalkPhase, type TalkState } from "./talk-model.js";
 export { createTalkStore, talkStore, useTalk, type TalkStore } from "./talk-store.js";
-export { createTalkController, VoiceTransportError, type TalkAudio, type TalkController, type TalkDefaults, type VoiceSocketLike, type VoiceTransport } from "./talk-controller.js";
+export { createTalkController, VoiceTransportError, type TalkAudio, type TalkController, type TalkDefaults, type TalkTrack, durationBucket, type VoiceSocketLike, type VoiceTransport } from "./talk-controller.js";
 export { createFetchVoiceTransport, voiceErrorFromStatus } from "./voice-transport.js";
 export { startMicCapture, createReplyPlayback, type MicCapture, type ReplyPlayback } from "./audio-io.js";
 export { setTalkLevels, useTalkLevels } from "./talk-levels.js";

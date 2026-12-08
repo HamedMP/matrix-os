@@ -51,13 +51,24 @@ export interface TalkDefaults {
   persona: VoicePersonaId;
   interruptBySpeaking: boolean;
 }
+/**
+ * Product events (spec 2791 observability): no audio, transcript, Chat content or ids.
+ * `voice_session_started`, `voice_session_ended`, `voice_barge_in`, `voice_error`.
+ */
+export type TalkTrack = (event: "voice_session_started" | "voice_session_ended" | "voice_barge_in" | "voice_error", properties: Record<string, string | number | boolean>) => void;
+
+export function durationBucket(ms: number): string {
+  return ms < 30_000 ? "under_30s" : ms < 120_000 ? "under_2m" : ms < 600_000 ? "under_10m" : "10m_plus";
+}
+
 const FALLBACK_DEFAULTS: TalkDefaults = { turnMode: "hands_free", persona: "juniper", interruptBySpeaking: true };
 
-export function createTalkController({ transport, audio, store, surface, onLevels, defaults = () => FALLBACK_DEFAULTS, timers = globalThis }: {
+export function createTalkController({ transport, audio, store, surface, onLevels, defaults = () => FALLBACK_DEFAULTS, track, timers = globalThis }: {
   transport: VoiceTransport; audio: TalkAudio; store: TalkStore; surface: z.infer<typeof VoiceSurfaceSchema>;
   /** Input and output levels for the orb and waveform (not stored: they change 25 times a second). */
   onLevels?: (levels: { input: number; output: number }) => void;
   defaults?: () => TalkDefaults;
+  track?: TalkTrack;
   timers?: Pick<typeof globalThis, "setInterval" | "clearInterval" | "setTimeout" | "clearTimeout">;
 }) {
   let generation = 0;
@@ -73,6 +84,43 @@ export function createTalkController({ transport, audio, store, surface, onLevel
   let interruptBySpeaking = true;
   /** Push-to-talk: the talk key or mic is held right now. */
   let holding = false;
+  /** Push-to-talk released before `ready`: the queued turn is closed on replay. */
+  let releasedBeforeReady = false;
+  /** Paused by the owner, possibly before the mic or session exist (HR-5). */
+  let pausedLocal = false;
+  /** Replies the owner cut off; their late audio is dropped, never played (bounded). */
+  const interrupted: string[] = [];
+  const markInterrupted = (responseId: string | null) => {
+    if (!responseId || interrupted.includes(responseId)) return;
+    interrupted.push(responseId);
+    if (interrupted.length > 16) interrupted.shift();
+  };
+  let readyDeadline: ReturnType<typeof setTimeout> | null = null;
+  let readyAt: number | null = null;
+  let interview = false;
+  const emitTrack: TalkTrack = (event, properties) => {
+    try { track?.(event, properties); } catch (error: unknown) { console.warn("[voice] analytics failed:", error instanceof Error ? error.name : typeof error); }
+  };
+  // Liveness (TK-9): thinking > 15 s says "Still working…", > 45 s fails with Retry.
+  let thinkingTimers: Array<ReturnType<typeof setTimeout>> = [];
+  let watchedPhase = store.getState().phase;
+  const clearThinking = () => { for (const timer of thinkingTimers) timers.clearTimeout(timer); thinkingTimers = []; };
+  store.subscribe(() => {
+    const phase = store.getState().phase;
+    if (phase === watchedPhase) return;
+    watchedPhase = phase;
+    clearThinking();
+    if (phase !== "thinking") return;
+    thinkingTimers = [
+      timers.setTimeout(() => store.dispatch({ type: "slow" }), VOICE_SESSION_LIMITS.thinkingSlowMs),
+      timers.setTimeout(() => { if (store.getState().phase === "thinking") fail({ code: "timeout", message: "Matrix didn't answer in time. Try again.", retryable: true }); }, VOICE_SESSION_LIMITS.thinkingFailMs),
+    ];
+  });
+  const endTracked = (reason: string) => {
+    if (readyAt === null) return;
+    emitTrack("voice_session_ended", { reason, duration_bucket: durationBucket(Date.now() - readyAt) });
+    readyAt = null;
+  };
   const levels = { input: 0, output: 0 };
   const bargeIn = createBargeInDetector();
   const preRoll = { buffer: new PreRollBuffer(VOICE_SESSION_LIMITS.preRollMs * INPUT_BYTES_PER_MS) };
@@ -91,6 +139,8 @@ export function createTalkController({ transport, audio, store, surface, onLevel
     abort = null;
     if (heartbeat) timers.clearInterval(heartbeat);
     heartbeat = null;
+    if (readyDeadline) timers.clearTimeout(readyDeadline);
+    readyDeadline = null;
     const closing = socket;
     socket = null;
     if (closing) {
@@ -105,20 +155,27 @@ export function createTalkController({ transport, audio, store, surface, onLevel
   }
 
   function fail(error: TalkError): void {
+    emitTrack("voice_error", { code: error.code });
+    endTracked("error");
     void teardown();
     store.dispatch({ type: "fail", error });
   }
 
   function onChunk(pcm: Uint8Array, mine: number) {
-    if (mine !== generation) return;
+    if (mine !== generation || pausedLocal) return;
+    // Push-to-talk: nothing is buffered or sent unless the key or mic is held.
+    if (store.getState().turnMode === "push_to_talk" && !holding) return;
     const chunkMs = pcm.length / INPUT_BYTES_PER_MS;
     // With "Interrupt by speaking" off, only the shortcut or a tap interrupts (TK-5).
     if (playback && interruptBySpeaking && bargeIn.feed(levels.input, chunkMs, playback.isPlaying())) {
       // Stop locally in the same tick, then tell the gateway; queued audio is discarded.
       const responseId = store.getState().responseId;
+      const detectedAt = performance.now();
       const playedThroughMs = playback.playedMs();
       playback.flush();
+      markInterrupted(responseId);
       store.dispatch({ type: "barge-in" });
+      emitTrack("voice_barge_in", { stop_latency_ms: Math.round(performance.now() - detectedAt) });
       if (responseId) sendFrame({ type: "interrupt", responseId, playedThroughMs });
     }
     if (ready) sendAudio(pcm);
@@ -148,16 +205,25 @@ export function createTalkController({ transport, audio, store, surface, onLevel
     const frame = parsed.data;
     const before = store.getState();
     if (frame.epoch !== before.epoch) return;
+    if ((frame.type === "response.audio" || frame.type === "response.segment") && interrupted.includes(frame.responseId)) return;
     store.dispatch({ type: "frame", frame });
     lastPong = Date.now();
     switch (frame.type) {
       case "ready": {
         ready = true;
+        readyAt = Date.now();
+        emitTrack("voice_session_started", { surface, mode: store.getState().turnMode, interview });
         outputRate = frame.output.sampleRateHz;
-        // Push-to-talk: the key went down before the session was ready; open the turn first.
-        if (holding && store.getState().turnMode === "push_to_talk") sendFrame({ type: "capture", state: "started" });
+        if (readyDeadline) { timers.clearTimeout(readyDeadline); readyDeadline = null; }
+        const queued = preRoll.buffer.drain();
+        const ptt = store.getState().turnMode === "push_to_talk";
+        // Push-to-talk held (or released) before ready: replay start, audio, stop in order.
+        if (ptt && (holding || (releasedBeforeReady && queued.length > 0))) sendFrame({ type: "capture", state: "started" });
         // Audio said before `ready` goes once, in order, so the first word is not lost.
-        for (const chunk of preRoll.buffer.drain()) sendAudio(chunk);
+        for (const chunk of queued) sendAudio(chunk);
+        if (ptt && releasedBeforeReady && !holding && queued.length > 0) sendFrame({ type: "capture", state: "stopped" });
+        releasedBeforeReady = false;
+        if (pausedLocal) sendFrame({ type: "pause" });
         return;
       }
       case "response.audio":
@@ -166,7 +232,13 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       case "interrupted":
         playback?.flush();
         return;
-      case "ended": case "error":
+      case "ended":
+        endTracked(frame.reason);
+        void teardown();
+        return;
+      case "error":
+        emitTrack("voice_error", { code: frame.code });
+        endTracked("error");
         void teardown();
         return;
       default:
@@ -184,8 +256,12 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       const turnMode = requestedMode ?? saved.turnMode;
       const persona = requestedPersona ?? saved.persona;
       interruptBySpeaking = saved.interruptBySpeaking;
+      interview = Boolean(options.interview);
+      pausedLocal = false;
+      releasedBeforeReady = false;
       // Paint first (TK-2): the listening affordance appears in the same frame as the key.
       store.dispatch({ type: "open", turnMode, persona });
+      if (typeof navigator !== "undefined" && navigator.onLine === false) { fail(talkError("offline")); return; }
       await teardown();
       const mine = generation;
       abort = new AbortController();
@@ -199,6 +275,7 @@ export function createTalkController({ transport, audio, store, surface, onLevel
         return;
       }
       if (mine !== generation) { await mic.stop(); return; }
+      if (pausedLocal) { const early = mic; mic = null; await early.stop(); }
       playback = audio.createPlayback((level) => { levels.output = level; onLevels?.(levels); });
       let session: CreateVoiceSessionResponse;
       try {
@@ -212,6 +289,8 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       }
       if (mine !== generation) return;
       store.dispatch({ type: "session", sessionId: session.sessionId, epoch: session.epoch });
+      // The connect deadline runs until `ready`, through the socket upgrade (TK-2).
+      readyDeadline = timers.setTimeout(() => { if (mine === generation && !ready) fail(talkError("timeout")); }, VOICE_SESSION_LIMITS.connectTimeoutMs);
       let opened: VoiceSocketLike;
       try {
         opened = await transport.openSocket(session.wsPath, session.ticket);
@@ -247,6 +326,7 @@ export function createTalkController({ transport, audio, store, surface, onLevel
     },
     /** Push-to-talk boundaries: held is "started", released is "stopped" (release to send). */
     capture(state: "started" | "stopped"): void {
+      if (state === "stopped" && holding && !ready) releasedBeforeReady = true;
       holding = state === "started";
       if (ready) sendFrame({ type: "capture", state });
     },
@@ -276,12 +356,14 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       if (!responseId || !playback) return;
       const playedThroughMs = playback.playedMs();
       playback.flush();
+      markInterrupted(responseId);
       store.dispatch({ type: "barge-in" });
       sendFrame({ type: "interrupt", responseId, playedThroughMs });
     },
     /** HR-5: the mic is released at once (the light goes off); the session stays resumable. */
     async pause(): Promise<void> {
-      sendFrame({ type: "pause" });
+      pausedLocal = true;
+      if (ready) sendFrame({ type: "pause" });
       playback?.flush();
       const open = mic;
       mic = null;
@@ -291,12 +373,13 @@ export function createTalkController({ transport, audio, store, surface, onLevel
     },
     async resume(): Promise<void> {
       const mine = generation;
-      if (mic) return;
+      pausedLocal = false;
+      if (mic || !store.getState().open) return;
       try {
         const reopened = await openMic(mine);
-        if (mine !== generation) { await reopened.stop(); return; }
+        if (mine !== generation || pausedLocal) { await reopened.stop(); return; }
         mic = reopened;
-        sendFrame({ type: "resume" });
+        if (ready) sendFrame({ type: "resume" });
       } catch (error: unknown) {
         if (mine !== generation) return;
         console.warn("[voice] microphone unavailable on resume:", error instanceof Error ? error.name : typeof error);
@@ -306,6 +389,8 @@ export function createTalkController({ transport, audio, store, surface, onLevel
     setPersona(persona: VoicePersonaId): void { store.dispatch({ type: "persona", persona }); },
     async stop(): Promise<void> {
       const sessionId = store.getState().sessionId;
+      holding = false;
+      endTracked("user");
       sendFrame({ type: "end", reason: "user" });
       await teardown();
       store.dispatch({ type: "close" });

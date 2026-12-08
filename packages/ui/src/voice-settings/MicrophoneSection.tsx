@@ -38,16 +38,20 @@ type TestState = { status: "idle" } | { status: "recording"; level: number } | {
  */
 function useMicTest(deviceId: string | null) {
   const [state, setState] = useState<TestState>({ status: "idle" });
-  const cancel = useRef<(() => void) | null>(null);
-  useEffect(() => () => cancel.current?.(), []);
+  // Everything a test holds, so leaving Settings stops it: no playback after unmount.
+  const active = useRef<{ cancelled: boolean; cleanup: () => void } | null>(null);
+  useEffect(() => () => { active.current?.cleanup(); active.current = null; }, []);
   const run = async () => {
-    if (state.status === "recording" || state.status === "playing") return;
+    if (state.status === "recording" || state.status === "playing" || active.current) return;
+    const test = { cancelled: false, cleanup: () => { test.cancelled = true; } };
+    active.current = test;
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: deviceId ? { deviceId: { exact: deviceId } } : true });
     } catch (error: unknown) {
+      active.current = null;
       console.warn("[voice-settings] mic test denied:", error instanceof Error ? error.name : typeof error);
-      setState({ status: "failed", message: "Matrix can't use your microphone. Allow it in your browser or system settings." });
+      if (!test.cancelled) setState({ status: "failed", message: "Matrix can't use your microphone. Allow it in your browser or system settings." });
       return;
     }
     const context = new AudioContext();
@@ -57,15 +61,33 @@ function useMicTest(deviceId: string | null) {
     const recorder = new MediaRecorder(stream);
     const chunks: Blob[] = [];
     let frame = 0;
-    let stopped = false;
+    let released = false;
+    let audio: HTMLAudioElement | null = null;
+    let url: string | null = null;
     const release = () => {
-      if (stopped) return;
-      stopped = true;
+      if (released) return;
+      released = true;
       cancelAnimationFrame(frame);
       for (const track of stream.getTracks()) track.stop();
       void context.close();
     };
-    cancel.current = () => { if (recorder.state !== "inactive") recorder.stop(); release(); };
+    const stopTimer = setTimeout(() => { if (recorder.state !== "inactive") recorder.stop(); }, TEST_MS);
+    const finish = () => {
+      if (url) URL.revokeObjectURL(url);
+      url = null;
+      audio = null;
+      if (active.current === test) active.current = null;
+      if (!test.cancelled) setState({ status: "idle" });
+    };
+    test.cleanup = () => {
+      test.cancelled = true;
+      clearTimeout(stopTimer);
+      if (recorder.state !== "inactive") recorder.stop();
+      release();
+      audio?.pause();
+      finish();
+    };
+    if (test.cancelled) { test.cleanup(); return; }
     const meter = () => {
       analyser.getFloatTimeDomainData(samples);
       let sum = 0;
@@ -76,19 +98,18 @@ function useMicTest(deviceId: string | null) {
     recorder.ondataavailable = (event) => { if (event.data.size > 0) chunks.push(event.data); };
     recorder.onstop = () => {
       release();
-      const url = URL.createObjectURL(new Blob(chunks, { type: recorder.mimeType }));
-      const audio = new Audio(url);
+      if (test.cancelled) return;
+      url = URL.createObjectURL(new Blob(chunks, { type: recorder.mimeType }));
+      audio = new Audio(url);
       setState({ status: "playing" });
-      const done = () => { URL.revokeObjectURL(url); setState({ status: "idle" }); };
-      audio.onended = done;
+      audio.onended = finish;
       void audio.play().catch((error: unknown) => {
         console.warn("[voice-settings] playback failed:", error instanceof Error ? error.name : typeof error);
-        done();
+        finish();
       });
     };
     recorder.start();
     meter();
-    setTimeout(() => { if (recorder.state !== "inactive") recorder.stop(); }, TEST_MS);
   };
   return { state, run };
 }
