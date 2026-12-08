@@ -1,7 +1,7 @@
 import type { Hono } from 'hono';
 import type { Kysely } from 'kysely';
 import { GROWTH_ERROR_MESSAGES, type MilestoneList } from '@matrix-os/contracts/growth';
-import { requireRequestPrincipal } from '../request-principal.js';
+import { isRequestPrincipalError, readPrincipalRuntimeConfig, requireRequestPrincipal } from '../request-principal.js';
 import { growthUmbrellaOn } from './flags.js';
 import { bootstrapGrowthMilestones, createMilestoneOutbox, type MilestoneOutbox } from './milestone-outbox.js';
 import { loadGrowthPlatformClient, type GrowthPlatformClient } from './platform-client.js';
@@ -22,6 +22,7 @@ export interface RegisterGrowthOptions {
   app: Hono<any>;
   db: Kysely<any> | null;
   env?: NodeJS.ProcessEnv;
+  ownerIds?: readonly string[];
   platform?: GrowthPlatformClient;
   log?: (message: string) => void;
 }
@@ -54,11 +55,17 @@ export async function registerGrowth(options: RegisterGrowthOptions): Promise<Ga
   });
   milestones.start();
 
+  const ownerIds = [...(options.ownerIds ?? []), env.MATRIX_USER_ID, env.MATRIX_CLERK_USER_ID]
+    .filter((id): id is string => Boolean(id));
+  const principalConfig = readPrincipalRuntimeConfig(env);
   options.app.get('/api/growth/milestones', async (c) => {
     try {
-      requireRequestPrincipal(c);
+      const principal = requireRequestPrincipal(c, principalConfig);
+      if (!(ownerIds.length ? ownerIds.includes(principal.userId) : principal.source === 'dev-default')) {
+        return c.json({ error: GROWTH_ERROR_MESSAGES.forbidden, code: 'forbidden' }, 403);
+      }
     } catch (error: unknown) {
-      void error;
+      if (!isRequestPrincipalError(error)) throw error;
       return c.json({ error: GROWTH_ERROR_MESSAGES.unauthorized, code: 'unauthorized' }, 401);
     }
     try {
@@ -78,6 +85,6 @@ export async function registerGrowth(options: RegisterGrowthOptions): Promise<Ga
 
 /** Studio v2 composer entry (D18): mounts growth from `STUDIO_V2_MODULES`, closed in reverse order. */
 export async function startGrowthStudio(ctx: StudioV2StartupContext): Promise<StudioV2ModuleHandle> {
-  const growth = await registerGrowth({ app: ctx.app, db: ctx.chatKysely, env: ctx.env as NodeJS.ProcessEnv });
+  const growth = await registerGrowth({ app: ctx.app, db: ctx.chatKysely, env: ctx.env as NodeJS.ProcessEnv, ownerIds: ctx.ownerId ? ctx.ownerIds : [] });
   return { close: () => growth.close() };
 }

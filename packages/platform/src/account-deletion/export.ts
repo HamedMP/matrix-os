@@ -1,6 +1,7 @@
 import { z } from 'zod/v4';
 import { sql } from 'kysely';
 import type { PlatformDB } from '../db.js';
+import { listOwnerMilestones } from '../growth/milestone-repository.js';
 import { ownerStoragePrefixes, type AccountDeletionObjectStore } from './storage.js';
 import { AccountOwnerIdSchema } from './owner-id.js';
 
@@ -12,7 +13,7 @@ export async function exportOwnerWaitlistPage(db: PlatformDB, owner: string, cur
   const after = z.uuid().optional().parse(cursor);
   await db.ready;
   let query = db.executor.selectFrom('growth_waitlist_entries').select([
-    'id', 'region_id', 'clerk_user_id', 'use_case', 'status', 'seq',
+    'id', 'region_id', 'use_case', 'status', 'seq',
     'created_at', 'invited_at', 'claimed_at', 'updated_at',
   ]).where('clerk_user_id', '=', owner);
   if (after) query = query.where('id', '>', after);
@@ -79,6 +80,7 @@ export async function exportOwnerPlatformData(db: PlatformDB, owner: string) {
       .where('clerk_user_id','=',owner).limit(1001).execute();
     const onboarding = await trx.executor.selectFrom('onboarding_first_run').select(['completed_at','goal','steps','source'])
       .where('clerk_user_id','=',owner).execute();
+    const milestones = await listOwnerMilestones(trx, owner);
     const credit = await trx.executor.selectFrom('ai_funded_runtime_balances').select([
       'machine_id','runtime_slot','credit_balance_microusd','reserved_microusd','month_period_start','month_spent_microusd',
     ]).where('owner_id','=',owner).limit(1001).execute();
@@ -123,7 +125,8 @@ export async function exportOwnerPlatformData(db: PlatformDB, owner: string) {
       || credit.length>1000 || aiRequests.length>10000) {
       throw new Error('Platform export capacity exceeded');
     }
-    return { version:3,exportedAt:new Date().toISOString(),profile,posts,comments,likes,follows,machines,billing,onboarding,growth,
+    return { version:3,exportedAt:new Date().toISOString(),profile,posts,comments,likes,follows,machines,billing,onboarding,
+      growth: { ...growth, milestones },
       publicSites:{sites,versions,aliases,accessLinks,emailInvitations,viewerGrants,viewerSessions,deliveryOutbox,auditEvents},
       aiGatewayCredit:{ balances:credit, requests:aiRequests } };
   });
