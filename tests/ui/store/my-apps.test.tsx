@@ -168,4 +168,12 @@ describe("My apps (79.11)", () => {
     const updates = await createStoreClient(port).updates(new AbortController().signal);
     expect(updates[0]!.newAccess).toHaveLength(100);
   });
+
+  it("a quarantined app says it was removed for safety, cannot be opened and can still be uninstalled (kill list)", async () => {
+    const port = { installed: async () => ({ items: [{ ...folio, quarantined: true }], nextCursor: null, computer: { name: "Maya's Matrix" } }), iconUrl: () => "", openApp: vi.fn(), updates: async () => ({ items: [] }) } as unknown as StorePort;
+    render(<MyApps client={createStoreClient(port)} port={port} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
+    expect(await screen.findByText("Removed from the Matrix Store for safety · Your data is kept")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Open Folio" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Uninstall Folio" })).toBeTruthy();
+  });
 });

@@ -32,7 +32,8 @@ function InstalledRow({ app, port, inventory, row, setRow, onUninstall }: {
       <span className="mxs-installed__name"><strong>{app.name}</strong><span className="mxs-meta">v{app.version} · {app.creator.name}</span></span>
       <span className="mxs-installed__chips">
         {app.worksWith.map((service, i) => <StoreIntegrationChip key={service.id} service={service} state={states[i]?.state ?? "unknown"} />)}
-        {limited.length > 0 ? <span className="mxs-limited" title={`Connect ${limited.join(", ")} to use everything`}>Limited</span> : null}
+        {app.quarantined ? <span className="mxs-limited" role="note">Removed from the Matrix Store for safety · Your data is kept</span>
+          : limited.length > 0 ? <span className="mxs-limited" title={`Connect ${limited.join(", ")} to use everything`}>Limited</span> : null}
       </span>
       {mine?.kind === "removing" ? <span className="mxs-muted" role="status">Removing…</span>
         : mine?.kind === "confirm" ? (
@@ -43,7 +44,8 @@ function InstalledRow({ app, port, inventory, row, setRow, onUninstall }: {
           </span>
         ) : (
           <span className="mxs-installed__actions">
-            <Button variant="secondary" size="sm" aria-label={`Open ${app.name}`} onClick={() => port.openApp(app.launchPath, app.name)}>Open</Button>
+            {/* The gateway refuses a quarantined app's documents, so Open is not offered. */}
+            {app.quarantined ? null : <Button variant="secondary" size="sm" aria-label={`Open ${app.name}`} onClick={() => port.openApp(app.launchPath, app.name)}>Open</Button>}
             <Button variant="ghost" size="sm" aria-label={`Uninstall ${app.name}`} onClick={() => setRow({ slug: app.slug, kind: "confirm" })}>Uninstall</Button>
           </span>
         )}
