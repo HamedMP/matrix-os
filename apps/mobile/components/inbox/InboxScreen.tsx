@@ -52,7 +52,9 @@ export function InboxScreen({ inbox, computerCount, viewOf, blockedRow, onOpenNo
   const [refreshing, setRefreshing] = useState(false);
   const { merged } = inbox;
   const count = needsYouCount(merged);
-  const empty = inboxEmptyMessage(merged);
+  const empty = inbox.inventoryFailed
+    ? { title: "Couldn't load your computers", detail: "Try again to check their inboxes.", caughtUp: false }
+    : inboxEmptyMessage(merged);
   const data = segment === "needs_you" ? merged.needsYou : merged.earlier;
 
   const open = (item: MergedInboxItem) => {
@@ -65,7 +67,7 @@ export function InboxScreen({ inbox, computerCount, viewOf, blockedRow, onOpenNo
     <View>
       <MNavBar
         title="Inbox"
-        subtitle={inbox.loading ? undefined : `${count} need${count === 1 ? "s" : ""} you · across ${computerCount} ${computerCount === 1 ? "computer" : "computers"}`}
+        subtitle={inbox.loading || inbox.inventoryFailed ? undefined : `${count} need${count === 1 ? "s" : ""} you · across ${computerCount} ${computerCount === 1 ? "computer" : "computers"}`}
       />
       <View style={styles.segments}>
         <Chip testID="inbox-segment-needs-you" label={count > 0 ? `Needs you · ${count}` : "Needs you"} selected={segment === "needs_you"} onPress={() => setSegment("needs_you")} />
@@ -97,7 +99,7 @@ export function InboxScreen({ inbox, computerCount, viewOf, blockedRow, onOpenNo
           setRefreshing(true);
           void inbox.refresh().finally(() => setRefreshing(false));
         })} />}
-        ListEmptyComponent={inbox.loading ? undefined : segment === "needs_you" && empty ? (
+        ListEmptyComponent={inbox.loading ? undefined : (segment === "needs_you" || inbox.inventoryFailed) && empty ? (
           <MEmptyState
             testID={empty.caughtUp ? "inbox-caught-up" : "inbox-cant-confirm"}
             title={empty.title}

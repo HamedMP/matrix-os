@@ -6,6 +6,8 @@ import { z } from "zod/v4";
  * decide anything.
  */
 
+export * from "./mobile-rows.js";
+
 const BASE64URL_32_BYTES = /^[A-Za-z0-9_-]{43}$/;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
@@ -228,7 +230,7 @@ export function computerCardStatus(
   if (computer.availability === "unavailable" || view === "offline") return "offline";
   if (computer.availability === "starting" || view === "reconnecting") return "reconnecting";
   if (state.kind === "error") return "reconnecting";
-  if (state.kind === "ok" && state.summary.running > 0) return "working";
+  // M2.1: a connected computer keeps its green dot while it runs work; the caption says how much.
   return "online";
 }
 
@@ -823,6 +825,7 @@ const TerminalTabWireSchema = z.object({
   agent: z.object({ providerId: z.string().max(80) }).optional(),
   /** "chat": a tab owned by a Chat; it opens through its Chat, not as a Studio session. */
   accessScope: z.string().max(32).optional(),
+  updatedAt: z.string().max(64).optional(),
 });
 const TerminalWorkspaceWireSchema = z.object({
   id: z.string().min(1).max(128),
@@ -847,7 +850,9 @@ export function studioSessionsFromWorkspaces(computerId: string, body: unknown):
       if (!tab.success || tab.data.accessScope === "chat") continue;
       const status = tab.data.status === "exited" ? "exited" : tab.data.status === "failed" || tab.data.status === "unavailable" ? "degraded" : "active";
       const visual = tab.data.status === "idle" || status === "exited" ? "idle" : status === "degraded" ? "waiting" : "running";
+      const updatedAt = tab.data.updatedAt === undefined ? Number.NaN : Date.parse(tab.data.updatedAt);
       sessions.push({
+        ...(Number.isFinite(updatedAt) ? { lastActivityAt: updatedAt } : {}),
         id: `${workspace.data.id}:${tab.data.id}`,
         computerId,
         kind: "terminal",

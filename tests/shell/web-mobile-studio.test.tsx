@@ -102,6 +102,28 @@ describe("Web Mobile Studio (spec 2794 A6)", () => {
     expect(screen.getByRole("tab", { name: "Inbox, 1 need you" })).toBeInTheDocument();
   });
 
+  it("shows a checking status until the first computer summary finishes", async () => {
+    const fetchDefault = routes();
+    let finishSummary!: (response: Response) => void;
+    const summary = new Promise<Response>((resolve) => { finishSummary = resolve; });
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) =>
+      String(input).includes("/api/terminal/workspaces") ? summary : fetchDefault(input, init),
+    );
+    renderSwitch();
+    expect(await screen.findByRole("button", { name: "All computers, Checking…" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Main Computer, Checking…" })).toBeInTheDocument();
+    finishSummary(json({ workspaces: [] }));
+    expect(await screen.findByRole("button", { name: "All computers, Online, Nothing running" })).toBeInTheDocument();
+  });
+
+  it("reports unavailable computers when all summary requests have failed", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(routes({ "/api/terminal/workspaces": () => json({}, 404) }));
+    renderSwitch();
+    expect(await screen.findByRole("alert", {}, { timeout: 3_000 })).toHaveTextContent("Can't reach this computer.");
+    expect(screen.getByRole("button", { name: "All computers, Offline, Can't reach computers" })).toBeInTheDocument();
+    expect(screen.getByTestId("web-studio-subtitle")).toHaveTextContent("Can't reach computers");
+  });
+
   it("opens a session of this computer in the terminal, and says when it only knows this computer", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(routes({ "/api/auth/computers": () => json({}, 404) }));
     renderSwitch();

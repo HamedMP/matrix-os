@@ -52,7 +52,7 @@ export default function InboxItemRoute() {
       </View>
       {!item && computerState?.kind !== "ok" ? (
         // Not answered yet, or the computer could not be asked: never claim the item is gone.
-        computerState?.kind === "loading" || !computerState ? (
+        computerState?.kind === "loading" || (!computerState && !inbox.inventoryFailed) ? (
           <MEmptyState testID="inbox-item-checking" title="Checking…" description="Asking the computer about this item." />
         ) : (
           <MEmptyState testID="inbox-item-unreachable" title="Can't check this item right now" description="The computer didn't answer. It may still need you." actionLabel="Try again" onAction={() => void inbox.refresh()} />

@@ -413,7 +413,7 @@ describe("POST /api/mobile/actions (spec 2794 §6)", () => {
   });
 });
 
-import { STUDIO_V2_MODULES } from "../../../packages/gateway/src/server/studio-v2-startup.js";
+import { runStudioV2Modules, STUDIO_V2_MODULES } from "../../../packages/gateway/src/server/studio-v2-startup.js";
 import { startMobileStudio } from "../../../packages/gateway/src/mobile/studio.js";
 
 describe("mobile routes without an owner database (Greptile #4133)", () => {
@@ -431,6 +431,51 @@ describe("mobile routes without an owner database (Greptile #4133)", () => {
 });
 
 describe("WS-17 Studio v2 gateway module (D18)", () => {
+  it("keeps pushes plain and stops mobile sweepers when mobile startup finishes after route sealing", async () => {
+    const pglite = await createTestPGlite();
+    const db = new Kysely<NotificationDatabase>({ dialect: pglite.dialect });
+    const app = new Hono();
+    const setDecorator = vi.fn();
+    const log = vi.fn();
+    const setSweep = vi.spyOn(globalThis, "setInterval");
+    const clearSweep = vi.spyOn(globalThis, "clearInterval");
+    const { promise: waitForSchema, resolve: releaseSchema } = Promise.withResolvers<void>();
+    const { promise: waitForStart, resolve: finishStart } = Promise.withResolvers<void>();
+    const transaction = db.transaction.bind(db);
+    vi.spyOn(db, "transaction").mockImplementation(() => {
+      const builder = transaction();
+      const execute = builder.execute.bind(builder);
+      vi.spyOn(builder, "execute").mockImplementation(async (callback) => {
+        await waitForSchema;
+        return execute(callback);
+      });
+      return builder;
+    });
+    const ctx = { app, env: {}, ownerKysely: db, ownerIds: ["owner_a"], handle: "alice", pushAdapter: { setDecorator } };
+    try {
+      const result = await runStudioV2Modules(ctx as never, [{
+        id: "ws17-mobile",
+        start: (context) => startMobileStudio(context).finally(finishStart),
+      }], { log, startTimeoutMs: 20 });
+      expect(result.failed).toEqual(["ws17-mobile"]);
+      releaseSchema();
+      await waitForStart;
+      const sweepTimers = setSweep.mock.results.map(({ value }) => value);
+      expect(sweepTimers).toHaveLength(3);
+      expect(setDecorator).not.toHaveBeenCalled();
+      for (const timer of sweepTimers) expect(clearSweep).toHaveBeenCalledWith(timer);
+      expect((await app.request("/api/mobile/actions", { method: "POST" })).status).toBe(404);
+      await result.close();
+    } finally {
+      releaseSchema();
+      // The red case leaves live sweep timers. Clean up the observed timers in either case.
+      for (const { value } of setSweep.mock.results) clearInterval(value);
+      setSweep.mockRestore();
+      clearSweep.mockRestore();
+      await db.destroy();
+    }
+  });
+
   it("is listed once and mounts its routes, then closes them and the push decorator", async () => {
     expect(STUDIO_V2_MODULES.filter((module) => module.id === "ws17-mobile")).toHaveLength(1);
     const pglite = await createTestPGlite();

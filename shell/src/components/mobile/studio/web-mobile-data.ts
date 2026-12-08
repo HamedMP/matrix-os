@@ -20,7 +20,7 @@ import {
   type InboxListResponse,
   type StudioComputer,
 } from "@matrix-os/contracts/mobile";
-import { MatrixComputerListSchema } from "@matrix-os/contracts";
+import { MatrixComputerListSchema, TerminalTabIdSchema, TerminalWorkspaceIdSchema } from "@matrix-os/contracts";
 
 // swarm-stub: Web Mobile reads computers, terminals and the WS-4 inbox over the
 // same endpoints as the Native adapter until WS-2 @matrix-os/client lands.
@@ -99,6 +99,29 @@ function gatewayEndpoint(baseUrl: string, path: string, query: Record<string, st
   url.pathname = `${url.pathname.replace(/\/+$/, "")}${path}`;
   for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
   return url.toString();
+}
+
+/**
+ * M2.1 "+": a new terminal tab in this computer's main workspace, as Native
+ * Mobile creates one. Returns its `workspace:tab` reference, or null when the
+ * computer did not make one (the caller shows a generic error).
+ */
+export async function createWebTerminal(gatewayUrl: string, fetchImpl: typeof fetch = fetch): Promise<string | null> {
+  const base = gatewayUrl.replace(/\/+$/, "");
+  const post = (path: string, body: unknown) => fetchImpl(`${base}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(API_TIMEOUT_MS),
+  });
+  const ensured = await post("/api/terminal/workspaces/ensure", {});
+  if (!ensured.ok) return null;
+  const workspaceId = ((await ensured.json()) as { workspace?: { id?: unknown } } | null)?.workspace?.id;
+  if (!TerminalWorkspaceIdSchema.safeParse(workspaceId).success) return null;
+  const created = await post(`/api/terminal/workspaces/${workspaceId}/tabs`, { name: "Terminal", cwd: "projects" });
+  if (!created.ok) return null;
+  const tabId = ((await created.json()) as { tab?: { id?: unknown } } | null)?.tab?.id;
+  return TerminalTabIdSchema.safeParse(tabId).success ? `${workspaceId as string}:${tabId as string}` : null;
 }
 
 /** Every background read of this page shares one limit, as Native Mobile does (6 in flight). */

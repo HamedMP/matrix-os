@@ -209,3 +209,30 @@ describe("Studio sessions (M2.1, M2.9, M2.10, M2.11)", () => {
     expect(JSON.parse(mockStore.get("matrix.studio.offline-queue.user_1") ?? "[]")).toEqual([]);
   });
 });
+
+describe("Studio matches M2.1 on Native (Figma 3215:294, parity with Web Mobile)", () => {
+  beforeEach(() => mockStore.clear());
+  afterEach(cleanup);
+
+  it("a running row shows how long ago it changed, and words only where they matter", async () => {
+    renderScreen(data([
+      row("fix-ci", { status: "working", lastActivityAt: Date.now() - 2 * 60_000 - 5_000 }),
+      row("ux", { status: "needs_you" }),
+    ]));
+    await act(async () => undefined);
+    expect(screen.getByText("2m")).toBeTruthy();
+    expect(screen.getByText("Needs you")).toBeTruthy();
+    expect(screen.queryByText("Working")).toBeNull();
+  });
+
+  it("search narrows rows by name, agent or project, and closing it shows them all", async () => {
+    renderScreen(data([row("fix-ci", { agent: "claude" }), row("dev server", { project: "site" })]));
+    await act(async () => undefined);
+    fireEvent.press(screen.getByRole("button", { name: "Search sessions" }));
+    fireEvent.changeText(screen.getByLabelText("Search sessions"), "SITE");
+    expect(screen.queryByText("fix-ci · claude")).toBeNull();
+    expect(screen.getByText("dev server")).toBeTruthy();
+    fireEvent.press(screen.getByRole("button", { name: "Close search" }));
+    expect(screen.getByText("fix-ci · claude")).toBeTruthy();
+  });
+});
