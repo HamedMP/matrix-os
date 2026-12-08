@@ -2,7 +2,7 @@
 import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Hono } from "hono";
@@ -120,5 +120,35 @@ describe("WS-9 B3 file menu on a real gateway", () => {
     fireEvent.change(input, { target: { value: "Projects" } });
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(visibleHome(homePath)).toEqual(["Projects", "draft.md"]));
+  });
+
+  it("never reuses an existing untitled folder, so Esc can't trash its contents", async () => {
+    mkdirSync(join(homePath, "untitled folder"));
+    writeFileSync(join(homePath, "untitled folder", "keep.md"), "keep");
+    render(<FilesExplorer computers={[computerFor(homePath)]} />);
+    await waitFor(() => expect(document.querySelector("[data-file-row='untitled folder']")).toBeTruthy());
+    fireEvent.contextMenu(document.querySelector("[data-files-scroll]")!);
+    fireEvent.click(await screen.findByRole("menuitem", { name: /New folder/ }));
+    const input = await screen.findByRole("textbox", { name: "Rename untitled folder 2" });
+    fireEvent.keyDown(input, { key: "Escape" });
+    await waitFor(() => expect(existsSync(join(homePath, "untitled folder 2"))).toBe(false));
+    expect(existsSync(join(homePath, "untitled folder", "keep.md"))).toBe(true);
+  });
+
+  it("puts a trashed file back on its own computer even after switching to another", async () => {
+    const otherHome = mkdtempSync(join(tmpdir(), "ws9-menu-other-"));
+    try {
+      const other = { ...computerFor(otherHome), id: "computer:build", name: "Build" };
+      render(<FilesExplorer computers={[computerFor(homePath), other]} />);
+      await openMenuOn("draft.md");
+      fireEvent.click(screen.getByRole("menuitem", { name: /Move to Trash/ }));
+      await waitFor(() => expect(visibleHome(homePath)).toEqual([]));
+      fireEvent.click(screen.getByRole("button", { name: "Build, online" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+      await waitFor(() => expect(visibleHome(homePath)).toEqual(["draft.md"]));
+      expect(visibleHome(otherHome)).toEqual([]);
+    } finally {
+      rmSync(otherHome, { recursive: true, force: true });
+    }
   });
 });
