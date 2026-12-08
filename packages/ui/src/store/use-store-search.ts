@@ -10,7 +10,8 @@ export type SearchState =
   | { status: "ready"; page: StoreSearchPage };
 
 /** Results, then Close matches (any term), then Build it with Matrix: never a blank list (R-BR-9). */
-export function useStoreSearch(client: StoreClient, q: string, filters: StoreSearchFilters): [SearchState, () => void] {
+/** `refresh` re-runs the search (after an install) without a manual retry. */
+export function useStoreSearch(client: StoreClient, q: string, filters: StoreSearchFilters, refresh = 0): [SearchState, () => void] {
   const [state, setState] = useState<SearchState>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
   const worksWithKey = filters.worksWith.join(",");
@@ -32,7 +33,7 @@ export function useStoreSearch(client: StoreClient, q: string, filters: StoreSea
       })();
     }, 80);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [client, q, filters.category, worksWithKey, attempt]);
+  }, [client, q, filters.category, worksWithKey, attempt, refresh]);
   return [state, () => setAttempt(n => n + 1)];
 }
 

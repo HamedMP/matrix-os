@@ -129,7 +129,7 @@ function ProgressStep({ plan, job, onHide, onRetry, onOpen }: { plan: StoreInsta
       {done ? (
         <h3 id="mxs-install-progress" className="mxs-dialog__heading mxs-settle">{plan.name} is installed · On {plan.computer.name} · version {job.version}</h3>
       ) : failed ? (
-        <h3 id="mxs-install-progress" className="mxs-dialog__heading">{plan.name} didn't install · Nothing was changed on {plan.computer.name}</h3>
+        <h3 id="mxs-install-progress" className="mxs-dialog__heading">{plan.name} didn't install · Nothing was changed on {plan.computer.name}{job.errorCode === "changed" ? ". A new version came out while it was installing; try again to review it." : ""}</h3>
       ) : (
         <h3 id="mxs-install-progress" className="mxs-dialog__heading">Installing {plan.name}…</h3>
       )}

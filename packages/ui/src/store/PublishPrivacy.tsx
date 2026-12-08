@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { STORE_FINDING_KINDS, type StoreFindingKind, type StorePublishDraft, type StoreScrubFinding } from "@matrix-os/contracts/store";
 
 const ROW_LABEL: Record<keyof StorePublishDraft["scrub"]["rows"], string> = {
@@ -46,6 +47,7 @@ export function PrivacyReview({ draft, busy, onDecide, onSeen, onLeaveOut, onChe
   const groups = STORE_FINDING_KINDS.map(kind => ({ kind, items: included.filter(f => f.kind === kind) }));
   const checked = draft.scrub.filesChecked;
   const seen = new Set(draft.seenGroups);
+  const [shown, setShown] = useState<Partial<Record<StoreFindingKind, number>>>({});
   return (
     <section aria-labelledby="mxs-review" className="mxs-review">
       <h3 id="mxs-review" className="mxs-section-title">Review what the check found</h3>
@@ -75,7 +77,7 @@ export function PrivacyReview({ draft, busy, onDecide, onSeen, onLeaveOut, onChe
               : <button type="button" className="mxs-btn mxs-btn--ghost" disabled={busy} onClick={() => onSeen(group.kind)}>Mark reviewed</button>}
           </header>
           <ul className="mxs-findings">
-            {group.items.slice(0, 200).map(finding => {
+            {group.items.slice(0, shown[group.kind] ?? 200).map(finding => {
               const action = findingAction(finding);
               return (
                 <li key={finding.id} className="mxs-finding" data-state={finding.state}>
@@ -94,8 +96,14 @@ export function PrivacyReview({ draft, busy, onDecide, onSeen, onLeaveOut, onChe
               );
             })}
           </ul>
+          {group.items.length > (shown[group.kind] ?? 200) ? (
+            <button type="button" className="mxs-btn mxs-btn--ghost" onClick={() => setShown(prev => ({ ...prev, [group.kind]: (prev[group.kind] ?? 200) + 200 }))}>
+              Show {Math.min(200, group.items.length - (shown[group.kind] ?? 200))} more of {group.items.length}
+            </button>
+          ) : null}
         </section>
       ))}
+      {draft.findingsHidden ? <p className="mxs-muted">{draft.findingsHidden} more findings were already decided and aren't listed.</p> : null}
       <div className="mxs-dialog__actions">
         {/* R-SC-8: enabled only after every group was seen and nothing is unresolved or blocked. */}
         <button type="button" className="mxs-btn mxs-btn--primary" disabled={!draft.canSubmit.ok || busy} onClick={onContinue}>Looks good · continue</button>

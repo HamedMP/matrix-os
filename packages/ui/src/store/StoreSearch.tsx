@@ -6,10 +6,12 @@ import {
   type StoreConnection,
   type StoreListingView,
   type StoreMatchField,
+  type StoreSearchPage,
 } from "@matrix-os/contracts/store";
 import { appGalleryBuildPrompt as appGalleryBuildPromptForStore } from "@matrix-os/contracts/app-gallery";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
-import { StoreAppIcon, StoreGetButton, StoreMeta } from "./StoreParts.js";
+import { StoreAppIcon, StoreGetButton, StoreMeta, StoreShowMore } from "./StoreParts.js";
+import { useMorePages } from "./use-more-pages.js";
 import { useDelayedTrue } from "./use-store-data.js";
 import { orderResults, type SearchState, type StoreSearchFilters } from "./use-store-search.js";
 
@@ -36,8 +38,11 @@ export function StoreResultRow({ listing, matched, iconUrl, onSelect, onGet, onO
   );
 }
 
-export function StoreSearchPageView({ q, state, retry, filters, setFilters, inventory, iconUrl, onBuild, actions }: {
-  q: string; state: SearchState; retry(): void; filters: StoreSearchFilters; setFilters(f: StoreSearchFilters): void;
+type SearchPageFetcher = (cursor: string, signal: AbortSignal) => Promise<StoreSearchPage>;
+const NO_MORE: SearchPageFetcher = () => Promise.resolve({ items: [], nextCursor: null, asOf: new Date(0).toISOString(), stale: false, match: "all" });
+
+export function StoreSearchPageView({ q, state, retry, filters, setFilters, inventory, iconUrl, onBuild, actions, fetchMore = NO_MORE }: {
+  q: string; state: SearchState; retry(): void; filters: StoreSearchFilters; setFilters(f: StoreSearchFilters): void; fetchMore?: SearchPageFetcher;
   inventory: readonly StoreConnection[] | null | undefined; iconUrl(l: StoreListingView): string; onBuild(prompt: string): void;
   actions: { onSelect(l: StoreListingView): void; onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void };
 }) {
@@ -61,13 +66,13 @@ export function StoreSearchPageView({ q, state, retry, filters, setFilters, inve
         ))}
         <button type="button" className="mxs-filter-chip" aria-pressed={filters.readyFirst} disabled={!inventory} onClick={() => setFilters({ ...filters, readyFirst: !filters.readyFirst })}>Ready to use first</button>
       </div>
-      <SearchBody q={q} state={state} retry={retry} filters={filters} inventory={inventory} iconUrl={iconUrl} onBuild={onBuild} actions={actions} prompt={prompt} skeleton={skeleton} />
+      <SearchBody q={q} state={state} retry={retry} filters={filters} inventory={inventory} iconUrl={iconUrl} onBuild={onBuild} actions={actions} prompt={prompt} skeleton={skeleton} fetchMore={fetchMore} />
     </section>
   );
 }
 
-function SearchBody({ q, state, retry, filters, inventory, iconUrl, onBuild, actions, prompt, skeleton }: {
-  q: string; state: SearchState; retry(): void; filters: StoreSearchFilters; inventory: readonly StoreConnection[] | null | undefined;
+function SearchBody({ q, state, retry, filters, inventory, iconUrl, onBuild, actions, prompt, skeleton, fetchMore }: {
+  q: string; state: SearchState; retry(): void; filters: StoreSearchFilters; inventory: readonly StoreConnection[] | null | undefined; fetchMore: SearchPageFetcher;
   iconUrl(l: StoreListingView): string; onBuild(prompt: string): void; prompt: string | null; skeleton: boolean;
   actions: { onSelect(l: StoreListingView): void; onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void };
 }) {
@@ -82,7 +87,17 @@ function SearchBody({ q, state, retry, filters, inventory, iconUrl, onBuild, act
       </div>
     );
   }
-  const count = state.page.items.length;
+  return <SearchResults q={q} page={state.page} filters={filters} inventory={inventory} iconUrl={iconUrl} onBuild={onBuild} actions={actions} prompt={prompt} fetchMore={fetchMore} />;
+}
+
+function SearchResults({ q, page, filters, inventory, iconUrl, onBuild, actions, prompt, fetchMore }: {
+  q: string; page: StoreSearchPage; filters: StoreSearchFilters; inventory: readonly StoreConnection[] | null | undefined; fetchMore: SearchPageFetcher;
+  iconUrl(l: StoreListingView): string; onBuild(prompt: string): void; prompt: string | null;
+  actions: { onSelect(l: StoreListingView): void; onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void };
+}) {
+  const more = useMorePages(page, fetchMore);
+  const count = more.items.length;
+  const state = { page: { ...page, items: more.items, nextCursor: more.hasMore ? "more" : null } };
   return (
     <>
       <h2 id="mxs-search-title" className="mxs-page-title">
@@ -95,6 +110,7 @@ function SearchBody({ q, state, retry, filters, inventory, iconUrl, onBuild, act
           <StoreResultRow key={listing.id} listing={listing} matched={matched} iconUrl={iconUrl(listing)} {...actions} />
         ))}
       </ul>
+      <StoreShowMore more={more} />
       {state.page.match === "any" && prompt ? (
         <p className="mxs-build-hint">Not quite it? <button type="button" className="mxs-btn mxs-btn--ghost" onClick={() => onBuild(prompt)}>Build it with Matrix</button></p>
       ) : null}

@@ -84,19 +84,21 @@ export function Publishing({ client }: { client: StoreClient }) {
   const [step, setStep] = useState<Step | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [pollFailures, setPollFailures] = useState(0);
 
-  // The check keeps running if this view closes; while it is open, progress is polled.
+  // The check keeps running if this view closes; while it is open, progress is polled. A failed poll
+  // shows why and tries again with a growing delay, so the view never stalls on "running".
   useEffect(() => {
     if (draft?.scrub.status !== "running") return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
       client.draftGet(draft.id, controller.signal).then(
-        next => { if (controller.signal.aborted) return; setDraft(next); if (next.scrub.status === "done") setStep("review"); },
-        (error: unknown) => { if (!controller.signal.aborted) setNotice(storeErrorCopy(codeOf(error))); },
+        next => { if (controller.signal.aborted) return; setPollFailures(0); setNotice(null); setDraft(next); if (next.scrub.status === "done") setStep("review"); },
+        (error: unknown) => { if (controller.signal.aborted) return; setNotice(`${storeErrorCopy(codeOf(error))} Trying again…`); setPollFailures(n => n + 1); },
       );
-    }, 500);
+    }, pollFailures === 0 ? 500 : Math.min(15_000, 1000 * 2 ** Math.min(pollFailures, 4)));
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [client, draft]);
+  }, [client, draft, pollFailures]);
 
   const run = async (action: () => Promise<StorePublishDraft>, nextStep?: Step) => {
     setBusy(true); setNotice(null);
@@ -126,14 +128,16 @@ export function Publishing({ client }: { client: StoreClient }) {
   const index = STEPS.findIndex(s => s.id === current);
   return (
     <section className="mxs-publishing" aria-labelledby="mxs-publishing-title">
-      <PublishHeader name={draft.listing.name} index={index} onBack={() => { setDraft(null); setStep(null); }} />
+      <PublishHeader name={draft.listing.name} index={index} onBack={() => { setDraft(null); setStep(null); }}
+        onStep={!draft.submission && draft.scrub.status !== "running" && !busy ? (s => setStep(s)) : undefined} />
       {notice ? <p className="mxs-banner" role="alert">{notice}</p> : null}
       <PublishStep current={current} draft={draft} busy={busy} client={client} run={run} patch={patch} setStep={setStep} />
     </section>
   );
 }
 
-function PublishHeader({ name, index, onBack }: { name: string; index: number; onBack(): void }) {
+/** Earlier steps stay reachable: a done step is a button back to it (not after submitting, not mid-check). */
+function PublishHeader({ name, index, onBack, onStep }: { name: string; index: number; onBack(): void; onStep?: (step: Step) => void }) {
   return (
     <>
       <header className="mxs-publishing__head">
@@ -141,7 +145,14 @@ function PublishHeader({ name, index, onBack }: { name: string; index: number; o
         <button type="button" className="mxs-btn mxs-btn--ghost" onClick={onBack}>All apps</button>
       </header>
       <ol className="mxs-stepper" aria-label="Publish steps">
-        {STEPS.map((s, i) => <li key={s.id} data-state={i < index ? "done" : i === index ? "current" : "todo"} aria-current={i === index ? "step" : undefined}><span className="mxs-stepper__dot" aria-hidden="true">{i < index ? "✓" : i + 1}</span>{s.label}</li>)}
+        {STEPS.map((s, i) => {
+          const dot = <span className="mxs-stepper__dot" aria-hidden="true">{i < index ? "✓" : i + 1}</span>;
+          return (
+            <li key={s.id} data-state={i < index ? "done" : i === index ? "current" : "todo"} aria-current={i === index ? "step" : undefined}>
+              {i < index && onStep && s.id !== "submitted" ? <button type="button" className="mxs-stepper__back" onClick={() => onStep(s.id)}>{dot}{s.label}</button> : <>{dot}{s.label}</>}
+            </li>
+          );
+        })}
       </ol>
     </>
   );
@@ -155,9 +166,9 @@ function PublishStep({ current, draft, busy, client, run, patch, setStep }: {
 }) {
   switch (current) {
     case "details":
-      return <PublishDetails key={draft.id} draft={draft} busy={busy} onSave={listing => patch({ type: "details", listing }, "integrations")} />;
+      return <PublishDetails key={`${draft.id}:${draft.revision}`} draft={draft} busy={busy} onSave={listing => patch({ type: "details", listing }, "integrations")} />;
     case "integrations":
-      return <PublishIntegrations key={draft.id} draft={draft} busy={busy} onSave={listing => run(async () => { const saved = await client.draftPatch(draft.id, { type: "details", baseRevision: draft.revision, listing }); return client.draftAction(saved.id, "scrub"); }, "privacy")} />;
+      return <PublishIntegrations key={`${draft.id}:${draft.revision}`} draft={draft} busy={busy} onSave={listing => run(async () => { const saved = await client.draftPatch(draft.id, { type: "details", baseRevision: draft.revision, listing }); return client.draftAction(saved.id, "scrub"); }, "privacy")} />;
     case "privacy":
       return (
         <>
@@ -175,7 +186,7 @@ function PublishStep({ current, draft, busy, client, run, patch, setStep }: {
           onContinue={() => setStep("visibility")} />
       );
     case "visibility":
-      return <Visibility draft={draft} busy={busy} onSave={(visibility, autoUpdate) => patch({ type: "visibility", visibility, autoUpdate }, "ready")} />;
+      return <Visibility key={`${draft.id}:${draft.revision}`} draft={draft} busy={busy} onSave={(visibility, autoUpdate) => patch({ type: "visibility", visibility, autoUpdate }, "ready")} />;
     case "ready":
       return <ReadyToSubmit draft={draft} busy={busy} onSubmit={() => run(() => client.draftAction(draft.id, "submit"), "submitted")} />;
     case "submitted":

@@ -22,7 +22,8 @@
   font-size: 13px;
 }
 .matrix-store *, .matrix-store *::before, .matrix-store *::after { box-sizing: border-box; }
-.matrix-store button { font: inherit; color: inherit; }
+/* Zero specificity, so .mxs-btn--primary and friends keep their own colors. */
+:where(.matrix-store) button { font: inherit; color: inherit; }
 .matrix-store button:focus-visible { outline: 2px solid var(--mxs-focus); outline-offset: 2px; }
 .matrix-store h1, .matrix-store h2, .matrix-store h3, .matrix-store p { margin: 0; }
 .matrix-store ul { list-style: none; margin: 0; padding: 0; }
@@ -231,3 +232,6 @@
 .mxs-state-pill { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--mxs-sunken); white-space: nowrap; }
 .mxs-state-pill[data-tone="live"] { color: var(--mxs-success); }
 .mxs-state-pill[data-tone="failed"] { color: var(--mxs-danger); }
+
+.mxs-stepper__back { display: inline-flex; align-items: center; gap: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.mxs-show-more { display: flex; align-items: center; gap: 8px; justify-content: center; margin-top: 12px; }

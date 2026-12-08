@@ -1,18 +1,26 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { storeErrorCopy, type StoreListingView, type StoreReviewPage } from "@matrix-os/contracts/store";
 import { StoreRequestError, type StoreClient } from "./store-port.js";
 import { useStoreLoad, type Loadable } from "./use-store-data.js";
+import { useMorePages } from "./use-more-pages.js";
+import { StoreShowMore } from "./StoreParts.js";
 
 function Stars({ value }: { value: number }) {
   return <span className="mxs-stars" aria-label={`${value} out of 5`}>{"★".repeat(value)}<span aria-hidden="true" className="mxs-stars__off">{"★".repeat(5 - value)}</span></span>;
 }
 
-function ReviewsBody({ state }: { state: Loadable<StoreReviewPage> }) {
-  const [showAll, setShowAll] = useState(false);
+function ReviewsBody({ state, fetchPage }: { state: Loadable<StoreReviewPage>; fetchPage(cursor: string, signal: AbortSignal): Promise<StoreReviewPage> }) {
   if (state.status === "loading") return <p className="mxs-muted" aria-busy="true">Loading reviews…</p>;
   if (state.status === "error") return <p className="mxs-inline-error">Reviews are unavailable right now.</p>;
-  const page = state.value;
-  if (page.rating.count === 0) return <p className="mxs-muted">No ratings yet.</p>;
+  if (state.value.rating.count === 0) return <p className="mxs-muted">No ratings yet.</p>;
+  return <ReviewList first={state.value} fetchPage={fetchPage} />;
+}
+
+/** The latest two, then See all; See all follows the cursor page by page. */
+function ReviewList({ first, fetchPage }: { first: StoreReviewPage; fetchPage(cursor: string, signal: AbortSignal): Promise<StoreReviewPage> }) {
+  const [showAll, setShowAll] = useState(false);
+  const more = useMorePages(first, fetchPage);
+  const page = { ...first, items: more.items };
   return (
     <>
       <p><strong>★ {page.rating.average.toFixed(1)}</strong> <span className="mxs-muted">· {page.rating.count} rating{page.rating.count === 1 ? "" : "s"}</span></p>
@@ -21,7 +29,8 @@ function ReviewsBody({ state }: { state: Loadable<StoreReviewPage> }) {
           <li key={`${item.updatedAt}:${item.review.slice(0, 16)}`}><Stars value={item.rating} /> <span>{item.review}</span></li>
         ))}
       </ul>
-      {!showAll && page.items.length > 2 ? <button type="button" className="mxs-btn mxs-btn--ghost" onClick={() => setShowAll(true)}>See all</button> : null}
+      {!showAll && (page.items.length > 2 || more.hasMore) ? <button type="button" className="mxs-btn mxs-btn--ghost" onClick={() => setShowAll(true)}>See all</button> : null}
+      {showAll ? <StoreShowMore more={more} label="More reviews" /> : null}
     </>
   );
 }
@@ -29,10 +38,11 @@ function ReviewsBody({ state }: { state: Loadable<StoreReviewPage> }) {
 /** R-DT-4/R-DT-5: rating, the latest reviews with See all, and (for installers) a rating control. */
 export function StoreReviews({ client, listing }: { client: StoreClient; listing: StoreListingView }) {
   const [state, reload] = useStoreLoad(`reviews:${listing.id}`, signal => client.reviews(listing.id, undefined, signal));
+  const fetchPage = useCallback((cursor: string, signal: AbortSignal) => client.reviews(listing.id, cursor, signal), [client, listing.id]);
   return (
     <section aria-labelledby="mxs-reviews">
       <h3 id="mxs-reviews" className="mxs-section-title">Reviews</h3>
-      <ReviewsBody state={state} />
+      <ReviewsBody state={state} fetchPage={fetchPage} />
       {listing.installed ? <RatingControl client={client} listing={listing} onSaved={reload} /> : null}
     </section>
   );
