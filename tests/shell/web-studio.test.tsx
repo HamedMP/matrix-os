@@ -13,6 +13,8 @@ vi.mock("@/components/Desktop", () => ({ Desktop: () => <div data-testid="web-de
 vi.mock("@/components/studio/WebTabSurfaces", () => ({
   WebTabSurface: ({ win, active }: { win: { path: string; title: string }; active: boolean }) => <div data-testid="surface">{`${win.path}:${active ? "active" : "bg"}`}</div>,
 }));
+vi.mock("@/components/Settings", () => ({ Settings: ({ open }: { open: boolean }) => (open ? <div>settings open</div> : null) }));
+vi.mock("@/components/studio/use-web-studio-startup", () => ({ useWebStudioStartup: () => undefined }));
 vi.mock("@/lib/posthog-client", () => ({ getShellFeatureFlagSource: () => undefined }));
 
 let WebViewHost: typeof import("../../shell/src/components/studio/WebViewHost").WebViewHost;
@@ -28,6 +30,7 @@ beforeAll(async () => {
   ({ useWindowManager } = await import("../../shell/src/hooks/useWindowManager"));
   ({ useDesktopMode } = await import("../../shell/src/stores/desktop-mode"));
   launch = await import("../../shell/src/lib/web-desktop-app-launch");
+  (await import("@matrix-os/ui/studio")).registerStudioBuiltins();
 });
 
 beforeEach(() => {
@@ -71,14 +74,21 @@ describe("Web Studio", () => {
   });
 
   it("the launcher lists Studio only when available, and launching it never opens a window", () => {
-    launch.setWebStudioAvailable(false);
-    expect(launch.buildWebDesktopLauncherApps([], "desktop").some((a) => a.path === "__studio__")).toBe(false);
+    expect(launch.buildWebDesktopLauncherApps([], "desktop", false).some((a) => a.path === "__studio__")).toBe(false);
     launch.setWebStudioAvailable(true);
-    const apps = launch.buildWebDesktopLauncherApps([], "desktop");
+    expect(useWebStudioShell.getState().available).toBe(true);
+    const apps = launch.buildWebDesktopLauncherApps([], "desktop", useWebStudioShell.getState().available);
     expect(apps.slice(0, 2).map((a) => a.name)).toEqual(["Web Canvas", "Studio"]);
     expect(launch.isOsViewDestinationPath("__studio__")).toBe(true);
     expect(launch.resolveWebDesktopBuiltInLaunch("__studio__")).toMatchObject({ kind: "os-view" });
     expect(useWebStudioShell.getState().active).toBe(true);
+  });
+
+  it("Settings opens the real Settings overlay", () => {
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(screen.getByText("settings open")).toBeInTheDocument();
   });
 
   it("a corrupt stored value falls back to defaults", async () => {

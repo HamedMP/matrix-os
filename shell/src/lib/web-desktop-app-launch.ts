@@ -102,22 +102,22 @@ export function buildWebDesktopIconApps(apps: readonly AppEntry[]): AppEntry[] {
 /** Launcher path for Studio, the third OS view (spec 2781 R14). Never opened as a window. */
 export const STUDIO_DESTINATION_PATH = "__studio__";
 
-let webStudioAvailable = false;
-/** Set by the Studio view host once studio_v2 + studio_v2_shell resolve. */
+/** Set by the Studio view host once studio_v2 + studio_v2_shell resolve; subscribed through the store. */
 export function setWebStudioAvailable(available: boolean): void {
-  webStudioAvailable = available;
+  useWebStudioShell.getState().setAvailable(available);
 }
 
 export function buildWebDesktopLauncherApps(
   apps: readonly AppEntry[],
   currentMode: DesktopMode = "desktop",
+  studioAvailable = false,
 ): AppEntry[] {
   const destinations: AppEntry[] = OS_VIEW_MODES.filter((mode) => mode !== currentMode).map((mode) => ({
     name: `Web ${OS_VIEW_LABELS[mode]}`,
     path: OS_VIEW_DESTINATION_PATHS[mode],
     iconUrl: gatewayAssetUrl(`/system-app-icons/v3/${mode}.png`),
   }));
-  const studio: AppEntry[] = webStudioAvailable ? [{ name: "Studio", path: STUDIO_DESTINATION_PATH, iconUrl: iconUrlForSlug("terminal") }] : [];
+  const studio: AppEntry[] = studioAvailable ? [{ name: "Studio", path: STUDIO_DESTINATION_PATH, iconUrl: iconUrlForSlug("terminal") }] : [];
   return [...destinations, ...studio, ...buildWebDesktopIconApps(apps)];
 }
 
