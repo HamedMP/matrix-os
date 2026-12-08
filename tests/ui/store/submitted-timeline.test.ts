@@ -31,4 +31,16 @@ describe("Submitted timeline (R-RV-3, no vacuous success)", () => {
     const steps = timelineSteps(draft, listing({ state: "rejected", checks: [{ checkId: "manifest", status: "passed", detail: "" }, { checkId: "size", status: "skipped", detail: "" }] }));
     expect(steps[1]?.state).toBe("failed");
   });
+
+  it("a newer version submitted elsewhere is never shown as this draft's result (Codex P1)", () => {
+    const passed = [{ checkId: "manifest" as const, status: "passed" as const, detail: "" }];
+    const steps = timelineSteps(draft, listing({ versionId: "other", version: "1.1.0", state: "live", reviewRequired: false, checks: passed }));
+    expect(steps[3]).toMatchObject({ label: "Live", state: "skipped", detail: "Replaced by version 1.1.0, submitted from another computer" });
+    expect(steps.slice(1).every(s => s.state !== "done")).toBe(true);
+  });
+
+  it("a withdrawn version says so instead of waiting forever (Codex P1)", () => {
+    const steps = timelineSteps(draft, listing({ state: "withdrawn" }));
+    expect(steps[3]).toMatchObject({ label: "Live", state: "failed", detail: "Withdrawn" });
+  });
 });

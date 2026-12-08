@@ -10,7 +10,12 @@ const VISIBILITY = { public: "Public", org: "Your org only", link: "Anyone with 
  * one passed check and no failure; human review shows as not needed when the platform says so.
  */
 export function timelineSteps(draft: Pick<StorePublishDraft, "submission" | "visibility">, listing: StorePublisherListing | null): TimelineStep[] {
-  const latest = listing?.latest ?? null;
+  // Only this draft's own version counts: a newer one (from another computer) is not its result.
+  const newest = listing?.latest ?? null;
+  const replaced = newest !== null && draft.submission !== null && newest.versionId !== draft.submission.versionId;
+  if (replaced) return replacedSteps(draft, newest.version);
+  const latest = newest;
+  if (latest?.state === "withdrawn") return withdrawnSteps(draft);
   const checks = latest?.checks ?? [];
   const failed = checks.filter(c => c.status === "failed");
   const passed = checks.filter(c => c.status === "passed");
@@ -27,6 +32,30 @@ export function timelineSteps(draft: Pick<StorePublishDraft, "submission" | "vis
       detail: checkState === "done" ? `${passed.length} checks passed` : checkState === "failed" ? failed.map(c => c.checkId.replace(/_/g, " ")).join(", ") : "Running" },
     { label: "Human review", state: reviewState, detail: reviewDetail[reviewState] },
     { label: "Live", state: liveState, detail: liveState === "done" ? "Live in the Matrix Store" : "" },
+  ];
+}
+
+function submittedStep(draft: Pick<StorePublishDraft, "submission" | "visibility">): TimelineStep {
+  const submitted = draft.submission ? `${new Date(draft.submission.submittedAt).toLocaleString()} · version ${draft.submission.version} · ` : "";
+  return { label: "Submitted", state: "done", detail: `${submitted}${VISIBILITY[draft.visibility]}` };
+}
+
+/** This version was superseded before it settled: none of the newer version's results are shown as its own. */
+function replacedSteps(draft: Pick<StorePublishDraft, "submission" | "visibility">, newerVersion: string): TimelineStep[] {
+  return [
+    submittedStep(draft),
+    { label: "Automatic checks", state: "skipped", detail: "" },
+    { label: "Human review", state: "skipped", detail: "" },
+    { label: "Live", state: "skipped", detail: `Replaced by version ${newerVersion}, submitted from another computer` },
+  ];
+}
+
+function withdrawnSteps(draft: Pick<StorePublishDraft, "submission" | "visibility">): TimelineStep[] {
+  return [
+    submittedStep(draft),
+    { label: "Automatic checks", state: "skipped", detail: "" },
+    { label: "Human review", state: "skipped", detail: "" },
+    { label: "Live", state: "failed", detail: "Withdrawn" },
   ];
 }
 
