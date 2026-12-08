@@ -4,7 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { TerminalDirectoryEntry } from "@matrix-os/contracts/terminal-search";
-import { SEARCH_LINES_PER_TERMINAL, TerminalSearchIndex } from "../../packages/terminal-runtime/src/search-index.js";
+import {
+  SEARCH_LINES_PER_TERMINAL,
+  SEARCH_ROW_OVERHEAD_BYTES,
+  SEARCH_TERMINAL_OVERHEAD_BYTES,
+  TerminalSearchIndex,
+} from "../../packages/terminal-runtime/src/search-index.js";
 import { createTerminalSearch } from "../../packages/terminal-runtime/src/terminal-search.js";
 import { createTerminalDirectory } from "../../packages/terminal-runtime/src/terminal-directory.js";
 import { TerminalWorkspaceStore } from "../../packages/terminal-runtime/src/workspace-store.js";
@@ -42,11 +47,12 @@ describe("terminal search index", () => {
     expect(index.search("x", [entry(1)]).every((hit) => hit.line.length <= 512)).toBe(true);
     expect(index.search("<499>", [entry(1)])).toHaveLength(0);
     expect(index.search("<500>", [entry(1)])).toHaveLength(1);
-    expect(index.size.bytes).toBeLessThanOrEqual(SEARCH_LINES_PER_TERMINAL * 512 * 2);
+    // Each row is charged its characters plus its overhead, and the terminal its own.
+    expect(index.size.bytes).toBe(SEARCH_LINES_PER_TERMINAL * (512 * 2 + SEARCH_ROW_OVERHEAD_BYTES) + SEARCH_TERMINAL_OVERHEAD_BYTES);
   });
 
   it("evicts least-recent terminal past the byte cap", async () => {
-    const index = new TerminalSearchIndex({ capture: async () => ["y".repeat(500)], maxBytes: 2_500 });
+    const index = new TerminalSearchIndex({ capture: async () => ["y".repeat(500)], maxBytes: 3_000 });
     await index.refresh([entry(1)]);
     await index.refresh([entry(2)]);
     index.search("y", [entry(1)]); // touch 1, so 2 is least recent
@@ -176,8 +182,8 @@ describe("terminal search paging and coverage", () => {
     const search = createTerminalSearch({
       directory: { list: async () => entries },
       capture: async () => [`needle ${"x".repeat(93)}`],
-      // Room for two terminals' 200 bytes each, not three.
-      indexMaxBytes: 450,
+      // Room for two terminals' 480 bytes each (200 of text, 280 of overhead), not three.
+      indexMaxBytes: 1_000,
     });
     const result = await search.search({ q: "needle", limit: 20 });
     expect(result.hits).toHaveLength(2);

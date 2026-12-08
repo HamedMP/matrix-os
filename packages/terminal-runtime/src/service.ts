@@ -173,8 +173,8 @@ async function main(): Promise<void> {
   });
   const search = createTerminalSearch({
     directory,
-    capture: async (ref, lines) => {
-      const screen = await runtime.captureScreen({ ...ref, lines });
+    capture: async (ref, lines, signal) => {
+      const screen = await runtime.captureScreen({ ...ref, lines }, signal);
       return screen ? [...screen.scrollback, ...screen.viewport] : null;
     },
   });

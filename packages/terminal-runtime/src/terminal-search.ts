@@ -58,14 +58,15 @@ function hitBytes(hits: readonly TerminalSearchHit[]): number {
 export function createTerminalSearch(options: {
   directory: Pick<TerminalDirectory, "list">;
   /** The terminal's screen and history, oldest line first; null when unreadable. */
-  capture(ref: { workspaceId: string; tabId: string }, lines: number): Promise<string[] | null>;
+  /** `signal` aborts when the text is no longer wanted: past the deadline, or the terminal ended. */
+  capture(ref: { workspaceId: string; tabId: string }, lines: number, signal: AbortSignal): Promise<string[] | null>;
   now?: () => number;
   /** The index's byte cap; defaults to 64 MiB. */
   indexMaxBytes?: number;
 }) {
   const now = options.now ?? Date.now;
   const index = new TerminalSearchIndex({
-    capture: (entry) => options.capture(entry.ref, SEARCH_LINES_PER_TERMINAL),
+    capture: (entry, signal) => options.capture(entry.ref, SEARCH_LINES_PER_TERMINAL, signal),
     now,
     ...(options.indexMaxBytes !== undefined ? { maxBytes: options.indexMaxBytes } : {}),
   });
@@ -145,7 +146,7 @@ export function createTerminalSearch(options: {
       return page(snapshot, id, 0, request.limit);
     },
     close(): void {
-      index.retain(new Set());
+      index.close();
       for (const id of [...snapshots.keys()]) dropSnapshot(id);
     },
   };
