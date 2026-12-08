@@ -2,6 +2,7 @@ import { useState } from "react";
 import { DEFAULT_RABBIT_SLIDERS, compileRabbitInstructions, sliderBandPhrase, type RabbitProfile } from "@matrix-os/contracts/rabbits";
 import { NeedsMeters } from "./NeedsMeters.js";
 import type { RabbitProfileFields } from "./profile-edit.js";
+import { characterPreview } from "./rabbit-format.js";
 
 /** R.12 Simple mode: how it behaves (two sliders) and what it needs; Advanced shows the real compiled configuration. */
 export function SimpleProfileView({ profile, edit }: { profile: RabbitProfile; edit: (fields: RabbitProfileFields) => void }) {
@@ -36,10 +37,10 @@ export function SimpleProfileView({ profile, edit }: { profile: RabbitProfile; e
             <div><dt>Model</dt><dd>Matrix AI (managed) · falls back to your own key when credit runs out</dd></div>
             <div><dt>Runs on</dt><dd>{profile.home.label}</dd></div>
             <div><dt>Policy</dt><dd>{profile.autonomy.replace("_", " ")}{Object.keys(profile.actionOverrides).length ? ` · ${Object.keys(profile.actionOverrides).length} overrides` : ""}</dd></div>
-            <div><dt>Instructions</dt><dd><pre aria-label="Compiled instructions">{compileRabbitInstructions({
+            <div><dt>Instructions</dt><dd><pre aria-label="Compiled instructions">{characterPreview(compileRabbitInstructions({
               name: profile.name, career: profile.career, purpose: profile.purpose ?? "", aspirations: profile.aspirations,
               traitChips: profile.traitChips, sliders,
-            })}</pre></dd></div>
+            }))}</pre></dd></div>
           </dl>
         ) : null}
       </details>

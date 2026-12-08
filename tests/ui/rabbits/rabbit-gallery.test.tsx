@@ -86,6 +86,18 @@ describe("RabbitGallery (R.1, R.13)", () => {
 });
 
 describe("RabbitSidebar (R.1)", () => {
+  it("creates a warren once even when Enter is pressed twice", async () => {
+    let finish: (error: string | null) => void = () => undefined;
+    const onNewWarren = vi.fn(() => new Promise<string | null>((resolve) => { finish = resolve; }));
+    render(<RabbitSidebar rabbits={[theRabbit]} onOpen={() => undefined} onNewWarren={onNewWarren} />);
+    fireEvent.click(screen.getByRole("button", { name: "New warren" }));
+    const input = screen.getByRole("textbox", { name: "Warren name" });
+    fireEvent.change(input, { target: { value: "Release crew" } });
+    await act(async () => { fireEvent.submit(input.closest("form")!); fireEvent.submit(input.closest("form")!); });
+    expect(onNewWarren).toHaveBeenCalledTimes(1);
+    await act(async () => { finish(null); });
+  });
+
   it("lists rabbits with role line, status in text and dash for unknown cost", () => {
     render(<RabbitSidebar rabbits={[theRabbit, rabbit({ status: { state: "working", asOf: now.toISOString() } })]} onOpen={() => undefined} />);
     const row = screen.getByRole("button", { name: "Pixel, Working" });

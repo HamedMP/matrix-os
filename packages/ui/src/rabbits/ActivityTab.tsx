@@ -63,7 +63,8 @@ export function ActivityTab({ client, rabbitId }: { client: RabbitsClient; rabbi
           ))}
         </tbody>
       </table>
-      {cursor ? <button type="button" className="matrix-rabbit-back" onClick={() => void more()} disabled={loadingMore}>{loadingMore ? "Loading…" : "Show older runs"}</button> : null}
+      {failed ? <p className="matrix-rabbit-empty-line" role="alert">Older runs couldn't load. Try again.</p> : null}
+      {cursor ? <button type="button" className="matrix-rabbit-back" onClick={() => { setFailed(false); void more(); }} disabled={loadingMore}>{loadingMore ? "Loading…" : "Show older runs"}</button> : null}
     </div>
   );
 }
