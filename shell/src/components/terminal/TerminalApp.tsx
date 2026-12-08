@@ -72,6 +72,7 @@ import { TerminalAddressHoverLayer } from "./TerminalAddressHoverLayer";
 import { TerminalQuickSearch } from "./TerminalQuickSearch";
 import { requestTerminalLineReveal } from "./terminal-line-reveal";
 import { TerminalAccountAppearanceSync } from "./TerminalAccountAppearance";
+import type { TerminalPaneOwnership } from "./terminal-pane-types";
 
 export { TERMINAL_INPUT_EVENT };
 export type { TerminalInputEventDetail };
@@ -267,6 +268,8 @@ interface TerminalAppProps {
   initialSessionId?: string;
   launchTargetId?: string;
   mobile?: boolean;
+  /** Watch the existing terminal until the viewer explicitly takes control. */
+  ownership?: TerminalPaneOwnership;
   windowControls?: TerminalWindowControls;
   /**
    * Render without the terminal's own dark title bar (traffic lights +
@@ -306,7 +309,7 @@ export function TerminalApp(props: TerminalAppProps = {}) {
 }
 
 // react-doctor-disable-next-line react-doctor/no-giant-component, react-doctor/no-high-complexity-react-function, react-doctor/prefer-useReducer -- no-giant-component/no-high-complexity-react-function: cohesive core terminal shell component whose extraction is tracked separately; splitting it during a retry-idempotency fix would be broad and behavior-changing. prefer-useReducer: the 6 useState fields are independent, not one related cluster: tabs/activeTabId/focusedPaneId are mutated through many distinct code paths (split, close, rename, reorder, session-attach) using nested functional updaters that read prev and call sibling setters, while sidebarOpen/sidebarSelectedPath are sidebar UI and initialized is a one-time bootstrap gate; a single reducer would not be a mechanical, behavior-identical change.
-function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = false, initialSessionId, launchTargetId, mobile = false, windowControls, embeddedChrome = false, canvasZoom = 1, suspended = false, desktopParity = false, layoutId, persistence = "durable" }: TerminalAppProps = {}) {
+function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = false, initialSessionId, launchTargetId, mobile = false, ownership, windowControls, embeddedChrome = false, canvasZoom = 1, suspended = false, desktopParity = false, layoutId, persistence = "durable" }: TerminalAppProps = {}) {
   const theme = useTheme();
   const themeId = useTerminalSettings((s) => s.themeId);
   const setThemeId = useTerminalSettings((s) => s.setThemeId);
@@ -1355,6 +1358,7 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
                     shouldDestroyPane={shouldDestroyPane}
                     allowRemoteResize={!mobile}
                     suppressNativeKeyboard={mobile}
+                    ownership={ownership}
                     canvasZoom={canvasZoom}
                   />
                 ) : null}

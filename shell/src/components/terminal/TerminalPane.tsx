@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useEffectEvent, useReducer, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useEffectEvent, useReducer, useRef, useState } from "react";
 import { getGatewayUrl, getGatewayWs } from "@/lib/gateway";
 import { createSocketHealth } from "@/lib/socket-health";
 import { useTerminalSettings } from "@/stores/terminal-settings";
@@ -98,23 +98,9 @@ import {
 } from "./terminal-clipboard-feedback";
 import { useTerminalFocusRequest } from "./useTerminalFocusRequest";
 import { useTerminalFilePaste } from "./useTerminalFilePaste";
+import { TERMINAL_OVERLAY_BASE_STYLE, TerminalConnectionNotice, type ConnectionNotice } from "./TerminalConnectionNotice";
 import type { TerminalCompatMode } from "@/stores/terminal-store";
 
-const TERMINAL_OVERLAY_BASE_STYLE: CSSProperties = {
-  position: "absolute",
-  top: 8,
-  left: 8,
-  right: 8,
-  zIndex: 20,
-  color: "#fff",
-  borderRadius: 8,
-  padding: "8px 12px",
-  display: "flex",
-  alignItems: "center",
-  gap: 8,
-  fontSize: 13,
-  boxShadow: "0 2px 8px rgba(0,0,0,0.3)",
-};
 const TERMINAL_INPUT_CHUNK_CHARS = 32_768;
 
 function sendTerminalBinaryFrame(ws: WebSocket, terminalKey: string | null, data: string): boolean {
@@ -169,8 +155,10 @@ export function TerminalPane({
   shouldDestroyOnUnmount,
   allowRemoteResize = true,
   suppressNativeKeyboard = false,
+  ownership,
   canvasZoom = 1,
 }: TerminalPaneProps) {
+  const observeFirst = ownership === "observe-first";
   const terminalThemeId = useTerminalSettings((s) => s.themeId);
   // The account look (spec 2772 B1) when studio_v2_terminals is on; local settings otherwise.
   const accountXtermTheme = useTerminalSettings((s) => s.account?.xtermTheme ?? null);
@@ -220,7 +208,7 @@ export function TerminalPane({
   const binaryInputSupportedRef = useRef(false);
   const hasWriteOwnershipRef = useRef(false);
   const hasExclusiveOwnershipRef = useRef(false);
-  const requestedOwnershipRef = useRef<"exclusive" | "observe" | null>(isFocused ? "exclusive" : null);
+  const requestedOwnershipRef = useRef<"exclusive" | "observe" | null>(observeFirst ? "observe" : isFocused ? "exclusive" : null);
   const onResizeDisposableRef = useRef<{ dispose: () => void } | null>(null);
   const onBellDisposableRef = useRef<{ dispose: () => void } | null>(null);
   const bellModeRef = useRef(accountBell);
@@ -236,14 +224,14 @@ export function TerminalPane({
   );
   const [linkContextMenu, setLinkContextMenu] = useState<TerminalLinkMenuState | null>(null);
   const [clipboardFeedback, setClipboardFeedback] = useState<TerminalClipboardFeedback | null>(null);
-  const [connectionNotice, setConnectionNotice] = useState<"reconnecting" | "disconnected" | "elsewhere" | null>(null);
+  const [connectionNotice, setConnectionNotice] = useState<ConnectionNotice | null>(null);
   const [controlsConnection, setControlsConnection] = useState<{ sessionName: string | null; connected: boolean }>({ sessionName: null, connected: false });
   const { controls, handleKeyEvent: handleControlKeyEvent } = useWebTerminalControls({
     paneId, sessionName: controlsConnection.sessionName,
     enabled: controlsConnection.connected && isFocused && !isClosing,
     wsRef, termRef,
   });
-  const resumeLeaseRef = useRef<() => void>(() => undefined);
+  const resumeLeaseRef = useRef<(reason?: "session-change") => void>(() => undefined);
   const wasFocusedRef = useRef(isFocused);
   const outputBufferRef = useRef("");
   const commandBlockBufferRef = useRef("");
@@ -494,7 +482,7 @@ export function TerminalPane({
       hasReplayCursorRef.current = false;
       lastPresentationRevisionRef.current = -1;
       setControlsConnection({ sessionName: null, connected: false });
-      resumeLeaseRef.current();
+      resumeLeaseRef.current("session-change");
     }
   }, [initialSessionId]);
 
@@ -635,7 +623,8 @@ export function TerminalPane({
       const cachedRestore = getCachedTerminalRestorePlan(takeCached(paneId));
       const cached = cachedRestore.cached;
       const canReuseCachedTerminal = cachedRestore.reuseTerminal;
-      const canReuseCachedSocket = cachedRestore.reuseSocket;
+      const canReuseCachedSocket = !observeFirst && cachedRestore.reuseSocket;
+      if (observeFirst) requestedOwnershipRef.current = "observe";
       if (cached && !canReuseCachedTerminal) {
         sessionIdRef.current = cachedRestore.sessionId;
         lastSeqRef.current = cachedRestore.lastSeq;
@@ -1115,6 +1104,7 @@ export function TerminalPane({
           wsRef.current = null;
           hasWriteOwnershipRef.current = false;
           hasExclusiveOwnershipRef.current = false;
+          if (observeFirst) requestedOwnershipRef.current = "observe";
           setControlsConnection({ sessionName: null, connected: false });
           heartbeatRef.current?.stop();
           nativeHistory.attach(false);
@@ -1203,7 +1193,7 @@ export function TerminalPane({
                 : msg.ownership === "observer"
                   ? "observe"
                   : null;
-              setConnectionNotice(msg.ownership === "observer" ? "elsewhere" : null);
+              setConnectionNotice(msg.ownership === "observer" ? (observeFirst ? "watching" : "elsewhere") : null);
               log("attached", {
                 attachedSessionId: msg.sessionId,
                 state: msg.state,
@@ -1465,10 +1455,11 @@ export function TerminalPane({
           });
       }
 
-      resumeLeaseRef.current = () => {
+      resumeLeaseRef.current = (reason) => {
         if (disposed || isClosingRef.current) return;
-        if (hasExclusiveOwnershipRef.current) return;
-        requestedOwnershipRef.current = "exclusive";
+        const switchingObservedSession = observeFirst && reason === "session-change";
+        if (hasExclusiveOwnershipRef.current && !switchingObservedSession) return;
+        requestedOwnershipRef.current = switchingObservedSession ? "observe" : "exclusive";
         if (webSocketConnectPending) {
           // The pending URL was built with the focus state captured when the
           // request started. Invalidate it before reconnecting so a pane that
@@ -1694,7 +1685,7 @@ export function TerminalPane({
           }
 
           const cachedSessionId = sessionIdRef.current ?? "";
-          const retainSocket = !isCanonicalShellSessionId(cachedSessionId);
+          const retainSocket = !observeFirst && !isCanonicalShellSessionId(cachedSessionId);
           cacheTerminal(paneId, {
             terminal: term,
             fitAddon,
@@ -1728,6 +1719,7 @@ export function TerminalPane({
     claudeMode,
     cwd,
     allowRemoteResize,
+    observeFirst,
     paneId,
     suppressNativeKeyboard,
   ]);
@@ -1799,8 +1791,8 @@ export function TerminalPane({
   useEffect(() => {
     const becameFocused = isFocused && !wasFocusedRef.current;
     wasFocusedRef.current = isFocused;
-    if (becameFocused) resumeLeaseRef.current();
-  }, [isFocused]);
+    if (becameFocused && !observeFirst) resumeLeaseRef.current();
+  }, [isFocused, observeFirst]);
 
   // Re-fit the terminal whenever the visual viewport changes (soft keyboard
   // open/close, URL-bar collapse, orientation). The document viewport is
@@ -1904,28 +1896,12 @@ export function TerminalPane({
         </div>
       )}
       {connectionNotice && !clipboardFeedback && (
-        <div
-          role="status"
-          aria-live="polite"
-          style={{
-            ...TERMINAL_OVERLAY_BASE_STYLE,
-            top: terminalLinks.presentation === "expanded" ? 76 : 8,
-            left: "50%",
-            right: "auto",
-            transform: "translateX(-50%)",
-            width: "max-content",
-            maxWidth: "calc(100% - 32px)",
-            background: connectionNotice === "reconnecting"
-              ? "rgba(146, 64, 14, 0.95)"
-              : "rgba(63, 63, 70, 0.95)",
-          }}
-        >
-          {connectionNotice === "reconnecting"
-            ? "Reconnecting terminal..."
-            : connectionNotice === "elsewhere"
-              ? <><span>Live on another device.</span><button type="button" onClick={() => resumeLeaseRef.current()}>Continue here</button></>
-              : "Terminal disconnected"}
-        </div>
+        <TerminalConnectionNotice
+          notice={connectionNotice}
+          top={terminalLinks.presentation === "expanded" ? 76 : 8}
+          observeFirst={observeFirst}
+          onClaim={() => resumeLeaseRef.current()}
+        />
       )}
       <TerminalLinksTray
         state={terminalLinks}

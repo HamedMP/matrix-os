@@ -355,6 +355,12 @@ describe("TerminalApp workspace contract", () => {
     expect((paneGridSpy.mock.lastCall?.[0] as { allowRemoteResize?: boolean }).allowRemoteResize).toBe(false);
   });
 
+  it("passes the observe-first ownership policy from the mobile host to its terminal panes", async () => {
+    render(<TerminalApp initialSessionId={REF_KEY} mobile ownership="observe-first" />);
+    await settle();
+    expect(paneGridSpy.mock.lastCall?.[0]).toMatchObject({ ownership: "observe-first" });
+  });
+
   it("allows desktop panes to participate in canonical sizing", async () => {
     render(<TerminalApp initialSessionId={REF_KEY} />);
     await settle();

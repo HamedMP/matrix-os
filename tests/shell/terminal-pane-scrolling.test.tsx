@@ -1717,6 +1717,54 @@ describe("TerminalPane scrolling", () => {
     expect(new URL(WebSocketMock.instances[1]!.url).searchParams.get("lease")).toBe("observe");
   });
 
+  it("watches on open and refocus until the mobile viewer explicitly takes control", async () => {
+    const pane = {
+      paneId: "pane-mobile-observe",
+      cwd: "",
+      theme,
+      sessionId: TERMINAL_REF_KEY,
+      ownership: "observe-first" as const,
+      suppressNativeKeyboard: true,
+      allowRemoteResize: false,
+      onFocus: vi.fn(),
+    };
+    const { rerender } = render(<TerminalPane {...pane} isFocused />);
+    await waitFor(() => expect(WebSocketMock.instances).toHaveLength(1));
+    const observer = WebSocketMock.instances[0]!;
+    expect(new URL(observer.url).searchParams.get("lease")).toBe("observe");
+    await act(async () => {
+      observer.onmessage?.({ data: JSON.stringify({ ...attachedFrame(0), ownership: "observer" }) });
+    });
+    rerender(<TerminalPane {...pane} isFocused={false} />);
+    rerender(<TerminalPane {...pane} isFocused />);
+    expect(WebSocketMock.instances).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Take control" }));
+    await waitFor(() => expect(WebSocketMock.instances).toHaveLength(2));
+    const writer = WebSocketMock.instances[1]!;
+    expect(new URL(writer.url).searchParams.get("lease")).toBe("exclusive");
+    await act(async () => {
+      writer.onmessage?.({ data: JSON.stringify({ ...attachedFrame(0), ownership: "writer", leaseEpoch: 1 }) });
+      writer.onmessage?.({ data: JSON.stringify({ type: "lease-revoked", terminalRef: TERMINAL_REF, epoch: 1 }) });
+    });
+    expect(screen.getByRole("button", { name: "Resume here" })).toBeTruthy();
+    expect(WebSocketMock.instances).toHaveLength(2);
+
+    fireEvent.click(screen.getByRole("button", { name: "Resume here" }));
+    await waitFor(() => expect(WebSocketMock.instances).toHaveLength(3));
+    const resumed = WebSocketMock.instances[2]!;
+    expect(new URL(resumed.url).searchParams.get("lease")).toBe("exclusive");
+    await act(async () => {
+      resumed.onmessage?.({ data: JSON.stringify({ ...attachedFrame(0), ownership: "writer", leaseEpoch: 2 }) });
+      const onClose = resumed.onclose;
+      resumed.close();
+      onClose?.();
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await waitFor(() => expect(WebSocketMock.instances).toHaveLength(4));
+    expect(new URL(WebSocketMock.instances[3]!.url).searchParams.get("lease")).toBe("observe");
+  });
+
   it("renders retained output into a new xterm after a full canonical-session remount", async () => {
     const props = {
       paneId: "pane-full-remount-test",
