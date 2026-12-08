@@ -30,6 +30,7 @@ import {
   MATRIX_OWNER_VALUE,
 } from "./herdr-labels.js";
 import { HC_STREAMS_PER_CONNECTION, HcStreamPool, type HcStreamLease } from "./herdr-stream-pool.js";
+import type { HerdrStatusFact } from "./agent-status.js";
 import type { ZellijAttachment, ZellijObserver, ZellijObserverEvent, ZellijRuntimeAdapter } from "./runtime.js";
 
 const CALL_TIMEOUT_MS = 5_000;
@@ -49,6 +50,11 @@ const TerminalSchema = z.object({
   cols: z.number().int().min(0).max(65_535).optional().catch(undefined),
   rows: z.number().int().min(0).max(65_535).optional().catch(undefined),
   labels: LabelsSchema,
+  status: z.object({
+    state: z.string().max(32),
+    msg: z.string().max(4_096).nullable().optional().catch(undefined),
+  }).nullable().optional().catch(null),
+  status_ms: z.number().int().min(0).nullable().optional().catch(null),
 });
 type HerdrTerminal = z.infer<typeof TerminalSchema>;
 const ListSchema = z.object({ terminals: z.array(z.unknown()).max(MAX_LIST) });
@@ -414,6 +420,25 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
   async dumpPaneText(sessionName: string, paneId: string, full: boolean, internalName?: string): Promise<string> {
     const { address } = await this.ownTerminal(sessionName, paneId, internalName);
     return ReadSchema.parse(await this.call("terminal.read", { terminal: address, lines: full ? READ_FULL_LINES : 0 })).text;
+  }
+
+  /**
+   * Status facts of every live Matrix terminal in one call (spec 2772 E3): what
+   * agents report through OSC 7501 and hooks, with no status files or sweeps.
+   */
+  async statuses(): Promise<ReadonlyMap<string, HerdrStatusFact>> {
+    const facts = new Map<string, HerdrStatusFact>();
+    const listed = terminals(await this.call("terminal.list", { labels: { [HERDR_LABEL.owner]: MATRIX_OWNER_VALUE } }));
+    for (const terminal of listed) {
+      const paneId = herdrPaneId(terminal.address);
+      if (!paneId || !terminal.status || isFinished(terminal)) continue;
+      facts.set(paneId, {
+        status: terminal.status.state,
+        ...(terminal.status.msg ? { message: terminal.status.msg } : {}),
+        reportedAt: new Date(terminal.status_ms ?? Date.now()).toISOString(),
+      });
+    }
+    return facts;
   }
 
   /** Each viewer sets its own size on attach; there is no session-wide grid. */

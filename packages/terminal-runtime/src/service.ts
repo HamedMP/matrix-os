@@ -147,7 +147,7 @@ async function main(): Promise<void> {
   const server = new TerminalRuntimeSocketServer({
     socketPath,
     runtime,
-    agentStatus: createTerminalAgentStatusIndex({ homePath, store }),
+    agentStatus: createTerminalAgentStatusIndex({ homePath, store, ...(herdr ? { herdr } : {}) }),
     engineStatus,
   });
   await server.start();
