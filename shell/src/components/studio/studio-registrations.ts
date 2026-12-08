@@ -47,3 +47,4 @@ registerTerminalSettings(registerSettingsPage, { // WS-1
 });
 registerDiscoveryVoiceSurface(ShellDiscoveryVoiceSurface); // D23: WS-14 voice surface into WS-12 Discover
 registerApiStudioCommands(registerStudioCommand, createShellApiCommandHost(studioHost.host)); // WS-2 ⌘K commands (94b4e79958)
+registerSettingsPage(shellVoiceSettingsPage); // WS-14 Settings · Voice via WS-15 registry

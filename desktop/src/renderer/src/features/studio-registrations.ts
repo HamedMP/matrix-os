@@ -6,6 +6,7 @@
  */
 import { registerChatMemoryStudio } from "./memory/register-chat-memory-studio";
 import { registerStudioBuiltins, studioHost } from "@matrix-os/ui/studio";
+import { desktopVoiceSettingsPage } from "./voice/voice-settings-page"; // WS-14 Settings · Voice (LC-11)
 import { registerStudioCommand } from "@matrix-os/ui/studio";
 import { registerApiStudioCommands } from "@matrix-os/ui/studio-commands"; // WS-2 ⌘K commands
 import { createDesktopApiCommandHost } from "../lib/api-command-host"; // WS-2
@@ -56,3 +57,4 @@ registerTerminalSettings(registerSettingsPage, { // WS-1
 registerNativeTabPathAdapter(studioNativeTabPathAdapter); // WS-9 registry + WS-3 adapter (#4137)
 registerDiscoveryVoiceSurface(DesktopDiscoveryVoiceSurface); // D23: WS-14 voice surface into WS-12 Discover
 registerApiStudioCommands(registerStudioCommand, createDesktopApiCommandHost(studioHost.host)); // WS-2 ⌘K commands (94b4e79958)
+registerSettingsPage(desktopVoiceSettingsPage); // WS-14 Settings · Voice via WS-15 registry

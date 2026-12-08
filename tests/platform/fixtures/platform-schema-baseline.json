@@ -11916,7 +11916,7 @@
       "table_name": "slack_spend_caps",
       "column_name": "cap_microusd",
       "data_type": "bigint",
-      "is_nullable": "NO",
+      "is_nullable": "YES",
       "column_default": null,
       "character_maximum_length": null,
       "numeric_precision": 64,

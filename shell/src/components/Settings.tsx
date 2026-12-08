@@ -270,21 +270,13 @@ function SettingsFrame({
   const showMobileAccountFooter = mobile && mobileDetail
     && (Boolean(resolvedLockedSection) || onboardingMode || closeDisabled);
   const viewsPluginsEnabled = useStudioFlag("studio_v2_api");
-  const flaggedSections = viewsPluginsEnabled ? visibleSections : visibleSections.filter((section) => section.id !== "views-plugins" && section.id !== "connect-agent");
-  const voiceSettingsVisible = useShellMatrixAgentEnabled();
-  const standardFrameSections: SettingsSection[] = (showBillingSection
-  // Connect your agent stays listed for Studio v2 owners while the API is off, to show why (E14).
-  const studioEnabled = useStudioFlag("studio_v2");
-  const flaggedSections = viewsPluginsEnabled ? visibleSections : visibleSections.filter((section) =>
-    section.id !== "views-plugins" && section.id !== "cli" && (section.id !== "connect-agent" || studioEnabled));
-  const standardFrameSections: SettingsSection[] = showBillingSection
-    ? flaggedSections
-    : flaggedSections.filter((section) => section.id !== "billing" && section.id !== "organization"))
-    .filter((section) => voiceSettingsVisible || section.id !== "voice");
-  const standardFrameSections: SettingsSection[] = showBillingSection
-    ? visibleSections
-    : visibleSections.filter((section) => section.id !== "billing" && section.id !== "organization");
-  const frameVisibleSections: SettingsSection[] = onboardingMode
+      const flaggedSections = viewsPluginsEnabled ? visibleSections : visibleSections.filter((section) => section.id !== "views-plugins" && section.id !== "connect-agent");
+      const voiceSettingsVisible = useShellMatrixAgentEnabled();
+      const standardFrameSections: SettingsSection[] = (showBillingSection
+        ? flaggedSections
+        : flaggedSections.filter((section) => section.id !== "billing" && section.id !== "organization"))
+        .filter((section) => voiceSettingsVisible || section.id !== "voice");
+      const frameVisibleSections: SettingsSection[] = onboardingMode
     ? standardFrameSections.reduce<SettingsSection[]>((result, section) => {
         result.push(section);
         if (section.id === "billing") {
