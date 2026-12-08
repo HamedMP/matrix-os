@@ -20,6 +20,8 @@ const TIME_ZONE = /^[A-Za-z0-9_+/-]{1,64}$/;
 const NO_CONTROL = /^[^\x00-\x1f\x7f]+$/;
 const RRULE = /^RRULE:[A-Z0-9=;,]{1,480}$/;
 const CONFERENCE_REQUEST_ID = /^[A-Za-z0-9-]{8,64}$/;
+/** A caller-chosen event id: Google takes base32hex (a-v, 0-9), 5 to 1024 characters; 64 is enough for a hash. */
+const NEW_EVENT_ID = /^[a-v0-9]{5,64}$/;
 /** An entity tag as Google returns it: quoted, optionally weak, no spaces or control characters. */
 const ETAG = /^(W\/)?"[A-Za-z0-9_.:+=\/-]{1,128}"$/;
 
@@ -77,7 +79,15 @@ function eventFields(attendee: z.ZodType, attendeeHint: string): Record<string, 
     sendUpdates,
   };
 }
-const createFields = eventFields(createAttendee, "Up to 100 { email, displayName?, optional? }; sendUpdates=all invites them");
+const createFields: Record<string, CatalogField> = {
+  ...eventFields(createAttendee, "Up to 100 { email, displayName?, optional? }; sendUpdates=all invites them"),
+  // Google refuses (409) a second insert with the same id, so one proposal accepted
+  // from two windows is created, and its guests invited, once.
+  id: opt(z.string().regex(NEW_EVENT_ID), { type: "string", minLength: 5, maxLength: 64, pattern: NEW_EVENT_ID.source,
+    description: "Caller-chosen event id; a second create with the same id is refused, so a repeat cannot add the event twice" }),
+  proposalId: opt(z.string().min(1).max(256).regex(NO_CONTROL), { type: "string", minLength: 1, maxLength: 256,
+    description: "The proposal this event comes from; stored as the private extended property matrixProposalId" }),
+};
 const updateFields: Record<string, CatalogField> = {
   ...eventFields(updateAttendee, "Replaces the stored list: up to 100 { email, displayName?, optional?, responseStatus? }"),
   eventId,
@@ -120,6 +130,8 @@ function eventBody(p: Params): Record<string, unknown> {
   const people = p.attendees as Attendee[] | undefined;
   const reminders = p.reminders as z.infer<typeof reminder>[] | undefined;
   return {
+    ...(present(p, "id") ? { id: p.id } : {}),
+    ...(present(p, "proposalId") ? { extendedProperties: { private: { matrixProposalId: p.proposalId } } } : {}),
     ...(present(p, "summary") ? { summary: p.summary } : {}),
     ...(present(p, "start") ? { start: { dateTime: p.start, ...zone }, end: { dateTime: p.end, ...zone } } : {}),
     ...(present(p, "startDate") ? { start: { date: p.startDate }, end: { date: p.endDate } } : {}),
