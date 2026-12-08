@@ -92,7 +92,9 @@ describe("Codex r2 P1-9: a captured Slack message is readable only by the person
     await bootstrapCompanyBrainDatabase(db);
     expect((await service.get(projectScope, actors.editor, manualId)).sourceId).toBe(manualId);
     const mention = await capture("Ev4", "thread_reply", "pricing follow-up");
-    const row = await db.selectFrom("company_brain_documents").select(["source_id", "audience_actor_id"]).orderBy("title").execute();
-    expect(row).toEqual([{ source_id: manualId, audience_actor_id: null }, { source_id: mention.sourceId, audience_actor_id: actors.editor }]);
+    const rows = await db.selectFrom("company_brain_documents").select(["source_id", "audience_actor_id"]).execute();
+    expect(rows).toEqual([{ source_id: manualId, audience_actor_id: null }]);
+    const captures = await db.selectFrom("company_brain_sender_captures").select(["source_id", "audience_actor_id"]).execute();
+    expect(captures).toEqual([{ source_id: mention.sourceId, audience_actor_id: actors.editor }]);
   });
 });

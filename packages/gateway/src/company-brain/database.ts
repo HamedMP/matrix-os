@@ -34,6 +34,7 @@ export interface CompanyBrainDocumentsTable {
 export interface CompanyBrainDatabase extends CollaborationDatabase {
   company_brain_scopes: CompanyBrainScopesTable;
   company_brain_documents: CompanyBrainDocumentsTable;
+  company_brain_sender_captures: CompanyBrainDocumentsTable;
   company_brain_erased_captures: { capture_hash: string };
 }
 
@@ -81,5 +82,27 @@ export async function bootstrapCompanyBrainDatabase(db: Kysely<CompanyBrainDatab
     await sql`CREATE INDEX IF NOT EXISTS company_brain_documents_search
       ON company_brain_documents USING gin (to_tsvector('english', title || ' ' || text))
       WHERE deleted_at IS NULL`.execute(trx);
+    // Keep sender-only text outside the relation that pre-WS-7 binaries can read.
+    await sql`CREATE TABLE IF NOT EXISTS company_brain_sender_captures (
+      LIKE company_brain_documents INCLUDING DEFAULTS INCLUDING INDEXES INCLUDING CONSTRAINTS,
+      CHECK (audience_actor_id IS NOT NULL),
+      CHECK (provenance = 'slack_thread'),
+      FOREIGN KEY (scope_id) REFERENCES company_brain_scopes(scope_id) ON DELETE CASCADE
+    )`.execute(trx);
+    await sql`WITH moved AS (
+      DELETE FROM company_brain_documents WHERE audience_actor_id IS NOT NULL
+      RETURNING scope_id, source_id, incarnation, title, text, permalink, source_updated_at,
+        published_at, updated_at, revision, byte_count, provenance, deleted_at, audience_actor_id
+    )
+    INSERT INTO company_brain_sender_captures (
+      scope_id, source_id, incarnation, title, text, permalink, source_updated_at,
+      published_at, updated_at, revision, byte_count, provenance, deleted_at, audience_actor_id
+    ) SELECT * FROM moved`.execute(trx);
+    // Also fail closed if a round-2 binary attempts to capture following rollback.
+    await sql`DO $$ BEGIN
+      ALTER TABLE company_brain_documents ADD CONSTRAINT company_brain_documents_public_audience
+        CHECK (audience_actor_id IS NULL);
+    EXCEPTION WHEN duplicate_object THEN NULL;
+    END $$`.execute(trx);
   });
 }
