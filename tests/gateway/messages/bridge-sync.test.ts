@@ -350,6 +350,40 @@ describe("messaging bridge sync service", () => {
     await expect(store.getSyncPosition(ownerId)).resolves.toBe("s2");
   });
 
+  it("backfills a first sync's limited timeline page by page before saving the first position", async () => {
+    homeserver.historyPages[portal] = [
+      { chunk: [textEvent("$c", ghost, "three", "2026-11-22T10:02:00.000Z"), textEvent("$b", ghost, "two", "2026-11-22T10:01:00.000Z")], start: "t_prev", end: "t_older" },
+      { chunk: [textEvent("$a", ghost, "one", "2026-11-22T10:00:00.000Z")], start: "t_older" },
+    ];
+    homeserver.syncQueue.push(syncResponse("s1", { join: { [portal]: {
+      state: { events: portalState("whatsapp") },
+      timeline: { events: [textEvent("$d", ghost, "four", "2026-11-22T10:03:00.000Z")], limited: true, prev_batch: "t_prev" },
+    } } }));
+    await service().syncOnce();
+    expect(homeserver.historyCalls).toEqual([
+      { roomId: portal, from: "t_prev", to: null, dir: "b" },
+      { roomId: portal, from: "t_older", to: null, dir: "b" },
+    ]);
+    expect((await store.listMessages(ownerId, portal, { limit: 50 })).items.map((item) => item.eventId)).toEqual(["$d", "$c", "$b", "$a"]);
+    await expect(store.getSyncPosition(ownerId)).resolves.toBe("s1");
+  });
+
+  it("stops a first sync's backfill at the page cap", async () => {
+    homeserver.historyPages[portal] = Array.from({ length: 12 }, (_unused, index) => ({
+      chunk: [textEvent(`$h${index}`, ghost, `old ${index}`, new Date(Date.parse("2026-11-22T09:00:00.000Z") - index * 60_000).toISOString())],
+      start: `t${index}`,
+      end: `t${index + 1}`,
+    }));
+    homeserver.syncQueue.push(syncResponse("s1", { join: { [portal]: {
+      state: { events: portalState("whatsapp") },
+      timeline: { events: [], limited: true, prev_batch: "t0" },
+    } } }));
+    await service().syncOnce();
+    expect(homeserver.historyCalls).toHaveLength(10);
+    expect((await store.listMessages(ownerId, portal, { limit: 50 })).items).toHaveLength(10);
+    await expect(store.getSyncPosition(ownerId)).resolves.toBe("s1");
+  });
+
   it("keeps filling a gap past an empty history page whose continuation token advances", async () => {
     homeserver.syncQueue.push(syncResponse("s1", { join: { [portal]: { state: { events: portalState("whatsapp") }, timeline: { events: [] } } } }));
     const sync = service();

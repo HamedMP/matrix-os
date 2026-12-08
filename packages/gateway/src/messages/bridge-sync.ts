@@ -43,10 +43,10 @@ const IGNORED_ROOM_CAP = 256;
 export const SYNC_UNMATCHED_PORTAL_HOLD_MS = 120_000;
 export const SYNC_HOLD_RETRY_MS = 2_000;
 /**
- * A limited timeline left events out between the stored position and this
- * batch. Sync fills that gap from `prev_batch` back to the stored position
- * before advancing it, at most this many pages of this many events per room
- * (1,000 events); anything older than that is logged and skipped.
+ * A limited timeline left events out between the stored position (or, on the
+ * first sync, the start of the history) and this batch. Sync fills that gap
+ * from `prev_batch` before advancing, at most this many pages of this many
+ * events per room (1,000 events); anything older is logged and skipped.
  */
 export const BACKFILL_PAGE_LIMIT = 100;
 export const BACKFILL_MAX_PAGES = 10;
@@ -244,8 +244,8 @@ export function createBridgeSyncService(options: BridgeSyncServiceOptions): Brid
     }
   }
 
-  /** Events between `from` and `to`, oldest first, plus member state naming their senders. */
-  async function backfill(roomId: string, from: string, to: string, signal?: AbortSignal): Promise<{ events: MatrixClientEvent[]; state: MatrixClientEvent[] }> {
+  /** Events between `from` and `to` (or the start of the history), oldest first, plus member state naming their senders. */
+  async function backfill(roomId: string, from: string, to: string | null, signal?: AbortSignal): Promise<{ events: MatrixClientEvent[]; state: MatrixClientEvent[] }> {
     const events: MatrixClientEvent[] = [];
     const state: MatrixClientEvent[] = [];
     let token: string | undefined = from;
@@ -256,7 +256,7 @@ export function createBridgeSyncService(options: BridgeSyncServiceOptions): Brid
         result = await options.sessions.withSession((current) => options.matrix.getMessages(current, {
           roomId,
           from: pageFrom,
-          to,
+          ...(to ? { to } : {}),
           limit: BACKFILL_PAGE_LIMIT,
           ...(signal ? { signal } : {}),
         }));
@@ -328,7 +328,7 @@ export function createBridgeSyncService(options: BridgeSyncServiceOptions): Brid
         continue;
       }
       expiredPortals.delete(roomId);
-      const gap = since && room.timeline?.limited && room.timeline.prev_batch
+      const gap = room.timeline?.limited && room.timeline.prev_batch
         ? await backfill(roomId, room.timeline.prev_batch, since, signal)
         : { events: [], state: [] };
       const backfilled = gap.events.flatMap((event) => {
