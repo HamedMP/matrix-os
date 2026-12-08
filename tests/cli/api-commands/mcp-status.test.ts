@@ -9,7 +9,9 @@ const client = {
     retry: vi.fn(async () => ({ attempts: 2, server: { id: "srv_2", name: "Notes", host: null, status: "ready", enabled: true, toolCount: 3, reason: null } })),
   } },
 };
-vi.mock("../../../packages/sync-client/src/cli/api-client.js", () => ({ cliApiClient: async () => client, cliApiConnection: async () => ({ client, scopes: () => null }) }));
+vi.mock(import("../../../packages/sync-client/src/cli/api-client.js"), async (importOriginal) => ({
+  ...await importOriginal(), cliApiClient: async () => client, cliApiConnection: async () => ({ client, scopes: () => null }),
+}));
 const { mcpCommand } = await import("../../../packages/sync-client/src/cli/commands/mcp.js");
 const sub = mcpCommand.subCommands as Record<string, { run: (ctx: unknown) => Promise<void> }>;
 afterEach(() => vi.restoreAllMocks());

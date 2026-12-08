@@ -1,9 +1,7 @@
 import { defineCommand } from "citty";
 import { isMatrixClientError, type ClientErrorCode } from "@matrix-os/client";
 import { formatCliError, formatCliSuccess } from "../output.js";
-import { cliApiClient } from "../api-client.js";
-import { resolveCliProfile } from "../profiles.js";
-import { requireCliAuthToken } from "../auth-state.js";
+import { cliApiClient, cliApiConnection, computerArg, ComputerRequiredError } from "../api-client.js";
 
 /** Exit codes of generated API commands (spec 2773 C2). */
 export const API_EXIT_CODES = { ok: 0, error: 1, usage: 2, auth: 3, notFound: 4, denied: 5, unavailable: 6 } as const;
@@ -23,17 +21,18 @@ const profileArgs = {
   profile: { type: "string", required: false },
   dev: { type: "boolean", required: false, default: false },
   gateway: { type: "string", required: false },
+  computer: computerArg,
   json: { type: "boolean", required: false, default: false },
 } as const;
 
-const clientFor = (args: Record<string, unknown>) => cliApiClient(args);
+const clientFor = (args: Record<string, unknown>) => cliApiClient(args, { gateway: true });
 
 /** Prints the fixed message of a failure and sets the mapped exit code. */
 export function reportApiFailure(error: unknown, json: boolean): void {
   const code = isMatrixClientError(error) ? error.code
     : error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : "api_failed";
   const message = isMatrixClientError(error) ? error.message : `Request failed (${code})`;
-  console.error(json ? formatCliError(code) : `Error: ${message}`);
+  console.error(json ? formatCliError(code, error instanceof ComputerRequiredError ? message : undefined) : `Error: ${message}`);
   process.exitCode = exitCodeFor(code);
 }
 
@@ -67,10 +66,12 @@ export const apiCommand = defineCommand({
       run: async ({ args }) => {
         const json = args.json === true;
         try {
-          const profile = await resolveCliProfile(args);
-          const token = await requireCliAuthToken(profile);
-          const response = await fetch(`${profile.gatewayUrl.replace(/\/+$/, "")}/api/v1/openapi.json`, {
-            headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000),
+          const { gatewayUrl, bearer, client } = await cliApiConnection(args, { gateway: true });
+          client.dispose();
+          const url = new URL(gatewayUrl);
+          url.pathname = `${url.pathname.replace(/\/+$/, "")}/api/v1/openapi.json`;
+          const response = await fetch(url, {
+            headers: { authorization: `Bearer ${await bearer()}` }, signal: AbortSignal.timeout(10_000), redirect: "error",
           });
           if (response.status === 401) throw Object.assign(new Error("unauthorized"), { code: "unauthorized" });
           if (response.status === 503) throw Object.assign(new Error("unavailable"), { code: "unavailable" });

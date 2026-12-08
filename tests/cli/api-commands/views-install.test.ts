@@ -8,7 +8,9 @@ const preview = {
 const client = {
   views: { install: { preview: vi.fn(async () => preview), commit: vi.fn(async (input: { scopes: string[] }) => ({ app: "agents-first", views: ["view:agents-first.main"], sha: preview.sha, scopes: input.scopes })) } },
 };
-vi.mock("../../../packages/sync-client/src/cli/api-client.js", () => ({ cliApiClient: async () => client }));
+vi.mock(import("../../../packages/sync-client/src/cli/api-client.js"), async (importOriginal) => ({
+  ...await importOriginal(), cliApiClient: async () => client,
+}));
 
 const { viewsCommand } = await import("../../../packages/sync-client/src/cli/commands/views.js");
 const install = (viewsCommand.subCommands as Record<string, { run: (ctx: unknown) => Promise<void> }>).install!;

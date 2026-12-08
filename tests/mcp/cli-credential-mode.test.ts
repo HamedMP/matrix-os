@@ -3,7 +3,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import { mcpCommand } from "../../packages/sync-client/src/cli/commands/mcp.js";
 import { cliApiConnection } from "../../packages/sync-client/src/cli/api-client.js";
 
-vi.mock("../../packages/sync-client/src/cli/api-client.js", () => ({ cliApiConnection: vi.fn() }));
+vi.mock(import("../../packages/sync-client/src/cli/api-client.js"), async (importOriginal) => ({
+  ...await importOriginal(), cliApiConnection: vi.fn(),
+}));
 const serve = (mcpCommand.subCommands as Record<string, { run: (ctx: unknown) => Promise<void> }>).serve!;
 
 afterEach(() => {
