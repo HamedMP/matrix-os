@@ -6,6 +6,14 @@ import { DESKTOP_Z_INDEX } from "../../design/layering";
 import { useConnection } from "../../stores/connection";
 import { OWNED_SHORTCUT_EVENT } from "../mission-control/shortcuts";
 import { createDesktopVoiceTransport } from "./desktop-voice-transport";
+import { desktopVoiceEvent } from "../../../../shared/desktop-analytics";
+import { trackDesktopEvent } from "../../lib/desktop-analytics";
+
+/** Voice product events through the Desktop analytics allowlist (dropped unless allowlisted). */
+function trackVoiceEvent(event: string, properties: Record<string, unknown>): void {
+  const detail = desktopVoiceEvent(event, properties);
+  if (detail) trackDesktopEvent(detail);
+}
 
 /** Talk mode for Electron Desktop, keyed to the connected computer. */
 export default function DesktopTalkLayer() {
@@ -20,7 +28,7 @@ export default function DesktopTalkLayer() {
 
 function TalkLayer({ transport, preferencesClient }: { transport: VoiceTransport; preferencesClient: VoicePreferencesClient }) {
   const saved = useTalkPreferences(preferencesClient);
-  const controller = useTalkHost({ transport, surface: "electron_desktop", defaults: saved.defaults });
+  const controller = useTalkHost({ transport, surface: "electron_desktop", defaults: saved.defaults, track: trackVoiceEvent });
   useTalkShortcut(controller);
   const holdingTurn = useRef(false);
   useEffect(() => {
