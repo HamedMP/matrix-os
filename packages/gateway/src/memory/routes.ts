@@ -87,6 +87,12 @@ export function createMemoryRoutes(options: {
       return context.json(MemoryUsagesResponseSchema.parse({ usages: await repository.usages(owner, id(context)) }));
     } catch (error: unknown) { return memoryFailure(context, error); }
   });
+  routes.get(`/api/memory/:id${ID}`, async (context) => {
+    try {
+      const { owner, repository } = access(context);
+      return context.json(MemoryItemResponseSchema.parse({ item: await repository.get(owner, id(context)) }));
+    } catch (error: unknown) { return memoryFailure(context, error); }
+  });
   routes.patch(`/api/memory/:id${ID}`, medium, async (context) => {
     try {
       const { owner, repository } = access(context);

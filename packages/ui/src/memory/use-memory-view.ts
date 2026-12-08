@@ -182,9 +182,16 @@ export function useMemoryView(client: MemoryClient) {
       refreshQuietly();
     } catch (cause: unknown) {
       replaceItem(item);
+      const capped = ws5HttpStatus(cause) === 409 && !item.pinned && memoryErrorCode(cause) === "limit";
       // Only the pin cap says "Unpin one first"; a stale revision (changed in another window) is a plain retry.
-      setActionError(ws5HttpStatus(cause) === 409 && !item.pinned && memoryErrorCode(cause) === "limit" ? MEMORY_COPY.pinLimit : MEMORY_COPY.saveFailed);
-      if (ws5HttpStatus(cause) === 409) setReload((value) => value + 1);
+      setActionError(capped ? MEMORY_COPY.pinLimit : MEMORY_COPY.saveFailed);
+      if (capped) refreshQuietly();
+      else if (isRevisionConflict(cause)) {
+        // Refresh only this row, so rows loaded with Show more and any open edit stay as they are.
+        client.get(item.id).then(replaceItem).catch((reason: unknown) => {
+          console.warn("[memory] Row refresh failed:", reason instanceof Error ? reason.name : "UnknownError");
+        });
+      }
     }
   }, [client, replaceItem, refreshQuietly]);
 
