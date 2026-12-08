@@ -232,7 +232,8 @@ export class SaveController {
     this.version = written.version;
     this.savedSeq = seq;
     this.retries = 0;
-    this.lastSavedAt = Date.parse(written.modifiedAt);
+    // The status line uses this machine's clock; the write's own time goes to the home report.
+    this.lastSavedAt = this.options.now();
     if (this.dirty) {
       // Edits arrived while the file was being written.
       this.saveState = "pending";
@@ -276,7 +277,7 @@ export class SaveController {
       this.version = written.version;
       this.savedSeq = seq;
       this.retries = 0;
-      this.lastSavedAt = Date.parse(written.modifiedAt);
+      this.lastSavedAt = this.options.now();
       this.saveError = null;
       this.saveState = "saved";
       if (this.dirty) this.noteEdit();
