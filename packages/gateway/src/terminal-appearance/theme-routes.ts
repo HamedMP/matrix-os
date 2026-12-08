@@ -27,7 +27,7 @@ export interface TerminalThemeRouteDeps {
   files: TerminalThemeFiles;
   getPrincipal(context: Context): RequestPrincipal;
   terminalOwnerIds: readonly string[];
-  enabled?: () => boolean;
+  enabled?: () => boolean | Promise<boolean>;
   importLimiter?: RateLimiter;
   onChanged?(): void;
 }
@@ -38,8 +38,8 @@ export function createTerminalThemeRoutes(deps: TerminalThemeRouteDeps): Hono {
   const importLimiter = deps.importLimiter ?? createRateLimiter({ maxAttempts: 10, windowMs: 60_000, lockoutMs: 0, maxKeys: 1_000 });
   const limit = (maxSize: number) => bodyLimit({ maxSize, onError: (c) => c.json({ error: "invalid_request" }, 413) });
 
-  function owner(c: Context): RequestPrincipal | Response {
-    if (!enabled()) return c.json({ error: "unavailable" }, 503);
+  async function owner(c: Context): Promise<RequestPrincipal | Response> {
+    if (!(await enabled())) return c.json({ error: "unavailable" }, 503);
     let principal: RequestPrincipal;
     try {
       principal = deps.getPrincipal(c);
@@ -72,7 +72,7 @@ export function createTerminalThemeRoutes(deps: TerminalThemeRouteDeps): Hono {
   }
 
   app.get("/", async (c) => {
-    const principal = owner(c);
+    const principal = await owner(c);
     if (principal instanceof Response) return principal;
     try {
       return c.json({ themes: await deps.files.list(), limit: MAX_USER_THEMES });
@@ -82,7 +82,7 @@ export function createTerminalThemeRoutes(deps: TerminalThemeRouteDeps): Hono {
   });
 
   app.post("/", limit(256 * 1024), async (c) => {
-    const principal = owner(c);
+    const principal = await owner(c);
     if (principal instanceof Response) return principal;
     if (!importLimiter.check(principal.userId)) return c.json({ error: "rate_limited" }, 429, { "Retry-After": "60" });
     const raw = await body(c);
@@ -99,7 +99,7 @@ export function createTerminalThemeRoutes(deps: TerminalThemeRouteDeps): Hono {
   });
 
   app.put("/:themeId", limit(16 * 1024), async (c) => {
-    const principal = owner(c);
+    const principal = await owner(c);
     if (principal instanceof Response) return principal;
     const id = TerminalThemeIdSchema.safeParse(c.req.param("themeId"));
     const raw = await body(c);
@@ -116,7 +116,7 @@ export function createTerminalThemeRoutes(deps: TerminalThemeRouteDeps): Hono {
   });
 
   app.delete("/:themeId", limit(1024), async (c) => {
-    const principal = owner(c);
+    const principal = await owner(c);
     if (principal instanceof Response) return principal;
     const id = TerminalThemeIdSchema.safeParse(c.req.param("themeId"));
     if (!id.success) return c.json({ error: "invalid_request" }, 400);
