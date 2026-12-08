@@ -15,6 +15,8 @@ import {
   UsersIcon,
 } from "@/lib/hugeicons";
 import type { ComputerSetupSelection } from "./sections/BillingPanel";
+import { IntegrationConnectionStatus } from "./sections/IntegrationConnectionStatus";
+import type { IntegrationsData } from "./sections/use-integrations-data";
 
 /**
  * Web Settings pages for the Studio v2 frame (spec 2792 LC-11, D1). Today's
@@ -39,7 +41,8 @@ export interface ShellSettingsContext {
 /** Hosted-only pages (Billing, Organization) carry this flag; self-hosted frames answer it off. */
 export const HOSTED_ONLY_FLAG = "matrix_hosted";
 
-const ctx = (context: SettingsHostContext) => context as unknown as ShellSettingsContext;
+type StudioSettingsContext = ShellSettingsContext & { integrations: IntegrationsData };
+const ctx = (context: SettingsHostContext) => context as unknown as StudioSettingsContext;
 
 const PAGES: SettingsPage[] = [
   {
@@ -64,8 +67,17 @@ const PAGES: SettingsPage[] = [
       const [{ CustomMcpServersPanel }, { ShellExternalMcpApprovalsSection }] = await Promise.all([
         import("./sections/CustomMcpServersPanel"), import("@/components/ShellExternalMcpApprovalsPill"),
       ]);
-      return function McpPage() {
-        return <><CustomMcpServersPanel /><ShellExternalMcpApprovalsSection /></>;
+      return function McpPage({ context }) {
+        const { integrations } = ctx(context);
+        return (
+          <>
+            <IntegrationConnectionStatus {...integrations} />
+            {!integrations.loading ? (
+              <CustomMcpServersPanel connectedApps={integrations.connected} appNames={integrations.appNames} />
+            ) : null}
+            <ShellExternalMcpApprovalsSection />
+          </>
+        );
       };
     },
   },
@@ -76,7 +88,7 @@ const PAGES: SettingsPage[] = [
       return function ConnectPage({ context }) {
         const host = ctx(context);
         // MCP lives on its own page in this frame, so it is mounted once (Codex review P1).
-        return <IntegrationsSection active={host.open} onOpenGithubDisconnectTerminal={host.onOpenGithubDisconnectTerminal} showMcp={false} />;
+        return <IntegrationsSection data={host.integrations} active={host.open} onOpenGithubDisconnectTerminal={host.onOpenGithubDisconnectTerminal} showMcp={false} />;
       };
     },
   },

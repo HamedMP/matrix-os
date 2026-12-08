@@ -2,38 +2,44 @@
 
 import { parseIntegrationConnectResponse, parseIntegrationAttemptStatus, isCompletedIntegrationAttempt } from "@matrix-os/contracts";
 import { useState, useEffect, useCallback, useRef } from "react";
-import { getGatewayUrl, getGatewayWs } from "@/lib/gateway";
-import { buildAuthenticatedWebSocketUrl } from "@/lib/websocket-auth";
+import { getGatewayUrl } from "@/lib/gateway";
 import {
   hasCompletedConnectionForService,
   shouldLogIntegrationWarning,
-  IntegrationsUnavailableError,
-  INTEGRATIONS_UNAVAILABLE_NOTICE,
-  PREVIEW_INTEGRATIONS_UNAVAILABLE_NOTICE,
   type ConnectedService,
 } from "./integrations-helpers";
 import { GITHUB_DEVELOPER_SERVICE_ID, GmailConnectionChoice, useGmailConnectionChoice, IntegrationMarketplace, withGithubDeveloperCatalogEntry } from "@matrix-os/ui";
-import type { GmailConnectionMethod, IntegrationCatalogItem } from "@matrix-os/contracts/integration-marketplace";
+import type { GmailConnectionMethod } from "@matrix-os/contracts/integration-marketplace";
 import { ConnectedIntegrationAccounts } from "./ConnectedIntegrationAccounts";
 import { GithubDeveloperIntegration } from "./GithubDeveloperIntegration";
 import { fetchGmailConnectionOptions } from "./gmail-connection-request";
 import { CustomMcpServersPanel } from "./CustomMcpServersPanel";
+import { IntegrationConnectionStatus } from "./IntegrationConnectionStatus";
+import { useIntegrationsData, type IntegrationsData } from "./use-integrations-data";
 import { ShellExternalMcpApprovalsSection } from "@/components/ShellExternalMcpApprovalsPill";
 
 const GATEWAY = getGatewayUrl();
 
-// react-doctor-disable-next-line react-doctor/prefer-useReducer -- the available/connected lists, load/error flags, and the many independent per-action progress flags (connecting, disconnecting, checkingStatus, renaming, etc.) are distinct UI concerns, not a single cohesive state machine; a reducer would not simplify them.
-export function IntegrationsSection({ active = true, onOpenGithubDisconnectTerminal, showMcp = true }: {
+interface IntegrationsSectionProps {
   active?: boolean;
   onOpenGithubDisconnectTerminal?: (sessionId: string) => void;
-  /** The Studio frame has its own MCP & connectors page, so Connect apps leaves MCP out there. */
+  /** The Studio frame has its own MCP & connectors page. */
   showMcp?: boolean;
-} = {}) {
-  const [available, setAvailable] = useState<IntegrationCatalogItem[]>([]);
-  const [connected, setConnected] = useState<ConnectedService[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [appsUnavailable, setAppsUnavailable] = useState<"service" | "preview" | null>(null);
+}
+
+export function IntegrationsSection({ data, ...props }: IntegrationsSectionProps & { data?: IntegrationsData } = {}) {
+  return data ? <IntegrationActions {...props} data={data} /> : <StandaloneIntegrationsSection {...props} />;
+}
+
+function StandaloneIntegrationsSection(props: IntegrationsSectionProps) {
+  const data = useIntegrationsData();
+  return <IntegrationActions {...props} data={data} />;
+}
+
+// react-doctor-disable-next-line react-doctor/prefer-useReducer -- connection, disconnect, status, and rename track separate operations.
+function IntegrationActions({ active = true, onOpenGithubDisconnectTerminal, showMcp = true, data }: IntegrationsSectionProps & { data: IntegrationsData }) {
+  const { available, connected, appNames, setConnected, loading, error, appsUnavailable, loadData } = data;
+  const [actionError, setError] = useState<string | null>(null);
   const [connecting, setConnecting] = useState<string | null>(null);
   const [disconnecting, setDisconnecting] = useState<string | null>(null);
   const [confirmDisconnect, setConfirmDisconnect] = useState<string | null>(null);
@@ -51,81 +57,14 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const pollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // react-doctor-disable-next-line react-doctor/react-compiler-no-manual-memoization -- stable identity is consumed by two useEffect dependency arrays (the mount-load effect and the WebSocket-listener effect); removing useCallback would re-run both effects on every render and reopen the websocket in a loop.
-  const loadData = useCallback(async (backgroundSync = true) => {
-    // react-doctor-disable-next-line react-hooks-js/todo -- React Compiler bailout on the try/finally needed to clear `loading` on every path; the code is correct and the finalizer must run whether the loads resolve, reject, or throw.
-    try {
-      const readJson = async (url: string) => {
-        const response = await fetch(url, { signal: AbortSignal.timeout(10_000) });
-        if (!response.ok) {
-          const body = response.status === 503 || response.status === 403 ? await response.json() : null;
-          if (response.status === 503 && body?.error === "integrations_unavailable") throw new IntegrationsUnavailableError();
-          if (response.status === 403 && body?.code === "preview_integrations_unavailable") throw new IntegrationsUnavailableError("preview");
-          throw new Error("Integrations unavailable");
-        }
-        return response.json();
-      };
-      const [availResult, connResult] = await Promise.allSettled([
-        readJson(`${GATEWAY}/api/integrations/available`),
-        readJson(`${GATEWAY}/api/integrations`),
-      ]);
-      const results = [availResult, connResult];
-      const unavailable = results.flatMap(result => result.status === "rejected" && result.reason instanceof IntegrationsUnavailableError ? [result.reason.reason] : []);
-      setAppsUnavailable(unavailable.includes("preview") ? "preview" : unavailable.includes("service") ? "service" : null);
-      setError(results.some(result => result.status === "rejected" && !(result.reason instanceof IntegrationsUnavailableError)) ? "Failed to load integrations" : null);
-      for (const result of [availResult, connResult]) {
-        if (result.status === "rejected") console.warn("[integrations] Load failed", { errorName: result.reason instanceof Error ? result.reason.name : "UnknownError" });
-      }
-      if (availResult.status === "fulfilled") {
-        const data = availResult.value;
-        setAvailable(data.services ?? data);
-      }
-      if (connResult.status === "fulfilled") {
-        const data = connResult.value;
-        const connections: ConnectedService[] = data.connections ?? data;
-        setConnected(connections);
-
-        // Trigger background sync to pull any Pipedream-side accounts that
-        // completed OAuth but whose webhook never reached the gateway (local
-        // dev, behind NAT). Previously this only fired when an existing row
-        // had a missing email, so a freshly-empty list (just-connected user)
-        // never triggered a sync and the UI showed "no integrations" despite
-        // Pipedream holding an account. Fire on: (a) empty list, OR (b) any
-        // row missing an email.
-        const hasMissingEmail = connections.some((c) => !c.account_email);
-        const shouldSync = connections.length === 0 || hasMissingEmail;
-        if (backgroundSync && shouldSync) {
-          fetch(`${GATEWAY}/api/integrations/sync`, {
-            method: "POST",
-            signal: AbortSignal.timeout(30_000),
-          })
-            .then((r) => r.ok ? r.json() : null)
-            .then((data) => {
-              if (data?.services) setConnected(data.services);
-            })
-            .catch((err) => {
-              console.warn(
-                "[integrations] Background sync failed:",
-                err instanceof Error ? err.message : err,
-              );
-            });
-        }
-      }
-      return results.every(result => result.status === "fulfilled");
-    } catch (err) {
-      setError("Failed to load integrations");
-      console.error("Failed to load integrations:", err);
-      return false;
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
   // Explicit refresh button handler. Unlike loadData, this always issues a
   // sync -- user intent is "pull whatever Pipedream has, I just authorized
   // something." Reuses the same /sync endpoint.
   const [refreshing, setRefreshing] = useState(false);
+  const refreshingRef = useRef(false);
   const handleRefresh = async () => {
+    if (refreshingRef.current) return;
+    refreshingRef.current = true;
     setRefreshing(true);
     setError(null);
     // react-doctor-disable-next-line react-hooks-js/todo -- React Compiler bailout on the try/finally needed to clear `refreshing` on every path; the code is correct and the finalizer must run whether the sync resolves, rejects, or throws.
@@ -150,55 +89,10 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
       }
       setError("Failed to refresh");
     } finally {
+      refreshingRef.current = false;
       setRefreshing(false);
     }
   };
-
-  useEffect(() => {
-    // react-doctor-disable-next-line react-hooks-js/set-state-in-effect -- mount load of available + connected integrations from the gateway (external async read); state lands in the awaited fetch results inside loadData, which is the documented allowed pattern.
-    loadData();
-  }, [loadData]);
-
-  // WebSocket listener for real-time connection updates
-  useEffect(() => {
-    let ws: WebSocket | null = null;
-    let disposed = false;
-    void buildAuthenticatedWebSocketUrl("/ws")
-      .catch((err: unknown) => {
-        console.warn(
-          "[integrations] Falling back to unauthenticated websocket URL:",
-          err instanceof Error ? err.message : err,
-        );
-        return getGatewayWs();
-      })
-      .then((wsUrl) => {
-        if (disposed) {
-          return;
-        }
-        try {
-          ws = new WebSocket(wsUrl);
-          ws.onmessage = (event) => {
-            try {
-              const msg = JSON.parse(event.data);
-              if (msg.type === "integration:connected" || msg.type === "integration:disconnected") {
-                loadData();
-              }
-            } catch (_err: unknown) {
-              // not JSON, ignore
-            }
-          };
-          ws.onerror = () => {
-            // WebSocket errors are non-fatal; polling fallback handles it
-          };
-        } catch (_err: unknown) {
-          // WebSocket not available, rely on polling during connect
-        }
-      });
-    return () => {
-      disposed = true;
-      ws?.close();
-    };
-  }, [loadData]);
 
   const handleConnect = async (serviceId: string, label?: string, connectionMethod?: GmailConnectionMethod) => {
     if (connecting || connectInFlight.current) return;
@@ -462,23 +356,13 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
           if (developer.ready) connectedIds.push(GITHUB_DEVELOPER_SERVICE_ID);
           return (
             <>
-              {loading ? <p className="text-sm text-muted-foreground">Loading...</p> : null}
-              {!loading && error ? (
-                <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-400">
-                  {error}
-                </div>
-              ) : null}
-              {!loading && appsUnavailable ? (
-                <p role="status" className="rounded-lg border border-border/60 px-4 py-3 text-sm text-muted-foreground">
-                  {appsUnavailable === "preview" ? PREVIEW_INTEGRATIONS_UNAVAILABLE_NOTICE : INTEGRATIONS_UNAVAILABLE_NOTICE}
-                </p>
-              ) : null}
+              <IntegrationConnectionStatus loading={loading} error={actionError ?? error} appsUnavailable={appsUnavailable} />
 
               {!loading ? <ConnectedIntegrationAccounts {...{ connected, available, renamingId, renameDraft, savingRename, checkingStatus, confirmDisconnect, disconnecting, setRenameDraft, setRenamingId, setConfirmDisconnect, handleRename, handleCheckStatus, handleDisconnect }} /> : null}
               <IntegrationMarketplace services={services} connectedIds={connectedIds} connectingId={connecting}
                 rowPresentation={service => service.id === GITHUB_DEVELOPER_SERVICE_ID ? developer : undefined}
                 onConnect={id => { if (id === "gmail") gmailChoice.request(method => void handleConnect(id, undefined, method)); else if (id !== GITHUB_DEVELOPER_SERVICE_ID) void handleConnect(id); }} />
-              {!loading && showMcp ? <CustomMcpServersPanel connectedApps={connected} appNames={Object.fromEntries(available.map(service => [service.id, service.name]))} /> : null}
+              {!loading && showMcp ? <CustomMcpServersPanel connectedApps={connected} appNames={appNames} /> : null}
               {!loading && showMcp ? <ShellExternalMcpApprovalsSection /> : null}
             </>
           );
