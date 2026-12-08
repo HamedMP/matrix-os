@@ -16,7 +16,7 @@ import {
   type IsoInstant,
 } from "../../../_shared/office-accounts/types/calendar";
 import { applyCalendarVisibility, listingFrom } from "./calendar-list";
-import { cacheKey, eventReadKey, eventsInRange, freshEntry, markStale, putEntry, rangeComplete, retainCalendarAccounts, sameCalendarAccount, touchEntries, type EventCache } from "./cache";
+import { cacheKey, eventReadKey, eventsInRange, freshEntry, markStale, putEntry, rangeComplete, retainCalendarAccounts, touchEntries, type CalendarReadScope, type EventCache } from "./cache";
 import { dayKeyAt, isDayKey, resolveTimeZone, type DayKey } from "./dates";
 import {
   DEFAULT_PREFERENCES,
@@ -134,6 +134,9 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
   const persistence = options.persistence ?? createMemoryPersistence();
   let state = initialState(DEFAULT_PREFERENCES, now());
   let connections: CalendarConnection[] = [];
+  // One stable object for each serving assignment, bounded by the current calendar listing.
+  let assignments = new Map<string, CalendarReadScope>();
+  let assignmentsVersion = 0;
   const listeners: Array<() => void> = [];
   let idCounter = 0;
   let eventsToken = 0;
@@ -166,6 +169,7 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
     },
     connections: () => connections,
     connectionFor: (accountId) => connections.find((connection) => connection.account.id === accountId) ?? null,
+    assignmentFor: (id) => assignments.get(id),
     now,
     nextId(prefix) {
       idCounter += 1;
@@ -219,7 +223,7 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
   /** The same request while one is in flight returns that request instead of fetching twice. */
   function loadEvents(loadOptions: { force?: boolean } = {}): Promise<void> {
     const { range, calendars, timeZone } = state;
-    const key = `${loadOptions.force === true}:${eventReadKey(range.start, range.end, timeZone, calendars)}`;
+    const key = `${loadOptions.force === true}:${assignmentsVersion}:${eventReadKey(range.start, range.end, timeZone, calendars)}`;
     if (inflight?.key === key) return inflight.promise;
     const promise = runLoadEvents(loadOptions).finally(() => {
       if (inflight?.promise === promise) inflight = null;
@@ -230,6 +234,7 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
 
   interface Fetched {
     results: PromiseSettledResult<{ accountId: string; calendarIds: string[]; events: CalendarEvent[] }>[];
+    assignments: ReadonlyMap<string, CalendarReadScope>;
     /** When the reply was asked for, so a later reply for an overlapping range wins. */
     askedAt: number;
     /**
@@ -245,6 +250,7 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
 
   /** One `listEvents` call per account for the given calendars and range. */
   async function fetchEvents(calendars: readonly CalendarInfo[], start: IsoInstant, end: IsoInstant): Promise<Fetched> {
+    const serving = assignments;
     const byAccount: Record<string, string[]> = {};
     for (const calendar of calendars) (byAccount[calendar.accountId] ??= []).push(calendar.id);
     const askedAt = now();
@@ -257,7 +263,7 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
       const events = await connection.provider.listEvents({ calendarIds, start, end });
       return { accountId, calendarIds, events };
     }));
-    return { results, askedAt, mark, seq, askedDuring };
+    return { results, assignments: serving, askedAt, mark, seq, askedDuring };
   }
 
   /**
@@ -272,7 +278,7 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
     const confirmed = writeLog.endRead(fetched.mark);
     const stored = storeResults(current, fetched, confirmed, start, end, action);
     const pending = rebasePending(current.pending, stored.replies, fetched.seq, fetched.askedDuring);
-    return { state: { ...current, pending, cache: reapplyPending(stored.cache, pending, current.calendars) }, error: stored.error };
+    return { state: { ...current, pending, cache: reapplyPending(stored.cache, pending, ctx) }, error: stored.error };
   }
 
   function storeResults(
@@ -301,8 +307,8 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
       }
       const { accountId, calendarIds, events: fetchedEvents } = result.value;
       for (const calendarId of calendarIds) {
-        const calendar = { id: calendarId, accountId };
-        if (!current.calendars.some((listed) => sameCalendarAccount(listed, calendar))) continue;
+        const calendar = fetched.assignments.get(calendarId);
+        if (!calendar || calendar.accountId !== accountId || ctx.assignmentFor(calendarId) !== calendar) continue;
         const events = withConfirmedWrites(fetchedEvents.filter((event) => event.calendarId === calendarId), confirmed, calendar, startMs, endMs);
         nextCache = putEntry(nextCache, { calendarId, start, end, events, fetchedAt: fetched.askedAt }, { keep });
         replies.push({ calendar, startMs, endMs, events });
@@ -344,6 +350,7 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
     const unread = unreadAccountsMessage(state);
     if (unread) throw new ProviderError("failed", unread);
     const { calendars, timeZone } = state;
+    const serving = assignments;
     const key = eventReadKey(start, end, timeZone, calendars);
     const visible = calendars.filter((calendar) => calendar.visible);
     const ids = visible.map((calendar) => calendar.id);
@@ -364,6 +371,7 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
     const { cache } = state;
     // A changed scope, new unread account or an evicted entry invalidates the original read.
     if (key !== eventReadKey(start, end, state.timeZone, state.calendars)
+      || ids.some((id) => serving.get(id) !== assignments.get(id))
       || unreadAccountsMessage(state) || keys.some((entry) => !cache.entries[entry])) throw new ProviderError("failed");
     // An entry that could not keep every event would hide meetings from the answer.
     if (!rangeComplete(cache, ids, start, end)) throw new ProviderError("not_supported", TOO_MANY_EVENTS_MESSAGE);
@@ -392,6 +400,14 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
     const { calendars, unreadAccounts, error } = listingFrom(listed, results, (reason) => ctx.report("list calendars", reason));
     if (token !== accountsToken) return;
     connections = listed;
+    const nextAssignments = new Map(calendars.map(({ id, accountId }) => {
+      const current = assignments.get(id);
+      return [id, current?.accountId === accountId ? current : { id, accountId }];
+    }));
+    if (assignments.size !== nextAssignments.size || calendars.some(({ id }) => assignments.get(id) !== nextAssignments.get(id))) {
+      assignmentsVersion++;
+    }
+    assignments = nextAssignments;
     ctx.set((current) => ({
       ...current,
       accounts: listed.map((connection) => ({ ...connection.account })),

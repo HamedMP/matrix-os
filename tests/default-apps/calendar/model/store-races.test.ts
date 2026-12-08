@@ -70,6 +70,45 @@ describe("calendar store: refresh keeps what it has until the new reply lands", 
 });
 
 describe("calendar store: a reply never undoes a write confirmed while it was out", () => {
+  it("discards reads and writes from the first assignment after a calendar switches A to B to A", async () => {
+    const first = new FakeCalendarProvider([calendarInfo("shared")]);
+    const other = new FakeCalendarProvider([calendarInfo("shared")]);
+    const last = new FakeCalendarProvider([calendarInfo("shared")]);
+    const shared = event({ id: "shared/review", calendarId: "shared", title: "First assignment", start: "2026-11-25T15:00:00Z", end: "2026-11-25T16:00:00Z" });
+    first.events = [shared];
+    other.events = [{ ...shared, title: "Other account" }];
+    last.events = [{ ...shared, title: "Current assignment" }];
+    let serving = { account: ACCOUNT, provider: first };
+    const store = createCalendarStore({ connect: async () => [serving], now: () => NOW });
+    await store.init();
+    first.holdReads = true;
+    first.holdWrites = true;
+    const oldRead = store.refresh();
+    const oldWrite = store.updateEvent(shared.id, { title: "Edit from first assignment" }, { sendInvites: false });
+    try {
+      serving = { account: { ...ACCOUNT, id: "google:other@example.com" }, provider: other };
+      await store.loadAccounts();
+      expect(shown(store, shared.id)?.title).toBe("Other account");
+      last.holdReads = true;
+      serving = { account: ACCOUNT, provider: last };
+      const currentRead = store.loadAccounts();
+      await vi.waitFor(() => expect(last.callsTo("listEvents")).toHaveLength(1));
+
+      first.releaseReads();
+      await oldRead;
+      expect.soft(shown(store, shared.id)).toBeUndefined();
+      first.release();
+      expect(await oldWrite).toBe(true);
+      last.releaseReads();
+      await currentRead;
+      expect(shown(store, shared.id)?.title).toBe("Current assignment");
+    } finally {
+      first.releaseReads();
+      first.release();
+      last.releaseReads();
+    }
+  });
+
   it.each([false, true])("keeps an old account's write out of the new account's shared events (acknowledges first: %s)", async (acknowledgesFirst) => {
     const previous = new FakeCalendarProvider([calendarInfo("shared")]);
     const current = new FakeCalendarProvider([calendarInfo("shared")]);

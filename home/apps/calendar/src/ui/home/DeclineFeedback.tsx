@@ -10,6 +10,7 @@ export function DeclineFeedback({ pending, attempts, onRetry }: {
   const failure = attempts.find(({ status }) => status === "failed");
   return (
     <div className="oui-home__live" aria-live="polite">
+      {pending.limitReached && <p className="oui-home__muted" role="status">Wait for a decline to finish, then try again.</p>}
       {count > 0 ? (
         <div className="oui-home__undo" role="status">
           <span>{count === 1 ? "Proposal declined" : `${count} proposals declined`}</span>
@@ -20,7 +21,7 @@ export function DeclineFeedback({ pending, attempts, onRetry }: {
           <span>Couldn't decline {failure.proposal.title || "the proposal"}</span>
           <button type="button" className="oui-button oui-button--ghost" onClick={() => void onRetry(failure.proposal)}>Retry</button>
         </div>
-      ) : attempts.length > 0 && (
+      ) : attempts.some(({ status }) => status === "saving") && (
         <div className="oui-home__undo" role="status">Declining proposal…</div>
       )}
     </div>

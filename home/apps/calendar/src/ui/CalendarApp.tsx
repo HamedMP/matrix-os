@@ -54,7 +54,7 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
   // CAL-2 also holds when a composer was opened before the proposal's start and saved after it.
   useEffect(() => { store.setProposalExpiry(officeHomeOn); }, [store, officeHomeOn]);
   // Pending declines belong to the app, so Decline and its Undo survive switching from Today to the grid.
-  const declines = usePendingDeclines(store.dismissProposal);
+  const declines = usePendingDeclines(store);
   // Ask a rabbit needs AI allowed for Calendar; otherwise Today says so instead of offering it.
   const aiAccess = useAiAccess(typeof window === "undefined" ? undefined : (window.MatrixOS as AiAccessBridge | undefined));
   const isDeclined = useCallback((proposalId: string) => declines.declining.includes(proposalId), [declines.declining]);

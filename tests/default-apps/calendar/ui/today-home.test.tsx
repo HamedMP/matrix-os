@@ -184,7 +184,8 @@ describe("Calendar Today home freshness (Codex P1)", () => {
     cleanup();
     const read = vi.fn(store.readEventRange);
     render(<CalendarHome state={store.getSnapshot()} now={NOW} canCreate onView={() => undefined} onNew={() => undefined}
-      onProposal={() => undefined} onDecline={async () => undefined} readEvents={read} />);
+      onProposal={() => undefined} onDecline={async () => undefined} readEvents={read}
+      declines={{ declining: [], limitReached: false, start: vi.fn(), undo: vi.fn() }} />);
     await settle();
     const before = read.mock.calls.length;
     act(() => { window.dispatchEvent(new Event("focus")); });
@@ -266,7 +267,8 @@ describe("Calendar Today home Upcoming", () => {
     cleanup();
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     render(<CalendarHome state={store.getSnapshot()} now={NOW} canCreate onView={() => undefined} onNew={() => undefined}
-      onProposal={() => undefined} onDecline={() => undefined} readEvents={() => Promise.reject(new Error("calendar unreadable"))} />);
+      onProposal={() => undefined} onDecline={async () => undefined} readEvents={() => Promise.reject(new Error("calendar unreadable"))}
+      declines={{ declining: [], limitReached: false, start: vi.fn(), undo: vi.fn() }} />);
     await settle();
     const upcomingSection = screen.getByRole("heading", { name: "Upcoming" }).closest("section")!;
     await waitFor(() => expect(within(upcomingSection).getByText("Couldn't check the next days.")).toBeTruthy());

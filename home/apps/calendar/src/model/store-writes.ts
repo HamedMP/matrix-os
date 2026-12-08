@@ -15,7 +15,7 @@ import {
   type InviteOptions,
   type RespondOptions,
 } from "../../../_shared/office-accounts/types/calendar";
-import { MAX_EVENTS_PER_ENTRY, certainlyOverlaps, eventOverlaps, findCachedEvent, replaceEvent, sameCalendarAccount, type CalendarReadScope, type EventCache } from "./cache";
+import { MAX_EVENTS_PER_ENTRY, certainlyOverlaps, eventOverlaps, findCachedEvent, replaceEvent, type CalendarReadScope, type EventCache } from "./cache";
 import { applyEventChanges, eventFromDraft, draftChanges, sameRecipients, updateRecipients, type DraftState } from "./drafts";
 import type { CalendarConnection, CalendarState, PendingWrite, StoreContext } from "./store-state";
 import { zonedInstant } from "./dates";
@@ -114,7 +114,7 @@ export function withConfirmedWrites(
 ): CalendarEvent[] {
   let next = [...events];
   for (const write of writes) {
-    if (!sameCalendarAccount(write.calendar, calendar)) continue;
+    if (write.calendar !== calendar) continue;
     next = next.filter((event) => event.id !== write.eventId && event.id !== write.confirmed?.id);
     if (write.confirmed && write.confirmed.calendarId === calendar.id && eventOverlaps(write.confirmed, startMs, endMs)) next.push(write.confirmed);
   }
@@ -149,7 +149,7 @@ export function rebasePending(
   const next = pending.map((write) => {
     if (write.kind === "create" || write.previousRead >= readSeq || !asked.has(write.id)) return write;
     let found: CalendarEvent | undefined;
-    const matching = replies.filter(({ calendar }) => sameCalendarAccount(calendar, write.calendar));
+    const matching = replies.filter(({ calendar }) => calendar === write.calendar);
     for (const reply of matching) {
       found = reply.events.find((event) => event.id === write.eventId);
       if (found) break;
@@ -165,10 +165,10 @@ export function rebasePending(
 }
 
 /** Puts every pending write back on top of the cache, so a reload cannot undo an unconfirmed change. */
-export function reapplyPending(cache: EventCache, pending: readonly PendingWrite[], calendars: readonly CalendarReadScope[]): EventCache {
+export function reapplyPending(cache: EventCache, pending: readonly PendingWrite[], ctx: StoreContext): EventCache {
   let next = cache;
   for (const write of pending) {
-    if (calendars.some((calendar) => sameCalendarAccount(calendar, write.calendar))) {
+    if (ctx.assignmentFor(write.calendar.id) === write.calendar) {
       next = replaceEvent(next, write.eventId, write.optimistic);
     }
   }
@@ -186,11 +186,13 @@ function busyWithWrite(ctx: StoreContext, eventId: string): boolean {
   return true;
 }
 
-function connectionForCalendar(ctx: StoreContext, state: CalendarState, calendarId: string, needsWrite: boolean): CalendarConnection | string {
+function connectionForCalendar(ctx: StoreContext, state: CalendarState, calendarId: string, needsWrite: boolean): (CalendarConnection & { assignment: CalendarReadScope }) | string {
   const calendar = state.calendars.find((item) => item.id === calendarId);
   if (!calendar) return NOT_FOUND_MESSAGE;
   if (needsWrite && !calendar.writable) return READ_ONLY_MESSAGE;
-  return ctx.connectionFor(calendar.accountId) ?? NOT_FOUND_MESSAGE;
+  const assignment = ctx.assignmentFor(calendar.id);
+  const connection = ctx.connectionFor(calendar.accountId);
+  return assignment && connection ? { ...connection, assignment } : NOT_FOUND_MESSAGE;
 }
 
 function begin(ctx: StoreContext, write: PendingWrite): void {
@@ -203,21 +205,22 @@ function begin(ctx: StoreContext, write: PendingWrite): void {
 }
 
 function settle(ctx: StoreContext, log: WriteLog, write: PendingWrite, outcome: { confirmed: CalendarEvent | null } | { error: string }): void {
-  if (!("error" in outcome)) log.record(write.calendar, write.eventId, outcome.confirmed);
+  const stillAssigned = ctx.assignmentFor(write.calendar.id) === write.calendar;
+  if (stillAssigned && !("error" in outcome)) log.record(write.calendar, write.eventId, outcome.confirmed);
   ctx.set((state) => {
     const pending = state.pending.filter((item) => item.id !== write.id);
-    if (!state.calendars.some((calendar) => sameCalendarAccount(calendar, write.calendar))) {
+    if (!stillAssigned) {
       return { ...state, pending, ...("error" in outcome ? { mutationError: outcome.error } : {}) };
     }
     if ("error" in outcome) {
       // Roll back: drop the optimistic event and restore the newest copy known
       // from before it (a read asked meanwhile may have updated it).
       const previous = (state.pending.find((item) => item.id === write.id) ?? write).previous;
-      const restored = reapplyPending(replaceEvent(state.cache, write.eventId, previous), pending, state.calendars);
+      const restored = reapplyPending(replaceEvent(state.cache, write.eventId, previous), pending, ctx);
       return { ...state, pending, cache: restored, mutationError: outcome.error };
     }
     let cache = replaceEvent(state.cache, write.eventId, outcome.confirmed);
-    cache = reapplyPending(cache, pending, state.calendars);
+    cache = reapplyPending(cache, pending, ctx);
     return { ...state, pending, cache };
   });
 }
@@ -293,7 +296,7 @@ export function createWriteActions(ctx: StoreContext, hooks: {
       return RECIPIENTS_UNREAD_MESSAGE;
     }
     // Moved out of reach or deleted elsewhere: who it reaches cannot be named.
-    if (!stored) return GUEST_LIST_CHANGED_MESSAGE;
+    if (!stored || ctx.assignmentFor(cached.calendarId) !== connection.assignment) return GUEST_LIST_CHANGED_MESSAGE;
     return updateRecipients(stored, draftState.original, draftState.draft);
   }
 
@@ -314,7 +317,7 @@ export function createWriteActions(ctx: StoreContext, hooks: {
     if (refuseExpired(draftState)) return false;
     const draft = draftState.draft;
     const tempId = ctx.nextId("pending");
-    const calendar = { id: draft.calendarId, accountId: connection.account.id };
+    const calendar = connection.assignment;
     const write: PendingWrite = { id: ctx.nextId("write"), calendar, kind: "create", eventId: tempId, optimistic: eventFromDraft(draft, tempId), previous: null, previousRead: 0 };
     ctx.set((current) => (current.draft ? { ...current, draft: { ...current.draft, status: "saving", error: null } } : current));
     begin(ctx, write);
@@ -350,7 +353,7 @@ export function createWriteActions(ctx: StoreContext, hooks: {
       return false;
     }
     if (Object.keys(changes).length === 0) return true;
-    const calendar = { id: previous.calendarId, accountId: connection.account.id };
+    const calendar = connection.assignment;
     const write: PendingWrite = { id: ctx.nextId("write"), calendar, kind: "update", eventId, optimistic: applyEventChanges(previous, changes), previous, previousRead: 0 };
     begin(ctx, write);
     try {
@@ -451,7 +454,7 @@ export function createWriteActions(ctx: StoreContext, hooks: {
         ctx.set((current) => ({ ...current, mutationError: connection }));
         return false;
       }
-      const calendar = { id: previous.calendarId, accountId: connection.account.id };
+      const calendar = connection.assignment;
       const write: PendingWrite = { id: ctx.nextId("write"), calendar, kind: "delete", eventId, optimistic: null, previous, previousRead: 0 };
       begin(ctx, write);
       try {
@@ -485,7 +488,7 @@ export function createWriteActions(ctx: StoreContext, hooks: {
         myResponse: response,
         attendees: previous.attendees.map((attendee) => (owner && attendee.address.toLowerCase() === owner ? { ...attendee, response } : attendee)),
       };
-      const calendar = { id: previous.calendarId, accountId: connection.account.id };
+      const calendar = connection.assignment;
       const write: PendingWrite = { id: ctx.nextId("write"), calendar, kind: "respond", eventId, optimistic, previous, previousRead: 0 };
       begin(ctx, write);
       try {
