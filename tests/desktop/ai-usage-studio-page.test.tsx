@@ -4,15 +4,18 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHistoryReports } from "@matrix-os/contracts/ai-usage";
 
-const { invoke, get } = vi.hoisted(() => ({
+const { invoke, get, identity } = vi.hoisted(() => ({
   invoke: vi.fn<(channel: string, payload: unknown) => Promise<{ status: "synced"; syncedAt: string }>>(),
+  identity: { owner: "user_a" as string | null, authGeneration: 3 },
   get: vi.fn<(path: string) => Promise<unknown>>(),
 }));
 vi.mock("../../desktop/src/renderer/src/lib/operator", () => ({ invoke }));
 vi.mock("../../desktop/src/renderer/src/stores/connection", () => {
   const api = { forRuntime: () => api, get };
   const state = { api, userId: "user_a", runtimeSlot: "studio", authGeneration: 3 };
-  return { useConnection: (select: (value: typeof state) => unknown) => select(state) };
+  return { useConnection: (select: (value: typeof state) => unknown) => select({
+    ...state, api: identity.owner ? api : null, userId: identity.owner, authGeneration: identity.authGeneration,
+  }) };
 });
 vi.mock("../../desktop/src/renderer/src/stores/runtime-computers", () => {
   const state = { computers: [{ runtimeSlot: "studio", label: "Studio" }], refresh: async () => undefined };
@@ -36,6 +39,8 @@ function indexedUsage(hasMacRun: boolean) {
 }
 
 beforeEach(() => {
+  identity.owner = "user_a";
+  identity.authGeneration = 3;
   invoke.mockReset().mockResolvedValue(synced);
   const live = indexedUsage(false);
   const backup = { version: 1, ownerId: "user_a", report: indexedUsage(true) };
@@ -58,6 +63,23 @@ describe("Electron Studio AI usage", () => {
     render(<AiUsageStudioPage />);
     expect((await screen.findByText("Cache writes")).nextElementSibling?.textContent).toBe("4,000");
     expect(screen.getByText("Processed tokens").nextElementSibling?.textContent).toBe("10,000");
+  });
+
+  it("clears the previous owner's usage across sign-out and sign-in", async () => {
+    const { default: AiUsageStudioPage } = await import("../../desktop/src/renderer/src/features/settings/sections/AiUsageStudioPage");
+    const { rerender } = render(<AiUsageStudioPage />);
+    expect(await screen.findByText("gpt-5.5")).toBeTruthy();
+
+    identity.owner = null;
+    rerender(<AiUsageStudioPage />);
+    expect(screen.queryByText("gpt-5.5")).toBeNull();
+
+    get.mockRejectedValue(new Error("Usage unavailable"));
+    identity.owner = "user_b";
+    identity.authGeneration += 1;
+    rerender(<AiUsageStudioPage />);
+    expect((await screen.findByRole("alert")).textContent).toContain("Usage is unavailable");
+    expect(screen.queryByText("gpt-5.5")).toBeNull();
   });
 
   it("shows computer usage during a pending Mac sync and rereads the synced export", async () => {

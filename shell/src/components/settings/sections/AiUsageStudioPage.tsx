@@ -2,6 +2,7 @@
 import { useCallback } from "react";
 import { useUser } from "@clerk/nextjs";
 import { AiUsagePage } from "@matrix-os/ui/settings";
+import { getGatewayUrl } from "@/lib/gateway";
 import { isSelfHostedRuntime } from "@/lib/self-host-mode";
 import { useShellUsageLoader } from "./AiUsageSection";
 
@@ -24,5 +25,5 @@ function ClerkStudioUsage() {
 function StudioUsage({ owner }: { owner: string | null }) {
   const loadOne = useShellUsageLoader(owner);
   const load = useCallback((_computer: { id: string }, signal: AbortSignal) => loadOne(signal), [loadOne]);
-  return <AiUsagePage computers={COMPUTERS} load={load} />;
+  return <AiUsagePage key={JSON.stringify([owner, getGatewayUrl()])} computers={COMPUTERS} load={load} />;
 }
