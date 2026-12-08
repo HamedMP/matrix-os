@@ -12,6 +12,10 @@ import { RabbitService, type RabbitAgentSource } from "../rabbits/service.js";
 import { RabbitProfileRepository } from "../rabbits/profile-repository.js";
 import { RabbitProfileService } from "../rabbits/profile-service.js";
 import type { ChatAgentStore } from "../chat/agent-store.js";
+import { FREE_MANAGED_MODEL_ID, MATRIX_PI_CHAT_INSTANCE_ID } from "@matrix-os/contracts";
+import { HatchDraftRepository } from "../rabbits/drafts.js";
+import { RabbitHatchService, type RabbitHatcher } from "../rabbits/hatch-service.js";
+import { RabbitError } from "../rabbits/errors.js";
 
 export interface RabbitsRuntime {
   routes: Hono;
@@ -25,6 +29,10 @@ export interface StartRabbitsOptions {
   getPrincipal(context: Context): RequestPrincipal;
   env?: Record<string, string | undefined>;
   featureGate?: RabbitFeatureGate;
+  /** Bot services; the hatch commit uses their managed-custom instantiation. */
+  bots?: { instantiation?: { createCustom(ownerId: string, request: unknown): Promise<{ agent: { id: string }; operation: "created" | "replayed" }> } };
+  /** Test seam: replaces the bot instantiation behind the hatch commit. */
+  hatcher?: RabbitHatcher;
   /** Called once with the runtime close; lets the host drain rabbits with bot services. */
   onClose?: (close: () => Promise<void>) => void;
 }
@@ -54,6 +62,22 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
       setArchived: async (o, id, baseRevision, archived) => { await options.agents.update(o, id, { baseRevision, archived }); },
     },
   });
+  const lockOwner = (trx: Transaction<unknown>, ownerId: string) => lockChatAgentOwner(trx as unknown as Transaction<ChatDatabase>, { type: "personal", ownerId });
+  const drafts = new HatchDraftRepository(db, lockOwner);
+  const hatcher: RabbitHatcher = options.hatcher ?? {
+    async create(ownerId, input) {
+      const instantiation = options.bots?.instantiation;
+      if (!instantiation) throw new RabbitError("unavailable");
+      const result = await instantiation.createCustom(ownerId, {
+        clientRequestId: input.clientRequestId, name: input.name, description: input.description, instructions: input.instructions,
+        selection: { instanceId: MATRIX_PI_CHAT_INSTANCE_ID, model: FREE_MANAGED_MODEL_ID },
+      });
+      return { agentId: result.agent.id, operation: result.operation };
+    },
+  };
+  const hatching = { drafts, hatch: new RabbitHatchService({ drafts, rabbits: service, hatcher, db, lockOwner }) };
+  let sweepTimer: ReturnType<typeof setInterval> | undefined;
+  let sweeping: Promise<unknown> | undefined;
   let enabled = false;
   try {
     enabled = await gate.isEnabled("studio_v2_rabbits");
@@ -65,11 +89,29 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
   const routes = createRabbitRoutes({
     service,
     profiles,
+    hatching,
     // Turning the flag off is live; turning it on needs a restart so the ledger migrates first.
     gate: enabled ? gate : { isEnabled: async () => false },
     getPrincipal: options.getPrincipal,
   });
-  const runtime: RabbitsRuntime = { routes, ...(enabled ? { service } : {}), close: async () => undefined };
+  if (enabled) {
+    // Hourly TTL sweep of expired drafts; never overlaps itself, and close waits for it.
+    sweepTimer = setInterval(() => {
+      sweeping ??= drafts.sweep().catch((error: unknown) => {
+        console.warn("[rabbits] draft sweep failed", error instanceof Error ? error.name : "UnknownError");
+      }).finally(() => { sweeping = undefined; });
+    }, 60 * 60 * 1000);
+    sweepTimer.unref();
+  }
+  const runtime: RabbitsRuntime = {
+    routes,
+    ...(enabled ? { service } : {}),
+    close: async () => {
+      if (sweepTimer) clearInterval(sweepTimer);
+      sweepTimer = undefined;
+      await sweeping;
+    },
+  };
   options.onClose?.(runtime.close);
   return runtime;
 }

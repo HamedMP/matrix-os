@@ -6,3 +6,5 @@ export * from "./errors.js";
 export * from "./traits.js";
 export * from "./patch.js";
 export * from "./memory.js";
+export * from "./hatch.js";
+export * from "./instructions.js";

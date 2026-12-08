@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { RabbitSummary } from "@matrix-os/contracts/rabbits";
 import { RabbitCard } from "./RabbitCard.js";
 import { RabbitsEmptyState } from "./RabbitsEmptyState.js";
+import type { RabbitMenuActions } from "./rabbit-menu-model.js";
 import type { RabbitSlice } from "./use-rabbits.js";
 
 const SKELETON_DELAY_MS = 150;
@@ -29,13 +30,14 @@ function useNow(intervalMs = 15_000): Date {
 interface CardActions {
   onOpen?: (rabbit: RabbitSummary) => void;
   onIntent?: (rabbit: RabbitSummary) => void;
+  menu?: RabbitMenuActions;
 }
 
 function RabbitGrid({ rabbits, staleIds, now, actions }: { rabbits: readonly GalleryRabbit[]; staleIds: ReadonlySet<string>; now: Date; actions: CardActions }) {
   return (
     <div className="matrix-rabbits-grid">
       {rabbits.map((rabbit) => <RabbitCard key={`${rabbit.computerId}:${rabbit.rabbitId}`} rabbit={rabbit} now={now}
-        stale={staleIds.has(rabbit.computerId)} onOpen={actions.onOpen} onIntent={actions.onIntent} />)}
+        stale={staleIds.has(rabbit.computerId)} onOpen={actions.onOpen} onIntent={actions.onIntent} menu={actions.menu} />)}
     </div>
   );
 }
@@ -64,7 +66,7 @@ function GalleryHeader({ personal, org, ready, onNewRabbit }: { personal: number
 }
 
 /** R.1 gallery. Also rendered by the Agents page Rabbits tab (3d.1). */
-export function RabbitGallery({ slices, rabbits, onRetry, onOpen, onIntent, onNewRabbit }: {
+export function RabbitGallery({ slices, rabbits, onRetry, onOpen, onIntent, onNewRabbit, menu }: {
   slices: readonly RabbitSlice[];
   rabbits: readonly GalleryRabbit[];
   onRetry: () => void;
@@ -77,7 +79,7 @@ export function RabbitGallery({ slices, rabbits, onRetry, onOpen, onIntent, onNe
   const staleIds = new Set(slices.filter((slice) => slice.stale).map((slice) => slice.computerId));
   const personal = rabbits.filter((rabbit) => rabbit.scope === "personal");
   const org = rabbits.filter((rabbit) => rabbit.scope === "org");
-  const actions = { onOpen, onIntent };
+  const actions = { onOpen, onIntent, menu };
 
   let body;
   if (loading) {

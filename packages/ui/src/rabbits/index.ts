@@ -12,3 +12,6 @@ export * from "./use-rabbits-available.js";
 export { RabbitsHome } from "./RabbitsHome.js";
 export { RabbitAvatar, type RabbitAvatarStatus } from "./RabbitAvatar.js";
 export { registerRabbitsStudio, RABBITS_FLAG, RABBITS_BUILTIN_PATH, type RabbitsStudioHost } from "./studio-registration.js";
+export { RabbitProfileView } from "./RabbitProfileView.js";
+export { RabbitMenu } from "./RabbitMenu.js";
+export { rabbitMenuItems, type RabbitMenuActions } from "./rabbit-menu-model.js";

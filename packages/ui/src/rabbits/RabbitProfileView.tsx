@@ -1,0 +1,184 @@
+import { useState, type FormEvent } from "react";
+import {
+  RABBIT_SLIDERS, RabbitTraitChipSchema, sliderBandPhrase,
+  type RabbitLifeEvent, type RabbitMemoryItem, type RabbitProfile, type RabbitSliderKey,
+} from "@matrix-os/contracts/rabbits";
+import { RabbitAvatar } from "./RabbitAvatar.js";
+import { RabbitStatePill } from "./RabbitStatePill.js";
+import { formatRabbitToday } from "./rabbit-format.js";
+import { avatarStatusFor } from "./rabbit-presentation.js";
+import type { RabbitsClient } from "./rabbits-client.js";
+import { useRabbitProfile } from "./use-rabbit-profile.js";
+import type { RabbitProfileFields } from "./profile-edit.js";
+
+const AUTONOMY_LABEL: Record<RabbitProfile["autonomy"], string> = {
+  ask_all: "Asks for everything", ask_risky: "Asks before risky steps", act_report: "Act and report", full: "Full autonomy",
+};
+
+function TraitsSection({ profile, edit }: { profile: RabbitProfile; edit: (fields: RabbitProfileFields) => void }) {
+  const [draft, setDraft] = useState("");
+  const add = (event: FormEvent) => {
+    event.preventDefault();
+    const chip = RabbitTraitChipSchema.safeParse(draft);
+    if (!chip.success || profile.traitChips.length >= 5 || profile.traitChips.some((value) => value.toLowerCase() === chip.data.toLowerCase())) return;
+    edit({ traitChips: [...profile.traitChips, chip.data] });
+    setDraft("");
+  };
+  return (
+    <section className="matrix-rabbit-section" aria-labelledby="rabbit-traits">
+      <h2 id="rabbit-traits">Traits</h2>
+      <ul className="matrix-rabbit-chips">
+        {profile.traitChips.map((chip) => (
+          <li key={chip}><span>{chip}</span>
+            <button type="button" aria-label={`Remove ${chip}`} onClick={() => edit({ traitChips: profile.traitChips.filter((value) => value !== chip) })}>×</button>
+          </li>
+        ))}
+        {profile.traitChips.length < 5 ? <li><form onSubmit={add}>
+          <input aria-label="Add a trait" placeholder="Add trait" maxLength={24} value={draft} onChange={(event) => setDraft(event.target.value)} />
+        </form></li> : null}
+      </ul>
+      {RABBIT_SLIDERS.map((slider) => {
+        const value = profile.sliders[slider.key as RabbitSliderKey];
+        return (
+          <label key={slider.key} className="matrix-rabbit-slider">
+            <span>{slider.left}</span>
+            <input type="range" min={0} max={100} step={1} value={value} aria-label={`${slider.left} to ${slider.right}`}
+              aria-valuetext={sliderBandPhrase(slider.key, value)}
+              onChange={(event) => edit({ sliders: { ...profile.sliders, [slider.key]: Number(event.target.value) } })} />
+            <span>{slider.right}</span>
+          </label>
+        );
+      })}
+    </section>
+  );
+}
+
+function MemoryRow({ item, onPin, onEdit }: { item: RabbitMemoryItem; onPin: () => void; onEdit: (content: string) => void }) {
+  const [editing, setEditing] = useState<string | null>(null);
+  if (editing !== null) {
+    return (
+      <li><form onSubmit={(event) => { event.preventDefault(); if (editing.trim()) onEdit(editing.trim()); setEditing(null); }}>
+        <input aria-label="Edit memory" value={editing} maxLength={4000} onChange={(event) => setEditing(event.target.value)} />
+        <button type="submit">Save</button><button type="button" onClick={() => setEditing(null)}>Cancel</button>
+      </form></li>
+    );
+  }
+  return (
+    <li data-pinned={item.pinned || undefined}>
+      <span className="matrix-rabbit-memory-text">{item.content}</span>
+      <span className="matrix-rabbit-memory-meta">{item.source === "chat" ? "From chat" : item.source === "web" ? "From the web" : "Learned"} · {new Date(item.updatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span>
+      <button type="button" onClick={onPin} aria-pressed={item.pinned}>{item.pinned ? "Unpin" : "Pin"}</button>
+      <button type="button" onClick={() => setEditing(item.content)}>Edit</button>
+    </li>
+  );
+}
+
+function MemoriesSection({ memories, onPin, onEdit }: {
+  memories: RabbitMemoryItem[] | null; onPin: (item: RabbitMemoryItem) => void; onEdit: (item: RabbitMemoryItem, content: string) => void;
+}) {
+  return (
+    <section className="matrix-rabbit-section" aria-labelledby="rabbit-memories">
+      <h2 id="rabbit-memories">Memories</h2>
+      {memories === null ? null : memories.length === 0 ? <p className="matrix-rabbit-empty-line">Nothing remembered yet.</p> : (
+        <ul className="matrix-rabbit-memories">
+          {memories.map((item) => <MemoryRow key={item.itemId} item={item} onPin={() => onPin(item)} onEdit={(content) => onEdit(item, content)} />)}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function LifeEvents({ events }: { events: RabbitLifeEvent[] | null }) {
+  return (
+    <section className="matrix-rabbit-section" aria-labelledby="rabbit-life">
+      <h2 id="rabbit-life">Life events</h2>
+      <ul className="matrix-rabbit-events">
+        {(events ?? []).map((event) => <li key={event.kind}>{event.label} · {new Date(event.at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</li>)}
+      </ul>
+    </section>
+  );
+}
+
+/** R.2 Rabbit profile: identity, traits, needs, skills, aspirations, inventory, memories, life events. */
+export function RabbitProfileView({ client, rabbitId, onBack, onRetire }: {
+  client: RabbitsClient;
+  rabbitId: string;
+  onBack: () => void;
+  onRetire?: (profile: RabbitProfile) => void;
+}) {
+  const state = useRabbitProfile(client, rabbitId);
+  const profile = state.profile;
+  const now = new Date();
+  if (!profile) {
+    return (
+      <div className="matrix-rabbit-profile" aria-busy={state.loading}>
+        <button type="button" className="matrix-rabbit-back" onClick={onBack}>Back to rabbits</button>
+        {state.error ? <div className="matrix-rabbits-error" role="alert"><p>{state.error}</p><button type="button" onClick={state.reload}>Retry</button></div> : null}
+      </div>
+    );
+  }
+  const paused = profile.status.state === "paused";
+  return (
+    <div className="matrix-rabbit-profile">
+      <button type="button" className="matrix-rabbit-back" onClick={onBack}>Back to rabbits</button>
+      <header className="matrix-rabbit-profile-head">
+        <RabbitAvatar look={profile.look} size={64} status={avatarStatusFor(profile.status.state)} />
+        <div className="matrix-rabbit-profile-identity">
+          <h1>{profile.name} {profile.pronouns ? <span className="matrix-rabbit-pronouns">{profile.pronouns}</span> : null}</h1>
+          <div className="matrix-rabbit-pills">
+            <span className="matrix-rabbit-pill">Career · {profile.career}</span>
+            <RabbitStatePill status={profile.status} now={now} />
+            <span className="matrix-rabbit-pill">Autonomy · {AUTONOMY_LABEL[profile.autonomy]}</span>
+            <span className="matrix-rabbit-pill">@{profile.handle}</span>
+          </div>
+        </div>
+        <div className="matrix-rabbit-profile-actions">
+          {state.saving ? <span className="matrix-rabbit-saving" role="status">Saving…</span> : null}
+          <button type="button" onClick={paused ? state.resume : state.pause}>{paused ? "Resume" : "Pause"}</button>
+          {onRetire && !profile.isMatrixRabbit ? <button type="button" onClick={() => onRetire(profile)}>Retire</button> : null}
+        </div>
+      </header>
+      {state.conflict ? (
+        <div className="matrix-rabbits-stale" role="alert">
+          This rabbit changed somewhere else. Your edit is still shown.
+          <button type="button" onClick={state.useMine}>Use mine</button>
+          <button type="button" onClick={state.useTheirs}>Use theirs</button>
+        </div>
+      ) : state.error ? <div className="matrix-rabbits-stale" role="alert">{state.error}</div> : null}
+      <div className="matrix-rabbit-profile-columns">
+        <div>
+          <TraitsSection profile={profile} edit={state.edit} />
+          <section className="matrix-rabbit-section" aria-labelledby="rabbit-needs">
+            <h2 id="rabbit-needs">Needs</h2>
+            <p className="matrix-rabbit-empty-line">Not measured yet.</p>
+          </section>
+        </div>
+        <div>
+          <section className="matrix-rabbit-section" aria-labelledby="rabbit-skills">
+            <h2 id="rabbit-skills">Skills</h2>
+            <p className="matrix-rabbit-caption">Bars fill only from measured results</p>
+            <p className="matrix-rabbit-empty-line">Level 1 · No measured results yet</p>
+          </section>
+          <section className="matrix-rabbit-section" aria-labelledby="rabbit-aspirations">
+            <h2 id="rabbit-aspirations">Aspirations</h2>
+            {profile.aspirations.length === 0 ? <p className="matrix-rabbit-empty-line">No aspirations yet.</p> : (
+              <ul className="matrix-rabbit-aspirations">{profile.aspirations.map((aspiration) => <li key={aspiration}>{aspiration}<span>Not measured yet</span></li>)}</ul>
+            )}
+          </section>
+        </div>
+        <div>
+          <section className="matrix-rabbit-section" aria-labelledby="rabbit-inventory">
+            <h2 id="rabbit-inventory">Inventory</h2>
+            <ul className="matrix-rabbit-inventory">
+              <li>{profile.home.label}</li>
+              <li>@{profile.handle}</li>
+              <li>Today {formatRabbitToday(profile.today)}</li>
+            </ul>
+          </section>
+          <MemoriesSection memories={state.memories} onPin={state.pinMemory} onEdit={state.editMemory} />
+          <LifeEvents events={state.events} />
+        </div>
+      </div>
+    </div>
+  );
+}

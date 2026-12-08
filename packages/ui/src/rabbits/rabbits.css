@@ -89,3 +89,46 @@
   position: absolute; right: 0; bottom: 0; border-radius: 50%; background: var(--rabbit-tone);
   box-shadow: 0 0 0 2px var(--card, var(--background));
 }
+.matrix-rabbit-profile { display: flex; flex-direction: column; gap: 16px; padding: 20px; overflow: auto; min-height: 0; color: var(--foreground); }
+.matrix-rabbit-back, .matrix-rabbit-profile-actions button, .matrix-rabbit-memories button, .matrix-rabbit-chips button {
+  align-self: flex-start; height: 26px; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: inherit; font-size: 12px; cursor: pointer;
+}
+.matrix-rabbit-profile-head { display: flex; align-items: center; gap: 16px; padding-bottom: 16px; border-bottom: 1px solid var(--border); }
+.matrix-rabbit-profile-identity { flex: 1; min-width: 0; }
+.matrix-rabbit-profile-identity h1 { margin: 0 0 6px; font-size: 26px; font-weight: 500; }
+.matrix-rabbit-pronouns { font-size: 13px; font-weight: 400; color: var(--muted-foreground); }
+.matrix-rabbit-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.matrix-rabbit-profile-actions { display: flex; align-items: center; gap: 8px; }
+.matrix-rabbit-saving { font-size: 12px; color: var(--muted-foreground); }
+.matrix-rabbit-profile-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 24px; }
+.matrix-rabbit-section { display: flex; flex-direction: column; gap: 8px; margin-bottom: 20px; }
+.matrix-rabbit-section h2 { margin: 0; font-size: 15px; font-weight: 500; }
+.matrix-rabbit-caption, .matrix-rabbit-empty-line { margin: 0; font-size: 12px; color: var(--muted-foreground); }
+.matrix-rabbit-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.matrix-rabbit-chips li { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 4px; background: var(--secondary); font-size: 12px; }
+.matrix-rabbit-chips li button { height: 18px; padding: 0 4px; border: 0; }
+.matrix-rabbit-chips input { width: 90px; border: 0; background: transparent; color: inherit; font-size: 12px; }
+.matrix-rabbit-slider { display: grid; grid-template-columns: 80px 1fr 80px; align-items: center; gap: 8px; font-size: 12px; color: var(--muted-foreground); }
+.matrix-rabbit-slider span:first-child { text-align: right; }
+.matrix-rabbit-memories, .matrix-rabbit-events, .matrix-rabbit-inventory, .matrix-rabbit-aspirations { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.matrix-rabbit-memories li { display: grid; grid-template-columns: 1fr auto auto; gap: 4px 8px; align-items: center; }
+.matrix-rabbit-memories li[data-pinned] .matrix-rabbit-memory-text { font-weight: 500; }
+.matrix-rabbit-memory-meta { grid-column: 1; font-size: 11px; color: var(--muted-foreground); }
+.matrix-rabbit-aspirations li { display: flex; justify-content: space-between; gap: 8px; }
+.matrix-rabbit-aspirations li span { font-size: 11px; color: var(--muted-foreground); }
+.matrix-rabbit-menu-trigger {
+  position: relative; z-index: 1; display: inline-grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--muted-foreground); cursor: pointer; pointer-events: auto;
+}
+.matrix-rabbit-menu-trigger:hover, .matrix-rabbit-menu-trigger:focus-visible { background: var(--secondary); color: var(--foreground); outline: none; }
+.matrix-rabbit-menu { min-width: 160px; padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--card, var(--background)); box-shadow: 0 8px 24px rgb(0 0 0 / 0.12); }
+.matrix-rabbit-menu-item { padding: 6px 8px; border-radius: 4px; font-size: 13px; cursor: pointer; outline: none; }
+.matrix-rabbit-menu-item[data-highlighted] { background: var(--secondary); }
+.matrix-rabbit-menu-item[data-destructive] { color: var(--destructive, currentColor); }
+.matrix-rabbit-menu-separator { height: 1px; margin: 4px 0; background: var(--border); }
+.matrix-rabbits-toast {
+  position: sticky; bottom: 12px; align-self: center; display: flex; align-items: center; gap: 12px; padding: 8px 12px;
+  border-radius: 8px; background: var(--foreground); color: var(--background); font-size: 13px;
+}
+.matrix-rabbits-toast button { border: 0; background: transparent; color: inherit; font-weight: 500; text-decoration: underline; cursor: pointer; }
+.matrix-rabbits-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: auto; }
