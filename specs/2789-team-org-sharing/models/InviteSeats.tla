@@ -59,10 +59,11 @@ VARIABLES
   member,       \* person -> TRUE while Clerk has their membership
   claimed,      \* person -> TRUE once the current try claimed an attempt (first_claimed_at is set)
   fresh,        \* person -> the projection showed no active member at the try's first claim (NOT member_at_first_claim)
+  replaced,     \* person -> their membership is no longer the one a removal was queued for: Clerk gave a new id
   since,        \* person -> Clerk dates the membership at or after the try's first claim (created_at >= first_claimed_at)
   owed          \* person -> "no" | "sure" | "check": a membership removal queued in organization_clerk_cleanups
 
-vars == <<state, useCount, revision, revokedAt, red, attempts, approved, call, member, claimed, fresh, since, owed>>
+vars == <<state, useCount, revision, revokedAt, red, attempts, approved, call, member, claimed, fresh, replaced, since, owed>>
 
 Holding == {"awaiting_approval", "awaiting_upstream", "joined"}
 SeatsHeld == Cardinality({p \in People : red[p] \in Holding})
@@ -79,6 +80,7 @@ Init ==
   /\ member = [p \in People |-> p \in PreMembers]
   /\ claimed = [p \in People |-> FALSE]
   /\ fresh = [p \in People |-> FALSE]
+  /\ replaced = [p \in People |-> FALSE]
   /\ since = [p \in People |-> FALSE]
   /\ owed = [p \in People |-> "no"]
 
@@ -95,7 +97,7 @@ Accept(p) ==
   /\ useCount' = useCount + 1
   /\ state' = IF useCount + 1 >= MaxUses THEN "exhausted" ELSE state
   /\ revision' = revision + 1
-  /\ UNCHANGED <<revokedAt, approved, call, member, fresh, since, owed>>
+  /\ UNCHANGED <<revokedAt, approved, call, member, fresh, replaced, since, owed>>
 
 (* completeUpstream(): claim one attempt; refused on a revoked invite or while a removal is owed. *)
 (* The first claim of a try records `fresh`; a membership that exists then predates the claim.   *)
@@ -111,7 +113,7 @@ Claim(p) ==
   /\ \E seen \in (IF member[p] THEN BOOLEAN ELSE {TRUE}) :
        fresh' = [fresh EXCEPT ![p] = IF claimed[p] THEN fresh[p] ELSE seen]
   /\ since' = [since EXCEPT ![p] = IF claimed[p] THEN since[p] ELSE FALSE]
-  /\ UNCHANGED <<state, useCount, revision, revokedAt, red, approved, member, owed>>
+  /\ UNCHANGED <<state, useCount, revision, revokedAt, red, approved, member, replaced, owed>>
 
 (* Clerk createMembership answers outside any transaction: created, or it already existed. *)
 ClerkOk(p) ==
@@ -119,12 +121,12 @@ ClerkOk(p) ==
   /\ call' = [call EXCEPT ![p] = IF member[p] THEN "existed" ELSE "created"]
   /\ member' = [member EXCEPT ![p] = TRUE]
   /\ since' = [since EXCEPT ![p] = since[p] \/ ~member[p]]
-  /\ UNCHANGED <<state, useCount, revision, revokedAt, red, attempts, approved, claimed, fresh, owed>>
+  /\ UNCHANGED <<state, useCount, revision, revokedAt, red, attempts, approved, claimed, fresh, replaced, owed>>
 
 ClerkFail(p) ==
   /\ call[p] = "open"
   /\ call' = [call EXCEPT ![p] = "idle"]
-  /\ UNCHANGED <<state, useCount, revision, revokedAt, red, attempts, approved, member, claimed, fresh, since, owed>>
+  /\ UNCHANGED <<state, useCount, revision, revokedAt, red, attempts, approved, member, claimed, fresh, replaced, since, owed>>
 
 (* Clerk has the membership, but the join never learns it: the answer was lost, or the process *)
 (* stopped before finishJoin(). The redemption just stays awaiting_upstream.                   *)
@@ -133,7 +135,7 @@ ClerkLost(p) ==
   /\ call' = [call EXCEPT ![p] = "idle"]
   /\ member' = [member EXCEPT ![p] = TRUE]
   /\ since' = [since EXCEPT ![p] = since[p] \/ ~member[p]]
-  /\ UNCHANGED <<state, useCount, revision, revokedAt, red, attempts, approved, claimed, fresh, owed>>
+  /\ UNCHANGED <<state, useCount, revision, revokedAt, red, attempts, approved, claimed, fresh, replaced, owed>>
 
 (* finishJoin(): one transaction after Clerk answered. *)
 Finish(p) ==
@@ -146,14 +148,23 @@ Finish(p) ==
             /\ useCount' = useCount - 1
             /\ revision' = revision + 1
             /\ owed' = [owed EXCEPT ![p] = IF call[p] = "created" THEN "sure" ELSE IF fresh[p] THEN "check" ELSE "no"]
-  /\ UNCHANGED <<state, revokedAt, attempts, approved, member, claimed, fresh, since>>
+  /\ UNCHANGED <<state, revokedAt, attempts, approved, member, claimed, fresh, replaced, since>>
 
-(* The cleanup queue: a sure removal removes; a check removes only a membership made since the first claim. *)
+(* The membership a sure removal is queued for is removed and the person is admitted again another *)
+(* way before the cleanup runs: same person, a new Clerk membership id.                             *)
+Replace(p) ==
+  /\ owed[p] = "sure"
+  /\ member[p]
+  /\ replaced' = [replaced EXCEPT ![p] = TRUE]
+  /\ UNCHANGED <<state, useCount, revision, revokedAt, red, attempts, approved, call, member, claimed, fresh, since, owed>>
+
+(* The cleanup queue. A sure removal names one membership id and removes only that one, never a  *)
+(* replacement; a check removes only a membership made since the first claim.                    *)
 Cleanup(p) ==
   /\ owed[p] # "no"
-  /\ member' = [member EXCEPT ![p] = IF owed[p] = "sure" \/ since[p] THEN FALSE ELSE member[p]]
+  /\ member' = [member EXCEPT ![p] = IF (owed[p] = "sure" /\ ~replaced[p]) \/ (owed[p] = "check" /\ since[p]) THEN FALSE ELSE member[p]]
   /\ owed' = [owed EXCEPT ![p] = "no"]
-  /\ UNCHANGED <<state, useCount, revision, revokedAt, red, attempts, approved, call, claimed, fresh, since>>
+  /\ UNCHANGED <<state, useCount, revision, revokedAt, red, attempts, approved, call, claimed, fresh, replaced, since>>
 
 ReturnSeat ==
   /\ useCount' = useCount - 1
@@ -169,19 +180,19 @@ SweepFail(p) ==
   /\ red' = [red EXCEPT ![p] = "failed"]
   /\ owed' = [owed EXCEPT ![p] = IF claimed[p] /\ fresh[p] THEN "check" ELSE owed[p]]
   /\ ReturnSeat
-  /\ UNCHANGED <<revokedAt, attempts, approved, call, member, claimed, fresh, since>>
+  /\ UNCHANGED <<revokedAt, attempts, approved, call, member, claimed, fresh, replaced, since>>
 
 Approve(p) ==
   /\ red[p] = "awaiting_approval"
   /\ red' = [red EXCEPT ![p] = "awaiting_upstream"]
   /\ approved' = [approved EXCEPT ![p] = TRUE]
-  /\ UNCHANGED <<state, useCount, revision, revokedAt, attempts, call, member, claimed, fresh, since, owed>>
+  /\ UNCHANGED <<state, useCount, revision, revokedAt, attempts, call, member, claimed, fresh, replaced, since, owed>>
 
 Deny(p) ==
   /\ red[p] = "awaiting_approval"
   /\ red' = [red EXCEPT ![p] = "denied"]
   /\ ReturnSeat
-  /\ UNCHANGED <<revokedAt, attempts, approved, call, member, claimed, fresh, since, owed>>
+  /\ UNCHANGED <<revokedAt, attempts, approved, call, member, claimed, fresh, replaced, since, owed>>
 
 (* Revoke: at once; people waiting for approval end denied (their seats stay counted, so no undo). *)
 Revoke ==
@@ -190,7 +201,7 @@ Revoke ==
   /\ revision' = revision + 1
   /\ revokedAt' = revision + 1
   /\ red' = [p \in People |-> IF red[p] = "awaiting_approval" THEN "denied" ELSE red[p]]
-  /\ UNCHANGED <<useCount, attempts, approved, call, member, claimed, fresh, since, owed>>
+  /\ UNCHANGED <<useCount, attempts, approved, call, member, claimed, fresh, replaced, since, owed>>
 
 (* Undo carries the revision the revoke returned; it applies only at that revision and only while unused. *)
 Undo ==
@@ -201,12 +212,12 @@ Undo ==
   /\ state' = "pending"
   /\ revision' = revision + 1
   /\ revokedAt' = 0
-  /\ UNCHANGED <<useCount, red, attempts, approved, call, member, claimed, fresh, since, owed>>
+  /\ UNCHANGED <<useCount, red, attempts, approved, call, member, claimed, fresh, replaced, since, owed>>
 
 Step(p) == Claim(p) \/ ClerkOk(p) \/ ClerkFail(p) \/ ClerkLost(p) \/ Finish(p) \/ SweepFail(p)
 
 Next ==
-  \/ \E p \in People : Accept(p) \/ Step(p) \/ Cleanup(p) \/ Approve(p) \/ Deny(p)
+  \/ \E p \in People : Accept(p) \/ Step(p) \/ Cleanup(p) \/ Replace(p) \/ Approve(p) \/ Deny(p)
   \/ Revoke
   \/ Undo
 
@@ -241,7 +252,10 @@ JoinedAreMembers == \A p \in People : red[p] = "joined" => member[p] /\ owed[p] 
 (* Clerk; otherwise its removal is owed. No membership outlives a refused join, also when the  *)
 (* answer that reported it was lost.                                                           *)
 NoStrayMembership ==
-  \A p \in People \ PreMembers : member[p] => red[p] \in {"joined", "awaiting_upstream"} \/ owed[p] # "no"
+  \A p \in People \ PreMembers : member[p] => red[p] \in {"joined", "awaiting_upstream"} \/ owed[p] # "no" \/ replaced[p]
+
+(* r2 P0-3: a queued removal never deletes the membership that replaced the one it was queued for. *)
+ReplacementKept == [][\A p \in People : (replaced[p] /\ member[p]) => member'[p]]_vars
 
 (* P0-2: a membership that existed before is never removed, and a sure removal is never owed for it. *)
 PreMembersKept == \A p \in PreMembers : member[p] /\ owed[p] # "sure"
