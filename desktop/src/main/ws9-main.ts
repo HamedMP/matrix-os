@@ -7,11 +7,12 @@ import { createBrowserRouter, type BrowserRouter } from "./browser-router/router
  * listeners), and the WebRTC policy that keeps routed pages from leaking UDP
  * around the route.
  */
-export function registerWs9Main(deps: { getGatewayOrigin: () => string; getToken: () => string | null }): BrowserRouter {
+export function registerWs9Main(deps: { getGatewayOrigin: () => string; getToken: () => string | null; getAccount: () => string | null }): BrowserRouter {
   const routedSessions = new WeakSet<Session>();
   const router = createBrowserRouter({
     getGatewayOrigin: deps.getGatewayOrigin,
     getToken: deps.getToken,
+    getAccount: deps.getAccount,
     sessionFor: (partition) => {
       const routed = session.fromPartition(partition);
       routedSessions.add(routed);
@@ -39,4 +40,11 @@ export function registerWs9Main(deps: { getGatewayOrigin: () => string; getToken
   });
 
   return router;
+}
+
+/** For the main process's auth-change handler: routes and routed cookies never cross accounts. */
+export function resetRoutedBrowser(router: BrowserRouter | undefined): void {
+  void router?.authChanged().catch((error: unknown) => {
+    console.warn("[ws9] Routed browser reset failed:", error instanceof Error ? error.name : "UnknownError");
+  });
 }

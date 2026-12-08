@@ -8,6 +8,7 @@ import { tabEmbedPersistence } from "../embeds/tab-embed-persistence";
 import BrowserTab from "./BrowserTab";
 import { useConnection } from "../../stores/connection";
 import { useRuntimeComputers } from "../../stores/runtime-computers";
+import { useBrowserNavigation } from "../../stores/browser-navigation";
 
 const TABS_KEY = "matrix.ws9.browser.tabs.v1:native";
 const LEGACY_SESSION_KEY = "matrix.desktop.browser.session.v1";
@@ -60,6 +61,9 @@ const persistence: BrowserAppPersistence = {
 function Ws9NativeBrowser({ active, layoutRevision, visualScale, tabId }: { active: boolean; layoutRevision?: string; visualScale?: number; tabId?: string }) {
   const activeSlot = useConnection((state) => state.runtimeSlot);
   const runtimeComputers = useRuntimeComputers((state) => state.computers);
+  // Chat and help links ask for a page through the shared navigation store, as with today's Browser.
+  const navigationRequest = useBrowserNavigation((state) => state.pending);
+  const consumeNavigation = useBrowserNavigation((state) => state.consume);
   const refresh = useRuntimeComputers((state) => state.refresh);
   useEffect(() => { void refresh(); }, [refresh]);
   const computers = useMemo<BrowserComputer[]>(() => {
@@ -82,6 +86,8 @@ function Ws9NativeBrowser({ active, layoutRevision, visualScale, tabId }: { acti
       platform="electron"
       computers={computers}
       persistence={persistence}
+      navigationRequest={navigationRequest}
+      onNavigationHandled={consumeNavigation}
       onTabClosed={(pageTabId) => { if (tabId) releaseParkedEmbed(tabEmbedPersistence(tabId, pageTabId).persistKey); }}
       active={active}
       renderStreamed={() => null}
