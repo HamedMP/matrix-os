@@ -1303,7 +1303,10 @@ export class TerminalRuntime {
         await closeAllObservers(observers, DISCARD_OBSERVER_SNAPSHOTS);
         throw error;
       }
-      return { close: (options) => closeAllObservers(observers, options) };
+      return {
+        get closed() { return observers.some((observer) => observer.closed); },
+        close: (options) => closeAllObservers(observers, options),
+      };
     };
     let replacement: ZellijObserver;
     try {
@@ -1683,7 +1686,6 @@ function createObserverState(
 function refKey(ref: TerminalRef): string {
   return `${ref.workspaceId}:${ref.tabId}`;
 }
-
 
 async function closeAllObservers(observers: ZellijObserver[], options?: ZellijObserverCloseOptions): Promise<void> {
   const results = await Promise.allSettled(observers.map((observer) => observer.close(options)));
