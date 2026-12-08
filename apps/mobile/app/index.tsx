@@ -13,6 +13,7 @@ import { forgetJourneyConnectable, rememberJourneyConnectable, wasJourneyConnect
 import { clearAllScrollback } from "@/lib/terminal-scrollback";
 import { signOutWithNotifications } from "@/lib/notifications/sign-out";
 import { resetAnalytics } from "@/lib/analytics";
+import { openShell } from "@/lib/studio/shell-href";
 
 // Re-poll cadence while the machine is building / payment is settling, so the
 // user isn't stranded on a static spinner waiting for a phase transition.
@@ -42,12 +43,12 @@ function SignedInJourneyGate() {
           userId ? wasJourneyConnectable(userId) : false,
         ]);
         if (!isHostedGatewayUrl(gateway.url)) {
-          router.replace("/(drawer)" as any);
+          void openShell(router);
           return;
         }
         if (remembered && active) {
           enteredFromMemory = true;
-          router.replace("/(drawer)" as any);
+          void openShell(router);
         }
         const token = await getToken();
         const next = await fetchMobileJourney(getMobileJourneyGatewayUrl(gateway.url), token);
@@ -56,7 +57,7 @@ function SignedInJourneyGate() {
         const stillSignedIn = () => !enteredFromMemory || getClerkInstance().user?.id === userId;
         if (next.status === "ok" && isConnectablePhase(next.journey.phase)) {
           if (userId && stillSignedIn()) void rememberJourneyConnectable(userId);
-          if (active && !enteredFromMemory) router.replace("/(drawer)" as any);
+          if (active && !enteredFromMemory) void openShell(router);
           return;
         }
         if (enteredFromMemory) {
@@ -172,7 +173,7 @@ export default function Index() {
       .then((gateway) => {
         if (cancelled) return;
         if (!isHostedGatewayUrl(gateway.url) && gateway.token) {
-          router.replace("/(drawer)" as any);
+          void openShell(router);
           return;
         }
         setCheckingSelfHosted(false);
