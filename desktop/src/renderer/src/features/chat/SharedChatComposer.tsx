@@ -223,7 +223,10 @@ export function SharedChatComposer({
       const sent = onSubmit({ ...submission, replyToMessageId: reply.messageId });
       void Promise.resolve(sent).catch((error: unknown) => {
         console.warn("[chat] Reply send failed:", error instanceof Error ? error.name : "UnknownError");
-      }).finally(() => { if (!currentValue.current.trim()) reply.clear(); });
+      }).finally(() => {
+        // A failed send restores exactly the sent text: keep the reply then. Anything else (sent, or a new draft) clears it.
+        if (currentValue.current.trim() !== submission.text.trim() || !submission.text.trim()) reply.clear();
+      });
       return;
     }
     onSubmit(submission);
