@@ -31,6 +31,8 @@ describe("TalkBar", () => {
     expect(screen.getByText("plan my").closest("li")).toHaveAttribute("data-provisional", "true");
     expect(screen.getByText("Speak any time to interrupt")).toBeInTheDocument();
     expect(screen.getByTestId("talk-bar")).toHaveStyle({ zIndex: "665" });
+    // Spoken captions never enter session replay.
+    expect(screen.getByTestId("talk-bar")).toHaveClass("ph-no-capture");
   });
 
   it("shows the voice on the shared picker, pauses and ends", () => {

@@ -30,6 +30,8 @@ describe("TicketedTalkSurface (WS-12 Discover voice)", () => {
     act(() => { socket.readyState = 1; socket.onopen?.({}); });
     act(() => { socket.onmessage?.({ data: JSON.stringify({ type: "ready", epoch: 1, seq: 1, sessionId: "vs_disc", persona: "juniper", audioLocality: "cloud", output: { codec: "pcm_s16le", sampleRateHz: 16000 }, maxSessionMs: 1000 }) }); });
     expect(onConnected).toHaveBeenCalledTimes(1);
+    act(() => { socket.onmessage?.({ data: JSON.stringify({ type: "noted", epoch: 1, seq: 2, noteId: "n1", text: "Sam", detail: "housemate" }) }); });
+    expect(screen.getByRole("list", { name: "Noted" })).toHaveTextContent("Samhousemate");
     fireEvent.click(screen.getByRole("button", { name: "End talk" }));
     await waitFor(() => expect(onClose).toHaveBeenCalledWith("stopped"));
     expect(onClose).toHaveBeenCalledTimes(1);

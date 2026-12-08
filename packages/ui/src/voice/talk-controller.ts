@@ -88,6 +88,9 @@ export function createTalkController({ transport, audio, store, surface, onLevel
   let releasedBeforeReady = false;
   /** Paused by the owner, possibly before the mic or session exist (HR-5). */
   let pausedLocal = false;
+  let resuming: Promise<void> | null = null;
+  /** Counts start() calls, so a Stop that finishes late cannot close a newer talk. */
+  let starts = 0;
   /** Replies the owner cut off; their late audio is dropped, never played (bounded). */
   const interrupted: string[] = [];
   const markInterrupted = (responseId: string | null) => {
@@ -231,7 +234,8 @@ export function createTalkController({ transport, audio, store, surface, onLevel
         return;
       }
       case "response.audio":
-        if (frame.seq > before.lastSeq) playback?.enqueue(base64ToBytes(frame.data), outputRate);
+        // Audio sent before the gateway saw Pause can still arrive: the local flush must stick.
+        if (frame.seq > before.lastSeq && !pausedLocal) playback?.enqueue(base64ToBytes(frame.data), outputRate);
         return;
       case "interrupted":
         playback?.flush();
@@ -261,6 +265,7 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       const persona = requestedPersona ?? saved.persona;
       interruptBySpeaking = saved.interruptBySpeaking;
       interview = Boolean(options.interview);
+      starts += 1;
       pausedLocal = false;
       releasedBeforeReady = false;
       ensureWatching();
@@ -397,20 +402,27 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       onLevels?.(levels);
       await open?.stop();
     },
-    async resume(): Promise<void> {
-      const mine = generation;
+    resume(): Promise<void> {
       pausedLocal = false;
-      if (mic || !store.getState().open) return;
-      try {
-        const reopened = await openMic(mine);
-        if (mine !== generation || pausedLocal) { await reopened.stop(); return; }
-        mic = reopened;
-        if (ready) sendFrame({ type: "resume" });
-      } catch (error: unknown) {
-        if (mine !== generation) return;
-        console.warn("[voice] microphone unavailable on resume:", error instanceof Error ? error.name : typeof error);
-        fail(talkError("microphone_denied", false));
-      }
+      // One reopen at a time: repeated Resume presses share it rather than opening a second mic.
+      if (resuming) return resuming;
+      if (mic || !store.getState().open) return Promise.resolve();
+      const mine = generation;
+      resuming = (async () => {
+        try {
+          const reopened = await openMic(mine);
+          if (mine !== generation || pausedLocal) { await reopened.stop(); return; }
+          mic = reopened;
+          if (ready) sendFrame({ type: "resume" });
+        } catch (error: unknown) {
+          if (mine !== generation) return;
+          console.warn("[voice] microphone unavailable on resume:", error instanceof Error ? error.name : typeof error);
+          fail(talkError("microphone_denied", false));
+        } finally {
+          resuming = null;
+        }
+      })();
+      return resuming;
     },
     setPersona(persona: VoicePersonaId): void { store.dispatch({ type: "persona", persona }); },
     /** Stops watching the shared store and clears liveness timers (host unmount); start() resumes. */
@@ -424,8 +436,10 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       holding = false;
       endTracked("user");
       sendFrame({ type: "end", reason: "user" });
+      const startsBefore = starts;
       await teardown();
-      store.dispatch({ type: "close" });
+      // A start that began while devices were releasing owns the store now.
+      if (starts === startsBefore) store.dispatch({ type: "close" });
       if (sessionId) await transport.endSession(sessionId).catch((error: unknown) => console.warn("[voice] end failed:", error instanceof Error ? error.name : typeof error));
     },
     isActive: () => store.getState().open,

@@ -6,6 +6,8 @@ import { createTalkController, type TalkAudio, type VoiceTransport } from "./tal
 import { createTalkStore } from "./talk-store.js";
 import { setTalkLevels } from "./talk-levels.js";
 import { TalkBar } from "./TalkBar.js";
+import { NotedChips } from "./NotedChips.js";
+import { useTalk } from "./talk-store.js";
 
 /** What Discover hands its registered voice surface (WS-12 `registerDiscoveryVoiceSurface`). */
 export interface TicketedTalkOpen { voiceSessionId: string; ticket: string; wsPath: string; epoch: number; question?: string }
@@ -53,9 +55,11 @@ export function TicketedTalkSurface({ open, onConnected, onClose, transport, sur
     };
   }, [controller, open.epoch, open.ticket, open.voiceSessionId, open.wsPath, store]);
 
+  const notes = useTalk((state) => state.notes, store);
   const stop = () => { void controller.stop(); if (!closed.current) { closed.current = true; callbacks.current.onClose("stopped"); } };
-  return <div className="matrix-talk-ticketed">
+  return <div className="matrix-talk-ticketed ph-no-capture">
     {open.question ? <p className="matrix-talk-question">{open.question}</p> : null}
+    <NotedChips notes={notes} />
     <TalkBar controller={{ ...controller, stop: async () => stop() }} zIndex={0} store={store} inline showVoicePicker={false} />
   </div>;
 }

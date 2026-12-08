@@ -72,7 +72,7 @@ export function TalkBar({ controller, zIndex, interruptBySpeaking = true, captio
   if (!open) return null;
   const paused = phase === "paused";
   const failed = phase === "error" || phase === "ended";
-  const layout = inline ? { className: "matrix-talk matrix-talk-inline" } : { className: "matrix-talk", style: { zIndex } };
+  const layout = inline ? { className: "matrix-talk matrix-talk-inline ph-no-capture" } : { className: "matrix-talk ph-no-capture", style: { zIndex } };
   return <div {...layout} data-testid="talk-bar">
     {showCaptions ? <Captions captions={captions} interruptHint={interruptBySpeaking && !failed && !confirmation} /> : null}
     <ActionChips chips={chips} />

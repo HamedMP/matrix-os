@@ -43,16 +43,19 @@ export function VoicePersonaSection({ preferences, edit, supportsSpeed }: Sectio
   </Section>;
 }
 
-/** ST-3 (24.5 Dictation). */
-export function DictationSection({ preferences, edit, platform, onDevice }: SectionProps & { onDevice: boolean }) {
-  const key = platform === "mac" ? "⌘E" : "Ctrl+Alt+E";
-  return <Section title="Dictation">
+/**
+ * ST-3 (24.5 Dictation). Dictation anywhere (spec 2791 C1) is not shipped and its shortcut is
+ * unbound, so the controls are shown, held and explained rather than saving values nothing reads.
+ */
+const DICTATION_AVAILABLE = false;
+
+export function DictationSection({ preferences, edit, onDevice }: SectionProps & { onDevice: boolean }) {
+  return <Section title="Dictation" detail="Dictation in any field is coming. These settings take effect when it ships.">
     <Row title="Dictation" detail={onDevice ? "Runs on this computer with the model below, so your audio stays here." : "Turns your speech into text in any field. Audio goes to Matrix's speech service and is not kept."}>
-      <Switch label="Dictation" checked={preferences.dictation.enabled} onCheckedChange={(enabled) => edit({ dictation: { enabled } })} />
+      <Switch label="Dictation" checked={preferences.dictation.enabled} onCheckedChange={(enabled) => edit({ dictation: { enabled } })} disabled={!DICTATION_AVAILABLE} />
     </Row>
-    <Row title="Shortcut"><kbd className="voice-settings-kbd">{key}</kbd></Row>
-    <Row title="Mode" detail={`Auto: tap ${key} to start and stop, or hold it while you talk.`}>
-      <Segmented label="Dictation mode" value={preferences.dictation.mode} onChange={(mode) => edit({ dictation: { mode } })} disabled={!preferences.dictation.enabled}
+    <Row title="Mode" detail="Auto: tap the dictation key to start and stop, or hold it while you talk.">
+      <Segmented label="Dictation mode" value={preferences.dictation.mode} onChange={(mode) => edit({ dictation: { mode } })} disabled={!DICTATION_AVAILABLE || !preferences.dictation.enabled}
         options={[{ value: "auto", label: "Auto" }, { value: "hold", label: "Hold" }, { value: "toggle", label: "Toggle" }]} />
     </Row>
   </Section>;

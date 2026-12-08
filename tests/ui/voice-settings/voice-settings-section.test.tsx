@@ -31,6 +31,13 @@ describe("VoiceSettingsSection", () => {
     expect(screen.getByRole("radio", { name: "On this computer" })).toBeDisabled();
   });
 
+  it("holds the Dictation controls until dictation anywhere ships, and says so", async () => {
+    render(<VoiceSettingsSection client={client()} platform="mac" surface="web" />);
+    expect(await screen.findByRole("switch", { name: "Dictation" })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: "Hold" })).toBeDisabled();
+    expect(screen.getByText(/Dictation in any field is coming/)).toBeInTheDocument();
+  });
+
   it("applies a toggle at once and saves it with the revision", async () => {
     const api = client();
     render(<VoiceSettingsSection client={api} platform="mac" surface="electron" />);
