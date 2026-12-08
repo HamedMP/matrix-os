@@ -2,13 +2,14 @@
 import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Hono } from "hono";
 import { registerFileRoutes } from "../../packages/gateway/src/server/file-routes.js";
 import {
   FilesExplorer,
+  TransferPanel,
   clearFilesListingCacheForTests,
   createGatewayFilesProvider,
   relayTransfer,
@@ -87,15 +88,15 @@ describe("WS-9 B5 relay copy and move between computers", () => {
     expect(readFileSync(join(dest.home, "r.md"), "utf8")).toBe("old");
   });
 
-  it("a move removes the source only when every entry arrived; a partial failure leaves it intact", async () => {
+  it("a move removes the source files only when every entry arrived; a partial failure leaves it intact", async () => {
     const okSource = makeComputer("computer:a", "Main", { "m/a.txt": "a" });
     const okDest = makeComputer("computer:b", "Build");
     const moved = await relayTransfer({
       source: okSource.computer, dest: okDest.computer, entries: [{ path: "m", entry: entry("m", "directory") }],
       destFolder: "", move: true, signal: new AbortController().signal, onProgress: () => {}, onConflict: async () => ({ action: "skip", applyToAll: true }),
     });
-    expect(moved.sourceRemoved).toBe(true);
-    expect(existsSync(join(okSource.home, "m"))).toBe(false);
+    expect(moved).toMatchObject({ status: "done", sourceFilesRemoved: 1, sourceFilesKept: 0, sourceFoldersKept: 1 });
+    expect(existsSync(join(okSource.home, "m/a.txt"))).toBe(false);
     expect(readFileSync(join(okDest.home, "m/a.txt"), "utf8")).toBe("a");
 
     const source = makeComputer("computer:c", "Main", { "p/a.txt": "a", "p/b.txt": "b" });
@@ -124,7 +125,7 @@ describe("WS-9 B5 relay copy and move between computers", () => {
     expect(readFileSync(join(source.home, "r.md"), "utf8")).toBe("new");
   });
 
-  it("keeps the source of a move when a file appeared in it while copying", async () => {
+  it("a move leaves a file that appeared in the source while copying where it is", async () => {
     const source = makeComputer("computer:a", "Main", { "m/a.txt": "a" });
     const dest = makeComputer("computer:b", "Build");
     const result = await relayTransfer({
@@ -134,8 +135,75 @@ describe("WS-9 B5 relay copy and move between computers", () => {
       onProgress: (progress) => { if (progress.doneEntries === 1) writeFileSync(join(source.home, "m/late.txt"), "late"); },
       onConflict: async () => ({ action: "skip", applyToAll: true }),
     });
-    expect(result).toMatchObject({ status: "done", sourceRemoved: false, sourceChanged: true });
+    expect(result).toMatchObject({ status: "done", sourceRemoved: false, sourceFilesRemoved: 1, sourceFoldersKept: 1 });
     expect(readFileSync(join(source.home, "m/late.txt"), "utf8")).toBe("late");
+    expect(existsSync(join(source.home, "m/a.txt"))).toBe(false);
+  });
+
+  it("a move never trashes hidden files, symlinks or folders it did not copy", async () => {
+    const source = makeComputer("computer:a", "Main", { "m/a.txt": "a", "m/.env": "SECRET=1", "m/sub/b.txt": "b", "m/sub/.keep": "" });
+    symlinkSync(join(source.home, "m/a.txt"), join(source.home, "m/link.txt"));
+    const dest = makeComputer("computer:b", "Build");
+    const result = await relayTransfer({
+      source: source.computer, dest: dest.computer, entries: [{ path: "m", entry: entry("m", "directory") }],
+      destFolder: "", move: true, signal: new AbortController().signal, onProgress: () => {}, onConflict: async () => ({ action: "skip", applyToAll: true }),
+    });
+    expect(result).toMatchObject({ status: "done", copied: 2, sourceRemoved: false, sourceFilesRemoved: 2, sourceFilesKept: 0, sourceFoldersKept: 2 });
+    // Only what arrived on the other computer left this one.
+    expect(readdirSync(join(dest.home, "m")).sort()).toEqual(["a.txt", "sub"]);
+    expect(readdirSync(join(source.home, "m")).sort()).toEqual([".env", "link.txt", "sub"]);
+    expect(readFileSync(join(source.home, "m/.env"), "utf8")).toBe("SECRET=1");
+    expect(readdirSync(join(source.home, "m/sub"))).toEqual([".keep"]);
+  });
+
+  it("a move keeps a file that was edited after its copy, even when its size is the same", async () => {
+    const source = makeComputer("computer:a", "Main", { "m/a.txt": "aaaa", "m/b.txt": "bbbb" });
+    const dest = makeComputer("computer:b", "Build");
+    const result = await relayTransfer({
+      source: source.computer, dest: dest.computer, entries: [{ path: "m", entry: entry("m", "directory") }],
+      destFolder: "", move: true, signal: new AbortController().signal,
+      onProgress: (progress) => {
+        if (progress.doneEntries !== 1 || progress.current !== "m/a.txt") return;
+        writeFileSync(join(source.home, "m/a.txt"), "zzzz");
+        utimesSync(join(source.home, "m/a.txt"), new Date(), new Date(Date.now() + 5_000));
+      },
+      onConflict: async () => ({ action: "skip", applyToAll: true }),
+    });
+    expect(result).toMatchObject({ status: "done", sourceRemoved: false, sourceChanged: true, sourceFilesRemoved: 1, sourceFilesKept: 1 });
+    expect(readFileSync(join(source.home, "m/a.txt"), "utf8")).toBe("zzzz");
+    expect(existsSync(join(source.home, "m/b.txt"))).toBe(false);
+    expect(readFileSync(join(dest.home, "m/a.txt"), "utf8")).toBe("aaaa");
+  });
+
+  it("a move of single files removes them, also on a computer that can only list", async () => {
+    const source = makeComputer("computer:a", "Main", { "r.md": "new", "s.md": "second" });
+    const dest = makeComputer("computer:b", "Build");
+    const moved = await relayTransfer({
+      source: source.computer, dest: dest.computer, entries: [{ path: "r.md", entry: entry("r.md") }],
+      destFolder: "", move: true, signal: new AbortController().signal, onProgress: () => {}, onConflict: async () => ({ action: "skip", applyToAll: true }),
+    });
+    expect(moved).toMatchObject({ status: "done", sourceRemoved: true, sourceFilesRemoved: 1, sourceFoldersKept: 0 });
+    expect(existsSync(join(source.home, "r.md"))).toBe(false);
+
+    const { stat: _stat, ...listOnly } = source.computer.provider!;
+    const again = await relayTransfer({
+      source: { ...source.computer, provider: listOnly }, dest: dest.computer, entries: [{ path: "s.md", entry: entry("s.md") }],
+      destFolder: "", move: true, signal: new AbortController().signal, onProgress: () => {}, onConflict: async () => ({ action: "skip", applyToAll: true }),
+    });
+    expect(again).toMatchObject({ status: "done", sourceRemoved: true, sourceFilesRemoved: 1 });
+    expect(existsSync(join(source.home, "s.md"))).toBe(false);
+    expect(readFileSync(join(dest.home, "s.md"), "utf8")).toBe("second");
+  });
+
+  it("says what a move left behind", () => {
+    const base = { status: "done" as const, copied: 3, skipped: 0, failed: [], sourceRemoved: false };
+    const { rerender } = render(<TransferPanel from="Main" to="Build" move progress={null} result={{ ...base, sourceFilesRemoved: 3, sourceFilesKept: 0, sourceFoldersKept: 2 }} onCancel={() => {}} onDismiss={() => {}} />);
+    expect(screen.getByRole("status", { name: "Transfer" }).textContent).toContain("Moved 3 files; folders kept");
+    rerender(<TransferPanel from="Main" to="Build" move progress={null} result={{ ...base, sourceChanged: true, sourceFilesRemoved: 2, sourceFilesKept: 1, sourceFoldersKept: 0 }} onCancel={() => {}} onDismiss={() => {}} />);
+    const text = screen.getByRole("status", { name: "Transfer" }).textContent ?? "";
+    expect(text).toContain("Moved 2 files");
+    expect(text).not.toContain("folders kept");
+    expect(text).toContain("1 changed while moving and was kept");
   });
 
   it("reports a folder that can't be created instead of moving past it", async () => {

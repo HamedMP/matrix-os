@@ -1,4 +1,6 @@
 import {
+  FileEntrySchema,
+  type FileEntry,
   FilesJobResultSchema,
   type FilesJobResult,
   FilesSearchResultSchema,
@@ -38,6 +40,8 @@ export interface FilesListOptions {
 
 export interface FilesProvider {
   list(path: string, options?: FilesListOptions): Promise<FilesListPage>;
+  /** One entry as it is right now (hidden files included); null when nothing is there. */
+  stat?(path: string, signal?: AbortSignal): Promise<Pick<FileEntry, "type" | "size" | "modified"> | null>;
   /** A URL an <img> can load, when the provider serves raw files without extra headers. */
   rawUrl?(path: string): string;
   /** Up to `maxBytes` of a file, for previews and Quick Look. */
@@ -128,6 +132,7 @@ export interface FilesComputer {
 }
 
 const REQUEST_TIMEOUT_MS = 10_000;
+const FileStatSchema = FileEntrySchema.pick({ type: true, size: true, modified: true });
 
 /** `Range` for the first `maxBytes` bytes of a file (preview and relay reads). An empty file answers 416. */
 export function previewRangeHeader(maxBytes: number): Record<string, string> {
@@ -164,6 +169,22 @@ export function createGatewayFilesProvider(
       }
       if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
       return FilesListPageSchema.parse(await response.json());
+    },
+    async stat(path, signal) {
+      const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+      let response: Response;
+      try {
+        response = await fetchFn(`${gatewayUrl}/api/files/stat?${new URLSearchParams({ path })}`, {
+          cache: "no-store",
+          signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+        });
+      } catch (error: unknown) {
+        if (signal?.aborted) throw error;
+        throw new FilesProviderError("offline");
+      }
+      if (response.status === 404) return null;
+      if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
+      return FileStatSchema.parse(await response.json());
     },
     rawUrl: (path) => `${gatewayUrl}/files/${path.split("/").map(encodeURIComponent).join("/")}`,
     async read(path, maxBytes, signal) {
