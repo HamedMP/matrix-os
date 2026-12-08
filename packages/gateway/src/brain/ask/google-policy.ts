@@ -15,24 +15,28 @@ export interface BrainGoogleAskPolicy {
     Promise<Pick<InferenceInput, "binding" | "identity"> | null>;
 }
 
+export interface GoogleSnippetVersion { id: string; contentHash: string }
+
 export async function authorizeBrainGoogleSnippets(
   db: Kysely<BrainDatabase>, policy: BrainGoogleAskPolicy, ownerId: string, route: BrainAnswerRoute,
-  rows: readonly string[], signal: AbortSignal,
-): Promise<boolean> {
+  rows: readonly GoogleSnippetVersion[], signal: AbortSignal, previous?: ReadonlyMap<string, GoogleCopy>,
+): Promise<ReadonlyMap<string, GoogleCopy> | null> {
   try {
     const store = createGoogleProvenanceStore(db);
-    const copies: GoogleCopy[] = [];
-    for (const id of rows) {
+    const copies = new Map<string, GoogleCopy>();
+    for (const { id, contentHash } of rows) {
       const copy = await awaitBrainOperation(signal, () => store.inspect(ownerId, "derived", brainCopyRef("item", id)));
-      if (!copy || copy.state !== "active" || Date.parse(copy.retentionDeadline) <= Date.now()) return false;
-      copies.push(copy);
+      if (!copy || copy.contentHash !== contentHash || copy.state !== "active" || Date.parse(copy.retentionDeadline) <= Date.now()) return null;
+      const expected = previous?.get(id);
+      if (previous && (expected?.id !== copy.id || expected.revision !== copy.revision)) return null;
+      copies.set(id, copy);
     }
-    const input = await awaitBrainOperation(signal, () => policy.resolve(ownerId, route, copies, signal));
-    if (!input || input.binding.ownerId !== ownerId) return false;
+    const input = await awaitBrainOperation(signal, () => policy.resolve(ownerId, route, [...copies.values()], signal));
+    if (!input || input.binding.ownerId !== ownerId) return null;
     const decision = await awaitBrainOperation(signal, () => authorizeGoogleInference(policy.authority, { ...input, signal, phase: "dispatch" }));
-    return decision.allowed && decision.googleOrigin;
+    return decision.allowed && decision.googleOrigin ? copies : null;
   } catch (error: unknown) {
     console.warn("[brain] Google snippets withheld:", error instanceof Error ? error.name : typeof error);
-    return false;
+    return null;
   }
 }

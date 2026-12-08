@@ -15,6 +15,7 @@ export const BRAIN_APP_SOURCES = [
   { slug: "chores", label: "Chores", table: "chores", title: "name", body: ["assignee", "day"] },
 ] as const;
 type AppSource = (typeof BRAIN_APP_SOURCES)[number];
+type AppAskFilter = { query: string } | { id: string };
 
 const PER_APP_TIMEOUT_MS = 500;
 const COLUMN_CACHE_MS = 60_000;
@@ -85,7 +86,7 @@ export class BrainAppSources {
       const present = columns.get(source.slug);
       if (!present || !present.has(source.title) || !present.has("id") || !(await this.isFirstParty(source.slug))) return [];
       try {
-        return await this.retrieveOne(source, present, words.join(" | "), limit);
+        return await this.retrieveOne(source, present, { query: words.join(" | ") }, limit);
       } catch (error: unknown) {
         console.warn(`[brain] app source ${source.slug} ask retrieval failed:`, error instanceof Error ? error.name : typeof error);
         return [];
@@ -94,7 +95,16 @@ export class BrainAppSources {
     return rows.flat().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, limit);
   }
 
-  private async retrieveOne(source: AppSource, present: Set<string>, orQuery: string, limit: number): Promise<AppAskRow[]> {
+  /** Recheck exactly the app row and visible passage that were serialized into the prompt. */
+  async matchesAskRow(expected: AppAskRow): Promise<boolean> {
+    const source = BRAIN_APP_SOURCES.find((entry) => entry.slug === expected.slug);
+    const present = source && (await this.existingColumns()).get(source.slug);
+    if (!source || !present?.has(source.title) || !present.has("id") || !await this.isFirstParty(source.slug)) return false;
+    const [current] = await this.retrieveOne(source, present, { id: expected.id }, 1);
+    return current?.title === expected.title && current.text === expected.text;
+  }
+
+  private async retrieveOne(source: AppSource, present: Set<string>, filter: AppAskFilter, limit: number): Promise<AppAskRow[]> {
     const table = sql`${sql.id(source.slug)}.${sql.id(source.table)}`;
     const title = sql`coalesce(${sql.ref(source.title)}::text, '')`;
     const labelled = source.body.filter((column) => present.has(column));
@@ -104,11 +114,16 @@ export class BrainAppSources {
     // Match on values only; the "label: value" text is for the model, so labels never match a question.
     const values = labelled.length > 0 ? sql`concat_ws(' ', ${sql.join(labelled.map((column) => sql`${sql.ref(column)}::text`))})` : sql`''`;
     const updated = present.has("updated_at") ? sql`updated_at` : sql`now()`;
+    const match = "id" in filter ? sql`app_row.id::text = ${filter.id}`
+      : sql`to_tsvector('english', ${title} || ' ' || ${values}) @@ to_tsquery('english', ${filter.query})`;
     return this.db.transaction().execute(async (trx) => {
       await sql`SET LOCAL statement_timeout = ${sql.raw(String(PER_APP_TIMEOUT_MS))}`.execute(trx);
       const result = await sql<{ id: string; title: string; body: string; updated: Date }>`
-        SELECT id::text AS id, ${title} AS title, ${body} AS body, ${updated} AS updated FROM ${table}
-        WHERE to_tsvector('english', ${title} || ' ' || ${values}) @@ to_tsquery('english', ${orQuery})
+        SELECT app_row.id::text AS id, ${title} AS title, ${body} AS body, ${updated} AS updated FROM ${table} AS app_row
+        WHERE ${match} AND NOT EXISTS (
+          SELECT 1 FROM brain_source_artifacts AS artifact
+          WHERE artifact.kind = 'app' AND artifact.app = ${source.slug} AND artifact.ref = app_row.id::text
+        )
         ORDER BY ${updated} DESC LIMIT ${limit}`.execute(trx);
       return result.rows.map((row) => ({
         slug: source.slug, label: source.label, id: row.id, title: row.title || source.label,

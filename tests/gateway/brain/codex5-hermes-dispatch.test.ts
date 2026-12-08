@@ -22,7 +22,7 @@ it("withholds a Hermes prompt when its source changes during the final credentia
       canonical: {} as credential.HermesAppSelection["canonical"], signal: AbortSignal.timeout(5000), prompt: "Earlier note contents",
       revalidate: async () => fresh, revalidateSources: async () => fresh,
     };
-    await expect(adapter.generate(input)).rejects.toThrow();
+    await expect(adapter.generate(input)).rejects.toThrow("App AI sources changed");
     expect(unchanged).toHaveBeenCalledOnce();
     expect(fetchImpl).not.toHaveBeenCalled();
   } finally {
