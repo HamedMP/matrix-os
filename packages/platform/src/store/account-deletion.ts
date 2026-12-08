@@ -18,8 +18,20 @@ export async function cleanupStoreAccountData(trx: PlatformDB, owner: string, id
   await sql`DELETE FROM org_store_requests WHERE requester_clerk_id IN (${ids})`.execute(trx.executor);
   await sql`UPDATE store_listings SET status = 'removed', revision = revision + 1
     WHERE visibility <> 'public' AND publisher_id IN (SELECT id FROM store_publishers WHERE owner_clerk_id = ${owner})`.execute(trx.executor);
-  // Pending versions of the owner's listings are withdrawn, so a later approval cannot publish them.
-  await sql`UPDATE store_listing_versions SET state = 'withdrawn', revision = revision + 1
-    WHERE state IN ('checks', 'in_review') AND listing_id IN (SELECT l.id FROM store_listings l JOIN store_publishers p ON p.id = l.publisher_id WHERE p.owner_clerk_id = ${owner})`.execute(trx.executor);
+  // A published listing can have a private update, so examine each version's visibility too.
+  // Clearing references here lets the orphan sweep retain bytes still used by another publisher.
+  const pending = sql`v.state IN ('checks', 'in_review')`;
+  const privateArtifact = sql`(l.visibility <> 'public' OR v.manifest->>'visibility' IN ('link', 'org')
+    OR v.state IN ('checks', 'in_review', 'rejected'))`;
+  await sql`UPDATE store_listing_versions v
+    SET state = CASE WHEN ${pending} THEN 'withdrawn' ELSE v.state END,
+      revision = v.revision + 1,
+      artifact_sha256 = CASE WHEN ${privateArtifact} THEN NULL ELSE v.artifact_sha256 END,
+      artifact_bytes = CASE WHEN ${privateArtifact} THEN NULL ELSE v.artifact_bytes END,
+      signature = CASE WHEN ${privateArtifact} THEN NULL ELSE v.signature END,
+      signing_key_id = CASE WHEN ${privateArtifact} THEN NULL ELSE v.signing_key_id END
+    FROM store_listings l JOIN store_publishers p ON p.id = l.publisher_id
+    WHERE v.listing_id = l.id AND p.owner_clerk_id = ${owner}
+      AND (${pending} OR (v.artifact_sha256 IS NOT NULL AND ${privateArtifact}))`.execute(trx.executor);
   await sql`UPDATE store_publishers SET owner_clerk_id = NULL, display_name = 'Former Matrix user' WHERE owner_clerk_id = ${owner}`.execute(trx.executor);
 }

@@ -95,6 +95,42 @@ describe('Greptile #4108 regressions', () => {
     expect((await db.executor.selectFrom('store_listings').select('status').where('id', '=', v1.listingId).executeTakeFirstOrThrow()).status).toBe('removed');
   });
 
+  it('erasure releases private artifact bytes and preserves public and shared objects', async () => {
+    const past = Date.now() - 25 * 60 * 60_000;
+    const store = memoryArtifacts(8, () => past);
+    const submit = async (ownerId: string, slug: string, visibility: StoreSubmission['visibility'], contents: string) => {
+      const body = submission(slug, { 'index.html': contents }, { visibility });
+      const result = await submitStoreVersion(db, store, {
+        ownerId, handle: 'erasure', submission: body, now: new Date(past),
+      });
+      return { ...result, sha: body.artifact.sha256 };
+    };
+    const publicVersion = await submit('user_erase_artifacts', 'mixed', 'public', 'Public release');
+    expect(await runChecksOnce(db, store, testSigner)).toBe(publicVersion.versionId);
+    const { revision } = await db.executor.selectFrom('store_listing_versions').select('revision').where('id', '=', publicVersion.versionId).executeTakeFirstOrThrow();
+    await decideStoreReview(db, { versionId: publicVersion.versionId, baseRevision: revision, reviewerId: 'r', signer: testSigner, decision: 'approved', ruleId: null, message: '' });
+    const privateUpdate = await submit('user_erase_artifacts', 'mixed', 'link', 'Private update');
+    const privateListing = await submit('user_erase_artifacts', 'private', 'link', 'Private listing');
+    const shared = await submit('user_erase_artifacts', 'shared-bytes', 'link', 'Duplicate content');
+    await submit('user_retain_artifact', 'shares-bytes', 'link', 'Duplicate content');
+
+    await eraseOwnerPlatformData(db, 'user_erase_artifacts');
+    const reference = async (id: string) => (await db.executor.selectFrom('store_listing_versions')
+      .select(['artifact_sha256', 'state']).where('id', '=', id).executeTakeFirstOrThrow());
+    for (const { versionId } of [privateUpdate, privateListing, shared]) {
+      expect(await reference(versionId)).toEqual({ artifact_sha256: null, state: 'withdrawn' });
+    }
+    expect(await reference(publicVersion.versionId)).toEqual({ artifact_sha256: publicVersion.sha, state: 'live' });
+
+    expect(await sweepOrphanArtifacts(db, store)).toEqual({ deleted: 2, nextCursor: null });
+    await expect(store.get(privateUpdate.sha)).resolves.toBeNull();
+    await expect(store.get(privateListing.sha)).resolves.toBeNull();
+    await expect(store.get(publicVersion.sha)).resolves.not.toBeNull();
+    await expect(store.get(shared.sha)).resolves.not.toBeNull();
+    // Resolve the other owner's pending submission before later tests drain the shared queue.
+    await runChecksOnce(db, store, testSigner);
+  });
+
   it('reviewers see the pending version\'s details, not the live listing\'s', async () => {
     const v1 = await submitStoreVersion(db, artifacts, { ownerId: 'user_q', handle: 'q', submission: submission('queue', ok, { visibility: 'link' }) });
     await drain(v1.versionId);
