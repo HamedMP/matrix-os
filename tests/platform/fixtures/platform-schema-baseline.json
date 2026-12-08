@@ -1125,6 +1125,7 @@
     {"table_name":"telegram_jobs","column_name":"expires_at","data_type":"double precision","is_nullable":"NO","column_default":null,"character_maximum_length":null,"numeric_precision":53,"numeric_scale":null},
     {"table_name":"telegram_jobs","column_name":"created_at","data_type":"double precision","is_nullable":"NO","column_default":null,"character_maximum_length":null,"numeric_precision":53,"numeric_scale":null},
     {"table_name":"telegram_jobs","column_name":"finished_at","data_type":"double precision","is_nullable":"YES","column_default":null,"character_maximum_length":null,"numeric_precision":53,"numeric_scale":null},
+    {"table_name":"telegram_jobs","column_name":"key_id","data_type":"text","is_nullable":"YES","column_default":null,"character_maximum_length":null,"numeric_precision":null,"numeric_scale":null},
     {"table_name":"telegram_link_challenges","column_name":"link_id","data_type":"text","is_nullable":"NO","column_default":null,"character_maximum_length":null,"numeric_precision":null,"numeric_scale":null},
     {"table_name":"telegram_link_challenges","column_name":"owner","data_type":"text","is_nullable":"NO","column_default":null,"character_maximum_length":null,"numeric_precision":null,"numeric_scale":null},
     {"table_name":"telegram_link_challenges","column_name":"code_hash","data_type":"text","is_nullable":"NO","column_default":null,"character_maximum_length":null,"numeric_precision":null,"numeric_scale":null},
