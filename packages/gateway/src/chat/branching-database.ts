@@ -43,6 +43,16 @@ export async function bootstrapChatBranching<Database>(db: Kysely<Database>): Pr
   // Each activity's position in its Run's write order. An in-place rewrite keeps `run_seq` but moves this, so a
   // retained reply's `run_activity_seq` (the same order) hides activity rewritten after it. NULL means `run_seq`.
   await sql`ALTER TABLE chat_run_events ADD COLUMN IF NOT EXISTS write_seq BIGINT`.execute(db);
+  // The state an activity had before an in-place rewrite, kept only when a reply of its Run was written in between,
+  // so a rewind to that reply shows the activity as it was (capped per activity). Read only under an applied cut.
+  await sql`
+    CREATE TABLE IF NOT EXISTS chat_run_event_versions (
+      event_id TEXT NOT NULL REFERENCES chat_run_events(id) ON DELETE CASCADE,
+      write_seq BIGINT NOT NULL,
+      event JSONB NOT NULL,
+      PRIMARY KEY (event_id, write_seq)
+    )
+  `.execute(db);
   // One receipt per fork request: a replay returns the same fork only for the same request digest. The receipt
   // outlives its fork: deleting the fork clears fork_chat_id, and that tombstone answers a later replay as deleted.
   await sql`

@@ -92,7 +92,7 @@ export async function appendRunActivities(deps: ActivityWriteDependencies,
         if (state.resolved || state.submitted?.id !== expectedInputClaim.submissionId) throw new ChatConflictError(chatId, Number(current.revision));
       }
       const activityIds = [...new Set(activities.map((activity) => activity.id))];
-      const existing = await trx.selectFrom("chat_run_events").select(["id", "chat_id", "run_id", "run_seq", "event"])
+      const existing = await trx.selectFrom("chat_run_events").select(["id", "chat_id", "run_id", "run_seq", "write_seq", "event"])
         .where("id", "in", activityIds).execute();
       if (existing.some((row) => row.chat_id !== chatId || row.run_id !== runId)) {
         throw new ChatConflictError(chatId, Number(current.revision));
@@ -132,6 +132,7 @@ export async function appendRunActivities(deps: ActivityWriteDependencies,
             occurredAt: persisted.occurredAt,
           });
           if (JSON.stringify(updated) === JSON.stringify(persisted)) continue;
+          await keepVersionAtReply(trx, chatId, runId, activity.id, row.write_seq ?? row.run_seq);
           nextWrite += 1;
           await trx.updateTable("chat_run_events").set({ event: jsonb(updated), write_seq: nextWrite })
             .where("id", "=", activity.id)
@@ -200,6 +201,26 @@ export async function appendRunActivities(deps: ActivityWriteDependencies,
      };
     return deps.hook ? deps.hook.write({ owner, chatId, runId, activityIds: activities.map(activity => activity.id) }, deps.transact, content, signal) : deps.transact(content);
 }
+/** Versions kept per activity; past the cap a cut shows the newest kept state at or before it, never a later one. */
+const MAX_ACTIVITY_VERSIONS = 32;
+
+/**
+ * Before an in-place rewrite, keep the activity's current state when a reply of its Run was stamped at or after it:
+ * a rewind to that reply shows this state. Rewrites with no reply in between keep nothing.
+ */
+async function keepVersionAtReply(
+  trx: Executor, chatId: string, runId: string, activityId: string, position: string | number | null | undefined,
+): Promise<void> {
+  if (position === null || position === undefined) return;
+  await sql`INSERT INTO chat_run_event_versions (event_id, write_seq, event)
+    SELECT current.id, ${String(position)}::bigint, current.event FROM chat_run_events AS current
+    WHERE current.id = ${activityId} AND current.chat_id = ${chatId} AND current.run_id = ${runId}
+      AND EXISTS (SELECT 1 FROM chat_messages AS reply WHERE reply.chat_id = ${chatId} AND reply.run_id = ${runId}
+        AND reply.run_activity_seq >= ${String(position)}::bigint)
+      AND (SELECT count(*) FROM chat_run_event_versions AS kept WHERE kept.event_id = ${activityId}) < ${MAX_ACTIVITY_VERSIONS}
+    ON CONFLICT (event_id, write_seq) DO NOTHING`.execute(trx);
+}
+
 async function persistApprovalOutcome(
   trx: Executor,
   activity: Extract<CanonicalChatRunActivity, { type: "approval.resolved" }>,

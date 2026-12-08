@@ -17,6 +17,7 @@ import {
   toTurn,
   visibleChatMessagePredicate,
   visibleRunActivityPredicate,
+  visibleRunEventColumns,
   visibleRunPredicate,
   withChatFollowUpSuggestion,
   type ChatOwner,
@@ -89,7 +90,7 @@ export class ChatDetailRepository {
       .execute();
     runRows.reverse();
     const runIds = runRows.map((row) => row.id);
-    const activityRows = runIds.length === 0 ? [] : await this.kysely.selectFrom("chat_run_events").selectAll()
+    const activityRows = runIds.length === 0 ? [] : await this.kysely.selectFrom("chat_run_events").select(visibleRunEventColumns())
       .where("chat_id", "=", parsedChatId)
       .where("run_id", "in", runIds)
       .where(visibleRunActivityPredicate())

@@ -102,18 +102,28 @@ it("hides all of a Run's activity at a cut to a reply with no stored sequence, i
   expect(await views()).toEqual({ detail: all, export: all });
 });
 
-// Fault: a tool that started before the retained reply and finished after it shows its post-cut result after the rewind.
-it("hides an activity rewritten after the retained reply, and restores its final state on Undo", async () => {
+// Fault: a tool that started before the retained reply and finished after it either shows its post-cut result after
+// the rewind, or vanishes from the work log because its rewrite overwrote the state it had at the cut.
+it("shows an activity rewritten after the retained reply as it was at the cut, and its final state on Undo", async () => {
   const runId = await admit();
   await h.chats.appendRunActivities(h.owner(), chatId, runId, [status(runId, "activity_cut_before"), tool(runId, "running", "ls")]);
   const retained = await reply(runId, "msg_cut_retained", "first reply");
+  for (const step of ["ls -> 1", "ls -> 2", "ls -> 3"]) {
+    await h.chats.appendRunActivities(h.owner(), chatId, runId, [{ ...tool(runId, "running", "ls"), status: "partial", preview: step }]);
+  }
   await h.chats.appendRunActivities(h.owner(), chatId, runId, [tool(runId, "completed", "ls -> later output")]);
   await reply(runId, "msg_cut_later", "later reply");
   await finish(runId);
 
   const rewind = await rewindThrough(retained.id, "req_rw_cut_rewritten");
-  const cut = { runs: [runId], activities: ["activity_cut_before"] };
+  const cut = { runs: [runId], activities: ["activity_cut_before", "activity_cut_tool:running"] };
   expect(await views()).toEqual({ detail: cut, export: cut });
+  const atCut = (await h.chats.exportChat(h.owner(), chatId))!.activities.find((activity) => activity.id === "activity_cut_tool");
+  expect(atCut).toMatchObject({ status: "running", preview: "ls" });
+  // Only the state a reply could cut to is kept: rewrites between two replies store no extra version.
+  const versions = await sql<{ count: string }>`SELECT count(*)::text AS count FROM chat_run_event_versions
+    WHERE event_id = 'activity_cut_tool'`.execute(h.fixture.db);
+  expect(versions.rows[0]?.count).toBe("1");
   await undo(rewind);
   const all = { runs: [runId], activities: ["activity_cut_before", "activity_cut_tool:completed"] };
   expect(await views()).toEqual({ detail: all, export: all });
