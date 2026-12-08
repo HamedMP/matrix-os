@@ -50,6 +50,16 @@ export function useOfficeHomeFlag(bridge: OfficeHomeBridge | undefined): OfficeH
     return bridge.onFeaturesChange(() => setVersion((value) => value + 1));
   }, [bridge]);
   const read = readFlag(bridge);
+  // An app that stays open asks again when its window comes back (focus or visible), so a kill
+  // switched on meanwhile reaches it without a reload.
+  const [recheck, setRecheck] = useState(0);
+  useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+    const again = () => { if (typeof document === "undefined" || document.visibilityState !== "hidden") setRecheck((value) => value + 1); };
+    window.addEventListener("focus", again);
+    document.addEventListener("visibilitychange", again);
+    return () => { window.removeEventListener("focus", again); document.removeEventListener("visibilitychange", again); };
+  }, []);
   // A positive snapshot is also checked with the gateway: its kill switch (MATRIX_OFFICE_HOME=0)
   // or server-side flag answers `unavailable`, and the app goes back to its shipped screens.
   useEffect(() => {
@@ -64,7 +74,7 @@ export function useOfficeHomeFlag(bridge: OfficeHomeBridge | undefined): OfficeH
       },
     );
     return () => { live = false; };
-  }, [bridge, read]);
+  }, [bridge, read, recheck]);
   if (read === "probe") return probed;
   // While the gateway answers, a positive snapshot stays on (no flash of the old screen).
   if (read === true) return probed === false ? false : true;
@@ -218,13 +228,24 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
     sendPin(item, item.pinnedAt === null);
   }, [sendPin, pending]);
 
+  // One resolution token per conflicted row: a newer choice (use theirs, or keep mine again)
+  // invalidates a keep mine still looking the row up. Entries go when the conflict is resolved.
+  const resolutions = useRef(new Map<string, number>());
+  const nextResolution = (id: string): number => {
+    const token = (resolutions.current.get(id) ?? 0) + 1;
+    resolutions.current.set(id, token);
+    return token;
+  };
+
   const keepMine = useCallback((id: string) => {
     const choice = pending.find((entry) => entry.id === id);
     if (!choice || !officeHome) return;
+    const token = nextResolution(id);
     // Read the server's current revision, then re-apply the owner's choice on it. The row can
     // be on any page (reached through Show more), so read Pinned, then Recent, page by page.
     void findCurrentRow(officeHome, id).then((fresh) => {
-      if (!live.current) return;
+      if (!live.current || resolutions.current.get(id) !== token) return;
+      resolutions.current.delete(id);
       if (fresh) { sendPin(fresh, choice.pinned); return; }
       setPending((list) => list.filter((entry) => entry.id !== id));
       setRemoveError("Couldn't pin · No longer on your home");
@@ -233,6 +254,9 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
   }, [pending, officeHome, sendPin, reload]);
 
   const useTheirs = useCallback((id: string) => {
+    // Cancels a keep mine still in flight for this row.
+    nextResolution(id);
+    resolutions.current.delete(id);
     setPending((list) => list.filter((entry) => entry.id !== id));
     reload();
   }, [reload]);

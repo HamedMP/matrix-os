@@ -128,20 +128,25 @@ export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, tem
     </li>
   );
 
+  // The sources, also on an empty home, so a first-run owner can still open a local file.
+  const sourceChips = (
+    <div className="oui-home__sources" role="group" aria-label="Sources">
+      <span className="oui-home__muted">Sources</span>
+      {sources?.onThisComputer && (
+        <button type="button" className="oui-home__source" onClick={sources.onThisComputer}><Laptop size={13} aria-hidden="true" /> This computer</button>
+      )}
+      <span className="oui-home__source is-active" aria-current="true"><House size={13} aria-hidden="true" /> Matrix home</span>
+      {sources?.onConnectDrive && (
+        <button type="button" className="oui-home__source" onClick={sources.onConnectDrive} title={connectAppsHint("Google Drive")}><HardDrive size={13} aria-hidden="true" /> Connect Drive</button>
+      )}
+    </div>
+  );
+
   const recent = (
     <section className="oui-home__section" aria-labelledby="oui-home-recent">
       <div className="oui-home__section-head">
         <h2 id="oui-home-recent" className="oui-home__heading">Recent</h2>
-        <div className="oui-home__sources" role="group" aria-label="Sources">
-          <span className="oui-home__muted">Sources</span>
-          {sources?.onThisComputer && (
-            <button type="button" className="oui-home__source" onClick={sources.onThisComputer}><Laptop size={13} aria-hidden="true" /> This computer</button>
-          )}
-          <span className="oui-home__source is-active" aria-current="true"><House size={13} aria-hidden="true" /> Matrix home</span>
-          {sources?.onConnectDrive && (
-            <button type="button" className="oui-home__source" onClick={sources.onConnectDrive} title={connectAppsHint("Google Drive")}><HardDrive size={13} aria-hidden="true" /> Connect Drive</button>
-          )}
-        </div>
+        {sourceChips}
       </div>
       {home.status === "loading" ? (
         showSkeleton ? <ul className="oui-home__grid" aria-busy="true">{Array.from({ length: 5 }, (_, i) => <li key={i} className="oui-home__card oui-home__card--skeleton" />)}</ul> : <div className="oui-home__grid-placeholder" />
@@ -241,12 +246,16 @@ export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, tem
           )}
         </div>
         {section === "home" && home.status === "ready" && home.items.length === 0 && home.pinned.length === 0 ? (
-          <EmptyHome
-            {...empty}
-            {...(askRabbit && !askRabbit.unavailable ? { onAskRabbit: () => askRabbit.onSubmit(askRabbit.suggestions[0] ?? askRabbit.example) } : {})}
-            secondary={empty.secondary === "templates" ? { label: "Templates", onClick: () => setSection("templates") } : empty.secondary}
-            disabled={busy}
-          />
+          <>
+            {/* The same editable request (or AI access message) as a populated home, not a canned prompt. */}
+            {askRabbit && <AskRabbitBox {...askRabbit} />}
+            <EmptyHome
+              {...empty}
+              secondary={empty.secondary === "templates" ? { label: "Templates", onClick: () => setSection("templates") } : empty.secondary}
+              disabled={busy}
+            />
+            {sourceChips}
+          </>
         ) : section === "home" && (
           <>
             {askRabbit && <AskRabbitBox {...askRabbit} />}
