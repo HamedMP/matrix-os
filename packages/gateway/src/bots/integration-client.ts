@@ -146,6 +146,7 @@ async function readJson(response: Response, maxBytes: number, signal: AbortSigna
   }
 }
 
+const GRANT_REPORT_PATH = "/gmail/app-grant";
 export function createBotIntegrationClient(transport: BotIntegrationTransport) {
   async function send<T>(ownerId: string, request: Omit<Parameters<BotIntegrationTransport>[1], "signal">, timeoutMs: number, parse: (response: Response, signal: AbortSignal) => Promise<T>, signal?: AbortSignal, mayHaveEffect = false): Promise<T> {
     const bounded = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])]);
@@ -232,11 +233,19 @@ export function createBotIntegrationClient(transport: BotIntegrationTransport) {
         ? MAX_GMAIL_ATTACHMENT_CALL_BYTES : MAX_CALL_BYTES;
       return call(ownerId, input, maxBytes, signal);
     },
-    /** Tells the platform this runtime's app grant changed, so calls signed under an older revision stop before Gmail. */
+    /** Tells the platform this runtime's app grant changed, so calls signed under an older revision stop before Gmail.
+     * The report is idempotent: up to three short attempts, bounded by the caller's signal. */
     async reportAppGrant(ownerId: string, grant: Pick<GmailAppCollectionClaim, "appId" | "grantSource" | "grantRevision">, signal?: AbortSignal): Promise<void> {
-      await send(ownerId, { method: "POST", path: "/gmail/app-grant", body: grant }, LIST_TIMEOUT_MS, async (response, bounded) => {
-        await readJson(response, 4096, bounded);
-      }, signal);
+      for (let attempt = 1; ; attempt++) {
+        try {
+          return await send(ownerId, { method: "POST", path: GRANT_REPORT_PATH, body: grant }, 1_500, async (response, bounded) => {
+            await readJson(response, 4096, bounded);
+          }, signal);
+        } catch (error: unknown) {
+          if (attempt === 3 || signal?.aborted) throw error;
+          await new Promise(resolve => setTimeout(resolve, 100 * attempt));
+        }
+      }
     },
     /** Trusted app seam: action-specific read budgets do not expand ordinary bot calls. */
     async callAppAction(ownerId: string, input: CallInput & { processingClaim?: GmailAppCollectionClaim }, signal?: AbortSignal) {
@@ -259,7 +268,7 @@ export function createPlatformIntegrationTransport(options: { baseUrl: string; m
       ...(input.body ? { body: structuredClone(input.body) } : {}),
       ...(input.processingClaim ? { processingClaim: structuredClone(input.processingClaim) } : {}),
     };
-    return paced(request.signal, async () => {
+    const dispatch = async () => {
       const headers = new Headers({
         authorization: `Bearer ${options.machineToken}`,
         ...delegatedIntegrationHeaders(ownerId, options.machineToken),
@@ -287,7 +296,9 @@ export function createPlatformIntegrationTransport(options: { baseUrl: string; m
         redirect: "error",
         signal: request.signal,
       });
-    });
+    };
+    // A grant withdrawal never queues behind the calls it must stop. Its sender bounds it: one per call in flight.
+    return request.path === GRANT_REPORT_PATH ? dispatch() : paced(request.signal, dispatch);
   };
 }
 

@@ -73,6 +73,7 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   await rm(homePath, { recursive: true, force: true });
 });
 
@@ -84,7 +85,22 @@ async function fixture(options: {
   purpose?: string;
   legacy?: boolean;
   activeClientId?: string;
+  deletionProtection?: boolean;
 } = {}) {
+  let guardDb = platformDb;
+  if (options.deletionProtection) {
+    vi.stubEnv("ACCOUNT_DELETION_SECRET", "s".repeat(32));
+    // The fixture database is one session, where the exclusive owner lock never blocks. Model it: this
+    // owner's guarded transactions run one at a time, as they do across connections in production, and on a
+    // second database, so no other request's query lands inside the open transaction.
+    const { db: locks } = await createTestPlatformDb();
+    let held: Promise<unknown> = Promise.resolve();
+    guardDb = { ...platformDb, transaction: work => {
+      const run = held.then(() => locks.transaction(work));
+      held = run.then(() => undefined, () => undefined);
+      return run;
+    } };
+  }
   const createUser = (id: string, userHandle: string) => db.ensureUser({
     clerkId: id, handle: userHandle, displayName: userHandle, email: `${userHandle}@example.test`,
     containerId: userHandle, pipedreamExternalId: userHandle,
@@ -156,7 +172,7 @@ async function fixture(options: {
     sessionProvenance: "clerk-browser", gatewayUrl: "https://gateway.invalid" });
   platform.route("/api/integrations", createIntegrationRoutes({ db, pipedream, webhookSecret: "synthetic",
     resolveUserId: async c => await verifyOwner({ ownerId, handle, authorization: c.req.header("authorization") }) ? owner.id : null }));
-  registerInternalIntegrationRoutes(platform, { db: platformDb, platformSecret: secret,
+  registerInternalIntegrationRoutes(platform, { db: guardDb, platformSecret: secret,
     internalIntegrationRoutes: createIntegrationRoutes({ db, pipedream, googleCollection, webhookSecret: "synthetic",
       resolveUserId: async c => (await db.getUserByClerkId(c.get("internalContainerClerkUserId")))?.id ?? null }) });
   const transport = createPlatformIntegrationTransport({ baseUrl, machineToken,
@@ -558,15 +574,21 @@ describe("native Gmail through the app capability route", () => {
 
   it.each([
     ["list_threads_query", {}, 1], ["send_draft", reviewedDraft, 1], ["send_draft", reviewedDraft, 2], ["delete_draft", observedDraft, 2],
-  ] as const)("sends nothing more to Gmail once the app grant is withdrawn during %s token lookup %#", async (action, params, lookup) => {
-    const f = await fixture();
-    const reported = vi.spyOn(db.googleData!.requestLedger, "appGrantCurrent");
+    // With account-deletion protection the call holds the owner lock; the withdrawal must not wait for it.
+    ["send_draft", reviewedDraft, 2, true], ["delete_draft", observedDraft, 2, true],
+  ] as const)("sends nothing more to Gmail once the app grant is withdrawn during %s token lookup %#", async (action, params, lookup, deletionProtection = false) => {
+    const f = await fixture({ deletionProtection });
+    const ledger = db.googleData!.requestLedger;
+    const record = ledger.appGrantCurrent.bind(ledger);
+    const recorded = Promise.withResolvers<void>();
+    const reported = vi.spyOn(ledger, "appGrantCurrent");
     f.token.mockImplementation(async () => {
       if (f.token.mock.calls.length === lookup) {
         // The runtime reports its changed grant while the platform still waits for the token.
-        const before = reported.mock.calls.length;
+        reported.mockImplementation(async value => { const current = await record(value); recorded.resolve(); return current; });
         await setGrant({ gmail: ["get_thread"] });
-        await vi.waitFor(() => expect(reported.mock.calls.length).toBeGreaterThan(before), { timeout: 5000 });
+        // A report still waiting after this long lost the race: the call goes on as it would in production.
+        await Promise.race([recorded.promise, new Promise(resolve => setTimeout(resolve, 4000))]);
       }
       return "synthetic-google-token";
     });
@@ -575,6 +597,21 @@ describe("native Gmail through the app capability route", () => {
     expect(f.token).toHaveBeenCalledTimes(lookup);
     // The second lookup belongs to the mutation: only the version read before it reached Gmail.
     expect(f.fetchGmail.mock.calls.map(([, init]) => init?.method)).toEqual(lookup === 2 ? ["GET"] : []);
+  });
+
+  it("delivers a grant withdrawal past a full call queue and retries a failed attempt", async () => {
+    const stuck = Promise.withResolvers<Response>();
+    let reports = 0;
+    const transport = createPlatformIntegrationTransport({ baseUrl, machineToken, fetchImpl: async url => {
+      if (!String(url).endsWith("/gmail/app-grant")) return stuck.promise;
+      return ++reports === 1 ? Response.json({ error: "busy" }, { status: 503 }) : Response.json({ ok: true });
+    } });
+    const signal = AbortSignal.timeout(8000);
+    const calls = Array.from({ length: 6 }, () => transport(ownerId, { method: "GET", path: "/", signal }));
+    try {
+      await createBotIntegrationClient(transport).reportAppGrant(ownerId, { appId: "mail", grantSource: randomUUID(), grantRevision: 2 }, signal);
+      expect(reports).toBe(2);
+    } finally { stuck.resolve(Response.json([])); await Promise.all(calls); }
   });
 
   it("withholds provider data if the owner removes the app grant during the request", async () => {

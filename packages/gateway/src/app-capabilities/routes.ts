@@ -121,7 +121,8 @@ export function createAppCapabilityRoutes(options: Options): Hono {
         const grant = nativeGmail ? { appId: app, grantSource, grantRevision: grantRevision(app, current) } : undefined;
         const settled = new AbortController();
         // The platform cannot read this runtime's grant. While the signed call is in flight, report a changed
-        // grant so the platform refuses the call's next Gmail request. One attempt; a lost report is logged.
+        // grant so the platform refuses the call's next Gmail request. The report skips the call queue and is
+        // retried for up to five seconds; one that still fails is logged, and the result is withheld below.
         if (grant) void (async () => {
           while (!settled.signal.aborted) {
             await new Promise(resolve => setTimeout(resolve, 100));
