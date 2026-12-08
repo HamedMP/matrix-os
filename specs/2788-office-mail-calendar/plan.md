@@ -70,6 +70,7 @@ Test boundaries used throughout:
   - two connections pinning the same row with the same `baseRevision`: exactly one wins, the other gets `conflict`;
   - the 501st unpinned row evicts the oldest and keeps pinned rows;
   - `pin` with a stale `baseRevision` gives `conflict`;
+  - remove a pinned item, then `touch` another file within 5 s, then `restore`: the removed row survived the touch's cleanup and comes back pinned at its previous position (same `opened_at`); a `restore` with a stale `baseRevision` gives `conflict`; a removed row older than 30 s is deleted by the next `touch`;
   - keyset pages never repeat or skip;
   - `import` twice inserts once;
   - migrations apply once under concurrent boots.
@@ -541,3 +542,12 @@ Kept out of Stacks 3 and 4 so an open external stack never holds them back. Unti
   - the slot table declarations;
   - the flag checks.
 - Before that PR, Hamed approves deleting the PoC branch and worktree.
+
+## Public docs deliverable
+
+Required by the constitution (documentation-driven development) and the 2780 quality bar §7.
+
+- **What:** a separate PR in `FinnaAI/matrix-os-site` under `content/docs/` covering Office home, Docs and Sheets, Mail, Calendar, Ask about this, and Shared with me. Copy follows the shipped UI; no provider names or internal paths.
+- **Owner:** the WS-10 builder (ENG-766), reviewed by Hamed. ENG-702 (website) does not cover it.
+- **When:** drafted with the last user-visible layer of each stack, merged before `studio_v2_office` passes internal rollout.
+- **Done when:** the pages are live on matrix-os.com/docs and the site PR is linked from ENG-766 and from that last layer's PR body.
