@@ -382,6 +382,8 @@ A working slice on its own: Chat agents and the bridge can list and read threads
 
 ### C1 `feat(calendar): add the Today home with proposals to approve`
 
+Extend `CalendarProvider.createEvent` and the gateway action's validated DTO to carry the proposal ID. Cover the Google adapter end to end using a deterministic provider event identity derived from owner, calendar and proposal. Match the intent before reusing an existing event. Reuse this path in C2.
+
 **Files:**
 - `home/apps/calendar/src/ui/home/{CalendarHome.tsx,TodayTimeline.tsx,ApproveList.tsx,home-model.ts}`
 - `home/apps/calendar/src/ui/CalendarToolbar.tsx` (Today tab)
@@ -394,6 +396,7 @@ A working slice on its own: Chat agents and the bridge can list and read threads
   - an expired proposal is excluded from "To approve".
 - the flag-off fallback leaves Week as the default.
 - `tests/default-apps/calendar/ui/today-home.test.tsx`: Add on a proposal is disabled while in flight and the provider create carries the proposal id, so a double click creates one event.
+- Through the real gateway action and provider adapter with an HTTP fixture, accept the first provider write but drop its response. Retry the same proposal from another window and verify that it returns the first matching event. Changed inputs under the same proposal ID return a conflict, and no duplicate event or invite is created.
 
 **Acceptance:** H.4, H.4d, and the H.5 calendar card.
 
