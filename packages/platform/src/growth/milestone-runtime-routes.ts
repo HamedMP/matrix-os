@@ -5,7 +5,7 @@ import { MilestoneReportSchema, type MilestoneReportResponse } from '@matrix-os/
 import { getRunningUserMachineByHandle, type PlatformDB } from '../db.js';
 import { buildPlatformRuntimeVerificationToken, timingSafeTokenEquals } from '../platform-token.js';
 import type { GrowthGates } from './flags.js';
-import { recordMilestone } from './milestone-repository.js';
+import { MilestoneOwnerDeletedError, recordMilestone } from './milestone-repository.js';
 import { growthError } from './waitlist-routes.js';
 
 /**
@@ -85,6 +85,7 @@ export function createMilestoneRuntimeRoutes(deps: MilestoneRouteDeps): Hono {
         };
         return c.json(body);
       } catch (error: unknown) {
+        if (error instanceof MilestoneOwnerDeletedError) return growthError(c, 401, 'unauthorized');
         console.error('[growth] milestone report failed', error instanceof Error ? error.name : 'unknown');
         return growthError(c, 503, 'unavailable');
       }
