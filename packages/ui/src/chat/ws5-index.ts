@@ -1,6 +1,12 @@
 /** WS-5 (spec 2783) chat exports, re-exported once from the package index. */
 export { useChatMemoryRememberedTick, type ChatMemoryRememberedSubscribe } from "./use-chat-memory-remembered.js";
 export { createWs5ChatClient, subscribeToChatMemoryRemembered, type Ws5ChatClient, type Ws5ChatRequest, type ChatCreateResult } from "./ws5-chat-client.js";
+export { createChatDefaultsClient, type ChatDefaultsClient } from "./chat-defaults-client.js";
+export { useChatDefaults } from "./use-chat-defaults.js";
+export {
+  resolveNewChatSelection, NEW_CHAT_DEFAULT_UNAVAILABLE, PROJECT_DEFAULT_UNAVAILABLE,
+  type NewChatSelectionSource, type ResolvedNewChatSelection,
+} from "./resolve-new-chat-selection.js";
 export { chatRowStatus, chatRowStatusKind, chatRowStatusLabel, CHAT_ROW_STATUS_STALE_MS, type ChatRowStatus, type ChatRowStatusKind } from "./chat-row-status.js";
 export { MasterChatHeader } from "./MasterChatHeader.js";
 export { masterChatSeesItems, type MasterChatSees } from "./master-chat-sees.js";

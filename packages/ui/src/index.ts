@@ -99,6 +99,7 @@ export type { CanonicalProviderChoice } from "./canonical-provider-choice.js";
 export {
   applyCanonicalComposerPreference,
   canonicalComposerSelectionIsAvailable,
+  canonicalComposerSelectionIsRunnable,
   changeCanonicalComposerInstance,
   createCanonicalComposerSelection,
   providerInstanceIsLocked,
