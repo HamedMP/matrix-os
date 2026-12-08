@@ -11,12 +11,23 @@ const muted: CSSProperties = { color: "var(--matrix-muted-fg)", fontSize: 12 };
 const cardStyle: CSSProperties = { flex: 1, minWidth: 150, padding: 12, border: "1px solid var(--matrix-border)", borderRadius: "var(--matrix-radius-md)" };
 const cell: CSSProperties = { padding: "8px 10px", borderTop: "1px solid var(--matrix-border)", fontSize: 13 };
 
-export function FleetView({ client, organizationId, organizationName, fdeBadge, onProvision }: {
+function FleetHeaderActions({ onProvision, onHandOver }: { onProvision?: (() => void) | undefined; onHandOver?: (() => void) | undefined }) {
+  return (
+    <>
+      {onProvision ? <Button size="sm" variant="secondary" onClick={onProvision}>+ Provision more</Button> : null}
+      {onHandOver ? <Button size="sm" variant="ghost" onClick={onHandOver}>Hand over</Button> : null}
+    </>
+  );
+}
+
+export function FleetView({ client, organizationId, organizationName, fdeBadge, onProvision, onHandOver }: {
   client: TeamClient;
   organizationId: string;
   organizationName: string;
   fdeBadge?: string;
   onProvision?: () => void;
+  /** An FDE with an active engagement: opens Hand over (23.7). */
+  onHandOver?: () => void;
 }) {
   const [view, setView] = useState<FleetViewData | null>(null);
   const [lastSuccessAt, setLastSuccessAt] = useState<number | null>(null);
@@ -61,7 +72,7 @@ export function FleetView({ client, organizationId, organizationName, fdeBadge, 
           {fdeBadge ? <span style={{ ...muted, padding: "1px 6px", border: "1px solid var(--matrix-border)", borderRadius: 4 }}>{fdeBadge}</span> : null}
           {connection !== "live" ? <span role="status" style={muted}>{connection === "offline" ? "Offline · showing the last known fleet" : "Reconnecting…"}</span> : null}
         </div>
-        {onProvision ? <Button size="sm" variant="secondary" onClick={onProvision}>+ Provision more</Button> : null}
+        <FleetHeaderActions onProvision={onProvision} onHandOver={onHandOver} />
       </header>
       {!view ? (connection === "offline" ? <p role="alert" style={{ ...muted, marginTop: 16 }}>Couldn't load the fleet · <Button size="sm" variant="ghost" onClick={() => { load(); }}>Retry</Button></p> : <p role="status" style={{ ...muted, marginTop: 16 }}>Loading…</p>) : (
         <>

@@ -5,3 +5,5 @@ export * from "./fleet-view-model.js";
 export * from "./FleetView.js";
 export * from "./payer-model.js";
 export * from "./PayerSettings.js";
+export * from "./handover-model.js";
+export * from "./HandoverDialog.js";
