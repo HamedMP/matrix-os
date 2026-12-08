@@ -1,0 +1,11 @@
+export { createMatrixClient, type MatrixClient, type MatrixClientOptions, type ClientCapabilities, type SystemDescription } from "./client.js";
+export { httpTransport, type ClientAuth, type HttpTransportOptions } from "./transport-http.js";
+export { DEFAULT_CALL_TIMEOUT_MS, MAX_CALL_TIMEOUT_MS, type CallOptions, type ClientTransport } from "./transport.js";
+export {
+  CLIENT_ERROR_CODES, CLIENT_ERROR_MESSAGES, GENERIC_ERROR_MESSAGE, MatrixClientError, clientErrorMessage, isMatrixClientError,
+  type ClientErrorCode,
+} from "./errors.js";
+export { createConnectionMonitor, OFFLINE_AFTER_MS, RECONNECTING_AFTER_MS, type ConnectionMonitor, type ConnectionState } from "./connection.js";
+export type { ClientFlags } from "./flags.js";
+export type { GatewayCallName, GatewayNamespaces } from "./namespaces.js";
+// Domain modules (spec 2773 S7): one export line each, owned by the domain workstream.

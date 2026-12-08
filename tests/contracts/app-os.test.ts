@@ -61,7 +61,7 @@ describe("App OS scopes", () => {
       "chats.read": "ordinary", "chats.organize": "ordinary", "chats.send": "risky",
       "chats.approve": "risky", "chats.delete": "risky",
       "desktop.windows": "ordinary", "desktop.replace": "risky",
-      "settings.write": "risky", "agents.run": "risky", "apps.write": "risky",
+      "settings.write": "risky", "agents.run": "risky", "apps.write": "risky", "system.read": "ordinary",
     });
     for (const { tier, title, warning } of Object.values(APP_OS_SCOPES)) {
       expect(title.trim()).not.toBe("");
@@ -812,6 +812,7 @@ describe.each([
     expect(states).toEqual({
       "notes.list": "available", "notes.add": "unavailable", "terminal.tabs.list": "needs_approval",
       "terminal.events": "unavailable", "terminal.tab.attach": "unavailable", "permissions.request": "unavailable",
+      "system.describe": "unavailable",
     });
     expect(Object.keys(description)).toEqual(["version", "operations"]);
   });

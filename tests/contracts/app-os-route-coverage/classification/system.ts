@@ -1,6 +1,8 @@
-import { notForApps, planned, type ClassificationGroup } from "./types.js";
+import { exposed, notForApps, planned, type ClassificationGroup } from "./types.js";
 
 export const SYSTEM_ROUTES: ClassificationGroup[] = [
+  // `system.describe` is the public projection of system info (spec 2773 F2).
+  exposed("system.describe", ["GET /api/system/info"]),
   // Pairing and machines. Accounts and computers belong to the platform: see non-gateway.ts
   notForApps("Handles raw credentials or tokens", [
     "GET /api/desktop-pairing",
@@ -133,7 +135,6 @@ export const SYSTEM_ROUTES: ClassificationGroup[] = [
     "GET /api/settings/wallpapers",
     "GET /api/system/activity",
     "POST /api/system/activity/actions",
-    "GET /api/system/info",
     "GET /health",
   ]),
   // Voice
