@@ -37,7 +37,7 @@ it("rejects unsupported event wire versions before opening the stream", async ()
   const app = new Hono();
   const open = vi.fn();
   registerCanonicalChatEventHttpRoute({ app, getPrincipal: () => ({ userId: "owner", source: "jwt" }), stream: { open } });
-  expect((await app.request("/api/chats/events?eventVersion=2", { headers: { accept: "text/event-stream" } })).status).toBe(400);
+  expect((await app.request("/api/chats/events?eventVersion=3", { headers: { accept: "text/event-stream" } })).status).toBe(400);
   expect(open).not.toHaveBeenCalled();
 });
 

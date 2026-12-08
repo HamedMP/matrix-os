@@ -33,7 +33,7 @@ function gateway() {
     await next();
   });
   app.route("/", createMemoryLearningRoutes({
-    learning: new MemoryLearningService(h.fixture.db as never, memory, { MATRIX_FLAGS: "all" }),
+    learning: new MemoryLearningService(h.chats, memory, { MATRIX_FLAGS: "all" }),
     port: createMemoryPort(memory), getPrincipal: () => ({ source: "jwt", userId: ownerId }), env: { MATRIX_FLAGS: "all" },
   }));
   return (token: string, path: string, body: unknown) => app.request(path, {
@@ -63,7 +63,7 @@ it("refuses remember in the route for a run context that is not an action grant"
     const app = new Hono();
     app.use("*", async (c, next) => { c.set(MATRIX_MCP_RUN_CONTEXT_KEY as never, { actorId: ownerId, runId: "run_plan_mode", scope } as never); await next(); });
     app.route("/", createMemoryLearningRoutes({
-      learning: new MemoryLearningService(h.fixture.db as never, memory, { MATRIX_FLAGS: "all" }),
+      learning: new MemoryLearningService(h.chats, memory, { MATRIX_FLAGS: "all" }),
       port: createMemoryPort(memory), getPrincipal: () => ({ source: "jwt", userId: ownerId }), env: { MATRIX_FLAGS: "all" },
     }));
     const response = await app.request("/api/memory/remember", {
