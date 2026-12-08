@@ -9,7 +9,7 @@ export type SessionPhase = "attaching" | "observing" | "controlling" | "reconnec
 
 export interface SessionMode {
   phase: SessionPhase;
-  /** The user asked to type here; reconnects ask for the writer lease again. */
+  /** The user asked to type here; a reconnect inside the held-input window asks for the writer lease again. */
   wantsControl: boolean;
   /** Another device took the lease from this one. */
   leaseRevoked: boolean;
@@ -25,6 +25,8 @@ export type SessionEvent =
   | { type: "lease-revoked" }
   | { type: "socket-closed" }
   | { type: "socket-failed" }
+  /** The outage outlasted the held-input window (5 s from the drop). */
+  | { type: "control-lapsed" }
   | { type: "exit"; exitCode: number | null }
   | { type: "retry" };
 
@@ -60,6 +62,12 @@ export function reduceSessionMode(mode: SessionMode, event: SessionEvent): Sessi
       return mode.phase === "failed" ? mode : { ...mode, phase: "reconnecting" };
     case "socket-failed":
       return { ...mode, phase: "failed" };
+    case "control-lapsed":
+      // Away too long to assume the terminal is as this device left it: the reconnect
+      // comes back watching, and only "Take control" asks for the writer lease again.
+      return mode.resumeTo === "controlling" && (mode.phase === "reconnecting" || mode.phase === "failed")
+        ? { ...mode, wantsControl: false, resumeTo: "observing" }
+        : mode;
     case "exit":
       return { ...mode, phase: "ended", exitCode: event.exitCode, wantsControl: false };
     case "retry":
@@ -69,6 +77,20 @@ export function reduceSessionMode(mode: SessionMode, event: SessionEvent): Sessi
       return never;
     }
   }
+}
+
+/**
+ * Whether a reconnect that came back as the writer took the lease from another
+ * device. The computer numbers leases per terminal: each claim adds one, and the
+ * count starts over once nobody is attached. This device's own reconnect is
+ * therefore one past the lease it held (`before`), or 1 after the count started
+ * over; anything else means another device claimed in between. The number is
+ * not a stable lease identity, so a match is the absence of evidence, not proof.
+ * A computer that reports no lease numbers gives nothing to compare.
+ */
+export function leaseTakenOver(before: number | null, after: number | null): boolean {
+  if (before === null) return false;
+  return after !== before + 1 && after !== 1;
 }
 
 /** Whether keys typed now go to the computer, wait for a reconnect, or are not accepted. */
