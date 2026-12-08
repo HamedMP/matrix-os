@@ -24,7 +24,8 @@ export interface InstallDialogProps {
   refreshInventory(): void;
   onInstalled(job: StoreInstallJob): void;
   onOpen(path: string, name: string): void;
-  onClose(): void;
+  /** `pendingJobId` names an install still running when the dialog is hidden, so the page can keep following it. */
+  onClose(pendingJobId?: string | null): void;
 }
 
 type ConnectState = { service: string; status: "connecting" } | { service: string; status: "failed"; reason: StoreConnectFailure } | null;
@@ -258,16 +259,17 @@ export function InstallDialog({ listing, client, port, inventory, refreshInvento
     );
   };
 
+  const close = () => onClose(job && !isTerminal(job) ? job.id : null);
   const steps = plan ? installSteps(plan) : [];
   return (
-    <Dialog open onClose={onClose} aria-label={`Install ${listing.name}`} className="matrix-store mxs-dialog" style={{ maxWidth: 560 }}>
+    <Dialog open onClose={close} aria-label={`Install ${listing.name}`} className="matrix-store mxs-dialog" style={{ maxWidth: 560 }}>
       <header className="mxs-dialog__head">
         <StoreAppIcon src={port.iconUrl(listing.icon)} name={listing.name} size={40} />
         <div><h2 className="mxs-dialog__title">Get {listing.name}</h2>{plan ? <p className="mxs-muted">Installs on {plan.computer.name}</p> : null}</div>
-        <button type="button" className="mxs-btn mxs-btn--ghost mxs-dialog__close" aria-label="Close" onClick={onClose}>✕</button>
+        <button type="button" className="mxs-btn mxs-btn--ghost mxs-dialog__close" aria-label="Close" onClick={close}>✕</button>
       </header>
       <InstallBody client={client} planError={planError} plan={plan} step={step} steps={steps} job={job} inventory={effectiveInventory} connect={connect} starting={starting}
-        onRetryPlan={() => setAttempt(n => n + 1)} onConnect={startConnect} onStep={setStep} onInstall={install} onClose={onClose}
+        onRetryPlan={() => setAttempt(n => n + 1)} onConnect={startConnect} onStep={setStep} onInstall={install} onClose={close}
         onRetryInstall={() => { setJob(null); setAttempt(n => n + 1); }} onOpen={onOpen} />
     </Dialog>
   );
