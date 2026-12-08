@@ -6,6 +6,12 @@ import { BRAIN_INDEX_BODY_MAX_BYTES, noteNameFromPath, parseNote, truncateUtf8 }
 const LINK_INSERT_CHUNK = 500;
 /** The most notes the index holds; the same number as the vault scan cap. */
 export const BRAIN_INDEX_MAX_NOTES = 50_000;
+/** Mixed into the per-vault advisory key that serializes new-note admission. */
+const ADMISSION_LOCK_SEED = 278_500_702;
+/** Within this many notes of the cap, every new note counts the table before it is admitted. */
+const ADMISSION_COUNT_HEADROOM = 1_000;
+
+export type IndexNoteResult = "indexed" | "unchanged" | "over_limit";
 
 /** Postgres `program_limit_exceeded`: the text has more distinct words than one tsvector holds. */
 function isSearchVectorTooLong(error: unknown): boolean {
@@ -18,6 +24,8 @@ export class VaultIndex {
   /** Live note count as last read, adjusted on admitted inserts; null means read it again. */
   private knownCount: number | null = null;
   private overLimit = false;
+  /** Tail of the new-note writes in flight on this index; each waits for the one before it. */
+  private admissions: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly db: Kysely<BrainDatabase>, readonly ownerId: string, private readonly computerId: string | null = null,
@@ -53,25 +61,18 @@ export class VaultIndex {
    * already in the index is always updated; a new one is refused once the index holds the cap, and
    * the refusal is reported through `limitReached`.
    */
-  async indexNote(path: string, content: string, contentHash: string, occurredAt: Date): Promise<"indexed" | "unchanged" | "over_limit"> {
-    const sourceId = await this.sourceId();
-    const live = await this.db.selectFrom("brain_items").select("id")
-      .where("source_id", "=", sourceId).where("external_id", "=", path).where("deleted_at", "is", null).executeTakeFirst();
-    if (!live) {
-      // The count is re-read only when unknown or at the cap, so a full scan does not count per file.
-      if (this.knownCount === null || this.knownCount >= this.maxNotes) this.knownCount = await this.liveCount();
-      if (this.knownCount >= this.maxNotes) {
-        this.overLimit = true;
-        return "over_limit";
-      }
-    }
-    const changed = await this.upsertNote(path, content, contentHash, occurredAt);
-    if (!live && changed && this.knownCount !== null) this.knownCount += 1;
-    return changed ? "indexed" : "unchanged";
+  async indexNote(path: string, content: string, contentHash: string, occurredAt: Date): Promise<IndexNoteResult> {
+    const outcome = await this.write(path, content, contentHash, occurredAt, true);
+    if (outcome === "over_limit") this.overLimit = true;
+    return outcome;
   }
 
-  /** Upserts one note and replaces its outgoing links in one transaction. Returns false when nothing changed. */
+  /** Upserts one note and replaces its outgoing links in one transaction, without the cap. Returns false when nothing changed. */
   async upsertNote(path: string, content: string, contentHash: string, occurredAt: Date): Promise<boolean> {
+    return (await this.write(path, content, contentHash, occurredAt, false)) === "indexed";
+  }
+
+  private async write(path: string, content: string, contentHash: string, occurredAt: Date, admit: boolean): Promise<IndexNoteResult> {
     const sourceId = await this.sourceId();
     const parsed = parseNote(path, content);
     const body = truncateUtf8(content, BRAIN_INDEX_BODY_MAX_BYTES);
@@ -81,19 +82,55 @@ export class VaultIndex {
     for (;;) {
       const searchText = body.length < content.length && budget > BRAIN_INDEX_BODY_MAX_BYTES ? truncateUtf8(content, budget) : null;
       try {
-        return await this.writeNote(sourceId, path, parsed, body, searchText, contentHash, occurredAt);
+        const attempt = () => this.writeNote(sourceId, path, parsed, body, searchText, contentHash, occurredAt, admit);
+        return await (admit ? this.admitInTurn(sourceId, path, attempt) : attempt());
       } catch (error: unknown) {
+        // A failed write may have left the remembered count ahead of the table: read it again.
+        this.knownCount = null;
         if (searchText === null || !isSearchVectorTooLong(error)) throw error;
         budget = Math.floor(budget / 2);
       }
     }
   }
 
+  /**
+   * Runs a write that may add a note after every earlier one on this index has finished. The
+   * advisory lock in the transaction orders writers on different connections; this orders the ones
+   * that share a connection (where that lock is re-entrant). A note already indexed skips the line.
+   */
+  private async admitInTurn(sourceId: string, path: string, attempt: () => Promise<IndexNoteResult>): Promise<IndexNoteResult> {
+    const live = await this.db.selectFrom("brain_items").select("id")
+      .where("source_id", "=", sourceId).where("external_id", "=", path).where("deleted_at", "is", null).executeTakeFirst();
+    if (live) return attempt();
+    const run = this.admissions.then(attempt);
+    this.admissions = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
   private writeNote(
     sourceId: string, path: string, parsed: ReturnType<typeof parseNote>, body: string, searchText: string | null,
-    contentHash: string, occurredAt: Date,
-  ): Promise<boolean> {
+    contentHash: string, occurredAt: Date, admit: boolean,
+  ): Promise<IndexNoteResult> {
     return this.db.transaction().execute(async (trx) => {
+      let admitted = false;
+      if (admit) {
+        const live = await trx.selectFrom("brain_items").select("id")
+          .where("source_id", "=", sourceId).where("external_id", "=", path).where("deleted_at", "is", null).executeTakeFirst();
+        if (!live) {
+          // Admission is decided here, in the transaction that inserts: new notes of one vault take
+          // this lock one at a time, so two of them can never both take the last slot. The count is
+          // read under the lock unless the index is known to be far from the cap (a full scan does
+          // not count per file); the remembered count is only ever changed while holding the lock.
+          await sql`SELECT pg_advisory_xact_lock(hashtextextended(${sourceId}::text, ${ADMISSION_LOCK_SEED}))`.execute(trx);
+          if (this.knownCount === null || this.knownCount + ADMISSION_COUNT_HEADROOM >= this.maxNotes) {
+            const counted = await trx.selectFrom("brain_items").select(sql<string>`count(*)`.as("n"))
+              .where("source_id", "=", sourceId).where("deleted_at", "is", null).executeTakeFirstOrThrow();
+            this.knownCount = Number(counted.n);
+          }
+          if (this.knownCount >= this.maxNotes) return "over_limit";
+          admitted = true;
+        }
+      }
       const row = await trx.insertInto("brain_items")
         .values({
           source_id: sourceId, scope_id: this.ownerId, external_id: path, kind: "note", title: parsed.title,
@@ -108,7 +145,7 @@ export class VaultIndex {
         }).where(sql<boolean>`brain_items.content_hash IS DISTINCT FROM excluded.content_hash OR brain_items.deleted_at IS NOT NULL`))
         .returning("id")
         .executeTakeFirst();
-      if (!row) return false;
+      if (!row) return "unchanged";
       await trx.deleteFrom("brain_links").where("from_item_id", "=", row.id).where("kind", "=", "wikilink").execute();
       for (let i = 0; i < parsed.links.length; i += LINK_INSERT_CHUNK) {
         await trx.insertInto("brain_links")
@@ -116,7 +153,8 @@ export class VaultIndex {
           .onConflict((oc) => oc.doNothing())
           .execute();
       }
-      return true;
+      if (admitted && this.knownCount !== null) this.knownCount += 1;
+      return "indexed";
     });
   }
 
