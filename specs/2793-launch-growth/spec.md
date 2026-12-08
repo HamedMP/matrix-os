@@ -338,7 +338,7 @@ On the gateway (bootstrapped like `bootstrapChatSharing`), `growth_milestone_out
   - Every hostd read gets 10 s.
   - Insight extraction gets 10 min per job, then fails visibly with the chats still imported.
 - **Concurrency.**
-  - A claim race resolves with `UPDATE holds SET claimed_at … WHERE claimed_at IS NULL AND expires_at > now() - interval '2 minutes' RETURNING`.
+  - A claim race resolves with `UPDATE holds SET claimed_at … WHERE claimed_at IS NULL AND expires_at > :receivedAt AND now() < expires_at + interval '2 minutes' RETURNING`, where `:receivedAt` is the server time the claim request reached the route (never a client value). Only a claim that started before expiry gets the 2 min grace (§5); a claim started after the countdown ends is refused with `hold_expired`.
   - Cap plus holds is checked under the existing capacity advisory lock.
   - A campaign claim inserts the claim row first, then runs a guarded counter `UPDATE … WHERE state='active' AND revision=:r AND claimed_count < max_claims AND claimed_microusd + amount <= budget`. If that update touches zero rows, the transaction rolls back.
   - Resume-with-phone and staff decisions both write `WHERE revision = :base`; the loser gets 409 and the current state.

@@ -89,7 +89,7 @@ WS-7 also deletes these, by agreement with WS-15:
   - concurrent `bootstrapBrainDatabase` calls are idempotent;
   - templates are created with `wx` and never overwrite;
   - the tree is paginated (≤ 500 entries per page);
-  - a crash between temp write and rename leaves the old note intact, and the boot sweep removes the stray temp (symlinked temps are skipped);
+  - a crash between temp write and rename leaves the old note intact, and the sweep removes the stray temp (symlinked temps are skipped); a temp only 2 min old at boot survives the boot sweep and is removed by the periodic sweep once older than 10 min (fake timers); shutdown clears the sweep timer;
   - a startup failure in the brain bootstrap leaves the gateway up and Brain routes returning 503 `unavailable`;
   - shutdown drains SSE subscribers before the pool closes.
   - with fake timers, a quiet healthy events stream (heartbeat every 15 s) never shows Reconnecting or offline; a missed heartbeat shows Reconnecting at due + 800 ms and offline at due + 5 s; a closed stream shows them at once.
