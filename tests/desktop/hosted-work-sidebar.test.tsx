@@ -146,7 +146,7 @@ describe("HostedWorkSidebar", () => {
     useConnection.setState({ api: { openStream } as never });
     render(<WorkSurfaceRuntimeProvider active><HostedDraftReceipt /></WorkSurfaceRuntimeProvider>);
     await waitFor(() => expect(openStream).toHaveBeenCalled());
-    expect(openStream.mock.calls[0]![0]).toContain("eventVersion=1");
+    expect(openStream.mock.calls[0]![0]).toContain("eventVersion=2");
   });
   it("replaces an already-open draft on every outer New chat click", async () => {
     useTabs.getState().openTab({ kind: "work", title: "Chat", workRoute: "chat", chatView: "draft", closable: false });

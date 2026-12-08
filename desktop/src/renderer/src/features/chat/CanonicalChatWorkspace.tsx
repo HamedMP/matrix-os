@@ -9,7 +9,7 @@ import { useComposerSendHandoff } from "./use-composer-send-handoff";
 import { useChatSubmissionError } from "./use-chat-submission-error";
 import { BrowserPermissionReviewProvider, BrowserPermissionReminder, canonicalChatRunHarnessLabel } from "@matrix-os/ui";
 import { canonicalChatExecutionControls, canonicalChatFollowUp } from "@matrix-os/contracts";
-import { chatAttachmentComposerPolicy, planAwaitingApproval } from "@matrix-os/ui";
+import { chatAttachmentComposerPolicy, planAwaitingApproval, subscribeToChatMemoryRemembered, useChatMemoryRememberedTick, type ChatMemoryRememberedSubscribe } from "@matrix-os/ui";
 import { openChatProviderSettings } from "./open-chat-provider-settings";
 import { openProviderSettings } from "../settings/open-provider-settings";
 import { useProviderPreferences } from "../settings/provider-preferences";
@@ -555,7 +555,11 @@ function CanonicalChatWorkspaceContent({
     ? `${actorId}\u0000${authGeneration}\u0000${runtimeSlot}\u0000${controller.detail.record.chat.id}` : null;
   const credentialDisclosure = useChatCredentialDisclosure({ client, detail: controller.detail, scopeKey: credentialScopeKey });
   const artifactActions = useChatArtifactActions(api, controller.detail, projects);
-  const branchingActions = useDesktopChatBranching(api, controller.detail?.record.chat.id ?? null, () => { void controller.refresh(); }, { lastMessageId: controller.detail?.messages.at(-1)?.id, messageCount: controller.detail?.messages.length ?? 0 });
+  // A memory saved mid-reply shows its Remembered card at once (spec 2783 R15), from the owner chat stream.
+  const subscribeRemembered = useMemo<ChatMemoryRememberedSubscribe | null>(() => (eventSource
+    ? (chatId, listener) => subscribeToChatMemoryRemembered(eventSource, chatId, (notice) => listener(notice.memoryId)) : null), [eventSource]);
+  const remembered = useChatMemoryRememberedTick(subscribeRemembered, controller.detail?.record.chat.id ?? null);
+  const branchingActions = useDesktopChatBranching(api, controller.detail?.record.chat.id ?? null, () => { void controller.refresh(); }, { lastMessageId: controller.detail?.messages.at(-1)?.id, messageCount: controller.detail?.messages.length ?? 0, remembered });
   const memorySwitch = useDesktopChatMemorySwitch(api, controller.detail?.record.chat.id ?? null);
   const importedAssets = useImportedChatAssets(api, controller.detail?.record.chat.id);
 

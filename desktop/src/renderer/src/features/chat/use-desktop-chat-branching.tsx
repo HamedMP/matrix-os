@@ -22,11 +22,11 @@ export function desktopWs5Request(api: ApiClient): Ws5ChatRequest {
  * the canonical transcript; empty when the flags are off, so nothing renders.
  */
 export function useDesktopChatBranching(api: ApiClient | null | undefined, chatId: string | null, onTranscriptChanged?: () => void,
-  transcript?: { lastMessageId: string | undefined; messageCount: number }) {
+  transcript?: { lastMessageId: string | undefined; messageCount: number; remembered?: number }) {
   const [flagSource] = useState(createDesktopFeatureFlagSource);
   const enabled = useStudioV2Chat(flagSource);
   const client = useMemo(() => (api && enabled === true ? createWs5ChatClient(desktopWs5Request(api)) : null), [api, enabled]);
-  const branching = useChatBranching({ client, chatId, ...(onTranscriptChanged ? { onTranscriptChanged } : {}), ...(transcript ? { transcriptKey: transcript.messageCount } : {}) });
+  const branching = useChatBranching({ client, chatId, ...(onTranscriptChanged ? { onTranscriptChanged } : {}), ...(transcript ? { transcriptKey: `${transcript.messageCount}:${transcript.lastMessageId ?? ""}` } : {}) });
   const memoryClient = useMemo(() => (api && enabled === true ? createMemoryClient(desktopWs5Request(api)) : null), [api, enabled]);
   // Notices move to whichever message is last; dismissals are held here per chat so they stay dismissed.
   const [dismissed, setDismissed] = useState<{ chatId: string | null; ids: readonly string[] }>({ chatId, ids: [] });
@@ -42,7 +42,7 @@ export function useDesktopChatBranching(api: ApiClient | null | undefined, chatI
           {branching.rewind?.throughMessageId === message.id
             ? <RewindMarker hiddenMessages={branching.rewind.hiddenMessages} onUndo={() => { void branching.undoRewind(); }} /> : null}
           {transcript && message.id === transcript.lastMessageId
-            ? <MemoryRememberedNotices client={memoryClient} chatId={chatId} refreshKey={transcript.messageCount} dismissed={dismissedIds} onDismiss={onDismiss} /> : null}
+            ? <MemoryRememberedNotices client={memoryClient} chatId={chatId} refreshKey={`${transcript.messageCount}:${transcript.lastMessageId ?? ""}:${transcript.remembered ?? 0}`} dismissed={dismissedIds} onDismiss={onDismiss} /> : null}
         </>
       ),
       renderMessageActions: (message: ConversationMessagePresentation) => message.id.startsWith("msg_") ? (
