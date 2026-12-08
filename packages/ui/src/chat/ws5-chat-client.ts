@@ -10,7 +10,7 @@ import {
   type CanonicalChatRecord, type ChatCreateRequest, type ChatMasterScope, type MasterChatResponse,
 } from "@matrix-os/contracts";
 
-export type Ws5ChatRequest = (path: string, method: "GET" | "POST" | "PATCH" | "DELETE", body?: unknown) => Promise<unknown>;
+export type Ws5ChatRequest = (path: string, method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", body?: unknown) => Promise<unknown>;
 
 export interface ChatCreateResult {
   record: CanonicalChatRecord;
