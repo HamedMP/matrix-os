@@ -128,7 +128,10 @@ export function createPublicCallRunner(deps: Pick<PublicApiDeps, "dispatch" | "t
     if (caller.kind === "owner") return dispatch(caller, operation, parsed.data, scope);
 
     // Token: audited, scoped, per computer, rate limited (spec 2773 K3, K5).
-    const log = deps.auditLog ? await deps.auditLog().catch(() => null) : null;
+    const log = deps.auditLog ? await deps.auditLog().catch((error: unknown) => {
+      console.warn("[public-api] audit log unavailable", error instanceof Error ? error.name : "UnknownError");
+      return null;
+    }) : null;
     if (!log) return appOsFailure("unavailable");
     const entry = { tokenId: caller.claims.tid, tokenName: caller.claims.tname, operation, targetSummary: targetSummary(parsed.data), computer: runtimeSlot };
     if (!decideTokenCall({ claims: caller.claims, operation, scope, runtimeSlot }).allowed) {
