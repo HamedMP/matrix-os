@@ -6,6 +6,7 @@ import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { xtermTheme } from "@matrix-os/terminal-themes";
 import { useTerminalLooks, type AppearanceRequest, type TerminalLooks } from "@matrix-os/ui/terminal-appearance";
 import type { ApiClient } from "../../lib/api";
+import { getKernelSocket } from "../../lib/kernel-wiring";
 import { AppError } from "../../../../shared/app-error";
 import { useAppearance } from "../../stores/appearance";
 import { useTerminalAppearance } from "../../stores/terminal-appearance";
@@ -57,12 +58,25 @@ export function useDesktopTerminalLooks(): TerminalLooks | null {
 
 const unavailable: AppearanceRequest = async () => new Response(JSON.stringify({ error: "unavailable" }), { status: 503 });
 
+/**
+ * Saves from other windows and devices, announced on the kernel socket. A socket created
+ * later (runtime switch) is not followed; the focus refresh covers that case.
+ */
+function kernelAppearanceChanges(onChange: (revision: number) => void): () => void {
+  const socket = getKernelSocket();
+  if (!socket) return () => undefined;
+  return socket.subscribe((message) => {
+    const event = message as { type?: unknown; revision?: unknown };
+    if (event.type === "terminal-appearance:changed" && typeof event.revision === "number") onChange(event.revision);
+  });
+}
+
 /** Mounted once in the Terminals tab: applies the account look to every Electron terminal. */
 export function useDesktopAccountTerminalAppearance(api: AccountApi | null): void {
   // One transport per client, so the appearance hook does not reload every render.
   const request = useMemo(() => (api ? desktopAppearanceRequest(api) : unavailable), [api]);
   const mode = useAppearance((s) => s.resolvedMode);
-  const looks = useTerminalLooks(request, mode === "light" ? "light" : "dark");
+  const looks = useTerminalLooks(request, mode === "light" ? "light" : "dark", { changes: kernelAppearanceChanges });
   const setAccount = useTerminalAppearance((s) => s.setAccount);
   const { look, state } = looks;
   const appearance = state.status === "ready" ? state.appearance : null;
