@@ -199,6 +199,8 @@ export class MemoryRepository {
       try {
         const updated = await sql<MemoryRow>`UPDATE memory_items SET content = ${content}, content_hash = ${hash},
             pinned = ${patch.pinned ?? sql`pinned`}, scope = ${patch.scope ?? sql`scope`}, scope_ref = ${scopeRef},
+            left_private_at = CASE WHEN scope = 'private' AND ${patch.scope ?? sql`scope`} <> 'private' THEN now()
+              ELSE left_private_at END,
             revision = revision + 1, updated_at = now()
           WHERE ${this.where(owner)} AND id = ${id} AND state <> 'forgotten' AND revision = ${patch.baseRevision}
           RETURNING ${COLUMNS}`.execute(tx);
