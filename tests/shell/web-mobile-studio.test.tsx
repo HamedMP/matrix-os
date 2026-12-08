@@ -432,9 +432,19 @@ describe("Web Mobile arrival from another computer (Codex P0)", () => {
 
   it("opens the session named in ?mobileSession and drops the parameter", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(routes());
-    window.history.replaceState(null, "", "/?mobileSession=tws_1%3Att_2");
+    const ref = `tws_${"a".repeat(32)}:tt_${"b".repeat(32)}`;
+    window.history.replaceState(null, "", `/?mobileSession=${encodeURIComponent(ref)}`);
     renderSwitch();
-    expect(await screen.findByTestId("terminal-app")).toHaveTextContent("tws_1:tt_2");
+    expect(await screen.findByTestId("terminal-app")).toHaveTextContent(ref);
+    expect(window.location.search).toBe("");
+  });
+
+  it("ignores a reference the terminal would refuse, instead of opening a blank terminal (Greptile #4217)", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(routes());
+    window.history.replaceState(null, "", "/?mobileSession=w%3At");
+    renderSwitch();
+    await screen.findByTestId("web-mobile-studio");
+    expect(screen.queryByTestId("terminal-app")).toBeNull();
     expect(window.location.search).toBe("");
   });
 
