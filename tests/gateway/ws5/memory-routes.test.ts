@@ -187,3 +187,11 @@ it("filters consumer scope before the limit", async () => {
   const recalled = (await port.recallForConsumer(h.owner(), { kind: "chat", shared: false, projectId: "matrix-os" })).map((i) => i.content);
   expect(recalled).toEqual(["Matrix uses pnpm"]);
 });
+
+// Fault: at the pin cap, retrying a pinned remember of an already stored text fails instead of returning it.
+it("returns an existing memory for a pinned remember retry at the pin cap", async () => {
+  const first = await memory.remember(h.owner(), fact("Pinned already", { pinned: true }));
+  for (let i = 0; i < MEMORY_MAX_PINNED - 1; i++) await memory.remember(h.owner(), fact(`Pin fill ${i}`, { pinned: true }));
+  const again = await memory.remember(h.owner(), fact("Pinned already", { pinned: true }));
+  expect(again).toMatchObject({ created: false, item: { id: first.item.id } });
+});
