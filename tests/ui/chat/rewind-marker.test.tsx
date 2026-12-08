@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@t
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { sql } from "kysely";
 import { RewindMarker } from "../../../packages/ui/src/chat/RewindMarker.js";
-import { REWIND_BUSY, UNDO_EXPIRED, useChatBranching } from "../../../packages/ui/src/chat/use-chat-branching.js";
+import { UNDO_EXPIRED, useChatBranching } from "../../../packages/ui/src/chat/use-chat-branching.js";
 import { createWs5ChatClient } from "../../../packages/ui/src/chat/ws5-chat-client.js";
 import { createWs5TestApp, seedChatMessages } from "../../gateway/ws5/ws5-test-app.js";
 
@@ -51,7 +51,7 @@ it("rewinds through the real routes, keeps Undo across a reload, and Undo restor
 });
 
 // Fault: a failed Undo or a rewind during a run shows raw errors, or keeps a dead Undo on screen.
-it("explains a run in progress and an expired Undo with allowlisted copy", async () => {
+it("explains an expired Undo with allowlisted copy and asks before rewinding a running chat", async () => {
   // The seeded run has a placeholder capability snapshot the detail read rejects, so read the revision directly;
   // the rewind itself still goes through the real route, which decides "busy".
   const client = { ...createWs5ChatClient(h.request), revision: async () => (await h.chats.get(h.owner(), chatId))!.chat.revision };
@@ -68,7 +68,9 @@ it("explains a run in progress and an expired Undo with allowlisted copy", async
     capability_snapshot: sql`'{}'::jsonb`, created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
   } as never).execute();
   await act(async () => { await result.current.rewindTo(ids[0]!); });
-  expect(result.current.errorFor(ids[0]!)).toBe(REWIND_BUSY);
+  // A running reply is not an error: the hook asks first (covered in rewind-confirm.test.tsx).
+  expect(result.current.pendingRewindConfirm).toEqual({ messageId: ids[0] });
+  expect(result.current.errorFor(ids[0]!)).toBeNull();
 });
 
 // Fault: an expired Undo stays offered after the next send; a late Undo for chat A clears chat B's Undo.
