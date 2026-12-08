@@ -22,7 +22,8 @@ export function LearnedView({ client, session, busy, onNoted, onConfirm, onBack 
   session: BrainOnboardingState;
   busy: boolean;
   onNoted(next: BrainNotedChip[]): void;
-  onConfirm(): void;
+  /** Receives the candidates on screen, so only what the owner reviewed is confirmed. */
+  onConfirm(reviewed: ReadonlyArray<{ id: string; revision: number }>): void;
   onBack(): void;
 }) {
   const groups = GROUPS.map((group) => ({ ...group, chips: session.noted.filter((chip) => chip.kind === group.kind) })).filter((group) => group.chips.length > 0);
@@ -49,7 +50,7 @@ export function LearnedView({ client, session, busy, onNoted, onConfirm, onBack 
       )}
       <div className="her-footer">
         <button type="button" className="her-button her-button--ghost" disabled={busy} onClick={onBack}>Back</button>
-        <button type="button" className="her-button her-button--primary" disabled={busy || nothing} onClick={onConfirm}>Looks right</button>
+        <button type="button" className="her-button her-button--primary" disabled={busy || nothing} onClick={() => onConfirm(sources.entities.map(({ id, revision }) => ({ id, revision })))}>Looks right</button>
       </div>
     </div>
   );

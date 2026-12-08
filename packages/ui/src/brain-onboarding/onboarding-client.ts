@@ -3,7 +3,7 @@ import { z } from "zod/v4";
 import {
   BrainErrorCodeSchema, BrainOnboardingStateSchema, BrainOnboardingSummarySchema, BrainSuggestionSchema, BrainSuggestionsResponseSchema,
   type BrainErrorCode, type BrainNotedChip, type BrainOnboardingStage, type BrainOnboardingState, type BrainOnboardingSummary,
-  type BrainSuggestion, type BrainSuggestionsResponse, BrainEntityListSchema, type BrainEntity,
+  type BrainSuggestion, type BrainSuggestionsResponse, BrainEntityListSchema, type BrainEntity, BRAIN_ONBOARDING_REVIEWED_MAX,
 } from "@matrix-os/contracts/brain";
 import type { BrainFetch } from "../brain/brain-client.js";
 
@@ -21,9 +21,12 @@ export interface OnboardingClient {
   updateNoted(sessionId: string, baseRevision: number, noted: BrainNotedChip[]): Promise<BrainOnboardingState>;
   advance(sessionId: string, baseRevision: number, stage: Exclude<BrainOnboardingStage, "done">): Promise<BrainOnboardingState>;
   complete(sessionId: string, baseRevision: number): Promise<BrainOnboardingState>;
-  /** C5 "Looks right": writes the person notes and moves on to suggestions. */
-  confirmLearned(sessionId: string, baseRevision: number): Promise<BrainOnboardingState>;
-  /** C5: what Brain learned from sources, still to confirm; empty when there are no sources yet. */
+  /**
+   * C5 "Looks right": writes the person notes, confirms exactly the candidates the owner saw (at the
+   * revisions shown), and moves on to suggestions.
+   */
+  confirmLearned(sessionId: string, baseRevision: number, reviewed: ReadonlyArray<{ id: string; revision: number }>): Promise<BrainOnboardingState>;
+  /** C5: what Brain learned from sources, still to confirm (all pages, up to the reviewed cap); empty without sources. */
   learnedEntities(): Promise<BrainEntity[]>;
   dismissEntity(id: string, baseRevision: number): Promise<void>;
   suggestions(): Promise<BrainSuggestionsResponse>;
@@ -68,10 +71,21 @@ export function createOnboardingClient(fetch: BrainFetch): OnboardingClient {
     updateNoted: (sessionId, baseRevision, noted) => call("POST", `${base}/noted`, session, { sessionId, baseRevision, noted }),
     advance: (sessionId, baseRevision, stage) => call("POST", `${base}/stage`, session, { sessionId, baseRevision, stage }),
     complete: (sessionId, baseRevision) => call("POST", `${base}/complete`, session, { sessionId, baseRevision }),
-    confirmLearned: (sessionId, baseRevision) => call("POST", `${base}/learned/confirm`, session, { sessionId, baseRevision }),
+    confirmLearned: (sessionId, baseRevision, reviewed) => call("POST", `${base}/learned/confirm`, session, {
+      sessionId, baseRevision, reviewed: reviewed.slice(0, BRAIN_ONBOARDING_REVIEWED_MAX).map(({ id, revision }) => ({ id, revision })),
+    }),
     learnedEntities: async () => {
       try {
-        return await call("GET", "/api/brain/entities?status=candidate", (value) => BrainEntityListSchema.parse(value).entities);
+        const entities: BrainEntity[] = [];
+        let cursor: string | null = null;
+        // Every page, bounded by what one "Looks right" can confirm.
+        do {
+          const query: string = cursor ? `&cursor=${encodeURIComponent(cursor)}` : "";
+          const page = await call("GET", `/api/brain/entities?status=candidate&limit=500${query}`, (value) => BrainEntityListSchema.parse(value));
+          entities.push(...page.entities);
+          cursor = page.nextCursor;
+        } while (cursor && entities.length < BRAIN_ONBOARDING_REVIEWED_MAX);
+        return entities.slice(0, BRAIN_ONBOARDING_REVIEWED_MAX);
       } catch (error: unknown) {
         // Personal sources off or not set up yet: C5 simply shows no source groups.
         if (error instanceof OnboardingRequestError && (error.status === 503 || error.status === 404)) return [];

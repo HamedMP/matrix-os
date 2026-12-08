@@ -82,6 +82,8 @@ describe("Her onboarding (typed path)", () => {
     expect(screen.getByRole("region", { name: "Subscriptions" })).not.toHaveTextContent("Gym");
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Looks right" })); });
     expect(client.confirmLearned).toHaveBeenCalledOnce();
+    // Only what was on screen is confirmed: Netflix at its revision, not the dismissed Gym.
+    expect(vi.mocked(client.confirmLearned).mock.calls[0]![2]).toEqual([{ id: "44444444-4444-4444-8444-444444444444", revision: 1 }]);
     expect(await screen.findByText("Here's what I can set up for you")).toBeInTheDocument();
     expect(screen.getByText("0 added · 0 not now")).toBeInTheDocument();
     await act(async () => { fireEvent.click(screen.getAllByRole("button", { name: "Accept" })[0]!); });
