@@ -218,6 +218,20 @@ describe("Web Studio", () => {
     expect(screen.getByTestId("surface")).toHaveTextContent("apps/notes/index.html:active");
   });
 
+  // Fault: the palette focusing an already-open app left the Apps page covering it.
+  it("any focus change (e.g. the palette focusing an open app) closes the Apps page", () => {
+    useWindowManager.setState({ windows: [
+      { id: "w1", title: "Notes", path: "apps/notes/index.html", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 },
+      { id: "w2", title: "Files", path: "__file-browser__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 2 },
+    ], focusedWindowId: "w1" });
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    fireEvent.click(screen.getByRole("button", { name: "Apps" }));
+    expect(screen.getByRole("button", { name: "apps page" })).toBeInTheDocument();
+    act(() => { useWindowManager.getState().restoreAndFocusWindow("w2"); });
+    expect(screen.queryByRole("button", { name: "apps page" })).toBeNull();
+  });
+
   it("selecting a tab while Apps is open closes Apps; covered content is inert", () => {
     useWindowManager.setState({ windows: [{ id: "w1", title: "Notes", path: "apps/notes/index.html", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: "w1" });
     useWebStudioShell.setState({ active: true });
