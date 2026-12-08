@@ -67,7 +67,9 @@ describe.skipIf(skip)("herdr facts", () => {
     await runtime.createTab(workspace.id, { name: "agent", cwd: "", command: ["sh", "-c", REPORT("blocked", "Allow edit?")] });
     // Failure injection only: a read that times out (the core restarts itself, so a real outage is not deterministic).
     let failing = false;
-    const source = { statuses: () => failing ? Promise.reject(new TerminalRuntimeError("unavailable")) : herdr.statuses() };
+    const source = {
+      statuses: (sessionNames: readonly string[]) => failing ? Promise.reject(new TerminalRuntimeError("unavailable")) : herdr.statuses(sessionNames),
+    };
     const index = createTerminalAgentStatusIndex({ homePath, store, herdr: source });
     const reported = await until(async () => {
       const entries = await index.list();
