@@ -2,3 +2,4 @@ export { ConnectAgentSection, type ConnectAgentSectionProps } from "./ConnectAge
 export { AGENT_CLIENTS, agentConfigSnippet, isTokenExpired, maskedToken, tokenRowDetail, type AgentClient } from "./model.js";
 export { ActivityLog, type ActivityLogProps } from "./ActivityLog.js";
 export { CLI_INSTALL_COMMAND, CLI_RUN_COMMAND, CliSettings, type CliBehaviour, type CliSettingsProps } from "./CliSettings.js";
+export { ConnectAgentDisabled } from "./ConnectAgentDisabled.js";
