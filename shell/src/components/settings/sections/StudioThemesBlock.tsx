@@ -32,7 +32,14 @@ export function StudioThemesBlock({ onOpenFolder }: { onOpenFolder?: () => void 
   }, []);
 
   useEffect(() => {
-    if (enabled) void load();
+    if (!enabled) return;
+    void load();
+    // A dropped theme file or a change from another device shows without a reload (T4).
+    const subscription = getShellMatrixClient().subscribe("themes.events", {
+      onEvent: () => { void load(); },
+      resync: () => load().then(() => undefined),
+    });
+    return () => subscription.close();
   }, [enabled, load]);
 
   const apply = useCallback((patch: Patch) => {

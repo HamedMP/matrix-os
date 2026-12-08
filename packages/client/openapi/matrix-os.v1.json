@@ -1597,6 +1597,108 @@
                         },
                         "fellBack": {
                           "type": "boolean"
+                        },
+                        "dataTheme": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "schemaVersion": {
+                                  "type": "number",
+                                  "const": 1
+                                },
+                                "id": {
+                                  "type": "string",
+                                  "pattern": "^[a-z0-9][a-z0-9-]{0,47}$"
+                                },
+                                "name": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 64
+                                },
+                                "base": {
+                                  "type": "string",
+                                  "enum": [
+                                    "light",
+                                    "dark"
+                                  ]
+                                },
+                                "canvas": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "accent": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "tokens": {
+                                  "type": "object",
+                                  "propertyNames": {
+                                    "type": "string",
+                                    "pattern": "^[a-zA-Z0-9]{1,32}$"
+                                  },
+                                  "additionalProperties": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-fA-F]{6}$"
+                                  }
+                                },
+                                "terminal": {
+                                  "type": "object",
+                                  "propertyNames": {
+                                    "type": "string",
+                                    "pattern": "^[a-zA-Z0-9]{1,32}$"
+                                  },
+                                  "additionalProperties": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-fA-F]{6}$"
+                                  }
+                                },
+                                "editor": {
+                                  "type": "object",
+                                  "propertyNames": {
+                                    "type": "string",
+                                    "pattern": "^[a-zA-Z0-9]{1,32}$"
+                                  },
+                                  "additionalProperties": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-fA-F]{6}$"
+                                  }
+                                },
+                                "background": {
+                                  "type": "object",
+                                  "properties": {
+                                    "image": {
+                                      "type": "string",
+                                      "pattern": "^[A-Za-z0-9_-][A-Za-z0-9_./-]{0,127}$"
+                                    },
+                                    "fit": {
+                                      "type": "string",
+                                      "enum": [
+                                        "cover",
+                                        "contain",
+                                        "tile"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "image",
+                                    "fit"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "schemaVersion",
+                                "id",
+                                "name",
+                                "base"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
                         }
                       },
                       "required": [
@@ -1693,6 +1795,43 @@
               }
             }
           }
+        }
+      }
+    },
+    "/api/v1/themes.events": {
+      "summary": "Follow theme changes",
+      "x-matrix-stream": {
+        "operation": "themes.events",
+        "socket": "/ws/app-os",
+        "stability": "beta",
+        "scope": "system.read",
+        "input": {
+          "type": "object",
+          "properties": {
+            "after": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 64,
+              "pattern": "^[A-Za-z0-9]{1,24}\\.[0-9]{1,16}$"
+            }
+          },
+          "additionalProperties": false
+        },
+        "event": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "catalog",
+                "active"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
         }
       }
     },
@@ -1801,6 +1940,108 @@
                         },
                         "fellBack": {
                           "type": "boolean"
+                        },
+                        "dataTheme": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "schemaVersion": {
+                                  "type": "number",
+                                  "const": 1
+                                },
+                                "id": {
+                                  "type": "string",
+                                  "pattern": "^[a-z0-9][a-z0-9-]{0,47}$"
+                                },
+                                "name": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 64
+                                },
+                                "base": {
+                                  "type": "string",
+                                  "enum": [
+                                    "light",
+                                    "dark"
+                                  ]
+                                },
+                                "canvas": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "accent": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "tokens": {
+                                  "type": "object",
+                                  "propertyNames": {
+                                    "type": "string",
+                                    "pattern": "^[a-zA-Z0-9]{1,32}$"
+                                  },
+                                  "additionalProperties": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-fA-F]{6}$"
+                                  }
+                                },
+                                "terminal": {
+                                  "type": "object",
+                                  "propertyNames": {
+                                    "type": "string",
+                                    "pattern": "^[a-zA-Z0-9]{1,32}$"
+                                  },
+                                  "additionalProperties": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-fA-F]{6}$"
+                                  }
+                                },
+                                "editor": {
+                                  "type": "object",
+                                  "propertyNames": {
+                                    "type": "string",
+                                    "pattern": "^[a-zA-Z0-9]{1,32}$"
+                                  },
+                                  "additionalProperties": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-fA-F]{6}$"
+                                  }
+                                },
+                                "background": {
+                                  "type": "object",
+                                  "properties": {
+                                    "image": {
+                                      "type": "string",
+                                      "pattern": "^[A-Za-z0-9_-][A-Za-z0-9_./-]{0,127}$"
+                                    },
+                                    "fit": {
+                                      "type": "string",
+                                      "enum": [
+                                        "cover",
+                                        "contain",
+                                        "tile"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "image",
+                                    "fit"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "schemaVersion",
+                                "id",
+                                "name",
+                                "base"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
                         }
                       },
                       "required": [
