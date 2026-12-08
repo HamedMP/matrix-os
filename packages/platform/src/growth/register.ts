@@ -83,36 +83,43 @@ export function registerGrowthWorkers(input: {
   mailer?: GrowthMailer;
 }): RunningWorkers | undefined {
   const gates = createGrowthGates({ env: input.env, ...(input.flags ? { flags: input.flags } : {}) });
-  if (!input.enabled || !gates.umbrellaOn) return;
+  if (!input.enabled) return;
   const loaded = loadGrowthConfig(input.env);
-  if (!loaded.ok) return;
   const maxProvisionAttempts = Number(input.env.CUSTOMER_VPS_MAX_PROVISION_ATTEMPTS) || undefined;
   const telemetry = telemetryFor(input.capture);
   const gated = (run: GrowthWorker['run']): GrowthWorker['run'] => async (db, at) => {
     if (await gates.enabled('waitlist', 'matrix-platform')) await run(db, at);
   };
   const workers: GrowthWorker[] = [
-    { name: 'hold-sweeper', intervalMs: 60_000, run: gated(async (db, at) => {
-      for (const hold of await releaseExpiredHolds(db, { at })) {
-        telemetry?.capture('matrix_waitlist_hold_expired', hold.clerkUserId, { region: hold.regionId });
-      }
-    }) },
+    // Each release commits under its owner's fence, independently of issuance switches.
+    { name: 'hold-sweeper', intervalMs: 60_000, singleFlight: false, run: async (db, at) => {
+      await releaseExpiredHolds(db, {
+        at, env: input.env,
+        onReleased: (hold) => telemetry?.capture('matrix_waitlist_hold_expired', hold.clerkUserId, { region: hold.regionId }),
+      });
+    } },
     { name: 'waitlist-retention', intervalMs: 60 * 60_000, run: pruneWaitlistHistory },
+  ];
+  if (!gates.umbrellaOn || !loaded.ok) return startGrowthWorkers({ db: input.db, workers });
+  workers.push(
     // Not single-flight: each invitation takes the owner's deletion lock, then the capacity lock, in its
     // own transaction. A pass-wide transaction would hold the capacity lock while taking the next
     // owner's lock and could deadlock with a free admission. Concurrent passes stay exact because room
     // is re-read under the capacity lock for every hold and entries are taken with SKIP LOCKED.
     { name: 'invite-pacer', intervalMs: 5 * 60_000, singleFlight: false, run: gated(async (db, at) => {
-      await paceInvites(db, { at, ...(maxProvisionAttempts ? { maxProvisionAttempts } : {}) });
+      await paceInvites(db, {
+        at, ...(maxProvisionAttempts ? { maxProvisionAttempts } : {}),
+        onInvited: (ownerId, regionId) => telemetry?.capture('matrix_waitlist_invited', ownerId, { region: regionId, source: 'pacer' }),
+      });
     }) },
-  ];
+  );
   const appOrigin = input.env.MATRIX_APP_ORIGIN ?? 'https://app.matrix-os.com';
   if (input.mailer && loaded.config.clerkSecretKey) {
     const emails = createClerkVerifiedEmailReader({ secretKey: loaded.config.clerkSecretKey });
     const { claimTokenKey } = loaded.config;
     const mailer = input.mailer;
-    workers.push({ name: 'outbox-sender', intervalMs: 30_000, singleFlight: false, run: gated(async (db, at) => {
-      await sendDueInvites({ db, mailer, emails, claimTokenKey, now: () => at, claimUrl: (token) => `${appOrigin}/claim/${token}` });
+    workers.push({ name: 'outbox-sender', intervalMs: 30_000, singleFlight: false, run: gated(async (db) => {
+      await sendDueInvites({ db, mailer, emails, claimTokenKey, claimUrl: (token) => `${appOrigin}/claim/${token}` });
     }) });
   }
   return startGrowthWorkers({ db: input.db, workers });

@@ -1,8 +1,8 @@
 import { sql } from 'kysely';
 import type { FreeRegionState } from '@matrix-os/contracts/growth';
 import type { PlatformDB } from '../db.js';
-import { countedFreeOwners } from '../free-tier/invites.js';
-import { toRegion, type FreeRegion } from './regions-repository.js';
+import { countedFreeOwners, countFreeOwners } from '../free-tier/invites.js';
+import { getFreeRegion, type FreeRegion } from './regions-repository.js';
 
 /**
  * Region capacity for the free plan (spec 2793 R-WL-1, R-WL-5; interfaces.md
@@ -38,6 +38,15 @@ export const HOLD_CLAIM_GRACE_MS = 2 * 60_000;
 /** A claimed hold keeps its place until the owner is admitted, at most this long. */
 export const CLAIMED_HOLD_RESERVE_MS = 30 * 60_000;
 
+export function liveHoldWindow(at: Date) {
+  const graceCutoff = new Date(at.getTime() - HOLD_CLAIM_GRACE_MS).toISOString();
+  const claimedCutoff = new Date(at.getTime() - CLAIMED_HOLD_RESERVE_MS).toISOString();
+  return sql<boolean>`released_at IS NULL AND (
+    (claimed_at IS NULL AND expires_at > ${graceCutoff}::timestamptz)
+    OR (claimed_at IS NOT NULL AND claimed_at > ${claimedCutoff}::timestamptz)
+  )`;
+}
+
 /**
  * Holds that still take a place in the region: unclaimed and not past the
  * claim grace, or claimed recently, for owners who are not admitted yet.
@@ -45,21 +54,14 @@ export const CLAIMED_HOLD_RESERVE_MS = 30 * 60_000;
  */
 export async function countActiveHolds(
   db: PlatformDB,
-  input: { regionId: string; at: Date; excludeOwner?: string },
+  input: { regionId: string; at: Date; excludeOwner?: string; maxProvisionAttempts?: number },
 ): Promise<number> {
-  const graceCutoff = new Date(input.at.getTime() - HOLD_CLAIM_GRACE_MS).toISOString();
-  const claimedCutoff = new Date(input.at.getTime() - CLAIMED_HOLD_RESERVE_MS).toISOString();
   let query = db.executor.selectFrom('growth_waitlist_holds as h')
     .select(sql<string>`count(*)`.as('count'))
     .where('h.region_id', '=', input.regionId)
-    .where('h.released_at', 'is', null)
-    .where(sql<boolean>`(
-      (h.claimed_at IS NULL AND h.expires_at::timestamptz > ${graceCutoff}::timestamptz)
-      OR (h.claimed_at IS NOT NULL AND h.claimed_at::timestamptz > ${claimedCutoff}::timestamptz)
-    )`)
-    .where(sql<boolean>`NOT EXISTS (
-      SELECT 1 FROM billing_entitlements e WHERE e.clerk_user_id = h.clerk_user_id AND e.source = 'free'
-    )`);
+    .where(liveHoldWindow(input.at))
+    .where((eb) => eb.not(eb.exists(countedFreeOwners(db, input.at, input.maxProvisionAttempts)
+      .select('e.clerk_user_id').whereRef('e.clerk_user_id', '=', sql.ref('h.clerk_user_id')))));
   if (input.excludeOwner) query = query.where('h.clerk_user_id', '<>', input.excludeOwner);
   const row = await query.executeTakeFirstOrThrow();
   return Number(row.count);
@@ -74,7 +76,7 @@ export async function readRegionOccupancy(
   if (!region) return null;
   const [admitted, holds] = await Promise.all([
     countFreeOwners(db, input.at, input.maxProvisionAttempts),
-    countActiveHolds(db, { regionId: input.regionId, at: input.at, ...(input.excludeOwner ? { excludeOwner: input.excludeOwner } : {}) }),
+    countActiveHolds(db, input),
   ]);
   const state: FreeRegionState = !region.open ? 'closed' : admitted + holds >= region.cap ? 'full' : 'open';
   return { region, admitted, holds, state };
