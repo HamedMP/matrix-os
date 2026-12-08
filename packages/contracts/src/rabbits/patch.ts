@@ -3,6 +3,7 @@ import { canonicalSafeLabel } from "#canonical-chat-primitives";
 import { RabbitLookSchema } from "#rabbits/look";
 import { RabbitSummarySchema } from "#rabbits/profile";
 import { RabbitSlidersSchema, RabbitTraitChipsSchema } from "#rabbits/traits";
+import { RabbitRoleSchema, RabbitWorkIdentitySchema } from "#rabbits/work";
 
 const Revision = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
 export const RabbitAspirationSchema = z.string().trim().min(1).max(120);
@@ -31,6 +32,8 @@ export const RabbitPatchRequestSchema = z.object({
   baseRevision: Revision,
   pronouns: RabbitPronounsSchema.nullable().optional(),
   career: canonicalSafeLabel(40, 160).optional(),
+  role: RabbitRoleSchema.nullable().optional(),
+  workIdentity: RabbitWorkIdentitySchema.nullable().optional(),
   purpose: RabbitPurposeSchema.nullable().optional(),
   aspirations: z.array(RabbitAspirationSchema).max(8).optional(),
   traitChips: RabbitTraitChipsSchema.optional(),

@@ -4,6 +4,7 @@ import { RabbitComputerIdSchema, RabbitHandleSchema, RabbitIdSchema } from "#rab
 import { RabbitLookSchema } from "#rabbits/look";
 import { RabbitStatusSchema } from "#rabbits/status";
 import { RabbitNeedsSchema } from "#rabbits/needs";
+import { RabbitRoleSchema, RabbitWorkIdentitySchema } from "#rabbits/work";
 
 export const RABBIT_LIST_MAX = 100;
 export const RABBIT_LIST_DEFAULT = 50;
@@ -15,6 +16,7 @@ export const RabbitHomeComputerSchema = z.object({
   computerId: RabbitComputerIdSchema.nullable(),
   label: canonicalSafeLabel(80, 320),
   kind: z.enum(["matrix", "local", "ssh"]),
+  dedicated: z.boolean().default(false),
 }).strict();
 
 /**
@@ -32,6 +34,10 @@ export const RabbitSummarySchema = z.object({
   handle: RabbitHandleSchema,
   name: canonicalSafeLabel(80, 320),
   career: canonicalSafeLabel(40, 160),
+  // Defaults let clients read rabbits from computers running an older host bundle.
+  role: RabbitRoleSchema.nullable().default(null),
+  workIdentity: RabbitWorkIdentitySchema.nullable().default(null),
+  employee: z.boolean().default(false),
   isMatrixRabbit: z.boolean(),
   scope: RabbitScopeSchema,
   look: RabbitLookSchema,
@@ -54,6 +60,7 @@ export const RabbitListQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(RABBIT_LIST_MAX).default(RABBIT_LIST_DEFAULT),
   /** `rabbits.list({ default: true })` returns only "The rabbit" (FR-40). */
   default: z.enum(["true", "false"]).optional().transform((value) => value === "true"),
+  employee: z.enum(["true", "false"]).transform((value) => value === "true").optional(),
 }).strict();
 export type RabbitListQuery = z.infer<typeof RabbitListQuerySchema>;
 
