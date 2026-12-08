@@ -20,6 +20,7 @@ import type { StripeBillingClient } from './billing-routes.js';
 import { RuntimeSlotSchema } from './customer-vps-schema.js';
 import { newCardTrialsEnabledFor, projectCardTrialOffer } from './billing/trial-policy.js';
 import { entitlementForSlot } from './free-tier/free-entitlement.js';
+import { resolveBuilderAvailability, type BuilderAvailabilityReader } from './lifecycle/builder-availability.js';
 
 const BillingStatusQuerySchema = z.object({
   runtimeSlot: RuntimeSlotSchema.optional(),
@@ -40,6 +41,8 @@ export function createBillingStatusHandler(options: {
   resolvePublicRecurringPrice: (db: PlatformDB, stripe: StripeBillingClient, subscription: BillingSubscriptionRecord, now: Date) => Promise<MatrixBillingPublicEntitlement['recurringPrice']>;
   resolveRuntimePlacement: (location: string | null | undefined) => (typeof MATRIX_HOSTED_BILLING_REGIONS)[number] | null;
   resolveFreePlanEligibility?: (clerkUserId: string, runtimeSlot: string) => Promise<boolean>;
+  /** Room on Matrix bare metal; the picker defaults past Builder only when checkout would waitlist it. */
+  builderAvailability?: BuilderAvailabilityReader;
 }): Handler {
   const { env, now, cardTrialDays } = options;
   const runtimeCatalog = loadRuntimeCatalog(env);
@@ -135,6 +138,12 @@ export function createBillingStatusHandler(options: {
         )
         : null;
       const placement = options.resolveRuntimePlacement(machine?.location);
+      const effectiveDefaultPlan = defaultPlanSlug
+        && query.data.trialOfferVersion === '2'
+        && c.req.header(MATRIX_BILLING_DEFAULT_PLAN_HEADER) === '1'
+        && await resolveBuilderAvailability({ env, read: options.builderAvailability }) !== 'available'
+        ? defaultPlanSlug
+        : undefined;
       const response = MatrixBillingStatusSchema.safeParse({
         entitlement: entitlement
           ? projectPublicBillingEntitlement(entitlement, runtimeCatalog, {
@@ -154,7 +163,7 @@ export function createBillingStatusHandler(options: {
         trialOffer: query.data.trialOfferVersion === '2'
           ? {
               ...trialOffer,
-              ...(defaultPlanSlug && c.req.header(MATRIX_BILLING_DEFAULT_PLAN_HEADER) === '1' ? { defaultPlanSlug } : {}),
+              ...(effectiveDefaultPlan ? { defaultPlanSlug: effectiveDefaultPlan } : {}),
             }
           : { eligible: trialOffer.eligible, durationDays: trialOffer.durationDays },
         activeCheckout,

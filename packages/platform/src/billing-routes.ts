@@ -834,6 +834,7 @@ export function createBillingRoutes(options: {
     resolvePublicRecurringPrice,
     resolveRuntimePlacement,
     ...(options.resolveFreePlanEligibility ? { resolveFreePlanEligibility: options.resolveFreePlanEligibility } : {}),
+    ...(options.builderAvailability ? { builderAvailability: options.builderAvailability } : {}),
   }));
 
   app.post('/webhooks/stripe', bodyLimit({ maxSize: STRIPE_WEBHOOK_BODY_LIMIT }), createStripeWebhookHandler(options, emitTelemetry));
