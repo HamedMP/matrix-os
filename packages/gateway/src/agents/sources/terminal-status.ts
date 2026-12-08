@@ -3,6 +3,7 @@ import type { InboxSourceUpsert } from "@matrix-os/contracts/agents-orchestratio
 import type { TerminalEventFrame, TerminalEventHub, TerminalEventSubscription, TerminalTabFacts } from "../../terminal-agent/events.js";
 import type { InboxService } from "../inbox-service.js";
 import type { GatewayInboxSource } from "./types.js";
+import type { NodesService } from "../nodes-service.js";
 
 const SOURCE = "terminal";
 const MAX_TRACKED = 1_024;
@@ -52,6 +53,10 @@ export function createTerminalStatusInboxSource(options: {
   inbox: InboxService;
   ownerId: string;
   computerId: string | null;
+  /** Keeps spawned nodes' status fresh from the same facts (LIV-1). */
+  nodes?: NodesService;
+  /** A blocked tab whose question is a structured approval shows the approval only. */
+  hasOpenApproval?: (ref: TerminalRef) => Promise<boolean>;
 }): GatewayInboxSource {
   const { inbox, ownerId, computerId } = options;
   let subscription: TerminalEventSubscription | null = null;
@@ -72,8 +77,10 @@ export function createTerminalStatusInboxSource(options: {
   }
 
   async function apply(tab: TerminalTabFacts): Promise<void> {
-    const upsert = terminalStatusUpsert(tab, computerId);
+    let upsert = terminalStatusUpsert(tab, computerId);
+    if (upsert?.kind === "question" && options.hasOpenApproval && await options.hasOpenApproval(tab.ref)) upsert = null;
     await (upsert ? inbox.upsert(ownerId, upsert) : inbox.resolveBySource(ownerId, SOURCE, refKey(tab.ref)));
+    await options.nodes?.track(ownerId, { ref: tab.ref, state: tab.state, exitCode: tab.exitCode ?? null, ...(tab.agentStatus ? { agentStatus: tab.agentStatus } : {}), ...(tab.statusMessage ? { statusMessage: tab.statusMessage } : {}) });
   }
 
   /** Serialised so a tab's changes apply in stream order. */
@@ -113,6 +120,10 @@ export function createTerminalStatusInboxSource(options: {
       }
     } else if (event.kind === "finished") {
       const tab = tabs.get(key);
+      // Spawned nodes learn they ended even when their tab never reported a status.
+      if (!tab?.agentStatus) void options.nodes?.track(ownerId, { ref: event.ref, state: "finished", exitCode: event.exitCode ?? null }).catch((error: unknown) => {
+        console.warn("[agents] node finish failed:", error instanceof Error ? error.name : "unknown_error");
+      });
       // Only agent tabs become items; a plain shell exiting is not activity.
       if (tab?.agentStatus) {
         const next: TerminalTabFacts = { ...tab, state: "finished", agentStatus: event.exitCode === 0 ? "done" : "error",
@@ -122,7 +133,10 @@ export function createTerminalStatusInboxSource(options: {
       }
     } else if (event.kind === "removed") {
       tabs.delete(key);
-      enqueue(() => inbox.resolveBySource(ownerId, SOURCE, key));
+      enqueue(async () => {
+        await inbox.resolveBySource(ownerId, SOURCE, key);
+        await options.nodes?.removed(ownerId, event.ref);
+      });
     }
   }
 
