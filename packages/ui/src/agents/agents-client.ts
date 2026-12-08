@@ -348,9 +348,10 @@ export function createAgentsClient(transport: AgentsTransport, slot?: AgentsRunn
           if (closed) return;
           const opened = transport.createSocket ? transport.createSocket(url) : (new WebSocket(url) as unknown as AgentsSocket);
           socket = opened;
-          opened.addEventListener("open", () => onOpen?.());
+          opened.addEventListener("open", () => { if (!closed) onOpen?.(); });
           const socketOrigin = new URL(url).origin;
           opened.addEventListener("message", (event) => {
+            if (closed) return;
             // Only frames from the socket we opened; an empty origin is what some runtimes report for WebSockets.
             if (event.origin && event.origin !== socketOrigin) return;
             if (typeof event.data !== "string") return;
