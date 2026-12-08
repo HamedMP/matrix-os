@@ -187,7 +187,8 @@ Contract location: Zod schemas in `packages/contracts/src/…` (subpath export),
 | `ShareLinkSource` (implemented by WS-1, WS-5, WS-6, WS-9, WS-16) | those | `packages/ui/src/share` |
 | `OrgSwitcher`, `TeamSidebarGroupSlot` (the "Team sidebar group registry"), `OrgAppsLauncherTab`, `OrgAppsSidebarGroup`, teleport banner | WS-9, WS-12, WS-8 | `packages/ui/src/team/**`, `packages/ui/src/org-apps/**` |
 | **Added (built by WS-11, reviewed by WS-15):** `billing.quoteComputers`, `billing.organizationAccount`, `billing.setOrganizationPayer`, `usage.orgRoi` | WS-11 D3/D5, A4 | `packages/contracts/src/fleet.ts` |
-| Not produced: `sharing.sharedWithMe`, `org.drive.list`, `sharing.openDialog`, `team.freeBusy` (WS-10 asks; open question) | WS-10 | — |
+| **Added (Q31, accepted 2026-12-08):** `sharing.sharedWithMe` (items shared with the caller, read-only list) and `sharing.openDialog` (opens the shared Share dialog for a file or app ref), both built in WS-11 B1 | WS-10 (Office "Shared with me" and Share) | `packages/contracts/src/team-org.ts`, `packages/client/src/team/**` |
+| Not produced in v1: `org.drive.list`, `team.freeBusy` (Q31: Office hides Org drive and the team free-busy row in v1) | WS-10 | — |
 
 ### WS-12 Discover (2790)
 
