@@ -1,13 +1,13 @@
 "use client";
 
 import { AgentToastCard, approvalFor, resolveOpenTarget, useAgentToasts } from "@matrix-os/ui/agents";
-import { studioHost } from "@matrix-os/ui/studio";
-import { openTerminalSession } from "@/lib/terminal-session-open";
+import { studioHost, useAgentsSourceGeneration } from "@matrix-os/ui/studio";
+import { openWebAgentRow } from "./open-web-agent-row";
 import { ShellNotificationPortal } from "../ShellNotificationPortal";
-import { webAgentsInbox } from "./shared";
+import { webAgentsInbox, webAgentsSource } from "./shared";
 
 /** Web's adapter for agent toasts: the shared card in the one shell notification host (INB-9, 34.5). */
-export function AgentNotificationHost() {
+function Toasts() {
   const store = webAgentsInbox.store();
   const { toasts, needsYou, dismiss } = useAgentToasts(store);
   if (toasts.length === 0) return null;
@@ -16,10 +16,17 @@ export function AgentNotificationHost() {
       approval={approvalFor(store, row, "web")}
       onOpen={() => {
         const target = resolveOpenTarget(store, row.computerId, row.item.target);
-        if (target.kind === "terminal" || target.kind === "approval") openTerminalSession(`${target.workspaceId}:${target.tabId}`);
+        // D63: a toast from another computer opens on that computer.
+        if (target.kind === "terminal" || target.kind === "approval") openWebAgentRow(target, row.computerId);
         dismiss(row.item.id);
       }}
       onOpenInbox={() => studioHost.host.openTab({ kind: "builtin", computerId: "computer:primary", path: "__agents__" }, { title: "Agents", focus: true })}
       onDismiss={() => dismiss(row.item.id)} />)}
   </ShellNotificationPortal>;
+}
+
+/** Remounts when the inventory rebuilds the shared store, so the queue reads the current computers. */
+export function AgentNotificationHost() {
+  const generation = useAgentsSourceGeneration(webAgentsSource);
+  return <Toasts key={generation} />;
 }
