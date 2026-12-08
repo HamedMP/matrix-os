@@ -109,9 +109,13 @@ function legacyAppearance(current: ThemeJson) {
   function strings(value: unknown): Record<string, string> {
     return Object.fromEntries(Object.entries(record(value)).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
   }
-  return typeof current.name === "string"
-    ? appearanceFromWebTheme({ name: current.name, colors: strings(current.colors), fonts: strings(current.fonts) })
-    : normalizeAppearance({});
+  const colors = strings(current.colors);
+  const fonts = strings(current.fonts);
+  const mode = current.mode === "light" || current.mode === "dark" ? current.mode : undefined;
+  if (typeof current.name !== "string" && !Object.keys(colors).length && !Object.keys(fonts).length) {
+    return normalizeAppearance({ mode });
+  }
+  return appearanceFromWebTheme({ name: typeof current.name === "string" ? current.name : "matrix", mode, colors, fonts });
 }
 
 function mergeUnversionedTheme(current: ThemeJson, body: Record<string, unknown>): ThemeJson {
@@ -243,7 +247,8 @@ export function createThemeStore(homePath: string) {
       if (patch.baseRevision !== revision) throw new ThemeConflictError(revision);
       const dataTheme = patch.themeId !== undefined ? await resolveThemeData(homePath, patch.themeId)
         : patch.accent !== undefined ? json.dataTheme ?? null : undefined;
-      const appearance = { ...(json.appearance ?? {}) };
+      const previousAppearance: Record<string, unknown> = json.appearance ?? { ...legacyAppearance(json) };
+      const appearance = { ...previousAppearance };
       if (patch.themeId !== undefined) appearance.themeId = patch.themeId;
       if (patch.mode !== undefined) appearance.mode = patch.mode;
       if (patch.accent !== undefined) {
@@ -257,7 +262,7 @@ export function createThemeStore(homePath: string) {
       }
       const next: ThemeJson = {
         ...json, appearance, revision: revision + 1, ...(dataTheme !== undefined ? { dataTheme } : {}),
-        appearanceRevisions: updateAppearanceFieldRevisions(json.appearanceRevisions, json.appearance, appearance, revision),
+        appearanceRevisions: updateAppearanceFieldRevisions(json.appearanceRevisions, previousAppearance, appearance, revision),
       };
       if (patch.mode === "light" || patch.mode === "dark") next.mode = patch.mode;
       await writeJsonAtomic(path, next);
