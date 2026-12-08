@@ -513,6 +513,7 @@ export function FilesExplorer({ computers, initialLocation, request, onOpenFile,
   const actions = useFileActions({
     computer: computer ?? NO_COMPUTER,
     folder: location.path,
+    existingNames: order,
     host: { onOpenFile, onOpenTerminal, onAskAgent, transferItems, tagItems },
     refresh: () => setReloadKey((key) => key + 1),
     showVersions: (name) => {

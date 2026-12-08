@@ -38,9 +38,11 @@ export interface TransferResult {
   status: "done" | "cancelled" | "failed";
   copied: number;
   skipped: number;
-  failed: Array<{ path: string; reason: "too_large" | "unavailable" | "no_access" | "offline" | "not_found" }>;
+  failed: Array<{ path: string; reason: "too_large" | "unavailable" | "no_access" | "offline" | "not_found" | "name_taken" }>;
   /** True when the move deleted the source entries. */
   sourceRemoved: boolean;
+  /** A move kept its source because something in it changed while copying. */
+  sourceChanged?: boolean;
 }
 
 interface PlannedFile { from: string; to: string; size: number }
@@ -75,6 +77,14 @@ async function plan(source: FilesComputer, entries: Array<{ path: string; entry:
   return { files, folders };
 }
 
+function samePlan(files: PlannedFile[], folders: string[], again: { files: PlannedFile[]; folders: string[] }): boolean {
+  if (files.length !== again.files.length || folders.length !== again.folders.length) return false;
+  const sizes = new Map(files.map((file) => [file.from, file.size]));
+  if (again.files.some((file) => sizes.get(file.from) !== file.size)) return false;
+  const known = new Set(folders);
+  return again.folders.every((folder) => known.has(folder));
+}
+
 export async function relayTransfer(options: {
   source: FilesComputer;
   dest: FilesComputer;
@@ -100,14 +110,15 @@ export async function relayTransfer(options: {
       totalBytes: files.reduce((sum, file) => sum + file.size, 0), current: null, startedAt: now(),
     };
     options.onProgress({ ...progress });
-    if (options.destFolder) await destMutate.mkdir(options.destFolder).catch((error: unknown) => {
-      // An existing folder is fine; anything else surfaces on the first write.
-      if (!(error instanceof FilesProviderError)) throw error;
-    });
-    for (const folder of folders) {
-      await destMutate.mkdir(folder).catch((error: unknown) => {
+    // `mkdir` already succeeds for an existing folder, so any error here is real:
+    // an empty folder that can't be made would otherwise vanish silently on a move.
+    for (const folder of options.destFolder ? [options.destFolder, ...folders] : folders) {
+      try {
+        await destMutate.mkdir(folder);
+      } catch (error: unknown) {
         if (!(error instanceof FilesProviderError)) throw error;
-      });
+        result.failed.push({ path: folder, reason: error.code === "no_access" || error.code === "offline" || error.code === "not_found" ? error.code : "unavailable" });
+      }
     }
     for (const [index, file] of files.entries()) {
       if (signal.aborted) return { ...result, status: "cancelled" };
@@ -137,6 +148,8 @@ export async function relayTransfer(options: {
                 target = joinFilePath(parentFilePath(file.to), keepBothName(file.to.split("/").at(-1)!, attempt));
                 outcome = await destMutate.write(target, data, { replace: false, signal });
               }
+              // Every numbered name is taken: this file was not copied, so a move must keep its source.
+              if (outcome === "exists") result.failed.push({ path: file.from, reason: "name_taken" });
             }
           }
           if (outcome === "written") result.copied += 1;
@@ -152,6 +165,9 @@ export async function relayTransfer(options: {
       options.onProgress({ ...progress });
     }
     if (options.move && result.failed.length === 0 && result.skipped === 0 && source.provider?.mutate) {
+      // Anything added or changed in the source since it was listed was never copied: keep the source then.
+      const again = await plan(source, options.entries, options.destFolder, signal);
+      if (!samePlan(files, folders, again)) return { ...result, status: "done", sourceChanged: true };
       for (const { path } of options.entries) await source.provider.mutate.trash(path);
       result.sourceRemoved = true;
     }

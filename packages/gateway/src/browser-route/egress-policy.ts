@@ -1,5 +1,6 @@
 import { lookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
+import { networkInterfaces } from "node:os";
 
 /**
  * Where a routed browser tab may connect from the routing computer (spec 2787
@@ -39,19 +40,27 @@ export interface EgressPolicyOptions {
   /** The gateway's own port(s): never reachable through a route. */
   selfPorts: readonly number[];
   resolve?: (host: string) => Promise<Array<{ address: string; family: number }>>;
+  /** This computer's own addresses (every interface); defaults to the live interface list. */
+  ownAddresses?: () => Iterable<string>;
+}
+
+function interfaceAddresses(): string[] {
+  return Object.values(networkInterfaces()).flatMap((entries) => (entries ?? []).map((entry) => entry.address.toLowerCase()));
 }
 
 function unmapped(address: string): string {
   return address.toLowerCase().startsWith("::ffff:") && isIP(address.slice(7)) === 4 ? address.slice(7) : address;
 }
 
-export function isDeniedAddress(address: string, port: number, selfPorts: readonly number[]): boolean {
+export function isDeniedAddress(address: string, port: number, selfPorts: readonly number[], ownAddresses: ReadonlySet<string> = new Set()): boolean {
   const plain = unmapped(address);
   const family = isIP(plain);
   if (family === 0) return true;
   const type = family === 4 ? "ipv4" : "ipv6";
   if (DENIED.check(plain, type)) return true;
-  if (LOOPBACK.check(plain, type) && (SYSTEM_LOOPBACK_PORTS.has(port) || selfPorts.includes(port))) return true;
+  // The computer's own services are off limits through loopback AND through its LAN/public addresses.
+  const self = LOOPBACK.check(plain, type) || ownAddresses.has(plain.toLowerCase());
+  if (self && (SYSTEM_LOOPBACK_PORTS.has(port) || selfPorts.includes(port))) return true;
   return false;
 }
 
@@ -76,7 +85,8 @@ export function createEgressPolicy(options: EgressPolicyOptions) {
     }
     if (addresses.length === 0) return { ok: false, reason: "unreachable" };
     // Every answer must be allowed: a mixed answer is how rebinding attacks start.
-    if (addresses.some((entry) => isDeniedAddress(entry.address, port, options.selfPorts))) return { ok: false, reason: "denied" };
+    const own = new Set([...(options.ownAddresses ?? interfaceAddresses)()].map((address) => unmapped(address).toLowerCase()));
+    if (addresses.some((entry) => isDeniedAddress(entry.address, port, options.selfPorts, own))) return { ok: false, reason: "denied" };
     const chosen = addresses[0]!;
     return { ok: true, address: unmapped(chosen.address), family: isIP(unmapped(chosen.address)) === 6 ? 6 : 4 };
   };

@@ -23,6 +23,14 @@ describe("WS-9 C2 egress policy", () => {
     expect(await decide("example.com", 443)).toEqual({ ok: true, address: "93.184.216.34", family: 4 });
   });
 
+  it("denies this computer's own system ports through its LAN address too", async () => {
+    const own = createEgressPolicy({ selfPorts: [4000], ownAddresses: () => ["10.0.0.7"] });
+    expect(await own("10.0.0.7", 22)).toEqual({ ok: false, reason: "denied" });
+    expect(await own("10.0.0.7", 4000)).toEqual({ ok: false, reason: "denied" });
+    expect(await own("10.0.0.7", 5173)).toEqual({ ok: true, address: "10.0.0.7", family: 4 });
+    expect(await own("10.0.0.8", 22)).toEqual({ ok: true, address: "10.0.0.8", family: 4 });
+  });
+
   it("pins the resolved address and refuses a name whose answer includes a denied address", async () => {
     let lookups = 0;
     const rebinding = createEgressPolicy({
@@ -143,6 +151,58 @@ describe("WS-9 C2 route session", () => {
     await waitFor(() => sent.some((frame) => frame.streamId === 51 && frame.type === ROUTE_FRAME.CLOSE));
     expect(routeFrameJson(sent.find((frame) => frame.streamId === 51 && frame.type === ROUTE_FRAME.CLOSE)!)).toEqual({ code: "limit" });
     route.shutdown();
+  });
+
+  it("refuses a duplicate OPEN while the first is still being decided, and honours a CLOSE meanwhile", async () => {
+    let release!: () => void;
+    const decided = new Promise<void>((resolve) => { release = resolve; });
+    const slow = createRouteSession({
+      ownerId: "owner-1",
+      redeemTicket: () => "owner-1",
+      decide: async () => { await decided; return { ok: true, address: "127.0.0.1", family: 4 }; },
+      transport: {
+        send: (frame) => { const decoded = decodeRouteFrame(frame); if (decoded) sent.push({ ...decoded, payload: decoded.payload.slice() }); },
+        close: (code) => { closedWith = code; },
+      },
+      setTimer: (callback) => { timers.push(callback); return { cancel: () => {} }; },
+    });
+    slow.handle(encodeRouteFrame(ROUTE_FRAME.AUTH, 0, "good-ticket"));
+    slow.handle(encodeRouteFrame(ROUTE_FRAME.OPEN, 3, JSON.stringify({ host: "127.0.0.1", port })));
+    slow.handle(encodeRouteFrame(ROUTE_FRAME.OPEN, 3, JSON.stringify({ host: "127.0.0.1", port })));
+    expect(routeFrameJson(sent.find((frame) => frame.streamId === 3 && frame.type === ROUTE_FRAME.CLOSE)!)).toEqual({ code: "invalid" });
+    slow.handle(encodeRouteFrame(ROUTE_FRAME.OPEN, 4, JSON.stringify({ host: "127.0.0.1", port })));
+    slow.handle(encodeRouteFrame(ROUTE_FRAME.CLOSE, 4, JSON.stringify({ code: "closed" })));
+    release();
+    await waitFor(() => sent.some((frame) => frame.type === ROUTE_FRAME.OPENED && frame.streamId === 3));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    // Only the first stream 3 exists; stream 4 was closed before it opened.
+    expect(slow.streamCount()).toBe(1);
+    expect(sent.some((frame) => frame.type === ROUTE_FRAME.OPENED && frame.streamId === 4)).toBe(false);
+    slow.shutdown();
+  });
+
+  it("closes a stream whose target stops reading instead of queueing without bound", async () => {
+    const accepted: import("node:net").Socket[] = [];
+    const stalled = createServer((socket) => { accepted.push(socket); socket.pause(); });
+    await new Promise<void>((resolve) => stalled.listen(0, "127.0.0.1", resolve));
+    const stalledPort = (stalled.address() as { port: number }).port;
+    try {
+      const route = session();
+      route.handle(encodeRouteFrame(ROUTE_FRAME.AUTH, 0, "good-ticket"));
+      route.handle(encodeRouteFrame(ROUTE_FRAME.OPEN, 9, JSON.stringify({ host: "127.0.0.1", port: stalledPort })));
+      await waitFor(() => sent.some((frame) => frame.type === ROUTE_FRAME.OPENED && frame.streamId === 9));
+      const chunk = new Uint8Array(ROUTE_FRAME_MAX_BYTES - 64);
+      const limited = () => sent.some((frame) => frame.streamId === 9 && frame.type === ROUTE_FRAME.CLOSE);
+      for (let sentBytes = 0; sentBytes < 256 * 1024 * 1024 && !limited(); sentBytes += chunk.byteLength) {
+        route.handle(encodeRouteFrame(ROUTE_FRAME.DATA, 9, chunk));
+      }
+      const closeFrame = sent.find((frame) => frame.streamId === 9 && frame.type === ROUTE_FRAME.CLOSE);
+      expect(closeFrame ? routeFrameJson(closeFrame) : sent.map((frame) => frame.type)).toEqual({ code: "limit" });
+      route.shutdown();
+    } finally {
+      for (const socket of accepted) socket.destroy();
+      await new Promise<void>((resolve) => stalled.close(() => resolve()));
+    }
   });
 
   it("drains every stream with a close frame on shutdown", async () => {

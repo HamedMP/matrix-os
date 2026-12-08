@@ -48,9 +48,22 @@ function errorMessage(error: unknown, fallback: string): string {
  * a 5 s Undo. Every change goes through the computer's own provider and
  * refreshes the listing only after the server confirmed it.
  */
-export function useFileActions({ computer, folder, host, refresh, showVersions, open }: {
+/** "untitled folder", then "untitled folder 2", … the first name not already in the folder. */
+export function freeFolderName(existing: readonly string[]): string {
+  const taken = new Set(existing);
+  if (!taken.has(NEW_FILES_FOLDER_NAME)) return NEW_FILES_FOLDER_NAME;
+  for (let index = 2; index < 10_000; index += 1) {
+    const name = `${NEW_FILES_FOLDER_NAME} ${index}`;
+    if (!taken.has(name)) return name;
+  }
+  return `${NEW_FILES_FOLDER_NAME} ${Date.now()}`;
+}
+
+export function useFileActions({ computer, folder, existingNames = [], host, refresh, showVersions, open }: {
   computer: FilesComputer;
   folder: string;
+  /** Names in the current folder (New folder never reuses one). */
+  existingNames?: readonly string[];
   host: FileActionsHost;
   refresh: () => void;
   showVersions: (name: string) => void;
@@ -58,8 +71,10 @@ export function useFileActions({ computer, folder, host, refresh, showVersions, 
   open: (entry: FileEntry) => void;
 }): FileActions {
   const mutate = computer.provider?.mutate;
-  const [renaming, setRenaming] = useState<{ name: string; isNew: boolean } | null>(null);
-  const [trashUndo, setTrashUndo] = useState<{ message: string; receipts: FilesTrashReceipt[]; id: number } | null>(null);
+  // Each pending rename and Undo remembers where it started, so a reply never lands on another folder or computer.
+  const [renaming, setRenaming] = useState<{ name: string; isNew: boolean; computerId: string; folder: string } | null>(null);
+  const [trashUndo, setTrashUndo] = useState<{ message: string; receipts: FilesTrashReceipt[]; id: number; restore: (receipt: FilesTrashReceipt) => Promise<unknown> } | null>(null);
+  const here = useCallback((current: { computerId: string; folder: string } | null) => current !== null && current.computerId === computer.id && current.folder === folder, [computer.id, folder]);
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -83,7 +98,7 @@ export function useFileActions({ computer, folder, host, refresh, showVersions, 
         fail(error, "Couldn't move to Trash.");
       } finally {
         if (receipts.length > 0) {
-          setTrashUndo({ id: Date.now(), receipts, message: receipts.length === 1 ? `Moved “${entries[0]!.name}” to Trash` : `Moved ${receipts.length} items to Trash` });
+          setTrashUndo({ id: Date.now(), receipts, restore: (receipt) => mutate.restore(receipt), message: receipts.length === 1 ? `Moved “${entries[0]!.name}” to Trash` : `Moved ${receipts.length} items to Trash` });
           refresh();
         }
       }
@@ -91,25 +106,26 @@ export function useFileActions({ computer, folder, host, refresh, showVersions, 
   }, [fail, folder, mutate, refresh]);
 
   const undoTrash = useCallback(() => {
-    if (!trashUndo || !mutate) return;
-    const { receipts } = trashUndo;
+    if (!trashUndo) return;
+    // Receipts belong to the computer that trashed the files, even after switching to another one.
+    const { receipts, restore } = trashUndo;
     setTrashUndo(null);
     void (async () => {
       try {
-        for (const receipt of receipts) await mutate.restore(receipt);
+        for (const receipt of receipts) await restore(receipt);
       } catch (error: unknown) {
         fail(error, "Couldn't put it back. It's still in Trash.");
       } finally {
         refresh();
       }
     })();
-  }, [fail, mutate, refresh, trashUndo]);
+  }, [fail, refresh, trashUndo]);
 
   const commitRename = useCallback((name: string, next: string) => {
     const current = renaming;
     setRenaming(null);
     const trimmed = next.trim();
-    if (!mutate || !trimmed || trimmed === name) return;
+    if (!mutate || !trimmed || trimmed === name || (current && !here(current))) return;
     if (!SAFE_NAME.test(trimmed)) {
       setNotice("Names can't contain slashes.");
       return;
@@ -126,24 +142,31 @@ export function useFileActions({ computer, folder, host, refresh, showVersions, 
     }, (error: unknown) => {
       fail(error, current?.isNew ? "Couldn't name the folder." : "Couldn't rename it.");
     });
-  }, [computer, fail, folder, mutate, refresh, renaming]);
+  }, [computer, fail, folder, here, mutate, refresh, renaming]);
 
   const cancelRename = useCallback(() => {
     const current = renaming;
     setRenaming(null);
-    // Esc on a new, unnamed folder removes it (D-20); the folder is empty, so it goes to Trash quietly.
-    if (current?.isNew && mutate) {
-      void mutate.trash(joinFilePath(folder, current.name)).then(refresh, (error: unknown) => fail(error, "Couldn't remove the new folder."));
-    }
-  }, [fail, folder, mutate, refresh, renaming]);
+    // Esc on a new, unnamed folder removes it (D-20), but only while it is still
+    // empty and still where it was made: never a folder that holds anything.
+    if (!current?.isNew || !mutate || !here(current) || !computer.provider) return;
+    const path = joinFilePath(folder, current.name);
+    const provider = computer.provider;
+    void provider.list(path).then((page) => {
+      if (page.entries.length > 0) return;
+      return mutate.trash(path).then(refresh);
+    }).catch((error: unknown) => fail(error, "Couldn't remove the new folder."));
+  }, [computer, fail, folder, here, mutate, refresh, renaming]);
 
   const newFolder = useCallback(() => {
     if (!mutate) return;
-    void mutate.mkdir(joinFilePath(folder, NEW_FILES_FOLDER_NAME)).then(() => {
+    const name = freeFolderName(existingNames);
+    const startedIn = { computerId: computer.id, folder };
+    void mutate.mkdir(joinFilePath(folder, name)).then(() => {
       refresh();
-      setRenaming({ name: NEW_FILES_FOLDER_NAME, isNew: true });
+      setRenaming({ name, isNew: true, ...startedIn });
     }, (error: unknown) => fail(error, "Couldn't create a folder here."));
-  }, [fail, folder, mutate, refresh]);
+  }, [computer.id, existingNames, fail, folder, mutate, refresh]);
 
   const menuItems = useCallback((selected: FileEntry[]): DesktopMenuItem[] => {
     if (selected.length === 0) return [];
@@ -164,7 +187,7 @@ export function useFileActions({ computer, folder, host, refresh, showVersions, 
       ...(host.transferItems ? host.transferItems(selected, paths) : {}),
       ...(host.tagItems ? { tags: host.tagItems(selected, paths) } : {}),
       ...(mutate && single ? { duplicate: () => void mutate.duplicate(paths[0]!).then(refresh, (error: unknown) => fail(error, "Couldn't duplicate it.")) } : {}),
-      ...(mutate && single ? { rename: () => setRenaming({ name: single.name, isNew: false }) } : {}),
+      ...(mutate && single ? { rename: () => setRenaming({ name: single.name, isNew: false, computerId: computer.id, folder }) } : {}),
       ...(single?.type === "file" && computer.provider?.versions ? { versionHistory: () => showVersions(single.name) } : {}),
       copyPath: () => {
         void navigator.clipboard?.writeText(paths.join("\n")).then(
@@ -183,8 +206,9 @@ export function useFileActions({ computer, folder, host, refresh, showVersions, 
   return {
     menuItems,
     backgroundItems,
-    renaming,
-    startRename: (name) => setRenaming({ name, isNew: false }),
+    // A rename started elsewhere (another folder or computer) is not shown here.
+    renaming: renaming && here(renaming) ? { name: renaming.name, isNew: renaming.isNew } : null,
+    startRename: (name) => setRenaming({ name, isNew: false, computerId: computer.id, folder }),
     commitRename,
     cancelRename,
     trashUndo: trashUndo ? { message: trashUndo.message, undo: undoTrash } : null,
