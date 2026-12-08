@@ -1,8 +1,14 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+// Real fs throughout; `link` is wrappable so a test can put an outside writer in its race window.
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...actual, link: vi.fn(actual.link) };
+});
 import { BUILTIN_TERMINAL_THEMES, BUILTIN_TERMINAL_THEME_IDS } from "@matrix-os/terminal-themes";
 import { MAX_USER_THEMES, TerminalThemeFiles, ThemeLimitError, ThemeStoreUnsafeError, type TerminalThemeInput } from "../../packages/gateway/src/terminal-appearance/theme-files.js";
 import { createTerminalThemeRoutes } from "../../packages/gateway/src/terminal-appearance/theme-routes.js";
@@ -88,6 +94,21 @@ describe("terminal theme files", () => {
     expect((await files.importBatch([input("Third", "imported")])).imported.map((theme) => theme.id)).toEqual(["third"]);
   });
 
+  // Fault detected (review of #4092): an unusable file still held its name, so a theme with the same name chose that id and link() failed with EEXIST.
+  it("a broken or unreadable file never blocks creating or importing a theme of the same name, and stays untouched", async () => {
+    const { homePath, files } = await store();
+    const dir = join(homePath, "system", "terminal-themes");
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "night-owl.json"), `{ "id": "night-owl", "name": `);
+    await symlink("/etc/hostname", join(dir, "dracula.json"));
+    await writeFile(join(dir, "solarized.json"), JSON.stringify({ ...base, id: "other-id", name: "Solarized", source: "user" }));
+    expect((await files.create(input("Night Owl"))).id).toBe("night-owl-2");
+    expect((await files.importBatch([input("Dracula", "imported"), input("Solarized", "imported")])).imported.map((theme) => theme.id))
+      .toEqual(["dracula-2", "solarized-2"]);
+    expect(await readFile(join(dir, "night-owl.json"), "utf8")).toBe(`{ "id": "night-owl", "name": `);
+    expect((await files.list()).map((theme) => theme.id).sort()).toEqual(["dracula-2", "night-owl-2", "solarized-2"]);
+  });
+
   it("update and remove refuse built-ins and missing themes", async () => {
     const { files } = await store();
     const created = await files.create(input("Mine"));
@@ -119,10 +140,15 @@ describe("terminal theme staging files", () => {
     const { homePath, files } = await store();
     const dir = join(homePath, "system", "terminal-themes");
     await mkdir(dir, { recursive: true });
-    // A directory where the theme file should go makes link() fail.
-    await mkdir(join(dir, "night-owl.json"));
-    await expect(files.create(input("Night Owl"))).rejects.toThrow();
+    // Another writer creates the theme file after the id was chosen, so link() fails with EEXIST.
+    const { link: realLink } = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    vi.mocked(link).mockImplementationOnce(async (staging, target) => {
+      await writeFile(target, "outside writer");
+      return realLink(staging, target);
+    });
+    await expect(files.create(input("Night Owl"))).rejects.toMatchObject({ code: "EEXIST" });
     expect((await readdir(dir)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+    expect(await readFile(join(dir, "night-owl.json"), "utf8"), "the other writer's file is not replaced").toBe("outside writer");
   });
 });
 
