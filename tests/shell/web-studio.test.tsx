@@ -16,9 +16,20 @@ function render(ui: React.ReactElement) {
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/components/Desktop", () => ({ Desktop: () => <div data-testid="web-desktop" /> }));
-vi.mock("@/components/studio/WebTabSurfaces", () => ({
-  WebTabSurface: ({ win, active }: { win: { path: string; title: string }; active: boolean }) => <div data-testid="surface">{`${win.path}:${active ? "active" : "bg"}`}</div>,
-}));
+vi.mock("@/components/studio/WebTabSurfaces", async () => {
+  const { useContext } = await import("react");
+  const { WebProjectAgentContextNavigation } = await import("@/components/chat/WebProjectAgentContext");
+  function WebTabSurface({ win, active }: { win: { path: string; title: string }; active: boolean }) {
+    const nav = useContext(WebProjectAgentContextNavigation);
+    return (
+      <div data-testid="surface">
+        {`${win.path}:${active ? "active" : "bg"}`}
+        {nav && active && win.path === "__chat__" ? <><button type="button" onClick={nav.openMcpSettings}>nav mcp</button><button type="button" onClick={nav.openFiles}>nav files</button></> : null}
+      </div>
+    );
+  }
+  return { WebTabSurface };
+});
 vi.mock("@/components/Settings", () => ({ Settings: ({ open, defaultSection }: { open: boolean; defaultSection?: string }) => (open ? <div><span>settings open</span><span>section:{defaultSection}</span></div> : null) }));
 vi.mock("@/components/studio/use-web-studio-startup", () => ({ useWebStudioStartup: () => undefined }));
 vi.mock("@/components/studio/WebAppsPage", () => ({ WebAppsPage: ({ onBack }: { onBack: () => void }) => <button type="button" onClick={onBack}>apps page</button> }));
@@ -183,6 +194,33 @@ describe("Web Studio", () => {
     expect(within(sheet).queryByText("Close tab")).toBeNull();
     expect(within(sheet).queryByText("Reopen closed tab")).toBeNull();
     expect(within(sheet).queryByText("New terminal")).toBeNull();
+  });
+
+  // Fault: with every window minimized Studio showed tabs but no tab body.
+  it("with every window minimized, Studio shows and restores the first tab", () => {
+    useWindowManager.setState({ windows: [{ id: "w1", title: "Notes", path: "apps/notes/index.html", x: 0, y: 0, width: 1, height: 1, minimized: true, zIndex: 1 }], focusedWindowId: null });
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    expect(screen.getByTestId("surface")).toHaveTextContent("apps/notes/index.html:active");
+    expect(useWindowManager.getState().windows[0]!.minimized).toBe(false);
+  });
+
+  // Fault: chat titles and session names in the sidebar were recorded by session replay.
+  it("the sidebar is excluded from session replay", () => {
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    expect(screen.getByRole("listbox", { name: "Computers" }).closest(".ph-no-capture")).not.toBeNull();
+  });
+
+  // Fault: project Chat in Studio had no navigation provider, so Files/MCP-settings handoffs were dead.
+  it("provides project Chat navigation: MCP settings opens Integrations, Files opens a Files tab", () => {
+    useWindowManager.setState({ windows: [{ id: "c1", title: "Chat", path: "__chat__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: "c1" });
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    fireEvent.click(screen.getByRole("button", { name: "nav mcp" }));
+    expect(screen.getByText("section:integrations")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "nav files" }));
+    expect(useWindowManager.getState().windows.map((w) => w.path)).toContain("__file-browser__");
   });
 
   it("a corrupt stored value falls back to defaults", async () => {
