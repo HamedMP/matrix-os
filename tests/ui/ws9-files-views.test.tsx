@@ -3,7 +3,7 @@ import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Hono } from "hono";
@@ -107,6 +107,48 @@ describe("WS-9 B2 Files views on a real gateway", () => {
     fireEvent.click(screen.getByRole("button", { name: "Icons" }));
     expect(document.querySelector("[data-files-view='icons']")).toBeTruthy();
     expect(document.querySelector("[data-file-tile='a-notes.md']")).toBeTruthy();
+  });
+
+  it.each(["Icons", "Gallery"])("renames inline in the %s view, and right-clicking a tile acts on that file", async (view) => {
+    render(<FilesExplorer computers={[computerFor(homePath)]} />);
+    await ready();
+    fireEvent.click(screen.getByRole("button", { name: view }));
+    const tile = await waitFor(() => {
+      const element = document.querySelector("[data-file-tile='a-notes.md']");
+      if (!element) throw new Error("not yet");
+      return element;
+    });
+    fireEvent.contextMenu(tile);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Rename" }));
+    const input = await screen.findByRole("textbox", { name: "Rename a-notes.md" });
+    fireEvent.change(input, { target: { value: "alpha.md" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(existsSync(join(homePath, "alpha.md"))).toBe(true));
+  });
+
+  it("selects the clicked file in an earlier column, not a same-named file in the open folder", async () => {
+    mkdirSync(join(homePath, "docs/sub"), { recursive: true });
+    writeFileSync(join(homePath, "docs/notes.md"), "# Docs notes\n");
+    writeFileSync(join(homePath, "docs/sub/notes.md"), "# Sub notes\n");
+    render(<FilesExplorer computers={[computerFor(homePath)]} initialLocation={{ computerId: "computer:main", path: "docs/sub" }} />);
+    await waitFor(() => expect(document.querySelector("[data-file-row='notes.md']")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Columns" }));
+    const parentEntry = await waitFor(() => {
+      const element = document.querySelector("[data-column-entry='docs/notes.md']");
+      if (!element) throw new Error("not yet");
+      return element;
+    });
+    fireEvent.click(parentEntry);
+    await waitFor(() => expect(screen.getByText("# Docs notes")).toBeTruthy());
+    expect(screen.queryByText("# Sub notes")).toBeNull();
+  });
+
+  it("says how many files the gallery leaves out", async () => {
+    for (let index = 0; index < 505; index += 1) writeFileSync(join(homePath, `g${String(index).padStart(3, "0")}.txt`), "x");
+    render(<FilesExplorer computers={[computerFor(homePath)]} />);
+    await ready();
+    fireEvent.click(screen.getByRole("button", { name: "Gallery" }));
+    expect(await screen.findByText(/Showing the first 500 of 507 items/)).toBeTruthy();
   });
 
   it("says No versions yet for a home without history", async () => {

@@ -28,6 +28,13 @@ import { virtualWindow } from "./virtual-window";
 import { FilesPreviewPane } from "./FilesPreviewPane";
 import { FilesColumnView, FilesGalleryView, FilesIconView, FilesQuickLook } from "./FilesViews";
 import { createFilesViewPreferences, type FilesViewMode, type FilesViewPreferences } from "./view-preferences";
+import { useFileActions, type FileActionsHost } from "./use-file-actions";
+import { SearchAllResults } from "./SearchAllResults";
+import { ConflictDialog, TransferPanel } from "./TransferPanel";
+import { useTransfer } from "./use-transfer";
+import { DesktopContextMenu } from "../desktop/DesktopContextMenu";
+import { DesktopUndoToast } from "../desktop/DesktopDialogs";
+import { RenameInput } from "./RenameInput";
 
 export const FILES_ROW_HEIGHT = 28;
 
@@ -39,6 +46,11 @@ export interface FilesLocation {
 export interface FilesExplorerProps {
   computers: readonly FilesComputer[];
   initialLocation?: FilesLocation;
+  /**
+   * A folder another surface asked Files to show ("Open in Files", project
+   * folders). Each new `id` navigates once; the host clears its own request store.
+   */
+  request?: { id: number; location: FilesLocation } | null;
   /** Opens a file in its app (editor, preview window…). */
   onOpenFile?: (computer: FilesComputer, path: string, entry: FileEntry) => void;
   /** `panel` is the Studio right-panel variant (F-15): no sidebar, compact chrome. */
@@ -47,6 +59,12 @@ export interface FilesExplorerProps {
   onReconnect?: (computer: FilesComputer) => void;
   /** Per-folder view memory (F-4, 500 folders); in-memory when absent. */
   viewPreferences?: FilesViewPreferences;
+  /** `ws9_file_transfer_kill`: Copy/Move to another computer is not offered. */
+  transfersDisabled?: boolean;
+  /** WS-1 "Terminal here"; hidden when absent. */
+  onOpenTerminal?: FileActionsHost["onOpenTerminal"];
+  /** WS-5 "Ask agent"; hidden when absent. */
+  onAskAgent?: FileActionsHost["onAskAgent"];
 }
 
 const VIEW_BUTTONS: Array<{ mode: FilesViewMode; label: string; Icon: typeof ListGlyph }> = [
@@ -55,6 +73,8 @@ const VIEW_BUTTONS: Array<{ mode: FilesViewMode; label: string; Icon: typeof Lis
   { mode: "columns", label: "Columns", Icon: Columns3 },
   { mode: "gallery", label: "Gallery", Icon: GalleryHorizontal },
 ];
+
+const NO_COMPUTER: FilesComputer = { id: "", name: "", kind: "cloud", status: "offline", provider: null };
 
 const STATUS_DOT: Record<FilesComputer["status"], string> = {
   online: "var(--success, #16a34a)",
@@ -100,6 +120,7 @@ function Skeleton() {
   );
 }
 
+
 function FileRow({
   entry,
   selected,
@@ -107,6 +128,7 @@ function FileRow({
   dimmed,
   onClick,
   onOpen,
+  rename,
 }: {
   entry: FileEntry;
   selected: boolean;
@@ -114,6 +136,7 @@ function FileRow({
   dimmed: boolean;
   onClick: (event: React.MouseEvent) => void;
   onOpen: () => void;
+  rename?: { commit: (next: string) => void; cancel: () => void } | null;
 }) {
   return (
     <div
@@ -135,7 +158,7 @@ function FileRow({
         {entry.type === "directory"
           ? <Folder size={15} aria-hidden="true" style={{ color: "var(--accent, #3b82f6)" }} />
           : <FileGlyph size={15} aria-hidden="true" className="opacity-60" />}
-        <span className="truncate">{entry.name}</span>
+        {rename ? <RenameInput name={entry.name} commit={rename.commit} cancel={rename.cancel} /> : <span className="truncate">{entry.name}</span>}
       </span>
       <span role="gridcell" className="truncate opacity-65">{fileKindLabel(entry)}</span>
       <span role="gridcell" className="truncate opacity-65">{formatFileSize(entry.size, entry.type)}</span>
@@ -150,12 +173,14 @@ function FilesList({
   dimmed,
   onSelection,
   onOpen,
+  renaming = null,
 }: {
   entries: FileEntry[];
   selection: FileSelection;
   dimmed: boolean;
   onSelection: (next: FileSelection) => void;
   onOpen: (entry: FileEntry) => void;
+  renaming?: { name: string; commit: (next: string) => void; cancel: () => void } | null;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scroll, setScroll] = useState({ top: 0, height: 600 });
@@ -184,7 +209,9 @@ function FilesList({
   }, [order, selection.focus]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    // Command-Up belongs to the explorer (parent folder): let it bubble untouched.
+    if (event.key === "ArrowUp" && (event.metaKey || event.ctrlKey)) return;
+    if ((event.key === "ArrowDown" || event.key === "ArrowUp") && !event.metaKey) {
       event.preventDefault();
       onSelection(applySelectionGesture(selection, order, { kind: "move", delta: event.key === "ArrowDown" ? 1 : -1, extend: event.shiftKey }));
     } else if (event.key === "a" && (event.metaKey || event.ctrlKey)) {
@@ -198,6 +225,13 @@ function FilesList({
       }
     } else if (event.key === "Escape") {
       onSelection(EMPTY_SELECTION);
+    } else if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
+      // ⇧F10 / the context-menu key open the file menu at the focused row (D-23).
+      const row = event.currentTarget.querySelector<HTMLElement>(`[data-file-row="${CSS.escape(selection.focus ?? "")}"]`);
+      if (!row) return;
+      event.preventDefault();
+      const rect = row.getBoundingClientRect();
+      row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: rect.left + 24, clientY: rect.top + rect.height / 2 }));
     }
   };
 
@@ -228,6 +262,7 @@ function FilesList({
                   kind: "click", name: entry.name, toggle: event.metaKey || event.ctrlKey, range: event.shiftKey,
                 }))}
                 onOpen={() => onOpen(entry)}
+                rename={renaming?.name === entry.name ? renaming : null}
               />
             ))}
           </div>
@@ -264,6 +299,7 @@ function ListingBody({
   onReconnect,
   mode,
   folder,
+  renaming,
 }: {
   listing: FilesListingState;
   computer: FilesComputer;
@@ -274,6 +310,7 @@ function ListingBody({
   onReconnect?: (computer: FilesComputer) => void;
   mode: FilesViewMode;
   folder: string;
+  renaming?: { name: string; commit: (next: string) => void; cancel: () => void } | null;
 }) {
   if (listing.status === "loading" && listing.entries.length === 0) {
     return listing.showSkeleton ? <Skeleton /> : <div className="flex-1" aria-busy="true" />;
@@ -302,11 +339,11 @@ function ListingBody({
   if (listing.entries.length === 0) {
     return <FilesState icon={<Folder size={28} />} headline="This folder is empty" body="Drop files here, or ask an agent to create some." />;
   }
-  if (mode === "icons") return <FilesIconView entries={listing.entries} selection={selection} onSelection={onSelection} onOpen={onOpen} />;
-  if (mode === "gallery") return <FilesGalleryView entries={listing.entries} selection={selection} onSelection={onSelection} onOpen={onOpen} computer={computer} folder={folder} />;
+  if (mode === "icons") return <FilesIconView entries={listing.entries} selection={selection} onSelection={onSelection} onOpen={onOpen} renaming={renaming} />;
+  if (mode === "gallery") return <FilesGalleryView entries={listing.entries} selection={selection} onSelection={onSelection} onOpen={onOpen} renaming={renaming} computer={computer} folder={folder} />;
   return (
     <>
-      <FilesList entries={listing.entries} selection={selection} dimmed={false} onSelection={onSelection} onOpen={onOpen} />
+      <FilesList entries={listing.entries} selection={selection} dimmed={false} onSelection={onSelection} onOpen={onOpen} renaming={renaming} />
       {listing.status === "ready" && listing.truncated ? <p role="status" className="border-t px-3 py-1 text-[12px] opacity-60">Showing the first 10,000 items.</p> : null}
     </>
   );
@@ -317,11 +354,18 @@ function ListingBody({
  * Desktop and WS-3's Studio right panel. Every request goes to the selected
  * computer's own provider; switching computers never re-binds the app's runtime.
  */
-export function FilesExplorer({ computers, initialLocation, onOpenFile, variant = "window", onReconnect, viewPreferences }: FilesExplorerProps) {
+export function FilesExplorer({ computers, initialLocation, request, transfersDisabled = false, onOpenFile, variant = "window", onReconnect, viewPreferences, onOpenTerminal, onAskAgent }: FilesExplorerProps) {
   const [fallbackPreferences] = useState(() => createFilesViewPreferences());
   const preferences = viewPreferences ?? fallbackPreferences;
   const [, setPreferenceRevision] = useState(0);
   const [quickLook, setQuickLook] = useState(false);
+  const [searchInput, setSearchInput] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchContent, setSearchContent] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSearchQuery(searchInput.trim().slice(0, 500)), 250);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
   const firstComputer = computers.find((computer) => computer.id === initialLocation?.computerId) ?? computers[0];
   const [location, setLocation] = useState<FilesLocation>(() => ({ computerId: firstComputer?.id ?? "", path: initialLocation?.path ?? "" }));
   const [history, setHistory] = useState<{ back: FilesLocation[]; forward: FilesLocation[] }>({ back: [], forward: [] });
@@ -344,6 +388,12 @@ export function FilesExplorer({ computers, initialLocation, onOpenFile, variant 
     setLocation(next);
     setSelection(EMPTY_SELECTION);
   };
+  // A new navigation request moves here once (adjusting state while rendering, not in an effect).
+  const [handledRequestId, setHandledRequestId] = useState<number | null>(null);
+  if (request && request.id !== handledRequestId) {
+    setHandledRequestId(request.id);
+    if (computers.some((candidate) => candidate.id === request.location.computerId)) go(request.location);
+  }
   const back = () => {
     const previous = history.back.at(-1);
     if (!previous) return;
@@ -363,6 +413,32 @@ export function FilesExplorer({ computers, initialLocation, onOpenFile, variant 
     if (entry.type === "directory") go({ computerId: computer.id, path: joinFilePath(location.path, entry.name) });
     else onOpenFile?.(computer, joinFilePath(location.path, entry.name), entry);
   };
+  const transfer = useTransfer(() => setReloadKey((key) => key + 1));
+  const transferItems = (selected: FileEntry[], paths: string[]) => {
+    const targets = computers.filter((candidate) => candidate.id !== computer?.id && candidate.status !== "offline" && candidate.provider?.mutate);
+    if (transfersDisabled || !computer?.provider?.read || targets.length === 0 || transfer.running) return { copyTo: [], moveTo: [] };
+    const entriesFor = () => selected.map((entry, index) => ({ path: paths[index]!, entry }));
+    const items = (move: boolean) => targets.map((target) => ({
+      kind: "action" as const,
+      id: `${move ? "move" : "copy"}-to-${target.id}`,
+      label: target.name,
+      onSelect: () => transfer.start(computer, target, entriesFor(), location.path, move),
+    }));
+    return { copyTo: items(false), moveTo: computer.provider.mutate ? items(true) : [] };
+  };
+  const actions = useFileActions({
+    computer: computer ?? NO_COMPUTER,
+    folder: location.path,
+    host: { onOpenFile, onOpenTerminal, onAskAgent, transferItems },
+    refresh: () => setReloadKey((key) => key + 1),
+    showVersions: (name) => {
+      setSelection(applySelectionGesture(EMPTY_SELECTION, order, { kind: "click", name }));
+      setPreviewOpen(true);
+    },
+    open,
+  });
+  const selectedEntries = entries.filter((entry) => visibleSelection.selected.includes(entry.name));
+  const menuItems = selectedEntries.length > 0 ? actions.menuItems(selectedEntries) : actions.backgroundItems;
 
   if (!computer) {
     return <FilesState icon={<HardDrive size={28} />} headline="No computers yet" body="Add a computer to browse its files." />;
@@ -449,6 +525,26 @@ export function FilesExplorer({ computers, initialLocation, onOpenFile, variant 
             ))}
           </nav>
           {variant === "window" ? (
+            <div className="flex items-center gap-1">
+              <input
+                type="search"
+                aria-label="Search all computers"
+                placeholder="Search all computers"
+                value={searchInput}
+                onChange={(event) => setSearchInput(event.target.value)}
+                onKeyDown={(event) => { if (event.key === "Escape") setSearchInput(""); }}
+                className="h-7 w-[200px] rounded-md px-2 text-[12px] outline-none focus-visible:ring-2"
+                style={{ background: "var(--bg-hover, rgba(0,0,0,.05))" }}
+              />
+              {searchInput ? (
+                <button type="button" aria-pressed={searchContent} onClick={() => setSearchContent((value) => !value)} className="rounded px-1.5 text-[11px]"
+                  style={{ background: searchContent ? "var(--bg-selected, rgba(0,0,0,.08))" : undefined }}>
+                  Contents
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+          {variant === "window" ? (
             <div role="group" aria-label="View" className="flex items-center">
               {VIEW_BUTTONS.map(({ mode: buttonMode, label, Icon }) => (
                 <button key={buttonMode} type="button" aria-label={label} aria-pressed={mode === buttonMode} onClick={() => setMode(buttonMode)}
@@ -463,16 +559,48 @@ export function FilesExplorer({ computers, initialLocation, onOpenFile, variant 
           ) : null}
         </div>
         <div className="flex min-h-0 flex-1">
-          <div className="flex min-w-0 flex-1 flex-col">
-            {computer.provider === null ? (
+          <DesktopContextMenu items={menuItems} label="Files" zIndex={1000}>
+          <div
+            className="flex min-w-0 flex-1 flex-col"
+            data-files-menu-target
+            onContextMenuCapture={(event) => {
+              // The menu acts on what was right-clicked: select it first, or clear for the folder background.
+              const target = (event.target as HTMLElement).closest<HTMLElement>("[data-file-row],[data-file-tile]");
+              const name = target?.dataset.fileRow ?? target?.dataset.fileTile ?? null;
+              if (!name) setSelection(EMPTY_SELECTION);
+              else if (!visibleSelection.selected.includes(name)) setSelection(applySelectionGesture(visibleSelection, order, { kind: "click", name }));
+            }}
+          >
+            {searchQuery ? (
+              <SearchAllResults
+                computers={computers}
+                query={searchQuery}
+                content={searchContent}
+                onOpen={(target, folder, name, type) => {
+                  setSearchInput("");
+                  setSearchQuery("");
+                  go({ computerId: target.id, path: type === "directory" ? (folder ? `${folder}/${name}` : name) : folder });
+                  if (type === "file") setSelection({ selected: [name], anchor: name, focus: name });
+                }}
+              />
+            ) : computer.provider === null ? (
               <FilesState icon={<Server size={28} />} headline="Files aren't available on this computer yet" body={`${computer.name} is connected over SSH only. Its files will appear here once Matrix can read them.`} />
             ) : mode === "columns" && effectiveListing.status !== "error" ? (
               <FilesColumnView
                 computer={computer}
                 folder={location.path}
                 selectedFile={selectedEntry && selectedEntry.type === "file" ? selectedEntry : null}
+                renaming={actions.renaming ? {
+                  name: actions.renaming.name,
+                  commit: (next) => actions.commitRename(actions.renaming!.name, next),
+                  cancel: actions.cancelRename,
+                } : null}
                 onNavigate={(path) => go({ computerId: computer.id, path })}
-                onSelectFile={(entry) => setSelection(applySelectionGesture(EMPTY_SELECTION, order, { kind: "click", name: entry.name }))}
+                onSelectFile={(entry, columnFolder) => {
+                  // A file in an earlier column opens that column's folder, then selects the file there.
+                  if (columnFolder !== location.path) go({ computerId: computer.id, path: columnFolder });
+                  setSelection({ selected: [entry.name], anchor: entry.name, focus: entry.name });
+                }}
               />
             ) : (
               <ListingBody
@@ -485,13 +613,38 @@ export function FilesExplorer({ computers, initialLocation, onOpenFile, variant 
                 onReconnect={onReconnect}
                 mode={mode}
                 folder={location.path}
+                renaming={actions.renaming ? {
+                  name: actions.renaming.name,
+                  commit: (next) => actions.commitRename(actions.renaming!.name, next),
+                  cancel: actions.cancelRename,
+                } : null}
               />
             )}
           </div>
+          </DesktopContextMenu>
           {previewOpen && variant === "window" && selectedEntry && mode !== "gallery" && mode !== "columns" ? (
             <FilesPreviewPane computer={computer} path={joinFilePath(location.path, selectedEntry.name)} entry={selectedEntry} onOpen={() => open(selectedEntry)} />
           ) : null}
         </div>
+        <DesktopUndoToast pending={actions.trashUndo ? { id: 0, message: actions.trashUndo.message, undo: actions.trashUndo.undo } : null} onDismiss={actions.dismissTrashUndo} />
+        {actions.notice ? (
+          <div role="status" className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-lg border px-3 py-1.5 text-[12px] shadow" style={{ background: "var(--bg-surface, #fff)", borderColor: "var(--border-subtle, rgba(0,0,0,.1))" }}>
+            {actions.notice}
+            <button type="button" aria-label="Dismiss" onClick={actions.dismissNotice}>×</button>
+          </div>
+        ) : null}
+        {transfer.state ? (
+          <TransferPanel
+            from={transfer.state.from.name}
+            to={transfer.state.to.name}
+            move={transfer.state.move}
+            progress={transfer.state.progress}
+            result={transfer.state.result}
+            onCancel={transfer.cancel}
+            onDismiss={transfer.dismiss}
+          />
+        ) : null}
+        {transfer.state?.question ? <ConflictDialog question={transfer.state.question} destName={transfer.state.to.name} onAnswer={transfer.answer} /> : null}
         {quickLook && focusedEntry ? <FilesQuickLook computer={computer} folder={location.path} entry={focusedEntry} onClose={() => setQuickLook(false)} /> : null}
       </section>
     </div>

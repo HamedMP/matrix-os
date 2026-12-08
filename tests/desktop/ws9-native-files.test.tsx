@@ -15,6 +15,7 @@ import { clearFilesListingCacheForTests } from "../../packages/ui/src/files";
 import FilesWorkspace from "../../desktop/src/renderer/src/features/files/FilesWorkspace";
 import { useConnection } from "../../desktop/src/renderer/src/stores/connection";
 import { useRuntimeComputers } from "../../desktop/src/renderer/src/stores/runtime-computers";
+import { useFilesNavigation } from "../../desktop/src/renderer/src/stores/files-navigation";
 import { AppError } from "../../desktop/src/renderer/src/lib/errors";
 
 /** An ApiClient-shaped client whose GETs reach a real gateway per runtime slot. */
@@ -79,5 +80,16 @@ describe("WS-9 Files on Electron Desktop", () => {
     render(<Tooltip.Provider><FilesWorkspace /></Tooltip.Provider>);
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(document.querySelector("[data-files-explorer]")).toBeNull();
+  });
+
+  it("opens the folder that Open in Files asked for", async () => {
+    const gateways = { primary: gateway("all", ["main.md"]) };
+    writeFileSync(join(homes[0]!, "docs", "plan.md"), "x");
+    useConnection.setState({ api: apiFor(gateways) as never, runtimeSlot: "primary", status: "signed-in" } as never);
+    render(<Tooltip.Provider><FilesWorkspace /></Tooltip.Provider>);
+    await waitFor(() => expect(document.querySelector("[data-file-row='main.md']")).toBeTruthy());
+    useFilesNavigation.getState().navigate("docs");
+    await waitFor(() => expect(document.querySelector("[data-file-row='plan.md']")).toBeTruthy());
+    expect(useFilesNavigation.getState().request).toBeNull();
   });
 });
