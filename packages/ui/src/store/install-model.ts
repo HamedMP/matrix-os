@@ -1,4 +1,4 @@
-import type { StoreConnection, StoreInstallJob, StoreInstallPlan, StoreWorksWith } from "@matrix-os/contracts/store";
+import type { StoreConnection, StoreInstallJob, StoreInstallPlan, StoreInstalledApp, StoreWorksWith } from "@matrix-os/contracts/store";
 
 export type InstallStep = "integrations" | "permissions" | "progress";
 
@@ -14,6 +14,16 @@ export function isServiceConnected(service: string, inventory: readonly StoreCon
 /** Services the user is about to install without: every unconnected integration counts as skipped. */
 export function skippedServices(integrations: readonly StoreWorksWith[], inventory: readonly StoreConnection[] | null | undefined): StoreWorksWith[] {
   return integrations.filter(s => !isServiceConnected(s.id, inventory));
+}
+
+/**
+ * The selection the owner reviews and the install request sends: unconnected services, plus every
+ * service the owner chose to install without. That choice holds even when the service connects
+ * afterwards (a sign-in that finishes late, another window), so the app is never granted it.
+ */
+export function reviewedSkips(integrations: readonly StoreWorksWith[], inventory: readonly StoreConnection[] | null | undefined, ownerSkipped: readonly string[]): StoreWorksWith[] {
+  const chosen = new Set(ownerSkipped);
+  return integrations.filter(s => chosen.has(s.id) || !isServiceConnected(s.id, inventory));
 }
 
 export function humanizeAction(action: string): string {
@@ -33,7 +43,38 @@ export function isTerminal(job: Pick<StoreInstallJob, "state">): boolean {
   return job.state === "installed" || job.state === "failed";
 }
 
+/** Consecutive failed status checks after which the Store stops asking on its own. */
+export const JOB_POLL_MAX_FAILURES = 6;
+
+/** A status error no retry can fix: the gateway no longer has the job (it expired), or refuses the request. */
+export function isPermanentJobError(code: string): boolean {
+  return code === "not_found" || code === "forbidden" || code === "invalid_request";
+}
+
+/** Wait before the next status check: `baseMs` while healthy, doubling per consecutive failure, at most 16 times as long. */
+export function jobPollDelay(baseMs: number, failures: number): number {
+  return baseMs * 2 ** Math.min(failures, 4);
+}
+
+/**
+ * How a job the gateway no longer knows ended, from what is installed on the computer: installed
+ * when its listing is there, otherwise failed (an install that did not finish leaves nothing).
+ */
+export function settleLostJob(job: StoreInstallJob, installed: readonly Pick<StoreInstalledApp, "listingId" | "launchPath" | "version">[]): StoreInstallJob {
+  const app = installed.find(item => item.listingId === job.listingId);
+  if (!app) return { ...job, state: "failed", errorCode: null, failedStep: null };
+  return { ...job, state: "installed", stepsDone: progressLines(job, []).length, launchPath: app.launchPath, version: app.version, errorCode: null, failedStep: null };
+}
+
 export function joinNames(names: readonly string[]): string {
   if (names.length <= 1) return names.join("");
   return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+
+/**
+ * How to give an installed app a service it was installed without. Connecting the service later
+ * only links the account: the app's access is set at install, so it has to be installed again.
+ */
+export function restoreAccessCopy(names: readonly string[]): string {
+  return `To add access later, connect ${joinNames(names)}, then uninstall the app in My apps and install it again. Its data is kept.`;
 }

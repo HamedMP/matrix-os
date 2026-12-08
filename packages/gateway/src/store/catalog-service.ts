@@ -222,6 +222,8 @@ export function createStoreCatalogService(options: {
         items: items.slice(0, 24),
         nextCursor: more && !stale ? encodeSearchCursor({ o: localOffset, r: remote, s: skip, d: remoteDone }, scope) : null,
         asOf, stale, match: mode,
+        // The platform failed part-way: these are the matches found so far, not a finished search.
+        ...(stale ? { incomplete: true } : {}),
       };
     },
 

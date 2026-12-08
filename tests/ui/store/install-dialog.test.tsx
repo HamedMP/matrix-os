@@ -5,14 +5,15 @@ import { Hono } from "hono";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { InstallDialog } from "../../../packages/ui/src/store/InstallDialog.js";
 import type { GalleryAppListing } from "../../../packages/contracts/src/app-gallery.js";
 import type { StoreConnectFailure } from "../../../packages/contracts/src/store/index.js";
 import type { AppGalleryService } from "../../../packages/gateway/src/app-gallery/service.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import { registerStoreRoutes } from "../../../packages/gateway/src/store/routes.js";
 import { StoreView } from "../../../packages/ui/src/store/StoreView.js";
-import { storeRequestErrorFromBody, type StorePort } from "../../../packages/ui/src/store/store-port.js";
+import { createStoreClient, storeRequestErrorFromBody, type StorePort } from "../../../packages/ui/src/store/store-port.js";
 
 let homePath = "";
 beforeEach(async () => {
@@ -34,7 +35,7 @@ const apps = [
   { ...base, id: "notes", name: "Notes", icon: "notes", services: [] },
 ];
 
-function setup(options: { connectResult?: "connected" | StoreConnectFailure; failInstall?: boolean; slowInventory?: boolean; gate?: Promise<void>; startGate?: Promise<void> } = {}) {
+function setup(options: { connectResult?: "connected" | StoreConnectFailure; failInstall?: boolean; slowInventory?: boolean; gate?: Promise<void>; startGate?: Promise<void>; connectGate?: Promise<void> } = {}) {
   const starts: { skipped: string[] }[] = [];
   const installed = new Set<string>();
   const connections: { service: string; status: string }[] = [];
@@ -96,6 +97,8 @@ function setup(options: { connectResult?: "connected" | StoreConnectFailure; fai
     installJob: id => call(`/api/store/installs/${id}`),
     connect: async service => {
       const result = options.connectResult ?? "connected";
+      // connectGate: the sign-in window stays open until the test finishes it.
+      if (options.connectGate) await options.connectGate;
       // slowInventory: the sign-in succeeded but the inventory has not caught up yet.
       if (result === "connected" && !options.slowInventory) connections.push({ service, status: "active" });
       return result;
@@ -134,7 +137,68 @@ describe("Store install dialog (79.5-79.8)", () => {
     fireEvent.click(await within(dialog).findByRole("button", { name: "Install without Gmail and Slack" }));
     expect(within(dialog).getByText(/Gmail isn't connected/)).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Allow and install" }));
-    await within(dialog).findByText("Limited until you connect Gmail.", {}, { timeout: 4000 });
+    await within(dialog).findByText(/^Installed without Gmail, so Folio stays limited\./, {}, { timeout: 4000 });
+  });
+
+  // Codex r4 P1-2. Fault: promising that connecting a skipped integration later lifts the limit.
+  // Connecting only links the account; the installed app's access does not change.
+  it("never promises that connecting a skipped integration later restores the app, and says how to add access", async () => {
+    const restore = "To add access later, connect Gmail and Slack, then uninstall the app in My apps and install it again. Its data is kept.";
+    const { port } = setup();
+    render(<StoreView port={port} />);
+    const dialog = await openGet("Folio");
+    await within(dialog).findByRole("button", { name: "Install without Gmail and Slack" });
+    expect(within(dialog).getByText(`Without Gmail and Slack, the app is installed with limited access. ${restore}`)).toBeTruthy();
+    expect(dialog.textContent).not.toMatch(/until you connect/i);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Install without Gmail and Slack" }));
+    expect(within(dialog).getByText("Gmail isn't connected, so Folio is installed without it.")).toBeTruthy();
+    expect(within(dialog).getByText(`Connecting later doesn't give Folio access. ${restore}`)).toBeTruthy();
+    expect(dialog.textContent).not.toMatch(/until you connect/i);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Allow and install" }));
+    await within(dialog).findByRole("heading", { name: /Folio is installed/ }, { timeout: 4000 });
+    // Only the required service limits the app; the optional one is not named.
+    expect(within(dialog).getByText("Installed without Gmail, so Folio stays limited. To add access later, connect Gmail, then uninstall the app in My apps and install it again. Its data is kept.")).toBeTruthy();
+    expect(dialog.textContent).not.toMatch(/until you connect/i);
+  });
+
+  // Codex r4 P1-1. Fault: a sign-in that finishes after the owner chose to install without the
+  // service takes it off the skipped list, so the app is granted what the owner declined.
+  it("installs without a service the owner skipped, even when its sign-in finishes afterwards", async () => {
+    let finishSignIn!: () => void;
+    const { port, starts } = setup({ connectGate: new Promise<void>(r => { finishSignIn = r; }) });
+    let signedIn = false;
+    const tracked: StorePort = { ...port, connect: async (service, signal) => { const result = await port.connect(service, signal); signedIn = true; return result; } };
+    render(<StoreView port={tracked} />);
+    const dialog = await openGet("Folio");
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Connect Gmail" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Install without Gmail and Slack" }));
+    expect(within(dialog).getByText(/Gmail isn't connected/)).toBeTruthy();
+    finishSignIn();
+    await waitFor(() => expect(signedIn).toBe(true));
+    // Any late completion handler and inventory refresh has run by now.
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(within(dialog).getByText(/Gmail isn't connected/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Allow and install" }));
+    await within(dialog).findByRole("heading", { name: /Folio is installed/ }, { timeout: 4000 });
+    expect(starts[0]!.skipped).toEqual(["gmail", "slack"]);
+  });
+
+  // Fault: the inventory changing for any other reason (another window, a refresh) between the
+  // owner's skip and Allow, so the request differs from the selection the owner reviewed.
+  it("submits the reviewed selection when the inventory later shows a skipped service connected", async () => {
+    const { port, starts } = setup();
+    const client = createStoreClient(port);
+    const listing = (await client.catalog({} as never, new AbortController().signal)).items.find(item => item.name === "Folio")!;
+    const props = { listing, client, port, refreshInventory: vi.fn(), onInstalled: vi.fn(), onOpen: vi.fn(), onClose: vi.fn() };
+    const view = render(<InstallDialog {...props} inventory={[]} />);
+    const dialog = await screen.findByRole("dialog", { name: "Install Folio" });
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Install without Gmail and Slack" }));
+    view.rerender(<InstallDialog {...props} inventory={[{ service: "gmail", status: "active" }]} />);
+    expect(within(dialog).getByText(/Gmail isn't connected/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Allow and install" }));
+    await within(dialog).findByRole("heading", { name: /Folio is installed/ }, { timeout: 4000 });
+    expect(starts[0]!.skipped).toEqual(["gmail", "slack"]);
+    expect(props.refreshInventory).not.toHaveBeenCalled();
   });
 
   it("an app with no integrations skips step 1 and says it uses only its own tables", async () => {

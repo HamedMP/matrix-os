@@ -7,15 +7,18 @@ import {
   type StoreInstallJob,
   type StoreInstallPlan,
   type StoreListingView,
+  type StoreWorksWith,
 } from "@matrix-os/contracts/store";
 import { Dialog } from "../Dialog.js";
 import { StoreAppIcon, StoreIntegrationChip } from "./StoreParts.js";
 import { StoreRequestError, type StoreClient, type StorePort } from "./store-port.js";
 import { OrgApprovalRequest } from "./OrgApprovalRequest.js";
-import { humanizeAction, installSteps, isServiceConnected, isTerminal, joinNames, progressLines, skippedServices, type InstallStep } from "./install-model.js";
+import { JOB_POLL_MAX_FAILURES, humanizeAction, installSteps, isPermanentJobError, isServiceConnected, isTerminal, jobPollDelay, joinNames, progressLines, restoreAccessCopy, reviewedSkips, settleLostJob, skippedServices, type InstallStep } from "./install-model.js";
 import { Button } from "../Button.js";
 
 const JOB_POLL_MS = 400;
+/** Consecutive failed status checks, and whether the dialog stopped asking after too many. */
+const POLL_HEALTHY: { failures: number; stalled: boolean } = { failures: 0, stalled: false };
 
 export interface InstallDialogProps {
   listing: StoreListingView;
@@ -99,7 +102,7 @@ function IntegrationsStep({ plan, inventory, gate, connect, onConnect, onRetryIn
         })}
       </ul>
       <InventoryNotice gate={gate} onRetry={onRetryInventory} />
-      {missing.length > 0 && gate === "ready" ? <p className="mxs-muted">Without {joinNames(missing.map(s => s.name))}, the app runs in limited mode until you connect {missing.length === 1 ? "it" : "them"}.</p> : null}
+      {missing.length > 0 && gate === "ready" ? <p className="mxs-muted">Without {joinNames(missing.map(s => s.name))}, the app is installed with limited access. {restoreAccessCopy(missing.map(s => s.name))}</p> : null}
       <p className="mxs-muted mxs-dialog__foot-note">Uses Matrix integrations. Revoke any time in Settings → Integrations.</p>
       <div className="mxs-dialog__actions">
         {missing.length > 0 && gate !== "loading" ? <Button variant="ghost" size="sm" onClick={onSkip}>Install without {joinNames(missing.map(s => s.name))}</Button> : null}
@@ -109,10 +112,10 @@ function IntegrationsStep({ plan, inventory, gate, connect, onConnect, onRetryIn
   );
 }
 
-function PermissionsStep({ plan, inventory, gate, onRetryInventory, onInstall, busy }: {
-  plan: StoreInstallPlan; inventory: InstallDialogProps["inventory"]; gate: InventoryGate; onRetryInventory(): void; onInstall(): void; busy: boolean;
+function PermissionsStep({ plan, skipped, gate, onRetryInventory, onInstall, busy }: {
+  /** The services this install leaves out: the same list the install request sends. */
+  plan: StoreInstallPlan; skipped: StoreWorksWith[]; gate: InventoryGate; onRetryInventory(): void; onInstall(): void; busy: boolean;
 }) {
-  const skipped = skippedServices(plan.integrations, inventory);
   return (
     <section aria-labelledby="mxs-install-permissions">
       <h3 id="mxs-install-permissions" className="mxs-dialog__heading">Allow {plan.name} to…</h3>
@@ -128,8 +131,9 @@ function PermissionsStep({ plan, inventory, gate, onRetryInventory, onInstall, b
         </ul>
       )}
       {skipped.map(service => (
-        <p key={service.id} className="mxs-banner" role="note">{service.name} isn't connected. {plan.name} works in limited mode until you connect it.</p>
+        <p key={service.id} className="mxs-banner" role="note">{service.name} isn't connected, so {plan.name} is installed without it.</p>
       ))}
+      {skipped.length > 0 ? <p className="mxs-muted">Connecting later doesn't give {plan.name} access. {restoreAccessCopy(skipped.map(s => s.name))}</p> : null}
       <InventoryNotice gate={gate} onRetry={onRetryInventory} />
       <p className="mxs-muted">Runs on {plan.computer.name}, in the sandboxed app runtime. Its data lives in your Matrix database.</p>
       <div className="mxs-dialog__actions">
@@ -156,7 +160,10 @@ function ProgressHeading({ plan, job }: { plan: StoreInstallPlan; job: StoreInst
   return <h3 id="mxs-install-progress" className="mxs-dialog__heading">Installing {plan.name}…</h3>;
 }
 
-function ProgressStep({ plan, job, onHide, onRetry, onOpen }: { plan: StoreInstallPlan; job: StoreInstallJob; onHide(): void; onRetry(): void; onOpen(): void }) {
+function ProgressStep({ plan, job, stalled, onHide, onRetry, onCheckAgain, onOpen }: {
+  /** `stalled`: the status could not be read after several tries, so the dialog stopped asking. */
+  plan: StoreInstallPlan; job: StoreInstallJob; stalled: boolean; onHide(): void; onRetry(): void; onCheckAgain(): void; onOpen(): void;
+}) {
   const lines = progressLines(job, plan.integrations);
   const done = job.state === "installed";
   const failed = job.state === "failed";
@@ -170,23 +177,25 @@ function ProgressStep({ plan, job, onHide, onRetry, onOpen }: { plan: StoreInsta
         ))}
       </ol>
       {done && job.limitedBy.length > 0 ? (
-        <p className="mxs-banner" role="note">Limited until you connect {joinNames(limitedNames(plan, job))}.</p>
+        <p className="mxs-banner" role="note">Installed without {joinNames(limitedNames(plan, job))}, so {plan.name} stays limited. {restoreAccessCopy(limitedNames(plan, job))}</p>
       ) : null}
+      {stalled && !done && !failed ? <p className="mxs-banner" role="alert">Can't check on this install right now. It may still be running.</p> : null}
       <div className="mxs-dialog__actions">
         {done ? <Button variant="primary" size="sm" onClick={onOpen}>Open {plan.name}</Button>
           : failed ? <Button variant="primary" size="sm" onClick={onRetry}>Try again</Button>
+          : stalled ? <><Button variant="ghost" size="sm" onClick={onHide}>Hide</Button><Button variant="primary" size="sm" onClick={onCheckAgain}>Check again</Button></>
           : <><span className="mxs-muted">You can close this. It keeps installing.</span><Button variant="ghost" size="sm" onClick={onHide}>Hide</Button></>}
       </div>
     </section>
   );
 }
 
-function InstallBody({ client, planError, plan, step, steps, job, inventory, gate, connect, starting, onRetryPlan, onConnect, onRetryInventory, onSkipAll, onStep, onInstall, onClose, onRetryInstall, onOpen }: {
+function InstallBody({ client, planError, plan, step, steps, job, stalled, inventory, skipped, gate, connect, starting, onRetryPlan, onConnect, onRetryInventory, onSkip, onStep, onInstall, onClose, onRetryInstall, onCheckAgain, onOpen }: {
   client: StoreClient;
-  planError: string | null; plan: StoreInstallPlan | null; step: InstallStep | null; steps: InstallStep[]; job: StoreInstallJob | null;
-  inventory: InstallDialogProps["inventory"]; gate: InventoryGate; connect: ConnectState; starting: boolean;
-  onRetryPlan(): void; onConnect(service: string): void; onRetryInventory(): void; onSkipAll(): void; onStep(step: InstallStep): void; onInstall(): void; onClose(): void;
-  onRetryInstall(): void; onOpen(path: string, name: string): void;
+  planError: string | null; plan: StoreInstallPlan | null; step: InstallStep | null; steps: InstallStep[]; job: StoreInstallJob | null; stalled: boolean;
+  inventory: InstallDialogProps["inventory"]; skipped: StoreWorksWith[]; gate: InventoryGate; connect: ConnectState; starting: boolean;
+  onRetryPlan(): void; onConnect(service: string): void; onRetryInventory(): void; onSkip(): void; onStep(step: InstallStep): void; onInstall(): void; onClose(): void;
+  onRetryInstall(): void; onCheckAgain(): void; onOpen(path: string, name: string): void;
 }) {
   if (planError) {
     return (
@@ -206,11 +215,11 @@ function InstallBody({ client, planError, plan, step, steps, job, inventory, gat
       <Stepper steps={steps} current={step} />
       {step === "integrations" ? (
         <IntegrationsStep plan={plan} inventory={inventory} gate={gate} connect={connect} onConnect={onConnect} onRetryInventory={onRetryInventory}
-          onSkip={() => { if (gate === "failed") onSkipAll(); onStep("permissions"); }} onContinue={() => onStep("permissions")} />
+          onSkip={onSkip} onContinue={() => onStep("permissions")} />
       ) : step === "permissions" ? (
-        <PermissionsStep plan={plan} inventory={inventory} gate={gate} onRetryInventory={onRetryInventory} onInstall={onInstall} busy={starting} />
+        <PermissionsStep plan={plan} skipped={skipped} gate={gate} onRetryInventory={onRetryInventory} onInstall={onInstall} busy={starting} />
       ) : job ? (
-        <ProgressStep plan={plan} job={job} onHide={onClose} onRetry={onRetryInstall} onOpen={() => { if (job.launchPath) onOpen(job.launchPath, plan.name); onClose(); }} />
+        <ProgressStep plan={plan} job={job} stalled={stalled} onHide={onClose} onRetry={onRetryInstall} onCheckAgain={onCheckAgain} onOpen={() => { if (job.launchPath) onOpen(job.launchPath, plan.name); onClose(); }} />
       ) : null}
     </>
   );
@@ -221,6 +230,7 @@ export function InstallDialog({ listing, client, port, inventory, refreshInvento
   const [planError, setPlanError] = useState<string | null>(null);
   const [step, setStep] = useState<InstallStep | null>(null);
   const [job, setJob] = useState<StoreInstallJob | null>(null);
+  const [poll, setPoll] = useState(POLL_HEALTHY);
   const [starting, setStarting] = useState(false);
   const [connect, setConnect] = useState<ConnectState>(null);
   const [attempt, setAttempt] = useState(0);
@@ -231,6 +241,10 @@ export function InstallDialog({ listing, client, port, inventory, refreshInvento
     : [...(inventory ?? []), ...confirmed.map(service => ({ service, status: "active" }))], [inventory, confirmed]);
   // The owner chose to install without the services the dialog could not check.
   const [withoutInventory, setWithoutInventory] = useState(false);
+  // Services the owner chose to install without. The choice outlives a later connection.
+  const [ownerSkipped, setOwnerSkipped] = useState<string[]>([]);
+  // One list for the review and for the request, so what is sent is what was shown.
+  const skipped = useMemo(() => plan ? reviewedSkips(plan.integrations, effectiveInventory, ownerSkipped) : [], [plan, effectiveInventory, ownerSkipped]);
   const gate: InventoryGate = !plan || plan.integrations.length === 0 || Array.isArray(inventory) || withoutInventory ? "ready"
     : inventory === null ? "failed" : "loading";
   const connectAbort = useRef<AbortController | null>(null);
@@ -240,7 +254,7 @@ export function InstallDialog({ listing, client, port, inventory, refreshInvento
 
   useEffect(() => {
     const controller = new AbortController();
-    setPlan(null); setPlanError(null); setJob(null);
+    setPlan(null); setPlanError(null); setJob(null); setOwnerSkipped([]); setPoll(POLL_HEALTHY);
     client.installPlan(listing.id, controller.signal).then(
       next => { if (controller.signal.aborted) return; setPlan(next); setStep(installSteps(next)[0]!); },
       (error: unknown) => { if (!controller.signal.aborted) setPlanError(codeOf(error)); },
@@ -252,20 +266,38 @@ export function InstallDialog({ listing, client, port, inventory, refreshInvento
 
   // Install is never optimistic: progress comes only from the job the gateway reports.
   useEffect(() => {
-    if (!job || isTerminal(job)) return;
+    if (!job || isTerminal(job) || poll.stalled) return;
     const controller = new AbortController();
+    const settle = (next: StoreInstallJob) => {
+      setJob(next);
+      setPoll(current => (current.failures === 0 && !current.stalled ? current : POLL_HEALTHY));
+      if (next.state === "installed" && installedJobId.current !== next.id) { installedJobId.current = next.id; onInstalled(next); }
+    };
     const timer = setTimeout(() => {
       client.installJob(job.id, controller.signal).then(
-        next => {
+        next => { if (!controller.signal.aborted) settle(next); },
+        (error: unknown) => {
           if (controller.signal.aborted) return;
-          setJob(next);
-          if (next.state === "installed" && installedJobId.current !== next.id) { installedJobId.current = next.id; onInstalled(next); }
+          console.warn("[store] install status unavailable", codeOf(error));
+          if (!isPermanentJobError(codeOf(error))) {
+            // An outage: wait longer each time, and stop asking after a bounded number of tries.
+            setPoll(current => ({ failures: current.failures + 1, stalled: current.failures + 1 >= JOB_POLL_MAX_FAILURES }));
+            return;
+          }
+          // The job is gone for good (it expired). What is installed on the computer says how it ended.
+          client.installed(controller.signal).then(
+            page => { if (!controller.signal.aborted) settle(settleLostJob(job, page.items)); },
+            (reason: unknown) => {
+              if (controller.signal.aborted) return;
+              console.warn("[store] installed apps unavailable", codeOf(reason));
+              setPoll({ failures: 0, stalled: true });
+            },
+          );
         },
-        (error: unknown) => { if (!controller.signal.aborted) console.warn("[store] install status unavailable", codeOf(error)); setJob(current => current ? { ...current } : current); },
       );
-    }, JOB_POLL_MS);
+    }, jobPollDelay(JOB_POLL_MS, poll.failures));
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [client, job, onInstalled]);
+  }, [client, job, poll, onInstalled]);
 
 
   const startConnect = (service: string) => {
@@ -283,10 +315,20 @@ export function InstallDialog({ listing, client, port, inventory, refreshInvento
     );
   };
 
+  const skip = () => {
+    if (!plan) return;
+    // A sign-in still open is fenced off: finishing it later must not connect what was skipped.
+    connectAbort.current?.abort();
+    setConnect(null);
+    setOwnerSkipped(skippedServices(plan.integrations, effectiveInventory).map(s => s.id));
+    if (gate === "failed") setWithoutInventory(true);
+    setStep("permissions");
+  };
+
   const install = () => {
     if (!plan) return;
     setStarting(true);
-    client.installStart({ type: "start", planId: plan.planId, planRevision: plan.planRevision, skipped: skippedServices(plan.integrations, effectiveInventory).map(s => s.id), shareWithOrg: false }).then(
+    client.installStart({ type: "start", planId: plan.planId, planRevision: plan.planRevision, skipped: skipped.map(s => s.id), shareWithOrg: false }).then(
       next => {
         if (next.state === "installed" && installedJobId.current !== next.id) { installedJobId.current = next.id; onInstalled(next); }
         if (closedRef.current) {
@@ -308,8 +350,8 @@ export function InstallDialog({ listing, client, port, inventory, refreshInvento
         <div><h2 className="mxs-dialog__title">Get {listing.name}</h2>{plan ? <p className="mxs-muted">Installs on {plan.computer.name}</p> : null}</div>
         <Button variant="ghost" size="sm" className="mxs-dialog__close" aria-label="Close" onClick={close}>✕</Button>
       </header>
-      <InstallBody client={client} planError={planError} plan={plan} step={step} steps={steps} job={job} inventory={effectiveInventory} gate={gate} connect={connect} starting={starting}
-        onRetryPlan={() => setAttempt(n => n + 1)} onConnect={startConnect} onRetryInventory={refreshInventory} onSkipAll={() => setWithoutInventory(true)} onStep={setStep} onInstall={install} onClose={close}
+      <InstallBody client={client} planError={planError} plan={plan} step={step} steps={steps} job={job} stalled={poll.stalled} onCheckAgain={() => setPoll(POLL_HEALTHY)} inventory={effectiveInventory} skipped={skipped} gate={gate} connect={connect} starting={starting}
+        onRetryPlan={() => setAttempt(n => n + 1)} onConnect={startConnect} onRetryInventory={refreshInventory} onSkip={skip} onStep={setStep} onInstall={install} onClose={close}
         onRetryInstall={() => { setJob(null); setAttempt(n => n + 1); }} onOpen={onOpen} />
     </Dialog>
   );

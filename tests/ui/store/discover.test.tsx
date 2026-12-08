@@ -35,7 +35,13 @@ function gatewayPort(options: { connections?: unknown; connectionsStatus?: numbe
   app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
   const platform = options.platform == null ? null : createStorePlatformClient({
     url: "http://platform.test",
-    fetchImpl: async () => options.platform === "down" ? new Response("", { status: 503 }) : Response.json({ items: [], nextCursor: null, asOf: "2026-12-08T00:00:00.000Z", stale: false } satisfies StoreCatalogPage),
+    // `options.platform` is read per request, so a test can bring the platform back up.
+    fetchImpl: async url => {
+      if (options.platform === "down") return new Response("", { status: 503 });
+      const page = { items: [], nextCursor: null, asOf: "2026-12-08T00:00:00.000Z", stale: false } satisfies StoreCatalogPage;
+      const target = new URL(String(url));
+      return Response.json(target.pathname.endsWith("/search") ? { ...page, match: target.searchParams.get("match") === "any" ? "any" : "all" } : page);
+    },
   });
   registerStoreRoutes(app, {
     homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: "studio_v2,studio_v2_store" } as NodeJS.ProcessEnv, platform,
@@ -200,5 +206,42 @@ describe("StoreView search (79.2, 79.26)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Build it with Matrix" }));
     expect(built).toHaveLength(1);
     expect(built[0]).toContain("[BUILD] Build an app for my Matrix computer: qqqzzz.");
+  });
+
+  // Codex r4 P1-13. Fault: a platform outage shown as "No app does this yet" with a pitch to build one.
+  it("a search the Store could not finish asks to try again instead of saying no app does this", async () => {
+    const options: Parameters<typeof gatewayPort>[0] = { platform: "down" };
+    const { port } = gatewayPort(options);
+    render(<StoreView port={port} />);
+    await screen.findByRole("heading", { name: "Made by Matrix" });
+    const box = screen.getByRole("searchbox", { name: "Search the Matrix Store" });
+    fireEvent.change(box, { target: { value: "qqqzzz" } });
+    await screen.findByRole("heading", { name: "Couldn't finish searching for “qqqzzz”" });
+    expect(screen.queryByText(/No app does this yet/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Build it with Matrix" })).toBeNull();
+    options.platform = "up";
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByRole("heading", { name: "Nothing matches “qqqzzz”" });
+    expect(screen.getByRole("button", { name: "Build it with Matrix" })).toBeTruthy();
+  });
+
+  it("keeps the matches it has when the Store does not answer, says the search is incomplete, and offers to try again", async () => {
+    const options: Parameters<typeof gatewayPort>[0] = { platform: "down" };
+    const { port } = gatewayPort(options);
+    render(<StoreView port={port} />);
+    await screen.findByRole("heading", { name: "Made by Matrix" });
+    const box = screen.getByRole("searchbox", { name: "Search the Matrix Store" });
+    fireEvent.change(box, { target: { value: "stripe" } });
+    await screen.findByRole("heading", { name: /apps? found so far for “stripe”/ });
+    expect(screen.getByRole("button", { name: "Revenue details" })).toBeTruthy();
+    expect(screen.getByText("The Matrix Store didn't answer, so this search is incomplete.")).toBeTruthy();
+    // Close matches from an unfinished search are not presented as "no exact matches".
+    fireEvent.change(box, { target: { value: "stripe chess" } });
+    await screen.findByRole("heading", { name: /apps? found so far for “stripe chess”/ });
+    expect(screen.queryByRole("heading", { name: /No exact matches/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Build it with Matrix" })).toBeNull();
+    options.platform = "up";
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByRole("heading", { name: /No exact matches for “stripe chess” · Close matches/ });
   });
 });
