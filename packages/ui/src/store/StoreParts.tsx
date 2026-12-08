@@ -4,20 +4,22 @@ import { storeCategoryLabel } from "@matrix-os/contracts/store";
 import { formatInstalls } from "./store-format.js";
 import { Button } from "../Button.js";
 
-const CHIP_COPY: Record<StoreIntegrationState, string> = {
+const CHIP_COPY: Record<Exclude<StoreIntegrationState, "unknown">, string> = {
   connected: "Connected",
   needs_connecting: "Needs connecting",
   optional: "Optional",
-  failed: "Didn't connect",
-  unknown: "Status unknown",
+  failed: "Didn’t connect",
 };
 
 /** R-UI-2/R-UI-3: a state is never colour alone; the text label and accessible name carry it. */
 export function StoreIntegrationChip({ service, state }: { service: Pick<StoreWorksWith, "name">; state: StoreIntegrationState }) {
   return (
-    <span className="mxst-chip" data-state={state} aria-label={`${service.name}, ${CHIP_COPY[state].toLowerCase()}`}>
+    <span className="mxst-chip" data-state={state} aria-label={state === "unknown" ? service.name : `${service.name}, ${CHIP_COPY[state].toLowerCase()}`}>
       <span className="mxst-chip__name">{service.name}</span>
-      <span className="mxst-chip__state" aria-hidden="true">{state === "connected" ? "✓ " : state === "needs_connecting" || state === "failed" ? "● " : ""}{CHIP_COPY[state]}</span>
+      {/* Copy pass: an unknown state (inventory not readable) shows the name only, not a failed-probe label. */}
+      {state === "unknown" ? null : (
+        <span className="mxst-chip__state" aria-hidden="true">{state === "connected" ? "✓ " : state === "needs_connecting" || state === "failed" ? "● " : ""}{CHIP_COPY[state]}</span>
+      )}
     </span>
   );
 }

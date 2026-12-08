@@ -39,7 +39,7 @@ function openApps(storeEnabled: boolean) {
       case "/api/store/catalog/home": return Response.json(home);
       case "/api/store/orgs": return Response.json({ items: [] });
       case "/api/integrations": return Response.json([]);
-      case "/api/apps": return Response.json([{ slug: "app-gallery", name: "App Gallery" }]);
+      case "/api/apps": return Response.json([{ slug: "app-gallery", name: "App Gallery" }, { slug: "notes", name: "Notes" }]);
       default: return Response.json({}, { status: 404 });
     }
   });
@@ -75,7 +75,9 @@ it("opens the registered Matrix Store Home from Electron's hosted Apps tab", asy
   try {
     const fetchFn = openApps(true);
     render(<Workspace />);
-    await screen.findByRole("button", { name: "App Gallery" });
+    await screen.findByRole("button", { name: "Notes" });
+    // Copy pass P1: one name for one thing. The legacy App Gallery tile hides while the Store is on.
+    expect(screen.queryByRole("button", { name: "App Gallery" })).toBeNull();
     fireEvent.click(await screen.findByRole("button", { name: "Matrix Store" }));
     expect(await screen.findByRole("heading", { name: "Categories" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Matrix Store" })).toBeTruthy();
