@@ -71,9 +71,49 @@ export async function readMemoryForChatRun<T extends { scope: string }>(
 }
 
 /**
+ * A run that resumes a native provider session (Claude/Codex/... resume) holds whatever that session was given, even
+ * if it reads no private memory itself. The session's provenance is the marker of the run whose checkpoint it
+ * resumes, so the receiving run inherits it, and a run resumed from that one inherits it in turn. Call it inside the
+ * transaction that admits or claims `runId`, under the chat row lock that publication takes FOR UPDATE: publication
+ * then either committed first (the checkpoint is invalidated and this returns false, so the caller must not resume
+ * it) or sees the receiving run's marker. With no `sourceRunId` (a synthetic checkpoint) the session counts as
+ * private when any run of the chat received private memory.
+ */
+export async function inheritResumedSessionPrivacy(
+  executor: Executor,
+  input: { chatId: string; runId: string; sourceRunId?: string },
+): Promise<boolean> {
+  const source = input.sourceRunId === undefined
+    ? await sql<{ private: boolean }>`SELECT EXISTS (SELECT 1 FROM chat_runs WHERE chat_id = ${input.chatId}
+        AND received_private_memory) AS private`.execute(executor)
+    : await sql<{ private: boolean }>`SELECT r.received_private_memory AS private FROM chat_run_adapter_state s
+        JOIN chat_runs r ON r.id = s.run_id
+        WHERE s.run_id = ${input.sourceRunId} AND r.chat_id = ${input.chatId} AND s.invalidated_at IS NULL`.execute(executor);
+  const row = source.rows[0];
+  if (!row) return false;
+  if (row.private) {
+    await sql`UPDATE chat_runs SET received_private_memory = true
+      WHERE id = ${input.runId} AND chat_id = ${input.chatId}`.execute(executor);
+  }
+  return true;
+}
+
+/**
+ * Once a chat is shared, no later run may resume a native session that holds the owner's private memory: every
+ * checkpoint of a run with the marker is invalidated (as rewind does), so the next run starts a fresh session from
+ * the canonical transcript. Call it in the sharing transaction, under the chat row lock.
+ */
+export async function invalidatePrivateMemorySessions(executor: Executor, chatId: string): Promise<void> {
+  if (!await tableExists(executor, "memory_items")) return;
+  await sql`UPDATE chat_run_adapter_state SET invalidated_at = now()
+    WHERE invalidated_at IS NULL
+      AND run_id IN (SELECT id FROM chat_runs WHERE chat_id = ${chatId} AND received_private_memory)`.execute(executor);
+}
+
+/**
  * Whether a private chat that is about to be shared has a live run that received the owner's private memories, in
- * its prompt or from `memory_recall` (`received_private_memory`, set atomically with the read under this chat's row
- * lock). Takes that lock FOR UPDATE itself, so a read in flight finishes (and marks its run) before the check, and
+ * its prompt, from `memory_recall`, or in the native session it resumed (`received_private_memory`, set atomically
+ * with the read or the resume under this chat's row lock). Takes that lock FOR UPDATE itself, so a read in flight finishes (and marks its run) before the check, and
  * no later read can return private memory once the sharing commits. The marker, not the memory rows, is the
  * authority: forgetting or editing a memory out of Private mid-run does not take back the text the run holds.
  * Queued turns are not counted: they read memory when dispatched, after the chat is shared. Finished runs are not

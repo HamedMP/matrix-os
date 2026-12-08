@@ -3,6 +3,7 @@ import { appendProjectSetupTranscript, type SetupTranscriptMessage } from "./pro
 import { lockRunCollaborationScope } from "./run-scope-lock.js";
 import { projectChatChanged, projectChatSnapshot, type ProjectChatHook } from "./project-chat-hook.js";
 import { assertPrivateRoutineTurn } from "./private-routine-authority.js";
+import { inheritResumedSessionPrivacy } from "../memory/chat-sharing.js";
 import { publicChatIdPredicate } from "./routine-direct-visibility.js";
 import { appendRoutineReceiptWithin, type AppendRoutineReceiptInput } from "./routine-receipt-repository.js";
 import { snapshotContextWriteInput, type ChatContextWriteHook, type ChatContextWriteKey } from "./context-write-hook.js";
@@ -188,8 +189,11 @@ export interface AdmitTurnInput {
   message: CanonicalChatMessage;
   turn: CanonicalChatTurn;
   run: CanonicalChatRun;
-  adapterState?: { schemaVersion: number; state: unknown };
+  adapterState?: ResumedAdapterState;
 }
+
+/** The resumed native session copied onto the admitted run, and the run whose checkpoint it came from. */
+export interface ResumedAdapterState { schemaVersion: number; state: unknown; sourceRunId: string }
 
 export interface AdmittedTurn {
   chat: ChatRecord;
@@ -205,7 +209,7 @@ export interface AdmitRetryInput {
   clientRequestId: string;
   baseRevision: number;
   run: CanonicalChatRun;
-  adapterState?: { schemaVersion: number; state: unknown };
+  adapterState?: ResumedAdapterState;
 }
 
 export interface AdmittedRun {
@@ -1469,6 +1473,9 @@ export class ChatRepository {
           state: jsonb(input.adapterState.state),
           byte_count: stateBytes,
         }).execute();
+        if (!await inheritResumedSessionPrivacy(trx as unknown as Transaction<unknown>, { chatId, runId: run.id, sourceRunId: input.adapterState.sourceRunId })) {
+          throw new ChatConflictError(chatId, Number(current.revision));
+        }
       }
       await trx.updateTable("chat_turns").set({ status: "accepted", updated_at: run.updatedAt })
         .where("id", "=", turnId).execute();
@@ -1618,6 +1625,10 @@ export class ChatRepository {
     includeInterrupted?: boolean;
   }) {
     return this.runLifecycle.getLatestAdapterStateForChat(ownerInput, input);
+  }
+
+  async bindResumeCheckpoint(owner: ChatOwner, input: { chatId: string; runId: string; sourceRunId: string }): Promise<boolean> {
+    return this.runLifecycle.bindResumeCheckpoint(owner, input);
   }
 
   async hasRetryRequest(owner: ChatOwner, input: { chatId: string; turnId: string; clientRequestId: string }): Promise<boolean> {

@@ -5,7 +5,7 @@ import type { OwnerCollaborationDatabase } from "./database.js";
 import { toOutbox, type ChatOutboxEvent } from "../chat/records.js";
 import type { SharedChatExecutionCapability } from "./chat-scope.js";
 import { jsonb } from "./repository-shared.js";
-import { chatHasLivePrivateMemoryRun } from "../memory/chat-sharing.js";
+import { chatHasLivePrivateMemoryRun, invalidatePrivateMemorySessions } from "../memory/chat-sharing.js";
 
 const MAX_PROJECT_RESOURCE_SCOPES = 100_000;
 const MAX_DIRECT_SCOPE_MEMBERS = 8;
@@ -23,16 +23,17 @@ export class ProjectMembershipTransitionError extends Error {
  * A private Chat must not become shared while one of its live runs received the owner's private memories (WS-5):
  * the reply would be written into a transcript its new readers can open. The check takes the Chat row lock that
  * admission, retry and every memory read for a run take, and holds it until the sharing commits; the owner retries
- * once the run has finished.
+ * once the run has finished. In the same transaction, native sessions that hold private memory stop being resumable.
  */
 export async function fencePrivateMemoryRuns(
   trx: CollaborationTransaction,
   input: { chatId: string; ownerType: "personal" | "organization"; ownerId: string },
 ): Promise<void> {
-  if (await chatHasLivePrivateMemoryRun(trx as unknown as Transaction<unknown>,
-    { type: input.ownerType, ownerId: input.ownerId }, input.chatId)) {
+  const executor = trx as unknown as Transaction<unknown>;
+  if (await chatHasLivePrivateMemoryRun(executor, { type: input.ownerType, ownerId: input.ownerId }, input.chatId)) {
     throw new ProjectMembershipTransitionError("conflict");
   }
+  await invalidatePrivateMemorySessions(executor, input.chatId);
 }
 
 /** Called only after a Chat acquires shared project authority in this transaction. */
