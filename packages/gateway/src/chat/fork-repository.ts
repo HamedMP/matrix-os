@@ -131,6 +131,8 @@ export class ChatForkRepository {
         throw new ChatForkTooLargeError();
       }
       const copied = await this.copyMessages(tx, parentChatId, created.chat.id, cut.rows[0].seq, rewoundFilter, forker);
+      await sql`UPDATE chat_fork_receipts SET copied_messages=${copied.count}
+        WHERE owner_type=${forker.type} AND owner_id=${forker.ownerId} AND client_request_id=${request.clientRequestId}`.execute(tx);
       const selection = request.selection ?? CanonicalChatModelSelectionSchema.safeParse(parseJsonValue(parentRow.current_selection)).data;
       await sql`UPDATE chats SET
           fork_provenance=${jsonb({ parentChatId, throughMessageId })},
@@ -148,16 +150,22 @@ export class ChatForkRepository {
     return { record, parent: { chatId: parentChatId, title: parentTitle }, copiedMessages: result.copied };
   }
 
-  /** The fork this request id already produced, or null. A receipt with a different digest is a conflict. */
+  /**
+   * The fork this request id already produced, or null. A receipt with a different digest is a conflict. A receipt
+   * whose fork was deleted answers not found, so a delayed retry never recreates the deleted copy.
+   */
   private async replayedFork(tx: Transaction<ChatDatabase>, forker: ChatOwner, clientRequestId: string,
     digest: string): Promise<{ chatId: string; copied: number } | null> {
-    const row = await sql<{ fork_chat_id: string; request_digest: string; copied: string }>`SELECT r.fork_chat_id, r.request_digest, c.message_count::text AS copied
-      FROM chat_fork_receipts r JOIN chats c ON c.id = r.fork_chat_id
+    // Receipts written before copied_messages existed fall back to the fork's bounded current length.
+    const row = await sql<{ fork_chat_id: string | null; request_digest: string; copied: string | null }>`SELECT r.fork_chat_id,
+        r.request_digest, COALESCE(r.copied_messages::bigint, LEAST(c.message_count, ${FORK_MAX_MESSAGES}))::text AS copied
+      FROM chat_fork_receipts r LEFT JOIN chats c ON c.id = r.fork_chat_id
       WHERE r.owner_type=${forker.type} AND r.owner_id=${forker.ownerId} AND r.client_request_id=${clientRequestId}`.execute(tx);
     const receipt = row.rows[0];
     if (!receipt) return null;
     if (receipt.request_digest !== digest) throw new ChatForkRequestMismatchError();
-    return { chatId: receipt.fork_chat_id, copied: Number(receipt.copied) };
+    if (receipt.fork_chat_id === null) throw new ChatNotFoundError(clientRequestId);
+    return { chatId: receipt.fork_chat_id, copied: Number(receipt.copied ?? 0) };
   }
 
   private async parentTitle(chatId: string): Promise<string> {

@@ -146,6 +146,51 @@ it("is idempotent by clientRequestId", async () => {
   expect(messages.rows[0]?.count).toBe("4");
 });
 
+// Fault: a replay reports the fork's current length, which grows with later turns and fails validation past 5,000.
+it("replays the number of messages the fork originally copied", async () => {
+  const request = { clientRequestId: "req_fork_count", throughMessageId: ids[3] };
+  const first = CanonicalForkChatResponseSchema.parse(await (await fork(request)).json());
+  expect(first.copiedMessages).toBe(4);
+  const forkId = first.record.chat.id;
+  await seedChatMessages(h.fixture.db, forkId, 2, 5);
+  await sql`UPDATE chats SET message_count = 6000 WHERE id = ${forkId}`.execute(h.fixture.db);
+  const replay = await fork(request);
+  expect(replay.status).toBe(201);
+  const body = CanonicalForkChatResponseSchema.parse(await replay.json());
+  expect([body.record.chat.id, body.copiedMessages]).toEqual([forkId, 4]);
+});
+
+// Fault: deleting the fork cascades its receipt, so a delayed retry of the same request recreates the deleted copy.
+it("does not recreate a deleted fork when its request is retried", async () => {
+  const request = { clientRequestId: "req_fork_deleted", throughMessageId: ids[3] };
+  const first = CanonicalForkChatResponseSchema.parse(await (await fork(request)).json());
+  const archived = await h.chats.update(h.owner(), first.record.chat.id, { baseRevision: first.record.chat.revision, lifecycle: "archived" });
+  await h.chats.hardDelete(h.owner(), { chatId: archived.chat.id, archivedRevision: archived.chat.revision, clientRequestId: "req_delete_fork" });
+  const forksLeft = async () => (await sql<{ count: string }>`SELECT count(*)::text AS count FROM chats
+    WHERE fork_provenance IS NOT NULL`.execute(h.fixture.db)).rows[0]?.count;
+  expect(await forksLeft()).toBe("0");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const retried = await fork(request);
+    expect(retried.status).toBe(404);
+    expect(await forksLeft()).toBe("0");
+  }
+  // A different request id may still fork the same cut.
+  expect((await fork({ ...request, clientRequestId: "req_fork_deleted_new" })).status).toBe(201);
+});
+
+// Fault: a database bootstrapped with the earlier cascading receipt reference keeps deleting receipts with their fork.
+it("moves an existing cascading receipt reference to a tombstone on bootstrap", async () => {
+  await sql`ALTER TABLE chat_fork_receipts DROP CONSTRAINT chat_fork_receipts_fork_chat_id_fkey`.execute(h.fixture.db);
+  await sql`ALTER TABLE chat_fork_receipts ALTER COLUMN fork_chat_id SET NOT NULL`.execute(h.fixture.db);
+  await sql`ALTER TABLE chat_fork_receipts ADD CONSTRAINT chat_fork_receipts_fork_chat_id_fkey
+    FOREIGN KEY (fork_chat_id) REFERENCES chats(id) ON DELETE CASCADE`.execute(h.fixture.db);
+  await h.chats.bootstrap();
+  await h.chats.bootstrap();
+  const references = await sql<{ confdeltype: string }>`SELECT confdeltype FROM pg_constraint
+    WHERE conrelid = 'chat_fork_receipts'::regclass AND contype = 'f'`.execute(h.fixture.db);
+  expect(references.rows).toEqual([{ confdeltype: "n" }]);
+});
+
 // Fault: a request id already used to create a chat returns that unrelated chat as the fork, or copies into it.
 it("rejects a clientRequestId that already created an unrelated chat", async () => {
   const response = await fork({ clientRequestId: "req_fork_parent", throughMessageId: ids[3] });
