@@ -271,8 +271,11 @@ export function createWhatsAppAgentClient(
           ...(input.actionDigest ? { actionDigest: input.actionDigest } : {}) });
         return "applied";
       } catch (error: unknown) {
-        // The first decision wins (R-X3): the canonical writer refuses any later one.
-        if (error instanceof WhatsAppAgentClientError && error.code === "conflict") return "already_decided";
+        // A 409 also covers "not allowed" or "not submittable now": only a resolved approval means another surface won (R-X3).
+        if (error instanceof WhatsAppAgentClientError && error.code === "conflict") {
+          const current = await detail(target, owner, input.chatId);
+          if (current.activities.some((activity) => activity.type === "approval.resolved" && activity.approvalId === input.approvalId)) return "already_decided";
+        }
         throw error;
       }
     },
