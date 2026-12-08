@@ -63,7 +63,8 @@ export function useHerOnboarding(client: OnboardingClient) {
     begin: () => run((s) => client.advance(s.id, s.revision, "life")),
     answer: (text: string) => run((s) => client.answer(s.id, s.revision, text)),
     updateNoted: (noted: BrainNotedChip[]) => run((s) => client.updateNoted(s.id, s.revision, noted)),
-    toSuggestions: () => run((s) => client.advance(s.id, s.revision, "suggestions")),
+    toLearned: () => run((s) => client.advance(s.id, s.revision, "learned")),
+    confirmLearned: () => run((s) => client.confirmLearned(s.id, s.revision)),
     backToLife: () => run((s) => client.advance(s.id, s.revision, "life")),
     /** Picks up turns made by voice on the gateway; adopts only a newer revision. */
     refresh: async () => {

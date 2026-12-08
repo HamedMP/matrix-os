@@ -57,6 +57,13 @@ export function createBrainOnboardingRoutes(runtime: () => BrainOnboardingRuntim
     const input = BrainOnboardingAdvanceSchema.parse(await c.req.json());
     return c.json({ session: await service().advance(owner(c), input.sessionId, input.baseRevision, input.stage) });
   });
+  // C5 "Looks right": nothing is written before this; then the person notes, and on to suggestions.
+  app.post("/onboarding/learned/confirm", bodyLimit({ maxSize: 1024, onError: tooLarge }), async (c) => {
+    const input = BrainOnboardingCompleteSchema.parse(await c.req.json());
+    const session = await service().advance(owner(c), input.sessionId, input.baseRevision, "suggestions");
+    const people = await writePersonNotes(runtime().vault, session.noted);
+    return c.json({ session, people });
+  });
   app.post("/onboarding/complete", bodyLimit({ maxSize: 1024, onError: tooLarge }), async (c) => {
     const input = BrainOnboardingCompleteSchema.parse(await c.req.json());
     const session = await service().complete(owner(c), input.sessionId, input.baseRevision);

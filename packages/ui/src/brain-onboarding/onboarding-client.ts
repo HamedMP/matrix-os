@@ -21,6 +21,8 @@ export interface OnboardingClient {
   updateNoted(sessionId: string, baseRevision: number, noted: BrainNotedChip[]): Promise<BrainOnboardingState>;
   advance(sessionId: string, baseRevision: number, stage: Exclude<BrainOnboardingStage, "done">): Promise<BrainOnboardingState>;
   complete(sessionId: string, baseRevision: number): Promise<BrainOnboardingState>;
+  /** C5 "Looks right": writes the person notes and moves on to suggestions. */
+  confirmLearned(sessionId: string, baseRevision: number): Promise<BrainOnboardingState>;
   suggestions(): Promise<BrainSuggestionsResponse>;
   decide(id: string, decision: "accept" | "not_now" | "undo", baseRevision: number): Promise<BrainSuggestion>;
   summary(): Promise<BrainOnboardingSummary>;
@@ -63,6 +65,7 @@ export function createOnboardingClient(fetch: BrainFetch): OnboardingClient {
     updateNoted: (sessionId, baseRevision, noted) => call("POST", `${base}/noted`, session, { sessionId, baseRevision, noted }),
     advance: (sessionId, baseRevision, stage) => call("POST", `${base}/stage`, session, { sessionId, baseRevision, stage }),
     complete: (sessionId, baseRevision) => call("POST", `${base}/complete`, session, { sessionId, baseRevision }),
+    confirmLearned: (sessionId, baseRevision) => call("POST", `${base}/learned/confirm`, session, { sessionId, baseRevision }),
     suggestions: () => call("GET", `${base}/suggestions`, (value) => BrainSuggestionsResponseSchema.parse(value)),
     decide: (id, decision, baseRevision) => call("POST", `${base}/suggestions/${encodeURIComponent(id)}/decision`, (value) => BrainSuggestionSchema.parse(value), { decision, baseRevision }),
     summary: () => call("GET", `${base}/summary`, (value) => BrainOnboardingSummarySchema.parse(value)),

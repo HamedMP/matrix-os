@@ -210,3 +210,25 @@ describe("Greptile #4167 fixes", () => {
     }
   });
 });
+
+describe("C5 Looks right (O-4)", () => {
+  it("writes no person note before Looks right, then writes them and moves to suggestions", async () => {
+    const { lstat } = await import("node:fs/promises");
+    const { join } = await import("node:path");
+    const { createBrainHarness: make } = await import("./brain-test-support.js");
+    const h = await make({ answer: null });
+    try {
+      await h.request("/notes", { method: "PUT", body: json({ path: "Inbox/Seed.md", content: "seed", baseEtag: null }) });
+      const started = BrainOnboardingStateSchema.parse((await (await h.request("/onboarding/start", { method: "POST" })).json()).session);
+      const answered = BrainOnboardingStateSchema.parse((await (await h.request("/onboarding/answers", { method: "POST", body: json({ sessionId: started.id, baseRevision: started.revision, text: "My son Theo is seven." }) })).json()).session);
+      const learned = BrainOnboardingStateSchema.parse((await (await h.request("/onboarding/stage", { method: "POST", body: json({ sessionId: answered.id, baseRevision: answered.revision, stage: "learned" }) })).json()).session);
+      await expect(lstat(join(h.home, "brain/People/Theo.md"))).rejects.toThrow();
+      const confirmed = await (await h.request("/onboarding/learned/confirm", { method: "POST", body: json({ sessionId: learned.id, baseRevision: learned.revision }) })).json();
+      expect(confirmed.people).toBe(1);
+      expect(BrainOnboardingStateSchema.parse(confirmed.session).stage).toBe("suggestions");
+      expect((await lstat(join(h.home, "brain/People/Theo.md"))).isFile()).toBe(true);
+    } finally {
+      await h.close();
+    }
+  });
+});

@@ -4,6 +4,7 @@ import type { BrainOnboardingSummary } from "@matrix-os/contracts/brain";
 import type { BrainFetch } from "../brain/brain-client.js";
 import { DoneView } from "./DoneView.js";
 import { LifeInterview } from "./LifeInterview.js";
+import { LearnedView } from "./LearnedView.js";
 import { createOnboardingClient, type OnboardingClient } from "./onboarding-client.js";
 import { onboardingSteps } from "./onboarding-steps.js";
 import { SuggestionsView } from "./SuggestionsView.js";
@@ -23,7 +24,7 @@ export interface HerOnboardingProps {
   onAsk(): void;
 }
 
-const VISIBLE_STAGES = ["hello", "life", "suggestions", "done"] as const;
+const VISIBLE_STAGES = ["hello", "life", "learned", "suggestions", "done"] as const;
 
 /**
  * "Meet your brain" (Figma C1, C2, C6, C8; typed path). Voice joins when WS-14's voice session exists,
@@ -126,10 +127,11 @@ function HerBody({ phase, emptyDone, extraStep: ExtraStep, her, client, voice, o
   if (ExtraStep) return <ExtraStep onDone={onExtraDone} />;
   const session = phase.session;
   if (session.stage === "hello") return <HelloView busy={her.busy} onStart={her.begin} voice={voice} />;
-  if (session.stage === "suggestions") return <SuggestionsView client={client} onContinue={onAfterSuggestions} onBack={her.backToLife} />;
+  if (session.stage === "suggestions") return <SuggestionsView client={client} onContinue={onAfterSuggestions} onBack={her.toLearned} />;
+  if (session.stage === "learned") return <LearnedView session={session} busy={her.busy} onNoted={her.updateNoted} onConfirm={her.confirmLearned} onBack={her.backToLife} />;
   return (
     <LifeInterview session={session} busy={her.busy} onAnswer={her.answer} onNoted={her.updateNoted}
-      onDone={() => { void voice.stop(); her.toSuggestions(); }}
+      onDone={() => { void voice.stop(); her.toLearned(); }}
       voice={voice.available ? { talking: voice.talking, caption: voice.caption, error: voice.error?.message ?? null, onStart: () => void voice.start(), onStop: () => void voice.stop() } : null} />
   );
 }
