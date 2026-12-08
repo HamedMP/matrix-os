@@ -25,6 +25,11 @@ function useNow(intervalMs: number): number {
 }
 
 const SESSION_PARAM = "mobileSession";
+/**
+ * The Studio session view's own terminal layout record (window-layouts/<id>);
+ * the gateway accepts `term-layout_<32 hex>` ids. Fixed, so the phone view reuses one record.
+ */
+export const WEB_MOBILE_TERMINAL_LAYOUT = "term-layout_7765622d6d6f62696c652d7374756469";
 
 const MORE_LINKS = [
   { id: "classic", label: "Classic launcher", detail: "Apps, Chat, Files and Settings as before" },
@@ -68,7 +73,8 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
           <span className="text-sm text-muted-foreground">Session</span>
         </div>
         <div className="min-h-0 flex-1">
-          <TerminalApp key={sessionId} mobile initialSessionId={sessionId} persistence="ephemeral" />
+          {/* Its own durable layout: never the user's saved layout, and never ephemeral (an ephemeral terminal deletes its tabs on close, ending the session). */}
+          <TerminalApp key={sessionId} mobile initialSessionId={sessionId} layoutId={WEB_MOBILE_TERMINAL_LAYOUT} />
         </div>
       </div>
     );
