@@ -109,6 +109,14 @@ export function createApprovalsService(options: {
     return `${options.computerId ?? "local"}:${tab.workspaceId}:${tab.tabId}:${tab.incarnation || "1"}`;
   }
 
+  async function lockPendingCapacity(trx: Transaction<AgentsDatabase>, ownerId: string): Promise<boolean> {
+    // Both ways into pending share a lock. A count alone sees only committed rows.
+    await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`matrix-agents-approval-capacity:${ownerId}`}, 0))`.execute(trx);
+    const pending = await trx.selectFrom("agent_approvals").select(sql<string>`count(*)`.as("n"))
+      .where("owner_id", "=", ownerId).where("state", "=", "pending").executeTakeFirstOrThrow();
+    return Number(pending.n) < MAX_PENDING_APPROVALS;
+  }
+
   async function event(trx: Transaction<AgentsDatabase>, ownerId: string, row: Row, type: "approval.requested" | "approval.decided" | "approval.applied" | "approval.expired"): Promise<void> {
     await appendAgentEvent(trx, { ownerId, type, subjectKind: "approval", subjectId: row.id, revision: row.revision, payload: { approval: approvalFromRow(row) }, at: now() });
   }
@@ -167,9 +175,10 @@ export function createApprovalsService(options: {
       const nodeId = nodeIdOf(tab);
       const lease = new Date(at.getTime() + APPROVAL_HOOK_LEASE_MS);
       const result = await db.transaction().execute(async (trx) => {
-        const pending = await trx.selectFrom("agent_approvals").select(sql<string>`count(*)`.as("n"))
-          .where("owner_id", "=", ownerId).where("state", "=", "pending").executeTakeFirstOrThrow();
-        if (Number(pending.n) >= MAX_PENDING_APPROVALS) throw new AgentsError("rate_limited");
+        const existing = trx.selectFrom("agent_approvals").selectAll().where("owner_id", "=", ownerId)
+          .where("node_id", "=", nodeId).where("request_id", "=", input.requestId);
+        const hasCapacity = await lockPendingCapacity(trx, ownerId);
+        if (!hasCapacity && !await existing.executeTakeFirst()) throw new AgentsError("rate_limited");
         // Idempotent on (owner, node, request): a retried hook gets the same approval.
         const inserted = await trx.insertInto("agent_approvals").values({
           id: randomUUID(), owner_id: ownerId, node_id: nodeId, workspace_id: tab.workspaceId, tab_id: tab.tabId,
@@ -186,8 +195,7 @@ export function createApprovalsService(options: {
             hook_lease_until: sql<Date>`GREATEST(hook_lease_until, ${lease}::timestamptz)`, hook_lease_poll_id: null,
           }).where("owner_id", "=", ownerId)
             .where("node_id", "=", nodeId).where("request_id", "=", input.requestId).where("state", "=", "pending").returningAll().executeTakeFirst();
-          return { row: renewed ?? await trx.selectFrom("agent_approvals").selectAll().where("owner_id", "=", ownerId)
-            .where("node_id", "=", nodeId).where("request_id", "=", input.requestId).executeTakeFirstOrThrow(), fresh: false };
+          return { row: renewed ?? await existing.executeTakeFirstOrThrow(), fresh: false };
         }
         // Push previews never carry command text (spec Security: third-party data flow); the card shows the summary.
         // One item per blocked tab: the structured approval replaces the terminal's "blocked" item.
@@ -231,20 +239,23 @@ export function createApprovalsService(options: {
       }
       if (closed) throw new AgentsError("unavailable");
       if (heldCount >= MAX_HELD_AWAITS) throw new AgentsError("rate_limited");
+      // The waiter cap is per process. Reserve synchronously before writing the lease so
+      // a burst cannot queue more writes than there are slots for their resulting polls.
+      heldCount += 1;
       const wait = Math.max(0, Math.min(timeoutMs, APPROVAL_AWAIT_MAX_MS, holdLeft));
       // The poll is the hook's proof that it waits: the card answers for the poll and a little after.
       // No revision change: the card a person is looking at stays the one they can answer.
       const pollId = randomUUID();
       const until = new Date(at.getTime() + wait + APPROVAL_HOOK_LEASE_MS);
-      const leased = await db.updateTable("agent_approvals").set({
-        hook_lease_until: sql<Date>`GREATEST(hook_lease_until, ${until}::timestamptz)`, hook_lease_poll_id: pollId,
-      }).where("owner_id", "=", ownerId).where("id", "=", approvalId).where("state", "=", "pending").returning("id").executeTakeFirst();
-      if (!leased) {
-        const current = await load(db, ownerId, approvalId);
-        return respond(current, current.state === "expired");
-      }
-      heldCount += 1;
       try {
+        const leased = await db.updateTable("agent_approvals").set({
+          hook_lease_until: sql<Date>`GREATEST(hook_lease_until, ${until}::timestamptz)`, hook_lease_poll_id: pollId,
+        }).where("owner_id", "=", ownerId).where("id", "=", approvalId).where("state", "=", "pending").returning("id").executeTakeFirst();
+        if (!leased) {
+          const current = await load(db, ownerId, approvalId);
+          return respond(current, current.state === "expired");
+        }
+        if (closed) throw new AgentsError("unavailable");
         let finish!: () => void;
         const held = new Promise<void>((resolve) => {
           const done = () => {
@@ -344,8 +355,13 @@ export function createApprovalsService(options: {
     async revoke(ownerId, approvalId, request, actor) {
       const at = now();
       const row = await db.transaction().execute(async (trx) => {
+        const hasCapacity = await lockPendingCapacity(trx, ownerId);
         const current = await load(trx, ownerId, approvalId);
         const pastHold = (current.hold_until as Date).getTime() <= at.getTime();
+        if (!pastHold && !hasCapacity && current.state === "decided"
+          && current.client_request_id === request.decisionId && current.revision === request.revision) {
+          throw new AgentsError("rate_limited");
+        }
         // Same revision rule as decide: only the standing decision, at the revision the person saw.
         const revoked = await trx.updateTable("agent_approvals").set({
           state: pastHold ? "expired" : "pending", decision: null, decided_via: null, client_request_id: null, decided_at: null,

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Kysely, PostgresDialect, sql, type Transaction } from "kysely";
 import pg from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { AGENTS_MIGRATIONS, bootstrapAgentsDatabase, type AgentsDatabase } from "../../../packages/gateway/src/agents/database.js";
 import { appendAgentEvent } from "../../../packages/gateway/src/agents/events.js";
 import { createInboxService } from "../../../packages/gateway/src/agents/inbox-service.js";
@@ -143,6 +143,50 @@ postgres("agents on real PostgreSQL connections", () => {
     });
     return { held, release, done };
   }
+
+  it("admits only one of two concurrent registrations for the last pending slot", async () => {
+    const { createApprovalsService, MAX_PENDING_APPROVALS } = await import("../../../packages/gateway/src/agents/approvals-service.js");
+    const owner = "approval-cap";
+    await sql`INSERT INTO agent_approvals
+      (id, owner_id, node_id, workspace_id, tab_id, harness, request_id, session_generation, action_summary,
+        action_digest, options, state, revision, hold_until, expires_at, created_at)
+      SELECT gen_random_uuid(), ${owner}, 'main:w1:seed:1', 'w1', 'seed', 'claude', n::text, 'gen', 'Bash: git status',
+        repeat('a',64), '[{}]'::jsonb, 'pending', 1, now() + interval '2 minutes', now() + interval '30 minutes', now()
+      FROM generate_series(1, ${MAX_PENDING_APPROVALS - 1}) AS n`.execute(db);
+
+    const inbox = createInboxService({ db });
+    const stage = inbox.stageIn.bind(inbox);
+    const inserted = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    vi.spyOn(inbox, "stageIn").mockImplementationOnce(async (...args) => {
+      inserted.resolve();
+      await finish.promise;
+      return stage(...args);
+    });
+    const a = createApprovalsService({ db, inbox, computerId: "main" });
+    const b = createApprovalsService({ db: other, inbox: createInboxService({ db: other }), computerId: "main" });
+    const register = (service: typeof a, tabId: string) => service.register(owner, { workspaceId: "w1", tabId, title: "Claude Code" }, {
+      caller: { sessionName: `matrix-w-${"1".repeat(32)}`, paneId: "1" }, harness: "claude",
+      requestId: "last-slot", sessionGeneration: "gen", actionSummary: "Bash: git status", actionDigest: "a".repeat(64),
+    });
+    const first = register(a, "first");
+    await inserted.promise;
+    let settled = false;
+    const second = register(b, "second").finally(() => { settled = true; });
+    const outcomes = Promise.allSettled([first, second]);
+    try {
+      await vi.waitFor(async () => {
+        const blocked = await admin.query("SELECT 1 FROM pg_stat_activity WHERE application_name = $1 AND wait_event_type = 'Lock'", [`${schema}_b`]);
+        expect(settled || blocked.rowCount === 1).toBe(true);
+      });
+    } finally {
+      finish.resolve();
+      await outcomes;
+      a.close();
+      b.close();
+    }
+    expect(await outcomes).toMatchObject([{ status: "fulfilled" }, { status: "rejected", reason: { code: "rate_limited" } }]);
+  });
 
   // Round-2 P1-7. Fault: the upsert appended its event (taking the sequence lock) and only then
   // resolved its soft-cap victim, while a dismiss held that row and waited for the sequence lock.
