@@ -57,7 +57,6 @@
     "growth_free_ai_policy",
     "growth_free_regions",
     "growth_outbox",
-    "growth_owner_milestones",
     "growth_waitlist_entries",
     "growth_waitlist_holds",
     "host_bundle_channels",
@@ -6039,76 +6038,6 @@
       "character_maximum_length": null,
       "numeric_precision": null,
       "numeric_scale": null
-    },
-    {
-      "table_name": "growth_owner_milestones",
-      "column_name": "clerk_user_id",
-      "data_type": "text",
-      "is_nullable": "NO",
-      "column_default": null,
-      "character_maximum_length": null,
-      "numeric_precision": null,
-      "numeric_scale": null
-    },
-    {
-      "table_name": "growth_owner_milestones",
-      "column_name": "milestone",
-      "data_type": "text",
-      "is_nullable": "NO",
-      "column_default": null,
-      "character_maximum_length": null,
-      "numeric_precision": null,
-      "numeric_scale": null
-    },
-    {
-      "table_name": "growth_owner_milestones",
-      "column_name": "first_at",
-      "data_type": "timestamp with time zone",
-      "is_nullable": "NO",
-      "column_default": null,
-      "character_maximum_length": null,
-      "numeric_precision": null,
-      "numeric_scale": null
-    },
-    {
-      "table_name": "growth_owner_milestones",
-      "column_name": "last_at",
-      "data_type": "timestamp with time zone",
-      "is_nullable": "NO",
-      "column_default": null,
-      "character_maximum_length": null,
-      "numeric_precision": null,
-      "numeric_scale": null
-    },
-    {
-      "table_name": "growth_owner_milestones",
-      "column_name": "count",
-      "data_type": "integer",
-      "is_nullable": "NO",
-      "column_default": "1",
-      "character_maximum_length": null,
-      "numeric_precision": 32,
-      "numeric_scale": 0
-    },
-    {
-      "table_name": "growth_owner_milestones",
-      "column_name": "harness",
-      "data_type": "text",
-      "is_nullable": "YES",
-      "column_default": null,
-      "character_maximum_length": null,
-      "numeric_precision": null,
-      "numeric_scale": null
-    },
-    {
-      "table_name": "growth_owner_milestones",
-      "column_name": "first_duration_seconds",
-      "data_type": "integer",
-      "is_nullable": "YES",
-      "column_default": null,
-      "character_maximum_length": null,
-      "numeric_precision": 32,
-      "numeric_scale": 0
     },
     {
       "table_name": "growth_waitlist_entries",
@@ -15491,42 +15420,6 @@
       "definition": "PRIMARY KEY (id)"
     },
     {
-      "table_name": "growth_owner_milestones",
-      "name": "growth_owner_milestones_clerk_user_id_check",
-      "type": "c",
-      "definition": "CHECK ((clerk_user_id ~ '^user_[A-Za-z0-9_-]{1,150}$'::text))"
-    },
-    {
-      "table_name": "growth_owner_milestones",
-      "name": "growth_owner_milestones_count_check",
-      "type": "c",
-      "definition": "CHECK ((count >= 1))"
-    },
-    {
-      "table_name": "growth_owner_milestones",
-      "name": "growth_owner_milestones_first_duration_seconds_check",
-      "type": "c",
-      "definition": "CHECK (((first_duration_seconds IS NULL) OR (first_duration_seconds >= 0)))"
-    },
-    {
-      "table_name": "growth_owner_milestones",
-      "name": "growth_owner_milestones_harness_check",
-      "type": "c",
-      "definition": "CHECK ((harness = ANY (ARRAY['opencode'::text, 'claude'::text, 'codex'::text, 'pi'::text, 'hermes'::text, 'antigravity'::text, 'other'::text])))"
-    },
-    {
-      "table_name": "growth_owner_milestones",
-      "name": "growth_owner_milestones_milestone_check",
-      "type": "c",
-      "definition": "CHECK ((milestone = ANY (ARRAY['computer_ready'::text, 'agent_started'::text, 'agent_task_completed'::text, 'activated'::text, 'active_day'::text, 'week2_return'::text, 'run_shared'::text, 'referral_signup'::text, 'chats_imported'::text])))"
-    },
-    {
-      "table_name": "growth_owner_milestones",
-      "name": "growth_owner_milestones_pkey",
-      "type": "p",
-      "definition": "PRIMARY KEY (clerk_user_id, milestone)"
-    },
-    {
       "table_name": "growth_waitlist_entries",
       "name": "growth_waitlist_entries_clerk_user_id_check",
       "type": "c",
@@ -18057,16 +17950,6 @@
       "table_name": "growth_outbox",
       "name": "growth_outbox_pkey",
       "definition": "CREATE UNIQUE INDEX growth_outbox_pkey ON public.growth_outbox USING btree (id)"
-    },
-    {
-      "table_name": "growth_owner_milestones",
-      "name": "growth_owner_milestones_first",
-      "definition": "CREATE INDEX growth_owner_milestones_first ON public.growth_owner_milestones USING btree (milestone, first_at)"
-    },
-    {
-      "table_name": "growth_owner_milestones",
-      "name": "growth_owner_milestones_pkey",
-      "definition": "CREATE UNIQUE INDEX growth_owner_milestones_pkey ON public.growth_owner_milestones USING btree (clerk_user_id, milestone)"
     },
     {
       "table_name": "growth_waitlist_entries",
