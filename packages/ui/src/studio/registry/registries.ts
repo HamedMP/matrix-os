@@ -42,12 +42,16 @@ export const sidebarPanes = createRegistry<SidebarPane>("sidebar-panes");
 export const registerSidebarPane = (pane: SidebarPane) => sidebarPanes.register(pane);
 
 // ── Tab surfaces (R25) ───────────────────────────────────────────────────────
-export interface TabSurfaceProps { tabId: string; ref: StudioTabRef; active: boolean }
+/** `tabRef` (not `ref`, which React reserves) is the tab's validated StudioTabRef. */
+export interface TabSurfaceProps { tabId: string; tabRef: StudioTabRef; active: boolean }
 export interface TabSurface extends Flagged {
   /** One surface per tab kind, or a kind + builtin path ("builtin:__terminal__"). */
   id: string;
   kind: StudioTabKind;
   path?: string;
+  /** Default tab title and icon (Electron's SurfaceIcon reads the icon). */
+  title?: string;
+  icon?: LucideIcon;
   component: ComponentType<TabSurfaceProps>;
 }
 export const tabSurfaces = createRegistry<TabSurface>("tab-surfaces");
