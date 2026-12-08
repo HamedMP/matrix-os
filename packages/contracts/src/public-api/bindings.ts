@@ -77,6 +77,9 @@ const coreBindings = {
     cliExempt: "served by the existing `matrix shell list`",
     mcp: { server: "core" },
   },
+  "terminal.tab.attach": {
+    title: "Attach to a terminal tab", stability: "beta", grantableTo: ["app", "view", "token"], http: true,
+  },
   "terminal.events": {
     title: "Follow terminal tab changes", stability: "beta", grantableTo: ["app", "view", "token"], http: true,
     mcp: { server: "core", name: "terminal_events_read" },
