@@ -6,6 +6,17 @@ import { useVoicePreferences } from "../../../packages/ui/src/voice-settings/use
 import type { VoicePreferencesClient } from "../../../packages/ui/src/voice-settings/preferences-client";
 
 describe("useVoicePreferences", () => {
+  it("ignores a save announced by a view of another account or computer", async () => {
+    const client = { scope: "rt:2", get: vi.fn(async () => DEFAULT_VOICE_PREFERENCES), update: vi.fn() } as unknown as VoicePreferencesClient;
+    const { result } = renderHook(() => useVoicePreferences(client));
+    await waitFor(() => expect(result.current.state.status).toBe("ready"));
+    const other = { ...DEFAULT_VOICE_PREFERENCES, revision: 9, voice: { ...DEFAULT_VOICE_PREFERENCES.voice, persona: "atlas" as const } };
+    act(() => { window.dispatchEvent(new CustomEvent("matrix:voice-preferences-saved", { detail: { scope: "rt:1", preferences: other } })); });
+    expect(result.current.state.shown?.voice.persona).toBe(DEFAULT_VOICE_PREFERENCES.voice.persona);
+    act(() => { window.dispatchEvent(new CustomEvent("matrix:voice-preferences-saved", { detail: { scope: "rt:2", preferences: other } })); });
+    expect(result.current.state.shown?.voice.persona).toBe("atlas");
+  });
+
   it("still saves edits queued behind a pending save when Settings closes", async () => {
     let finishFirst: (value: Awaited<ReturnType<VoicePreferencesClient["update"]>>) => void = () => undefined;
     const update = vi.fn<VoicePreferencesClient["update"]>()

@@ -11,10 +11,16 @@ import { INITIAL_PREFERENCES_STATE, reducePreferences } from "./preferences-mode
  */
 const SAVED_EVENT = "matrix:voice-preferences-saved";
 
+/** A save, announced to the other views of the same account/computer only. */
+interface SavedDetail { scope: string | undefined; preferences: VoicePreferences }
+function announceSaved(client: VoicePreferencesClient, preferences: VoicePreferences): void {
+  window.dispatchEvent(new CustomEvent<SavedDetail>(SAVED_EVENT, { detail: { scope: client.scope, preferences } }));
+}
+
 /** Sends edits left over when Settings closed; a conflict or failure is logged (the next open reloads). */
 function sendQueued(client: VoicePreferencesClient, patch: VoicePreferencesPatch, revision: number): void {
   void client.update(patch, revision, AbortSignal.timeout(10_000)).then((result) => {
-    if (result.status === "saved") window.dispatchEvent(new CustomEvent(SAVED_EVENT, { detail: result.preferences }));
+    if (result.status === "saved") announceSaved(client, result.preferences);
     else console.warn("[voice-settings] queued save not applied:", result.status);
   }, (error: unknown) => console.warn("[voice-settings] queued save failed:", error instanceof Error ? error.name : typeof error));
 }
@@ -41,8 +47,10 @@ export function useVoicePreferences(client: VoicePreferencesClient) {
   // Settings and the talk bar each hold a copy; a save in one reaches the other.
   useEffect(() => {
     const onSaved = (event: Event) => {
-      const preferences = (event as CustomEvent<VoicePreferences>).detail;
-      if (preferences) dispatch({ type: "external", preferences });
+      const detail = (event as CustomEvent<SavedDetail | undefined>).detail;
+      // Another account's or computer's settings never reach this view.
+      if (!detail || detail.scope !== clientRef.current.scope) return;
+      dispatch({ type: "external", preferences: detail.preferences });
     };
     window.addEventListener(SAVED_EVENT, onSaved);
     return () => window.removeEventListener(SAVED_EVENT, onSaved);
@@ -74,7 +82,7 @@ export function useVoicePreferences(client: VoicePreferencesClient) {
       queuedOnUnmount.current = null;
       if (result.status === "saved") {
         dispatch({ type: "saved", preferences: result.preferences });
-        window.dispatchEvent(new CustomEvent(SAVED_EVENT, { detail: result.preferences }));
+        announceSaved(client, result.preferences);
         if (queued) sendQueued(client, queued, result.preferences.revision);
       }
       else if (result.status === "conflict") dispatch({ type: "conflict", current: result.current });
