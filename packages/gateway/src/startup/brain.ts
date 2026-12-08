@@ -15,9 +15,12 @@ import { BrainLinksService } from "../brain/links-service.js";
 import { BrainGraphService } from "../brain/graph-service.js";
 import { vaultRoot } from "../brain/path-policy.js";
 import { BrainCaptureService, type BrainCapturePort } from "../brain/capture-service.js";
+import { BrainSettingsService } from "../brain/settings-service.js";
 import { BrainDailyService } from "../brain/daily-service.js";
 import { BrainAskService, type BrainAnswerPort } from "../brain/ask/service.js";
 import { createBrainSearchPort, type BrainSearchPort } from "../brain/search-port.js";
+
+export const BRAIN_TEMP_SWEEP_INTERVAL_MS = 10 * 60_000;
 
 export interface StartBrainOptions {
   app: Hono;
@@ -53,6 +56,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
   const computerName = () => env.MATRIX_COMPUTER_NAME ?? env.MATRIX_HANDLE ?? hostname();
   let runtime: BrainRuntime | null = null;
   let watcher: VaultWatcher | null = null;
+  let sweepTimer: NodeJS.Timeout | null = null;
   try {
     if (!options.db) throw new Error("owner database is not configured");
     const db = options.db as Kysely<BrainDatabase>;
@@ -70,15 +74,34 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
     });
     const swept = await vault.sweepTemps();
     if (swept > 0) console.info(`[brain] removed ${swept} stray note temp files`);
+    // Then every 10 min, single-flight, so a temp left just before a restart is still removed (P-1).
+    let sweeping = false;
+    sweepTimer = setInterval(() => {
+      if (sweeping) return;
+      sweeping = true;
+      void vault.sweepTemps()
+        .catch((error: unknown) => console.warn("[brain] temp sweep failed:", error instanceof Error ? error.name : typeof error))
+        .finally(() => { sweeping = false; });
+    }, BRAIN_TEMP_SWEEP_INTERVAL_MS);
+    sweepTimer.unref();
     const captures = new BrainCaptureService({ db, vault });
-    runtime = { vault, events, index: null, capture: { captures, daily: new BrainDailyService(vault, captures), vault } };
+    const settings = ownerId ? new BrainSettingsService(db, ownerId) : null;
+    if (settings) {
+      await settings.get();
+      settings.onChange((paused) => {
+        void settings.get().then((current) => events.append(ownerId!, { type: "brain.paused", payload: { paused, revision: current.revision } }))
+          .catch((error: unknown) => console.warn("[brain] pause event failed:", error instanceof Error ? error.name : typeof error));
+        if (!paused) watcher?.requestRescan();
+      });
+    }
+    runtime = { vault, events, index: null, capture: { captures, daily: new BrainDailyService(vault, captures), vault }, settings, answer: options.answer ?? null };
     if (ownerId) {
       try {
         const index = new VaultIndex(db, ownerId);
         let mode: VaultWatchMode | "off" = "off";
         let limitReached = false;
         const reconcile = async () => {
-          if (isBrainIngestKilled(env)) return;
+          if (isBrainIngestKilled(env) || settings?.isPausedCached()) return;
           limitReached = (await reconcileVault(options.homePath, vault, index)).truncated;
         };
         // The watcher starts with the vault (at boot, or on the first save); its ready event reconciles.
@@ -87,7 +110,8 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
           watcher = new VaultWatcher({
             root: vaultRoot(options.homePath),
             onPaths: async (paths) => {
-              if (isBrainIngestKilled(env)) return;
+              // Paused: nothing new is learned; resume rescans, so nothing is missed either.
+              if (isBrainIngestKilled(env) || settings?.isPausedCached()) return;
               for (const path of paths) await indexFromDisk(options.homePath, index, path);
             },
             onRescan: reconcile,
@@ -135,6 +159,8 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
     searchPort: started?.index ? createBrainSearchPort(started.index.search) : null,
     idle: async () => { await watcher?.idle(); },
     async close() {
+      if (sweepTimer) clearInterval(sweepTimer);
+      sweepTimer = null;
       started?.events.close();
       await watcher?.close();
     },

@@ -316,6 +316,15 @@ if (!existsSync(templateManifestPath)) {
       continue;
     }
 
+    // A-8 (spec 2785): an owner app may hold the same slug as a bundled app (e.g. a gallery-installed
+    // `subscriptions`). Never add or replace files inside an app whose home manifest is not the
+    // system-owned first-party one; a missing home manifest is a first install and proceeds.
+    const appSlug = appSlugForRelPath(relPath);
+    if (appSlug && lstatOrMissing(join(homeDir, "apps", ...appSlug.split("/"), "matrix.json")) && !isSystemOwnedFirstPartyApp(appSlug)) {
+      logSkipped(relPath, "owner app with the same slug");
+      continue;
+    }
+
     if (isIconPath(relPath)) {
       const iconStat = lstatOrMissing(homePath);
       if (iconStat) {

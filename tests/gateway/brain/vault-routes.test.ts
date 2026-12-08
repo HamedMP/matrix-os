@@ -159,3 +159,39 @@ describe("Brain startup failure", () => {
     }
   });
 });
+
+describe("Brain periodic temp sweep", () => {
+  it("removes a temp that was too young at boot once it ages, and clears its timer on shutdown", async () => {
+    const { vi } = await import("vitest");
+    const { utimes: setTimes, writeFile: write, readdir: list, mkdir: makeDir } = await import("node:fs/promises");
+    const { BRAIN_TEMP_SWEEP_INTERVAL_MS } = await import("../../../packages/gateway/src/startup/brain.js");
+    const { mkdtemp } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const home = await mkdtemp(join(tmpdir(), "brain-sweep-"));
+    await makeDir(join(home, "brain/Inbox"), { recursive: true });
+    const temp = join(home, "brain/Inbox/.a.md.tmp-423e4567-e89b-42d3-a456-426614174000");
+    await write(temp, "half");
+    const twoMinutesAgo = new Date(Date.now() - 2 * 60_000);
+    await setTimes(temp, twoMinutesAgo, twoMinutesAgo);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const { startBrain } = await import("../../../packages/gateway/src/startup/brain.js");
+    const { Hono } = await import("hono");
+    const { createBrainDb } = await import("./brain-test-support.js");
+    const store = await createBrainDb();
+    const brain = await startBrain({ app: new Hono(), homePath: home, db: store.db, ownerIds: ["user_owner"], flags: { isEnabled: async () => true }, env: {} });
+    try {
+      expect(await list(join(home, "brain/Inbox"))).toContain(".a.md.tmp-423e4567-e89b-42d3-a456-426614174000");
+      const old = new Date(Date.now() - 11 * 60_000);
+      await setTimes(temp, old, old);
+      vi.advanceTimersByTime(BRAIN_TEMP_SWEEP_INTERVAL_MS);
+      vi.useRealTimers();
+      const deadline = Date.now() + 2_000;
+      while ((await list(join(home, "brain/Inbox"))).length > 0 && Date.now() < deadline) await new Promise((done) => setTimeout(done, 25));
+      expect(await list(join(home, "brain/Inbox"))).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+      await brain.close();
+      await store.destroy();
+    }
+  });
+});
