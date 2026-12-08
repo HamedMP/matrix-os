@@ -186,7 +186,7 @@ export const FilesTextSearchResultSchema = z.discriminatedUnion("status", [
     truncated: z.boolean(),
     timedOut: z.boolean(),
   }),
-  z.object({ status: z.literal("unavailable"), reason: z.enum(["regex_needs_ripgrep"]) }),
+  z.object({ status: z.literal("unavailable"), reason: z.enum(["regex_needs_ripgrep", "search_failed"]) }),
 ]);
 export type FilesTextSearchResult = z.infer<typeof FilesTextSearchResultSchema>;
 export type FilesTextSearchMatch = z.infer<typeof FilesTextSearchMatchSchema>;

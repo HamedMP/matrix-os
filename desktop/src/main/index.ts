@@ -861,7 +861,7 @@ if (!gotLock) {
         take: notificationLinks.take,
       });
       registerIpcHandlers(ipcMain, {
-        authorizeSender, routedBrowserTools: () => routedBrowserTools(ws9Router),
+        authorizeSender, routedBrowserTools: routedBrowserTools(ws9Router),
         // Windows is out of scope for the Terminal window (spec 651).
         openTerminalWindow: () => process.platform === "win32"
           ? Promise.reject(new Error("invalid request"))

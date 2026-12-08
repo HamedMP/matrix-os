@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { BrowserApp, newBrowserTabId, type BrowserAppPersistence, type BrowserComputer } from "@matrix-os/ui/browser-app";
 import { useWs9Flags } from "@matrix-os/ui/desktop";
 import { normalizeBrowserUrl, type BrowserTabsState } from "@matrix-os/contracts";
@@ -104,6 +104,13 @@ function Ws9NativeBrowser({ active, layoutRevision, visualScale, tabId }: { acti
     },
   }), []);
 
+  // A page's view parks only while both its Desktop/Studio tab and the page itself are open.
+  const closedPages = useRef(new Set<string>());
+  const pagePersistence = (outerTabId: string, pageTabId: string) => {
+    const outer = tabEmbedPersistence(outerTabId, pageTabId);
+    return { persistKey: outer.persistKey, isOpen: () => outer.isOpen() && !closedPages.current.has(pageTabId) };
+  };
+
   return (
     <BrowserApp
       platform="electron"
@@ -113,12 +120,17 @@ function Ws9NativeBrowser({ active, layoutRevision, visualScale, tabId }: { acti
       persistence={persistence}
       navigationRequest={navigationRequest}
       onNavigationHandled={consumeNavigation}
-      onTabClosed={(pageTabId) => { if (tabId) releaseParkedEmbed(tabEmbedPersistence(tabId, pageTabId).persistKey); }}
+      onTabClosed={(pageTabId) => {
+        // Mark first: the page's view unmounts after this and must close, not park.
+        closedPages.current.add(pageTabId);
+        if (closedPages.current.size > 256) closedPages.current.delete(closedPages.current.values().next().value as string);
+        if (tabId) releaseParkedEmbed(tabEmbedPersistence(tabId, pageTabId).persistKey);
+      }}
       active={active}
       renderStreamed={() => null}
       renderPage={(tab, computer, pageActive) => computer?.kind === "this_mac"
-        ? <EmbedHost kind="browser" url={tab.url} active={pageActive} layoutRevision={layoutRevision} visualScale={visualScale} {...(tabId ? tabEmbedPersistence(tabId, tab.tabId) : {})} />
-        : <EmbedHost kind="browser" url={tab.url} route={tab.computerId.slice("computer:".length)} active={pageActive} layoutRevision={layoutRevision} visualScale={visualScale} {...(tabId ? tabEmbedPersistence(tabId, tab.tabId) : {})} />}
+        ? <EmbedHost kind="browser" url={tab.url} active={pageActive} layoutRevision={layoutRevision} visualScale={visualScale} {...(tabId ? pagePersistence(tabId, tab.tabId) : {})} />
+        : <EmbedHost kind="browser" url={tab.url} route={tab.computerId.slice("computer:".length)} active={pageActive} layoutRevision={layoutRevision} visualScale={visualScale} {...(tabId ? pagePersistence(tabId, tab.tabId) : {})} />}
     />
   );
 }
