@@ -461,7 +461,8 @@ async function startPlatformServerWithCleanup(
   const appEnv = process.env;
   const serverFlags = createServerFeatureFlags({ env: appEnv });
   registerCustomMcpStartupCleanup(() => serverFlags.shutdown());
-  registerGrowthWorkers({ db, env: appEnv, flags: serverFlags, enabled: backgroundWorkersEnabled, registerCleanup: registerCustomMcpStartupCleanup });
+  const growthWorkers = registerGrowthWorkers({ db, env: appEnv, flags: serverFlags, enabled: backgroundWorkersEnabled });
+  if (growthWorkers) registerCustomMcpStartupCleanup(() => growthWorkers.stop());
   const freeTierConfig = loadConfiguredFreeTier(appEnv);
   // ENG-520: free plan events and owner plan identity (PostHog person properties, Clerk public metadata).
   // The PostHog client is created on first capture; shutdown drains pending syncs and flushes it.
@@ -1457,6 +1458,7 @@ async function startPlatformServerWithCleanup(
     previewPairRuntime?.stop();
     // Stop and drain owned-machine tunnel work before the database closes.
     const ownedMachinesDrained = ownedMachines?.shutdown();
+    const growthWorkersDrained = growthWorkers?.stop();
     managedFeatureReconciliationWorker?.stop();
     activateResumedRuntime?.stop();
     metalRuntime?.stop();
@@ -1490,6 +1492,7 @@ async function startPlatformServerWithCleanup(
         await managedFeatureReconciliationWorker?.drain();
         await activateResumedRuntime?.drain();
         await ownedMachinesDrained;
+        await growthWorkersDrained;
         if (goldenSnapshotPromise) await goldenSnapshotPromise;
         // Drain the metal maintenance pass (DB writes, hostd deletes) and sleeper tick before the pool closes.
         await metalShutdown;
