@@ -317,6 +317,14 @@
 .matrix-warren-side { display: flex; flex-direction: column; gap: 10px; overflow: auto; }
 .matrix-warren-side h2 { margin: 0; font-size: 15px; font-weight: 500; }
 .matrix-warren-member { display: flex; align-items: center; gap: 8px; }
+/* Live Figma R.6: a calm card (its Move control shows on hover or keyboard focus), book-marked memory, people named in a line. */
+.matrix-warren-card [aria-label^="Move "] { opacity: 0; transition: opacity 120ms ease; }
+.matrix-warren-card:hover [aria-label^="Move "], .matrix-warren-card:focus-within [aria-label^="Move "], .matrix-warren-card [aria-label^="Move "][data-state="open"] { opacity: 1; }
+@media (hover: none) { .matrix-warren-card [aria-label^="Move "] { opacity: 1; } }
+.matrix-warren-memory, .matrix-warren-members { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.matrix-warren-memory li { display: flex; align-items: flex-start; gap: 8px; }
+.matrix-warren-memory svg, .matrix-warren-people svg { flex: none; margin-top: 2px; color: var(--muted-foreground); }
+.matrix-warren-people { display: flex; gap: 8px; margin: 0; font-size: 13px; color: var(--muted-foreground); }
 .matrix-warren-member span { margin-left: auto; font-size: 11px; color: var(--muted-foreground); }
 @container (max-width: 900px) { .matrix-warren-body { grid-template-columns: minmax(0, 1fr); } }
 .matrix-warren-stack { display: inline-flex; }
