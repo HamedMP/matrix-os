@@ -6,3 +6,4 @@ export { createMessagingClient, createFetchMessagingTransport, MessagingRequestE
 export { MessagingOverviewList, whatsAppRowDetail, slackRowDetail, telegramRowDetail } from './MessagingOverviewList.js';
 export { TelegramChannelPanel } from './TelegramChannelPanel.js';
 export { RabbitChannelPanel, remainingLabel } from './RabbitChannelPanel.js';
+export { SlackChannelsTable, RUNS_ON } from './slack/SlackChannelsTable.js';

@@ -137,4 +137,54 @@ export async function migrateMessagingV2(db: PlatformMigrationExecutor): Promise
     UNIQUE (app_id, team_id, event_id, approval_id)
   )`.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_slack_prompts_expiry ON slack_interaction_prompts(expires_at)`.execute(db);
+  // B3 (R-S10): per-channel routes beyond project bindings, and route-3 tool grants. A project binding
+  // stays in slack_channel_bindings; a route row overrides it only to disable the channel.
+  await sql`CREATE TABLE IF NOT EXISTS slack_channel_routes (
+    app_id TEXT NOT NULL,
+    team_id TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    route TEXT NOT NULL CHECK (route IN ('org_agent', 'disabled')),
+    who_can_ask TEXT NOT NULL DEFAULT 'members' CHECK (who_can_ask IN ('members', 'group')),
+    group_id TEXT,
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    updated_by TEXT NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (app_id, team_id, channel_id)
+  )`.execute(db);
+  await sql`CREATE TABLE IF NOT EXISTS slack_channel_grants (
+    app_id TEXT NOT NULL,
+    team_id TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    grant_id TEXT NOT NULL,
+    access TEXT NOT NULL CHECK (access IN ('read', 'write')),
+    granted_by TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (app_id, team_id, channel_id, grant_id)
+  )`.execute(db);
+  // C5 (R-W7): single-use approval links. Only the token's SHA-256 is stored; GET never changes state.
+  await sql`CREATE TABLE IF NOT EXISTS messaging_approval_links (
+    token_hash TEXT PRIMARY KEY,
+    owner TEXT NOT NULL,
+    machine_id TEXT NOT NULL,
+    chat_id TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    approval_id TEXT NOT NULL,
+    action_digest TEXT,
+    title TEXT NOT NULL,
+    risk TEXT NOT NULL CHECK (risk IN ('low', 'medium', 'high')),
+    channel TEXT NOT NULL CHECK (channel IN ('whatsapp', 'telegram')),
+    state TEXT NOT NULL CHECK (state IN ('pending', 'submitting', 'decided', 'expired')),
+    lease_until TIMESTAMPTZ,
+    decided_surface TEXT,
+    decision TEXT CHECK (decision IN ('approve', 'decline')),
+    revision INTEGER NOT NULL DEFAULT 1,
+    expires_at TIMESTAMPTZ NOT NULL,
+    decided_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL
+  )`.execute(db);
+  await sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_messaging_approval_live ON messaging_approval_links(owner, approval_id) WHERE state IN ('pending', 'submitting')`.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS idx_messaging_approval_expiry ON messaging_approval_links(expires_at)`.execute(db);
+  // Review fix: "unbound" is a stored row too, so every write is revision-checked (no history reset on delete).
+  await sql`ALTER TABLE slack_channel_routes DROP CONSTRAINT IF EXISTS slack_channel_routes_route_check`.execute(db);
+  await sql`ALTER TABLE slack_channel_routes ADD CONSTRAINT slack_channel_routes_route_check CHECK (route IN ('org_agent', 'disabled', 'unbound'))`.execute(db);
 }

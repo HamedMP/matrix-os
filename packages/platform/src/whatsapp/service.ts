@@ -7,6 +7,10 @@ import { WhatsAppPreparedAdmissionSchema, type WhatsAppAgentClient, type WhatsAp
 import type { WhatsAppMatrixCodeLinks } from './matrix-code-link.js';
 
 export const WHATSAPP_LINKED_TEXT = 'Linked to your Matrix. You can text Matrix here any time. Reply STOP to unlink.';
+/** R-W7: the chat carries only the title and the link; amounts and payment details stay on the page. */
+export function approvalText(title: string, url: string): string {
+  return `Matrix needs your OK: ${title.slice(0, 300)}\nApprove or decline here (the link works once):\n${url}`;
+}
 export const WHATSAPP_CODE_REJECTED_TEXT = "That code didn't work. Get a new code in Matrix Settings > Messaging and send it from the number you entered.";
 
 const checkpointSchema = z.object({ machineId: z.string().min(1).max(160), chatId: z.string().min(1).max(160), runId: z.string().min(1).max(160) });
@@ -43,6 +47,8 @@ export function createWhatsAppService(deps: {
   enabled?: () => Promise<boolean>;
   /** R-W3 Matrix-code linking. */
   codes?: WhatsAppMatrixCodeLinks;
+  /** R-W7: a run waiting on an approval gets a single-use approval link instead of a bare Chat link. */
+  approvalLink?: (input: { owner: string; machineId: string; chatId: string; runId: string; approval: import('./agent-client.js').WhatsAppAgentApproval }) => Promise<string>;
 }) {
   const { config, repository: repo, agent } = deps;
   const now = deps.now ?? Date.now;
@@ -164,8 +170,21 @@ export function createWhatsAppService(deps: {
         if (await saveCheckpoint(job, { ...job.payload, failures: 0 })) await repo.retry(job.id, job.fence, 2000);
         return;
       }
+      if (result.state === 'approval' && deps.approvalLink) {
+        // Already sent: keep waiting for the decision and the answer.
+        if (payload.notified?.includes(result.approval.approvalId)) {
+          if (await saveCheckpoint(job, { ...job.payload, failures: 0 })) await repo.retry(job.id, job.fence, 5_000);
+          return;
+        }
+        const url = await deps.approvalLink({ owner: payload.owner, ...payload.checkpoint, approval: result.approval });
+        // A continuation keeps polling after the link goes out, so the owner still gets the result.
+        await repo.enqueue({ id: `${job.id}:after:${result.approval.approvalId}`.slice(0, 512), sender: job.sender, expiresAt: job.expiresAt,
+          payload: { ...payload, notified: [...(payload.notified ?? []), result.approval.approvalId].slice(-20) } });
+        await reply(job, approvalText(result.approval.title, url), payload.owner, payload.connectionId);
+        return;
+      }
       const chatUrl = matrixChatHandoffUrl(config.publicUrl, payload.checkpoint.chatId);
-      const text = result.state === 'attention'
+      const text = result.state === 'attention' || result.state === 'approval'
         ? `Your Matrix agent needs your attention. Open this Chat to continue:\n${chatUrl}`
         : (result.state === 'complete' && result.text || 'Your Matrix agent finished. Open Matrix to view the Chat.');
       const fullReplySuffix = '\n\nOpen Matrix for the full reply.';
