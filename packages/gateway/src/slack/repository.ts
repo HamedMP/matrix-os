@@ -79,8 +79,8 @@ export class SlackCompanyRepository {
     await this.db.updateTable("slack_company_inbox").set({ expected_revision: revision, updated_at: this.now() })
       .where("id", "=", row.id).where("owner_id", "=", this.ownerId).where("lease", "=", row.lease).where("state", "=", "processing").execute();
   }
-  async accepted(row: SlackInbox, queuedTurnId: string) {
-    await this.db.updateTable("slack_company_inbox").set({ state: "accepted", queued_turn_id: queuedTurnId, lease: null, lease_until: null, updated_at: this.now() })
+  async accepted(row: SlackInbox, queuedTurnId: string, requestText?: string) {
+    await this.db.updateTable("slack_company_inbox").set({ state: "accepted", queued_turn_id: queuedTurnId, ...(requestText === undefined ? {} : { request_text: requestText }), lease: null, lease_until: null, updated_at: this.now() })
       .where("id", "=", row.id).where("owner_id", "=", this.ownerId).where("lease", "=", row.lease).execute();
   }
   async release(row: SlackInbox, retry: boolean) {
