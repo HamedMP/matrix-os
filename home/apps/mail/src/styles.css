@@ -20,6 +20,7 @@ body { background: var(--app-bg); color: var(--app-fg); }
 @media (prefers-reduced-motion: reduce) { .mail-spin { animation: none; } }
 
 .mail-inbox { display: grid; grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr); }
+.mail-message__plain { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 
 /* Search */
 .mail-search { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--oui-line); background: var(--app-card); }

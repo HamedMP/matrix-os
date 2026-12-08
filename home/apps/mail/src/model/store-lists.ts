@@ -5,13 +5,15 @@
  * slow answer for a list the owner has since refreshed is dropped. Cached
  * rows stay visible while a refresh runs and when it fails.
  */
-import type { Page, ThreadSummary } from "../../../_shared/office-accounts/types/mail";
+import type { MailThread, Page, ThreadSummary } from "../../../_shared/office-accounts/types/mail";
+import { LruCache } from "../../../_shared/office-accounts/mail/support";
 import { localMailError, toMailError, type MailError } from "./errors";
-import { UNIFIED_INBOX, viewKeyOf, type ViewDescriptor, type ViewKey } from "./ids";
+import { UNIFIED_INBOX, viewKeyOf, type ThreadKey, type ViewDescriptor, type ViewKey } from "./ids";
 import { MAX_QUERY_CHARS, isEmptyQuery, matchesQuery, parseMailQuery, toProviderQuery } from "./query";
 import {
   applyListing,
   ensureView,
+  keyOfSummary,
   patchView,
   pruneThreads,
   pruneViews,
@@ -20,7 +22,14 @@ import {
   viewFromKnownThreads,
   type AccountListing,
 } from "./reducers";
+import { replyMetaFromThread } from "./drafts";
 import type { StoreContext } from "./store-core";
+import type { MailState } from "./types";
+
+/** Full threads kept for instant reopening. */
+export const MAX_RECENT_THREADS = 2;
+const MAX_RECENT_THREAD_BYTES = 20 * 1024 * 1024;
+const RECENT_THREAD_TTL_MS = 30_000;
 
 type Fetcher = (cursor: string | undefined) => Promise<Page<ThreadSummary>>;
 
@@ -31,14 +40,27 @@ export interface ListActions {
   loadMore(key?: ViewKey): Promise<void>;
   setFilter(text: string): void;
   runSearch(text: string): Promise<void>;
+  openThread(key: ThreadKey): Promise<void>;
+  prefetchThread(key: ThreadKey): void;
+  closeThread(): void;
+  /** A full thread, from the open thread, the recent cache or the provider. */
+  fullThread(key: ThreadKey): Promise<MailThread>;
+  /** Wired by the store so opening a thread can mark it read. */
+  onOpened?: (key: ThreadKey) => void;
 }
 
 export function createListActions(ctx: StoreContext): ListActions {
   const seq: Record<ViewKey, number> = {};
+  let threadSeq = 0;
   const folderLoads: Partial<Record<string, Promise<void>>> = {};
+  const recent = new LruCache<ThreadKey, { thread: MailThread; expires: number }>(
+    MAX_RECENT_THREADS, MAX_RECENT_THREAD_BYTES, ({ thread }) => new TextEncoder().encode(JSON.stringify(thread)).byteLength,
+  );
+  const prefetching = new Map<ThreadKey, Promise<MailThread>>();
+  let listSequence = 0;
 
   const nextSeq = (key: ViewKey) => {
-    seq[key] = (seq[key] ?? 0) + 1;
+    seq[key] = ++listSequence;
     for (const known of Object.keys(seq)) if (!ctx.get().views[known] && known !== key) delete seq[known];
     return seq[key];
   };
@@ -53,6 +75,7 @@ export function createListActions(ctx: StoreContext): ListActions {
       try {
         const folders = await entry.provider.listFolders();
         ctx.set((s) => setFolders(s, accountId, folders));
+        await ctx.cache.saveFolders(accountId, folders);
       } catch (error: unknown) {
         ctx.log("folders.failed", error);
         const mailError = toMailError(error);
@@ -107,6 +130,11 @@ export function createListActions(ctx: StoreContext): ListActions {
     return { listings, error, attempted: ids.length };
   }
 
+  function afterListing(state: MailState, listings: AccountListing[]): MailState {
+    ctx.markDirty(listings.flatMap((listing) => listing.items.map(keyOfSummary)));
+    return pruneThreads(state);
+  }
+
   async function refreshView(key = ctx.get().activeView): Promise<void> {
     const view = ctx.get().views[key];
     if (!view) return;
@@ -123,7 +151,7 @@ export function createListActions(ctx: StoreContext): ListActions {
         error: noAccount ? localMailError(ctx.entries().length ? "unknown_folder" : "no_account") : error,
         status: failedAll || noAccount ? "error" : "ready",
       });
-      return pruneThreads(next);
+      return afterListing(next, listings);
     });
   }
 
@@ -145,7 +173,7 @@ export function createListActions(ctx: StoreContext): ListActions {
     }
     ctx.set((s) => {
       const next = listings.length ? applyListing(s, key, listings, "append", ctx.now()) : s;
-      return pruneThreads(patchView(next, key, { loadingMore: false, error }));
+      return afterListing(patchView(next, key, { loadingMore: false, error }), listings);
     });
   }
 
@@ -176,6 +204,64 @@ export function createListActions(ctx: StoreContext): ListActions {
     await openView(descriptor);
   }
 
+  async function fullThread(key: ThreadKey): Promise<MailThread> {
+    const state = ctx.get();
+    if (state.openThread?.key === key && state.openThread.thread) return state.openThread.thread;
+    const cached = recent.get(key);
+    if (cached && cached.expires > ctx.now()) return cached.thread;
+    const request = prefetching.get(key);
+    if (request) return request;
+    return fetchThread(key);
+  }
+
+  async function fetchThread(key: ThreadKey): Promise<MailThread> {
+    const state = ctx.get();
+    const summary = state.threads[key];
+    const entry = summary ? ctx.entry(summary.accountId) : undefined;
+    if (!summary || !entry) throw localMailError("thread_unavailable");
+    const thread = await entry.provider.getThread(summary.id);
+    recent.set(key, { thread, expires: ctx.now() + RECENT_THREAD_TTL_MS });
+    return thread;
+  }
+
+  function prefetchThread(key: ThreadKey): void {
+    if (ctx.isDisposed() || prefetching.has(key) || prefetching.size >= MAX_RECENT_THREADS || (recent.get(key)?.expires ?? 0) > ctx.now()) return;
+    const request = fetchThread(key);
+    prefetching.set(key, request);
+    void request.then(() => prefetching.delete(key), (error: unknown) => {
+      prefetching.delete(key);
+      ctx.log("thread.prefetch.failed", error);
+    });
+  }
+
+  async function openThread(key: ThreadKey): Promise<void> {
+    const summary = ctx.get().threads[key];
+    const entry = summary ? ctx.entry(summary.accountId) : undefined;
+    if (!summary || !entry) {
+      ctx.fail(localMailError("thread_unavailable"));
+      return;
+    }
+    const mine = ++threadSeq;
+    ctx.set((s) => ({ ...s, focused: key, openThread: { key, status: "loading", thread: null, error: null } }));
+    actions.onOpened?.(key);
+    try {
+      const thread = await fullThread(key);
+      if (mine !== threadSeq || ctx.get().openThread?.key !== key) return;
+      const meta = replyMetaFromThread(thread, entry.account);
+      ctx.set((s) => ({
+        ...s,
+        openThread: { key, status: "ready", thread, error: null },
+        replyMeta: meta ? { ...s.replyMeta, [key]: meta } : s.replyMeta,
+      }));
+      ctx.markDirty([key]);
+    } catch (error: unknown) {
+      ctx.log("thread.failed", error);
+      if (mine !== threadSeq || ctx.get().openThread?.key !== key) return;
+      const mailError = toMailError(error);
+      ctx.set((s) => ({ ...s, openThread: { key, status: "error", thread: s.openThread?.thread ?? null, error: mailError } }));
+    }
+  }
+
   const actions: ListActions = {
     loadFolders,
     openView,
@@ -186,6 +272,13 @@ export function createListActions(ctx: StoreContext): ListActions {
       ctx.set((s) => (s.filter === filter ? s : { ...s, filter }));
     },
     runSearch,
+    openThread,
+    prefetchThread,
+    closeThread() {
+      threadSeq += 1;
+      ctx.set((s) => (s.openThread ? { ...s, openThread: null } : s));
+    },
+    fullThread,
   };
   return actions;
 }

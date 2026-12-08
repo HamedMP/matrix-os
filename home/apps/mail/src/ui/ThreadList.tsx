@@ -4,7 +4,7 @@
  * folders and paging near the end. Keyboard commands come from the
  * workspace's key handler.
  */
-import { useCallback, useEffect, type MouseEvent } from "react";
+import { useCallback, useEffect, useRef, type MouseEvent } from "react";
 import { Spinner } from "../../../_shared/office-ui";
 import { selectActiveView, selectHasMore, selectIsTriagePending, type MailState, type ThreadKey } from "../model";
 import { useMailUi } from "./context";
@@ -24,16 +24,26 @@ export interface ThreadListProps {
 /** Row interaction handlers bound to the store. */
 function useRowHandlers() {
   const { store } = useMailUi();
+  const hover = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onHoverEnd = useCallback(() => {
+    if (hover.current !== null) clearTimeout(hover.current);
+    hover.current = null;
+  }, []);
+  const onHover = useCallback((key: ThreadKey) => {
+    onHoverEnd();
+    hover.current = setTimeout(() => { hover.current = null; store.prefetchThread(key); }, 150);
+  }, [store, onHoverEnd]);
+  useEffect(() => onHoverEnd, [onHoverEnd]);
   const onRowClick = useCallback((key: ThreadKey, event: MouseEvent) => {
     if (event.shiftKey) store.selectRangeTo(key);
     else if (event.metaKey || event.ctrlKey) store.toggleSelect(key);
-    else store.focus(key);
+    else void store.openThread(key);
   }, [store]);
   const onCheck = useCallback((key: ThreadKey, shift: boolean) => {
     if (shift) store.selectRangeTo(key);
     else store.toggleSelect(key);
   }, [store]);
-  return { onRowClick, onCheck };
+  return { onRowClick, onCheck, onHover, onHoverEnd };
 }
 
 export function ThreadList({ state, keys }: ThreadListProps) {

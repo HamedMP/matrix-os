@@ -23,6 +23,8 @@ export interface ThreadRowProps {
   ownAddresses: readonly string[];
   onRowClick: (key: ThreadKey, event: MouseEvent) => void;
   onCheck: (key: ThreadKey, shift: boolean) => void;
+  onHover: (key: ThreadKey) => void;
+  onHoverEnd: () => void;
 }
 
 function ThreadRowView(props: ThreadRowProps) {
@@ -48,6 +50,8 @@ function ThreadRowView(props: ThreadRowProps) {
       style={{ top: index * THREAD_ROW_HEIGHT, height: THREAD_ROW_HEIGHT }}
       data-thread-key={key}
       onClick={(event) => props.onRowClick(key, event)}
+      onMouseEnter={() => props.onHover(key)}
+      onMouseLeave={props.onHoverEnd}
     >
       <div role="gridcell" className="mail-row__check-cell">
         <input

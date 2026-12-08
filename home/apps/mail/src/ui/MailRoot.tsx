@@ -1,8 +1,11 @@
 import { Mail, RefreshCw } from "lucide-react";
-import { AppFrame, EmptyState, Spinner } from "../../../_shared/office-ui";
+import { useEffect, useState } from "react";
+import { AppFrame, EmptyState, Spinner, SplitPane } from "../../../_shared/office-ui";
 import { selectActiveView, type MailAccountEntry } from "../model";
 import { MailUiContext } from "./context";
 import { FolderRail } from "./FolderRail";
+import { createLayoutStore, DEFAULT_LAYOUT, LAYOUT_LIMITS } from "./layout-prefs";
+import { ReadingPane } from "./ReadingPane";
 import { ThreadList } from "./ThreadList";
 import { useMailAccounts } from "./use-mail-accounts";
 import { useMailState, useMailStore } from "./use-mail-store";
@@ -10,6 +13,13 @@ import { useMailState, useMailStore } from "./use-mail-store";
 function Inbox({ entries }: { entries: MailAccountEntry[] }) {
   const store = useMailStore(entries);
   const state = useMailState(store);
+  const [preferences] = useState(() => createLayoutStore(window.MatrixOS));
+  const [layout, setLayout] = useState(DEFAULT_LAYOUT);
+  useEffect(() => {
+    let active = true;
+    void preferences.load().then((loaded) => { if (active) setLayout(loaded); });
+    return () => { active = false; preferences.dispose(); };
+  }, [preferences]);
   if (!store || !state) return <Spinner label="Opening mail" />;
   const view = selectActiveView(state);
   const checkedAt = view?.status === "ready" && !view.error ? view.loadedAt : null;
@@ -17,7 +27,7 @@ function Inbox({ entries }: { entries: MailAccountEntry[] }) {
   return (
     <MailUiContext.Provider value={{ store, entries, now: Date.now, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, ownAddresses }}>
       <AppFrame
-        className="mail-app"
+        className={state.openThread ? "mail-app has-thread" : "mail-app"}
         title="Mail"
         titleIcon={<Mail size={18} />}
         titleActions={<button type="button" className="oui-icon-button" aria-label="Refresh" onClick={() => void store.refresh()}><RefreshCw size={15} /></button>}
@@ -29,9 +39,12 @@ function Inbox({ entries }: { entries: MailAccountEntry[] }) {
       >
         <div className="mail-split mail-inbox">
           <FolderRail state={state} />
-          <section className="mail-list-pane" aria-label="Conversation list">
-            <ThreadList state={state} keys={store.visibleThreadKeys()} />
-          </section>
+          <SplitPane className="mail-split--content" label="Resize conversation list" size={layout.list}
+            minSize={LAYOUT_LIMITS.list.min} maxSize={LAYOUT_LIMITS.list.max}
+            onSizeChange={(list) => { const next = { ...layout, list }; setLayout(next); preferences.save(next); }}
+            first={<section className="mail-list-pane" aria-label="Conversation list"><ThreadList state={state} keys={store.visibleThreadKeys()} /></section>}
+            second={<section className="mail-reading-pane" aria-label="Reading pane"><ReadingPane state={state} /></section>}
+          />
         </div>
       </AppFrame>
     </MailUiContext.Provider>
