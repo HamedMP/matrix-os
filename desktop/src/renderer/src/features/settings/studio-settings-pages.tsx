@@ -41,9 +41,16 @@ const PAGES: SettingsPage[] = [
   {
     id: "agents-providers", group: "ai", order: 0, label: "Agents & providers", icon: icon(Bot),
     load: async () => {
-      const { default: AgentsProvidersAdapter } = await import("./AgentsProvidersAdapter");
+      const [{ default: AgentsProvidersAdapter }, { DesktopAccountPool }] = await Promise.all([
+        import("./AgentsProvidersAdapter"), import("./DesktopAccountPool"),
+      ]);
       return function AgentsPage({ context }) {
-        return <AgentsProvidersAdapter automaticCreditRefreshEnabled={ctx(context).automaticCreditRefreshEnabled} />;
+        return (
+          <>
+            <AgentsProvidersAdapter automaticCreditRefreshEnabled={ctx(context).automaticCreditRefreshEnabled} />
+            <DesktopAccountPool />
+          </>
+        );
       };
     },
   },

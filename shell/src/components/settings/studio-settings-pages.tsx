@@ -45,10 +45,17 @@ const PAGES: SettingsPage[] = [
     id: "agents-providers", group: "ai", order: 0, label: "Agents & providers", icon: SparklesIcon,
     keywords: ["harness", "model", "provider", "claude", "codex"],
     load: async () => {
-      const { AgentSection } = await import("./sections/AgentSection");
+      const [{ AgentSection }, { AccountPoolSection }] = await Promise.all([
+        import("./sections/AgentSection"), import("./sections/AccountPoolSection"),
+      ]);
       return function AgentsPage({ context }) {
         const host = ctx(context);
-        return <AgentSection automaticCreditRefreshEnabled={host.open} onOpenTerminal={host.onOpenProviderTerminalSession} />;
+        return (
+          <>
+            <AgentSection automaticCreditRefreshEnabled={host.open} onOpenTerminal={host.onOpenProviderTerminalSession} />
+            <AccountPoolSection />
+          </>
+        );
       };
     },
   },

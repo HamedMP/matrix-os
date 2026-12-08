@@ -1,4 +1,5 @@
-import type { Hono } from "hono";
+import type { Context, Hono } from "hono";
+import type { StudioV2ModuleHandle, StudioV2StartupContext } from "../server/studio-v2-startup.js";
 import { createUsageSummaryRoutes, type UsageSummaryRouteOptions } from "../ai-usage/summary-route.js";
 import type { Kysely } from "kysely";
 import { createSignOutReadinessRoutes, homeMirrorReadinessSource } from "../account/sign-out-readiness.js";
@@ -45,4 +46,21 @@ export function registerStudioLifecycleRoutes(app: Hono, options: UsageSummaryRo
       usageSummary.close();
     },
   };
+}
+
+/**
+ * WS-15's Studio v2 gateway module (decision D18): one line in
+ * STUDIO_V2_MODULES. The routes still answer 503 while the flag is off.
+ */
+export async function startLifecycleStudio(ctx: StudioV2StartupContext): Promise<StudioV2ModuleHandle> {
+  const getOwnerId = (c: Context) => ctx.optionalPrincipal(c)?.userId ?? null;
+  return registerStudioLifecycleRoutes(ctx.app, {
+    homePath: ctx.homePath,
+    runtimeOwnerId: ctx.ownerId,
+    getOwnerId,
+    ...(ctx.usageHistory ? { history: ctx.usageHistory } : {}),
+    homeMirrorStatus: () => ctx.homeMirrorReadiness.getStatus(),
+    ...(ctx.kysely ? { ownerDb: ctx.kysely } : {}),
+    env: ctx.env as NodeJS.ProcessEnv,
+  });
 }
