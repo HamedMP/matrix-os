@@ -31,6 +31,12 @@ export interface MobileActionTokensTable {
   outcome: string | null;
   outcome_decision: string | null;
   created_at: Date;
+  /**
+   * `created_at` of the delivery registration the token was minted for, copied
+   * in SQL (it is compared there, never read: a JS Date would drop microseconds).
+   * Null on rows minted before the column existed: those never claim.
+   */
+  registration_created_at: Date | null;
 }
 
 export interface MobileSchemaMigrationsTable {
@@ -99,6 +105,15 @@ export const MOBILE_MIGRATIONS: readonly MobileMigration[] = [
       // A token used before this column existed reads as already decided (winner unknown).
       await sql`UPDATE mobile_action_tokens SET outcome = 'already_decided' WHERE consumed_at IS NOT NULL AND outcome IS NULL`.execute(trx);
       await sql`ALTER TABLE mobile_action_tokens ADD CONSTRAINT mobile_action_tokens_outcome_with_use CHECK ((consumed_at IS NULL) = (outcome IS NULL))`.execute(trx);
+    },
+  },
+  {
+    // A token is bound to the delivery registration it was minted for. Tokens already
+    // outstanding stay unbound and never claim: the phone falls back to opening the app.
+    version: 4,
+    name: "action_token_registration",
+    async up(trx) {
+      await sql`ALTER TABLE mobile_action_tokens ADD COLUMN IF NOT EXISTS registration_created_at TIMESTAMPTZ NULL`.execute(trx);
     },
   },
 ];

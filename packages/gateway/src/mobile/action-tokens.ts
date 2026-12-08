@@ -35,10 +35,14 @@ export interface ActionTokenRow {
   expiresAt: number;
   claimedDecision: MobileActionDecision | null;
   consumed: boolean;
+  /** The registration this token was minted for is still the device's. */
+  deviceRegistered: boolean;
 }
 
 export type ClaimResult =
   | { kind: "claimed"; row: ActionTokenRow }
+  /** The registration the token was minted for is gone (or it never had one). */
+  | { kind: "unregistered" }
   /** The token was used: what its decision actually did, as seen by this request. */
   | { kind: "settled"; result: MobileActionResult }
   /** The other decision holds the claim and has not applied yet: try again. */
@@ -55,18 +59,27 @@ export interface DeviceRecord {
 
 type Row = MobileDatabase["mobile_action_tokens"];
 
-/**
- * True while the owner has this push token registered for delivery. The
- * notification table keeps the raw token and the mobile tables its SHA-256,
- * so the comparison hashes in the statement that reads the registration.
- */
-function deliveryRegistered(ownerId: string, deviceTokenHash: string) {
-  return sql<boolean>`EXISTS (
-    SELECT 1 FROM notification_push_tokens AS delivery
-    WHERE delivery.owner_id = ${ownerId}
-      AND encode(sha256(convert_to(delivery.token, 'UTF8')), 'hex') = ${deviceTokenHash}
-  )`;
+/** The notification table keeps the raw push token; the mobile tables keep its SHA-256. */
+const deliveryTokenHash = sql<string>`encode(sha256(convert_to(delivery.token, 'UTF8')), 'hex')`;
+
+/** `delivery` is the owner's registration of this device. */
+function deliveryOf(ownerId: string, deviceTokenHash: string) {
+  return sql<boolean>`delivery.owner_id = ${ownerId} AND ${deliveryTokenHash} = ${deviceTokenHash}`;
 }
+
+/**
+ * True while the delivery registration a token was minted for is still there.
+ * The notifications module keeps a row's `created_at` across refreshes and
+ * writes a new one when a removed push token registers again, so the owner,
+ * the push token and `created_at` together name one registration: a token
+ * minted for an earlier one never matches, and neither does an unbound token.
+ */
+const registrationLive = sql<boolean>`EXISTS (
+  SELECT 1 FROM notification_push_tokens AS delivery
+  WHERE delivery.owner_id = mobile_action_tokens.owner_id
+    AND ${deliveryTokenHash} = mobile_action_tokens.device_token_hash
+    AND delivery.created_at = mobile_action_tokens.registration_created_at
+)`;
 
 /**
  * What a used token reports. "applied" belongs to the decision that claimed it;
@@ -80,7 +93,7 @@ function settledResult(row: Row, decision: MobileActionDecision): MobileActionRe
   return won ? { result: "already_decided", decision: won } : { result: "already_decided" };
 }
 
-function toRow(row: Row): ActionTokenRow {
+function toRow(row: Row, deviceRegistered: boolean): ActionTokenRow {
   return {
     tokenHash: row.token_hash,
     ownerId: row.owner_id,
@@ -95,6 +108,7 @@ function toRow(row: Row): ActionTokenRow {
     expiresAt: new Date(row.expires_at).getTime(),
     claimedDecision: (row.claimed_decision as MobileActionDecision | null) ?? null,
     consumed: row.consumed_at !== null,
+    deviceRegistered,
   };
 }
 
@@ -127,6 +141,10 @@ export function createActionTokenStore(options: ActionTokenStoreOptions) {
     const minted = await db.transaction().execute(async (trx) => {
       // One mint per owner at a time, so concurrent pushes cannot both pass the cap.
       await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`matrix-mobile-mint:${input.ownerId}`}, 0))`.execute(trx);
+      // Nothing is evicted for a device that cannot get a token.
+      const registered = await trx.selectFrom("notification_push_tokens as delivery").select("delivery.token")
+        .where(deliveryOf(input.ownerId, input.deviceTokenHash)).executeTakeFirst();
+      if (!registered) return false;
       // Make room: expired tokens go first, then the oldest unclaimed ones.
       const outstanding = await trx.selectFrom("mobile_action_tokens")
         .select((eb) => eb.fn.countAll<string>().as("n"))
@@ -158,25 +176,39 @@ export function createActionTokenStore(options: ActionTokenStoreOptions) {
         }
       }
       if (excess > 0) return false;
-      await trx.insertInto("mobile_action_tokens").values({
-        token_hash: tokenHash,
-        owner_id: input.ownerId,
-        device_token_hash: input.deviceTokenHash,
-        approval_id: input.approval.approvalId,
-        approval_revision: input.approval.revision,
-        action_digest: input.approval.actionDigest,
-        session_generation: input.approval.sessionGeneration,
-        allowed: [...input.allowed],
-        expires_at: new Date(input.expiresAt),
-        created_at: at,
-      }).execute();
-      return true;
+      // The row is written from the device's registration, in one statement: no registration, no token.
+      const inserted = await trx.insertInto("mobile_action_tokens")
+        .columns([
+          "token_hash", "owner_id", "device_token_hash", "approval_id", "approval_revision", "action_digest",
+          "session_generation", "allowed", "expires_at", "created_at", "registration_created_at",
+        ])
+        .expression((eb) => eb.selectFrom("notification_push_tokens as delivery")
+          .select([
+            eb.val(tokenHash).as("token_hash"),
+            eb.val(input.ownerId).as("owner_id"),
+            eb.val(input.deviceTokenHash).as("device_token_hash"),
+            eb.val(input.approval.approvalId).as("approval_id"),
+            eb.val(input.approval.revision).as("approval_revision"),
+            eb.val(input.approval.actionDigest).as("action_digest"),
+            eb.val(input.approval.sessionGeneration).as("session_generation"),
+            eb.val([...input.allowed]).as("allowed"),
+            eb.val(new Date(input.expiresAt)).as("expires_at"),
+            eb.val(at).as("created_at"),
+            "delivery.created_at as registration_created_at",
+          ])
+          .where(deliveryOf(input.ownerId, input.deviceTokenHash)))
+        .returning("token_hash")
+        .execute();
+      return inserted.length === 1;
     });
     return minted ? { token, tokenHash, expiresAt: input.expiresAt } : null;
   }
 
   return {
-    /** Returns null when the owner has no room: every outstanding token is claimed and live. */
+    /**
+     * Returns null when the owner has not registered the device for delivery, or
+     * has no room: every outstanding token is claimed and live.
+     */
     mint(input: MintInput): Promise<{ token: string; tokenHash: string; expiresAt: number } | null> {
       const run = mintQueue.then(() => mintNow(input));
       mintQueue = run.catch((error: unknown) => {
@@ -186,11 +218,16 @@ export function createActionTokenStore(options: ActionTokenStoreOptions) {
     },
 
     async lookup(tokenHash: string): Promise<ActionTokenRow | null> {
-      const row = await db.selectFrom("mobile_action_tokens").selectAll().where("token_hash", "=", tokenHash).executeTakeFirst();
-      return row ? toRow(row) : null;
+      const row = await db.selectFrom("mobile_action_tokens").selectAll().select(registrationLive.as("device_registered"))
+        .where("token_hash", "=", tokenHash).executeTakeFirst();
+      return row ? toRow(row, row.device_registered === true) : null;
     },
 
-    /** Step 1: one decision wins per token; the same decision may claim again until consumed. */
+    /**
+     * Step 1: one decision wins per token; the same decision may claim again until
+     * consumed. The same statement requires the token's registration, so a device
+     * removed a moment before cannot claim, whatever an earlier read saw.
+     */
     async claim(tokenHash: string, decision: MobileActionDecision): Promise<ClaimResult> {
       const at = new Date(now());
       const claimed = await db.updateTable("mobile_action_tokens")
@@ -200,13 +237,17 @@ export function createActionTokenStore(options: ActionTokenStoreOptions) {
         .where("expires_at", ">", at)
         .where((eb) => eb.or([eb("claimed_decision", "is", null), eb("claimed_decision", "=", decision)]))
         .where(sql<boolean>`${decision} = ANY(allowed)`)
+        .where(registrationLive)
         .returningAll()
         .executeTakeFirst();
-      if (claimed) return { kind: "claimed", row: toRow(claimed) };
-      const row = await db.selectFrom("mobile_action_tokens").selectAll().where("token_hash", "=", tokenHash).executeTakeFirst();
+      if (claimed) return { kind: "claimed", row: toRow(claimed, true) };
+      const row = await db.selectFrom("mobile_action_tokens").selectAll().select(registrationLive.as("device_registered"))
+        .where("token_hash", "=", tokenHash).executeTakeFirst();
       if (!row) return { kind: "not_found" };
+      // A removed device reads nothing, not even the outcome of a token it used.
+      if (row.device_registered !== true) return { kind: "unregistered" };
       if (row.consumed_at !== null) return { kind: "settled", result: settledResult(row, decision) };
-      const current = toRow(row);
+      const current = toRow(row, true);
       if (!current.allowed.includes(decision)) return { kind: "not_allowed" };
       if (current.claimedDecision && current.expiresAt > at.getTime()) return { kind: "in_flight" };
       return { kind: "expired" };
@@ -228,16 +269,16 @@ export function createActionTokenStore(options: ActionTokenStoreOptions) {
     },
 
     /**
-     * Deletes the unused tokens of a device whose push token the owner no longer
-     * has registered, so registering it again cannot bring them back. One
-     * statement: a device that is registered loses nothing.
+     * Deletes a device's unused tokens whose registration is gone. They could
+     * never claim again; this frees their room under the owner's cap. One
+     * statement: tokens of the device's current registration are kept.
      */
     async revokeUnregisteredDevice(input: { ownerId: string; deviceTokenHash: string }): Promise<number> {
       const deleted = await db.deleteFrom("mobile_action_tokens")
         .where("owner_id", "=", input.ownerId)
         .where("device_token_hash", "=", input.deviceTokenHash)
         .where("consumed_at", "is", null)
-        .where(sql<boolean>`NOT ${deliveryRegistered(input.ownerId, input.deviceTokenHash)}`)
+        .where(sql<boolean>`NOT ${registrationLive}`)
         .returning("token_hash")
         .execute();
       return deleted.length;
@@ -287,12 +328,6 @@ export function createDeviceStore(options: { db: Kysely<MobileDatabase>; now?: (
       const row = await db.selectFrom("mobile_device_capabilities").selectAll().where("token_hash", "=", tokenHash).executeTakeFirst();
       if (!row) return null;
       return { ownerId: row.owner_id, capabilities: row.capabilities as MobileCapability[], deviceSecret: Buffer.from(row.device_secret) };
-    },
-
-    /** The capability row outlives its registration until the hourly sweep; this reads the registration itself. */
-    async isRegistered(input: { ownerId: string; tokenHash: string }): Promise<boolean> {
-      const result = await sql<{ live: boolean }>`SELECT ${deliveryRegistered(input.ownerId, input.tokenHash)} AS live`.execute(db);
-      return result.rows[0]?.live === true;
     },
 
     /** Removes rows whose push token is no longer registered. */
