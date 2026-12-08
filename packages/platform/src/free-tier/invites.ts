@@ -9,7 +9,7 @@ import { CUSTOMER_VPS_DEFAULT_MAX_PROVISION_ATTEMPTS } from '../customer-vps-con
 import type { FreeTierConfig } from './config.js';
 import { FREE_RUNTIME_SLOT } from './free-entitlement.js';
 import { CLAIMED_HOLD_RESERVE_MS } from '../growth/hold-timing.js';
-import { releaseStaffInviteHolds, takeFreeCapacityLock } from '../growth/holds-repository.js';
+import { releaseInviteHolds, takeFreeCapacityLock } from '../growth/holds-repository.js';
 import { withAccountDeletionOwnerLock } from '../account-deletion/admission.js';
 
 /**
@@ -74,7 +74,7 @@ export async function getFreeTierInvite(db: PlatformDB, clerkUserId: string): Pr
 }
 
 /** Only an unconsumed invite is removed; a consumed one is the record of a runtime that exists. */
-type InviteRemovalOptions = { env?: NodeJS.ProcessEnv; releaseHolds?: typeof releaseStaffInviteHolds };
+type InviteRemovalOptions = { env?: NodeJS.ProcessEnv; releaseHolds?: typeof releaseInviteHolds };
 
 export async function removeFreeTierInvite(db: PlatformDB, clerkUserId: string, options: InviteRemovalOptions = {}): Promise<RemoveInviteOutcome> {
   return withAccountDeletionOwnerLock(db, clerkUserId, async (trx) => {
@@ -83,9 +83,9 @@ export async function removeFreeTierInvite(db: PlatformDB, clerkUserId: string, 
       .where('clerk_user_id', '=', clerkUserId).forUpdate().executeTakeFirst();
     if (!invite) return 'not_found';
     if (invite.consumed_at) return 'consumed';
-    if (invite.growth_invite_id === null) await (options.releaseHolds ?? releaseStaffInviteHolds)(trx, clerkUserId, new Date());
     await trx.executor.deleteFrom('free_tier_invites').where('clerk_user_id', '=', clerkUserId)
       .where('consumed_at', 'is', null).returning('clerk_user_id').executeTakeFirstOrThrow();
+    await (options.releaseHolds ?? releaseInviteHolds)(trx, clerkUserId, invite.growth_invite_id, new Date());
     return 'removed';
   }, options.env);
 }

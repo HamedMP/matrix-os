@@ -101,7 +101,7 @@ export interface FreeRuntimeProvisionerDeps {
 }
 
 export interface FreeCapacityPort {
-  releaseStaffInviteHolds(trx: PlatformDB, clerkUserId: string, at: Date): Promise<void>;
+  releaseInviteHolds(trx: PlatformDB, clerkUserId: string, growthInviteId: string | null, at: Date): Promise<void>;
   reservation(db: PlatformDB, input: { clerkUserId: string; at: Date }): Promise<'live' | 'none' | 'invalid'>;
   redeemReservation(trx: PlatformDB, input: { clerkUserId: string; at: Date }): Promise<'redeemed' | 'none' | 'invalid'>;
   admit(trx: PlatformDB, input: { clerkUserId: string; at: Date }): Promise<'ok' | 'busy'>;

@@ -82,7 +82,8 @@ describe('free tier admission switches', () => {
     { matrixFlags: 'studio_v2', waitlist: false, cap: 1 },
     { matrixFlags: 'studio_v2,studio_v2_growth', waitlist: false, cap: 3 },
     { matrixFlags: 'studio_v2,studio_v2_growth', waitlist: true, cap: 3 },
-  ])('protects issued places under a global ceiling of one (%j)', async ({ matrixFlags, waitlist, cap }) => {
+    { matrixFlags: 'studio_v2,studio_v2_growth', waitlist: true, cap: 3, invalidLabel: true },
+  ])('protects issued places under a global ceiling of one (%j)', async ({ matrixFlags, waitlist, cap, invalidLabel }) => {
     const regionId = 'eu-limited';
     const at = new Date();
     await ensureFreeRegion(db, { id: regionId, label: 'Limited', cap });
@@ -92,7 +93,10 @@ describe('free tier admission switches', () => {
     const runtime = createFreeTierRuntime({
       db, config: { ...CONFIG, maxRuntimes: 1 }, metal: { provision },
       flags: fakeFlags({ 'free-tier-enabled': true, 'free-tier-invite-required': true, 'growth-waitlist': waitlist }),
-      env: { MATRIX_FLAGS: matrixFlags, GROWTH_DEFAULT_REGION: regionId, PLATFORM_SECRET: 'test-platform-signing-value' },
+      env: {
+        MATRIX_FLAGS: matrixFlags, GROWTH_DEFAULT_REGION: regionId, PLATFORM_SECRET: 'test-platform-signing-value',
+        ...(invalidLabel ? { GROWTH_DEFAULT_REGION_LABEL: 'a'.repeat(65) } : {}),
+      },
     });
     const free = runtime?.provisioner;
     expect.soft(await free?.offerState(OWNER)).toBe('open');
@@ -102,6 +106,32 @@ describe('free tier admission switches', () => {
     await free?.provision({ clerkUserId: OWNER, handle: 'flagowner' });
     expect(await admitted()).toBe(true);
     expect((await getFreeTierInvite(db, OWNER))?.consumedAt).toBeInstanceOf(Date);
+  });
+
+  it.each([true, false])('reserves the last global place for a holder in a different region (local region seeded: %s)', async (seedLocal) => {
+    const at = new Date();
+    const localRegion = 'eu-local';
+    const heldRegion = 'eu-remote';
+    await ensureFreeRegion(db, { id: heldRegion, label: heldRegion, cap: 3 });
+    if (seedLocal) await ensureFreeRegion(db, { id: localRegion, label: localRegion, cap: 3 });
+    await joinWaitlist(db, { regionId: heldRegion, clerkUserId: OWNER, emailHmac: 'b'.repeat(64), useCase: 'coding', now: at });
+    expect(await inviteNext(db, { regionId: heldRegion, count: 1, at, invitedBy: 'ops' })).toMatchObject({ kind: 'invited' });
+    await addFreeTierInvite(db, { clerkUserId: 'user_other', invitedBy: 'ops' });
+    function runtime(regionId: string) {
+      return createFreeTierRuntime({
+        db, config: { ...CONFIG, maxRuntimes: 1 }, metal: { provision },
+        flags: fakeFlags({ 'free-tier-enabled': true, 'free-tier-invite-required': true, 'growth-waitlist': false }),
+        env: { MATRIX_FLAGS: 'studio_v2,studio_v2_growth', GROWTH_DEFAULT_REGION: regionId, PLATFORM_SECRET: 'test-platform-signing-value' },
+      })?.provisioner;
+    }
+    const local = runtime(localRegion);
+    expect.soft(await local?.offerState('user_other')).toBe('full');
+    expect(await local?.provision({ clerkUserId: 'user_other', handle: 'other' })).toEqual({ kind: 'busy' });
+    expect((await getFreeTierInvite(db, 'user_other'))?.consumedAt).toBeNull();
+    const remote = runtime(heldRegion);
+    expect(await remote?.offerState(OWNER)).toBe('open');
+    await remote?.provision({ clerkUserId: OWNER, handle: 'flagowner' });
+    expect(await admitted()).toBe(true);
   });
 
   it.each([

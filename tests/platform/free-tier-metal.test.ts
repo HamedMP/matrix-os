@@ -55,10 +55,10 @@ const OWNER = 'user_freeowner';
 const NOW = new Date('2026-11-21T12:00:00.000Z');
 const BUNDLE_VERSION = 'matrix-os-host-2026.11.20-1';
 const ENABLED_ENV = { MATRIX_FREE_TIER_ENABLED: '1', MATRIX_FREE_TIER_MAX_RUNTIMES: '10' };
-const noReservations: Pick<FreeCapacityPort, 'reservation' | 'redeemReservation' | 'releaseStaffInviteHolds'> = {
+const noReservations: Pick<FreeCapacityPort, 'reservation' | 'redeemReservation' | 'releaseInviteHolds'> = {
   reservation: async () => 'none',
   redeemReservation: async () => 'none',
-  releaseStaffInviteHolds: async () => undefined,
+  releaseInviteHolds: async () => undefined,
 };
 
 async function pinStableBundle(db: PlatformDB) {
