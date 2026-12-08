@@ -81,7 +81,9 @@ export class BrainOnboardingService {
         ...(patch.status ? { status: patch.status } : {}),
         revision: sql`revision + 1`,
       })
+      // Expiry is enforced in the write itself, so a tab left open past the limit cannot save or finish.
       .where("owner_id", "=", ownerId).where("id", "=", sessionId).where("status", "=", "active").where("revision", "=", baseRevision)
+      .where("expires_at", ">", this.now())
       .returningAll().executeTakeFirst();
     if (!row) throw new BrainOnboardingConflict(await this.get(ownerId));
     return toState(row as unknown as Record<string, unknown>);
