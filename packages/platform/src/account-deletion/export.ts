@@ -1,6 +1,8 @@
 import { z } from 'zod/v4';
 import { sql } from 'kysely';
 import type { PlatformDB } from '../db.js';
+import { listOwnerMilestones } from '../growth/milestone-repository.js';
+import { readReferralProgress } from '../growth/referrals.js';
 import { ownerStoragePrefixes, type AccountDeletionObjectStore } from './storage.js';
 
 export interface AccountExportFiles {
@@ -57,6 +59,13 @@ export async function exportOwnerPlatformData(db: PlatformDB, owner: string) {
       .where('clerk_user_id','=',owner).limit(1001).execute();
     const onboarding = await trx.executor.selectFrom('onboarding_first_run').select(['completed_at','goal','steps','source'])
       .where('clerk_user_id','=',owner).execute();
+    const milestones = await listOwnerMilestones(trx, owner);
+    const waitlist = await trx.executor.selectFrom('growth_waitlist_entries').select([
+      'id', 'region_id', 'use_case', 'seq', 'status', 'created_at', 'invited_at', 'claimed_at', 'updated_at',
+    ]).where('clerk_user_id', '=', owner).orderBy('seq').orderBy('id').limit(1001).execute();
+    const referral = await trx.executor.selectFrom('growth_referral_codes').select('code')
+      .where('clerk_user_id', '=', owner).executeTakeFirst();
+    const referralProgress = await readReferralProgress(trx, owner);
     const credit = await trx.executor.selectFrom('ai_funded_runtime_balances').select([
       'machine_id','runtime_slot','credit_balance_microusd','reserved_microusd','month_period_start','month_spent_microusd',
     ]).where('owner_id','=',owner).limit(1001).execute();
@@ -98,10 +107,14 @@ export async function exportOwnerPlatformData(db: PlatformDB, owner: string) {
     if ([posts,comments,likes,follows].some((rows)=>rows.length>10000) || machines.length>1000 || billing.length>1000
       || sites.length>1000 || versions.length>50000 || aliases.length>10000 || accessLinks.length>50000
       || [emailInvitations,viewerGrants,viewerSessions,deliveryOutbox,auditEvents].some(rows=>rows.length>50000)
-      || credit.length>1000 || aiRequests.length>10000) {
+      || credit.length>1000 || aiRequests.length>10000 || waitlist.length>1000) {
       throw new Error('Platform export capacity exceeded');
     }
     return { version:3,exportedAt:new Date().toISOString(),profile,posts,comments,likes,follows,machines,billing,onboarding,
+      growth: {
+        milestones, waitlist: waitlist.map(entry => ({ ...entry, seq: String(entry.seq) })),
+        referrals: { code: referral?.code ?? null, ...referralProgress },
+      },
       publicSites:{sites,versions,aliases,accessLinks,emailInvitations,viewerGrants,viewerSessions,deliveryOutbox,auditEvents},
       aiGatewayCredit:{ balances:credit, requests:aiRequests } };
   });
