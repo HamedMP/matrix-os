@@ -1,6 +1,6 @@
 import {
-  SlackRouteSettingsSchema, SlackWorkspaceListSchema,
-  type SlackRouteSettings, type SlackRouteSettingsUpdate, type SlackWorkspaceSummary,
+  RabbitConnectionStatusSchema, RabbitLinkStartSchema, SlackRouteSettingsSchema, SlackWorkspaceListSchema,
+  type RabbitConnectionStatus, type RabbitLinkStart, type SlackRouteSettings, type SlackRouteSettingsUpdate, type SlackWorkspaceSummary,
 } from "@matrix-os/contracts";
 
 /**
@@ -18,6 +18,9 @@ export class MessagingRequestError extends Error {
 export interface MessagingTransport {
   get(path: string): Promise<unknown>;
   put(path: string, body: unknown): Promise<unknown>;
+  post(path: string, body: unknown): Promise<unknown>;
+  /** Resolves on 204. */
+  delete(path: string): Promise<void>;
 }
 
 export type SlackRoutesUpdateResult = { status: "ok"; settings: SlackRouteSettings } | { status: "conflict"; current: SlackRouteSettings };
@@ -30,6 +33,12 @@ export interface MessagingClient {
       update(teamId: string, input: SlackRouteSettingsUpdate): Promise<SlackRoutesUpdateResult>;
     };
   };
+  rabbit: {
+    /** WhatsApp today; Telegram joins in C2. */
+    status(channel: "whatsapp"): Promise<RabbitConnectionStatus>;
+    link(channel: "whatsapp", input: { phone: string }): Promise<RabbitLinkStart>;
+    unlink(channel: "whatsapp"): Promise<void>;
+  };
 }
 
 const TEAM = /^T[A-Z0-9]{2,63}$/;
@@ -41,6 +50,11 @@ function teamPath(teamId: string, suffix: string): string {
 export function createMessagingClient(transport: MessagingTransport): MessagingClient {
   const routesGet = async (teamId: string) => SlackRouteSettingsSchema.parse(await transport.get(teamPath(teamId, "/routes")));
   return {
+    rabbit: {
+      async status(channel) { return RabbitConnectionStatusSchema.parse(await transport.get(`/api/messaging/rabbit/${channel}`)); },
+      async link(channel, input) { return RabbitLinkStartSchema.parse(await transport.post(`/api/messaging/rabbit/${channel}/link`, input)); },
+      async unlink(channel) { await transport.delete(`/api/messaging/rabbit/${channel}/connection`); },
+    },
     slack: {
       async workspaces() { return SlackWorkspaceListSchema.parse(await transport.get("/api/slack/workspaces")).workspaces; },
       routes: {
@@ -61,7 +75,7 @@ export function createMessagingClient(transport: MessagingTransport): MessagingC
 
 /** A fetch transport for the Web surfaces (the platform is same-origin through the front door). */
 export function createFetchMessagingTransport(getToken: () => Promise<string | null>, fetchImpl: typeof fetch = fetch): MessagingTransport {
-  async function send(method: "GET" | "PUT", path: string, body?: unknown): Promise<unknown> {
+  async function send(method: "GET" | "PUT" | "POST" | "DELETE", path: string, body?: unknown): Promise<unknown> {
     const token = await getToken();
     if (!token) throw new MessagingRequestError(401);
     const response = await fetchImpl(path, {
@@ -70,7 +84,8 @@ export function createFetchMessagingTransport(getToken: () => Promise<string | n
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     if (!response.ok) throw new MessagingRequestError(response.status);
-    return response.json();
+    return response.status === 204 ? undefined : response.json();
   }
-  return { get: (path) => send("GET", path), put: (path, body) => send("PUT", path, body) };
+  return { get: (path) => send("GET", path), put: (path, body) => send("PUT", path, body), post: (path, body) => send("POST", path, body),
+    delete: async (path) => { await send("DELETE", path); } };
 }
