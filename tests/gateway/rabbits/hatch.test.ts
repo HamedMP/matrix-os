@@ -57,6 +57,29 @@ describe("hatch drafts (FR-6)", () => {
     expect((await harness.request(`/api/rabbits/drafts/${old.draft.draftId}`)).status).toBe(404);
   });
 
+  it("refuses a stale discard, so a draft saved since is never erased", async () => {
+    harness = await createRabbitHarness();
+    const { draft: created } = await draft(harness, "req_stale_discard");
+    const path = `/api/rabbits/drafts/${created.draftId}`;
+    const saved = HatchDraftResponseSchema.parse(await (await send(harness, "PATCH", path, { baseRevision: created.revision, payload: { purpose: "Watch CI" } })).json()).draft;
+    // Another window still holds revision 1 and starts over: the newer save survives.
+    const stale = await send(harness, "DELETE", path, { baseRevision: created.revision });
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toEqual({ code: "conflict", message: expect.any(String) });
+    expect((await send(harness, "DELETE", path, {})).status).toBe(400);
+    expect((await harness.request(path, { method: "DELETE" })).status).toBe(400);
+    expect(HatchDraftResponseSchema.parse(await (await harness.request(path)).json()).draft).toMatchObject({ revision: saved.revision, payload: { purpose: "Watch CI" } });
+    // A claimed draft stays put at the right revision until its claim is older than two minutes.
+    await sql`UPDATE rabbit_hatch_drafts SET hatch_request_id = 'req_hatch_held' WHERE draft_id = ${created.draftId}`.execute(harness.db);
+    expect((await send(harness, "DELETE", path, { baseRevision: saved.revision })).status).toBe(409);
+    await sql`UPDATE rabbit_hatch_drafts SET updated_at = now() - interval '3 minutes' WHERE draft_id = ${created.draftId}`.execute(harness.db);
+    expect((await send(harness, "DELETE", path, { baseRevision: saved.revision - 1 })).status).toBe(409);
+    const discarded = await send(harness, "DELETE", path, { baseRevision: saved.revision });
+    expect([discarded.status, await discarded.json()]).toEqual([200, { discarded: true }]);
+    expect((await harness.request(path)).status).toBe(404);
+    expect((await send(harness, "DELETE", path, { baseRevision: saved.revision })).status).toBe(404);
+  });
+
   it("rejects payloads that set authority or break the budget step, without details", async () => {
     harness = await createRabbitHarness();
     const { draft: created } = await draft(harness);
@@ -119,6 +142,11 @@ describe("hatch commit (FR-11)", () => {
     expect(agents).toHaveLength(1);
     const profile = RabbitProfileResponseSchema.parse(await (await harness.request(`/api/rabbits/${agents[0]!.id}/profile`)).json()).profile;
     expect(profile.career).toBe("Frontend engineer");
+    // The hatch records its instructions as the system's own character block (no adoption needed later).
+    const { createHash } = await import("node:crypto");
+    const agent = await harness.agents.get({ type: "personal", ownerId: OWNER }, agents[0]!.id);
+    const row = await sql<{ hashes: string[] | null }>`SELECT character_block_hashes AS hashes FROM rabbit_profiles WHERE rabbit_id = ${agents[0]!.id}`.execute(harness.db);
+    expect(row.rows[0]?.hashes).toEqual([createHash("sha256").update(agent!.instructions).digest("hex")]);
   });
 
   it("locks a draft while it hatches, and frees it again when the hatcher refuses", async () => {
@@ -138,7 +166,7 @@ describe("hatch commit (FR-11)", () => {
     const hatching = send(harness, "POST", `/api/rabbits/drafts/${created.draftId}/hatch`, { baseRevision: created.revision, clientRequestId: "req_hatch_l" });
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect((await send(harness, "PATCH", `/api/rabbits/drafts/${created.draftId}`, { baseRevision: created.revision, payload: { purpose: "Something else" } })).status).toBe(409);
-    expect((await harness.request(`/api/rabbits/drafts/${created.draftId}`, { method: "DELETE" })).status).toBe(409);
+    expect((await send(harness, "DELETE", `/api/rabbits/drafts/${created.draftId}`, { baseRevision: created.revision })).status).toBe(409);
     release();
     expect((await hatching).status).toBe(201);
 

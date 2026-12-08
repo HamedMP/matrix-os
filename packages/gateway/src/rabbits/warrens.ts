@@ -8,6 +8,8 @@ import { RabbitError } from "./errors.js";
 
 /** How long finished cards stay before they are pruned. */
 export const WARREN_DONE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+/** How long a deleted warren stays before it is removed for good. */
+export const WARREN_DELETED_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 const newId = (prefix: string) => `${prefix}_${randomBytes(10).toString("hex")}`;
 const iso = (value: Date | string) => new Date(value).toISOString();
@@ -44,11 +46,30 @@ export class RabbitWarrenService {
     await sql`UPDATE rabbit_warrens SET revision = revision + 1, updated_at = ${this.now().toISOString()} WHERE owner_id = ${ownerId} AND warren_id = ${warrenId}`.execute(trx);
   }
 
+  /**
+   * Retention: a deleted warren is kept 30 days, then removed for good. Its members, cards
+   * and memory go in the same statement through their ON DELETE CASCADE foreign keys.
+   */
+  private async purgeDeleted(executor: Kysely<unknown> | Transaction<unknown>, ownerId: string | null): Promise<number> {
+    const cutoff = new Date(this.now().getTime() - WARREN_DELETED_RETENTION_MS).toISOString();
+    const result = await sql`DELETE FROM rabbit_warrens WHERE deleted_at < ${cutoff}
+      ${ownerId === null ? sql`` : sql`AND owner_id = ${ownerId}`} RETURNING warren_id`.execute(executor);
+    return result.rows.length;
+  }
+
+  /** Retention sweep across owners, for those who never create a warren again. */
+  async sweep(): Promise<number> {
+    return this.purgeDeleted(this.db, null);
+  }
+
   async list(ownerId: string): Promise<WarrenSummary[]> {
     const warrens = await sql<{ warren_id: string; name: string; revision: number | string }>`
       SELECT warren_id, name, revision FROM rabbit_warrens WHERE owner_id = ${ownerId} AND deleted_at IS NULL ORDER BY created_at LIMIT ${WARREN_CAPS.warrens}`.execute(this.db);
+    // Members of live warrens only, so deleted warrens never grow this read; both caps bound it.
     const members = await sql<{ warren_id: string; kind: string; ref: string }>`
-      SELECT warren_id, kind, ref FROM rabbit_warren_members WHERE owner_id = ${ownerId} ORDER BY added_at`.execute(this.db);
+      SELECT m.warren_id, m.kind, m.ref FROM rabbit_warren_members m
+      JOIN rabbit_warrens w ON w.owner_id = m.owner_id AND w.warren_id = m.warren_id AND w.deleted_at IS NULL
+      WHERE m.owner_id = ${ownerId} ORDER BY m.added_at LIMIT ${WARREN_CAPS.warrens * WARREN_CAPS.members}`.execute(this.db);
     return warrens.rows.map((row) => ({
       warrenId: row.warren_id, name: row.name, revision: Number(row.revision),
       rabbitIds: members.rows.filter((member) => member.warren_id === row.warren_id && member.kind === "rabbit").map((member) => member.ref),
@@ -59,6 +80,8 @@ export class RabbitWarrenService {
   async create(ownerId: string, input: { clientRequestId: string; name: string }): Promise<Warren> {
     const warrenId = await this.db.transaction().execute(async (trx) => {
       await this.lockOwner(trx, ownerId);
+      // Every deleted warren was created first, so purging here bounds what an owner's deletes leave behind.
+      await this.purgeDeleted(trx, ownerId);
       const existing = await sql<{ warren_id: string }>`SELECT warren_id FROM rabbit_warrens WHERE owner_id = ${ownerId} AND client_request_id = ${input.clientRequestId}`.execute(trx);
       if (existing.rows[0]) return existing.rows[0].warren_id;
       const count = await sql<{ count: string | number }>`SELECT count(*) AS count FROM rabbit_warrens WHERE owner_id = ${ownerId} AND deleted_at IS NULL`.execute(trx);
@@ -189,9 +212,15 @@ export class RabbitWarrenService {
     throw new RabbitError(exists.rows.length ? "conflict" : "not_found");
   }
 
-  async removeCard(ownerId: string, warrenId: string, cardId: string): Promise<void> {
-    const result = await sql`DELETE FROM rabbit_warren_cards WHERE owner_id = ${ownerId} AND warren_id = ${warrenId} AND card_id = ${cardId} RETURNING card_id`.execute(this.db);
-    if (result.rows.length === 0) throw new RabbitError("not_found");
+  /** Revision-checked in the DELETE itself, like a move: a stale board never erases a card changed since. */
+  async removeCard(ownerId: string, warrenId: string, cardId: string, baseRevision: number): Promise<void> {
+    // A deleted warren's cards are gone to the owner: not found, whatever the revision.
+    const inLiveWarren = sql`owner_id = ${ownerId} AND warren_id = ${warrenId} AND card_id = ${cardId}
+      AND EXISTS (SELECT 1 FROM rabbit_warrens w WHERE w.owner_id = ${ownerId} AND w.warren_id = ${warrenId} AND w.deleted_at IS NULL)`;
+    const result = await sql`DELETE FROM rabbit_warren_cards WHERE ${inLiveWarren} AND revision = ${baseRevision} RETURNING card_id`.execute(this.db);
+    if (result.rows.length > 0) return;
+    const exists = await sql`SELECT 1 FROM rabbit_warren_cards WHERE ${inLiveWarren}`.execute(this.db);
+    throw new RabbitError(exists.rows.length ? "conflict" : "not_found");
   }
 
   async addMemory(ownerId: string, warrenId: string, text: string): Promise<void> {

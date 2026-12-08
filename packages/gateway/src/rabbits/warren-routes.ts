@@ -1,6 +1,6 @@
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import {
-  MATRIX_RABBIT_ID, RabbitRelationshipCreateRequestSchema, RabbitRelationshipIdSchema, WarrenCardCreateRequestSchema, WarrenCardIdSchema, WarrenCardPatchRequestSchema, WarrenCreateRequestSchema,
+  MATRIX_RABBIT_ID, RabbitRelationshipCreateRequestSchema, RabbitRelationshipIdSchema, WarrenCardCreateRequestSchema, WarrenCardDeleteRequestSchema, WarrenCardIdSchema, WarrenCardPatchRequestSchema, WarrenCreateRequestSchema,
   WarrenIdSchema, WarrenMemberRequestSchema, WarrenMemoryCreateRequestSchema, WarrenMemoryIdSchema,
 } from "@matrix-os/contracts/rabbits";
 import type { z } from "zod/v4";
@@ -92,7 +92,9 @@ export function registerRabbitWarrenRoutes(routes: Hono, options: {
     return json(context, { card: await options.warrens.patchCard(userId, warrenId(context), param(context, "cardId", WarrenCardIdSchema), request) });
   });
   routes.delete("/api/rabbits/warrens/:warrenId/cards/:cardId", options.limit, async (context) => {
-    await options.warrens.removeCard(who(context, "rabbits.write"), warrenId(context), param(context, "cardId", WarrenCardIdSchema));
+    const userId = who(context, "rabbits.write");
+    const request = await body(context, WarrenCardDeleteRequestSchema);
+    await options.warrens.removeCard(userId, warrenId(context), param(context, "cardId", WarrenCardIdSchema), request.baseRevision);
     return json(context, { removed: true });
   });
   routes.post("/api/rabbits/warrens/:warrenId/memory", options.limit, async (context) => {

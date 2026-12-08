@@ -85,11 +85,14 @@ export class HatchDraftRepository {
     throw new RabbitError(current.hatchedRabbitId ? "invalid_request" : "conflict");
   }
 
-  /** A draft being hatched (claimed) cannot be discarded until the hatch finishes, is released, or the claim is stale. */
-  async discard(ownerId: string, draftId: string): Promise<void> {
+  /**
+   * Revision-checked in the DELETE itself, so a stale window never erases a newer save.
+   * A draft being hatched (claimed) cannot be discarded until the hatch finishes, is released, or the claim is stale.
+   */
+  async discard(ownerId: string, draftId: string, baseRevision: number): Promise<void> {
     // A claim older than any hatch call (2 minutes) no longer blocks Start over.
     const staleClaim = new Date(this.now().getTime() - 2 * 60_000).toISOString();
-    const result = await sql`DELETE FROM rabbit_hatch_drafts WHERE owner_id = ${ownerId} AND draft_id = ${draftId}
+    const result = await sql`DELETE FROM rabbit_hatch_drafts WHERE owner_id = ${ownerId} AND draft_id = ${draftId} AND revision = ${baseRevision}
       AND hatched_rabbit_id IS NULL AND (hatch_request_id IS NULL OR updated_at < ${staleClaim}) RETURNING draft_id`.execute(this.db);
     if (result.rows.length > 0) return;
     throw new RabbitError(await this.get(ownerId, draftId) ? "conflict" : "not_found");

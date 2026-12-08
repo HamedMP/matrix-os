@@ -56,6 +56,8 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
     agents: options.agents,
     lockOwner: (trx: Transaction<unknown>, ownerId: string) => lockChatAgentOwner(trx as unknown as Transaction<ChatDatabase>, { type: "personal", ownerId }),
     computerLabel: env.MATRIX_COMPUTER_LABEL?.trim() || "Matrix computer",
+    // A read that reconciles also retries, in the background, character edits the agent never received.
+    afterReconcile: (ownerId) => { void profiles.retryPendingInstructions(ownerId); },
   });
   const owner = (ownerId: string) => ({ type: "personal" as const, ownerId });
   const profiles = new RabbitProfileService({
@@ -96,12 +98,13 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
   let sweepTimer: ReturnType<typeof setInterval> | undefined;
   let sweeping: Promise<unknown> | undefined;
   let closed = false;
-  /** Hourly TTL sweep of expired drafts; never overlaps itself, and close waits for it. */
+  const warrens = new RabbitWarrenService(db, lockOwner);
+  /** Hourly sweep of expired drafts and long-deleted warrens; never overlaps itself, and close waits for it. */
   const startSweeper = () => {
     if (sweepTimer || closed) return;
     sweepTimer = setInterval(() => {
-      sweeping ??= drafts.sweep().catch((error: unknown) => {
-        console.warn("[rabbits] draft sweep failed", error instanceof Error ? error.name : "UnknownError");
+      sweeping ??= drafts.sweep().then(() => warrens.sweep()).catch((error: unknown) => {
+        console.warn("[rabbits] sweep failed", error instanceof Error ? error.name : "UnknownError");
       }).finally(() => { sweeping = undefined; });
     }, 60 * 60 * 1000);
     sweepTimer.unref();
@@ -111,7 +114,11 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
   let ready: Promise<void> | null = null;
   const ensureReady = () => {
     // Single-flight: concurrent first requests share this promise; a failure clears it so the next request retries.
-    ready ??= (options.migrate ?? runRabbitMigrations)(db).then(() => { startSweeper(); }, (error: unknown) => {
+    ready ??= (options.migrate ?? runRabbitMigrations)(db).then(() => {
+      startSweeper();
+      // After a restart: finish, in the background, the instruction syncs a crash or failed agent write left pending.
+      void profiles.retryPendingInstructions();
+    }, (error: unknown) => {
       ready = null;
       console.warn("[rabbits] migrations unavailable", error instanceof Error ? error.name : "UnknownError");
       throw new RabbitError("unavailable");
@@ -135,7 +142,7 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
     profiles,
     hatching,
     db,
-    warrens: new RabbitWarrenService(db, lockOwner),
+    warrens,
     relationships: new RabbitRelationshipService(db, lockOwner),
     gate: requestGate,
     getPrincipal: options.getPrincipal,
@@ -148,6 +155,7 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
       if (sweepTimer) clearInterval(sweepTimer);
       sweepTimer = undefined;
       await sweeping;
+      await profiles.close();
     },
   };
   options.onClose?.(runtime.close);

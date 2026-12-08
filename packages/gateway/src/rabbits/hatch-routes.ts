@@ -1,6 +1,6 @@
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import {
-  HatchCommitRequestSchema, HatchDraftCreateRequestSchema, HatchDraftIdSchema, HatchDraftPatchRequestSchema,
+  HatchCommitRequestSchema, HatchDraftCreateRequestSchema, HatchDraftDiscardRequestSchema, HatchDraftIdSchema, HatchDraftPatchRequestSchema,
 } from "@matrix-os/contracts/rabbits";
 import type { z } from "zod/v4";
 import { RabbitError } from "./errors.js";
@@ -63,7 +63,9 @@ export function registerRabbitHatchRoutes(routes: Hono, options: {
     return json(context, { draft: publicDraft(await options.drafts.patch(userId, draftId(context), request)) });
   });
   routes.delete("/api/rabbits/drafts/:draftId", options.limit, async (context) => {
-    await options.drafts.discard(principal(context, "rabbits.write").userId, draftId(context));
+    const { userId } = principal(context, "rabbits.write");
+    const request = await body(context, HatchDraftDiscardRequestSchema);
+    await options.drafts.discard(userId, draftId(context), request.baseRevision);
     return json(context, { discarded: true });
   });
   routes.post("/api/rabbits/drafts/:draftId/hatch", options.limit, async (context) => {

@@ -72,6 +72,8 @@ export const HatchDraftPatchRequestSchema = z.object({
   /** Top-level keys replace the draft's; omitted keys keep their value. */
   payload: HatchDraftPayloadSchema.optional(),
 }).strict().refine((value) => value.step !== undefined || value.payload !== undefined, { message: "An update is required" });
+/** Start over is revision-checked like a save, so a stale window never erases a newer draft. */
+export const HatchDraftDiscardRequestSchema = z.object({ baseRevision: Revision }).strict();
 export const HatchCommitRequestSchema = z.object({ baseRevision: Revision, clientRequestId: CanonicalChatRequestIdSchema }).strict();
 export const HatchDraftResponseSchema = z.object({ draft: HatchDraftSchema }).strict();
 export const HatchDraftListResponseSchema = z.object({ drafts: z.array(HatchDraftSchema).max(10) }).strict();
