@@ -2,7 +2,11 @@ import { useMemo, useState, type CSSProperties } from "react";
 import type { AgentNode } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentsInboxStore } from "./inbox-store.js";
 import { formatAge } from "./inbox-model.js";
-import { nodeAttention, nodeGroups } from "./nodes-model.js";
+import { groupAttention, NODE_ATTENTION_ORDER, nodeAttention, nodeGroups, type NodeAttention } from "./nodes-model.js";
+import { Status } from "../studio/primitives/Status.js";
+import { AgentMark } from "../studio/primitives/AgentMark.js";
+import { isAgentMarkKind } from "../studio/primitives/primitive-model.js";
+import { Button } from "../Button.js";
 import { ChildCardStrip } from "./ChildCardStrip.js";
 import { SharedNotes } from "./SharedNotes.js";
 import { useAgentsInbox, useNow } from "./use-agents-inbox.js";
@@ -12,9 +16,10 @@ import { BroadcastComposer } from "./BroadcastComposer.js";
 import type { BroadcastTarget } from "./broadcast-model.js";
 import type { AgentsClient } from "./agents-client.js";
 
-const muted: CSSProperties = { color: "var(--text-tertiary, var(--muted-foreground))" };
-const border: CSSProperties = { borderColor: "var(--border-subtle, var(--border))" };
+const muted: CSSProperties = { color: "var(--studio-text-muted, var(--muted-foreground))" };
+const border: CSSProperties = { borderColor: "var(--studio-border-default, var(--border))" };
 const LAST_LINE: Record<ReturnType<typeof nodeAttention>, string> = { needs_you: "?", working: "✻", failed: "✗", done: "✓", idle: "·" };
+const ATTENTION_LABEL: Record<NodeAttention, string> = { needs_you: "Needs you", working: "Working", failed: "Failed", done: "Done", idle: "Idle" };
 const BROADCAST_MAX = 20;
 
 function RunningGroup({ root, childNodes, computerId, computerName, client, now, notesOpen, selection, onToggleNotes, onNotice, onOpenNode }: {
@@ -32,13 +37,21 @@ function RunningGroup({ root, childNodes, computerId, computerName, client, now,
   onOpenNode(node: AgentNode, computerId: string): void;
 }) {
   const attention = nodeAttention(root);
-  return <li className="flex flex-col gap-2 rounded-xl border p-3" style={border} data-testid="running-group">
-    <div className="flex items-center gap-2 text-xs">
+  return <li className={`w-full min-w-0 rounded-xl border p-3 ${childNodes.length || notesOpen ? "" : "max-w-[248px]"}`}
+    style={border} data-testid="running-group">
+    <div className="flex items-start gap-2 text-xs">
+      <Status status={attention === "needs_you" ? "needs-you" : attention} />
       {selection ? <input type="checkbox" aria-label={`Select ${root.name}`} checked={selection.checked} disabled={selection.disabled} onChange={selection.toggle} /> : null}
       <button type="button" className="min-w-0 flex-1 text-left" onClick={() => onOpenNode(root, computerId)}>
-        <span className="font-medium">{root.name}</span>
-        <span style={muted}> · {[root.harness, computerName].filter(Boolean).join(" · ")} · {formatAge(root.createdAt, now)}</span>
-        <span className="block truncate" style={muted}>{LAST_LINE[attention]} {root.statusMessage ?? attention.replace("_", " ")}</span>
+        <span className="flex items-center gap-1">
+          <span className="min-w-0 flex-1 truncate font-medium">{root.name}</span>
+          <span className="shrink-0" style={muted}>{formatAge(root.createdAt, now)}</span>
+        </span>
+        <span className="mt-1 flex items-center gap-1" style={muted}>
+          {root.harness && isAgentMarkKind(root.harness) ? <span aria-hidden><AgentMark agent={root.harness} /></span> : null}
+          <span className="truncate">{[root.harness, computerName].filter(Boolean).join(" · ")}</span>
+        </span>
+        <span className="mt-1 block truncate font-mono" style={muted}>{LAST_LINE[attention]} {root.statusMessage ?? ATTENTION_LABEL[attention]}</span>
       </button>
       {client ? <button type="button" className="text-[11px] underline" style={muted} onClick={onToggleNotes}>Notes</button> : null}
       {client ? <AgentSessionMenu node={root} client={client} onNotice={onNotice} onOpen={(node) => onOpenNode(node, computerId)} /> : null}
@@ -51,7 +64,7 @@ function RunningGroup({ root, childNodes, computerId, computerName, client, now,
 }
 
 /**
- * 3c.1 Running: every spawned agent on this computer, parents with their child
+ * 3c.1 Running: spawned agents across the connected computers, with child
  * strips (80.3), needs-you first. Empty: L6.1 "Nothing running" + New agent.
  */
 export function RunningTab({ store, onOpenNode, onNewAgent }: {
@@ -67,20 +80,25 @@ export function RunningTab({ store, onOpenNode, onNewAgent }: {
   // 3c.6 "Send to several": selected agents across computers, at most 20.
   const [selected, setSelected] = useState<BroadcastTarget[] | null>(null);
   const groups = useMemo(() => computers.flatMap((computer) => nodeGroups(Object.values(computer.nodes))
-    .map((group) => ({ ...group, computer }))), [computers]);
+    .map((group) => ({ ...group, computer, attention: groupAttention(group) }))), [computers]);
+  const sections = NODE_ATTENTION_ORDER.map((attention) => ({
+    attention,
+    groups: groups.filter((group) => group.attention === attention),
+  })).filter((section) => section.groups.length > 0);
 
   if (groups.length === 0) {
     return <div role="status" className="flex flex-col items-center gap-2 p-10 text-center text-xs" data-testid="running-empty">
       <p className="text-sm font-medium">Nothing running</p>
       <p style={muted}>Agents you or your agents spawn show here with their children.</p>
-      {onNewAgent ? <button type="button" className="rounded-md border px-2.5 py-1" style={border} onClick={onNewAgent}>New agent</button> : null}
+      {onNewAgent ? <Button tone="studio" variant="outline" size="sm" onClick={onNewAgent}>New agent</Button> : null}
     </div>;
   }
-  const toolbar = <div className="flex items-center gap-2 px-3 pt-3 text-xs">
-    {(["cards", "tree"] as const).map((entry) => <button key={entry} type="button" aria-pressed={view === entry} onClick={() => setView(entry)}
-      className="rounded-md border px-2 py-0.5" style={{ ...border, ...(view === entry ? { background: "var(--bg-sunken, var(--muted))" } : {}) }}>{entry === "cards" ? "Cards" : "Space tree"}</button>)}
-    <button type="button" aria-pressed={selected !== null} onClick={() => setSelected(selected ? null : [])}
-      className="rounded-md border px-2 py-0.5" style={{ ...border, ...(selected ? { background: "var(--bg-sunken, var(--muted))" } : {}) }}>Send to several</button>
+  const toolbar = <div className="flex flex-wrap items-center gap-2 px-4 pt-3 text-xs">
+    {(["cards", "tree"] as const).map((entry) => <Button key={entry} tone="studio" size="sm"
+      variant={view === entry ? "secondary" : "ghost"} aria-pressed={view === entry}
+      onClick={() => setView(entry)}>{entry === "cards" ? "Cards" : "Space tree"}</Button>)}
+    <Button tone="studio" size="sm" variant={selected ? "secondary" : "ghost"} aria-pressed={selected !== null}
+      onClick={() => setSelected(selected ? null : [])}>Send to several</Button>
     {notice ? <p role="status" className="ml-auto" style={muted}>{notice.text}{notice.undo ? <> · <button type="button" className="underline" onClick={notice.undo}>Undo</button></> : null}</p> : null}
   </div>;
   if (view === "tree") {
@@ -95,15 +113,25 @@ export function RunningTab({ store, onOpenNode, onNewAgent }: {
   });
   return <div>{toolbar}
     {selected ? <div className="pt-2"><BroadcastComposer targets={selected} clientFor={(id) => store.clientFor(id)} onClose={() => setSelected(null)} /></div> : null}
-    <ul className="flex flex-col gap-2 p-3" aria-label="Running agents">
-    {groups.map(({ root, children, computer }) => {
-      const target = { computerId: computer.computerId, nodeId: root.id, name: root.name };
-      const checked = Boolean(selected?.some((entry) => entry.nodeId === root.id && entry.computerId === computer.computerId));
-      const live = root.state === "live" || root.state === "starting";
-      return <RunningGroup key={root.id} root={root} childNodes={children} computerId={computer.computerId} computerName={computer.name}
-        client={store.clientFor(computer.computerId)} now={now} notesOpen={notesFor === root.id}
-        selection={selected ? { checked, disabled: !checked && (!live || selected.length >= BROADCAST_MAX), toggle: () => toggle(target) } : null}
-        onToggleNotes={() => setNotesFor(notesFor === root.id ? null : root.id)} onNotice={setNotice} onOpenNode={onOpenNode} />;
-    })}
-  </ul></div>;
+    <div className="flex flex-col gap-5 p-4">
+      {sections.map(({ attention, groups: sectionGroups }) => <section key={attention}>
+        <h2 className="mb-2 flex items-center gap-2 text-sm font-medium">
+          <span aria-hidden><Status status={attention === "needs_you" ? "needs-you" : attention} /></span>
+          {ATTENTION_LABEL[attention]} <span className="text-xs" style={muted}>{sectionGroups.length}</span>
+        </h2>
+        <ul className="flex flex-wrap items-start gap-3" aria-label={ATTENTION_LABEL[attention]}>
+          {sectionGroups.map(({ root, children, computer }) => {
+            const key = `${computer.computerId}:${root.id}`;
+            const target = { computerId: computer.computerId, nodeId: root.id, name: root.name };
+            const checked = Boolean(selected?.some((entry) => entry.nodeId === root.id && entry.computerId === computer.computerId));
+            const live = root.state === "live" || root.state === "starting";
+            return <RunningGroup key={key} root={root} childNodes={children} computerId={computer.computerId} computerName={computer.name}
+              client={store.clientFor(computer.computerId)} now={now} notesOpen={notesFor === key}
+              selection={selected ? { checked, disabled: !checked && (!live || selected.length >= BROADCAST_MAX), toggle: () => toggle(target) } : null}
+              onToggleNotes={() => setNotesFor(notesFor === key ? null : key)} onNotice={setNotice} onOpenNode={onOpenNode} />;
+          })}
+        </ul>
+      </section>)}
+    </div>
+  </div>;
 }

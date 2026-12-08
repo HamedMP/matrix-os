@@ -3,7 +3,7 @@ import { inboxPill, type InboxActionType } from "@matrix-os/contracts/agents-orc
 import { formatAge, type InboxRowModel } from "./inbox-model.js";
 import { DOT, PILL_LABEL, PILL_STYLE, rowSubtitle } from "./inbox-presentation.js";
 
-const muted: CSSProperties = { color: "var(--text-tertiary, var(--muted-foreground))" };
+const muted: CSSProperties = { color: "var(--studio-text-muted, var(--muted-foreground))" };
 
 /** Compact row for the grouped list (3c.3): dot, name · harness, last line, age. Text from agents renders as text only. */
 export function InboxRow({ row, now, selected, onSelect }: { row: InboxRowModel; now: number; selected: boolean; onSelect(): void }) {
@@ -12,7 +12,7 @@ export function InboxRow({ row, now, selected, onSelect }: { row: InboxRowModel;
   return <button type="button" onClick={onSelect} aria-current={selected ? "true" : undefined}
     data-testid="agents-inbox-row" data-item-id={row.item.id}
     className="grid w-full grid-cols-[10px_minmax(0,1fr)_auto] items-start gap-x-2.5 rounded-lg px-3 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-current"
-    style={{ background: selected ? "var(--bg-sunken, var(--muted))" : "transparent" }}>
+    style={{ background: selected ? "var(--studio-sidebar-selected, var(--accent))" : "transparent" }}>
     <span aria-hidden="true" className="mt-1.5 size-2 rounded-full" style={{ background: DOT[pill] }} />
     <span className="min-w-0">
       <span className="block truncate text-[13px] font-medium" style={{ fontWeight: row.item.readAt ? 500 : 600 }}>{name}</span>
