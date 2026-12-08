@@ -234,7 +234,7 @@ Cross-workstream changes go through a contract PR in WS-2 owned by the coordinat
   - migration addition: `store_reports`
 - Gateway:
   - `packages/gateway/src/store/{artifact-download,artifact-verify,store-installer,staging-sweeper,job-watchdog,shutdown}.ts`
-  - `packages/gateway/src/app-runtime/install-flow.ts`, adapted to a dist-only verified copy
+  - `packages/gateway/src/app-runtime/install-flow.ts`, adapted to copy the verified distribution according to runtime: Vite `dist/`, static entry and assets at the app root
   - `distribution-policy.ts`, adding a `store` tier keyed on signature, not `sandboxEnforced`
   - `packages/gateway/src/store/public-keys.ts`, the bundled keyring
 - UI: `packages/ui/src/store/{InstallProgress,InstallFailed,ReportProblem,NewAppToast}.tsx`
@@ -251,6 +251,7 @@ Cross-workstream changes go through a contract PR in WS-2 owned by the coordinat
   - more than 2,000 files;
   - `runtime: node`.
 - `tests/gateway/store/store-installer.test.ts` (fault injection at each step):
+  - a verified static listing with no `dist/` installs and opens through the existing static app route;
   - a failure at each step leaves no visible `apps/<slug>`, and `matrix.json` is published last;
   - a crash after publish finishes as `installed` on boot;
   - the staging sweeper skips symlinks (`lstat`) and removes staging older than 24 h;
@@ -552,7 +553,7 @@ Ships one host-bundle release after S-R1, so the previous bundle never reads a d
 - `tests/platform/store/org-gate.test.ts`:
   - `low_risk_instant` lets low-risk apps through and holds broad ones;
   - pending requests are unique, and more than 200 pending per org answer `busy`;
-  - an install resumes with the same plan after approval;
+  - a request approved after its original install plan expires gets a fresh plan for the approved listing version. Changed capabilities or listing version require renewed approval;
   - requests expire after 14 days.
 - `tests/contracts/store/risk.test.ts`: the broad-scope table.
 
