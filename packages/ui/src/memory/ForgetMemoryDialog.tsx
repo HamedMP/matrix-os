@@ -19,22 +19,26 @@ export function ForgetMemoryDialog({ item, loadUsages, onCancel, onForget }: {
 }) {
   const [suppress, setSuppress] = useState(false);
   const [usages, setUsages] = useState<MemoryUsage[] | null>(null);
+  const [usagesFailed, setUsagesFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const group = useId();
   // The host keys this dialog by memory id, so a different memory starts with fresh state.
   useEffect(() => {
     if (!item) return;
     let current = true;
-    loadUsages(item.id).then((value) => { if (current) setUsages(value); }).catch((cause: unknown) => {
+    loadUsages(item.id).then((value) => { if (current) { setUsages(value); setUsagesFailed(false); } }).catch((cause: unknown) => {
       console.warn("[memory] Usages failed:", cause instanceof Error ? cause.name : "UnknownError");
+      if (current) setUsagesFailed(true);
     });
     return () => { current = false; };
-  }, [item, loadUsages]);
+  }, [item, loadUsages, attempt]);
   if (!item) return null;
   return (
     <Dialog open onClose={onCancel} aria-label="Forget memory">
       <DialogTitle>Forget “{truncate(item.content)}”?</DialogTitle>
-      <p className="mt-2 text-sm" style={{ color: "var(--text-secondary)" }} data-testid="forget-used-by">
-        {usages ? memoryUsedByLine(usages) : "Checking where this is used…"}
+      <p className="mt-2 flex items-center gap-2 text-sm" style={{ color: "var(--text-secondary)" }} data-testid="forget-used-by">
+        {usages ? memoryUsedByLine(usages) : usagesFailed ? "Couldn't check where this is used." : "Checking where this is used…"}
+        {!usages && usagesFailed ? <button type="button" className="underline" onClick={() => { setUsagesFailed(false); setAttempt((value) => value + 1); }}>Retry</button> : null}
       </p>
       <div role="radiogroup" aria-labelledby={group} className="mt-4 flex flex-col gap-2 text-sm">
         <span id={group} className="sr-only">How to forget</span>
