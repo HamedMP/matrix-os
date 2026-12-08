@@ -232,6 +232,12 @@ export function createBotIntegrationClient(transport: BotIntegrationTransport) {
         ? MAX_GMAIL_ATTACHMENT_CALL_BYTES : MAX_CALL_BYTES;
       return call(ownerId, input, maxBytes, signal);
     },
+    /** Tells the platform this runtime's app grant changed, so calls signed under an older revision stop before Gmail. */
+    async reportAppGrant(ownerId: string, grant: Pick<GmailAppCollectionClaim, "appId" | "grantSource" | "grantRevision">, signal?: AbortSignal): Promise<void> {
+      await send(ownerId, { method: "POST", path: "/gmail/app-grant", body: grant }, LIST_TIMEOUT_MS, async (response, bounded) => {
+        await readJson(response, 4096, bounded);
+      }, signal);
+    },
     /** Trusted app seam: action-specific read budgets do not expand ordinary bot calls. */
     async callAppAction(ownerId: string, input: CallInput & { processingClaim?: GmailAppCollectionClaim }, signal?: AbortSignal) {
       const maxBytes = input.read ? appIntegrationReplyBytes(input.service, input.action) : MAX_CALL_BYTES;

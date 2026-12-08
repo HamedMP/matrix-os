@@ -556,17 +556,25 @@ describe("native Gmail through the app capability route", () => {
     expect(results.map(result => result.status === "rejected" ? result.reason.statusCode : "saved").sort()).toEqual([412, "saved"]);
   });
 
-  it("withholds the result when the app grant changes after signing but before provider dispatch", async () => {
+  it.each([
+    ["list_threads_query", {}, 1], ["send_draft", reviewedDraft, 1], ["send_draft", reviewedDraft, 2], ["delete_draft", observedDraft, 2],
+  ] as const)("sends nothing more to Gmail once the app grant is withdrawn during %s token lookup %#", async (action, params, lookup) => {
     const f = await fixture();
-    f.token.mockImplementationOnce(async () => {
-      await setGrant({ gmail: ["get_thread"] });
+    const reported = vi.spyOn(db.googleData!.requestLedger, "appGrantCurrent");
+    f.token.mockImplementation(async () => {
+      if (f.token.mock.calls.length === lookup) {
+        // The runtime reports its changed grant while the platform still waits for the token.
+        const before = reported.mock.calls.length;
+        await setGrant({ gmail: ["get_thread"] });
+        await vi.waitFor(() => expect(reported.mock.calls.length).toBeGreaterThan(before), { timeout: 5000 });
+      }
       return "synthetic-google-token";
     });
-    const response = await f.call("list_threads_query");
-    expect.soft(response.status).toBe(403);
-    expect.soft(await response.json()).toEqual({ error: "App integration access denied" });
-    expect(f.token).toHaveBeenCalledOnce();
-    expect(f.fetchGmail).toHaveBeenCalledOnce();
+    const response = await f.call(action, params);
+    expect.soft(response.status).toBeGreaterThanOrEqual(500);
+    expect(f.token).toHaveBeenCalledTimes(lookup);
+    // The second lookup belongs to the mutation: only the version read before it reached Gmail.
+    expect(f.fetchGmail.mock.calls.map(([, init]) => init?.method)).toEqual(lookup === 2 ? ["GET"] : []);
   });
 
   it("withholds provider data if the owner removes the app grant during the request", async () => {

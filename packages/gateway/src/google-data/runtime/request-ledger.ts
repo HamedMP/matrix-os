@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto';
 import { sql, type Kysely, type Transaction } from 'kysely';
 import { z } from 'zod/v4';
-import { googleProcessingClaimDeadline, GoogleProcessingEnvelopeSchema } from './envelope.js';
+import { GmailAppGrantSchema, googleProcessingClaimDeadline, GoogleProcessingEnvelopeSchema } from './envelope.js';
+
+// A whole signed claim or a runtime's report: only these fields are read.
+const AppGrant = z.object(GmailAppGrantSchema.pick({ ownerId: true, appId: true, grantSource: true, grantRevision: true }).shape);
 
 const CLOCK_SKEW_MS = 5000;
 const LIFETIME_MS = 30000;
@@ -65,19 +68,38 @@ export function createGoogleRequestLedger<DB>(db: Kysely<DB>, options: { now?: (
         await sql`CREATE INDEX IF NOT EXISTS google_processing_request_expiry ON google_processing_requests(retained_until)`.execute(tx);
         await sql`CREATE TABLE IF NOT EXISTS gmail_draft_locks (
           lock_key TEXT PRIMARY KEY CHECK(lock_key~'^[a-f0-9]{64}$'),holder UUID NOT NULL,expires_at TIMESTAMPTZ NOT NULL)`.execute(tx);
+        await sql`CREATE TABLE IF NOT EXISTS google_app_grant_revisions (
+          owner_id TEXT NOT NULL,app_id TEXT NOT NULL,source UUID NOT NULL,revision BIGINT NOT NULL CHECK(revision>0),
+          updated_at TIMESTAMPTZ NOT NULL,PRIMARY KEY(owner_id,app_id,source))`.execute(tx);
       }));
       await cleanup();
     },
     /** One atomic statement on the database clock: take a free or expired lease. A crashed holder's lease
      * expires by itself, and each attempt sweeps leases that expired over an hour ago, so the table stays small. */
     async acquireDraftLock(key: string, holder: string, leaseMs: number): Promise<boolean> {
-      return guarded(async () => (await sql`WITH swept AS (DELETE FROM gmail_draft_locks WHERE expires_at<now()-interval '1 hour')
+      return guarded(async () => (await sql`WITH swept AS (DELETE FROM gmail_draft_locks WHERE expires_at<now()-interval '1 hour' AND lock_key<>${key})
         INSERT INTO gmail_draft_locks(lock_key,holder,expires_at) VALUES(${key},${holder},now()+${leaseMs}*interval '1 millisecond')
         ON CONFLICT(lock_key) DO UPDATE SET holder=EXCLUDED.holder,expires_at=EXCLUDED.expires_at
         WHERE gmail_draft_locks.expires_at<=now() RETURNING holder`.execute(db)).rows.length === 1);
     },
     async releaseDraftLock(key: string, holder: string): Promise<void> {
       await guarded(() => sql`DELETE FROM gmail_draft_locks WHERE lock_key=${key} AND holder=${holder}`.execute(db));
+    },
+    /** Records the newest app-grant revision a runtime has signed or reported, and says whether `grantRevision`
+     * is still it. One atomic statement. A row matters only while a 30 s claim and its call live, so rows idle
+     * for an hour are swept and the table stays bounded by recently active runtimes. */
+    async appGrantCurrent(value: unknown): Promise<boolean> {
+      return guarded(async () => {
+        const { ownerId, appId, grantSource, grantRevision } = AppGrant.parse(value);
+        const row = (await sql<{ revision: string }>`WITH swept AS (DELETE FROM google_app_grant_revisions
+            WHERE updated_at<now()-interval '1 hour' AND source<>${grantSource})
+          INSERT INTO google_app_grant_revisions(owner_id,app_id,source,revision,updated_at)
+          VALUES(${ownerId},${appId},${grantSource},${grantRevision},now())
+          ON CONFLICT(owner_id,app_id,source) DO UPDATE
+            SET revision=GREATEST(google_app_grant_revisions.revision,EXCLUDED.revision),updated_at=now()
+          RETURNING revision`.execute(db)).rows[0];
+        return Number(row?.revision) === grantRevision;
+      });
     },
     async consume(value: unknown): Promise<void> {
       return guarded(async () => {

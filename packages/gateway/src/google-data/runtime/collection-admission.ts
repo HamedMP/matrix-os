@@ -3,7 +3,7 @@ import { GoogleDataRequestSchema, GoogleDataStampSchema, ResolvedGoogleRouteSche
   type GoogleDataRequest, type GoogleDataStamp, type ResolvedGoogleRoute } from '../profiles.js';
 import type { GoogleDataAuthority } from '../authority.js';
 import type { GoogleDataRepository } from '../repository.js';
-import { GOOGLE_PROCESSING_HEADER, verifyGoogleProcessingEnvelope, type GoogleProcessingEnvelope } from './envelope.js';
+import { GOOGLE_PROCESSING_HEADER, verifyGoogleProcessingEnvelope, type GmailAppCollectionClaim, type GoogleProcessingEnvelope } from './envelope.js';
 import { googleCollectionActionKinds } from './collection-action-kinds.js';
 import { resolveGmailAppCollectionRequest } from './app-collection.js';
 
@@ -19,6 +19,8 @@ export interface GoogleCollectionAdmissionDependencies {
   /** App envelopes require the authenticated personal runtime and a native account. */
   app?: {
     ownsNativeGmailAccount(ownerId: string, googleAccountId: string): Promise<boolean>;
+    /** True while the claim's app-grant revision is the newest its runtime has signed or reported. */
+    grantCurrent(claim: GmailAppCollectionClaim): Promise<boolean>;
     repository: Pick<GoogleDataRepository, 'listReviewedProfiles'>;
     route: ResolvedGoogleRoute;
   };
@@ -86,9 +88,17 @@ export function createGoogleCollectionAdmission(deps: GoogleCollectionAdmissionD
         const action = JSON.parse(body) as { service?: unknown; action?: unknown; connectionId?: unknown };
         if (action?.service !== 'gmail' || typeof action.action !== 'string') deny();
         const chatClaim = 'appId' in envelope ? undefined : envelope;
+        const appClaim = 'appId' in envelope ? envelope : undefined;
+        // The runtime owns the app grant. A claim signed under a revision it has since replaced is refused
+        // here and again before every provider request, so a withdrawn grant stops a call still in flight.
+        async function grantCurrent(sendSignal?: AbortSignal) {
+          if (appClaim && await deps.app?.grantCurrent(appClaim) !== true) deny();
+          current(sendSignal);
+        }
         let request: GoogleDataRequest;
         if ('appId' in envelope) {
           if (!deps.app || action.connectionId !== googleAccountId) deny();
+          await grantCurrent();
           const resolved = await resolveGmailAppCollectionRequest(deps.app.repository, envelope, action.action, deps.app.route);
           if (!resolved) deny();
           request = resolved;
@@ -125,7 +135,8 @@ export function createGoogleCollectionAdmission(deps: GoogleCollectionAdmissionD
         // intentionally burns this nonce; no collection or fresh grant follows.
         await deps.ledger.consume(envelope);
         await revalidate();
-        return { beforeSend: signal => guarded(() => revalidate(signal)), release: () => guarded(revalidate) };
+        return { beforeSend: signal => guarded(async () => { await revalidate(signal); await grantCurrent(signal); }),
+          release: () => guarded(revalidate) };
       });
     },
   };

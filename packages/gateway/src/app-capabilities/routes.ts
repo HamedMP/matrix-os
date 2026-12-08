@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { AppCapabilityRequestSchema, MAX_APP_CAPABILITY_BYTES } from "@matrix-os/contracts";
@@ -6,13 +7,13 @@ import { gmailDraftTooLarge } from "../integrations/gmail-compose.js";
 import { validateActionParams } from "../integrations/parameter-validation.js";
 import { getAction } from "../integrations/registry.js";
 import { appCapabilityActionAllowed, appCapabilityIntegrationsAvailable, appCapabilityServiceAllowed,
-  nativeGmailAppActionAllowed, readAppCapabilityAccess } from "./policy.js";
+  nativeGmailAppActionAllowed, readAppCapabilityAccess, type AppCapabilityAccess } from "./policy.js";
 
 interface Options {
   homePath: string;
   ownerIds: readonly string[];
   resolveOwner: (context: Context) => string | null;
-  integrations: Pick<BotIntegrationClient, "inventory" | "describe" | "callAppAction"> | null;
+  integrations: Pick<BotIntegrationClient, "inventory" | "describe" | "callAppAction" | "reportAppGrant"> | null;
   aiAllowed: (app: string) => Promise<boolean>;
 }
 
@@ -32,6 +33,20 @@ export function createAppCapabilityRoutes(options: Options): Hono {
   let inFlight = 0;
   let windowStart = 0;
   let requests = 0;
+  // Signed Gmail claims carry this process's identity and a revision that rises whenever an app's resolved
+  // grant changes. At most 128 apps are remembered; an evicted app gets a newer revision when it returns.
+  const grantSource = randomUUID();
+  const grants = new Map<string, { digest: string; revision: number }>();
+  let revisions = 0;
+  const grantRevision = (app: string, access: AppCapabilityAccess | null): number => {
+    const digest = JSON.stringify(access);
+    const known = grants.get(app);
+    if (known?.digest === digest) return known.revision;
+    grants.delete(app);
+    if (grants.size >= 128) grants.delete(grants.keys().next().value!);
+    grants.set(app, { digest, revision: ++revisions });
+    return revisions;
+  };
   routes.post("/", bodyLimit({ maxSize: MAX_APP_CAPABILITY_BYTES }), async context => {
     const owner = options.resolveOwner(context);
     if (!owner || !options.ownerIds.includes(owner)) return context.json(failures.denied, 403);
@@ -99,18 +114,30 @@ export function createAppCapabilityRoutes(options: Options): Hono {
           return context.json(failures.denied, 403);
         }
         signal.throwIfAborted();
+        const readGrant = () => readAppCapabilityAccess(options.homePath, app).catch((error: unknown) => {
+          console.warn("[app-capabilities] Gmail grant unavailable", error instanceof Error ? error.name : "UnknownError");
+          return null;
+        });
+        const grant = nativeGmail ? { appId: app, grantSource, grantRevision: grantRevision(app, current) } : undefined;
+        const settled = new AbortController();
+        // The platform cannot read this runtime's grant. While the signed call is in flight, report a changed
+        // grant so the platform refuses the call's next Gmail request. One attempt; a lost report is logged.
+        if (grant) void (async () => {
+          while (!settled.signal.aborted) {
+            await new Promise(resolve => setTimeout(resolve, 100));
+            const latest = grantRevision(app, await readGrant());
+            if (settled.signal.aborted || latest === grant.grantRevision) continue;
+            return client.reportAppGrant(owner, { ...grant, grantRevision: latest }, AbortSignal.timeout(5_000));
+          }
+        })().catch((error: unknown) => console.warn("[app-capabilities] Gmail grant report failed", error instanceof Error ? error.name : "UnknownError"));
         const result = await client.callAppAction(owner, {
           service: input.service, action: input.action, label: account.label,
           connectionId: account.connectionId, params, read: action.risk === "read",
-          ...(nativeGmail ? { processingClaim: { ownerId: owner, googleAccountId: account.connectionId, appId: app } } : {}),
-        }, signal);
+          ...(grant ? { processingClaim: { ownerId: owner, googleAccountId: account.connectionId, ...grant } } : {}),
+        }, signal).finally(() => settled.abort());
         if (input.service === "gmail") {
-          // A grant revoked between signing and provider dispatch is invisible
-          // to the platform for this one call. Withhold its result on this gateway.
-          const accessAtRelease = await readAppCapabilityAccess(options.homePath, app).catch((error: unknown) => {
-            console.warn("[app-capabilities] Gmail grant unavailable at release", error instanceof Error ? error.name : "UnknownError");
-            return null;
-          });
+          // A request already at Gmail when the grant changed still completes. Withhold its result here.
+          const accessAtRelease = await readGrant();
           const stillAllowed = nativeGmail ? nativeGmailAppActionAllowed(accessAtRelease, input.action)
             : appCapabilityActionAllowed(accessAtRelease, input.service, input.action);
           if (!stillAllowed) {

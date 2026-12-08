@@ -71,12 +71,24 @@ export function createGoogleCollectionAdmissionForPlatform(options: {
           },
           ownsGmailAccount,
           ...(appRoute ? { app: { repository: services.repository, route: appRoute,
+            grantCurrent: claim => services.requestLedger.appGrantCurrent(claim),
             ownsNativeGmailAccount: (ownerId, googleAccountId) => ownsGmailAccount(ownerId, googleAccountId, true) } } : {}),
         });
         return await receiver.admit({ context: c, ownerId: expected.ownerId, googleAccountId: connection.id,
           activeGmailUserId: connection.user_id, path, body });
       } catch (error: unknown) {
         if (!(error instanceof GoogleCollectionRefusedError)) console.warn('[google-data] Collection admission unavailable', error instanceof Error ? 'Error' : 'UnknownError');
+        throw new GoogleCollectionRefusedError();
+      }
+    },
+    async reportAppGrant(c) {
+      try {
+        const { ownerId } = principal(c);
+        if (c.get('internalContainerPersonalOwner') !== ownerId) deny();
+        // The owner comes from the authenticated machine and signed delegation, never from the body.
+        await services.requestLedger.appGrantCurrent({ ...(await c.req.json() as object), ownerId });
+      } catch (error: unknown) {
+        if (!(error instanceof GoogleCollectionRefusedError)) console.warn('[google-data] App grant report unavailable', error instanceof Error ? 'Error' : 'UnknownError');
         throw new GoogleCollectionRefusedError();
       }
     },

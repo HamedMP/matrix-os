@@ -8,6 +8,8 @@ export interface GoogleCollectionLease { beforeSend: BeforeGmailSend; release():
 
 export interface GoogleCollectionAdmission {
   admit(c: Context, connection: { id: string; user_id: string; service: string; status: string }, path: '/call' | '/read-call'): Promise<GoogleCollectionLease>;
+  /** A runtime reports a newer app-grant revision; its calls signed under an older one then stop before Gmail. */
+  reportAppGrant?(c: Context): Promise<void>;
 }
 export class GoogleCollectionRefusedError extends Error {
   constructor() { super('Integration service unavailable'); this.name = 'GoogleCollectionRefusedError'; }

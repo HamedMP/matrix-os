@@ -16,7 +16,11 @@ const Claim = z.strictObject({
 });
 // App requests attest the host-authorized app and account. The platform resolves
 // consent for that purpose itself, without a chat run or a gateway policy claim.
-const AppClaim = z.strictObject({ ownerId: Reference, googleAccountId: z.uuid(), appId: AppIdentitySchema });
+// `grantSource` names the signing runtime process and `grantRevision` counts its changes to this app's local
+// grant. The platform refuses a claim once that runtime has signed or reported a newer revision.
+export const GmailAppGrantSchema = z.strictObject({ ownerId: Reference, googleAccountId: z.uuid(), appId: AppIdentitySchema,
+  grantSource: z.uuid(), grantRevision: Revision });
+const AppClaim = GmailAppGrantSchema;
 const requestFields = { version: z.literal(1), requestId: z.uuid(),
   method: z.literal('POST'), path: z.enum(['/call', '/read-call']), bodyDigest: z.string().regex(/^[a-f0-9]{64}$/),
   issuedAt: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER), expiresAt: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
