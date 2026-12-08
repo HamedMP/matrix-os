@@ -8,7 +8,7 @@ import {
   type StoreHome,
   type StoreListingView,
 } from "@matrix-os/contracts/store";
-import { StoreDiscover } from "./StoreDiscover.js";
+import { StoreDiscover, StoreSectionPage, type StoreHomeSectionKey } from "./StoreDiscover.js";
 import { InstallDialog } from "./InstallDialog.js";
 import { StoreReviews } from "./StoreReviews.js";
 import { MyApps } from "./MyApps.js";
@@ -26,7 +26,8 @@ import { Button } from "../Button.js";
 
 type Route =
   | { kind: "discover" }
-  | { kind: "category"; category: StoreCategoryId }
+  | { kind: "category"; category: StoreCategoryId | null }
+  | { kind: "section"; section: StoreHomeSectionKey }
   | { kind: "search"; q: string }
   | { kind: "my-apps" }
   | { kind: "publishing" }
@@ -66,27 +67,29 @@ function render<T>(state: Loadable<T>, retry: () => void, ready: (value: T) => R
 
 type CatalogViewPage = Awaited<ReturnType<StoreClient["catalog"]>>;
 
-/** `refresh` changes after an install, so Get buttons turn into Open without leaving the page. */
+/** A category page, or every app ("All categories") when `category` is null. `refresh` changes after an
+ * install, so Get buttons turn into Open without leaving the page. */
 function CategoryPage({ client, category, refresh, iconUrl, actions }: {
-  client: StoreClient; category: StoreCategoryId; refresh: number; iconUrl(l: StoreListingView): string;
+  client: StoreClient; category: StoreCategoryId | null; refresh: number; iconUrl(l: StoreListingView): string;
   actions: { onSelect(l: StoreListingView): void; onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void };
 }) {
-  const [state, retry] = useStoreLoad(`category:${category}:${refresh}`, signal => client.catalog({ category }, signal));
+  const [state, retry] = useStoreLoad(`category:${category ?? "all"}:${refresh}`, signal => client.catalog(category ? { category } : {}, signal));
+  const title = category ? storeCategoryLabel(category) : "All apps";
   return (
     <section aria-labelledby="mxs-category-title">
-      <h2 id="mxs-category-title" className="mxs-page-title">{storeCategoryLabel(category)}</h2>
+      <h2 id="mxs-category-title" className="mxs-page-title">{title}</h2>
       {render(state, retry, page => page.items.length === 0
-        ? <p className="mxs-empty">No {storeCategoryLabel(category)} apps yet. Ask Matrix to build one from New app.</p>
+        ? <p className="mxs-empty">{category ? `No ${title} apps yet.` : "No apps yet."} Ask Matrix to build one from New app.</p>
         : <CategoryRows client={client} category={category} page={page} iconUrl={iconUrl} actions={actions} />)}
     </section>
   );
 }
 
 function CategoryRows({ client, category, page, iconUrl, actions }: {
-  client: StoreClient; category: StoreCategoryId; page: CatalogViewPage; iconUrl(l: StoreListingView): string;
+  client: StoreClient; category: StoreCategoryId | null; page: CatalogViewPage; iconUrl(l: StoreListingView): string;
   actions: { onSelect(l: StoreListingView): void; onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void };
 }) {
-  const fetchPage = useCallback((cursor: string, signal: AbortSignal) => client.catalog({ category, cursor }, signal), [client, category]);
+  const fetchPage = useCallback((cursor: string, signal: AbortSignal) => client.catalog(category ? { category, cursor } : { cursor }, signal), [client, category]);
   const more = useMorePages(page, fetchPage);
   return (
     <>
@@ -186,8 +189,11 @@ function RouteBody({ route, setRoute, client, port, home, retryHome, inventory, 
   switch (route.kind) {
     case "discover":
       return render(home, retryHome, value => (
-        <StoreDiscover home={value} onRetry={retryHome} inventory={inventory} iconUrl={iconUrl} onCategory={category => setRoute({ kind: "category", category })} {...actions} />
+        <StoreDiscover home={value} onRetry={retryHome} inventory={inventory} iconUrl={iconUrl} onCategory={category => setRoute({ kind: "category", category })}
+          onAllCategories={() => setRoute({ kind: "category", category: null })} onSeeAll={section => setRoute({ kind: "section", section })} {...actions} />
       ));
+    case "section":
+      return render(home, retryHome, value => <StoreSectionPage home={value} inventory={inventory} section={route.section} iconUrl={iconUrl} {...actions} />);
     case "publishing":
       return <Publishing client={client} />;
     case "org":

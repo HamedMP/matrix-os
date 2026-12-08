@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -96,7 +96,7 @@ describe("StoreView Discover (79.1)", () => {
     render(<StoreView port={port} />);
     const section = await screen.findByRole("heading", { name: "Made for you" });
     expect(screen.getByText("Ready with Gmail")).toBeTruthy();
-    const tiles = section.parentElement!.querySelectorAll(".mxs-tile");
+    const tiles = section.closest("section")!.querySelectorAll(".mxs-tile");
     expect(tiles.length).toBeGreaterThan(0);
     expect(tiles.length).toBeLessThanOrEqual(4);
   });
@@ -140,6 +140,28 @@ describe("StoreView Discover (79.1)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Money" }));
     await screen.findByRole("heading", { name: "Money" });
     await waitFor(() => expect(screen.getByRole("button", { name: "Folio details" })).toBeTruthy());
+  });
+
+  it("All categories opens every app across categories (79.1)", async () => {
+    const { port } = gatewayPort();
+    render(<StoreView port={port} />);
+    fireEvent.click(await screen.findByRole("button", { name: "All categories" }));
+    await screen.findByRole("heading", { name: "All apps" });
+    // Apps from more than one category, e.g. Folio (Money) and a Work starter.
+    await waitFor(() => expect(screen.getAllByRole("button", { name: / details$/ }).length).toBeGreaterThan(4));
+    expect(screen.getByRole("button", { name: "Folio details" })).toBeTruthy();
+  });
+
+  it("See all opens the whole home section, beyond the four rows Discover shows (79.1)", async () => {
+    const { port } = gatewayPort();
+    render(<StoreView port={port} />);
+    const column = (await screen.findByRole("region", { name: "Made by Matrix" }));
+    expect(column.querySelectorAll(".mxs-rows > li").length).toBe(4);
+    fireEvent.click(within(column).getByRole("button", { name: "See all Made by Matrix" }));
+    const page = await screen.findByRole("region", { name: "Made by Matrix" });
+    expect(page.querySelectorAll(".mxs-rows > li").length).toBeGreaterThan(4);
+    fireEvent.click(screen.getByRole("button", { name: "← Back" }));
+    await screen.findByRole("heading", { name: "Categories" });
   });
 
   it("the detail page hides 'N of M connected' when the inventory is unknown", async () => {

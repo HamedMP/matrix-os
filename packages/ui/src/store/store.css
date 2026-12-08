@@ -84,6 +84,9 @@
 .mxs-stale { color: var(--mxs-warning); }
 .mxs-section-title { font-size: 15px; font-weight: 650; margin-bottom: 8px !important; }
 .mxs-section-subtitle { color: var(--mxs-muted); margin: -4px 0 12px !important; }
+/* 79.1: section title (and subtitle) on the left, "See all" / "All categories" on the right. */
+.mxs-section-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.mxs-section-head > div { min-width: 0; }
 .mxs-page-title { font-size: 20px; font-weight: 650; margin-bottom: 16px !important; }
 
 .mxs-hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(160px, 300px); gap: 24px; padding: 28px 32px; border-radius: 16px; background: var(--mxs-hero); }
