@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
+import { Readable } from 'node:stream';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Hono } from 'hono';
 import { StoreCatalogPageSchema, type StoreSubmission } from '../../../packages/contracts/src/store/index.js';
 import type { PlatformDB } from '../../../packages/platform/src/db.js';
-import { memoryArtifacts } from '../../../packages/platform/src/store/artifact-store.js';
+import { memoryArtifacts, objectStoreArtifacts, type StoreObjectStore } from '../../../packages/platform/src/store/artifact-store.js';
 import { runChecksOnce } from '../../../packages/platform/src/store/checks-worker.js';
 import { createStoreAdminRoutes, createStoreRoutes } from '../../../packages/platform/src/store/routes.js';
 import { decideStoreReview, listPublisherListings, signedArtifactFor, submitStoreVersion } from '../../../packages/platform/src/store/submissions.js';
@@ -52,6 +53,35 @@ describe('platform store review pipeline (S-B4, R-RV-1..3)', () => {
     hono.route('/api/store/v2', createStoreRoutes({ db, sourceKey: () => 't' }));
     const page = StoreCatalogPageSchema.parse(await (await hono.request('/api/store/v2/catalog?category=home-life')).json());
     expect(page.items.map(i => i.id)).toContain(listingId);
+  });
+
+  it('checks, approves and delivers a signed artifact from a Node object-store body', async () => {
+    let stored: { key: string; bytes: Buffer } | undefined;
+    const store: StoreObjectStore = {
+      async putObject(key, body) {
+        expect(body).toBeInstanceOf(Uint8Array);
+        stored = { key, bytes: Buffer.from(body as Uint8Array) };
+        return {};
+      },
+      async getObject(key) {
+        if (stored?.key !== key) return { body: null };
+        const { bytes } = stored;
+        return { body: Readable.from([bytes.subarray(0, 20), bytes.subarray(20)]) };
+      },
+    };
+    const backed = objectStoreArtifacts(store);
+    const signer = resolveStoreSigner({ NODE_ENV: 'test' })!;
+    const submitted = submission('garden-object-store', goodFiles);
+    const { versionId, listingId } = await submitStoreVersion(db, backed, { ownerId: 'user_obj', handle: 'obj', submission: submitted });
+    expect(await runChecksOnce(db, backed)).toBe(versionId);
+    const version = await db.executor.selectFrom('store_listing_versions').select(['state', 'revision']).where('id', '=', versionId).executeTakeFirstOrThrow();
+    expect(version.state).toBe('in_review');
+    expect(await decideStoreReview(db, { versionId, baseRevision: version.revision, reviewerId: 'r', decision: 'approved', ruleId: null, message: '' })).toEqual({ state: 'live' });
+
+    const served = StoreSignedArtifactSchema.parse(await signedArtifactFor(db, backed, signer, listingId, 'user_reader'));
+    expect(served).toMatchObject({ versionId, artifactSha256: submitted.artifact.sha256, reviewState: 'live' });
+    const verified = verifySignedArtifact(served, new Map([[signer.keyId, signer.publicKeyPem]]));
+    expect(verified.files).toEqual(Object.entries(goodFiles).map(([path, text]) => ({ path, bytes: Buffer.from(text) })));
   });
 
   it('a link-only listing with automated checks passing goes live without human review', async () => {
