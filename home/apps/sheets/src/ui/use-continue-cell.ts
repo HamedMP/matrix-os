@@ -3,7 +3,8 @@
  * active cell when the owner leaves the workbook (another one opens, Home,
  * the window closes or is hidden), and carries out a Resume from the home.
  */
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { MatrixOSOfficeHome } from "../../../_shared/matrix-os";
 import type { SheetGridController } from "../grid";
 import { isOfficeError } from "../session/engine";
 import type { SheetSession } from "../session/session";
@@ -11,6 +12,23 @@ import { type CellAnchor, type ResumeRequest, cellAnchor, resumeTarget } from ".
 import { logFailure } from "./bridge";
 
 export type LeaveReport = (left: { path: string; anchor: CellAnchor }) => void;
+
+/**
+ * Writes where the owner left a workbook to the office home (given only with
+ * the home on). `refreshKey` is bumped when a write settles, so a home already
+ * showing reads the new Continue cell.
+ */
+export function useLeaveRecorder(officeHome: Pick<MatrixOSOfficeHome, "touch"> | undefined): { onLeave: LeaveReport | undefined; refreshKey: number } {
+  const [refreshKey, setRefreshKey] = useState(0);
+  const onLeave = useMemo<LeaveReport | undefined>(() => officeHome && ((left) => {
+    // Only the anchor: leaving a workbook must not move it above the one being opened.
+    officeHome.touch({ path: left.path, anchor: left.anchor, intent: "anchor" }).then(
+      () => setRefreshKey((value) => value + 1),
+      (error: unknown) => logFailure("could not record where you left off", error),
+    );
+  }), [officeHome]);
+  return { onLeave, refreshKey };
+}
 
 function sheetName(session: SheetSession, sheet: string): string | null {
   try {
