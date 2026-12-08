@@ -62,19 +62,33 @@ export function useOfficeHomeFlag(bridge: OfficeHomeBridge | undefined): OfficeH
   }, []);
   // A positive snapshot is also checked with the gateway: its kill switch (MATRIX_OFFICE_HOME=0)
   // or server-side flag answers `unavailable`, and the app goes back to its shipped screens.
+  // Consecutive `unavailable` answers after the home was confirmed on: one could be a transient
+  // bridge failure (same error code), so it switches off only after a second, a moment later.
+  const strikes = useRef(0);
   useEffect(() => {
     if ((read !== "probe" && read !== true) || !bridge?.officeHome) return undefined;
     let live = true;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     bridge.officeHome.enabled().then(
-      () => { if (live) setProbed(true); },
+      () => { strikes.current = 0; if (live) setProbed(true); },
       (error: unknown) => {
         if (!isUnavailable(error)) console.warn("[office-home] probe failed", error instanceof Error ? error.name : "UnknownError");
-        // Only the gateway's explicit `unavailable` overrides a positive snapshot; a network hiccup does not.
-        if (live) setProbed(read === true && !isUnavailable(error) ? true : false);
+        if (!live) return;
+        // A network hiccup never overrides a positive snapshot.
+        if (read === true && !isUnavailable(error)) { setProbed(true); return; }
+        if (read === true && probedRef.current === true && strikes.current === 0) {
+          strikes.current = 1;
+          retry = setTimeout(() => setRecheck((value) => value + 1), FLAG_RECHECK_RETRY_MS);
+          return;
+        }
+        strikes.current = 0;
+        setProbed(false);
       },
     );
-    return () => { live = false; };
+    return () => { live = false; clearTimeout(retry); };
   }, [bridge, read, recheck]);
+  const probedRef = useRef(probed);
+  useEffect(() => { probedRef.current = probed; }, [probed]);
   if (read === "probe") return probed;
   // While the gateway answers, a positive snapshot stays on (no flash of the old screen).
   if (read === true) return probed === false ? false : true;
@@ -114,6 +128,27 @@ export interface OfficeHomeState {
 
 /** How long Undo is offered after a removal (spec 2788 §4 Coyote time). */
 export const UNDO_WINDOW_MS = 5_000;
+/** A confirmed home rechecks this long after one `unavailable` answer before switching off. */
+export const FLAG_RECHECK_RETRY_MS = 2_000;
+/** Removals offered for Undo at once; older ones past this simply stay removed. */
+export const UNDO_MAX = 5;
+/** Removed ids remembered per view to drop stale list replies (oldest forgotten first). */
+const REMOVING_MAX = 64;
+
+function rememberRemoving(set: Set<string>, id: string): void {
+  set.delete(id);
+  set.add(id);
+  while (set.size > REMOVING_MAX) set.delete(set.values().next().value as string);
+}
+
+/** The reply's rows, except where this view already holds a newer revision of the same row. */
+function preferNewer(reply: OfficeHomeItem[], local: readonly OfficeHomeItem[]): OfficeHomeItem[] {
+  const byId = new Map(local.map((item) => [item.id, item]));
+  return reply.map((item) => {
+    const mine = byId.get(item.id);
+    return mine && mine.revision > item.revision ? mine : item;
+  });
+}
 
 /** The home cache kept in memory per app, so a reopened home paints in one frame and then reconciles (spec §4). */
 const memory = new Map<string, { items: OfficeHomeItem[]; pinned: OfficeHomeItem[]; counts: OfficeHomeCounts; asOf: string }>();
@@ -152,14 +187,23 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
   const [cursors, setCursors] = useState<{ recent: string | null; pinned: string | null }>({ recent: null, pinned: null });
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  // Ids removed in this view: a list reply read before the removal must not bring them back.
+  const removing = useRef(new Set<string>());
+  // Bumped by every list load: a next-page reply from an older load is dropped.
+  const listGeneration = useRef(0);
 
   useEffect(() => {
     if (!officeHome) { setStatus("error"); return; }
     let current = true;
+    const generationAtStart = ++listGeneration.current;
     Promise.all([officeHome.list({ view: "recent", limit: 24 }), officeHome.list({ view: "pinned", limit: 24 })]).then(
       ([recent, pinned]) => {
-        if (!current) return;
-        setItems(recent.items); setPinnedServer(pinned.items); setCounts(recent.counts); setAsOf(recent.asOf); setStatus("ready");
+        if (!current || generationAtStart !== listGeneration.current) return;
+        const keep = (item: OfficeHomeItem) => !removing.current.has(item.id);
+        // Rows changed here since the read started (a confirmed pin) keep their newer revision.
+        setItems((local) => preferNewer(recent.items.filter(keep), local));
+        setPinnedServer((local) => preferNewer(pinned.items.filter(keep), local));
+        setCounts(recent.counts); setAsOf(recent.asOf); setStatus("ready");
         setCursors({ recent: recent.nextCursor, pinned: pinned.nextCursor });
         memory.delete(cacheKey);
         memory.set(cacheKey, { items: recent.items, pinned: pinned.items, counts: recent.counts, asOf: recent.asOf });
@@ -180,9 +224,11 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
   const loadMore = useCallback((view: "recent" | "pinned") => {
     const cursor = cursors[view];
     if (!officeHome || cursor === null) return;
+    const generationAtStart = listGeneration.current;
     officeHome.list({ view, limit: 24, cursor }).then(
-      (reply) => {
-        if (!live.current) return;
+      (raw) => {
+        if (!live.current || generationAtStart !== listGeneration.current) return;
+        const reply = { ...raw, items: raw.items.filter((item) => !removing.current.has(item.id)) };
         const append = (list: OfficeHomeItem[]) => mergeById(list, reply.items.filter((item) => !list.some((entry) => entry.id === item.id)));
         if (view === "recent") setItems((list) => [...list, ...reply.items.filter((item) => !list.some((entry) => entry.id === item.id))]);
         else setPinnedServer((list) => append(list));
@@ -231,8 +277,10 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
   // One resolution token per conflicted row: a newer choice (use theirs, or keep mine again)
   // invalidates a keep mine still looking the row up. Entries go when the conflict is resolved.
   const resolutions = useRef(new Map<string, number>());
+  // Unique across rows and time: a cleared entry never lets an old lookup's token match again.
+  const resolutionSeq = useRef(0);
   const nextResolution = (id: string): number => {
-    const token = (resolutions.current.get(id) ?? 0) + 1;
+    const token = ++resolutionSeq.current;
     resolutions.current.set(id, token);
     return token;
   };
@@ -261,38 +309,49 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
     reload();
   }, [reload]);
 
-  const [removed, setRemoved] = useState<{ item: OfficeHomeItem; revision: number } | null>(null);
+  // Removals still undoable, each with its own deadline (newest last, at most UNDO_MAX).
+  const [removals, setRemovals] = useState<Array<{ item: OfficeHomeItem; revision: number; seq: number; until: number }>>([]);
+  const removalSeq = useRef(0);
   const remove = useCallback((item: OfficeHomeItem) => {
     if (!officeHome) return;
+    const seq = ++removalSeq.current;
+    // A list reply that started before this click must not bring the card back.
+    rememberRemoving(removing.current, item.id);
     // Optimistic: the card goes at once; a failure puts it back and says so.
     setItems((list) => list.filter((entry) => entry.id !== item.id));
     setPinnedServer((list) => list.filter((entry) => entry.id !== item.id));
     officeHome.remove({ id: item.id, baseRevision: item.revision }).then(
       ({ revision }) => {
         if (!live.current) return;
-        setRemoved({ item, revision });
+        // Ordered by click, not by reply, so a slow older reply never takes the newer one's place.
+        setRemovals((list) => [...list, { item, revision, seq, until: Date.now() + UNDO_WINDOW_MS }].sort((x, y) => x.seq - y.seq).slice(-UNDO_MAX));
         // The server stops counting a removed row as pinned; Undo reloads the count.
         if (item.pinnedAt !== null) setCounts((value) => (value && value.pinned !== null ? { ...value, pinned: Math.max(0, value.pinned - 1) } : value));
       },
       (error: unknown) => {
         console.warn("[office-home] remove failed", error instanceof Error ? error.name : "UnknownError");
+        removing.current.delete(item.id);
         if (!live.current) return;
         setRemoveError("Couldn't remove · Your list was refreshed");
         reload();
       },
     );
   }, [officeHome, reload]);
+  // Each Undo ends at its own deadline; the next one to end sets the timer.
   useEffect(() => {
-    if (!removed) return undefined;
-    const timer = setTimeout(() => setRemoved(null), UNDO_WINDOW_MS);
+    if (removals.length === 0) return undefined;
+    const next = Math.min(...removals.map((entry) => entry.until));
+    const timer = setTimeout(() => setRemovals((list) => list.filter((entry) => entry.until > Date.now())), Math.max(0, next - Date.now()));
     return () => clearTimeout(timer);
-  }, [removed]);
+  }, [removals]);
+  const removed = removals.at(-1) ?? null;
+  // Undo takes back the newest removal; older ones keep their own Undo.
   const undoRemove = useCallback(() => {
     if (!removed || !officeHome) return;
-    const { item, revision } = removed;
-    setRemoved(null);
+    const { item, revision, seq } = removed;
+    setRemovals((list) => list.filter((entry) => entry.seq !== seq));
     officeHome.restore({ id: item.id, baseRevision: revision }).then(
-      () => { if (live.current) reload(); },
+      () => { removing.current.delete(item.id); if (live.current) reload(); },
       (error: unknown) => {
         console.warn("[office-home] undo failed", error instanceof Error ? error.name : "UnknownError");
         const conflict = (error as { code?: string } | null)?.code === "conflict";
@@ -300,7 +359,7 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
       },
     );
   }, [removed, officeHome, reload]);
-  const dismissRemoved = useCallback(() => { setRemoved(null); setRemoveError(null); }, []);
+  const dismissRemoved = useCallback(() => { setRemovals([]); setRemoveError(null); }, []);
 
   const at = now();
   const visible = withPendingPins(items, pending, at);
