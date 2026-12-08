@@ -191,7 +191,7 @@ export class SlackRepository {
     const row = await this.db.selectFrom("slack_channel_bindings").selectAll().where("app_id", "=", appId).where("team_id", "=", teamId).where("channel_id", "=", channelId).executeTakeFirst();
     return row ? binding(row) : null;
   }
-  async claimEvent(key: SlackReceiptKey, digest: string): Promise<SlackReceiptClaim> {
+  async claimEvent(key: SlackReceiptKey, digest: string, options: { replay?: boolean } = {}): Promise<SlackReceiptClaim> {
     return this.db.transaction().execute(async (trx) => {
       const now = this.now();
       const leaseToken = randomUUID();
@@ -201,9 +201,9 @@ export class SlackRepository {
       const row = await trx.selectFrom("slack_event_receipts").selectAll().where("app_id", "=", key.appId).where("team_id", "=", key.teamId)
         .where("event_id", "=", key.eventId).forUpdate().executeTakeFirstOrThrow();
       if (row.digest !== digest) return { outcome: "conflict" };
-      if (row.state === "completed") return { outcome: "completed" };
+      if (row.state === "completed" && !options.replay) return { outcome: "completed" };
       if (new Date(row.lease_until).getTime() > now.getTime()) return { outcome: "busy" };
-      await trx.updateTable("slack_event_receipts").set({ lease_token: leaseToken, lease_until: new Date(now.getTime() + 5_000) })
+      await trx.updateTable("slack_event_receipts").set({ state: "pending", lease_token: leaseToken, lease_until: new Date(now.getTime() + 5_000) })
         .where("app_id", "=", key.appId).where("team_id", "=", key.teamId).where("event_id", "=", key.eventId).execute();
       return { outcome: "claimed", leaseToken };
     });
