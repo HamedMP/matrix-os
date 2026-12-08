@@ -127,7 +127,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
       });
     }
     runtime = { vault, events, index: null, capture: { captures, daily: new BrainDailyService(vault, captures), vault }, settings, answer: options.answer ?? null,
-      onboarding: null, entities: ownerId ? new BrainEntityRepository(db, vault) : null };
+      onboarding: null, entities: ownerId ? new BrainEntityRepository(db, vault, (owner, change) => events.append(owner, { type: "brain.entity.changed", payload: change })) : null };
     const sessions = new BrainOnboardingService(db, options.answer ?? null, undefined, analytics);
     runtime.onboarding = {
       sessions, suggestions: new BrainSuggestionService(db, options.appPlacer ?? (() => null), undefined, (app) => isOwnerAppInstalled(options.homePath, app)),

@@ -204,3 +204,23 @@ describe("Looks right confirms what Brain learned (O-4)", () => {
     }
   });
 });
+
+describe("brain.entity.changed events", () => {
+  it("publishes counts and kinds only when entities are learned, confirmed, dismissed or corrected", async () => {
+    const h = await createBrainHarness();
+    try {
+      const repo = h.brain.runtime!.entities!;
+      await repo.upsertCandidates(OWNER, extractSubscriptions([receipt("netflix.com", "2026-10-03", "€13.99"), receipt("netflix.com", "2026-11-03", "€13.99")]));
+      const [entity] = await repo.list(OWNER);
+      await h.request(`/entities/${entity!.id}/confirm`, { method: "POST", body: json({ baseRevision: entity!.revision }) });
+      const rows = await h.db.selectFrom("brain_events").select(["type", "payload"]).where("type", "=", "brain.entity.changed").orderBy("seq").execute();
+      const payloads = rows.map((row) => (typeof row.payload === "string" ? JSON.parse(row.payload) : row.payload));
+      expect(payloads).toEqual([
+        { kind: "subscription", change: "learned", count: 1 },
+        { kind: "subscription", change: "confirmed", count: 1 },
+      ]);
+    } finally {
+      await h.close();
+    }
+  });
+});
