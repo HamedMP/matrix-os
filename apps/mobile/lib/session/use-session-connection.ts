@@ -6,6 +6,7 @@ import {
   HELD_INPUT_WINDOW_MS,
   droppedNotice,
   expireHeldInput,
+  discardHeldInput,
   holdInput,
   reopenHeldInput,
   replayHeldInput,
@@ -63,10 +64,14 @@ export function useSessionConnection(computerId: string, sessionId: string, surf
           view?.focus();
           // Writing again ends the outage: the next one gets its own window, even with nothing left to send.
           setHeld((value) => reopenHeldInput(value));
+        } else {
+          // Back as a watcher: another device writes now, so held keys are never sent.
+          setHeld((value) => discardHeldInput(value));
         }
         return;
       case "lease-revoked":
         view?.blur();
+        setHeld((value) => discardHeldInput(value));
         dispatch({ type: "lease-revoked" });
         return;
       case "canonical-size":

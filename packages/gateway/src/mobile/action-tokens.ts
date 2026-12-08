@@ -133,9 +133,16 @@ export function createActionTokenStore(options: ActionTokenStoreOptions) {
           .where("owner_id", "=", input.ownerId).where("consumed_at", "is", null).where("claimed_decision", "is", null)
           .orderBy("created_at", "asc").orderBy("token_hash", "asc").limit(excess).execute();
         if (oldest.length > 0) {
-          await trx.deleteFrom("mobile_action_tokens").where("token_hash", "in", oldest.map((row) => row.token_hash)).execute();
+          // A claim can land between the select and this delete (claim() does not take the mint lock):
+          // the delete repeats the unclaimed check and only rows it removed count.
+          const evicted = await trx.deleteFrom("mobile_action_tokens")
+            .where("token_hash", "in", oldest.map((row) => row.token_hash))
+            .where("claimed_decision", "is", null)
+            .where("consumed_at", "is", null)
+            .returning("token_hash")
+            .execute();
+          excess -= evicted.length;
         }
-        excess -= oldest.length;
       }
       if (excess > 0) return false;
       await trx.insertInto("mobile_action_tokens").values({
