@@ -39,6 +39,30 @@ GH_ARCHIVE="${GH_DIST}.tar.gz"
 GH_URL="https://github.com/cli/cli/releases/download/v${GH_VERSION}/${GH_ARCHIVE}"
 UV_INSTALLER_URL="${HOST_BUNDLE_UV_INSTALLER_URL:-https://astral.sh/uv/install.sh}"
 
+stage_zellij() {
+  curl --fail --location --max-time 180 "$ZELLIJ_URL" -o "$DIST_DIR/$ZELLIJ_ARCHIVE"
+  tar -xzf "$DIST_DIR/$ZELLIJ_ARCHIVE" -C "$STAGE_DIR/bin" zellij
+  if [ -L "$STAGE_DIR/bin/zellij" ] || [ ! -f "$STAGE_DIR/bin/zellij" ]; then
+    echo "extracted Zellij binary must be a regular file" >&2
+    exit 1
+  fi
+  printf '%s  %s\n' "$ZELLIJ_BINARY_SHA256" "$STAGE_DIR/bin/zellij" | sha256sum -c -
+  chmod 0755 "$STAGE_DIR/bin/zellij"
+  test -x "$STAGE_DIR/bin/zellij"
+  ZELLIJ_ACTUAL_VERSION="$("$STAGE_DIR/bin/zellij" --version)"
+  [ "$ZELLIJ_ACTUAL_VERSION" = "zellij $ZELLIJ_VERSION" ] || {
+    echo "staged Zellij version mismatch: expected zellij $ZELLIJ_VERSION" >&2
+    exit 1
+  }
+}
+
+# The two-engine CI fixture uses the same verified executable as customer bundles.
+if [ "${1:-}" = --stage-zellij ]; then
+  mkdir -p "$STAGE_DIR/bin"
+  stage_zellij
+  exit 0
+fi
+
 # Keep pure argument validation above the baseline dispatch, before any writes.
 # No environment marker can bypass the actual platform/arch/libc check inside.
 if ! node "$ROOT_DIR/scripts/host-bundle-baseline-builder.mjs" --check; then
@@ -100,20 +124,7 @@ grep "  ${NODE_ARCHIVE}$" "$DIST_DIR/SHASUMS256.txt" > "$DIST_DIR/${NODE_ARCHIVE
 tar -xJf "$DIST_DIR/$NODE_ARCHIVE" -C "$STAGE_DIR/runtime"
 mv "$STAGE_DIR/runtime/$NODE_DIST" "$STAGE_DIR/runtime/node"
 
-curl --fail --location --max-time 180 "$ZELLIJ_URL" -o "$DIST_DIR/$ZELLIJ_ARCHIVE"
-tar -xzf "$DIST_DIR/$ZELLIJ_ARCHIVE" -C "$STAGE_DIR/bin" zellij
-if [ -L "$STAGE_DIR/bin/zellij" ] || [ ! -f "$STAGE_DIR/bin/zellij" ]; then
-  echo "extracted Zellij binary must be a regular file" >&2
-  exit 1
-fi
-printf '%s  %s\n' "$ZELLIJ_BINARY_SHA256" "$STAGE_DIR/bin/zellij" | sha256sum -c -
-chmod 0755 "$STAGE_DIR/bin/zellij"
-test -x "$STAGE_DIR/bin/zellij"
-ZELLIJ_ACTUAL_VERSION="$("$STAGE_DIR/bin/zellij" --version)"
-[ "$ZELLIJ_ACTUAL_VERSION" = "zellij $ZELLIJ_VERSION" ] || {
-  echo "staged Zellij version mismatch: expected zellij $ZELLIJ_VERSION" >&2
-  exit 1
-}
+stage_zellij
 timeout --signal=KILL 15s node "$ROOT_DIR/scripts/smoke-zellij-host-query.mjs" "$STAGE_DIR/bin/zellij"
 timeout --signal=KILL 15s node "$ROOT_DIR/scripts/smoke-zellij-watcher-sizing.mjs" "$STAGE_DIR/bin/zellij"
 node --import tsx "$ROOT_DIR/scripts/smoke-zellij-session-config.ts" "$STAGE_DIR/bin/zellij"

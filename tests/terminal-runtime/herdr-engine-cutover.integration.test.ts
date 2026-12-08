@@ -64,7 +64,9 @@ test.skipIf(skip || !binary)("keeps a real Zellij foreground command, then moves
     await migration.rollback();
     const restored = (await store.getRuntimeWorkspace(workspace.id))!.tabs[created.id]!;
     expect(restored.engine).toBeUndefined();
-    expect(await zellij.dumpPaneText(session, restored.zellijPaneId!, true)).toContain("Moved back to Zellij");
+    // The seed process has written its marker. Give the Zellij renderer time to publish that frame.
+    await expect.poll(() => zellij.dumpPaneText(session!, restored.zellijPaneId!, true), { timeout: 5_000 })
+      .toContain("Moved back to Zellij");
   } catch (error) {
     throw new Error(`Scratch cutover failed during ${phase}: ${(error as { stderr?: string }).stderr ?? ""}`, { cause: error });
   } finally {

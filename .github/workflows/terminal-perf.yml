@@ -11,6 +11,7 @@ on:
       - "tests/terminal-runtime/**"
       - "desktop/herdr-core.json"
       - "scripts/host-bundle/herdr-core-artifact.mjs"
+      - "scripts/build-host-bundle.sh"
       - "scripts/release/fetch-herdr-core.mjs"
       - ".github/workflows/terminal-perf.yml"
   push:
@@ -51,6 +52,11 @@ jobs:
           version="$(node scripts/host-bundle/herdr-core-artifact.mjs "$(uname -m)" "$RUNNER_TEMP/herdr-core")"
           test "$("$RUNNER_TEMP/herdr-core/hc" --version)" = "hc $version"
           echo "MATRIX_TEST_HC_PATH=$RUNNER_TEMP/herdr-core/hc" >>"$GITHUB_ENV"
+
+      - name: Stage the host bundle's pinned Zellij
+        run: |
+          HOST_BUNDLE_DIST_DIR="$RUNNER_TEMP/terminal-cutover" bash scripts/build-host-bundle.sh --stage-zellij
+          echo "MATRIX_TEST_ZELLIJ_BIN=$RUNNER_TEMP/terminal-cutover/stage/bin/zellij" >>"$GITHUB_ENV"
 
       - name: Real herdr-core suites
         env:
