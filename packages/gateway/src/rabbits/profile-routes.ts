@@ -23,6 +23,9 @@ export function registerRabbitProfileRoutes(routes: Hono, options: {
     if (value.scopes && !value.scopes.includes(scope)) throw new RabbitError("forbidden");
     return value;
   };
+  const requireOwnerSession = (context: Context, value: Principal) => {
+    if (value.scopes || !isInteractiveOwnerPrincipal(context, value)) throw new RabbitError("forbidden");
+  };
   const rabbitId = (context: Context) => {
     const parsed = RabbitIdSchema.safeParse(context.req.param("rabbitId"));
     if (!parsed.success) throw new RabbitError("invalid_request");
@@ -62,11 +65,12 @@ export function registerRabbitProfileRoutes(routes: Hono, options: {
   routes.get("/api/rabbits/:rabbitId/profile", async (context) =>
     json(context, { profile: await options.profiles.profile(principal(context, "rabbits.read").userId, rabbitId(context)) }));
   routes.patch("/api/rabbits/:rabbitId", options.limit, (context) => guard(context, async () => {
-    const { userId } = principal(context, "rabbits.write");
+    const value = principal(context, "rabbits.write");
     const id = rabbitId(context);
     const request = await body(context, RabbitPatchRequestSchema);
     if (id === MATRIX_RABBIT_ID && Object.keys(request).some((key) => !THE_RABBIT_EDITABLE.has(key))) throw new RabbitError("forbidden");
-    return json(context, { profile: await options.profiles.patch(userId, id, request) });
+    if (request.workIdentity !== undefined) requireOwnerSession(context, value);
+    return json(context, { profile: await options.profiles.patch(value.userId, id, request) });
   }));
   /**
    * FR-16: changing autonomy is human-only. A WS-2 scoped token, MCP client or
@@ -75,7 +79,7 @@ export function registerRabbitProfileRoutes(routes: Hono, options: {
   routes.post("/api/rabbits/:rabbitId/autonomy", options.limit, (context) => guard(context, async () => {
     const value = options.getPrincipal(context);
     // Owner session only: not a configured-owner/dev identity, run bearer or scoped token.
-    if (value.scopes || !isInteractiveOwnerPrincipal(context, value)) throw new RabbitError("forbidden");
+    requireOwnerSession(context, value);
     const request = await body(context, RabbitAutonomyRequestSchema);
     notTheRabbit(rabbitId(context));
     return json(context, { profile: await options.profiles.setAutonomy(value.userId, rabbitId(context), request) });

@@ -78,7 +78,7 @@ export function registerRabbitHatchRoutes(routes: Hono, options: {
   routes.post("/api/rabbits/drafts/:draftId/hatch", options.limit, async (context) => {
     const value = principal(context, "rabbits.write");
     const request = await body(context, HatchCommitRequestSchema);
-    // Like /autonomy, only an owner session may choose the new rabbit's autonomy and daily budget.
+    // Work identity, autonomy and daily budget require an owner session.
     const ownerSession = !value.scopes && isInteractiveOwnerPrincipal(context, value);
     const result = await options.hatch.hatch(value.userId, draftId(context), request, { ownerSession });
     return json(context, result, result.operation === "created" ? 201 : 200);

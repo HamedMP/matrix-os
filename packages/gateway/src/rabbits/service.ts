@@ -1,6 +1,6 @@
 import {
   MATRIX_RABBIT_ID, MATRIX_RABBIT_LOOK, RabbitCursorSchema, lookFromSeed, RabbitLookSchema, deriveRabbitHandle, deriveRabbitStatus,
-  anyNeedBlocking, deriveRabbitNeeds,
+  anyNeedBlocking, deriveRabbitNeeds, isRabbitEmployee,
   type RabbitListQuery, type RabbitListResponse, type RabbitSummary,
 } from "@matrix-os/contracts/rabbits";
 import type { ChatAgent } from "@matrix-os/contracts";
@@ -124,7 +124,9 @@ export class RabbitService {
   async list(ownerId: string, query: RabbitListQuery): Promise<RabbitListResponse> {
     const after = query.cursor ? decodeCursor(query.cursor) : undefined;
     const live = await this.reconcile(ownerId);
-    const rows = await this.options.repository.page(ownerId, { limit: query.limit + 1, after, matrixOnly: query.default });
+    const rows = await this.options.repository.page(ownerId, {
+      limit: query.limit + 1, after, matrixOnly: query.default, employee: query.employee,
+    });
     const page = rows.slice(0, query.limit);
     const now = this.now();
     const signals = await this.options.repository.taskSignals(ownerId, page.map((row) => row.rabbit_id));
@@ -175,11 +177,14 @@ export class RabbitService {
       // The record computer answers this request, so its own queue is reachable.
       homeOfflineWithQueuedWork: false,
     });
+    const work = { role: row.role, workIdentity: row.work_identity };
     return [{
       rabbitId: row.rabbit_id,
       handle: row.handle,
       name: row.is_matrix_rabbit ? MATRIX_RABBIT_NAME : agent!.name,
       career: row.career,
+      ...work,
+      employee: isRabbitEmployee(work),
       isMatrixRabbit: row.is_matrix_rabbit,
       scope: row.scope,
       look: row.look,
@@ -193,9 +198,12 @@ export class RabbitService {
         lastTaskFailed: signals?.lastTaskFailed ?? false,
         working: signals?.working ?? false,
       }),
-      home: row.is_matrix_rabbit
-        ? { computerId: null, label: "Everywhere", kind: "matrix" }
-        : { computerId: row.home_computer_id, label: this.options.computerLabel, kind: "matrix" },
+      home: {
+        computerId: row.is_matrix_rabbit ? null : row.home_computer_id,
+        label: row.is_matrix_rabbit ? "Everywhere" : this.options.computerLabel,
+        kind: "matrix",
+        dedicated: row.home_dedicated,
+      },
       today: { kind: "unknown" },
       needs,
       revision: Number(row.revision),

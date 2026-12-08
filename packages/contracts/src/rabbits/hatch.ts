@@ -6,6 +6,7 @@ import { RabbitLookSchema } from "#rabbits/look";
 import { RabbitAspirationSchema, RabbitPurposeSchema } from "#rabbits/patch";
 import { RabbitTemplateIdSchema } from "#rabbits/templates";
 import { RabbitSlidersSchema, RabbitTraitChipsSchema } from "#rabbits/traits";
+import { RabbitRoleSchema, RabbitWorkIdentitySchema } from "#rabbits/work";
 
 /** FR-6: Purpose → Personality → Skills → Environment → Hatch. */
 export const HATCH_STEPS = ["purpose", "personality", "skills", "environment", "hatch"] as const;
@@ -29,12 +30,15 @@ export const HatchDraftPayloadSchema = z.object({
   purpose: RabbitPurposeSchema.optional(),
   aspirations: z.array(RabbitAspirationSchema).max(8).optional(),
   career: canonicalSafeLabel(40, 160).optional(),
+  role: RabbitRoleSchema.nullable().optional(),
+  workIdentity: RabbitWorkIdentitySchema.nullable().optional(),
   traitChips: RabbitTraitChipsSchema.optional(),
   sliders: RabbitSlidersSchema.optional(),
   look: RabbitLookSchema.optional(),
   voiceId: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/).nullable().optional(),
   skillAreas: z.array(z.string().trim().min(1).max(40)).max(8).optional(),
   homeComputerId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/).nullable().optional(),
+  homeDedicated: z.boolean().optional(),
   autonomy: RabbitAutonomySchema.optional(),
   dailyBudgetMicroUsd: RabbitDailyBudgetSchema.nullable().optional(),
 }).strict().refine((value) => new TextEncoder().encode(JSON.stringify(value)).length <= 32 * 1024, { message: "Draft is too large" });

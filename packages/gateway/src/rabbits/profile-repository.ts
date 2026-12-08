@@ -1,5 +1,5 @@
 import { sql, type Kysely } from "kysely";
-import type { RabbitLook, RabbitSliders } from "@matrix-os/contracts/rabbits";
+import type { RabbitLook, RabbitSliders, RabbitWorkIdentity } from "@matrix-os/contracts/rabbits";
 
 export interface RabbitDetailRow {
   pronouns: string | null;
@@ -14,6 +14,8 @@ export interface RabbitDetailRow {
 export interface RabbitProfileFields {
   pronouns?: string | null;
   career?: string;
+  role?: string | null;
+  workIdentity?: RabbitWorkIdentity | null;
   purpose?: string | null;
   aspirations?: string[];
   traitChips?: string[];
@@ -79,6 +81,10 @@ export class RabbitProfileRepository {
       character?.blockHashes ? sql`character_block_hashes = COALESCE(character_block_hashes, ${character.blockHashes}::text[])` : null,
       fields.pronouns !== undefined ? sql`pronouns = ${fields.pronouns}` : null,
       fields.career !== undefined ? sql`career = ${fields.career}` : null,
+      fields.role !== undefined ? sql`role = ${fields.role}` : null,
+      fields.workIdentity !== undefined
+        ? sql`work_identity = ${fields.workIdentity === null ? null : JSON.stringify(fields.workIdentity)}::jsonb`
+        : null,
       fields.purpose !== undefined ? sql`purpose = ${fields.purpose}` : null,
       fields.aspirations !== undefined ? sql`aspirations = ${JSON.stringify(fields.aspirations)}::jsonb` : null,
       fields.traitChips !== undefined ? sql`trait_chips = ${fields.traitChips}::text[]` : null,
