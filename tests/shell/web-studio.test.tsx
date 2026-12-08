@@ -13,6 +13,7 @@ vi.mock("@/components/Desktop", () => ({ Desktop: () => <div data-testid="web-de
 vi.mock("@/components/studio/WebTabSurfaces", () => ({
   WebTabSurface: ({ win, active }: { win: { path: string; title: string }; active: boolean }) => <div data-testid="surface">{`${win.path}:${active ? "active" : "bg"}`}</div>,
 }));
+vi.mock("@/components/studio/WebAppsPage", () => ({ WebAppsPage: ({ onBack }: { onBack: () => void }) => <button type="button" onClick={onBack}>apps page</button> }));
 vi.mock("@/lib/posthog-client", () => ({ getShellFeatureFlagSource: () => undefined }));
 
 let WebViewHost: typeof import("../../shell/src/components/studio/WebViewHost").WebViewHost;
@@ -28,6 +29,7 @@ beforeAll(async () => {
   ({ useWindowManager } = await import("../../shell/src/hooks/useWindowManager"));
   ({ useDesktopMode } = await import("../../shell/src/stores/desktop-mode"));
   launch = await import("../../shell/src/lib/web-desktop-app-launch");
+  (await import("@matrix-os/ui/studio")).registerStudioBuiltins();
 });
 
 beforeEach(() => {
@@ -79,6 +81,14 @@ describe("Web Studio", () => {
     expect(launch.isOsViewDestinationPath("__studio__")).toBe(true);
     expect(launch.resolveWebDesktopBuiltInLaunch("__studio__")).toMatchObject({ kind: "os-view" });
     expect(useWebStudioShell.getState().active).toBe(true);
+  });
+
+  it("the Apps rail item opens the Apps page and Back returns to the tabs", () => {
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    fireEvent.click(screen.getByRole("button", { name: "Apps" }));
+    fireEvent.click(screen.getByRole("button", { name: "apps page" }));
+    expect(screen.getByRole("region", { name: /Nothing open on/ })).toBeInTheDocument();
   });
 
   it("a corrupt stored value falls back to defaults", async () => {
