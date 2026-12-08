@@ -54,3 +54,18 @@ describe("WS-14 Studio v2 module", () => {
     }
   });
 });
+
+describe("WS-14 Studio module start order", () => {
+  it("mounts no route when a fallible step fails", async () => {
+    const home = await mkdtemp(join(tmpdir(), "voice-studio-"));
+    try {
+      const app = new Hono();
+      const ws = createNodeWebSocket({ app });
+      const ports = { provide: () => { throw new Error("port taken"); }, get: () => null };
+      await expect(startVoiceStudio({ app, upgradeWebSocket: ws.upgradeWebSocket, env: { NODE_ENV: "test", MATRIX_FLAGS: "all" }, homePath: home, requirePrincipal: requireRequestPrincipal, optionalPrincipal: getOptionalRequestPrincipal, ports } as never)).rejects.toThrow("port taken");
+      expect((await app.request("/api/voice/capabilities")).status).toBe(404);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+});

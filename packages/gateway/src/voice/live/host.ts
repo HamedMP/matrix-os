@@ -203,6 +203,8 @@ export function createVoiceSessionHost(options: {
           return;
         case "interrupt": media.interrupt(frame.responseId, frame.playedThroughMs); return;
         case "playback_ack": return;
+        // Confirmations are issued by the approvals bridge (B4, with WS-5); until then there is nothing to answer.
+        case "confirmation.answer": log("confirmation answer without a pending card"); return;
         case "pause": paused = true; media.setCapture("stopped"); send({ type: "state", state: "paused" }); return;
         case "resume": paused = false; send({ type: "state", state: "listening" }); return;
         default: { const unreachable: never = frame; return unreachable; }

@@ -110,6 +110,8 @@ export const VoiceClientFrameSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("pause") }).strict(),
   z.object({ type: z.literal("resume") }).strict(),
   z.object({ type: z.literal("end"), reason: z.enum(["user", "surface_closed", "sign_out"]) }).strict(),
+  /** A tap on the confirmation card; it races a spoken answer through the same revision check. */
+  z.object({ type: z.literal("confirmation.answer"), confirmationId: VoiceConfirmationIdSchema, decision: z.enum(["approve", "cancel"]) }).strict(),
   z.object({ type: z.literal("ping"), t: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER) }).strict(),
 ]);
 export type VoiceClientFrame = z.infer<typeof VoiceClientFrameSchema>;
@@ -146,6 +148,8 @@ export const VoiceServerFrameSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("confirmation.request"), ...stamp, confirmationId: VoiceConfirmationIdSchema,
     label: z.string().min(1).max(200), computer: z.string().max(80).optional(), destructive: z.boolean(),
+    /** The primary button's verb ("Delete branch"); "Confirm" when absent. */
+    actionLabel: z.string().min(1).max(40).optional(),
     expiresInMs: z.number().int().positive().max(VOICE_SESSION_LIMITS.confirmationWindowMs),
   }).strict(),
   z.object({
