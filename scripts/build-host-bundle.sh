@@ -2,6 +2,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Studio v2 dev build only (ENG-756): bake every studio_v2* flag into the preview bundle.
+source "$ROOT_DIR/distro/customer-vps/host-bin/matrix-studio-v2-dev-flags"
 DIST_DIR="${HOST_BUNDLE_DIST_DIR:-$ROOT_DIR/dist/host-bundle}"
 STAGE_DIR="$DIST_DIR/stage"
 BUNDLE_NAME="matrix-host-bundle.tar.gz"
