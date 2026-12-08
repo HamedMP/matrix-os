@@ -1312,7 +1312,7 @@ export async function createGateway(config: GatewayConfig) {
     app, homePath, dispatcher, logBestEffortFailure, logUnexpectedJsonParseFailure,
   });
 
-  const publicApi = registerPublicApi(app, { env: process.env, version: runningVersion, terminal: terminalWorkspaceRuntime, terminalOwnerIds: terminalRuntimeOwnerIds, ownerDb: () => ownerDatabaseServices?.kyselyInstance ?? null });
+  const publicApi = registerPublicApi(app, { env: process.env, version: runningVersion, homePath, terminal: terminalWorkspaceRuntime, terminalOwnerIds: terminalRuntimeOwnerIds, ownerDb: () => ownerDatabaseServices?.kyselyInstance ?? null });
   const appOs = registerAppOs(app, { homePath, grants: appGrants, terminal: terminalWorkspaceRuntime, terminalOwnerIds: terminalRuntimeOwnerIds, describeSystem: publicApi.describeSystem, operationHandler: publicApi.operationHandler });
   registerBridgeDataRoutes(app, {
     homePath, queryEngine, appRegistry, kvStore, ensureAppProvisioned,
