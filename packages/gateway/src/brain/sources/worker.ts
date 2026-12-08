@@ -6,10 +6,10 @@ import { BrainEntityRepository } from "../entities/repository.js";
 import { runBrainExtraction } from "../extract/runner.js";
 import { SNIPPET_MAX_CHARS, type SourceDoc } from "../extract/types.js";
 import { calendarStep } from "./calendar-source.js";
-import { frequentContactAddresses, gmailStep, GmailCursorSchema } from "./gmail-source.js";
+import { frequentContactAddresses, gmailCursors, gmailStep, GmailCursorSchema } from "./gmail-source.js";
 import { googleCall, type BrainGoogleConnection, type BrainGoogleSourcesPort, BRAIN_GOOGLE_PURPOSE } from "./google.js";
 import { brainCopyHash, googleBinding, registerBrainCopy, type BrainGoogleBinding } from "./provenance.js";
-import { leaseUntil, releaseSourceJob, SOURCE_PHASE_MS, SOURCE_WATCHDOG_MS, type SourceJob } from "./job-leases.js";
+import { leaseUntil, releaseSourceJob, retrySourceJob, SOURCE_PHASE_MS, SOURCE_WATCHDOG_MS, type SourceJob } from "./job-leases.js";
 
 export const SOURCE_MAX_ITEMS = 3_000;
 const EXTRACT_EVERY = 25;
@@ -17,9 +17,11 @@ const DAY = 86_400_000;
 const YEAR = 365 * DAY;
 const Checkpoint = z.object({
   gmail: GmailCursorSchema.optional(),
+  gmailQueue: z.array(GmailCursorSchema).max(3).optional(),
   calendar: z.string().max(1024).optional(),
   historyId: z.string().regex(/^\d{1,20}$/).optional(),
   pending: z.number().int().nonnegative().max(100).default(0),
+  limited: z.boolean().optional(),
 });
 type Checkpoint = z.infer<typeof Checkpoint>;
 type SourceRow = Selectable<BrainSourcesTable>;
@@ -63,25 +65,45 @@ async function writeItems(
 
 /** The lease revision is bumped in the same commit as the items, discoveries and resume cursor. */
 async function commit(worker: Worker, job: SourceJob, checkpoint: Checkpoint, docs: SourceDoc[], connection: BrainGoogleConnection | null,
-  status: Status, error: Code = null): Promise<SourceJob | undefined> {
+  status: Status, error: Code = null, keepExistingBody = false): Promise<SourceJob | undefined> {
   const { db, now, source, signal } = worker;
   return db.transaction().execute(async (trx) => {
     const at = now();
     const settings = await trx.selectFrom("brain_settings").select("paused_at").where("owner_id", "=", source.scope_id).executeTakeFirst();
     if (signal.aborted || settings?.paused_at) return undefined;
-    const current = await trx.selectFrom("brain_sources").select(["status", "revision", "item_count"]).where("id", "=", source.id).forUpdate().executeTakeFirst();
+    const current = await trx.selectFrom("brain_sources").select(["status", "revision", "item_count", "google_origin_id"]).where("id", "=", source.id).forUpdate().executeTakeFirst();
     if (current?.revision !== source.revision || !["queued", "running"].includes(current.status)) return undefined;
     const held = await trx.updateTable("brain_source_jobs").set({
       revision: sql`revision + 1`, progressed_at: at, lease_until: status === "running" ? leaseUntil(at) : null,
+      retry_at: null, timeout_attempts: 0,
     }).where("source_id", "=", source.id).where("revision", "=", job.revision).where("lease_until", ">", at).returningAll().executeTakeFirst();
     if (!held) return undefined;
-    const binding = connection && googleBinding(connection);
+    const binding = connection && googleBinding(source.scope_id, connection);
     if (docs.length && !binding) throw new Error("Missing Google provenance");
-    const admitted = docs.slice(0, Math.max(0, SOURCE_MAX_ITEMS - current.item_count));
+    const originId = binding?.origin.connectionId;
+    if (originId && current.google_origin_id && current.google_origin_id !== originId) throw new Error("Google consent origin changed");
+    const existing = docs.length ? await trx.selectFrom("brain_items").select(["external_id", "body"])
+      .where("source_id", "=", source.id).where("deleted_at", "is", null)
+      .where("external_id", "in", docs.map(({ itemId }) => itemId)).execute() : [];
+    const byId = new Map(existing.map((row) => [row.external_id, row]));
+    let remaining = Math.max(0, SOURCE_MAX_ITEMS - current.item_count);
+    const admitted = docs.flatMap((doc) => {
+      const currentItem = byId.get(doc.itemId);
+      if (currentItem) return keepExistingBody && currentItem.body ? [] : [doc];
+      if (remaining > 0) { remaining--; return [doc]; }
+      checkpoint.limited = true;
+      return [];
+    });
     if (binding) await writeItems(trx, source, admitted, binding, signal);
     const itemCount = Number((await trx.selectFrom("brain_items").select((eb) => eb.fn.countAll().as("count"))
       .where("source_id", "=", source.id).where("deleted_at", "is", null).executeTakeFirstOrThrow()).count);
-    const finalStatus = status === "running" && itemCount >= SOURCE_MAX_ITEMS ? "partial" : status;
+    if (itemCount >= SOURCE_MAX_ITEMS && checkpoint.gmailQueue?.some(({ mode }) => mode === "headers" || mode === "history")) {
+      // Metadata cannot add a row at capacity. Body phases can still enrich existing items.
+      checkpoint.gmailQueue = checkpoint.gmailQueue.filter(({ mode }) => mode === "receipts" || mode === "frequent");
+      checkpoint.limited = true;
+    }
+    const finalStatus = (checkpoint.limited && (status === "complete" || (status === "running" && checkpoint.gmailQueue?.length === 0)))
+      || (source.kind === "calendar" && status === "running" && itemCount >= SOURCE_MAX_ITEMS) ? "partial" : status;
     let discovered = held.discovered;
     checkpoint.pending += admitted.length;
     if (finalStatus === "partial" || (connection && (finalStatus === "complete" || finalStatus === "slow" || checkpoint.pending >= EXTRACT_EVERY))) {
@@ -99,6 +121,7 @@ async function commit(worker: Worker, job: SourceJob, checkpoint: Checkpoint, do
     }).where("source_id", "=", source.id).where("revision", "=", held.revision).execute();
     await trx.updateTable("brain_sources").set({
       status: finalStatus, error_code: error, item_count: itemCount,
+      ...(originId ? { google_origin_id: originId } : {}),
       ...(finalStatus === "complete" ? { last_sync_at: at, cursor: checkpoint.historyId ?? source.cursor } : {}),
     }).where("id", "=", source.id).where("revision", "=", source.revision).execute();
     const paused = (await trx.selectFrom("brain_settings").select("paused_at").where("owner_id", "=", source.scope_id).executeTakeFirst())?.paused_at;
@@ -126,7 +149,7 @@ export async function runSource(worker: Worker, initial: SourceJob): Promise<voi
       return;
     }
     connection = await resolve();
-    if (!connection?.accessGranted || connection.connectionId !== source.connection_id || !googleBinding(connection)) {
+    if (!connection?.accessGranted || connection.connectionId !== source.connection_id || !googleBinding(source.scope_id, connection)) {
       connection = null;
       status = "not_connected";
       return;
@@ -142,28 +165,39 @@ export async function runSource(worker: Worker, initial: SourceJob): Promise<voi
           job = renewed;
         })
       : [];
+    if (scopes.kind === "gmail" && !checkpoint.gmailQueue) {
+      const initial = gmailCursors(scopes, contacts, source.cursor);
+      const resume = checkpoint.gmail;
+      checkpoint.gmailQueue = resume ? [resume, ...initial.filter(({ mode }) => mode !== resume.mode && !(resume.mode === "headers" && mode === "history"))] : initial;
+      delete checkpoint.gmail;
+    }
 
     while (!signal.aborted) {
       if (phaseSignal.aborted || now().getTime() >= started + SOURCE_PHASE_MS) { status = "partial"; break; }
       const remaining = SOURCE_WATCHDOG_MS - (now().getTime() - job.progressed_at.getTime());
       if (remaining <= 0) { status = "slow"; break; }
       const stepSignal = AbortSignal.any([signal, phaseSignal, AbortSignal.timeout(remaining)]);
-      const step = scopes.kind === "gmail"
-        ? await gmailStep({ read, signal: stepSignal, since, scopes, cursor: checkpoint.gmail ?? null, contacts, syncHistoryId: source.cursor })
-        : await calendarStep(read, stepSignal, since, started + 90 * DAY, checkpoint.calendar);
+      let docs: SourceDoc[];
       let done: boolean;
-      if ("cursor" in step) {
-        done = step.cursor === null;
-        checkpoint = {
-          ...checkpoint, gmail: step.cursor ?? undefined,
-          historyId: step.historyId && (!checkpoint.historyId || BigInt(step.historyId) > BigInt(checkpoint.historyId)) ? step.historyId : checkpoint.historyId,
-        };
+      let keepExistingBody = false;
+      if (scopes.kind === "gmail") {
+        const [cursor, ...pending] = checkpoint.gmailQueue ?? [];
+        if (!cursor) { status = checkpoint.limited ? "partial" : "complete"; break; }
+        const step = await gmailStep({ read, signal: stepSignal, since, cursor, contacts, syncHistoryId: source.cursor });
+        if (step.cursor) pending.push(step.cursor);
+        checkpoint.gmailQueue = pending;
+        if (step.historyId && (!checkpoint.historyId || BigInt(step.historyId) > BigInt(checkpoint.historyId))) checkpoint.historyId = step.historyId;
+        done = pending.length === 0;
+        docs = step.docs;
+        keepExistingBody = (scopes.receiptBodies || scopes.frequentContactBodies) && cursor.mode === "headers";
       } else {
+        const step = await calendarStep(read, stepSignal, since, started + 90 * DAY, checkpoint.calendar);
         done = !step.pageToken;
         checkpoint = { ...checkpoint, calendar: step.pageToken };
+        docs = step.docs;
       }
       const expired = now().getTime() >= started + SOURCE_PHASE_MS;
-      const next = await commit(worker, job, checkpoint, step.docs, connection, expired ? "partial" : done ? "complete" : "running");
+      const next = await commit(worker, job, checkpoint, docs, connection, expired ? "partial" : done ? "complete" : "running", null, keepExistingBody);
       if (!next) return;
       job = next;
       if (!job.lease_until) return;
@@ -173,6 +207,11 @@ export async function runSource(worker: Worker, initial: SourceJob): Promise<voi
     const timedOut = caught instanceof DOMException && caught.name === "TimeoutError";
     status = now().getTime() >= started + SOURCE_PHASE_MS ? "partial"
       : now().getTime() - job.progressed_at.getTime() >= SOURCE_WATCHDOG_MS ? "slow" : "failed";
+    if (timedOut && status === "failed" && await retrySourceJob(db, job, now())) {
+      status = "running";
+      job = { ...job, lease_until: null };
+      return;
+    }
     error = timedOut ? "timeout" : "unavailable";
     if (!timedOut) console.warn("[brain] source worker failed:", caught instanceof Error ? caught.name : typeof caught);
   } finally {

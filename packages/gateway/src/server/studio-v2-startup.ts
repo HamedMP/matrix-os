@@ -5,6 +5,7 @@ import type { startUsageHistory } from "../ai-usage/history-service.js";
 import type { AiProviderService } from "../ai-providers/service.js";
 import type { BrainGoogleAskPolicy } from "../brain/ask/google-policy.js";
 import type { BrainGoogleSourcesPort } from "../brain/sources/google.js";
+import type { GoogleLocalPurgeCommand } from "../google-data/purge-delivery/poller.js";
 import type { PushAdapter } from "../channels/push.js";
 import type { createGatewayOfficeDocuments } from "../office/gateway-wiring.js";
 import type { OsViewStateRepository } from "../os-view-state/repository.js";
@@ -66,7 +67,7 @@ export interface StudioV2StartupContext {
     sources?: BrainGoogleSourcesPort;
     revokeSource?: BrainGoogleSourcesPort["revoke"];
     askPolicy?: BrainGoogleAskPolicy;
-    onPurgeHandler?: (handler: (ownerId: string, connectionId: string, signal: AbortSignal) => Promise<readonly string[]>) => void;
+    onPurgeHandler?: (handler: (command: GoogleLocalPurgeCommand, signal: AbortSignal) => Promise<readonly string[]>) => void;
   };
 }
 

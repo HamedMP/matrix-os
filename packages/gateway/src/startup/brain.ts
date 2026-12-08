@@ -102,6 +102,13 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
     const ownerId = options.ownerIds[0];
     const vault = new VaultService({
       homePath: options.homePath,
+      trackMove: ownerId ? (from, to) => db.transaction().execute(async (trx) => {
+        await captures.trackMove(ownerId, from, to, trx);
+        await trx.updateTable("brain_source_artifacts").set({ ref: to })
+          .where("kind", "=", "note").where("ref", "=", from)
+          .where("source_id", "in", trx.selectFrom("brain_sources").select("id")
+            .where("scope_kind", "=", "personal").where("scope_id", "=", ownerId)).execute();
+      }) : undefined,
       onChange: (change) => {
         if (!ownerId) return;
         void events.append(ownerId, { type: "brain.note.changed", payload: change }).catch((error: unknown) => {
@@ -244,7 +251,6 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
         };
         // Writes respect the learning gates. Removals invalidate the mirror regardless of the gates.
         vault.setHooks({
-          trackMove: (from, to) => captures.trackMove(ownerId, from, to),
           afterWrite: async (path) => {
             if (await learningOff()) return;
             await indexPath(path);
@@ -355,8 +361,10 @@ export async function startBrainStudio(ctx: StudioV2ModuleContext): Promise<Stud
     },
   });
   try {
-    ctx.brainGoogle?.onPurgeHandler?.((ownerId, connectionId, signal) =>
-      brain.runtime?.sources?.purgeDelivery(ownerId, connectionId, signal) ?? Promise.resolve([]));
+    ctx.brainGoogle?.onPurgeHandler?.((command, signal) => {
+      if (!brain.runtime?.sources) return Promise.reject(new Error("Brain source purge is unavailable"));
+      return brain.runtime.sources.purgeDelivery(command, signal);
+    });
     if (brain.capturePort) ctx.ports.provide(BRAIN_CAPTURE_PORT, brain.capturePort);
     if (brain.searchPort) ctx.ports.provide(BRAIN_SEARCH_PORT, brain.searchPort);
     ctx.app.route("/", app);

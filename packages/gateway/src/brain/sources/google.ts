@@ -23,6 +23,8 @@ interface Subject {
 }
 export interface BrainGoogleConnection {
   connectionId: string;
+  /** Google-data consent whose derived origin owns copies made by this source. */
+  consentId?: string;
   ownAddresses: readonly string[];
   accessGranted: boolean;
   origin?: GoogleOrigin;

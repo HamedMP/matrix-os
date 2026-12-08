@@ -296,6 +296,19 @@ export const BRAIN_MIGRATIONS: readonly BrainMigration[] = [
       await sql`ALTER TABLE brain_source_artifacts ADD COLUMN write_until timestamptz, ADD COLUMN name_key text`.execute(trx);
     },
   },
+  {
+    id: "0014_personal_source_retries",
+    async up(trx) {
+      await sql`ALTER TABLE brain_source_jobs ADD COLUMN retry_at timestamptz,
+        ADD COLUMN timeout_attempts integer NOT NULL DEFAULT 0 CHECK (timeout_attempts BETWEEN 0 AND 3)`.execute(trx);
+    },
+  },
+  {
+    id: "0015_personal_source_consent_origin",
+    async up(trx) {
+      await sql`ALTER TABLE brain_sources ADD COLUMN google_origin_id text`.execute(trx);
+    },
+  },
 ];
 
 // Single-connection owner databases cannot start overlapping transactions on the same handle.

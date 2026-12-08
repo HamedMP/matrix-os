@@ -3,6 +3,7 @@ import { sql, type Kysely } from "kysely";
 import { z } from "zod/v4";
 import { copySchema, originKey, originSchema } from "../../google-data/provenance/contracts.js";
 import { createGoogleProvenanceStore } from "../../google-data/provenance/index.js";
+import { googleContextOriginId } from "../../google-data/runtime/contexts.js";
 import type { BrainDatabase } from "../database.js";
 import { BrainError } from "../errors.js";
 import { BRAIN_GOOGLE_PURPOSE, type BrainGoogleConnection } from "./google.js";
@@ -14,9 +15,10 @@ export type BrainCopyKind = "item" | "entity" | "note" | "app";
 export const brainCopyRef = (kind: BrainCopyKind, id: string) => `brain-${kind}-${id}`;
 export const brainCopyHash = (value: string) => createHash("sha256").update(value).digest("hex");
 
-export function googleBinding(connection: BrainGoogleConnection): BrainGoogleBinding | null {
+export function googleBinding(ownerId: string, connection: BrainGoogleConnection): BrainGoogleBinding | null {
   const binding = Binding.safeParse({ origin: connection.origin, retention: connection.retention });
-  if (!binding.success || binding.data.origin.connectionId !== connection.connectionId
+  if (!binding.success || !connection.consentId || !z.uuid().safeParse(connection.consentId).success
+    || binding.data.origin.connectionId !== googleContextOriginId(ownerId, connection.connectionId, connection.consentId)
     || binding.data.origin.purpose !== BRAIN_GOOGLE_PURPOSE) return null;
   return binding.data;
 }
@@ -72,18 +74,18 @@ export async function brainParentBindings(
 const COPY_BATCH = 500;
 
 /** The domain purge runs first. Retire only Brain copies from the existing Google-data queue. */
-export async function finishBrainCopyPurge(db: Kysely<BrainDatabase>, ownerId: string, connectionId: string, signal: AbortSignal) {
+export async function finishBrainCopyPurge(db: Kysely<BrainDatabase>, ownerId: string, originId: string, signal: AbortSignal) {
   const copies = await sql`SELECT 1 FROM google_copy_registry
     WHERE owner_id = ${ownerId} AND kind = 'derived' AND entity_ref LIKE 'brain-%'
-      AND origins @> ${JSON.stringify([{ connectionId }])}::jsonb LIMIT 1`.execute(db);
+      AND origins @> ${JSON.stringify([{ connectionId: originId }])}::jsonb LIMIT 1`.execute(db);
   if (!copies.rows.length) return null;
   const store = createGoogleProvenanceStore(db);
-  const request = await store.requestPurge(ownerId, connectionId, `brain-account-${connectionId}`);
+  const request = await store.requestPurge(ownerId, originId, `brain-origin-${originId}`);
   for (;;) {
     signal.throwIfAborted();
     const rows = await sql<{ id: string }>`SELECT id FROM google_copy_registry
       WHERE owner_id = ${ownerId} AND kind = 'derived' AND entity_ref LIKE 'brain-%'
-        AND origins @> ${JSON.stringify([{ connectionId }])}::jsonb AND state = 'purging'
+        AND origins @> ${JSON.stringify([{ connectionId: originId }])}::jsonb AND state = 'purging'
       LIMIT ${COPY_BATCH}`.execute(db);
     if (!rows.rows.length) return request.id;
     const ids = rows.rows.map(({ id }) => id);
@@ -91,10 +93,22 @@ export async function finishBrainCopyPurge(db: Kysely<BrainDatabase>, ownerId: s
       signal.throwIfAborted();
       const claim = await store.claimPurge("brain-source-forget", { ownerId, copyIds: ids });
       if (!claim) throw new BrainError("unavailable");
-      const outcome = await store.executeClaim(claim, { derived: async ({ entityRef, ownerId: owner }) => {
+      const outcome = await store.executeClaim(claim, { derived: async ({ entityRef, expectedHash, ownerId: owner }) => {
         if (owner !== ownerId) return { status: "unavailable" };
         const target = /^brain-(item|entity|note|app)-([0-9a-f-]{36})$/.exec(entityRef);
         if (!target || !z.uuid().safeParse(target[2]).success) return { status: "unavailable" };
+        if (target[1] === "item") {
+          // A move or Trash can leave a soft-deleted search copy at the former path.
+          const item = await db.selectFrom("brain_items").select("content_hash").where("id", "=", target[2]!)
+            .where("scope_id", "=", ownerId).where("kind", "=", "note").where("google_origin", "=", true)
+            .where("deleted_at", "is not", null).executeTakeFirst();
+          if (item && brainCopyHash(item.content_hash) === expectedHash) {
+            const removed = await db.deleteFrom("brain_items").where("id", "=", target[2]!)
+              .where("scope_id", "=", ownerId).where("content_hash", "=", item.content_hash)
+              .where("deleted_at", "is not", null).returning("id").executeTakeFirst();
+            if (removed) return { status: "deleted" };
+          }
+        }
         const table = target[1] === "item" ? "brain_items" : target[1] === "entity" ? "brain_entities" : "brain_source_artifacts";
         const exists = await db.selectFrom(table).select("id").where("id", "=", target[2]!).executeTakeFirst();
         return { status: exists ? "modified" : "missing" };

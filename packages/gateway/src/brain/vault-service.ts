@@ -7,7 +7,7 @@ import {
   type BrainWriteNoteResult,
 } from "@matrix-os/contracts/brain";
 import { withOwnerFileMutation, withOwnerFilePublishLock } from "../owner-file-mutations.js";
-import { fileDelete, trashList, trashRestore } from "../trash.js";
+import { fileDelete, rewriteTrashedFiles, trashList, trashRestore } from "../trash.js";
 import { BrainNotePathSchema } from "@matrix-os/contracts/brain";
 import { BrainError } from "./errors.js";
 import {
@@ -48,7 +48,6 @@ export interface VaultChange {
 export interface VaultIndexHooks {
   afterWrite(path: string, content: string, etag: string, modifiedAt: Date): Promise<void>;
   afterRemove(path: string): Promise<void>;
-  trackMove?(from: string, to: string): Promise<void>;
 }
 
 export interface VaultServiceOptions {
@@ -56,6 +55,7 @@ export interface VaultServiceOptions {
   now?: () => Date;
   onChange?: (change: VaultChange) => void;
   hooks?: VaultIndexHooks;
+  trackMove?: (from: string, to: string) => Promise<void>;
   /** Tests replace the inside-the-vault check to drive a folder swap between two steps of a save. */
   checkInsideVault?: InsideVaultCheck;
 }
@@ -68,6 +68,7 @@ export class VaultService {
   private readonly onChange: (change: VaultChange) => void;
   private hooks: VaultIndexHooks | null;
   private readonly inside: InsideVaultCheck;
+  private readonly trackMove?: VaultServiceOptions["trackMove"];
 
   constructor(options: VaultServiceOptions) {
     this.inside = options.checkInsideVault ?? assertInsideVault;
@@ -75,6 +76,7 @@ export class VaultService {
     this.root = vaultRoot(options.homePath);
     this.now = options.now ?? (() => new Date());
     this.onChange = options.onChange ?? (() => undefined);
+    this.trackMove = options.trackMove;
     this.hooks = options.hooks ?? null;
   }
 
@@ -144,6 +146,10 @@ export class VaultService {
    * owner lock then covers only the etag check and the rename, so a crash never leaves a half note.
    */
   async write(input: BrainWriteNoteRequest, targetStillCurrent?: () => Promise<boolean>): Promise<BrainWriteNoteResult> {
+    return this.writeNote(input, false, targetStillCurrent);
+  }
+
+  private async writeNote(input: BrainWriteNoteRequest, holdsMutationLock: boolean, targetStillCurrent?: () => Promise<boolean>): Promise<BrainWriteNoteResult> {
     await this.ensureVault();
     const absolute = await resolveVaultPath(this.homePath, input.path, "note");
     if (Buffer.byteLength(input.content) > BRAIN_NOTE_MAX_BYTES) throw new BrainError("too_large");
@@ -165,7 +171,7 @@ export class VaultService {
     try {
       // The same boundaries as every other owner-file writer: the home mutation queue (Files, office)
       // and the cross-process publish lock (sync daemon), held only for the etag check and the rename.
-      const result = await withOwnerFileMutation(this.homePath, () => withOwnerFilePublishLock(this.homePath, absolute, async (lock) => {
+      const publish = () => withOwnerFilePublishLock(this.homePath, absolute, async (lock) => {
         const current = await this.readAbsolute(input.path, absolute);
         if (input.baseEtag === null ? current !== null : current?.etag !== input.baseEtag) {
           throw new BrainNoteConflict(current);
@@ -178,7 +184,8 @@ export class VaultService {
         renamed = true;
         // A queued move may rename this path as soon as the owner lock is released.
         return { created: current === null, mtime: (await lstat(absolute)).mtime };
-      }));
+      });
+      const result = await (holdsMutationLock ? publish() : withOwnerFileMutation(this.homePath, publish));
       const etag = noteEtag(input.content);
       await this.runHook(() => this.hooks?.afterWrite(input.path, input.content, etag, result.mtime));
       this.onChange({ path: input.path, change: result.created ? "created" : "updated", etag });
@@ -188,6 +195,18 @@ export class VaultService {
         if (errorCode(error) !== "ENOENT") console.warn("[brain] temp cleanup failed:", errorCode(error) ?? "unknown");
       });
     }
+  }
+
+  /** Apply source cleanup to both the live note and any restorable copies at this path. */
+  async rewriteStoredNote(path: string, rewrite: (content: string) => string): Promise<void> {
+    await withOwnerFileMutation(this.homePath, async () => {
+      await rewriteTrashedFiles(this.homePath, `${BRAIN_VAULT_DIR}/${path}`, BRAIN_NOTE_MAX_BYTES, rewrite);
+      const absolute = await resolveVaultPath(this.homePath, path, "note");
+      const note = await this.readAbsolute(path, absolute);
+      if (!note) return;
+      const content = rewrite(note.content);
+      if (content !== note.content) await this.writeNote({ path, content, baseEtag: note.etag }, true);
+    });
   }
 
   /** Moves a note to `~/.trash` with an undo token valid for 5 s in the UI. */
@@ -253,7 +272,7 @@ export class VaultService {
       await secondLock.assertHeld();
       await rename(source, target);
       try {
-        await this.hooks?.trackMove?.(from, to);
+        await this.trackMove?.(from, to);
       } catch (error: unknown) {
         // Keep the file and capture paths together when the database write fails.
         await rename(target, source);

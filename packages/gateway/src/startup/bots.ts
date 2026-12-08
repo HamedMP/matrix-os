@@ -9,7 +9,7 @@ import { createRoutineDirectChatContexts } from "../bots/routine-direct-chat-con
 import {createBotRoutineApprovals} from "../bots/routine-approval.js";
 import {createBotRoutineExecution,type BotRoutineExecution} from "../bots/routine-execution.js";
 import {BotStateError} from "../bots/repositories/shared.js";
-import { createGooglePurgeDeliveryPoller } from '../google-data/purge-delivery/poller.js';
+import { createGooglePurgeDeliveryPoller, type GoogleLocalPurgeCommand } from '../google-data/purge-delivery/poller.js';
 import { createGooglePilotCopyLifecycle, type GooglePilotPurgeCommand, type GooglePilotPurgeReceipt } from './google-pilot-copy-lifecycle.js';
 import type { ExecutionAdmissionFence } from '../execution-admission-fence.js';
 import { createGooglePilotArtifactAdmission } from './google-pilot-artifact-admission.js';
@@ -191,7 +191,7 @@ export async function startBots(options: {
   configuredOwnerIds?: readonly string[];
   googlePilot?: GoogleDataPilotConfig;
   googleCopies?: GooglePilotStorage;
-  purgeBrainCopies?: (ownerId: string, connectionId: string, signal: AbortSignal) => Promise<readonly string[]>;
+  purgeBrainCopies?: (command: GoogleLocalPurgeCommand, signal: AbortSignal) => Promise<readonly string[]>;
   executionAdmissionFence?: ExecutionAdmissionFence;
   pendingExecutionCount?: () => number;
   qualifiedFundedConfig?: FundedAiRuntimeConfig;
@@ -433,7 +433,7 @@ export async function startBots(options: {
   const purgeDelivery = copyLifecycle ? createGooglePurgeDeliveryPoller({ ownerId: options.runtimeOwnerId!,
     transport: options.integrations!, lifetime: lifetime.signal,
     async purgeAccount(command, signal) {
-      const brainRequests = await options.purgeBrainCopies?.(command.ownerId, command.googleAccountId, signal) ?? [];
+      const brainRequests = await options.purgeBrainCopies?.(command, signal) ?? [];
       const receipt = await copyLifecycle.purgeAccount(command, signal);
       return { ...receipt, requestIds: [...new Set([...receipt.requestIds, ...brainRequests])] };
     },

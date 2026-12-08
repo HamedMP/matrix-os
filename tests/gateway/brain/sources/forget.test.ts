@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import { sql } from "kysely";
+import { googleContextOriginId } from "../../../../packages/gateway/src/google-data/runtime/contexts.js";
 import { startBrain } from "../../../../packages/gateway/src/startup/brain.js";
 import { createBrainHarness, OWNER, type BrainHarness } from "../brain-test-support.js";
 import type { BrainGoogleSourcesPort } from "../../../../packages/gateway/src/brain/sources/google.js";
@@ -11,11 +12,13 @@ describe("forget a Brain source", () => {
 
   it("counts a grant with nothing learned, supports undo, and revokes after the deadline", async () => {
     const revoke = vi.fn(async () => undefined);
+    const connectionId = "44db5700-d7b0-49d5-9541-dd4bfaa96e50";
+    const consentId = "17bf5ee3-21b8-4ac2-8c89-e18b770feba6";
     const google: BrainGoogleSourcesPort = {
       resolve: async () => ({
-        connectionId: "44db5700-d7b0-49d5-9541-dd4bfaa96e50", ownAddresses: [],
+        connectionId, consentId, ownAddresses: [],
         accessGranted: true, read: async () => ({ messages: [] }),
-        origin: { connectionId: "44db5700-d7b0-49d5-9541-dd4bfaa96e50", profileId: "test-profile", profileRevision: 1, purpose: "brain_personal_index" },
+        origin: { connectionId: googleContextOriginId(OWNER, connectionId, consentId), profileId: "test-profile", profileRevision: 1, purpose: "brain_personal_index" },
         retention: { choice: "until", deadline: new Date(Date.now() + 60_000).toISOString(), decisionId: "test-consent" },
       }),
       grant: async () => true,
