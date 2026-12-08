@@ -7,7 +7,7 @@ description: Check a change to the funded AI credit ledger (packages/platform/sr
 
 The funded AI ledger decides what a customer pays for Matrix AI. Its tests check the orders of steps someone thought of. This check tries every order of the ledger's steps, for a small number of requests and runtimes, and every way a clock that was read too early can arrive late.
 
-Sync commit: `5330dda1a707e951a18d21019f1229c943437579` (the model describes the covered code as of this commit, the merge of the ENG-576 fix)
+Sync commit: `c5962f1f438ebd44bbbd2645cc6946d0bf10a45a` (ENG-772 reservation-time promotional expiry)
 
 ## Run it
 

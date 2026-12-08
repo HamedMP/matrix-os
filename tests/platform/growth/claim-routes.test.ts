@@ -82,7 +82,9 @@ describe('claim routes', () => {
     const config = loadGrowthConfig({ PLATFORM_SECRET: SECRET, MATRIX_FREE_SLEEP_AFTER_MINUTES: '95' });
     if (!config.ok) throw new Error('config');
     deps.sleepAfterMinutes = config.config.sleepAfterMinutes;
+    const fixedExpiry = new Date(+T0 + 1_000);
     const campaign = await createCampaign(db, {
+      creditExpiresAt: fixedExpiry.toISOString(), validUntil: fixedExpiry.toISOString(),
       campaignId: 'test-starter', audience: 'free', amountMicrousd: 7_000_000, budgetMicrousd: 70_000_000,
       maxClaims: 10, updatedBy: 'ops', at: T0,
     });
@@ -103,6 +105,17 @@ describe('claim routes', () => {
     });
     expect(await readInApp()).toEqual(tokenView);
 
+    const edited = db.executor.updateTable('ai_funded_promotion_campaigns').where('campaign_id', '=', campaign.campaignId);
+    await edited.set({ valid_until: T0.toISOString().replace('.000Z', '.000001Z') }).execute();
+    expect(await readInApp()).toMatchObject({ starterCreditMicrousd: 7_000_000 });
+    now = new Date(+T0 + 1);
+    expect(await readToken()).not.toHaveProperty('starterCreditMicrousd');
+    // Before the fixed-expiry PATCH guard, an operator could clear the claim deadline.
+    await edited.set({ valid_until: null }).execute();
+    now = fixedExpiry;
+    expect(await readToken()).not.toHaveProperty('starterCreditMicrousd');
+    expect(await readInApp()).not.toHaveProperty('starterCreditMicrousd');
+    now = T0;
     await patchCampaign(db, { campaignId: campaign.campaignId, patch: { baseRevision: campaign.revision, state: 'paused' }, updatedBy: 'ops', at: T0 });
     const paused = await readToken();
     expect(paused).not.toHaveProperty('starterCreditMicrousd');

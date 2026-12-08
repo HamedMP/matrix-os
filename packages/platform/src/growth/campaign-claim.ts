@@ -55,6 +55,12 @@ function creditExpiry(at: Date, ttlDays: number | null): string | null {
   return ttlDays === null ? null : new Date(at.getTime() + ttlDays * 86_400_000).toISOString();
 }
 
+export function campaignWindowOpen(at: string) {
+  // The ledger stores fixed award expiry at millisecond precision.
+  return sql<boolean>`valid_from <= ${at}::timestamptz AND (valid_until IS NULL OR valid_until > ${at}::timestamptz)
+    AND (credit_expires_at IS NULL OR date_trunc('milliseconds', credit_expires_at) > ${at}::timestamptz)`;
+}
+
 /** Serialize activation/backfill with claims before taking any campaign or policy row lock. */
 export async function lockCampaignFundingPolicy(trx: PlatformDB): Promise<void> {
   await sql`SELECT 1 FROM ai_funded_global_policy WHERE policy_id = 'default' FOR UPDATE`.execute(trx.executor);
@@ -82,7 +88,7 @@ export async function claimCampaignInTransaction(
   // admission for two owners can never wait on each other.
   await lockCampaignFundingPolicy(trx);
   const campaign = await trx.executor.selectFrom('ai_funded_promotion_campaigns')
-    .select(['state', 'valid_from', 'valid_until', 'credit_expires_at', 'audience', 'history_backfilled'])
+    .select(['state', 'audience', 'history_backfilled', campaignWindowOpen(atIso).as('window_open')])
     .where('campaign_id', '=', input.campaignId).executeTakeFirst();
   if (!campaign) return { kind: 'not_found' };
   if (!campaign.history_backfilled || (input.requiredAudience && campaign.audience !== input.requiredAudience)) {
@@ -112,7 +118,7 @@ export async function claimCampaignInTransaction(
     return { kind: 'already_claimed', ledgerEntryId: existing.ledger_entry_id };
   }
   // Older operator edits could extend the claim window beyond the fixed award expiry.
-  if (campaign.credit_expires_at !== null && new Date(campaign.credit_expires_at).getTime() <= input.at.getTime()) {
+  if (!campaign.window_open) {
     return { kind: 'inactive' };
   }
   // Billing can change while a claim waits. Check the recipient under the owner
@@ -126,16 +132,13 @@ export async function claimCampaignInTransaction(
   }).where('campaign_id', '=', input.campaignId)
     .where('state', '=', 'active')
     .where('history_backfilled', '=', true)
-    .where(sql<boolean>`valid_from <= ${atIso}::timestamptz`)
-    .where(sql<boolean>`(valid_until IS NULL OR valid_until > ${atIso}::timestamptz)`)
+    .where(campaignWindowOpen(atIso))
     .where(sql<boolean>`claimed_count < max_claims`)
     .where(sql<boolean>`claimed_microusd + amount_microusd <= budget_microusd`);
   if (input.requiredAudience) reserve = reserve.where('audience', '=', input.requiredAudience);
   const reserved = await reserve.returning(['amount_microusd', 'credit_ttl_days', 'credit_expires_at']).executeTakeFirst();
   if (!reserved) {
-    const open = campaign.state === 'active' && Date.parse(campaign.valid_from) <= input.at.getTime()
-      && (campaign.valid_until === null || Date.parse(campaign.valid_until) > input.at.getTime());
-    return { kind: open ? 'exhausted' : 'inactive' };
+    return { kind: campaign.state === 'active' ? 'exhausted' : 'inactive' };
   }
   const amountMicrousd = Number(reserved.amount_microusd);
   await input.grant(trx, {
