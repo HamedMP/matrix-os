@@ -76,6 +76,10 @@ describe("gateway store search (R-BR-6..9)", () => {
     const platform = createStorePlatformClient({ url: "http://platform.test", fetchImpl: async url => {
       const u = new URL(String(url));
       if (u.pathname !== "/api/store/v2/search") return Response.json({ items: [], nextCursor: null, asOf: new Date().toISOString(), stale: false });
+      // The platform binds its own cursor to the raw query string.
+      if (u.searchParams.has("cursor") && u.searchParams.get("q") !== "note") {
+        return Response.json({ error: "invalid_request" }, { status: 400 });
+      }
       const pageNo = Number(u.searchParams.get("cursor") ?? "0");
       const page: StoreSearchPage = { items: remoteItems.slice(pageNo * 24, pageNo * 24 + 24).map(listing => ({ listing: { ...listing, installed: false }, matched: ["name"] })), nextCursor: pageNo * 24 + 24 < remoteItems.length ? String(pageNo + 1) : null, asOf: new Date().toISOString(), stale: false, match: "all" };
       return Response.json(page);
@@ -84,6 +88,22 @@ describe("gateway store search (R-BR-6..9)", () => {
     app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
     registerStoreRoutes(app, { homePath: "/x", ownerIds: ["owner"], env: { MATRIX_FLAGS: "all" } as NodeJS.ProcessEnv, platform,
       gallery: { async list(): Promise<GalleryAppListing[]> { return gallery.apps.map(a => ({ ...a, installed: false })); }, async install() { throw new Error("unused"); } } });
+    const first = StoreSearchPageSchema.parse(await (await app.request("/api/store/search?q=note")).json());
+    expect(first.nextCursor).toBeTruthy();
+    const forged = Buffer.from(JSON.stringify({ o: 1, r: null, s: 0, d: false })).toString("base64url");
+    for (const [q, cursor] of [
+      ["q=note", forged],
+      ["q=notes", first.nextCursor],
+      ["q=note&match=any", first.nextCursor],
+      ["q=note&category=money", first.nextCursor],
+    ]) {
+      const rejected = await app.request(`/api/store/search?${q}&cursor=${cursor}`);
+      expect(rejected.status).toBe(400);
+      expect(await rejected.json()).toEqual({ error: "invalid_request" });
+    }
+    const normalized = await app.request(`/api/store/search?q=NOTE&match=all&cursor=${first.nextCursor}`);
+    expect(normalized.status).toBe(200);
+    expect(StoreSearchPageSchema.parse(await normalized.json()).stale).toBe(false);
     const seen: string[] = [];
     let cursor: string | null = null;
     for (let i = 0; i < 10; i += 1) {
