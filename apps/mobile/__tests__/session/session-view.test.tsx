@@ -110,34 +110,77 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
     expect(screen.queryByTestId("session-key-bar")).toBeNull();
   });
 
-  it("holds keys while reconnecting, shows the banner only after 800 ms, and replays them in order once", async () => {
+  it("a dropped socket reconnects watching: it never asks for the writer lease again by itself (Codex run 2 P0-2)", async () => {
     renderView();
     await act(async () => undefined);
     await attach("observer");
-    fireEvent.press(screen.getByTestId("session-take-control"));
+    await takeControl(1);
+    expect(last().options.ownership).toBe("exclusive");
+    await drop();
+    // Straight away, not after the 5 s window: the reconnect is a new attach that only watches.
+    expect(mockConnect).toHaveBeenCalledTimes(3);
+    expect(last().options.ownership).toBe("observe");
+    expect(last().options.reconnectOwnership).toBe("observe");
+    await reattach();
+    expect(mockConnect).toHaveBeenCalledTimes(3);
+    expect(screen.getByText("Main computer · Watching")).toBeTruthy();
+    expect(screen.getByText("Take control")).toBeTruthy();
+    expect(screen.queryByTestId("session-lease-revoked")).toBeNull();
+    expect(screen.queryByTestId("session-not-sent")).toBeNull();
+  });
+
+  it("every attach asks the connection to reconnect watching, the one that takes control too (Codex run 2 P0-2)", async () => {
+    renderView();
     await act(async () => undefined);
-    await attach("writer");
+    expect(last().options.reconnectOwnership).toBe("observe");
+    await attach("observer");
+    await takeControl();
+    expect(last().options.ownership).toBe("exclusive");
+    expect(last().options.reconnectOwnership).toBe("observe");
+  });
+
+  it("keys typed during a short reconnect are dropped and reported, never sent; the banner shows only after 800 ms (Codex run 2 P0-2)", async () => {
+    renderView();
+    await act(async () => undefined);
+    await attach("observer");
+    await takeControl(1);
     jest.useFakeTimers();
     try {
-      const socket = last();
-      socket.open = false;
-      await act(async () => { socket.options.onStatus?.("closed"); });
+      await drop();
       fireEvent.press(screen.getByTestId("key-up"));
       fireEvent.press(screen.getByTestId("key-escape"));
       expect(screen.queryByTestId("session-reconnecting")).toBeNull();
       act(() => { jest.advanceTimersByTime(801); });
-      expect(screen.getByTestId("session-reconnecting")).toBeTruthy();
-      socket.open = true;
-      await attach("writer");
-      expect(socket.sent).toEqual(["\x1b[A", "\x1b"]);
+      expect(screen.getByText("Reconnecting… keys you type now are not sent.")).toBeTruthy();
+      // Well inside 5 s the session is back, watching.
+      await reattach();
       await act(async () => undefined);
-      expect(socket.sent).toEqual(["\x1b[A", "\x1b"]);
+      expect(allSent()).toEqual([]);
+      expect(screen.getByText("2 keystrokes were not sent")).toBeTruthy();
+      expect(screen.getByText("Main computer · Watching")).toBeTruthy();
+      expect(screen.queryByTestId("session-key-bar")).toBeNull();
+      expect(screen.getByText("Take control")).toBeTruthy();
     } finally {
       jest.useRealTimers();
     }
   });
 
-  it("comes back watching after an outage longer than 5 s: no writer lease asked for, held keys dropped and reported (Codex P0-3)", async () => {
+  it("never replays held keys on a writer attach, whatever lease number it carries (Codex run 2 P0-2: epoch 1 then 2)", async () => {
+    renderView();
+    await act(async () => undefined);
+    await attach("observer");
+    await takeControl(1);
+    await drop();
+    fireEvent.press(screen.getByTestId("key-up"));
+    // The reproduced takeover: the phone was the only viewer at lease 1, a desktop claimed, the phone came back at lease 2.
+    last().open = true;
+    await attach("writer", 2);
+    await act(async () => undefined);
+    expect(allSent()).toEqual([]);
+    expect(screen.getByText("1 keystroke was not sent")).toBeTruthy();
+  });
+
+  it("reports held keys at the 5 s deadline when the reconnect has not come back yet (Codex P0-3)", async () => {
     renderView();
     await act(async () => undefined);
     await attach("observer");
@@ -146,16 +189,16 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
     try {
       await drop();
       fireEvent.press(screen.getByTestId("key-up"));
+      expect(screen.getByTestId("session-key-bar")).toBeTruthy();
       act(() => { jest.advanceTimersByTime(5_100); });
       await act(async () => undefined);
       expect(screen.getByText("1 keystroke was not sent")).toBeTruthy();
-      // The reconnect stops asking for the writer lease, so it cannot take control back from another device.
+      expect(screen.queryByTestId("session-key-bar")).toBeNull();
+      expect(screen.getByText("Main computer · Watching")).toBeTruthy();
       expect(mockConnect).toHaveBeenCalledTimes(3);
       expect(last().options.ownership).toBe("observe");
-      expect(screen.queryByTestId("session-key-bar")).toBeNull();
       await reattach();
       expect(allSent()).toEqual([]);
-      expect(screen.getByText("Main computer · Watching")).toBeTruthy();
       expect(screen.getByText("Take control")).toBeTruthy();
       expect(screen.getByText("1 keystroke was not sent")).toBeTruthy();
       expect(screen.queryByTestId("session-lease-revoked")).toBeNull();
@@ -186,104 +229,30 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
     }
   });
 
-  it("a short outage after a long one still holds and sends its keys (Greptile #4132)", async () => {
+  it("after a reconnect, Take control types again and the keys from the outage never arrive (Greptile #4132, Codex run 2 P0-2)", async () => {
     renderView();
     await act(async () => undefined);
     await attach("observer");
     await takeControl();
-    jest.useFakeTimers();
-    try {
-      await drop();
-      fireEvent.press(screen.getByTestId("key-up"));
-      act(() => { jest.advanceTimersByTime(5_100); });
-      await act(async () => undefined);
-      // The long outage comes back watching; the user takes control again, then a short outage.
-      await reattach();
-      await takeControl();
-      await act(async () => undefined);
-      await drop();
-      fireEvent.press(screen.getByTestId("key-escape"));
-      await reattach();
-      await act(async () => undefined);
-      expect(allSent()).toEqual(["\x1b"]);
-    } finally {
-      jest.useRealTimers();
-    }
-  });
-
-  it("replays keys held through a short outage when the new lease follows the one this device held (Codex P0-3)", async () => {
-    renderView();
-    await act(async () => undefined);
-    await attach("observer");
-    await takeControl(3);
     await drop();
     fireEvent.press(screen.getByTestId("key-up"));
-    last().open = true;
-    await attach("writer", 4);
-    await act(async () => undefined);
-    expect(allSent()).toEqual(["\x1b[A"]);
-    expect(screen.getByTestId("session-key-bar")).toBeTruthy();
-  });
-
-  it("replays them too when the computer started its lease count over because nobody else was attached (Codex P0-3)", async () => {
-    renderView();
-    await act(async () => undefined);
-    await attach("observer");
-    await takeControl(3);
-    await drop();
-    fireEvent.press(screen.getByTestId("key-up"));
-    last().open = true;
-    await attach("writer", 1);
-    await act(async () => undefined);
-    expect(allSent()).toEqual(["\x1b[A"]);
-  });
-
-  it("gives control up and drops held keys when the lease epoch shows another device claimed it meanwhile (Codex P0-3)", async () => {
-    renderView();
-    await act(async () => undefined);
-    await attach("observer");
-    await takeControl(3);
-    await drop();
-    fireEvent.press(screen.getByTestId("key-up"));
-    last().open = true;
-    // 3 -> 5: another device claimed the lease (4) before this reconnect claimed it back.
-    await attach("writer", 5);
-    await act(async () => undefined);
-    expect(allSent()).toEqual([]);
-    expect(screen.getByText("1 keystroke was not sent")).toBeTruthy();
-    expect(screen.getByTestId("session-lease-revoked")).toBeTruthy();
-    expect(screen.queryByTestId("session-key-bar")).toBeNull();
-    // It lets go of the lease it took back, and writes again only when the user asks.
-    expect(mockConnect).toHaveBeenCalledTimes(3);
-    expect(last().options.ownership).toBe("observe");
     await reattach();
-    fireEvent.press(screen.getByText("Resume here"));
-    await act(async () => undefined);
-    await attach("writer", 6);
-    await act(async () => undefined);
-    expect(allSent()).toEqual([]);
-  });
-
-  it("never replays keys held across losing control to another device (Greptile #4132)", async () => {
-    renderView();
-    await act(async () => undefined);
-    await attach("observer");
-    fireEvent.press(screen.getByTestId("session-take-control"));
-    await act(async () => undefined);
-    await attach("writer");
-    const socket = last();
-    socket.open = false;
-    await act(async () => { socket.options.onStatus?.("closed"); });
-    fireEvent.press(screen.getByTestId("key-up"));
-    socket.open = true;
-    // The reconnect comes back as an observer: another device holds the lease now.
-    await attach("observer");
     expect(screen.getByText("1 keystroke was not sent")).toBeTruthy();
-    fireEvent.press(screen.getByText("Resume here"));
+    // Control comes back only because the user asks for it.
+    await takeControl();
     await act(async () => undefined);
-    await attach("writer");
+    expect(last().options.ownership).toBe("exclusive");
+    expect(allSent()).toEqual([]);
+    fireEvent.press(screen.getByTestId("key-escape"));
     await act(async () => undefined);
-    expect(last().sent).toEqual([]);
+    expect(allSent()).toEqual(["\x1b"]);
+    expect(screen.queryByTestId("session-not-sent")).toBeNull();
+    // A second outage is handled the same way: its keys are dropped, not carried over.
+    await drop();
+    fireEvent.press(screen.getByTestId("key-up"));
+    await reattach();
+    expect(allSent()).toEqual(["\x1b"]);
+    expect(screen.getByText("1 keystroke was not sent")).toBeTruthy();
   });
 
   it("shows the exit code and Restart for an ended session", async () => {
