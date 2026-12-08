@@ -152,6 +152,12 @@ function useOpenChatTab(port: MatrixAgentChatPort) {
   };
 }
 
+function closeOnEscape(event: Pick<globalThis.KeyboardEvent, "key" | "defaultPrevented" | "stopPropagation">, close: () => void) {
+  if (event.key !== "Escape" || event.defaultPrevented) return;
+  event.stopPropagation();
+  close();
+}
+
 /**
  * The expanded Matrix agent over any view (Figma 18.4, 3081:32840). Escape closes it
  * and focus returns to whatever had it before; ⌘J toggles it (see useMatrixAgentShortcut).
@@ -175,8 +181,15 @@ export function MatrixAgentOverlay({ zIndex, ...props }: MatrixAgentBodyProps & 
   // Light dismiss (UX guide): a press outside closes it with the draft kept, and the pressed
   // window keeps focus. Its own triggers (the rabbit mark) toggle it instead.
   const dialog = useRef<HTMLDialogElement>(null);
+  const reactEscape = useRef<globalThis.KeyboardEvent | null>(null);
   useEffect(() => {
-    if (!visible) return;
+    const element = dialog.current;
+    if (!visible || !element) return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      // The shell can portal setup into this DOM subtree from outside the dialog's React tree.
+      // Within our own tree, descendant React handlers get first refusal in the bubble phase.
+      if (event !== reactEscape.current) closeOnEscape(event, store.close);
+    };
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target;
       if (!(target instanceof Node) || dialog.current?.contains(target)) return;
@@ -184,16 +197,19 @@ export function MatrixAgentOverlay({ zIndex, ...props }: MatrixAgentBodyProps & 
       opener.current = null;
       store.close();
     };
+    element.addEventListener("keydown", onKeyDown);
     document.addEventListener("pointerdown", onPointerDown, true);
-    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      element.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      reactEscape.current = null;
+    };
   }, [visible, store]);
   if (!visible) return null;
-  const onKeyDown = (event: KeyboardEvent<HTMLDialogElement>) => {
-    if (event.key === "Escape") { event.stopPropagation(); store.close(); }
-  };
   // A non-modal <dialog>: the page behind stays usable, as in 18.4.
   return <dialog ref={dialog} open aria-labelledby="matrix-agent-title" className="matrix-agent-overlay ph-no-capture" style={{ zIndex }}
-    onKeyDown={onKeyDown} onPointerDown={(event) => event.stopPropagation()} onWheel={(event) => event.stopPropagation()}>
+    onKeyDownCapture={(event) => { if (event.key === "Escape") reactEscape.current = event.nativeEvent; }}
+    onKeyDown={(event) => closeOnEscape(event, store.close)} onPointerDown={(event) => event.stopPropagation()} onWheel={(event) => event.stopPropagation()}>
     <Header onOpenTab={openChatTab} onClose={() => store.close()} />
     <MatrixAgentBody {...props} />
   </dialog>;
