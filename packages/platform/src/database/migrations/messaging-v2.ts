@@ -49,7 +49,12 @@ export async function migrateMessagingV2(db: PlatformMigrationExecutor): Promise
   // IF EXISTS keeps a database without WhatsApp safe.
   await sql`ALTER TABLE IF EXISTS whatsapp_link_challenges ADD COLUMN IF NOT EXISTS direction TEXT NOT NULL DEFAULT 'inbound_url'`.execute(db);
   await sql`ALTER TABLE IF EXISTS whatsapp_link_challenges ADD COLUMN IF NOT EXISTS declared_sender TEXT`.execute(db);
-  await sql`CREATE INDEX IF NOT EXISTS idx_messaging_whatsapp_code ON whatsapp_link_challenges(code_hash) WHERE direction = 'matrix_code'`.execute(db);
+  // CREATE INDEX has no table-level IF EXISTS: skip it on a database without the WhatsApp tables.
+  await sql`DO $$ BEGIN
+    IF to_regclass('whatsapp_link_challenges') IS NOT NULL THEN
+      CREATE INDEX IF NOT EXISTS idx_messaging_whatsapp_code ON whatsapp_link_challenges(code_hash) WHERE direction = 'matrix_code';
+    END IF;
+  END $$`.execute(db);
   await sql`CREATE TABLE IF NOT EXISTS messaging_rabbit_preferences (
     owner TEXT PRIMARY KEY,
     voice_replies BOOLEAN NOT NULL DEFAULT TRUE,
@@ -99,4 +104,37 @@ export async function migrateMessagingV2(db: PlatformMigrationExecutor): Promise
   )`.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_telegram_jobs_claim ON telegram_jobs(state, available_at, sequence)`.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_telegram_jobs_sender ON telegram_jobs(sender, sequence)`.execute(db);
+  // B2 (R-S4, R-S5): one progress message per request, edited in place; requester-only prompts.
+  await sql`CREATE TABLE IF NOT EXISTS slack_progress_messages (
+    app_id TEXT NOT NULL,
+    team_id TEXT NOT NULL,
+    event_id TEXT NOT NULL,
+    message_ts TEXT,
+    state TEXT NOT NULL CHECK (state IN ('posting', 'posted', 'failed')),
+    edits INTEGER NOT NULL DEFAULT 0,
+    last_edit_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (app_id, team_id, event_id)
+  )`.execute(db);
+  await sql`CREATE TABLE IF NOT EXISTS slack_interaction_prompts (
+    token_hash TEXT PRIMARY KEY,
+    app_id TEXT NOT NULL,
+    team_id TEXT NOT NULL,
+    event_id TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    message_ts TEXT,
+    requester_slack_user TEXT NOT NULL,
+    owner_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('approval', 'opt_in')),
+    chat_id TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    approval_id TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('pending', 'deciding', 'decided')),
+    decision TEXT CHECK (decision IN ('approve', 'decline', 'opt_in', 'skip')),
+    lease_until TIMESTAMPTZ,
+    expires_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL,
+    UNIQUE (app_id, team_id, event_id, approval_id)
+  )`.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS idx_slack_prompts_expiry ON slack_interaction_prompts(expires_at)`.execute(db);
 }
