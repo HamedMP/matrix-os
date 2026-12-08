@@ -28,7 +28,7 @@ function MemoryHeader({ view }: { view: MemoryView }) {
         <Input type="search" aria-label="Search memories" placeholder="Search memories" value={view.query}
           onChange={(event) => view.setQuery(event.target.value.slice(0, 200))} maxLength={200} className="w-52" />
         {view.page ? (
-          <Button variant="outline" onClick={() => void view.setPaused(!view.page!.paused)}>
+          <Button variant="secondary" onClick={() => void view.setPaused(!view.page!.paused)}>
             <HugeiconsIcon icon={view.page.paused ? PlayIcon : PauseIcon} size={14} strokeWidth={1.8} aria-hidden="true" />
             {view.page.paused ? "Resume memory" : "Pause memory"}
           </Button>
