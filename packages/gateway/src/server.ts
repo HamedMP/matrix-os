@@ -289,7 +289,7 @@ import {
 } from "./shell/index.js";
 import { startTerminalPasteAssetCleanup } from "./shell/paste-asset-cleanup-runtime.js";
 import { initializeGatewayChannels } from "./startup/channels.js";
-import { createGatewayOfficeDocuments } from "./office/gateway-wiring.js";
+import { createGatewayOfficeDocuments, createGatewayOfficeHome } from "./office/gateway-wiring.js";
 
 export {
   buildAllowedOrigins,
@@ -1305,6 +1305,7 @@ export async function createGateway(config: GatewayConfig) {
     projects: codingAgentProjectManager, projectOperationAdmission: gatewayCollaboration?.projectOperationAdmission,
     officeDocumentRoutes: officeDocuments.routes,
   });
+  (await createGatewayOfficeHome({ homePath, db: kyselyInstance })).register(app); // WS-10 office homes (spec 2788)
 
   const bridgeQueryBodyLimit = bodyLimit({ maxSize: 1_000_000 });
   const bridgeDataBodyLimit = bodyLimit({ maxSize: 1_000_000 });

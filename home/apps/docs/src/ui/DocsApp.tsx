@@ -18,6 +18,7 @@ import {
   Spinner,
   createStartFolderMemory,
   importLocalFile,
+  useOfficeHomeFlag,
   pickLocalFile,
   useToast,
   type StartFolderMemory,
@@ -30,6 +31,7 @@ import { DocsWorkspace, type WorkspaceFileCommands } from "./DocsWorkspace";
 import { FilePickerDialog } from "./FilePickerDialog";
 import { DOCS_ACCEPT } from "./accept";
 import { StartScreen } from "./StartScreen";
+import { DocsHomeScreen } from "./DocsHome";
 import { type SessionHandles, useDocsSession, useDocumentActions, useRecentDocuments } from "./use-docs-session";
 import { useOpenRequests } from "./use-open-requests";
 
@@ -59,7 +61,7 @@ export function DocsApp({ bridge, author, autosave }: DocsAppProps) {
       </AppFrame>
     );
   }
-  return <DocsHome handles={handles} files={files} author={author} folderMemory={folderMemory} />;
+  return <DocsHome handles={handles} files={files} author={author} folderMemory={folderMemory} bridge={bridge} />;
 }
 
 interface SaveAsRequest {
@@ -68,8 +70,15 @@ interface SaveAsRequest {
   after?: () => void;
 }
 
-function DocsHome({ handles, files, author, folderMemory }: { handles: SessionHandles; files: MatrixOSFiles; author: string; folderMemory: StartFolderMemory | undefined }) {
+function DocsHome({ handles, files, author, folderMemory, bridge }: { handles: SessionHandles; files: MatrixOSFiles; author: string; folderMemory: StartFolderMemory | undefined; bridge: MatrixOSBridge | undefined }) {
   const { session } = handles;
+  // `studio_v2 && studio_v2_office` (spec 2788 HOME-1): only the start view depends on it, so a switch keeps the open document.
+  const officeHomeOn = useOfficeHomeFlag(bridge) === true;
+  const officeHome = bridge?.officeHome;
+  const slotImport = useMemo(() => ({
+    officeHome, readData: bridge?.readData, writeData: bridge?.writeData,
+    listRecents: () => handles.recents?.list() ?? Promise.resolve([]),
+  }), [officeHome, bridge, handles.recents]);
   const toast = useToast();
   const state = useSessionState(session);
   // Save as and the picker belong to the document they were opened for: another one opening closes them.
@@ -158,6 +167,17 @@ function DocsHome({ handles, files, author, folderMemory }: { handles: SessionHa
     <>
       {hasDocument ? (
         <DocsWorkspace session={session} state={state} file={commands} pickDocument={pickDocument} />
+      ) : officeHomeOn && officeHome ? (
+        <DocsHomeScreen
+          officeHome={officeHome}
+          slotImport={slotImport}
+          loading={state.status === "loading"}
+          error={state.status === "error" ? state.error : null}
+          onOpenPath={(path) => void openPath(path)}
+          onOpenPicker={commands.openFromMatrix}
+          onNewBlank={commands.newBlank}
+          onTemplate={(id) => void actions.newFromTemplate(id)}
+        />
       ) : (
         <StartScreen
           files={files}

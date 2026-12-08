@@ -1,0 +1,185 @@
+// @vitest-environment jsdom
+/**
+ * The Docs home on the Studio v2 design (spec 2788 HOME-1, HOME-2, Figma H.1)
+ * behind `studio_v2 && studio_v2_office`: the flag picks the home or the
+ * shipped start screen, a flag switch keeps the open document, unknown counts
+ * show no number, the old recents slot is imported once, and pins are
+ * optimistic with a visible conflict. Renderer tests: the bridge is faked.
+ */
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { OfficeHomeCounts, OfficeHomeItem } from "../../../../home/apps/_shared/matrix-os";
+import { clearOfficeHomeMemory } from "../../../../home/apps/_shared/office-ui/home/office-home-client";
+import { docxFromParagraphs, findSurface, installBridge, renderApp } from "./harness";
+
+afterEach(() => { cleanup(); clearOfficeHomeMemory(); vi.restoreAllMocks(); });
+
+interface FakeOfficeHome {
+  rows: OfficeHomeItem[];
+  counts: Partial<OfficeHomeCounts>;
+  imports: Array<Array<{ path: string; openedAt: string }>>;
+  touches: string[];
+  /** When set, the next pin answers `conflict`. */
+  conflictNext: boolean;
+}
+
+let uuid = 0;
+function row(path: string, overrides: Partial<OfficeHomeItem> = {}): OfficeHomeItem {
+  uuid++;
+  return {
+    id: `00000000-0000-4000-8000-${String(uuid).padStart(12, "0")}`, app: "docs", path, name: path.split("/").pop() as string,
+    source: "matrix_home", sourceLabel: "Matrix home", lastOpenedAt: new Date(Date.now() - uuid * 60_000).toISOString(),
+    lastEditedAt: null, lastEditedBy: null, pinnedAt: null, anchor: null, revisionCount: null, trackChanges: null, state: "ok", revision: 1,
+    ...overrides,
+  };
+}
+
+function bridgeError(code: string): Error {
+  return Object.assign(new Error(code), { name: "OfficeHomeBridgeError", code });
+}
+
+function installOfficeHome(flag: boolean | null | "absent", fake: Partial<FakeOfficeHome> = {}, files: Record<string, Uint8Array> = {}, pending?: string) {
+  const bridge = installBridge(files, pending === undefined ? {} : { pending });
+  const state: FakeOfficeHome = { rows: [], counts: {}, imports: [], touches: [], conflictNext: false, ...fake };
+  const kv = new Map<string, string>();
+  const featureListeners = new Set<() => void>();
+  const features: { office_v2?: boolean | null } = {};
+  if (flag !== "absent") features.office_v2 = flag;
+  const officeHome = {
+    async list({ view }: { view: string }) {
+      const items = view === "pinned" ? state.rows.filter((r) => r.pinnedAt) : state.rows;
+      const pinned = state.rows.filter((r) => r.pinnedAt).length;
+      return { items, nextCursor: null, counts: { pinned, shared: null, org: null, trash: null, ...state.counts }, asOf: new Date().toISOString() };
+    },
+    async touch({ path }: { path: string }) {
+      state.touches.push(path);
+      return { item: row(path) };
+    },
+    async pin({ id, pinned, baseRevision }: { id: string; pinned: boolean; baseRevision: number }) {
+      const target = state.rows.find((r) => r.id === id);
+      if (!target) throw bridgeError("not_found");
+      if (state.conflictNext || target.revision !== baseRevision) { state.conflictNext = false; throw bridgeError("conflict"); }
+      Object.assign(target, { pinnedAt: pinned ? new Date().toISOString() : null, revision: target.revision + 1 });
+      return { item: { ...target } };
+    },
+    async remove() { return { removed: true, revision: 2 }; },
+    async import(entries: Array<{ path: string; openedAt: string }>) {
+      state.imports.push(entries);
+      for (const entry of entries) if (!state.rows.some((r) => r.path === entry.path)) state.rows.push(row(entry.path));
+      return { imported: entries.length };
+    },
+  };
+  Object.assign((window as unknown as { MatrixOS: object }).MatrixOS, {
+    officeHome,
+    ...(flag === "absent" ? {} : { features, onFeaturesChange: (listener: () => void) => { featureListeners.add(listener); return () => featureListeners.delete(listener); } }),
+    readData: async (key: string) => kv.get(key) ?? null,
+    writeData: async (key: string, value: string) => { kv.set(key, value); },
+  });
+  const setFlag = (value: boolean | null) => {
+    features.office_v2 = value;
+    act(() => { for (const listener of featureListeners) listener(); });
+  };
+  return { bridge, state, kv, setFlag };
+}
+
+describe("Docs home flag (HOME-1)", () => {
+  // Fault: an undecided flag blocks or shows the new home.
+  it("renders the shipped start screen while the flag is undecided", async () => {
+    installOfficeHome(null, { rows: [row("Documents/a.docx")] });
+    renderApp();
+    expect(await screen.findByRole("heading", { name: "Recent documents" })).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "Docs home" })).toBeNull();
+  });
+
+  // Fault: flag off still shows the new home.
+  it("renders the shipped start screen with the flag off", async () => {
+    installOfficeHome(false, { rows: [row("Documents/a.docx")] });
+    renderApp();
+    expect(await screen.findByRole("heading", { name: "Recent documents" })).toBeTruthy();
+  });
+
+  // Fault: flag on keeps showing the shipped start screen.
+  it("renders the H.1 home with the flag on", async () => {
+    installOfficeHome(true, { rows: [row("Documents/contract.docx")] });
+    renderApp();
+    expect(await screen.findByRole("navigation", { name: "Docs home" })).toBeTruthy();
+    expect(await screen.findByText("Continue where you left off")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Recent documents" })).toBeNull();
+  });
+
+  // Fault: without the WS-2 snapshot the home never turns on, even when the gateway serves it (swarm-stub probe).
+  it("turns on when the host has no flag snapshot but the office home answers", async () => {
+    installOfficeHome("absent", { rows: [row("Documents/contract.docx")] });
+    renderApp();
+    expect(await screen.findByRole("navigation", { name: "Docs home" })).toBeTruthy();
+  });
+
+  // Fault: switching the flag at runtime loses the open document or needs a reload.
+  it("swaps the home at runtime without losing the open document", async () => {
+    const { setFlag } = installOfficeHome(false, { rows: [] }, { "Documents/plan.docx": await docxFromParagraphs(["Kick-off notes"]) }, "Documents/plan.docx");
+    renderApp();
+    const surface = await findSurface();
+    setFlag(true);
+    expect(await findSurface()).toBe(surface);
+    expect(surface.textContent).toContain("Kick-off notes");
+    fireEvent.click(screen.getByRole("button", { name: "Back to Docs home" }));
+    expect(await screen.findByRole("navigation", { name: "Docs home" })).toBeTruthy();
+  });
+});
+
+describe("Docs home content (HOME-2)", () => {
+  // Fault: an unknown count renders as 0, or Shared/Org show while their source is missing.
+  it("shows server counts and hides entries whose count is unknown", async () => {
+    installOfficeHome(true, { rows: [row("Documents/a.docx", { pinnedAt: new Date().toISOString() })] });
+    renderApp();
+    const nav = await screen.findByRole("navigation", { name: "Docs home" });
+    await waitFor(() => expect(within(nav).getByRole("button", { name: /Pinned/ }).textContent).toContain("1"));
+    expect(within(nav).queryByRole("button", { name: /Shared with me/ })).toBeNull();
+    expect(within(nav).queryByRole("button", { name: /Org/ })).toBeNull();
+    expect(within(nav).queryByRole("button", { name: /Trash/ })).toBeNull();
+  });
+
+  // Fault: an empty Recent list is shown as success instead of its own state.
+  it("shows the empty state, not an empty success, when nothing was opened", async () => {
+    installOfficeHome(true, { rows: [] });
+    renderApp();
+    expect(await screen.findByRole("heading", { name: "No documents yet" })).toBeTruthy();
+  });
+
+  // Fault: the slot import runs on every load, or the mark is written before the import succeeds.
+  it("imports the old recents slot once", async () => {
+    const { bridge, state, kv } = installOfficeHome(true, { rows: [] });
+    await bridge.db.bulkInsert("recent_documents", [{ slot: "recent", payload: { entries: [{ path: "Documents/old.docx", name: "old.docx", openedAt: "2026-11-01T09:00:00.000Z" }] } }]);
+    const first = renderApp();
+    await waitFor(() => expect(state.imports).toHaveLength(1));
+    expect(state.imports[0]).toEqual([{ path: "Documents/old.docx", openedAt: "2026-11-01T09:00:00.000Z" }]);
+    await waitFor(() => expect(kv.has("office_home_migrated")).toBe(true));
+    expect((await screen.findAllByText("old.docx")).length).toBeGreaterThan(0);
+    first.unmount();
+    renderApp();
+    await screen.findByRole("navigation", { name: "Docs home" });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(state.imports).toHaveLength(1);
+  });
+
+  // Fault: a pin conflict silently reverts the owner's choice.
+  it("keeps the owner's pin visible on a conflict and offers keep mine / use theirs", async () => {
+    const { state } = installOfficeHome(true, { rows: [row("Documents/a.docx")], conflictNext: true });
+    renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: "Pin a.docx" }));
+    expect(await screen.findByText(/Changed elsewhere/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Unpin a.docx" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "keep mine" }));
+    await waitFor(() => expect(state.rows[0]?.pinnedAt).not.toBeNull());
+    await waitFor(() => expect(screen.queryByText(/Changed elsewhere/)).toBeNull());
+  });
+
+  // Fault: opening a document does not reach the office home (no dual-write).
+  it("records an opened document in the office home as well as the slot", async () => {
+    const { state } = installOfficeHome(false, { rows: [] }, { "Documents/plan.docx": await docxFromParagraphs(["x"]) }, "Documents/plan.docx");
+    renderApp();
+    await findSurface();
+    await waitFor(() => expect(state.touches).toContain("Documents/plan.docx"));
+  });
+});

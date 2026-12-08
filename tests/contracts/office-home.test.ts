@@ -1,0 +1,56 @@
+import { describe, expect, it } from "vitest";
+import {
+  OfficeAnchorSchema, OfficeBridgeRequestSchema, OfficeHomeListRequestSchema, OfficeHomeListResponseSchema,
+  OfficeHomeBridgeError, createOfficeHomeClient, officeHomeErrorBody,
+} from "../../packages/contracts/src/office-home";
+
+describe("office home contract", () => {
+  // Fault: a page limit that is not capped lets one call return the whole table.
+  it("rejects a list limit above 50", () => {
+    expect(OfficeHomeListRequestSchema.safeParse({ app: "docs", view: "recent", limit: 51 }).success).toBe(false);
+    expect(OfficeHomeListRequestSchema.parse({ app: "docs", view: "recent" }).limit).toBe(24);
+  });
+
+  // Fault: a malformed cell ref reaches the engine as an anchor.
+  it("rejects bad cell refs and accepts real ones", () => {
+    const cell = (ref: string) => OfficeAnchorSchema.safeParse({ kind: "cell", sheet: "Model", ref, label: "Assumptions, B3" }).success;
+    expect(cell("B3")).toBe(true);
+    expect(cell("XFD1048576")).toBe(true);
+    for (const bad of ["b3", "B0", "B", "3", "ABCD1", "B3:C4"]) expect(cell(bad)).toBe(false);
+  });
+
+  // Fault: unknown keys (an app naming another app) pass through strict schemas.
+  it("rejects unknown keys", () => {
+    expect(OfficeHomeListRequestSchema.safeParse({ app: "docs", view: "recent", owner: "x" }).success).toBe(false);
+    expect(OfficeBridgeRequestSchema.safeParse({ app: "docs", input: { kind: "home.list", view: "recent", app: "sheets" } }).success).toBe(false);
+    expect(OfficeBridgeRequestSchema.safeParse({ app: "mail", input: { kind: "home.list", view: "recent" } }).success).toBe(false);
+  });
+
+  // Fault: an unknown count rendered as 0 (vacuous success).
+  it("keeps unknown counts as null", () => {
+    const reply = OfficeHomeListResponseSchema.parse({ items: [], nextCursor: null, counts: { pinned: 0, shared: null, org: null, trash: null }, asOf: "2026-12-08T01:00:00.000Z" });
+    expect(reply.counts.shared).toBeNull();
+  });
+});
+
+describe("createOfficeHomeClient", () => {
+  // Fault: an error body is handed to the app as data.
+  it("throws the mapped error for an error body", async () => {
+    const client = createOfficeHomeClient(async () => officeHomeErrorBody("conflict"));
+    await expect(client.pin({ id: "4f9f0a0e-4a8c-4a39-9d4c-0b1c1d1e1f10", pinned: true, baseRevision: 1 })).rejects.toMatchObject({ name: "OfficeHomeBridgeError", code: "conflict" });
+  });
+
+  // Fault: a malformed reply reaches the app.
+  it("refuses a reply that does not match the kind's schema", async () => {
+    const client = createOfficeHomeClient(async () => ({ items: "nope" }));
+    await expect(client.list({ view: "recent" })).rejects.toBeInstanceOf(OfficeHomeBridgeError);
+  });
+
+  // Fault: a bad input is sent instead of being refused locally.
+  it("refuses a bad input without calling the host", async () => {
+    let calls = 0;
+    const client = createOfficeHomeClient(async () => { calls++; return {}; });
+    await expect(client.touch({ path: "../etc/passwd", edited: false })).rejects.toMatchObject({ code: "invalid_request" });
+    expect(calls).toBe(0);
+  });
+});

@@ -147,6 +147,34 @@ export interface MatrixOSFiles {
   onOpenRequest(callback: (request: OpenRequest) => void): () => void;
 }
 
+// ---------------------------------------------------------------- office home (spec 2788, WS-10)
+
+export type OfficeHomeView = "recent" | "pinned" | "shared" | "org" | "trash";
+export type OfficeHomeSource = "this_computer" | "matrix_home" | "drive" | "org_drive" | "shared";
+export type OfficeHomeAnchor =
+  | { kind: "paragraph"; index: number; label: string }
+  | { kind: "cell"; sheet: string; ref: string; label: string };
+export interface OfficeHomeItem {
+  id: string; app: "docs" | "sheets"; path: string; name: string;
+  source: OfficeHomeSource; sourceLabel: string;
+  lastOpenedAt: string; lastEditedAt: string | null;
+  lastEditedBy: { kind: "owner" | "agent" | "member"; label: string } | null;
+  pinnedAt: string | null; anchor: OfficeHomeAnchor | null;
+  revisionCount: number | null; trackChanges: boolean | null;
+  state: "ok" | "missing"; revision: number;
+}
+/** A count the server could not establish is null: render no number, never 0. */
+export interface OfficeHomeCounts { pinned: number | null; shared: number | null; org: number | null; trash: number | null }
+export interface OfficeHomeListReply { items: OfficeHomeItem[]; nextCursor: string | null; counts: OfficeHomeCounts; asOf: string }
+/** Rejections carry `name: "OfficeHomeBridgeError"` and a `code` (`conflict`, `not_found`, `unavailable`, ...). */
+export interface MatrixOSOfficeHome {
+  list(options: { view: OfficeHomeView; source?: OfficeHomeSource; cursor?: string; limit?: number }): Promise<OfficeHomeListReply>;
+  touch(options: { path: string; source?: OfficeHomeSource; anchor?: OfficeHomeAnchor; edited: boolean }): Promise<{ item: OfficeHomeItem }>;
+  pin(options: { id: string; pinned: boolean; baseRevision: number }): Promise<{ item: OfficeHomeItem }>;
+  remove(options: { id: string; baseRevision: number }): Promise<{ removed: true; revision: number }>;
+  import(entries: Array<{ path: string; openedAt: string; source?: OfficeHomeSource }>): Promise<{ imported: number }>;
+}
+
 // ---------------------------------------------------------------- database
 
 export type MatrixOSDbComparable = string | number | boolean | null;
@@ -298,6 +326,8 @@ export interface MatrixOSBridge {
 
   db: MatrixOSDb;
   files: MatrixOSFiles;
+  /** Docs and Sheets only (WS-10 office homes). */
+  officeHome?: MatrixOSOfficeHome;
   ai: MatrixOSAi;
   collaboration: MatrixOSCollaboration;
 
