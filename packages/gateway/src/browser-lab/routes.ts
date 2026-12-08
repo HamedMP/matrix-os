@@ -8,8 +8,9 @@ import { hasPlatformAssetAuthorization } from "../app-runtime/platform-asset-aut
 import { createViewerSockets } from "./viewer-sockets.js";
 import { serveStaticFileWithin } from "../app-runtime/serve-static.js";
 import { VIEWER_BRIDGE_SCRIPT, injectViewerBridge } from "./viewer-bridge.js";
-import { SHARED_BROWSER_ACTION_DEADLINE_MS, SHARED_BROWSER_ACTION_MAX_BYTES, SharedBrowserActionSchema, SharedBrowserControlSchema } from "@matrix-os/contracts";
+import { BrowserAgentComputerIdSchema, SHARED_BROWSER_ACTION_DEADLINE_MS, SHARED_BROWSER_ACTION_MAX_BYTES, SharedBrowserActionSchema, SharedBrowserControlSchema } from "@matrix-os/contracts";
 import { SharedBrowserError, type SharedBrowserBroker } from "../shared-browser/broker.js";
+import { createBrowserAgentTabs, type BrowserAgentTabs } from "../browser-route/agent-tabs.js";
 import { sharedBrowserFailureResult } from "../shared-browser/action-failure.js";
 
 const PREFIX = "/apps/browser-lab";
@@ -29,6 +30,7 @@ const PRODUCT_STATUS = z.object({ available: z.boolean(), chrome: z.object({ pre
 
 export interface BrowserLabOptions {
   enabled: boolean;
+  computerId?: string;
   /** Trusted host composition only; never a request-supplied path. */
   productUiPath?: string;
   /** Owner-bound primary production setup composition; native APIs remain enabled-gated. */
@@ -41,7 +43,16 @@ export interface BrowserLabOptions {
   sharedBrowser?: { broker: SharedBrowserBroker; ownerId: string };
 }
 
-export function registerBrowserLabRoutes(app: Hono, options: BrowserLabOptions): { close(): void } {
+export interface BrowserLabHandle {
+  agentTabs?: BrowserAgentTabs;
+  close(): void;
+}
+
+export function registerBrowserLabRoutes(app: Hono, options: BrowserLabOptions): BrowserLabHandle {
+  const computerId = BrowserAgentComputerIdSchema.safeParse(options.computerId);
+  const agentTabs = options.enabled && options.sharedBrowser && computerId.success
+    ? createBrowserAgentTabs(computerId.data) : undefined;
+  const stopObserving = agentTabs && options.sharedBrowser?.broker.observeState(agentTabs.update);
   // Fixed loopback only; never accept an upstream URL, credentials or fixture route.
   const sockets = options.enabled ? createViewerSockets(options.viewerAuthorization) : undefined;
   const tickets = new Map<string, { expiresAt: number; session: AppSessionPayloadType; claim?: number }>();
@@ -334,5 +345,5 @@ export function registerBrowserLabRoutes(app: Hono, options: BrowserLabOptions):
       return response;
     });
   }
-  return { close() { closed = true; productClaim = undefined; if (ticketTimer) clearInterval(ticketTimer); tickets.clear(); sockets?.close(); } };
+  return { agentTabs, close() { closed = true; stopObserving?.(); productClaim = undefined; if (ticketTimer) clearInterval(ticketTimer); tickets.clear(); sockets?.close(); } };
 }
