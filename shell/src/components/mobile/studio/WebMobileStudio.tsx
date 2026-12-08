@@ -1,0 +1,110 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { allSessions, needsYouCount, type StudioSession } from "@matrix-os/contracts/mobile";
+
+import { TerminalApp } from "@/components/terminal/TerminalApp";
+import { getGatewayUrl } from "@/lib/gateway";
+import { useMobileShellStore } from "@/stores/mobile-shell-store";
+import { WebMobileTabBar } from "../m/TabBar";
+import { BackGlyph } from "../m/icons";
+import { InboxTab } from "./InboxTab";
+import { StudioTab } from "./StudioTab";
+import { useWebDecide, useWebMobileData } from "./use-web-mobile-data";
+import { WebPushPrePrompt } from "../web-push/WebPushPrePrompt";
+import { WebPushSettingsRow } from "../web-push/WebPushSettingsRow";
+
+function useNow(intervalMs: number): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), intervalMs);
+    return () => clearInterval(timer);
+  }, [intervalMs]);
+  return now;
+}
+
+const MORE_LINKS = [
+  { id: "classic", label: "Classic launcher", detail: "Apps, Chat, Files and Settings as before" },
+] as const;
+
+/**
+ * Web Mobile Studio v2 (spec 2794 A6): Studio, Inbox, Rabbits, Brain and More,
+ * on the same model as Native Mobile. Only behind `studio_v2` + `studio_v2_mobile`.
+ */
+export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
+  const now = useNow(1_000);
+  const data = useWebMobileData(now);
+  const decisions = useWebDecide(data.computers, () => void data.refresh());
+  const tab = useMobileShellStore((state) => state.tab);
+  const setTab = useMobileShellStore((state) => state.setTab);
+  const openSession = useMobileShellStore((state) => state.openSession);
+  const openSessionView = useMobileShellStore((state) => state.openSessionView);
+  const gateway = getGatewayUrl();
+
+  const open = (session: StudioSession) => {
+    const computer = data.computers.find((candidate) => candidate.id === session.computerId);
+    if (!computer) return;
+    // This page talks to its own computer's terminals; another computer opens in its own page.
+    if (computer.baseUrl.replace(/\/+$/, "") === gateway.replace(/\/+$/, "") || computer.kind === "self_hosted") {
+      openSessionView(`${session.computerId}/${session.id}`);
+    } else {
+      window.location.assign(computer.baseUrl);
+    }
+  };
+
+  if (openSession) {
+    const sessionId = openSession.slice(openSession.indexOf("/") + 1);
+    return (
+      <div className="flex h-full min-h-0 flex-col bg-background">
+        <div className="flex items-center gap-2 px-2 pt-[max(env(safe-area-inset-top),8px)]">
+          <button type="button" aria-label="Back" onClick={() => openSessionView(null)} className="flex size-11 items-center justify-center">
+            <BackGlyph className="size-5" aria-hidden />
+          </button>
+          <span className="text-sm text-muted-foreground">Session</span>
+        </div>
+        <div className="min-h-0 flex-1">
+          <TerminalApp key={sessionId} mobile initialSessionId={sessionId} />
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-background text-foreground" data-testid="web-mobile-studio">
+      {tab === "studio" ? <StudioTab data={data} onOpen={open} /> : null}
+      {tab === "studio" ? (
+        <WebPushPrePrompt agentStarted={allSessions(data.states).some((session) => Boolean(session.agent))} needsYouNow={needsYouCount(data.inbox) > 0} />
+      ) : null}
+      {tab === "inbox" ? <InboxTab data={data} decisions={decisions} now={now} /> : null}
+      {tab === "rabbits" || tab === "brain" ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 px-8 text-center">
+          <p className="font-semibold">{tab === "rabbits" ? "Rabbits" : "Brain"} on your phone is on the way</p>
+          <p className="text-sm text-muted-foreground">Until then, the classic launcher has your agents and chats.</p>
+          <button type="button" onClick={onClassic} className="min-h-11 rounded-md border px-4 text-sm font-medium">Open the classic launcher</button>
+        </div>
+      ) : null}
+      {tab === "more" ? (
+        <div className="flex flex-1 flex-col overflow-y-auto px-4 pt-[max(env(safe-area-inset-top),12px)]">
+          <h1 className="pb-2 text-[30px] font-semibold leading-[41px]">More</h1>
+          <h2 className="pt-2 text-xs font-medium text-muted-foreground">Notifications</h2>
+          <WebPushSettingsRow />
+          <h2 className="pt-4 text-xs font-medium text-muted-foreground">Apps</h2>
+          {MORE_LINKS.map((link) => (
+            <button key={link.id} type="button" onClick={onClassic} className="flex min-h-[60px] flex-col justify-center text-left">
+              <span className="text-base">{link.label}</span>
+              <span className="text-xs text-muted-foreground">{link.detail}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <WebMobileTabBar active={tab} inboxCount={needsYouCount(data.inbox)} onSelect={setTab} />
+    </div>
+  );
+}
+
+/** `ShellHome`'s mobile branch: Studio v2 when the flags are on, the classic shell otherwise. */
+export function useShowWebMobileStudio(enabled: boolean | null): { show: boolean; chooseClassic: () => void } {
+  const classic = useMobileShellStore((state) => state.classic);
+  const setClassic = useMobileShellStore((state) => state.setClassic);
+  return { show: enabled === true && !classic, chooseClassic: () => setClassic(true) };
+}
