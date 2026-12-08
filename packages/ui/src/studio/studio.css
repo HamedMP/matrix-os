@@ -188,6 +188,18 @@
 .st-computer-mark[data-size="sm"] { width: 16px; height: 16px; font-size: 10px; }
 .st-computer-mark[data-size="lg"] { width: 28px; height: 28px; font-size: 16px; border-radius: 7px; }
 .st-tab[data-selected="true"][data-accent] { box-shadow: inset 0 -2px 0 var(--st-computer-accent); }
+/* Computer hover card `3432:237297` (portaled to <body>, so it stays above and outside the scrolling tab strip) */
+.st-computer-card {
+  position: fixed; z-index: 60; width: 280px; padding: 12px; display: flex; flex-direction: column; gap: 10px; pointer-events: none;
+  background: var(--studio-surface-raised); color: var(--studio-text-primary); border: 1px solid var(--studio-border-default);
+  border-radius: var(--studio-radius-xl); box-shadow: var(--studio-shadow-float); font: var(--studio-text-body);
+}
+.st-computer-card-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.st-computer-card-who { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.st-computer-card-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-computer-card-kind { font: var(--studio-text-small); color: var(--studio-text-muted); }
+.st-computer-card-tab { display: flex; align-items: center; gap: 8px; padding-top: 10px; border-top: 1px solid var(--studio-border-default); min-width: 0; }
+.st-computer-card-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Status bar item `3031:635` */
 .st-status-item {

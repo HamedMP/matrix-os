@@ -1,5 +1,6 @@
-import { useRef, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Plus, X } from "lucide-react";
+import { createPortal } from "react-dom";
 import type { StudioTabKind } from "@matrix-os/contracts/studio";
 import { STUDIO_KIND_ICONS } from "../icon-map.js";
 import { IconButton } from "../primitives/IconButton.js";
@@ -7,6 +8,7 @@ import { Status } from "../primitives/Status.js";
 import { MachineChip } from "../primitives/MachineChip.js";
 import { machineConnectionLabel, type MachineConnection } from "../primitives/primitive-model.js";
 import { ComputerMark } from "../primitives/ComputerMark.js";
+import { ComputerHoverCard } from "./ComputerHoverCard.js";
 import type { ComputerIdentity } from "../computers/computer-identity.js";
 import type { StudioComputerIconKind } from "../icon-map.js";
 
@@ -51,18 +53,30 @@ export function Tab({ id, title, kind, badge = "none", computer, pulse, active, 
   const Icon = KIND_ICON[kind];
   const computerLabel = `${computer.name}, ${machineConnectionLabel(computer.connection)}`;
   const mark = showComputerName && computer.identity ? computer.identity : null;
+  // Computer hover card (Figma `3432:237297`): after ~400 ms of hover, or on keyboard focus; Escape closes.
+  const [cardOpen, setCardOpen] = useState(false);
+  const tabRef = useRef<HTMLDivElement | null>(null);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelHover = () => { if (hoverTimer.current) clearTimeout(hoverTimer.current); hoverTimer.current = null; };
+  useEffect(() => cancelHover, []);
+  const cardId = `st-tab-card-${id}`;
+  const card = mark && cardOpen ? { ...computer, identity: mark } : null;
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onActivate(); }
     if (event.key === "Delete") { event.preventDefault(); onClose(); }
+    if (event.key === "Escape" && cardOpen) { event.preventDefault(); setCardOpen(false); }
   };
   return (
     <div
+      ref={tabRef}
       className="st-tab"
       data-selected={active ? "true" : undefined}
       data-pulse={pulse ? "true" : undefined}
       data-accent={mark ? mark.color : undefined}
       draggable
-      title={`${title} · ${computer.name}`}
+      title={mark ? undefined : `${title} · ${computer.name}`}
+      onPointerEnter={mark ? () => { cancelHover(); hoverTimer.current = setTimeout(() => setCardOpen(true), 400); } : undefined}
+      onPointerLeave={mark ? () => { cancelHover(); setCardOpen(false); } : undefined}
       onAuxClick={(event) => { if (event.button === 1) onClose(); }}
       onContextMenu={onContextMenu}
       onDragStart={onDragStart}
@@ -76,8 +90,11 @@ export function Tab({ id, title, kind, badge = "none", computer, pulse, active, 
         aria-selected={active}
         tabIndex={active ? 0 : -1}
         className="st-tab-main"
+        aria-describedby={card ? cardId : undefined}
         onClick={onActivate}
         onKeyDown={onKeyDown}
+        onFocus={mark ? () => setCardOpen(true) : undefined}
+        onBlur={mark ? () => setCardOpen(false) : undefined}
       >
         {mark ? <ComputerMark identity={mark} label={computerLabel} /> : null}
         {badge === "working" ? <Status status="working" /> : <Icon aria-hidden strokeWidth={1.75} />}
@@ -88,6 +105,7 @@ export function Tab({ id, title, kind, badge = "none", computer, pulse, active, 
       <button type="button" className="st-tab-close" aria-label={`Close ${title}`} tabIndex={-1} onClick={onClose}>
         <X aria-hidden strokeWidth={1.75} />
       </button>
+      {card && typeof document !== "undefined" ? createPortal(<ComputerHoverCard id={cardId} computer={card} tabTitle={title} badge={badge} anchorRef={tabRef} />, document.body) : null}
     </div>
   );
 }
