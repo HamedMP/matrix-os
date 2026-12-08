@@ -47,7 +47,7 @@ export async function createRabbitHarness(options: {
       const userId = context.req.header("x-test-user");
       if (!userId) throw new MissingRequestPrincipalError();
       const scopes = context.req.header("x-test-scopes");
-      return { userId, source: "jwt", ...(scopes !== undefined ? { scopes: scopes.split(",").filter(Boolean) } : {}) } as never;
+      return { userId, source: context.req.header("x-test-source") ?? "jwt", ...(scopes !== undefined ? { scopes: scopes.split(",").filter(Boolean) } : {}) } as never;
     },
   });
   const app = new Hono();

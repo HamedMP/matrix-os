@@ -121,6 +121,8 @@ export function createBotBrokerActions(deps: {
   runs: BotRunSource;
   events: BotEventSink;
   tools: BotToolDispatcher;
+  /** Rabbit action rules (FR-16): refuses a denied action before preflight, checkpoint or effect. */
+  actionGate?: { assert(binding: PiRuntimeBinding, request: BotToolRequest): Promise<void> };
   inference: BotInferenceDependencies;
   now?: () => Date;
   toolTimeoutMs?: number;
@@ -218,6 +220,7 @@ export function createBotBrokerActions(deps: {
     const count = (toolCounts.get(binding.runId) ?? 0) + 1;
     if (count > 60) throw new BotBrokerActionError('budget_exhausted');
     toolCounts.set(binding.runId, count);
+    await deps.actionGate?.assert(binding, request);
     // Human approval is preflight, before any external-effect checkpoint is dispatched.
     if (deps.tools.prepare) {
       const preflightSignal = AbortSignal.any([runSignal, deps.inference.lifetime, AbortSignal.timeout(10 * 60_000)]);

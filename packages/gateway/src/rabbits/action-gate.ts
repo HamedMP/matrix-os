@@ -23,6 +23,10 @@ export function rabbitActionsFor(request: BotToolRequest): string[] {
   }
 }
 
+function isUndefinedTable(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && (error as { code?: unknown }).code === "42P01";
+}
+
 /**
  * The broker-side rabbit gate: refuses a tool call before any effect when the
  * rabbit's effective rule for one of its action classes is `deny` (org deny,
@@ -36,7 +40,17 @@ export function createRabbitActionGate(policy: RabbitActionPolicy, options: { en
       const actions = rabbitActionsFor(request);
       if (actions.length === 0 || !(await options.enabled())) return;
       for (const action of actions) {
-        if (await policy.check({ ownerId: binding.ownerId, botId: binding.botId, action }) === "deny") throw new BotBrokerActionError("denied");
+        let rule: string;
+        try {
+          rule = await policy.check({ ownerId: binding.ownerId, botId: binding.botId, action });
+        } catch (error: unknown) {
+          // No rabbit ledger yet means no rabbit rows, so nothing can be denied (the fallback is ask_all).
+          if (isUndefinedTable(error)) continue;
+          // Any other read failure refuses: a deny we cannot read must not become an allow.
+          console.warn("[rabbits] action policy unavailable", error instanceof Error ? error.name : "UnknownError");
+          throw new BotBrokerActionError("unavailable");
+        }
+        if (rule === "deny") throw new BotBrokerActionError("denied");
       }
     },
   };

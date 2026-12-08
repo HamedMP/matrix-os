@@ -51,9 +51,16 @@ export class RabbitHatchService {
       sliders: payload.sliders ?? DEFAULT_RABBIT_SLIDERS,
     });
     // Network/file work stays outside every transaction (lock order rule).
-    const created = await this.options.hatcher.create(ownerId, {
-      clientRequestId: request.clientRequestId, name, description: payload.purpose.slice(0, 400), instructions,
-    });
+    let created: Awaited<ReturnType<RabbitHatcher["create"]>>;
+    try {
+      created = await this.options.hatcher.create(ownerId, {
+        clientRequestId: request.clientRequestId, name, description: payload.purpose.slice(0, 400), instructions,
+      });
+    } catch (error: unknown) {
+      // A refusal frees the draft for edits; a conflict means a bot may exist for this request, so the claim stays.
+      if (error instanceof RabbitError && error.code !== "conflict") await this.options.drafts.release(ownerId, draftId, request.clientRequestId);
+      throw error;
+    }
     if (created.agentId === MATRIX_RABBIT_ID) throw new RabbitError("unavailable");
     await this.options.rabbits.reconcile(ownerId, true);
 
