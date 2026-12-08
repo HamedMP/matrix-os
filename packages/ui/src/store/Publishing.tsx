@@ -148,7 +148,7 @@ export function Publishing({ client }: { client: StoreClient }) {
       <PublishHeader name={draft.listing.name} index={index} busy={busy} submitted={Boolean(draft.submission)} onBack={leave} onDiscard={discard}
         onStep={!draft.submission && draft.scrub.status !== "running" && !busy ? (s => setStep(s)) : undefined} />
       {notice ? <p className="mxs-banner" role="alert">{notice}</p> : null}
-      <PublishStep current={current} draft={draft} busy={busy} client={client} run={run} patch={patch} setStep={setStep} />
+      <PublishStep current={current} draft={draft} busy={busy} client={client} run={run} patch={patch} setStep={setStep} onSaved={setDraft} />
     </section>
   );
 }
@@ -185,8 +185,8 @@ function PublishHeader({ name, index, busy, submitted, onBack, onDiscard, onStep
   );
 }
 
-function PublishStep({ current, draft, busy, client, run, patch, setStep }: {
-  current: Step; draft: StorePublishDraft; busy: boolean; client: StoreClient;
+function PublishStep({ current, draft, busy, client, run, patch, setStep, onSaved }: {
+  current: Step; draft: StorePublishDraft; busy: boolean; client: StoreClient; onSaved(saved: StorePublishDraft): void;
   run(action: () => Promise<StorePublishDraft>, nextStep?: Step): Promise<void>;
   patch(body: DraftPatchBody, nextStep?: Step): Promise<void> | null;
   setStep(step: Step): void;
@@ -195,7 +195,12 @@ function PublishStep({ current, draft, busy, client, run, patch, setStep }: {
     case "details":
       return <PublishDetails key={`${draft.id}:${draft.revision}`} draft={draft} busy={busy} onSave={listing => patch({ type: "details", listing }, "integrations")} />;
     case "integrations":
-      return <PublishIntegrations key={`${draft.id}:${draft.revision}`} draft={draft} busy={busy} onSave={listing => run(async () => { const saved = await client.draftPatch(draft.id, { type: "details", baseRevision: draft.revision, listing }); return client.draftAction(saved.id, "scrub"); }, "privacy")} />;
+      return <PublishIntegrations key={`${draft.id}:${draft.revision}`} draft={draft} busy={busy} onSave={listing => run(async () => {
+        const saved = await client.draftPatch(draft.id, { type: "details", baseRevision: draft.revision, listing });
+        // The save is kept even if starting the check fails, so a retry uses the saved revision.
+        onSaved(saved);
+        return client.draftAction(saved.id, "scrub");
+      }, "privacy")} />;
     case "privacy":
       return (
         <>
