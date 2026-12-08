@@ -6,6 +6,7 @@ import { EggAnimation } from "./EggAnimation.js";
 import { prefersReducedMotion } from "./motion.js";
 import { LivePreviewCard } from "./LivePreviewCard.js";
 import { EnvironmentStep, PersonalityStep, PurposeStep, SkillsStep } from "./hatch-steps.js";
+import { characterPreview } from "../rabbit-format.js";
 
 const STEP_LABEL: Record<HatchStep, string> = { purpose: "Purpose", personality: "Personality", skills: "Skills", environment: "Environment", hatch: "Hatch" };
 
@@ -36,10 +37,10 @@ function AdvancedPanel({ payload }: { payload: HatchDraftPayload }) {
       <summary>Advanced <span>model, prompt, tools, workflow</span><span className="matrix-hatch-advanced-hint">Hidden by default</span></summary>
       {open ? <div className="matrix-hatch-advanced-body">
         <p className="matrix-rabbit-caption">Model: Matrix AI (managed). Tools come from its grants, never from traits.</p>
-        <pre aria-label="Compiled instructions">{compileRabbitInstructions({
+        <pre aria-label="Compiled instructions">{characterPreview(compileRabbitInstructions({
           name: payload.name?.trim() || "Your rabbit", career: payload.career || "Assistant", purpose: payload.purpose ?? "",
           aspirations: payload.aspirations ?? [], traitChips: payload.traitChips ?? [], sliders: payload.sliders ?? DEFAULT_RABBIT_SLIDERS,
-        })}</pre>
+        }))}</pre>
       </div> : null}
     </details>
   );
