@@ -1,0 +1,153 @@
+import { randomBytes } from "node:crypto";
+import { sql, type Kysely, type Transaction } from "kysely";
+import {
+  HatchDraftPayloadSchema, RABBIT_DRAFT_CAP, RABBIT_DRAFT_TTL_MS,
+  type HatchDraft, type HatchDraftPayload, type HatchStep,
+} from "@matrix-os/contracts/rabbits";
+import { RabbitError } from "./errors.js";
+
+interface DraftRow {
+  draft_id: string; step: HatchStep; source: HatchDraft["source"]; payload: unknown; revision: number | string;
+  hatched_rabbit_id: string | null; hatch_request_id: string | null;
+  created_at: Date | string; updated_at: Date | string; expires_at: Date | string;
+}
+
+const COLUMNS = sql`draft_id, step, source, payload, revision, hatched_rabbit_id, hatch_request_id, created_at, updated_at, expires_at`;
+const iso = (value: Date | string) => new Date(value).toISOString();
+
+function toDraft(row: DraftRow): HatchDraft & { hatchRequestId: string | null } {
+  const payload = HatchDraftPayloadSchema.safeParse(row.payload);
+  return {
+    draftId: row.draft_id, step: row.step, source: row.source, payload: payload.success ? payload.data : {},
+    revision: Number(row.revision), hatchedRabbitId: row.hatched_rabbit_id, hatchRequestId: row.hatch_request_id,
+    createdAt: iso(row.created_at), updatedAt: iso(row.updated_at), expiresAt: iso(row.expires_at),
+  };
+}
+
+/** The owner's draft as the API returns it, including the claim id of an interrupted hatch (their own request). */
+export const publicDraft = (draft: HatchDraft & { hatchRequestId: string | null }): HatchDraft => draft;
+
+/**
+ * Hatch drafts (FR-6): one server draft per hatch, shared by Hatch, chat-led
+ * mode and other workstreams. Capped at 10 live drafts per owner, 30-day TTL.
+ */
+export class HatchDraftRepository {
+  constructor(private readonly db: Kysely<unknown>, private readonly lockOwner: (trx: Transaction<unknown>, ownerId: string) => Promise<void>,
+    private readonly now: () => Date = () => new Date()) {}
+
+  /** Idempotent on clientRequestId; the cap counts every source. Cap check and insert share the owner lock. */
+  async create(ownerId: string, input: { clientRequestId: string; source: HatchDraft["source"]; payload: HatchDraftPayload }) {
+    return this.db.transaction().execute(async (trx) => {
+      await this.lockOwner(trx, ownerId);
+      const existing = await sql<DraftRow>`SELECT ${COLUMNS} FROM rabbit_hatch_drafts WHERE owner_id = ${ownerId} AND client_request_id = ${input.clientRequestId}`.execute(trx);
+      if (existing.rows[0]) return { draft: toDraft(existing.rows[0]), created: false };
+      const at = this.now();
+      const live = await sql<{ count: string | number }>`
+        SELECT count(*) AS count FROM rabbit_hatch_drafts WHERE owner_id = ${ownerId} AND hatched_rabbit_id IS NULL AND expires_at > ${at.toISOString()}`.execute(trx);
+      if (Number(live.rows[0]?.count ?? 0) >= RABBIT_DRAFT_CAP) throw new RabbitError("capacity");
+      const draftId = `hdr_${randomBytes(12).toString("hex")}`;
+      const inserted = await sql<DraftRow>`
+        INSERT INTO rabbit_hatch_drafts (owner_id, draft_id, client_request_id, step, source, payload, created_at, updated_at, expires_at)
+        VALUES (${ownerId}, ${draftId}, ${input.clientRequestId}, 'purpose', ${input.source}, ${JSON.stringify(input.payload)}::jsonb,
+          ${at.toISOString()}, ${at.toISOString()}, ${new Date(at.getTime() + RABBIT_DRAFT_TTL_MS).toISOString()})
+        RETURNING ${COLUMNS}`.execute(trx);
+      return { draft: toDraft(inserted.rows[0]!), created: true };
+    });
+  }
+
+  async get(ownerId: string, draftId: string, executor: Kysely<unknown> | Transaction<unknown> = this.db) {
+    const result = await sql<DraftRow>`SELECT ${COLUMNS} FROM rabbit_hatch_drafts WHERE owner_id = ${ownerId} AND draft_id = ${draftId} AND expires_at > ${this.now().toISOString()}`.execute(executor);
+    return result.rows[0] ? toDraft(result.rows[0]) : null;
+  }
+
+  async listLive(ownerId: string) {
+    const result = await sql<DraftRow>`SELECT ${COLUMNS} FROM rabbit_hatch_drafts
+      WHERE owner_id = ${ownerId} AND hatched_rabbit_id IS NULL AND expires_at > ${this.now().toISOString()}
+      ORDER BY updated_at DESC LIMIT ${RABBIT_DRAFT_CAP}`.execute(this.db);
+    return result.rows.map(toDraft);
+  }
+
+  /** Revision-checked; payload keys merge at the top level. A hatched draft is read-only. */
+  async patch(ownerId: string, draftId: string, input: { baseRevision: number; step?: HatchStep; payload?: HatchDraftPayload }) {
+    const at = this.now().toISOString();
+    const result = await sql<DraftRow>`
+      UPDATE rabbit_hatch_drafts SET
+        step = COALESCE(${input.step ?? null}, step),
+        payload = payload || ${JSON.stringify(input.payload ?? {})}::jsonb,
+        revision = revision + 1, updated_at = ${at}
+      WHERE owner_id = ${ownerId} AND draft_id = ${draftId} AND revision = ${input.baseRevision}
+        AND hatched_rabbit_id IS NULL AND hatch_request_id IS NULL AND expires_at > ${at}
+        AND octet_length((payload || ${JSON.stringify(input.payload ?? {})}::jsonb)::text) <= 32768
+      RETURNING ${COLUMNS}`.execute(this.db);
+    if (result.rows[0]) return toDraft(result.rows[0]);
+    const current = await this.get(ownerId, draftId);
+    if (!current) throw new RabbitError("not_found");
+    throw new RabbitError(current.hatchedRabbitId ? "invalid_request" : "conflict");
+  }
+
+  /**
+   * Revision-checked in the DELETE itself, so a stale window never erases a newer save.
+   * A draft being hatched (claimed) cannot be discarded until the hatch finishes, is released, or the claim is stale.
+   */
+  async discard(ownerId: string, draftId: string, baseRevision: number): Promise<void> {
+    // A claim older than any hatch call (2 minutes) no longer blocks Start over.
+    const staleClaim = new Date(this.now().getTime() - 2 * 60_000).toISOString();
+    const result = await sql`DELETE FROM rabbit_hatch_drafts WHERE owner_id = ${ownerId} AND draft_id = ${draftId} AND revision = ${baseRevision}
+      AND hatched_rabbit_id IS NULL AND (hatch_request_id IS NULL OR updated_at < ${staleClaim}) RETURNING draft_id`.execute(this.db);
+    if (result.rows.length > 0) return;
+    throw new RabbitError(await this.get(ownerId, draftId) ? "conflict" : "not_found");
+  }
+
+  /** Releases a claim after the hatcher refused, so the owner can edit and hatch again. */
+  async release(ownerId: string, draftId: string, hatchRequestId: string): Promise<void> {
+    await sql`UPDATE rabbit_hatch_drafts SET hatch_request_id = NULL, updated_at = ${this.now().toISOString()}
+      WHERE owner_id = ${ownerId} AND draft_id = ${draftId} AND hatch_request_id = ${hatchRequestId} AND hatched_rabbit_id IS NULL`.execute(this.db);
+  }
+
+  /**
+   * Claims the draft for one hatch request before any bot is created, so two
+   * different commits can never make two rabbits. Re-claiming with the same
+   * request id succeeds (a retry after a crash).
+   */
+  /** Names held by other drafts that are being hatched right now (claimed, not yet hatched). */
+  async claimedNames(executor: Kysely<unknown> | Transaction<unknown>, ownerId: string, exceptDraftId: string): Promise<string[]> {
+    const result = await sql<{ name: string | null }>`SELECT payload->>'name' AS name FROM rabbit_hatch_drafts
+      WHERE owner_id = ${ownerId} AND draft_id <> ${exceptDraftId} AND hatch_request_id IS NOT NULL AND hatched_rabbit_id IS NULL`.execute(executor);
+    return result.rows.flatMap((row) => row.name ? [row.name] : []);
+  }
+
+  async claim(ownerId: string, draftId: string, baseRevision: number, hatchRequestId: string, name: string,
+    executor: Kysely<unknown> | Transaction<unknown> = this.db):
+    Promise<{ kind: "claimed"; name: string } | { kind: "conflict" } | { kind: "taken" }> {
+    // The first claim stores the chosen name; a retry of the same request reuses it, so the
+    // idempotent bot create sees an identical payload.
+    const result = await sql<{ name: string | null }>`
+      UPDATE rabbit_hatch_drafts SET
+        payload = CASE WHEN hatch_request_id IS NULL THEN payload || jsonb_build_object('name', ${name}::text) ELSE payload END,
+        hatch_request_id = ${hatchRequestId}, updated_at = ${this.now().toISOString()}
+      WHERE owner_id = ${ownerId} AND draft_id = ${draftId} AND revision = ${baseRevision} AND hatched_rabbit_id IS NULL
+        AND (hatch_request_id IS NULL OR hatch_request_id = ${hatchRequestId}) AND expires_at > ${this.now().toISOString()}
+      RETURNING payload->>'name' AS name`.execute(executor);
+    const row = result.rows[0];
+    if (row?.name) return { kind: "claimed", name: row.name };
+    const current = await this.get(ownerId, draftId, executor);
+    if (!current) return { kind: "conflict" };
+    return current.hatchRequestId && current.hatchRequestId !== hatchRequestId ? { kind: "taken" } : { kind: "conflict" };
+  }
+
+  /** Records the hatch once, revision-checked. Returns false when another commit won. */
+  async markHatched(trx: Transaction<unknown>, ownerId: string, draftId: string, baseRevision: number, rabbitId: string, hatchRequestId: string): Promise<boolean> {
+    const result = await sql`
+      UPDATE rabbit_hatch_drafts SET hatched_rabbit_id = ${rabbitId}, hatch_request_id = ${hatchRequestId}, step = 'hatch',
+        revision = revision + 1, updated_at = ${this.now().toISOString()}
+      WHERE owner_id = ${ownerId} AND draft_id = ${draftId} AND revision = ${baseRevision} AND hatched_rabbit_id IS NULL
+      RETURNING draft_id`.execute(trx);
+    return result.rows.length === 1;
+  }
+
+  /** TTL sweep: removes expired drafts only (hatched drafts are kept until they expire too). */
+  async sweep(): Promise<number> {
+    const result = await sql`DELETE FROM rabbit_hatch_drafts WHERE expires_at <= ${this.now().toISOString()} RETURNING draft_id`.execute(this.db);
+    return result.rows.length;
+  }
+}

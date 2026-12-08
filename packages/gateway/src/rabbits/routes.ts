@@ -7,6 +7,12 @@ import type { RabbitFeatureGate } from "./feature-gate.js";
 import { RABBIT_OPERATIONS, type RabbitScope } from "./operations.js";
 import type { RabbitService } from "./service.js";
 import { registerRabbitProfileRoutes } from "./profile-routes.js";
+import { registerRabbitHatchRoutes } from "./hatch-routes.js";
+import { registerRabbitActivityRoutes } from "./activity-routes.js";
+import { registerRabbitWarrenRoutes } from "./warren-routes.js";
+import type { RabbitWarrenService } from "./warrens.js";
+import type { HatchDraftRepository } from "./drafts.js";
+import type { RabbitHatchService } from "./hatch-service.js";
 import type { RabbitProfileService } from "./profile-service.js";
 
 export const RABBIT_BODY_LIMIT = 64 * 1024;
@@ -21,6 +27,11 @@ function requireScope(principal: ScopedPrincipal, scope: RabbitScope): void {
 export function createRabbitRoutes(options: {
   service: RabbitService;
   profiles?: RabbitProfileService;
+  hatching?: { drafts: HatchDraftRepository; hatch: RabbitHatchService };
+  warrens?: RabbitWarrenService;
+  relationships?: import("./relationships.js").RabbitRelationshipService;
+  /** Owner database for activity and skills reads. */
+  db?: import("kysely").Kysely<unknown>;
   gate: RabbitFeatureGate;
   getPrincipal(context: Context): ScopedPrincipal;
 }): Hono {
@@ -66,6 +77,9 @@ export function createRabbitRoutes(options: {
   };
 
   routes.get("/api/rabbits", async (context) => json(context, await list(options.getPrincipal(context), context.req.query())));
+  if (options.db) registerRabbitActivityRoutes(routes, { db: options.db, rabbits: options.service, getPrincipal: options.getPrincipal });
+  if (options.warrens) registerRabbitWarrenRoutes(routes, { warrens: options.warrens, ...(options.relationships ? { relationships: options.relationships } : {}), rabbits: options.service, getPrincipal: options.getPrincipal, limit });
+  if (options.hatching) registerRabbitHatchRoutes(routes, { ...options.hatching, getPrincipal: options.getPrincipal, limit });
   routes.get("/api/rabbits/resolve-handle", async (context) => {
     const principal = options.getPrincipal(context);
     requireScope(principal, "rabbits.read");
