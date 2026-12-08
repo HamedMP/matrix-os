@@ -44,12 +44,15 @@ export function createMemoryLearningRoutes(options: {
     const run = context.get(MATRIX_MCP_RUN_CONTEXT_KEY as never) as MatrixMcpRunContext | undefined;
     // Only chat-run credentials name a chat run; Core sessions (Codex workspaces, OpenCode) are owner tools without a chat.
     const chatRun = run?.runId && run.scope.startsWith("chat_") ? { runId: run.runId } : null;
-    return { owner, run: chatRun, delegated: Boolean(run), learning: options.learning, port: options.port };
+    // Writing a memory needs an explicit action grant; Plan and read-only runs hold discovery grants.
+    const mayRemember = !run || run.scope === "call" || run.scope === "chat_call";
+    return { owner, run: chatRun, delegated: Boolean(run), mayRemember, learning: options.learning, port: options.port };
   };
 
   routes.post("/api/memory/remember", bodyLimit({ maxSize: 8 * 1024 }), async (context) => {
     try {
-      const { owner, run, learning } = access(context);
+      const { owner, run, learning, mayRemember } = access(context);
+      if (!mayRemember) return context.json({ error: { code: "forbidden", message: "This run cannot save memories." } }, 403);
       const outcome = await learning.remember(owner, run, MemoryRememberToolInputSchema.parse(await context.req.json()));
       if (!outcome.stored) return context.json({ stored: false, reason: outcome.reason, text: outcome.text });
       return context.json({ stored: true, created: outcome.created, state: outcome.state, item: MemoryItemSchema.parse(outcome.item),
