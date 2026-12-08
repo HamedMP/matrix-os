@@ -712,7 +712,7 @@ function ChatAppContent({
         <WebChatRailHeader mobile={mobile} touchIcon={touchIcon} onClose={() => setSidebarOpen(false)} onNewChat={onNewChat} />
 
         {/* Search remains reachable while the conversation list scrolls. */}
-        {!mobile ? <WebChatRailControls active={active} onSearch={revealSearch} sourceFilter={sourceFilter} onSourceFilter={setSourceFilter}/> : <div className="px-3 pb-2">
+        {!mobile ? <WebChatRailControls active={active} onSearch={revealSearch} scope={rootRef} sourceFilter={sourceFilter} onSourceFilter={setSourceFilter}/> : <div className="px-3 pb-2">
           <div className={`flex items-center gap-2 rounded-lg bg-background/60 px-2.5 text-xs ${mobile ? "py-2.5" : "py-1.5"}`}>
             <SearchIcon className="size-3.5 text-muted-foreground" />
             <input
