@@ -44,3 +44,17 @@ export function registrableDomain(address: string): string | null {
   const twoPart = labels.length >= 3 && /^(co|com|net|org|gov|ac|edu)$/.test(secondLevel) && labels.at(-1)!.length === 2;
   return labels.slice(twoPart ? -3 : -2).join(".");
 }
+
+/** Bounded history that keeps the newest entries: trims to `cap` (by date) whenever it reaches twice that. */
+export function pushNewest<T extends { date: string }>(list: T[], item: T, cap: number): void {
+  list.push(item);
+  if (list.length >= cap * 2) {
+    list.sort((a, b) => a.date.localeCompare(b.date));
+    list.splice(0, list.length - cap);
+  }
+}
+
+/** The newest `cap` entries, oldest first. */
+export function newest<T extends { date: string }>(list: readonly T[], cap: number): T[] {
+  return [...list].sort((a, b) => a.date.localeCompare(b.date)).slice(-cap);
+}

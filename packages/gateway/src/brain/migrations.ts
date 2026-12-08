@@ -172,6 +172,19 @@ export const BRAIN_MIGRATIONS: readonly BrainMigration[] = [
       await sql`ALTER TABLE brain_entities ADD COLUMN IF NOT EXISTS owner_edited boolean NOT NULL DEFAULT false`.execute(trx);
     },
   },
+  {
+    id: "0007_app_links",
+    async up(trx) {
+      // Which names Brain already added to a personal app: the database-enforced key that makes those
+      // inserts idempotent (the app tables themselves have no unique key to conflict on).
+      await sql`CREATE TABLE IF NOT EXISTS brain_app_links (
+        app text NOT NULL CHECK (app IN ('brain-people', 'brain-subscriptions')),
+        name_key text NOT NULL CHECK (octet_length(name_key) <= 400),
+        created_at timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (app, name_key)
+      )`.execute(trx);
+    },
+  },
 ];
 
 /**

@@ -294,3 +294,56 @@ describe("Greptile #4207 store and route fixes", () => {
     }
   });
 });
+
+describe("Greptile #4207 second review: confirm and correct", () => {
+  it("Looks right confirms every batch before moving on", async () => {
+    const h = await createBrainHarness();
+    try {
+      const { CONFIRM_BATCH } = await import("../../../packages/gateway/src/brain/entities/repository.js");
+      const repo = new BrainEntityRepository(h.db, null);
+      const docs = Array.from({ length: CONFIRM_BATCH + 3 }, (_, i) => [receipt(`t${i}.example`, "2026-10-03", "€1.00"), receipt(`t${i}.example`, "2026-11-03", "€1.00")]).flat();
+      await repo.upsertCandidates(OWNER, extractSubscriptions(docs));
+      const started = (await (await h.request("/onboarding/start", { method: "POST" })).json()).session;
+      const learned = (await (await h.request("/onboarding/stage", { method: "POST", body: json({ sessionId: started.id, baseRevision: started.revision, stage: "learned" }) })).json()).session;
+      const res = await (await h.request("/onboarding/learned/confirm", { method: "POST", body: json({ sessionId: learned.id, baseRevision: learned.revision }) })).json();
+      expect(res.entities.subscription).toBe(CONFIRM_BATCH + 3);
+      expect((await repo.list(OWNER, { status: "candidate" }))).toEqual([]);
+    } finally {
+      await h.close();
+    }
+  }, 120_000);
+
+  it("still corrects a confirmed date (it has no app copy)", async () => {
+    const h = await createBrainHarness();
+    try {
+      const { extractImportantDates } = await import("../../../packages/gateway/src/brain/extract/dates.js");
+      const repo = new BrainEntityRepository(h.db, null);
+      await repo.upsertCandidates(OWNER, extractImportantDates([{ itemId: "c:1", kind: "calendar", direction: "received", from: { address: "me@example.com", name: null }, to: [], subject: "Mia's birthday", date: "2026-03-14T00:00:00.000Z", snippet: "" }]));
+      const [entity] = await repo.list(OWNER);
+      const confirmed = await repo.decide(OWNER, entity!.id, "confirm", entity!.revision);
+      const fixed = await repo.update(OWNER, entity!.id, { ...confirmed.data, day: 15 }, confirmed.revision);
+      expect(fixed).toMatchObject({ status: "confirmed", data: { day: 15 } });
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("app rows are added once per name even when confirmed twice concurrently", async () => {
+    const { sql } = await import("kysely");
+    const h = await createBrainHarness();
+    try {
+      await sql.raw(`CREATE SCHEMA IF NOT EXISTS "brain-people"`).execute(h.db);
+      await sql.raw(`CREATE TABLE "brain-people".people (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text, relation text)`).execute(h.db);
+      const { addPersonToApp } = await import("../../../packages/gateway/src/brain/onboarding/seed-apps.js");
+      await Promise.all([addPersonToApp(h.db, { name: "Sam Lee", relation: null }), addPersonToApp(h.db, { name: "sam lee", relation: null })]);
+      await sql`DELETE FROM "brain-people".people`.execute(h.db);
+      // Once Brain added a person, deleting them in the app is the owner's choice: Brain does not add them back.
+      await addPersonToApp(h.db, { name: "Sam Lee", relation: null });
+      expect(Number((await sql<{ n: number }>`SELECT count(*) AS n FROM "brain-people".people`.execute(h.db)).rows[0]!.n)).toBe(0);
+      const links = await sql<{ n: number }>`SELECT count(*) AS n FROM brain_app_links WHERE app = 'brain-people'`.execute(h.db);
+      expect(Number(links.rows[0]!.n)).toBe(1);
+    } finally {
+      await h.close();
+    }
+  });
+});

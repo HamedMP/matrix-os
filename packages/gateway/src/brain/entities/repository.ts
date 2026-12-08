@@ -186,12 +186,15 @@ export class BrainEntityRepository {
     const current = await this.db.selectFrom("brain_entities").select(["id", "kind", "status", "data", "evidence", "revision"])
       .where("id", "=", id).where("owner_id", "=", ownerId).where("deleted_at", "is", null).executeTakeFirst();
     if (!current) throw new BrainError("not_found");
-    // Only candidates are corrected here; once confirmed, the copy in the personal app is the one to edit.
-    if (current.status !== "candidate") throw new BrainError("invalid");
+    // People and subscriptions are corrected while they are candidates; once confirmed, the copy in the
+    // personal app is the one to edit. Dates and recurring events have no app copy and stay correctable.
+    if (current.status === "dismissed") throw new BrainError("invalid");
+    const appCopied = current.kind === "person" || current.kind === "subscription";
+    if (appCopied && current.status !== "candidate") throw new BrainError("invalid");
     const next = toEntity({ ...current, data });
     const row = await this.db.updateTable("brain_entities")
       .set({ data: JSON.stringify(next.data), owner_edited: true, revision: sql`revision + 1`, updated_at: sql`now()` })
-      .where("id", "=", id).where("owner_id", "=", ownerId).where("revision", "=", baseRevision).where("deleted_at", "is", null).where("status", "=", "candidate")
+      .where("id", "=", id).where("owner_id", "=", ownerId).where("revision", "=", baseRevision).where("deleted_at", "is", null).where("status", "=", current.status)
       .returning(["id", "kind", "status", "data", "evidence", "revision"]).executeTakeFirst();
     if (!row) throw new BrainEntityConflict(toEntity(current));
     const entity = toEntity(row);
