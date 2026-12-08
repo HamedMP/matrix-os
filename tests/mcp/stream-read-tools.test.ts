@@ -43,5 +43,15 @@ describe("MCP stream read tools (M2)", () => {
     expect(body).toMatchObject({ ok: true, events: [{ seq: 1 }, { seq: 2 }], cursor: "e9.2" });
     const stale = await client.callTool({ name: "terminal_events_read", arguments: { after: "old.3", waitSeconds: 5 } });
     expect(stale.isError).toBe(true);
+
+    // Fault: a read larger than 256 KB fails the same way forever. It returns what fits and the cursor to go on.
+    const big = log.head();
+    for (let i = 0; i < 6; i++) log.append({ type: "x".repeat(60_000), seq: 10 + i });
+    const first = JSON.parse(((await client.callTool({ name: "terminal_events_read", arguments: { after: big, waitSeconds: 5 } })).content as { text: string }[])[0]!.text);
+    expect(first.ok).toBe(true);
+    expect(first.more).toBe(true);
+    expect(first.events.length).toBe(4);
+    const rest = JSON.parse(((await client.callTool({ name: "terminal_events_read", arguments: { after: first.cursor, waitSeconds: 5 } })).content as { text: string }[])[0]!.text);
+    expect(rest.events.map((e: { seq: number }) => e.seq)).toEqual([14, 15]);
   });
 });

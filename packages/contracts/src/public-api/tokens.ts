@@ -24,7 +24,7 @@ export function isTokenGrantableScope(scope: AppOsScope): boolean {
 }
 
 /** Scope bundles of 22.2. Admin can list and revoke tokens but never create one. */
-const READ_ONLY = ["system.read", "computers.read", "terminal.list", "views.state", "chats.read", "agents.read", "apps.read", "usage.read"] as const;
+const READ_ONLY = ["system.read", "computers.read", "terminal.list", "views.state", "chats.read", "agents.read", "apps.read", "usage.read", "mcp.read"] as const;
 export const TOKEN_SCOPE_BUNDLES = {
   read_only: { title: "Read-only", detail: "See computers, terminals, chats and agents", scopes: [...READ_ONLY] },
   terminals: { title: "Terminals", detail: "Read and type into terminals", scopes: [...READ_ONLY, "terminal.observe", "terminal.control"] },

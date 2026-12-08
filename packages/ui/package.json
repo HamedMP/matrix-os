@@ -22,6 +22,7 @@
     "./theme-gallery": "./src/theme-gallery/index.ts",
     "./connect-agent": "./src/connect-agent/index.ts",
     "./mcp-settings": "./src/mcp-settings/index.ts",
+    "./studio-commands": "./src/studio-commands/index.ts",
     "./terminal-agents": "./src/terminal-agents/index.ts",
     "./terminal-pane-tree": "./src/terminal-pane-tree/index.ts",
     "./terminal-status-sidebar": "./src/terminal-status-sidebar/index.ts",

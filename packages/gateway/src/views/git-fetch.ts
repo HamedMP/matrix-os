@@ -60,6 +60,7 @@ export async function resolveLocalViewSource(homePath: string, appSlug: string):
 export function gitCloneArgs(url: string, ref: string | null, dest: string): string[] {
   return [
     "-c", "core.hooksPath=/dev/null",
+    "-c", "core.symlinks=false",
     "-c", "http.followRedirects=false",
     "-c", "protocol.allow=never",
     "-c", "protocol.https.allow=always",
@@ -115,10 +116,20 @@ async function treeBytes(dir: string, limit: number): Promise<number> {
 
 function run(gitPath: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number, watch?: { dir: string; maxBytes: number }): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(gitPath, args, { env, stdio: ["ignore", "pipe", "pipe"] });
+    // Its own process group, so a kill also stops git-remote-https and index-pack.
+    const child = spawn(gitPath, args, { env, stdio: ["ignore", "pipe", "pipe"], detached: true });
     let stdout = "";
     let failure: GitFetchErrorCode | null = null;
-    const stop = (code: GitFetchErrorCode) => { failure ??= code; child.kill("SIGKILL"); };
+    let settled = false;
+    const killGroup = () => {
+      try {
+        if (child.pid) process.kill(-child.pid, "SIGKILL");
+      } catch (error: unknown) {
+        // ESRCH: the group already exited.
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") console.warn("[views] git kill failed", (error as NodeJS.ErrnoException).code ?? "UnknownError");
+      }
+    };
+    const stop = (code: GitFetchErrorCode) => { failure ??= code; killGroup(); };
     const timer = setTimeout(() => stop("timeout"), timeoutMs);
     let polling = false;
     const poll = watch ? setInterval(() => {
@@ -129,19 +140,27 @@ function run(gitPath: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs:
         (error: unknown) => console.warn("[views] git size check failed", error instanceof Error ? error.name : "UnknownError"),
       ).finally(() => { polling = false; });
     }, SIZE_POLL_MS) : null;
+    const settle = (outcome: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (poll) clearInterval(poll);
+      outcome();
+    };
     child.stdout.on("data", (chunk: Buffer) => { if (stdout.length < 4096) stdout += chunk.toString("utf8"); });
     // stderr is drained and dropped: it can echo remote text, which never reaches a client.
     child.stderr.resume();
     child.on("error", (error) => {
-      console.warn("[views] git did not start", error.name);
-      failure ??= "failed";
+      // A spawn failure (ENOENT, EMFILE) may never emit close.
+      console.warn("[views] git did not start", (error as NodeJS.ErrnoException).code ?? error.name);
+      settle(() => reject(new GitFetchError(failure ?? "failed")));
     });
     child.on("close", (code) => {
-      clearTimeout(timer);
-      if (poll) clearInterval(poll);
-      if (failure) reject(new GitFetchError(failure));
-      else if (code !== 0) reject(new GitFetchError("failed"));
-      else resolve(stdout);
+      settle(() => {
+        if (failure) reject(new GitFetchError(failure));
+        else if (code !== 0) reject(new GitFetchError("failed"));
+        else resolve(stdout);
+      });
     });
   });
 }

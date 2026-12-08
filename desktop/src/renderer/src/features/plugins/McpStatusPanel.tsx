@@ -15,6 +15,10 @@ export function McpStatusPanel() {
   const [servers, setServers] = useState<McpServerSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // A different computer: drop the previous one's rows before loading.
+  const [seenApi, setSeenApi] = useState(api);
+  if (seenApi !== api) { setSeenApi(api); setServers(null); setError(null); }
+
   useEffect(() => {
     if (!api || !enabled) return;
     let current = true;

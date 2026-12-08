@@ -27,6 +27,10 @@ function Dot({ color }: { color: string }) {
 
 /** Spec 2773 A5 (Figma 12.1, 3g.19): Core MCP and every connected server, with a failure card and Retry. */
 export function McpServerStatus({ coreToolCount, servers, error, logs, onRetry }: McpServerStatusProps) {
+  // Each fresh list remounts the rows, so a retry result never outlives the list it came from.
+  const [generation, setGeneration] = useState(0);
+  const [seenServers, setSeenServers] = useState(servers);
+  if (seenServers !== servers) { setSeenServers(servers); setGeneration((value) => value + 1); }
   return (
     <section aria-label="MCP status" style={{ display: "grid", gap: 12 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, padding: 12, border: `1px solid ${LINE}`, borderRadius: 10 }}>
@@ -39,9 +43,8 @@ export function McpServerStatus({ coreToolCount, servers, error, logs, onRetry }
       </div>
       {error ? <p role="alert" style={{ color: DANGER, fontSize: 13, margin: 0 }}>{error}</p> : null}
       {servers === null && !error ? <p style={{ color: SECONDARY, fontSize: 13, margin: 0 }}>Loading servers…</p> : null}
-      {/* Keyed by state too, so a fresh list replaces a row's retry result. */}
       {servers?.map((server) => (
-        <ServerRow key={`${server.id}:${server.status}:${server.toolCount ?? "?"}:${server.reason ?? ""}`} server={server} logs={logs?.[server.id]} onRetry={onRetry} />
+        <ServerRow key={`${generation}:${server.id}`} server={server} logs={logs?.[server.id]} onRetry={onRetry} />
       ))}
     </section>
   );

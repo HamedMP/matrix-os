@@ -26,7 +26,8 @@ export function tokenOwnerIds(env: Readonly<Record<string, string | undefined>>)
   const configured = [env.MATRIX_CLERK_USER_ID, env.MATRIX_USER_ID].filter((id): id is string => Boolean(id));
   if (configured.length > 0) return configured;
   if (env.NODE_ENV === "production" || env.MATRIX_AUTH_ALLOW_INSECURE_DEV !== "1") return [];
-  return [env.MATRIX_PLATFORM_DEV_OWNER?.trim() || "default"];
+  const owner = env.MATRIX_PLATFORM_DEV_OWNER?.trim() || "default";
+  return /^[A-Za-z0-9_-]{1,64}$/.test(owner) ? [owner] : [];
 }
 
 export interface PublicApiRegistration {

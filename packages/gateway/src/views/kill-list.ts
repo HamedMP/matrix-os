@@ -7,12 +7,17 @@ const MAX_KILL_LIST_BYTES = 256 * 1024;
 const SAFE_HANDLE = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
 export type KillReason = ViewKillList["views"][number]["reason"];
-export interface ViewKillListClient { killed(): Promise<ReadonlyMap<string, KillReason>> }
+export interface ViewKillListClient {
+  /** The current list, at once; a due refresh runs in the background, so a slow platform never delays views.list. */
+  killed(): Promise<ReadonlyMap<string, KillReason>>;
+  /** Resolves when the refresh in flight (if any) settles. */
+  settled(): Promise<void>;
+}
 
 /**
- * The platform's view kill list (spec 2773 B6), cached for an hour. A failed
- * refresh keeps the last list; before the first success the list is empty, so
- * built-in and first-party views always launch.
+ * The platform's view kill list (spec 2773 B6), cached for an hour. The first
+ * fetch starts at once; a failed refresh keeps the last list. Built-ins are
+ * never on it, so they always list and launch.
  */
 export function createViewKillListClient(options: {
   platformInternalUrl?: string; handle?: string; upgradeToken?: string; fetch?: typeof fetch; now?: () => number;
@@ -52,15 +57,20 @@ export function createViewKillListClient(options: {
     }
   }
 
+  function refreshIfDue(): void {
+    if (!url || inFlight) return;
+    if (now() - lastAttempt < (lastOk ? KILL_LIST_TTL_MS : KILL_LIST_RETRY_MS)) return;
+    inFlight = refresh().finally(() => { inFlight = null; });
+  }
+  refreshIfDue();
+
   return {
     async killed() {
-      if (!url) return current;
-      const age = now() - lastAttempt;
-      if (age >= (lastOk ? KILL_LIST_TTL_MS : KILL_LIST_RETRY_MS)) {
-        inFlight ??= refresh().finally(() => { inFlight = null; });
-        await inFlight;
-      }
+      refreshIfDue();
       return current;
+    },
+    async settled() {
+      await inFlight;
     },
   };
 }

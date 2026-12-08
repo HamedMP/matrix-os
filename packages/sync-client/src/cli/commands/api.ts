@@ -13,7 +13,7 @@ export function exitCodeFor(code: ClientErrorCode | string): number {
     case "unauthorized": case "not_authenticated": case "auth_expired": return API_EXIT_CODES.auth;
     case "not_found": return API_EXIT_CODES.notFound;
     case "denied": case "undeclared": case "approval_required": return API_EXIT_CODES.denied;
-    case "unavailable": case "timeout": case "offline": return API_EXIT_CODES.unavailable;
+    case "unavailable": case "timeout": case "offline": case "update_required": return API_EXIT_CODES.unavailable;
     case "invalid_request": return API_EXIT_CODES.usage;
     default: return API_EXIT_CODES.error;
   }

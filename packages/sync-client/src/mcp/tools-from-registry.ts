@@ -108,15 +108,31 @@ function registerStreamReadTool(server: McpServer, tool: RegistryTool, client: M
   }, async (args: { computer?: string; after?: string; limit?: number; waitSeconds?: number }) => {
     const limit = args.limit ?? 100;
     const waitMs = (args.waitSeconds ?? 0) * 1000;
+    // Room for the envelope; events past the budget wait for the next read, from the last kept cursor.
+    const budget = MAX_MCP_TOOL_OUTPUT_BYTES - 1024;
     const events: unknown[] = [];
+    let bytes = 0;
+    let truncated = false;
     let cursor: string | undefined = args.after;
     let error: string | null = null;
     await new Promise<void>((resolve) => {
       let settle: ReturnType<typeof setTimeout> | null = null;
-      const finish = () => { if (settle) clearTimeout(settle); subscription.close(); resolve(); };
-      const subscription = client.computer(args.computer ?? defaultComputer).subscribe(tool.operation as never, {
+      let done = false;
+      let subscription: { close(): void } | null = null;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        if (settle) clearTimeout(settle);
+        subscription?.close();
+        resolve();
+      };
+      subscription = client.computer(args.computer ?? defaultComputer).subscribe(tool.operation as never, {
         ...(args.after ? { after: args.after as never } : {}),
         onEvent: (event, frame) => {
+          if (done) return;
+          const size = Buffer.byteLength(JSON.stringify(event)) + 1;
+          if (bytes + size > budget) { truncated = true; finish(); return; }
+          bytes += size;
           events.push(event);
           cursor = frame.cursor;
           if (events.length >= limit) finish();
@@ -126,11 +142,16 @@ function registerStreamReadTool(server: McpServer, tool: RegistryTool, client: M
         resync: async () => { error = "resync_required"; finish(); return undefined; },
         onError: (code) => { error = code; finish(); },
       });
-      settle = setTimeout(finish, Math.max(waitMs, 250));
+      // A subscribe that failed synchronously already finished; close what it returned.
+      if (done) subscription.close();
+      else settle = setTimeout(finish, Math.max(waitMs, 250));
     });
     if (error && events.length === 0) {
       return { isError: true, content: [{ type: "text" as const, text: JSON.stringify({ ok: false, error: { code: error, message: error === "resync_required" ? "The cursor is too old; read the current state, then read again without a cursor." : clientErrorMessage(error) } }) }] };
     }
-    return capped({ ok: true, events, cursor: cursor ?? null });
+    if (truncated && events.length === 0) {
+      return { isError: true, content: [{ type: "text" as const, text: JSON.stringify({ ok: false, error: { code: "payload_too_large", message: "One event is larger than 256 KB." } }) }] };
+    }
+    return capped({ ok: true, events, cursor: cursor ?? null, ...(truncated ? { more: true } : {}) });
   });
 }

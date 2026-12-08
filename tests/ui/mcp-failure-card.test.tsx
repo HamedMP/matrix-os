@@ -50,3 +50,17 @@ describe("MCP status and failure card (A5)", () => {
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 });
+
+describe("MCP status list refresh", () => {
+  // Fault: after a Retry, a refreshed list keeps showing the old retry result.
+  it("replaces a row's retry result when a new list arrives", async () => {
+    const failed = server({ status: "unavailable", toolCount: null, reason: "unreachable" });
+    const onRetry = vi.fn().mockResolvedValue(server({ toolCount: 7 }));
+    const { rerender } = render(<McpServerStatus coreToolCount={31} servers={[failed]} onRetry={onRetry} />);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.getByText("7 tools")).toBeTruthy());
+    rerender(<McpServerStatus coreToolCount={31} servers={[{ ...failed }]} onRetry={onRetry} />);
+    expect(screen.queryByText("7 tools")).toBeNull();
+    expect(screen.getByTestId("mcp-server-srv_1").textContent).toContain("Unavailable");
+  });
+});

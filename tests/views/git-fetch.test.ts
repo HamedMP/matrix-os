@@ -53,7 +53,7 @@ describe("view Git sources (B5, spec 2773 security)", () => {
       expect(result.sha).toBe("0123456789abcdef0123456789abcdef01234567");
       expect(existsSync(join(result.dir, "matrix.json"))).toBe(true);
       const { args, env } = await git.record();
-      for (const flag of ["core.hooksPath=/dev/null", "http.followRedirects=false", "protocol.allow=never", "protocol.https.allow=always"]) expect(args).toContain(flag);
+      for (const flag of ["core.hooksPath=/dev/null", "core.symlinks=false", "http.followRedirects=false", "protocol.allow=never", "protocol.https.allow=always"]) expect(args).toContain(flag);
       expect(args).toEqual(expect.arrayContaining(["--depth", "1", "--no-recurse-submodules", "--branch", "main", "--", "https://github.com/acme/agents-first"]));
       expect(env.ANTHROPIC_API_KEY).toBeUndefined();
       expect(env.GIT_TERMINAL_PROMPT).toBe("0");
@@ -73,6 +73,18 @@ describe("view Git sources (B5, spec 2773 security)", () => {
     expect(await tempRootContents(root)).toEqual([]);
   });
 
+  // Fault: git's children outlive the kill and keep writing.
+  it("kills the whole process group at the time limit", async () => {
+    const root = await temp("git-root-");
+    const marker = join(root, "child-alive");
+    const childCode = `setTimeout(() => require("node:fs").writeFileSync(${JSON.stringify(marker)}, "x"), 1500)`;
+    const git = await fakeGit(`require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(childCode)}], { stdio: "ignore" }); setTimeout(() => {}, 10000);`);
+    await expect(fetchGitViewSource({ git: "https://github.com/a/b" }, { gitPath: git.gitPath, timeoutMs: 300, tempRoot: root }))
+      .rejects.toMatchObject({ code: "timeout" });
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    expect(existsSync(marker)).toBe(false);
+  });
+
   it("kills a clone at the time limit", async () => {
     const root = await temp("git-root-");
     const git = await fakeGit(`setTimeout(() => {}, 10000);`);
@@ -82,14 +94,16 @@ describe("view Git sources (B5, spec 2773 security)", () => {
   });
 
   it("refuses a refused source before running git", async () => {
-    await expect(fetchGitViewSource({ git: "https://example.com/a/b" }, { gitPath: "/nonexistent" })).rejects.toBeInstanceOf(GitFetchError);
+    await expect(fetchGitViewSource({ git: "https://example.com/a/b" }, { gitPath: "/nonexistent" })).rejects.toMatchObject({ code: "refused" });
+    // A git that cannot start fails (and settles) rather than hanging.
+    await expect(fetchGitViewSource({ git: "https://github.com/a/b" }, { gitPath: "/nonexistent" })).rejects.toMatchObject({ code: "failed" });
   });
 
   // The real git honours the protocol rule: even if a file:// URL got through, git refuses it.
   it("makes real git refuse a non-https transport", async () => {
     const dir = await temp("git-real-");
     const bare = join(dir, "bare.git");
-    if (spawnSync("git", ["init", "--bare", "-q", bare]).status !== 0) return;
+    expect(spawnSync("git", ["init", "--bare", "-q", bare]).status).toBe(0);
     const result = spawnSync("git", gitCloneArgs(`file://${bare}`, null, join(dir, "out")), { env: { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
     expect(result.status).not.toBe(0);
     expect(String(result.stderr)).toMatch(/transport 'file' not allowed/);

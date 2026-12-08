@@ -44,6 +44,8 @@ export async function readThemeFile(homePath: string, slug: string): Promise<The
 }
 
 export const MAX_APP_THEMES = 16;
+/** ThemeListSchema's bound: built-ins, files and app themes together. */
+const MAX_LISTED_THEMES = MAX_THEME_FILES + 64;
 
 /** Themes an installed app adds in `contributes.themes` (spec 2773 T4), keyed `app:<appSlug>.<id>`. */
 export async function readAppThemes(homePath: string): Promise<{ id: string; read: ThemeFileRead }[]> {
@@ -101,15 +103,19 @@ export async function listThemes(homePath: string, options: { has?: "chrome" | "
   catch (error: unknown) {
     if (!isMissing(error)) throw error;
   }
-  const skipped = Math.max(0, names.length - MAX_THEME_FILES);
+  let skipped = Math.max(0, names.length - MAX_THEME_FILES);
   for (const name of names.slice(0, MAX_THEME_FILES)) {
     const slug = FILE_SLUG.exec(name)![1]!;
     const summary = summarizeThemeFile(slug, await readThemeFile(homePath, slug));
     if (summary) items.push(summary);
   }
+  // App themes share the list's cap; the rest are counted as skipped, and a repeated id is listed once.
+  const seen = new Set(items.map((item) => item.id));
   for (const theme of await readAppThemes(homePath)) {
+    if (seen.has(theme.id)) continue;
+    if (items.length >= MAX_LISTED_THEMES) { skipped += 1; continue; }
     const summary = summarizeThemeFile(theme.id.slice(theme.id.indexOf(".") + 1), theme.read, theme.id);
-    if (summary) items.push(summary);
+    if (summary) { items.push(summary); seen.add(theme.id); }
   }
   const filtered = options.has ? items.filter((item) => item.has[options.has!]) : items;
   return ThemeListSchema.parse({ items: filtered, skipped });

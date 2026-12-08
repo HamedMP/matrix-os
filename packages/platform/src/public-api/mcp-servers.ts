@@ -42,13 +42,27 @@ export function summarizeMcpServer(server: McpBrokerServer, failure?: McpServerS
   };
 }
 
-function failureReason(error: unknown): McpServerSummary['reason'] | 'not_found' | 'retryable' {
+const TRANSIENT_NET_CODES = new Set(['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'EPIPE', 'ECONNABORTED', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET']);
+/** The Custom MCP client's own transient failures (`custom-mcp/client.ts`): fixed messages, no code. */
+const TRANSIENT_CLIENT_MESSAGES = new Set(['Custom MCP request timed out', 'Custom MCP server request failed', 'Custom MCP session capacity exceeded']);
+
+/**
+ * Why a discovery failed. The broker's own errors carry a code; network and
+ * client errors pass through it as plain errors. Only unreachable is retried.
+ */
+export function mcpFailureReason(error: unknown): McpServerSummary['reason'] | 'not_found' | 'retryable' {
   const code = error && typeof error === 'object' && 'code' in error ? String((error as { code: unknown }).code) : '';
-  if (code === 'not_found' || code === 'forbidden') return 'not_found';
-  if (code === 'upstream') return 'retryable';
-  if (code === 'conflict') return 'conflict';
-  if (code === 'invalid') return 'too_many_tools';
-  if (code === 'action_required' || code === 'oauth_client_setup_required') return 'managed_elsewhere';
+  if (error instanceof Error && error.name === 'CustomMcpBrokerError') {
+    if (code === 'not_found' || code === 'forbidden') return 'not_found';
+    if (code === 'conflict') return 'conflict';
+    // In discovery, `invalid` and `upstream` are the tool limit (broker.ts discover).
+    if (code === 'invalid' || code === 'upstream') return 'too_many_tools';
+    if (code === 'action_required' || code === 'oauth_client_setup_required') return 'managed_elsewhere';
+    return 'unknown';
+  }
+  if (TRANSIENT_NET_CODES.has(code)) return 'retryable';
+  if (error instanceof Error && TRANSIENT_CLIENT_MESSAGES.has(error.message)) return 'retryable';
+  if (error instanceof Error && error.message === 'Custom MCP tool limit exceeded') return 'too_many_tools';
   return 'unknown';
 }
 
@@ -66,12 +80,14 @@ export function createMcpServerHandlers(deps: McpServerHandlerDeps) {
     const userId = await deps.resolveUserId(clerkUserId);
     if (!userId) return appOsFailure('not_found');
     let lastReason: McpServerSummary['reason'] = 'unreachable';
+    let attempts = 0;
     for (let attempt = 1; attempt <= MCP_RETRY_ATTEMPTS; attempt++) {
+      attempts = attempt;
       try {
         const server = await deps.discover(userId, serverId);
-        return { ok: true, result: { server: summarizeMcpServer(server), attempts: attempt } };
+        return { ok: true, result: { server: summarizeMcpServer(server), attempts } };
       } catch (error: unknown) {
-        const reason = failureReason(error);
+        const reason = mcpFailureReason(error);
         if (reason === 'not_found') return appOsFailure('not_found');
         console.warn('[public-api] mcp retry failed', error instanceof Error ? error.name : 'UnknownError', reason);
         if (reason !== 'retryable') { lastReason = reason; break; }
@@ -80,7 +96,7 @@ export function createMcpServerHandlers(deps: McpServerHandlerDeps) {
     }
     const current = (await deps.list(userId)).find((server) => server.id === serverId);
     if (!current) return appOsFailure('not_found');
-    return { ok: true, result: { server: summarizeMcpServer(current, lastReason), attempts: lastReason === 'unreachable' ? MCP_RETRY_ATTEMPTS : 1 } };
+    return { ok: true, result: { server: summarizeMcpServer(current, lastReason), attempts } };
   }
 
   return { list, retry };

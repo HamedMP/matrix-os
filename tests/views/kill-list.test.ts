@@ -46,20 +46,35 @@ describe("view kill list (B6)", () => {
     let fail = false;
     const { fetcher, calls } = platform(() => { if (fail) throw new Error("boom"); return { version: 1, views: [{ id: "view:bad.main", reason: "abuse" }] }; });
     const client = createViewKillListClient({ platformInternalUrl: "http://platform:9000", handle: "alice", upgradeToken: "up-token", fetch: fetcher, now: () => now });
-    expect([...(await client.killed()).keys()]).toEqual(["view:bad.main"]);
+    // The first fetch starts at boot, before any request.
     expect(calls).toEqual(["http://platform:9000/internal/containers/alice/view-kill-list"]);
+    await client.settled();
+    expect([...(await client.killed()).keys()]).toEqual(["view:bad.main"]);
     now = KILL_LIST_TTL_MS - 1;
     await client.killed();
     expect(calls).toHaveLength(1);
     now = KILL_LIST_TTL_MS;
     fail = true;
+    await client.killed();
+    await client.settled();
     expect([...(await client.killed()).keys()]).toEqual(["view:bad.main"]);
     expect(calls).toHaveLength(2);
+  });
+
+  // Fault: a hung platform makes views.list time out, hiding even the built-ins.
+  it("answers at once while the platform hangs", async () => {
+    const fetcher = vi.fn(() => new Promise<Response>(() => undefined)) as unknown as typeof fetch;
+    const client = createViewKillListClient({ platformInternalUrl: "http://p", handle: "alice", upgradeToken: "up-token", fetch: fetcher });
+    const started = Date.now();
+    expect((await client.killed()).size).toBe(0);
+    expect(Date.now() - started).toBeLessThan(100);
   });
 
   it("is empty without a platform, and refuses a malformed list", async () => {
     expect((await createViewKillListClient({}).killed()).size).toBe(0);
     const { fetcher } = platform(() => ({ version: 1, views: [{ id: "not a view id", reason: "abuse" }] }));
-    expect((await createViewKillListClient({ platformInternalUrl: "http://p", handle: "alice", upgradeToken: "up-token", fetch: fetcher }).killed()).size).toBe(0);
+    const client = createViewKillListClient({ platformInternalUrl: "http://p", handle: "alice", upgradeToken: "up-token", fetch: fetcher });
+    await client.settled();
+    expect((await client.killed()).size).toBe(0);
   });
 });

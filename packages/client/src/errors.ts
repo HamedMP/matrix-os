@@ -5,7 +5,7 @@ import { APP_OS_ERROR_CODES, type AppOsErrorCode } from "@matrix-os/contracts/ap
  * its code (spec 2773 S6). A server string never reaches a screen: UI renders
  * `clientErrorMessage(code)` only.
  */
-export const CLIENT_ERROR_CODES = [...APP_OS_ERROR_CODES, "unauthorized", "timeout", "offline"] as const;
+export const CLIENT_ERROR_CODES = [...APP_OS_ERROR_CODES, "unauthorized", "timeout", "offline", "update_required"] as const;
 export type ClientErrorCode = (typeof CLIENT_ERROR_CODES)[number];
 
 export const GENERIC_ERROR_MESSAGE = "Something went wrong";
@@ -23,6 +23,8 @@ export const CLIENT_ERROR_MESSAGES: Readonly<Record<ClientErrorCode, string>> = 
   unauthorized: "Sign in to Matrix again",
   timeout: "Matrix took too long to answer",
   offline: "Can't reach this computer",
+  /** The computer runs a Matrix release without the public API (spec 2773 E15). */
+  update_required: "Update this computer to use this",
 } satisfies Record<ClientErrorCode, string>);
 
 export function isClientErrorCode(code: unknown): code is ClientErrorCode {
@@ -52,6 +54,7 @@ export function isMatrixClientError(error: unknown): error is MatrixClientError 
 
 /** Codes from a server reply. Unknown codes become `unavailable`, never the server's own text. */
 export function errorFromServerCode(code: unknown, scope?: unknown): MatrixClientError {
-  const known: AppOsErrorCode | "unauthorized" | null = isClientErrorCode(code) && code !== "timeout" && code !== "offline" ? code : null;
+  // Client-side states are never taken from a server.
+  const known: AppOsErrorCode | "unauthorized" | null = isClientErrorCode(code) && code !== "timeout" && code !== "offline" && code !== "update_required" ? code : null;
   return new MatrixClientError(known ?? "unavailable", typeof scope === "string" ? { scope } : {});
 }
