@@ -9,6 +9,8 @@ import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../pac
 import { createStorePlatformClient } from "../../../packages/gateway/src/store/platform-client.js";
 import { AppManifestSchema } from "../../../packages/gateway/src/app-runtime/manifest-schema.js";
 import { registerStoreRoutes } from "../../../packages/gateway/src/store/routes.js";
+import { registerAppRuntimeRoutes } from "../../../packages/gateway/src/server/app-runtime-routes.js";
+import { isTrustedFirstPartyApp, readAppCapabilityAccess } from "../../../packages/gateway/src/app-capabilities/policy.js";
 
 const { privateKey, publicKey } = generateKeyPairSync("ed25519");
 const PEM = publicKey.export({ type: "spki", format: "pem" }).toString();
@@ -85,13 +87,48 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     expect(job).toMatchObject({ state: "installed", stepsDone: 5, launchPath: "apps/garden", firstParty: false });
     const manifest = JSON.parse(await readFile(join(homePath, "apps/garden/matrix.json"), "utf8"));
     expect(manifest.installed_from).toEqual({ store: { listingId: LISTING_ID, versionId: "11111111-2222-4333-8444-555555555555", version: "1.0.0" } });
-    expect(manifest.listingTrust).toBeUndefined();
+    // The artifact's own first_party claim is replaced by the tier the Store vouches for.
+    expect(manifest.listingTrust).toBe("community");
     const policy = JSON.parse(await readFile(join(homePath, "system/app-capabilities.json"), "utf8"));
     expect(policy.apps).toEqual({ "my-crm": { services: { hubspot: ["list_contacts"] } }, garden: { services: { google_calendar: ["list_events"] } } });
     const listed = StoreInstalledPageSchema.parse(await (await app.request("/api/store/installed")).json());
     expect(listed.items.map(i => i.slug)).toEqual(["garden"]);
     expect(await (await app.request(`/api/store/listings/${LISTING_ID}`)).json()).toMatchObject({ installed: true, launchPath: "apps/garden" });
     expect(await readdir(join(homePath, "data/store-staging/installs"))).toEqual([]);
+  });
+
+  it("a Store-installed community app opens under the community policy, never with first-party trust (Codex P0)", async () => {
+    const app = build(signed(GOOD));
+    expect((await install(app)).state).toBe("installed");
+    const runtime = new Hono();
+    const processes = registerAppRuntimeRoutes(runtime, { homePath, appSessionMasterSecret: "test-secret-with-enough-entropy", devAppAuthBypass: false, publicHost: "localhost", onAppError: () => {} });
+    try {
+      const session = await runtime.request("/api/apps/garden/session", { method: "POST" });
+      expect(session.status).toBe(200);
+      expect(session.headers.get("set-cookie")).toContain("garden");
+      expect(await (await runtime.request("/api/apps/garden/manifest")).json()).toMatchObject({ distributionStatus: "installable", manifest: { listingTrust: "community" } });
+      expect((await runtime.request("/api/apps/garden/session-token", { method: "POST" })).status).toBe(200);
+      // Community trust only: no inherited access, just the grant the owner approved at install.
+      expect(await isTrustedFirstPartyApp(homePath, "garden")).toBe(false);
+      expect(await readAppCapabilityAccess(homePath, "garden")).toEqual({ kind: "policy", grant: { services: { google_calendar: ["list_events"], gmail: ["send_email"] } } });
+    } finally { await processes.shutdownAll(); }
+  });
+
+  it("a manifest that only claims Store provenance, with no matching install record, stays blocked (Codex P0)", async () => {
+    const claim = { name: "Fake", slug: "fake", version: "1.0.0", runtime: "static", runtimeVersion: "^1.0.0", listingTrust: "community", installed_from: { store: { listingId: "abc123:fake", versionId: "11111111-2222-4333-8444-555555555555", version: "1.0.0" } } };
+    await mkdir(join(homePath, "apps/fake"), { recursive: true });
+    await writeFile(join(homePath, "apps/fake/matrix.json"), JSON.stringify(claim));
+    const runtime = new Hono();
+    const processes = registerAppRuntimeRoutes(runtime, { homePath, appSessionMasterSecret: "test-secret-with-enough-entropy", devAppAuthBypass: false, publicHost: "localhost", onAppError: () => {} });
+    try {
+      const refused = await runtime.request("/api/apps/fake/session", { method: "POST" });
+      expect(refused.status).toBe(403);
+      expect(await refused.json()).toEqual({ error: "install_blocked_by_policy" });
+      // A record for another listing is not this app's proof either.
+      await mkdir(join(homePath, "data/store-installs"), { recursive: true });
+      await writeFile(join(homePath, "data/store-installs/fake.json"), JSON.stringify({ listingId: "abc123:other", versionId: claim.installed_from.store.versionId, version: "1.0.0", capabilities: [], files: {} }));
+      expect((await runtime.request("/api/apps/fake/session", { method: "POST" })).status).toBe(403);
+    } finally { await processes.shutdownAll(); }
   });
 
   const failures: [string, StoreSignedArtifact][] = [

@@ -8,6 +8,8 @@ import { AppManifestSchema } from "../app-runtime/manifest-schema.js";
 import type { VerifiedFile } from "./artifact-verify.js";
 
 const STAGING_SLOTS = 4;
+/** The trust tier stamped on every community Store install. Never a trusted tier. */
+export const STORE_COMMUNITY_TRUST = "community";
 const PolicySchema = z.object({ apps: z.record(z.string(), z.object({ services: z.record(z.string(), z.array(z.string())) }).loose()) }).loose();
 
 /** The app capability reader rejects a larger policy file, so a write never makes it larger. */
@@ -134,8 +136,9 @@ export async function installCommunityApp(options: { homePath: string; signed: S
       ...options.manifest, name: signed.name, slug, version: signed.version,
       runtime: options.manifest.runtime ?? "static", runtimeVersion: options.manifest.runtimeVersion ?? "^1.0.0",
       installed_from: { store: { listingId: signed.listingId, versionId: signed.versionId, version: signed.version } },
+      // The tier is the Store's, never the artifact's own claim: community, with no first-party defaults.
+      listingTrust: STORE_COMMUNITY_TRUST,
     };
-    delete (manifest as Record<string, unknown>).listingTrust;
     if (!AppManifestSchema.safeParse(manifest).success) throw new StoreError("incompatible");
     await withOwnerFileMutation(homePath, async () => {
       const recordPath = installRecordPath(homePath, slug);
