@@ -5,6 +5,7 @@ import { z } from "zod/v4";
 import { isRequestPrincipalError, mapRequestPrincipalError, type RequestPrincipal } from "../request-principal.js";
 import { MATRIX_MCP_RUN_CONTEXT_KEY, type MatrixMcpRunContext } from "../chat/matrix-mcp-launch.js";
 import { ws5GateEnabled } from "../chat/ws5-gates.js";
+import type { ChatMemoryContextSource } from "./context-builder.js";
 import { MemoryConflictError, MemoryNotStoredError } from "./errors.js";
 import { MemoryRememberToolInputSchema, type MemoryLearningService } from "./learning.js";
 import type { MemoryPort } from "./port.js";
@@ -37,6 +38,7 @@ function fail(context: Context, error: unknown) {
 export function createMemoryLearningRoutes(options: {
   learning: MemoryLearningService | null;
   port: MemoryPort | null;
+  recordMemoryUsage?: ChatMemoryContextSource["recordUsage"];
   getPrincipal(context: Context): RequestPrincipal;
   env?: Readonly<Record<string, string | undefined>>;
 }): Hono {
@@ -74,6 +76,7 @@ export function createMemoryLearningRoutes(options: {
       // Search and browse share one scope filter: private never reaches a shared chat, other projects never leak.
       const items = await port.recallForConsumer(owner, { kind: "chat", shared: runChat?.shared ?? false,
         ...(runChat?.projectId ? { projectId: runChat.projectId } : {}), ...(input.query ? { query: input.query } : {}) }, input.limit);
+      if (runChat?.chatId) options.recordMemoryUsage?.(items.map((item) => item.id), runChat.chatId);
       return context.json({ memories: items.map((item) => ({ id: item.id, content: item.content, kind: item.kind, pinned: item.pinned })) });
     } catch (error: unknown) { return fail(context, error); }
   });

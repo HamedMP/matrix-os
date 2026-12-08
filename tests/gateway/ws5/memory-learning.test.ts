@@ -12,6 +12,7 @@ import { MemoryRepository } from "../../../packages/gateway/src/memory/repositor
 import { MemoryLearningService } from "../../../packages/gateway/src/memory/learning.js";
 import { createMemoryLearningRoutes } from "../../../packages/gateway/src/memory/memory-learning-routes.js";
 import { createMemoryPort } from "../../../packages/gateway/src/memory/port.js";
+import { createMemoryUsageRecorder } from "../../../packages/gateway/src/memory/usage-recorder.js";
 import { MATRIX_MCP_RUN_CONTEXT_KEY, createMatrixMcpCapabilityRegistry } from "../../../packages/gateway/src/chat/matrix-mcp-launch.js";
 import { createWs5TestApp, seedChatMessages } from "./ws5-test-app.js";
 
@@ -160,6 +161,44 @@ it("searches only memories the run's chat may see", async () => {
   await memory.remember(h.owner(), { content: "Deploy with fly for A", kind: "fact", scope: "project", scopeRef: "proj_a", source: { kind: "chat", label: "x" }, state: "active" });
   const found = await (await call(routes({ run: true }), "/api/memory/recall", { query: "deploy" })).json();
   expect(found.memories.map((m: { content: string }) => m.content)).toEqual(["Deploy with fly for A"]);
+});
+
+it("records chat usage only for memories returned by explicit recall", async () => {
+  const owner = h.owner();
+  const source = { kind: "chat" as const, label: "Deployment" };
+  await sql`UPDATE chats SET project_id = 'proj_a' WHERE id = ${chatId}`.execute(h.fixture.db);
+  const { item: recalled } = await memory.remember(owner, {
+    content: "Deploy with fly for A", kind: "fact", source, state: "active", pinned: true,
+  });
+  const { item: beyondLimit } = await memory.remember(owner, {
+    content: "Deploy after tests pass", kind: "fact", source, state: "active",
+  });
+  const { item: outsideScope } = await memory.remember(owner, {
+    content: "Deploy with vault B", kind: "fact", source, state: "active", scope: "project", scopeRef: "proj_b", pinned: true,
+  });
+  const usage = createMemoryUsageRecorder(h.fixture.db as never);
+  const app = new Hono();
+  app.use("*", async (c, next) => {
+    c.set(MATRIX_MCP_RUN_CONTEXT_KEY as never, { actorId: owner.ownerId, runId, scope: "chat_call" } as never);
+    await next();
+  });
+  const options = { app, chatRepository: h.chats, orchestrator: null,
+    getPrincipal: () => ({ source: "jwt" as const, userId: owner.ownerId }),
+    env: { MATRIX_FLAGS: "all" }, recordMemoryUsage: usage.enqueue };
+  registerWs5ChatRoutes(options);
+  try {
+    const response = await call(app, "/api/memory/recall", { query: "deploy", limit: 1 });
+    expect(response.status).toBe(200);
+    expect((await response.json()).memories).toEqual([
+      { id: recalled.id, content: recalled.content, kind: "fact", pinned: true },
+    ]);
+  } finally {
+    await usage.close();
+  }
+  expect(await memory.usages(owner, recalled.id)).toMatchObject([{ consumerKind: "chat", consumerId: chatId }]);
+  expect(await memory.get(owner, recalled.id)).toMatchObject({ useCount: 1 });
+  expect(await memory.usages(owner, beyondLimit.id)).toEqual([]);
+  expect(await memory.usages(owner, outsideScope.id)).toEqual([]);
 });
 
 // Fault: a coding-agent session (no chat run) can never offer a memory, and recall hides the owner's private ones.
