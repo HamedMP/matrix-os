@@ -620,6 +620,15 @@ export const EVENT_CHANNELS = {
       state: EmbedStateSchema,
     })
     .strict(),
+  // WS-9 B-6: a routed Browser tab's route, per computer slot (the value `browser:network-log` takes).
+  // `lost`: the tunnel closed, stalled or could not open; `reconnecting`: a new attempt after a loss;
+  // `connected`: the route is up (first time, or recovered).
+  "browser:route-state": z
+    .object({
+      computerId: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
+      state: z.enum(["connected", "reconnecting", "lost"]),
+    })
+    .strict(),
   "notification:clicked": DesktopNotificationOpenSchema,
   "runtime:thread-event": z.object({
     threadId: ThreadIdSchema,

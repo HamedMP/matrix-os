@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EmbedService } from "@desktop/main/embeds/embed-service";
 import type { Bounds } from "@desktop/main/embeds/embed-manager";
-import { createBrowserRouter, routedPartitionFor } from "@desktop/main/browser-router/router";
+import { createBrowserRouter, RouteLimitError, routedPartitionFor } from "@desktop/main/browser-router/router";
+import { activeComputerOnly } from "@desktop/main/browser-router/active-computer";
+import type { RouteState } from "@desktop/main/browser-router/route-client";
+import { EVENT_CHANNELS } from "@desktop/shared/ipc-contract";
 
 vi.mock("electron", () => ({
   net: { request: vi.fn() },
@@ -113,8 +116,181 @@ describe("WS-9 C2 routed browser router", () => {
   });
 });
 
+// Detects: a computer's proxy and tunnel staying up after its last routed tab closed, and the
+// 16-route cap closing a route whose tabs are still open.
+describe("WS-9 C2 routed routes are held by their tabs", () => {
+  function fixture(options: { account?: () => string | null; setProxy?: () => Promise<void> } = {}) {
+    const closedClients: string[] = [];
+    const closedProxies: number[] = [];
+    const clientStates = new Map<string, (state: RouteState) => void>();
+    const events: Array<{ computerId: string; state: string }> = [];
+    let nextPort = 53_000;
+    const router = createBrowserRouter({
+      getGatewayOrigin: () => "https://app.example.test",
+      getToken: () => "token",
+      getAccount: options.account ?? (() => "hamed"),
+      sessionFor: () => ({ setProxy: options.setProxy ?? (async () => {}) }),
+      createClient: ({ runtimeSlot, onState }) => {
+        clientStates.set(runtimeSlot, onState!);
+        return { open: vi.fn(), close: () => closedClients.push(runtimeSlot), state: () => "routed" } as never;
+      },
+      startProxy: async () => {
+        const port = nextPort;
+        nextPort += 1;
+        return { port, username: "matrix", password: "secret", close: async () => { closedProxies.push(port); } };
+      },
+      onRouteState: (event) => events.push(event),
+    });
+    return { router, closedClients, closedProxies, clientStates, events };
+  }
+
+  it("closes the proxy and the tunnel when the last tab on a computer lets go, and not before", async () => {
+    const { router, closedClients, closedProxies } = fixture();
+    const first = await router.acquire("build");
+    const second = await router.acquire("build");
+    expect(second.partition).toBe(first.partition);
+    first.release();
+    // Releasing the same tab twice never counts for another tab.
+    first.release();
+    await vi.waitFor(() => expect(router.routedPartition("build")).not.toBeNull());
+    expect(closedClients).toEqual([]);
+    second.release();
+    await vi.waitFor(() => expect(closedProxies).toEqual([53_000]));
+    expect(closedClients).toEqual(["build"]);
+    expect(router.routedPartition("build")).toBeNull();
+    expect(router.credentialFor("127.0.0.1", 53_000)).toBeNull();
+    // The next tab routes that computer afresh.
+    const again = await router.acquire("build");
+    expect(again.partition).toBe(first.partition);
+    expect(router.credentialFor("127.0.0.1", 53_001)).not.toBeNull();
+    await router.close();
+  });
+
+  it("refuses a 17th computer with a typed error while all 16 have tabs, and closes none of them", async () => {
+    const { router, closedClients } = fixture();
+    const leases = [];
+    for (let index = 0; index < 16; index += 1) leases.push(await router.acquire(`c${index}`));
+    await expect(router.acquire("c16")).rejects.toBeInstanceOf(RouteLimitError);
+    await expect(router.acquire("c16")).rejects.toMatchObject({ code: "too_many_routes" });
+    await expect(router.partitionFor("c16")).rejects.toBeInstanceOf(RouteLimitError);
+    expect(closedClients).toEqual([]);
+    // Once a computer's last tab is closed there is room.
+    leases[3]!.release();
+    await vi.waitFor(() => expect(closedClients).toEqual(["c3"]));
+    expect((await router.acquire("c16")).partition).toBe(routedPartitionFor("c16", "hamed"));
+    expect(closedClients).toEqual(["c3"]);
+    await router.close();
+  });
+
+  it("makes room only from routes without tabs", async () => {
+    const { router, closedClients } = fixture();
+    // c0 was only looked up (no tab holds it); the other fifteen have a tab each.
+    await router.partitionFor("c0");
+    for (let index = 1; index < 16; index += 1) await router.acquire(`c${index}`);
+    await router.acquire("c16");
+    expect(closedClients).toEqual(["c0"]);
+    await expect(router.acquire("c17")).rejects.toBeInstanceOf(RouteLimitError);
+    await router.close();
+  });
+
+  it("a tab from before an auth change cannot release the route of a tab opened after it", async () => {
+    const { router, closedClients } = fixture();
+    const before = await router.acquire("build");
+    await router.authChanged();
+    expect(closedClients).toEqual(["build"]);
+    const after = await router.acquire("build");
+    before.release();
+    expect(router.routedPartition("build")).not.toBeNull();
+    expect(closedClients).toEqual(["build"]);
+    after.release();
+    await vi.waitFor(() => expect(closedClients).toEqual(["build", "build"]));
+  });
+
+  it("hands a tab its hold on the route only for the active computer", async () => {
+    const { router, closedClients } = fixture();
+    const routed = activeComputerOnly(router, () => "build");
+    await expect(routed.acquire!("work")).rejects.toThrow(/active computer/);
+    expect(router.routedPartition("work")).toBeNull();
+    const lease = await routed.acquire!("build");
+    lease.release();
+    await vi.waitFor(() => expect(closedClients).toEqual(["build"]));
+  });
+
+  it("discards a route still being set up when the router closes", async () => {
+    let finish!: () => void;
+    const { router, closedClients, closedProxies } = fixture({ setProxy: () => new Promise<void>((resolve) => { finish = resolve; }) });
+    const building = router.acquire("build");
+    await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+    await router.close();
+    finish();
+    await expect(building).rejects.toThrow();
+    expect(closedClients).toEqual(["build"]);
+    expect(closedProxies).toEqual([53_000]);
+    expect(router.routedPartition("build")).toBeNull();
+  });
+
+  it("reports a route as lost, reconnecting and connected again, per computer", async () => {
+    const { router, clientStates, events } = fixture();
+    const lease = await router.acquire("build");
+    const client = clientStates.get("build")!;
+    // The first connect is not a recovery.
+    client("connecting");
+    client("routed");
+    client("route_lost");
+    client("connecting");
+    client("routed");
+    client("route_lost");
+    client("connecting");
+    client("route_lost");
+    expect(events).toEqual([
+      { computerId: "build", state: "connected" },
+      { computerId: "build", state: "lost" },
+      { computerId: "build", state: "reconnecting" },
+      { computerId: "build", state: "connected" },
+      { computerId: "build", state: "lost" },
+      { computerId: "build", state: "reconnecting" },
+      { computerId: "build", state: "lost" },
+    ]);
+    for (const event of events) expect(EVENT_CHANNELS["browser:route-state"].safeParse(event).success).toBe(true);
+    expect(EVENT_CHANNELS["browser:route-state"].safeParse({ computerId: "build", state: "idle" }).success).toBe(false);
+    expect(EVENT_CHANNELS["browser:route-state"].safeParse({ computerId: "build", state: "lost", extra: 1 }).success).toBe(false);
+    // Closing the last tab closes the route quietly: the client going idle is not a lost route.
+    lease.release();
+    client("idle");
+    expect(events).toHaveLength(7);
+  });
+});
+
 describe("WS-9 C2 routed browser embeds", () => {
   afterEach(() => vi.restoreAllMocks());
+
+  it("a routed tab holds its computer's route until the embed is disposed, and lets go when it cannot open", async () => {
+    const released: string[] = [];
+    const acquire = vi.fn(async (slot: string) => ({ partition: `persist:computer-${slot}`, release: () => { released.push(slot); } }));
+    const embeds = new EmbedService({
+      getWindow: () => null,
+      getGatewayOrigin: () => "https://gateway.test",
+      getToken: () => "token",
+      emitState: vi.fn(),
+      routedBrowser: { partitionFor: async () => { throw new Error("tabs must hold a lease"); }, acquire },
+    });
+    const internals = embeds as unknown as { manager: { open: (...args: unknown[]) => string } };
+    const disposers: Array<() => void> = [];
+    const open = vi.spyOn(internals.manager, "open").mockImplementation((...args) => {
+      const options = args[4] as { id: string; onDispose: () => void };
+      disposers.push(options.onDispose);
+      return options.id;
+    });
+    expect((await embeds.open({ kind: "browser", url: "https://example.com", route: "build", bounds: BOUNDS })).state).toBe("loading");
+    expect(open).toHaveBeenCalledWith("browser", null, BOUNDS, "https://example.com/", expect.objectContaining({ partition: "persist:computer-build" }));
+    expect(released).toEqual([]);
+    disposers[0]!();
+    expect(released).toEqual(["build"]);
+
+    open.mockImplementation(() => { throw new Error("no window"); });
+    expect((await embeds.open({ kind: "browser", url: "https://example.com", route: "work", bounds: BOUNDS })).state).toBe("failed");
+    expect(released).toEqual(["build", "work"]);
+  });
 
   function service(partitionFor: (slot: string) => Promise<string>) {
     const embeds = new EmbedService({
