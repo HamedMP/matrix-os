@@ -1,0 +1,91 @@
+import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { CanonicalChatIdSchema, MemoryItemSchema } from "@matrix-os/contracts";
+import { z } from "zod/v4";
+import { isRequestPrincipalError, mapRequestPrincipalError, type RequestPrincipal } from "../request-principal.js";
+import { MATRIX_MCP_RUN_CONTEXT_KEY, type MatrixMcpRunContext } from "../chat/matrix-mcp-launch.js";
+import { ws5GateEnabled } from "../chat/ws5-gates.js";
+import { MemoryNotStoredError } from "./errors.js";
+import { MemoryRememberToolInputSchema, type MemoryLearningService } from "./learning.js";
+import type { MemoryPort } from "./port.js";
+
+const RecallSchema = z.object({ query: z.string().trim().max(200).optional(), limit: z.number().int().min(1).max(24).default(12) }).strict();
+const ChatLearningSchema = z.object({ learning: z.enum(["on", "off"]) }).strict();
+
+function fail(context: Context, error: unknown) {
+  if (error instanceof Error && error.name === "BodyLimitError") return context.json({ error: { code: "too_large", message: "Request body too large." } }, 413);
+  if (isRequestPrincipalError(error)) {
+    const mapped = mapRequestPrincipalError(error, "Memory request failed");
+    if (mapped.log) console.error("[memory/learning] Request principal misconfigured:", error.name);
+    return context.json(mapped.body, mapped.status);
+  }
+  if (error instanceof SyntaxError || (typeof error === "object" && error !== null && "issues" in error)) {
+    return context.json({ error: { code: "invalid", message: "Invalid request." } }, 400);
+  }
+  if (error instanceof MemoryNotStoredError) return context.json({ stored: false, text: "Nothing was saved." });
+  console.error("[memory/learning] Request failed:", error instanceof Error ? error.name : "UnknownError");
+  return context.json({ error: { code: "unavailable", message: "Memory is unavailable right now. Try again." } }, 503);
+}
+
+/**
+ * `memory_remember` / `memory_recall` (Matrix Core MCP, spec 2783 C2) and the "Remember this chat" switch (R16).
+ * A chat run's scoped capability reaches only remember/recall; the switch is owner-session only.
+ */
+export function createMemoryLearningRoutes(options: {
+  learning: MemoryLearningService | null;
+  port: MemoryPort | null;
+  getPrincipal(context: Context): RequestPrincipal;
+  env?: Readonly<Record<string, string | undefined>>;
+}): Hono {
+  const routes = new Hono();
+  const access = (context: Context) => {
+    const owner = { type: "personal" as const, ownerId: options.getPrincipal(context).userId };
+    if (!ws5GateEnabled("studio_v2_chat", options.env) || !options.learning || !options.port) throw new Error("MemoryLearningUnavailable");
+    const run = context.get(MATRIX_MCP_RUN_CONTEXT_KEY as never) as MatrixMcpRunContext | undefined;
+    return { owner, run: run?.runId ? { runId: run.runId } : null, delegated: Boolean(run), learning: options.learning, port: options.port };
+  };
+
+  routes.post("/api/memory/remember", bodyLimit({ maxSize: 8 * 1024 }), async (context) => {
+    try {
+      const { owner, run, learning } = access(context);
+      const outcome = await learning.remember(owner, run, MemoryRememberToolInputSchema.parse(await context.req.json()));
+      if (!outcome.stored) return context.json({ stored: false, reason: outcome.reason, text: outcome.text });
+      return context.json({ stored: true, created: outcome.created, state: outcome.state, item: MemoryItemSchema.parse(outcome.item),
+        text: outcome.state === "active" ? "Remembered. The owner can change it any time in Memory."
+          : "Saved as a suggestion. The owner decides whether Matrix keeps it." });
+    } catch (error: unknown) { return fail(context, error); }
+  });
+
+  routes.post("/api/memory/recall", bodyLimit({ maxSize: 2 * 1024 }), async (context) => {
+    try {
+      const { owner, run, learning, port } = access(context);
+      const input = RecallSchema.parse(await context.req.json());
+      const runChat = run ? await learning.runChatInfo(owner, run.runId) : null;
+      const items = input.query
+        ? (await port.recall(owner, input.query, input.limit)).filter((item) => !(runChat?.shared && item.scope === "private"))
+        : await port.recallForConsumer(owner, { kind: "chat", shared: runChat?.shared ?? false, ...(runChat?.projectId ? { projectId: runChat.projectId } : {}) }, input.limit);
+      return context.json({ memories: items.map((item) => ({ id: item.id, content: item.content, kind: item.kind, pinned: item.pinned })) });
+    } catch (error: unknown) { return fail(context, error); }
+  });
+
+  routes.get("/api/chats/:chatId/memory-learning", async (context) => {
+    try {
+      const { owner, learning } = access(context);
+      const state = await learning.chatLearning(owner, CanonicalChatIdSchema.parse(context.req.param("chatId")));
+      if (!state) return context.json({ error: { code: "not_found", message: "Chat not found." } }, 404);
+      return context.json(state);
+    } catch (error: unknown) { return fail(context, error); }
+  });
+
+  routes.patch("/api/chats/:chatId/memory-learning", bodyLimit({ maxSize: 4 * 1024 }), async (context) => {
+    try {
+      const { owner, learning, delegated } = access(context);
+      if (delegated) return context.json({ error: { code: "forbidden", message: "Only the owner can change this." } }, 403);
+      const input = ChatLearningSchema.parse(await context.req.json());
+      const next = await learning.setChatLearning(owner, CanonicalChatIdSchema.parse(context.req.param("chatId")), input.learning);
+      if (!next) return context.json({ error: { code: "not_found", message: "Chat not found." } }, 404);
+      return context.json({ learning: next });
+    } catch (error: unknown) { return fail(context, error); }
+  });
+  return routes;
+}
