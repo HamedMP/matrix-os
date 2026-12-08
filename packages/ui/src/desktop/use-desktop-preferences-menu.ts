@@ -39,10 +39,6 @@ export function useDesktopPreferencesMenu({
 }): { preferences: DesktopBackgroundMenuHandlers["preferences"]; pendingUndo: DesktopUndo | null; dismissUndo: () => void } {
   const [pendingUndo, setPendingUndo] = useState<DesktopUndo | null>(null);
   const undoSeq = useRef(0);
-  const entriesRef = useRef(entries);
-  const boundsRef = useRef(bounds);
-  entriesRef.current = entries;
-  boundsRef.current = bounds;
   const { state, update } = extras;
 
   useEffect(() => {
@@ -56,9 +52,9 @@ export function useDesktopPreferencesMenu({
     const before: OsViewDesktopIcon[] = state.document.desktop.icons.map((icon) => ({ ...icon }));
     const previousSort = state.desktopExtras.preferences.sortBy;
     void update((latest) => {
-      const order = orderDesktopIconPaths(entriesRef.current, key, latest.desktopExtras.iconMeta);
+      const order = orderDesktopIconPaths(entries, key, latest.desktopExtras.iconMeta);
       return {
-        desktop: { icons: arrangeDesktopIconsInOrder(latest.document.desktop.icons, order, boundsRef.current) },
+        desktop: { icons: arrangeDesktopIconsInOrder(latest.document.desktop.icons, order, bounds) },
         desktopExtras: { preferences: { sortBy: key } },
       };
     }).then((saved) => {
@@ -87,7 +83,7 @@ export function useDesktopPreferencesMenu({
         },
       });
     });
-  }, [state, update]);
+  }, [bounds, entries, state, update]);
 
   const setIconSize = useCallback((size: DesktopIconSize) => {
     void update(() => ({ desktopExtras: { preferences: { iconSize: size } } }));

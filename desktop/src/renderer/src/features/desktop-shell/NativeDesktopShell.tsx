@@ -53,7 +53,18 @@ import {
   toggleShowDesktop,
 } from "./app-switching";
 import { moveAppWindow } from "./window-tiling";
-import { buildAppMenuItems, GetInfoDialog, RenameDialog, type DesktopItemInfo } from "@matrix-os/ui/desktop";
+import {
+  buildAppMenuItems,
+  DesktopFoldersLayer,
+  GetInfoDialog,
+  moveToFolderMenuItems,
+  RenameDialog,
+  useDesktopFolders,
+  type DesktopFolderAppRenderer,
+  type DesktopItemInfo,
+} from "@matrix-os/ui/desktop";
+import { desktopIconsOutsideFolders } from "@matrix-os/contracts";
+import { DESKTOP_Z_INDEX } from "../../design/layering";
 import { useNativeDesktopExtras } from "./use-native-desktop-extras";
 
 function currentViewport(): DesktopViewport {
@@ -314,10 +325,15 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
     return [...fixed, ...generated];
   }, [installedApps, openRoot, openTab, platformHost, runtimeSlot]);
   // An icon whose app is missing is not drawn, so it takes no slot from a visible one.
+  const extras = useNativeDesktopExtras(api);
+  const folders = useDesktopFolders(extras);
+  const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null);
+  // An app in a folder is drawn once, in the folder (D-5).
   const effectiveDesktopIcons = useMemo(() => {
     const paths = new Set(destinations.map((destination) => destination.path));
-    return fitOsViewDesktopIconsToViewport(canonicalDesktopIcons.filter((icon) => paths.has(icon.path)), viewport);
-  }, [canonicalDesktopIcons, destinations, viewport]);
+    const outside = desktopIconsOutsideFolders(canonicalDesktopIcons, folders.folders);
+    return fitOsViewDesktopIconsToViewport(outside.filter((icon) => paths.has(icon.path)), viewport);
+  }, [canonicalDesktopIcons, destinations, folders.folders, viewport]);
 
   useNativeChatStartup({
     entryKey, loadSettled, surfacesRestored, modeHydrated: desktopModeHydrated, catalogSettled: !appsLoading,
@@ -337,9 +353,24 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
     setLauncherOpen(false);
   }, [destinations, setLauncherOpen]);
 
-  const { moveIcon, tidyIcons } = useDesktopIconActions({ api, viewport, shown: effectiveDesktopIcons });
+  const folderSlots = useMemo(
+    () => folders.folders.map((folder) => ({ path: folder.folderId, x: folder.x, y: folder.y })),
+    [folders.folders],
+  );
+  const iconsAndFolders = useMemo(() => [...effectiveDesktopIcons, ...folderSlots], [effectiveDesktopIcons, folderSlots]);
+  const { moveIcon: moveIconOnGrid, tidyIcons } = useDesktopIconActions({ api, viewport, shown: iconsAndFolders });
+  const moveIcon = useCallback((path: string, x: number, y: number) => {
+    const folder = folders.folderAt({ x: x + 32, y: y + 32 });
+    if (folder) {
+      void folders.moveIntoFolder(folder.folderId, path);
+      return;
+    }
+    moveIconOnGrid(path, x, y);
+  }, [folders, moveIconOnGrid]);
+  const trackIconDrag = useCallback((point: { x: number; y: number } | null) => {
+    setDragOverFolderId(point ? folders.folderAt({ x: point.x + 32, y: point.y + 32 })?.folderId ?? null : null);
+  }, [folders]);
 
-  const extras = useNativeDesktopExtras(api);
   const extrasState = extras.status === "ready" ? extras.state : null;
   const [info, setInfo] = useState<DesktopItemInfo | null>(null);
   const [renaming, setRenaming] = useState<{ slug: string; name: string } | null>(null);
@@ -400,9 +431,21 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
           });
         },
       } : {}),
+      ...(folders.available ? { moveToFolder: moveToFolderMenuItems(folders, destination.path) } : {}),
       remove: () => removeIcon(destination.path),
     });
-  }, [extrasState, removeIcon]);
+  }, [extrasState, folders, removeIcon]);
+  const folderApps = useMemo<DesktopFolderAppRenderer>(() => ({
+    name: (path) => destinations.find((destination) => destination.path === path)?.name ?? null,
+    icon: (path, size) => {
+      const destination = destinations.find((candidate) => candidate.path === path);
+      if (!destination) return null;
+      return destination.iconUrl
+        ? <img src={destination.iconUrl} alt="" className="object-contain" style={{ width: size, height: size }} draggable={false} />
+        : <span className="grid place-items-center rounded-[22%]" style={{ width: size, height: size, background: destination.color ?? "var(--bg-surface)", color: destination.iconColor ?? "var(--accent)" }}><destination.icon size={Math.round(size * 0.55)} aria-hidden="true" /></span>;
+    },
+    open: (path) => destinations.find((destination) => destination.path === path)?.open(),
+  }), [destinations]);
   const desktopPreferences = extrasState?.desktopExtras.preferences;
 
   const tabWorkspaceActive = desktopMode === "desktop"
@@ -427,7 +470,15 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
       {desktopModeHydrated ? (
         <>
       {desktopMode === "desktop" && !tabWorkspaceActive && desktopPreferences?.showIcons !== false ? (
-        <DesktopIconGrid destinations={destinations} placements={effectiveDesktopIcons} onMove={moveIcon} onRemove={removeIcon} menuItemsFor={appMenuItemsFor} iconSize={desktopPreferences?.iconSize} />
+        <DesktopIconGrid destinations={destinations} placements={effectiveDesktopIcons} onMove={moveIcon} onRemove={removeIcon} menuItemsFor={appMenuItemsFor} iconSize={desktopPreferences?.iconSize} onDragAt={folders.available ? trackIconDrag : undefined}>
+          <DesktopFoldersLayer
+            controller={folders}
+            apps={folderApps}
+            dragOverFolderId={dragOverFolderId}
+            labelStyle={{ color: "#fff", textShadow: "0 1px 2px rgba(0, 0, 0, 0.95), 0 0 3px rgba(0, 0, 0, 0.8)" }}
+            popoverZIndex={DESKTOP_Z_INDEX.nativeDesktopLaunchpad}
+          />
+        </DesktopIconGrid>
       ) : null}
       <GetInfoDialog info={info} onClose={() => setInfo(null)} />
       <RenameDialog
@@ -443,6 +494,7 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
         bounds={viewport}
         onOpenInFiles={() => openFilesApp()}
         onDisplaySettings={() => openSettingsSection("appearance")}
+        onNewFolder={folders.available ? () => folders.createFolderInFreeSlot(viewport) : undefined}
       >
         <DesktopWorkspacePlane mode={desktopMode} onBackgroundClick={toggleShowDesktop}>
           {desktopMode === "canvas" ? <DesktopIconGrid destinations={destinations} placements={effectiveDesktopIcons} onMove={moveIcon} onRemove={removeIcon} menuItemsFor={appMenuItemsFor} /> : null}

@@ -1487,6 +1487,7 @@ export * from "#terminal-keyboard";
 
 export * from "#file-download";
 export * from "#desktop-extras";
+export * from "#files-api";
 
 export * from "#custom-mcp-availability";
 
