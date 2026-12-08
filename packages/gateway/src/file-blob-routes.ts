@@ -52,6 +52,8 @@ export interface FileBlobRouteDeps {
     paths: readonly string[],
     operation: () => Promise<Response>,
   ) => Promise<Response>;
+  /** True when this request is a relay transfer's write and transfers are switched off: it must not publish. */
+  relayWritesOff?: (c: Context) => Promise<boolean>;
 }
 
 function invalidPath(c: Context) {
@@ -217,7 +219,9 @@ export function createFileBlobRoutes(deps: FileBlobRouteDeps): Hono {
 
     if (!resolved || isDeniedFileApiMutationPath(deps.homePath, destinationPath)) return invalidPath(c);
     const uploadPath = resolved;
+    const transfersOff = () => c.json({ error: "transfers_off" }, 503);
     const operation = async (): Promise<Response> => {
+      if (await deps.relayWritesOff?.(c)) return transfersOff();
       const body = Buffer.from(await c.req.arrayBuffer());
       const parent = dirname(uploadPath);
       const tmpPath = `${uploadPath}.matrix-upload-${randomUUID()}.tmp`;
@@ -242,6 +246,8 @@ export function createFileBlobRoutes(deps: FileBlobRouteDeps): Hono {
             const mode = current?.isFile() ? Number(current.mode) & (parsed.secret ? 0o600 : 0o777)
               : parsed.secret ? 0o600 : 0o644;
             await temp.chmod(mode & ~process.umask());
+            // The transfer switch may have turned while the bytes arrived: nothing is published after it did.
+            if (await deps.relayWritesOff?.(c)) return transfersOff();
             await lock.assertHeld();
             await rename(tmpPath, uploadPath);
             published = true;

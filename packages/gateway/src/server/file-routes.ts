@@ -80,7 +80,9 @@ const ConditionalTrashSchema = z.strictObject({
     sha256: z.string().regex(/^[0-9a-f]{64}$/),
   }),
 });
-const NewFolderPath = z.string().min(1).max(4096).refine((path) => !path.includes("\0"));
+/** Sent by a relay copy or move on the writes it makes on the destination computer. */
+export const FILE_TRANSFER_HEADER = "x-matrix-file-transfer";
+const NewFolderPath =z.string().min(1).max(4096).refine((path) => !path.includes("\0"));
 const NewFolderSchema = z.strictObject({ path: NewFolderPath });
 const RemoveNewFolderSchema = z.strictObject({ path: NewFolderPath, identity: z.string().regex(/^\d{1,24}:\d{1,24}:\d{1,24}$/) });
 const TrashRestoreSchema = z.object({
@@ -167,6 +169,15 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
       return c.json({ error: "File service unavailable" }, 503);
     }
   }
+
+  /**
+   * A copy or move between computers marks the folders and files it writes here with
+   * `x-matrix-file-transfer: 1`. While transfers are switched off those writes are refused,
+   * so a transfer already running in a window stops writing at once; ordinary saves carry
+   * no marker and are not affected. The marker only ever restricts the request that sends it.
+   */
+  const relayWritesOff = async (c: Context): Promise<boolean> =>
+    c.req.header(FILE_TRANSFER_HEADER) === "1" && deps.transfersEnabled !== undefined && !(await deps.transfersEnabled());
 
   /** After a rename committed: path-keyed metadata follows. A failure here is logged and never fails the rename. */
   async function reportMoved(c: Context, from: string, to: string): Promise<void> {
@@ -297,13 +308,15 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
     });
     return c.json(result);
   });
-  app.route("/api/files", createFileBlobRoutes({ homePath, withProjectFileAdmission }));
+  app.route("/api/files", createFileBlobRoutes({ homePath, withProjectFileAdmission, relayWritesOff }));
 
   app.post("/api/files/mkdir", jsonMutationLimit, async (c) => {
     const parsed = FilesMkdirRequestSchema.safeParse(await parseJson(c));
     if (!parsed.success) return c.json({ error: "Invalid path" }, 400);
     const body = parsed.data;
     return withProjectFileAdmission(c, [body.path], async () => {
+      // Checked inside the mutation queue and the project admission, right before the folder is made.
+      if (await relayWritesOff(c)) return c.json({ error: "File transfers are switched off" }, 503);
       const result = await fileMkdir(homePath, body.path);
       return c.json(result, result.ok ? 200 : 400);
     });

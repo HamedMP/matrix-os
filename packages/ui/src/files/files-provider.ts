@@ -180,8 +180,21 @@ export interface FilesJobs {
   batchRename(folder: string, renames: ReadonlyArray<{ from: string; to: string }>): Promise<number>;
 }
 
+/** Sent on the writes a copy or move between computers makes on its destination. */
+export const FILE_TRANSFER_HEADER = "x-matrix-file-transfer";
+
+export interface FilesWriteOrigin {
+  signal?: AbortSignal;
+  /**
+   * This write belongs to a copy or move between computers. The request carries
+   * `x-matrix-file-transfer: 1`, and the computer refuses it while transfers are
+   * switched off there.
+   */
+  transfer?: boolean;
+}
+
 export interface FilesMutations {
-  mkdir(path: string): Promise<void>;
+  mkdir(path: string, options?: FilesWriteOrigin): Promise<void>;
   /**
    * New folder: creates exactly this folder, or answers "exists" when the name is
    * taken (the caller picks another). `identity` is what `removeNewFolder` needs.
@@ -193,7 +206,7 @@ export interface FilesMutations {
    */
   removeNewFolder?(path: string, identity: string): Promise<boolean>;
   /** Writes bytes; without `replace` an existing file answers "exists" instead of being overwritten. */
-  write(path: string, data: Blob, options: { replace: boolean; signal?: AbortSignal }): Promise<"written" | "exists">;
+  write(path: string, data: Blob, options: { replace: boolean } & FilesWriteOrigin): Promise<"written" | "exists">;
   rename(from: string, to: string): Promise<void>;
   duplicate(path: string): Promise<void>;
   /** Moves to the computer's Trash and returns what Undo needs. */
@@ -334,7 +347,22 @@ export function createGatewayFilesProvider(
       batchRename: (folder, renames) => postJob(fetchFn, `${gatewayUrl}/api/files/jobs/batch-rename`, { folder, renames }).then((result) => result.renamed ?? 0),
     },
     mutate: {
-      mkdir: (path) => postJson(fetchFn, `${gatewayUrl}/api/files/mkdir`, { path }).then(() => undefined),
+      async mkdir(path, options = {}) {
+        const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+        let response: Response;
+        try {
+          response = await fetchFn(`${gatewayUrl}/api/files/mkdir`, {
+            method: "POST",
+            headers: { "content-type": "application/json", ...(options.transfer ? { [FILE_TRANSFER_HEADER]: "1" } : {}) },
+            body: JSON.stringify({ path }),
+            signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
+          });
+        } catch (error: unknown) {
+          if (options.signal?.aborted) throw error;
+          throw new FilesProviderError("offline");
+        }
+        if (!response.ok) throw new FilesProviderError(response.status === 409 ? "unavailable" : filesErrorForStatus(response.status));
+      },
       async mkdirNew(path) {
         let response: Response;
         try {
@@ -361,7 +389,7 @@ export function createGatewayFilesProvider(
         try {
           response = await fetchFn(`${gatewayUrl}/api/files/blob?${params}`, {
             method: "PUT",
-            headers: { "content-type": "application/octet-stream" },
+            headers: { "content-type": "application/octet-stream", ...(options.transfer ? { [FILE_TRANSFER_HEADER]: "1" } : {}) },
             body: data,
             signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS * 6)]) : AbortSignal.timeout(REQUEST_TIMEOUT_MS * 6),
           });
