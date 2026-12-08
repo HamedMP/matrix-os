@@ -10,6 +10,11 @@ import { createSlackReactionRoutes } from "./reaction-routes.js";
 import { SLACK_BOT_SCOPES } from "./api.js";
 import { SlackRepositoryError, type SlackRepository } from "./repository.js";
 import { decryptSlackToken, encryptSlackToken, verifySlackSignature } from "./security.js";
+import { SLACK_CONNECT_DM_TEXT, SLACK_ROUTE_DISABLED_NOTICE, type SlackRoute } from "@matrix-os/contracts";
+import type { MessagingFeatureGate } from "../messaging-rabbit/feature-gate.js";
+import type { SlackRouteSettingsRepository } from "./route-settings.js";
+import { slackReplayEventId, type SlackReplayStore } from "./replay.js";
+import { createSlackSettingsRoutes } from "./settings-routes.js";
 import { ActorIdSchema, OrganizationIdSchema, SlackAppIdSchema, SlackChannelIdSchema, SlackTeamIdSchema, SlackTokenSchema,
   SlackTimestampSchema, SlackUserIdSchema, type SlackApi, type SlackAppConfig, type SlackAuthorityDependencies, type SlackInboundEvent } from "./types.js";
 
@@ -24,6 +29,8 @@ const digest = (text: string) => createHash("sha256").update(text).digest("hex")
 
 export type SlackAppRouteOptions = SlackAuthorityDependencies & {
   config: SlackAppConfig; repository: SlackRepository; api: SlackApi; now?: () => Date;
+  /** Spec 2795 messaging v2: route switches, connect DM and replay. Applies only while `studio_v2_messaging` is on for the org. */
+  messaging?: { gate: MessagingFeatureGate; routeSettings: SlackRouteSettingsRepository; replay: SlackReplayStore };
 };
 
 export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { shutdownSlack(): Promise<void> } {
@@ -102,6 +109,14 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     if (!installed || installed.appId !== options.config.appId || installed.state !== "active") return fail(c, "Forbidden", 403);
     if (!await options.isCurrentMember({ actorId, organizationId: installed.organizationId })) return fail(c, "Forbidden", 403);
     try { await options.repository.completeLink({ hash, actorId, organizationId: installed.organizationId }); } catch (error: unknown) { return repositoryFailure(c, error); }
+    if (options.messaging && !closed && await options.messaging.gate.isEnabled("studio_v2_messaging", installed.organizationId)) {
+      const replay = replayHeld(installed, challenge.slackUserId).then(() => c.json({ connected: true }), (error: unknown) => {
+        console.warn("[slack] held message replay unavailable", error instanceof Error ? error.name : "UnknownError");
+        return c.json({ connected: true });
+      });
+      activeEvents.add(replay);
+      void replay.finally(() => { activeEvents.delete(replay); });
+    }
     return c.json({ connected: true });
   });
 
@@ -115,7 +130,8 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     const teamId = SlackTeamIdSchema.safeParse(c.req.param("teamId")); if (!teamId.success) return fail(c, "Invalid request", 422);
     const installed = await options.repository.getInstallation(options.config.appId, teamId.data);
     if (!installed || !await options.requireOrgAdmin({ actorId, organizationId: installed.organizationId })) return fail(c, "Forbidden", 403);
-    await options.repository.revokeInstallation(options.config.appId, teamId.data, { source: "administrator" }); return c.body(null, 204);
+    await options.repository.revokeInstallation(options.config.appId, teamId.data, { source: "administrator" });
+    await options.messaging?.routeSettings.purgeWorkspace(options.config.appId, teamId.data); return c.body(null, 204);
   });
   app.put("/api/slack/workspaces/:teamId/channels/:channelId", limit, async (c) => {
     const actorId = await actor(c); if (!actorId) return fail(c, "Unauthorized", 401);
@@ -133,6 +149,101 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     try { await options.repository.saveChannelBinding(binding, { expectedInstallationGeneration: installed.generation }); } catch (error: unknown) { return repositoryFailure(c, error); }
     return c.json({ connected: true });
   });
+
+  type ActiveInstallation = NonNullable<Awaited<ReturnType<SlackRepository["getInstallation"]>>>;
+  /** Linked-sender admission: membership, binding, destination pinning, then the home RPC. */
+  async function admit(activeInstallation: ActiveInstallation, inbound: SlackInboundEvent, key: { appId: string; teamId: string; eventId: string },
+    leaseToken: string, signal: AbortSignal): Promise<void> {
+    const { appId, teamId } = key;
+    const link = await options.repository.getLink(appId, teamId, inbound.userId);
+    if (!link || link.organizationId !== activeInstallation.organizationId || !await options.isCurrentMember({ actorId: link.actorId, organizationId: activeInstallation.organizationId })) return;
+    const binding = inbound.kind === "mention" ? await options.repository.getChannelBinding(appId, teamId, inbound.channelId) : null;
+    if (inbound.kind === "mention" && (!binding || !binding.approvedOutput || binding.organizationId !== activeInstallation.organizationId)) return;
+    signal.throwIfAborted();
+    const pinned = await options.repository.getEventDestination(key);
+    if (pinned && (!pinned.runtimeId || pinned.actorId !== link.actorId || pinned.organizationId !== activeInstallation.organizationId
+      || pinned.scopeId !== (binding?.scopeId ?? null) || pinned.installationGeneration !== activeInstallation.generation)) return;
+    let destination = pinned;
+    if (!destination) {
+      const resolved = await options.resolveDestination({ installation: activeInstallation, link, binding, event: inbound });
+      const ownerId = ActorIdSchema.parse(resolved.ownerId);
+      if (inbound.kind === "direct_message" && ownerId !== link.actorId) throw new Error("Slack personal destination mismatch");
+      if (!/^[A-Za-z0-9:_-]{1,160}$/.test(resolved.runtimeId)) throw new Error("Slack destination unavailable");
+      destination = { ...key, ownerId, runtimeId: resolved.runtimeId, actorId: link.actorId, slackUserId: inbound.userId,
+        organizationId: activeInstallation.organizationId, channelId: inbound.channelId, threadTs: inbound.threadTs ?? inbound.ts, eventTs: inbound.ts,
+        scopeId: binding?.scopeId ?? null, installationGeneration: activeInstallation.generation };
+      await options.repository.recordDestination(key, leaseToken, destination);
+    }
+    // Membership, route discovery and receipt persistence can all wait. Fence
+    // local Slack authority after those waits, immediately before the home RPC.
+    if (!await options.isCurrentMember({ actorId: link.actorId, organizationId: activeInstallation.organizationId })) return;
+    const [currentInstallation, currentLink, currentBinding] = await Promise.all([
+      options.repository.getInstallation(appId, teamId),
+      options.repository.getLink(appId, teamId, inbound.userId),
+      inbound.kind === "mention" ? options.repository.getChannelBinding(appId, teamId, inbound.channelId) : Promise.resolve(null),
+    ]);
+    if (!currentInstallation || currentInstallation.state !== "active" || currentInstallation.generation !== activeInstallation.generation
+      || currentInstallation.organizationId !== activeInstallation.organizationId || !currentLink || currentLink.actorId !== link.actorId
+      || currentLink.organizationId !== link.organizationId || (inbound.kind === "mention" && (!currentBinding || !currentBinding.approvedOutput
+        || currentBinding.organizationId !== binding?.organizationId || currentBinding.scopeId !== binding?.scopeId))) return;
+    signal.throwIfAborted();
+    const dispatched = await options.dispatch({ installation: activeInstallation, link, binding, event: inbound, destination, signal });
+    if (dispatched.ownerId !== destination.ownerId) throw new Error("Slack destination changed");
+  }
+
+  /** Spec 2795 R-S1/R-S2. Returns true when the event was answered here (held, connect DM, or a disabled-route notice). */
+  async function routeV2(activeInstallation: ActiveInstallation, inbound: SlackInboundEvent, signal: AbortSignal): Promise<boolean> {
+    const messaging = options.messaging!;
+    const { appId, teamId } = inbound;
+    const token = () => decryptSlackToken(activeInstallation.encryptedBotToken, options.config.tokenEncryptionKey, `${appId}:${teamId}`);
+    const settings = await messaging.routeSettings.get(appId, teamId);
+    const link = await options.repository.getLink(appId, teamId, inbound.userId);
+    const linked = Boolean(link && link.organizationId === activeInstallation.organizationId
+      && await options.isCurrentMember({ actorId: link.actorId, organizationId: activeInstallation.organizationId }));
+    if (!linked) {
+      if (!settings.connectDm) return true;
+      await messaging.replay.hold(inbound);
+      if (await messaging.routeSettings.claimNotice(appId, teamId, `connect:${inbound.userId}`)) {
+        const linkToken = createHmac("sha256", options.config.signingSecret).update(`matrix-slack-link-v1:${appId}:${teamId}:${inbound.eventId}:${inbound.userId}`).digest("base64url");
+        await options.repository.createChallenge({ hash: digest(linkToken), appId, teamId, slackUserId: inbound.userId });
+        const url = new URL("/slack/link", publicUrl.origin); url.searchParams.set("token", linkToken);
+        // Posting to a user id opens the app's private DM with that person.
+        await options.api.postMessage({ token: token(), channelId: inbound.kind === "direct_message" ? inbound.channelId : inbound.userId,
+          text: `${SLACK_CONNECT_DM_TEXT} ${url.toString()}`, signal });
+      }
+      return true;
+    }
+    const binding = inbound.kind === "mention" ? await options.repository.getChannelBinding(appId, teamId, inbound.channelId) : null;
+    const route: SlackRoute = inbound.kind === "direct_message" ? "dm" : binding?.approvedOutput && binding.organizationId === activeInstallation.organizationId ? "bound" : "unbound";
+    // Routes 3 and 4 have no runtime yet (B4/B5): they answer with the fixed notice even when switched on.
+    if ((route === "dm" || route === "bound") && settings.routes[route]) return false;
+    if (await messaging.routeSettings.claimNotice(appId, teamId, `route:${route}:${inbound.channelId}`)) {
+      await options.api.postMessage({ token: token(), channelId: inbound.channelId, text: SLACK_ROUTE_DISABLED_NOTICE[route],
+        ...(inbound.kind === "mention" ? { threadTs: inbound.threadTs ?? inbound.ts } : {}), signal });
+    }
+    return true;
+  }
+
+  /** R-S2: replay a newly linked person's held messages once, each under its own receipt. */
+  async function replayHeld(installation: ActiveInstallation, slackUserId: string): Promise<void> {
+    const messaging = options.messaging!;
+    for (const held of await messaging.replay.take(installation.appId, installation.teamId, slackUserId)) {
+      if (closed) { await messaging.replay.hold(held); continue; }
+      const key = { appId: held.appId, teamId: held.teamId, eventId: slackReplayEventId(held.eventId) };
+      const claim = await options.repository.claimEvent(key, digest(JSON.stringify(held)));
+      if (claim.outcome !== "claimed") continue;
+      try {
+        await deadline(async (signal) => {
+          if (await routeV2(installation, held, signal)) return;
+          await admit(installation, held, key, claim.leaseToken, signal);
+        });
+        await options.repository.settleEvent(key, claim.leaseToken, true);
+      } catch (error: unknown) {
+        console.warn("[slack] held message replay failed", error instanceof Error ? error.name : "UnknownError");
+        await options.repository.settleEvent(key, claim.leaseToken, false);
+      }
+    }
+  }
 
   async function receiveEvent(c: Context, signal: AbortSignal): Promise<Response> {
     const body = await c.req.text();
@@ -163,7 +274,7 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     if (claim.outcome === "completed") return c.json({ received: true });
     try {
       await (async () => {
-        if (revocation) { await options.repository.revokeInstallation(appId, teamId); return; }
+        if (revocation) { await options.repository.revokeInstallation(appId, teamId); await options.messaging?.routeSettings.purgeWorkspace(appId, teamId); return; }
         const activeInstallation = installed!; // Non-revocation events passed the active-installation guard above.
         const inbound: SlackInboundEvent = { eventId, appId, teamId, userId: event.user!, channelId: event.channel!, ts: event.ts!,
           ...(event.thread_ts ? { threadTs: event.thread_ts } : {}), text: event.text!, kind: event.type === "app_mention" ? "mention" : "direct_message" };
@@ -176,40 +287,9 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
             channelId: inbound.channelId, text: `Connect your Matrix account privately: ${url.toString()}`, signal });
           return;
         }
-        const link = await options.repository.getLink(appId, teamId, inbound.userId);
-        if (!link || link.organizationId !== activeInstallation.organizationId || !await options.isCurrentMember({ actorId: link.actorId, organizationId: activeInstallation.organizationId })) return;
-        const binding = inbound.kind === "mention" ? await options.repository.getChannelBinding(appId, teamId, inbound.channelId) : null;
-        if (inbound.kind === "mention" && (!binding || !binding.approvedOutput || binding.organizationId !== activeInstallation.organizationId)) return;
-        signal.throwIfAborted();
-        const pinned = await options.repository.getEventDestination(key);
-        if (pinned && (!pinned.runtimeId || pinned.actorId !== link.actorId || pinned.organizationId !== activeInstallation.organizationId
-          || pinned.scopeId !== (binding?.scopeId ?? null) || pinned.installationGeneration !== activeInstallation.generation)) return;
-        let destination = pinned;
-        if (!destination) {
-          const resolved = await options.resolveDestination({ installation: activeInstallation, link, binding, event: inbound });
-          const ownerId = ActorIdSchema.parse(resolved.ownerId);
-          if (inbound.kind === "direct_message" && ownerId !== link.actorId) throw new Error("Slack personal destination mismatch");
-          if (!/^[A-Za-z0-9:_-]{1,160}$/.test(resolved.runtimeId)) throw new Error("Slack destination unavailable");
-          destination = { ...key, ownerId, runtimeId: resolved.runtimeId, actorId: link.actorId, slackUserId: inbound.userId,
-            organizationId: activeInstallation.organizationId, channelId: inbound.channelId, threadTs: inbound.threadTs ?? inbound.ts, eventTs: inbound.ts,
-            scopeId: binding?.scopeId ?? null, installationGeneration: activeInstallation.generation };
-          await options.repository.recordDestination(key, claim.leaseToken, destination);
-        }
-        // Membership, route discovery and receipt persistence can all wait. Fence
-        // local Slack authority after those waits, immediately before the home RPC.
-        if (!await options.isCurrentMember({ actorId: link.actorId, organizationId: activeInstallation.organizationId })) return;
-        const [currentInstallation, currentLink, currentBinding] = await Promise.all([
-          options.repository.getInstallation(appId, teamId),
-          options.repository.getLink(appId, teamId, inbound.userId),
-          inbound.kind === "mention" ? options.repository.getChannelBinding(appId, teamId, inbound.channelId) : Promise.resolve(null),
-        ]);
-        if (!currentInstallation || currentInstallation.state !== "active" || currentInstallation.generation !== activeInstallation.generation
-          || currentInstallation.organizationId !== activeInstallation.organizationId || !currentLink || currentLink.actorId !== link.actorId
-          || currentLink.organizationId !== link.organizationId || (inbound.kind === "mention" && (!currentBinding || !currentBinding.approvedOutput
-            || currentBinding.organizationId !== binding?.organizationId || currentBinding.scopeId !== binding?.scopeId))) return;
-        signal.throwIfAborted();
-        const dispatched = await options.dispatch({ installation: activeInstallation, link, binding, event: inbound, destination, signal });
-        if (dispatched.ownerId !== destination.ownerId) throw new Error("Slack destination changed");
+        if (options.messaging && await options.messaging.gate.isEnabled("studio_v2_messaging", activeInstallation.organizationId)
+          && await routeV2(activeInstallation, inbound, signal)) return;
+        await admit(activeInstallation, inbound, key, claim.leaseToken, signal);
       })();
       await options.repository.settleEvent(key, claim.leaseToken, true);
       return c.json({ received: true });
@@ -236,6 +316,8 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
   app.route("/", createSlackReactionRoutes(options));
   app.route("/", createSlackContextRoutes(options));
   app.route("/", createSlackLinkPage(options));
+  if (options.messaging) app.route("/", createSlackSettingsRoutes({ appId: options.config.appId, routeSettings: options.messaging.routeSettings,
+    gate: options.messaging.gate, resolveActor: options.resolveActor, requireOrgAdmin: options.requireOrgAdmin, isCurrentMember: options.isCurrentMember, now }));
   return Object.assign(app, { async shutdownSlack() { closed = true; await Promise.allSettled([...activeEvents]); } });
 }
 

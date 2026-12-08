@@ -17,6 +17,8 @@ import { migrateAiFundedPricing } from './funded-pricing-review-migration.js';
 import { FUNDED_PRICING_REVIEW_REVISION } from './funded-pricing-review-revision.js';
 import { migrateWhatsApp } from './migrations/whatsapp.js';
 import { WHATSAPP_SCHEMA_REVISION } from './whatsapp-migration-revision.js';
+import { migrateMessagingV2 } from './migrations/messaging-v2.js';
+import { MESSAGING_V2_SCHEMA_REVISION } from './messaging-v2-migration-revision.js';
 
 export async function runPlatformStartupMigrations(db: Kysely<PlatformDatabase>): Promise<void> {
   await runPlatformMigration(db, migratePlatformSchema, {
@@ -54,4 +56,5 @@ export async function runPlatformStartupMigrations(db: Kysely<PlatformDatabase>)
   await runPlatformMigration(db, migrateWhatsApp, {
     scope: 'whatsapp', revision: WHATSAPP_SCHEMA_REVISION, deadlockAttempts: 12,
   });
+  await runPlatformMigration(db, migrateMessagingV2, { scope: 'messaging-v2', revision: MESSAGING_V2_SCHEMA_REVISION, deadlockAttempts: 12 });
 }
