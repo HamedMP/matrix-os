@@ -32,6 +32,8 @@ export interface AgentsInboxStore {
   retry(computerId?: string): void;
   /** Optimistic action: applied at once, reconciled with the server's revision, never silently reverted. */
   act(computerId: string, item: ActivityInboxItem, request: InboxActRequest): Promise<ActivityInboxItem>;
+  /** The Agents page opened (spec 2782 `agents_inbox_opened`). */
+  opened(): void;
   clientFor(computerId: string): AgentsClient | null;
   /** "Mark all read" on every computer up to what this client has seen (INB-6). */
   markAllRead(device: string): Promise<void>;
@@ -44,11 +46,26 @@ function errorCode(error: unknown): string {
   return "unknown";
 }
 
+/** Spec 2782 inbox product events; properties are enums and numbers only. */
+export interface InboxAnalytics {
+  surface: string;
+  capture(event: "agents_inbox_opened" | "agents_inbox_action", properties: Record<string, string | number | boolean>): void;
+}
+
 export function createAgentsInboxStore(options: {
   computers: readonly AgentsInboxComputer[];
   now?: () => number;
+  analytics?: InboxAnalytics;
 }): AgentsInboxStore {
   const now = options.now ?? Date.now;
+  const capture = (event: Parameters<InboxAnalytics["capture"]>[0], properties: Record<string, string | number | boolean>) => {
+    if (!options.analytics) return;
+    try {
+      options.analytics.capture(event, { ...properties, surface: options.analytics.surface });
+    } catch (error: unknown) {
+      console.warn("[agents] analytics capture failed:", error instanceof Error ? error.name : "unknown_error");
+    }
+  };
   let states: ComputerInboxState[] = options.computers.map((computer) => emptyComputerInbox(computer.computerId, computer.name));
   const listeners = new Set<() => void>();
   const controllers = new Map<string, { stop(): void; reload(): void }>();
@@ -247,17 +264,22 @@ export function createAgentsInboxStore(options: {
     async act(computerId, item, request) {
       const computer = options.computers.find((candidate) => candidate.computerId === computerId);
       if (!computer) throw new AgentsClientError("not_found");
+      const started = now();
       const optimisticState = request.type === "dismiss" ? "dismissed" : request.type === "snooze" ? "snoozed" : request.type === "resolve" ? "resolved" : "open";
       update(computerId, (state) => applyInboxItem(state, { ...item, state: optimisticState, revision: item.revision }, null, now()));
       try {
         const next = await computer.client.inbox.act(item.id, request);
         update(computerId, (state) => applyInboxItem(state, next, null, now()));
+        capture("agents_inbox_action", { kind: item.kind, action: request.type, latency_ms: Math.max(0, now() - started) });
         return next;
       } catch (error: unknown) {
         // Never silently revert: restore the row so the person sees it, and let the caller show why.
         update(computerId, (state) => ({ ...state, items: { ...state.items, [item.id]: state.items[item.id] ?? item } }));
         throw error;
       }
+    },
+    opened() {
+      capture("agents_inbox_opened", {});
     },
     clientFor(computerId) {
       return options.computers.find((computer) => computer.computerId === computerId)?.client ?? null;

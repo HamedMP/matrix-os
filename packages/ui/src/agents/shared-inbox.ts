@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { isNeedsYou } from "@matrix-os/contracts/agents-orchestration";
-import { createAgentsInboxStore, type AgentsInboxComputer, type AgentsInboxStore } from "./inbox-store.js";
+import { createAgentsInboxStore, type AgentsInboxComputer, type AgentsInboxStore, type InboxAnalytics } from "./inbox-store.js";
 
 /**
  * One inbox store per surface, shared by the rail badge, the Agents page and the
@@ -12,13 +12,13 @@ export interface SharedAgentsInbox {
   reset(computers: () => readonly AgentsInboxComputer[]): void;
 }
 
-export function createSharedAgentsInbox(computers: () => readonly AgentsInboxComputer[]): SharedAgentsInbox {
+export function createSharedAgentsInbox(computers: () => readonly AgentsInboxComputer[], options: { analytics?: InboxAnalytics } = {}): SharedAgentsInbox {
   let factory = computers;
   let current: AgentsInboxStore | null = null;
   return {
     store() {
       if (!current) {
-        current = createAgentsInboxStore({ computers: factory() });
+        current = createAgentsInboxStore({ computers: factory(), ...(options.analytics ? { analytics: options.analytics } : {}) });
         current.start();
       }
       return current;

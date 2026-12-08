@@ -16,12 +16,12 @@ export const AGENTS_EVENT_TYPES = [
   "approval.requested", "approval.decided", "approval.applied", "approval.expired",
   "node.spawned", "node.status", "node.finished", "node.removed",
   "space.notes.appended", "race.entry.progress", "race.state", "waitgraph.cycle", "watchdog.stall",
-  "handoff", "decision.requested",
+  "handoff", "decision.requested", "decision.chosen", "decision.expired",
 ] as const;
 export const AgentsEventTypeSchema = z.enum(AGENTS_EVENT_TYPES);
 export type AgentsEventType = z.infer<typeof AgentsEventTypeSchema>;
 
-export const AgentsSubjectKindSchema = z.enum(["inbox_item", "approval", "node", "space", "race", "wait_edge", "owner"]);
+export const AgentsSubjectKindSchema = z.enum(["inbox_item", "approval", "node", "space", "race", "wait_edge", "owner", "decision"]);
 
 const InboxItemEventPayload = z.object({ item: ActivityInboxItemSchema }).strict();
 const ApprovalEventPayload = z.object({ approval: AgentApprovalSchema }).strict();
