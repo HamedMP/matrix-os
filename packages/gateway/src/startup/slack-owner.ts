@@ -15,6 +15,7 @@ export function registerOwnerSlack(options:{
   app:Hono;ownerId:string;token?:string;authority:Pick<CollaborationAuthority,"authorize">;
   personal?:SlackInboxTransport;company?:SlackInboxTransport;brainRoutes?:Hono;
   now?:()=>Date;startDrain?:boolean;
+  decideApproval?:Parameters<typeof createSlackBridgeRoutes>[0]["decideApproval"];
 }) {
   let stopping=false;
   let active:Promise<void>|undefined;
@@ -23,6 +24,7 @@ export function registerOwnerSlack(options:{
   const unavailable=new Hono();unavailable.all("*",c=>c.json({error:"Slack unavailable"},503));
   if(options.token && /^[a-f0-9]{64}$/.test(options.token)) {
     options.app.route("/",createSlackBridgeRoutes({ownerId:options.ownerId,token:options.token,authority:options.authority,now:options.now,
+      ...(options.decideApproval?{decideApproval:async input=>{if(stopping)throw new Error("SlackServiceUnavailable");return options.decideApproval!(input);}}:{}),
       authorizePublication:async input=>{
         if(stopping || !authorizePublication)return false;
         const allowed=await authorizePublication(input);
@@ -59,6 +61,7 @@ import type {GatewayCollaborationRuntime} from "../collaboration/wiring.js";
 import {ownerBotExecutor} from "../bots/instantiation.js";
 import type {BotServices} from "./bots.js";
 import {createSlackOwnerClient} from "./slack-owner-client.js";
+import {CanonicalChatOrchestrationError} from "../chat/orchestration-errors.js";
 import {startSlackCompany} from "./slack-company.js";
 import {bootstrapSlackPersonalDatabase,type SlackPersonalDatabase} from "../slack/personal-database.js";
 import {SlackPersonalService,createSlackPersonalChatResolver,createSlackPersonalSubmitter,createSlackPersonalResultReader} from "../slack/personal-service.js";
@@ -97,5 +100,17 @@ export async function startOwnerSlack(options:{app:Hono;ownerId?:string;token?:s
       console.warn("[slack] owner composition unavailable",error instanceof Error?error.name:"UnknownError");
     }
   }
-  return registerOwnerSlack({app:options.app,ownerId,token:options.token,authority,personal,company:company?.service,brainRoutes:company?.routes});
+  const orchestrator=options.orchestrator;
+  // The first decision wins (R-X3): a decision the canonical writer no longer accepts is "already decided".
+  const decideApproval=orchestrator?async(input:{ownerId:string;chatId:string;runId:string;approvalId:string;decision:"approve"|"decline";clientRequestId:string}):Promise<"applied"|"already_decided">=>{
+    try {
+      await orchestrator.submitApproval({type:"personal",ownerId:input.ownerId},input.chatId,input.runId,input.approvalId,
+        {clientRequestId:input.clientRequestId,decision:input.decision});
+      return "applied";
+    } catch(error:unknown) {
+      if(error instanceof CanonicalChatOrchestrationError && error.status===409) return "already_decided";
+      throw error;
+    }
+  }:undefined;
+  return registerOwnerSlack({app:options.app,ownerId,token:options.token,authority,personal,company:company?.service,brainRoutes:company?.routes,decideApproval});
 }
