@@ -1,6 +1,7 @@
 import {
   apiAccessBearer, isApiAccessTokenLive, verifyPlatformApiAccessJwt, type ApiAccessKeys,
 } from './api-tokens/access-keys.js';
+import { recordProxyComputerDenial } from './public-api/external-action-log.js';
 import { isSharedAppOpenPath } from "@matrix-os/contracts";
 import { isGmailOAuthCallback, isGmailPipedreamCallback } from './integration-public-path.js';
 import { loadPilotCohortPolicy, isPilotCohortMember } from '@matrix-os/contracts';
@@ -844,6 +845,8 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
         return c.text('Matrix OS computer unavailable', 404);
       }
       if (accessClaims?.cmp && !accessClaims.cmp.includes(machine.runtimeSlot)) {
+        await recordProxyComputerDenial(db, accessClaims, explicitVmRoute.upstreamPath, machine.runtimeSlot)
+          .catch((error: unknown) => logRouteError('runtime API computer denial audit', error));
         applyNoStoreHeaders(c);
         return c.json({ error: 'Denied' }, 403);
       }

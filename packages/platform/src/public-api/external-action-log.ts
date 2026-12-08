@@ -1,5 +1,5 @@
 import { sql, type Kysely } from 'kysely';
-import type { ApiAccessClaims, ExternalAction, PublicApiOperationName } from '@matrix-os/contracts/public-api';
+import { isPublicApiOperationName, type ApiAccessClaims, type ExternalAction, type PlatformTokenActivityPage, type PublicApiOperationName } from '@matrix-os/contracts/public-api';
 import type { PlatformDB, PlatformDatabase } from '../db.js';
 
 export async function migratePlatformExternalActions(db: Kysely<PlatformDatabase>): Promise<void> {
@@ -27,14 +27,16 @@ export async function migratePlatformExternalActions(db: Kysely<PlatformDatabase
 
 type Outcome = Extract<ExternalAction['result'], 'ok' | 'denied' | 'error'>;
 
-export function platformExternalAction(db: PlatformDB, claims: ApiAccessClaims, name: PublicApiOperationName) {
+export function platformExternalAction(
+  db: PlatformDB, claims: ApiAccessClaims, name: PublicApiOperationName | 'openapi.json' | 'unknown', computer = 'platform',
+) {
   let pendingId: string | undefined;
 
   async function record(result: Outcome | 'pending', targetSummary: string, errorCode: string | null): Promise<string> {
     await db.ready;
     const { rows } = await sql<{ id: string }>`
       INSERT INTO external_action_log (owner_clerk_id, token_id, token_name, operation, target_summary, computer, result, error_code)
-      VALUES (${claims.sub}, ${claims.tid}, ${claims.tname}, ${name}, ${targetSummary}, 'platform', ${result}, ${errorCode})
+      VALUES (${claims.sub}, ${claims.tid}, ${claims.tname}, ${name}, ${targetSummary}, ${computer}, ${result}, ${errorCode})
       RETURNING id
     `.execute(db.executor);
     return rows[0]!.id;
@@ -53,6 +55,30 @@ export function platformExternalAction(db: PlatformDB, claims: ApiAccessClaims, 
         WHERE id = ${pendingId} AND result = 'pending'`.execute(db.executor);
     },
   };
+}
+
+export function recordProxyComputerDenial(db: PlatformDB, claims: ApiAccessClaims, path: string, slot: string): Promise<void> {
+  const operation = path.replace(/^\/api\/v1\/(?:stream\/)?/, '');
+  const name = isPublicApiOperationName(operation) || operation === 'openapi.json' ? operation : 'unknown';
+  return platformExternalAction(db, claims, name, slot).finish('denied', 'denied');
+}
+
+export async function listPlatformTokenActivity(
+  db: PlatformDB, owner: string, { tokenId, before, limit }: { tokenId?: string; before?: string; limit: number },
+): Promise<PlatformTokenActivityPage> {
+  await db.ready;
+  const { rows } = await sql<Omit<ExternalAction, 'at'> & { at: Date | string }>`
+    SELECT id::text, at, token_id AS "tokenId", token_name AS "tokenName", operation,
+      target_summary AS "targetSummary", computer, result, error_code AS "errorCode"
+    FROM external_action_log WHERE owner_clerk_id = ${owner}
+    ${tokenId ? sql`AND token_id = ${tokenId}` : sql``}
+    ${before ? sql`AND id < ${before}::bigint` : sql``}
+    ORDER BY external_action_log.id DESC LIMIT ${limit + 1}
+  `.execute(db.executor);
+  const items = rows.slice(0, limit).map((row) => ({
+    ...row, at: new Date(row.at).toISOString(), source: 'platform' as const,
+  }));
+  return { items, nextBefore: rows.length > limit ? items.at(-1)!.id : null };
 }
 
 /** Match the gateway's retention and crash recovery policy. */

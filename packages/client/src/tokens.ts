@@ -1,5 +1,6 @@
 import {
-  ApiTokenListSchema, CreateApiTokenResponseSchema, type ApiToken, type CreateApiTokenRequest,
+  ApiTokenListSchema, CreateApiTokenResponseSchema, PlatformTokenActivityPageSchema, PlatformTokenActivityQuerySchema,
+  type ApiToken, type CreateApiTokenRequest, type PlatformTokenActivityPage,
 } from "@matrix-os/contracts/public-api";
 import { MatrixClientError } from "./errors.js";
 import type { ClientAuth } from "./transport-http.js";
@@ -28,6 +29,17 @@ export function createTokensNamespace(options: { platformUrl: string; auth: Clie
     });
   }
   return {
+    /** One page of platform-side calls and routing denials for the owner. */
+    async platformActivity(input: { tokenId?: string; before?: string; limit?: number } = {}): Promise<PlatformTokenActivityPage> {
+      const query = PlatformTokenActivityQuerySchema.safeParse(input);
+      if (!query.success) throw new MatrixClientError("invalid_request");
+      const params = new URLSearchParams({ limit: String(query.data.limit) });
+      if (query.data.tokenId) params.set("tokenId", query.data.tokenId);
+      if (query.data.before) params.set("before", query.data.before);
+      const parsed = PlatformTokenActivityPageSchema.safeParse(await request(`/api/tokens/activity?${params}`));
+      if (!parsed.success) throw new MatrixClientError("unavailable");
+      return parsed.data;
+    },
     async list(): Promise<ApiToken[]> {
       const parsed = ApiTokenListSchema.safeParse(await request("/api/tokens"));
       if (!parsed.success) throw new MatrixClientError("unavailable");

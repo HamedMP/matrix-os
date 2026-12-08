@@ -1,6 +1,7 @@
 import { Kysely } from "kysely";
 import { KyselyPGlite } from "kysely-pglite";
 import { Hono } from "hono";
+import { createMatrixClient } from "@matrix-os/client";
 import { createStreamReplayLog } from "@matrix-os/contracts/public-api";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { authMiddleware } from "../../packages/gateway/src/auth.js";
@@ -47,7 +48,8 @@ function platform(env: NodeJS.ProcessEnv = {}, startApiTokenRevocationWorker = f
   return createApp({
     db, orchestrator: stubOrchestrator(), platformSecret: SECRET,
     startApiTokenRevocationWorker,
-    clerkAuth: createClerkAuth({ verifyToken: vi.fn(async (token) => token === "clerk-session" ? { sub: "user_alice" } : null) }),
+    clerkAuth: createClerkAuth({ verifyToken: vi.fn(async (token) =>
+      token === "clerk-session" ? { sub: "user_alice" } : token === "clerk-bob" ? { sub: "user_bob" } : null) }),
     env: { ...process.env, MATRIX_FLAGS: FLAGS, ...env },
   });
 }
@@ -100,6 +102,36 @@ function request(app: ReturnType<typeof platform>, path: string, jwt: string, me
 }
 
 describe("scoped tokens through the platform runtime proxy", () => {
+  it("pages only the owner's platform calls and computer denials through the SDK", async () => {
+    await provision("alice-primary", "primary", "203.0.113.12");
+    await provision("alice-build", "build", BUILD);
+    const target = platform();
+    const { secret, token } = await mint(target);
+    const jwt = await accessToken(target, secret);
+    expect((await request(target, "/api/v1/computers.list", jwt)).status).toBe(200);
+    expect((await request(target, "/vm/alice-primary/api/v1/system.describe", jwt)).status).toBe(403);
+
+    const activity = "/api/tokens/activity";
+    expect((await request(target, activity, jwt, "GET")).status).toBe(401);
+    expect((await target.request(`${activity}?before=9999999999999999999`, { headers: ownerHeaders })).status).toBe(400);
+    expect((await target.request(`${activity}?limit=51`, { headers: ownerHeaders })).status).toBe(400);
+
+    const client = (bearer: string) => createMatrixClient({
+      platformUrl: `https://${HOST}`, auth: { kind: "bearer", token: bearer },
+      fetch: async (url, init) => target.fetch(new Request(url, init)),
+    });
+    const alice = client("clerk-session");
+    const first = await alice.tokens.platformActivity({ tokenId: token.id, limit: 1 });
+    expect(first.items).toMatchObject([{
+      source: "platform", tokenId: token.id, operation: "system.describe", computer: "primary", result: "denied", errorCode: "denied",
+    }]);
+    expect(first.nextBefore).toBe(first.items[0]?.id);
+    const next = await alice.tokens.platformActivity({ before: first.nextBefore! });
+    expect(next.items).toMatchObject([{ source: "platform", tokenId: token.id, operation: "computers.list", result: "ok" }]);
+    expect(next.nextBefore).toBeNull();
+    expect(await client("clerk-bob").tokens.platformActivity()).toEqual({ items: [], nextBefore: null });
+  });
+
   it("uses the exchanged bearer for owned computer calls and streams and denies other machines", async () => {
     await provision("alice-build", "build", BUILD);
     await provision("alice-primary", "primary", "203.0.113.12");

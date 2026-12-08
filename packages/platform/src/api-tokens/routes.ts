@@ -2,8 +2,10 @@ import type { ApiAccessKeys } from './access-keys.js';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import {
-  API_TOKEN_ID_PATTERN, ApiTokenExchangeRequestSchema, CreateApiTokenRequestSchema,
+  API_TOKEN_ID_PATTERN, ApiTokenExchangeRequestSchema, CreateApiTokenRequestSchema, PlatformTokenActivityQuerySchema,
 } from '@matrix-os/contracts/public-api';
+import { apiAccessBearer } from './access-keys.js';
+import { listPlatformTokenActivity } from '../public-api/external-action-log.js';
 import type { ClerkAuth } from '../clerk-auth.js';
 import type { PlatformDB } from '../db.js';
 import { resolveAppDomainIdentity } from '../session-routing-identity.js';
@@ -70,7 +72,8 @@ export function createApiTokenRoutes(deps: ApiTokenRouteDeps): Hono {
   async function owner(c: Context): Promise<string | Response> {
     if (!deps.platformJwtSecret && !deps.clerkAuth) return fail(c, 503, 'Unavailable');
     // A token never manages tokens (K3), whatever a session verifier would make of it.
-    if (/^Bearer\s+mtx_/i.test(c.req.header('authorization') ?? '')) return fail(c, 401, 'Unauthorized');
+    const bearer = c.req.header('authorization');
+    if (apiAccessBearer(bearer) || /^Bearer\s+mtx_/i.test(bearer ?? '')) return fail(c, 401, 'Unauthorized');
     if (deps.devOwner && !c.req.header('authorization')) {
       if (!(await deps.gate.resolved(deps.devOwner)).studio_v2_api) return fail(c, 503, 'Unavailable');
       return deps.devOwner;
@@ -98,6 +101,21 @@ export function createApiTokenRoutes(deps: ApiTokenRouteDeps): Hono {
       return c.json({ items: await repository.list(who) });
     } catch (err: unknown) {
       deps.logRouteError('/api/tokens list', err);
+      return fail(c, 503, 'Unavailable');
+    }
+  });
+
+  // Owner-session activity source for Settings, alongside each computer's tokens.activity.
+  routes.get('/api/tokens/activity', async (c) => {
+    const who = await owner(c);
+    if (typeof who !== 'string') return who;
+    const query = PlatformTokenActivityQuerySchema.safeParse(c.req.query());
+    if (!query.success) return fail(c, 400, 'Invalid request');
+    c.header('Cache-Control', 'no-store');
+    try {
+      return c.json(await listPlatformTokenActivity(deps.db, who, query.data));
+    } catch (error: unknown) {
+      deps.logRouteError('/api/tokens/activity', error);
       return fail(c, 503, 'Unavailable');
     }
   });

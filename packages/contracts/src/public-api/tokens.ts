@@ -114,6 +114,19 @@ export const ExternalActionSchema = z.object({
 });
 export type ExternalAction = z.infer<typeof ExternalActionSchema>;
 
+export const PlatformTokenActivityQuerySchema = z.strictObject({
+  tokenId: z.string().regex(API_TOKEN_ID_PATTERN).optional(),
+  before: z.string().regex(/^[1-9][0-9]{0,18}$/)
+    .refine((value) => value.length < 19 || value <= "9223372036854775807").optional(),
+  limit: z.union([z.number(), z.string().regex(/^[1-9][0-9]?$/).transform(Number)])
+    .pipe(z.number().int().min(1).max(50)).default(50),
+});
+export const PlatformTokenActivityPageSchema = z.object({
+  items: z.array(ExternalActionSchema.extend({ source: z.literal("platform") })).max(50),
+  nextBefore: z.string().nullable(),
+});
+export type PlatformTokenActivityPage = z.infer<typeof PlatformTokenActivityPageSchema>;
+
 export function scopeTitle(scope: string): string {
   return (APP_OS_SCOPES as Record<string, { title: string }>)[scope]?.title ?? scope;
 }
