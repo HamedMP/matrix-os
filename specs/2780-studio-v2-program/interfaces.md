@@ -329,3 +329,7 @@ Decisions made while the swarm runs. Each names the request, the contract, and w
   - WS-4 provides `agents.approvals` as `{ port: ApprovalDecisionPort, approvalForPush(attention) }`.
   - WS-17 reads it for push Approve/Deny. Until then it answers 503 and sends plain pushes.
   - Ports replace one-off context fields for workstream-to-workstream services. Context fields stay for things `server.ts` owns.
+- **D21 · PR stacks that depend on shared program commits.** A workstream stack carries the exact shared commits it uses, so the same SHAs appear everywhere: #4080 fast-check `7142a04c76`, #4081 formal CI, #4083 shortcuts, #4084 composer. They drop out when the stack rebases after those PRs merge. Do not swap in a `server.ts` mount line, and do not wait.
+  - PR bodies name the shared PRs under "Depends on".
+  - The stack stays draft until those PRs and any producer workstream's PRs are on `main`.
+  - The carried commits count toward PR size. If a layer goes over 3,000 additions, put the shared commits in the bottom layer alone.
