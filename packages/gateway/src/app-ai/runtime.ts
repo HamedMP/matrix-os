@@ -146,7 +146,7 @@ export interface AppAiRouteRuntime {
      * `resolveRoute` returned. Grant, selection and availability are re-read here and again before
      * the prompt is sent; any difference throws and nothing is sent.
      */
-    generateOnRoute(input: { builtIn: BuiltInAppAiId; routeId: string; prompt: string }, signal: AbortSignal): Promise<AppAiResult>;
+    generateOnRoute(input: { builtIn: BuiltInAppAiId; routeId: string; prompt: string; revalidateSources?: () => Promise<boolean> }, signal: AbortSignal): Promise<AppAiResult>;
 }
 /** Owner app grant + exact live V3-derived route, rechecked after credentials/queue waits. */
 function createAppAiCore(options: RuntimeOptions) {
@@ -295,7 +295,8 @@ function createAppAiCore(options: RuntimeOptions) {
         if (exact && !publicRoutes.some(entry=>sameAppAiRoute(entry,exact))) publicRoutes[publicRoutes.length>=128?127:publicRoutes.length]=exact;
         return { settings, canonical, policy, sdkRoutes, allRoutes:authorizedRoutes, routes: { routes:publicRoutes, defaultRoute: exact ? routeSelection(exact) : null } satisfies AppAiRoutes };
     }
-    async function connected(grantee: AppAiGrantee, request: AppAiInput, signal: AbortSignal, expectedRouteId?: string) {
+    async function connected(grantee: AppAiGrantee, request: AppAiInput, signal: AbortSignal, expectedRouteId?: string,
+        revalidateSources: () => boolean | Promise<boolean> = () => true) {
         const initial = await catalog(grantee, signal, { route: request.route });
         const route = request.route ?? initial.routes.defaultRoute;
         if (!route || !initial.allRoutes.some(entry => entry.availability === "available" && sameAppAiRoute(entry, route)))
@@ -306,7 +307,8 @@ function createAppAiCore(options: RuntimeOptions) {
         const revalidate = async () => {
             const current = await catalog(grantee, signal, { route, verify: false });
             return (!current.policy.model || current.policy.route!==undefined) && (!current.policy.route || sameAppAiRoute(current.policy.route,route)) && current.allRoutes.some(entry => entry.availability === "available" && sameAppAiRoute(entry, route))
-                && (request.route !== undefined || current.routes.defaultRoute !== null && sameAppAiRoute(current.routes.defaultRoute, route));
+                && (request.route !== undefined || current.routes.defaultRoute !== null && sameAppAiRoute(current.routes.defaultRoute, route))
+                && await revalidateSources();
         };
         if (route.accessSourceId === "matrix_cloudflare" || route.accessSourceId === "matrix_included" || route.accessSourceId === "owner_anthropic_key")
             return generateApiAppText({ ...options, route, prompt: request.prompt, signal, revalidate });
@@ -346,7 +348,7 @@ function createAppAiCore(options: RuntimeOptions) {
                 const current = await options.providerSnapshotReader?.getSnapshot({ includeNativeAccountMetadata: false, includeNativeAccountUsage: false, signal });
                 return JSON.stringify(current?.active) === JSON.stringify(initial.canonical?.active);
             };
-            const guardedRevalidate = async () => await savedIntentUnchanged() && await stillSelected();
+            const guardedRevalidate = async () => await savedIntentUnchanged() && await stillSelected() && await revalidateSources();
             return generateClaudeProfileAppText({ homePath: options.homePath, route, prompt: request.prompt, accountEmail: email, signal, profileGuard: options.nativeProfileGuard, revalidate: guardedRevalidate });
         }
         if (harness.harness === "hermes") {
@@ -373,7 +375,7 @@ function createAppAiCore(options: RuntimeOptions) {
                 }
                 return true;
             };
-            return options.hermesCompletion.generate({harness:refreshedHarness,source,canonical:current.canonical,prompt:request.prompt,signal,revalidate:guardedRevalidate});
+            return options.hermesCompletion.generate({harness:refreshedHarness,source,canonical:current.canonical,prompt:request.prompt,signal,revalidate:guardedRevalidate,revalidateSources});
         }
         if (harness.harness === "pi" && options.piSdkCompletion && initial.sdkRoutes.some(entry=>sameAppAiRoute(entry,route))) {
             // A writer lease makes public discovery refuse competing work. Under
@@ -390,7 +392,7 @@ function createAppAiCore(options: RuntimeOptions) {
                     const current = await options.providerSnapshotReader?.getSnapshot({includeNativeAccountMetadata:false,includeNativeAccountUsage:false,signal});
                     if (JSON.stringify(current?.active)!==JSON.stringify(initial.canonical?.active)) return false;
                 }
-                return true;
+                return revalidateSources();
             };
             return options.piSdkCompletion.generate({providerId:harness.route.providerId,modelId:route.modelId,prompt:request.prompt,signal,revalidate:guardedRevalidate});
         }
@@ -426,7 +428,7 @@ export function createAppAiRouteRuntime(options: RuntimeOptions): AppAiRouteRunt
             bounded.throwIfAborted();
             // No explicit route: the built-in's selected route is resolved again and every
             // revalidation requires it to stay the selection; `routeId` pins it to the shown one.
-            const run = async () => AppAiResultSchema.parse(await connected(grantee, request, bounded, input.routeId));
+            const run = async () => AppAiResultSchema.parse(await connected(grantee, request, bounded, input.routeId, input.revalidateSources));
             return lifecycle ? lifecycle.track(run) : run();
         },
     };

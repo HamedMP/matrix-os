@@ -47,11 +47,11 @@ export function createKernelBrainAnswer(options: { appAi: () => AppAiRouteRuntim
         return UNAVAILABLE;
       }
     },
-    async complete(prompt, signal, route) {
+    async complete(prompt, signal, route, revalidateSources) {
       const appAi = options.appAi();
       if (!appAi || !route?.available || !route.routeId) throw new Error("BrainAskRouteUnavailable");
       try {
-        return (await appAi.generateOnRoute({ builtIn, routeId: route.routeId, prompt }, signal)).text;
+        return (await appAi.generateOnRoute({ builtIn, routeId: route.routeId, prompt, revalidateSources }, signal)).text;
       } catch (error: unknown) {
         // One generic failure for the caller; the route and its provider are never named.
         console.warn("[brain] ask completion refused or failed:", error instanceof Error ? error.name : typeof error);

@@ -21,7 +21,7 @@ it("ranks the matching passage ahead of loose word matches and sends that passag
     const answer = await ask.json();
     expect(answer.status).toBe("answered");
     expect(answer.sources[0]).toMatchObject({ path: "Inbox/Report.md", excerpt: expect.stringContaining("signal flare over the bay") });
-    expect(complete).toHaveBeenCalledWith(expect.stringContaining("signal flare over the bay"), expect.any(AbortSignal), expect.any(Object));
+    expect(complete).toHaveBeenCalledWith(expect.stringContaining("signal flare over the bay"), expect.any(AbortSignal), expect.any(Object), expect.any(Function));
   } finally {
     await h.close();
   }

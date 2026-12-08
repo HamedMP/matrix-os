@@ -38,8 +38,9 @@ export interface BrainAnswerPort {
   /**
    * Completes on `route`, the object `describe` returned for this ask. An adapter must fail rather
    * than send the prompt anywhere else when that route no longer resolves to the same destination.
+   * When supplied, revalidateSources must pass at dispatch, after provider admission.
    */
-  complete(prompt: string, signal: AbortSignal, route?: BrainAnswerRoute): Promise<string>;
+  complete(prompt: string, signal: AbortSignal, route?: BrainAnswerRoute, revalidateSources?: () => Promise<boolean>): Promise<string>;
 }
 
 export interface BrainAskOptions {
@@ -248,7 +249,10 @@ export class BrainAskService {
     let text: string;
     try {
       // Bound to the route described above: the adapter refuses if it is no longer the destination.
-      text = await this.options.answer.complete(prompt, signal, route);
+      const sentIds = new Set(sources.map(source => source.itemId));
+      const sentRows = retrieved.rows.filter(row => sentIds.has(row.id));
+      const revalidateSources = async () => (await Promise.all(sentRows.map(row => this.matchesVault(row)))).every(Boolean);
+      text = await this.options.answer.complete(prompt, signal, route, revalidateSources);
     } catch (error: unknown) {
       const timedOut = signal.aborted;
       console.warn("[brain] ask completion failed:", timedOut ? "timeout" : error instanceof Error ? error.name : typeof error);
