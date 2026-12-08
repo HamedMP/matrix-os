@@ -16,20 +16,22 @@ function IconButton({ label, icon, onClick }: { label: string; icon: typeof PinI
 }
 
 /** One L12.1 row: content, source and date, scope chip; Edit, Pin and Forget on hover or focus. */
-export function MemoryRow({ item, conflictMine, onEdit, onTogglePin, onForget, onResolveConflict }: {
+export function MemoryRow({ item, conflictMine, retryDraft, onEdit, onTogglePin, onForget, onResolveConflict }: {
   item: MemoryItem;
   conflictMine?: string;
+  /** Text from a save that failed; the row opens in edit with it so the owner can retry. */
+  retryDraft?: string;
   onEdit(item: MemoryItem, content: string): void;
   onTogglePin(item: MemoryItem): void;
   onForget(item: MemoryItem): void;
   onResolveConflict(choice: "mine" | "theirs"): void;
 }) {
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraft] = useState<string | null>(retryDraft ?? null);
   const editing = draft !== null;
   const save = () => {
     const next = draft?.trim();
     setDraft(null);
-    if (next && next !== item.content) onEdit(item, next);
+    if (next && (next !== item.content || retryDraft !== undefined)) onEdit(item, next);
   };
   return (
     <li className="group/memrow flex gap-3 border-b px-3 py-3" style={{ borderColor: "var(--border-default)" }} data-testid="memory-row">
