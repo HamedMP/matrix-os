@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import { MATRIX_HOSTED_BILLING_PLAN_SLUGS, MATRIX_HOSTED_BILLING_REGION_SLUGS } from "../billing-catalog.js";
 
 /**
  * `GET /billing/offers` (spec 2792 LC-5). The Free card is a slot: `open`
@@ -22,9 +23,22 @@ export type FreeOffer = z.infer<typeof FreeOfferSchema>;
 export const MACHINE_CATALOGS = ["current", "studio-v2"] as const;
 export type MachineCatalog = (typeof MACHINE_CATALOGS)[number];
 
+/**
+ * The memory checkout sells for one plan in one region on this deployment,
+ * read from the same runtime catalog checkout uses (custom JSON included).
+ */
+export const OfferedMachineSchema = z.object({
+  planSlug: z.enum(MATRIX_HOSTED_BILLING_PLAN_SLUGS),
+  regionSlug: z.enum(MATRIX_HOSTED_BILLING_REGION_SLUGS),
+  memoryGb: z.number().positive().max(4096),
+}).strict();
+export type OfferedMachine = z.infer<typeof OfferedMachineSchema>;
+
 export const BillingOffersSchema = z.object({
   free: FreeOfferSchema,
   catalog: z.enum(MACHINE_CATALOGS),
+  /** Plan cards render this memory when present; `catalog` alone cannot describe a custom catalog. */
+  machines: z.array(OfferedMachineSchema).max(64).optional(),
   observedAt: z.iso.datetime(),
 }).strict();
 export type BillingOffers = z.infer<typeof BillingOffersSchema>;

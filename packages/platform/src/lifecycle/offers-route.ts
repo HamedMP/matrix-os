@@ -2,12 +2,13 @@ import { Hono, type Context } from 'hono';
 import { BillingOffersSchema, type FreeOfferState } from '@matrix-os/contracts/lifecycle';
 import { LIFECYCLE_UNAVAILABLE, lifecycleSwitchOpen } from './feature-gate.js';
 import type { ServerFeatureFlags } from '../feature-flags/server-flags.js';
-import { selectedMachineCatalog } from '../billing.js';
+import { loadRuntimeCatalog, offeredMachines, selectedMachineCatalog } from '../billing.js';
 import { loadFreeTierIdleSleepMinutes } from '../free-tier/config.js';
 
 /**
  * `GET /billing/offers` (spec 2792 LC-5): which Free card this owner sees.
- * Paid plan cards render from the bundled catalog and never wait on this.
+ * Paid plan cards render from the bundled catalog first, then take the memory
+ * this reports, which is what checkout sells here.
  */
 export interface BillingOffersRouteDeps {
   env: NodeJS.ProcessEnv;
@@ -43,7 +44,13 @@ export function createBillingOffersRoutes(deps: BillingOffersRouteDeps): Hono {
         state = 'unavailable';
       }
     }
-    const body = BillingOffersSchema.parse({ free: { state, region: 'eu', idleSleepMinutes }, catalog: selectedMachineCatalog(deps.env), observedAt: now().toISOString() });
+    const body = BillingOffersSchema.parse({
+      free: { state, region: 'eu', idleSleepMinutes },
+      catalog: selectedMachineCatalog(deps.env),
+      // From the catalog checkout reads, so a custom catalog's memory is the one shown.
+      machines: offeredMachines(loadRuntimeCatalog(deps.env)),
+      observedAt: now().toISOString(),
+    });
     c.header('Cache-Control', 'private, no-store');
     return c.json(body);
   });

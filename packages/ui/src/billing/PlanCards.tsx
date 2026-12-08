@@ -1,5 +1,5 @@
 import { MATRIX_LARGE_SHAPE_CONTACT, type MatrixHostedBillingPlanSlug, type MatrixHostedBillingRegionSlug } from "@matrix-os/contracts";
-import type { FreeOfferState, MachineCatalog } from "@matrix-os/contracts/lifecycle";
+import type { FreeOfferState, MachineCatalog, OfferedMachine } from "@matrix-os/contracts/lifecycle";
 import type { ReactNode } from "react";
 import { FreeOfferSlot } from "./FreeOfferSlot.js";
 import { FREE_CARD_MODEL, freeCardDetail, planCardModels } from "./plan-presentation.js";
@@ -18,6 +18,8 @@ export interface PlanCardsProps {
   waitlist?: () => ReactNode;
   /** The catalog checkout sells (from `/billing/offers`); omitted shows today's shapes. */
   catalog?: MachineCatalog;
+  /** The memory checkout sells per plan and region (from `/billing/offers`); wins over `catalog` when present. */
+  machines?: readonly OfferedMachine[];
   /** Paid plans the owner may not pick here (for example above an entitlement). */
   disabledPlans?: readonly MatrixHostedBillingPlanSlug[];
   /** WS-16's waitlist mount for 64 GB; without it the 64 GB card offers Contact us only. */
@@ -70,8 +72,8 @@ function Card({
 }
 
 /** L4.1 plan cards (Figma 3183:123715): Free, Starter, Builder, then "Need 64 GB?", monthly only. */
-export function PlanCards({ regionSlug, selected, onSelect, freeOffer, freeIdleSleepMinutes, waitlist, catalog = "current", disabledPlans = [], largeWaitlist }: PlanCardsProps) {
-  const plans = planCardModels(regionSlug, catalog);
+export function PlanCards({ regionSlug, selected, onSelect, freeOffer, freeIdleSleepMinutes, waitlist, catalog = "current", machines, disabledPlans = [], largeWaitlist }: PlanCardsProps) {
+  const plans = planCardModels(regionSlug, catalog, machines);
   const disabled = new Set(disabledPlans);
   return (
     <div className="mx-plan-cards" role="group" aria-label="Plans">

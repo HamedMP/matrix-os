@@ -46,6 +46,30 @@ describe('GET /billing/offers', () => {
     expect((await override.json()).catalog).toBe('current');
   });
 
+  // Codex review P1: a custom catalog answered `current`, so cards showed memory checkout does not sell.
+  it('reports the memory checkout sells per plan and region, including a custom catalog', async () => {
+    const memory = async (env: NodeJS.ProcessEnv, planSlug: string, regionSlug: string) => {
+      const body = await (await app({ env }).request('/billing/offers')).json() as { machines: { planSlug: string; regionSlug: string; memoryGb: number }[] };
+      return body.machines.find((machine) => machine.planSlug === planSlug && machine.regionSlug === regionSlug)?.memoryGb;
+    };
+    expect(await memory(ON, 'matrix_builder', 'region_fsn1')).toBe(16);
+    expect(await memory({ ...ON, MATRIX_RUNTIME_CATALOG: 'studio-v2' }, 'matrix_builder', 'region_fsn1')).toBe(32);
+    const custom = {
+      ...ON,
+      MATRIX_RUNTIME_CATALOG: 'studio-v2',
+      MATRIX_RUNTIME_CATALOG_JSON: JSON.stringify({ profiles: [
+        { sku: 'builder', label: 'Builder', provider: 'hetzner', serverType: 'ccx23', vcpu: 4, memoryGb: 24, diskGb: 160, active: true },
+        { sku: 'builder', label: 'Builder', provider: 'hetzner', serverType: 'ccx33', vcpu: 8, memoryGb: 48, diskGb: 240, regionSlug: 'region_ash', active: true },
+        { sku: 'max', label: 'Max', provider: 'hetzner', serverType: 'ccx43', vcpu: 16, memoryGb: 64, diskGb: 360, active: false },
+      ] }),
+    };
+    expect(await memory(custom, 'matrix_builder', 'region_fsn1')).toBe(24);
+    expect(await memory(custom, 'matrix_builder', 'region_ash')).toBe(48);
+    // Checkout sells no Starter or active Max shape from this catalog: nothing is promised for them.
+    expect(await memory(custom, 'matrix_starter', 'region_fsn1')).toBeUndefined();
+    expect(await memory(custom, 'matrix_max', 'region_fsn1')).toBeUndefined();
+  });
+
   it('is unavailable, not an error, when there is no free provisioner or the read fails', async () => {
     const none = await app().request('/billing/offers');
     expect((await none.json()).free.state).toBe('unavailable');
