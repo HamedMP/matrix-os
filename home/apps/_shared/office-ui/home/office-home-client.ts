@@ -7,6 +7,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MatrixOSOfficeHome, OfficeHomeCounts, OfficeHomeItem, OfficeHomeThumbnail } from "../../matrix-os";
 import { withPendingPins, type PendingPin } from "./home-model";
 
+/** The gateway's pin cap (`OFFICE_HOME_MAX_PINNED` in @matrix-os/contracts/office-home); a pin past it answers `limit`. */
+export const OFFICE_HOME_MAX_PINNED = 400;
+
 /** The WS-2 bridge snapshot of the program flags (spec 2773 A2), when the host provides it. */
 interface FeatureSnapshotBridge {
   features?: { office_v2?: boolean | null };
@@ -47,19 +50,25 @@ export function useOfficeHomeFlag(bridge: OfficeHomeBridge | undefined): OfficeH
     return bridge.onFeaturesChange(() => setVersion((value) => value + 1));
   }, [bridge]);
   const read = readFlag(bridge);
+  // A positive snapshot is also checked with the gateway: its kill switch (MATRIX_OFFICE_HOME=0)
+  // or server-side flag answers `unavailable`, and the app goes back to its shipped screens.
   useEffect(() => {
-    if (read !== "probe" || !bridge?.officeHome) return undefined;
+    if ((read !== "probe" && read !== true) || !bridge?.officeHome) return undefined;
     let live = true;
     bridge.officeHome.enabled().then(
       () => { if (live) setProbed(true); },
       (error: unknown) => {
         if (!isUnavailable(error)) console.warn("[office-home] probe failed", error instanceof Error ? error.name : "UnknownError");
-        if (live) setProbed(false);
+        // Only the gateway's explicit `unavailable` overrides a positive snapshot; a network hiccup does not.
+        if (live) setProbed(read === true && !isUnavailable(error) ? true : false);
       },
     );
     return () => { live = false; };
   }, [bridge, read]);
-  return read === "probe" ? probed : read;
+  if (read === "probe") return probed;
+  // While the gateway answers, a positive snapshot stays on (no flash of the old screen).
+  if (read === true) return probed === false ? false : true;
+  return read;
 }
 
 export interface OfficeHomeState {
@@ -126,6 +135,8 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
   const [counts, setCounts] = useState<OfficeHomeCounts | null>(cached?.counts ?? null);
   const [asOf, setAsOf] = useState<string | null>(cached?.asOf ?? null);
   const [pending, setPending] = useState<PendingPin[]>([]);
+  /** Why the last remove, undo or pin failed, shown in the undo bar; null when nothing failed. */
+  const [removeError, setRemoveError] = useState<string | null>(null);
   const [generation, setGeneration] = useState(0);
   // Next pages of Recent and Pinned (keyset cursors from the server); null when there are no more.
   const [cursors, setCursors] = useState<{ recent: string | null; pinned: string | null }>({ recent: null, pinned: null });
@@ -194,6 +205,8 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
         }
         console.warn("[office-home] pin failed", error instanceof Error ? error.name : "UnknownError");
         setPending((list) => list.filter((entry) => entry.id !== item.id));
+        // The gateway's pin cap: a retry cannot work until the owner unpins a file, so say so.
+        if (code === "limit") setRemoveError(`You can pin up to ${OFFICE_HOME_MAX_PINNED} files. Unpin one first.`);
       },
     );
   }, [officeHome]);
@@ -205,8 +218,6 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
     sendPin(item, item.pinnedAt === null);
   }, [sendPin, pending]);
 
-  /** Why the last remove, undo or kept pin failed, shown in the undo bar; null when nothing failed. */
-  const [removeError, setRemoveError] = useState<string | null>(null);
   const keepMine = useCallback((id: string) => {
     const choice = pending.find((entry) => entry.id === id);
     if (!choice || !officeHome) return;

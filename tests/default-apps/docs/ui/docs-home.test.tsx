@@ -114,6 +114,17 @@ describe("Docs home flag (HOME-1)", () => {
     expect(await screen.findByRole("heading", { name: "Recent documents" })).toBeTruthy();
   });
 
+  // Fault (Codex P1): a live kill (MATRIX_OFFICE_HOME=0, gateway answers unavailable) leaves the new
+  // home on because the client trusts its positive feature snapshot.
+  it("goes back to the shipped start screen when the gateway has switched the home off", async () => {
+    installOfficeHome(true, { rows: [row("Documents/a.docx")] });
+    const officeHome = (window as unknown as { MatrixOS: { officeHome: { enabled: () => Promise<unknown> } } }).MatrixOS.officeHome;
+    officeHome.enabled = async () => { throw bridgeError("unavailable"); };
+    renderApp();
+    expect(await screen.findByRole("heading", { name: "Recent documents" }, { timeout: 5000 })).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "Docs home" })).toBeNull();
+  });
+
   // Fault: flag on keeps showing the shipped start screen.
   it("renders the H.1 home with the flag on", async () => {
     installOfficeHome(true, { rows: [row("Documents/contract.docx")] });
@@ -210,6 +221,18 @@ describe("Docs home content (HOME-2)", () => {
     expect(await screen.findByText(/Changed elsewhere/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "keep mine" }));
     await waitFor(() => expect(state.rows[51]?.pinnedAt).not.toBeNull());
+  });
+
+  // Fault: a pin past the 400-pin cap silently drops the owner's choice (gateway answers `limit`).
+  it("says how many files can be pinned when the pin limit is reached", async () => {
+    installOfficeHome(true, { rows: [row("Documents/a.docx")] });
+    const officeHome = (window as unknown as { MatrixOS: { officeHome: { pin: () => Promise<unknown> } } }).MatrixOS.officeHome;
+    officeHome.pin = async () => { throw bridgeError("limit"); };
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: "Pin a.docx" }));
+    expect(await screen.findByText("You can pin up to 400 files. Unpin one first.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Pin a.docx" })).toBeTruthy();
   });
 
   // Fault: removing a pinned file leaves its pin in the Pinned count.
@@ -331,7 +354,8 @@ describe("Docs Continue (HOME-3)", () => {
     await findSurface();
     await waitFor(() => expect(caretBlockText()).toBe("Body text"));
     fireEvent.click(screen.getByRole("button", { name: "Back to Docs home" }));
-    await waitFor(() => expect(touched).toContainEqual(expect.objectContaining({ path: "Documents/plan.docx", anchor: expect.objectContaining({ kind: "paragraph", index: 1 }) })));
+    // An anchor-only touch: it must not reorder Recent (Codex P1, intent "anchor").
+    await waitFor(() => expect(touched).toContainEqual(expect.objectContaining({ path: "Documents/plan.docx", intent: "anchor", anchor: expect.objectContaining({ kind: "paragraph", index: 1 }) })));
     expect(state).toBeTruthy();
   });
 
@@ -348,7 +372,7 @@ describe("Docs Continue (HOME-3)", () => {
     await findSurface();
     await waitFor(() => expect(caretBlockText()).toBe("Body text"));
     window.dispatchEvent(new Event("pagehide"));
-    await waitFor(() => expect(touched).toContainEqual(expect.objectContaining({ path: "Documents/plan.docx", anchor: expect.objectContaining({ kind: "paragraph", index: 1 }) })));
+    await waitFor(() => expect(touched).toContainEqual(expect.objectContaining({ path: "Documents/plan.docx", intent: "anchor", anchor: expect.objectContaining({ kind: "paragraph", index: 1 }) })));
   });
 });
 
