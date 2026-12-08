@@ -10,7 +10,9 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OfficeHomeCounts, OfficeHomeItem } from "../../../../home/apps/_shared/matrix-os";
 import { clearOfficeHomeMemory } from "../../../../home/apps/_shared/office-ui/home/office-home-client";
-import { docxFromParagraphs, findSurface, installBridge, renderApp } from "./harness";
+import { DocumentSession } from "../../../../home/apps/docs/src/session/document-session";
+import { OfficeHomeTouchRequestSchema } from "../../../../packages/contracts/src/office-home";
+import { docxFromParagraphs, findSurface, installBridge, renderApp, typeInto } from "./harness";
 
 afterEach(() => { cleanup(); clearOfficeHomeMemory(); vi.restoreAllMocks(); });
 
@@ -51,7 +53,8 @@ function installOfficeHome(flag: boolean | null | "absent", fake: Partial<FakeOf
     async list({ view }: { view: string }) {
       const items = view === "pinned" ? state.rows.filter((r) => r.pinnedAt) : state.rows;
       const pinned = state.rows.filter((r) => r.pinnedAt).length;
-      return { items, nextCursor: null, counts: { pinned, shared: null, org: null, trash: null, ...state.counts }, asOf: new Date().toISOString() };
+      // Bridge replies are serialized snapshots; later writes cannot mutate a list already returned.
+      return { items: items.map((item) => ({ ...item })), nextCursor: null, counts: { pinned, shared: null, org: null, trash: null, ...state.counts }, asOf: new Date().toISOString() };
     },
     async touch({ path }: { path: string }) {
       state.touches.push(path);
@@ -67,13 +70,16 @@ function installOfficeHome(flag: boolean | null | "absent", fake: Partial<FakeOf
     async remove({ id }: { id: string }) {
       const target = state.rows.find((r) => r.id === id);
       if (!target) throw bridgeError("not_found");
+      // Like the repository: remove and restore each bump the revision.
       state.rows = state.rows.filter((r) => r !== target);
+      target.revision += 1;
       state.removedRows.push(target);
-      return { removed: true, revision: target.revision + 1 };
+      return { removed: true, revision: target.revision };
     },
     async restore({ id }: { id: string }) {
       const target = state.removedRows.find((r) => r.id === id);
       if (!target) throw bridgeError("not_found");
+      target.revision += 1;
       state.rows.push(target);
       state.removedRows = state.removedRows.filter((r) => r !== target);
       return { item: target };
@@ -94,7 +100,7 @@ function installOfficeHome(flag: boolean | null | "absent", fake: Partial<FakeOf
     features.office_v2 = value;
     act(() => { for (const listener of featureListeners) listener(); });
   };
-  return { bridge, state, kv, setFlag };
+  return { bridge, officeHome, state, kv, setFlag };
 }
 
 describe("Docs home flag (HOME-1)", () => {
@@ -111,6 +117,28 @@ describe("Docs home flag (HOME-1)", () => {
     installOfficeHome(false, { rows: [row("Documents/a.docx")] });
     renderApp();
     expect(await screen.findByRole("heading", { name: "Recent documents" })).toBeTruthy();
+  });
+
+  // Fault (Codex P1): a live kill (MATRIX_OFFICE_HOME=0, gateway answers unavailable) leaves the new
+  // home on because the client trusts its positive feature snapshot.
+  it("goes back to the shipped start screen when the gateway has switched the home off", async () => {
+    installOfficeHome(true, { rows: [row("Documents/a.docx")] });
+    const officeHome = (window as unknown as { MatrixOS: { officeHome: { enabled: () => Promise<unknown> } } }).MatrixOS.officeHome;
+    officeHome.enabled = async () => { throw bridgeError("unavailable"); };
+    renderApp();
+    expect(await screen.findByRole("heading", { name: "Recent documents" }, { timeout: 5000 })).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "Docs home" })).toBeNull();
+  });
+
+  // Fault (Codex P1): an app that was already open never rechecked, so a later kill left its home on.
+  it("rechecks the gateway when the window comes back, and turns the home off after a kill", async () => {
+    installOfficeHome(true, { rows: [row("Documents/a.docx")] });
+    renderApp();
+    expect(await screen.findByRole("navigation", { name: "Docs home" })).toBeTruthy();
+    const officeHome = (window as unknown as { MatrixOS: { officeHome: { enabled: () => Promise<unknown> } } }).MatrixOS.officeHome;
+    officeHome.enabled = async () => { throw bridgeError("unavailable"); };
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    expect(await screen.findByRole("heading", { name: "Recent documents" }, { timeout: 5000 })).toBeTruthy();
   });
 
   // Fault: flag on keeps showing the shipped start screen.
@@ -162,6 +190,15 @@ describe("Docs home content (HOME-2)", () => {
     expect(await screen.findByRole("heading", { name: "No documents yet" })).toBeTruthy();
   });
 
+  // Fault (Codex P1/P2): a first-run home hides This computer and offers only a canned rabbit prompt.
+  it("keeps the sources and the editable Ask a rabbit box on an empty home", async () => {
+    installOfficeHome(true, { rows: [] });
+    renderApp();
+    await screen.findByRole("heading", { name: "No documents yet" });
+    expect(within(screen.getByRole("group", { name: "Sources" })).getByRole("button", { name: /This computer/ })).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Ask a rabbit" })).getByRole("textbox")).toBeTruthy();
+  });
+
   // Fault: the slot import runs on every load, or the mark is written before the import succeeds.
   it("imports the old recents slot once", async () => {
     const { bridge, state, kv } = installOfficeHome(true, { rows: [] });
@@ -190,14 +227,39 @@ describe("Docs home content (HOME-2)", () => {
     await waitFor(() => expect(screen.queryByText(/Changed elsewhere/)).toBeNull());
   });
 
+  // Fault (Codex P1): keep mine, then use theirs while keep mine is still looking the row up:
+  // the stale keep mine still sends the owner's earlier choice.
+  it("lets use theirs cancel a keep mine that is still looking up the row", async () => {
+    const { state } = installOfficeHome(true, { rows: [row("Documents/a.docx")], conflictNext: true });
+    const officeHome = (window as unknown as { MatrixOS: { officeHome: { list: (input: unknown) => Promise<unknown>; pin: (input: unknown) => Promise<unknown> } } }).MatrixOS.officeHome;
+    renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: "Pin a.docx" }));
+    expect(await screen.findByText(/Changed elsewhere/)).toBeTruthy();
+    const originalList = officeHome.list;
+    const releases: Array<() => void> = [];
+    officeHome.list = async (input) => { await new Promise<void>((resolve) => { releases.push(resolve); }); return originalList(input); };
+    const pins: unknown[] = [];
+    const originalPin = officeHome.pin;
+    officeHome.pin = async (input) => { pins.push(input); return originalPin(input); };
+    fireEvent.click(screen.getByRole("button", { name: "keep mine" }));
+    fireEvent.click(screen.getByRole("button", { name: "use theirs" }));
+    officeHome.list = originalList;
+    // Let every waiting lookup through, including keep mine's.
+    for (let round = 0; round < 5; round++) { for (const release of releases.splice(0)) release(); await new Promise((resolve) => setTimeout(resolve, 30)); }
+    expect(pins).toHaveLength(0);
+    expect(state.rows[0]?.pinnedAt).toBeNull();
+  });
+
   // Fault: keep mine cannot find a row reached through Show more and drops the choice.
   it("keeps mine on a row beyond the first page", async () => {
     const { state } = installOfficeHome(true, { rows: Array.from({ length: 52 }, (_, i) => row(`Documents/q-${i}.docx`)) });
     const officeHome = (window as unknown as { MatrixOS: { officeHome: { list: (input: { view: string; cursor?: string; limit?: number }) => Promise<unknown> } } }).MatrixOS.officeHome;
     officeHome.list = async ({ view, cursor, limit = 24 }) => {
-      const rows = view === "pinned" ? state.rows.filter((r) => r.pinnedAt) : state.rows;
+      const pinned = state.rows.filter((r) => r.pinnedAt);
+      const rows = view === "pinned" ? pinned : state.rows;
       const start = cursor ? Number(cursor) : 0;
-      return { items: rows.slice(start, start + limit), nextCursor: start + limit < rows.length ? String(start + limit) : null, counts: { pinned: 0, shared: null, org: null, trash: null }, asOf: new Date().toISOString() };
+      return { items: rows.slice(start, start + limit).map((item) => ({ ...item })), nextCursor: start + limit < rows.length ? String(start + limit) : null,
+        counts: { pinned: pinned.length, shared: null, org: null, trash: null }, asOf: new Date().toISOString() };
     };
     renderApp();
     await screen.findByRole("button", { name: "Open q-0.docx" });
@@ -209,6 +271,18 @@ describe("Docs home content (HOME-2)", () => {
     expect(await screen.findByText(/Changed elsewhere/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "keep mine" }));
     await waitFor(() => expect(state.rows[51]?.pinnedAt).not.toBeNull());
+  });
+
+  // Fault: a pin past the 400-pin cap silently drops the owner's choice (gateway answers `limit`).
+  it("says how many files can be pinned when the pin limit is reached", async () => {
+    installOfficeHome(true, { rows: [row("Documents/a.docx")] });
+    const officeHome = (window as unknown as { MatrixOS: { officeHome: { pin: () => Promise<unknown> } } }).MatrixOS.officeHome;
+    officeHome.pin = async () => { throw bridgeError("limit"); };
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: "Pin a.docx" }));
+    expect(await screen.findByText("You can pin up to 400 files. Unpin one first.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Pin a.docx" })).toBeTruthy();
   });
 
   // Fault: removing a pinned file leaves its pin in the Pinned count.
@@ -290,6 +364,51 @@ describe("Docs home content (HOME-2)", () => {
   });
 });
 
+describe("Docs Home edit attribution", () => {
+  // Fault: the owner's delayed write reply could take credit for an Assistant edit that committed later.
+  it.each(["in-place save", "Save As"] as const)("reports the committed file time after a delayed %s reply", async (mode) => {
+    const sourcePath = "Documents/plan.docx";
+    const saveAs = mode === "Save As";
+    const targetPath = saveAs ? "Documents/new-plan.docx" : sourcePath;
+    const ownerWrittenAt = "2026-11-23T10:00:00.000Z";
+    const assistantBytes = await docxFromParagraphs(["A later Assistant edit"]);
+    const { bridge, officeHome } = installOfficeHome(false, {}, { [sourcePath]: await docxFromParagraphs(["Plan"]) }, saveAs ? undefined : sourcePath);
+    const touches = vi.spyOn(officeHome, "touch").mockImplementation(async (request) => {
+      OfficeHomeTouchRequestSchema.parse({ ...request, app: "docs" });
+      return { item: row(request.path) };
+    });
+    const originalWrite = bridge.files.write;
+    const reply = Promise.withResolvers<void>();
+    bridge.files.write = async (...args) => {
+      const written = await originalWrite(...args);
+      await reply.promise;
+      return { ...written, modifiedAt: ownerWrittenAt };
+    };
+
+    renderApp();
+    if (saveAs) fireEvent.click(await screen.findByRole("button", { name: /^Blank document/ }));
+    const surface = await findSurface();
+    act(() => typeInto(surface, "Owner edit"));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    if (saveAs) {
+      const dialog = await screen.findByRole("dialog", { name: "Save document" });
+      fireEvent.change(within(dialog).getByLabelText("Folder"), { target: { value: "Documents" } });
+      fireEvent.change(within(dialog).getByLabelText("File name"), { target: { value: "new-plan" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    }
+
+    await waitFor(() => expect(bridge.files.writes).toContainEqual(expect.objectContaining({ path: targetPath })));
+    bridge.files.put(targetPath, assistantBytes);
+    await act(async () => reply.resolve());
+    await waitFor(() => expect(touches).toHaveBeenCalledWith(expect.objectContaining(
+      saveAs
+        ? { path: targetPath, intent: "open", edited: true, editedAt: ownerWrittenAt }
+        : { path: targetPath, intent: "save", editedAt: ownerWrittenAt },
+    )));
+    expect(bridge.files.bytes(targetPath)).toEqual(assistantBytes);
+  });
+});
+
 describe("Docs Continue (HOME-3)", () => {
   function caretBlockText(): string | null {
     const node = document.getSelection()?.focusNode ?? null;
@@ -330,8 +449,27 @@ describe("Docs Continue (HOME-3)", () => {
     await findSurface();
     await waitFor(() => expect(caretBlockText()).toBe("Body text"));
     fireEvent.click(screen.getByRole("button", { name: "Back to Docs home" }));
-    await waitFor(() => expect(touched).toContainEqual(expect.objectContaining({ path: "Documents/plan.docx", anchor: expect.objectContaining({ kind: "paragraph", index: 1 }) })));
+    // An anchor-only touch: it must not reorder Recent (Codex P1, intent "anchor").
+    await waitFor(() => expect(touched).toContainEqual(expect.objectContaining({ path: "Documents/plan.docx", intent: "anchor", anchor: expect.objectContaining({ kind: "paragraph", index: 1 }) })));
     expect(state).toBeTruthy();
+  });
+
+  // Fault (Codex P1): the caret was remembered 400 ms after it moved, so opening another file
+  // right after moving lost the latest position.
+  it("records the latest paragraph when another file opens right after the caret moved", async () => {
+    const bytes = await docxFromParagraphs(["Intro", "Body text"]);
+    const other = await docxFromParagraphs(["Other"]);
+    const touched: unknown[] = [];
+    const { bridge } = installOfficeHome(true, { rows: [row("Documents/plan.docx", { anchor: { kind: "paragraph", index: 1, label: "Paragraph 2" } })] }, { "Documents/plan.docx": bytes, "Documents/other.docx": other });
+    const officeHome = (window as unknown as { MatrixOS: { officeHome: { touch: (input: unknown) => Promise<unknown> } } }).MatrixOS.officeHome;
+    const original = officeHome.touch;
+    officeHome.touch = async (input) => { touched.push(input); return original(input); };
+    renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+    await findSurface();
+    await waitFor(() => expect(caretBlockText()).toBe("Body text"));
+    act(() => { bridge.sendOpenRequest("Documents/other.docx"); });
+    await waitFor(() => expect(touched).toContainEqual(expect.objectContaining({ path: "Documents/plan.docx", intent: "anchor", anchor: expect.objectContaining({ kind: "paragraph", index: 1 }) })));
   });
 
   // Fault: closing the app window (or opening another file) never records where the owner was.
@@ -347,7 +485,7 @@ describe("Docs Continue (HOME-3)", () => {
     await findSurface();
     await waitFor(() => expect(caretBlockText()).toBe("Body text"));
     window.dispatchEvent(new Event("pagehide"));
-    await waitFor(() => expect(touched).toContainEqual(expect.objectContaining({ path: "Documents/plan.docx", anchor: expect.objectContaining({ kind: "paragraph", index: 1 }) })));
+    await waitFor(() => expect(touched).toContainEqual(expect.objectContaining({ path: "Documents/plan.docx", intent: "anchor", anchor: expect.objectContaining({ kind: "paragraph", index: 1 }) })));
   });
 });
 
@@ -368,6 +506,29 @@ describe("Ask a rabbit (HOME-7)", () => {
     await waitFor(() => expect(prompts.some((prompt) => prompt.includes("Draft a kickoff memo"))).toBe(true));
     expect(await screen.findByRole("group", { name: "Assistant mode" }, { timeout: 5000 })).toBeTruthy();
     expect(bridge.files.writes).toHaveLength(0);
+  });
+
+  // Fault (Codex P1): an open that wins the race against the rabbit's create gets the rabbit's prompt.
+  it("never runs the rabbit's prompt against a document that replaced its new one", async () => {
+    const bytes = await docxFromParagraphs(["Signed contract"]);
+    installOfficeHome(true, { rows: [row("Documents/a.docx")] }, { "Documents/a.docx": bytes });
+    const prompts: string[] = [];
+    Object.assign((window as unknown as { MatrixOS: Record<string, unknown> }).MatrixOS, {
+      capabilities: async () => ({ ai: true }),
+      ai: { routes: async () => ({ routes: [], defaultRoute: null }), generate: async ({ prompt }: { prompt: string }) => { prompts.push(prompt); return { text: "{\"kind\":\"docx\",\"edits\":[]}" }; } },
+    });
+    // A Files open request lands while the blank document is being created, and wins.
+    vi.spyOn(DocumentSession.prototype, "createNew").mockImplementationOnce(async function (this: DocumentSession) {
+      await this.open("Documents/a.docx");
+      return { status: "superseded" } as const;
+    });
+    renderApp();
+    const box = await screen.findByRole("region", { name: "Ask a rabbit" });
+    fireEvent.change(within(box).getByRole("textbox"), { target: { value: "Draft a kickoff memo" } });
+    fireEvent.click(within(box).getByRole("button", { name: /Draft it/ }));
+    await findSurface();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(prompts.some((prompt) => prompt.includes("Draft a kickoff memo"))).toBe(false);
   });
 
   // Fault: without AI access the box still offers a run that cannot work.

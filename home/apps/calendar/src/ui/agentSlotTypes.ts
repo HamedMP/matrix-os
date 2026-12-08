@@ -24,4 +24,6 @@ export interface AgentSlotPanelProps {
   onRequestTaken?: () => void;
   /** Agent proposals whose start has passed cannot be opened (spec 2788 CAL-2, office flag on). */
   expireProposals?: boolean;
+  /** True for a proposal declined on Today whose Undo window is still open. */
+  isDeclined?: (proposalId: string) => boolean;
 }

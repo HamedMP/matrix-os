@@ -11,7 +11,8 @@ import { AppFrame } from "../AppFrame";
 import { EmptyState } from "../Feedback";
 import type { StartTemplate } from "../OfficeStartScreen";
 import { cardLine, continueItem, continueLine, homeNavEntries, relativeTime, revisionChip, type HomeSection } from "./home-model";
-import { useThumbnails, type OfficeHomeState } from "./office-home-client";
+import type { OfficeHomeState } from "./office-home-client";
+import { useVisibleThumbnails } from "./office-home-thumbnails";
 import { SkeletonThumb } from "./SkeletonThumb";
 import { connectAppsHint } from "./connect";
 import { EmptyHome, type EmptyHomeProps } from "./EmptyHome";
@@ -66,11 +67,12 @@ export interface OfficeHomeProps {
 
 export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, templates, empty, askRabbit, sources, startActions = [], notice, busy, onOpen, onResume, onOpenPicker, onNew, onTemplate, now = () => new Date() }: OfficeHomeProps) {
   const [section, setSection] = useState<HomeSection>("home");
+  const [recentGrid, setRecentGrid] = useState<HTMLUListElement | null>(null);
   const at = now();
   const showSkeleton = useDelayed(home.status === "loading");
   const thumbKind = kind;
   const resume = continueItem(home.items);
-  const thumbnails = useThumbnails(home.officeHome, home.items);
+  const thumbnails = useVisibleThumbnails(home.officeHome, home.items, section === "home" ? resume : null, recentGrid);
   const resumeThumb = resume ? thumbnails[resume.id] : null;
   const resumeRevisions = resume ? (resume.revisionCount ?? (resumeThumb?.kind === "document" ? resumeThumb.revisionCount : null)) : null;
   const resumeTracking = resume ? (resume.trackChanges ?? (resumeThumb?.kind === "document" ? resumeThumb.trackChanges : null)) : null;
@@ -109,8 +111,19 @@ export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, tem
     </span>
   );
 
+  const pinFailure = (item: OfficeHomeItem) => {
+    const failure = home.pinFailures.find((entry) => entry.id === item.id);
+    if (!failure) return null;
+    return (
+      <div className="oui-home__pin-failure" role="alert">
+        <span>{failure.message}</span>
+        <button type="button" className="oui-home__link" onClick={() => home.retryPin(item.id)}>Retry</button>
+      </div>
+    );
+  };
+
   const card = (item: OfficeHomeItem) => (
-    <li key={item.id} className="oui-home__card" data-state={item.state}>
+    <li key={item.id} className="oui-home__card" data-state={item.state} data-thumbnail-id={item.id}>
       <button type="button" className="oui-home__card-open" onClick={() => onOpen(item)} disabled={item.state === "missing" || busy}
         aria-label={item.state === "missing" ? `${item.name}, file not found` : `Open ${item.name}`}>
         <span className="oui-home__card-thumb"><SkeletonThumb thumbnail={thumbnails[item.id]} kind={thumbKind} /></span>
@@ -125,33 +138,39 @@ export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, tem
         {item.pinnedAt !== null ? <PinOff size={14} /> : <Pin size={14} />}
       </button>
       {conflictChip(item)}
+      {pinFailure(item)}
     </li>
+  );
+
+  // The sources, also on an empty home, so a first-run owner can still open a local file.
+  const sourceChips = (
+    <div className="oui-home__sources" role="group" aria-label="Sources">
+      <span className="oui-home__muted">Sources</span>
+      {sources?.onThisComputer && (
+        <button type="button" className="oui-home__source" onClick={sources.onThisComputer}><Laptop size={13} aria-hidden="true" /> This computer</button>
+      )}
+      <span className="oui-home__source is-active" aria-current="true"><House size={13} aria-hidden="true" /> Matrix home</span>
+      {sources?.onConnectDrive && (
+        <button type="button" className="oui-home__source" onClick={sources.onConnectDrive} title={connectAppsHint("Google Drive")}><HardDrive size={13} aria-hidden="true" /> Connect Drive</button>
+      )}
+    </div>
   );
 
   const recent = (
     <section className="oui-home__section" aria-labelledby="oui-home-recent">
       <div className="oui-home__section-head">
         <h2 id="oui-home-recent" className="oui-home__heading">Recent</h2>
-        <div className="oui-home__sources" role="group" aria-label="Sources">
-          <span className="oui-home__muted">Sources</span>
-          {sources?.onThisComputer && (
-            <button type="button" className="oui-home__source" onClick={sources.onThisComputer}><Laptop size={13} aria-hidden="true" /> This computer</button>
-          )}
-          <span className="oui-home__source is-active" aria-current="true"><House size={13} aria-hidden="true" /> Matrix home</span>
-          {sources?.onConnectDrive && (
-            <button type="button" className="oui-home__source" onClick={sources.onConnectDrive} title={connectAppsHint("Google Drive")}><HardDrive size={13} aria-hidden="true" /> Connect Drive</button>
-          )}
-        </div>
+        {sourceChips}
       </div>
       {home.status === "loading" ? (
         showSkeleton ? <ul className="oui-home__grid" aria-busy="true">{Array.from({ length: 5 }, (_, i) => <li key={i} className="oui-home__card oui-home__card--skeleton" />)}</ul> : <div className="oui-home__grid-placeholder" />
       ) : home.status === "error" && home.items.length === 0 ? (
         <EmptyState icon={<RotateCw />} headline={`Your recent ${noun} could not be loaded`} description="Nothing was changed. Try again in a moment." action={{ label: "Retry", onClick: home.reload }} />
       ) : home.items.length === 0 ? (
-        <p className="oui-home__muted">{capitalize(noun)} you open or create appear here.</p>
+        home.status !== "stale" && <p className="oui-home__muted">{capitalize(noun)} you open or create appear here.</p>
       ) : (
         <>
-          <ul className="oui-home__grid">{home.items.map(card)}</ul>
+          <ul ref={setRecentGrid} className="oui-home__grid">{home.items.map(card)}</ul>
           {home.hasMore.recent && <button type="button" className="oui-button oui-button--ghost oui-home__more" onClick={() => home.loadMore("recent")}>Show more</button>}
         </>
       )}
@@ -172,6 +191,9 @@ export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, tem
                 <span className="oui-home__pin-name">{item.name}</span>
                 <span className="oui-home__muted">{relativeTime(item.pinnedAt as string, at)}</span>
               </button>
+              {(section === "pinned" || !home.items.some((recentItem) => recentItem.id === item.id)) && (
+                <>{conflictChip(item)}{pinFailure(item)}</>
+              )}
             </li>
           ))}
         </ul>
@@ -223,10 +245,16 @@ export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, tem
   );
 
   return (
-    <AppFrame title={appName} titleIcon={titleIcon} titleActions={header} leftRail={nav} leftRailLabel={`${appName} home`}>
+    <AppFrame className="oui-frame--office-home" title={appName} titleIcon={titleIcon} titleActions={header} leftRail={nav} leftRailLabel={`${appName} home`}>
       <div className="oui-home" data-section={section}>
         {notice}
         <div className="oui-home__live" aria-live="polite">
+          {home.status === "stale" && (
+            <div className="oui-home__undo" role="status" aria-label="Recent files could not be refreshed">
+              <span>Couldn’t refresh recent files.{home.asOf && <> Last checked <time dateTime={home.asOf}>{relativeTime(home.asOf, at)}</time>.</>}</span>
+              <button type="button" className="oui-button oui-button--ghost" onClick={home.reload}>Retry</button>
+            </div>
+          )}
           {home.removed && (
             <div className="oui-home__undo" role="status">
               <span>Removed {home.removed.name} from Recent</span>
@@ -241,12 +269,16 @@ export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, tem
           )}
         </div>
         {section === "home" && home.status === "ready" && home.items.length === 0 && home.pinned.length === 0 ? (
-          <EmptyHome
-            {...empty}
-            {...(askRabbit && !askRabbit.unavailable ? { onAskRabbit: () => askRabbit.onSubmit(askRabbit.suggestions[0] ?? askRabbit.example) } : {})}
-            secondary={empty.secondary === "templates" ? { label: "Templates", onClick: () => setSection("templates") } : empty.secondary}
-            disabled={busy}
-          />
+          <>
+            {/* The same editable request (or AI access message) as a populated home, not a canned prompt. */}
+            {askRabbit && <AskRabbitBox {...askRabbit} />}
+            <EmptyHome
+              {...empty}
+              secondary={empty.secondary === "templates" ? { label: "Templates", onClick: () => setSection("templates") } : empty.secondary}
+              disabled={busy}
+            />
+            {sourceChips}
+          </>
         ) : section === "home" && (
           <>
             {askRabbit && <AskRabbitBox {...askRabbit} />}

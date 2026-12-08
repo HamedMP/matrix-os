@@ -81,6 +81,14 @@ describe("Ask about this in Docs", () => {
     expect(prompts.some((prompt) => /<<<EXTERNAL_UNTRUSTED_CONTENT>>>\nSource: document \(selection\)\n---\nLegal want\n<<<END_EXTERNAL_UNTRUSTED_CONTENT>>>/.test(prompt))).toBe(true);
   });
 
+  // Fault (Codex P3): the chip advertised Mod+Shift+A, which the browser takes on Web; Mod+Shift+K works on every host.
+  it("advertises the shortcut that works on every host", async () => {
+    const surface = await openWith(true);
+    selectFirstWords(surface);
+    const chip = await screen.findByRole("button", { name: /Ask about this/ });
+    expect(chip.textContent).toMatch(/⇧K|Shift\+K/);
+  });
+
   // Fault: the shortcut does nothing, or Escape leaves the card open.
   it("opens with Mod+Shift+K (Web) and closes on Escape", async () => {
     const surface = await openWith(true);
@@ -89,6 +97,24 @@ describe("Ask about this in Docs", () => {
     expect(await screen.findByRole("dialog", { name: "Ask about this sentence" })).toBeTruthy();
     fireEvent.keyDown(document, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Ask about this sentence" })).toBeNull());
+  });
+
+  // Fault (Codex P1): dismissing the card loses the answer; only Continue carried it to the Assistant.
+  it("keeps an answered exchange in the Assistant after the card is dismissed, once", async () => {
+    const surface = await openWith(true);
+    selectFirstWords(surface);
+    fireEvent.click(await screen.findByRole("button", { name: /Ask about this/ }));
+    const card = await screen.findByRole("dialog", { name: "Ask about this sentence" });
+    fireEvent.change(within(card).getByLabelText("Your question"), { target: { value: "Who decides?" } });
+    fireEvent.click(within(card).getByRole("button", { name: "Ask" }));
+    await within(card).findByText(/Legal needs it by Friday/);
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Ask about this sentence" })).toBeNull());
+    // Ribbon › Assistant tab, then its "Assistant" toggle opens the side panel.
+    fireEvent.click(screen.getByRole("tab", { name: "Assistant" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Assistant", pressed: false }));
+    expect(await screen.findByText("Who decides?", {}, { timeout: 5000 })).toBeTruthy();
+    expect(screen.getAllByText("Who decides?")).toHaveLength(1);
   });
 
   // Fault: "Continue in Assistant" drops the exchange or the selection context.

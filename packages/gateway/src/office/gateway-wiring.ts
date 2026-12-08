@@ -13,6 +13,7 @@ import type { LegacyProjectPathAdmission } from "../collaboration/project-path-a
 import { createGatewayAppFileProjectPathAdmission, type createGatewayProjectPathAdmission } from "../server/project-routes.js";
 import { closeSharedOfficeEngine } from "./engine-pool.js";
 import { createOfficeDocumentRoutes, officeFenceOwnerIds } from "./routes.js";
+import type { OfficeEditPublisher } from "./service.js";
 
 type AdmissionOptions = Parameters<typeof createGatewayProjectPathAdmission>[0];
 
@@ -28,8 +29,8 @@ export interface GatewayOfficeDocuments {
   projectPathAdmission: LegacyProjectPathAdmission | undefined;
   /** Ends the document engine threads. Call on gateway shutdown; never rejects. */
   close(): Promise<void>;
-  /** Receives every path an agent edit saved, after its path lock is released (the office home binds it). */
-  onAgentEdit(listener: (path: string) => Promise<void>): void;
+  /** Receives the committed write after its path lock is released (the office home binds it). */
+  onAgentEdit(listener: OfficeEditPublisher): void;
 }
 
 /**
@@ -39,11 +40,11 @@ export interface GatewayOfficeDocuments {
  */
 export function createGatewayOfficeDocuments(options: AdmissionOptions): GatewayOfficeDocuments {
   const projectPathAdmission = createGatewayAppFileProjectPathAdmission(options);
-  let agentEdit: ((path: string) => Promise<void>) | null = null;
+  let agentEdit: OfficeEditPublisher | null = null;
   return {
     routes: createOfficeDocumentRoutes({
       homePath: options.homePath,
-      onEdited: (path) => (agentEdit ? agentEdit(path) : Promise.resolve()),
+      onEdited: (path, modifiedAt) => agentEdit?.(path, modifiedAt) ?? Promise.resolve(),
       ...(projectPathAdmission ? { projectPathAdmission, ownerIds: officeFenceOwnerIds() } : {}),
     }),
     projectPathAdmission,
@@ -112,8 +113,8 @@ export async function createGatewayOfficeHome(options: { homePath: string; db: K
  * touch is a `save` by the Assistant: it records the edit without moving the
  * file in Recent, because the owner did not open it.
  */
-export function agentEditToucher(service: Pick<OfficeHomeService, "touch">, ownerId: string | null): (path: string) => Promise<void> {
-  return async (path) => {
+export function agentEditToucher(service: Pick<OfficeHomeService, "touch">, ownerId: string | null): OfficeEditPublisher {
+  return async (path, modifiedAt) => {
     const extension = path.slice(path.lastIndexOf(".")).toLowerCase();
     const app = extension === ".docx" ? "docs" : [".xlsx", ".xlsm", ".csv"].includes(extension) ? "sheets" : null;
     if (!app) return;
@@ -121,7 +122,7 @@ export function agentEditToucher(service: Pick<OfficeHomeService, "touch">, owne
       console.warn("[office-home] agent edit not recorded: no owner id on this gateway");
       return;
     }
-    await service.touch(ownerId, { app, path, source: "matrix_home", intent: "save", by: { kind: "agent", label: "Assistant" } });
+    await service.touch(ownerId, { app, path, source: "matrix_home", intent: "save", editedAt: modifiedAt, by: { kind: "agent", label: "Assistant" } });
   };
 }
 

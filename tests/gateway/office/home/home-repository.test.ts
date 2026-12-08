@@ -79,6 +79,21 @@ describe("OfficeHomeRepository", () => {
   });
 
   // Fault: an owner save after an Assistant edit leaves the card crediting the Assistant, or a save reorders Recent.
+  // Fault (Codex P1): a delayed owner save report (sent when the editor closed) overwrote a newer
+  // Assistant edit, crediting the owner for the latest change.
+  it("never lets an older edit time replace a newer one", async () => {
+    const agent = { kind: "agent", label: "Assistant" } as const;
+    await repo.touch({ ownerId: OWNER, app: "docs", path: "docs/a.docx", source: "matrix_home", intent: "save", by: agent, at: new Date("2026-12-08T10:05:00.000Z") });
+    const late = await repo.touch({ ownerId: OWNER, app: "docs", path: "docs/a.docx", source: "matrix_home", intent: "save",
+      editedAt: new Date("2026-12-08T10:01:00.000Z"), at: new Date("2026-12-08T10:06:00.000Z") });
+    expect(late.lastEditedBy).toEqual(agent);
+    expect(late.lastEditedAt).toBe("2026-12-08T10:05:00.000Z");
+    const newer = await repo.touch({ ownerId: OWNER, app: "docs", path: "docs/a.docx", source: "matrix_home", intent: "save",
+      editedAt: new Date("2026-12-08T10:07:00.000Z"), at: new Date("2026-12-08T10:08:00.000Z") });
+    expect(newer.lastEditedBy).toEqual({ kind: "owner", label: "You" });
+    expect(newer.lastEditedAt).toBe("2026-12-08T10:07:00.000Z");
+  });
+
   it("a save touch records the edit and who made it without reordering", async () => {
     const agent = { kind: "agent", label: "Assistant" } as const;
     const a = await touch("docs/a.docx", { edited: true, by: agent });

@@ -136,6 +136,8 @@ export const OfficeHomeTouchRequestSchema = z.strictObject({
   intent: OfficeHomeTouchIntentSchema.default("open"),
   /** Read only with `intent: "open"`: the open also changed the file. */
   edited: z.boolean().default(false),
+  /** When the edit was written (ISO); a late report of an older write never replaces a newer edit. */
+  editedAt: z.iso.datetime().optional(),
 });
 export type OfficeHomeTouchRequest = z.input<typeof OfficeHomeTouchRequestSchema>;
 
@@ -252,7 +254,7 @@ export function officeHomeErrorCodeForStatus(status: number): OfficeHomeErrorCod
 /** The app inputs of `POST /api/bridge/office`. The host binds `app`; an app never names another. */
 export const OfficeBridgeInputSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("home.list"), view: OfficeHomeViewSchema, source: OfficeSourceSchema.optional(), cursor: OfficeHomeCursorSchema.optional(), limit: z.int().min(1).max(OFFICE_HOME_PAGE_MAX).optional() }),
-  z.strictObject({ kind: z.literal("home.touch"), path: AppFilePathSchema, source: OfficeSourceSchema.optional(), anchor: OfficeAnchorSchema.optional(), intent: OfficeHomeTouchIntentSchema.optional(), edited: z.boolean().optional() }),
+  z.strictObject({ kind: z.literal("home.touch"), path: AppFilePathSchema, source: OfficeSourceSchema.optional(), anchor: OfficeAnchorSchema.optional(), intent: OfficeHomeTouchIntentSchema.optional(), edited: z.boolean().optional(), editedAt: z.iso.datetime().optional() }),
   z.strictObject({ kind: z.literal("home.pin"), id: z.uuid(), pinned: z.boolean(), baseRevision: z.int().min(1) }),
   z.strictObject({ kind: z.literal("home.remove"), id: z.uuid(), baseRevision: z.int().min(1) }),
   z.strictObject({ kind: z.literal("home.restore"), id: z.uuid(), baseRevision: z.int().min(1) }),
@@ -338,7 +340,7 @@ export function createOfficeHomeClient(invoke: (input: OfficeBridgeAnyInput) => 
     enabled: () => call<"home.enabled">({ kind: "home.enabled" }),
     list: (request: { view: OfficeHomeView; source?: OfficeSource; cursor?: string; limit?: number }) =>
       call<"home.list">({ kind: "home.list", ...request }),
-    touch: (request: { path: string; source?: OfficeSource; anchor?: OfficeAnchor; intent?: OfficeHomeTouchIntent; edited?: boolean }) =>
+    touch: (request: { path: string; source?: OfficeSource; anchor?: OfficeAnchor; intent?: OfficeHomeTouchIntent; edited?: boolean; editedAt?: string }) =>
       call<"home.touch">({ kind: "home.touch", ...request }),
     pin: (request: { id: string; pinned: boolean; baseRevision: number }) => call<"home.pin">({ kind: "home.pin", ...request }),
     remove: (request: { id: string; baseRevision: number }) => call<"home.remove">({ kind: "home.remove", ...request }),

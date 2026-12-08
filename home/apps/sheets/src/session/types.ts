@@ -56,7 +56,7 @@ export interface SessionDeps {
    * The office home (spec 2788 §5 expand phase): every recents touch is also
    * sent there. A failure is logged and never fails the touch.
    */
-  recentsMirror?: (path: string) => Promise<unknown>;
+  recentsMirror?: (path: string, kind: "open" | "saved-as" | "saved", editedAt?: string) => Promise<unknown>;
 }
 
 /** Client-safe reason a session operation failed. */

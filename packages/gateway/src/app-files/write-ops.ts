@@ -103,7 +103,7 @@ export async function writeAppFile(
       // lock around their own check and replace. Holding it, check the
       // target again and publish, so a copy they saved meanwhile wins and
       // one arriving now waits and sees this save.
-      await withOwnerFilePublishLock(homePath, target, async lock => {
+      const written = await withOwnerFilePublishLock(homePath, target, async lock => {
         if (request.ifVersion === null) {
           await lock.assertHeld();
           try { await appFileIo.link(temp, target); }
@@ -117,20 +117,21 @@ export async function writeAppFile(
           await appFileIo.rename(temp, target);
           renamed = true;
         }
+        // The reply describes this save even if another writer publishes as soon as the lock is released.
+        const info = await lstatOrNull(target, true);
+        if (!info || !info.isFile()) throw new AppFileError("unavailable", "written file missing");
+        return info;
       }, { timeoutMs: appFileIo.publishLockTimeoutMs });
+      return {
+        path: request.path,
+        version: appFileVersion(written.size, written.mtimeNs),
+        size: Number(written.size),
+        modifiedAt: modifiedAtFromMs(written.mtimeMs),
+      };
     } finally {
       // After a link the temp name is a second hard link; it always goes.
       if (!renamed) await removeTemp(temp);
     }
-
-    const written = await lstatOrNull(target, true);
-    if (!written || !written.isFile()) throw new AppFileError("unavailable", "written file missing");
-    return {
-      path: request.path,
-      version: appFileVersion(written.size, written.mtimeNs),
-      size: Number(written.size),
-      modifiedAt: modifiedAtFromMs(written.mtimeMs),
-    };
   }));
 }
 

@@ -41,7 +41,8 @@ const SHEETS_SHORTCUTS: readonly ShortcutRow[] = [
   { label: "Undo / redo", keys: [[MOD_KEY, "Z"], [MOD_KEY, "Shift", "Z"]] },
   { label: "Edit the cell", keys: [["Enter"], ["F2"]] },
   { label: "Move between cells", keys: [["Tab"], ["Shift", "Tab"]] },
-  { label: "Ask about this (cell)", keys: [[MOD_KEY, "Shift", "A"], [MOD_KEY, "Shift", "K"]] },
+  // Mod+Shift+K works on every host (Mod+Shift+A is also accepted, but the browser takes it on Web).
+  { label: "Ask about this (cell)", keys: [[MOD_KEY, "Shift", "K"]] },
 ];
 
 /** `openRequest()` hands a request out once, so every mount of the app shares one call per bridge. */
@@ -76,7 +77,15 @@ export function SheetsApp({ bridge, sessionDeps, host: givenHost, download = dow
   const officeHome = bridge.officeHome;
   const host = useMemo(() => givenHost ?? new SessionHost({
     files: bridge.files, db: bridge.db ?? null, log: logFailure,
-    ...(officeHome ? { recentsMirror: (path: string) => officeHome.touch({ path, edited: false }) } : {}),
+    ...(officeHome ? {
+      recentsMirror: (path: string, kind: "open" | "saved-as" | "saved", editedAt?: string) =>
+        officeHome.touch({
+          path,
+          intent: kind === "saved" ? "save" : "open",
+          ...(kind === "saved-as" ? { edited: true } : {}),
+          ...(editedAt === undefined ? {} : { editedAt }),
+        }),
+    } : {}),
     ...sessionDeps,
   }), [givenHost, bridge, sessionDeps, officeHome]);
   // `studio_v2 && studio_v2_office` (spec 2788 HOME-1): only the start view depends on it.
@@ -187,7 +196,8 @@ export function SheetsApp({ bridge, sessionDeps, host: givenHost, download = dow
           aiHint={aiAccess === "available" || aiAccess === "checking" ? null : aiAccessMessage(ai === null ? "unavailable" : aiAccess, "Sheets", "sheets")}
           onOpenLocal={openFromComputer}
           onAskRabbit={(prompt) => {
-            void run({ kind: "new" }).then(() => setRabbit({ prompt, session: host.session }));
+            // The request belongs to the workbook this create opened, never to one a racing open put in its place.
+            void run({ kind: "new", onOpened: (session) => setRabbit({ prompt, session }) });
           }}
         />
         {dialogs}

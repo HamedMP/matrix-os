@@ -8,11 +8,12 @@
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import React from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OfficeHomeItem } from "../../../../home/apps/_shared/matrix-os";
 import { ToastProvider } from "../../../../home/apps/_shared/office-ui";
 import { clearOfficeHomeMemory } from "../../../../home/apps/_shared/office-ui/home/office-home-client";
 import { SheetsApp } from "../../../../home/apps/sheets/src/ui/SheetsApp";
+import { OfficeHomeTouchRequestSchema } from "../../../../packages/contracts/src/office-home";
 import { settle } from "../session/fakes";
 import { FakeBridge, renderApp, workbookBytes } from "./harness";
 
@@ -34,7 +35,11 @@ function withOfficeHome(bridge: FakeBridge, flag: boolean | null, rows: OfficeHo
     features: { office_v2: flag },
     officeHome: {
       enabled: async () => ({ enabled: true }),
-      list: async () => ({ items: rows, nextCursor: null, counts: { pinned: 0, shared: null, org: null, trash: null }, asOf: new Date().toISOString() }),
+      list: async ({ view }: { view: "recent" | "pinned" }) => {
+        const pinned = rows.filter((item) => item.pinnedAt !== null);
+        return { items: view === "pinned" ? pinned : rows, nextCursor: null,
+          counts: { pinned: pinned.length, shared: null, org: null, trash: null }, asOf: new Date().toISOString() };
+      },
       touch: async ({ path }: { path: string }) => { calls.touches.push(path); return { item: row(path) }; },
       pin: async () => { throw new Error("not used"); },
       remove: async () => ({ removed: true, revision: 2 }),
@@ -99,6 +104,59 @@ describe("Sheets recents move to the office home", () => {
   });
 });
 
+describe("Sheets Home edit attribution", () => {
+  // Fault: the owner's delayed write reply could take credit for an Assistant edit that committed later.
+  it.each(["in-place save", "Save As"] as const)("reports the committed file time after a delayed %s reply", async (mode) => {
+    const sourcePath = "Budget.xlsx";
+    const saveAs = mode === "Save As";
+    const targetPath = saveAs ? "Documents/New Budget.xlsx" : sourcePath;
+    const ownerWrittenAt = "2026-11-23T10:00:00.000Z";
+    const assistantBytes = await workbookBytes((workbook, sheet) => workbook.setCell(sheet, { row: 0, col: 0 }, "A later Assistant edit"));
+    const bridge = new FakeBridge();
+    const touches = vi.fn(async (request: { path: string }) => {
+      OfficeHomeTouchRequestSchema.parse({ ...request, app: "sheets" });
+      return { item: row(request.path) };
+    });
+    Object.assign(bridge, { features: { office_v2: false }, officeHome: { touch: touches } });
+    if (!saveAs) {
+      bridge.fileStore.put(sourcePath, await workbookBytes());
+      bridge.pendingRequest = { path: sourcePath, requestedAt: new Date(0).toISOString(), nonce: "n1" };
+    }
+    const originalWrite = bridge.files.write;
+    const reply = Promise.withResolvers<void>();
+    bridge.files.write = async (...args) => {
+      const written = await originalWrite(...args);
+      await reply.promise;
+      return { ...written, modifiedAt: ownerWrittenAt };
+    };
+
+    render(<ToastProvider><SheetsApp bridge={bridge} /></ToastProvider>);
+    if (saveAs) fireEvent.click(await screen.findByRole("button", { name: /^Blank workbook/ }));
+    const grid = await screen.findByRole("grid");
+    act(() => grid.focus());
+    fireEvent.keyDown(grid, { key: "9" });
+    const input = grid.querySelector("textarea.sg-input__field");
+    expect(input).not.toBeNull();
+    fireEvent.keyDown(input!, { key: "Enter" });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    if (saveAs) {
+      const dialog = await screen.findByRole("dialog", { name: "Save workbook" });
+      fireEvent.change(within(dialog).getByLabelText("File name"), { target: { value: "New Budget" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    }
+
+    await waitFor(() => expect(bridge.fileStore.writes.map(({ path }) => path)).toContain(targetPath));
+    bridge.fileStore.put(targetPath, assistantBytes);
+    await act(async () => reply.resolve());
+    await waitFor(() => expect(touches).toHaveBeenCalledWith(expect.objectContaining(
+      saveAs
+        ? { path: targetPath, intent: "open", edited: true, editedAt: ownerWrittenAt }
+        : { path: targetPath, intent: "save", editedAt: ownerWrittenAt },
+    )));
+    expect(bridge.fileStore.bytes(targetPath)).toEqual(assistantBytes);
+  });
+});
+
 describe("Sheets Ask a rabbit (HOME-7)", () => {
   // Fault: the request is lost on the way to the new workbook, or something is saved without a click.
   it("opens a new workbook and runs the request in the Assistant without saving", async () => {
@@ -116,6 +174,33 @@ describe("Sheets Ask a rabbit (HOME-7)", () => {
     await waitFor(() => expect(prompts.some((prompt) => prompt.includes("Build a monthly budget"))).toBe(true));
     expect(app.host.session).not.toBeNull();
     expect(app.bridge.fileStore.writes).toHaveLength(0);
+  });
+
+  // Fault (Codex P1): an open that wins the race against the rabbit's new workbook gets the rabbit's request.
+  it("never runs the request against a workbook that replaced its new one", async () => {
+    const prompts: string[] = [];
+    const bytes = await workbookBytes();
+    const app = await renderApp((bridge) => {
+      withOfficeHome(bridge, true, [row("model.xlsx")]);
+      bridge.fileStore.put("model.xlsx", bytes);
+      Object.assign(bridge, {
+        capabilities: async () => ({ ai: true }),
+        ai: { generate: async ({ prompt }: { prompt: string }) => { prompts.push(prompt); return { text: "{}" }; } },
+      });
+    });
+    // A Files open request lands while the new workbook is being created, and wins.
+    const openNew = app.host.openNew.bind(app.host);
+    app.host.openNew = async () => {
+      await app.host.open("model.xlsx");
+      void openNew;
+      return { status: "superseded" } as const;
+    };
+    const box = await screen.findByRole("region", { name: "Ask a rabbit" });
+    fireEvent.change(within(box).getByRole("textbox"), { target: { value: "Build a monthly budget" } });
+    fireEvent.click(within(box).getByRole("button", { name: /Draft it/ }));
+    await waitFor(() => expect(app.host.session?.getState().path).toBe("model.xlsx"));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(prompts.some((prompt) => prompt.includes("Build a monthly budget"))).toBe(false);
   });
 });
 

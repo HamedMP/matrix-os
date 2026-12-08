@@ -19,6 +19,20 @@
 .oui-home__nav-label { flex: 1 1 auto; }
 .oui-home__nav-count { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--app-muted-fg); }
 
+/* Docs and Sheets navigation stays reachable beneath the Studio tab strip at narrow widths. */
+@media (max-width: 720px) {
+  :root[data-studio-v2] .oui-frame--office-home.has-left .oui-frame__body {
+    grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr);
+  }
+  :root[data-studio-v2] .oui-frame--office-home .oui-frame__rail {
+    display: block; min-width: 0; padding: 0; overflow-x: auto;
+    border-right: 0; border-bottom: 1px solid var(--oui-line); background: var(--app-bg);
+  }
+  :root[data-studio-v2] .oui-frame--office-home .oui-home__nav { padding: 4px 12px; }
+  :root[data-studio-v2] .oui-frame--office-home .oui-home__nav ul { flex-direction: row; }
+  :root[data-studio-v2] .oui-frame--office-home .oui-home__nav-item { width: auto; white-space: nowrap; }
+}
+
 .oui-home__top { display: grid; grid-template-columns: minmax(0, 2.4fr) minmax(220px, 1fr); gap: 16px; }
 .oui-home__heading { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -.01em; }
 .oui-home__muted { margin: 0; font-size: 12px; color: var(--app-muted-fg); }
@@ -82,6 +96,7 @@
 .oui-home__card:hover .oui-home__card-pin, .oui-home__card-pin:focus-visible, .oui-home__card-pin[aria-pressed="true"] { opacity: 1; }
 .oui-home__card-pin:focus-visible { outline: none; box-shadow: var(--oui-focus); }
 .oui-home__conflict { display: block; padding: 4px 8px 8px; font-size: 12px; color: var(--app-muted-fg); }
+.oui-home__pin-failure { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; padding: 4px 8px 8px; font-size: 12px; color: var(--app-muted-fg); }
 .oui-home__link { padding: 0; border: 0; background: none; color: var(--oui-accent-ink); font: inherit; text-decoration: underline; cursor: pointer; }
 
 @media (max-width: 860px) {

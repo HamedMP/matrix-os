@@ -79,6 +79,11 @@ export interface OfficeHomeTouch {
   edited?: boolean | undefined;
   /** Who edited, for a `save` or an edited `open`; the owner when omitted. */
   by?: OfficeActor | undefined;
+  /**
+   * When the edit was written (a coalesced save report arrives later than its write). Clamped
+   * to now; an edit older than the stored one never replaces its time or actor.
+   */
+  editedAt?: Date | undefined;
   at?: Date;
 }
 
@@ -133,21 +138,24 @@ export class OfficeHomeRepository {
     if (intent === "anchor") return this.moveAnchor(input, at);
     const name = posix.basename(input.path).slice(0, 255);
     const by = intent === "save" || input.edited === true ? (input.by ?? OWNER_ACTOR) : null;
+    const editedAt = input.editedAt && input.editedAt.getTime() < at.getTime() ? input.editedAt : at;
+    // Edit metadata moves only forward in time: a late report of an older write keeps the newer one.
+    const newerEdit = sql<boolean>`(office_home_items.last_edited_at IS NULL OR office_home_items.last_edited_at <= ${editedAt})`;
     return this.db.transaction().execute(async (trx) => {
       await lockOwnerApp(trx, input.ownerId, input.app);
       const row = await trx.insertInto("office_home_items").values({
         owner_id: input.ownerId, id: randomUUID(), app: input.app, path: input.path, name,
         source: input.source, source_label: OFFICE_SOURCE_LABELS[input.source],
-        last_opened_at: at, last_edited_at: by ? at : null,
+        last_opened_at: at, last_edited_at: by ? editedAt : null,
         last_edited_by_kind: by?.kind ?? null, last_edited_by_label: by?.label ?? null,
         anchor: input.anchor ? JSON.stringify(input.anchor) : null,
         created_at: at, updated_at: at,
       }).onConflict((oc) => oc.columns(["owner_id", "app", "path"]).doUpdateSet((eb) => ({
         name, source: input.source, source_label: OFFICE_SOURCE_LABELS[input.source],
         last_opened_at: intent === "open" ? at : eb.ref("office_home_items.last_opened_at"),
-        last_edited_at: by ? at : eb.ref("office_home_items.last_edited_at"),
-        last_edited_by_kind: by ? by.kind : eb.ref("office_home_items.last_edited_by_kind"),
-        last_edited_by_label: by ? by.label : eb.ref("office_home_items.last_edited_by_label"),
+        last_edited_at: by ? sql`CASE WHEN ${newerEdit} THEN ${editedAt} ELSE office_home_items.last_edited_at END` : eb.ref("office_home_items.last_edited_at"),
+        last_edited_by_kind: by ? sql`CASE WHEN ${newerEdit} THEN ${by.kind} ELSE office_home_items.last_edited_by_kind END` : eb.ref("office_home_items.last_edited_by_kind"),
+        last_edited_by_label: by ? sql`CASE WHEN ${newerEdit} THEN ${by.label} ELSE office_home_items.last_edited_by_label END` : eb.ref("office_home_items.last_edited_by_label"),
         anchor: input.anchor ? JSON.stringify(input.anchor) : eb.ref("office_home_items.anchor"),
         // A removed row comes back unpinned; a live row keeps its pin.
         pinned_at: sql`CASE WHEN office_home_items.removed_at IS NULL THEN office_home_items.pinned_at ELSE NULL END`,

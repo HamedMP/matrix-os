@@ -80,19 +80,30 @@ export function cellAskContext(workbook: Workbook, sheet: SheetId, address: Cell
   return { anchor, location, text: lines.join("\n"), precedentCount: precedents.length };
 }
 
-/** Answers a question about one cell, with its context; the reply is only shown, never applied. */
-export async function askAboutCell(ctx: AgentContext, selection: SheetSelection, question: string): Promise<ExplainOutcome> {
-  const workbook = ctx.session.workbook;
-  const context = cellAskContext(workbook, selection.sheet, selection.range.start);
+/**
+ * The prompt for one question about a cell. The task and rules are fixed app text: the
+ * sheet name and cell content are workbook-controlled and live only in the wrapped
+ * untrusted block, and the owner's question goes in as the request (Codex P1).
+ */
+export function cellAskPrompt(workbook: Workbook, sheet: SheetId, address: CellAddress, question: string): string {
+  const context = cellAskContext(workbook, sheet, address);
   const parts = {
-    task: `Answer the owner's question about ${context.location}: ${oneLine(question, 1_000)}`,
+    task: "Answer the owner's question about the cell described in the data block (its first line names it).",
     rules: [
       "Answer in plain language, in at most eight short sentences or bullet points.",
-      `Cite the cells you rely on by address, for example ${context.location}. Do not propose changes and do not answer in JSON.`,
+      "Cite the cells you rely on by address, as written in the data block. Do not propose changes and do not answer in JSON.",
     ],
+    request: oneLine(question, 1_000),
   };
   const label = "The cell and what it depends on";
   const text = clip(context.text, Math.max(1, contentBudget(parts, [label])));
-  const reply = await askAboutWorkbook(ctx, buildPrompt({ ...parts, blocks: [{ label, text }] }));
-  return { text: cleanAnswer(reply), subject: context.location, highlights: [] };
+  return buildPrompt({ ...parts, blocks: [{ label, text }] });
+}
+
+/** Answers a question about one cell, with its context; the reply is only shown, never applied. */
+export async function askAboutCell(ctx: AgentContext, selection: SheetSelection, question: string): Promise<ExplainOutcome> {
+  const workbook = ctx.session.workbook;
+  const location = cellAskContext(workbook, selection.sheet, selection.range.start).location;
+  const reply = await askAboutWorkbook(ctx, cellAskPrompt(workbook, selection.sheet, selection.range.start, question));
+  return { text: cleanAnswer(reply), subject: location, highlights: [] };
 }

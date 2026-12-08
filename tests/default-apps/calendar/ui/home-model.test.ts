@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { freeBusyRows, toApprove, todayTimeline, upcoming } from "../../../../home/apps/calendar/src/ui/home/home-model";
+import { freeBusyRows, toApprove, todayTimeline, uncheckedAccounts, upcoming } from "../../../../home/apps/calendar/src/ui/home/home-model";
 import type { Proposal } from "../../../../home/apps/calendar/src/model/proposals";
 import { event } from "../model/fixtures";
 
@@ -103,5 +103,23 @@ describe("Today home on a day the clocks change", () => {
     const meeting = event({ id: "m", title: "Lunch review", start: "2027-03-14T17:00:00Z", end: "2027-03-14T18:00:00Z" }); // 13:00-14:00 EDT
     const timeline = todayTimeline({ events: [meeting], proposals: [], timeZone: ZONE, now, allAccountsAnswered: true });
     expect(timeline.filter((entry) => entry.kind === "free").map((entry) => `${entry.minute}+${(entry as { minutes: number }).minutes}`)).toEqual(["600+180", "840+240"]);
+  });
+});
+
+describe("Today home coverage (Codex P1)", () => {
+  const accounts = [{ id: "a", address: "a@example.com" }, { id: "b", address: "b@example.com" }];
+  // Fault: a hidden calendar's meetings are never read, yet its account's time reads as free.
+  it("counts an account as checked only when all its calendars are shown and its events loaded", () => {
+    const calendars = [{ id: "a1", accountId: "a", visible: true }, { id: "a2", accountId: "a", visible: false }, { id: "b1", accountId: "b", visible: true }];
+    expect(uncheckedAccounts({ accounts, calendars, unreadAccounts: [], eventsStatus: "ready" })).toEqual(["a"]);
+    expect(uncheckedAccounts({ accounts, calendars, unreadAccounts: ["b"], eventsStatus: "ready" })).toEqual(["a", "b"]);
+    expect(uncheckedAccounts({ accounts, calendars: calendars.map((c) => ({ ...c, visible: true })), unreadAccounts: [], eventsStatus: "error" })).toEqual(["a", "b"]);
+    expect(uncheckedAccounts({ accounts, calendars: calendars.map((c) => ({ ...c, visible: true })), unreadAccounts: [], eventsStatus: "ready" })).toEqual([]);
+  });
+
+  // Fault: an unchecked account's row draws an empty (free) track.
+  it("draws an unchecked account's free-busy row as couldn't check", () => {
+    const rows = freeBusyRows({ accounts, calendars: [{ id: "a1", accountId: "a" }, { id: "b1", accountId: "b" }], events: [], unreadAccounts: ["a"], timeZone: ZONE, now: NOW });
+    expect(rows.map((row) => [row.accountId, row.busy === null])).toEqual([["a", true], ["b", false]]);
   });
 });

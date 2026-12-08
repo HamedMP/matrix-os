@@ -39,11 +39,16 @@ export interface RecentFiles {
   list(): Promise<RecentFile[]>;
   /** Like `list`, but a failed read rejects instead of answering empty. */
   listStrict?(): Promise<RecentFile[]>;
-  /** Records that a file was opened or saved under this path. */
-  touch(path: string): Promise<void>;
+  /** Records that a file was opened or saved under this path. Save As includes the write's timestamp. */
+  touch(path: string, options?: { editedAt?: string }): Promise<void>;
+  /** The owner saved the file in place: only the office home hears it (edit time and who); the list is unchanged. */
+  saved?(path: string, editedAt: string): void;
   /** Forgets a path, for a file that no longer opens. */
   remove(path: string): Promise<void>;
 }
+
+/** What reached the office home: an open, a Save as to this path, or a save in place. */
+export type RecentMirrorKind = "open" | "saved-as" | "saved";
 
 type Payload = Record<string, unknown>;
 
@@ -82,7 +87,7 @@ function readEntries(payload: Payload): RecentFile[] {
 
 export function createRecentFiles(
   db: SessionDb | null | undefined,
-  options: { now?: () => number; log?: (message: string, error: unknown) => void; mirror?: (path: string) => Promise<unknown> } = {},
+  options: { now?: () => number; log?: (message: string, error: unknown) => void; mirror?: (path: string, kind: RecentMirrorKind, editedAt?: string) => Promise<unknown> } = {},
 ): RecentFiles {
   const now = options.now ?? Date.now;
   const log = options.log ?? (() => undefined);
@@ -147,13 +152,18 @@ export function createRecentFiles(
       return stored === null ? [] : stored.entries.slice(0, MAX_RECENT_FILES);
     },
 
-    touch(path: string): Promise<void> {
+    touch(path: string, { editedAt }: { editedAt?: string } = {}): Promise<void> {
       if (!isValidFilePath(path)) return Promise.resolve();
-      if (options.mirror) void options.mirror(path).catch((error: unknown) => log("the office home could not be updated", error));
+      if (options.mirror) void options.mirror(path, editedAt === undefined ? "open" : "saved-as", editedAt).catch((error: unknown) => log("the office home could not be updated", error));
       return enqueue((entries) => {
         const entry: RecentFile = { path, name: fileName(path).slice(0, MAX_NAME_LENGTH), openedAt: new Date(now()).toISOString() };
         return [entry, ...entries.filter((other) => other.path !== path)].slice(0, MAX_RECENT_FILES);
       });
+    },
+
+    saved(path: string, editedAt: string): void {
+      if (!options.mirror || !isValidFilePath(path)) return;
+      void options.mirror(path, "saved", editedAt).catch((error: unknown) => log("the office home could not be updated", error));
     },
 
     remove(path: string): Promise<void> {

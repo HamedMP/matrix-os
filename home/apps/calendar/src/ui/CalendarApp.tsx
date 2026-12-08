@@ -5,9 +5,11 @@
  */
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { CalendarDays } from "lucide-react";
-import { AppFrame, ShortcutSheet, openIntegrationsSettings, useOfficeHomeFlag, useShortcutSheet, type ConnectBridge, type OfficeHomeBridge } from "../../../_shared/office-ui";
+import { AppFrame, ShortcutSheet, aiAccessMessage, openIntegrationsSettings, useAiAccess, useOfficeHomeFlag, useShortcutSheet, type AiAccessBridge, type ConnectBridge, type OfficeHomeBridge } from "../../../_shared/office-ui";
 import { CalendarHome } from "./home/CalendarHome";
-import { instantToMs, type EventResponse, type IsoInstant } from "../../../_shared/office-accounts/types/calendar";
+import { DeclineFeedback } from "./home/DeclineFeedback";
+import { usePendingDeclines } from "./home/pending-declines";
+import { instantToMs, type EventResponse } from "../../../_shared/office-accounts/types/calendar";
 import { dayKeyAt, defaultCalendar, type CalendarStore } from "../model";
 import { AgentSlot } from "./AgentSlot";
 import type { AgentHighlight, AgentSlotPanelProps } from "./agentSlotTypes";
@@ -51,6 +53,14 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
   const officeHomeOn = useOfficeHomeFlag(officeBridge) === true;
   // CAL-2 also holds when a composer was opened before the proposal's start and saved after it.
   useEffect(() => { store.setProposalExpiry(officeHomeOn); }, [store, officeHomeOn]);
+  // Pending declines belong to the app, so Decline and its Undo survive switching from Today to the grid.
+  const declines = usePendingDeclines(store.dismissProposal);
+  // Ask a rabbit needs AI allowed for Calendar; otherwise Today says so instead of offering it.
+  const aiAccess = useAiAccess(typeof window === "undefined" ? undefined : (window.MatrixOS as AiAccessBridge | undefined));
+  const isDeclined = useCallback((proposalId: string) => declines.declining.includes(proposalId), [declines.declining]);
+  // A declined proposal waiting out its Undo is not drawn on the grid and cannot be opened (Codex P1).
+  const gridState = useMemo(() => (declines.declining.length === 0 ? state
+    : { ...state, proposals: state.proposals.filter((proposal) => !declines.declining.includes(proposal.id)) }), [state, declines.declining]);
   const [homeOpen, setHomeOpen] = useState(true);
   const [rabbitRequest, setRabbitRequest] = useState<{ text: string } | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useShortcutSheet();
@@ -89,7 +99,6 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
   }
 
   /** The marker belongs to the agent's answers, so it goes with the panel (and hides behind the composer, like the panel). */
-  const readUpcoming = useCallback((start: IsoInstant, end: IsoInstant) => store.readEvents(start, end), [store]);
   // The panel ran the home's request; a reopened panel must not run it again.
   const takeRabbitRequest = useCallback(() => setRabbitRequest(null), []);
 
@@ -148,7 +157,7 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
 
   function onProposal(proposalId: string) {
     const proposal = state.proposals.find((item) => item.id === proposalId);
-    if (!proposal) return;
+    if (!proposal || declines.declining.includes(proposalId)) return;
     // An agent proposal whose start has passed cannot be added (spec 2788 CAL-2).
     if (officeHomeOn && proposal.source === "agent" && instantToMs(proposal.start) <= currentTime) return;
     if (state.draft) {
@@ -179,7 +188,7 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
         {state.draft && <EventComposer store={store} state={state} draftState={state.draft} onApplyProposal={onProposal} />}
         {agentOpen && (
           <div className="cal-agent-holder" hidden={Boolean(state.draft)}>
-            <AgentSlot store={store} now={now} getFreeBusy={getFreeBusy} onHighlight={highlight} onClose={closeAgent} initialRequest={rabbitRequest} onRequestTaken={takeRabbitRequest} expireProposals={officeHomeOn} />
+            <AgentSlot store={store} now={now} getFreeBusy={getFreeBusy} onHighlight={highlight} onClose={closeAgent} initialRequest={rabbitRequest} onRequestTaken={takeRabbitRequest} expireProposals={officeHomeOn} isDeclined={isDeclined} />
           </div>
         )}
       </CalendarSheet>
@@ -195,7 +204,7 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
           state={state}
           now={currentTime}
           canCreate={defaultCalendar(state.calendars) !== null}
-          readEvents={readUpcoming}
+          readEvents={store.readEventRange}
           onView={(view) => {
             setHomeOpen(false);
             store.goToToday();
@@ -209,9 +218,14 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
             setHomeOpen(false);
             onProposal(proposalId);
           }}
-          onDecline={(proposalId) => store.dismissProposal(proposalId)}
+          onDecline={store.dismissProposal}
+          declines={declines}
+          onRecheckAccounts={() => void store.loadAccounts()}
+          aiUnavailable={aiAccess === "available" || aiAccess === "checking" ? null : aiAccessMessage(aiAccess, "Calendar", "calendar")}
+          aiChecking={aiAccess === "checking"}
           onConnect={() => void openIntegrationsSettings(officeBridge as ConnectBridge | undefined, "google_calendar")}
           onAskRabbit={(text) => {
+            if (aiAccess !== "available") return;
             setHomeOpen(false);
             setRabbitRequest({ text });
             setAgentOpen(true);
@@ -260,7 +274,7 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
         <div className="cal-stage">
           <CalendarMain
             store={store}
-            state={state}
+            state={gridState}
             now={currentTime}
             calendarsById={calendarsById}
             isEditable={isEditable}
@@ -277,6 +291,7 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
             marker={state.draft ? null : marker}
           />
           {sheet}
+          <DeclineFeedback pending={declines} attempts={state.proposalDeclines} onRetry={store.dismissProposal} />
         </div>
       </AppFrame>
       )}

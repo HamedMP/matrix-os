@@ -75,7 +75,8 @@ const DOCS_SHORTCUTS: readonly ShortcutRow[] = [
   { label: "Find", keys: [[MOD_KEY, "F"]] },
   { label: "Find and replace", keys: [[MOD_KEY, "H"]] },
   { label: "Undo / redo", keys: [[MOD_KEY, "Z"], [MOD_KEY, "Shift", "Z"]] },
-  { label: "Ask about this (selection)", keys: [[MOD_KEY, "Shift", "A"], [MOD_KEY, "Shift", "K"]] },
+  // Mod+Shift+K works on every host (Mod+Shift+A is also accepted, but the browser takes it on Web).
+  { label: "Ask about this (selection)", keys: [[MOD_KEY, "Shift", "K"]] },
   { label: "Next / previous change", keys: [["Alt", "Shift", "N"], ["Alt", "Shift", "P"]] },
   { label: "Accept / reject change", keys: [["Alt", "Shift", "A"], ["Alt", "Shift", "R"]] },
   { label: "Comment", keys: [["Alt", "Shift", "M"]] },
@@ -110,11 +111,15 @@ function DocsHome({ handles, files, author, folderMemory, bridge }: { handles: S
   // Ask a rabbit belongs to the new document it created.
   const [rabbitPrompt, setRabbitPrompt] = useDocumentBound<{ prompt: string }>(session);
   /** Records where the owner leaves the document, for the home's Continue card (spec 2788 HOME-3). */
+  // Bumped when an anchor write settles, so a home already showing reads the new Continue position.
+  const [homeRefresh, setHomeRefresh] = useState(0);
   const recordAnchor = useCallback((left: { path: string; anchor: ParagraphAnchor }) => {
     if (!officeHomeOn || !officeHome) return;
-    officeHome.touch({ path: left.path, anchor: left.anchor, edited: false }).catch((error: unknown) => {
-      console.warn("docs: could not record where you left off", error instanceof Error ? error.name : error);
-    });
+    // Only the anchor: leaving a file must not move it above the one being opened (Codex P1).
+    officeHome.touch({ path: left.path, anchor: left.anchor, intent: "anchor" }).then(
+      () => setHomeRefresh((value) => value + 1),
+      (error: unknown) => console.warn("docs: could not record where you left off", error instanceof Error ? error.name : error),
+    );
   }, [officeHomeOn, officeHome]);
   const resolver = useRef<((path: string | null) => void) | null>(null);
   const settlePicker = useCallback((path: string | null) => {
@@ -208,9 +213,11 @@ function DocsHome({ handles, files, author, folderMemory, bridge }: { handles: S
           onOpenPicker={commands.openFromMatrix}
           onNewBlank={commands.newBlank}
           onTemplate={(id) => void actions.newFromTemplate(id)}
-          onAskRabbit={(prompt) => void actions.newBlank().then(() => setRabbitPrompt({ prompt }))}
+          // The prompt binds to the document this create opened, never to one a racing open put in its place.
+          onAskRabbit={(prompt) => void actions.newBlank(() => setRabbitPrompt({ prompt }))}
           onOpenLocal={commands.openFromComputer}
           onNewFromMarkdown={commands.newFromMarkdown}
+          refreshKey={homeRefresh}
         />
       ) : (
         <StartScreen

@@ -284,17 +284,18 @@ describe("calendar store: optimistic writes", () => {
 
   it("keeps confirmed writes only while a read is out, and fails a read that outlived the kept ones", () => {
     const log = createWriteLog(2);
-    log.record("work/a", null);
+    const calendar = { id: "work", accountId: ACCOUNT.id };
+    log.record(calendar, "work/a", null);
     const first = log.beginRead();
-    log.record("work/b", null);
+    log.record(calendar, "work/b", null);
     const second = log.beginRead();
-    log.record("work/c", null);
+    log.record(calendar, "work/c", null);
     expect(log.endRead(second)?.map((write) => write.eventId)).toEqual(["work/c"]);
-    log.record("work/d", null);
+    log.record(calendar, "work/d", null);
     // "work/b" was dropped to stay within two, so the first read cannot be completed safely.
     expect(log.endRead(first)).toBeNull();
     // With no read out nothing is kept.
-    log.record("work/e", null);
+    log.record(calendar, "work/e", null);
     expect(log.endRead(log.beginRead())).toEqual([]);
   });
 

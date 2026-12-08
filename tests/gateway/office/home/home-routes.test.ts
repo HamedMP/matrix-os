@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +13,7 @@ import { OfficeHomeRepository } from "../../../../packages/gateway/src/office/ho
 import { OfficeHomeService } from "../../../../packages/gateway/src/office/home/service.js";
 import { createOfficeHomeBridgeRoutes, createOfficeHomeRoutes, type OfficeHomeRouteOptions } from "../../../../packages/gateway/src/office/home/routes.js";
 import { officeHomeEnabled } from "../../../../packages/gateway/src/office/home/gate.js";
+import { createOfficeThumbnailer } from "../../../../packages/gateway/src/office/home/thumbnail.js";
 
 const OWNER = "user_owner";
 let home: string;
@@ -66,6 +67,19 @@ describe("/api/office/home", () => {
     await post(`${OFFICE_HOME_BASE_PATH}/import`, { app: "docs", entries: [{ path: "docs/gone.docx", openedAt: "2026-12-01T00:00:00.000Z" }] });
     const listed = OfficeHomeListResponseSchema.parse(await (await post(`${OFFICE_HOME_BASE_PATH}/list`, { app: "docs", view: "recent" })).json());
     expect(listed.items[0]?.state).toBe("missing");
+  });
+
+  // Fault: a home that cannot be reached answers 200 with every card missing, and 404 to a touch.
+  it("answers 503 unavailable, not missing files, when the home cannot be reached", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect((await post(`${OFFICE_HOME_BASE_PATH}/touch`, { app: "docs", path: "docs/plan.docx", edited: false })).status).toBe(200);
+    await rm(home, { recursive: true, force: true });
+    const listed = await post(`${OFFICE_HOME_BASE_PATH}/list`, { app: "docs", view: "recent" });
+    expect(listed.status).toBe(503);
+    expect(await listed.json()).toEqual({ error: { code: "unavailable", message: OFFICE_HOME_ERROR_MESSAGES.unavailable } });
+    expect((await post(`${OFFICE_HOME_BASE_PATH}/touch`, { app: "docs", path: "docs/plan.docx", edited: false })).status).toBe(503);
+    expect((await bridge({ app: "docs", input: { kind: "home.touch", path: "docs/plan.docx", intent: "save" } })).status).toBe(503);
+    warn.mockRestore();
   });
 
   // Fault: touch accepts a path outside the home or a file that does not exist.
@@ -208,6 +222,102 @@ describe("/api/bridge/office", () => {
     expect((await Promise.all(held)).map((r) => r.status)).toEqual([200, 200, 200, 200]);
     expect((await other).status).toBe(200);
     expect((await bridge({ app: "docs", input: { kind: "home.list", view: "recent" } })).status).toBe(200);
+  });
+
+  it.each([
+    [{ kind: "thumbnail", path: "docs/plan.docx" }, 5_000],
+    [{ kind: "home.list", view: "recent" }, 10_000],
+  ])("releases bridge slots for %j when manifest admission outlives the deadline", async (input, budget) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const manifest = Promise.withResolvers<boolean>();
+    const entered = Promise.withResolvers<void>();
+    const appAllowed = vi.fn(() => manifest.promise);
+    appAllowed.mockImplementation(() => {
+      if (appAllowed.mock.calls.length === 4) entered.resolve();
+      return manifest.promise;
+    });
+    await build({ appAllowed });
+    const statuses: number[] = [];
+    const held = Array.from({ length: 4 }, () => bridge({ app: "docs", input })
+      .then((response) => statuses.push(response.status)));
+    try {
+      await entered.promise;
+      await vi.advanceTimersByTimeAsync(budget + 1);
+      expect(statuses).toEqual([503, 503, 503, 503]);
+      appAllowed.mockResolvedValueOnce(true);
+      expect((await bridge({ app: "docs", input: { kind: "home.list", view: "recent" } })).status).toBe(200);
+    } finally {
+      manifest.resolve(true);
+      await Promise.all(held);
+      vi.useRealTimers();
+    }
+  });
+
+  it("charges manifest admission against the list query's budget", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const manifest = Promise.withResolvers<boolean>();
+    const admitted = Promise.withResolvers<void>();
+    const queried = Promise.withResolvers<void>();
+    const query = Promise.withResolvers<void>();
+    const repository = new OfficeHomeRepository(db);
+    vi.spyOn(repository, "countPinned").mockResolvedValue(0);
+    vi.spyOn(repository, "page").mockImplementation(async () => {
+      queried.resolve();
+      await query.promise;
+      return { records: [], last: null, hasMore: false };
+    });
+    await build({
+      service: new OfficeHomeService({ homePath: home, repository }),
+      appAllowed: () => { admitted.resolve(); return manifest.promise; },
+    });
+    let status: number | undefined;
+    const response = bridge({ app: "docs", input: { kind: "home.list", view: "recent" } })
+      .then((reply) => { status = reply.status; });
+    try {
+      await admitted.promise;
+      await vi.advanceTimersByTimeAsync(8_000);
+      manifest.resolve(true);
+      await queried.promise;
+      await vi.advanceTimersByTimeAsync(2_001);
+      expect(status).toBe(503);
+    } finally {
+      manifest.resolve(true);
+      query.resolve();
+      vi.useRealTimers();
+      await response;
+    }
+  });
+
+  it("charges manifest admission against the thumbnail engine's budget", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const manifest = Promise.withResolvers<boolean>();
+    const entered = Promise.withResolvers<void>();
+    const engineStarted = Promise.withResolvers<void>();
+    const engineResult = Promise.withResolvers<never>();
+    const thumbnail = createOfficeThumbnailer({ homePath: home, engine: {
+      run: () => { engineStarted.resolve(); return engineResult.promise; },
+      close: async () => undefined,
+    } });
+    await build({
+      service: new OfficeHomeService({ homePath: home, repository: new OfficeHomeRepository(db), thumbnail }),
+      appAllowed: () => { entered.resolve(); return manifest.promise; },
+    });
+    let status: number | undefined;
+    const request = bridge({ app: "docs", input: { kind: "thumbnail", path: "docs/plan.docx" } })
+      .then((response) => { status = response.status; });
+    try {
+      await entered.promise;
+      await vi.advanceTimersByTimeAsync(4_000);
+      manifest.resolve(true);
+      await engineStarted.promise;
+      await vi.advanceTimersByTimeAsync(1_001);
+      expect(status).toBe(503);
+    } finally {
+      manifest.resolve(true);
+      engineResult.reject(new Error("engine stopped"));
+      await request;
+      vi.useRealTimers();
+    }
   });
 
   // Fault: malformed JSON leaks a parser message.
