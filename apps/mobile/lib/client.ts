@@ -9,10 +9,7 @@ import type { MatrixComputerList } from "@matrix-os/contracts";
 import { GatewayClient } from "@/lib/gateway-client";
 import {
   ApprovalDecisionRequestSchema,
-  ApprovalDecisionResultSchema,
   ApprovalRevokeRequestSchema,
-  ApprovalRevokeResultSchema,
-  InboxListResponseSchema,
   type ApprovalDecisionRequest,
   type ApprovalDecisionResult,
   type ApprovalRevokeRequest,
@@ -20,6 +17,15 @@ import {
   type InboxListResponse,
 } from "@/lib/inbox/contract";
 import { MAX_INBOX_ITEMS_PER_COMPUTER } from "@/lib/inbox/model";
+import {
+  Ws4ApprovalSchema,
+  Ws4InboxItemSchema,
+  Ws4InboxListSchema,
+  decisionResultFromWs4,
+  inboxItemFromWs4,
+  mapWithConcurrency,
+  revokeResultFromWs4,
+} from "@matrix-os/contracts/mobile";
 import { fetchComputers } from "@/lib/requests/computers";
 import { AuthenticatedRequestError, buildGatewayRequestUrl, fetchAuthenticatedResponse } from "@/lib/requests/http";
 import {
@@ -110,6 +116,15 @@ export interface MobileMatrixClient {
 
 const COMPUTER_UNAVAILABLE = "Computer unavailable.";
 const UNSUPPORTED = Symbol("unsupported");
+
+async function readBody(response: Response): Promise<unknown> {
+  try {
+    return await response.json();
+  } catch (error: unknown) {
+    console.warn("[mobile-client] reply body unreadable", error instanceof Error ? error.name : typeof error);
+    return null;
+  }
+}
 const INBOX_UNAVAILABLE = "Inbox unavailable. Try again.";
 const DECISION_UNAVAILABLE = "Couldn't send your answer. Try again.";
 
@@ -333,11 +348,46 @@ export function defaultMobileClientDeps(getToken: () => Promise<string | null>, 
     createTerminal: (baseUrl, token, name, place) => createTerminalSession(token, baseUrl, name, place),
     terminalConnector: (baseUrl, token) => new MobileTerminalClient(new GatewayClient(baseUrl, token)),
     inboxList: async (baseUrl, token, cursor, run) => {
+      // Each read (the page and every approval) takes its own slot on the shared limit.
       // The request helper wraps errors thrown while reading, so "unsupported" travels as a value.
-      const result = await run(() => fetchAuthenticatedResponse(
-        { url: buildGatewayRequestUrl(baseUrl, "/api/agents/inbox", cursor ? { limit: "100", cursor } : { limit: "100" }), token, errorMessage: INBOX_UNAVAILABLE, timeoutMs: 10_000, expectedStatuses: [404] },
-        async (response) => (response.status === 404 ? UNSUPPORTED : InboxListResponseSchema.parse(await response.json())),
+      const read = async <T,>(path: string, parse: (value: unknown) => T, query?: Record<string, string>): Promise<T | typeof UNSUPPORTED> => run(() => fetchAuthenticatedResponse(
+        { url: buildGatewayRequestUrl(baseUrl, path, query), token, errorMessage: INBOX_UNAVAILABLE, timeoutMs: 10_000, expectedStatuses: [404] },
+        async (response) => (response.status === 404 ? UNSUPPORTED : parse(await response.json())),
       ));
+      const list = await read("/api/agents/inbox", (value) => Ws4InboxListSchema.parse(value), cursor ? { limit: "100", cursor } : { limit: "100" });
+      if (list === UNSUPPORTED) throw new FeatureUnsupportedError();
+      const wires = list.items.map((item) => Ws4InboxItemSchema.safeParse(item)).flatMap((parsed) => (parsed.success && parsed.data.state === "open" ? [parsed.data] : []));
+      // The card needs the approval itself (digest, generation, hold); at most 4 reads at a time.
+      const approvals = await mapWithConcurrency(wires, 4, async (wire) => {
+        const id = wire.target.kind === "approval" ? wire.target.approvalId : undefined;
+        if (!id) return null;
+        const approval = await read(`/api/agents/approvals/${encodeURIComponent(id)}`, (value) => Ws4ApprovalSchema.parse((value as { approval?: unknown }).approval));
+        return approval === UNSUPPORTED ? null : approval;
+      });
+      const items = wires.flatMap((wire, index) => {
+        const approval = approvals[index];
+        const mapped = inboxItemFromWs4(wire, approval?.status === "fulfilled" ? approval.value : null);
+        return mapped ? [mapped] : [];
+      });
+      return { items, nextCursor: list.nextCursor };
+    },
+    decideApproval: async (baseUrl, token, approvalId, request) => {
+      const result = await fetchAuthenticatedResponse(
+        {
+          url: buildGatewayRequestUrl(baseUrl, `/api/agents/approvals/${encodeURIComponent(approvalId)}/decision`),
+          token,
+          errorMessage: DECISION_UNAVAILABLE,
+          timeoutMs: 10_000,
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(request),
+          expectedStatuses: [404, 409],
+        },
+        async (response): Promise<ApprovalDecisionResult | typeof UNSUPPORTED> => {
+          if (response.status === 404) return UNSUPPORTED;
+          return decisionResultFromWs4(response.status, await readBody(response), request.decision);
+        },
+      );
       if (result === UNSUPPORTED) throw new FeatureUnsupportedError();
       return result;
     },
@@ -355,40 +405,8 @@ export function defaultMobileClientDeps(getToken: () => Promise<string | null>, 
         },
         async (response): Promise<ApprovalRevokeResult | typeof UNSUPPORTED> => {
           if (response.status === 404) return UNSUPPORTED;
-          if (response.status === 409) return { outcome: "conflict" };
-          return ApprovalRevokeResultSchema.parse(await response.json());
+          return revokeResultFromWs4(response.status, await readBody(response));
         },
-      );
-      if (result === UNSUPPORTED) throw new FeatureUnsupportedError();
-      return result;
-    },
-    decideApproval: async (baseUrl, token, approvalId, request) => {
-      const result = await fetchAuthenticatedResponse(
-      {
-        url: buildGatewayRequestUrl(baseUrl, `/api/agents/approvals/${encodeURIComponent(approvalId)}/decision`),
-        token,
-        errorMessage: DECISION_UNAVAILABLE,
-        timeoutMs: 10_000,
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(request),
-        expectedStatuses: [404, 409],
-      },
-      async (response): Promise<ApprovalDecisionResult | typeof UNSUPPORTED> => {
-        if (response.status === 404) return UNSUPPORTED;
-        if (response.status === 409) {
-          // A stale_approval reply carries the outcome that won, when the gateway knows it.
-          let body: unknown = null;
-          try {
-            body = await response.json();
-          } catch (error: unknown) {
-            console.warn("[mobile-client] stale decision body unreadable", error instanceof Error ? error.name : typeof error);
-          }
-          const parsed = ApprovalDecisionResultSchema.safeParse(body);
-          return parsed.success ? parsed.data : { outcome: "stale" as const };
-        }
-        return ApprovalDecisionResultSchema.parse(await response.json());
-      },
       );
       if (result === UNSUPPORTED) throw new FeatureUnsupportedError();
       return result;

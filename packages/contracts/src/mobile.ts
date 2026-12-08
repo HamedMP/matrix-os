@@ -447,7 +447,7 @@ export const InboxApprovalSchema = z.object({
   approvalId: z.string().min(1).max(128),
   revision: z.number().int().min(0),
   actionDigest: z.string().regex(/^[0-9a-f]{64}$/),
-  sessionGeneration: z.number().int().min(0),
+  sessionGeneration: z.string().min(1).max(64),
   actionSummary: z.string().max(500),
   options: z.array(z.enum(APPROVAL_OPTIONS)).min(1).max(3),
   expiresAt: z.number().int(),
@@ -478,14 +478,16 @@ export const InboxListResponseSchema = z.object({
 });
 export type InboxListResponse = z.infer<typeof InboxListResponseSchema>;
 
-/** REST body of `POST /api/agents/approvals/:id/decision` (2782 APR-2, APR-8). */
+/** REST body of `POST /api/agents/approvals/:id/decision`, as WS-4 DecideApprovalRequestSchema (APR-2, APR-8). */
 export const ApprovalDecisionRequestSchema = z.object({
-  /** The base revision this surface saw. */
-  revision: z.number().int().min(0),
   decision: z.enum(APPROVAL_OPTIONS),
   actionDigest: z.string().regex(/^[0-9a-f]{64}$/),
-  sessionGeneration: z.number().int().min(0),
-  clientRequestId: z.string().uuid(),
+  sessionGeneration: z.string().min(1).max(64),
+  /** The base revision this surface saw. */
+  revision: z.number().int().min(1),
+  clientRequestId: z.string().min(8).max(64).regex(/^[A-Za-z0-9_-]+$/),
+  /** Shown to other surfaces: "Already answered on iPhone". */
+  device: z.string().min(1).max(64),
 }).strict();
 export type ApprovalDecisionRequest = z.infer<typeof ApprovalDecisionRequestSchema>;
 
@@ -504,7 +506,11 @@ export const ApprovalDecisionResultSchema = z.object({
 });
 export type ApprovalDecisionResult = z.infer<typeof ApprovalDecisionResultSchema>;
 
-export const ApprovalRevokeRequestSchema = z.object({ decisionId: z.string().min(1).max(128) }).strict();
+export const ApprovalRevokeRequestSchema = z.object({
+  decisionId: z.string().min(8).max(64).regex(/^[A-Za-z0-9_-]+$/),
+  revision: z.number().int().min(1),
+  device: z.string().min(1).max(64),
+}).strict();
 export type ApprovalRevokeRequest = z.infer<typeof ApprovalRevokeRequestSchema>;
 /** `conflict`: the agent already acted on it, so it cannot be undone ("Already applied"). */
 export const ApprovalRevokeResultSchema = z.object({ outcome: z.enum(["revoked", "conflict"]) });
@@ -638,28 +644,29 @@ export const HITSTOP_MS = 70;
 
 export type DecisionView =
   | { phase: "sending"; option: ApprovalOption }
-  | { phase: "applied"; option: ApprovalOption; decisionId: string | null; undo: "available" | "undoing" | "gone" }
+  | { phase: "applied"; option: ApprovalOption; decisionId: string | null; revision: number | null; undo: "available" | "undoing" | "gone" }
   /** Another surface answered first (M4.9): calm notice with the real outcome. */
   | { phase: "elsewhere"; option: ApprovalOption | null; via: string | null }
   | { phase: "expired" }
   | { phase: "failed"; option: ApprovalOption };
 
-export function decisionRequest(item: InboxItem, option: ApprovalOption, clientRequestId: string) {
+export function decisionRequest(item: InboxItem, option: ApprovalOption, clientRequestId: string, device = "phone"): ApprovalDecisionRequest {
   const approval = item.approval;
   if (!approval) throw new Error("Not an approval");
   return {
-    revision: approval.revision,
     decision: option,
     actionDigest: approval.actionDigest,
     sessionGeneration: approval.sessionGeneration,
+    revision: approval.revision,
     clientRequestId,
+    device,
   };
 }
 
 export function viewForResult(option: ApprovalOption, result: ApprovalDecisionResult): DecisionView {
   switch (result.outcome) {
     case "applied":
-      return { phase: "applied", option, decisionId: result.decisionId ?? null, undo: result.decisionId ? "available" : "gone" };
+      return { phase: "applied", option, decisionId: result.decisionId ?? null, revision: result.revision ?? null, undo: result.decisionId && result.revision ? "available" : "gone" };
     case "expired":
       return { phase: "expired" };
     case "stale":
@@ -705,7 +712,8 @@ export function parseMobileFlagOverrides(raw: string | undefined): Record<string
     if (!item) continue;
     const off = item.startsWith("-");
     const name = off ? item.slice(1) : item;
-    if (name === "all") for (const flag of MOBILE_FLAG_NAMES) values[flag] = !off;
+    // D19: `all` never turns on a kill switch (`*_kill`); those need their explicit name.
+    if (name === "all") for (const flag of MOBILE_FLAG_NAMES) { if (!flag.endsWith("_kill")) values[flag] = !off; }
     else if (Object.hasOwn(MOBILE_FLAG_PARENTS, name)) values[name] = !off;
   }
   return values;
@@ -810,4 +818,129 @@ export function pushBlockedRow(permission: PushPermission, surface: "native" | "
     return { title: "This browser can't show notifications", detail: "Add Matrix to your Home Screen, or use the app. Needs-you still reaches your Matrix inbox." };
   }
   return null;
+}
+
+// ---------------------------------------------------------------------------
+// WS-4 wire shapes (hamed/ws4-agents @ 0be8a03e35) and their mapping onto the
+// mobile view model. swarm-stub: replace the replicas with imports from
+// @matrix-os/contracts/agents-orchestration when it reaches main.
+// ---------------------------------------------------------------------------
+
+const Ws4TargetSchema = z.object({
+  kind: z.string().max(32),
+  approvalId: z.string().max(64).optional(),
+  workspaceId: z.string().max(128).optional(),
+  tabId: z.string().max(128).optional(),
+}).passthrough();
+
+export const Ws4InboxItemSchema = z.object({
+  id: z.string().min(1).max(128),
+  source: z.string().min(1).max(32),
+  kind: z.string().min(1).max(80),
+  state: z.string().max(16),
+  revision: z.number().int().min(1),
+  title: z.string().min(1).max(200),
+  preview: z.string().max(180).nullable(),
+  harness: z.string().max(32).nullable(),
+  computerId: z.string().max(128).nullable(),
+  target: Ws4TargetSchema,
+  createdAt: z.string().max(64),
+}).passthrough();
+export type Ws4InboxItem = z.infer<typeof Ws4InboxItemSchema>;
+
+export const Ws4InboxListSchema = z.object({
+  items: z.array(z.unknown()).max(100),
+  nextCursor: z.string().max(256).nullable(),
+}).passthrough();
+
+export const Ws4ApprovalSchema = z.object({
+  id: z.string().min(1).max(64),
+  workspaceId: z.string().max(128),
+  tabId: z.string().max(128),
+  harness: z.string().max(32),
+  sessionGeneration: z.string().min(1).max(64),
+  actionSummary: z.string().min(1).max(240),
+  actionDigest: z.string().regex(/^[0-9a-f]{64}$/),
+  options: z.array(z.object({ decision: z.enum(APPROVAL_OPTIONS), label: z.string().max(60) }).passthrough()).min(1).max(3),
+  state: z.string().max(32),
+  decision: z.enum(APPROVAL_OPTIONS).nullable(),
+  decidedVia: z.string().max(64).nullable(),
+  decisionId: z.string().max(64).nullable(),
+  revision: z.number().int().min(1),
+  holdUntil: z.string().max(64),
+}).passthrough();
+export type Ws4Approval = z.infer<typeof Ws4ApprovalSchema>;
+
+const NEEDS_YOU_KINDS = new Set(["approval", "question", "decision", "deadlock"]);
+
+/** WS-4 `inboxPill` onto the mobile row state. */
+export function ws4ItemState(kind: string): InboxItem["state"] {
+  if (NEEDS_YOU_KINDS.has(kind)) return "needs_you";
+  if (kind === "failed") return "failed";
+  if (kind === "stalled") return "stalled";
+  if (kind === "done" || kind === "info") return "done";
+  return kind.includes(".") ? "needs_you" : "done";
+}
+
+/** Open WS-4 items become rows; an approval target brings its approval for the card (null when unreadable). */
+export function inboxItemFromWs4(wire: Ws4InboxItem, approval: Ws4Approval | null): InboxItem | null {
+  if (wire.state !== "open") return null;
+  const createdAt = Date.parse(wire.createdAt);
+  const target = wire.target;
+  const sessionRef = target.workspaceId && target.tabId ? `${target.workspaceId}:${target.tabId}` : undefined;
+  const kind = target.kind === "approval" ? "approval" : wire.kind;
+  return {
+    id: wire.id,
+    source: wire.source,
+    kind,
+    state: ws4ItemState(kind),
+    title: wire.title,
+    ...(wire.preview ? { preview: wire.preview } : {}),
+    actor: { name: wire.source, ...(wire.harness ? { harness: wire.harness } : {}) },
+    ...(sessionRef ? { sessionRef } : {}),
+    createdAt: Number.isFinite(createdAt) ? createdAt : 0,
+    revision: wire.revision,
+    ...(approval && approval.state === "pending" ? {
+      approval: {
+        approvalId: approval.id,
+        revision: approval.revision,
+        actionDigest: approval.actionDigest,
+        sessionGeneration: approval.sessionGeneration,
+        actionSummary: approval.actionSummary,
+        options: approval.options.map((option) => option.decision),
+        expiresAt: Date.parse(approval.holdUntil) || 0,
+      },
+    } : {}),
+  };
+}
+
+/** `POST …/decision` reply onto the mobile result: 200 `{approval, replayed}` or 409 `{error:"stale_approval", approval}`. */
+export function decisionResultFromWs4(status: number, body: unknown, requested: ApprovalOption): ApprovalDecisionResult {
+  const record = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
+  const approval = Ws4ApprovalSchema.safeParse(record.approval);
+  if (status === 409) {
+    return {
+      outcome: approval.success && approval.data.state === "expired" ? "expired" : "stale",
+      ...(approval.success && approval.data.decision ? { decision: approval.data.decision } : {}),
+      ...(approval.success && approval.data.decidedVia ? { decidedVia: approval.data.decidedVia } : {}),
+    };
+  }
+  if (!approval.success) throw new Error("Unreadable decision reply");
+  if (approval.data.decision && approval.data.decision !== requested) {
+    return { outcome: "resolved_elsewhere", decision: approval.data.decision, ...(approval.data.decidedVia ? { decidedVia: approval.data.decidedVia } : {}) };
+  }
+  return {
+    outcome: "applied",
+    revision: approval.data.revision,
+    replayed: record.replayed === true,
+    ...(approval.data.decisionId ? { decisionId: approval.data.decisionId } : {}),
+  };
+}
+
+/** `POST …/revoke`: 200 with a pending approval is revoked; 409 or a moved-on approval is a conflict. */
+export function revokeResultFromWs4(status: number, body: unknown): ApprovalRevokeResult {
+  if (status === 409) return { outcome: "conflict" };
+  const record = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
+  const approval = Ws4ApprovalSchema.safeParse(record.approval);
+  return approval.success && approval.data.state === "pending" ? { outcome: "revoked" } : { outcome: "conflict" };
 }

@@ -40,7 +40,8 @@ export function parseMatrixFlags(raw: string | undefined, isDev: boolean): FlagV
     const off = item.startsWith("-");
     const name = off ? item.slice(1) : item;
     if (name === "all") {
-      for (const flag of KNOWN_FLAGS) values[flag] = !off;
+      // D19: `all` never turns on a kill switch (`*_kill`).
+      for (const flag of KNOWN_FLAGS) if (!flag.endsWith("_kill")) values[flag] = !off;
     } else if (KNOWN_FLAGS.has(name)) {
       values[name] = !off;
     }

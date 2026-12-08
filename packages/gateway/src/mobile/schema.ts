@@ -21,7 +21,7 @@ export interface MobileActionTokensTable {
   approval_id: string;
   approval_revision: number;
   action_digest: string;
-  session_generation: number;
+  session_generation: string;
   allowed: string[];
   expires_at: Date;
   claimed_decision: string | null;
@@ -77,7 +77,7 @@ export const MOBILE_MIGRATIONS: readonly MobileMigration[] = [
           approval_id TEXT NOT NULL CHECK (char_length(approval_id) BETWEEN 1 AND 128),
           approval_revision INTEGER NOT NULL CHECK (approval_revision >= 0),
           action_digest TEXT NOT NULL CHECK (action_digest ~ '^[0-9a-f]{64}$'),
-          session_generation INTEGER NOT NULL CHECK (session_generation >= 0),
+          session_generation TEXT NOT NULL CHECK (char_length(session_generation) BETWEEN 1 AND 64),
           allowed TEXT[] NOT NULL CHECK (cardinality(allowed) BETWEEN 1 AND 2),
           expires_at TIMESTAMPTZ NOT NULL,
           claimed_decision TEXT NULL CHECK (claimed_decision IN ('approve', 'deny')),

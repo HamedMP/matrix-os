@@ -1,4 +1,4 @@
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
 import {
   HITSTOP_MS,
@@ -72,11 +72,10 @@ export function useWebMobileData(now: number): WebMobileData {
       ? { kind: "ok", items: inbox.data.items, asOf: inbox.data.asOf }
       : inbox?.error instanceof WebFeatureUnsupportedError ? { kind: "unsupported" } : inbox?.isError ? { kind: "error" } : { kind: "loading" };
   });
-  const refetchComputers = computersQuery.refetch;
+  const queryClient = useQueryClient();
   const refresh = useCallback(async () => {
-    await refetchComputers();
-    await Promise.all([...summaries, ...inboxes].map((query) => query.refetch()));
-  }, [refetchComputers, summaries, inboxes]);
+    await Promise.all(["web-mobile-computers", "web-mobile-summary", "web-mobile-inbox"].map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
+  }, [queryClient]);
   return {
     computers,
     thisComputerOnly: computersQuery.data?.thisComputerOnly ?? false,
@@ -113,7 +112,7 @@ export function useWebDecide(computers: readonly StudioComputer[], onSettled: ()
     const reduceMotion = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     try {
       const [result] = await Promise.all([
-        decideOnWeb(computer, item.approval.approvalId, decisionRequest(item, option, requestId)),
+        decideOnWeb(computer, item.approval.approvalId, decisionRequest(item, option, requestId, "phone browser")),
         reduceMotion ? Promise.resolve() : new Promise((resolve) => setTimeout(resolve, HITSTOP_MS)),
       ]);
       setViews((current) => ({ ...current, [key]: viewForResult(option, result) }));
@@ -128,10 +127,10 @@ export function useWebDecide(computers: readonly StudioComputer[], onSettled: ()
     const key = `${item.computerId}/${item.id}`;
     const view = views[key];
     const computer = find(item.computerId);
-    if (!computer || !item.approval || view?.phase !== "applied" || !view.decisionId || view.undo !== "available") return;
+    if (!computer || !item.approval || view?.phase !== "applied" || !view.decisionId || !view.revision || view.undo !== "available") return;
     setViews((current) => ({ ...current, [key]: { ...view, undo: "undoing" } }));
     try {
-      const result = await revokeOnWeb(computer, item.approval.approvalId, view.decisionId);
+      const result = await revokeOnWeb(computer, item.approval.approvalId, { decisionId: view.decisionId, revision: view.revision, device: "phone browser" });
       if (result.outcome === "revoked") {
         requestIds.delete(key);
         setViews((current) => {
