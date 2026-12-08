@@ -2,14 +2,15 @@ import { randomUUID } from "node:crypto";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import {
-  CreateVoiceSessionRequestSchema, CreateVoiceSessionResponseSchema, VOICE_SESSION_LIMITS, VoiceSessionIdSchema,
+  CreateVoiceSessionRequestSchema, CreateVoiceSessionResponseSchema, VOICE_SESSION_LIMITS, VoiceBriefIdSchema, VoiceSessionIdSchema,
 } from "@matrix-os/contracts/voice-session";
 import { isRequestPrincipalError, mapRequestPrincipalError, type RequestPrincipal } from "../../request-principal.js";
 import type { VoiceMediaAdapter } from "./adapter.js";
 import { createMockVoiceAdapter } from "./adapters/mock.js";
+import { createGeminiVoiceAdapter } from "./adapters/gemini-live.js";
 import { voiceCapabilities, type TalkUnavailableReason } from "./capabilities.js";
 import { isVoiceFlagEnabled } from "./flags.js";
-import { createVoiceSessionHost, WS_CLOSE_POLICY, type VoiceSessionHost, type VoiceSocket } from "./host.js";
+import { createVoiceSessionHost, WS_CLOSE_POLICY, type InterviewAnswer, type VoiceSessionHost, type VoiceSocket } from "./host.js";
 import { createOwnerRateLimiter } from "./limits.js";
 import { createVoiceSessionRegistry } from "./registry.js";
 import { createVoiceTicketStore } from "./tickets.js";
@@ -26,13 +27,26 @@ function newSessionId(): string {
 }
 
 /**
- * Chooses the adapter once at startup. Until the platform relay lands (B2) only the
- * mock adapter exists, and only outside production; a managed runtime never reads
- * provider keys here.
+ * Chooses the adapter once at startup, never per request.
+ * - A managed runtime (platform internal URL set) never reads provider keys here; its
+ *   adapter is the platform live relay (B2), so until that lands talk is unavailable.
+ * - A self-hosted runtime uses the owner's own key (program decision: "talk on
+ *   self-host uses the user's own voice provider key").
+ * - Outside production, `MATRIX_VOICE_ADAPTER=mock` (the default without a key) gives
+ *   the test voice; `MATRIX_VOICE_ADAPTER=gemini_live` with `GEMINI_API_KEY` gives
+ *   real talk in a dev build.
  */
 export function selectVoiceAdapter(env: NodeJS.ProcessEnv): { adapter: VoiceMediaAdapter | null; reason: TalkUnavailableReason } {
-  if (env.NODE_ENV !== "production" && (env.MATRIX_VOICE_ADAPTER ?? "mock") === "mock") return { adapter: createMockVoiceAdapter(env), reason: "provider_unavailable" };
-  return { adapter: null, reason: env.PLATFORM_INTERNAL_URL ? "policy" : "self_hosted_no_key" };
+  const production = env.NODE_ENV === "production";
+  const requested = env.MATRIX_VOICE_ADAPTER?.trim();
+  const managed = Boolean(env.PLATFORM_INTERNAL_URL);
+  const ownerKey = env.GEMINI_API_KEY?.trim();
+  if (!production && requested === "mock") return { adapter: createMockVoiceAdapter(env), reason: "provider_unavailable" };
+  if (ownerKey && (!managed || (!production && requested === "gemini_live"))) {
+    return { adapter: createGeminiVoiceAdapter({ connection: ownerKey, ...(env.MATRIX_VOICE_MODEL ? { model: env.MATRIX_VOICE_MODEL } : {}) }), reason: "provider_unavailable" };
+  }
+  if (!production && !requested) return { adapter: createMockVoiceAdapter(env), reason: "provider_unavailable" };
+  return { adapter: null, reason: managed ? "policy" : "self_hosted_no_key" };
 }
 
 export interface VoiceRuntimeOptions {
@@ -60,6 +74,15 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
   const ticketSweep = setInterval(() => tickets.sweep(), VOICE_SESSION_LIMITS.ticketTtlMs);
   ticketSweep.unref?.();
   const enabled = () => isVoiceFlagEnabled("studio_v2_voice", options.env);
+  /** Brief ids WS-7/WS-12 registered; an interview session needs one. Bounded. */
+  const briefs = new Set<string>();
+  /** WS-7's onboarding service (and WS-12) listen for interview answers; at most 8 listeners. */
+  const answerListeners = new Set<(answer: InterviewAnswer) => void>();
+  const emitAnswer = (answer: InterviewAnswer) => {
+    for (const listener of [...answerListeners]) {
+      try { listener(answer); } catch (error: unknown) { console.warn("[voice] answer listener failed:", error instanceof Error ? error.name : typeof error); }
+    }
+  };
 
   type Guarded = { principal: RequestPrincipal } | { response: Response };
   const guard = (c: Context): Guarded => {
@@ -134,6 +157,8 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
     }
     const parsed = CreateVoiceSessionRequestSchema.safeParse(raw);
     if (!parsed.success) return c.json({ error: "invalid_request" }, 400);
+    // An owner interview (Her onboarding) runs on a brief its service registered; one talk or interview session per owner.
+    if (parsed.data.mode === "interview" && !briefs.has(parsed.data.briefId ?? "")) return c.json({ error: "invalid_request" }, 400);
     // Supersede churn must not run up platform reservations: 10 creates a minute per owner.
     if (!limiter.take(result.principal.userId)) return c.json({ error: "session_limit_reached" }, 429);
     const sessionId = newSessionId();
@@ -192,8 +217,10 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
           return;
         }
         const adapter = selected.adapter;
+        const briefId = grant.request.mode === "interview" ? grant.request.briefId : undefined;
         const admitted = registry.admit(() => createVoiceSessionHost({
           sessionId: grant.sessionId, epoch: grant.epoch, ownerId: grant.ownerId, socket, adapter, now,
+          ...(briefId ? { interview: { briefId, onAnswer: emitAnswer } } : {}),
           onEnded: (sessionId) => registry.remove(sessionId),
         }), grant.ownerId);
         if (typeof admitted === "string") {
@@ -215,11 +242,44 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
   return {
     routes,
     openSocket,
+    /**
+     * Gateway-internal ports (HR-2, HR-3). None of them is reachable from HTTP, a WS
+     * frame or `@matrix-os/client`; callers are server-side services such as WS-7's
+     * onboarding.
+     */
+    say: (sessionId: string, text: string): boolean => registry.get(sessionId)?.say(text) ?? false,
+    note: (sessionId: string, note: { noteId: string; text: string; detail?: string }): boolean => registry.get(sessionId)?.note(note) ?? false,
+    /** WS-7/WS-12 register the briefs their interviews may use (SAFE_SLUG ids, at most 256). */
+    registerBrief(briefId: string): () => void {
+      const id = VoiceBriefIdSchema.parse(briefId);
+      if (!briefs.has(id) && briefs.size >= 256) throw new Error("Too many interview briefs");
+      briefs.add(id);
+      return () => { briefs.delete(id); };
+    },
+    onInterviewAnswer(listener: (answer: InterviewAnswer) => void): () => void {
+      if (answerListeners.size >= 8) throw new Error("Too many interview listeners");
+      answerListeners.add(listener);
+      return () => { answerListeners.delete(listener); };
+    },
+    /**
+     * Host-internal `voice.sessions.openForRespondent` (D1): a ticket for an interview
+     * session bound to `principalId`, with an opaque brief id. Who may be a respondent
+     * is the caller's decision (WS-12 public links, WS-7 onboarding for the owner).
+     */
+    openForRespondent(input: { principalId: string; briefId: string; turnMode?: "hands_free" | "push_to_talk"; locale?: string }) {
+      if (!briefs.has(input.briefId)) throw new Error("Unknown interview brief");
+      const request = CreateVoiceSessionRequestSchema.parse({ mode: "interview", turnMode: input.turnMode ?? "hands_free", surface: "web_desktop", briefId: input.briefId, ...(input.locale ? { locale: input.locale } : {}) });
+      const sessionId = newSessionId();
+      const ticket = tickets.issue({ ownerId: input.principalId, sessionId, epoch: 1, request });
+      return { sessionId, ticket, wsPath: VOICE_SESSION_WS_PATH, epoch: 1 };
+    },
     registry,
     tickets,
     /** Stop admitting, end every session with server_shutdown, then clear timers. */
     shutdown(): void {
       registry.shutdown();
+      briefs.clear();
+      answerListeners.clear();
       clearInterval(ticketSweep);
       tickets.clear();
     },

@@ -8,7 +8,7 @@ import { talkStore } from "../../../packages/ui/src/voice/talk-store";
 import type { TalkController } from "../../../packages/ui/src/voice/talk-controller";
 
 function controller(): TalkController & Record<string, ReturnType<typeof vi.fn>> {
-  return { start: vi.fn(async () => undefined), stop: vi.fn(async () => undefined), pause: vi.fn(), resume: vi.fn(), setPersona: vi.fn(), sendText: vi.fn(), capture: vi.fn(), isActive: vi.fn() } as never;
+  return { start: vi.fn(async () => undefined), stop: vi.fn(async () => undefined), pause: vi.fn(), resume: vi.fn(), setPersona: vi.fn(), sendText: vi.fn(), capture: vi.fn(), isActive: vi.fn(), press: vi.fn(async () => undefined), release: vi.fn(), interrupt: vi.fn() } as never;
 }
 
 afterEach(() => { cleanup(); act(() => talkStore.dispatch({ type: "close" })); });
@@ -53,13 +53,17 @@ describe("TalkBar", () => {
     expect(control.start).toHaveBeenCalledWith(undefined, "juniper");
   });
 
-  it("the titlebar mic starts and ends hands-free talk", () => {
+  it("the titlebar mic presses on pointer down and releases on pointer up (tap or hold)", () => {
     const control = controller();
     render(<TalkButton controller={control} />);
-    fireEvent.click(screen.getByRole("button", { name: "Talk to Matrix" }));
-    expect(control.start).toHaveBeenCalledWith();
+    const mic = screen.getByRole("button", { name: "Talk to Matrix" });
+    fireEvent.pointerDown(mic, { button: 0 });
+    expect(control.press).toHaveBeenCalledTimes(1);
+    fireEvent.pointerUp(mic);
+    expect(control.release).toHaveBeenCalledTimes(1);
     act(() => { talkStore.dispatch({ type: "open", turnMode: "hands_free" }); });
-    fireEvent.click(screen.getByRole("button", { name: "End talk" }));
-    expect(control.stop).toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "End talk", pressed: true })).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole("button", { name: "End talk", pressed: true }), { key: "Enter" });
+    expect(control.press).toHaveBeenCalledTimes(2);
   });
 });

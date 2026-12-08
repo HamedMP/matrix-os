@@ -13,7 +13,7 @@ import { createBargeInDetector } from "./barge-in.js";
 // Renderers adapt their authenticated gateway transport to this until it lands.
 export interface VoiceTransport {
   capabilities(signal: AbortSignal): Promise<VoiceCapabilities>;
-  createSession(body: { mode: "talk"; turnMode: "hands_free" | "push_to_talk"; surface: z.infer<typeof VoiceSurfaceSchema> }, signal: AbortSignal): Promise<CreateVoiceSessionResponse>;
+  createSession(body: { mode: "talk" | "interview"; turnMode: "hands_free" | "push_to_talk"; surface: z.infer<typeof VoiceSurfaceSchema>; briefId?: string }, signal: AbortSignal): Promise<CreateVoiceSessionResponse>;
   openSocket(wsPath: string, ticket: string): VoiceSocketLike | Promise<VoiceSocketLike>;
   endSession(sessionId: string): Promise<void>;
 }
@@ -71,6 +71,8 @@ export function createTalkController({ transport, audio, store, surface, onLevel
   let lastPong = 0;
   let seq = 0;
   let interruptBySpeaking = true;
+  /** Push-to-talk: the talk key or mic is held right now. */
+  let holding = false;
   const levels = { input: 0, output: 0 };
   const bargeIn = createBargeInDetector();
   const preRoll = { buffer: new PreRollBuffer(VOICE_SESSION_LIMITS.preRollMs * INPUT_BYTES_PER_MS) };
@@ -126,6 +128,14 @@ export function createTalkController({ transport, audio, store, surface, onLevel
     }
   }
 
+  function openMic(mine: number): Promise<MicCapture> {
+    return audio.startMic({
+      onChunk: (pcm) => onChunk(pcm, mine),
+      onLevel: (level) => { levels.input = level; onLevels?.(levels); },
+      onEnded: () => { if (mine === generation) fail(talkError("microphone_lost")); },
+    });
+  }
+
   function onMessage(raw: unknown, mine: number) {
     if (mine !== generation || typeof raw !== "string" || raw.length > VOICE_SESSION_LIMITS.maxFrameBytes * 2) return;
     let json: unknown;
@@ -144,6 +154,8 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       case "ready": {
         ready = true;
         outputRate = frame.output.sampleRateHz;
+        // Push-to-talk: the key went down before the session was ready; open the turn first.
+        if (holding && store.getState().turnMode === "push_to_talk") sendFrame({ type: "capture", state: "started" });
         // Audio said before `ready` goes once, in order, so the first word is not lost.
         for (const chunk of preRoll.buffer.drain()) sendAudio(chunk);
         return;
@@ -162,8 +174,12 @@ export function createTalkController({ transport, audio, store, surface, onLevel
     }
   }
 
-  return {
-    async start(requestedMode?: "hands_free" | "push_to_talk", requestedPersona?: VoicePersonaId): Promise<void> {
+  const api = {
+    /**
+     * Starts talk, or an owner interview (Her onboarding) when `interview` names a
+     * brief WS-7 registered: same ticket, socket and answer path as respondents.
+     */
+    async start(requestedMode?: "hands_free" | "push_to_talk", requestedPersona?: VoicePersonaId, options: { interview?: { briefId: string } } = {}): Promise<void> {
       const saved = defaults();
       const turnMode = requestedMode ?? saved.turnMode;
       const persona = requestedPersona ?? saved.persona;
@@ -175,11 +191,7 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       abort = new AbortController();
       const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(VOICE_SESSION_LIMITS.connectTimeoutMs)]);
       try {
-        mic = await audio.startMic({
-          onChunk: (pcm) => onChunk(pcm, mine),
-          onLevel: (level) => { levels.input = level; onLevels?.(levels); },
-          onEnded: () => { if (mine === generation) fail(talkError("microphone_lost")); },
-        });
+        mic = await openMic(mine);
       } catch (error: unknown) {
         if (mine !== generation) return;
         console.warn("[voice] microphone unavailable:", error instanceof Error ? error.name : typeof error);
@@ -190,7 +202,9 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       playback = audio.createPlayback((level) => { levels.output = level; onLevels?.(levels); });
       let session: CreateVoiceSessionResponse;
       try {
-        session = await transport.createSession({ mode: "talk", turnMode, surface }, signal);
+        session = await transport.createSession(options.interview
+          ? { mode: "interview", turnMode, surface, briefId: options.interview.briefId }
+          : { mode: "talk", turnMode, surface }, signal);
       } catch (error: unknown) {
         if (mine !== generation) return;
         fail(error instanceof VoiceTransportError ? talkError(error.code) : talkError(signal.aborted ? "timeout" : "provider_unavailable"));
@@ -221,12 +235,37 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       opened.onclose = () => { if (mine === generation && store.getState().phase !== "ended" && store.getState().phase !== "error") fail(talkError("provider_unavailable")); };
       opened.onerror = () => { if (mine === generation) console.warn("[voice] socket error"); };
     },
+    /** Typed input; in an interview it is the whole answer (the mic-unavailable fallback). */
     sendText(text: string): void {
       const trimmed = text.trim().slice(0, VOICE_SESSION_LIMITS.maxTextInputChars);
       if (trimmed) sendFrame({ type: "text_input", text: trimmed });
     },
     /** Push-to-talk boundaries. */
-    capture(state: "started" | "stopped"): void { sendFrame({ type: "capture", state }); },
+    /** Push-to-talk boundaries: held is "started", released is "stopped" (release to send). */
+    capture(state: "started" | "stopped"): void {
+      holding = state === "started";
+      if (ready) sendFrame({ type: "capture", state });
+    },
+    /**
+     * The talk key or titlebar mic went down: hands-free taps start and end talk;
+     * push-to-talk starts the session if needed and opens a turn.
+     */
+    async press(): Promise<void> {
+      const state = store.getState();
+      if (state.open && state.phase !== "error" && state.phase !== "ended") {
+        if (state.turnMode === "push_to_talk") { api.capture("started"); return; }
+        await api.stop();
+        return;
+      }
+      const mode = defaults().turnMode;
+      holding = mode === "push_to_talk";
+      await api.start(mode);
+    },
+    /** The talk key or mic was released: in push-to-talk this sends the turn. */
+    release(): void {
+      if (holding && store.getState().turnMode === "push_to_talk") api.capture("stopped");
+      holding = false;
+    },
     /** The shortcut or a tap interrupts a reply even with interrupt-by-speaking off. */
     interrupt(): void {
       const responseId = store.getState().responseId;
@@ -236,8 +275,30 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       store.dispatch({ type: "barge-in" });
       sendFrame({ type: "interrupt", responseId, playedThroughMs });
     },
-    pause(): void { sendFrame({ type: "pause" }); },
-    resume(): void { sendFrame({ type: "resume" }); },
+    /** HR-5: the mic is released at once (the light goes off); the session stays resumable. */
+    async pause(): Promise<void> {
+      sendFrame({ type: "pause" });
+      playback?.flush();
+      const open = mic;
+      mic = null;
+      levels.input = 0;
+      onLevels?.(levels);
+      await open?.stop();
+    },
+    async resume(): Promise<void> {
+      const mine = generation;
+      if (mic) return;
+      try {
+        const reopened = await openMic(mine);
+        if (mine !== generation) { await reopened.stop(); return; }
+        mic = reopened;
+        sendFrame({ type: "resume" });
+      } catch (error: unknown) {
+        if (mine !== generation) return;
+        console.warn("[voice] microphone unavailable on resume:", error instanceof Error ? error.name : typeof error);
+        fail(talkError("microphone_denied", false));
+      }
+    },
     setPersona(persona: VoicePersonaId): void { store.dispatch({ type: "persona", persona }); },
     async stop(): Promise<void> {
       const sessionId = store.getState().sessionId;
@@ -248,5 +309,6 @@ export function createTalkController({ transport, audio, store, surface, onLevel
     },
     isActive: () => store.getState().open,
   };
+  return api;
 }
 export type TalkController = ReturnType<typeof createTalkController>;

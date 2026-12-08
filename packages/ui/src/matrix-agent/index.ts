@@ -23,3 +23,4 @@ export { useMatrixAgentShortcut } from "./use-matrix-agent-shortcut.js";
 export { MAX_OVERLAY_TRANSCRIPT, type MatrixAgentChatPort, type MatrixAgentTranscriptItem } from "./chat-port.js";
 export { formatContextPreamble } from "./context.js";
 export { MATRIX_AGENT_QUICK_STARTS } from "./quick-starts.js";
+export { matrixAgentStudioCommands, STUDIO_VOICE_FLAG } from "./studio-commands.js";

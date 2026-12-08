@@ -25,13 +25,17 @@ export interface TalkState {
   responseId: string | null;
   /** Shown while audio captured before `ready` waits ("Connecting…"). */
   bufferingBeforeReady: boolean;
+  /** Interview "Noted" chips, newest last, at most 20. */
+  notes: Array<{ noteId: string; text: string; detail?: string }>;
+  /** Where the owner's audio is turned into text, from `ready` (HR-4). */
+  audioLocality: "on_device" | "cloud" | null;
 }
 
 export type TalkError = { code: SafeVoiceErrorCode | "update_required" | "offline"; message: string; retryable: boolean };
 
 export const INITIAL_TALK_STATE: TalkState = Object.freeze({
   open: false, phase: "idle", sessionId: null, epoch: 0, lastSeq: 0, persona: "juniper", turnMode: "hands_free",
-  captions: [], error: null, responseId: null, bufferingBeforeReady: false,
+  captions: [], error: null, responseId: null, bufferingBeforeReady: false, notes: [], audioLocality: null,
 }) as TalkState;
 
 const ERROR_COPY: Record<TalkError["code"], string> = {
@@ -74,7 +78,7 @@ function applyFrame(state: TalkState, frame: VoiceServerFrame): TalkState {
   if (frame.epoch !== state.epoch || frame.seq <= state.lastSeq) return state;
   const base = { ...state, lastSeq: frame.seq };
   switch (frame.type) {
-    case "ready": return { ...base, phase: "listening", persona: frame.persona, bufferingBeforeReady: false };
+    case "ready": return { ...base, phase: "listening", persona: frame.persona, bufferingBeforeReady: false, audioLocality: frame.audioLocality };
     case "state": return { ...base, phase: frame.state === "idle" ? "listening" : frame.state };
     case "transcript.provisional": return { ...base, captions: upsertCaption(base.captions, { id: frame.turnId, who: "you", text: frame.text, provisional: true }) };
     case "transcript.final": return { ...base, captions: upsertCaption(base.captions, { id: frame.turnId, who: "you", text: frame.text, provisional: false }) };
@@ -88,7 +92,12 @@ function applyFrame(state: TalkState, frame: VoiceServerFrame): TalkState {
     case "error": return { ...base, phase: "error", error: talkError(frame.code, frame.retryable) };
     case "ended":
       return frame.reason === "user" ? { ...INITIAL_TALK_STATE, persona: state.persona } : { ...base, phase: "ended", responseId: null };
-    case "action.chip": case "confirmation.request": case "confirmation.resolved": case "noted": case "backpressure": case "pong":
+    case "noted": {
+      const note = { noteId: frame.noteId, text: frame.text, ...(frame.detail ? { detail: frame.detail } : {}) };
+      const notes = [...base.notes.filter((entry) => entry.noteId !== frame.noteId), note];
+      return { ...base, notes: notes.slice(-20) };
+    }
+    case "action.chip": case "confirmation.request": case "confirmation.resolved": case "backpressure": case "pong":
       return base;
     default: { const unreachable: never = frame; return unreachable; }
   }

@@ -70,7 +70,7 @@ export function TalkBar({ controller, zIndex, interruptBySpeaking = true, captio
           {VOICE_PERSONAS.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
         </select>
       </label>
-      {failed ? null : <button type="button" className="matrix-talk-icon" aria-label={paused ? "Resume" : "Pause"} onClick={() => (paused ? controller.resume() : controller.pause())}>
+      {failed ? null : <button type="button" className="matrix-talk-icon" aria-label={paused ? "Resume" : "Pause"} onClick={() => { void (paused ? controller.resume() : controller.pause()); }}>
         {paused ? <Play size={14} aria-hidden="true" /> : <Pause size={14} aria-hidden="true" />}
       </button>}
       <button type="button" className="matrix-talk-icon" aria-label="End talk" onClick={() => { void controller.stop(); }}><X size={14} aria-hidden="true" /></button>
@@ -78,13 +78,16 @@ export function TalkBar({ controller, zIndex, interruptBySpeaking = true, captio
   </div>;
 }
 
-/** The titlebar mic beside the rabbit (Q11): a click starts or ends hands-free talk. */
+/** The titlebar mic beside the rabbit (Q11): click starts or ends talk; long-press holds to talk. */
 export function TalkButton({ controller, onPrefetch }: { controller: TalkController; onPrefetch?: () => void }) {
   const open = useTalk((state) => state.open);
   return <button type="button" aria-label={open ? "End talk" : "Talk to Matrix"} aria-pressed={open} title="Talk to Matrix (⌘⇧Space)"
     className="matrix-agent-mark no-drag relative flex size-7 shrink-0 items-center justify-center rounded-md outline-none transition-colors hover:bg-black/5 focus-visible:ring-2 focus-visible:ring-current"
     onPointerEnter={onPrefetch} onFocus={onPrefetch}
-    onClick={() => { void (open ? controller.stop() : controller.start()); }}>
+    onPointerDown={(event) => { if (event.button === 0) { event.preventDefault(); void controller.press(); } }}
+    onPointerUp={() => controller.release()} onPointerLeave={() => controller.release()}
+    onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); if (!event.repeat) void controller.press(); } }}
+    onKeyUp={(event) => { if (event.key === "Enter" || event.key === " ") controller.release(); }}>
     <Mic size={14} aria-hidden="true" />
   </button>;
 }

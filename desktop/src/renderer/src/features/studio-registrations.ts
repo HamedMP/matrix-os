@@ -6,6 +6,7 @@
  */
 import { registerStudioBuiltins, studioHost } from "@matrix-os/ui/studio";
 import { registerAgentsStudio } from "./agents/studio-registrations";
+import { registerVoiceStudio } from "./matrix-agent/studio-registrations";
 import { bindDesktopStudioHost } from "./studio/desktop-studio-host";
 import { registerRabbitsDesktopStudio } from "./rabbits/rabbits-registrations"; // WS-6
 import { registerBrainStudio } from "./brain/brain-registrations";
@@ -22,6 +23,7 @@ bindDesktopStudioHost();
 registerAgentsStudio(host);
 registerRabbitsDesktopStudio(host); // WS-6
 registerDiscoveryDesktopStudio(host);
+registerVoiceStudio(host);
 void host;
 registerBrainStudio(host);
 registerStoreStudio(host);
