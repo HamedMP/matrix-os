@@ -320,6 +320,13 @@ describe("talk liveness (TK-9)", () => {
     expect(playback.enqueue).not.toHaveBeenCalled();
   });
 
+  it("tells the session whether speaking over a reply interrupts it", async () => {
+    const { controller, socket } = setup({ defaults: () => ({ turnMode: "hands_free", persona: "juniper", interruptBySpeaking: false }) });
+    await controller.start();
+    socket.open();
+    expect(socket.sent[0]).toMatchObject({ type: "start", interruptBySpeaking: false });
+  });
+
   it("sends the saved speech language as the start frame's locale", async () => {
     const { controller, socket } = setup({ defaults: () => ({ turnMode: "hands_free", persona: "juniper", interruptBySpeaking: true, locale: "de" }) });
     await controller.start();

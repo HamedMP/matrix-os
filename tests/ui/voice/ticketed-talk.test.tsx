@@ -52,9 +52,13 @@ describe("TicketedTalkSurface (WS-12 Discover voice)", () => {
       onConnected={onConnected} onClose={vi.fn()} transport={transport} audio={audio} surface="web_desktop" />);
     await waitFor(() => expect(transport.openSocket).toHaveBeenCalled());
     act(() => { socket.readyState = 1; socket.onopen?.({}); });
+    // Before ready nothing is accepted: the answer would be dropped or end the session.
+    expect(screen.getByText(/Microphone is off/)).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("textbox", { name: "Type your answer" }), { target: { value: "too early" } });
+    expect(screen.getByRole("button", { name: "Send answer" })).toBeDisabled();
     act(() => { socket.onmessage?.({ data: JSON.stringify({ type: "ready", epoch: 1, seq: 1, sessionId: "vs_disc", persona: "juniper", audioLocality: "cloud", output: { codec: "pcm_s16le", sampleRateHz: 16000 }, maxSessionMs: 1000 }) }); });
     expect(onConnected).toHaveBeenCalledTimes(1);
-    expect(screen.getByText(/Microphone is off/)).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Type your answer" })).toHaveValue("too early");
     fireEvent.change(screen.getByRole("textbox", { name: "Type your answer" }), { target: { value: "My partner and a cat" } });
     fireEvent.click(screen.getByRole("button", { name: "Send answer" }));
     expect(socket.sent).toContainEqual(expect.objectContaining({ type: "text_input", text: "My partner and a cat" }));

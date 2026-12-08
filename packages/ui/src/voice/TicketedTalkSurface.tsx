@@ -62,27 +62,29 @@ export function TicketedTalkSurface({ open, onConnected, onClose, transport, sur
 
   const notes = useTalk((state) => state.notes, store);
   const micOff = useTalk((state) => state.micOff, store);
+  // The accepted `ready` frame sets audioLocality; typed answers wait for it.
+  const ready = useTalk((state) => state.audioLocality !== null && state.phase !== "error" && state.phase !== "ended", store);
   const stop = () => { void controller.stop(); if (!closed.current) { closed.current = true; callbacks.current.onClose("stopped"); } };
   return <div className="matrix-talk-ticketed ph-no-capture">
     {open.question ? <p className="matrix-talk-question">{open.question}</p> : null}
     <NotedChips notes={notes} />
-    {micOff ? <TypedAnswer send={controller.sendText} /> : null}
+    {micOff ? <TypedAnswer send={controller.sendText} ready={ready} /> : null}
     <TalkBar controller={{ ...controller, stop: async () => stop() }} zIndex={0} store={store} inline showVoicePicker={false} />
   </div>;
 }
 
 /** The type-instead fallback when the microphone could not open; answers go as text_input. */
-function TypedAnswer({ send }: { send(text: string): void }) {
+function TypedAnswer({ send, ready }: { send(text: string): boolean; ready: boolean }) {
   const [text, setText] = useState("");
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!text.trim()) return;
-    send(text);
-    setText("");
+    if (!ready || !text.trim()) return;
+    // The text stays unless it actually went out on the ready session.
+    if (send(text)) setText("");
   };
   return <form className="matrix-talk-typed" onSubmit={submit}>
     <p className="matrix-talk-hint">Microphone is off. Type your answer instead.</p>
     <Input aria-label="Type your answer" value={text} onChange={(event) => setText(event.target.value)} maxLength={VOICE_SESSION_LIMITS.maxTextInputChars} />
-    <Button type="submit" disabled={!text.trim()} aria-label="Send answer">Send</Button>
+    <Button type="submit" disabled={!ready || !text.trim()} aria-label="Send answer">Send</Button>
   </form>;
 }

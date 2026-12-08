@@ -147,8 +147,10 @@ export function createTalkController({ transport, audio, store, surface, onLevel
   const bargeIn = createBargeInDetector();
   const preRoll = { buffer: new PreRollBuffer(VOICE_SESSION_LIMITS.preRollMs * INPUT_BYTES_PER_MS) };
 
-  const sendFrame = (frame: object) => {
-    if (socket?.readyState === OPEN) socket.send(JSON.stringify(frame));
+  const sendFrame = (frame: object): boolean => {
+    if (socket?.readyState !== OPEN) return false;
+    socket.send(JSON.stringify(frame));
+    return true;
   };
   const sendAudio = (pcm: Uint8Array) => {
     seq += 1;
@@ -340,7 +342,7 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       socket = opened;
       opened.onopen = () => {
         if (mine !== generation) return;
-        sendFrame({ type: "start", turnMode, persona: store.getState().persona, ...(locale ? { locale } : {}), input: { codec: "pcm_s16le", sampleRateHz: 16_000 } });
+        sendFrame({ type: "start", turnMode, persona: store.getState().persona, interruptBySpeaking, ...(locale ? { locale } : {}), input: { codec: "pcm_s16le", sampleRateHz: 16_000 } });
         lastPong = Date.now();
         heartbeat = timers.setInterval(() => {
           sendFrame({ type: "ping", t: Date.now() });
@@ -353,9 +355,11 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       opened.onerror = () => { if (mine === generation) console.warn("[voice] socket error"); };
     },
     /** Typed input; in an interview it is the whole answer (the mic-unavailable fallback). */
-    sendText(text: string): void {
+    /** Typed input; true only when it went out on a ready session (callers keep the text otherwise). */
+    sendText(text: string): boolean {
       const trimmed = text.trim().slice(0, VOICE_SESSION_LIMITS.maxTextInputChars);
-      if (trimmed) sendFrame({ type: "text_input", text: trimmed });
+      if (!trimmed || !ready) return false;
+      return sendFrame({ type: "text_input", text: trimmed });
     },
     /** Push-to-talk boundaries. */
     /** Joins a session a server-side service opened (WS-12 Discover), with its single-use ticket. */

@@ -38,15 +38,37 @@ const browserAudio = {
  */
 export function useTalkHost({ transport, surface, defaults, track }: { transport: VoiceTransport; surface: z.infer<typeof VoiceSurfaceSchema> | (() => z.infer<typeof VoiceSurfaceSchema>); defaults?: () => TalkDefaults; track?: TalkTrack }): TalkController {
   const [controller] = useState(() => createTalkController({ transport, audio: browserAudio, store: talkStore, surface, onLevels: setTalkLevels, ...(defaults ? { defaults } : {}), ...(track ? { track } : {}) }));
+  // The controller keeps the transport it was created with; the capability check uses the same one.
+  const [initialTransport] = useState(transport);
   useEffect(() => {
-    setActive(controller);
+    // The mic, the overlay's mic and the shortcut follow the active controller, which is published
+    // only once the computer says talk is available (a managed runtime without a provider says no).
+    // A failed check is retried once; until it succeeds there is no mic (fail closed).
+    const abort = new AbortController();
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    const check = (attempt: number) => {
+      Promise.resolve().then(() => initialTransport.capabilities(AbortSignal.any([abort.signal, AbortSignal.timeout(CAPABILITIES_TIMEOUT_MS)]))).then(
+        (capabilities) => { if (!abort.signal.aborted && capabilities?.talk?.status === "available") setActive(controller); },
+        (error: unknown) => {
+          if (abort.signal.aborted) return;
+          console.warn("[voice] capabilities unavailable:", error instanceof Error ? error.name : typeof error);
+          if (attempt === 0) retry = setTimeout(() => check(1), CAPABILITIES_RETRY_MS);
+        },
+      );
+    };
+    check(0);
     return () => {
-      setActive(null);
+      abort.abort();
+      if (retry) clearTimeout(retry);
+      if (active === controller) setActive(null);
       void controller.stop().finally(() => controller.dispose());
     };
-  }, [controller]);
+  }, [controller, initialTransport]);
   return controller;
 }
+
+const CAPABILITIES_TIMEOUT_MS = 10_000;
+const CAPABILITIES_RETRY_MS = 30_000;
 
 function isTalkKey(event: KeyboardEvent): boolean {
   return event.code === "Space" && event.shiftKey && (event.metaKey || event.ctrlKey) && !event.altKey;

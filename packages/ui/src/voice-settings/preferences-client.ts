@@ -8,6 +8,8 @@ export type VoicePreferencesUpdateResult =
   | { status: "failed" };
 
 export interface VoicePreferencesClient {
+  /** Which account/computer this client talks to; saves announce it so other scopes ignore them. */
+  readonly scope?: string;
   get(signal: AbortSignal): Promise<VoicePreferences>;
   update(patch: VoicePreferencesPatch, revision: number, signal: AbortSignal): Promise<VoicePreferencesUpdateResult>;
 }
