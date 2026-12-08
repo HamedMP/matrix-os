@@ -174,7 +174,7 @@ it("shows the focused Title after New interview from a scrolled Home", async () 
 it.each(["desktop", "canvas"])("reaches Home and its actions through a minimum-size Web %s window", async (presentation) => {
   const page = await open(`w=320&h=200&host=${presentation}`);
   try {
-    const programme = page.getByRole("combobox", { name: "Programme" });
+    const programme = page.getByRole("combobox", { name: "Program" });
     await programme.selectOption({ label: spacedTitle });
     const header = page.getByRole("heading", { name: spacedTitle, exact: true });
     await header.waitFor();
@@ -201,7 +201,7 @@ it.each(["desktop", "canvas"])("reaches Home and its actions through a minimum-s
     expect.soft(titleBox.y + titleBox.height).toBeLessThanOrEqual(clip.y + clip.height);
     expect.soft(await viewport.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
 
-    await page.getByRole("button", { name: /^Programmes/ }).click();
+    await page.getByRole("button", { name: /^Programs/ }).click();
     await page.getByRole("button", { name: "Share report", exact: true }).click();
     const reportTab = page.getByRole("tab", { name: "Report", exact: true });
     await expect.poll(() => reportTab.evaluate((node) => node === document.activeElement)).toBe(true);
@@ -220,7 +220,7 @@ it("keeps a saved report and its actions inside a 320px Web window", async () =>
     const header = page.locator(".mdisc-header");
     await expect.poll(() => header.isVisible()).toBe(true);
     const host = await hostBox(page);
-    for (const name of ["Share report", "New interview", "New programme"]) {
+    for (const name of ["Share report", "New interview", "New program"]) {
       const box = (await header.getByRole("button", { name }).boundingBox())!;
       expect(box.x).toBeGreaterThanOrEqual(host.x);
       expect(box.x + box.width).toBeLessThanOrEqual(host.x + host.width);
@@ -367,7 +367,7 @@ it.each([spacedTitle, unbrokenTitle])("keeps the Studio picker title on one line
   const page = await open("studio=1&w=600&h=700");
   try {
     await page.setViewportSize({ width: 600, height: 900 });
-    const picker = page.getByRole("combobox", { name: "Programme" });
+    const picker = page.getByRole("combobox", { name: "Program" });
     await expect.poll(() => picker.isVisible()).toBe(true);
     await picker.click();
     const option = page.getByRole("option", { name: title, exact: true });

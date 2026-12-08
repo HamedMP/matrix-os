@@ -39,14 +39,14 @@ export function AfterShare({ transport, label, shared }: { transport: Respondent
   };
 
   if (withdrawn) {
-    return <section className="mdisc-card mdisc-consent"><h2>Withdrawn</h2><p className="mdisc-muted">Your answers were removed from the programme, and the findings were recounted without them.</p></section>;
+    return <section className="mdisc-card mdisc-consent"><h2>Withdrawn</h2><p className="mdisc-muted">Your answers were removed from the program, and the findings were recounted without them.</p></section>;
   }
   return (
     <div className="mdisc-respond">
       <section className="mdisc-card mdisc-consent" aria-live="polite">
         <CheckCircle2 size={28} aria-hidden="true" className="mdisc-success-icon" />
         <h2>{shared ? "Shared. Thank you." : "This interview is closed."}</h2>
-        <p className="mdisc-muted">{shared ? `Your answers now count toward the programme as “${label}” unless you chose to show your name.` : "Nothing more to do here."}</p>
+        <p className="mdisc-muted">{shared ? `Your answers now count toward the program as “${label}” unless you chose to show your name.` : "Nothing more to do here."}</p>
         {shared ? <button type="button" className="mdisc-link" onClick={() => setWithdrawing(true)}>Withdraw my answers</button> : null}
       </section>
       {requests.length ? (
@@ -87,7 +87,7 @@ function WithdrawDialog({ onCancel, onConfirm }: { onCancel: () => void; onConfi
     <Dialog open onClose={onCancel} aria-label="Withdraw my answers" className="mdisc-dialog">
       <form onSubmit={(e) => { e.preventDefault(); void onConfirm(confirm); }}>
         <DialogTitle>Withdraw your answers?</DialogTitle>
-        <p className="mdisc-muted">Your transcript, quotes and answers in this programme are deleted, and findings are recounted. This cannot be undone. Type {DELETE_CONFIRMATION} to confirm.</p>
+        <p className="mdisc-muted">Your transcript, quotes and answers in this program are deleted, and findings are recounted. This cannot be undone. Type {DELETE_CONFIRMATION} to confirm.</p>
         <label className="mdisc-field"><span>Confirmation</span><input value={confirm} onChange={(e) => setConfirm(e.target.value)} aria-label="Type DELETE to confirm" /></label>
         <DialogFooter>
           <button type="button" className="mdisc-button" onClick={onCancel}>Keep my answers</button>

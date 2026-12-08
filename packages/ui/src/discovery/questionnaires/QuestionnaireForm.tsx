@@ -26,7 +26,7 @@ export function QuestionnaireForm({ questionnaire, answers, preview, desktopCapa
       {preview ? <p className="mdisc-banner" role="status">Preview. This is what people see. Nothing you enter is saved.</p> : null}
       <h2>{questionnaire.title || "Untitled questionnaire"}</h2>
       {questionnaire.intro ? <p className="mdisc-muted">{questionnaire.intro}</p> : null}
-      {submitted ? <p className="mdisc-banner" role="status">Sent. Thank you. Your answers count toward the programme without your name.</p> : null}
+      {submitted ? <p className="mdisc-banner" role="status">Sent. Thank you. Your answers count toward the program without your name.</p> : null}
       <ol className="mdisc-form-questions">
         {questionnaire.questions.map((q) => (
           <li key={q.id} className="mdisc-card">

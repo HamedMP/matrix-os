@@ -74,10 +74,10 @@ describe.each([["Web", registerDiscoveryWebStudio, useShellFlagLookup], ["Electr
       await screen.findByText("No interviews yet");
       const nav = () => screen.getByRole("navigation", { name: "Discovery" });
       expect(teamNav.contains(nav())).toBe(true);
-      fireEvent.click(within(nav()).getByRole("button", { name: /^Programmes/ }));
+      fireEvent.click(within(nav()).getByRole("button", { name: /^Programs/ }));
       fireEvent.click(await screen.findByRole("button", { name: /^Interviews: 0/ }));
       await screen.findByRole("region", { name: "Filtered invitations" });
-      fireEvent.click(within(nav()).getByRole("button", { name: /^Programmes/ }));
+      fireEvent.click(within(nav()).getByRole("button", { name: /^Programs/ }));
       await screen.findByRole("button", { name: /^Interviews: 0/ });
       expect(openTab).toHaveBeenCalledTimes(1);
       state.collapsed = true;
@@ -94,7 +94,7 @@ describe.each([["Web", registerDiscoveryWebStudio, useShellFlagLookup], ["Electr
       rerender(tree(ref));
       expect(screen.getByText("Switch to this organization to open Discover.")).toBeTruthy();
       const switchedTeam = screen.getByRole("navigation", { name: "Team" });
-      fireEvent.click(within(switchedTeam).getByRole("button", { name: "Programmes" }));
+      fireEvent.click(within(switchedTeam).getByRole("button", { name: "Programs" }));
       expect(openTab.mock.calls.at(-1)?.[0]).toMatchObject({ instance: state.org });
       state.org = null;
       rerender(tree());

@@ -45,7 +45,7 @@ describe("Discovery settings, name requests and withdraw (78.33, 78.7b, 78.7c)",
   it("saves privacy settings and erases a person behind a typed DELETE", async () => {
     await share("jonas");
     render(<DiscoverApp client={client()} pollMs={60_000} />);
-    fireEvent.click(await screen.findByRole("button", { name: /^Discovery settings/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Settings/ }));
     expect(await screen.findByText("Privacy, consent and retention")).toBeTruthy();
     expect(screen.getByRole("switch", { name: /People review their transcript/ })).toHaveProperty("disabled", true);
     fireEvent.change(screen.getByLabelText("App to never record"), { target: { value: "Payroll" } });

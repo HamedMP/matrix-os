@@ -112,7 +112,7 @@ export function ReportView({ client, programmeId, isAdmin }: { client: Discovery
       </header>
       {message ? <p className="mdisc-muted" role="status">{message}</p> : null}
       {!versions.length ? (
-        <div className="mdisc-empty-state"><strong>No report yet</strong><p className="mdisc-muted">A report is a snapshot of this programme you can share and compare later.</p></div>
+        <div className="mdisc-empty-state"><strong>No report yet</strong><p className="mdisc-muted">A report is a snapshot of this program you can share and compare later.</p></div>
       ) : (
         <div className="mdisc-row">
           <nav className="mdisc-interview-list" aria-label="Report versions and sections">

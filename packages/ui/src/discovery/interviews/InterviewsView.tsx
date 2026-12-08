@@ -75,7 +75,7 @@ export function InterviewsView({ client, programme, isAdmin, now, changeSeq = 0,
   if (error) return <p className="mdisc-error" role="alert">{error}</p>;
   if (items === null) return null;
   if (items.length === 0) {
-    return <div className="mdisc-tile-wrap"><EmptyTile kind="interviews" {...(isAdmin ? { onAction: startNew } : {})} actionDisabledReason="Only programme admins plan interviews" /></div>;
+    return <div className="mdisc-tile-wrap"><EmptyTile kind="interviews" {...(isAdmin ? { onAction: startNew } : {})} actionDisabledReason="Only program admins plan interviews" /></div>;
   }
   return <InterviewList items={isAdmin ? items : items.filter((item) => item.status === "published")} isAdmin={isAdmin} onNew={startNew} onAnalytics={() => setMode({ kind: "analytics" })} onOpen={(item) => setMode(item.status === "draft" && isAdmin ? { kind: "edit", interview: item } : { kind: "detail", interviewId: item.id })} />;
 }
@@ -137,6 +137,6 @@ function DetailTabBody({ tab, client, programme, interview, isAdmin, now, change
   }
   if (tab === "results") return isAdmin ? <ResultsView client={client} programmeId={programme.id} interviewId={interview.id} /> : null;
   if (tab === "responses") return isAdmin ? <SharedTranscripts client={client} programmeId={programme.id} interviewId={interview.id} /> : null;
-  if (!isAdmin) return <p className="mdisc-muted">Only programme admins manage invitations.</p>;
+  if (!isAdmin) return <p className="mdisc-muted">Only program admins manage invitations.</p>;
   return <InviteManager client={client} programmeId={programme.id} interview={interview} teams={programme.teams} now={now} changeSeq={changeSeq} />;
 }

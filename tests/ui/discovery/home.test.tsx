@@ -64,12 +64,12 @@ describe("DiscoverApp against the real gateway routes", () => {
     expect(within(dialog).getByText(/Runs on Hamed's computer/)).toBeTruthy();
     fireEvent.change(within(dialog).getByPlaceholderText("Finance ops discovery"), { target: { value: "Finance ops discovery" } });
     fireEvent.change(within(dialog).getByPlaceholderText("Finance, Operations, Sales"), { target: { value: "Finance, Operations" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Create programme" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create program" }));
 
     expect(await screen.findByRole("heading", { name: "Finance ops discovery" })).toBeTruthy();
     // "Plan interviews" lands on the programme's interviews.
     expect(await screen.findByText("No interviews yet")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /^Programmes/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Programs/ }));
     expect(screen.getByText(/Week 1 of 6 · 2 teams · Runs on Hamed's computer/)).toBeTruthy();
     const stats = await screen.findAllByRole("button", { name: /Open the list/ });
     expect(stats).toHaveLength(5);
@@ -98,12 +98,12 @@ describe("DiscoverApp against the real gateway routes", () => {
     const discoveryClient = client();
     const { container, rerender } = render(<DiscoverApp client={discoveryClient} studio hideNav pollMs={60_000} />);
 
-    const picker = await screen.findByRole("combobox", { name: "Programme" });
+    const picker = await screen.findByRole("combobox", { name: "Program" });
     expect(picker.textContent).toMatch(/Ops|Finance/);
     expect(container.querySelector(".mdisc-root.mdisc-studio")).toBeTruthy();
     expect(screen.queryByRole("navigation", { name: "Discovery" })).toBeNull();
     rerender(<DiscoverApp client={discoveryClient} studio hideNav initialView="settings" pollMs={60_000} />);
-    fireEvent.click(screen.getByRole("button", { name: "New programme" }));
+    fireEvent.click(screen.getByRole("button", { name: "New program" }));
     expect((await screen.findByRole("dialog")).classList.contains("st-dialog-host")).toBe(true);
   });
 
@@ -113,18 +113,26 @@ describe("DiscoverApp against the real gateway routes", () => {
 
     expect(await screen.findByRole("heading", { name: "Finance ops discovery" })).toBeTruthy();
     // An idle rabbit says its role once; the Idle pill carries the state (copy pass, row 1).
-    const rabbits = await screen.findByRole("region", { name: "Rabbits on this programme" });
+    const rabbits = await screen.findByRole("region", { name: "Rabbits on this program" });
     expect(within(rabbits).getByText("Interviewer", { exact: true })).toBeTruthy();
     expect(within(rabbits).queryByText(/waiting for work/)).toBeNull();
     // "SOPs" is explained where Home first uses it (copy pass, row 5).
     expect(within(screen.getByRole("table")).getByTitle("Standard operating procedures").textContent).toBe("SOPs");
+    // Figma 78.1 copy (resolved by the copy pass): the coverage card has no subtitle, the nav is
+    // "Discover" with "Programs" and "Settings", and the opportunities link says "Open grid".
+    const coverage = screen.getByRole("region", { name: "Coverage by team" });
+    expect(within(coverage).queryByText(/interviews · captures/)).toBeNull();
+    const nav = screen.getByRole("navigation", { name: "Discovery" });
+    expect(within(nav).getByText("Discover", { exact: true })).toBeTruthy();
+    expect(within(nav).getByRole("button", { name: /^Programs/ })).toBeTruthy();
+    expect(within(nav).getByRole("button", { name: /^Settings/ })).toBeTruthy();
     const header = screen.getByRole("heading", { name: "Finance ops discovery" }).closest("header")!;
-    expect(within(header).queryByRole("button", { name: "New programme" })).toBeNull();
+    expect(within(header).queryByRole("button", { name: "New program" })).toBeNull();
     fireEvent.click(within(header).getByRole("button", { name: "Share report" }));
     expect(screen.getByRole("tab", { name: "Report", selected: true })).toBeTruthy();
     expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Report", selected: true }));
     expect(await screen.findByRole("button", { name: "Create report v1" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /^Programmes/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Programs/ }));
     fireEvent.click(within(header).getByRole("button", { name: "New interview" }));
     expect(screen.getByRole("list", { name: "Steps" })).toBeTruthy();
     expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Title" }));
@@ -140,14 +148,14 @@ describe("DiscoverApp against the real gateway routes", () => {
     const header = (await screen.findByRole("heading", { name: "Finance ops discovery" })).closest("header")!;
     // Both Web window hosts scroll the header and Home content in the same viewport.
     expect(container.querySelector(".mdisc-frame > .mdisc-root > .mdisc-main > .mdisc-scroll > header.mdisc-header")).toBe(header);
-    expect(within(header).getByRole("button", { name: "New programme" })).toBeTruthy();
+    expect(within(header).getByRole("button", { name: "New program" })).toBeTruthy();
     // The shared Button component, not Discover-local button styling.
-    for (const name of ["Share report", "New interview", "New programme"]) {
+    for (const name of ["Share report", "New interview", "New program"]) {
       expect(within(header).getByRole("button", { name }).classList.contains("matrix-btn")).toBe(true);
     }
     fireEvent.click(within(header).getByRole("button", { name: "Share report" }));
     expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Report", selected: true }));
-    fireEvent.click(screen.getByRole("button", { name: /^Programmes/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Programs/ }));
     fireEvent.click(within(header).getByRole("button", { name: "New interview" }));
     expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Title" }));
   });
@@ -176,10 +184,10 @@ describe("DiscoverApp against the real gateway routes", () => {
     expect(rail.closest(".mdisc-rail-nav")).toBeTruthy();
     // `/status` counts the whole computer, so the organization's Team rail shows none.
     expect(rail.querySelector(".mdisc-nav-count")).toBeNull();
-    expect(within(rail).getByRole("button", { name: /^Programmes/ }).getAttribute("aria-current")).toBe("page");
+    expect(within(rail).getByRole("button", { name: /^Programs/ }).getAttribute("aria-current")).toBe("page");
     fireEvent.click(within(header).getByRole("button", { name: "Share report" }));
     await waitFor(() => expect(within(rail).getByRole("button", { name: /^Adoption/ }).getAttribute("aria-current")).toBe("page"));
-    expect(within(rail).getByRole("button", { name: /^Programmes/ }).getAttribute("aria-current")).toBeNull();
+    expect(within(rail).getByRole("button", { name: /^Programs/ }).getAttribute("aria-current")).toBeNull();
     // Switching to another tab (Chat) makes this one inactive: Team shows no current row.
     rerender(<>
       <div data-testid="team"><DiscoverTeamSlot organizationId="org_A" onOpen={() => undefined} /></div>
@@ -197,7 +205,7 @@ describe("DiscoverApp against the real gateway routes", () => {
   it("does not offer programme creation to a member", async () => {
     actor = "member";
     render(<DiscoverApp client={client()} pollMs={60_000} />);
-    expect(await screen.findByText("No discovery programmes yet")).toBeTruthy();
+    expect(await screen.findByText("No discovery programs yet")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Plan interviews" })).toBeNull();
   });
 

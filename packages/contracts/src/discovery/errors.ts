@@ -26,7 +26,7 @@ export type DiscoveryErrorCode = (typeof DISCOVERY_ERROR_CODES)[number];
 export const DISCOVERY_ERROR_COPY: Record<DiscoveryErrorCode, string> = {
   unavailable: "Discover is not available on this computer yet.",
   unauthorized: "Sign in to continue.",
-  forbidden: "Only programme admins can do this.",
+  forbidden: "Only program admins can do this.",
   not_found: "This item no longer exists.",
   invalid_request: "Some details need fixing before this can be saved.",
   revision_conflict: "Someone else changed this. Review their change before saving yours.",

@@ -40,7 +40,7 @@ export function DiscoverTeamSlot({ organizationId, onOpen }: { organizationId: s
     };
   }, [organizationId]);
   // The slot carries the Studio rail styling and palette for the tab navigation portaled into it.
-  return <><div ref={attach} className="mdisc-team-slot mdisc-rail-nav" />{claimed ? null : <DiscoverySidebarGroup rail title="Discovery" counts={null} active={null} onSelect={onOpen} />}</>;
+  return <><div ref={attach} className="mdisc-team-slot mdisc-rail-nav" />{claimed ? null : <DiscoverySidebarGroup rail title="Discover" counts={null} active={null} onSelect={onOpen} />}</>;
 }
 
 /**

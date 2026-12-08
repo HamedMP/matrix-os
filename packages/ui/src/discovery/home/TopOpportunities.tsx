@@ -15,7 +15,7 @@ export function TopOpportunities({ items, programmeId, onOpen }: { items: TopOpp
         <h3 id="mdisc-opps-title">Top opportunities</h3>
         <span className="mdisc-muted">ranked by impact, effort and evidence</span>
         {items.length ? (
-          <button type="button" className="mdisc-link mdisc-push" onClick={() => onOpen({ view: "opportunities", programmeId })}><ArrowRight size={14} aria-hidden="true" /> Open matrix</button>
+          <button type="button" className="mdisc-link mdisc-push" onClick={() => onOpen({ view: "opportunities", programmeId })}><ArrowRight size={14} aria-hidden="true" /> Open grid</button>
         ) : null}
       </header>
       {items.length === 0 ? (

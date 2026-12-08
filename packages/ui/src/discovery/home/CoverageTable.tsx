@@ -13,7 +13,6 @@ export function CoverageTable({ rows, onOpen }: { rows: CoverageRow[]; onOpen: (
     <section className="mdisc-card mdisc-coverage" aria-labelledby="mdisc-coverage-title">
       <header className="mdisc-card-head">
         <h3 id="mdisc-coverage-title">Coverage by team</h3>
-        <span className="mdisc-muted">interviews · captures · SOPs</span>
       </header>
       <table className="mdisc-table">
         <thead>
