@@ -1,5 +1,5 @@
 import { sql, type Kysely, type RawBuilder } from "kysely";
-import { SLACK_BRAIN_THREAD_CONTEXT_MARKER, SLACK_CONTEXT_UNAVAILABLE_NOTE, SLACK_THREAD_CONTEXT_MARKER } from "@matrix-os/contracts";
+import { SLACK_BRAIN_THREAD_CONTEXT_MARKER, SLACK_CONTEXT_TRANSIENT_NOTE, SLACK_CONTEXT_UNAVAILABLE_NOTE, SLACK_THREAD_CONTEXT_MARKER } from "@matrix-os/contracts";
 import type { CompanyBrainService } from "../company-brain/service.js";
 import { BRAIN_EVIDENCE_MARKER, slackMention } from "./stored-request.js";
 import { truncateSlackText } from "./text-boundary.js";
@@ -10,7 +10,7 @@ import { truncateSlackText } from "./text-boundary.js";
  * Idempotent and resumable: every row is rewritten on its own, guarded by its old
  * value, so a crash leaves finished rows scrubbed and the next run continues.
  */
-export const SLACK_STORAGE_SCRUB_VERSION = 5;
+export const SLACK_STORAGE_SCRUB_VERSION = 6;
 const BATCH = 100;
 /** Text inside JSON-encoded Chat parts has escaped newlines, so search each marker's first line only. */
 const CHAT_MARKER_PROBE = "Slack thread (untrusted source material";
@@ -38,8 +38,14 @@ function appendedSlackContext(text: string, eventText: string | null) {
   if (!text.startsWith(mention)) return null;
   const suffix = text.slice(mention.length);
   if (suffix.startsWith(SLACK_THREAD_CONTEXT_MARKER)) return { prefix: mention, thread: true, evidence: suffix.includes(BRAIN_EVIDENCE_MARKER) };
-  const prefix = suffix.startsWith(SLACK_CONTEXT_UNAVAILABLE_NOTE) ? mention + SLACK_CONTEXT_UNAVAILABLE_NOTE : mention;
-  return text.startsWith(BRAIN_EVIDENCE_MARKER, prefix.length) ? { prefix, thread: false, evidence: true } : null;
+  const transient = suffix.startsWith(SLACK_CONTEXT_TRANSIENT_NOTE);
+  const prefix = mention + (transient ? SLACK_CONTEXT_TRANSIENT_NOTE : suffix.startsWith(SLACK_CONTEXT_UNAVAILABLE_NOTE) ? SLACK_CONTEXT_UNAVAILABLE_NOTE : "");
+  const evidence = text.slice(prefix.length);
+  if (!evidence.startsWith(BRAIN_EVIDENCE_MARKER)) return null;
+  // The transient-note writer filters legacy Slack documents before generating evidence.
+  // Explicit thread markers inside its serialized evidence still warrant review.
+  if (transient && !evidence.includes(CHAT_MARKER_PROBE) && !evidence.includes(SLACK_BRAIN_THREAD_CONTEXT_MARKER.trim())) return null;
+  return { prefix, thread: false, evidence: true };
 }
 
 /** Rebuild from the verified sender text and any locally generated context notice. */
@@ -58,12 +64,31 @@ function stripSlackBrainThreadContext(text: string, eventText: string | null, re
 
 type ScrubDb = Kysely<any>; // eslint-disable-line @typescript-eslint/no-explicit-any -- spans Slack, Chat and Brain tables
 
-// The receipt's accepted queue ID is written by Slack after shared Chat admission. A Slack
-// Chat ID, a quoted marker, or the actor's client-generated request ID alone proves nothing.
-const receiptMatchesTurn = sql`i.queued_turn_id = q.id AND i.id::text = q.actor_request_id
-  AND i.chat_id = q.chat_id AND i.scope_id = q.collaboration_scope_id
-  AND i.envelope->>'actorId' = q.requesting_actor_id`;
-const verifiedInbox = sql`slack_company_inbox i JOIN chat_queued_turns q ON ${receiptMatchesTurn}`;
+const slackChatShape = sql`q.chat_id ~ '^chat_slack_[0-9a-f]{40}$'`;
+
+/** Match the accepted Slack receipt at the root of the canonical Chat retry chain. */
+function requestOrigin(hasInbox: boolean) {
+  const historicalRoot = sql`(${slackChatShape}
+    AND a.actor_request_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-a[0-9a-f]{3}-[0-9a-f]{12}$')`;
+  // Walk only the candidate's chain using the parent's primary key. UNION terminates even
+  // for damaged cyclic links. The canonical retry copies parts inside this same scope.
+  return sql`LEFT JOIN LATERAL (
+    WITH RECURSIVE ancestors(id, retry_of_queued_turn_id, actor_request_id) AS (
+      SELECT q.id, q.retry_of_queued_turn_id, q.actor_request_id
+      UNION
+      SELECT parent.id, parent.retry_of_queued_turn_id, parent.actor_request_id
+      FROM ancestors child JOIN chat_queued_turns parent ON parent.id = child.retry_of_queued_turn_id
+      WHERE parent.chat_id = q.chat_id AND parent.collaboration_scope_id = q.collaboration_scope_id
+        AND parent.requesting_actor_id = q.requesting_actor_id
+    )
+    SELECT a.id AS root_id, ${hasInbox ? receiptEventText : sql`NULL::text`} AS event_text,
+      ${hasInbox ? sql`i.owner_id, i.created_at` : sql`NULL::text AS owner_id, NULL::timestamptz AS created_at`}
+    FROM ancestors a
+    ${hasInbox ? sql`LEFT JOIN slack_company_inbox i ON i.queued_turn_id = a.id AND i.id::text = a.actor_request_id
+      AND i.chat_id = q.chat_id AND i.scope_id = q.collaboration_scope_id AND i.envelope->>'actorId' = q.requesting_actor_id` : sql``}
+    WHERE a.retry_of_queued_turn_id IS NULL AND ${hasInbox ? sql`(i.id IS NOT NULL OR ${historicalRoot})` : historicalRoot}
+  ) origin ON true`;
+}
 const verifiedMessage = (alias: RawBuilder<unknown>) => sql`q.claimed_turn_id = ${alias}.turn_id
   AND q.chat_id = ${alias}.chat_id AND ${alias}.role = 'user' AND ${alias}.purpose = 'ai_request'
   AND ${alias}.actor_id = q.requesting_actor_id`;
@@ -193,9 +218,10 @@ export async function runSlackStorageScrub(options: {
         const rows = await sql<{
           id: string; chat_id: string; parts: unknown; byte_count: number | null; seq: number | null; event_text: string | null;
         }>`SELECT ${isMessage ? sql`m.id, m.chat_id, m.parts, m.byte_count, m.seq` : sql`q.id, q.chat_id, q.parts, NULL AS byte_count, NULL AS seq`},
-          i.envelope->'event'->>'text' AS event_text
-          FROM ${verifiedInbox} ${isMessage ? sql`JOIN chat_messages m ON ${verifiedMessage(sql.ref("m"))}` : sql``}
-          WHERE i.owner_id = ${options.ownerId} AND i.created_at <= ${startedAt} AND ${sql.ref(isMessage ? "m.id" : "q.id")} > ${after}
+          origin.event_text
+          FROM chat_queued_turns q ${isMessage ? sql`JOIN chat_messages m ON ${verifiedMessage(sql.ref("m"))}` : sql``}
+          ${requestOrigin(true)}
+          WHERE origin.owner_id = ${options.ownerId} AND origin.created_at <= ${startedAt} AND ${sql.ref(isMessage ? "m.id" : "q.id")} > ${after}
             AND ${marker(sql.ref(isMessage ? "m" : "q"))}
           ORDER BY ${sql.ref(isMessage ? "m.id" : "q.id")} LIMIT ${batch}`.execute(db);
         if (!rows.rows.length) break;
@@ -245,28 +271,31 @@ export async function runSlackStorageScrub(options: {
 
 export interface SlackStoredContextAudit {
   inbox: number; brain: number; chatMessages: number; queuedTurns: number; previews: number;
-  /** Rows that may hold legacy context but lack proof of where the sender text ends. */
+  /** Rows with a possible historical suffix whose sender boundary or evidence origin is unresolved. */
   unverified: number;
   total: number;
 }
 
 type AuditCandidate = { id: string; text: string; event_text: string | null; preview?: string | null; revision?: number };
 
-function classifyRequestThread(row: AuditCandidate): string | null | undefined {
+function classifyRequestContext(row: AuditCandidate): string | null | undefined {
   if (row.event_text === null || !row.text.startsWith(slackMention(row.event_text))) return undefined;
   const context = appendedSlackContext(row.text, row.event_text);
-  return context?.thread ? context.prefix : null;
+  if (context?.thread) return context.prefix;
+  // Old Brain excerpts can outlive their source revision, without either thread marker.
+  return context?.evidence ? undefined : null;
 }
 
 /** Read-only count of rows that still hold fetched Slack thread context (expect 0 after the scrub). */
 export async function auditSlackStoredContext(input: Kysely<unknown>): Promise<SlackStoredContextAudit> {
   const db = input as ScrubDb;
-  async function countThreadBlocks(source: RawBuilder<unknown>, marker: string, classify: (row: AuditCandidate) => string | null | undefined) {
+  async function countCandidates(source: RawBuilder<unknown>, markers: readonly string[], classify: (row: AuditCandidate) => string | null | undefined) {
     let after = "", count = 0, previews = 0, unverified = 0;
     for (;;) {
       const { rows } = await sql<AuditCandidate>`
         SELECT * FROM (${source}) candidates WHERE id > ${after}
-          AND position(${marker} in text) > 0 ORDER BY id LIMIT ${BATCH}`.execute(db);
+          AND (${sql.join(markers.map(marker => sql`position(${marker} in text) > 0`), sql` OR `)})
+          ORDER BY id LIMIT ${BATCH}`.execute(db);
       if (!rows.length) return { count, previews, unverified };
       for (const row of rows) {
         after = row.id;
@@ -279,14 +308,15 @@ export async function auditSlackStoredContext(input: Kysely<unknown>): Promise<S
     }
   }
   const empty = { count: 0, previews: 0, unverified: 0 };
+  const requestMarkers = [SLACK_THREAD_CONTEXT_MARKER, BRAIN_EVIDENCE_MARKER];
   const hasInbox = await tableExists(db, "slack_company_inbox");
-  const inbox = hasInbox ? await countThreadBlocks(sql`SELECT id::text, request_text AS text,
-    envelope->'event'->>'text' AS event_text FROM slack_company_inbox`, SLACK_THREAD_CONTEXT_MARKER, classifyRequestThread) : empty;
+  const inbox = hasInbox ? await countCandidates(sql`SELECT id::text, request_text AS text,
+    envelope->'event'->>'text' AS event_text FROM slack_company_inbox`, requestMarkers, classifyRequestContext) : empty;
   const brain = await tableExists(db, "company_brain_documents")
-    ? await countThreadBlocks(sql`SELECT b.scope_id::text || ':' || b.source_id AS id, b.text, b.revision,
+    ? await countCandidates(sql`SELECT b.scope_id::text || ':' || b.source_id AS id, b.text, b.revision,
         ${brainMentionProof(hasInbox)} AS event_text FROM company_brain_documents b
         JOIN company_brain_scopes s ON s.scope_id = b.scope_id
-        WHERE b.provenance = 'slack_thread' AND b.deleted_at IS NULL`, BRAIN_THREAD_SUFFIX, (row) => {
+        WHERE b.provenance = 'slack_thread' AND b.deleted_at IS NULL`, [BRAIN_THREAD_SUFFIX], (row) => {
           if (row.event_text === null) return undefined;
           const mention = truncateSlackText(row.event_text, 8_000);
           if (!row.text.startsWith(mention)) return undefined;
@@ -295,21 +325,18 @@ export async function auditSlackStoredContext(input: Kysely<unknown>): Promise<S
         }) : empty;
   const hasQueue = await tableExists(db, "chat_queued_turns");
   const hasMessages = hasQueue && await tableExists(db, "chat_messages");
-  // Old receipts expire while their turns remain. Recognize possible historical
-  // rows for reporting only, using the Slack Chat and receipt-ID formats.
-  const legacyShape = sql`(q.chat_id ~ '^chat_slack_[0-9a-f]{40}$'
-    AND q.actor_request_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-a[0-9a-f]{3}-[0-9a-f]{12}$')`;
-  const auditQueue = hasInbox ? sql`chat_queued_turns q LEFT JOIN slack_company_inbox i ON ${receiptMatchesTurn}` : sql`chat_queued_turns q`;
-  const candidate = hasInbox ? sql`(i.id IS NOT NULL OR ${legacyShape})` : legacyShape;
-  const eventText = hasInbox ? receiptEventText : sql`NULL::text`;
+  // Missing receipts, broken chains and ordinary Matrix retries can look alike inside
+  // a Slack Chat. Inventory unresolved retry candidates without changing their text.
+  const origin = requestOrigin(hasInbox);
+  const candidate = sql`(origin.root_id IS NOT NULL OR (q.retry_of_queued_turn_id IS NOT NULL AND ${slackChatShape}))`;
   const messages = hasMessages
-    ? await countThreadBlocks(sql`SELECT m.id, m.parts->0->>'text' AS text, ${eventText} AS event_text,
+    ? await countCandidates(sql`SELECT m.id, m.parts->0->>'text' AS text, origin.event_text,
         CASE WHEN NOT EXISTS (SELECT 1 FROM chat_messages newer WHERE newer.chat_id = c.id AND newer.seq > m.seq)
           THEN c.last_message_preview END AS preview
-        FROM ${auditQueue} JOIN chat_messages m ON ${verifiedMessage(sql.ref("m"))} JOIN chats c ON c.id = m.chat_id
-        WHERE ${candidate} AND m.parts->0->>'type' = 'text'`, SLACK_THREAD_CONTEXT_MARKER, classifyRequestThread) : empty;
-  const queued = hasQueue ? await countThreadBlocks(sql`SELECT q.id, q.parts->0->>'text' AS text,
-    ${eventText} AS event_text FROM ${auditQueue} WHERE ${candidate} AND q.parts->0->>'type' = 'text'`, SLACK_THREAD_CONTEXT_MARKER, classifyRequestThread) : empty;
+        FROM chat_queued_turns q JOIN chat_messages m ON ${verifiedMessage(sql.ref("m"))} JOIN chats c ON c.id = m.chat_id ${origin}
+        WHERE ${candidate} AND m.parts->0->>'type' = 'text'`, requestMarkers, classifyRequestContext) : empty;
+  const queued = hasQueue ? await countCandidates(sql`SELECT q.id, q.parts->0->>'text' AS text, origin.event_text
+    FROM chat_queued_turns q ${origin} WHERE ${candidate} AND q.parts->0->>'type' = 'text'`, requestMarkers, classifyRequestContext) : empty;
   const unverified = inbox.unverified + brain.unverified + messages.unverified + queued.unverified;
   return { inbox: inbox.count, brain: brain.count, chatMessages: messages.count, queuedTurns: queued.count, previews: messages.previews,
     unverified, total: inbox.count + brain.count + messages.count + queued.count + messages.previews + unverified };

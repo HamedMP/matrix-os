@@ -1,5 +1,5 @@
 /**
- * Spec 2795 A2: count owner rows that still hold fetched Slack thread context.
+ * Spec 2795 A2: count owner rows that hold fetched Slack thread context or unresolved legacy evidence.
  * Read-only (the session is opened with default_transaction_read_only). Prints counts only, never row content.
  *
  * Usage (on a test VPS):
