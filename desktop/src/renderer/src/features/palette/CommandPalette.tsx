@@ -20,7 +20,7 @@ import { handleNewAgentRunShortcut } from "../mission-control/shortcuts";
 import { useShortcutLabel } from "../../stores/shortcuts";
 import { openProviderSetupTerminal, providerSetupCommands, type ProviderSetupCommand } from "../coding-agents/provider-setup-terminal";
 import { runtimeTerminalTabs, type RuntimeTerminalTab } from "../../lib/terminal-workspaces";
-import { useDesktopRabbitsAvailable } from "../rabbits/RabbitsTab";
+import { StudioPaletteGroup } from "../studio/StudioPaletteGroup";
 
 const EMPTY_REVIEWS: ReviewSummary[] = [];
 const MAX_PALETTE_REVIEWS = 10;
@@ -143,7 +143,6 @@ export default function CommandPalette() {
   useGettingStartedBlocker(open);
   const setOpen = useUi((s) => s.setPaletteOpen);
   const openTab = useTabs((s) => s.openTab);
-  const rabbitsAvailable = useDesktopRabbitsAvailable();
   const focusTab = useTabs((s) => s.focusTab);
   const tabs = useTabs((s) => s.tabs);
   const activeTabId = useTabs((s) => s.activeTabId);
@@ -349,7 +348,6 @@ export default function CommandPalette() {
             <PaletteItem icon={<Globe2 size={14} />} label="Open Browser" onSelect={() => run(() => openTab(HOSTED_SHELL_TAB_SPEC))} />
             <PaletteItem icon={<SquareTerminal size={14} />} label="Open Terminal" onSelect={() => run(() => openTab({ kind: "terminals", title: "Terminal" }))} />
             <PaletteItem icon={<Notebook size={14} />} label="Open Notes" onSelect={() => run(() => openTab({ kind: "notes", title: "Notes" }))} />
-            {rabbitsAvailable ? <PaletteItem icon={<Sparkles size={14} />} label="Open Rabbits" onSelect={() => run(() => openTab({ kind: "rabbits", title: "Rabbits" }))} /> : null /* swarm-stub: mount via registerStudioCommand from WS-3 */}
             <PaletteItem
               icon={<LayoutGrid size={14} />}
               label="Open Apps"
@@ -358,6 +356,8 @@ export default function CommandPalette() {
               })}
             />
           </Command.Group> : null}
+
+          {showActions ? <StudioPaletteGroup run={run} /> : null}
 
           {showSettings ? (
             <Command.Group heading="Settings" style={{ color: "var(--text-tertiary)" }}>

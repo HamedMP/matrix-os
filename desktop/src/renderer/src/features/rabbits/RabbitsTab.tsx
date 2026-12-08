@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { RabbitsClientError, RabbitsHome, createRabbitsClient, useRabbitsAvailable, type RabbitComputerSource, type RabbitsClient } from "@matrix-os/ui/rabbits";
+import { RabbitsClientError, RabbitsHome, createRabbitsClient, type RabbitComputerSource, type RabbitsClient } from "@matrix-os/ui/rabbits";
 import { RabbitErrorCodeSchema } from "@matrix-os/contracts/rabbits";
 import { useConnection } from "../../stores/connection";
 
@@ -26,8 +26,4 @@ export default function RabbitsTab() {
   const client = useDesktopRabbitsClient();
   const computers = useMemo<RabbitComputerSource[]>(() => [{ id: "current", label: "This computer", client }], [client]);
   return <RabbitsHome computers={computers} />;
-}
-
-export function useDesktopRabbitsAvailable(): boolean {
-  return useRabbitsAvailable(useDesktopRabbitsClient()) === "on";
 }

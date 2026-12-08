@@ -27,7 +27,7 @@ export function registerRabbitsStudio(host: RabbitsStudioHost, options: {
   const surfaceId = "builtin:__rabbits__";
   const off = [
     ...(options.gallery && !tabSurfaces.get(surfaceId)
-      ? [registerTabSurface({ id: surfaceId, kind: "builtin", path: RABBITS_BUILTIN_PATH, flag: RABBITS_FLAG, component: options.gallery })] : []),
+      ? [registerTabSurface({ id: surfaceId, kind: "builtin", path: RABBITS_BUILTIN_PATH, title: "Rabbits", icon: STUDIO_RAIL_ICONS.rabbits, flag: RABBITS_FLAG, component: options.gallery })] : []),
     registerRailItem({ id: "rabbits", label: "Rabbits", icon: STUDIO_RAIL_ICONS.rabbits, onSelect: openGallery, flag: RABBITS_FLAG }),
     ...(options.pane ? [registerSidebarPane({ id: "rabbits", railId: "rabbits", title: "Rabbits", component: options.pane, flag: RABBITS_FLAG })] : []),
     registerStudioCommand({ id: "rabbits.open", title: "Open Rabbits", group: "Rabbits", icon: STUDIO_RAIL_ICONS.rabbits,
