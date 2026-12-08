@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod/v4";
@@ -38,6 +38,21 @@ export async function writeCapabilityGrants(homePath: string, slug: string, capa
   await rename(tmp, path);
 }
 
+/** Per-file hashes of what the Store installed, kept outside the app folder (R-MY-5 edit detection). */
+export function installRecordPath(homePath: string, slug: string): string {
+  return join(homePath, "data/store-installs", `${slug}.json`);
+}
+
+export interface InstallRecord { listingId: string; versionId: string; version: string; capabilities: StoreSignedArtifact["capabilities"]; files: Record<string, string> }
+
+async function writeInstallRecord(homePath: string, slug: string, record: InstallRecord): Promise<void> {
+  const path = installRecordPath(homePath, slug);
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  const tmp = `${path}.${randomUUID()}.tmp`;
+  await writeFile(tmp, JSON.stringify(record), { flag: "wx", mode: 0o600 });
+  await rename(tmp, path);
+}
+
 export type InstallProgress = (step: "verified" | "staged" | "grants" | "published") => void;
 
 /**
@@ -45,7 +60,7 @@ export type InstallProgress = (step: "verified" | "staged" | "grants" | "publish
  * stamp installed_from, write grants, then publish by renaming the staged folder into apps/<slug>
  * last. A failure before publish leaves only private staging (removed here, or by the sweeper).
  */
-export async function installCommunityApp(options: { homePath: string; signed: StoreSignedArtifact; files: VerifiedFile[]; manifest: Record<string, unknown>; skipped: readonly string[]; jobId: string; onProgress?: InstallProgress }): Promise<{ path: string; slug: string }> {
+export async function installCommunityApp(options: { homePath: string; signed: StoreSignedArtifact; files: VerifiedFile[]; manifest: Record<string, unknown>; skipped: readonly string[]; jobId: string; onProgress?: InstallProgress; replaceExisting?: (target: string) => Promise<void> }): Promise<{ path: string; slug: string }> {
   const { homePath, signed } = options;
   const slug = signed.slug;
   const stagingRoot = join(homePath, "data/store-staging/installs");
@@ -67,13 +82,20 @@ export async function installCommunityApp(options: { homePath: string; signed: S
     };
     delete (manifest as Record<string, unknown>).listingTrust;
     await withOwnerFileMutation(homePath, async () => {
-      if (await exists(target)) throw new StoreError("conflict");
+      // An update moves the previous version to Trash first (recoverable); a fresh install never overwrites.
+      if (await exists(target)) {
+        if (!options.replaceExisting) throw new StoreError("conflict");
+        await options.replaceExisting(target);
+      }
       await writeCapabilityGrants(homePath, slug, signed.capabilities, options.skipped);
       options.onProgress?.("grants");
       // matrix.json is written last inside the staged folder, then the folder is published at once.
       await writeFile(join(stage, "matrix.json"), JSON.stringify(manifest, null, 2) + "\n", { flag: "wx", mode: 0o600 });
       await mkdir(join(homePath, "apps"), { recursive: true });
       await rename(stage, target);
+      const hashes: Record<string, string> = {};
+      for (const file of options.files) if (file.path !== "matrix.json") hashes[file.path] = createHash("sha256").update(file.bytes).digest("hex");
+      await writeInstallRecord(homePath, slug, { listingId: signed.listingId, versionId: signed.versionId, version: signed.version, capabilities: signed.capabilities, files: hashes });
     });
     options.onProgress?.("published");
     return { path: `apps/${slug}`, slug };

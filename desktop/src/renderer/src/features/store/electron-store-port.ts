@@ -63,6 +63,8 @@ export function createElectronStorePort(api: ApiClient, runtimeSlot: string, pla
       return post(`/api/store/drafts/${encodeURIComponent(id)}/${action}`, { type: action === "scrub" ? "start" : action.replace("-", "_") });
     },
     publisherListings: signal => get("/api/store/publisher/listings", signal),
+    updates: signal => get("/api/store/updates", signal),
+    updateApp: (slug, allowNewAccess) => post(`/api/store/installed/${encodeURIComponent(slug)}/update`, { type: "update", allowNewAccess }),
     uninstall: async slug => {
       runtime ??= api.forRuntime(runtimeSlot);
       return runtime.delete<unknown>(`/api/store/installed/${encodeURIComponent(slug)}`, { type: "uninstall", data: "keep" }, { timeoutMs: REQUEST_TIMEOUT_MS }).catch(toStoreError);

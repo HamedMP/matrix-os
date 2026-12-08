@@ -47,6 +47,8 @@ function gatewayPort(options: { connections?: unknown; connectionsStatus?: numbe
     installed: () => get("/api/store/installed"),
     publishApps: async () => ({ items: [] }),
     publisherListings: async () => ({ items: [], available: false }),
+    updates: async () => ({ items: [] }),
+    updateApp: async () => { throw new Error("unused"); },
     draftCreate: async () => { throw new Error("unused"); },
     draftGet: async () => { throw new Error("unused"); },
     draftPatch: async () => { throw new Error("unused"); },

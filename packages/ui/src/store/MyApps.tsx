@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { STORE_UNDO_MS, deriveStoreIntegrationStates, storeErrorCopy, type StoreConnection, type StoreInstalledApp, type StoreUninstallResult } from "@matrix-os/contracts/store";
+import { STORE_UNDO_MS, deriveStoreIntegrationStates, storeErrorCopy, type StoreConnection, type StoreInstalledApp, type StoreInstalledPage, type StoreUninstallResult } from "@matrix-os/contracts/store";
 import { StoreAppIcon, StoreIntegrationChip } from "./StoreParts.js";
-import { StoreRequestError, type StoreClient, type StorePort } from "./store-port.js";
-import { useStoreLoad } from "./use-store-data.js";
+import { StoreRequestError, type StoreClient, type StorePort, type StoreUpdate } from "./store-port.js";
+import { useStoreLoad, type Loadable } from "./use-store-data.js";
+import { UpdatesPanel } from "./UpdatesPanel.js";
 
 type RowState = { slug: string; kind: "confirm" } | { slug: string; kind: "removing" } | null;
 type Undo = { app: StoreInstalledApp; result: StoreUninstallResult; status: "idle" | "restoring" | "failed" };
@@ -55,6 +56,8 @@ export function MyApps({ client, port, inventory, onBrowse, onChanged }: {
   onBrowse(): void; onChanged(): void;
 }) {
   const [state, reload] = useStoreLoad("installed", signal => client.installed(signal));
+  const [updates, reloadUpdates] = useStoreLoad("updates", signal => client.updates(signal));
+  const updateItems = updates.status === "ready" ? updates.value : [];
   const [row, setRow] = useState<RowState>(null);
   const [error, setError] = useState<string | null>(null);
   const [undo, setUndo] = useState<Undo | null>(null);
@@ -82,6 +85,16 @@ export function MyApps({ client, port, inventory, onBrowse, onChanged }: {
     );
   };
 
+  return <MyAppsBody state={state} reload={reload} updateItems={updateItems} client={client} port={port} inventory={inventory} row={row} setRow={setRow}
+    uninstall={uninstall} error={error} undo={undo} restore={restore} onBrowse={onBrowse} onUpdated={() => { reloadUpdates(); reload(); onChanged(); }} />;
+}
+
+
+function MyAppsBody({ state, reload, updateItems, client, port, inventory, row, setRow, uninstall, error, undo, restore, onBrowse, onUpdated }: {
+  state: Loadable<StoreInstalledPage>; reload(): void; updateItems: StoreUpdate[]; client: StoreClient; port: Pick<StorePort, "iconUrl" | "openApp">;
+  inventory: readonly StoreConnection[] | null | undefined; row: RowState; setRow(row: RowState): void; uninstall(app: StoreInstalledApp): void;
+  error: string | null; undo: Undo | null; restore(undo: Undo): void; onBrowse(): void; onUpdated(): void;
+}) {
   if (state.status === "loading") return <div className="mxs-pending" aria-busy="true" />;
   if (state.status === "error") {
     return <div className="mxs-error" role="alert"><p>{storeErrorCopy(state.code)}</p><button type="button" className="mxs-btn mxs-btn--soft" onClick={reload}>Try again</button></div>;
@@ -98,7 +111,8 @@ export function MyApps({ client, port, inventory, onBrowse, onChanged }: {
         </div>
       ) : (
         <>
-          <p className="mxs-muted">{items.length} app{items.length === 1 ? "" : "s"} installed on {computer.name}</p>
+          <p className="mxs-muted">{items.length} app{items.length === 1 ? "" : "s"} installed on {computer.name}{updateItems.length > 0 ? ` · ${updateItems.length} update${updateItems.length === 1 ? "" : "s"}` : ""}</p>
+          <UpdatesPanel client={client} updates={updateItems} onUpdated={onUpdated} />
           <ul className="mxs-installed-list">
             {items.map(app => <InstalledRow key={app.slug} app={app} port={port} inventory={inventory} row={row} setRow={setRow} onUninstall={uninstall} />)}
           </ul>
