@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { onEvent } from "../lib/operator";
+import { invoke, onEvent } from "../lib/operator";
 
 export type BrowserRouteState = "connected" | "reconnecting" | "lost";
 
@@ -30,14 +30,33 @@ export function wireBrowserRouteState(): () => void {
   };
 }
 
-function listen(): () => void {
-  return onEvent("browser:route-state", (event) => {
-    useBrowserRouteState.setState((current) => {
-      const { [event.computerId]: _previous, ...rest } = current.states;
-      const entries = Object.entries(rest);
-      // Newest last; the oldest computer gives way at the cap.
-      const kept = entries.slice(Math.max(0, entries.length - (MAX_COMPUTERS - 1)));
-      return { states: { ...Object.fromEntries(kept), [event.computerId]: event.state } };
-    });
+function record(computerId: string, state: BrowserRouteState): void {
+  useBrowserRouteState.setState((current) => {
+    const { [computerId]: _previous, ...rest } = current.states;
+    const entries = Object.entries(rest);
+    // Newest last; the oldest computer gives way at the cap.
+    const kept = entries.slice(Math.max(0, entries.length - (MAX_COMPUTERS - 1)));
+    return { states: { ...Object.fromEntries(kept), [computerId]: state } };
   });
+}
+
+function listen(): () => void {
+  let listening = true;
+  /** Computers an event has spoken for since listening began: the snapshot below is older for them. */
+  const heard = new Set<string>();
+  const stop = onEvent("browser:route-state", (event) => {
+    heard.add(event.computerId);
+    record(event.computerId, event.state);
+  });
+  // A route can change while no Browser is mounted (its pages parked): start from main's current view.
+  void invoke("browser:route-states", {}).then(({ states }) => {
+    if (!listening) return;
+    for (const entry of states) if (!heard.has(entry.computerId)) record(entry.computerId, entry.state);
+  }).catch((error: unknown) => {
+    console.warn("[browser] Route states unavailable:", error instanceof Error ? error.name : "UnknownError");
+  });
+  return () => {
+    listening = false;
+    stop();
+  };
 }
