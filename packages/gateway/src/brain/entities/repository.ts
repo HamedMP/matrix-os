@@ -8,7 +8,7 @@ import type { BrainDatabase } from "../database.js";
 import { BrainError } from "../errors.js";
 import { BrainNoteConflict, type VaultService } from "../vault-service.js";
 import { personFileName } from "../onboarding/person-notes.js";
-import { addPersonToApp, addSubscriptionToApp } from "../onboarding/seed-apps.js";
+import { addPersonToApp, addSubscriptionToApp, appNameKey, type AppSlug } from "../onboarding/seed-apps.js";
 import { subscriptionTotals, type SubscriptionData } from "../extract/subscriptions.js";
 import type { ExtractedEntity } from "../extract/types.js";
 
@@ -125,7 +125,12 @@ export class BrainEntityRepository {
     return { entities: page.map(toEntity), nextCursor: rows.length > limit && last ? encodeCursor(last.kind, last.key) : null };
   }
 
-  /** Confirmed subscriptions, totalled per currency (A-1). */
+  /**
+   * Confirmed subscriptions, totalled per currency (A-1). The totals are computed from Brain's
+   * entities (brain_entities), never from the Subscriptions app's table: an edit made in the app
+   * to a row Brain copied there does not change these totals. While Brain holds the only copy
+   * (no app row), a correction here does.
+   */
   async subscriptionTotals(ownerId: string): Promise<BrainSubscriptionTotals> {
     // Aggregated in SQL over every confirmed subscription (not the display-capped list).
     const groups = await sql<{ currency: string; cadence: string; total: string | number }>`
@@ -265,17 +270,28 @@ export class BrainEntityRepository {
       .where("id", "=", id).where("owner_id", "=", ownerId).where("deleted_at", "is", null).executeTakeFirst();
     if (!current) throw new BrainError("not_found");
     if (current.kind !== kind) throw new BrainError("invalid");
-    // People and subscriptions are corrected while they are candidates; once confirmed, the copy in the
-    // personal app is the one to edit. Dates and recurring events have no app copy and stay correctable.
     if (current.status === "dismissed") throw new BrainError("invalid");
-    const appCopied = current.kind === "person" || current.kind === "subscription";
-    if (appCopied && current.status !== "candidate") throw new BrainError("invalid");
+    // A confirmed person or subscription is edited in its personal app once that app holds a copy
+    // (a brain_app_links row for the name). Without one (the app has no table, so confirming made
+    // no row) Brain's entity is the only copy and stays correctable here. Dates and recurring
+    // events never have an app copy.
+    const stored = toEntity(current);
+    const app: AppSlug | null = current.status !== "confirmed" ? null : stored.kind === "person" ? "brain-people" : stored.kind === "subscription" ? "brain-subscriptions" : null;
+    const nameKey = app && (stored.kind === "person" || stored.kind === "subscription") ? appNameKey(stored.data.name) : null;
     const next = toEntity({ ...current, data });
-    const row = await this.db.updateTable("brain_entities")
+    let update = this.db.updateTable("brain_entities")
       .set({ data: JSON.stringify(next.data), owner_edited: true, revision: sql`revision + 1`, updated_at: sql`now()` })
-      .where("id", "=", id).where("owner_id", "=", ownerId).where("revision", "=", baseRevision).where("deleted_at", "is", null).where("status", "=", current.status).where("kind", "=", kind)
-      .returning(["id", "kind", "status", "data", "evidence", "revision"]).executeTakeFirst();
-    if (!row) throw new BrainEntityConflict(toEntity(current));
+      .where("id", "=", id).where("owner_id", "=", ownerId).where("revision", "=", baseRevision).where("deleted_at", "is", null).where("status", "=", current.status).where("kind", "=", kind);
+    // Checked in the write itself, so a copy made by a concurrent confirmation is never bypassed.
+    if (app && nameKey !== null) update = update.where(sql<boolean>`NOT EXISTS (SELECT 1 FROM brain_app_links WHERE app = ${app} AND name_key = ${nameKey})`);
+    const row = await update.returning(["id", "kind", "status", "data", "evidence", "revision"]).executeTakeFirst();
+    if (!row) {
+      if (app && nameKey !== null) {
+        const link = await this.db.selectFrom("brain_app_links").select("name_key").where("app", "=", app).where("name_key", "=", nameKey).executeTakeFirst();
+        if (link) throw new BrainError("invalid"); // the app holds the copy: edit it there
+      }
+      throw new BrainEntityConflict(stored);
+    }
     const entity = toEntity(row);
     await this.publish(ownerId, [{ kind: entity.kind, change: "updated", count: 1 }]);
     return entity;
