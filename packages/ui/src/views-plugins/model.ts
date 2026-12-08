@@ -1,4 +1,4 @@
-import type { ViewSummary } from "@matrix-os/contracts/view-registry";
+import type { ViewInstallPreview, ViewSummary } from "@matrix-os/contracts/view-registry";
 
 const KILL_REASON_COPY: Record<NonNullable<ViewSummary["killReason"]>, string> = {
   security: "a security problem",
@@ -17,3 +17,8 @@ export function viewDetailLine(view: ViewSummary): string {
   return `${view.publisher}${view.publisherVerified && view.tier !== "first_party" ? " (verified)" : ""} · v${view.version}${permissions} · ${status}`;
 }
 
+
+/** Ordinary permissions start on; risky ones start off, and Matrix still asks at first use. */
+export function initialScopes(preview: ViewInstallPreview): string[] {
+  return preview.permissions.filter((permission) => !permission.risky).map((permission) => permission.scope);
+}
