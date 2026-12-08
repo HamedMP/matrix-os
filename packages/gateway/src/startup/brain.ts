@@ -1,5 +1,8 @@
 import { hostname } from "node:os";
-import type { Hono } from "hono";
+import { Hono } from "hono";
+import type { StudioV2ModuleContext, StudioV2ModuleHandle } from "../server/studio-v2-startup.js";
+import { BRAIN_CAPTURE_PORT, BRAIN_SEARCH_PORT, FEATURE_GATE_PORT } from "../brain/ports.js";
+import { createKernelBrainAnswer } from "../brain/ask/kernel-answer.js";
 import type { Kysely } from "kysely";
 import type { BrainDatabase } from "../brain/database.js";
 import { BrainEventBus } from "../brain/events.js";
@@ -34,7 +37,7 @@ export interface StartBrainOptions {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the owner pool is shared across many schemas
   db: Kysely<any> | null;
   ownerIds: readonly string[];
-  env?: NodeJS.ProcessEnv;
+  env?: Readonly<Record<string, string | undefined>>;
   flags?: BrainFeatureGate;
   /** The model behind Ask; null means Ask answers `no_route` and search still works. */
   answer?: BrainAnswerPort | null;
@@ -84,7 +87,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
   try {
     if (!options.db) throw new Error("owner database is not configured");
     const db = options.db as Kysely<BrainDatabase>;
-    await bootstrapBrainDatabase(db);
+    await bootstrapBrainDatabase(db, { timeoutMs: 10_000 });
     const events = new BrainEventBus({ db });
     startedEvents = events;
     const ownerId = options.ownerIds[0];
@@ -306,4 +309,24 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
       await background;
     },
   };
+}
+
+/** Mount only after initialization, with the rollout gate resolved lazily across workstreams. */
+export async function startBrainStudio(ctx: StudioV2ModuleContext): Promise<StudioV2ModuleHandle> {
+  const app = new Hono();
+  const fallback = createBrainFeatureGate(ctx.env);
+  const brain = await startBrain({
+    app, homePath: ctx.homePath, db: ctx.kysely, ownerIds: ctx.ownerIds, env: ctx.env,
+    flags: { isEnabled: (flag) => (ctx.ports.get(FEATURE_GATE_PORT) ?? fallback).isEnabled(flag) },
+    answer: createKernelBrainAnswer({ appAi: () => ctx.appAiRoutes ?? null }),
+  });
+  try {
+    if (brain.capturePort) ctx.ports.provide(BRAIN_CAPTURE_PORT, brain.capturePort);
+    if (brain.searchPort) ctx.ports.provide(BRAIN_SEARCH_PORT, brain.searchPort);
+    ctx.app.route("/", app);
+  } catch (error: unknown) {
+    await brain.close();
+    throw error;
+  }
+  return { close: () => brain.close() };
 }
