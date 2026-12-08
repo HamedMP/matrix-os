@@ -8,8 +8,9 @@ import type { RequestPrincipal } from "../request-principal.js";
 import { ChatForkGoogleContextError, ChatForkRequestMismatchError, ChatForkTargetError, ChatForkTooLargeError, type ChatForkRepository } from "./fork-repository.js";
 import { ws5GateEnabled } from "./ws5-gates.js";
 import { ChatRewindUnavailableError, type ChatRewindRepository, type ChatRewindResult } from "./rewind-repository.js";
-import { cancelActiveRunsForRewind, type RewindRunCanceller } from "./rewind-cancel.js";
+import { cancelRunForRewind, type RewindRunCanceller } from "./rewind-cancel.js";
 import { Ws5UnavailableError, ws5RouteFailure, ws5SafeError } from "./ws5-route-errors.js";
+import { ChatBusyError } from "./errors.js";
 
 const LABEL = "chat/branching";
 
@@ -24,6 +25,12 @@ export interface ChatBranchingRouteOptions {
 }
 
 function branchingFailure(context: Context, error: unknown) {
+  if (error instanceof ChatBusyError) {
+    return context.json({
+      error: ws5SafeError("chat_busy", "This Chat already has an active Run."),
+      activeRunId: error.activeRunId,
+    }, 409);
+  }
   if (error instanceof ChatForkTooLargeError) {
     return context.json({ error: ws5SafeError("resource_unavailable", "This chat is too long to fork here. Fork from an earlier reply.") }, 413);
   }
@@ -82,11 +89,11 @@ export function createChatBranchingRoutes(options: ChatBranchingRouteOptions): H
         return context.json({ error: ws5SafeError("chat_conflict", "Files can't be restored on this computer yet. Rewind the chat only.") }, 409);
       }
       // The cancel settles here, outside any transaction; the rewind transaction then re-checks for an active run.
-      const toApply = await cancelActiveRunsForRewind({
+      await cancelRunForRewind({
         rewinds: rewinds(), ...(options.cancelRun ? { cancelRun: options.cancelRun } : {}),
         ...(options.cancelTimeoutMs === undefined ? {} : { timeoutMs: options.cancelTimeoutMs }),
       }, principal, chatId, request);
-      return context.json(rewindJson(await rewinds().rewind(principal, chatId, toApply)));
+      return context.json(rewindJson(await rewinds().rewind(principal, chatId, request)));
     } catch (error: unknown) { return branchingFailure(context, error); }
   });
   routes.post("/api/chats/:chatId/rewinds/:rewindId/undo", bodyLimit({ maxSize: 4 * 1024 }), async (context) => {
