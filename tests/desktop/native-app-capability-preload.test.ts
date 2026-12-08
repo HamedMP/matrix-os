@@ -17,7 +17,7 @@ const electron = vi.hoisted(() => {
       else Reflect.deleteProperty(globalThis, "window");
     }
   });
-  return { contextBridge: { exposeInMainWorld, executeInMainWorld }, ipcRenderer: { invoke: vi.fn() },
+  return { contextBridge: { exposeInMainWorld, executeInMainWorld }, ipcRenderer: { invoke: vi.fn(), on: vi.fn() },
     resetMainWorld: () => { mainWorld = {}; } };
 });
 vi.mock("electron", () => electron);
@@ -34,6 +34,14 @@ it.each([false, true])("advertises Browser setup only for a Browser-authorized n
   await import("../../desktop/src/preload/index.js");
   const [, bridge] = electron.contextBridge.exposeInMainWorld.mock.calls[0];
   expect(bridge.browserSetup).toBe(enabled ? true : undefined);
+});
+
+it.each([true, false])("listens for host theme presentations only in a native app view: %s", async bridged => {
+  // Fault: native apps never receive the Matrix theme, or the main window starts accepting it.
+  vi.spyOn(process, "argv", "get").mockReturnValue(["electron", ...(bridged ? ["--matrix-app-bridge"] : [])]);
+  await import("../../desktop/src/preload/index.js");
+  const channels = electron.ipcRenderer.on.mock.calls.map(([channel]) => channel);
+  expect(channels.includes("embed:studio-presentation")).toBe(bridged);
 });
 
 it("exposes shared app capabilities while reserving activity access for Resource Manager", async () => {

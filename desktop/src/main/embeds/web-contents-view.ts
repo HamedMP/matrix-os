@@ -13,6 +13,8 @@ import { NATIVE_APP_GALLERY_BRIDGE_ARG, NATIVE_APP_INTEGRATIONS_BRIDGE_ARG, NATI
 import { nativeBrowserProduct } from "../../shared/browser-products";
 import { createBrowserProductLifecycle } from "./browser-product-lifecycle";
 import type { CollaborativeAppDirectoryItem } from "@matrix-os/contracts";
+import type { StudioPresentation } from "../../shared/studio-presentation";
+import { attachStudioPresentation } from "./studio-presentation";
 
 const MAX_PUBLIC_BROWSER_ORIGINS = 64;
 const MAX_EMBED_SNAPSHOT_BYTES = 3_000_000;
@@ -115,6 +117,8 @@ export function createWebContentsView(options: {
     register: (senderId: number, appIdentity: string, routeSlug: string) => void;
     unregister: (senderId: number) => void;
   };
+  /** Theme presentation for app views; ignored without the app preload. */
+  presentation?: { read: () => StudioPresentation | undefined };
 }): EmbedViewLike & { getScale(): number } {
   const view = new WebContentsView({
     webPreferences: {
@@ -247,6 +251,9 @@ export function createWebContentsView(options: {
       options.appBridge.routeSlug,
     );
   }
+  const sendPresentation = options.appBridge && options.presentation
+    ? attachStudioPresentation(contents, options.presentation.read)
+    : undefined;
 
   const loadResolvedNavigation = (decision: RuntimeBrowserNavigationDecision): boolean => {
     if (decision.disposition === "block") return true;
@@ -354,6 +361,7 @@ export function createWebContentsView(options: {
       else await contents.loadURL(url);
     },
     captureSnapshot,
+    ...(sendPresentation ? { sendPresentation } : {}),
     attach() {
       if (attached) return;
       options.window.contentView.addChildView(view);
