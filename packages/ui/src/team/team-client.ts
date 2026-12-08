@@ -6,7 +6,28 @@
  * client package unchanged. Renderers inject a transport: the shell uses
  * same-origin fetch, Electron its authenticated platform transport.
  */
-import { TeamRosterPageSchema, type TeamRosterPage } from "@matrix-os/contracts";
+import {
+  CreateEmailInvitesResultSchema,
+  AcceptInviteResultSchema,
+  CreateInviteLinkResultSchema,
+  InviteLandingSchema,
+  JoinRequestNewResultSchema,
+  OrganizationGroupListSchema,
+  OrganizationGroupSchema,
+  OrganizationInviteListSchema,
+  OrganizationInviteSchema,
+  RevokeInviteResultSchema,
+  TeamRosterPageSchema,
+  type AcceptInviteResult,
+  type CreateInviteLinkInput,
+  type InviteLanding,
+  type CreateInviteLinkResult,
+  type OrganizationGroup,
+  type OrganizationInvite,
+  type OrganizationManagementRole,
+  type TeamRosterPage,
+} from "@matrix-os/contracts";
+import type { z } from "zod/v4";
 
 export type TeamTransportMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -20,8 +41,21 @@ export type TeamTransport = (method: TeamTransportMethod, path: string, body?: u
 /** Client-side failure kinds. Server text is never shown; each kind maps to fixed copy. */
 export type TeamClientErrorKind = "unavailable" | "not_found" | "forbidden" | "conflict" | "invalid" | "unauthenticated" | "failed";
 
+/** Server messages a client may show verbatim. Anything else falls back to fixed copy by kind. */
+export const TEAM_SAFE_SERVER_MESSAGES: ReadonlySet<string> = new Set([
+  "Already invited",
+  "Already a member",
+  "At the 2,000-member limit",
+  "Too many pending invites. Revoke some first.",
+  "This organization has the maximum number of teams",
+  "A team with that name already exists",
+  "Changed elsewhere",
+  "Team not found",
+  "Invite not found",
+]);
+
 export class TeamClientError extends Error {
-  constructor(readonly kind: TeamClientErrorKind) {
+  constructor(readonly kind: TeamClientErrorKind, readonly safeMessage?: string) {
     super(kind);
     this.name = "TeamClientError";
   }
@@ -40,9 +74,14 @@ export function teamErrorKindForStatus(status: number): TeamClientErrorKind {
 }
 
 /** Same-origin fetch transport with the platform session cookie and a 10 s timeout. */
-export function createFetchTeamTransport(options: { baseUrl: string; fetchImpl?: typeof fetch; headers?: () => Promise<Record<string, string>> | Record<string, string> }): TeamTransport {
+export function createFetchTeamTransport(options: {
+  /** The platform origin, or a getter when it can change after sign-in (Electron). */
+  baseUrl: string | (() => string);
+  fetchImpl?: typeof fetch;
+  headers?: () => Promise<Record<string, string>> | Record<string, string>;
+}): TeamTransport {
   return async (method, path, body) => {
-    const url = new URL(path, options.baseUrl);
+    const url = new URL(path, typeof options.baseUrl === "function" ? options.baseUrl() : options.baseUrl);
     const headers: Record<string, string> = { Accept: "application/json", ...(await options.headers?.()) };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     const response = await (options.fetchImpl ?? fetch)(url.href, {
@@ -74,7 +113,11 @@ async function call(transport: TeamTransport, method: TeamTransportMethod, path:
     console.warn("[team] request failed", error instanceof Error ? error.name : "UnknownError");
     throw new TeamClientError("failed");
   }
-  if (response.status < 200 || response.status >= 300) throw new TeamClientError(teamErrorKindForStatus(response.status));
+  if (response.status < 200 || response.status >= 300) {
+    const message = (response.body as { error?: unknown } | null)?.error;
+    const safe = typeof message === "string" && TEAM_SAFE_SERVER_MESSAGES.has(message) ? message : undefined;
+    throw new TeamClientError(teamErrorKindForStatus(response.status), safe);
+  }
   return response.body;
 }
 
@@ -82,7 +125,36 @@ export interface TeamClient {
   members: {
     list(input: { organizationId: string; cursor?: string; limit?: number }): Promise<TeamRosterPage>;
   };
+  groups: {
+    list(organizationId: string): Promise<OrganizationGroup[]>;
+    create(organizationId: string, name: string): Promise<OrganizationGroup>;
+    rename(organizationId: string, groupId: string, name: string, revision: number): Promise<void>;
+    remove(organizationId: string, groupId: string): Promise<void>;
+    addMember(organizationId: string, groupId: string, actorId: string): Promise<void>;
+    removeMember(organizationId: string, groupId: string, actorId: string): Promise<void>;
+  };
+  invites: {
+    list(organizationId: string): Promise<OrganizationInvite[]>;
+    create(organizationId: string, input: { emailAddresses: string[]; role: OrganizationManagementRole; groupIds: string[] }): Promise<OrganizationInvite[]>;
+    createLink(organizationId: string, input: Partial<CreateInviteLinkInput>): Promise<CreateInviteLinkResult>;
+    revoke(organizationId: string, inviteId: string): Promise<{ revision: number }>;
+    undoRevoke(organizationId: string, inviteId: string, revision: number): Promise<OrganizationInvite>;
+    resend(organizationId: string, inviteId: string): Promise<OrganizationInvite>;
+    decide(organizationId: string, inviteId: string, actorId: string, decision: "approve" | "deny"): Promise<AcceptInviteResult>;
+  };
+  join: {
+    landing(code: string): Promise<InviteLanding>;
+    accept(code: string): Promise<AcceptInviteResult>;
+    requestNew(code: string, email: string): Promise<void>;
+  };
 }
+
+function parsed<T>(schema: z.ZodType<T>, body: unknown): T {
+  const result = schema.safeParse(body);
+  if (!result.success) throw new TeamClientError("failed");
+  return result.data;
+}
+
 
 export function createTeamClient(transport: TeamTransport): TeamClient {
   return {
@@ -93,10 +165,45 @@ export function createTeamClient(transport: TeamTransport): TeamClient {
         if (limit) query.set("limit", String(limit));
         const suffix = query.size > 0 ? `?${query.toString()}` : "";
         const body = await call(transport, "GET", `/api/organizations/${encodeURIComponent(organizationId)}/team${suffix}`);
-        const parsed = TeamRosterPageSchema.safeParse(body);
-        if (!parsed.success) throw new TeamClientError("failed");
-        return parsed.data;
+        return parsed(TeamRosterPageSchema, body);
+      },
+    },
+    groups: {
+      list: async (organizationId) => parsed(OrganizationGroupListSchema, await call(transport, "GET", `${orgPath(organizationId)}/groups`)).groups,
+      create: async (organizationId, name) => parsed(OrganizationGroupSchema, await call(transport, "POST", `${orgPath(organizationId)}/groups`, { name })),
+      rename: async (organizationId, groupId, name, revision) => {
+        await call(transport, "PATCH", `${orgPath(organizationId)}/groups/${encodeURIComponent(groupId)}`, { name, revision });
+      },
+      remove: async (organizationId, groupId) => {
+        await call(transport, "DELETE", `${orgPath(organizationId)}/groups/${encodeURIComponent(groupId)}`);
+      },
+      addMember: async (organizationId, groupId, actorId) => {
+        await call(transport, "PUT", `${orgPath(organizationId)}/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(actorId)}`);
+      },
+      removeMember: async (organizationId, groupId, actorId) => {
+        await call(transport, "DELETE", `${orgPath(organizationId)}/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(actorId)}`);
+      },
+    },
+    invites: {
+      list: async (organizationId) => parsed(OrganizationInviteListSchema, await call(transport, "GET", `${orgPath(organizationId)}/invites`)).invites,
+      create: async (organizationId, input) => parsed(CreateEmailInvitesResultSchema, await call(transport, "POST", `${orgPath(organizationId)}/invites`, input)).invites,
+      createLink: async (organizationId, input) => parsed(CreateInviteLinkResultSchema, await call(transport, "POST", `${orgPath(organizationId)}/invite-links`, input)),
+      revoke: async (organizationId, inviteId) => parsed(RevokeInviteResultSchema, await call(transport, "DELETE", `${orgPath(organizationId)}/invites/${encodeURIComponent(inviteId)}`)),
+      undoRevoke: async (organizationId, inviteId, revision) => parsed(OrganizationInviteSchema, await call(transport, "POST", `${orgPath(organizationId)}/invites/${encodeURIComponent(inviteId)}/undo-revoke`, { revision })),
+      resend: async (organizationId, inviteId) => parsed(OrganizationInviteSchema, await call(transport, "POST", `${orgPath(organizationId)}/invites/${encodeURIComponent(inviteId)}/resend`, {})),
+      decide: async (organizationId, inviteId, actorId, decision) => parsed(AcceptInviteResultSchema, await call(transport, "POST", `${orgPath(organizationId)}/invites/${encodeURIComponent(inviteId)}/decide`, { decision, actorId })),
+    },
+    join: {
+      // The code travels in the body only, never in an API path (spec 2789 §9).
+      landing: async (code) => parsed(InviteLandingSchema, await call(transport, "POST", "/api/join/landing", { code })),
+      accept: async (code) => parsed(AcceptInviteResultSchema, await call(transport, "POST", "/api/join/accept", { code })),
+      requestNew: async (code, email) => {
+        parsed(JoinRequestNewResultSchema, await call(transport, "POST", "/api/join/request", { code, email }));
       },
     },
   };
+}
+
+function orgPath(organizationId: string): string {
+  return `/api/organizations/${encodeURIComponent(organizationId)}`;
 }
