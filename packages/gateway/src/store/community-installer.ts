@@ -43,7 +43,10 @@ async function exists(path: string): Promise<boolean> {
  * R-IN-7: grants name only the listing's declared, unskipped services and actions, under this
  * app's slug. Other apps' entries (owner hand edits) are preserved; the write is tmp + rename.
  */
-/** Reads one app's grant entry so a failed update can put it back exactly. */
+/**
+ * Reads one app's live grant entry: what an update compares against, and what a failed install
+ * puts back exactly. null means the app has no entry.
+ */
 export async function readCapabilityGrant(homePath: string, slug: string): Promise<{ services: Record<string, string[]> } | null> {
   try {
     const policy = PolicySchema.parse(JSON.parse(await readFile(join(homePath, "system/app-capabilities.json"), "utf8")));
@@ -113,7 +116,16 @@ export type InstallProgress = (step: "verified" | "staged" | "grants" | "publish
 /** An update's replacement step: moves the old app aside and returns how to put it back. */
 export type ReplaceExisting = (target: string) => Promise<() => Promise<void>>;
 
-export async function installCommunityApp(options: { homePath: string; signed: StoreSignedArtifact; files: VerifiedFile[]; manifest: Record<string, unknown>; skipped: readonly string[]; jobId: string; onProgress?: InstallProgress; replaceExisting?: ReplaceExisting }): Promise<{ path: string; slug: string }> {
+export type CapabilityGrant = { services: Record<string, string[]> };
+
+/**
+ * Decides what the app is granted from its live grant (null: no entry), read under the owner-file
+ * lock. It runs before anything is changed, so a refusal (a StoreError) leaves the app, its grant
+ * and its record as they were. Without one, the grant is the declared access minus `skipped`.
+ */
+export type DecideGrant = (live: CapabilityGrant | null) => StoreSignedArtifact["capabilities"];
+
+export async function installCommunityApp(options: { homePath: string; signed: StoreSignedArtifact; files: VerifiedFile[]; manifest: Record<string, unknown>; skipped: readonly string[]; jobId: string; onProgress?: InstallProgress; replaceExisting?: ReplaceExisting; decideGrant?: DecideGrant }): Promise<{ path: string; slug: string }> {
   const { homePath, signed } = options;
   const slug = signed.slug;
   const stagingRoot = join(homePath, "data/store-staging/installs");
@@ -144,6 +156,8 @@ export async function installCommunityApp(options: { homePath: string; signed: S
       const recordPath = installRecordPath(homePath, slug);
       const previousGrant = await readCapabilityGrant(homePath, slug);
       const previousRecord = await readRecordFile(recordPath);
+      const skip = new Set(options.skipped);
+      const granted = options.decideGrant ? options.decideGrant(previousGrant) : signed.capabilities.filter(c => !skip.has(c.id));
       let restoreOld: (() => Promise<void>) | null = null;
       let published = false;
       try {
@@ -152,7 +166,7 @@ export async function installCommunityApp(options: { homePath: string; signed: S
           if (!options.replaceExisting) throw new StoreError("conflict");
           restoreOld = await options.replaceExisting(target);
         }
-        await writeCapabilityGrants(homePath, slug, signed.capabilities, options.skipped);
+        await writeCapabilityGrants(homePath, slug, granted, []);
         options.onProgress?.("grants");
         // matrix.json is written last inside the staged folder; the record is committed before the
         // folder is published at once, so a visible app always has its record.
@@ -160,8 +174,7 @@ export async function installCommunityApp(options: { homePath: string; signed: S
         await writeFile(join(stage, "matrix.json"), manifestText, { flag: "wx", mode: 0o600 });
         const hashes: Record<string, string> = { "matrix.json": createHash("sha256").update(manifestText).digest("hex") };
         for (const file of options.files) if (file.path !== "matrix.json") hashes[file.path] = createHash("sha256").update(file.bytes).digest("hex");
-        const skip = new Set(options.skipped);
-        await writeInstallRecord(homePath, slug, { listingId: signed.listingId, versionId: signed.versionId, version: signed.version, capabilities: signed.capabilities.filter(c => !skip.has(c.id)), files: hashes });
+        await writeInstallRecord(homePath, slug, { listingId: signed.listingId, versionId: signed.versionId, version: signed.version, capabilities: granted, files: hashes });
         await mkdir(join(homePath, "apps"), { recursive: true });
         await rename(stage, target);
         published = true;

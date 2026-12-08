@@ -168,7 +168,8 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     currentListing = { ...listing, version: "1.1.0", worksWith: live.capabilities };
     const updates = (await (await app.request("/api/store/updates")).json()).items;
     expect(updates).toEqual([{ slug: "garden", name: "Garden Planner", fromVersion: "1.0.0", toVersion: "1.1.0", edited: false, newAccess: ["gmail.list_messages"] }]);
-    const update = (allowNewAccess: boolean) => post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess });
+    // Allowing names the access the owner was shown.
+    const update = (allowNewAccess: boolean) => post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess, ...(allowNewAccess ? { newAccess: ["gmail.list_messages"] } : {}) });
     expect((await update(false)).status).toBe(423);
     expect(await (await update(true)).json()).toEqual({ version: "1.1.0" });
     expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>Garden v2</html>");
@@ -225,6 +226,54 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     await writeFile(join(homePath, "apps/garden/notes.txt"), "mine");
     expect((await (await app.request("/api/store/updates")).json()).items[0].edited).toBe(true);
     expect((await post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: true })).status).toBe(409);
+  });
+
+  const gardenGrant = async () => (JSON.parse(await readFile(join(homePath, "system/app-capabilities.json"), "utf8")) as { apps: Record<string, unknown> }).apps.garden;
+  const setGardenGrant = (services: Record<string, string[]>) => writeFile(join(homePath, "system/app-capabilities.json"), JSON.stringify({ apps: { garden: { services } } }));
+
+  it("an update never restores access the owner revoked: it asks, and grants only the access the owner was shown (Codex P0)", async () => {
+    let live = signed(GOOD);
+    const app = build(() => live);
+    expect((await install(app)).state).toBe("installed");
+    expect(await gardenGrant()).toEqual({ services: { google_calendar: ["list_events"], gmail: ["send_email"] } });
+    // The owner revokes Gmail. The next version declares the same access as the first.
+    await setGardenGrant({ google_calendar: ["list_events"] });
+    live = { ...signed({ ...GOOD, "index.html": "<html>v2</html>" }, {}, privateKey, "77777777-2222-4333-8444-555555555555"), version: "1.1.0" };
+    currentListing = { ...listing, version: "1.1.0" };
+    const [offer] = (await (await app.request("/api/store/updates")).json()).items;
+    expect(offer).toMatchObject({ toVersion: "1.1.0", newAccess: ["gmail.send_email"] });
+    const update = (body: Record<string, unknown>) => post(app, "/api/store/installed/garden/update", { type: "update", ...body });
+    const refused = await update({ allowNewAccess: false });
+    expect(refused.status).toBe(423);
+    expect(await refused.json()).toEqual({ error: "approval_required" });
+    // Allowing without naming the access shown, or naming other access, approves nothing.
+    expect((await update({ allowNewAccess: true })).status).toBe(423);
+    expect((await update({ allowNewAccess: true, newAccess: ["gmail.list_messages"] })).status).toBe(423);
+    expect(await gardenGrant()).toEqual({ services: { google_calendar: ["list_events"] } });
+    expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>Garden</html>");
+    expect((await update({ allowNewAccess: true, newAccess: offer.newAccess })).status).toBe(200);
+    expect(await gardenGrant()).toEqual({ services: { google_calendar: ["list_events"], gmail: ["send_email"] } });
+    expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>v2</html>");
+  });
+
+  it("an update that adds nothing keeps the live grant, narrowed to what the new version still declares (Codex P0)", async () => {
+    let live = signed(GOOD);
+    const app = build(() => live);
+    expect((await install(app)).state).toBe("installed");
+    // The owner revokes one Gmail action by hand and keeps an extra hand-written one.
+    await setGardenGrant({ google_calendar: ["list_events"], gmail: ["read_labels"] });
+    // v1.1.0 no longer uses the calendar and still declares gmail.send_email (revoked).
+    live = { ...signed({ ...GOOD, "index.html": "<html>v2</html>" }, { capabilities: [{ id: "gmail", name: "Gmail", optional: true, actions: ["send_email"] }] }, privateKey, "88888888-2222-4333-8444-555555555555"), version: "1.1.0" };
+    currentListing = { ...listing, version: "1.1.0", worksWith: live.capabilities };
+    expect((await (await app.request("/api/store/updates")).json()).items[0].newAccess).toEqual(["gmail.send_email"]);
+    expect((await post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: false })).status).toBe(423);
+    // v1.2.0 drops Gmail too: nothing is added, so it installs without asking and grants nothing.
+    live = { ...signed({ ...GOOD, "index.html": "<html>v3</html>" }, { capabilities: [] }, privateKey, "99999999-2222-4333-8444-555555555555"), version: "1.2.0" };
+    currentListing = { ...listing, version: "1.2.0", worksWith: [] };
+    expect((await (await app.request("/api/store/updates")).json()).items[0].newAccess).toEqual([]);
+    expect((await post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: false })).status).toBe(200);
+    expect(await gardenGrant()).toEqual({ services: {} });
+    expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>v3</html>");
   });
 
   it("an update names the version the owner reviewed; a different live release asks again (Greptile #4111)", async () => {

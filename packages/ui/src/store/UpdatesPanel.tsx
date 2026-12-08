@@ -21,7 +21,8 @@ export function UpdatesPanel({ client, updates, onUpdated, onRefresh }: { client
   if (updates.length === 0) return null;
   const run = async (update: StoreUpdate, allow: boolean) => {
     setBusy(update.slug); setError(null);
-    try { await client.updateApp(update.slug, allow, update.toVersion); setConfirming(null); onUpdated(); }
+    // Allow approves exactly the access listed on this row; anything else the server asks for again.
+    try { await client.updateApp(update.slug, allow, update.toVersion, allow ? update.newAccess : undefined); setConfirming(null); onUpdated(); }
     catch (failure) {
       const code = failure instanceof StoreRequestError ? failure.code : "unknown";
       if (code === "approval_required") { setConfirming({ slug: update.slug, staleList: updates }); onRefresh(); }

@@ -53,7 +53,7 @@ export function createWebStorePort(openApp: (path: string, name: string) => void
     orgs: signal => getJson("/api/store/orgs", signal),
     orgStore: (orgId, signal) => getJson(`/api/store/orgs/${encodeURIComponent(orgId)}`, signal),
     orgAction: (orgId, action) => getJson(`/api/store/orgs/${encodeURIComponent(orgId)}/actions`, new AbortController().signal, { method: "POST", body: JSON.stringify(action) }),
-    updateApp: (slug, allowNewAccess, version) => getJson(`/api/store/installed/${encodeURIComponent(slug)}/update`, new AbortController().signal, { method: "POST", body: JSON.stringify({ type: "update", allowNewAccess, ...(version ? { version } : {}) }) }),
+    updateApp: (slug, allowNewAccess, version, newAccess) => getJson(`/api/store/installed/${encodeURIComponent(slug)}/update`, new AbortController().signal, { method: "POST", body: JSON.stringify({ type: "update", allowNewAccess, ...(version ? { version } : {}), ...(newAccess ? { newAccess } : {}) }) }),
     uninstall: slug => getJson(`/api/store/installed/${encodeURIComponent(slug)}`, new AbortController().signal, { method: "DELETE", body: JSON.stringify({ type: "uninstall", data: "keep" }) }),
     restore: (slug, undo) => getJson(`/api/store/installed/${encodeURIComponent(slug)}/restore`, new AbortController().signal, { method: "POST", body: JSON.stringify({ type: "restore", ...undo }) }),
     reviews: (id, cursor, signal) => getJson(`/api/store/listings/${encodeURIComponent(id)}/reviews${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`, signal),
