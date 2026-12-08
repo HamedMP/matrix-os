@@ -153,6 +153,17 @@ describe("computers known before the first list (Greptile #4131)", () => {
   });
 });
 
+describe("invalid session names (Greptile #4131)", () => {
+  it("refuses a name the computer would reject, before any request", async () => {
+    const { SessionRefusedError } = require("../../lib/client");
+    const renameTerminal = jest.fn(async () => undefined);
+    const client = createMobileMatrixClient(deps({ renameTerminal }));
+    await client.computers.list();
+    await expect(client.computer("alice:primary").sessions.rename({ id: "w:t", revision: 1 }, "sk-build")).rejects.toBeInstanceOf(SessionRefusedError);
+    expect(renameTerminal).not.toHaveBeenCalled();
+  });
+});
+
 describe("inbox paging (Greptile #4132)", () => {
   it("follows the cursor so later approvals appear, and reports a list cut at the cap", async () => {
     const page = (n: number) => Array.from({ length: 100 }, (_, i) => ({ id: `p${n}-${i}`, source: "agents", kind: "approval", state: "done", title: "t", actor: { name: "a" }, createdAt: 1, revision: 1 }));

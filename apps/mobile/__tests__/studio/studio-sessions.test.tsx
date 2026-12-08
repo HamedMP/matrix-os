@@ -16,7 +16,10 @@ jest.mock("expo-router", () => ({ useRouter: () => ({ push: mockPush }) }));
 const mockCreate = jest.fn(async () => "main:t9");
 const mockRename = jest.fn(async (..._args: unknown[]) => undefined);
 const mockClient = { computer: () => ({ terminals: { create: mockCreate }, sessions: { rename: mockRename } }) };
-jest.mock("../../lib/client", () => ({ useMobileClient: () => mockClient }));
+jest.mock("../../lib/client", () => ({
+  useMobileClient: () => mockClient,
+  SessionRefusedError: class SessionRefusedError extends Error {},
+}));
 const mockStartDraft = jest.fn();
 jest.mock("../../lib/canonical-chat-session-context", () => ({ useCanonicalChatSession: () => ({ startDraftChat: mockStartDraft }) }));
 const mockStore = new Map<string, string>();
@@ -190,5 +193,19 @@ describe("Studio sessions (M2.1, M2.9, M2.10, M2.11)", () => {
     expect(screen.getByTestId("studio-section-offline-alice:primary")).toBeTruthy();
     fireEvent.press(screen.getByRole("button", { name: "Show 10 more" }));
     expect(onShowMore).toHaveBeenCalledWith(main.id);
+  });
+
+  it("never queues a refused name, even offline (Greptile #4131)", async () => {
+    const { SessionRefusedError } = jest.requireMock("../../lib/client");
+    mockRename.mockClear();
+    mockRename.mockImplementationOnce(async () => { throw new SessionRefusedError(); });
+    renderScreen(data([row("dev")], { connection: { [main.id]: "offline" } } as Partial<StudioComputersState>));
+    await act(async () => undefined);
+    fireEvent(screen.getByTestId("session-row-alice:primary/dev"), "accessibilityAction", { nativeEvent: { actionName: "rename" } });
+    fireEvent.changeText(screen.getByLabelText("Session name"), "sk-build");
+    await act(async () => { fireEvent.press(screen.getAllByRole("button", { name: "Rename" }).at(-1)!); });
+    await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+    expect(screen.getByText("Couldn't rename dev. Pull to refresh and try again.")).toBeTruthy();
+    expect(JSON.parse(mockStore.get("matrix.studio.offline-queue.user_1") ?? "[]")).toEqual([]);
   });
 });

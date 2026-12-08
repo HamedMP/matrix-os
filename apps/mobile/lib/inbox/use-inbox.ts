@@ -6,7 +6,8 @@ import { FeatureUnsupportedError, useMobileClient } from "@/lib/client";
 import { mergeInbox, type ComputerInboxState, type MergedInbox } from "@/lib/inbox/model";
 import type { StudioComputer } from "@/lib/studio/model";
 
-export const inboxQueryKey = (owner: string, computerId: string) => ["agents-inbox", owner, computerId] as const;
+/** Keyed by the computer's address too: every self-hosted gateway is "self:primary", and one must never show another's items. */
+export const inboxQueryKey = (owner: string, computer: Pick<StudioComputer, "id" | "baseUrl">) => ["agents-inbox", owner, computer.id, computer.baseUrl] as const;
 const INBOX_REFRESH_MS = 10_000;
 
 export interface InboxState {
@@ -24,7 +25,7 @@ export function useInbox(computers: readonly StudioComputer[], now: number): Inb
   const reachable = computers.filter((computer) => computer.availability !== "unavailable");
   const queries = useQueries({
     queries: reachable.map((computer) => ({
-      queryKey: inboxQueryKey(owner, computer.id),
+      queryKey: inboxQueryKey(owner, computer),
       queryFn: async () => ({ ...(await client.computer(computer.id).agents.inbox.list()), asOf: Date.now() }),
       refetchInterval: INBOX_REFRESH_MS,
       retry: (failures: number, error: unknown) => !(error instanceof FeatureUnsupportedError) && failures < 1,

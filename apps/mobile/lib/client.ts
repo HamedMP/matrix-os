@@ -64,6 +64,7 @@ import {
 import {
   createTerminalSession,
   fetchTerminalSessions,
+  isValidTerminalSessionName,
   renameTerminalSession,
   type TerminalSession,
 } from "@/lib/requests/terminals";
@@ -75,6 +76,7 @@ import {
 } from "@/lib/storage";
 import {
   SUMMARY_MAX_IN_FLIGHT,
+  createRequestLimiter,
   computerIdOf,
   sessionStatusFromTerminal,
   type ComputerSummary,
@@ -195,22 +197,6 @@ export function isPermanentRefusal(error: unknown): boolean {
   return error instanceof AuthenticatedRequestError && error.status !== undefined && [400, 404, 409, 410, 422].includes(error.status);
 }
 
-/** A counting semaphore: at most `limit` tasks run at once. */
-function createLimiter(limit: number) {
-  let active = 0;
-  const queue: (() => void)[] = [];
-  return async function run<T>(task: () => Promise<T>): Promise<T> {
-    if (active >= limit) await new Promise<void>((resolve) => queue.push(resolve));
-    active += 1;
-    try {
-      return await task();
-    } finally {
-      active -= 1;
-      queue.shift()?.();
-    }
-  };
-}
-
 function toSession(computerId: string, terminal: TerminalSession): StudioSession {
   return {
     id: terminal.id,
@@ -225,7 +211,7 @@ function toSession(computerId: string, terminal: TerminalSession): StudioSession
 }
 
 export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixClient {
-  const limit = createLimiter(SUMMARY_MAX_IN_FLIGHT);
+  const limit = createRequestLimiter(SUMMARY_MAX_IN_FLIGHT);
   // Bounded by the inventory limit (20) plus one self-hosted entry.
   let known = new Map<string, { computer: StudioComputer; token: () => Promise<string | null> }>();
   // One terminal connector per listed computer; cleared when the list changes.
@@ -392,6 +378,8 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
           const entry = await knownEntry(computerId);
           const [workspaceId, tabId] = session.id.split(":");
           if (!entry || !workspaceId || !tabId || session.revision === undefined) throw new Error(COMPUTER_UNAVAILABLE);
+          // A name the computer would reject is refused here, before it can be queued or sent.
+          if (!isValidTerminalSessionName(name)) throw new SessionRefusedError();
           try {
             await deps.renameTerminal(entry.computer.baseUrl, entry.token, { workspaceId, tabId, revision: session.revision }, name);
           } catch (error: unknown) {

@@ -2,6 +2,8 @@ import {
   Ws4ApprovalSchema,
   Ws4InboxItemSchema,
   Ws4InboxListSchema,
+  SUMMARY_MAX_IN_FLIGHT,
+  createRequestLimiter,
   MAX_INBOX_ITEMS_PER_COMPUTER,
   computerIdOf,
   decisionResultFromWs4,
@@ -98,8 +100,11 @@ function gatewayEndpoint(baseUrl: string, path: string, query: Record<string, st
   return url.toString();
 }
 
+/** Every background read of this page shares one limit, as Native Mobile does (6 in flight). */
+const reads = createRequestLimiter(SUMMARY_MAX_IN_FLIGHT);
+
 export async function readComputerSummary(computer: StudioComputer, fetchImpl: typeof fetch = fetch, now: () => number = Date.now): Promise<ComputerSummary> {
-  const sessions = studioSessionsFromWorkspaces(computer.id, await getJson(gatewayEndpoint(computer.baseUrl, "/api/terminal/workspaces"), fetchImpl));
+  const sessions = studioSessionsFromWorkspaces(computer.id, await reads(() => getJson(gatewayEndpoint(computer.baseUrl, "/api/terminal/workspaces"), fetchImpl)));
   return {
     computerId: computer.id,
     running: sessions.filter((session) => session.status === "working").length,
@@ -114,7 +119,7 @@ export async function readInbox(computer: StudioComputer, fetchImpl: typeof fetc
   const raw: unknown[] = [];
   let cursor: string | null = null;
   do {
-    const page = Ws4InboxListSchema.parse(await getJson(gatewayEndpoint(computer.baseUrl, "/api/agents/inbox", cursor ? { limit: "100", cursor } : { limit: "100" }), fetchImpl));
+    const page = Ws4InboxListSchema.parse(await reads(() => getJson(gatewayEndpoint(computer.baseUrl, "/api/agents/inbox", cursor ? { limit: "100", cursor } : { limit: "100" }), fetchImpl)));
     raw.push(...page.items);
     cursor = page.nextCursor;
   } while (cursor !== null && raw.length < MAX_INBOX_ITEMS_PER_COMPUTER);
