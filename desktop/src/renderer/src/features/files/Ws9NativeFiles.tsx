@@ -13,6 +13,7 @@ import {
   type MatrixComputer,
 } from "@matrix-os/contracts";
 import {
+  FILE_TRANSFER_HEADER,
   FilesExplorer,
   FilesListingChangedError,
   FilesProviderError,
@@ -120,11 +121,39 @@ export function nativeFilesProvider(api: ApiClient): FilesProvider {
       batchRename: (folder, renames) => nativeJob(api, "/api/files/jobs/batch-rename", { folder, renames }).then((result) => result.renamed ?? 0),
     },
     mutate: {
-      async mkdir(path) { try { await api.post("/api/files/mkdir", { path }); } catch (error: unknown) { throw asFilesError(error); } },
+      async mkdir(path, options = {}) {
+        try {
+          // Relay writes are marked, so a computer with transfers switched off refuses them.
+          await api.post("/api/files/mkdir", { path }, { signal: options.signal, ...(options.transfer ? { headers: { [FILE_TRANSFER_HEADER]: "1" } } : {}) });
+        } catch (error: unknown) {
+          if (options.signal?.aborted) throw error;
+          throw asFilesError(error);
+        }
+      },
+      /** New folder: created only if the name is free; `identity` lets Escape remove exactly that empty folder. */
+      async mkdirNew(path) {
+        try {
+          const body = await api.post<{ identity?: unknown }>("/api/files/mkdir-exclusive", { path });
+          if (typeof body.identity !== "string") throw new FilesProviderError("unavailable");
+          return { identity: body.identity };
+        } catch (error: unknown) {
+          if (error instanceof AppError && error.httpStatus === 409) return "exists";
+          throw asFilesError(error);
+        }
+      },
+      async removeNewFolder(path, identity) {
+        try {
+          const body = await api.post<{ removed?: unknown }>("/api/files/rmdir-if-new", { path, identity });
+          return body.removed === true;
+        } catch (error: unknown) {
+          throw asFilesError(error);
+        }
+      },
       async write(path, data, options) {
         try {
           const params = new URLSearchParams({ path, ...(options.replace ? { force: "true" } : {}) });
-          await api.putBytes(`/api/files/blob?${params}`, data, { "content-type": "application/octet-stream" }, { signal: options.signal, timeoutMs: 60_000 });
+          const headers = { "content-type": "application/octet-stream", ...(options.transfer ? { [FILE_TRANSFER_HEADER]: "1" } : {}) };
+          await api.putBytes(`/api/files/blob?${params}`, data, headers, { signal: options.signal, timeoutMs: 60_000 });
           return "written";
         } catch (error: unknown) {
           if (error instanceof AppError && error.httpStatus === 409) return "exists";
@@ -144,14 +173,18 @@ export function nativeFilesProvider(api: ApiClient): FilesProvider {
       },
       async restore(receipt) { try { await api.post("/api/files/trash/restore", receipt); } catch (error: unknown) { throw asFilesError(error); } },
       /** A move's source goes to Trash only while it still holds the bytes that were copied. */
-      async trashIfUnchanged(path, expect, signal) {
+      async trashIfUnchanged(path, expect, signal, repeat) {
         try {
-          const body = await api.post<{ trashPath?: unknown; entryId?: unknown }>("/api/files/delete-if-unchanged", { path, expect }, { signal, timeoutMs: 30_000 });
+          // A key makes a repeat return the committed receipt; recover-only never trashes.
+          const keyed = repeat?.key ? { key: repeat.key, ...(repeat.recoverOnly ? { recoverOnly: true } : {}) } : {};
+          const body = await api.post<{ trashPath?: unknown; entryId?: unknown }>("/api/files/delete-if-unchanged", { path, expect, ...keyed }, { signal, timeoutMs: 30_000 });
           if (typeof body.trashPath !== "string") throw new FilesProviderError("unavailable");
           return { trashPath: body.trashPath, ...(typeof body.entryId === "string" ? { entryId: body.entryId } : {}) };
         } catch (error: unknown) {
           if (signal?.aborted) throw error;
           if (error instanceof AppError && error.httpStatus === 409) return "changed";
+          // 404 to a recover-only repeat: the first request never committed, so nothing was trashed.
+          if (error instanceof AppError && error.httpStatus === 404 && repeat?.recoverOnly) return "changed";
           throw asFilesError(error);
         }
       },
