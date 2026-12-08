@@ -26,6 +26,7 @@ import { BrainSuggestionService, isOwnerAppInstalled, type BrainAppPlacer } from
 import { HerVoiceBridge, type HerVoicePorts } from "../brain/onboarding/her-voice.js";
 import { VOICE_INTERVIEW_PORT } from "../voice/live/studio.js";
 import { BrainDailyService } from "../brain/daily-service.js";
+import { BrainEntityRepository } from "../brain/entities/repository.js";
 import { BrainAskService, type BrainAnswerPort } from "../brain/ask/service.js";
 import { createBrainSearchPort, type BrainSearchPort } from "../brain/search-port.js";
 
@@ -119,7 +120,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
       });
     }
     runtime = { vault, events, index: null, capture: { captures, daily: new BrainDailyService(vault, captures), vault }, settings, answer: options.answer ?? null,
-      onboarding: null };
+      onboarding: null, entities: ownerId ? new BrainEntityRepository(db, vault) : null };
     const sessions = new BrainOnboardingService(db, options.answer ?? null, undefined, analytics);
     runtime.onboarding = {
       sessions, suggestions: new BrainSuggestionService(db, options.appPlacer ?? (() => null), undefined, (app) => isOwnerAppInstalled(options.homePath, app)),
