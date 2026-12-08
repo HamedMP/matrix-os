@@ -296,6 +296,21 @@ describe('device approval: what is asking, and Deny', () => {
     expect(statuses.at(-1)).toBe(429);
   });
 
+  it('lets a signed-in owner deny from a source whose anonymous details quota is exhausted', async () => {
+    const code = await newCode({ kind: 'cli' });
+    const { csrf } = await page(code.userCode);
+    expect((await details(code.userCode, {})).status).toBe(401);
+    let status = 401;
+    for (let index = 0; index < 110 && status !== 429; index += 1) {
+      status = (await details(code.userCode, {})).status;
+    }
+    expect(status).toBe(429);
+
+    const denied = await deny(code.userCode, csrf);
+    expect(denied.status).toBe(200);
+    expect(await denied.json()).toEqual({ denied: true });
+  });
+
   it('answers access_denied to every poll in the window, so a lost response cannot turn a denial into an expiry (Codex review P1)', async () => {
     const code = await newCode({ kind: 'cli' });
     const { csrf } = await page(code.userCode);
