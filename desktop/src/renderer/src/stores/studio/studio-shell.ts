@@ -50,6 +50,13 @@ export const useStudioShell = create<StudioShellState>()((set, get) => {
 
     load: async () => {
       const started = revision;
+      // A view or layout chosen before the prefs loaded (sign-in from signed-out Studio opens Studio) is newer
+      // than the saved value: keep it and save it instead of reading the old one over it.
+      if (started > 0) {
+        set({ hydrated: true });
+        schedule();
+        return;
+      }
       try {
         const result = await invoke("state:get", { key: "studioShell" });
         const parsed = StudioShellPrefsV1Schema.safeParse(result.value);
