@@ -62,7 +62,8 @@
 .mdisc-studio .mdisc-stats { gap: 12px; }
 .mdisc-studio .mdisc-stat-value { font-size: 24px; line-height: 32px; }
 .mdisc-studio .mdisc-stat-detail { font: var(--studio-text-small); }
-.mdisc-studio .mdisc-dialog { --matrix-fg: var(--studio-text-primary); }
+.mdisc-studio .mdisc-dialog { --matrix-fg: var(--studio-text-primary); box-sizing: border-box; max-width: calc(100vw - 32px); max-height: calc(100vh - 32px); overflow-y: auto; }
+.mdisc-studio .mdisc-dialog form { min-width: 0; }
 .mdisc-studio .mdisc-studio-picker { width: auto; max-width: 240px; min-width: 0; }
 [data-studio-v2] .mdisc-studio-picker-menu {
   background: var(--studio-surface-raised);

@@ -77,6 +77,11 @@ export function DiscoverApp({ baseUrl = "", client: injected, captureAvailable =
 function DiscoverWorkspace({ state, client, captureAvailable, hideNav, studio, surfaceClass, now, initialView }: { state: DiscoveryState; client: DiscoveryClient; captureAvailable: boolean; hideNav: boolean; studio: boolean; surfaceClass: string; now: () => number; initialView: DiscoveryView }) {
   const [destination, setDestination] = useState<{ view: DiscoveryView; homeAction?: HomeAction }>({ view: initialView });
   const { view, homeAction = null } = destination;
+  // The destination reads its initial mode on mount. A later programme switch
+  // should open its ordinary list, even if the previous wizard was closed.
+  useEffect(() => {
+    if (homeAction) setDestination(current => current === destination ? { view } : current);
+  }, [destination, homeAction, view]);
   /** A home count's filter (#4210); any other navigation clears it. */
   const [filter, setFilter] = useState<InvitationFilter | null>(null);
   const setView = (next: DiscoveryView) => { setFilter(null); setDestination({ view: next }); };
@@ -126,8 +131,8 @@ interface ProgrammeViewProps { client: DiscoveryClient; programme: Programme; is
 const PROGRAMME_VIEWS: Partial<Record<DiscoveryView, (props: ProgrammeViewProps) => ReactNode>> = {
   interviews: ({ client, programme, isAdmin, now, changeSeq, filter, onClearFilter, homeAction }) => (filter && isAdmin
     ? <FilteredInvitations client={client} programmeId={programme.id} filter={filter} onClear={onClearFilter} />
-    : <InterviewsView key={`${programme.id}:${homeAction ?? "list"}`} client={client} programme={programme} isAdmin={isAdmin} now={now} changeSeq={changeSeq} startNewInterview={homeAction === "new-interview"} />),
-  adoption: ({ client, programme, isAdmin, homeAction }) => <AdoptionView key={`${programme.id}:${homeAction ?? "projects"}`} client={client} programme={programme} isAdmin={isAdmin} initialTab={homeAction === "share-report" ? "report" : "projects"} />,
+    : <InterviewsView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} now={now} changeSeq={changeSeq} startNewInterview={homeAction === "new-interview"} />),
+  adoption: ({ client, programme, isAdmin, homeAction }) => <AdoptionView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} initialTab={homeAction === "share-report" ? "report" : "projects"} />,
   opportunities: ({ client, programme, isAdmin }) => <OpportunitiesView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} />,
   questionnaires: ({ client, programme, isAdmin, captureAvailable }) => <QuestionnairesView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} desktopCapable={captureAvailable} />,
   settings: ({ client, programme, isAdmin }) => (isAdmin

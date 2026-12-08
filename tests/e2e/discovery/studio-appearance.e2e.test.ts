@@ -5,6 +5,8 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { expect, it } from "vitest";
 import { DiscoverySidebarGroup } from "../../../packages/ui/src/discovery/sidebar/DiscoverySidebarGroup.js";
+import { CreateProgrammeDialog } from "../../../packages/ui/src/discovery/home/CreateProgrammeDialog.js";
+import { DiscoveryStudioContext } from "../../../packages/ui/src/discovery/primitives/studio-context.js";
 import { ShellLayout } from "../../../packages/ui/src/studio/shell/ShellLayout.js";
 
 const root = resolve(__dirname, "../../..");
@@ -47,6 +49,33 @@ it("updates the hosted Discover palette and keeps a single navigation visible", 
     await page.locator(".st-shell").evaluate((el) => el.setAttribute("data-sidebar", "collapsed"));
     expect(await rail.isVisible()).toBe(false);
     expect(await inline.isVisible()).toBe(true);
+  } finally {
+    await browser.close();
+  }
+});
+
+it("keeps the Studio programme dialog footer reachable in a short, narrow viewport", async () => {
+  const css = await Promise.all(["packages/ui/src/studio/studio.css", "packages/ui/src/discovery/discovery.css"]
+    .map(file => readFile(resolve(root, file), "utf8")));
+  const dialog = renderToStaticMarkup(createElement(DiscoveryStudioContext, { value: true },
+    createElement(CreateProgrammeDialog, { open: true, hostLabel: "Main computer", busy: false, error: null, onClose: () => undefined, onCreate: () => undefined })));
+  const browser = await chromium.launch({
+    headless: true,
+    ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {}),
+  });
+  try {
+    const page = await browser.newPage({ viewport: { width: 360, height: 280 }, reducedMotion: "reduce" });
+    await page.setContent(`<html data-studio-v2><style>*{box-sizing:border-box}${css.join("\n")}</style><main class="mdisc-studio">${dialog}</main></html>`);
+    await page.locator("dialog").evaluate(node => node.showModal());
+    const panel = page.locator(".mdisc-dialog");
+    const box = await panel.boundingBox();
+    expect(box!.height).toBeLessThanOrEqual(280);
+    expect(await panel.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    const footer = page.getByRole("button", { name: "Cancel" });
+    await footer.focus();
+    const rect = await footer.boundingBox();
+    expect(rect!.y).toBeGreaterThanOrEqual(0);
+    expect(rect!.y + rect!.height).toBeLessThanOrEqual(280);
   } finally {
     await browser.close();
   }

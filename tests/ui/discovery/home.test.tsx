@@ -123,6 +123,9 @@ describe("DiscoverApp against the real gateway routes", () => {
     fireEvent.click(within(header).getByRole("button", { name: "New interview" }));
     expect(screen.getByRole("list", { name: "Steps" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Publish" })).toBeTruthy();
+    fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Draft title" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Interviews/ }));
+    expect((screen.getByRole("textbox", { name: "Title" }) as HTMLInputElement).value).toBe("Draft title");
   });
 
   it("does not offer programme creation to a member", async () => {
