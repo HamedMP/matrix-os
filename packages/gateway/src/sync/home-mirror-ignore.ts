@@ -67,6 +67,8 @@ const DEFAULT_IGNORE_PATTERNS = [
 const DEFAULT_IGNORE_ROOT_FILES = new Set([".matrix-version", ".template-manifest.json"]);
 const DEFAULT_IGNORE_PATH_PREFIXES = [
   "data/browser-profiles",
+  // The Discover key that protects respondent emails; it must stay on this host.
+  "data/discovery/secrets",
   ".config/gh",
   ".config/gcloud",
   ".config/opencode",

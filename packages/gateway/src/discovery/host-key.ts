@@ -3,7 +3,12 @@ import { link, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { resolveWithinHome } from "../path-security.js";
 
-export const DISCOVERY_HOST_KEY_PATH = "data/discovery/.host-key";
+/**
+ * The key and its temp files live in their own folder, which the generic file API refuses
+ * (`DENIED_FILE_API_PREFIXES` in path-security.ts) and the home mirror never syncs
+ * (`DEFAULT_IGNORE_PATH_PREFIXES` in sync/home-mirror-ignore.ts): the key stays on this host.
+ */
+export const DISCOVERY_HOST_KEY_PATH = "data/discovery/secrets/host-key";
 
 /**
  * Host-scoped secret for respondent emails: an HMAC for lookups and AES-GCM
