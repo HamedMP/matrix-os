@@ -47,7 +47,14 @@ function fakeVault(initial: Record<string, string>) {
       },
       remove: vi.fn(),
       restore: vi.fn(),
+      move: vi.fn(),
     },
+    notes: {
+      backlinks: async (path) => ({ path, linked: [], unlinked: [] }),
+      linkMentions: vi.fn(),
+    },
+    search: vi.fn(),
+    index: async () => ({ mode: "native" as const, indexed: notes.size, limitReached: false }),
     events: { subscribe: () => () => undefined },
   };
   /** Another device saves the note. */

@@ -1,5 +1,5 @@
 import { Sparkles } from "@renderer/lib/hugeicons";
-import { Component, lazy, Suspense, type ErrorInfo, type ReactNode } from "react";
+import { Component, type ErrorInfo, type ReactNode } from "react";
 import { Button, EmptyState } from "../../design/primitives";
 import type { Tab } from "../../stores/tabs";
 import TaskWorkspace from "../workspace/TaskWorkspace";

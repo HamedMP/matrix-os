@@ -3,4 +3,5 @@
 // line imports a module whose top level calls `registerBuiltinSurface(...)`.
 import "../agents/agents-builtin";
 import "@/components/rabbits/rabbits-builtin";
+import "../brain/register-brain-surface";
 export {};

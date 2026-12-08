@@ -18,7 +18,11 @@ function harness() {
       write: vi.fn(),
       remove: vi.fn(async (path: string) => ({ path, trashPath: `.trash/${"1".repeat(8)}-1111-4111-8111-${"1".repeat(12)}`, entryId: "22222222-2222-4222-8222-222222222222", undoUntil: at })),
       restore: vi.fn(async () => ({ path: "Inbox/Idea.md" })),
+      move: vi.fn(async (input: { from: string; to: string }) => ({ from: input.from, to: input.to, rewrittenNotes: 2, rewrittenLinks: 3, skippedNotes: ["Inbox/Busy.md"] })),
     },
+    notes: { backlinks: vi.fn(), linkMentions: vi.fn() },
+    search: vi.fn(),
+    index: vi.fn(async () => ({ mode: "polling" as const, indexed: 4, limitReached: false })),
     events: { subscribe: (_after, handlers) => { stream = handlers; return () => { stream = null; }; } },
   };
   const store = new BrainStore(client, {
@@ -116,5 +120,29 @@ describe("BrainStore stream rotation", () => {
     h.advance(6_000);
     expect(h.store.getState().connection).toBe("live");
     h.store.dispose();
+  });
+});
+
+describe("BrainStore rename and index state", () => {
+  it("loads the index state and renames the open note with its etag, reporting rewritten links", async () => {
+    const h = harness();
+    await h.store.start();
+    expect(h.store.getState().index).toEqual({ mode: "polling", indexed: 4, limitReached: false });
+    await h.store.openNote("Inbox/Idea.md");
+    await h.store.renameNote("Better idea");
+    expect(h.client.vault.move).toHaveBeenCalledWith({ from: "Inbox/Idea.md", to: "Inbox/Better idea.md", baseEtag: ETAG });
+    expect(h.store.getState().notice).toBe("Renamed · 3 links updated in 2 notes · not changed: Inbox/Busy");
+    expect(h.store.getState().openPath).toBe("Inbox/Better idea.md");
+    h.advance(5_000);
+    expect(h.store.getState().notice).toBeNull();
+  });
+
+  it("refuses names with a folder separator without calling the server", async () => {
+    const h = harness();
+    await h.store.start();
+    await h.store.openNote("Inbox/Idea.md");
+    await h.store.renameNote("../escape");
+    expect(h.client.vault.move).not.toHaveBeenCalled();
+    expect(h.store.getState().actionError).toBeTruthy();
   });
 });

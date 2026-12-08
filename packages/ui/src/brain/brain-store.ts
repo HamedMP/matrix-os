@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import {
   BRAIN_EVENT_HEARTBEAT_MS, BRAIN_UNDO_WINDOW_MS, brainErrorCopy,
-  type BrainEvent, type BrainNote, type BrainStatus, type BrainTreeEntry,
+  type BrainEvent, type BrainIndexState, type BrainNote, type BrainStatus, type BrainTreeEntry,
 } from "@matrix-os/contracts/brain";
 import { BrainConflictError, BrainRequestError, type BrainClient } from "./brain-client.js";
 
@@ -12,6 +12,8 @@ export const BRAIN_SAVE_DEBOUNCE_MS = 600;
 const RECONNECT_MIN_MS = 1_000;
 const RECONNECT_MAX_MS = 30_000;
 const MAX_LOADED_FOLDERS = 2_000;
+const INDEX_REFRESH_MS = 2_000;
+const NOTICE_MS = 5_000;
 
 export type BrainConnection = "connecting" | "live" | "reconnecting" | "offline";
 export type BrainSaveState = "idle" | "saving" | "saved" | "error";
@@ -59,6 +61,13 @@ export interface BrainState {
   actionError: string | null;
   connection: BrainConnection;
   lastSyncAt: string | null;
+  /** What the main pane shows. */
+  view: "note" | "search";
+  /** Bumps on every note change (stream events and our own saves); panes reload after it. */
+  changeSeq: number;
+  index: BrainIndexState | null;
+  /** A short confirmation, e.g. after a rename. */
+  notice: string | null;
 }
 
 const INITIAL_STATE: BrainState = {
@@ -68,6 +77,7 @@ const INITIAL_STATE: BrainState = {
   draft: "", dirty: false, save: "idle", saveError: null, savedAt: null,
   conflict: null, pendingDelete: null, actionError: null,
   connection: "connecting", lastSyncAt: null,
+  view: "note", changeSeq: 0, index: null, notice: null,
 };
 
 function errorText(error: unknown): string {
@@ -100,6 +110,8 @@ export class BrainStore {
   private undoTimer: unknown = null;
   private livenessTimer: unknown = null;
   private reconnectTimer: unknown = null;
+  private indexTimer: unknown = null;
+  private noticeTimer: unknown = null;
   private closeStream: (() => void) | null = null;
   private lastSeq: string | undefined;
   private lastAliveAt = 0;
@@ -109,7 +121,7 @@ export class BrainStore {
   private noteRequest = 0;
   private disposed = false;
 
-  constructor(private readonly client: BrainClient, options: BrainStoreOptions = {}) {
+  constructor(readonly client: BrainClient, options: BrainStoreOptions = {}) {
     this.now = options.now ?? Date.now;
     this.setTimer = options.setTimer ?? ((callback, ms) => setTimeout(callback, ms));
     this.clearTimer = options.clearTimer ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>));
@@ -143,7 +155,81 @@ export class BrainStore {
     await this.refreshStatus();
     if (!this.state.available || this.disposed) return;
     await this.loadFolder("");
+    void this.refreshIndex();
     this.connect();
+  }
+
+  async refreshIndex(): Promise<void> {
+    try {
+      this.set({ index: await this.client.index() });
+    } catch (error: unknown) {
+      // The footer simply omits index details; the vault still works.
+      if (!(error instanceof BrainRequestError)) console.warn("[brain] index state failed:", error instanceof Error ? error.name : typeof error);
+    }
+  }
+
+  private scheduleIndexRefresh(): void {
+    if (this.indexTimer !== null || this.disposed) return;
+    this.indexTimer = this.setTimer(() => {
+      this.indexTimer = null;
+      void this.refreshIndex();
+    }, INDEX_REFRESH_MS);
+  }
+
+  private noteChanged(): void {
+    this.set({ changeSeq: this.state.changeSeq + 1 });
+    this.scheduleIndexRefresh();
+  }
+
+  showSearch(): void {
+    if (this.state.view !== "search") this.set({ view: "search" });
+  }
+
+  showNotes(): void {
+    if (this.state.view !== "note") this.set({ view: "note" });
+  }
+
+  private showNotice(text: string): void {
+    if (this.noticeTimer !== null) this.clearTimer(this.noticeTimer);
+    this.set({ notice: text });
+    this.noticeTimer = this.setTimer(() => {
+      this.noticeTimer = null;
+      this.set({ notice: null });
+    }, NOTICE_MS);
+  }
+
+  dismissNotice(): void {
+    if (this.noticeTimer !== null) { this.clearTimer(this.noticeTimer); this.noticeTimer = null; }
+    this.set({ notice: null });
+  }
+
+  /** Renames the open note in its folder. Unsaved edits are saved first; inbound links are rewritten by the gateway. */
+  async renameNote(name: string): Promise<void> {
+    const clean = name.trim().replace(/\.md$/i, "");
+    const note = this.state.note;
+    if (!note || !clean || clean.includes("/") || clean.startsWith(".")) {
+      if (note && clean !== "") this.set({ actionError: brainErrorCopy("invalid") });
+      return;
+    }
+    const folder = parentFolder(note.path);
+    const to = folder ? `${folder}/${clean}.md` : `${clean}.md`;
+    if (to === note.path) return;
+    this.set({ actionError: null });
+    await this.flush();
+    const current = this.state.note;
+    if (!current || this.state.conflict || this.state.dirty) return;
+    try {
+      const result = await this.client.vault.move({ from: current.path, to, baseEtag: current.etag });
+      await this.refreshAfterChange(result.from);
+      await this.refreshAfterChange(result.to);
+      await this.openNote(result.to);
+      const links = `${result.rewrittenLinks} ${result.rewrittenLinks === 1 ? "link" : "links"} updated in ${result.rewrittenNotes} ${result.rewrittenNotes === 1 ? "note" : "notes"}`;
+      const skipped = result.skippedNotes.length > 0 ? ` · not changed: ${result.skippedNotes.map((path) => path.replace(/\.md$/i, "")).join(", ")}` : "";
+      this.showNotice(`Renamed · ${links}${skipped}`);
+      this.noteChanged();
+    } catch (error: unknown) {
+      this.set({ actionError: errorText(error) });
+    }
   }
 
   async refreshStatus(): Promise<void> {
@@ -179,6 +265,7 @@ export class BrainStore {
   }
 
   async openNote(path: string): Promise<void> {
+    if (this.state.view !== "note") this.set({ view: "note" });
     if (this.state.openPath === path && this.state.note) return;
     await this.flush();
     const request = ++this.noteRequest;
@@ -239,6 +326,7 @@ export class BrainStore {
           lastSyncAt: new Date(this.now()).toISOString(),
         });
         if (result.created) void this.refreshAfterChange(result.path);
+        this.noteChanged();
         if (stillDirty) this.scheduleSave();
       } catch (error: unknown) {
         if (error instanceof BrainConflictError) {
@@ -345,6 +433,7 @@ export class BrainStore {
     this.lastSeq = event.seq;
     this.markAlive();
     const { path, change, etag } = event.payload;
+    this.noteChanged();
     if (change !== "updated") void this.refreshAfterChange(path);
     if (this.state.openPath !== path || !this.state.note) return;
     if (etag === this.state.note.etag) return; // Our own save.
@@ -436,10 +525,10 @@ export class BrainStore {
 
   dispose(): void {
     this.disposed = true;
-    for (const timer of [this.saveTimer, this.undoTimer, this.livenessTimer, this.reconnectTimer]) {
+    for (const timer of [this.saveTimer, this.undoTimer, this.livenessTimer, this.reconnectTimer, this.indexTimer, this.noticeTimer]) {
       if (timer !== null) this.clearTimer(timer);
     }
-    this.saveTimer = this.undoTimer = this.livenessTimer = this.reconnectTimer = null;
+    this.saveTimer = this.undoTimer = this.livenessTimer = this.reconnectTimer = this.indexTimer = this.noticeTimer = null;
     this.closeStream?.();
     this.closeStream = null;
     this.listeners.clear();

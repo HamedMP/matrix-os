@@ -1,6 +1,8 @@
 // swarm-stub: @matrix-os/client/brain from WS-2 (packages/client base). The integrator moves this
 // file to packages/client/src/brain/ once WS-2's package lands; the interface stays the same.
 import {
+  BrainBacklinksSchema, BrainIndexStateSchema, BrainLinkMentionsResultSchema, BrainMoveNoteResultSchema, BrainSearchResponseSchema,
+  type BrainBacklinks, type BrainIndexState, type BrainLinkMentionsResult, type BrainMoveNoteResult, type BrainSearchResponse,
   BrainConflictBodySchema, BrainDeleteNoteResultSchema, BrainEventSchema, BrainNoteSchema, BrainRestoreNoteResultSchema,
   BrainStatusSchema, BrainTreePageSchema, BrainWriteNoteResultSchema, BrainErrorCodeSchema,
   type BrainDeleteNoteResult, type BrainErrorCode, type BrainEvent, type BrainNote, type BrainStatus, type BrainTreePage,
@@ -43,7 +45,16 @@ export interface BrainClient {
     write(input: BrainWriteNoteRequest): Promise<BrainWriteNoteResult>;
     remove(path: string): Promise<BrainDeleteNoteResult>;
     restore(input: { trashPath: string; entryId: string }): Promise<{ path: string }>;
+    /** Renames or moves a note; inbound links are rewritten. Rejects with a 409 BrainRequestError when `baseEtag` is stale. */
+    move(input: { from: string; to: string; baseEtag: string }): Promise<BrainMoveNoteResult>;
   };
+  notes: {
+    backlinks(path: string): Promise<BrainBacklinks>;
+    /** "Link all" in one source note, as one etag-checked write. */
+    linkMentions(input: { sourcePath: string; targetPath: string; baseEtag: string }): Promise<BrainLinkMentionsResult>;
+  };
+  search(q: string, limit?: number): Promise<BrainSearchResponse>;
+  index(): Promise<BrainIndexState>;
   events: {
     /** Opens the ordered event stream from `after`. Returns a close function. */
     subscribe(after: string | undefined, handlers: BrainStreamHandlers): () => void;
@@ -117,7 +128,15 @@ export function createBrainClient(options: BrainClientOptions): BrainClient {
       write: (input) => call("PUT", "/api/brain/notes", (value) => BrainWriteNoteResultSchema.parse(value), input),
       remove: (path) => call("DELETE", `/api/brain/notes?${q(path)}`, (value) => BrainDeleteNoteResultSchema.parse(value)),
       restore: (input) => call("POST", "/api/brain/notes/restore", (value) => BrainRestoreNoteResultSchema.parse(value), input),
+      move: (input) => call("POST", "/api/brain/notes/move", (value) => BrainMoveNoteResultSchema.parse(value), input),
     },
+    notes: {
+      backlinks: (path) => call("GET", `/api/brain/notes/backlinks?${q(path)}`, (value) => BrainBacklinksSchema.parse(value)),
+      linkMentions: (input) => call("POST", "/api/brain/notes/link-mentions", (value) => BrainLinkMentionsResultSchema.parse(value), input),
+    },
+    search: (query, limit = 20) => call("GET", `/api/brain/search?q=${encodeURIComponent(query)}&limit=${limit}`,
+      (value) => BrainSearchResponseSchema.parse(value)),
+    index: () => call("GET", "/api/brain/index", (value) => BrainIndexStateSchema.parse(value)),
     events: {
       subscribe(after, handlers) {
         if (!options.openStream) return () => undefined;

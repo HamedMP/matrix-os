@@ -2,6 +2,7 @@ import { useState, type KeyboardEvent } from "react";
 import { Trash2 } from "lucide-react";
 import { ConflictBanner } from "./ConflictBanner.js";
 import { formatAgo, noteBreadcrumb } from "./brain-format.js";
+import { NoteTitle } from "./NoteTitle.js";
 import type { BrainConflictErrorLike, BrainSaveState } from "./note-editor-types.js";
 
 export interface NoteEditorProps {
@@ -16,6 +17,8 @@ export interface NoteEditorProps {
   onKeepMine(): void;
   onUseTheirs(): void;
   onDelete(): void;
+  /** Renames the note in its folder. Omitted: the name is read-only. */
+  onRename?(name: string): void;
   nowMs?: number;
 }
 
@@ -41,13 +44,7 @@ export function NoteEditor(props: NoteEditorProps) {
   return (
     <section className="mxb-note" aria-label={crumbs.at(-1)}>
       <header className="mxb-note__bar">
-        <nav className="mxb-note__crumbs" aria-label="Note path">
-          {crumbs.map((crumb, index) => (
-            <span key={`${index}:${crumb}`} className={index === crumbs.length - 1 ? "mxb-note__crumb--current" : undefined}>
-              {index > 0 && <span className="mxb-note__sep" aria-hidden="true"> / </span>}{crumb}
-            </span>
-          ))}
-        </nav>
+        <NoteTitle path={path} onRename={props.onRename} />
         <span className={`mxb-note__meta${save === "error" ? " mxb-note__meta--error" : ""}`} role="status">
           {saveLabel(save, saveError, updatedAt, nowMs)}{save !== "error" && " · Markdown"}
         </span>
@@ -56,7 +53,10 @@ export function NoteEditor(props: NoteEditorProps) {
           <Trash2 size={15} aria-hidden="true" />
         </button>
       </header>
-      {conflict && <ConflictBanner deletedElsewhere={conflict.current === null} onKeepMine={props.onKeepMine} onUseTheirs={props.onUseTheirs} />}
+      {conflict && (
+        <ConflictBanner deletedElsewhere={conflict.current === null} mine={draft} theirs={conflict.current?.content ?? null}
+          onKeepMine={props.onKeepMine} onUseTheirs={props.onUseTheirs} />
+      )}
       <textarea
         className="mxb-note__text"
         value={draft}

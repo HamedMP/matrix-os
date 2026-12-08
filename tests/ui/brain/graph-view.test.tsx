@@ -1,0 +1,52 @@
+// @vitest-environment jsdom
+import React from "react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { BrainGraph } from "@matrix-os/contracts/brain";
+import { GraphView } from "../../../packages/ui/src/brain/graph/GraphView.js";
+
+const graph = (overrides: Partial<BrainGraph> = {}): BrainGraph => ({
+  nodes: [
+    { id: "1", path: "Projects/Trip.md", title: "Trip", type: "project", linkCount: 2, updatedAt: "2026-12-07T10:00:00.000Z" },
+    { id: "2", path: "People/Maya.md", title: "Maya", type: "person", linkCount: 1, updatedAt: "2026-12-07T10:00:00.000Z" },
+  ],
+  edges: [{ source: "1", target: "2" }],
+  hiddenCount: 0,
+  typeCounts: { note: 5, person: 1, project: 1, daily: 0 },
+  focus: null,
+  ...overrides,
+});
+
+describe("GraphView", () => {
+  afterEach(cleanup);
+  void React;
+
+  it("shows true counts, the hidden count and per-type filter counts", async () => {
+    const loadGraph = vi.fn().mockResolvedValue(graph({ hiddenCount: 12 }));
+    render(<GraphView loadGraph={loadGraph} currentPath={null} onOpenNote={vi.fn()} />);
+    expect(await screen.findByText(/2 notes · 1 links · 12 more hidden/)).toBeTruthy();
+    expect(screen.getByText("Notes").parentElement?.textContent).toContain("5");
+    expect((screen.getByRole("button", { name: "Local graph" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("refetches with the new filters and scopes Local graph to the open note", async () => {
+    const loadGraph = vi.fn().mockResolvedValue(graph());
+    render(<GraphView loadGraph={loadGraph} currentPath="Projects/Trip.md" onOpenNote={vi.fn()} />);
+    await screen.findByText(/2 notes/);
+    await act(async () => { fireEvent.click(screen.getByRole("switch")); });
+    expect(loadGraph.mock.calls.at(-1)![0]).toMatchObject({ orphans: false });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Local graph" })); });
+    expect(loadGraph.mock.calls.at(-1)![0]).toMatchObject({ focus: "Projects/Trip.md", depth: 2 });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "More depth" })); });
+    expect(loadGraph.mock.calls.at(-1)![0]).toMatchObject({ depth: 3 });
+  });
+
+  it("shows the allowlisted error copy and an honest empty state", async () => {
+    const failing = vi.fn().mockRejectedValue(Object.assign(new Error("x"), { code: "unavailable" }));
+    const { unmount } = render(<GraphView loadGraph={failing} currentPath={null} onOpenNote={vi.fn()} />);
+    expect((await screen.findByRole("alert")).textContent).toBe("Brain isn't available right now.");
+    unmount();
+    render(<GraphView loadGraph={vi.fn().mockResolvedValue(graph({ nodes: [], edges: [] }))} currentPath={null} onOpenNote={vi.fn()} />);
+    expect(await screen.findByText(/No notes to show yet/)).toBeTruthy();
+  });
+});

@@ -176,6 +176,7 @@ import { startDiscovery } from "./startup/discovery.js";
 import { createCompanyBotSetup } from "./startup/slack-company.js";
 import { startOwnerSlack } from "./startup/slack-owner.js";
 import { startBrain } from "./startup/brain.js";
+import { createKernelBrainAnswer } from "./brain/ask/kernel-answer.js";
 import { startChatUsageAnalytics } from "./startup/chat-usage.js";
 import type { ChatUsageRuntime } from "./chat-usage-routes.js";
 import { withBotProviderInstance } from "./bots/provider-instance.js";
@@ -1268,7 +1269,7 @@ export async function createGateway(config: GatewayConfig) {
       : integrationRoutes ? createLocalIntegrationTransport(integrationRoutes) : null,
   }));
   app.route("/api/admin", createAdminControlRoutes({ service: adminControlService }));
-  const brain = await startBrain({ app, homePath, db: kyselyInstance, ownerIds: terminalRuntimeOwnerIds });
+  const brain = await startBrain({ app, homePath, db: kyselyInstance, ownerIds: terminalRuntimeOwnerIds, answer: createKernelBrainAnswer({ homePath, fundedProvider: fundedCredentialProvider }) });
   app.route("/api/support-growth", createDraftActionRoutes({ service: draftActionService }));
 
 
