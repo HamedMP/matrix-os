@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm, writeFile, mkdir } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile, mkdir, symlink, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -19,6 +19,28 @@ describe("discovery host key", () => {
     const hmacs = new Set(keys.map((k) => k.emailHmac("a@acme.example")));
     expect(hmacs.size).toBe(1);
     expect(await readdir(join(home, KEY_DIR))).toEqual(["host-key"]);
+  });
+
+  it("sweeps only stale regular files matching the host-key temp format, even when the key already exists", async () => {
+    const original = await loadOrCreateDiscoveryHostKey(home);
+    const directory = join(home, KEY_DIR);
+    const stale = "host-key.000000000001.tmp";
+    const fresh = "host-key.000000000002.tmp";
+    const link = "host-key.000000000003.tmp";
+    const subdir = "host-key.000000000004.tmp";
+    const other = "host-key.manual.tmp";
+    const outside = join(home, "keep-me");
+    const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
+    for (const name of [stale, fresh, other]) await writeFile(join(directory, name), "temp");
+    await writeFile(outside, "keep");
+    await mkdir(join(directory, subdir));
+    await symlink(outside, join(directory, link));
+    for (const path of [join(directory, stale), join(directory, other), join(directory, subdir), outside]) await utimes(path, old, old);
+
+    const loaded = await loadOrCreateDiscoveryHostKey(home);
+    expect(loaded.emailHmac("a@acme.example")).toBe(original.emailHmac("a@acme.example"));
+    expect((await readdir(directory)).sort()).toEqual(["host-key", fresh, link, subdir, other]);
+    expect(await readFile(outside, "utf8")).toBe("keep");
   });
 
   it("fails closed on a malformed key and never replaces it", async () => {

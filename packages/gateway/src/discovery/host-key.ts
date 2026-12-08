@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto";
-import { link, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { link, lstat, mkdir, opendir, readFile, realpath, unlink, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { resolveWithinHome } from "../path-security.js";
 import { LEGACY_DISCOVERY_HOST_KEY_PATH } from "./host-key-paths.js";
 
@@ -10,6 +10,8 @@ import { LEGACY_DISCOVERY_HOST_KEY_PATH } from "./host-key-paths.js";
  * (`DEFAULT_IGNORE_PATH_PREFIXES` in sync/home-mirror-ignore.ts): the key stays on this host.
  */
 export const DISCOVERY_HOST_KEY_PATH = "data/discovery/secrets/host-key";
+const HOST_KEY_TEMP_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const HOST_KEY_TEMP_NAME = /^host-key\.[a-f0-9]{12}\.tmp$/;
 
 /**
  * Host-scoped secret for respondent emails: an HMAC for lookups and AES-GCM
@@ -48,11 +50,38 @@ function isErrno(error: unknown, code: string): boolean {
   return error instanceof Error && (error as NodeJS.ErrnoException).code === code;
 }
 
+export async function sweepDiscoveryHostKeyTemps(homePath: string): Promise<void> {
+  const cutoff = Date.now() - HOST_KEY_TEMP_MAX_AGE_MS;
+  try {
+    let directory = await realpath(homePath);
+    for (const component of dirname(DISCOVERY_HOST_KEY_PATH).split("/")) {
+      directory = join(directory, component);
+      if (!(await lstat(directory)).isDirectory()) return;
+    }
+
+    for await (const entry of await opendir(directory)) {
+      if (!HOST_KEY_TEMP_NAME.test(entry.name)) continue;
+      const path = join(directory, entry.name);
+      try {
+        const info = await lstat(path);
+        if (info.isFile() && info.mtimeMs < cutoff) await unlink(path);
+      } catch (error: unknown) {
+        if (!isErrno(error, "ENOENT")) throw error;
+      }
+    }
+  } catch (error: unknown) {
+    if (!isErrno(error, "ENOENT")) throw error;
+  }
+}
+
 export async function loadOrCreateDiscoveryHostKey(homePath: string): Promise<DiscoveryHostKey> {
   const path = resolveWithinHome(homePath, DISCOVERY_HOST_KEY_PATH);
   const legacyPath = resolveWithinHome(homePath, LEGACY_DISCOVERY_HOST_KEY_PATH);
   if (!path || !legacyPath) throw new Error("discovery host key path escapes home");
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  await sweepDiscoveryHostKeyTemps(homePath).catch((error: unknown) =>
+    console.warn("[discovery] host key temp sweep failed", error instanceof Error ? error.name : "UnknownError"),
+  );
   const existing = await readKey(path);
   if (existing) return hostKeyFromBytes(existing);
 
