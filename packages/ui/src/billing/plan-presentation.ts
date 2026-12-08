@@ -21,12 +21,15 @@ export interface PlanCardModel {
   priceLabel: string;
   detail: string;
   badge: string | null;
+  /** The server answered with what checkout sells and did not name this plan here: it cannot be picked. */
+  unavailable: boolean;
 }
 
 /**
  * Cards follow what checkout sells. `machines` (from `/billing/offers`) is the
- * memory per plan and region and wins when present; a plan it does not name,
- * or no answer at all, shows today's shapes, never more memory than delivered.
+ * memory per plan and region and wins when present; a plan it does not name in
+ * that answer is unavailable in this region. With no answer at all, cards show
+ * today's shapes, never more memory than delivered.
  * Only sold plans get a card (Starter, Builder); 64 GB is the contact card instead.
  */
 export function planCardModels(
@@ -39,14 +42,18 @@ export function planCardModels(
     const machine = resolveMatrixMachineProfile(plan.slug, regionSlug, profiles);
     if (!machine) return [];
     const sold = machines?.find((entry) => entry.planSlug === plan.slug && entry.regionSlug === regionSlug);
+    const unavailable = Boolean(machines) && !sold;
     const presentation = PLAN_PRESENTATIONS[plan.slug];
-    const parts = [`${sold?.memoryGb ?? machine.memoryGb} GB`, presentation.alwaysOn ? "always on" : "sleeps when idle", presentation.agentsEstimate];
+    const parts = unavailable
+      ? ["Not offered in this region"]
+      : [`${sold?.memoryGb ?? machine.memoryGb} GB`, presentation.alwaysOn ? "always on" : "sleeps when idle", presentation.agentsEstimate];
     return [{
       slug: plan.slug,
       label: plan.label,
       priceLabel: `$${plan.monthlyUsd}`,
       detail: parts.join(" · "),
       badge: presentation.badge ?? null,
+      unavailable,
     }];
   });
 }
