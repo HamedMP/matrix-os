@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createChatDefaultsClient } from "@matrix-os/ui";
 import { useChatProviderState } from "../../shell/src/components/chat-app-provider-setup";
 import { createWs5TestApp } from "../gateway/ws5/ws5-test-app.js";
+import { ChatDefaultsRepository } from "../../packages/gateway/src/chat/chat-defaults-repository.js";
 import { chatDefaultsCatalog, opusDefault, solDefault, sonnetDefault } from "../ui/chat/chat-defaults-fixtures.js";
 
 vi.mock("../../shell/src/components/chat/use-web-studio-v2-chat", () => ({ useWebStudioV2Chat: () => true }));
@@ -56,9 +57,11 @@ it("starts a new chat from the owner's New chats default instead of this browser
   expect(result.current.selected?.selectedOptions).toEqual([{ id: "effort", value: "low" }]);
 });
 
-// Fault: a stored default the catalog cannot run is selected anyway, so the first send fails.
+// Fault: a stored default the catalog cannot run is selected anyway, so the first send fails. (The route was valid when
+// saved and its model was retired since; the gateway refuses new writes of it, so the row is seeded directly.)
 it("skips a default that cannot run to this browser's last choice", async () => {
-  await owner().setNewChat(0, { ...opusDefault, model: "claude-retired" });
+  await new ChatDefaultsRepository(h.fixture.db as never).setNewChat({ type: "personal", ownerId: "user_ws5_owner" },
+    { baseRevision: 0, selection: { ...opusDefault, model: "claude-retired" } });
   const { result } = draft(null);
   await waitFor(() => expect(defaultReads).toHaveBeenCalled());
   await waitFor(() => expect(result.current.selected?.instanceId).toBe("codex_fixture"));

@@ -1,6 +1,10 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { ChatDefaultsProjectIdSchema, ChatDefaultsSchema, UpdateChatDefaultRequestSchema } from "@matrix-os/contracts";
+import {
+  ChatDefaultsProjectIdSchema, ChatDefaultsSchema, UpdateChatDefaultRequestSchema,
+  type CanonicalProviderCatalog, type ChatDefaultSelection,
+} from "@matrix-os/contracts";
+import { chatDefaultRouteOffered } from "./chat-defaults-validation.js";
 import type { RequestPrincipal } from "../request-principal.js";
 import { ChatDefaultsConflictError, ChatDefaultsLimitError, type ChatDefaultsRepository } from "./chat-defaults-repository.js";
 import { ws5GateEnabled } from "./ws5-gates.js";
@@ -31,14 +35,26 @@ export function createChatDefaultsRoutes(options: {
   repository: ChatDefaultsRepository | null;
   getPrincipal(context: Context): RequestPrincipal;
   env?: Readonly<Record<string, string | undefined>>;
+  /** The owner's Provider V3 chat catalog; writes are checked against it (D61) and refused while it is missing. */
+  providerCatalog?: { getCatalog(principal: RequestPrincipal): Promise<CanonicalProviderCatalog> } | null;
 }): Hono {
   const routes = new Hono();
   const access = (context: Context) => {
-    const owner = { type: "personal" as const, ownerId: options.getPrincipal(context).userId };
+    const principal = options.getPrincipal(context);
+    const owner = { type: "personal" as const, ownerId: principal.userId };
     if (!ws5GateEnabled("studio_v2_chat", options.env)) throw new Ws5UnavailableError("studio_v2_chat is off");
     if (!options.repository) throw new Ws5UnavailableError("chat defaults repository missing");
-    return { owner, repository: options.repository };
+    return { principal, owner, repository: options.repository };
   };
+  /** Null for a route Provider V3 does not offer; clearing a default needs no catalog. */
+  const offered = async (principal: RequestPrincipal, selection: ChatDefaultSelection | null) => {
+    if (selection === null) return true;
+    if (!options.providerCatalog) throw new Ws5UnavailableError("provider catalog missing");
+    return chatDefaultRouteOffered(await options.providerCatalog.getCatalog(principal), selection);
+  };
+  const notOffered = (context: Context) => context.json({
+    error: ws5SafeError("provider_unavailable", "That agent or model can't be a default. Choose one from the list."),
+  }, 400);
   const limit = bodyLimit({ maxSize: MAX_BODY_BYTES });
 
   routes.get("/api/chat/defaults", async (context) => {
@@ -49,16 +65,18 @@ export function createChatDefaultsRoutes(options: {
   });
   routes.put("/api/chat/defaults/new-chat", limit, async (context) => {
     try {
-      const { owner, repository } = access(context);
+      const { principal, owner, repository } = access(context);
       const input = UpdateChatDefaultRequestSchema.parse(await context.req.json());
+      if (!await offered(principal, input.selection)) return notOffered(context);
       return context.json(ChatDefaultsSchema.parse(await repository.setNewChat(owner, input)));
     } catch (error: unknown) { return defaultsFailure(context, error); }
   });
   routes.put("/api/chat/defaults/projects/:projectId", limit, async (context) => {
     try {
-      const { owner, repository } = access(context);
+      const { principal, owner, repository } = access(context);
       const projectId = ChatDefaultsProjectIdSchema.parse(context.req.param("projectId"));
       const input = UpdateChatDefaultRequestSchema.parse(await context.req.json());
+      if (!await offered(principal, input.selection)) return notOffered(context);
       return context.json(ChatDefaultsSchema.parse(await repository.setProject(owner, projectId, input)));
     } catch (error: unknown) { return defaultsFailure(context, error); }
   });

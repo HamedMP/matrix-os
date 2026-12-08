@@ -1,4 +1,5 @@
 import type { Context, Hono } from "hono";
+import type { CanonicalProviderCatalog } from "@matrix-os/contracts";
 import type { RequestPrincipal } from "../request-principal.js";
 import type { CanonicalChatOrchestrator } from "./orchestrator.js";
 import type { ChatRepository } from "./repository.js";
@@ -25,6 +26,8 @@ export interface Ws5ChatRouteOptions {
   getPrincipal(context: Context): RequestPrincipal;
   /** Flag source for the WS-5 gates; the process environment by default. */
   env?: Readonly<Record<string, string | undefined>>;
+  /** Provider V3 chat catalog: Chat defaults writes are checked against it (D61). */
+  providerCatalog?: { getCatalog(principal: RequestPrincipal): Promise<CanonicalProviderCatalog> } | null;
 }
 
 /**
@@ -45,7 +48,8 @@ export function registerWs5ChatRoutes(options: Ws5ChatRouteOptions): void {
   }));
   const memory = chatRepository ? new MemoryRepository(chatRepository.kysely as never) : null;
   app.route("/", createMemoryRoutes({ repository: memory, getPrincipal, env }));
-  app.route("/", createChatDefaultsRoutes({ repository: chatRepository ? new ChatDefaultsRepository(chatRepository.kysely as never) : null, getPrincipal, env }));
+  app.route("/", createChatDefaultsRoutes({ repository: chatRepository ? new ChatDefaultsRepository(chatRepository.kysely as never) : null,
+    getPrincipal, env, providerCatalog: options.providerCatalog ?? null }));
   app.route("/", createMemoryLearningRoutes({
     learning: chatRepository && memory ? new MemoryLearningService(chatRepository, memory, env) : null,
     port: memory ? createMemoryPort(memory) : null,

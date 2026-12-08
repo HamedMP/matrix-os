@@ -7,7 +7,8 @@ import { CanonicalChatProviderRegistry } from "../../../packages/gateway/src/cha
 import { ChatDefaultsRepository } from "../../../packages/gateway/src/chat/chat-defaults-repository.js";
 import { createChatDefaultsRoutes } from "../../../packages/gateway/src/chat/chat-defaults-routes.js";
 import { adapter, catalog } from "../chat-orchestrator-test-support.js";
-import { createWs5TestApp } from "./ws5-test-app.js";
+import { createWs5TestApp, WS5_TEST_ENV } from "./ws5-test-app.js";
+import { chatDefaultsCatalog } from "../../ui/chat/chat-defaults-fixtures.js";
 
 const ownerId = "user_ws5_owner";
 const principal = { userId: ownerId, source: "jwt" as const };
@@ -228,4 +229,43 @@ it("refuses invalid bodies and project ids with a generic 400", async () => {
 it("refuses an oversized body with 413", async () => {
   const response = await send("PUT", "/api/chat/defaults/new-chat", { baseRevision: 0, selection: sol, pad: "x".repeat(20 * 1024) });
   expect(response.status).toBe(413);
+});
+
+// Fault (D61): a direct SDK write saves a route Provider V3 does not offer, so every host skips it at resolve time and
+// Settings shows a default that can never apply.
+it("accepts only routes the owner's Provider V3 catalog offers, and fails closed without a catalog", async () => {
+  const strict = chatDefaultsCatalog((catalog) => {
+    catalog.instances[1]!.availability = "unavailable";
+    catalog.instances[1]!.unavailabilityReason = "runtime_unavailable";
+  });
+  const reads: unknown[] = [];
+  const app = new Hono();
+  app.route("/", createChatDefaultsRoutes({ repository: new ChatDefaultsRepository(h.fixture.db as never),
+    getPrincipal: () => principal, env: WS5_TEST_ENV,
+    providerCatalog: { getCatalog: async (who) => { reads.push(who); return strict; } } }));
+  const put = (path: string, selection: unknown, baseRevision = 0) => app.request(path, { method: "PUT",
+    headers: { "content-type": "application/json" }, body: JSON.stringify({ baseRevision, selection }) });
+  for (const bad of [
+    { instanceId: "missing_instance", model: "gpt-5.6-sol" },
+    { instanceId: "claude_fixture", model: "claude-fable-9" },
+    { instanceId: "claude_fixture", model: "claude-opus-5", options: [{ id: "effort", value: "turbo" }] },
+    { instanceId: "claude_fixture", model: "claude-opus-5", options: [{ id: "speed", value: "low" }] },
+    { instanceId: "claude_fixture", model: "claude-opus-5", interactionMode: "dream" },
+  ]) {
+    const response = await put("/api/chat/defaults/new-chat", bad);
+    expect(response.status).toBe(400);
+    expect(JSON.stringify(await response.json())).not.toMatch(/claude-fable|missing_instance|catalog/i);
+  }
+  expect((await put("/api/chat/defaults/projects/proj_a", { instanceId: "missing_instance", model: "x" })).status).toBe(400);
+  // A known route whose runtime is stopped right now can still be the default; hosts skip it until it runs.
+  expect((await put("/api/chat/defaults/new-chat", { instanceId: "claude_fixture", model: "claude-opus-5",
+    options: [{ id: "effort", value: "high" }] })).status).toBe(200);
+  expect((await put("/api/chat/defaults/new-chat", null, 1)).status).toBe(200);
+  expect(reads).toEqual([principal, principal, principal, principal, principal, principal, principal]);
+
+  const unwired = new Hono();
+  unwired.route("/", createChatDefaultsRoutes({ repository: new ChatDefaultsRepository(h.fixture.db as never),
+    getPrincipal: () => principal, env: WS5_TEST_ENV }));
+  expect((await unwired.request("/api/chat/defaults/new-chat", { method: "PUT", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ baseRevision: 2, selection: { instanceId: "claude_fixture", model: "claude-opus-5" } }) })).status).toBe(503);
 });

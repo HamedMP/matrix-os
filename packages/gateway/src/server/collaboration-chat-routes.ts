@@ -124,7 +124,7 @@ export function registerCollaborationChatRoutes(options: CollaborationChatRouteO
   app.route("/", createAgentThreadChatRoutes({ database: chatRepository?.kysely ?? null, getPrincipal: c => requireRequestPrincipal(c) }));
   registerWs5ChatRoutes({
     app, chatRepository, orchestrator: canonicalChatOrchestrator, getPrincipal: requireRequestPrincipal,
-    recordMemoryUsage: canonicalChatRuntime?.recordMemoryUsage,
+    recordMemoryUsage: canonicalChatRuntime?.recordMemoryUsage, providerCatalog: canonicalChatProviderCatalog,
   });
   const homePath = options.homePath;
   app.route("/", createProjectSetupRoutes({
