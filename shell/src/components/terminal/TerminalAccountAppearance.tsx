@@ -10,7 +10,9 @@ import { Popover as PopoverPrimitive } from "radix-ui";
 import type { TerminalAppearancePatch } from "@matrix-os/contracts/terminal-appearance";
 import { BUILTIN_TERMINAL_THEMES, resolveTerminalTheme, xtermTheme } from "@matrix-os/terminal-themes";
 import {
+  createTerminalAppearanceSession,
   FontCursorBehavior,
+  resetTerminalAppearanceSession,
   selectThemePatch,
   TerminalThemeGallery,
   ThemeSourceGroup,
@@ -52,6 +54,9 @@ function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
+// The look's unsaved edits and open conflict outlive any one owner window.
+const session = createTerminalAppearanceSession();
+
 // Mounted Terminal apps in mount order; one entry per open Terminal window.
 const instances: string[] = [];
 const ownerListeners = new Set<() => void>();
@@ -78,6 +83,7 @@ export function TerminalAccountAppearanceSync(): ReactElement | null {
       if (instances.length === 0) {
         setAccount(null);
         publish(null);
+        resetTerminalAppearanceSession(session);
       }
       notifyOwners();
     };
@@ -87,7 +93,7 @@ export function TerminalAccountAppearanceSync(): ReactElement | null {
 }
 
 function AccountAppearanceOwner(): null {
-  const appearance = useTerminalAppearance(shellAppearanceRequest, { refreshOnFocus: true });
+  const appearance = useTerminalAppearance(shellAppearanceRequest, { refreshOnFocus: true, session });
   const theme = useTheme();
   const setAccount = useTerminalSettings((s) => s.setAccount);
   const mode = theme.mode ?? (document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark");
