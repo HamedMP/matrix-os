@@ -49,6 +49,8 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
   const state = useCalendarState(store);
   // With the office home on, Calendar opens on the Today home (H.4); the grid views stay one click away.
   const officeHomeOn = useOfficeHomeFlag(officeBridge) === true;
+  // CAL-2 also holds when a composer was opened before the proposal's start and saved after it.
+  useEffect(() => { store.setProposalExpiry(officeHomeOn); }, [store, officeHomeOn]);
   const [homeOpen, setHomeOpen] = useState(true);
   const [rabbitRequest, setRabbitRequest] = useState<{ text: string } | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useShortcutSheet();
