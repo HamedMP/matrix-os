@@ -169,12 +169,13 @@ export function createViewInstaller(options: {
   };
   const undoRoot = resolveWithinHome(options.homePath, UNDO_DIR);
   const withUndoLock = createKeyedLock(1);
-  async function reserveUndo(root: string, app: string, stagingId?: string): Promise<UndoRecord> {
+  async function reserveUndo(root: string, app: string, update: Pick<UndoRecord, "stagingId" | "legacyUpdate"> = {}): Promise<UndoRecord> {
     return withUndoLock(root, async () => {
-      if ((await listUndo(root)).records.length >= MAX_UNDO) throw new ViewInstallError("busy");
+      // Migration accounts for a backup already on disk, even when new reservations are full.
+      if (!update.legacyUpdate && (await listUndo(root)).records.length >= MAX_UNDO) throw new ViewInstallError("busy");
       await mkdir(root, { recursive: true });
       const token = `vun_${randomBytes(12).toString("hex")}`;
-      const record = { token, app, path: join(root, `${token}-${app}`), expiresAt: now() + VIEW_UNDO_TTL_MS, stagingId };
+      const record = { token, app, path: join(root, `${token}-${app}`), expiresAt: now() + VIEW_UNDO_TTL_MS, ...update };
       await writeUndoRecord(root, record);
       return record;
     });
@@ -207,7 +208,11 @@ export function createViewInstaller(options: {
   /** Startup: finish or undo a swap a crash interrupted, remove leftover clones and expired uninstalls. */
   const ready = (async () => {
     if (appsDir && undoRoot) await recoverInterruptedUpdates(appsDir, undoRoot);
-    if (appsDir) await recoverAppsDir(appsDir);
+    if (appsDir) await recoverAppsDir(appsDir, async (app, previous) => {
+      if (!undoRoot) throw new ViewInstallError("unavailable");
+      const record = await reserveUndo(undoRoot, app, { legacyUpdate: true });
+      await rename(previous, record.path);
+    });
     await mkdir(stagingRoot, { recursive: true, mode: 0o700 });
     await sweepStaging(stagingRoot, now(), STAGING_MAX_AGE_MS, inUse);
     await sweepUndo();
@@ -349,7 +354,7 @@ export function createViewInstaller(options: {
     if (!undoRoot) throw new ViewInstallError("unavailable");
     const expected = await readInstalledRecord(target);
     if (!expected || await hasLocalChanges(target, expected)) throw new ViewInstallError("conflict");
-    const backup = await reserveUndo(undoRoot, app, stagingId);
+    const backup = await reserveUndo(undoRoot, app, { stagingId });
     let moved = false;
     try {
       await rename(target, backup.path);
