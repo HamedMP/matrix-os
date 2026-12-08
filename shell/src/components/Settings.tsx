@@ -5,7 +5,6 @@ import { useEffect, useEffectEvent, useState } from "react";
 import Image from "next/image";
 import {
   Bell,
-  MicIcon,
   PaletteIcon,
   UserIcon,
   MessageSquareIcon,
@@ -54,8 +53,6 @@ import type { DeveloperToolId } from "./onboarding/developer-tools";
 import type { TerminalLaunchAction } from "@/lib/terminal-launch";
 import OrganizationSection from "./settings/sections/OrganizationSection";
 import { NotificationsSection } from "./settings/sections/NotificationsSection";
-import { ShellVoiceSettings } from "./voice/ShellVoiceSettings";
-import { useShellMatrixAgentEnabled } from "./matrix-agent/use-shell-matrix-agent-enabled";
 
 
 const sections = [
@@ -68,7 +65,6 @@ const sections = [
   { id: "chat-import", label: "Import chats", icon: UploadIcon },
   { id: "plugins", label: "Plugins", icon: PuzzleIcon },
   { id: "notifications", label: "Notifications", icon: Bell },
-  { id: "voice", label: "Voice", icon: MicIcon },
   { id: "appearance", label: "Appearance", icon: PaletteIcon },
   { id: "organization", label: "Organization", icon: UsersIcon },
   { id: "identity-personality", label: "Identity & personality", icon: UserIcon },
@@ -253,11 +249,9 @@ function SettingsFrame({
   const [mobileDetail, setMobileDetail] = useState(openingSection !== "appearance");
   const showMobileAccountFooter = mobile && mobileDetail
     && (Boolean(resolvedLockedSection) || onboardingMode || closeDisabled);
-  const voiceSettingsVisible = useShellMatrixAgentEnabled();
-  const standardFrameSections: SettingsSection[] = (showBillingSection
+  const standardFrameSections: SettingsSection[] = showBillingSection
     ? visibleSections
-    : visibleSections.filter((section) => section.id !== "billing" && section.id !== "organization"))
-    .filter((section) => voiceSettingsVisible || section.id !== "voice");
+    : visibleSections.filter((section) => section.id !== "billing" && section.id !== "organization");
   const frameVisibleSections: SettingsSection[] = onboardingMode
     ? standardFrameSections.reduce<SettingsSection[]>((result, section) => {
         result.push(section);
@@ -411,7 +405,6 @@ function SettingsFrame({
 
             <main hidden={mobile && !mobileDetail} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain">
               {activeSection === "notifications" && <NotificationsSection mobile={mobile} />}
-              {activeSection === "voice" && <ShellVoiceSettings />}
               {activeSection === "appearance" && <AppearanceSection />}
               {showBillingSection && activeSection === "organization" && <OrganizationSection />}
               {activeSection === "agents-providers" && (

@@ -40,13 +40,11 @@ import { useInstalledApps } from "../installed-apps/installed-apps";
 import { useUi } from "../../stores/ui";
 import OrganizationSection from "../organization/OrganizationSection";
 import NotificationsSection from "./sections/NotificationsSection";
-import DesktopVoiceSettings, { VoiceSettingsIcon, useVoiceSettingsVisible } from "../voice/DesktopVoiceSettings";
 
 export type SettingsSectionId =
   | "account"
   | "appearance"
   | "notifications"
-  | "voice"
   | "shortcuts"
   | "installed-apps"
   | "organization"
@@ -74,7 +72,6 @@ const SECTIONS: { id: SettingsSectionId; label: string; icon: React.ReactNode; g
   { id: "chat-import", label: "Import chats", icon: <Upload size={15} />, group: "Integrations" },
   { id: "cli", label: "CLI", icon: <SquareTerminal size={15} />, group: "Integrations" },
   { id: "notifications", label: "Notifications", icon: <Bell size={15} />, group: "You" },
-  { id: "voice", label: "Voice", icon: <VoiceSettingsIcon />, group: "You" },
   { id: "appearance", label: "Appearance", icon: <Palette size={15} />, group: "You" },
   { id: "shortcuts", label: "Shortcuts", icon: <KeyboardIcon size={15} />, group: "You" },
   { id: "installed-apps", label: "Installed apps", icon: <AppWindow size={15} />, group: "You" },
@@ -111,7 +108,6 @@ export function SettingsSidebar({
 }) {
   // Installed apps is listed only where this computer can install them.
   const installsAvailable = useInstalledApps()?.available === true;
-  const voiceVisible = useVoiceSettingsVisible();
   return (
     <nav
       aria-label="Settings sections"
@@ -123,7 +119,7 @@ export function SettingsSidebar({
           <span className="px-2.5 pt-2 pb-1 text-xs font-normal" style={{ color: "var(--text-tertiary)" }}>
             {group}
           </span>
-          {SECTIONS_BY_GROUP[group]?.filter((s) => (installsAvailable || s.id !== "installed-apps") && (voiceVisible || s.id !== "voice")).map((s) => {
+          {SECTIONS_BY_GROUP[group]?.filter((s) => installsAvailable || s.id !== "installed-apps").map((s) => {
             const active = s.id === section;
             return (
               <button
@@ -181,7 +177,6 @@ export default function SettingsView({
           {section === "account" ? <AccountSection /> : null}
           {section === "billing" ? <BillingSection /> : null}
           {section === "notifications" ? <NotificationsSection /> : null}
-          {section === "voice" ? <DesktopVoiceSettings /> : null}
           {section === "appearance" ? <AppearanceSection /> : null}
           {section === "shortcuts" ? <ShortcutsSection /> : null}
           {section === "installed-apps" ? <InstalledAppsSection /> : null}
