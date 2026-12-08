@@ -1,14 +1,13 @@
 "use client";
 import type { CanonicalProviderInstanceDescriptor, CanonicalProviderSetupAction } from "@matrix-os/contracts";
 import { canonicalProviderModelRouteLabel, isChatgptPlanChatRoute, isManagedPiBotRoute, isMatrixAnthropicChatRoute } from "@matrix-os/contracts";
-import { useState } from "react";
-import { ChatComposerOptionControls, ChatMemorySwitch, ChatModelPicker, chatPermissionModeLabel, nextPlanInteractionMode, PlanModeControl, PLAN_INTERACTION_MODE, planModeSupported, useChatMemoryLearning, useStudioV2Chat, type ChatComposerOptionControl } from "@matrix-os/ui";
+import { ChatComposerOptionControls, ChatMemorySwitch, ChatModelPicker, chatPermissionModeLabel, nextPlanInteractionMode, PlanModeControl, PLAN_INTERACTION_MODE, planModeSupported, useChatMemoryLearning, type ChatComposerOptionControl } from "@matrix-os/ui";
 import { webWs5ChatClient } from "./web-ws5-chat-client";
-import { getShellFeatureFlagSource } from "@/lib/posthog-client";
 import { Cpu } from "@/lib/hugeicons";
 import { openProviderSettings } from "@/lib/canonical-provider-setup";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
 import { WebProviderDriverIcon, type useChatProviderState } from "../chat-app-provider-setup";
+import { useWebStudioV2Chat } from "@/components/chat/use-web-studio-v2-chat";
 
 type ChatProviderState = ReturnType<typeof useChatProviderState>;
 
@@ -31,8 +30,7 @@ export function WebChatComposerControls({ providerState, lockedInstanceId, permi
   chatId?: string | null;
 }) {
   const { selected, activeInstance } = providerState;
-  const [flagSource] = useState(() => getShellFeatureFlagSource());
-  const planEnabled = useStudioV2Chat(flagSource) === true;
+  const planEnabled = useWebStudioV2Chat() === true;
   const memory = useChatMemoryLearning(planEnabled ? webWs5ChatClient() : null, planEnabled && chatId?.startsWith("chat_") ? chatId : null);
   const label = canonicalProviderModelRouteLabel(activeInstance ?? undefined, providerState.displayModelLabel ?? "Choose model");
   const statusLabel = providerState.loading && providerState.selectionStatus !== "Credit reserved" ? null : providerState.selectionStatus;

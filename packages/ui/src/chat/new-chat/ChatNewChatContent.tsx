@@ -1,6 +1,7 @@
 import { Bug, CircleCheck, Hammer, Search } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import type { ReactNode } from "react";
+import { STUDIO_NEW_CHAT_STARTERS } from "./studio-starters.js";
 
 const STARTERS = [
   { label: "Explore and understand code", icon: Search, tone: "var(--success)" },
@@ -8,6 +9,20 @@ const STARTERS = [
   { label: "Review code and suggest changes", icon: CircleCheck, tone: "var(--success)" },
   { label: "Fix issues and failures", icon: Bug, tone: "var(--warning)" },
 ] as const;
+
+function StudioStarterChips({ onSelect }: { onSelect: (prompt: string) => void }) {
+  return (
+    <div className="mt-3 flex flex-wrap justify-center gap-2" data-slot="chat-studio-starters">
+      {STUDIO_NEW_CHAT_STARTERS.map((label) => (
+        <button key={label} type="button" onClick={() => onSelect(label)}
+          className="rounded-lg border px-3 py-1.5 text-[13px] font-medium outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--composer-focus,var(--accent))]"
+          style={{ borderColor: "var(--border-subtle)", background: "var(--bg-surface)", color: "var(--text-primary)" }}>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 /** The four new-Chat starter prompts shared by Web and Electron Desktop. */
 export function ChatStarterCards({
@@ -53,8 +68,9 @@ export function ChatStarterCards({
  * pass their own logo and onboarding wrapper, and may replace the area above
  * the composer (`body`) without remounting the composer and its draft state.
  */
-export function ChatNewChatContent({ logo, layout, composer, inProject = false, wrapHero = (children) => children, onSelect, body }: {
+export function ChatNewChatContent({ logo, layout, composer, inProject = false, wrapHero = (children) => children, onSelect, body, studio }: {
   logo: ReactNode;
+  studio?: import("./studio-starters.js").ChatNewChatStudio;
   /** A Project's new-Chat draft; hosts and tests find its scroll area by this slot. */
   inProject?: boolean;
   layout: "narrow" | "wide";
@@ -63,6 +79,26 @@ export function ChatNewChatContent({ logo, layout, composer, inProject = false, 
   onSelect: (prompt: string) => void;
   body?: ReactNode;
 }) {
+  if (studio && !body) {
+    return (
+      <div data-slot="chat-new-chat-content" className="flex min-h-0 flex-1 flex-col justify-center overflow-y-auto py-6">
+        {wrapHero(
+          <div className="mx-auto mb-5 grid w-full max-w-[716px] justify-items-center gap-2 px-5 text-center">
+            <h1 className="text-[26px] font-medium leading-[31px]" style={{ color: "var(--text-primary)", fontFamily: "var(--font-heading)" }}>
+              What should we build{studio.projectName ? ` in ${studio.projectName}` : ""}?
+            </h1>
+            {studio.projectName && studio.onStartWithoutProject ? (
+              <button type="button" onClick={studio.onStartWithoutProject} className="text-[14px] hover:underline" style={{ color: "var(--text-tertiary)" }}>
+                or start a chat without a project
+              </button>
+            ) : null}
+          </div>,
+        )}
+        <ChatComposerColumn layout={layout}>{composer}{studio.contextRow}</ChatComposerColumn>
+        <StudioStarterChips onSelect={onSelect} />
+      </div>
+    );
+  }
   return (
     // The root scrolls (not the composer column) so a composer taller than a short phone
     // screen keeps Send reachable while the slash and mention menus above the card stay unclipped.

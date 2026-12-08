@@ -1,8 +1,8 @@
-import { useMemo, useState } from "react";
-import { BtwSheet, ChatMemorySwitch, createMemoryClient, createWs5ChatClient, MemoryRememberedNotices, MessageActionBar, RewindMarker, useBtwSideChat, useChatBranching, useChatMemoryLearning, useStudioV2Chat, type Ws5ChatRequest } from "@matrix-os/ui";
+import { useMemo } from "react";
+import { BtwSheet, ChatMemorySwitch, createMemoryClient, createWs5ChatClient, MemoryRememberedNotices, MessageActionBar, RewindMarker, useBtwSideChat, useChatBranching, useChatMemoryLearning, type Ws5ChatRequest } from "@matrix-os/ui";
 import type { ApiClient } from "../../lib/api";
 import type { ConversationMessagePresentation, ConversationPresentationCallbacks } from "../../components/conversation/presentation";
-import { createDesktopFeatureFlagSource } from "../support/desktop-feature-flags";
+import { useDesktopStudioV2Chat } from "./use-desktop-studio-v2-chat";
 
 /** Adapts the desktop API client to the WS-5 SDK transport. */
 export function desktopWs5Request(api: ApiClient): Ws5ChatRequest {
@@ -23,8 +23,7 @@ export function desktopWs5Request(api: ApiClient): Ws5ChatRequest {
  */
 export function useDesktopChatBranching(api: ApiClient | null | undefined, chatId: string | null, onTranscriptChanged?: () => void,
   transcript?: { lastMessageId: string | undefined; messageCount: number }) {
-  const [flagSource] = useState(createDesktopFeatureFlagSource);
-  const enabled = useStudioV2Chat(flagSource);
+  const enabled = useDesktopStudioV2Chat();
   const client = useMemo(() => (api && enabled === true ? createWs5ChatClient(desktopWs5Request(api)) : null), [api, enabled]);
   const branching = useChatBranching({ client, chatId, ...(onTranscriptChanged ? { onTranscriptChanged } : {}) });
   const memoryClient = useMemo(() => (api && enabled === true ? createMemoryClient(desktopWs5Request(api)) : null), [api, enabled]);
@@ -66,8 +65,7 @@ export function useDesktopChatBranching(api: ApiClient | null | undefined, chatI
 
 /** Electron Desktop "Remember this chat" switch for the composer toolbar (WS-5 C2). Null when the flags are off. */
 export function useDesktopChatMemorySwitch(api: ApiClient | null | undefined, chatId: string | null) {
-  const [flagSource] = useState(createDesktopFeatureFlagSource);
-  const enabled = useStudioV2Chat(flagSource) === true;
+  const enabled = useDesktopStudioV2Chat() === true;
   const client = useMemo(() => (api && enabled ? createWs5ChatClient(desktopWs5Request(api)) : null), [api, enabled]);
   const memory = useChatMemoryLearning(client, chatId);
   return client ? <ChatMemorySwitch learning={memory.learning} shared={memory.shared} error={memory.error} onChange={(next) => { void memory.set(next); }} /> : null;
