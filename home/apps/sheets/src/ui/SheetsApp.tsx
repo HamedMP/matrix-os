@@ -6,7 +6,7 @@
  */
 import { Table } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { AppFrame, FileDropZone, Spinner, createStartFolderMemory, downloadBytes, useAiAccess } from "../../../_shared/office-ui";
+import { AppFrame, FileDropZone, MOD_KEY, ShortcutSheet, Spinner, aiAccessMessage, useShortcutSheet, type ShortcutRow, createStartFolderMemory, downloadBytes, useAiAccess, useOfficeHomeFlag } from "../../../_shared/office-ui";
 import type { OpenRequest } from "../../../_shared/matrix-os";
 import { bridgeSheetsAi } from "../agent";
 import { SessionHost, createRecentFiles, fileName, type SessionDeps } from "../session";
@@ -20,6 +20,7 @@ import { OpenError } from "./OpenError";
 import { SaveAsDialog } from "./SaveAsDialog";
 import { TabLookStore } from "./sheet-tabs-model";
 import { StartScreen } from "./StartScreen";
+import { SheetsHomeScreen } from "./SheetsHome";
 import { UnsavedDialog } from "./UnsavedDialog";
 import { Workbench, type WorkbenchFiles } from "./Workbench";
 
@@ -32,6 +33,17 @@ export interface SheetsAppProps {
   /** Saves a file on this computer. Default: a download through the browser. */
   download?: Download;
 }
+
+/** Every Sheets keyboard action, for the `?` sheet (spec 2788 X-4). */
+const SHEETS_SHORTCUTS: readonly ShortcutRow[] = [
+  { label: "Save", keys: [[MOD_KEY, "S"]] },
+  { label: "Find", keys: [[MOD_KEY, "F"]] },
+  { label: "Undo / redo", keys: [[MOD_KEY, "Z"], [MOD_KEY, "Shift", "Z"]] },
+  { label: "Edit the cell", keys: [["Enter"], ["F2"]] },
+  { label: "Move between cells", keys: [["Tab"], ["Shift", "Tab"]] },
+  // Mod+Shift+K works on every host (Mod+Shift+A is also accepted, but the browser takes it on Web).
+  { label: "Ask about this (cell)", keys: [[MOD_KEY, "Shift", "K"]] },
+];
 
 /** `openRequest()` hands a request out once, so every mount of the app shares one call per bridge. */
 const firstRequests = new WeakMap<object, Promise<OpenRequest | null>>();
@@ -62,7 +74,22 @@ function sessionKey(session: object): number {
 }
 
 export function SheetsApp({ bridge, sessionDeps, host: givenHost, download = downloadBytes }: SheetsAppProps) {
-  const host = useMemo(() => givenHost ?? new SessionHost({ files: bridge.files, db: bridge.db ?? null, log: logFailure, ...sessionDeps }), [givenHost, bridge, sessionDeps]);
+  const officeHome = bridge.officeHome;
+  const host = useMemo(() => givenHost ?? new SessionHost({
+    files: bridge.files, db: bridge.db ?? null, log: logFailure,
+    ...(officeHome ? {
+      recentsMirror: (path: string, kind: "open" | "saved-as" | "saved", editedAt?: string) =>
+        officeHome.touch({
+          path,
+          intent: kind === "saved" ? "save" : "open",
+          ...(kind === "saved-as" ? { edited: true } : {}),
+          ...(editedAt === undefined ? {} : { editedAt }),
+        }),
+    } : {}),
+    ...sessionDeps,
+  }), [givenHost, bridge, sessionDeps, officeHome]);
+  // `studio_v2 && studio_v2_office` (spec 2788 HOME-1): only the start view depends on it.
+  const officeHomeOn = useOfficeHomeFlag(bridge) === true;
   const recents = useMemo(() => createRecentFiles(bridge.db ?? null, { log: logFailure }), [bridge]);
   const tabLooks = useMemo(() => new TabLookStore(bridge, logFailure), [bridge]);
   // The folder the owner last browsed, kept in Sheets' own key-value store.
@@ -75,6 +102,9 @@ export function SheetsApp({ bridge, sessionDeps, host: givenHost, download = dow
   const { run, openFromComputer, requestSaveAs } = flow;
   const [pickerOpen, setPickerOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useShortcutSheet();
+  // Ask a rabbit (HOME-7): the request waits for the new workbook, then belongs to it.
+  const [rabbit, setRabbit] = useState<{ prompt: string; session: object | null } | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -135,6 +165,7 @@ export function SheetsApp({ bridge, sessionDeps, host: givenHost, download = dow
         onSave={flow.submitSaveAs}
       />
       <UnsavedDialog state={sessionState} open={flow.pending !== null} onSave={() => void flow.savePending()} onDiscard={flow.discardPending} onCancel={flow.cancelPending} />
+      <ShortcutSheet open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} rows={SHEETS_SHORTCUTS} />
       <FileDropZone accept={LOCAL_ACCEPT} onFile={flow.openLocalFile} onReject={flow.rejectLocalFile} label="Drop a spreadsheet to open it" />
     </>
   );
@@ -142,13 +173,37 @@ export function SheetsApp({ bridge, sessionDeps, host: givenHost, download = dow
   if (session !== null) {
     return (
       <>
-        <Workbench key={sessionKey(session)} session={session} tabLooks={tabLooks} ai={ai} aiAccess={aiAccess} files={files} download={download} />
+        <Workbench key={sessionKey(session)} session={session} tabLooks={tabLooks} ai={ai} aiAccess={aiAccess} files={files} download={download} askAbout={officeHomeOn}
+          assistantStart={rabbit !== null && rabbit.session === session ? rabbit : null} />
         {dialogs}
       </>
     );
   }
 
   const error = hostState.error;
+  if (officeHomeOn && officeHome && hostState.opening === null && error === null) {
+    return (
+      <>
+        <SheetsHomeScreen
+          officeHome={officeHome}
+          bridge={bridge}
+          recents={recents}
+          opening={hostState.opening !== null}
+          onOpenPath={(path) => void run({ kind: "open", path })}
+          onOpenPicker={() => setPickerOpen(true)}
+          onTemplate={(template) => void run({ kind: "new", template })}
+          onImport={() => setImportOpen(true)}
+          aiHint={aiAccess === "available" || aiAccess === "checking" ? null : aiAccessMessage(ai === null ? "unavailable" : aiAccess, "Sheets", "sheets")}
+          onOpenLocal={openFromComputer}
+          onAskRabbit={(prompt) => {
+            // The request belongs to the workbook this create opened, never to one a racing open put in its place.
+            void run({ kind: "new", onOpened: (session) => setRabbit({ prompt, session }) });
+          }}
+        />
+        {dialogs}
+      </>
+    );
+  }
   return (
     <AppFrame className="sheets-app" title="Sheets" titleIcon={<Table size={18} />}>
       {hostState.opening !== null ? (

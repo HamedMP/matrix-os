@@ -13,6 +13,7 @@ import type { AgentContext, ExplainOutcome, ProposalOutcome, SheetSelection } fr
 import { buildTable, editByInstruction } from "./edit";
 import type { CellAddress, CellRange, SheetCellRef, SheetId } from "./engine";
 import { explainSelection, narrateTrace } from "./explain";
+import { askAboutCell } from "./ask-context";
 import { type AssistantResult, type ProposalResult, pendingOf, resolvedStatus, snapshotProposal } from "./results";
 import { type AssistantIntent, routeInstruction } from "./routing";
 import { fixFinding, formatAsTable } from "./table-format";
@@ -141,6 +142,11 @@ export class SheetsAssistant {
 
   explain(selection: SheetSelection, text = "Explain the selection"): Promise<void> {
     return this.run(text, ["Reading the formula and its inputs", "Asking the assistant"], async (ctx) => this.onAnswer(await explainSelection(ctx, selection), "Explanation"));
+  }
+
+  /** "Ask about this" on a cell (spec 2788 ASK-2): the question with the cell, its formula, precedents and headers. */
+  askAbout(question: string, selection: SheetSelection): Promise<void> {
+    return this.run(question, ["Reading the cell and what it depends on", "Asking the assistant"], async (ctx) => this.onAnswer(await askAboutCell(ctx, selection, question), "Answer"));
   }
 
   trace(selection: SheetSelection, text = "Trace where this value comes from"): Promise<void> {
