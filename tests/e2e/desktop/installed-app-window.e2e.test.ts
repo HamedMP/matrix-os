@@ -6,6 +6,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { _electron, type ElectronApplication, type Page } from "playwright";
 import { startStubGateway, type StubGateway } from "./fixtures/stub-gateway";
 import { closeElectronApp } from "./fixtures/close-electron";
+import { encodeAppDataValue } from "@matrix-os/contracts/app-data";
+import { OPEN_REQUEST_KV_KEY } from "@matrix-os/contracts/office-open-with";
 import { installedAppAccountScope } from "../../../desktop/src/main/installed-apps/account-scope";
 
 const root = resolve(import.meta.dirname, "../../..");
@@ -58,7 +60,11 @@ suite("Electron Desktop installed app windows", () => {
   }, url);
 
   beforeAll(async () => {
-    gateway = await startStubGateway({ installedApp: { slug: "notes", title: "Notes" } });
+    gateway = await startStubGateway({ installedApp: {
+      slug: "notes", title: "Notes", readData: (key) => key === OPEN_REQUEST_KV_KEY ? encodeAppDataValue({
+        path: "Documents/plan.txt", requestedAt: new Date().toISOString(), nonce: "notes-request-1",
+      }) : null,
+    } });
     profile = mkdtempSync(join(tmpdir(), "matrix-installed-app-"));
     writeFileSync(join(profile, "installed-apps.json"), JSON.stringify({
       version: 1, records: [record(NOTES_ID, "notes", "Notes", gateway.url), record(GONE_ID, "gone", "Gone", gateway.url)],
@@ -115,6 +121,15 @@ suite("Electron Desktop installed app windows", () => {
     expect(heading).toBe("Notes app");
   });
 
+  it("reads a Files open request from the signed-in, sandboxed app document", async () => {
+    const request = await app.evaluate(async ({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows().find((candidate) => candidate.getTitle() === "Notes")!;
+      const view = win.contentView.children.find((child) => "webContents" in child) as Electron.WebContentsView;
+      return view.webContents.executeJavaScript("window.openedFile");
+    });
+    expect(request).toMatchObject({ path: "Documents/plan.txt", nonce: "notes-request-1" });
+  });
+
   it("denies popups from the app and keeps its window title", async () => {
     const opened = await app.evaluate(async ({ BrowserWindow }) => {
       const win = BrowserWindow.getAllWindows().find((candidate) => candidate.getTitle() === "Notes")!;
@@ -148,6 +163,24 @@ suite("Electron Desktop installed app windows", () => {
     expect(page).toContain("Gone isn&#39;t available");
     expect(page).toContain("https://installed-app.matrix-os.invalid/retry");
     expect(windows[0]!.viewUrls).toEqual([]);
+  });
+
+  it("closes the window from inside its focused app view, leaving the other windows open", async () => {
+    const closable = await app.evaluate(({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows().find((candidate) => candidate.getTitle() === "Notes")!;
+      const view = win.contentView.children.find((child) => "webContents" in child) as Electron.WebContentsView;
+      const closable = win.isClosable();
+      win.focus();
+      view.webContents.focus();
+      view.webContents.sendInputEvent({ type: "keyDown", keyCode: "W", modifiers: [process.platform === "darwin" ? "meta" : "control"] });
+      return closable;
+    });
+    expect(closable).toBe(true);
+    expect(await until(() => appWindows("Notes"), (wins) => wins.length === 0)).toHaveLength(0);
+    expect(main.isClosed()).toBe(false);
+    expect(await appWindows("Gone")).toHaveLength(1);
+    await openLink(`matrixos://app/${NOTES_ID}`);
+    expect(await until(() => appWindows("Notes"), (wins) => wins.some((win) => win.viewUrls.some((url) => url.includes("/apps/notes/"))))).toHaveLength(1);
   });
 
   it("reopens a closed main window to deliver an app's open request, exactly once", async () => {

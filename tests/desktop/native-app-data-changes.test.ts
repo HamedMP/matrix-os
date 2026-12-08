@@ -1,3 +1,5 @@
+import { once } from "node:events";
+import { WebSocketServer } from "ws";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createNativeAppDataChangeStream, type NativeAppDataChangeSocket } from "../../desktop/src/main/embeds/native-app-data-changes";
 import { NativeAppBridge } from "../../desktop/src/main/embeds/native-app-bridge";
@@ -59,6 +61,31 @@ describe("main process app data change stream", () => {
     f.sockets[0]!.message({ type: "data:change", app: "x", key: "y", padding: "z".repeat(70_000) });
     f.sockets[0]!.message(new ArrayBuffer(4) as unknown as string);
     expect(f.changes).toEqual([{ app: "win-sticky-notes", key: "notes" }]);
+  });
+
+  it("subscribes to a direct gateway with the owner header when it has no platform token endpoint", async () => {
+    const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing test gateway port");
+    const stream = createNativeAppDataChangeStream({
+      getGatewayOrigin: () => `http://127.0.0.1:${address.port}`, getToken: () => "owner",
+      fetchFn: async () => new Response(null, { status: 404 }),
+    });
+    const onChange = vi.fn();
+    const upgraded = vi.fn();
+    server.on("connection", (peer, request) => {
+      upgraded(request.url, request.headers.authorization);
+      peer.send(JSON.stringify({ type: "data:change", app: "docs", key: "open-request" }));
+    });
+    try {
+      stream.update("local", onChange);
+      await vi.waitFor(() => expect(onChange).toHaveBeenCalledWith({ app: "docs", key: "open-request" }));
+      expect(upgraded).toHaveBeenCalledExactlyOnceWith("/ws", "Bearer owner");
+    } finally {
+      stream.update(null, onChange);
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 
   it("stays connected only while app views need it", async () => {

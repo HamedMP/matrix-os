@@ -88,9 +88,7 @@ export function createNativeAppFilesBridge(deps: NativeAppFilesBridgeDependencie
 export type NativeAppFilesBridge = ReturnType<typeof createNativeAppFilesBridge>;
 
 /**
- * Electron has no key-value change events, so an app view checks for a new
- * request when it becomes visible or focused (Files launches or focuses the
- * app right after writing the request) and on a slow timer while visible.
+ * Catch up on open requests missed while the gateway change stream reconnects.
  */
 export function watchOpenRequestSignals(view: Pick<Window, "addEventListener" | "removeEventListener"> & { document: Pick<Document, "visibilityState" | "addEventListener" | "removeEventListener"> }, check: () => void, intervalMs = OPEN_REQUEST_POLL_MS): () => void {
   const onSignal = () => { if (view.document.visibilityState === "visible") check(); };

@@ -28,6 +28,7 @@ import { NATIVE_APP_OS_CHANNEL, createNativeAppOsBridge, createNativeAppOsTransp
 import { NATIVE_APP_COLLABORATION_CHANNEL, NATIVE_COLLABORATION_ERROR_KEY, NativeAppCollaborationError, createNativeAppCollaboration } from "../shared/native-app-collaboration";
 import { CollaborationSafeErrorCodeSchema } from "@matrix-os/contracts";
 import { APP_DATA_CHANGE_CHANNEL, APP_DATA_CHANNEL, AppDataChangeSchema } from "@matrix-os/contracts/app-data";
+import { OPEN_REQUEST_KV_KEY } from "@matrix-os/contracts/office-open-with";
 import { createNativeAppData } from "../shared/native-app-data";
 import { CollaborativeAppParticipantSchema } from "@matrix-os/contracts";
 
@@ -97,7 +98,11 @@ if (process.argv.includes(NATIVE_APP_BRIDGE_ARG)) {
     files: createNativeAppFilesBridge({
       invokeFiles: (input) => ipcRenderer.invoke(APP_FILES_CHANNEL, input),
       invokeOpenRequest: (request) => ipcRenderer.invoke(NATIVE_APP_OPEN_REQUEST_CHANNEL, request),
-      watchOpenRequests: (check) => watchOpenRequestSignals(window, check),
+      watchOpenRequests: (check) => {
+        const stopChanges = keyValue.onDataChange((key) => { if (key === OPEN_REQUEST_KV_KEY) check(); });
+        const stopSignals = watchOpenRequestSignals(window, check);
+        return () => { stopChanges(); stopSignals(); };
+      },
     }),
     appOs: createNativeAppOsBridge(createNativeAppOsTransport(() => {
       const { port1, port2 } = new MessageChannel();

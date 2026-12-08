@@ -36,12 +36,23 @@ function denyAllPermissions(contents: WebContents): void {
   contents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
 }
 
+/** Handle the key before either the state page or the focused app can consume it. */
+export function bindInstalledAppCloseShortcut(win: BrowserWindow, contents: WebContents): void {
+  contents.on("before-input-event", (event, input) => {
+    const modifier = process.platform === "darwin" ? input.meta && !input.control : input.control && !input.meta;
+    if (input.type !== "keyDown" || input.key.toLowerCase() !== "w" || !modifier || input.alt || input.shift || !win.isFocused()) return;
+    event.preventDefault();
+    if (!input.isAutoRepeat) win.close();
+  });
+}
+
 export function createInstalledAppBrowserWindow(options: InstalledAppBrowserWindowOptions) {
   const { record, bounds } = options;
   const win = new BrowserWindow({
     ...bounds,
     title: record.name,
     // App shim windows lack titleBarOverlay; keep the platform title bar everywhere.
+    frame: true,
     titleBarStyle: "default",
     ...(options.appShim ? { appShim: options.appShim } : {}),
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#0e0e13" : "#fafafa",
@@ -56,8 +67,10 @@ export function createInstalledAppBrowserWindow(options: InstalledAppBrowserWind
       disableWakeLocks: true,
     },
   });
+  if (process.platform === "darwin") win.setWindowButtonVisibility(true);
   if (options.appDetails && process.platform === "win32") win.setAppDetails(options.appDetails);
   const contents = win.webContents;
+  bindInstalledAppCloseShortcut(win, contents);
   denyAllPermissions(contents);
   contents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.on("page-title-updated", (event) => event.preventDefault());

@@ -138,20 +138,30 @@ suite("Electron Desktop installed app shims (macOS)", () => {
     expect(await until(() => runningApp(`com.matrix-os.app.${installId}`), (found) => found === null, 10_000)).toBeNull();
   }, 60_000);
 
-  it("quits the shim when its window closes, leaving Matrix running", async () => {
-    await app.evaluate(({ BrowserWindow }) => {
-      BrowserWindow.getAllWindows().find((win) => win.getTitle() === "Notes")?.close();
+  it("reserves a native titlebar and closes only the focused shim with Cmd+W", async () => {
+    const frame = await app.evaluate(({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows().find((candidate) => candidate.getTitle() === "Notes")!;
+      const frame = { titleBarHeight: win.getContentBounds().y - win.getBounds().y, closable: win.isClosable(), movable: win.isMovable() };
+      win.focus();
+      win.webContents.focus();
+      win.webContents.sendInputEvent({ type: "keyDown", keyCode: "W", modifiers: ["meta"] });
+      return frame;
     });
+    expect(frame.titleBarHeight).toBeGreaterThan(0);
+    expect(frame.closable && frame.movable).toBe(true);
     expect(await until(() => runningApp(`com.matrix-os.app.${record.installId}`), (found) => found === null, 15_000)).toBeNull();
     expect((await appWindowTitles()).length).toBeGreaterThan(0);
   }, 30_000);
 
-  it("reopens an app that was open at quit, back in its shim", async () => {
+  it("keeps an app closed after restarting until its shim is explicitly opened", async () => {
     await run("/usr/bin/open", [record.bundlePath!]);
     await until(appWindowTitles, (found) => found.includes("Notes"));
     await closeElectronApp(app, 15_000);
     expect(await until(() => runningApp(`com.matrix-os.app.${record.installId}`), (found) => found === null, 15_000)).toBeNull();
     await launch();
+    expect(await appWindowTitles()).not.toContain("Notes");
+    expect(await runningApp(`com.matrix-os.app.${record.installId}`)).toBeNull();
+    await run("/usr/bin/open", [record.bundlePath!]);
     expect(await until(appWindowTitles, (found) => found.includes("Notes"), 45_000)).toContain("Notes");
     expect(await until(() => runningApp(`com.matrix-os.app.${record.installId}`), (found) => found !== null)).not.toBeNull();
   }, 120_000);

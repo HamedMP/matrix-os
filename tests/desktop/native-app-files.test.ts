@@ -1,3 +1,7 @@
+import { EventEmitter } from "node:events";
+import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { registerBridgeDataRoutes } from "../../packages/gateway/src/server/bridge-routes";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   APP_FILES_CHANNEL,
@@ -30,7 +34,7 @@ const electron = vi.hoisted(() => {
     }
   });
   return {
-    contextBridge: { exposeInMainWorld, executeInMainWorld }, ipcRenderer: { invoke: vi.fn() },
+    contextBridge: { exposeInMainWorld, executeInMainWorld }, ipcRenderer: { invoke: vi.fn(), on: vi.fn(), removeListener: vi.fn() },
     mainWorld: () => mainWorld, resetMainWorld: () => { mainWorld = {}; },
   };
 });
@@ -254,6 +258,57 @@ describe("preload files bridge", () => {
 });
 
 describe("preload exposure", () => {
+  it("delivers a Files handoff through the registered Docs IPC and gateway change stream, and acknowledges it", async () => {
+    const gateway = new Hono();
+    const values = new Map<string, string>();
+    const events = new EventEmitter();
+    const sender = Object.assign(new EventEmitter(), {
+      isDestroyed: () => false, send: (channel: string, value: unknown) => events.emit(channel, {}, value),
+    });
+    const requester = createNativeAppFilesRequester({
+      getToken: () => "owner", getGatewayOrigin: () => "http://localhost:4781",
+      fetchFn: async (url, init) => gateway.fetch(new Request(url, init)),
+    });
+    const bridge = new NativeAppBridge({
+      authGeneration: () => 1, generate: vi.fn(), aiRequest: vi.fn(), request: vi.fn(), gatewayRequest: vi.fn(),
+      gatewayOrigin: () => "http://localhost:4781", filesRequest: requester, getSenderLifecycle: () => sender,
+    });
+    registerBridgeDataRoutes(gateway, {
+      homePath: "/unused", queryEngine: null, appRegistry: null, ensureAppProvisioned: vi.fn(),
+      kvStore: { read: async (app, key) => values.get(`${app}/${key}`) ?? null,
+        write: async (app, key, value) => { values.set(`${app}/${key}`, value); }, delete: vi.fn(), list: vi.fn() },
+      broadcast: (message) => {
+        if (message.type === "data:change") bridge.publishDataChange({ app: message.app, key: message.key });
+      }, logUnexpectedJsonParseFailure: vi.fn(),
+      dataBodyLimit: bodyLimit({ maxSize: 1_000_000 }), queryBodyLimit: bodyLimit({ maxSize: 1_000_000 }),
+    });
+    bridge.register(7, "docs");
+    const handlers = new Map<string, Handler>();
+    bridge.registerIpc({ handle: (channel, handler) => handlers.set(channel, handler as never) });
+    const frame = {};
+    const event = { senderFrame: frame, sender: { id: 7, mainFrame: frame, getURL: () => "http://localhost:4781/apps/docs/", isDestroyed: () => false } };
+    electron.ipcRenderer.invoke.mockImplementation((channel, input) => handlers.get(channel)!(event, input));
+    electron.ipcRenderer.on.mockImplementation((channel, listener) => events.on(channel, listener));
+    electron.ipcRenderer.removeListener.mockImplementation((channel, listener) => events.off(channel, listener));
+    vi.spyOn(process, "argv", "get").mockReturnValue(["electron", "--matrix-app-bridge"]);
+    vi.resetModules();
+    await import("../../desktop/src/preload/index.js");
+    const files = (electron.mainWorld().MatrixOS as { files: ReturnType<typeof createNativeAppFilesBridge> }).files;
+    await expect(files.openRequest()).resolves.toBeNull();
+    const received = vi.fn();
+    const page = Object.assign(new EventTarget(), { document: Object.assign(new EventTarget(), { visibilityState: "hidden" }) });
+    vi.stubGlobal("window", page);
+    const stop = files.onOpenRequest(received);
+    try {
+      const request = { path: "Documents/plan.docx", nonce: "nonce-abcdef", requestedAt: new Date().toISOString() };
+      const response = await gateway.request("/api/bridge/data", { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "write", app: "docs", key: OPEN_REQUEST_KV_KEY, value: encodeNativeAppStoredValue(request) }) });
+      expect(response.status).toBe(200);
+      await vi.waitFor(() => expect(received).toHaveBeenCalledExactlyOnceWith(request));
+      await vi.waitFor(() => expect(decodeNativeAppStoredValue(values.get(`docs/${OPEN_REQUEST_ACK_KV_KEY}`))).toBe(request.nonce));
+    } finally { stop(); bridge.clear(); vi.unstubAllGlobals(); }
+  });
+
   it("exposes files and throws BridgeFileError with a code in the page world", async () => {
     vi.spyOn(process, "argv", "get").mockReturnValue(["electron", "--matrix-app-bridge"]);
     electron.ipcRenderer.invoke.mockImplementation(async (channel: string) => channel === APP_FILES_CHANNEL ? appFileErrorBody("forbidden") : null);

@@ -32,7 +32,7 @@ export interface NativeAppDataChangeStream {
 }
 
 export interface NativeAppDataChangeStreamOptions extends NativeAppRequesterOptions {
-  createWebSocket?: (url: string) => NativeAppDataChangeSocket;
+  createWebSocket?: (url: string, headers?: Record<string, string>) => NativeAppDataChangeSocket;
 }
 
 function errorName(error: unknown): string {
@@ -44,7 +44,11 @@ function errorName(error: unknown): string {
  * app views keep receiving `onDataChange` events whichever windows are open.
  */
 export function createNativeAppDataChangeStream(options: NativeAppDataChangeStreamOptions): NativeAppDataChangeStream {
-  const createWebSocket = options.createWebSocket ?? ((url: string) => new WebSocket(url) as unknown as NativeAppDataChangeSocket);
+  // Electron main runs Node's WebSocket, which accepts headers on the upgrade.
+  const createWebSocket = options.createWebSocket ?? ((url, headers) => {
+    const NativeSocket = WebSocket as unknown as new (url: string, init?: { headers: Record<string, string> }) => NativeAppDataChangeSocket;
+    return new NativeSocket(url, headers ? { headers } : undefined);
+  });
   let session: string | null = null;
   let onChange: (change: unknown) => void = () => undefined;
   /** Bumped on every session change; callbacks from an older generation are ignored. */
@@ -85,11 +89,17 @@ export function createNativeAppDataChangeStream(options: NativeAppDataChangeStre
     }, delay);
   }
 
-  async function socketUrl(): Promise<string> {
+  async function socketTarget(): Promise<{ url: string; headers?: Record<string, string> }> {
     const token = options.getToken();
     if (!token) throw new Error("Authentication required");
     const origin = new URL(options.getGatewayOrigin());
     if (!["https:", "http:"].includes(origin.protocol) || origin.username || origin.password) throw new Error("Invalid gateway origin");
+    const url = new URL("/ws", origin);
+    url.protocol = origin.protocol === "https:" ? "wss:" : "ws:";
+    // A direct development gateway serves /ws but has no platform token issuer.
+    if (origin.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname)) {
+      return { url: url.href, headers: { authorization: `Bearer ${token}` } };
+    }
     const signal = AbortSignal.timeout(WS_TOKEN_TIMEOUT_MS);
     const response = await (options.fetchFn ?? fetch)(new URL("/api/auth/ws-token", origin).toString(), {
       method: "GET", redirect: "error", signal,
@@ -101,10 +111,8 @@ export function createNativeAppDataChangeStream(options: NativeAppDataChangeStre
     }
     const reply = WsTokenReplySchema.safeParse(await readBoundedResponse(response, signal, MAX_WS_TOKEN_REPLY_BYTES));
     if (!reply.success) throw new Error("Change stream token unavailable");
-    const url = new URL("/ws", origin);
-    url.protocol = origin.protocol === "https:" ? "wss:" : "ws:";
     url.searchParams.set("token", reply.data.token);
-    return url.toString();
+    return { url: url.href };
   }
 
   function handleFrame(gen: number, data: unknown): void {
@@ -144,8 +152,8 @@ export function createNativeAppDataChangeStream(options: NativeAppDataChangeStre
   }
 
   async function connect(gen: number): Promise<void> {
-    let url: string;
-    try { url = await socketUrl(); }
+    let target: Awaited<ReturnType<typeof socketTarget>>;
+    try { target = await socketTarget(); }
     catch (error: unknown) {
       console.warn("[native-app-data] change stream unavailable", errorName(error));
       scheduleReconnect(gen);
@@ -153,7 +161,7 @@ export function createNativeAppDataChangeStream(options: NativeAppDataChangeStre
     }
     if (gen !== generation || session === null) return;
     let current: NativeAppDataChangeSocket;
-    try { current = createWebSocket(url); }
+    try { current = createWebSocket(target.url, target.headers); }
     catch (error: unknown) {
       console.warn("[native-app-data] change stream unavailable", errorName(error));
       scheduleReconnect(gen);

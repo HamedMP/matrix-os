@@ -108,13 +108,13 @@ export function createMacInstalledApps(options: MacInstalledAppsOptions) {
   async function confirmRestart(): Promise<boolean> {
     const { response } = await dialog.showMessageBox({
       type: "info", message: "Restart Matrix to finish updating",
-      detail: "Installed apps open again after Matrix restarts.",
+      detail: "Restarting closes installed app windows.",
       buttons: ["Restart", "Later"], defaultId: 0, cancelId: 1,
     });
     return response === 0;
   }
 
-  async function launchShim(installId: string, launchOptions: { background?: boolean }): Promise<boolean> {
+  async function launchShim(installId: string): Promise<boolean> {
     if (stopped || !shims?.running() || !installer) return false;
     try {
       // Verify the bundle before macOS launches it; a stale install is forgotten here.
@@ -122,7 +122,7 @@ export function createMacInstalledApps(options: MacInstalledAppsOptions) {
       // Matrix may have started quitting during verification: a shim opened now
       // would find no server and start Matrix again.
       if (!bundlePath || stopped || !shims?.running()) return false;
-      await runTool("/usr/bin/open", [...(launchOptions.background ? ["-g"] : []), bundlePath], { signal: AbortSignal.timeout(10_000) });
+      await runTool("/usr/bin/open", [bundlePath], { signal: AbortSignal.timeout(10_000) });
       return true;
     } catch (error: unknown) {
       logFailure("could not launch an installed app", error);
@@ -181,11 +181,11 @@ export function createMacInstalledApps(options: MacInstalledAppsOptions) {
     uninstall,
 
     /** Opens the install through its shim bundle, so the window gets its own Dock identity. False when it can't. */
-    launch(installId: string, launchOptions: { background?: boolean } = {}): Promise<boolean> {
+    launch(installId: string): Promise<boolean> {
       if (stopped) return Promise.resolve(false);
       const pending = launching.get(installId);
       if (pending) return pending;
-      const run = launchShim(installId, launchOptions).finally(() => { launching.delete(installId); });
+      const run = launchShim(installId).finally(() => { launching.delete(installId); });
       launching.set(installId, run);
       return run;
     },

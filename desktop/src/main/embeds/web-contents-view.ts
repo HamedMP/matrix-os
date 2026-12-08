@@ -114,7 +114,7 @@ export function createWebContentsView(options: {
     register: (senderId: number, appIdentity: string, routeSlug: string) => void;
     unregister: (senderId: number) => void;
   };
-}): EmbedViewLike & { getScale(): number } {
+}): EmbedViewLike & { webContents: WebContents; getScale(): number } {
   const view = new WebContentsView({
     webPreferences: {
       partition: options.partition,
@@ -328,6 +328,7 @@ export function createWebContentsView(options: {
   };
 
   return {
+    webContents: contents,
     setBounds(bounds: Bounds) {
       const { cornerRadius = 0, ...rectangle } = bounds;
       view.setBounds(rectangle);

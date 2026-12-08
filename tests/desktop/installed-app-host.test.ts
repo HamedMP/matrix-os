@@ -268,3 +268,52 @@ describe("installed app window host", () => {
     expect(window.showState).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("installed window native controls", () => {
+  it.each(["darwin", "win32", "linux"] as const)("closes only its own focused contents on %s", async (platform) => {
+    const { EventEmitter } = await import("node:events");
+    const contents = Object.assign(new EventEmitter(), {
+      session: { setPermissionCheckHandler: vi.fn(), setPermissionRequestHandler: vi.fn() },
+      setWindowOpenHandler: vi.fn(),
+    });
+    class TestWindow extends EventEmitter {
+      constructor(readonly options: Electron.BrowserWindowConstructorOptions) { super(); }
+      webContents = contents;
+      setWindowButtonVisibility = vi.fn();
+      close = vi.fn();
+      isFocused = vi.fn(() => true);
+      isDestroyed = () => false;
+    }
+    vi.resetModules();
+    vi.doMock("electron", () => ({ BrowserWindow: TestWindow, nativeTheme: { shouldUseDarkColors: false } }));
+    const previous = Object.getOwnPropertyDescriptor(process, "platform")!;
+    try {
+      Object.defineProperty(process, "platform", { ...previous, value: platform });
+      const { createInstalledAppBrowserWindow } = await import("@desktop/main/installed-apps/app-window");
+      const focusMain = vi.fn();
+      const { window } = createInstalledAppBrowserWindow({
+        record: RECORD, bounds: { x: 10, y: 10, width: 900, height: 600, minWidth: 480, minHeight: 320 },
+        getStatus: () => signedOut(1), resolveApp: vi.fn(), launch: vi.fn(), createView: vi.fn(), focusMain,
+      });
+      const win = window as unknown as TestWindow;
+      expect(win.options.frame ?? true).toBe(true);
+      expect(win.options.titleBarStyle).toBe("default");
+      expect(win.options.closable ?? true).toBe(true);
+      if (platform === "darwin") expect(win.setWindowButtonVisibility).toHaveBeenCalledWith(true);
+      const event = { preventDefault: vi.fn() };
+      const key = { type: "keyDown", key: "w", meta: platform === "darwin", control: platform !== "darwin" };
+      win.isFocused.mockReturnValueOnce(false);
+      contents.emit("before-input-event", event, key);
+      contents.emit("before-input-event", event, { ...key, shift: true });
+      expect(event.preventDefault).not.toHaveBeenCalled();
+      expect(win.close).not.toHaveBeenCalled();
+      contents.emit("before-input-event", event, key);
+      expect(event.preventDefault).toHaveBeenCalledOnce();
+      expect(win.close).toHaveBeenCalledOnce();
+      expect(focusMain).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(process, "platform", previous);
+      vi.doUnmock("electron");
+    }
+  });
+});

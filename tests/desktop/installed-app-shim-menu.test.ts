@@ -20,7 +20,9 @@ describe("app shim menu", () => {
 
   it("keeps editing and window shortcuts, which Matrix's own menu does not provide inside a shim", () => {
     const template = shimMenuTemplate("Notes", { reload() {}, openInMatrix() {}, showInFinder() {}, uninstall() {} });
-    expect(template.slice(1)).toEqual([{ role: "editMenu" }, { role: "windowMenu" }]);
+    expect(template).toEqual(expect.arrayContaining([{ role: "editMenu" }, { role: "windowMenu" }]));
+    const file = template.find((item) => item.label === "File");
+    expect(file?.submenu).toContainEqual(expect.objectContaining({ role: "close" }));
   });
 
   it("names the app menu as Finder and the Dock do, anti-spoof suffix included", () => {

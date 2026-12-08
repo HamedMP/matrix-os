@@ -50,7 +50,7 @@ export interface StubGateway {
 
 export interface StubGatewayOptions {
   /** Serve one app through the owner launch path: catalog path, session token, and its page. */
-  installedApp?: { slug: string; title: string };
+  installedApp?: { slug: string; title: string; readData?(key: string): string | null };
   /** Serve real Files endpoints behind the isolated fixture's bearer check. */
   ownerFiles?: RequestListener;
   appSharing?: {
@@ -757,8 +757,12 @@ export async function startStubGateway(options: StubGatewayOptions = {}): Promis
     // The launch URL is a session-token capability, not a bearer route.
     if (options.installedApp && req.method === "GET" && path === `/apps/${options.installedApp.slug}/`) {
       if (url.searchParams.get("launch") !== "stub-launch") { json(res, 403, { error: "forbidden" }); return; }
+      const readOnLoad = Boolean(options.installedApp.readData);
+      if (readOnLoad) res.setHeader("Content-Security-Policy", "sandbox allow-scripts allow-forms allow-popups allow-downloads");
       html(res, 200, `<!doctype html><html><head><title>${options.installedApp.title} page</title></head>`
-        + `<body><h1>${options.installedApp.title} app</h1></body></html>`);
+        + `<body><h1>${options.installedApp.title} app</h1>`
+        + (readOnLoad ? "<script>window.openedFile = window.MatrixOS.files.openRequest()</script>" : "")
+        + "</body></html>");
       return;
     }
 
@@ -766,6 +770,14 @@ export async function startStubGateway(options: StubGatewayOptions = {}): Promis
     const syntheticOrganizationRoute = organizationManagement && path.startsWith("/api/organizations");
     if (req.headers.authorization !== `Bearer ${currentToken}` && !syntheticOrganizationRoute) {
       json(res, 401, { error: "unauthorized" });
+      return;
+    }
+
+    if (options.installedApp?.readData && req.method === "POST" && path === "/api/bridge/data") {
+      const { action, app, key } = await readBody(req);
+      if (app !== options.installedApp.slug || typeof key !== "string") json(res, 400, {});
+      else if (action === "read") json(res, 200, { value: options.installedApp.readData(key) });
+      else json(res, 200, { ok: true });
       return;
     }
 

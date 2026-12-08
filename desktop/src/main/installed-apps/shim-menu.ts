@@ -32,6 +32,7 @@ export function shimMenuTemplate(appName: string, actions: ShimMenuActions): Men
         { role: "quit" },
       ],
     },
+    { label: "File", submenu: [{ role: "close" }] },
     { role: "editMenu" },
     { role: "windowMenu" },
   ];

@@ -74,6 +74,7 @@ export function useNativeChatStartup(input: {
         const apps = input.durableState?.document.apps ?? [];
         for (const [index, app] of apps.entries()) {
           if (app.state === "closed"
+            || input.installedApps.some((installed) => installed.path === app.path)
             || apps.findIndex((candidate) => candidate.path === app.path && candidate.state !== "closed") !== index
             || initialTabs.tabs.some((tab) => nativeTabOsViewPath(tab, input.installedApps) === app.path)) continue;
           const destinationPath = app.path.startsWith("__terminal__:") ? "__terminal__" : app.path;

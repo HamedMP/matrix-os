@@ -1,6 +1,6 @@
 // Startup wiring for installed apps (spec 2711). Called once after auth
 // restore and the main window, so index.ts only forwards events. Order:
-// records → (macOS) sweep, prune and the shim server → held deep link → reopen.
+// records → (macOS) sweep, prune and the shim server → held deep link.
 import { screen, shell } from "electron";
 import type { NativeAppBridge } from "../embeds/native-app-bridge";
 import { createNativeAppOpenResolver } from "../embeds/native-app-open";
@@ -11,19 +11,18 @@ import type { LocalStore } from "../persistence/local-store";
 import { fitWindowBoundsToWorkArea } from "../platform/window-bounds";
 import { readInstalledAppOsLoad, type InstalledAppAuthSnapshot } from "./app-host";
 import { installedAppPartition } from "./account-scope";
-import { createInstalledAppBrowserWindow } from "./app-window";
+import { bindInstalledAppCloseShortcut, createInstalledAppBrowserWindow } from "./app-window";
 import type { createInstalledAppDeepLinks } from "./deep-link";
 import type { DesktopReleaseChannel } from "../../shared/channel-identity";
 import { createMacInstalledApps } from "./mac-wiring";
 import { createInstalledAppStore } from "./record-store";
-import { createInstalledAppReopen, reopenEach } from "./reopen";
 import { createInstalledAppsService } from "./service";
 import type { InstallControl } from "./install-control";
 import { createPlatformLaunchers, type PlatformLaunchers } from "./launcher-wiring";
 
 export interface InstalledAppsWiringOptions {
   userData: string;
-  store: Pick<LocalStore, "getInstalledAppWindowBounds" | "setInstalledAppWindowBounds" | "get" | "set" | "delete">;
+  store: Pick<LocalStore, "getInstalledAppWindowBounds" | "setInstalledAppWindowBounds">;
   auth: {
     getStatus(): InstalledAppAuthSnapshot;
     getGatewayOrigin(): string;
@@ -91,7 +90,7 @@ export function installInstalledApps(options: InstalledAppsWiringOptions) {
           return null;
         });
         const appOsLoad = await appOs;
-        return createWebContentsView({
+        const view = createWebContentsView({
           window,
           // The host opens a view only after the record's account scope and app identity matched.
           partition: installedAppPartition(record.accountScope, record.appIdentity, target.slug),
@@ -107,6 +106,8 @@ export function installInstalledApps(options: InstalledAppsWiringOptions) {
             unregister: (senderId) => appBridge.unregister(senderId),
           },
         });
+        bindInstalledAppCloseShortcut(window, view.webContents);
+        return view;
       },
     }),
   });
@@ -115,15 +116,9 @@ export function installInstalledApps(options: InstalledAppsWiringOptions) {
     records, channel: options.channel, ...(options.previewHandle ? { previewHandle: options.previewHandle } : {}),
     service, auth, forgetWindowState, focusMain: options.focusMain, openUrl: options.openUrl, onChanged: options.onChanged,
   }) : null;
-  const reopen = createInstalledAppReopen({ store: {
-    get: () => options.store.get("installedAppsReopen"),
-    set: (value) => options.store.set("installedAppsReopen", value),
-    delete: () => options.store.delete("installedAppsReopen"),
-  } });
-
   /** macOS opens an install through its shim bundle (its own Dock identity); elsewhere, or failing that, a plain window. */
-  async function launch(installId: string, launchOptions: { background?: boolean } = {}): Promise<void> {
-    if (await mac?.launch(installId, launchOptions)) return;
+  async function launch(installId: string): Promise<void> {
+    if (await mac?.launch(installId)) return;
     await service.open(installId);
   }
 
@@ -157,19 +152,17 @@ export function installInstalledApps(options: InstalledAppsWiringOptions) {
     options.deepLinks.ready((installId) => {
       void launch(installId).catch((error: unknown) => logFailure("could not open an app link", error));
     });
-    await reopenEach(await reopen.take(), (installId) => launch(installId, { background: true }));
   })();
 
   return {
     open: (installId: string) => service.open(installId),
     focusedWindow: () => service.focusedWindow(),
-    /** Resolves once records, shims, the held link and reopening are handled. */
+    /** Resolves once records, shims and the held link are handled. */
     started,
     authChanged: (status: InstalledAppAuthSnapshot) => service.authChanged(status),
-    /** Quit: remember open apps, stop taking links and shims, close app windows, and wait for their window state. */
+    /** Quit: stop taking links and shims, close app windows, and wait for their window state. */
     async dispose(): Promise<void> {
       options.deepLinks.detach();
-      await reopen.save(service.openInstallIds()).catch((error: unknown) => logFailure("could not save open apps", error));
       await mac?.stop();
       await service.dispose();
     },

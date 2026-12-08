@@ -50,10 +50,10 @@ afterEach(() => {
 });
 
 describe("canonical Chat runtime startup", () => {
-  function startupApi(document = createDefaultOsViewDocument()) {
+  function startupApi(document = createDefaultOsViewDocument(), apps: { slug: string; name: string; path: string }[] = []) {
     const state = { revision: 1, document, updatedAt: "2026-09-30T00:00:00.000Z" };
     return {
-      get: vi.fn(async (path: string) => path === "/api/os-view-state" ? state : path === "/api/apps" ? { apps: [] } : { legacyDesktopImport: null }),
+      get: vi.fn(async (path: string) => path === "/api/os-view-state" ? state : path === "/api/apps" ? { apps } : { legacyDesktopImport: null }),
       post: vi.fn(async () => state),
       patch: vi.fn(async () => state),
     };
@@ -78,6 +78,22 @@ describe("canonical Chat runtime startup", () => {
     act(() => useTabs.setState(useTabs.getInitialState(), true));
     rerender("second-entry");
     expect(openers.every((destination) => destination.open.mock.calls.length === 2)).toBe(true);
+  });
+
+  it("leaves saved installed apps closed on sign-in until the owner opens one", async () => {
+    const document = createDefaultOsViewDocument();
+    const apps = ["docs", "sheets"].map((slug) => ({
+      slug, name: slug, path: `apps/${slug}/dist/index.html`,
+    }));
+    document.apps = apps.map(({ name, path }) => ({ title: name, path, state: "open" }));
+    document.desktop.icons.push({ path: apps[0]!.path, x: 320, y: 120 });
+    const api = startupApi(document, apps);
+    useConnection.setState({ status: "signed-in", api: api as never });
+    render(<NativeDesktopShell overlayOpen={false} />);
+    await waitFor(() => expect(useTabs.getState().tabs.some((tab) => tab.kind === "work")).toBe(true));
+    expect(useTabs.getState().tabs.filter((tab) => tab.kind === "app")).toEqual([]);
+    fireEvent.doubleClick(await screen.findByRole("button", { name: "docs", exact: true }));
+    expect(useTabs.getState().tabs.filter((tab) => tab.kind === "app").map((tab) => tab.slug)).toEqual(["docs"]);
   });
 
   it("restores duplicate nonclosed durable paths at most once", () => {
