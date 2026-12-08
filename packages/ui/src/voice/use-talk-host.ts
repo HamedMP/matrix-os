@@ -36,7 +36,7 @@ const browserAudio = {
  * Creates the renderer's talk controller on the real microphone and speakers and
  * publishes it; ends talk and releases every device on unmount.
  */
-export function useTalkHost({ transport, surface, defaults, track }: { transport: VoiceTransport; surface: z.infer<typeof VoiceSurfaceSchema>; defaults?: () => TalkDefaults; track?: TalkTrack }): TalkController {
+export function useTalkHost({ transport, surface, defaults, track }: { transport: VoiceTransport; surface: z.infer<typeof VoiceSurfaceSchema> | (() => z.infer<typeof VoiceSurfaceSchema>); defaults?: () => TalkDefaults; track?: TalkTrack }): TalkController {
   const [controller] = useState(() => createTalkController({ transport, audio: browserAudio, store: talkStore, surface, onLevels: setTalkLevels, ...(defaults ? { defaults } : {}), ...(track ? { track } : {}) }));
   useEffect(() => {
     setActive(controller);

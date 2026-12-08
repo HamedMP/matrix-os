@@ -39,4 +39,24 @@ describe("TicketedTalkSurface (WS-12 Discover voice)", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalledWith("stopped"));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it("still joins when the microphone is denied and lets the respondent type the answer", async () => {
+    const socket = new Socket();
+    const transport: VoiceTransport = { capabilities: vi.fn(), createSession: vi.fn(), openSocket: vi.fn(() => socket), endSession: vi.fn(async () => undefined) };
+    const audio: TalkAudio = {
+      startMic: vi.fn(async () => { throw Object.assign(new Error("denied"), { name: "NotAllowedError" }); }),
+      createPlayback: () => ({ enqueue: vi.fn(), playedMs: () => 0, isPlaying: () => false, flush: vi.fn(), close: vi.fn(async () => undefined) }),
+    };
+    const onConnected = vi.fn();
+    render(<TicketedTalkSurface open={{ voiceSessionId: "vs_disc", ticket: "t".repeat(43), wsPath: "/ws/voice/session", epoch: 1, question: "Who do you live with?" }}
+      onConnected={onConnected} onClose={vi.fn()} transport={transport} audio={audio} surface="web_desktop" />);
+    await waitFor(() => expect(transport.openSocket).toHaveBeenCalled());
+    act(() => { socket.readyState = 1; socket.onopen?.({}); });
+    act(() => { socket.onmessage?.({ data: JSON.stringify({ type: "ready", epoch: 1, seq: 1, sessionId: "vs_disc", persona: "juniper", audioLocality: "cloud", output: { codec: "pcm_s16le", sampleRateHz: 16000 }, maxSessionMs: 1000 }) }); });
+    expect(onConnected).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/Microphone is off/)).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("textbox", { name: "Type your answer" }), { target: { value: "My partner and a cat" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send answer" }));
+    expect(socket.sent).toContainEqual(expect.objectContaining({ type: "text_input", text: "My partner and a cat" }));
+  });
 });

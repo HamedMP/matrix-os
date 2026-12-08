@@ -15,6 +15,10 @@ export interface TalkState {
   open: boolean;
   phase: TalkPhase;
   sessionId: string | null;
+  /** The controller that opened this session; only it may close, fail or time it out (hosts share the store). */
+  owner: string | null;
+  /** The microphone could not open; an attached interview continues by typing (text_input). */
+  micOff: boolean;
   epoch: number;
   lastSeq: number;
   persona: VoicePersonaId;
@@ -45,7 +49,7 @@ export interface TalkConfirmation { confirmationId: string; label: string; compu
 export type TalkError = { code: SafeVoiceErrorCode | "update_required" | "offline"; message: string; retryable: boolean };
 
 export const INITIAL_TALK_STATE: TalkState = Object.freeze({
-  open: false, phase: "idle", sessionId: null, epoch: 0, lastSeq: 0, persona: "juniper", turnMode: "hands_free",
+  open: false, phase: "idle", sessionId: null, owner: null, micOff: false, epoch: 0, lastSeq: 0, persona: "juniper", turnMode: "hands_free",
   captions: [], error: null, responseId: null, bufferingBeforeReady: false, slow: false, notes: [], audioLocality: null, chips: [], confirmation: null, confirmationResult: null,
 }) as TalkState;
 
@@ -68,7 +72,8 @@ export function talkError(code: TalkError["code"], retryable = true): TalkError 
 }
 
 export type TalkEvent =
-  | { type: "open"; turnMode: TalkState["turnMode"]; persona?: VoicePersonaId }
+  | { type: "open"; turnMode: TalkState["turnMode"]; persona?: VoicePersonaId; owner?: string }
+  | { type: "mic_unavailable" }
   | { type: "session"; sessionId: string; epoch: number }
   | { type: "frame"; frame: VoiceServerFrame }
   | { type: "buffering"; value: boolean }
@@ -137,7 +142,9 @@ function applyFrame(state: TalkState, frame: VoiceServerFrame): TalkState {
 export function reduceTalk(state: TalkState, event: TalkEvent): TalkState {
   switch (event.type) {
     case "open":
-      return { ...INITIAL_TALK_STATE, open: true, phase: "connecting", turnMode: event.turnMode, persona: event.persona ?? state.persona };
+      return { ...INITIAL_TALK_STATE, open: true, phase: "connecting", turnMode: event.turnMode, persona: event.persona ?? state.persona, owner: event.owner ?? null };
+    case "mic_unavailable":
+      return state.open ? { ...state, micOff: true } : state;
     case "session":
       return state.open ? { ...state, sessionId: event.sessionId, epoch: event.epoch, lastSeq: 0 } : state;
     case "frame":

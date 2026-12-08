@@ -364,6 +364,63 @@ describe("talk liveness (TK-9)", () => {
     expect(store.getState().slow).toBe(true);
   });
 
+  it("an old host's controller never times out or closes a newer host's session", async () => {
+    vi.useFakeTimers();
+    const shared = setup();
+    const store = shared.store;
+    const oldHost = shared.controller;
+    await oldHost.start("hands_free");
+    // A layout swap: a new host (new controller, same shared store) starts while the old one stops.
+    const newHost = createTalkController({ transport: shared.transport, audio: shared.audio, store, surface: "web_mobile" });
+    const stopping = oldHost.stop();
+    await newHost.start("hands_free");
+    await stopping;
+    oldHost.dispose();
+    expect(store.getState().open).toBe(true);
+    store.dispatch({ type: "session", sessionId: "vs_new", epoch: 9 });
+    store.dispatch({ type: "frame", frame: { type: "state", epoch: 9, seq: 1, state: "thinking" } });
+    await vi.advanceTimersByTimeAsync(46_000);
+    // Only the owner's liveness timer may fail it; the new host's own 45 s timer does, the old one must not have earlier.
+    expect(store.getState().open).toBe(true);
+  });
+
+  it("reads the current surface for each session, so one host serves a layout switch", async () => {
+    const shared = setup();
+    let surface: "web_desktop" | "web_mobile" = "web_desktop";
+    const controller = createTalkController({ transport: shared.transport, audio: shared.audio, store: shared.store, surface: () => surface });
+    await controller.start("hands_free");
+    await controller.stop();
+    surface = "web_mobile";
+    await controller.start("hands_free");
+    expect(vi.mocked(shared.transport.createSession).mock.calls.map(([body]) => body.surface)).toEqual(["web_desktop", "web_mobile"]);
+  });
+
+  it("never uploads speech buffered while connecting once the owner paused", async () => {
+    const { controller, socket, say } = setup();
+    await controller.start("hands_free");
+    say(new Uint8Array([1, 1]));
+    await controller.pause();
+    socket.open();
+    socket.receive({ type: "ready", epoch: 4, seq: 1, sessionId: "vs_one", persona: "juniper", audioLocality: "cloud", output: { codec: "pcm_s16le", sampleRateHz: 16000 }, maxSessionMs: 1000 });
+    expect(socket.sent.filter((frame) => frame.type === "audio")).toEqual([]);
+    expect(socket.sent.some((frame) => frame.type === "pause")).toBe(true);
+  });
+
+  it("keeps a second push-to-talk hold before ready from merging into the first turn", async () => {
+    const { controller, socket, say } = setup();
+    await controller.start("push_to_talk");
+    controller.capture("started");
+    say(new Uint8Array([1, 1]));
+    controller.capture("stopped");
+    controller.capture("started");
+    say(new Uint8Array([2, 2]));
+    controller.capture("stopped");
+    socket.open();
+    socket.receive({ type: "ready", epoch: 4, seq: 1, sessionId: "vs_one", persona: "juniper", audioLocality: "cloud", output: { codec: "pcm_s16le", sampleRateHz: 16000 }, maxSessionMs: 1000 });
+    const turn = socket.sent.filter((frame) => frame.type === "capture" || frame.type === "audio");
+    expect(turn.map((frame) => frame.type === "audio" ? atob(frame.data as string).charCodeAt(0) : frame.state)).toEqual(["started", 1, "stopped"]);
+  });
+
   it("does not start talk while offline", async () => {
     const original = Object.getOwnPropertyDescriptor(Navigator.prototype, "onLine") ?? Object.getOwnPropertyDescriptor(globalThis.navigator ?? {}, "onLine");
     const nav = (globalThis.navigator ?? ((globalThis as { navigator?: object }).navigator = {})) as object;

@@ -68,7 +68,9 @@ export function durationBucket(ms: number): string {
 const FALLBACK_DEFAULTS: TalkDefaults = { turnMode: "hands_free", persona: "juniper", interruptBySpeaking: true };
 
 export function createTalkController({ transport, audio, store, surface, onLevels, defaults = () => FALLBACK_DEFAULTS, track, timers = globalThis }: {
-  transport: VoiceTransport; audio: TalkAudio; store: TalkStore; surface: z.infer<typeof VoiceSurfaceSchema>;
+  transport: VoiceTransport; audio: TalkAudio; store: TalkStore;
+  /** The surface, or a getter read at each session start (one host above a Web Desktop/Mobile switch). */
+  surface: z.infer<typeof VoiceSurfaceSchema> | (() => z.infer<typeof VoiceSurfaceSchema>);
   /** Input and output levels for the orb and waveform (not stored: they change 25 times a second). */
   onLevels?: (levels: { input: number; output: number }) => void;
   defaults?: () => TalkDefaults;
@@ -116,7 +118,12 @@ export function createTalkController({ transport, audio, store, surface, onLevel
   let thinkingTimers: Array<ReturnType<typeof setTimeout>> = [];
   let watchedPhase = store.getState().phase;
   const clearThinking = () => { for (const timer of thinkingTimers) timers.clearTimeout(timer); thinkingTimers = []; };
+  const currentSurface = typeof surface === "function" ? surface : () => surface;
+  /** Owner token for the shared store: this controller acts only on sessions it opened. */
+  const ownerId = `talk_${Math.random().toString(36).slice(2, 10)}`;
+  const owns = () => store.getState().owner === ownerId;
   const watchPhase = () => {
+    if (!owns()) { clearThinking(); return; }
     const phase = store.getState().phase;
     if (phase === watchedPhase) return;
     watchedPhase = phase;
@@ -124,7 +131,7 @@ export function createTalkController({ transport, audio, store, surface, onLevel
     if (phase !== "thinking") return;
     thinkingTimers = [
       timers.setTimeout(() => store.dispatch({ type: "slow" }), VOICE_SESSION_LIMITS.thinkingSlowMs),
-      timers.setTimeout(() => { if (store.getState().phase === "thinking") fail({ code: "timeout", message: "Matrix didn't answer in time. Try again.", retryable: true }); }, VOICE_SESSION_LIMITS.thinkingFailMs),
+      timers.setTimeout(() => { if (owns() && store.getState().phase === "thinking") fail({ code: "timeout", message: "Matrix didn't answer in time. Try again.", retryable: true }); }, VOICE_SESSION_LIMITS.thinkingFailMs),
     ];
   };
   // The store outlives a host (it is shared per renderer): a disposed controller stops watching it,
@@ -228,10 +235,11 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       case "ready": {
         ready = true;
         readyAt = Date.now();
-        emitTrack("voice_session_started", { surface, mode: store.getState().turnMode, interview });
+        emitTrack("voice_session_started", { surface: currentSurface(), mode: store.getState().turnMode, interview });
         outputRate = frame.output.sampleRateHz;
         if (readyDeadline) { timers.clearTimeout(readyDeadline); readyDeadline = null; }
-        const queued = preRoll.buffer.drain();
+        const drained = preRoll.buffer.drain();
+        const queued = pausedLocal ? [] : drained;
         const ptt = store.getState().turnMode === "push_to_talk";
         // Push-to-talk held (or released) before ready: replay start, audio, stop in order.
         if (ptt && (holding || (releasedBeforeReady && queued.length > 0))) sendFrame({ type: "capture", state: "started" });
@@ -283,7 +291,7 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       releasedBeforeReady = false;
       ensureWatching();
       // Paint first (TK-2): the listening affordance appears in the same frame as the key.
-      store.dispatch({ type: "open", turnMode, persona });
+      store.dispatch({ type: "open", turnMode, persona, owner: ownerId });
       if (typeof navigator !== "undefined" && navigator.onLine === false) { fail(talkError("offline")); return; }
       await teardown();
       // A Stop (or a newer start) during cleanup cancels this start: it must not open a mic.
@@ -291,26 +299,27 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       const mine = generation;
       abort = new AbortController();
       const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(VOICE_SESSION_LIMITS.connectTimeoutMs)]);
-      let micOpened: Awaited<ReturnType<typeof openMic>>;
+      let micOpened: Awaited<ReturnType<typeof openMic>> | null = null;
       try {
         micOpened = await openMic(mine);
       } catch (error: unknown) {
         if (mine !== generation) return;
         console.warn("[voice] microphone unavailable:", error instanceof Error ? error.name : typeof error);
-        fail(talkError("microphone_denied", false));
-        return;
+        // An interview another service opened still works by typing; talk needs the mic.
+        if (!options.ticketed) { fail(talkError("microphone_denied", false)); return; }
+        store.dispatch({ type: "mic_unavailable" });
       }
       // A newer start may own `mic` by now: this one only ever stops its own.
-      if (mine !== generation) { await micOpened.stop(); return; }
-      if (pausedLocal) await micOpened.stop();
+      if (mine !== generation) { await micOpened?.stop(); return; }
+      if (pausedLocal) await micOpened?.stop();
       else mic = micOpened;
       playback = audio.createPlayback((level) => { levels.output = level; onLevels?.(levels); });
       let session: { sessionId: string; ticket: string; wsPath: string; epoch: number };
       try {
         // A session another service already opened (Discover interviews) comes with its own ticket.
         session = options.ticketed ? options.ticketed : await transport.createSession(options.interview
-          ? { mode: "interview", turnMode, surface, briefId: options.interview.briefId }
-          : { mode: "talk", turnMode, surface }, signal);
+          ? { mode: "interview", turnMode, surface: currentSurface(), briefId: options.interview.briefId }
+          : { mode: "talk", turnMode, surface: currentSurface() }, signal);
       } catch (error: unknown) {
         if (mine !== generation) return;
         fail(error instanceof VoiceTransportError ? talkError(error.code) : talkError(signal.aborted ? "timeout" : "provider_unavailable"));
@@ -359,6 +368,9 @@ export function createTalkController({ transport, audio, store, surface, onLevel
     },
     /** Push-to-talk boundaries: held is "started", released is "stopped" (release to send). */
     capture(state: "started" | "stopped"): void {
+      // One queued turn before ready: a second hold waits until the first has been sent, so the
+      // two utterances never merge into a single provider turn.
+      if (!ready && releasedBeforeReady && !holding) return;
       if (state === "stopped" && holding && !ready) releasedBeforeReady = true;
       holding = state === "started";
       if (ready) sendFrame({ type: "capture", state });
@@ -409,6 +421,8 @@ export function createTalkController({ transport, audio, store, surface, onLevel
     /** HR-5: the mic is released at once (the light goes off); the session stays resumable. */
     async pause(): Promise<void> {
       pausedLocal = true;
+      // Speech buffered while connecting is dropped: nothing reaches the provider after the mic shows off.
+      preRoll.buffer.drain();
       if (ready) sendFrame({ type: "pause" });
       playback?.flush();
       const open = mic;
@@ -442,9 +456,9 @@ export function createTalkController({ transport, audio, store, surface, onLevel
     setPersona(persona: VoicePersonaId): void { store.dispatch({ type: "persona", persona }); },
     /** Stops watching the shared store and clears liveness timers (host unmount); start() resumes. */
     dispose(): void {
-      // A dispose that arrives after a newer start (a replaced host's late cleanup) must not
-      // stop watching that session; the next unmount disposes it.
-      if (store.getState().open) return;
+      // A late dispose must not stop watching a live session this controller itself reopened
+      // (a reused controller); another host's session never keeps it subscribed.
+      if (store.getState().open && owns()) return;
       unwatch?.();
       unwatch = null;
       clearThinking();
@@ -458,7 +472,7 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       stopped += 1;
       await teardown();
       // A start that began while devices were releasing owns the store now.
-      if (starts === startsBefore) store.dispatch({ type: "close" });
+      if (starts === startsBefore && owns()) store.dispatch({ type: "close" });
       if (sessionId) await transport.endSession(sessionId).catch((error: unknown) => console.warn("[voice] end failed:", error instanceof Error ? error.name : typeof error));
     },
     isActive: () => store.getState().open,
