@@ -44,6 +44,8 @@ export interface HandlerContext {
   /** Brings the main window forward, opening Settings there when asked. */
   focusMainWindow: (to?: "settings") => void;
   setTitlebarOverlay: (colors: InvokeRequest<"window:set-titlebar-overlay">) => void;
+  /** Native window theme from the applied Appearance (nativeTheme + window backgrounds). */
+  setWindowAppearance?: (appearance: InvokeRequest<"window:set-appearance">) => void;
   getWhatsNew: () => Promise<{
     release: DesktopReleaseNotes | null;
     shouldOpen: boolean;
@@ -352,6 +354,11 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, ctx: HandlerContext): 
   });
   handle("window:set-titlebar-overlay", (colors) => {
     ctx.setTitlebarOverlay(colors);
+    return { ok: true };
+  });
+  handle("window:set-appearance", (appearance) => {
+    if (!ctx.setWindowAppearance) return { ok: false };
+    ctx.setWindowAppearance(appearance);
     return { ok: true };
   });
   handle("state:get", async ({ key }) => ({

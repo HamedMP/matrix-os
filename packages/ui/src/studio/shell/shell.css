@@ -38,6 +38,13 @@
 .st-pane-divider::after { content: ""; width: 24px; height: 2px; border-radius: var(--studio-radius-full); background: var(--studio-border-strong); }
 
 /* Titlebar `3031:69` */
+/* While Studio shows, the dev-build / preview label sits inside Studio's titlebar instead of a separate
+   strip above it (Hamed P0 item 11). It overrides the banner's inline Matrix-theme colors. */
+[data-studio-active] [data-status-banner] {
+  position: fixed; top: 0; left: 50%; transform: translateX(-50%); z-index: 41; height: var(--studio-size-titlebar); max-width: 36vw;
+  display: flex; align-items: center; padding: 0 8px !important; border: 0; background: transparent !important;
+  color: var(--studio-text-faint) !important; font: var(--studio-text-small); pointer-events: none;
+}
 .st-titlebar {
   height: var(--studio-size-titlebar); display: flex; align-items: center; gap: 6px; padding: 0 8px 0 14px; background: var(--studio-surface-chrome);
   -webkit-app-region: drag; user-select: none;

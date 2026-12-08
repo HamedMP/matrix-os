@@ -79,6 +79,7 @@ import { LOCAL_TERMINAL_EVENTS, LOCAL_TERMINAL_INVOKE } from "./local-terminals"
 import { SHORTCUT_EVENTS, SHORTCUT_INVOKE } from "./shortcuts-ipc";
 import { INSTALLED_APPS_EVENTS, INSTALLED_APPS_INVOKE } from "./installed-apps-ipc";
 import { EMBED_PRESENTATION_INVOKE } from "./studio-presentation";
+import { WINDOW_APPEARANCE_INVOKE } from "./window-appearance";
 
 const Empty = z.object({}).strict();
 
@@ -185,6 +186,7 @@ export const INVOKE_CHANNELS = {
   ...SHORTCUT_INVOKE,
   ...INSTALLED_APPS_INVOKE,
   ...EMBED_PRESENTATION_INVOKE,
+  ...WINDOW_APPEARANCE_INVOKE,
   "terminal:read-clipboard-files": { request: Empty, response: TerminalClipboardResultSchema },
   "analytics:flush-complete": { request: Empty, response: Ok },
   "app:open-chat-complete": { request: NativeAppChatCompletionSchema, response: Ok },
