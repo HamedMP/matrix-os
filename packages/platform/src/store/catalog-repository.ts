@@ -1,13 +1,17 @@
+import { createHmac } from 'node:crypto';
 import { sql } from 'kysely';
+import { z } from 'zod/v4';
 import {
   STORE_CATALOG_PAGE_MAX,
   StoreError,
+  StoreListingIdSchema,
   StoreListingSchema,
   type StoreCatalogPage,
-  type StoreCatalogQuery,
+  type StorePlatformCatalogQuery,
   type StoreListing,
 } from '@matrix-os/contracts/store';
 import type { PlatformDB } from '../db.js';
+import { timingSafeTokenEquals } from '../platform-token.js';
 
 /** Rows the public catalog may ever return: live public listings with a live version. */
 export function publicListingsQuery(db: PlatformDB) {
@@ -47,43 +51,54 @@ export function listingFromRow(row: ListingRow): StoreListing | null {
   return parsed.data;
 }
 
-interface Cursor { s: 'top' | 'new'; k: number | string; id: string }
+const CursorSchema = z.tuple([z.union([z.int().nonnegative(), z.string().max(40)]), StoreListingIdSchema]);
+type Cursor = z.infer<typeof CursorSchema>;
 
-function encodeCursor(cursor: Cursor): string {
-  return Buffer.from(JSON.stringify(cursor)).toString('base64url');
+function cursorMac(key: Buffer, scope: string, payload: string): string {
+  return createHmac('sha256', key).update(`matrix-store-browse/1\0${scope}\0${payload}`).digest('base64url');
 }
 
-function decodeCursor(value: string, sort: 'top' | 'new'): Cursor {
-  try {
-    const parsed = JSON.parse(Buffer.from(value, 'base64url').toString('utf8')) as Partial<Cursor>;
-    if (parsed.s !== sort || typeof parsed.id !== 'string' || parsed.id.length > 96) throw new StoreError('invalid_request');
-    if (sort === 'top' ? typeof parsed.k !== 'number' : typeof parsed.k !== 'string') throw new StoreError('invalid_request');
-    return parsed as Cursor;
-  } catch (error) {
-    if (error instanceof StoreError) throw error;
-    throw new StoreError('invalid_request', error);
+function encodeCursor(key: Buffer, scope: string, cursor: Cursor): string {
+  const payload = Buffer.from(JSON.stringify(cursor)).toString('base64url');
+  return `${payload}.${cursorMac(key, scope, payload)}`;
+}
+
+function decodeCursor(key: Buffer, scope: string, value: string, sort: 'top' | 'new'): Cursor {
+  const [payload, mac, extra] = value.split('.');
+  if (!payload || !mac || extra !== undefined || !timingSafeTokenEquals(mac, cursorMac(key, scope, payload))) {
+    throw new StoreError('invalid_request');
   }
+  let raw: unknown;
+  try { raw = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')); }
+  catch (error) { throw new StoreError('invalid_request', error); }
+  const parsed = CursorSchema.safeParse(raw);
+  if (!parsed.success || (sort === 'top' ? typeof parsed.data[0] !== 'number' : typeof parsed.data[0] !== 'string')) {
+    throw new StoreError('invalid_request');
+  }
+  return parsed.data;
 }
 
-export async function listPublicCatalog(db: PlatformDB, query: StoreCatalogQuery, now: () => Date = () => new Date()): Promise<StoreCatalogPage> {
+export async function listPublicCatalog(db: PlatformDB, query: StorePlatformCatalogQuery, key: Buffer, now: () => Date = () => new Date()): Promise<StoreCatalogPage> {
   const sort = query.sort ?? 'top';
+  const limit = query.limit ?? STORE_CATALOG_PAGE_MAX;
+  const scope = JSON.stringify([sort, query.category ?? null, query.kind ?? null, limit]);
   let q = publicListingsQuery(db);
   if (query.kind) q = q.where('l.kind', '=', query.kind);
   if (query.category) q = q.where('l.category', '=', query.category);
   if (query.cursor) {
-    const cursor = decodeCursor(query.cursor, sort);
+    const [position, id] = decodeCursor(key, scope, query.cursor, sort);
     q = sort === 'top'
-      ? q.where(eb => eb.or([eb('l.install_count', '<', cursor.k as number), eb.and([eb('l.install_count', '=', cursor.k as number), eb('l.id', '>', cursor.id)])]))
-      : q.where(eb => eb.or([eb(sql<string>`coalesce(l.published_at, l.updated_at)`, '<', cursor.k as string), eb.and([eb(sql<string>`coalesce(l.published_at, l.updated_at)`, '=', cursor.k as string), eb('l.id', '>', cursor.id)])]));
+      ? q.where(eb => eb.or([eb('l.install_count', '<', position as number), eb.and([eb('l.install_count', '=', position as number), eb('l.id', '>', id)])]))
+      : q.where(eb => eb.or([eb(sql<string>`coalesce(l.published_at, l.updated_at)`, '<', position as string), eb.and([eb(sql<string>`coalesce(l.published_at, l.updated_at)`, '=', position as string), eb('l.id', '>', id)])]));
   }
   q = sort === 'top'
     ? q.orderBy('l.install_count', 'desc').orderBy('l.id', 'asc')
     : q.orderBy(sql`coalesce(l.published_at, l.updated_at)`, 'desc').orderBy('l.id', 'asc');
-  const rows = await q.limit(STORE_CATALOG_PAGE_MAX + 1).execute();
-  const page = rows.slice(0, STORE_CATALOG_PAGE_MAX);
+  const rows = await q.limit(limit + 1).execute();
+  const page = rows.slice(0, limit);
   const last = page.at(-1);
-  const nextCursor = rows.length > STORE_CATALOG_PAGE_MAX && last
-    ? encodeCursor({ s: sort, k: sort === 'top' ? last.install_count : (last.published_at ?? last.updated_at), id: last.id })
+  const nextCursor = rows.length > limit && last
+    ? encodeCursor(key, scope, [sort === 'top' ? last.install_count : (last.published_at ?? last.updated_at), last.id])
     : null;
   return {
     items: page.map(listingFromRow).filter((l): l is StoreListing => l !== null),

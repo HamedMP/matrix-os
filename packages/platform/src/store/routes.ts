@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod/v4';
-import { StoreCatalogQuerySchema, StoreError, StoreOrgActionSchema, StoreOrgIdSchema, StoreInstallRecordSchema, StoreKillActionSchema, StoreReviewDecisionSchema, StoreSubmissionSchema, StoreListingIdSchema, StoreRatingSetSchema, StoreSearchQuerySchema, storeErrorStatus } from '@matrix-os/contracts/store';
+import { StorePlatformCatalogQuerySchema, StoreError, StoreOrgActionSchema, StoreOrgIdSchema, StoreInstallRecordSchema, StoreKillActionSchema, StoreReviewDecisionSchema, StoreSubmissionSchema, StoreListingIdSchema, StoreRatingSetSchema, StoreSearchQuerySchema, storeErrorStatus } from '@matrix-os/contracts/store';
 import { authenticateStoreMachine } from './machine-auth.js';
 import { listStoreReviews, recordStoreInstall, recordStoreUninstall, setStoreRating } from './ratings-repository.js';
 import type { StoreArtifactStore } from './artifact-store.js';
@@ -16,7 +16,7 @@ import { getPublicListing, listPublicCatalog } from './catalog-repository.js';
 
 export interface StoreRoutesOptions {
   db: PlatformDB | null;
-  /** Signs search cursors with a key shared by every instance (derived from the platform secret). */
+  /** Signs catalog and search cursors with a key shared by every instance (derived from the platform secret). */
   cursorSecret?: string;
   /** Public keys of the artifact keyring (`GET /keys`); computers pin them. */
   keyring?: { id: string; publicKeyPem: string }[];
@@ -54,9 +54,9 @@ export function createStoreRoutes(options: StoreRoutesOptions): Hono {
 
   app.get('/catalog', async c => {
     try {
-      const query = StoreCatalogQuerySchema.safeParse(c.req.query());
+      const query = StorePlatformCatalogQuerySchema.safeParse(c.req.query());
       if (!query.success) throw new StoreError('invalid_request');
-      return c.json(await listPublicCatalog(options.db!, query.data));
+      return c.json(await listPublicCatalog(options.db!, query.data, cursorKey));
     } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
   });
 
