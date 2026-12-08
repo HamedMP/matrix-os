@@ -66,6 +66,12 @@ export function isCarriedByMatcher(id: ShortcutActionId, binding: string): boole
   return isMainProcessShortcut(id) && !isTerminalControlChord(binding);
 }
 
+export interface ShortcutInputMatcher {
+  (event: { preventDefault(): void }, input: ShortcutInput, source: object): void;
+  /** Reports the release of the hold in progress, if any: its key-up can no longer arrive (the window lost focus). */
+  releaseHold(): void;
+}
+
 export function createShortcutInputMatcher(deps: {
   effective(): EffectiveShortcuts;
   platform: ShortcutPlatform;
@@ -77,7 +83,7 @@ export function createShortcutInputMatcher(deps: {
   run(id: ShortcutActionId): void;
   /** The release of a hold action's key. Without it, key-up is left to the page. */
   runUp?(id: ShortcutActionId): void;
-}): (event: { preventDefault(): void }, input: ShortcutInput, source: object) => void {
+}): ShortcutInputMatcher {
   // Rebuilt only when effective() returns a different object.
   let indexed: EffectiveShortcuts | null = null;
   let actionByBinding = new Map<string, ShortcutActionId>();
@@ -101,18 +107,23 @@ export function createShortcutInputMatcher(deps: {
   // The one hold in progress: its action and the physical key that started it.
   let held: { id: ShortcutActionId; code: string } | null = null;
 
+  function releaseHold(): void {
+    if (!held || !deps.runUp) return;
+    const { id } = held;
+    held = null;
+    deps.runUp(id);
+  }
+
   function release(event: { preventDefault(): void }, input: ShortcutInput): void {
     if (!held || !deps.runUp) return;
     // Releasing the key, or any modifier, ends the hold; the order of release does not matter.
     if (input.code !== held.code && !MODIFIER_KEYS.has(input.key)) return;
-    const { id } = held;
-    held = null;
     // The key itself never reaches the page; a modifier release still does, so the page keeps its modifier state.
     if (!MODIFIER_KEYS.has(input.key)) event.preventDefault();
-    deps.runUp(id);
+    releaseHold();
   }
 
-  return (event, input, source) => {
+  const onInput = (event: { preventDefault(): void }, input: ShortcutInput, source: object): void => {
     if (input.type === "keyUp") { release(event, input); return; }
     if (input.type !== "keyDown" || deps.isRecording()) return;
     // The same function the recorder uses, so a recorded key matches on any layout.
@@ -138,11 +149,13 @@ export function createShortcutInputMatcher(deps: {
     // A held key still must not reach the page as a stream of shortcut keys.
     event.preventDefault();
     if (input.isAutoRepeat && !REPEATABLE.has(id)) return;
-    if (KEY_UP_ACTIONS.has(id) && deps.runUp) {
-      // A new hold replaces one whose release never arrived (focus left the window).
-      if (held) deps.runUp(held.id);
-      held = { id, code: input.code };
-    }
+    if (!KEY_UP_ACTIONS.has(id) || !deps.runUp) { deps.run(id); return; }
+    // A new hold replaces one whose release never arrived.
+    releaseHold();
     deps.run(id);
+    // The hold starts only once the press has run: running it can move focus to another window,
+    // and a blur from that must not report the release ahead of the press.
+    held = { id, code: input.code };
   };
+  return Object.assign(onInput, { releaseHold });
 }

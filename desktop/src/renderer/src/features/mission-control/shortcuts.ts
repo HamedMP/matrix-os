@@ -1,4 +1,3 @@
-import { runStudioShortcut } from "../studio/studio-actions";
 import { useEffect } from "react";
 import { isMainShortcutAction, type MainShortcutActionId, type ShortcutActionId } from "@matrix-os/contracts/keyboard-shortcuts";
 import { requestChatSearchShortcut } from "@matrix-os/ui";
@@ -193,9 +192,16 @@ const noEvent = { preventDefault: () => undefined };
  * capture) are announced as a window event; the owning feature subscribes to it.
  */
 export const OWNED_SHORTCUT_EVENT = "matrix:shortcut-action";
-export type OwnedShortcutActionId = "agent.toggle" | "agent.side-panel" | "brain.capture" | "voice.talk" | "voice.dictate";
+const OWNED_SHORTCUT_ACTIONS = ["agent.toggle", "agent.side-panel", "brain.capture", "voice.talk", "voice.dictate"] as const;
+export type OwnedShortcutActionId = (typeof OWNED_SHORTCUT_ACTIONS)[number];
+function isOwnedShortcutAction(id: ShortcutActionId): id is OwnedShortcutActionId {
+  return (OWNED_SHORTCUT_ACTIONS as readonly ShortcutActionId[]).includes(id);
+}
+function dispatchOwned(id: OwnedShortcutActionId, phase: "down" | "up"): void {
+  window.dispatchEvent(new CustomEvent(OWNED_SHORTCUT_EVENT, { detail: { id, phase } }));
+}
 function announce(id: OwnedShortcutActionId): () => void {
-  return () => { window.dispatchEvent(new CustomEvent(OWNED_SHORTCUT_EVENT, { detail: { id, phase: "down" } })); };
+  return () => dispatchOwned(id, "down");
 }
 
 function switchTo(position: number): () => void {
@@ -256,12 +262,23 @@ export function runShortcutAction(id: ShortcutActionId): void {
   if (isGetStartedBlocking()) return;
   // The Terminal window's own actions never reach the main window.
   if (!isMainShortcutAction(id)) return;
-  if (runStudioShortcut(id)) return;
   SHORTCUT_HANDLERS[id]();
+}
+
+/**
+ * The release of a hold action's key (push-to-talk: release to send). Unlike a
+ * press it is never held back by the Getting Started wizard, so a hold that
+ * began before the wizard opened still ends.
+ */
+export function releaseShortcutAction(id: ShortcutActionId): void {
+  if (isOwnedShortcutAction(id)) dispatchOwned(id, "up");
 }
 
 export function useGlobalShortcuts(): void {
   useEffect(() => {
-    return onEvent("shortcut:action", ({ id }) => runShortcutAction(id));
+    return onEvent("shortcut:action", ({ id, phase }) => {
+      if (phase === "up") releaseShortcutAction(id);
+      else runShortcutAction(id);
+    });
   }, []);
 }
