@@ -2,9 +2,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileDelete, trashRestore } from "../../../../packages/gateway/src/trash.js";
-import { sql } from "kysely";
+import { sql, type Kysely } from "kysely";
+import { bootstrapChatDatabase, type ChatDatabase } from "../../../../packages/gateway/src/chat/database.js";
+import { createExecutionAdmissionFence } from "../../../../packages/gateway/src/execution-admission-fence.js";
+import { createGooglePilotCopyLifecycle } from "../../../../packages/gateway/src/startup/google-pilot-copy-lifecycle.js";
+import { createGooglePilotStorage } from "../../../../packages/gateway/src/startup/google-pilot-storage.js";
 import { createGoogleProvenanceStore } from "../../../../packages/gateway/src/google-data/provenance/index.js";
-import { googleContextOriginId } from "../../../../packages/gateway/src/google-data/runtime/contexts.js";
+import { createGoogleContextStore, googleContextOriginId } from "../../../../packages/gateway/src/google-data/runtime/contexts.js";
 import { completeGooglePurgeWithBrain } from "../../../../packages/gateway/src/brain/sources/provenance.js";
 import { createBrainHarness, OWNER, type BrainHarness } from "../brain-test-support.js";
 import type { BrainGoogleSourcesPort } from "../../../../packages/gateway/src/brain/sources/google.js";
@@ -22,6 +26,8 @@ describe("Google provenance for Brain copies", () => {
   afterEach(async () => { await harness?.close(); });
 
   it.each(["original", "moved", "trash", "trashed folder", "edited", "retry", "expired"] as const)("registers copies and handles the %s note", async (location) => {
+    let sourceClock: number | undefined;
+    const revoke = vi.fn(async () => undefined);
     const google: BrainGoogleSourcesPort = {
       resolve: async () => ({
         connectionId, consentId, ownAddresses: ["me@example.org"], accessGranted: true, origin,
@@ -35,10 +41,10 @@ describe("Google provenance for Brain copies", () => {
         },
       }),
       grant: async () => true,
-      revoke: async () => undefined,
+      revoke,
     };
     const complete = async () => { throw new Error("Unapproved Google snippets reached a model"); };
-    harness = await createBrainHarness({ googleSources: google, watchVault: false, answer: {
+    harness = await createBrainHarness({ googleSources: google, watchVault: false, sourceNow: () => new Date(sourceClock ?? Date.now()), answer: {
       describe: async () => ({ available: true, label: "Unapproved test route", allowsGoogleData: true }), complete,
     } });
     await sql`CREATE SCHEMA "brain-people"`.execute(harness.db);
@@ -92,18 +98,55 @@ describe("Google provenance for Brain copies", () => {
     expect(preview.counts).toEqual({ items: 4, people: 1, subscriptions: 0, dates: 0, appRows: 1, reminders: 0, accessGrant: 1 });
     const vault = harness.brain.runtime!.vault;
     if (location === "expired") {
-      await sql`UPDATE google_copy_registry SET retention_deadline = now() - interval '1 minute' WHERE owner_id = ${OWNER}`.execute(harness.db);
-      await store.queueExpired();
-      const claim = await store.claimPurge("legacy-worker", { ownerId: OWNER });
-      expect(claim).not.toBeNull();
-      await store.executeClaim(claim!, { derived: async () => ({ status: "unavailable" }) });
-      await vi.waitFor(async () => {
-        expect(await entities.list(OWNER, { kind: "person" })).toEqual([]);
-        const remaining = await vault.read(path);
-        expect(remaining.content).not.toContain("matrix:derived");
-        expect(remaining.content).toContain("I wrote this line.");
-        expect(await store.inspect(OWNER, "derived", `brain-item-${item!.id}`)).toMatchObject({ state: "deleted" });
-      }, { timeout: 5_000 });
+      const database = harness.db as unknown as Kysely<ChatDatabase>;
+      await bootstrapChatDatabase(database);
+      await createGoogleContextStore(database).migrate();
+      const storage = createGooglePilotStorage(database, { enabled: true, ownerId: OWNER })!;
+      await storage.migrate();
+      const cleanupDeleted = vi.spyOn(storage.provenance, "cleanupDeleted");
+      const sharedSweep = await createGooglePilotCopyLifecycle({
+        database, ownerId: OWNER, storage, fence: createExecutionAdmissionFence(),
+        repository: { publishCommittedExternalOutbox: vi.fn() },
+        registry: { lookupRun: () => null },
+        pendingCount: () => 0, intervalMs: 1_000,
+      });
+      try {
+        // The missing Chat message gives the real shared sweep a harmless receipt to settle.
+        const chatRef = "cm_msg_already_removed";
+        await store.record({
+          ownerId: OWNER, kind: "derived", entityRef: chatRef, contentHash: "a".repeat(64),
+          origins: [{ ...origin, purpose: "assistant", connectionId: "other-chat-origin" }],
+          retention: { choice: "until", deadline: new Date(Date.now() + 60_000).toISOString(), decisionId: "chat-consent" },
+        });
+        const itemRef = `brain-item-${item!.id}`;
+        const registered = await store.inspect(OWNER, "derived", itemRef);
+        expect(registered).not.toBeNull();
+        await store.queueCopies(OWNER, [registered!.id]);
+        sourceClock = Date.now() - 2 * 60_000;
+        await sql`UPDATE google_copy_registry SET retention_deadline = now() - interval '1 minute' WHERE owner_id = ${OWNER}`.execute(harness.db);
+
+        sharedSweep.start();
+        await vi.waitFor(async () => {
+          expect(cleanupDeleted).toHaveBeenCalled();
+          expect(await store.inspect(OWNER, "derived", chatRef)).toMatchObject({ state: "deleted" });
+        }, { timeout: 5_000 });
+        expect(await store.inspect(OWNER, "derived", `brain-entity-${person!.id}`)).toMatchObject({ state: "active" });
+        expect((await sql`SELECT state FROM google_copy_purge_jobs WHERE copy_id = ${registered!.id}`.execute(harness.db)).rows)
+          .toEqual([{ state: "pending" }]);
+        expect((await vault.read(path)).content).toContain("matrix:derived");
+
+        sourceClock = undefined;
+        await vi.waitFor(async () => {
+          expect(await entities.list(OWNER, { kind: "person" })).toEqual([]);
+          const remaining = await vault.read(path);
+          expect(remaining.content).not.toContain("matrix:derived");
+          expect(remaining.content).toContain("I wrote this line.");
+          expect(await store.inspect(OWNER, "derived", itemRef)).toMatchObject({ state: "deleted" });
+        }, { timeout: 5_000 });
+        expect(revoke).not.toHaveBeenCalled();
+      } finally {
+        await sharedSweep.close();
+      }
       return;
     }
     if (location === "edited") {
