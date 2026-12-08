@@ -46,27 +46,24 @@ export function startGrowthWorkers(input: {
 }): RunningWorkers {
   const now = input.now ?? (() => new Date());
   const log = input.log ?? ((message: string) => console.warn(message));
-  const timers: NodeJS.Timeout[] = [];
-  const inFlight = new Set<Promise<unknown>>();
-  let stopped = false;
-  for (const worker of input.workers) {
+  const workers = input.workers.map((worker) => {
+    let pass: Promise<unknown> | undefined;
     const tick = () => {
-      if (stopped) return;
-      const pass = runSingleFlight(input.db, worker, now()).catch((error: unknown) => {
+      if (pass) return;
+      pass = runSingleFlight(input.db, worker, now()).catch((error: unknown) => {
         log(`[growth] worker ${worker.name} failed: ${error instanceof Error ? error.name : 'unknown'}`);
+      }).finally(() => {
+        pass = undefined;
       });
-      inFlight.add(pass);
-      void pass.finally(() => inFlight.delete(pass));
     };
     const timer = setInterval(tick, worker.intervalMs);
     timer.unref?.();
-    timers.push(timer);
-  }
+    return { timer, drain: () => pass };
+  });
   return {
     async stop() {
-      stopped = true;
-      for (const timer of timers) clearInterval(timer);
-      await Promise.allSettled([...inFlight]);
+      for (const { timer } of workers) clearInterval(timer);
+      await Promise.allSettled(workers.map(({ drain }) => drain()));
     },
   };
 }

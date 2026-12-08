@@ -23,7 +23,7 @@ import { releaseExpiredHolds } from './holds-repository.js';
 import { paceInvites } from './invite-pacer.js';
 import { sendDueInvites } from './outbox-sender.js';
 import type { GrowthMailer } from './growth-mailer.js';
-import { startGrowthWorkers, type GrowthWorker } from './workers.js';
+import { startGrowthWorkers, type GrowthWorker, type RunningWorkers } from './workers.js';
 
 /**
  * WS-16 platform composition (spec 2793 §9): one call from `main.ts`. With the
@@ -125,18 +125,17 @@ function telemetryFor(capture: RegisterGrowthDeps['capture']): GrowthTelemetry |
 /**
  * Background passes (spec 2793 §9): hold sweeper (60 s), invite pacer
  * (5 min) and, once a mailer exists (Q14), the outbox sender (30 s). Only on
- * worker-role platforms; one line in platform-startup registers the stop.
+ * worker-role platforms; the startup owner drains the returned handle.
  */
 export function registerGrowthWorkers(input: {
   db: PlatformDB;
   env: NodeJS.ProcessEnv;
   flags?: ServerFeatureFlags;
   enabled: boolean;
-  registerCleanup: (cleanup: () => Promise<void>) => void;
   capture?: RegisterGrowthDeps['capture'];
   mailer?: GrowthMailer;
   fundedRepository?: RegisterGrowthDeps['fundedRepository'];
-}): void {
+}): RunningWorkers | undefined {
   const gates = createGrowthGates({ env: input.env, ...(input.flags ? { flags: input.flags } : {}) });
   if (!input.enabled || !gates.umbrellaOn) return;
   const loaded = loadGrowthConfig(input.env);
@@ -176,6 +175,5 @@ export function registerGrowthWorkers(input: {
       await sendDueInvites({ db, mailer, emails, claimTokenKey, now: () => at, claimUrl: (token) => `${appOrigin}/claim/${token}` });
     }) });
   }
-  const running = startGrowthWorkers({ db: input.db, workers });
-  input.registerCleanup(() => running.stop());
+  return startGrowthWorkers({ db: input.db, workers });
 }
