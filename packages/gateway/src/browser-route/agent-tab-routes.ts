@@ -1,14 +1,17 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { BrowserAgentTabIdSchema } from "@matrix-os/contracts";
+import { z } from "zod/v4";
+import { BrowserAgentTabEventSchema, BrowserAgentTabIdSchema } from "@matrix-os/contracts";
 import type { BrowserLabHandle } from "../browser-lab/routes.js";
 import {
   isInteractiveOwnerPrincipal, isRequestPrincipalError, mapRequestPrincipalError,
   type getOptionalRequestPrincipal,
 } from "../request-principal.js";
+import { createBrowserAgentTabFeed } from "./agent-tab-feed.js";
 import { SharedBrowserError } from "../shared-browser/broker.js";
 
 type AgentTabs = NonNullable<BrowserLabHandle["agentTabs"]>;
+const EventCursor = z.string().regex(/^[0-9]{1,16}$/).transform(Number).pipe(BrowserAgentTabEventSchema.shape.revision);
 type RouteEnv = { Variables: { agentTabs: AgentTabs; ownerId: string } };
 
 export function registerBrowserAgentTabRoutes(app: Hono, options: {
@@ -18,6 +21,8 @@ export function registerBrowserAgentTabRoutes(app: Hono, options: {
   enabled: () => Promise<boolean>;
 }) {
   const routes = new Hono<RouteEnv>();
+  const feed = options.agentTabs && createBrowserAgentTabFeed(options.agentTabs, options.enabled);
+  let closed = false;
   routes.use("*", async (c, next) => {
     c.header("Cache-Control", "no-store");
     let principal;
@@ -32,7 +37,7 @@ export function registerBrowserAgentTabRoutes(app: Hono, options: {
     if (!principal || !isInteractiveOwnerPrincipal(c, principal)) return c.json({ error: "unauthorized" }, 401);
     if (options.ownerId && principal.userId !== options.ownerId) return c.json({ error: "forbidden" }, 403);
     const tabs = options.agentTabs;
-    if (!tabs || !options.ownerId || !(await options.enabled())) return c.json({ error: "unavailable" }, 503);
+    if (closed || !tabs || !options.ownerId || !(await options.enabled()) || closed) return c.json({ error: "unavailable" }, 503);
     if (principal.userId !== tabs.ownerId) return c.json({ error: "forbidden" }, 403);
     const origin = c.req.header("origin");
     if (origin && !tabs.isAllowedOrigin(origin)) return c.json({ error: "forbidden" }, 403);
@@ -43,6 +48,18 @@ export function registerBrowserAgentTabRoutes(app: Hono, options: {
   });
 
   routes.get("/", (c) => c.json(c.var.agentTabs.list()));
+  routes.get("/events", (c) => {
+    const cursor = EventCursor.optional().safeParse(c.req.header("last-event-id"));
+    if (!cursor.success) return c.json({ error: "invalid_cursor" }, 400);
+    const body = feed?.open(c.req.raw.signal, cursor.data);
+    if (!body || body === "busy") return c.json({ error: "unavailable" }, 503);
+    if (body === "resync_required") return c.json({ error: "resync_required" }, 409);
+    return c.body(body, 200, {
+      "Cache-Control": "no-store, no-transform",
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "X-Accel-Buffering": "no",
+    });
+  });
   const limit = bodyLimit({ maxSize: 4096, onError: (c) => c.json({ error: "body_too_large" }, 413) });
   const control = (action: "takeover" | "resume") => async (c: Context<RouteEnv, "/:tabId">) => {
     const id = BrowserAgentTabIdSchema.safeParse(c.req.param("tabId"));
@@ -66,4 +83,10 @@ export function registerBrowserAgentTabRoutes(app: Hono, options: {
   routes.post("/:tabId/take-control", limit, control("takeover"));
   routes.post("/:tabId/hand-back", limit, control("resume"));
   app.route("/api/ws9/browser/agent-tabs", routes);
+  return {
+    close() {
+      closed = true;
+      feed?.close();
+    },
+  };
 }
