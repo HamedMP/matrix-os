@@ -10,6 +10,28 @@ import type { AgentsInboxStore } from "../../../packages/ui/src/agents/inbox-sto
 
 afterEach(cleanup);
 
+it("keeps the connected Rabbits view selected as its inventory count changes", () => {
+  const computers = [emptyComputerInbox("main", "Main computer")];
+  const store: AgentsInboxStore = {
+    getSnapshot: () => computers, subscribe: () => () => undefined,
+    start: vi.fn(), stop: vi.fn(), retry: vi.fn(), act: vi.fn(), opened: vi.fn(), clientFor: () => null, markAllRead: vi.fn(),
+  };
+  const props = { store, onOpen: vi.fn(), device: "test" };
+  const content = <section aria-label="Connected rabbits">Research rabbit</section>;
+  const { rerender } = render(<AgentsPage {...props} rabbits={{ count: null, content }} />);
+  expect(screen.queryByRole("region", { name: "Connected rabbits" })).toBeNull();
+  fireEvent.click(screen.getByRole("tab", { name: "Rabbits" }));
+  expect(screen.getByRole("region", { name: "Connected rabbits" })).toBeVisible();
+  rerender(<AgentsPage {...props} rabbits={{ count: 4, content }} />);
+  expect(screen.getByRole("tab", { name: "Rabbits 4" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("region", { name: "Connected rabbits" })).toBeVisible();
+  rerender(<AgentsPage {...props} rabbits={{ count: 0, content }} />);
+  expect(screen.getByRole("tab", { name: "Rabbits 0" })).toHaveAttribute("aria-selected", "true");
+  rerender(<AgentsPage {...props} />);
+  expect(screen.queryByRole("tab", { name: /Rabbits/ })).toBeNull();
+  expect(screen.getByRole("tab", { name: /Activity/ })).toHaveAttribute("aria-selected", "true");
+});
+
 it("gives empty Activity the full Studio surface and shows the preview split only with an item", () => {
   const computer = { ...emptyComputerInbox("main", "Main computer"), status: "ready" as const, connection: "live" as const };
   let computers = [computer];
