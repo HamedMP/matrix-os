@@ -3,6 +3,7 @@ import type { RabbitConnectionStatus, SlackWorkspaceSummary } from "@matrix-os/c
 import { MessagingRequestError, type MessagingClient } from "./messaging-client.js";
 import { RabbitChannelPanel } from "./RabbitChannelPanel.js";
 import { TelegramChannelPanel } from "./TelegramChannelPanel.js";
+import { RabbitPreferencesPanel } from "./RabbitPreferencesPanel.js";
 import { SlackWorkspacePanel } from "./slack/SlackWorkspacePanel.js";
 
 /**
@@ -127,6 +128,7 @@ export function MessagingOverviewList({ client, computerName, onOpen }: { client
       <div style={box}>
         <ChannelRow name="Allowed senders" detail="Only you can message your Matrix from these apps." divider={false} action={<span style={{ fontSize: 13 }}>Only me</span>} />
       </div>
+      <RabbitPreferencesPanel client={client} />
     </section>
   );
 }

@@ -22,7 +22,8 @@ function transport(handlers: Partial<Record<"whatsapp" | "workspaces" | "telegra
   return {
     get: vi.fn(async (path: string) => {
       const handler = path === "/api/messaging/rabbit/whatsapp" ? handlers.whatsapp : path === "/api/slack/workspaces" ? handlers.workspaces
-        : path === "/api/messaging/rabbit/telegram" ? handlers.telegram ?? (() => ({ ...status(), channel: "telegram", region: "everywhere" })) : undefined;
+        : path === "/api/messaging/rabbit/telegram" ? handlers.telegram ?? (() => ({ ...status(), channel: "telegram", region: "everywhere" }))
+        : path === "/api/messaging/rabbit/preferences" ? () => ({ voiceReplies: true, messageFirst: true, askBeforeActing: true, quietStart: "22:00", quietEnd: "08:00", timezone: "Europe/Berlin", revision: 1 }) : undefined;
       if (!handler) throw new MessagingRequestError(404);
       return handler();
     }),
