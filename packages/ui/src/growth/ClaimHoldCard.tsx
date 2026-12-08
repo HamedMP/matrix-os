@@ -110,7 +110,7 @@ export function ClaimHoldCard({ client, hold, claim, onClaimed, onJoinAgain, joi
   const offset = useServerOffset(hold.serverNow, now);
   const current = useNow(now) + offset;
   const [pending, setPending] = useState(false);
-  const [refused, setRefused] = useState<"expired" | "error" | null>(null);
+  const [refused, setRefused] = useState<"expired" | "used" | "error" | null>(null);
   const mounted = useRef(true);
   useEffect(() => {
     // StrictMode replays setup and cleanup: set it on every setup.
@@ -131,6 +131,10 @@ export function ClaimHoldCard({ client, hold, claim, onClaimed, onJoinAgain, joi
       if (mounted.current) onClaimed(result);
     } catch (error: unknown) {
       if (!mounted.current) return;
+      if (error instanceof GrowthClientError && error.code === "hold_used") {
+        setRefused("used");
+        return;
+      }
       const noHold = error instanceof GrowthClientError
         && (error.code === "hold_expired" || error.code === "not_found");
       setRefused(noHold ? "expired" : "error");
@@ -139,6 +143,9 @@ export function ClaimHoldCard({ client, hold, claim, onClaimed, onJoinAgain, joi
     }
   }
 
+  if (hold.state === "used" || refused === "used") {
+    return <section style={styles.card} data-testid="growth-claim-card"><h2 style={styles.title}>Your free computer is ready</h2></section>;
+  }
   if (expired) return <ExpiredHold onJoinAgain={onJoinAgain} joiningAgain={joiningAgain} joinAgainError={joinAgainError} />;
 
   if (hold.state === "claimed") {

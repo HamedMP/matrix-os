@@ -114,6 +114,34 @@ function useWaitlistState(client: GrowthClient, region: string | undefined, onJo
     return () => { cancelled = true; clearTimeout(timer); };
   }, [client, region, reloadKey]);
 
+  const waitingRegion = entry?.status === "waiting" ? entry.region.id : undefined;
+  const online = useOnline();
+  const wasOnline = useRef(online);
+  useEffect(() => {
+    const reconnected = online && !wasOnline.current;
+    wasOnline.current = online;
+    if (!online || !waitingRegion) return;
+    let active = true;
+    let pending = false;
+    let nextAt = 0;
+    const refresh = async () => {
+      if (pending || document.hidden || Date.now() < nextAt) return;
+      pending = true;
+      nextAt = Date.now() + 10_000;
+      try {
+        const mine = await client.getMyWaitlist();
+        if (active) setEntry(mine.entries.find(item => item.region.id === waitingRegion) ?? null);
+      } catch (error: unknown) {
+        // Keep the joined card visible while a background read is unavailable.
+        if (active && error instanceof GrowthClientError && error.code === "unauthorized") setLoadError(error.code);
+      } finally { pending = false; }
+    };
+    const timer = setInterval(refresh, 60_000);
+    window.addEventListener("focus", refresh);
+    if (reconnected) void refresh();
+    return () => { active = false; clearInterval(timer); window.removeEventListener("focus", refresh); };
+  }, [client, online, region, waitingRegion]);
+
   const join = useCallback(async (useCase: WaitlistUseCase) => {
     if (!capacity || pending) return;
     const startedIn = generation.current;

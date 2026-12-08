@@ -37,6 +37,17 @@ describe("ClaimHoldCard (81.2)", () => {
     expect(screen.getByText(/sleep after 6 hours idle/)).toBeInTheDocument();
   });
 
+  it("keeps a completed computer out of setup when Continue is revalidated", async () => {
+    const onClaimed = vi.fn();
+    const claimHold = vi.fn().mockRejectedValue(new GrowthClientError("hold_used"));
+    render(<ClaimHoldCard client={client({ claimHold })} hold={{ ...HOLD, state: "claimed" }}
+      claim={{ region: "eu-de" }} onClaimed={onClaimed} now={() => NOW} />);
+    fireEvent.click(screen.getByRole("button", { name: "Continue setup" }));
+    expect(await screen.findByText("Your free computer is ready")).toBeInTheDocument();
+    expect(onClaimed).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
   it("omits the credit clause without a campaign amount", () => {
     const { starterCreditMicrousd: _omit, ...hold } = HOLD;
     void _omit;
