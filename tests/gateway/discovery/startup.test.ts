@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { startDiscovery } from "../../../packages/gateway/src/startup/discovery.js";
 import { createEnvDiscoveryFeatureGate } from "../../../packages/gateway/src/discovery/feature-gate.js";
 import { sql } from "kysely";
+import { InterviewService } from "../../../packages/gateway/src/discovery/interview-service.js";
 import { SessionService } from "../../../packages/gateway/src/discovery/session-service.js";
 import { DISCOVERY_HOST_KEY_PATH } from "../../../packages/gateway/src/discovery/host-key.js";
 import { createTestDb, headerActor, req, staticGate } from "./helpers.js";
@@ -74,6 +75,24 @@ describe("startDiscovery", () => {
     } finally {
       await runtime.close();
       sweepExpired.mockRestore();
+      await handle.destroy();
+    }
+  });
+
+  it("shows completions and reconciles reminders on the retention timer, and warns when either fails", async () => {
+    const handle = await createTestDb();
+    const disclose = vi.spyOn(SessionService.prototype, "discloseCompletions").mockRejectedValue(new Error("boom"));
+    const reconcile = vi.spyOn(InterviewService.prototype, "reconcileReminders").mockRejectedValue(new Error("boom"));
+    const warnings: string[] = [];
+    const runtime = await startDiscovery({ kysely: handle.db, ownerId: "o", hostLabel: "x", gate: staticGate("all"), resolveActor: headerActor, sweepIntervalMs: 10, warn: (event) => { warnings.push(event); } });
+    try {
+      await vi.waitFor(() => expect(new Set(warnings)).toEqual(new Set(["discovery_completion_disclosure_failed", "discovery_reminder_reconcile_failed"])));
+      expect(disclose.mock.calls[0]?.[0]).toBeInstanceOf(Date);
+      expect(reconcile.mock.calls[0]?.[0]).toBeInstanceOf(Date);
+    } finally {
+      await runtime.close();
+      disclose.mockRestore();
+      reconcile.mockRestore();
       await handle.destroy();
     }
   });

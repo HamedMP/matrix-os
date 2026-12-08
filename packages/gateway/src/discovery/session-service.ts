@@ -98,8 +98,9 @@ export class SessionService {
    * Shows recorded completions to the organiser. Completion is stored at Share
    * (`completed_at`) and is independent of release, but a hidden-name completion becomes
    * visible (roster status, Home counts, the transcript aggregate) only from the next UTC day,
-   * in one step with everyone else who shared that day. Pressing Share therefore changes
-   * nothing an organiser can observe at that moment, and the step is not tied to any cohort.
+   * in one step with everyone else who shared that day. Pressing Share therefore changes no
+   * status or count an organiser can observe at that moment, and the step is not tied to any
+   * cohort. (A Share that completes a cohort still makes that cohort's transcripts appear.)
    * The hourly sweep calls this; each programme gets one day-stamped event so Home refreshes.
    */
   async discloseCompletions(now: Date = this.now(), batch = 200): Promise<number> {
@@ -436,7 +437,7 @@ export class SessionService {
       }).execute();
       // Completion is recorded now, whatever happens to the transcript. Someone who shows their
       // name is published under it in this transaction, so the roster can say so at once.
-      // A hidden-name share changes nothing the organiser can read: see discloseCompletions.
+      // A hidden-name share changes no status or count the organiser can read: see discloseCompletions.
       await trx.updateTable("discovery_invitations")
         .set({ completed_at: at, ...(choices.showName ? { status: "done" as const, progress: "Done", updated_at: at } : {}) })
         .where("id", "=", row.invitation_id).execute();
