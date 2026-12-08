@@ -96,6 +96,7 @@ import {
 } from "./desktop/WebDesktopControls";
 import { openShellSupport } from "@/lib/posthog-client";
 import { Reorder } from "framer-motion";
+import { useDiscoverCommand } from "./discovery/use-discover-command";
 
 const GATEWAY_URL = getGatewayUrl();
 
@@ -392,6 +393,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
       openWindow(name, path);
     }
   }, [focusCanvasWindow, openWindow, wmRestoreAndFocusWindow]);
+  useDiscoverCommand(openWindow);
 
   // Keep every app entry point on one routing path. Some installed catalog
   // apps (notably Browser) intentionally map to shell-owned behavior instead
