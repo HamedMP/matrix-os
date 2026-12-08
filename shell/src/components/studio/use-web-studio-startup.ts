@@ -1,6 +1,9 @@
 "use client";
 
 import { useCallback } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { appKeys } from "@/api/apps";
+import { useFileWatcher } from "@/hooks/useFileWatcher";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { getGatewayUrl } from "@/lib/gateway";
 import type { ShellSnapshotScope } from "@/lib/shell-snapshot-cache";
@@ -31,7 +34,19 @@ export function useWebStudioStartup({ launchAppPath, sharedTerminalScopeId, cach
   const openAppOrFocus = useCallback((path: string, name: string) => openWebStudioApp(path, name, { openSettings, open }), [openSettings, open]);
   const focusWindow = useCallback((id: string) => useWindowManager.getState().restoreAndFocusWindow(id), []);
   const entryKey = JSON.stringify([cacheScope?.storageKey ?? null, sessionId ?? null, getGatewayUrl()]);
-  const { settled, navigationChangedRef } = useDesktopBootstrap({ cacheScope, entryKey, openWindow });
+  const { loadModules, settled, navigationChangedRef } = useDesktopBootstrap({ cacheScope, entryKey, openWindow });
+  // Desktop's watcher is unmounted while Studio is on screen: newly built apps still appear and refresh search.
+  const queryClient = useQueryClient();
+  useFileWatcher((path: string, event: string) => {
+    if (path === "system/modules.json" && event !== "unlink") {
+      void loadModules();
+      void queryClient.invalidateQueries({ queryKey: appKeys.all() });
+      return;
+    }
+    if (!/^apps\/[^/]+\.html$/.test(path) && !/^apps\/[^/]+\/(index\.html|dist\/index\.html)$/.test(path)) return;
+    void queryClient.invalidateQueries({ queryKey: appKeys.all() });
+    if (event === "unlink") useWindowManager.getState().setWindows((prev) => prev.filter((w) => w.path !== path));
+  });
   useDesktopChatStartup({
     entryKey, settled, navigationChangedRef, launchAppPath, sharedTerminalScopeId,
     apps, dockXOffset: 0, focusCanvasWindow: focusWindow, openAppOrFocus,
