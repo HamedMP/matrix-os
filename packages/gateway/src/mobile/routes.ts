@@ -117,7 +117,9 @@ export function registerMobileRoutes(app: Hono, deps: MobileRouteDeps): void {
       if (claim.kind === "not_found") return fail(c, 401, "unauthorized");
       if (claim.kind === "not_allowed") return fail(c, 400, "invalid_request");
       if (claim.kind === "expired") return c.json({ result: "expired" } satisfies MobileActionResult);
-      if (claim.kind === "already_decided") return c.json({ result: "already_decided", decision: claim.decision } satisfies MobileActionResult);
+      if (claim.kind === "settled") return c.json(claim.result satisfies MobileActionResult);
+      // The other button holds the claim and has not applied: retryable, never a guessed winner.
+      if (claim.kind === "in_flight") return fail(c, 503, "unavailable");
       // Step 2, outside any transaction. WS-4 dedupes on clientRequestId, so a retry after a crash applies once.
       const decided = await port.decide({
         approvalId: row.approval.approvalId,
@@ -128,15 +130,13 @@ export function registerMobileRoutes(app: Hono, deps: MobileRouteDeps): void {
         clientRequestId: clientRequestIdForToken(tokenHash),
         actor: { kind: "human", via: "mobile_action" },
       });
-      if (decided.outcome === "expired") {
-        await deps.tokens.consume(tokenHash);
-        return c.json({ result: "expired" } satisfies MobileActionResult);
-      }
-      await deps.tokens.consume(tokenHash);
-      if (decided.outcome === "applied") return c.json({ result: "applied" } satisfies MobileActionResult);
-      // Another surface decided first: report what actually won, when the port says.
+      // Another surface may have decided first: report what actually won, when the port says.
       const won = decided.decision === undefined ? undefined : decided.decision === "deny" ? "deny" as const : "approve" as const;
-      return c.json((won ? { result: "already_decided", decision: won } : { result: "already_decided" }) satisfies MobileActionResult);
+      const result: MobileActionResult = decided.outcome === "expired" ? { result: "expired" }
+        : decided.outcome === "applied" ? { result: "applied" }
+          : won ? { result: "already_decided", decision: won } : { result: "already_decided" };
+      await deps.tokens.consume(tokenHash, result);
+      return c.json(result);
     } catch (error: unknown) {
       console.error("[mobile] action failed", error instanceof Error ? error.name : typeof error);
       return fail(c, 503, "unavailable");

@@ -7,7 +7,10 @@
 (*            expired AND (claimed = NULL OR claimed = d)                   *)
 (*   decide:  WS-4 ApprovalDecisionPort.decide with the token's            *)
 (*            clientRequestId, outside any transaction (may crash)         *)
-(*   consume: UPDATE tokens SET consumed WHERE not consumed                 *)
+(*   consume: UPDATE tokens SET consumed, outcome WHERE not consumed        *)
+(*            (outcome = what the approval actually is after decide)      *)
+(* A request whose claim fails answers from the stored outcome when the   *)
+(* token was used, and otherwise "try again" or "expired", never a guess. *)
 (* The approval itself is the WS-4 CAS (APR-3) with clientRequestId        *)
 (* dedupe (APR-8). An in-app surface may decide the same approval at any   *)
 (* time with its own clientRequestId.                                      *)
@@ -24,10 +27,12 @@ VARIABLES claimed,       \* NULL or the decision that claimed the token
           approvalBy,    \* "token", "app" or "none": who applied it
           applies,       \* how many times the approval was applied
           pc,            \* per request: "idle" | "claimed" | "done"
-          choice         \* per request: its decision
+          choice,        \* per request: its decision
+          outcomeWon,    \* NULL or the approval's decision stored at consume
+          said           \* per request: NULL or the decision its answer named
 
 NULL == "null"
-vars == <<claimed, consumed, expired, approval, approvalBy, applies, pc, choice>>
+vars == <<claimed, consumed, expired, approval, approvalBy, applies, pc, choice, outcomeWon, said>>
 
 TypeOK ==
   /\ claimed \in Decisions \cup {NULL}
@@ -37,29 +42,39 @@ TypeOK ==
   /\ applies \in 0..2
   /\ pc \in [Requests -> {"idle", "claimed", "done"}]
   /\ choice \in [Requests -> Decisions]
+  /\ outcomeWon \in Decisions \cup {NULL}
+  /\ said \in [Requests -> Decisions \cup {NULL}]
 
 Init ==
   /\ claimed = NULL /\ consumed = FALSE /\ expired = FALSE
   /\ approval = "pending" /\ approvalBy = "none" /\ applies = 0
   /\ pc = [r \in Requests |-> "idle"]
   /\ choice \in [Requests -> Decisions]
+  /\ outcomeWon = NULL
+  /\ said = [r \in Requests |-> NULL]
 
 \* Step 1: the conditional claim. A request whose claim fails is answered
-\* (already_decided or expired) and is done.
+\* from the stored outcome if the token was used, else "try again" or
+\* "expired" (naming no decision), and is done.
 Claim(r) ==
   /\ pc[r] = "idle"
   /\ IF ~consumed /\ ~expired /\ (claimed = NULL \/ claimed = choice[r])
        THEN /\ claimed' = choice[r] /\ pc' = [pc EXCEPT ![r] = "claimed"]
+            /\ UNCHANGED said
        ELSE /\ UNCHANGED claimed /\ pc' = [pc EXCEPT ![r] = "done"]
-  /\ UNCHANGED <<consumed, expired, approval, approvalBy, applies, choice>>
+            /\ said' = [said EXCEPT ![r] = IF consumed THEN outcomeWon ELSE NULL]
+  /\ UNCHANGED <<consumed, expired, approval, approvalBy, applies, choice, outcomeWon>>
 
 \* Step 2: the port. Same clientRequestId (the token's) replays; another
 \* caller after a decision is stale. Either way the request then consumes.
 DecideAndConsume(r) ==
   /\ pc[r] = "claimed"
-  /\ IF approval = "pending"
-       THEN /\ approval' = choice[r] /\ approvalBy' = "token" /\ applies' = applies + 1
-       ELSE UNCHANGED <<approval, approvalBy, applies>>
+  /\ LET won == IF approval = "pending" THEN choice[r] ELSE approval IN
+       /\ IF approval = "pending"
+            THEN /\ approval' = choice[r] /\ approvalBy' = "token" /\ applies' = applies + 1
+            ELSE UNCHANGED <<approval, approvalBy, applies>>
+       /\ outcomeWon' = won
+       /\ said' = [said EXCEPT ![r] = won]
   /\ consumed' = TRUE
   /\ pc' = [pc EXCEPT ![r] = "done"]
   /\ UNCHANGED <<claimed, expired, choice>>
@@ -69,7 +84,7 @@ DecideAndConsume(r) ==
 CrashAfterClaim(r) ==
   /\ pc[r] = "claimed"
   /\ pc' = [pc EXCEPT ![r] = "done"]
-  /\ UNCHANGED <<claimed, consumed, expired, approval, approvalBy, applies, choice>>
+  /\ UNCHANGED <<claimed, consumed, expired, approval, approvalBy, applies, choice, outcomeWon, said>>
 
 \* A crash after the port applied but before consume.
 CrashAfterDecide(r) ==
@@ -77,16 +92,16 @@ CrashAfterDecide(r) ==
   /\ approval = "pending"
   /\ approval' = choice[r] /\ approvalBy' = "token" /\ applies' = applies + 1
   /\ pc' = [pc EXCEPT ![r] = "done"]
-  /\ UNCHANGED <<claimed, consumed, expired, choice>>
+  /\ UNCHANGED <<claimed, consumed, expired, choice, outcomeWon, said>>
 
 InAppDecide(d) ==
   /\ approval = "pending"
   /\ approval' = d /\ approvalBy' = "app" /\ applies' = applies + 1
-  /\ UNCHANGED <<claimed, consumed, expired, pc, choice>>
+  /\ UNCHANGED <<claimed, consumed, expired, pc, choice, outcomeWon, said>>
 
 Expire ==
   /\ ~expired /\ expired' = TRUE
-  /\ UNCHANGED <<claimed, consumed, approval, approvalBy, applies, pc, choice>>
+  /\ UNCHANGED <<claimed, consumed, approval, approvalBy, applies, pc, choice, outcomeWon, said>>
 
 \* Every request answered and nothing left to happen: the run is over.
 Terminated ==
@@ -112,6 +127,10 @@ ClaimIsStable == [][claimed # NULL => claimed' = claimed]_vars
 \* What the token applied is what it claimed: a token never applies a
 \* decision other than the one that won its claim.
 TokenAppliesItsClaim == (approvalBy = "token") => (approval = claimed)
+
+\* Every answer that names a decision names the one the approval really
+\* has: a retry never reports the claim when another surface won.
+HonestAnswers == \A r \in Requests : said[r] # NULL => said[r] = approval
 
 \* A consumed token was claimed first.
 ConsumedImpliesClaimed == consumed => claimed # NULL
