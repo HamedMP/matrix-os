@@ -16,7 +16,7 @@ export function useRabbitProfile(client: RabbitsClient, rabbitId: string) {
   const [generation, setGeneration] = useState(0);
   const reload = useCallback(() => setGeneration((value) => value + 1), []);
   // Saves and actions run one at a time, each on the newest revision the server returned.
-  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const queue = useRef<Promise<unknown> | null>(null);
   const revision = useRef<number | null>(null);
   // The edit waiting for its debounce, sent at once if the view closes first.
   const waiting = useRef<{ rabbitId: string; patch: NonNullable<ReturnType<typeof pendingPatch>> } | null>(null);
@@ -54,7 +54,7 @@ export function useRabbitProfile(client: RabbitsClient, rabbitId: string) {
     const timer = setTimeout(() => {
       waiting.current = null;
       dispatch({ type: "sent" });
-      queue.current = queue.current.then(() => client.update(rabbitId, patch).then(
+      queue.current = (queue.current ?? Promise.resolve()).then(() => client.update(rabbitId, patch).then(
         (result) => {
           revision.current = result.ok ? result.profile.revision : result.conflict.revision;
           dispatch(result.ok ? { type: "saved", profile: result.profile } : { type: "conflict", current: result.conflict });
@@ -81,7 +81,7 @@ export function useRabbitProfile(client: RabbitsClient, rabbitId: string) {
   const edit = useCallback((fields: RabbitProfileFields) => dispatch({ type: "edit", fields }), []);
   /** Pause, resume and autonomy: queued after any save, retried once on a fresher revision, never silently dropped. */
   const apply = useCallback((run: (revision: number) => Promise<RabbitMutation>) => {
-    const step = queue.current.then(async () => {
+    const step = (queue.current ?? Promise.resolve()).then(async () => {
       if (revision.current === null) return;
       try {
         let result = await run(revision.current);
