@@ -21,6 +21,7 @@ import { PausedBanner, PauseButton } from "./PauseControl.js";
 import { useBrainPause } from "./brain-pause.js";
 import { HerOnboarding } from "../brain-onboarding/HerOnboarding.js";
 import { useHerAvailable } from "./use-her-available.js";
+import { newNoteName, useWikiLinks } from "./use-wiki-links.js";
 import "./brain.css";
 
 export interface BrainSurfaceProps {
@@ -91,7 +92,16 @@ function BrainGate({ state, name, onRetry }: { state: BrainState; name: string; 
 
 function EditorFor({ store, state, nowMs }: { store: BrainStore; state: BrainState; nowMs: number }) {
   const note = state.note;
+  const links = useWikiLinks(store.client, state.draft, state.changeSeq);
   if (!note) return null;
+  // A known note opens; a link search says is missing becomes a new Inbox note; unknown opens Search.
+  const openLink = (target: string) => {
+    const path = links.pathFor(target);
+    if (path) { void store.openNote(path); return; }
+    const name = newNoteName(target);
+    if (path === null && name) void store.createNote("Inbox", name);
+    else store.showSearch();
+  };
   return (
     <NoteEditor
       path={note.path} draft={state.draft} updatedAt={state.savedAt ?? note.updatedAt}
@@ -103,6 +113,7 @@ function EditorFor({ store, state, nowMs }: { store: BrainStore; state: BrainSta
       onDelete={() => void store.deleteNote(note.path)}
       onRename={(name) => void store.renameNote(name)}
       onAsk={() => store.showAsk("", { kind: "note", path: note.path })}
+      onOpenLink={openLink} linkStatus={links.status}
     />
   );
 }

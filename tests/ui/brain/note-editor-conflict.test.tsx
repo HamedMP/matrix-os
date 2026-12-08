@@ -70,6 +70,8 @@ async function openIdea(client: BrainClient) {
   render(<BrainSurface client={client} computerName="Main computer" />);
   fireEvent.click(await screen.findByRole("treeitem", { name: /Inbox/ }));
   fireEvent.click(await screen.findByRole("treeitem", { name: /Idea/ }));
+  // A note with content opens rendered; Edit switches to the Markdown text.
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
   const editor = await screen.findByLabelText("Note text") as HTMLTextAreaElement;
   await waitFor(() => expect(editor.value).toBe("first draft"));
   return editor;
