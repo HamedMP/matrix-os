@@ -60,3 +60,19 @@ describe("terminal agent services: kernel tools", () => {
     expect(writes).toEqual([]);
   });
 });
+
+// Fault detected (spec 2782 CLI-2): the kernel's agents_* tools are registered before WS-4
+// starts; they must fail with a code until it does, then reach its services, then stop again.
+describe("terminal agent services: agent orchestration delegate", () => {
+  it("answers unavailable until WS-4 plugs in, forwards while it is in, and stops after", async () => {
+    const { built } = await services(["user_owner"]);
+    const orchestration = built.kernelTools.orchestration!;
+    await expect(orchestration.children({ tree: false })).rejects.toMatchObject({ code: "unavailable" });
+    const children = vi.fn(async () => [{ id: "main:w1:t1:1" }]);
+    built.setOrchestration({ spawn: vi.fn(), children, wait: vi.fn(), notes: vi.fn() });
+    expect(await orchestration.children({ tree: true })).toEqual([{ id: "main:w1:t1:1" }]);
+    expect(children).toHaveBeenCalledWith({ tree: true });
+    built.setOrchestration(null);
+    await expect(orchestration.children({ tree: false })).rejects.toMatchObject({ code: "unavailable" });
+  });
+});

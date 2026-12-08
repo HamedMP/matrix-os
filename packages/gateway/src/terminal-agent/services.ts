@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { TerminalRuntimeSocketClient } from "@matrix-os/terminal-runtime";
-import type { TerminalAgentKernelTools } from "@matrix-os/kernel";
+import type { AgentOrchestrationKernelTools, TerminalAgentKernelTools } from "@matrix-os/kernel";
 import type { TerminalWorkspaceProjectAdmission } from "../shell/workspace-routes.js";
 import { TerminalAgentVerbError } from "./verbs.js";
 import { createTerminalAgents, type TerminalAgents } from "./agents.js";
@@ -24,6 +24,11 @@ export interface TerminalAgentServices {
   templates: TerminalTemplates;
   agents: TerminalAgents;
   kernelTools: TerminalAgentKernelTools;
+  /**
+   * WS-4 (spec 2782 CLI-2) plugs its agents_* tools in once its services start; the kernel's
+   * tools are bound at registration to a delegate that answers `unavailable` until then.
+   */
+  setOrchestration(tools: AgentOrchestrationKernelTools | null): void;
   close(): Promise<void>;
 }
 
@@ -76,6 +81,11 @@ export function createTerminalAgentServices(options: {
     admitWorkspace,
   });
   const supervisor = startTerminalAgentSupervisor({ agents });
+  let orchestration: AgentOrchestrationKernelTools | null = null;
+  const orchestrationOrFail = (): AgentOrchestrationKernelTools => {
+    if (!orchestration) throw Object.assign(new Error("agent orchestration unavailable"), { code: "unavailable" });
+    return orchestration;
+  };
   const kernelTools: TerminalAgentKernelTools = {
     async list() {
       const [workspaces, statuses] = await Promise.all([pipelineRuntime.listWorkspaces(), status.list()]);
@@ -100,9 +110,18 @@ export function createTerminalAgentServices(options: {
     keys: (ref, keys) => admitWorkspace(ref.workspaceId, () => verbs.keys(ref, { keys })),
     interrupt: (ref) => admitWorkspace(ref.workspaceId, () => verbs.interrupt(ref)),
     wait: (ref, input) => waiter.wait(ref, input),
+    orchestration: {
+      spawn: async (input) => orchestrationOrFail().spawn(input),
+      children: async (input) => orchestrationOrFail().children(input),
+      wait: async (input) => orchestrationOrFail().wait(input),
+      notes: async (input) => orchestrationOrFail().notes(input),
+    },
   };
   return {
     inputActivity, status, verbs, waiter, events, templates, agents, kernelTools,
+    setOrchestration(tools) {
+      orchestration = tools;
+    },
     async close() {
       // Subscribers and waiters first, so nothing touches the runtime client after it closes.
       events.shutdown();

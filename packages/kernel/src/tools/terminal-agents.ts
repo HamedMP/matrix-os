@@ -1,5 +1,6 @@
 import { z } from "zod/v4";
 import { wrapExternalContent } from "../security/external-content.js";
+import type { AgentOrchestrationKernelTools } from "./agent-orchestration.js";
 
 const WorkspaceIdSchema = z.string().regex(/^tws_[0-9a-f]{32}$/);
 const TabIdSchema = z.string().regex(/^tt_[0-9a-f]{32}$/);
@@ -25,6 +26,8 @@ export interface TerminalAgentKernelTools {
   keys(ref: TerminalAgentRef, keys: string[]): Promise<unknown>;
   interrupt(ref: TerminalAgentRef): Promise<unknown>;
   wait(ref: TerminalAgentRef, input: { output?: string; timeoutMs?: number }): Promise<unknown>;
+  /** Spec 2782 CLI-2: agents_* tools over the agent orchestration services (WS-4), when the gateway has them. */
+  orchestration?: AgentOrchestrationKernelTools;
 }
 
 export const TERMINAL_AGENT_IPC_TOOL_NAMES = [
