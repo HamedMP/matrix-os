@@ -2,7 +2,8 @@
 import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ArchivedChatsPage, ARCHIVE_DELETE_HOLD_MS, archivedRestoredSentence, type ChatArchiveClient } from "../../../packages/ui/src/chat/ArchivedChatsPage";
+import { ArchivedChatsPage, type ChatArchiveClient } from "../../../packages/ui/src/chat/ArchivedChatsPage";
+import { ARCHIVE_DELETE_HOLD_MS, archivedRestoredSentence } from "../../../packages/ui/src/chat/archive-studio";
 
 beforeEach(() => {
   HTMLDialogElement.prototype.showModal = function () { this.open = true; };
