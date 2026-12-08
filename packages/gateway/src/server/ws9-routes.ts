@@ -5,12 +5,13 @@ import { createAppsCreatedWatcher } from "../apps-created/watcher.js";
 import { createNewAppPlacer, type NewAppPlacementRepository } from "../apps-created/placement.js";
 import { FEATURE_GATE_PORT, fileTransferKilled, setWs9FeatureGateSource, ws9FlagOn } from "../os-view-state/ws9-feature-gate.js";
 import { registerFileJobRoutes } from "../file-jobs/routes.js";
-import { recoverBatchRenames } from "../file-jobs/batch-rename.js";
+import { recoverInterruptedFileMoves } from "../files/recover-file-moves.js";
 import { projectWriteAdmission, registerFileVersionRoutes, type ProjectWriteAdmit } from "../files/versions-routes.js";
 import { registerBrowserRouteRoutes } from "../browser-route/routes.js";
 import { createFileTagsRecentsRepository } from "../files/tags-recents-repository.js";
 import { registerFileTagsRecentsRoutes } from "../files/tags-recents-routes.js";
 import { notifyFilesMoved, setFilesMovedListener } from "../files/files-moved.js";
+import { attachBrainFileMoves, brainFileMovesFor, BRAIN_FILE_MOVES_PORT } from "../files/brain-file-moves.js";
 import type { FileChangeEvent } from "../watcher.js";
 // Type-only: importing the composer's values would pull the whole gateway graph into
 // modules (and jsdom tests) that only need WS-9's routes.
@@ -116,9 +117,12 @@ export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promi
       console.error("[ws9] File tags and recents unavailable:", error instanceof Error ? error.message : String(error));
     }
   }
-  // A batch rename a crash interrupted is rolled back before anything can touch those files.
+  // A batch rename a crash interrupted is rolled back before anything can touch those files; then
+  // Brain (D55), if it is already up, reconciles moves it recorded before that crash.
   try {
-    if (await recoverBatchRenames(ctx.homePath)) console.warn("[ws9] Rolled back an interrupted batch rename");
+    const recovered = await recoverInterruptedFileMoves(ctx.homePath, ctx.ownerId, () => ctx.ports.get(BRAIN_FILE_MOVES_PORT) ?? null);
+    if (recovered.rolledBack) console.warn("[ws9] Rolled back an interrupted batch rename");
+    if (recovered.brainPending > 0) console.warn("[ws9] Brain file moves still pending after recovery:", recovered.brainPending);
   } catch (error: unknown) {
     console.error("[ws9] Batch rename recovery failed:", error instanceof Error ? error.name : "UnknownError");
   }
@@ -159,6 +163,7 @@ export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promi
     onJob: (kind, outcome) => track("ws9_file_job", { kind, outcome }),
     admitWrite: projectWriteAdmission(ctx.officeDocuments?.projectPathAdmission, (c) => ctx.requirePrincipal(c).userId),
     onMoved: notifyFilesMoved,
+    brainFileMoves: () => brainFileMovesFor(ctx.app),
   });
   // Tags and Recent files follow every rename the gateway commits: the rename route
   // (mounted before this module) and the batch rename above both report here.
@@ -171,8 +176,15 @@ export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promi
       enabled: async () => (await ws9FlagOn(WS9_FLAGS.umbrella, ctx.env)) && ws9FlagOn(WS9_FLAGS.workstream, ctx.env),
     });
   }
+  const releaseBrainFileMoves = attachBrainFileMoves(ctx.app, async () => {
+    const port = ctx.ports.get(BRAIN_FILE_MOVES_PORT);
+    if (port) return port;
+    if (await ws9FlagOn("studio_v2_brain", ctx.env)) throw new Error("Brain file tracking unavailable");
+    return null;
+  });
   return {
     close: () => {
+      releaseBrainFileMoves();
       stopFollowingMoves();
       browserRoute.close();
       routes.close();
