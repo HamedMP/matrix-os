@@ -44,3 +44,6 @@ export function freePlanSleepSentence(idleMinutes: number): string {
   const span = minutes % 60 === 0 && minutes >= 120 ? `${minutes / 60} hours` : `${minutes} minutes`;
   return `Your free computer sleeps after ${span} without use and wakes in a few seconds when you open it. Scheduled jobs wake it on time.`;
 }
+
+/** The Studio v2 idle threshold (spec 2792 LC-4, open question 1: 6 h). */
+export const FREE_TIER_IDLE_SLEEP_MINUTES_STUDIO_V2 = 360;

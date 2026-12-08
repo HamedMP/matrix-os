@@ -33,22 +33,22 @@ describe("hosted billing catalog", () => {
       serverType: "cpx22", vcpus: 2, memoryGb: 4, diskGb: 80,
     });
     expect(resolveMatrixMachineProfile("matrix_builder", "region_nbg1")).toMatchObject({
-      serverType: "ccx33", vcpus: 8, memoryGb: 32, diskGb: 240,
+      serverType: "cpx42", vcpus: 8, memoryGb: 16, diskGb: 320,
     });
     expect(resolveMatrixMachineProfile("matrix_max", "region_fsn1")).toMatchObject({
-      serverType: "ccx43", vcpus: 16, memoryGb: 64, diskGb: 360,
+      serverType: "cpx52", vcpus: 12, memoryGb: 24, diskGb: 480,
     });
     expect(resolveMatrixMachineProfile("matrix_starter", "region_hel1")).toMatchObject({ serverType: "cpx22" });
-    expect(resolveMatrixMachineProfile("matrix_builder", "region_hel1")).toMatchObject({ serverType: "ccx33" });
-    expect(resolveMatrixMachineProfile("matrix_max", "region_hel1")).toMatchObject({ serverType: "ccx43" });
+    expect(resolveMatrixMachineProfile("matrix_builder", "region_hel1")).toMatchObject({ serverType: "cpx42" });
+    expect(resolveMatrixMachineProfile("matrix_max", "region_hel1")).toMatchObject({ serverType: "cpx52" });
     expect(resolveMatrixMachineProfile("matrix_starter", "region_ash")).toMatchObject({
       serverType: "cpx21", vcpus: 3, memoryGb: 4, diskGb: 80,
     });
     expect(resolveMatrixMachineProfile("matrix_builder", "region_hil")).toMatchObject({
-      serverType: "ccx33", vcpus: 8, memoryGb: 32, diskGb: 240,
+      serverType: "cpx31", vcpus: 4, memoryGb: 8, diskGb: 160,
     });
     expect(resolveMatrixMachineProfile("matrix_max", "region_ash")).toMatchObject({
-      serverType: "ccx43", vcpus: 16, memoryGb: 64, diskGb: 360,
+      serverType: "cpx41", vcpus: 8, memoryGb: 16, diskGb: 240,
     });
   });
 

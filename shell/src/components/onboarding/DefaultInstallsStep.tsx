@@ -5,6 +5,7 @@ import Image from "next/image";
 import { CheckIcon, Loader2Icon, ServerIcon } from "@/lib/hugeicons";
 import { MATRIX_TELEMETRY_EVENTS } from "@matrix-os/observability/events";
 import { FREE_PLAN_COPY } from "@matrix-os/contracts/free-plan-copy";
+import { freeSleepCopy } from "@/lib/billing";
 
 import {
   capturePostHogEvent,
@@ -379,7 +380,7 @@ function FreePreinstallsNote() {
         </ul>
       </div>
       <p className="px-1 text-xs text-forest/65">{FREE_PREINSTALLS_NOTE}</p>
-      <p className="mt-2 px-1 text-xs text-forest/65">{FREE_PLAN_COPY.sleep}</p>
+      <p className="mt-2 px-1 text-xs text-forest/65">{freeSleepCopy()}</p>
     </section>
   );
 }

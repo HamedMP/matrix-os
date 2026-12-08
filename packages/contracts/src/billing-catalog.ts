@@ -36,7 +36,7 @@ export interface MatrixHostedBillingRegion {
 export interface MatrixMachineProfile {
   planSlug: MatrixHostedBillingPlanSlug;
   regionSlug: MatrixHostedBillingRegionSlug;
-  serverType: "cpx21" | "cpx22" | "ccx33" | "ccx43";
+  serverType: "cpx21" | "cpx22" | "cpx31" | "cpx41" | "cpx42" | "cpx52" | "ccx33" | "ccx43";
   architecture: "x86" | "arm";
   vcpus: number;
   memoryGb: number;
@@ -139,79 +139,68 @@ export const MATRIX_HOSTED_BILLING_REGIONS: readonly MatrixHostedBillingRegion[]
   },
 ];
 
-/**
- * Builder and Max are 32 GB and 64 GB in every region (Studio v2, spec 2792
- * LC-3). The retired CPX Builder/Max shapes (cpx42, cpx52, cpx31, cpx41) stay
- * recoverable through the golden-snapshot legacy profiles; machines keep their
- * recorded server type.
- */
-const LARGE_MACHINE_SHAPES = {
-  matrix_builder: { serverType: "ccx33", architecture: "x86", vcpus: 8, memoryGb: 32, diskGb: 240 },
-  matrix_max: { serverType: "ccx43", architecture: "x86", vcpus: 16, memoryGb: 64, diskGb: 360 },
-} as const;
-
 const EU_MACHINE_SHAPES = {
   matrix_starter: { serverType: "cpx22", architecture: "x86", vcpus: 2, memoryGb: 4, diskGb: 80 },
-  ...LARGE_MACHINE_SHAPES,
+  matrix_builder: { serverType: "cpx42", architecture: "x86", vcpus: 8, memoryGb: 16, diskGb: 320 },
+  matrix_max: { serverType: "cpx52", architecture: "x86", vcpus: 12, memoryGb: 24, diskGb: 480 },
 } as const;
 
 const US_MACHINE_SHAPES = {
   matrix_starter: { serverType: "cpx21", architecture: "x86", vcpus: 3, memoryGb: 4, diskGb: 80 },
-  ...LARGE_MACHINE_SHAPES,
+  matrix_builder: { serverType: "cpx31", architecture: "x86", vcpus: 4, memoryGb: 8, diskGb: 160 },
+  matrix_max: { serverType: "cpx41", architecture: "x86", vcpus: 8, memoryGb: 16, diskGb: 240 },
 } as const;
 
-export const MATRIX_HOSTED_MACHINE_PROFILES: readonly MatrixMachineProfile[] =
-  MATRIX_HOSTED_BILLING_REGIONS.flatMap((region) => {
-    const shapes = region.networkZone === "eu-central" ? EU_MACHINE_SHAPES : US_MACHINE_SHAPES;
-    return MATRIX_HOSTED_BILLING_PLANS.map((plan) => ({
-      planSlug: plan.slug,
-      regionSlug: region.slug,
-      ...shapes[plan.slug],
-    }));
-  });
-
 /**
- * Builder and Max shapes sold before Studio v2. They are not offered for new
- * computers, but an owner whose machine was built on one keeps it: recovery,
- * golden snapshots and the owner's entitlement still accept it (expand ->
- * migrate -> contract, spec 2792). Local disks cannot shrink, so a machine on
- * one of these is never rebuilt onto a smaller-disk current shape.
+ * Studio v2 (spec 2792 LC-3): Builder and Max are 32 GB and 64 GB in every
+ * region. Sold only while `studio_v2_lifecycle` is on (the platform picks the
+ * catalog); with it off, purchases keep today's shapes. Machines keep their
+ * recorded server type either way.
  */
-export interface MatrixRetiredMachineProfile {
-  planSlug: Exclude<MatrixHostedBillingPlanSlug, "matrix_starter">;
-  networkZones: readonly MatrixHostedBillingRegion["networkZone"][];
-  serverType: "cpx31" | "cpx41" | "cpx42" | "cpx52";
-  architecture: "x86";
-  vcpus: number;
-  memoryGb: number;
-  diskGb: number;
+const STUDIO_V2_LARGE_SHAPES = {
+  matrix_builder: { serverType: "ccx33", architecture: "x86", vcpus: 8, memoryGb: 32, diskGb: 240 },
+  matrix_max: { serverType: "ccx43", architecture: "x86", vcpus: 16, memoryGb: 64, diskGb: 360 },
+} as const;
+
+function buildProfiles(
+  eu: Record<MatrixHostedBillingPlanSlug, Omit<MatrixMachineProfile, "planSlug" | "regionSlug">>,
+  us: Record<MatrixHostedBillingPlanSlug, Omit<MatrixMachineProfile, "planSlug" | "regionSlug">>,
+): readonly MatrixMachineProfile[] {
+  return MATRIX_HOSTED_BILLING_REGIONS.flatMap((region) => {
+    const shapes = region.networkZone === "eu-central" ? eu : us;
+    return MATRIX_HOSTED_BILLING_PLANS.map((plan) => ({ planSlug: plan.slug, regionSlug: region.slug, ...shapes[plan.slug] }));
+  });
 }
 
-export const MATRIX_RETIRED_MACHINE_PROFILES: readonly MatrixRetiredMachineProfile[] = [
-  { planSlug: "matrix_builder", networkZones: ["eu-central"], serverType: "cpx42", architecture: "x86", vcpus: 8, memoryGb: 16, diskGb: 320 },
-  { planSlug: "matrix_max", networkZones: ["eu-central"], serverType: "cpx52", architecture: "x86", vcpus: 12, memoryGb: 24, diskGb: 480 },
-  { planSlug: "matrix_builder", networkZones: ["us-east", "us-west"], serverType: "cpx31", architecture: "x86", vcpus: 4, memoryGb: 8, diskGb: 160 },
-  { planSlug: "matrix_max", networkZones: ["us-east", "us-west"], serverType: "cpx41", architecture: "x86", vcpus: 8, memoryGb: 16, diskGb: 240 },
-];
+/** Today's catalog. */
+export const MATRIX_HOSTED_MACHINE_PROFILES: readonly MatrixMachineProfile[] = buildProfiles(EU_MACHINE_SHAPES, US_MACHINE_SHAPES);
 
-/** Retired server types an owner of `planSlug` keeps, optionally limited to one region's zone. */
-export function retiredMatrixServerTypes(
+/** The Studio v2 catalog (Builder 32 GB, Max 64 GB). */
+export const MATRIX_STUDIO_V2_MACHINE_PROFILES: readonly MatrixMachineProfile[] = buildProfiles(
+  { ...EU_MACHINE_SHAPES, ...STUDIO_V2_LARGE_SHAPES },
+  { ...US_MACHINE_SHAPES, ...STUDIO_V2_LARGE_SHAPES },
+);
+
+/**
+ * Every server type a machine of this plan may run on, in either catalog
+ * (optionally one region's), so recovery, entitlements and older clients
+ * keep working while the catalog switches (expand -> migrate -> contract).
+ */
+export function matrixServerTypesForPlan(
   planSlug: MatrixHostedBillingPlanSlug,
   regionSlug?: MatrixHostedBillingRegionSlug,
 ): string[] {
-  const zone = regionSlug
-    ? MATRIX_HOSTED_BILLING_REGIONS.find((region) => region.slug === regionSlug)?.networkZone
-    : undefined;
-  return MATRIX_RETIRED_MACHINE_PROFILES
-    .filter((profile) => profile.planSlug === planSlug && (!zone || profile.networkZones.includes(zone)))
-    .map((profile) => profile.serverType);
+  return [...new Set([...MATRIX_HOSTED_MACHINE_PROFILES, ...MATRIX_STUDIO_V2_MACHINE_PROFILES]
+    .filter((profile) => profile.planSlug === planSlug && (!regionSlug || profile.regionSlug === regionSlug))
+    .map((profile) => profile.serverType))];
 }
 
 export function resolveMatrixMachineProfile(
   planSlug: MatrixHostedBillingPlanSlug,
   regionSlug: MatrixHostedBillingRegionSlug,
+  profiles: readonly MatrixMachineProfile[] = MATRIX_HOSTED_MACHINE_PROFILES,
 ): MatrixMachineProfile | undefined {
-  return MATRIX_HOSTED_MACHINE_PROFILES.find(
+  return profiles.find(
     (profile) => profile.planSlug === planSlug && profile.regionSlug === regionSlug,
   );
 }

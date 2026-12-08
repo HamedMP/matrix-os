@@ -4,12 +4,14 @@ import {
   MATRIX_HOSTED_BILLING_REGIONS,
   MATRIX_HOSTED_BILLING_REGION_SLUGS,
   MATRIX_HOSTED_MACHINE_PROFILES,
-  retiredMatrixServerTypes,
+  MATRIX_STUDIO_V2_MACHINE_PROFILES,
+  matrixServerTypesForPlan,
   type MatrixBillingPublicEntitlement,
   type MatrixFreePlanSlug,
   type MatrixHostedBillingRegionSlug,
   type SubstrateKind,
 } from '@matrix-os/contracts';
+import { lifecycleFlagEnabled } from '@matrix-os/contracts/lifecycle';
 
 export const BILLING_GRACE_PERIOD_MS = 3 * 24 * 60 * 60 * 1000;
 
@@ -166,11 +168,7 @@ export function projectPublicBillingEntitlement(
   const allowedSelections = candidatePlans.flatMap((plan) =>
     MATRIX_HOSTED_BILLING_REGIONS.flatMap((region) => {
       const serverType = resolveServerType(runtimeCatalog, plan.defaultCatalogSku, region.slug);
-      if (!serverType) return [];
-      // An override granted on a retired Builder/Max shape still allows that plan in its zone.
-      const allowed = allowedServerTypes.has(serverType.toLowerCase())
-        || retiredMatrixServerTypes(plan.slug, region.slug).some((retired) => allowedServerTypes.has(retired));
-      if (!entitledPlan && !allowed) return [];
+      if (!serverType || (!entitledPlan && !allowedServerTypes.has(serverType.toLowerCase()))) return [];
       return [{ planSlug: plan.slug, regionSlug: region.slug }];
     }),
   );
@@ -218,24 +216,30 @@ export const DEFAULT_BILLING_PLAN_DEFINITIONS: BillingPlanDefinition[] =
     };
   });
 
-const DEFAULT_RUNTIME_CATALOG: RuntimeCatalog = {
-  profiles: MATRIX_HOSTED_MACHINE_PROFILES.map((profile) => ({
-    sku: profile.planSlug.replace('matrix_', ''),
-    label: MATRIX_HOSTED_BILLING_PLANS.find((plan) => plan.slug === profile.planSlug)?.label
-      ?? profile.planSlug,
-    provider: 'hetzner' as const,
-    serverType: profile.serverType,
-    vcpu: profile.vcpus,
-    memoryGb: profile.memoryGb,
-    diskGb: profile.diskGb,
-    regionSlug: profile.regionSlug,
-    active: true,
-  })),
-};
+function runtimeCatalogFrom(machineProfiles: readonly (typeof MATRIX_HOSTED_MACHINE_PROFILES)[number][]): RuntimeCatalog {
+  return {
+    profiles: machineProfiles.map((profile) => ({
+      sku: profile.planSlug.replace('matrix_', ''),
+      label: MATRIX_HOSTED_BILLING_PLANS.find((plan) => plan.slug === profile.planSlug)?.label
+        ?? profile.planSlug,
+      provider: 'hetzner' as const,
+      serverType: profile.serverType,
+      vcpu: profile.vcpus,
+      memoryGb: profile.memoryGb,
+      diskGb: profile.diskGb,
+      regionSlug: profile.regionSlug,
+      active: true,
+    })),
+  };
+}
+
+const DEFAULT_RUNTIME_CATALOG: RuntimeCatalog = runtimeCatalogFrom(MATRIX_HOSTED_MACHINE_PROFILES);
+/** Builder 32 GB and Max 64 GB, sold only while `studio_v2_lifecycle` is on (spec 2792 LC-3). */
+const STUDIO_V2_RUNTIME_CATALOG: RuntimeCatalog = runtimeCatalogFrom(MATRIX_STUDIO_V2_MACHINE_PROFILES);
 
 export function loadRuntimeCatalog(env: NodeJS.ProcessEnv): RuntimeCatalog {
   const raw = env.MATRIX_RUNTIME_CATALOG_JSON;
-  if (!raw) return DEFAULT_RUNTIME_CATALOG;
+  if (!raw) return lifecycleFlagEnabled('studio_v2_lifecycle', env.MATRIX_FLAGS) ? STUDIO_V2_RUNTIME_CATALOG : DEFAULT_RUNTIME_CATALOG;
   try {
     const parsed = JSON.parse(raw) as Partial<RuntimeCatalog>;
     if (!Array.isArray(parsed.profiles)) return DEFAULT_RUNTIME_CATALOG;
@@ -386,10 +390,11 @@ export function deriveStripeEntitlement(
     selectedPlan.defaultCatalogSku,
     'region_fsn1',
   );
-  // Current shapes, then the retired Builder/Max shapes an existing machine may still run on (spec 2792 LC-3).
+  // The runtime catalog's shapes, then the other catalog's, so a machine built on
+  // either keeps recovering while Studio v2 rolls out (spec 2792 LC-3).
   const allowedServerTypes = Array.from(new Set([
     ...selectedPlan.allowedCatalogSkus.flatMap((sku) => resolveServerTypes(options.runtimeCatalog, sku)),
-    ...selectedPlan.allowedCatalogSkus.flatMap((sku) => retiredMatrixServerTypes(`matrix_${sku}` as MatrixBillingPlanSlug)),
+    ...selectedPlan.allowedCatalogSkus.flatMap((sku) => matrixServerTypesForPlan(`matrix_${sku}` as MatrixBillingPlanSlug)),
   ]));
   const gracePeriodEndsAt = getGracePeriodEnd(
     subscription.status,

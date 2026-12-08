@@ -424,6 +424,9 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
     await upsertBillingEntitlement(db, buildFreeEntitlement('user_other', NOW));
     expect(await provisioner.offerState(OWNER)).toBe('full');
     expect(await provisioner.offerState('user_other')).toBe('open');
+    // Admission would refuse a paid owner: never offered the Free card.
+    await upsertBillingEntitlement(db, paidEntitlement());
+    expect(await provisioner.offerState(OWNER)).toBe('unavailable');
   });
 
   it('keeps an admitted owner entitled after a metal capacity failure, so a retry provisions', async () => {

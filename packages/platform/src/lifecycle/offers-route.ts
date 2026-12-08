@@ -10,7 +10,7 @@ export interface BillingOffersRouteDeps {
   env: NodeJS.ProcessEnv;
   resolveClerkUserId(c: Context): Promise<string | null>;
   /** Absent when this deployment has no free provisioner: the offer is `unavailable`. */
-  freeOfferState?: (clerkUserId: string) => Promise<Exclude<FreeOfferState, 'unavailable'>>;
+  freeOfferState?: (clerkUserId: string) => Promise<FreeOfferState>;
   now?: () => Date;
   logError?: (message: string, error: unknown) => void;
 }
