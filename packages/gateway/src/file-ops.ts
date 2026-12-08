@@ -1,6 +1,8 @@
 import {
   stat as fsStat,
+  lstat,
   mkdir,
+  rmdir,
   writeFile,
   rename,
   cp,
@@ -70,6 +72,68 @@ export async function fileMkdir(
   } catch (err: unknown) {
     console.warn("[file-ops] Mkdir failed:", err instanceof Error ? err.message : String(err));
     return { ok: false, error: "Failed to create directory" };
+  }
+}
+
+/** A folder's identity across renames: device, inode and creation time (an inode number alone is reused). */
+async function folderIdentity(path: string): Promise<string | null> {
+  try {
+    const info = await lstat(path, { bigint: true });
+    return info.isDirectory() ? `${info.dev}:${info.ino}:${info.birthtimeNs}` : null;
+  } catch (err: unknown) {
+    if ((err as ErrnoException).code === "ENOENT" || (err as ErrnoException).code === "ENOTDIR") return null;
+    throw err;
+  }
+}
+
+/**
+ * New folder (D-20): creates exactly this folder and nothing else. A name that
+ * already exists answers 409, so the caller picks another instead of adopting a
+ * folder someone else made; a missing parent answers 404. Returns the folder's
+ * identity, which `fileRemoveNewFolder` needs.
+ */
+export async function fileMkdirExclusive(
+  homePath: string,
+  requestedPath: string,
+): Promise<{ ok: boolean; path?: string; identity?: string; error?: string; status?: number }> {
+  const resolved = resolveWritableFileApiPath(homePath, requestedPath);
+  if (!resolved || isDeniedFileApiMutationPath(homePath, requestedPath)) return { ok: false, error: "Invalid path", status: 400 };
+  try {
+    await mkdir(resolved);
+    const identity = await folderIdentity(resolved);
+    if (!identity) return { ok: false, error: "Failed to create directory", status: 503 };
+    return { ok: true, path: requestedPath, identity };
+  } catch (err: unknown) {
+    const code = (err as ErrnoException).code;
+    if (code === "EEXIST") return { ok: false, error: "Already exists", status: 409 };
+    if (code === "ENOENT" || code === "ENOTDIR") return { ok: false, error: "Not found", status: 404 };
+    console.warn("[file-ops] Exclusive mkdir failed:", err instanceof Error ? err.name : "UnknownError");
+    return { ok: false, error: "Failed to create directory", status: 503 };
+  }
+}
+
+/**
+ * Cancelling New folder: removes the folder only if it is still the one that
+ * was created (same identity) and holds nothing at all. `rmdir` is not
+ * recursive and counts hidden files and symlinks, so a folder with any entry
+ * stays. Every refusal answers `removed: false`: the folder is kept, and that
+ * is not an error for the person who pressed Escape.
+ */
+export async function fileRemoveNewFolder(
+  homePath: string,
+  requestedPath: string,
+  identity: string,
+): Promise<{ ok: boolean; removed?: boolean; error?: string; status?: number }> {
+  const resolved = resolveWritableFileApiPath(homePath, requestedPath);
+  if (!resolved || isDeniedFileApiMutationPath(homePath, requestedPath)) return { ok: false, error: "Invalid path", status: 400 };
+  try {
+    if ((await folderIdentity(resolved)) !== identity) return { ok: true, removed: false };
+    await rmdir(resolved);
+    return { ok: true, removed: true };
+  } catch (err: unknown) {
+    if (["ENOTEMPTY", "EEXIST", "ENOENT", "ENOTDIR"].includes((err as ErrnoException).code ?? "")) return { ok: true, removed: false };
+    console.warn("[file-ops] New folder removal failed:", err instanceof Error ? err.name : "UnknownError");
+    return { ok: false, error: "File service unavailable", status: 503 };
   }
 }
 

@@ -87,7 +87,7 @@ export function useFileActions({ computer, folder, existingNames = [], host, ref
 }): FileActions {
   const mutate = computer.provider?.mutate;
   // Each pending rename and Undo remembers where it started, so a reply never lands on another folder or computer.
-  const [renaming, setRenaming] = useState<{ name: string; isNew: boolean; computerId: string; folder: string } | null>(null);
+  const [renaming, setRenaming] = useState<{ name: string; isNew: boolean; identity?: string; computerId: string; folder: string } | null>(null);
   const [trashUndo, setTrashUndo] = useState<{ message: string; receipts: FilesTrashReceipt[]; id: number; restore: (receipt: FilesTrashReceipt) => Promise<unknown> } | null>(null);
   const here = useCallback((current: { computerId: string; folder: string } | null) => current !== null && current.computerId === computer.id && current.folder === folder, [computer.id, folder]);
   const [notice, setNotice] = useState<string | null>(null);
@@ -164,24 +164,37 @@ export function useFileActions({ computer, folder, existingNames = [], host, ref
   const cancelRename = useCallback(() => {
     const current = renaming;
     setRenaming(null);
-    // Esc on a new, unnamed folder removes it (D-20), but only while it is still
-    // empty and still where it was made: never a folder that holds anything.
-    if (!current?.isNew || !mutate || !here(current) || !computer.provider) return;
-    const path = joinFilePath(folder, current.name);
-    const provider = computer.provider;
-    void provider.list(path).then((page) => {
-      if (page.entries.length > 0) return;
-      return mutate.trash(path).then(refresh);
-    }).catch((error: unknown) => fail(error, "Couldn't remove the new folder."));
-  }, [computer, fail, folder, here, mutate, refresh, renaming]);
+    // Esc on a new, unnamed folder removes it (D-20). The computer does it, and only for the
+    // folder that was created (same identity) while it holds nothing at all; the listing
+    // cannot tell, since it shows neither hidden files nor symlinks. A folder that is kept
+    // is not an error. A computer that cannot check keeps the folder.
+    if (!current?.isNew || !current.identity || !mutate?.removeNewFolder || !here(current)) return;
+    void mutate.removeNewFolder(joinFilePath(folder, current.name), current.identity).then(refresh, (error: unknown) => {
+      console.warn("[files] The new folder was kept:", error instanceof FilesProviderError ? error.code : "unavailable");
+      refresh();
+    });
+  }, [folder, here, mutate, refresh, renaming]);
 
   const newFolder = useCallback(() => {
     if (!mutate) return;
-    const name = freeFolderName(existingNames);
     const startedIn = { computerId: computer.id, folder };
-    void mutate.mkdir(joinFilePath(folder, name)).then(() => {
+    void (async () => {
+      // The folder is created exclusively: a name taken since the listing loaded is skipped, never adopted.
+      const taken = [...existingNames];
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const name = freeFolderName(taken);
+        if (!mutate.mkdirNew) {
+          await mutate.mkdir(joinFilePath(folder, name));
+          return { name };
+        }
+        const made = await mutate.mkdirNew(joinFilePath(folder, name));
+        if (made !== "exists") return { name, identity: made.identity };
+        taken.push(name);
+      }
+      throw new FilesProviderError("unavailable");
+    })().then(({ name, identity }) => {
       refresh();
-      setRenaming({ name, isNew: true, ...startedIn });
+      setRenaming({ name, isNew: true, ...(identity ? { identity } : {}), ...startedIn });
     }, (error: unknown) => fail(error, "Couldn't create a folder here."));
   }, [computer.id, existingNames, fail, folder, mutate, refresh]);
 

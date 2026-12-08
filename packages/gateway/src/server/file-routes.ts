@@ -40,7 +40,7 @@ import { OwnerPersonalityError } from "../bots/owner-personality.js";
 import { writeOwnerSoulAtomic } from "../bots/owner-personality-write.js";
 import { listDirectory } from "../files-tree.js";
 import { getMissingFileFallback } from "../file-fallbacks.js";
-import { fileStat, fileMkdir, fileTouch, fileRename, fileCopy, fileDuplicate } from "../file-ops.js";
+import { fileStat, fileMkdir, fileMkdirExclusive, fileRemoveNewFolder, fileTouch, fileRename, fileCopy, fileDuplicate } from "../file-ops.js";
 import { createFileBlobRoutes } from "../file-blob-routes.js";
 import { createFilePreviewRoutes } from "../file-preview-routes.js";
 import type { FilePreviewService } from "../file-preview-service.js";
@@ -80,6 +80,9 @@ const ConditionalTrashSchema = z.strictObject({
     sha256: z.string().regex(/^[0-9a-f]{64}$/),
   }),
 });
+const NewFolderPath = z.string().min(1).max(4096).refine((path) => !path.includes("\0"));
+const NewFolderSchema = z.strictObject({ path: NewFolderPath });
+const RemoveNewFolderSchema = z.strictObject({ path: NewFolderPath, identity: z.string().regex(/^\d{1,24}:\d{1,24}:\d{1,24}$/) });
 const TrashRestoreSchema = z.object({
   trashPath: z.string().min(1).max(4096).refine((path) => !path.includes("\0")),
   entryId: z.uuid().optional(),
@@ -303,6 +306,28 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
     return withProjectFileAdmission(c, [body.path], async () => {
       const result = await fileMkdir(homePath, body.path);
       return c.json(result, result.ok ? 200 : 400);
+    });
+  });
+
+  // New folder (D-20): exclusive create (409 when the name exists) that returns the folder's identity,
+  // and its cancel, which removes that same folder only while it is empty (`removed: false` otherwise).
+  app.post("/api/files/mkdir-exclusive", jsonMutationLimit, async (c) => {
+    const parsed = NewFolderSchema.safeParse(await parseJson(c));
+    if (!parsed.success) return c.json({ error: "Invalid path" }, 400);
+    const { path } = parsed.data;
+    return withProjectFileAdmission(c, [path], async () => {
+      const result = await fileMkdirExclusive(homePath, path);
+      return c.json(result, { status: toStatusCode(result.ok ? 200 : (result.status ?? 400)) });
+    });
+  });
+
+  app.post("/api/files/rmdir-if-new", jsonMutationLimit, async (c) => {
+    const parsed = RemoveNewFolderSchema.safeParse(await parseJson(c));
+    if (!parsed.success) return c.json({ error: "Invalid request" }, 400);
+    const { path, identity } = parsed.data;
+    return withProjectFileAdmission(c, [path], async () => {
+      const result = await fileRemoveNewFolder(homePath, path, identity);
+      return c.json(result, { status: toStatusCode(result.ok ? 200 : (result.status ?? 400)) });
     });
   });
 

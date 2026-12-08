@@ -182,6 +182,16 @@ export interface FilesJobs {
 
 export interface FilesMutations {
   mkdir(path: string): Promise<void>;
+  /**
+   * New folder: creates exactly this folder, or answers "exists" when the name is
+   * taken (the caller picks another). `identity` is what `removeNewFolder` needs.
+   */
+  mkdirNew?(path: string): Promise<{ identity: string } | "exists">;
+  /**
+   * Cancels a New folder: the computer removes it only if it is still that folder
+   * and holds nothing (hidden files and symlinks count). False when it was kept.
+   */
+  removeNewFolder?(path: string, identity: string): Promise<boolean>;
   /** Writes bytes; without `replace` an existing file answers "exists" instead of being overwritten. */
   write(path: string, data: Blob, options: { replace: boolean; signal?: AbortSignal }): Promise<"written" | "exists">;
   rename(from: string, to: string): Promise<void>;
@@ -325,6 +335,26 @@ export function createGatewayFilesProvider(
     },
     mutate: {
       mkdir: (path) => postJson(fetchFn, `${gatewayUrl}/api/files/mkdir`, { path }).then(() => undefined),
+      async mkdirNew(path) {
+        let response: Response;
+        try {
+          response = await fetchFn(`${gatewayUrl}/api/files/mkdir-exclusive`, {
+            method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path }), signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+          });
+        } catch (error: unknown) {
+          console.warn("[files] Request failed:", error instanceof Error ? error.name : "UnknownError");
+          throw new FilesProviderError("offline");
+        }
+        if (response.status === 409) return "exists";
+        if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
+        const body = await response.json() as { identity?: unknown };
+        if (typeof body.identity !== "string") throw new FilesProviderError("unavailable");
+        return { identity: body.identity };
+      },
+      async removeNewFolder(path, identity) {
+        const body = await postJson(fetchFn, `${gatewayUrl}/api/files/rmdir-if-new`, { path, identity }) as { removed?: unknown };
+        return body.removed === true;
+      },
       async write(path, data, options) {
         const params = new URLSearchParams({ path, ...(options.replace ? { force: "true" } : {}) });
         let response: Response;
