@@ -6,16 +6,14 @@ function normalize(text: string): string {
   return text.toLowerCase().replace(/[’']/g, "'").replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim();
 }
 
-const END_OF_ANSWER = /(?:^|\s)(?:that's it|that is it|that's all|that is all|i'm done|i am done)$/;
+// Match the original transcript so the phrase's position survives punctuation and spacing.
+const END_OF_ANSWER = /(?:^|[^a-z'’])(?:(?:that['’]s|that[^a-z'’]+is)[^a-z'’]+(?:it|all)|(?:i['’]m|i[^a-z'’]+am)[^a-z'’]+done)[^a-z'’]*$/i;
 
 /** "…and I always forget birthdays, that's it" → the answer without the closing phrase. */
 export function matchEndOfAnswer(transcript: string): { ended: boolean; answer: string } {
-  const normalized = normalize(transcript);
-  const match = END_OF_ANSWER.exec(normalized);
+  const match = END_OF_ANSWER.exec(transcript);
   if (!match) return { ended: false, answer: transcript.trim() };
-  // Cut the phrase from the original text by length of the normalized tail, keeping the owner's punctuation.
-  const words = match[0].trim().split(" ").length;
-  const kept = transcript.trim().split(/\s+/).slice(0, -words).join(" ").replace(/[,;:\s]+$/, "");
+  const kept = transcript.slice(0, match.index).replace(/[,;:\s]+$/, "").trim();
   return { ended: true, answer: kept };
 }
 
