@@ -33,6 +33,7 @@ export const REMAINING_POSTGRES_FILES = [
   'tests/platform/free-tier-postgres-helper.test.ts',
   'tests/platform/growth/campaign-claim.test.ts',
   'tests/platform/growth/holds-repository.test.ts',
+  'tests/platform/growth/milestones.test.ts',
   'tests/platform/growth/waitlist-repository.test.ts',
   'tests/platform/metal-hosts-migration.test.ts',
   'tests/platform/onboarding-guardian-store.test.ts',
