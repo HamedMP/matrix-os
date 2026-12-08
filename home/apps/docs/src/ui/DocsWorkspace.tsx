@@ -19,6 +19,7 @@ import { OutlinePane } from "./OutlinePane";
 import { COMPACT_QUERY, NARROW_QUERY, mediaMatches, outlineVisible, useMediaQuery } from "./pane-layout";
 import type { AssistantRequest, AssistantRequestId, DocsPanelId } from "./panel-types";
 import { anchorBlockId, type ResumeRequest } from "./home-anchor";
+import { DocsAskAbout } from "./agent/DocsAskAbout";
 import { ReferenceLayer } from "./ReferenceLayer";
 import { useReviewController } from "./review/index";
 import { ReviewDocumentLayer } from "./ReviewIntegration";
@@ -61,9 +62,11 @@ export interface DocsWorkspaceProps {
   resume?: ResumeRequest | null;
   /** The block the caret is in, so the home can record where the owner left off. */
   onCaret?: (blockId: string | null) => void;
+  /** "Ask about this" on a selection (spec 2788 ASK-1), on with `studio_v2_office`. */
+  askAbout?: boolean;
 }
 
-export function DocsWorkspace({ session, state, file, pickDocument, resume, onCaret }: DocsWorkspaceProps) {
+export function DocsWorkspace({ session, state, file, pickDocument, resume, onCaret, askAbout = false }: DocsWorkspaceProps) {
   const toast = useToast();
   const [editor, setEditor] = useState<DocumentEditorController | null>(null);
   const snapshot = useEditorSnapshot(editor);
@@ -296,6 +299,7 @@ export function DocsWorkspace({ session, state, file, pickDocument, resume, onCa
             ariaLabel="Document"
             onClipboardRefused={(kind) => toast.show({ ...clipboardRefusedNotice(kind), tone: "warning" })}
           />
+          {askAbout && <DocsAskAbout session={session} editor={editor} assistantSlot={assistantSlot} onOpenAssistant={() => setPanel("assistant")} />}
           <ReferenceLayer key={state.documentKey} session={session} editor={editor} docVersion={derivedVersion} container={pane} />
           <ReviewDocumentLayer controller={review} container={pane} readOnly={readOnly} onRequestComment={controls.requestComment} />
         </div>

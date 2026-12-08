@@ -11,7 +11,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { AgentPanel, ReviewBar, aiAccessMessage, useAiAccess } from "../../../../_shared/office-ui";
+import { AgentPanel, AskContextChip, ReviewBar, aiAccessMessage, useAiAccess } from "../../../../_shared/office-ui";
 import type { AiAccess, AiAccessBridge } from "../../../../_shared/office-ui";
 import type { AgentResult } from "../../../../_shared/office-ui";
 import { MAX_INSTRUCTION_CHARS, readingQuickActions } from "../../agent/index";
@@ -23,7 +23,7 @@ import { DocumentSlot } from "../document-slot";
 import type { AssistantRequest, AssistantRequestId } from "../panel-types";
 import { AnswerBody, EditCardBody } from "./AgentCards";
 import type { JumpTarget } from "./AgentCards";
-import { AssistantStore } from "./assistant-store";
+import { ASK_CONTEXT_SUGGESTIONS, AssistantStore } from "./assistant-store";
 import type { AssistantCard, AssistantMode, CardView } from "./assistant-store";
 import "./docs-agent.css";
 
@@ -205,6 +205,11 @@ export function DocsAgentPanel({ session, editor, readOnly = false, generate, as
           busy={readOnly}
         />
       )}
+      {state.askContext !== null && (
+        <div className="docs-agent__context">
+          <AskContextChip label={state.askContext.label} onRemove={() => store.setAskContext(null)} />
+        </div>
+      )}
       <AgentPanel
         title="Assistant"
         onSubmit={(prompt) => void store.submit(prompt)}
@@ -213,7 +218,7 @@ export function DocsAgentPanel({ session, editor, readOnly = false, generate, as
         results={results}
         busy={state.busy}
         onCancel={() => store.cancel()}
-        suggestions={readingQuickActions(readOnly).map((action) => action.label)}
+        suggestions={state.askContext !== null ? ASK_CONTEXT_SUGGESTIONS : readingQuickActions(readOnly).map((action) => action.label)}
         placeholder={mode.placeholder}
         disabled={unavailable || session.document === null || (readOnly && state.mode !== "ask")}
         maxLength={MAX_INSTRUCTION_CHARS}

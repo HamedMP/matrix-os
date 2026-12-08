@@ -105,8 +105,19 @@ export interface ReviewCursor {
   index: number;
 }
 
+/** Questions offered while a selection is pinned by "Ask about this" (spec 2788 ASK-1). */
+export const ASK_CONTEXT_SUGGESTIONS: readonly string[] = ["What does this mean?", "Is anything missing or risky here?", "Where else does the document cover this?"];
+
+/** A selection pinned in the panel by "Ask about this" (spec 2788 ASK-1): questions use it instead of the live selection. */
+export interface AskContext {
+  label: string;
+  selection: TextRange;
+}
+
 export interface AssistantState {
   mode: AssistantMode;
+  /** The pinned "Ask about this" selection, or null. */
+  askContext: AskContext | null;
   messages: Message[];
   statusLines: StatusLine[];
   cards: AssistantCard[];
@@ -127,7 +138,7 @@ export interface AssistantStoreOptions extends AssistantLinks {
   log?: (message: string, error: unknown) => void;
 }
 
-const INITIAL: AssistantState = { mode: "edit", messages: [], statusLines: [], cards: [], busy: false, review: null };
+const INITIAL: AssistantState = { mode: "edit", askContext: null, messages: [], statusLines: [], cards: [], busy: false, review: null };
 
 function droppedNote(dropped: readonly DroppedEdit[]): string[] {
   if (dropped.length === 0) return [];
@@ -215,7 +226,28 @@ export class AssistantStore {
 
   ask(question: string): Promise<void> {
     this.say("user", question);
-    return this.run("Answer", (signal, onProgress) => askDocument(this.deps(), { question, selection: this.links.getSelection(), signal, onProgress }));
+    const selection = this.state.askContext?.selection ?? this.links.getSelection();
+    return this.run("Answer", (signal, onProgress) => askDocument(this.deps(), { question, selection, signal, onProgress }));
+  }
+
+  /** Pins (or clears) the "Ask about this" selection and switches to Ask. */
+  setAskContext(context: AskContext | null): void {
+    this.patch(context ? { askContext: context, mode: "ask" } : { askContext: null });
+  }
+
+  /**
+   * One question about a selection for the inline card (ASK-4): answered
+   * with the panel's model and citations, without touching the conversation.
+   */
+  askOnce(question: string, selection: TextRange, signal: AbortSignal): Promise<AnswerResult> {
+    return askDocument(this.deps(), { question, selection, signal });
+  }
+
+  /** "Continue in Assistant": the inline card's exchange joins the conversation, with its selection pinned. */
+  adoptAnswer(question: string, context: AskContext, result: Extract<AnswerResult, { status: "answered" }>): void {
+    this.setAskContext(context);
+    this.say("user", question);
+    this.present("Answer", this.options.session.getState().documentKey, result);
   }
 
   explain(): Promise<void> {

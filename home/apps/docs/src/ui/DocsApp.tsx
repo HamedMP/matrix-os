@@ -184,7 +184,7 @@ function DocsHome({ handles, files, author, folderMemory, bridge }: { handles: S
   return (
     <>
       {hasDocument ? (
-        <DocsWorkspace session={session} state={state} file={commands} pickDocument={pickDocument} resume={resume} onCaret={onCaret} />
+        <DocsWorkspace session={session} state={state} file={commands} pickDocument={pickDocument} resume={resume} onCaret={onCaret} askAbout={officeHomeOn} />
       ) : officeHomeOn && officeHome ? (
         <DocsHomeScreen
           officeHome={officeHome}
