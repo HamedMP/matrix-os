@@ -127,3 +127,10 @@
 .mx-pool__add select, .mx-pool__policy select { font: inherit; font-size: 13px; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--border, #e4e4e4); background: var(--background, #fff); color: inherit; }
 .mx-pool__behavior { margin-top: 10px; font-size: 13px; }
 .mx-pool__conflict, .mx-pool__undo { font-size: 13px; }
+/* Billing (3g.16) */
+.mx-billing { display: flex; flex-direction: column; gap: 10px; }
+.mx-billing__plan { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px; }
+.mx-billing__plan-name { margin: 0; font-size: 17px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.mx-billing__current, .mx-billing__status { font-size: 11px; font-weight: 500; padding: 1px 6px; border-radius: 6px; background: color-mix(in srgb, var(--primary, #187b55) 16%, transparent); color: var(--primary, #187b55); }
+.mx-billing__status[data-status="open"], .mx-billing__status[data-status="uncollectible"] { background: color-mix(in srgb, #d97706 18%, transparent); color: #b45309; }
+.mx-billing__actions, .mx-billing__invoice-actions { display: flex; align-items: center; gap: 8px; }

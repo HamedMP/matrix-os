@@ -13,3 +13,4 @@ export { useUsageStatus, USAGE_SEGMENT_POLL_MS } from "../ai-usage/use-usage-sta
 export { registerUsageStatusSegment } from "../ai-usage/register-usage-segment.js";
 export * from "./account/AccountPage.js";
 export * from "./account/SignOutDialog.js";
+export * from "./billing/BillingPage.js";

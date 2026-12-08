@@ -112,11 +112,11 @@ const PAGES: SettingsPage[] = [
     id: "billing", group: "account", order: 1, label: "Billing", icon: CreditCardIcon, flag: HOSTED_ONLY_FLAG,
     keywords: ["plan", "invoice", "payment", "upgrade"],
     load: async () => {
-      const { BillingSection } = await import("./sections/BillingSection");
+      const { BillingStudioPage } = await import("./sections/BillingStudioPage");
       return function BillingPage({ context }) {
         const host = ctx(context);
         return (
-          <BillingSection
+          <BillingStudioPage
             mode={host.billingMode}
             onCheckoutIntent={host.onBillingCheckoutIntent}
             onCheckoutNavigate={host.onBillingCheckoutNavigate}

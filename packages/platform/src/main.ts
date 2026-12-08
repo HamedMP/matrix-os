@@ -68,6 +68,7 @@ import { getAccountDeletionAdmission } from './account-deletion/admission.js';
 import { createAccountDeletionGuardedStripeClient } from './account-deletion/billing-admission.js';
 import { createBillingRoutes, type BillingTelemetryOptions } from './billing-routes.js';
 import { createBillingOffersRoutes } from './lifecycle/offers-route.js';
+import { createBillingDetailsRoutes } from './lifecycle/billing-details-route.js';
 import type { OwnerPlanSync } from './owner-plan-identity.js';
 import { createRedditConversionsClient } from './reddit-conversions.js';
 import { createPrebillingProvisioningCoordinator } from './prebilling-provisioning.js';
@@ -604,6 +605,7 @@ export function createApp(deps: {
     catch(error:unknown){logPlatformRouteError('account-deletion billing admission',error);return c.json({error:'Billing unavailable'},503);}
     await next();
   });
+  app.route('/billing', createBillingDetailsRoutes({ db, stripe: billingStripe, env: appEnv, resolveClerkUserId: resolveBillingClerkUserId }));
   app.route('/billing', createBillingOffersRoutes({ env: appEnv, resolveClerkUserId: resolveBillingClerkUserId, freeOfferState: deps.freeTier?.provisioner?.offerState }));
   app.route('/billing', createBillingRoutes({
     db,
