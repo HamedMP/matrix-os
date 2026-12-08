@@ -28,14 +28,14 @@ function openTarget(target: AgentInboxTarget | undefined): void {
  * top-bar rabbit, the minimized rabbit and the overlay all read, and renders the
  * minimized rabbit.
  */
-export default function DesktopMatrixAgentHost() {
+export default function DesktopMatrixAgentHost({ showMinimizedRabbit = true }: { showMinimizedRabbit?: boolean }) {
   const enabled = useDesktopMatrixAgentEnabled();
   const generation = useConnection((state) => state.authGeneration);
   const runtimeSlot = useConnection((state) => state.runtimeSlot);
-  return enabled ? <EnabledHost key={`${generation}:${runtimeSlot}`} generation={generation} runtimeSlot={runtimeSlot} /> : null;
+  return enabled ? <EnabledHost key={`${generation}:${runtimeSlot}`} generation={generation} runtimeSlot={runtimeSlot} showMinimizedRabbit={showMinimizedRabbit} /> : null;
 }
 
-function EnabledHost({ generation, runtimeSlot }: { generation: number; runtimeSlot: string }) {
+function EnabledHost({ generation, runtimeSlot, showMinimizedRabbit }: { generation: number; runtimeSlot: string; showMinimizedRabbit: boolean }) {
   const terminalTabs = useTerminalAgentEvents((state) => state.tabs);
   const mode = useNativeDesktopMode((state) => state.mode);
   const load = useCallback(() => {
@@ -69,7 +69,7 @@ function EnabledHost({ generation, runtimeSlot }: { generation: number; runtimeS
   const talkNotice = useTalkNotice();
   const startTalk = useMemo(() => overlayTalkAction(talk, () => matrixAgentStore.close()), [talk]);
   return <>
-    <MinimizedRabbit view={mode === "canvas" ? "canvas" : "desktop"} zIndex={DESKTOP_Z_INDEX.matrixAgent} onOpenTarget={openTarget} />
+    {showMinimizedRabbit ? <MinimizedRabbit view={mode === "canvas" ? "canvas" : "desktop"} zIndex={DESKTOP_Z_INDEX.matrixAgent} onOpenTarget={openTarget} /> : null}
     <MatrixAgentOverlay port={desktopMatrixAgentPort} zIndex={DESKTOP_Z_INDEX.matrixAgent} onChangeModel={openProviderSettings} onTalk={startTalk} talkNotice={talkNotice} />
     <DesktopTalkLayer />
   </>;
