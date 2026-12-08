@@ -1,3 +1,5 @@
+import { EventEmitter } from "node:events";
+import type { IncomingMessage, Server } from "node:http";
 import { Kysely } from "kysely";
 import { KyselyPGlite } from "kysely-pglite";
 import { Hono } from "hono";
@@ -12,6 +14,7 @@ import { createClerkAuth } from "../../packages/platform/src/clerk-auth.js";
 import { insertUserMachine, type PlatformDB } from "../../packages/platform/src/db.js";
 import { createApp } from "../../packages/platform/src/main.js";
 import { buildPlatformVerificationToken } from "../../packages/platform/src/platform-token.js";
+import { registerPlatformWebSocketUpgradeHandler } from "../../packages/platform/src/platform-websocket-upgrade.js";
 import { cleanupProxyRoutingTest, JWT_SECRET, setupProxyRoutingTest, stubOrchestrator } from "./proxy-routing-test-utils.js";
 
 const SECRET = "test-platform-routing-secret";
@@ -21,6 +24,18 @@ const STREAM = "/api/v1/stream/terminal.events";
 const REVOKE = "/api/internal/api-tokens/revoked";
 const FLAGS = "studio_v2,studio_v2_api";
 const ownerHeaders = { host: HOST, authorization: "Bearer clerk-session", "content-type": "application/json" };
+const tlsConnect = vi.hoisted(() => vi.fn());
+vi.mock("node:tls", async (original) => ({ ...await original<typeof import("node:tls")>(), connect: tlsConnect }));
+
+class UpgradeTransport extends EventEmitter {
+  writes: string[] = [];
+  destroyed = false;
+  get writable() { return !this.destroyed; }
+  write(value: string) { this.writes.push(value); return true; }
+  end(value: string) { this.write(value); this.destroy(); }
+  pipe() { return this; }
+  destroy() { this.destroyed = true; return this; }
+}
 let db: PlatformDB;
 let ownerDb: Kysely<unknown> | undefined;
 let gatewayRegistration: PublicApiRegistration | undefined;
@@ -77,9 +92,12 @@ async function gateway() {
   return { app, unsubscribe };
 }
 
-async function mint(app: ReturnType<typeof platform>) {
+async function mint(app: ReturnType<typeof platform>, scopes?: string[]) {
   const created = await app.request("/api/tokens", {
-    method: "POST", headers: ownerHeaders, body: JSON.stringify({ name: "Build agent", bundle: "read_only", computers: ["build"] }),
+    method: "POST", headers: ownerHeaders, body: JSON.stringify({
+      name: "Build agent", computers: ["build"],
+      ...(scopes ? { bundle: "custom", scopes } : { bundle: "read_only" }),
+    }),
   });
   expect(created.status).toBe(201);
   return await created.json() as { token: { id: string }; secret: string };
@@ -101,7 +119,74 @@ function request(app: ReturnType<typeof platform>, path: string, jwt: string, me
   return app.request(path, { method, headers: { host: HOST, authorization: `Bearer ${jwt}`, "x-platform-user-id": "user_bob" } });
 }
 
+function terminalUpgrade() {
+  const server = new EventEmitter();
+  const entitlement = { runtimeProxyAllowed: true } as never;
+  const verifyClerk = vi.fn(async (token: string) => token === "clerk-session" ? { sub: "user_alice" } : null);
+  registerPlatformWebSocketUpgradeHandler({
+    server: server as Server, app: { capturePlatformEvent: vi.fn() }, db,
+    clerkAuth: createClerkAuth({ verifyToken: verifyClerk }),
+    env: { NODE_ENV: "test", PLATFORM_JWT_SECRET: JWT_SECRET },
+    platformSecret: SECRET, platformJwtSecret: JWT_SECRET, legacyContainerRoutingEnabled: false,
+    customerVpsTls: { mode: "ca", resolvePins: async () => [] },
+    codeServerPort: 8080, getRuntimeEntitlementDecision: () => entitlement,
+    getRuntimeEntitlementDecisionForUser: async () => entitlement,
+  });
+  return async (token: string, cookie?: string, handle = "alice-build") => {
+    const client = new UpgradeTransport();
+    const upstream = new UpgradeTransport();
+    tlsConnect.mockImplementation((_options, connected) => {
+      queueMicrotask(connected);
+      return upstream;
+    });
+    const req = {
+      url: `/vm/${handle}/ws/app-os?${new URLSearchParams({ token })}`,
+      method: "GET", headers: { host: HOST, upgrade: "websocket", cookie },
+    };
+    await server.listeners("upgrade")[0]!(req as IncomingMessage, client, Buffer.alloc(0));
+    return { client, upstream, verifyClerk };
+  };
+}
+
 describe("scoped tokens through the platform runtime proxy", () => {
+  it.each([undefined, "__session=clerk-session"])("admits a read-only terminal upgrade with cookie %s", async (cookie) => {
+    await provision("alice-build", "build", BUILD);
+    const target = platform();
+    const { secret } = await mint(target, ["terminal.observe"]);
+    const jwt = await accessToken(target, secret);
+    const { app: buildGateway } = await gateway();
+    const attachment = gatewayRegistration!.handle.publicTerminal;
+    const ref = { workspaceId: `tws_${"a".repeat(32)}`, tabId: `tt_${"b".repeat(32)}` };
+    buildGateway.get("/ws/app-os", async (c) => {
+      const caller = attachment.resolve(c);
+      if (!caller.ok) return c.json({ error: "Request refused" }, caller.status);
+      const observe = caller.attach();
+      const view = await observe.authorize("", "terminal.tab.attach", { ref, mode: "observe", cols: 80, rows: 24 });
+      observe.finish("ok");
+      const control = await caller.attach().authorize("", "terminal.tab.attach", { ref, mode: "control", cols: 80, rows: 24 });
+      return c.json({ identity: caller.principal.source, view: view.ok, control: control.ok });
+    });
+
+    const { upstream, verifyClerk } = await terminalUpgrade()(jwt, cookie);
+    expect(verifyClerk).not.toHaveBeenCalled();
+    expect(upstream.writes).toHaveLength(1);
+    const [line, ...rawHeaders] = upstream.writes[0]!.trimEnd().split("\r\n");
+    const headers = new Headers(rawHeaders.map((raw) => [raw.slice(0, raw.indexOf(":")), raw.slice(raw.indexOf(":") + 1).trim()]));
+    expect(headers.get("authorization")).toBe(`Bearer ${jwt}`);
+    expect(headers.has("x-platform-verified")).toBe(false);
+    expect(headers.has("x-platform-user-id")).toBe(false);
+    const response = await buildGateway.request(line!.split(" ")[1]!, { headers });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ identity: "api-token", view: true, control: false });
+  });
+
+  it("rejects an invalid terminal query credential even with a Clerk cookie", async () => {
+    await provision("alice-build", "build", BUILD);
+    const { client, upstream } = await terminalUpgrade()("invalid", "__session=clerk-session");
+    expect(client.writes).toEqual([expect.stringMatching(/^HTTP\/1\.1 401 /)]);
+    expect(upstream.writes).toHaveLength(0);
+  });
+
   it("pages only the owner's platform calls and computer denials through the SDK", async () => {
     await provision("alice-primary", "primary", "203.0.113.12");
     await provision("alice-build", "build", BUILD);

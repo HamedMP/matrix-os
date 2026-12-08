@@ -1,5 +1,5 @@
 import {
-  apiAccessBearer, isApiAccessTokenLive, verifyPlatformApiAccessJwt, type ApiAccessKeys,
+  apiAccessBearer, verifyLiveApiAccessJwt, type ApiAccessKeys,
 } from './api-tokens/access-keys.js';
 import { recordProxyComputerDenial } from './public-api/external-action-log.js';
 import { isSharedAppOpenPath } from "@matrix-os/contracts";
@@ -695,8 +695,8 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
         return c.json({ error: 'Unauthorized' }, 401);
       }
       try {
-        accessClaims = await verifyPlatformApiAccessJwt(scopedBearer, apiAccessKeys);
-        if (!accessClaims || !await isApiAccessTokenLive(db, accessClaims)) {
+        accessClaims = await verifyLiveApiAccessJwt(db, scopedBearer, apiAccessKeys);
+        if (!accessClaims) {
           applyNoStoreHeaders(c);
           return c.json({ error: 'Unauthorized' }, 401);
         }

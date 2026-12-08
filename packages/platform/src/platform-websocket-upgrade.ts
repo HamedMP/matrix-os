@@ -32,7 +32,7 @@ import {
   isSessionRoutedHost,
   stripWebSocketUpgradeToken,
 } from './ws-upgrade.js';
-import { readRuntimeSlot } from './request-routing.js';
+import { readRuntimeSlotSelection } from './request-routing.js';
 import { EDGE_SECRET_HEADER } from './session-routing-proxy.js';
 import {
   buildExplicitVmWebSocketUpstreamPath,
@@ -58,6 +58,8 @@ import { isCollaborationWebSocketCandidate, parseRelaySocketPath } from './colla
 import type { SubstrateRegistry } from './substrates/registry.js';
 import { takesOnDemandPath } from './substrates/substrate-wake.js';
 import { proxyOnDemandWebSocket } from './substrates/on-demand-websocket.js';
+import { APP_OS_SOCKET_PATH } from '@matrix-os/contracts/app-os';
+import { apiAccessBearer, readApiAccessKeys, verifyLiveApiAccessJwt } from './api-tokens/access-keys.js';
 
 interface PlatformWebSocketTelemetry {
   capturePlatformEvent(event: MatrixTelemetryEvent, properties: Record<string, unknown>): void;
@@ -123,6 +125,9 @@ export function registerPlatformWebSocketUpgradeHandler(
     mode: resolveCustomerVpsTlsMode(),
     resolvePins: createCustomerVpsPinResolver({ load: (address) => loadCustomerVpsPins(db, address) }),
   };
+  const apiAccessKeys = readApiAccessKeys(env, (error) => {
+    console.warn('[platform] websocket API signing key unavailable:', describeError(error));
+  });
 
   server.on('upgrade', async (req: IncomingMessage, socket, head) => {
     // Once the upstream has written its handshake response to the client, the client socket
@@ -204,23 +209,39 @@ export function registerPlatformWebSocketUpgradeHandler(
       return;
     }
 
-    const requestRuntimeSlot = previewHostHandle ?? explicitVmRoute?.runtimeSlot ?? readRuntimeSlot(webSocketProxyPath);
+    const runtimeSelection = readRuntimeSlotSelection(webSocketProxyPath);
+    const requestRuntimeSlot = previewHostHandle ?? explicitVmRoute?.runtimeSlot ?? runtimeSelection.slot;
     const wsToken = getWebSocketUpgradeToken(webSocketProxyPath);
+    const appOsUpgrade = req.method === 'GET' && explicitVmRoute?.upstreamPath === APP_OS_SOCKET_PATH;
+    const useQueryCredential = appOsUpgrade && wsToken !== null;
+    const scopedBearer = apiAccessBearer(wsToken === null ? req.headers.authorization : `Bearer ${wsToken}`);
+    if (scopedBearer && !appOsUpgrade) {
+      refuse(401);
+      return;
+    }
+
+    let accessClaims;
     let identity: AppDomainIdentity | null;
     try {
-      identity = await resolveAppDomainIdentity({
-        authHeader: req.headers.authorization as string | undefined,
-        cookieHeader: req.headers.cookie,
-        clerkAuth,
-        db,
-        platformJwtSecret,
-        legacyContainerRoutingEnabled,
-        allowUnroutedClerkIdentity: Boolean(explicitVmRoute),
-        requestedHandle: explicitVmRoute?.handle ?? previewHostHandle ?? undefined,
-        runtimeSlot: requestRuntimeSlot,
-        wsToken,
-        clerkPrincipalOnly: isDirectSocket,
-      });
+      if (scopedBearer && explicitVmRoute) {
+        accessClaims = await verifyLiveApiAccessJwt(db, scopedBearer, apiAccessKeys);
+        identity = accessClaims ? { handle: explicitVmRoute.handle, userId: accessClaims.sub, source: 'auth' } : null;
+      } else {
+        identity = await resolveAppDomainIdentity({
+          // A supplied App OS query credential is the only credential for this upgrade.
+          authHeader: useQueryCredential ? undefined : req.headers.authorization,
+          cookieHeader: useQueryCredential ? undefined : req.headers.cookie,
+          clerkAuth,
+          db,
+          platformJwtSecret,
+          legacyContainerRoutingEnabled,
+          allowUnroutedClerkIdentity: Boolean(explicitVmRoute),
+          requestedHandle: explicitVmRoute?.handle ?? previewHostHandle ?? undefined,
+          runtimeSlot: requestRuntimeSlot,
+          wsToken,
+          clerkPrincipalOnly: isDirectSocket,
+        });
+      }
       if (
         !identity
         && explicitVmRoute
@@ -304,12 +325,21 @@ export function registerPlatformWebSocketUpgradeHandler(
       webSocketProxyPath = directUpgrade.upstreamPath;
     } else if (explicitVmRoute) {
       // A sleeping on-demand runtime is not running yet; the owner's upgrade below may wake it.
-      const explicitMachine = await getRunningUserMachineByHandle(db, explicitVmRoute.handle, explicitVmRoute.runtimeSlot)
-        ?? await getActiveUserMachineByHandle(db, explicitVmRoute.handle, explicitVmRoute.runtimeSlot)
+      const explicitSlot = explicitVmRoute.runtimeSlot ?? (
+        accessClaims && runtimeSelection.source === 'query' ? requestRuntimeSlot : undefined
+      );
+      const explicitMachine = await getRunningUserMachineByHandle(db, explicitVmRoute.handle, explicitSlot)
+        ?? await getActiveUserMachineByHandle(db, explicitVmRoute.handle, explicitSlot)
           .then((machine) => (machine && takesOnDemandPath(machine) ? machine : undefined));
       if (!explicitMachine || !canRouteMachineOnPreviewHost(host, explicitMachine)
-        || (identity.userId && !canClerkUserAccessMachine(explicitMachine, identity.userId))) {
+        || (accessClaims
+          ? explicitMachine.clerkUserId !== accessClaims.sub
+          : identity.userId && !canClerkUserAccessMachine(explicitMachine, identity.userId))) {
         refuse(404);
+        return;
+      }
+      if (accessClaims?.cmp && !accessClaims.cmp.includes(explicitMachine.runtimeSlot)) {
+        refuse(403);
         return;
       }
       runningMachine = explicitMachine;
@@ -405,9 +435,10 @@ export function registerPlatformWebSocketUpgradeHandler(
         ...(ownedUpstream && runningMachine ? { machine: runningMachine, upstreamHeaders: ownedUpstream.headers } : {}),
         userId: identity.userId,
         platformSecret,
-        includePlatformProof: includePlatformProof && identity.source !== 'static-route',
+        scopedBearer,
+        includePlatformProof: includePlatformProof && !scopedBearer && identity.source !== 'static-route',
         isCodeDomain,
-        previewTerminalAccess: runningMachine && identity.source !== 'static-route'
+        previewTerminalAccess: runningMachine && !scopedBearer && identity.source !== 'static-route'
           ? buildPreviewTerminalAccess({ machine: runningMachine, actorId: identity.userId,
               path: new URL(webSocketProxyPath, 'https://app.matrix-os.com').pathname, platformSecret })
           : undefined,

@@ -76,3 +76,12 @@ export async function isApiAccessTokenLive(db: PlatformDB, claims: ApiAccessClai
   `.execute(db.executor);
   return live.rows.length > 0;
 }
+
+export async function verifyLiveApiAccessJwt(
+  db: PlatformDB,
+  bearer: string,
+  keys: ApiAccessKeys | null,
+): Promise<ApiAccessClaims | null> {
+  const claims = await verifyPlatformApiAccessJwt(bearer, keys);
+  return claims && await isApiAccessTokenLive(db, claims) ? claims : null;
+}
