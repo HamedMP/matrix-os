@@ -206,6 +206,17 @@ describe("WS-9 Browser app on Electron (routed)", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("tells the host about a tab the 50-tab cap pushed out, so its page and route are released (Codex r3 P1)", async () => {
+    const tabs = Array.from({ length: BROWSER_TABS_MAX }, (_, index) => ({ tabId: id(index + 1), computerId: "computer:main", mode: "routed" as const, url: `https://example.com/${index}` }));
+    const persisted: BrowserTabsState = { version: 1, tabs, activeTabId: id(BROWSER_TABS_MAX), lastComputerId: "computer:main" };
+    const closed: string[] = [];
+    render(<BrowserApp platform="electron" computers={[main]} persistence={{ load: () => persisted, save: () => {} }}
+      renderStreamed={() => null} renderPage={() => <p>page</p>} onTabClosed={(tabId) => closed.push(tabId)} />);
+    await screen.findAllByRole("tab");
+    fireEvent.click(screen.getByRole("button", { name: "New tab" }));
+    await waitFor(() => expect(closed).toEqual([id(1)]));
+  });
+
   it("disables Reload where the host shows no page (Codex r2 P2)", async () => {
     render(<BrowserApp platform="electron" computers={[main]} renderStreamed={() => null} />);
     const input = await screen.findByRole("textbox", { name: "Search or enter address" });
