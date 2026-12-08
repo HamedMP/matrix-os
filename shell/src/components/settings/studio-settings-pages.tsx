@@ -8,6 +8,7 @@ import {
   MessageSquareIcon,
   MonitorIcon,
   PaletteIcon,
+  ServerIcon,
   SparklesIcon,
   UploadIcon,
   UserIcon,
@@ -55,6 +56,18 @@ const PAGES: SettingsPage[] = [
   {
     id: "usage", group: "ai", order: 1, label: "AI usage", icon: SparklesIcon, keywords: ["cost", "tokens", "spend"],
     load: async () => (await import("./sections/AiUsageSection")).AiUsageSection,
+  },
+  {
+    // Same page and id as Electron, so old `mcps` links land on MCP on both surfaces (D4 makes it the only mount).
+    id: "mcp", group: "ai", order: 2, label: "MCP & connectors", icon: ServerIcon, keywords: ["mcps", "servers"],
+    load: async () => {
+      const [{ CustomMcpServersPanel }, { ShellExternalMcpApprovalsSection }] = await Promise.all([
+        import("./sections/CustomMcpServersPanel"), import("@/components/ShellExternalMcpApprovalsPill"),
+      ]);
+      return function McpPage() {
+        return <><CustomMcpServersPanel /><ShellExternalMcpApprovalsSection /></>;
+      };
+    },
   },
   {
     id: "integrations", group: "connect", order: 0, label: "Connect apps", icon: CableIcon, keywords: ["integrations", "mcp"],

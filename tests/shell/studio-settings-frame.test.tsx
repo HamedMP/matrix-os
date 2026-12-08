@@ -33,6 +33,12 @@ vi.mock("../../shell/src/components/UserButton.js", () => ({
   ),
 }));
 
+vi.mock("../../shell/src/components/settings/sections/CustomMcpServersPanel", () => ({
+  CustomMcpServersPanel: () => <p>MCP servers panel</p>,
+}));
+vi.mock("../../shell/src/components/ShellExternalMcpApprovalsPill", () => ({
+  ShellExternalMcpApprovalsSection: () => null,
+}));
 vi.mock("../../shell/src/components/settings/sections/ComputersSection", () => ({
   ComputersSection: () => <p>Computers settings</p>,
 }));
@@ -89,7 +95,8 @@ describe("Settings panel with the Studio v2 frame", () => {
     cleanup();
   });
 
-  it("lists registered pages in 18.9 groups and never the hidden sections", async () => {
+  // The first test pays the cold import of the whole Settings tree (slow on a loaded machine).
+  it("lists registered pages in 18.9 groups and never the hidden sections", { timeout: 60_000 }, async () => {
     const { Settings } = await import("../../shell/src/components/Settings.js");
     render(<Settings open onOpenChange={() => {}} />);
     expect(await screen.findByText("Agents and providers settings")).toBeTruthy();
@@ -128,6 +135,14 @@ describe("Settings panel with the Studio v2 frame", () => {
     expect(await screen.findByText("Computers settings")).toBeTruthy();
     const nav = screen.getByRole("navigation", { name: "Settings" });
     expect(within(nav).getByRole("button", { name: "Computers" })).toBeTruthy();
+  });
+
+  it("opens an old mcps link on the MCP page, as on Electron (Codex P1)", async () => {
+    const { Settings } = await import("../../shell/src/components/Settings.js");
+    render(<Settings open defaultSection={"mcps" as never} onOpenChange={() => {}} />);
+    expect(await screen.findByText("MCP servers panel")).toBeTruthy();
+    const nav = screen.getByRole("navigation", { name: "Settings" });
+    expect(within(nav).getByRole("button", { name: "MCP & connectors" }).getAttribute("aria-current")).toBe("page");
   });
 
   it("switches pages from the nav", async () => {
