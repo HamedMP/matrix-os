@@ -4,6 +4,14 @@ import type { TabSurfaceProps } from "@matrix-os/ui/studio";
 import { useConnection } from "../../stores/connection";
 import { createDesktopBrainClient } from "./desktop-brain-client";
 import { captureKeyFor } from "./capture-key";
+import { useTabs } from "../../stores/tabs";
+import { useDesktopSurfaces } from "../../stores/desktop-surfaces";
+
+/** App search results open their app tab, like the launcher does. */
+function openApp(slug: string, title: string): void {
+  const tabId = useTabs.getState().openTab({ kind: "app", slug, title, appIdentity: slug });
+  useDesktopSurfaces.getState().activateSurface(tabId);
+}
 
 /** The Brain tab in Electron Desktop. A new account or computer gets a fresh client and store. */
 export default function BrainView(props: Partial<TabSurfaceProps>) {
@@ -11,5 +19,5 @@ export default function BrainView(props: Partial<TabSurfaceProps>) {
   const slot = useConnection((state) => state.runtimeSlot);
   const client = useMemo(() => (api ? createDesktopBrainClient(api.forRuntime(slot)) : null), [api, slot]);
   if (!client) return null;
-  return <BrainSurface client={client} computerName={slot === "primary" ? "Main computer" : slot} openCaptureKey={captureKeyFor(props)} />;
+  return <BrainSurface client={client} computerName={slot === "primary" ? "Main computer" : slot} openCaptureKey={captureKeyFor(props)} onOpenApp={openApp} />;
 }

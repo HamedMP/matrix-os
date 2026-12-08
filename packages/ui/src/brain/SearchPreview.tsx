@@ -7,10 +7,11 @@ export interface SearchPreviewProps {
   result: BrainSearchResult | null;
   nowMs: number;
   onOpen(path: string): void;
+  onOpenApp?: (slug: string, title: string) => void;
 }
 
 /** The selected hit: source, title, snippet, and the next step (open it). */
-export function SearchPreview({ result, nowMs, onOpen }: SearchPreviewProps) {
+export function SearchPreview({ result, nowMs, onOpen, onOpenApp }: SearchPreviewProps) {
   if (!result) return <aside className="mxb-preview mxb-preview--empty" aria-label="Preview" />;
   return (
     <aside className="mxb-preview" aria-label="Preview">
@@ -23,6 +24,9 @@ export function SearchPreview({ result, nowMs, onOpen }: SearchPreviewProps) {
       <p className="mxb-preview__snippet"><Highlighted snippet={result.snippet} /></p>
       {result.path && (
         <button type="button" className="mxb-button" onClick={() => onOpen(result.path!)}>Open note</button>
+      )}
+      {!result.path && result.appSlug && onOpenApp && (
+        <button type="button" className="mxb-button" onClick={() => onOpenApp(result.appSlug!, result.source.label)}>Open in {result.source.label}</button>
       )}
     </aside>
   );
