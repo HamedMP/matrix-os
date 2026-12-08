@@ -159,7 +159,8 @@ describe("race (B1)", () => {
     await fixture.db.updateTable("agent_race_entries").set({ state: "pending" }).execute();
     const race = (await (await create()).json()).race;
     await settle();
-    await fixture.db.updateTable("agent_race_entries").set({ state: "pending" }).where("race_id", "=", race.id).execute();
+    // A crash between the race commit and any launch: no claim, no agent (an entry whose launch was saved runs on instead, see review2-race).
+    await fixture.db.updateTable("agent_race_entries").set({ state: "pending", launch_claimed_at: null, node_id: null }).where("race_id", "=", race.id).execute();
     expect(await services.races.reconcile(OWNER)).toBe(3);
     const fresh = (await (await app().request(`/api/agents/races/${race.id}`)).json()).race;
     expect(fresh.entries.map((entry: { failure: string }) => entry.failure)).toEqual(["crash", "crash", "crash"]);

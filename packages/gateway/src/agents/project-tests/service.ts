@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { ProjectCi, ProjectTestFailure, ProjectTestRun, ProjectTestsState, RunProjectTestsRequest } from "@matrix-os/contracts/agents-orchestration";
 import { resolveWithinHome } from "../../path-security.js";
 import { AgentsError } from "../errors.js";
+import { fenceAgentsError } from "../terminal-errors.js";
 import { runTests } from "../race/test-runner.js";
 import { readPrView, type GhResult } from "./ci.js";
 import { detectTestCommand, failedOnlyCommand } from "./command.js";
@@ -55,7 +56,13 @@ export function createProjectTestsService(options: {
   onChange?: (projectDir: string) => void;
   /** Shutdown waits this long for runs to stop after their abort (runTests kills the process group at once). */
   closeTimeoutMs?: number;
+  /**
+   * The execution fence of the project that owns the folder (collaboration): a run starts inside
+   * it and is refused when the project is fenced or shared. It covers the start, not the whole run.
+   */
+  admit?: <T>(projectDir: string, operation: () => Promise<T>) => Promise<T>;
 }): ProjectTestsService {
+  const admit = options.admit ?? (<T>(_projectDir: string, operation: () => Promise<T>) => operation());
   const now = options.now ?? (() => new Date());
   const runner: ProjectTestsRunner = options.runner ?? ((input) => runTests({ argv: input.argv, cwd: input.cwd, home: input.home, signal: input.signal }));
   const gh = options.gh ?? defaultGh;
@@ -147,7 +154,10 @@ export function createProjectTestsService(options: {
       const inFlight = starting.get(dir);
       if (inFlight) return inFlight;
       if (running() + starting.size >= MAX_CONCURRENT_RUNS) throw new AgentsError("rate_limited");
-      const started = start(dir, input.failedOnly ?? false, previous).finally(() => starting.delete(dir));
+      const started = admit(dir, () => start(dir, input.failedOnly ?? false, previous))
+        // A fenced project is a typed 409 like every other agents call, never a 503.
+        .catch((error: unknown) => { throw fenceAgentsError(error); })
+        .finally(() => starting.delete(dir));
       starting.set(dir, started);
       return started;
     },

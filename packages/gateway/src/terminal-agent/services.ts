@@ -1,4 +1,6 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { join } from "node:path";
+import { createLaunchProjects, type LaunchProjectLookup } from "./launch-project.js";
 import type { TerminalRuntimeSocketClient } from "@matrix-os/terminal-runtime";
 import type { AgentOrchestrationKernelTools, TerminalAgentKernelTools } from "@matrix-os/kernel";
 import type { TerminalWorkspaceProjectAdmission } from "../shell/workspace-routes.js";
@@ -42,8 +44,16 @@ export interface TerminalAgentServices {
 export const SPAWN_REQUEST_LABEL = "matrix.spawn-request";
 
 export interface AdmittedTerminalCalls {
-  /** `requestId` (the spawn's clientRequestId) is kept on the tab so `findLaunch` can find it later. */
+  /**
+   * `requestId` (the spawn's clientRequestId) is kept on the tab so `findLaunch` can find it later.
+   * The project is the one named or, when none is, the one that owns `cwd`: a launch that gives
+   * only a folder passes the same fence and lands in that project's workspace.
+   */
   run(input: TerminalRunInput & { requestId?: string }): Promise<TerminalRunResult>;
+  /** The fence of a project (slug or id) for work that starts no terminal, such as a worktree operation. */
+  forProject<T>(project: string, kind: "write" | "run", operation: () => Promise<T>): Promise<T>;
+  /** The fence of whichever project owns `path`, such as for a test command run in it; none when no project does. */
+  forPath<T>(path: string, kind: "write" | "run", operation: () => Promise<T>): Promise<T>;
   send(ref: TerminalRef, text: string): Promise<void>;
   interrupt(ref: TerminalRef): Promise<void>;
   stop(ref: TerminalRef): Promise<void>;
@@ -66,6 +76,8 @@ export function createTerminalAgentServices(options: {
   projectAdmission: TerminalWorkspaceProjectAdmission;
   /** The owner's Herdr terminals (spec 2701): reachable by verbs, waits, events and attention, never by agents. */
   herdr?: HerdrTerminalSource;
+  /** How a launch's folder is matched to its project; the project registry by default. */
+  projects?: LaunchProjectLookup;
 }): TerminalAgentServices {
   const { runtime, homePath } = options;
   // Verbs, waits and events see Herdr terminals; starting and supervising agents stays on Matrix tabs.
@@ -77,6 +89,24 @@ export function createTerminalAgentServices(options: {
   };
   const admitWorkspace = async <T>(workspaceId: string, operation: () => Promise<T>): Promise<T> =>
     options.projectAdmission.withWorkspace(ownerId(), workspaceId, "run", operation);
+  const launchProjects = createLaunchProjects({ homePath, ...(options.projects ? { lookup: options.projects } : {}) });
+  // Projects this call chain is already admitted to. The fence is one queue per project and not
+  // re-entrant: a launch made from inside a project's admission (the kernel's spawn) is part of it.
+  // `live` ends with the admission, so work it leaves running in the background is admitted again.
+  const admittedProjects = new AsyncLocalStorage<ReadonlyArray<{ projectId: string; live: boolean }>>();
+  const admitProject = async <T>(projectId: string | undefined, kind: "write" | "run", operation: () => Promise<T>): Promise<T> => {
+    const held = admittedProjects.getStore() ?? [];
+    if (projectId && held.some((frame) => frame.live && frame.projectId === projectId)) return operation();
+    return options.projectAdmission.withProject(ownerId(), projectId, kind, async () => {
+      if (!projectId) return operation();
+      const frame = { projectId, live: true };
+      try {
+        return await admittedProjects.run([...held, frame], operation);
+      } finally {
+        frame.live = false;
+      }
+    });
+  };
   const inputActivity = createTerminalInputActivity();
   const status = createTerminalAgentStatusSource({ runtime: pipelineRuntime });
   const verbs = createTerminalAgentVerbs({
@@ -125,7 +155,7 @@ export function createTerminalAgentServices(options: {
     },
     templates: async () => (await templates.list()).map(({ name, description }) => ({ name, description })),
     // The kernel passes the same project admission as the HTTP routes.
-    run: async (input) => options.projectAdmission.withProject(ownerId(), input.projectId, "run", () => agents.run({ ...input, noParent: true })),
+    run: async (input) => admitProject(input.projectId, "run", () => agents.run({ ...input, noParent: true })),
     read: (ref, lines) => verbs.read(ref, { lines }),
     send: (ref, text) => admitWorkspace(ref.workspaceId, () => verbs.send(ref, { text })),
     keys: (ref, keys) => admitWorkspace(ref.workspaceId, () => verbs.keys(ref, { keys })),
@@ -135,7 +165,7 @@ export function createTerminalAgentServices(options: {
       // Same project admission as `run` above: a shared or fenced project refuses the launch.
       spawn: async (input) => {
         const tools = orchestrationOrFail();
-        return options.projectAdmission.withProject(ownerId(), input.projectId, "run", () => tools.spawn(input));
+        return admitProject(input.projectId, "run", () => tools.spawn(input));
       },
       children: async (input) => orchestrationOrFail().children(input),
       wait: async (input) => orchestrationOrFail().wait(input),
@@ -148,8 +178,28 @@ export function createTerminalAgentServices(options: {
       // A launch that already uses every label slot goes untagged rather than refused.
       const tagged = requestId && Object.keys(input.labels ?? {}).length < MAX_TERMINAL_LABELS;
       const labels = tagged ? { ...input.labels, [SPAWN_REQUEST_LABEL]: requestId } : input.labels;
-      return options.projectAdmission.withProject(ownerId(), input.projectId, "run", () => agents.run({ ...input, ...(labels ? { labels } : {}) }));
+      // The authoritative project: a folder inside a project is fenced with it even when the caller names none.
+      const projectId = await launchProjects.forLaunch(input.projectId, input.cwd);
+      // Admitted until the tab exists. The wait for the agent and its first message (up to a minute)
+      // runs outside, so several launches in one project (a race) do not queue behind each other.
+      let launched!: Promise<TerminalRunResult>;
+      await admitProject(projectId, "run", () => new Promise<void>((started, failed) => {
+        launched = agents.run({
+          ...input, ...(projectId ? { projectId } : {}), ...(labels ? { labels } : {}),
+          onStarted: (start) => {
+            try {
+              input.onStarted?.(start);
+            } finally {
+              started();
+            }
+          },
+        });
+        launched.then(() => started(), failed);
+      }));
+      return launched;
     },
+    forProject: async (project, kind, operation) => admitProject(await launchProjects.byRef(project), kind, operation),
+    forPath: async (path, kind, operation) => admitProject(await launchProjects.ofPath(path), kind, operation),
     send: async (ref, text) => { await admitWorkspace(ref.workspaceId, () => verbs.send(ref, { text })); },
     interrupt: async (ref) => { await admitWorkspace(ref.workspaceId, () => verbs.interrupt(ref)); },
     // `agents.stop` admits the workspace itself.

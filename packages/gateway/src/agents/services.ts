@@ -69,6 +69,14 @@ export async function createAgentOrchestrationServices(options: {
   worktrees?: RaceWorktrees;
   git?: RaceGit;
   testRunner?: Parameters<typeof createRaceService>[0]["testRunner"];
+  /**
+   * The project execution fence for work that starts no terminal (terminal-agent `admitted`):
+   * race worktrees and test commands by project, the Tests tab's runs by folder.
+   */
+  projectAdmission?: {
+    forProject<T>(projectId: string, kind: "write" | "run", operation: () => Promise<T>): Promise<T>;
+    forPath<T>(path: string, kind: "write" | "run", operation: () => Promise<T>): Promise<T>;
+  };
   /** Spec 2782 product events (enums and counts only); none when absent. */
   analytics?: AgentsAnalytics;
   /** LIV-1: a tab's screen and latest hook report, so the watchdog sees a busy agent move. */
@@ -125,6 +133,7 @@ export async function createAgentOrchestrationServices(options: {
     db, spawn, nodes, worktrees: options.worktrees ?? { create: async () => ({ ok: false }) },
     ...(options.homePath ? { homePath: options.homePath } : {}),
     ...(options.testRunner ? { testRunner: options.testRunner } : {}),
+    ...(options.projectAdmission ? { admitProject: (projectId, kind, operation) => options.projectAdmission!.forProject(projectId, kind, operation) } : {}),
     ...(options.git ? { git: options.git } : {}), ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner),
   });
   await races.reconcile(ownerId);
@@ -136,7 +145,10 @@ export async function createAgentOrchestrationServices(options: {
   const broadcasts = createBroadcastService({ db, nodes, ...(options.now ? { now: options.now } : {}) });
   const reviewBatches = createReviewBatchesService({ db, nodes, spawn, ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner) });
   const handoffs = createHandoffsService({ db, inbox, nodes, spawn, computerId: options.computerId, ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner) });
-  const projectTests = createProjectTestsService({ homePath: options.homePath ?? "/nonexistent", ...(options.now ? { now: options.now } : {}) });
+  const projectTests = createProjectTestsService({
+    homePath: options.homePath ?? "/nonexistent", ...(options.now ? { now: options.now } : {}),
+    ...(options.projectAdmission ? { admit: (dir, operation) => options.projectAdmission!.forPath(dir, "run", operation) } : {}),
+  });
   const sessions = createSessionsService({ db, nodes, ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner) });
   const sources: GatewayInboxSource[] = [];
   if (options.terminalEvents) {
