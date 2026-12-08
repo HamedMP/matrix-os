@@ -22,7 +22,7 @@ import { browserApprovalProofHeader } from './browser-chat-approval-proof.js';
 import { authenticatedPreviewDriveProxyProof } from './preview-drive-proxy-proof.js';
 import { PREVIEW_DRIVE_TURN_PROOF_HEADER } from './preview-drive-turn-proof.js';
 import { parseChatShareRoute, proxyChatShare } from './chat-share-proxy.js';
-import { fetchRuntimeProxy, runtimeProxyRequestTimeoutMs, shouldReleaseRuntimeProxyTimeout } from "./runtime-proxy-fetch.js";
+import { fetchRuntimeProxy, shouldReleaseRuntimeProxyTimeout } from "./runtime-proxy-fetch.js";
 export { fetchRuntimeProxy } from "./runtime-proxy-fetch.js";
 import type { Context, MiddlewareHandler } from 'hono';
 import type Dockerode from 'dockerode';
@@ -972,7 +972,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
           redirect: 'manual',
           body: explicitBody,
           dispatcher: dispatcherForUpstream(resolution.upstream, customerVpsProxyDispatcher),
-        } as RequestInit & { dispatcher: Agent }, runtimeProxyRequestTimeoutMs(c.req.method, path, proxyTimeoutMs),
+        } as RequestInit & { dispatcher: Agent }, proxyTimeoutMs,
         shouldReleaseRuntimeProxyTimeout(c.req.method, explicitVmRoute.upstreamPath)) });
         if (sent.kind === 'refuse') return wakeRefusalResponse(c, sent.decision, explicitWakeJson, applyNoStoreHeaders);
         const upstream = sent.response;
