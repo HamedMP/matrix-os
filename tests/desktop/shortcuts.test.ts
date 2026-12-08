@@ -10,6 +10,7 @@ import {
   handleNewAgentRunShortcut,
   handleNewTopLevelTabShortcut,
   runShortcutAction,
+  OWNED_SHORTCUT_EVENT,
   useGlobalShortcuts,
 } from "@desktop/renderer/src/features/mission-control/shortcuts";
 import { useClosedApps } from "@desktop/renderer/src/stores/closed-apps";
@@ -513,6 +514,21 @@ describe("shortcuts that open or focus an app", () => {
 
     expectShownAndActive(settingsId);
   });
+
+  it.each(["agent.toggle", "agent.side-panel", "brain.capture", "voice.talk", "voice.dictate"] as const)(
+    "%s is announced to the feature that owns it",
+    (id) => {
+      const seen: unknown[] = [];
+      const listener = (event: Event) => seen.push((event as CustomEvent).detail);
+      window.addEventListener(OWNED_SHORTCUT_EVENT, listener);
+      try {
+        runShortcutAction(id);
+      } finally {
+        window.removeEventListener(OWNED_SHORTCUT_EVENT, listener);
+      }
+      expect(seen).toEqual([{ id, phase: "down" }]);
+    },
+  );
 
   it("chat.new-thread shows the project's Chat whose window was closed", () => {
     useBoard.setState({ projects: [{ slug: "matrix-os", name: "Matrix OS" }], activeProjectSlug: "matrix-os" });
