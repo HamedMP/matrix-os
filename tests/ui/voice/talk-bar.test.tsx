@@ -50,14 +50,14 @@ describe("TalkBar", () => {
     render(<TalkBar controller={control} zIndex={665} />);
     act(() => { talkStore.dispatch({ type: "fail", error: { code: "provider_unavailable", message: "Voice couldn't connect. Try again.", retryable: true } }); });
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(control.start).toHaveBeenCalledWith("hands_free", "juniper");
+    expect(control.start).toHaveBeenCalledWith(undefined, "juniper");
   });
 
   it("the titlebar mic starts and ends hands-free talk", () => {
     const control = controller();
     render(<TalkButton controller={control} />);
     fireEvent.click(screen.getByRole("button", { name: "Talk to Matrix" }));
-    expect(control.start).toHaveBeenCalledWith("hands_free");
+    expect(control.start).toHaveBeenCalledWith();
     act(() => { talkStore.dispatch({ type: "open", turnMode: "hands_free" }); });
     fireEvent.click(screen.getByRole("button", { name: "End talk" }));
     expect(control.stop).toHaveBeenCalled();

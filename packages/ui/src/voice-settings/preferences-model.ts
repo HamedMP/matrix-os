@@ -26,7 +26,9 @@ export type PreferencesEvent =
   | { type: "save_failed" }
   | { type: "use_theirs" }
   | { type: "use_mine" }
-  | { type: "retry" };
+  | { type: "retry" }
+  /** Another view in this window saved newer preferences. */
+  | { type: "external"; preferences: VoicePreferences };
 
 function replay(base: VoicePreferences, patches: readonly VoicePreferencesPatch[]): VoicePreferences {
   return patches.reduce<VoicePreferences>((current, patch) => applyVoicePreferencesPatch(current, patch), base);
@@ -54,6 +56,10 @@ export function reducePreferences(state: PreferencesState, event: PreferencesEve
     case "use_mine":
       // The pending patches are re-sent on top of their revision by the hook.
       return state.conflict ? { ...state, server: state.conflict, shown: replay(state.conflict, state.pending), conflict: null } : state;
+    case "external":
+      // Never over unconfirmed edits or an open conflict; only ever forward in revision.
+      if (state.pending.length > 0 || state.conflict || (state.server && event.preferences.revision <= state.server.revision)) return state;
+      return { ...state, status: "ready", server: event.preferences, shown: event.preferences };
     case "retry":
       return { ...state, saveFailed: false };
     default: { const unreachable: never = event; return unreachable; }

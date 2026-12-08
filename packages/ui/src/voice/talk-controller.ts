@@ -45,10 +45,19 @@ const OPEN = 1;
  * buffers up to 3 s before `ready`, streams 40 ms frames after it, plays replies,
  * stops playback locally on barge-in, and watches the heartbeat.
  */
-export function createTalkController({ transport, audio, store, surface, onLevels, timers = globalThis }: {
+/** The owner's saved talk settings (Settings · Voice), read at the start of each session. */
+export interface TalkDefaults {
+  turnMode: "hands_free" | "push_to_talk";
+  persona: VoicePersonaId;
+  interruptBySpeaking: boolean;
+}
+const FALLBACK_DEFAULTS: TalkDefaults = { turnMode: "hands_free", persona: "juniper", interruptBySpeaking: true };
+
+export function createTalkController({ transport, audio, store, surface, onLevels, defaults = () => FALLBACK_DEFAULTS, timers = globalThis }: {
   transport: VoiceTransport; audio: TalkAudio; store: TalkStore; surface: z.infer<typeof VoiceSurfaceSchema>;
   /** Input and output levels for the orb and waveform (not stored: they change 25 times a second). */
   onLevels?: (levels: { input: number; output: number }) => void;
+  defaults?: () => TalkDefaults;
   timers?: Pick<typeof globalThis, "setInterval" | "clearInterval" | "setTimeout" | "clearTimeout">;
 }) {
   let generation = 0;
@@ -61,6 +70,7 @@ export function createTalkController({ transport, audio, store, surface, onLevel
   let outputRate = 16_000;
   let lastPong = 0;
   let seq = 0;
+  let interruptBySpeaking = true;
   const levels = { input: 0, output: 0 };
   const bargeIn = createBargeInDetector();
   const preRoll = { buffer: new PreRollBuffer(VOICE_SESSION_LIMITS.preRollMs * INPUT_BYTES_PER_MS) };
@@ -100,7 +110,8 @@ export function createTalkController({ transport, audio, store, surface, onLevel
   function onChunk(pcm: Uint8Array, mine: number) {
     if (mine !== generation) return;
     const chunkMs = pcm.length / INPUT_BYTES_PER_MS;
-    if (playback && bargeIn.feed(levels.input, chunkMs, playback.isPlaying())) {
+    // With "Interrupt by speaking" off, only the shortcut or a tap interrupts (TK-5).
+    if (playback && interruptBySpeaking && bargeIn.feed(levels.input, chunkMs, playback.isPlaying())) {
       // Stop locally in the same tick, then tell the gateway; queued audio is discarded.
       const responseId = store.getState().responseId;
       const playedThroughMs = playback.playedMs();
@@ -152,9 +163,13 @@ export function createTalkController({ transport, audio, store, surface, onLevel
   }
 
   return {
-    async start(turnMode: "hands_free" | "push_to_talk", persona?: VoicePersonaId): Promise<void> {
+    async start(requestedMode?: "hands_free" | "push_to_talk", requestedPersona?: VoicePersonaId): Promise<void> {
+      const saved = defaults();
+      const turnMode = requestedMode ?? saved.turnMode;
+      const persona = requestedPersona ?? saved.persona;
+      interruptBySpeaking = saved.interruptBySpeaking;
       // Paint first (TK-2): the listening affordance appears in the same frame as the key.
-      store.dispatch({ type: "open", turnMode, ...(persona ? { persona } : {}) });
+      store.dispatch({ type: "open", turnMode, persona });
       await teardown();
       const mine = generation;
       abort = new AbortController();
@@ -212,6 +227,15 @@ export function createTalkController({ transport, audio, store, surface, onLevel
     },
     /** Push-to-talk boundaries. */
     capture(state: "started" | "stopped"): void { sendFrame({ type: "capture", state }); },
+    /** The shortcut or a tap interrupts a reply even with interrupt-by-speaking off. */
+    interrupt(): void {
+      const responseId = store.getState().responseId;
+      if (!responseId || !playback) return;
+      const playedThroughMs = playback.playedMs();
+      playback.flush();
+      store.dispatch({ type: "barge-in" });
+      sendFrame({ type: "interrupt", responseId, playedThroughMs });
+    },
     pause(): void { sendFrame({ type: "pause" }); },
     resume(): void { sendFrame({ type: "resume" }); },
     setPersona(persona: VoicePersonaId): void { store.dispatch({ type: "persona", persona }); },

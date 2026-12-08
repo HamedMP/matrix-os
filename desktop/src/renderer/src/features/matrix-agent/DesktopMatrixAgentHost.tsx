@@ -56,7 +56,7 @@ function EnabledHost({ generation, runtimeSlot }: { generation: number; runtimeS
   const working = useHermesChat((state) => state.status !== "idle");
   const transcript = useMemo(() => overlayTranscript(messages), [messages]);
   const talk = useActiveTalkController();
-  const startTalk = useMemo(() => (talk ? () => { matrixAgentStore.close(); void talk.start("hands_free"); } : undefined), [talk]);
+  const startTalk = useMemo(() => (talk ? () => { matrixAgentStore.close(); void talk.start(); } : undefined), [talk]);
   return <>
     <MinimizedRabbit view={mode === "canvas" ? "canvas" : "desktop"} zIndex={DESKTOP_Z_INDEX.matrixAgent} onOpenTarget={openTarget} />
     <MatrixAgentOverlay port={desktopMatrixAgentPort} zIndex={DESKTOP_Z_INDEX.matrixAgent} transcript={transcript} working={working} onChangeModel={openProviderSettings} onTalk={startTalk} />
