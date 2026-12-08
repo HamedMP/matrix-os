@@ -20,6 +20,7 @@ function useSourceResults(sources: readonly ShareLinkSource[], reloadKey: number
   // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- the sources are client registries over platform and gateway reads; each run aborts the previous one.
   useEffect(() => {
     const controller = new AbortController();
+    let active = true;
     void Promise.all(sources.map(async (source): Promise<SourceResult> => {
       try {
         const page = await source.list({ signal: controller.signal });
@@ -28,8 +29,11 @@ function useSourceResults(sources: readonly ShareLinkSource[], reloadKey: number
         console.warn("[share] link source unavailable", error instanceof Error ? error.name : "UnknownError");
         return { sourceId: source.id, label: source.label, status: "unavailable" };
       }
-    })).then((next) => { if (!controller.signal.aborted) setResults(next); });
-    return () => controller.abort();
+    })).then((next) => { if (active) setResults(next); });
+    return () => {
+      active = false;
+      controller.abort();
+    };
   }, [sources, reloadKey]);
   return results;
 }
@@ -77,7 +81,10 @@ function DefaultsSection({ client }: { client: TeamClient }) {
   );
 }
 
-export function SharedLinksSettings({ client, isFlagOn = () => true }: { client: TeamClient; isFlagOn?: (flag: string) => boolean }) {
+/** Stable default: a fresh function per render would re-derive the sources and refetch forever. */
+const ALL_FLAGS_ON = () => true;
+
+export function SharedLinksSettings({ client, isFlagOn = ALL_FLAGS_ON }: { client: TeamClient; isFlagOn?: (flag: string) => boolean }) {
   const registered = useRegistry(shareLinkSources);
   const sources = useMemo(() => visibleEntries(registered, isFlagOn), [registered, isFlagOn]);
   const [reloadKey, setReloadKey] = useState(0);
