@@ -3,15 +3,29 @@
 import { useMemo } from "react";
 import { RabbitsHome, createRabbitsClient, type RabbitComputerSource } from "@matrix-os/ui/rabbits";
 import { getGatewayUrl } from "@/lib/gateway";
+import { useWindowManager } from "@/hooks/useWindowManager";
+import { useChatContext } from "@/stores/chat-context";
 
-// swarm-stub: useStudioComputers()/clientFor(id) from WS-3. Until the multi-computer
-// store lands, the web shell shows the rabbits of the computer it is connected to.
+const DOCUMENT_COMPUTER_ID = "current";
+
+// The signed-in document owns this gateway route. Fleet inventory cannot select a different document's computer.
 function useShellRabbitComputers(): RabbitComputerSource[] {
-  return useMemo(() => [{ id: "current", label: "This computer", client: createRabbitsClient({ baseUrl: getGatewayUrl() }) }], []);
+  return useMemo(() => [{ id: DOCUMENT_COMPUTER_ID, label: "This computer", client: createRabbitsClient({ baseUrl: getGatewayUrl() }) }], []);
 }
 
 /** The `__rabbits__` built-in window on Web Desktop and Web Canvas (R.1). */
-export function ShellRabbitsTab({ initialView = "gallery", onOpenChat }: { windowId?: string; initialView?: "gallery" | "hatch"; onOpenChat?: (chatId: string) => void }) {
+export function ShellRabbitsTab({ initialView = "gallery", onOpenChat, navigationTarget }: {
+  windowId?: string;
+  initialView?: "gallery" | "hatch";
+  onOpenChat?: (chatId: string) => void;
+  navigationTarget?: HTMLElement | null;
+}) {
   const computers = useShellRabbitComputers();
-  return <RabbitsHome computers={computers} initialView={initialView} onOpenChat={onOpenChat} />;
+  const chat = useChatContext();
+  const openChat = onOpenChat ?? (chat ? (chatId: string) => {
+    chat.switchConversation(chatId);
+    useWindowManager.getState().openWindow("Chat", "__chat__", 0);
+  } : undefined);
+  return <RabbitsHome computers={computers} initialView={initialView} navigationTarget={navigationTarget}
+    onOpenChat={openChat ? (computerId, chatId) => { if (computerId === DOCUMENT_COMPUTER_ID) openChat(chatId); } : undefined} />;
 }

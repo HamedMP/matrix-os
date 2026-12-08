@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import { Ellipsis, LayoutGrid, Plus } from "lucide-react";
 import type { RabbitSummary } from "@matrix-os/contracts/rabbits";
+import { Button } from "../Button.js";
 import { RabbitCard } from "./RabbitCard.js";
 import { RabbitsEmptyState } from "./RabbitsEmptyState.js";
 import type { RabbitMenuActions } from "./rabbit-menu-model.js";
@@ -52,9 +55,16 @@ function ComputerNotices({ slices, onRetry }: { slices: readonly RabbitSlice[]; 
   ))}</>;
 }
 
-function GalleryHeader({ personal, org, ready, onNewRabbit, onRelationships, onRoutine }: {
-  personal: number; org: number; ready: boolean; onNewRabbit?: () => void; onRelationships?: () => void; onRoutine?: () => void;
-}) {
+interface GalleryActions {
+  onNewRabbit?: () => void;
+  onTemplates?: () => void;
+  onRelationships?: () => void;
+  onRoutine?: () => void;
+}
+
+function GalleryHeader({ personal, org, ready, onNewRabbit, onTemplates, onRelationships, onRoutine }: {
+  personal: number; org: number; ready: boolean;
+} & GalleryActions) {
   return (
     <header className="matrix-rabbits-header">
       <h1>Your rabbits</h1>
@@ -62,22 +72,29 @@ function GalleryHeader({ personal, org, ready, onNewRabbit, onRelationships, onR
         {personal} {personal === 1 ? "rabbit" : "rabbits"}{org ? ` · ${org} org rabbits` : ""}
       </span> : null}
       <span className="matrix-rabbits-header-spacer" />
-      {onRoutine ? <button type="button" className="matrix-rabbit-back" onClick={onRoutine}>Daily routine</button> : null}
-      {onRelationships ? <button type="button" className="matrix-rabbit-back" onClick={onRelationships}>Relationships</button> : null}
-      {onNewRabbit ? <button type="button" className="matrix-rabbits-primary" onClick={onNewRabbit}>New rabbit</button> : null}
+      {onRoutine || onRelationships ? <DropdownMenu.Root>
+        <DropdownMenu.Trigger asChild>
+          <Button size="sm" variant="ghost" aria-label="Rabbit views"><Ellipsis size={15} aria-hidden="true" /></Button>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Portal>
+          <DropdownMenu.Content className="matrix-rabbit-menu" sideOffset={4} align="end">
+            {onRoutine ? <DropdownMenu.Item className="matrix-rabbit-menu-item" onSelect={onRoutine}>Daily routine</DropdownMenu.Item> : null}
+            {onRelationships ? <DropdownMenu.Item className="matrix-rabbit-menu-item" onSelect={onRelationships}>Relationships</DropdownMenu.Item> : null}
+          </DropdownMenu.Content>
+        </DropdownMenu.Portal>
+      </DropdownMenu.Root> : null}
+      {onTemplates ? <Button size="sm" variant="secondary" onClick={onTemplates}><LayoutGrid size={13} aria-hidden="true" />Templates</Button> : null}
+      {onNewRabbit ? <Button size="sm" onClick={onNewRabbit}><Plus size={14} aria-hidden="true" />New rabbit</Button> : null}
     </header>
   );
 }
 
 /** R.1 gallery. Also rendered by the Agents page Rabbits tab (3d.1). */
-export function RabbitGallery({ slices, rabbits, onRetry, onOpen, onIntent, onNewRabbit, menu, onRelationships, onRoutine }: {
+export function RabbitGallery({ slices, rabbits, onRetry, onOpen, onIntent, menu, ...galleryActions }: {
   slices: readonly RabbitSlice[];
   rabbits: readonly GalleryRabbit[];
   onRetry: () => void;
-  onNewRabbit?: () => void;
-  onRelationships?: () => void;
-  onRoutine?: () => void;
-} & CardActions) {
+} & CardActions & GalleryActions) {
   const now = useNow();
   const loading = slices.length > 0 && slices.every((slice) => slice.state === "loading");
   const showSkeleton = useDelayedFlag(loading, SKELETON_DELAY_MS);
@@ -98,14 +115,14 @@ export function RabbitGallery({ slices, rabbits, onRetry, onOpen, onIntent, onNe
     body = <>
       <ComputerNotices slices={slices} onRetry={onRetry} />
       <RabbitGrid rabbits={personal} staleIds={staleIds} now={now} actions={actions} />
-      {personal.every((rabbit) => rabbit.isMatrixRabbit) ? <RabbitsEmptyState onNewRabbit={onNewRabbit} /> : null}
+      {rabbits.length === 0 ? <RabbitsEmptyState onNewRabbit={galleryActions.onNewRabbit} /> : null}
       {org.length ? <><h2 className="matrix-rabbits-section">Org rabbits</h2><RabbitGrid rabbits={org} staleIds={staleIds} now={now} actions={actions} /></> : null}
     </>;
   }
   return (
     <div className="matrix-rabbits-gallery">
-      <GalleryHeader personal={personal.length} org={org.length} ready={!loading && !failed} onNewRabbit={onNewRabbit} onRelationships={onRelationships} onRoutine={onRoutine} />
-      {body}
+      <GalleryHeader personal={personal.length} org={org.length} ready={!loading && !failed} {...galleryActions} />
+      <div className="matrix-rabbits-gallery-body">{body}</div>
     </div>
   );
 }

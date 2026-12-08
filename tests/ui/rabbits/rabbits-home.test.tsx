@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import React from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MATRIX_RABBIT_ID, MATRIX_RABBIT_LOOK, RabbitSummarySchema, type RabbitSummary } from "../../../packages/contracts/src/rabbits/index.js";
+import { MATRIX_RABBIT_ID, MATRIX_RABBIT_LOOK, RabbitProfileSchema, RabbitSummarySchema, type RabbitSummary } from "../../../packages/contracts/src/rabbits/index.js";
 import { RabbitsHome } from "../../../packages/ui/src/rabbits/RabbitsHome.js";
 import { rabbitMenuItems } from "../../../packages/ui/src/rabbits/rabbit-menu-model.js";
 import type { RabbitsClient } from "../../../packages/ui/src/rabbits/rabbits-client.js";
+import { createStudioRabbitNavigation } from "../../../packages/ui/src/rabbits/studio-rabbit-navigation.js";
 import { RETIRE_UNDO_MS } from "../../../packages/ui/src/rabbits/use-retire-undo.js";
 
 const now = new Date().toISOString();
@@ -25,6 +26,19 @@ function fakeClient(archive: RabbitsClient["archive"]) {
   } as unknown as RabbitsClient & { archive: ReturnType<typeof vi.fn> };
 }
 
+function profileClient(needsYou: RabbitsClient["needsYou"] = async () => []) {
+  return Object.assign(fakeClient(async () => undefined), {
+    profile: vi.fn(async () => RabbitProfileSchema.parse({
+      ...pixel, pronouns: null, purpose: null, aspirations: [], traitChips: [], autonomy: "ask_risky", actionOverrides: {}, pausedUntil: null,
+      sliders: { careful_bold: 50, concise_thorough: 50, asks_does: 50, formal_casual: 50 },
+    })),
+    memory: { list: vi.fn(async () => []) },
+    lifeEvents: vi.fn(async () => []),
+    skills: vi.fn(async () => []),
+    needsYou,
+  });
+}
+
 beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
@@ -33,6 +47,76 @@ async function renderHome(client: RabbitsClient) {
   render(<RabbitsHome computers={computers} />);
   await screen.findByRole("button", { name: /^Pixel, Assistant, Idle$/ });
 }
+
+describe("Rabbits computer ownership", () => {
+  it("keeps New rabbit on the computer selected when the flow opened", async () => {
+    const first = Object.assign(fakeClient(async () => undefined), { templates: vi.fn(async () => []) });
+    const second = Object.assign(fakeClient(async () => undefined), { templates: vi.fn(async () => []) });
+    const restored = Object.assign(fakeClient(async () => undefined), { templates: vi.fn(async () => []) });
+    const { rerender } = render(<RabbitsHome computers={[{ id: "computer:main", label: "Main", client: first }]} initialView="hatch" />);
+    await screen.findByRole("button", { name: "Start from scratch" });
+    expect(first.templates).toHaveBeenCalledOnce();
+    await act(async () => { rerender(<RabbitsHome computers={[{ id: "computer:other", label: "Other", client: second }]} initialView="hatch" />); });
+    expect(second.templates).not.toHaveBeenCalled();
+    expect(screen.getByText("Switch back to the computer where you started this draft.")).toBeTruthy();
+    await act(async () => { rerender(<RabbitsHome computers={[{ id: "computer:main", label: "Main", client: restored }]} initialView="hatch" />); });
+    await screen.findByRole("button", { name: "Start from scratch" });
+    expect(restored.templates).toHaveBeenCalledOnce();
+    expect(first.templates).toHaveBeenCalledOnce();
+  });
+
+  it("passes the profile's owning computer and chat ID to the host", async () => {
+    const onOpenChat = vi.fn();
+    const client = profileClient(async () => [{
+      itemId: "task_ny000002", need: "budget", title: "Out of budget for today", cause: "It reached its daily budget.",
+      fix: { kind: "raise_budget", chatId: "chat_needsyou01" }, since: now,
+    }]);
+    render(<RabbitsHome computers={[{ id: "computer:second", label: "Second", client }]} onOpenChat={onOpenChat} />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Pixel, Assistant, Idle$/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Raise budget" }));
+    expect(onOpenChat).toHaveBeenCalledWith("computer:second", "chat_needsyou01");
+  });
+});
+
+describe("Studio Rabbit navigation", () => {
+  it("finds rabbits in the sidebar and opens the template catalog from the gallery", async () => {
+    const client = Object.assign(fakeClient(async () => undefined), { templates: vi.fn(async () => []) });
+    await renderHome(client);
+    const sidebar = within(screen.getByRole("navigation", { name: "Rabbits" }));
+    fireEvent.change(sidebar.getByRole("searchbox", { name: "Search rabbits" }), { target: { value: "PIXEL" } });
+    expect(sidebar.getByRole("button", { name: "Pixel, Idle" })).toBeTruthy();
+    expect(sidebar.queryByRole("button", { name: "The rabbit, Idle" })).toBeNull();
+    expect(screen.getByRole("button", { name: "The rabbit, Assistant, Idle" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Templates", exact: true }));
+    expect(await screen.findByRole("button", { name: "Start from scratch" })).toBeTruthy();
+    expect(client.templates).toHaveBeenCalledOnce();
+  });
+
+  it("uses the mounted rail only while active and follows the same profile selection through both layouts", async () => {
+    const navigation = createStudioRabbitNavigation();
+    const computers = [{ id: "main", label: "Main", client: profileClient() }];
+    function Host({ active, mounted }: { active: boolean; mounted: boolean }) {
+      const target = navigation.useTarget(active);
+      return <>
+        <aside aria-label="Studio rail pane">{mounted ? <navigation.Pane /> : null}</aside>
+        <main aria-label="Rabbits tab"><RabbitsHome computers={computers} navigationTarget={target} /></main>
+      </>;
+    }
+    const { rerender } = render(<Host active mounted={false} />);
+    const tab = within(screen.getByRole("main", { name: "Rabbits tab" }));
+    const rail = within(screen.getByRole("complementary", { name: "Studio rail pane" }));
+    expect(await tab.findByRole("navigation", { name: "Rabbits" })).toBeTruthy();
+    expect(rail.queryByRole("navigation", { name: "Rabbits" })).toBeNull();
+    rerender(<Host active mounted />);
+    fireEvent.click(await rail.findByRole("button", { name: "Pixel, Idle" }));
+    expect(await tab.findByRole("heading", { name: "Pixel" })).toBeTruthy();
+    expect(rail.getByRole("button", { name: "Pixel, Idle" }).getAttribute("aria-current")).toBe("page");
+    expect(tab.queryByRole("navigation", { name: "Rabbits" })).toBeNull();
+    rerender(<Host active={false} mounted />);
+    expect(rail.queryByRole("navigation", { name: "Rabbits" })).toBeNull();
+    expect(tab.getByRole("button", { name: "Pixel, Idle" }).getAttribute("aria-current")).toBe("page");
+  });
+});
 
 describe("Retire with Undo (FR-35, coyote time)", () => {
   it("hides the card at once and sends nothing if Undo comes within 5 s", async () => {

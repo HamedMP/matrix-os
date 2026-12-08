@@ -1,7 +1,11 @@
 import { useMemo } from "react";
 import { RabbitsClientError, RabbitsHome, createRabbitsClient, type RabbitComputerSource, type RabbitsClient } from "@matrix-os/ui/rabbits";
 import { RabbitErrorCodeSchema } from "@matrix-os/contracts/rabbits";
+import { studioComputerIdForSlot } from "@matrix-os/contracts/studio";
+import type { ApiClient } from "../../lib/api";
 import { useConnection } from "../../stores/connection";
+import { useRuntimeComputers } from "../../stores/runtime-computers";
+import { useTabs } from "../../stores/tabs";
 
 /** AppError carries the gateway's safe error code as `detail` and the HTTP status. */
 function rabbitsError(error: unknown): RabbitsClientError {
@@ -10,12 +14,10 @@ function rabbitsError(error: unknown): RabbitsClientError {
   return new RabbitsClientError(code.success ? code.data : "unavailable");
 }
 
-/** Electron's authenticated gateway client as the rabbits transport. */
-function useDesktopRabbitsClient(): RabbitsClient {
-  const api = useConnection((state) => state.api);
-  return useMemo(() => createRabbitsClient({
+/** Electron's session-bound gateway client as the rabbits transport. */
+function createDesktopRabbitsClient(api: ApiClient): RabbitsClient {
+  return createRabbitsClient({
     sender: async (method, path, body) => {
-      if (!api) throw new RabbitsClientError("network");
       try {
         if (method === "DELETE") return await api.delete<unknown>(path, body);
         return method === "PATCH" ? await api.patch<unknown>(path, body) : await api.post<unknown>(path, body);
@@ -23,21 +25,38 @@ function useDesktopRabbitsClient(): RabbitsClient {
         throw rabbitsError(error);
       }
     },
-    transport: async (path) => {
-      // Not connected yet: the same safe failure as an unreachable gateway.
-      if (!api) throw new RabbitsClientError("network");
+    transport: async (path, signal) => {
       try {
-        return await api.get<unknown>(path);
+        return await api.get<unknown>(path, { signal });
       } catch (error: unknown) {
         throw rabbitsError(error);
       }
     },
-  }), [api]);
+  });
 }
 
-// swarm-stub: useStudioComputers()/clientFor(id) from WS-3; one computer until the store lands.
-export default function RabbitsTab({ initialView = "gallery", onOpenChat }: { initialView?: "gallery" | "hatch"; onOpenChat?: (chatId: string) => void }) {
-  const client = useDesktopRabbitsClient();
-  const computers = useMemo<RabbitComputerSource[]>(() => [{ id: "current", label: "This computer", client }], [client]);
-  return <RabbitsHome computers={computers} initialView={initialView} onOpenChat={onOpenChat} />;
+export default function RabbitsTab({ initialView = "gallery", navigationTarget }: { initialView?: "gallery" | "hatch"; navigationTarget?: HTMLElement | null }) {
+  const status = useConnection((state) => state.status);
+  const ownerId = useConnection((state) => state.userId ?? state.handle);
+  const platformHost = useConnection((state) => state.platformHost);
+  const api = useConnection((state) => state.api);
+  const runtimeSlot = useConnection((state) => state.runtimeSlot);
+  const authGeneration = useConnection((state) => state.authGeneration);
+  const label = useRuntimeComputers((state) => state.computers.find((entry) => entry.runtimeSlot === runtimeSlot)?.label) ?? "This computer";
+  const id = studioComputerIdForSlot(runtimeSlot);
+  // The trusted core rejects requests from a replaced session. A fleet row alone supplies no credential for its slot.
+  const client = useMemo(() => api ? createDesktopRabbitsClient(api.forSession({ authGeneration, runtimeSlot })) : null,
+    [api, authGeneration, runtimeSlot]);
+  const computers = useMemo<RabbitComputerSource[]>(() => client ? [{ id, label, client }] : [], [id, label, client]);
+  if (status !== "signed-in") return null;
+
+  const onOpenChat = (computerId: string, chatId: string) => {
+    const current = useConnection.getState();
+    if (current.status !== "signed-in" || current.authGeneration !== authGeneration
+      || studioComputerIdForSlot(current.runtimeSlot) !== computerId) return;
+    useTabs.getState().openTab({ kind: "work", title: "Chat", workRoute: "chat", chatId, chatView: "conversation", closable: false });
+  };
+  // Keep the draft's pinned computer through a session refresh; the live API is replaced independently.
+  return <RabbitsHome key={JSON.stringify([platformHost, ownerId])} computers={computers} initialView={initialView}
+    onOpenChat={client ? onOpenChat : undefined} navigationTarget={navigationTarget} />;
 }
