@@ -60,6 +60,31 @@ export const RABBIT_MIGRATIONS: readonly RabbitMigration[] = [
       await sql`ALTER TABLE bot_memory_items ADD COLUMN IF NOT EXISTS pinned_at TIMESTAMPTZ`.execute(trx);
     },
   },
+  {
+    version: 3,
+    name: "rabbit_hatch_drafts",
+    async up(trx) {
+      await sql`
+        CREATE TABLE rabbit_hatch_drafts (
+          owner_id TEXT NOT NULL CHECK (char_length(owner_id) BETWEEN 1 AND 160),
+          draft_id TEXT NOT NULL CHECK (draft_id ~ '^hdr_[a-z0-9]{16,40}$'),
+          client_request_id TEXT NOT NULL CHECK (char_length(client_request_id) BETWEEN 1 AND 160),
+          step TEXT NOT NULL CHECK (step IN ('purpose', 'personality', 'skills', 'environment', 'hatch')),
+          source TEXT NOT NULL CHECK (source IN ('blank', 'template', 'chat', 'onboarding', 'discovery', 'import', 'growth')),
+          payload JSONB NOT NULL CHECK (jsonb_typeof(payload) = 'object' AND octet_length(payload::text) <= 32768),
+          revision BIGINT NOT NULL DEFAULT 1 CHECK (revision > 0),
+          hatched_rabbit_id TEXT CHECK (hatched_rabbit_id IS NULL OR hatched_rabbit_id ~ '^bot_[a-z0-9]{8,64}$'),
+          hatch_request_id TEXT CHECK (hatch_request_id IS NULL OR char_length(hatch_request_id) BETWEEN 1 AND 160),
+          created_at TIMESTAMPTZ NOT NULL,
+          updated_at TIMESTAMPTZ NOT NULL,
+          expires_at TIMESTAMPTZ NOT NULL,
+          PRIMARY KEY (owner_id, draft_id),
+          UNIQUE (owner_id, client_request_id)
+        )
+      `.execute(trx);
+      await sql`CREATE INDEX rabbit_hatch_drafts_expiry ON rabbit_hatch_drafts(expires_at)`.execute(trx);
+    },
+  },
 ];
 
 export type RabbitSchemaMode = "current" | "read_compatible";
