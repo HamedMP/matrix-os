@@ -21,3 +21,10 @@ export function noteBreadcrumb(path: string): string[] {
 export function noteTitle(path: string): string {
   return noteBreadcrumb(path).at(-1) ?? path;
 }
+
+/** A YYYY-MM-DD calendar date moved by whole days (DST-safe: computed at UTC noon). */
+export function shiftDate(date: string, days: number): string {
+  const value = new Date(`${date}T12:00:00Z`);
+  value.setUTCDate(value.getUTCDate() + days);
+  return value.toISOString().slice(0, 10);
+}

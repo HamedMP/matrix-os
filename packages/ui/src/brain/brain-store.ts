@@ -1,21 +1,17 @@
 import { useSyncExternalStore } from "react";
 import {
-  BRAIN_EVENT_HEARTBEAT_MS, BRAIN_UNDO_WINDOW_MS, brainErrorCopy,
+  BRAIN_UNDO_WINDOW_MS, brainErrorCopy,
   type BrainEvent, type BrainIndexState, type BrainNote, type BrainStatus, type BrainTreeEntry,
 } from "@matrix-os/contracts/brain";
 import { BrainConflictError, BrainRequestError, type BrainClient } from "./brain-client.js";
+import { BrainLiveStream, type BrainConnection } from "./brain-stream.js";
 
-/** Coyote time: a blip never flashes red. */
-export const BRAIN_RECONNECTING_AFTER_MS = 800;
-export const BRAIN_OFFLINE_AFTER_MS = 5_000;
+export { BRAIN_OFFLINE_AFTER_MS, BRAIN_RECONNECTING_AFTER_MS, type BrainConnection } from "./brain-stream.js";
 export const BRAIN_SAVE_DEBOUNCE_MS = 600;
-const RECONNECT_MIN_MS = 1_000;
-const RECONNECT_MAX_MS = 30_000;
 const MAX_LOADED_FOLDERS = 2_000;
 const INDEX_REFRESH_MS = 2_000;
 const NOTICE_MS = 5_000;
 
-export type BrainConnection = "connecting" | "live" | "reconnecting" | "offline";
 export type BrainSaveState = "idle" | "saving" | "saved" | "error";
 
 export interface BrainFolderState {
@@ -37,6 +33,8 @@ export interface BrainPendingDelete {
   entryId: string;
   undoUntil: string;
 }
+
+export type BrainView = "note" | "search" | "daily" | "ask";
 
 export interface BrainState {
   status: BrainStatus | null;
@@ -62,7 +60,11 @@ export interface BrainState {
   connection: BrainConnection;
   lastSyncAt: string | null;
   /** What the main pane shows. */
-  view: "note" | "search";
+  view: BrainView;
+  /** The day the daily view shows (YYYY-MM-DD). */
+  dailyDate: string | null;
+  /** The question Ask opens with; `nonce` makes a repeat of the same question ask again. */
+  ask: { question: string; scope: { kind: "all" } | { kind: "note"; path: string }; nonce: number } | null;
   /** Bumps on every note change (stream events and our own saves); panes reload after it. */
   changeSeq: number;
   index: BrainIndexState | null;
@@ -77,7 +79,7 @@ const INITIAL_STATE: BrainState = {
   draft: "", dirty: false, save: "idle", saveError: null, savedAt: null,
   conflict: null, pendingDelete: null, actionError: null,
   connection: "connecting", lastSyncAt: null,
-  view: "note", changeSeq: 0, index: null, notice: null,
+  view: "note", dailyDate: null, ask: null, changeSeq: 0, index: null, notice: null,
 };
 
 function errorText(error: unknown): string {
@@ -108,15 +110,9 @@ export class BrainStore {
   private readonly clearTimer: (handle: unknown) => void;
   private saveTimer: unknown = null;
   private undoTimer: unknown = null;
-  private livenessTimer: unknown = null;
-  private reconnectTimer: unknown = null;
   private indexTimer: unknown = null;
   private noticeTimer: unknown = null;
-  private closeStream: (() => void) | null = null;
-  private lastSeq: string | undefined;
-  private lastAliveAt = 0;
-  private streamDownAt: number | null = null;
-  private reconnectDelay = RECONNECT_MIN_MS;
+  private readonly stream: BrainLiveStream;
   private saving: Promise<void> | null = null;
   private noteRequest = 0;
   private disposed = false;
@@ -125,6 +121,16 @@ export class BrainStore {
     this.now = options.now ?? Date.now;
     this.setTimer = options.setTimer ?? ((callback, ms) => setTimeout(callback, ms));
     this.clearTimer = options.clearTimer ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>));
+    this.stream = new BrainLiveStream({
+      client, now: this.now, setTimer: this.setTimer, clearTimer: this.clearTimer,
+      connection: () => this.state.connection,
+      onConnection: (connection, aliveAt) => this.set(aliveAt ? { connection, lastSyncAt: aliveAt } : { connection }),
+      onEvent: (event) => this.handleEvent(event),
+      onResync: () => {
+        void this.loadFolder("");
+        if (this.state.openPath && !this.state.dirty) void this.reloadOpenNote(this.state.openPath);
+      },
+    });
   }
 
   getState = (): BrainState => this.state;
@@ -156,7 +162,7 @@ export class BrainStore {
     if (!this.state.available || this.disposed) return;
     await this.loadFolder("");
     void this.refreshIndex();
-    this.connect();
+    this.stream.connect();
   }
 
   async refreshIndex(): Promise<void> {
@@ -176,6 +182,9 @@ export class BrainStore {
     }, INDEX_REFRESH_MS);
   }
 
+  /** Something changed outside the editor (a capture landed); panes reload. */
+  markChanged(): void { this.noteChanged(); }
+
   private noteChanged(): void {
     this.set({ changeSeq: this.state.changeSeq + 1 });
     this.scheduleIndexRefresh();
@@ -187,6 +196,16 @@ export class BrainStore {
 
   showNotes(): void {
     if (this.state.view !== "note") this.set({ view: "note" });
+  }
+
+  /** Opens the daily view for a date; the day's note opens in it once the view has created it. */
+  showDaily(date: string): void {
+    if (this.state.view !== "daily" || this.state.dailyDate !== date) this.set({ view: "daily", dailyDate: date });
+  }
+
+  /** Opens Ask in a scope; a non-empty question is asked right away. */
+  showAsk(question = "", scope: NonNullable<BrainState["ask"]>["scope"] = { kind: "all" }): void {
+    this.set({ view: "ask", ask: { question: question.trim(), scope, nonce: (this.state.ask?.nonce ?? 0) + 1 } });
   }
 
   private showNotice(text: string): void {
@@ -264,8 +283,8 @@ export class BrainStore {
     if (!open && !this.state.folders[dir]) void this.loadFolder(dir);
   }
 
-  async openNote(path: string): Promise<void> {
-    if (this.state.view !== "note") this.set({ view: "note" });
+  async openNote(path: string, view: "note" | "daily" = "note"): Promise<void> {
+    if (this.state.view !== view) this.set({ view });
     if (this.state.openPath === path && this.state.note) return;
     await this.flush();
     const request = ++this.noteRequest;
@@ -430,8 +449,8 @@ export class BrainStore {
   }
 
   private handleEvent(event: BrainEvent): void {
-    this.lastSeq = event.seq;
-    this.markAlive();
+    // Pause state is shown by its own surface (7B); only note changes concern the vault view.
+    if (event.type !== "brain.note.changed") return;
     const { path, change, etag } = event.payload;
     this.noteChanged();
     if (change !== "updated") void this.refreshAfterChange(path);
@@ -458,79 +477,18 @@ export class BrainStore {
     }
   }
 
-  private markAlive(): void {
-    this.lastAliveAt = this.now();
-    this.streamDownAt = null;
-    this.reconnectDelay = RECONNECT_MIN_MS;
-    if (this.state.connection !== "live") this.set({ connection: "live", lastSyncAt: new Date(this.lastAliveAt).toISOString() });
-  }
-
   /** Re-evaluates the coyote-time connection state. Exposed for tests. */
   tickLiveness(): void {
-    if (this.disposed) return;
-    const now = this.now();
-    let silentFor: number;
-    if (this.streamDownAt !== null) silentFor = now - this.streamDownAt;
-    else if (this.lastAliveAt > 0) silentFor = now - this.lastAliveAt - BRAIN_EVENT_HEARTBEAT_MS;
-    else return;
-    const next: BrainConnection = silentFor >= BRAIN_OFFLINE_AFTER_MS ? "offline"
-      : silentFor >= BRAIN_RECONNECTING_AFTER_MS ? "reconnecting" : this.state.connection;
-    if (next !== this.state.connection) this.set({ connection: next });
-  }
-
-  private connect(): void {
-    if (this.disposed) return;
-    this.closeStream?.();
-    this.lastAliveAt = this.now();
-    this.closeStream = this.client.events.subscribe(this.lastSeq, {
-      onEvent: (event) => this.handleEvent(event),
-      onOpen: () => this.markAlive(),
-      onHeartbeat: () => this.markAlive(),
-      onResyncRequired: () => {
-        this.lastSeq = undefined;
-        void this.loadFolder("");
-        if (this.state.openPath && !this.state.dirty) void this.reloadOpenNote(this.state.openPath);
-      },
-      onError: () => this.streamDown(),
-    });
-    if (this.livenessTimer === null) this.scheduleLiveness();
-  }
-
-  private scheduleLiveness(): void {
-    this.livenessTimer = this.setTimer(() => {
-      this.tickLiveness();
-      if (!this.disposed) this.scheduleLiveness();
-    }, 250);
-  }
-
-  private streamDown(): void {
-    if (this.disposed) return;
-    this.closeStream = null;
-    const firstFailure = this.streamDownAt === null;
-    if (firstFailure) {
-      this.streamDownAt = this.now();
-      // Exact coyote deadlines; the periodic tick only covers a silent (heartbeat-less) stream.
-      this.setTimer(() => this.tickLiveness(), BRAIN_RECONNECTING_AFTER_MS);
-      this.setTimer(() => this.tickLiveness(), BRAIN_OFFLINE_AFTER_MS);
-    }
-    // A routine stream rotation reconnects at once, inside the 800 ms grace; repeated failures back off.
-    const delay = firstFailure ? 0 : this.reconnectDelay;
-    if (!firstFailure) this.reconnectDelay = Math.min(this.reconnectDelay * 2, RECONNECT_MAX_MS);
-    if (this.reconnectTimer !== null) this.clearTimer(this.reconnectTimer);
-    this.reconnectTimer = this.setTimer(() => {
-      this.reconnectTimer = null;
-      this.connect();
-    }, delay);
+    this.stream.tick();
   }
 
   dispose(): void {
     this.disposed = true;
-    for (const timer of [this.saveTimer, this.undoTimer, this.livenessTimer, this.reconnectTimer, this.indexTimer, this.noticeTimer]) {
+    for (const timer of [this.saveTimer, this.undoTimer, this.indexTimer, this.noticeTimer]) {
       if (timer !== null) this.clearTimer(timer);
     }
-    this.saveTimer = this.undoTimer = this.livenessTimer = this.reconnectTimer = this.indexTimer = this.noticeTimer = null;
-    this.closeStream?.();
-    this.closeStream = null;
+    this.saveTimer = this.undoTimer = this.indexTimer = this.noticeTimer = null;
+    this.stream.dispose();
     this.listeners.clear();
   }
 }

@@ -17,6 +17,8 @@ export interface SearchViewProps {
   onOpenNote(path: string): void;
   nowMs: number;
   debounceMs?: number;
+  /** "Ask instead": turns the query into a question. Omitted: the button is hidden. */
+  onAsk?(question: string): void;
 }
 
 function unavailableLine(response: BrainSearchResponse): string | null {
@@ -105,7 +107,7 @@ function ResultsArea({ response, hasQuery, pending, error, ...list }: ResultsAre
 }
 
 /** Search your brain as you type. Earlier results stay until newer ones arrive; counts are the true ones. */
-export function SearchView({ client, onOpenNote, nowMs, debounceMs = BRAIN_SEARCH_DEBOUNCE_MS }: SearchViewProps) {
+export function SearchView({ client, onOpenNote, nowMs, debounceMs = BRAIN_SEARCH_DEBOUNCE_MS, onAsk }: SearchViewProps) {
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [filter, setFilter] = useState<ResultType | "all">("all");
@@ -138,7 +140,9 @@ export function SearchView({ client, onOpenNote, nowMs, debounceMs = BRAIN_SEARC
           aria-label="Search your brain" onChange={(event) => setQuery(event.target.value)} onKeyDown={onKeyDown} maxLength={500}
         />
         {response && <span className="mxb-search__count" role="status">{headerLine(response)}</span>}
-        <button type="button" className="mxb-button" disabled title="Ask arrives with Brain answers">Ask instead</button>
+        {onAsk && (
+          <button type="button" className="mxb-button" disabled={!query.trim()} onClick={() => onAsk(query)} title="Ask your brain this as a question">Ask instead</button>
+        )}
       </header>
       {response && response.groups.length > 0 && <FilterChips response={response} filter={filter} onFilter={setFilter} />}
       <div className="mxb-search__body">

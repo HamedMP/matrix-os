@@ -55,6 +55,10 @@ function fakeVault(initial: Record<string, string>) {
     },
     search: vi.fn(),
     index: async () => ({ mode: "native" as const, indexed: notes.size, limitReached: false }),
+    daily: { get: vi.fn(), open: vi.fn() },
+    captures: { create: vi.fn(), undo: vi.fn(), detect: vi.fn() },
+    askSources: vi.fn(),
+    ask: vi.fn(),
     events: { subscribe: () => () => undefined },
   };
   /** Another device saves the note. */

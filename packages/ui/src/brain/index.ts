@@ -6,3 +6,8 @@ export {
 } from "./brain-client.js";
 export { SearchView, type SearchViewProps } from "./SearchView.js";
 export { BacklinksPane, type BacklinksPaneProps } from "./BacklinksPane.js";
+export { AskView, type AskViewProps } from "./AskView.js";
+export { DailyNote, type DailyNoteProps } from "./DailyNote.js";
+export { CaptureOverlay, type CaptureOverlayProps } from "./CaptureOverlay.js";
+export { BrainCaptureController, type CaptureToast } from "./capture-controller.js";
+export { BrainCaptureQueue, memoryCaptureStorage, indexedDbCaptureStorage, type CaptureQueueStorage } from "./capture-queue.js";

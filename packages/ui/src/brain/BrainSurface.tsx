@@ -1,4 +1,5 @@
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
+import { NotebookPen } from "lucide-react";
 import { BRAIN_VAULT_FOLDERS } from "@matrix-os/contracts/brain";
 import type { BrainClient } from "./brain-client.js";
 import { BrainStore, useBrainState, type BrainState } from "./brain-store.js";
@@ -7,6 +8,12 @@ import { EmptyVault } from "./EmptyVault.js";
 import { NoteEditor } from "./NoteEditor.js";
 import { BacklinksPane } from "./BacklinksPane.js";
 import { SearchView } from "./SearchView.js";
+import { AskView } from "./AskView.js";
+import { DailyNote } from "./DailyNote.js";
+import { CaptureOverlay } from "./CaptureOverlay.js";
+import { localStamp, type BrainCaptureController, type CaptureControllerState } from "./capture-controller.js";
+import type { CaptureQueueStorage } from "./capture-queue.js";
+import { useBrainCapture } from "./use-brain-capture.js";
 import { useDelayedFlag } from "./use-delayed-flag.js";
 import "./brain.css";
 
@@ -15,12 +22,14 @@ export interface BrainSurfaceProps {
   client: BrainClient;
   /** The computer this vault lives on, e.g. "Main computer". */
   computerName: string;
+  /** Where unsent captures wait; IndexedDB by default. */
+  captureStorage?: CaptureQueueStorage;
 }
 
 const NEW_NOTE_FOLDER: string = BRAIN_VAULT_FOLDERS.includes("Inbox") ? "Inbox" : "";
 
 /** Brain · ~/brain: the vault tree, the note editor and their states. Shared by Web and Electron. */
-export function BrainSurface({ client, computerName }: BrainSurfaceProps) {
+export function BrainSurface({ client, computerName, captureStorage }: BrainSurfaceProps) {
   const [store, setStore] = useState<BrainStore | null>(null);
   useEffect(() => {
     const next = new BrainStore(client);
@@ -32,7 +41,7 @@ export function BrainSurface({ client, computerName }: BrainSurfaceProps) {
     };
   }, [client]);
   if (!store) return <div className="mxb-root" aria-busy="true" />;
-  return <BrainSurfaceView store={store} computerName={computerName} />;
+  return <BrainSurfaceView store={store} computerName={computerName} captureStorage={captureStorage} />;
 }
 
 function useClock(intervalMs = 30_000): number {
@@ -70,28 +79,60 @@ function BrainGate({ state, name, onRetry }: { state: BrainState; name: string; 
   );
 }
 
-function BrainMainPane({ store, state, nowMs, creating, onNewNote }: {
-  store: BrainStore; state: BrainState; nowMs: number; creating: boolean; onNewNote(): void;
-}) {
+function EditorFor({ store, state, nowMs }: { store: BrainStore; state: BrainState; nowMs: number }) {
+  const note = state.note;
+  if (!note) return null;
+  return (
+    <NoteEditor
+      path={note.path} draft={state.draft} updatedAt={state.savedAt ?? note.updatedAt}
+      save={state.save} saveError={state.saveError} conflict={state.conflict} nowMs={nowMs}
+      onChange={(text) => store.setDraft(text)}
+      onSaveNow={() => void store.flush()}
+      onKeepMine={() => void store.keepMine()}
+      onUseTheirs={() => store.useTheirs()}
+      onDelete={() => void store.deleteNote(note.path)}
+      onRename={(name) => void store.renameNote(name)}
+      onAsk={() => store.showAsk("", { kind: "note", path: note.path })}
+    />
+  );
+}
+
+interface MainPaneProps {
+  store: BrainStore;
+  state: BrainState;
+  nowMs: number;
+  creating: boolean;
+  onNewNote(): void;
+  onCapture(): void;
+}
+
+function BrainMainPane({ store, state, nowMs, creating, onNewNote, onCapture }: MainPaneProps) {
   const showSkeleton = useDelayedFlag(state.noteLoading);
   if (state.view === "search") {
-    return <SearchView client={store.client} nowMs={nowMs} onOpenNote={(path) => void store.openNote(path)} />;
+    return <SearchView client={store.client} nowMs={nowMs} onOpenNote={(path) => void store.openNote(path)} onAsk={(question) => store.showAsk(question)} />;
+  }
+  if (state.view === "ask") {
+    return (
+      <AskView key={state.ask?.nonce ?? 0} client={store.client} nowMs={nowMs} initialQuestion={state.ask?.question}
+        scope={state.ask?.scope} onOpenNote={(path) => void store.openNote(path)}
+        onSearch={() => store.showSearch()} />
+    );
+  }
+  if (state.view === "daily" && state.dailyDate) {
+    const date = state.dailyDate;
+    const editor = state.openPath === `Daily/${date}.md` ? <EditorFor store={store} state={state} nowMs={nowMs} /> : null;
+    return (
+      <DailyNote client={store.client} date={date} today={localStamp().localDate} changeSeq={state.changeSeq} editor={editor}
+        onOpened={(path) => void store.openNote(path, "daily")} onOpenNote={(path) => void store.openNote(path)}
+        onChangeDate={(next) => store.showDaily(next)} onCapture={onCapture} />
+    );
   }
   if (state.status?.noteCount === 0 && !state.openPath) return <EmptyVault busy={creating} onStartWriting={onNewNote} />;
   const note = state.note;
   if (note && state.openPath) {
     return (
       <div className="mxb-main__split">
-        <NoteEditor
-          path={note.path} draft={state.draft} updatedAt={state.savedAt ?? note.updatedAt}
-          save={state.save} saveError={state.saveError} conflict={state.conflict} nowMs={nowMs}
-          onChange={(text) => store.setDraft(text)}
-          onSaveNow={() => void store.flush()}
-          onKeepMine={() => void store.keepMine()}
-          onUseTheirs={() => store.useTheirs()}
-          onDelete={() => void store.deleteNote(note.path)}
-          onRename={(name) => void store.renameNote(name)}
-        />
+        <EditorFor store={store} state={state} nowMs={nowMs} />
         <BacklinksPane key={note.path} client={store.client} path={note.path} changeSeq={state.changeSeq}
           onOpenNote={(path) => void store.openNote(path)} />
       </div>
@@ -106,9 +147,23 @@ function BrainMainPane({ store, state, nowMs, creating, onNewNote }: {
   );
 }
 
-function BrainToasts({ store, state }: { store: BrainStore; state: BrainState }) {
+function CaptureToastView({ controller, state }: { controller: BrainCaptureController; state: CaptureControllerState }) {
+  const toast = state.toast;
+  if (!toast) return null;
+  return (
+    <div className={`mxb-toast${toast.kind === "error" || toast.kind === "full" ? " mxb-toast--error" : ""}`} role={toast.kind === "error" || toast.kind === "full" ? "alert" : "status"}>
+      <span>{toast.text}</span>
+      {toast.captureId
+        ? <button type="button" className="mxb-toast__action" onClick={() => void controller.undo()}>Undo</button>
+        : <button type="button" className="mxb-toast__action" onClick={() => controller.dismiss()}>OK</button>}
+    </div>
+  );
+}
+
+function BrainToasts({ store, state, children }: { store: BrainStore; state: BrainState; children?: ReactNode }) {
   return (
     <div className="mxb-toasts" aria-live="polite">
+      {children}
       {state.pendingDelete && (
         <div className="mxb-toast">
           <span>Moved “{state.pendingDelete.path.replace(/\.md$/i, "")}” to Trash</span>
@@ -131,9 +186,10 @@ function BrainToasts({ store, state }: { store: BrainStore; state: BrainState })
   );
 }
 
-export function BrainSurfaceView({ store, computerName }: { store: BrainStore; computerName: string }) {
+export function BrainSurfaceView({ store, computerName, captureStorage }: { store: BrainStore; computerName: string; captureStorage?: CaptureQueueStorage }) {
   const state = useBrainState(store, (current) => current);
   const nowMs = useClock();
+  const capture = useBrainCapture(store.client, state.connection, () => store.markChanged(), captureStorage);
   const [creating, setCreating] = useState(false);
   const name = state.status?.computerName || computerName;
 
@@ -163,13 +219,19 @@ export function BrainSurfaceView({ store, computerName }: { store: BrainStore; c
       <header className="mxb-header">
         <span className="mxb-header__title">Brain</span>
         <span className="mxb-header__where">~/brain on {name}</span>
+        <span className="mxb-note__spacer" />
+        {capture.state.queued > 0 && <span className="mxb-header__where" role="status">{capture.state.queued} waiting to send</span>}
+        <button type="button" className="mxb-button mxb-header__action" onClick={() => capture.setOpen(true)} title="Capture to Brain (⌘⇧C)">
+          <NotebookPen size={14} aria-hidden="true" /> Capture <kbd className="mxb-nav__kbd">⌘⇧C</kbd>
+        </button>
       </header>
       <div className="mxb-body">
         <BrainSidebar
           folders={state.folders} expanded={state.expanded} selectedPath={state.openPath}
           computerName={name} noteCount={state.status?.noteCount ?? null}
           connection={state.connection} lastSyncAt={state.lastSyncAt} nowMs={nowMs} creating={creating}
-          index={state.index} searchActive={state.view === "search"} onSearch={() => store.showSearch()}
+          index={state.index} view={state.view} onSearch={() => store.showSearch()}
+          onToday={() => store.showDaily(localStamp().localDate)} onAsk={() => store.showAsk()}
           onNewNote={newNote}
           onToggleFolder={(path) => store.toggleFolder(path)}
           onOpenNote={(path) => void store.openNote(path)}
@@ -177,10 +239,17 @@ export function BrainSurfaceView({ store, computerName }: { store: BrainStore; c
           onRetry={(dir) => void store.loadFolder(dir)}
         />
         <main className="mxb-main">
-          <BrainMainPane store={store} state={state} nowMs={nowMs} creating={creating} onNewNote={newNote} />
+          <BrainMainPane store={store} state={state} nowMs={nowMs} creating={creating} onNewNote={newNote} onCapture={() => capture.setOpen(true)} />
         </main>
       </div>
-      <BrainToasts store={store} state={state} />
+      {capture.open && (
+        <CaptureOverlay client={store.client} onClose={() => capture.setOpen(false)}
+          onSubmit={(input) => void capture.controller.submit(input)}
+          onAsk={(question) => store.showAsk(question)} />
+      )}
+      <BrainToasts store={store} state={state}>
+        <CaptureToastView controller={capture.controller} state={capture.state} />
+      </BrainToasts>
     </div>
   );
 }
