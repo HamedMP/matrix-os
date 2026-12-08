@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { FileEntry } from "@matrix-os/contracts";
 import type { FilesComputer } from "./files-provider";
 import { relayTransfer, type ConflictAction, type ConflictAnswer, type ConflictQuestion, type TransferProgress, type TransferResult } from "./transfer-relay";
@@ -53,6 +53,9 @@ export function useTransfer(onFinished: (result: TransferResult) => void) {
     pendingAnswer.current = null;
     resolve?.({ action: "skip", applyToAll: true });
   }, []);
+
+  // Closing Files cancels its transfer and settles a pending conflict, so nothing keeps writing unseen.
+  useEffect(() => () => cancel(), [cancel]);
 
   return { state, start, answer, cancel, dismiss: () => setState(null), running: state !== null && state.result === null };
 }

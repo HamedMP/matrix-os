@@ -169,6 +169,21 @@ describe("WS-9 B5 relay copy and move between computers", () => {
 describe("WS-9 B5 Copy to from the Files menu", () => {
   beforeEach(() => clearFilesListingCacheForTests());
 
+  it("offers no Copy to / Move to while the transfer kill switch is on", async () => {
+    const main = makeComputer("computer:a", "Main computer", { "plan.md": "mine" });
+    const build = makeComputer("computer:b", "Build box");
+    render(<FilesExplorer computers={[main.computer, build.computer]} transfersDisabled />);
+    const row = await waitFor(() => {
+      const element = document.querySelector("[data-file-row='plan.md']");
+      if (!element) throw new Error("not yet");
+      return element;
+    });
+    fireEvent.contextMenu(row);
+    await screen.findByRole("menuitem", { name: /Move to Trash/ });
+    expect(screen.queryByRole("menuitem", { name: /Copy to/ })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: /^Move to$/ })).toBeNull();
+  });
+
   it("copies through the menu, shows the route and asks about a conflict", async () => {
     const main = makeComputer("computer:a", "Main computer", { "plan.md": "mine" });
     const build = makeComputer("computer:b", "Build box", { "plan.md": "theirs" });

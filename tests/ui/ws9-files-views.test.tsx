@@ -153,6 +153,20 @@ describe("WS-9 B2 Files views on a real gateway", () => {
     expect(screen.queryByText("# Sub notes")).toBeNull();
   });
 
+  it("opens a focused tile with Enter in the Icons view", async () => {
+    const opened: string[] = [];
+    render(<FilesExplorer computers={[computerFor(homePath)]} onOpenFile={(_computer, path) => opened.push(path)} />);
+    await ready();
+    fireEvent.click(screen.getByRole("button", { name: "Icons" }));
+    const tile = await waitFor(() => {
+      const element = document.querySelector("[data-file-tile='a-notes.md']");
+      if (!element) throw new Error("not yet");
+      return element;
+    });
+    fireEvent.keyDown(tile, { key: "Enter" });
+    expect(opened).toEqual(["a-notes.md"]);
+  });
+
   it("says how many files the gallery leaves out", async () => {
     for (let index = 0; index < 505; index += 1) writeFileSync(join(homePath, `g${String(index).padStart(3, "0")}.txt`), "x");
     render(<FilesExplorer computers={[computerFor(homePath)]} />);

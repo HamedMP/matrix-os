@@ -39,7 +39,7 @@ const viewPreferences = createFilesViewPreferences({
 // swarm-stub: useStudioComputers() + clientFor(computerId) from WS-3.
 const MAIN_COMPUTER_ID = "computer:main";
 
-export function Ws9FilesExplorer({ gatewayUrl, identity, mobile, windowId, active }: { gatewayUrl: string; identity: string; mobile: boolean; windowId?: string; active?: boolean }) {
+export function Ws9FilesExplorer({ gatewayUrl, identity, mobile, windowId, active, transfersDisabled = false }: { gatewayUrl: string; identity: string; mobile: boolean; windowId?: string; active?: boolean; transfersDisabled?: boolean }) {
   // Cached offline listings belong to this account only (idempotent; must run before the explorer reads the cache).
   setFilesListingScope(`web:${identity}`);
   const { connected } = useSocket();
@@ -90,7 +90,7 @@ export function Ws9FilesExplorer({ gatewayUrl, identity, mobile, windowId, activ
 
   return (
     <div className="ph-no-capture h-full w-full" data-ws9-files>
-      <FilesExplorer computers={computers} request={request} onOpenFile={openFile} viewPreferences={viewPreferences} />
+      <FilesExplorer computers={computers} request={request} transfersDisabled={transfersDisabled} onOpenFile={openFile} viewPreferences={viewPreferences} />
       {notice ? (
         <ShellNotificationPortal>
           <ShellNotificationCard className="flex items-center gap-3 rounded-lg border border-destructive/20 bg-destructive/10 px-4 py-2 text-xs text-destructive shadow-lg backdrop-blur-md">

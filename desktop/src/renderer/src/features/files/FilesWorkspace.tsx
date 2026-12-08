@@ -59,7 +59,7 @@ export default function FilesWorkspace() {
     return api.get<unknown>("/api/ws9/flags");
   }, [api]);
   const flags = useWs9Flags(api ? `native:${runtimeSlot}` : null, api ? loadFlags : null);
-  if (flags?.studio_v2_ws9) return <Ws9NativeFiles />;
+  if (flags?.studio_v2_ws9) return <Ws9NativeFiles transfersDisabled={flags.ws9_file_transfer_kill === true} />;
   return <LegacyFilesWorkspace />;
 }
 

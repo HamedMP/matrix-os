@@ -197,7 +197,7 @@ export function useFileActions({ computer, folder, existingNames = [], host, ref
     const paths = selected.map((entry) => joinFilePath(folder, entry.name));
     const openWith: DesktopMenuItem[] = [
       ...(single && single.type === "file" && host.onOpenFile
-        ? [{ kind: "action" as const, id: "open-with-matrix", label: "Matrix editor", onSelect: () => host.onOpenFile?.(computer, paths[0]!, single) }]
+        ? [{ kind: "action" as const, id: "open-with-matrix", label: "Matrix editor", onSelect: () => open(single) }]
         : []),
       ...(host.onOpenTerminal
         ? [{ kind: "action" as const, id: "open-with-terminal", label: "Terminal here", onSelect: () => host.onOpenTerminal?.(computer, single?.type === "directory" ? paths[0]! : folder) }]

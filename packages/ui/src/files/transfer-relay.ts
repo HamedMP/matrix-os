@@ -67,6 +67,8 @@ async function plan(source: FilesComputer, entries: Array<{ path: string; entry:
       do {
         const page = await source.provider!.list(next.from, { cursor, signal });
         for (const child of page.entries) {
+          // The cap holds while listing, so a huge folder fails fast instead of queueing everything first.
+          if (files.length + folders.length + queue.length >= RELAY_MAX_ENTRIES) throw new FilesProviderError("unavailable");
           queue.push({ from: joinFilePath(next.from, child.name), to: joinFilePath(next.to, child.name), entry: child });
         }
         cursor = page.nextCursor ?? undefined;

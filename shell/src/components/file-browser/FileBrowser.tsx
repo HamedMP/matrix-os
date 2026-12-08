@@ -54,7 +54,7 @@ function FileBrowserGate(props: FileBrowserProps & { identity: string; gatewayUr
   // Today's explorer stays until the (cached, fail-closed) flag answer says otherwise.
   // Web Mobile keeps it too: the shared explorer has no phone layout yet (spec 2787 records this).
   if (flags?.studio_v2_ws9 && !props.mobile) {
-    return <Ws9FilesExplorer gatewayUrl={props.gatewayUrl} identity={props.identity} mobile={false} windowId={props.windowId} active={props.active} />;
+    return <Ws9FilesExplorer gatewayUrl={props.gatewayUrl} identity={props.identity} mobile={false} windowId={props.windowId} active={props.active} transfersDisabled={flags.ws9_file_transfer_kill === true} />;
   }
   return <FileBrowserForAuthority {...props} />;
 }

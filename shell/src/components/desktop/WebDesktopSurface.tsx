@@ -372,7 +372,8 @@ export function WebDesktopSurface({
   const tilePx = DESKTOP_ICON_TILE_PX[preferencesOn ? extras.state!.desktopExtras.preferences.iconSize : "m"];
   // Every launch path (tile, menu Open, folder) goes through here, so opening clears the New badge.
   const openDestination = (app: AppEntry) => {
-    if (arrivals.hasBadge(app.path)) arrivals.markOpened(app.path);
+    // Every open records openedAt (Sort by Date opened, Get info) and clears a New badge.
+    if (preferencesOn) arrivals.markOpened(app.path);
     if (app.path === "__settings__") onOpenSettings("agents-providers");
     else if (app.path === "__plugins__") onOpenSettings("integrations");
     else onOpenApp(app.path, app.name);

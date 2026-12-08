@@ -54,6 +54,7 @@ export function FilesIconView({ entries, selection, onSelection, onOpen, renamin
               style={{ background: selected ? "var(--bg-selected, rgba(0,0,0,.08))" : undefined }}
               onClick={(event) => onSelection(applySelectionGesture(selection, order, { kind: "click", name: entry.name, toggle: event.metaKey || event.ctrlKey, range: event.shiftKey }))}
               onDoubleClick={() => onOpen(entry)}
+              onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); onOpen(entry); } }}
             >
               <EntryGlyph entry={entry} size={40} />
               {renaming?.name === entry.name
@@ -91,6 +92,7 @@ export function FilesGalleryView({ entries, selection, onSelection, onOpen, rena
             style={{ background: selection.selected.includes(entry.name) ? "var(--bg-selected, rgba(0,0,0,.08))" : undefined }}
             onClick={() => onSelection(applySelectionGesture(selection, order, { kind: "click", name: entry.name }))}
             onDoubleClick={() => onOpen(entry)}
+              onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); onOpen(entry); } }}
           >
             <EntryGlyph entry={entry} size={28} />
             {renaming?.name === entry.name

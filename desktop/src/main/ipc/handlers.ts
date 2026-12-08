@@ -28,8 +28,8 @@ export interface HandlerContext {
   store: LocalStore;
   shortcuts: Pick<ShortcutService, "snapshot" | "set" | "setRecording" | "setTerminalClaims">;
   embeds: EmbedService;
-  /** WS-9 C3: the routed browser's network log and DevTools; null before the router exists. */
-  routedBrowserTools?: () => { networkLog(slot: string): Array<{ at: number; method: string; url: string; status: number | null; error?: string; resourceType?: string; via: string }>; openDevTools(slot: string, url: string): boolean } | null;
+  /** WS-9 C3: the routed browser's network log and DevTools, resolved before registration; the channels exist only with it. */
+  routedBrowserTools?: { networkLog(slot: string): Array<{ at: number; method: string; url: string; status: number | null; error?: string; resourceType?: string; via: string }>; openDevTools(slot: string, url: string): boolean } | null;
   openExternal: (url: string) => Promise<void>;
   setBadgeCount: (count: number, session: InvokeRequest<"badge:set">["session"]) => void;
   notify: (input: InvokeRequest<"notify">) => void;
@@ -466,8 +466,11 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, ctx: HandlerContext): 
   handle("embed:deactivate", ({ embedId }) => ctx.embeds.deactivate(embedId));
   handle("embed:suspend-all", () => ({ ok: ctx.embeds.suspendAll() }));
   handle("embed:reload", async ({ embedId }) => ({ ok: await ctx.embeds.reload(embedId) }));
-  handle("browser:network-log", ({ slot }) => ({ entries: ctx.routedBrowserTools?.()?.networkLog(slot) ?? [] }));
-  handle("browser:open-devtools", ({ slot, url }) => ({ ok: ctx.routedBrowserTools?.()?.openDevTools(slot, url) ?? false }));
+  const routedTools = ctx.routedBrowserTools;
+  if (routedTools) {
+    handle("browser:network-log", ({ slot }) => ({ entries: routedTools.networkLog(slot) }));
+    handle("browser:open-devtools", ({ slot, url }) => ({ ok: routedTools.openDevTools(slot, url) }));
+  }
   handle("embed:close", ({ embedId }) => ({ ok: ctx.embeds.close(embedId) }));
   handle("embed:retry-auth", async ({ embedId }) => {
     try {
