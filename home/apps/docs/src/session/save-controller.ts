@@ -39,6 +39,8 @@ export interface SaveHost {
   isDirty(): boolean;
   /** The document continues under a new path. */
   pathBound(path: string): void;
+  /** A save (manual or autosave) wrote the document over its own path. */
+  savedInPlace?(path: string): void;
 }
 
 export interface SaveControllerOptions {
@@ -267,6 +269,7 @@ export class SaveController {
       dirty: this.host.isDirty(),
     });
     if (previousPath !== path) this.host.pathBound(path);
+    else this.host.savedInPlace?.(path);
     this.schedule();
     return saved;
   }

@@ -43,11 +43,14 @@ export interface RecentFilesOptions {
   /**
    * The office home (spec 2788 §5 expand phase): every touch is also sent
    * there, so the new home and this slot stay in step until the slot is
-   * retired. A mirror failure is logged and never fails the touch. `edited` is
-   * true when the touch came from the owner saving the file under this path.
+   * retired. A mirror failure is logged and never fails the touch. `kind`: an
+   * open, a Save as (the owner saved it under this path), or a save in place.
    */
-  mirror?: (path: string, edited: boolean) => Promise<unknown>;
+  mirror?: (path: string, kind: RecentMirrorKind) => Promise<unknown>;
 }
+
+/** What reached the office home: an open, a Save as to this path, or a save in place. */
+export type RecentMirrorKind = "open" | "saved-as" | "saved";
 
 interface StoredList {
   id: string;
@@ -87,7 +90,7 @@ export class RecentFilesStore {
   private readonly limit: number;
   private readonly now: () => Date;
   private readonly log: (message: string, error: unknown) => void;
-  private readonly mirror: ((path: string, edited: boolean) => Promise<unknown>) | undefined;
+  private readonly mirror: ((path: string, kind: RecentMirrorKind) => Promise<unknown>) | undefined;
   /** Changes from this window run one after another, so they do not race each other. */
   private queue: Promise<void> = Promise.resolve();
 
@@ -116,12 +119,21 @@ export class RecentFilesStore {
     return stored === null ? [] : stored.entries.slice(0, this.limit);
   }
 
+  /**
+   * The owner saved the document in place: the office home records the edit
+   * (time and who) without reordering; this slot is unchanged.
+   */
+  saved(path: string): void {
+    if (!this.mirror || !isBridgePath(path)) return;
+    void this.mirror(path, "saved").catch((error: unknown) => this.log("docs: could not update the office home", error));
+  }
+
   /** Puts a document at the top of the list; `edited` when the owner just saved it under this path. */
   touch(file: { path: string; name: string }, options: { edited?: boolean } = {}): Promise<void> {
     if (!isBridgePath(file.path)) return Promise.resolve();
     const name = file.name.slice(0, MAX_NAME_LENGTH) || file.path;
     if (this.mirror) {
-      void this.mirror(file.path, options.edited === true).catch((error: unknown) => this.log("docs: could not update the office home", error));
+      void this.mirror(file.path, options.edited === true ? "saved-as" : "open").catch((error: unknown) => this.log("docs: could not update the office home", error));
     }
     return this.enqueue(
       () =>

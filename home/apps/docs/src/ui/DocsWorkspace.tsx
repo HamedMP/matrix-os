@@ -72,9 +72,6 @@ export interface DocsWorkspaceProps {
   assistantStart?: { prompt: string } | null;
 }
 
-/** How long the caret rests before its paragraph is remembered for Continue. */
-const LEAVE_TRACK_DEBOUNCE_MS = 400;
-
 export function DocsWorkspace({ session, state, file, pickDocument, resume, onLeave, askAbout = false, assistantStart = null }: DocsWorkspaceProps) {
   const toast = useToast();
   const [editor, setEditor] = useState<DocumentEditorController | null>(null);
@@ -205,19 +202,23 @@ export function DocsWorkspace({ session, state, file, pickDocument, resume, onLe
   const trackKey = state.documentKey;
   useEffect(() => {
     if (!editor || !onLeaveRef.current || trackPath === null) return undefined;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const track = () => {
+    let lastBlockId: string | null = null;
+    const track = (force: boolean) => {
       // Only while this document is still the open one: never read another document's caret.
       if (session.getState().documentKey !== trackKey) return;
       const blockId = editor.getSnapshot().selection?.focus.blockId;
       const document = session.document;
       if (!blockId || !document) return;
+      // Kept current on every change (no debounce: a quick switch must not lose it); the
+      // paragraph walk runs only when the caret moved to another paragraph.
+      if (!force && blockId === lastBlockId && leaveRef.current !== null) return;
+      lastBlockId = blockId;
       const anchor = paragraphAnchor(document, blockId);
       if (anchor) leaveRef.current = { documentKey: trackKey, path: trackPath, anchor };
     };
-    trackNow.current = track;
-    const unsubscribe = editor.subscribe(() => { clearTimeout(timer); timer = setTimeout(track, LEAVE_TRACK_DEBOUNCE_MS); });
-    return () => { clearTimeout(timer); trackNow.current = null; unsubscribe(); };
+    trackNow.current = () => track(true);
+    const unsubscribe = editor.subscribe(() => track(false));
+    return () => { trackNow.current = null; unsubscribe(); };
   }, [editor, session, trackPath, trackKey]);
   /** Reports the last place the owner was; `fresh` first reads the caret now (Home, Close, window hidden). */
   const flushLeave = useCallback((fresh: boolean) => {

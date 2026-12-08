@@ -125,6 +125,17 @@ describe("Docs home flag (HOME-1)", () => {
     expect(screen.queryByRole("navigation", { name: "Docs home" })).toBeNull();
   });
 
+  // Fault (Codex P1): an app that was already open never rechecked, so a later kill left its home on.
+  it("rechecks the gateway when the window comes back, and turns the home off after a kill", async () => {
+    installOfficeHome(true, { rows: [row("Documents/a.docx")] });
+    renderApp();
+    expect(await screen.findByRole("navigation", { name: "Docs home" })).toBeTruthy();
+    const officeHome = (window as unknown as { MatrixOS: { officeHome: { enabled: () => Promise<unknown> } } }).MatrixOS.officeHome;
+    officeHome.enabled = async () => { throw bridgeError("unavailable"); };
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    expect(await screen.findByRole("heading", { name: "Recent documents" }, { timeout: 5000 })).toBeTruthy();
+  });
+
   // Fault: flag on keeps showing the shipped start screen.
   it("renders the H.1 home with the flag on", async () => {
     installOfficeHome(true, { rows: [row("Documents/contract.docx")] });
@@ -174,6 +185,15 @@ describe("Docs home content (HOME-2)", () => {
     expect(await screen.findByRole("heading", { name: "No documents yet" })).toBeTruthy();
   });
 
+  // Fault (Codex P1/P2): a first-run home hides This computer and offers only a canned rabbit prompt.
+  it("keeps the sources and the editable Ask a rabbit box on an empty home", async () => {
+    installOfficeHome(true, { rows: [] });
+    renderApp();
+    await screen.findByRole("heading", { name: "No documents yet" });
+    expect(within(screen.getByRole("group", { name: "Sources" })).getByRole("button", { name: /This computer/ })).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Ask a rabbit" })).getByRole("textbox")).toBeTruthy();
+  });
+
   // Fault: the slot import runs on every load, or the mark is written before the import succeeds.
   it("imports the old recents slot once", async () => {
     const { bridge, state, kv } = installOfficeHome(true, { rows: [] });
@@ -200,6 +220,29 @@ describe("Docs home content (HOME-2)", () => {
     fireEvent.click(screen.getByRole("button", { name: "keep mine" }));
     await waitFor(() => expect(state.rows[0]?.pinnedAt).not.toBeNull());
     await waitFor(() => expect(screen.queryByText(/Changed elsewhere/)).toBeNull());
+  });
+
+  // Fault (Codex P1): keep mine, then use theirs while keep mine is still looking the row up:
+  // the stale keep mine still sends the owner's earlier choice.
+  it("lets use theirs cancel a keep mine that is still looking up the row", async () => {
+    const { state } = installOfficeHome(true, { rows: [row("Documents/a.docx")], conflictNext: true });
+    const officeHome = (window as unknown as { MatrixOS: { officeHome: { list: (input: unknown) => Promise<unknown>; pin: (input: unknown) => Promise<unknown> } } }).MatrixOS.officeHome;
+    renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: "Pin a.docx" }));
+    expect(await screen.findByText(/Changed elsewhere/)).toBeTruthy();
+    const originalList = officeHome.list;
+    const releases: Array<() => void> = [];
+    officeHome.list = async (input) => { await new Promise<void>((resolve) => { releases.push(resolve); }); return originalList(input); };
+    const pins: unknown[] = [];
+    const originalPin = officeHome.pin;
+    officeHome.pin = async (input) => { pins.push(input); return originalPin(input); };
+    fireEvent.click(screen.getByRole("button", { name: "keep mine" }));
+    fireEvent.click(screen.getByRole("button", { name: "use theirs" }));
+    officeHome.list = originalList;
+    // Let every waiting lookup through, including keep mine's.
+    for (let round = 0; round < 5; round++) { for (const release of releases.splice(0)) release(); await new Promise((resolve) => setTimeout(resolve, 30)); }
+    expect(pins).toHaveLength(0);
+    expect(state.rows[0]?.pinnedAt).toBeNull();
   });
 
   // Fault: keep mine cannot find a row reached through Show more and drops the choice.
@@ -357,6 +400,24 @@ describe("Docs Continue (HOME-3)", () => {
     // An anchor-only touch: it must not reorder Recent (Codex P1, intent "anchor").
     await waitFor(() => expect(touched).toContainEqual(expect.objectContaining({ path: "Documents/plan.docx", intent: "anchor", anchor: expect.objectContaining({ kind: "paragraph", index: 1 }) })));
     expect(state).toBeTruthy();
+  });
+
+  // Fault (Codex P1): the caret was remembered 400 ms after it moved, so opening another file
+  // right after moving lost the latest position.
+  it("records the latest paragraph when another file opens right after the caret moved", async () => {
+    const bytes = await docxFromParagraphs(["Intro", "Body text"]);
+    const other = await docxFromParagraphs(["Other"]);
+    const touched: unknown[] = [];
+    const { bridge } = installOfficeHome(true, { rows: [row("Documents/plan.docx", { anchor: { kind: "paragraph", index: 1, label: "Paragraph 2" } })] }, { "Documents/plan.docx": bytes, "Documents/other.docx": other });
+    const officeHome = (window as unknown as { MatrixOS: { officeHome: { touch: (input: unknown) => Promise<unknown> } } }).MatrixOS.officeHome;
+    const original = officeHome.touch;
+    officeHome.touch = async (input) => { touched.push(input); return original(input); };
+    renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+    await findSurface();
+    await waitFor(() => expect(caretBlockText()).toBe("Body text"));
+    act(() => { bridge.sendOpenRequest("Documents/other.docx"); });
+    await waitFor(() => expect(touched).toContainEqual(expect.objectContaining({ path: "Documents/plan.docx", intent: "anchor", anchor: expect.objectContaining({ kind: "paragraph", index: 1 }) })));
   });
 
   // Fault: closing the app window (or opening another file) never records where the owner was.
