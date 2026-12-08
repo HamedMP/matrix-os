@@ -614,6 +614,7 @@ export function createApp(deps: {
     db,
     stripe:billingStripe,
     env: appEnv,
+    flags: deps.flags,
     resolveClerkUserId: resolveBillingClerkUserId,
     captureEvent: captureFunnelEvent,
     flags: deps.flags,

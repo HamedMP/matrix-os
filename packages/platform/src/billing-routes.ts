@@ -3,7 +3,7 @@ import { matrixServerTypesForPlan } from '@matrix-os/contracts';
 import { rememberGoogleAttribution } from './billing/google-attribution-store.js';
 import { createStripeWebhookHandler } from './billing/webhook-handler.js';
 import { createBillingTrackingRoutes } from './billing/tracking-routes.js';
-import { resolveNewCardTrialDays } from './billing/trial-policy.js';
+import { newCardTrialsEnabledFor, resolveNewCardTrialDays } from './billing/trial-policy.js';
 import { Hono, type Context } from 'hono';
 import { createBillingStatusHandler } from './billing-status-route.js';
 import { bodyLimit } from 'hono/body-limit';
@@ -175,7 +175,11 @@ export function createBillingRoutes(options: {
   ) => void;
   /** Writes an owner's plan to Clerk metadata after their entitlement write commits (ENG-520). */
   planSync?: Pick<OwnerPlanSync, 'schedule'>;
-  /** Server PostHog flags: `large-plan-sales` gates plans above Builder. */
+  /**
+   * Server PostHog flags: `studio-v2-lifecycle` (spec 2792 LC-6: no card trials
+   * under it; absent means env decides) and `large-plan-sales` (plans above
+   * Builder; absent means not sold).
+   */
   flags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
 }): Hono {
   const app = new Hono();
@@ -387,11 +391,14 @@ export function createBillingRoutes(options: {
         regionSlug: parsed.data.regionSlug,
         ...(serverType ? { serverType } : {}),
       };
+      // Resolved once per request, before the claim transaction (PostHog is never asked inside it).
+      const newCardTrials = parsed.data.runtimeSlot === 'primary'
+        && await newCardTrialsEnabledFor({ env, flags: options.flags }, clerkUserId);
       const claimAttempt = () => parsed.data.runtimeSlot === 'primary'
         ? claimCardTrialCheckoutAttempt(options.db, {
             id: randomUUID(),
             ...checkoutClaim,
-          }, env.MATRIX_CARD_TRIALS_ENABLED === 'true'
+          }, newCardTrials
             ? resolveNewCardTrialDays(parsed.data.planSlug, starterTrialDays, cardTrialDays)
             : null)
         : claimCheckoutAttempt(options.db, {
@@ -739,6 +746,7 @@ export function createBillingRoutes(options: {
     now,
     cardTrialDays,
     starterTrialDays,
+    ...(options.flags ? { flags: options.flags } : {}),
     resolveClerkUserId: (c) => resolveRouteClerkUserId(c, 'status'),
     resolvePublicRecurringPrice,
     resolveRuntimePlacement,
