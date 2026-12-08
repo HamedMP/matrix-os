@@ -23,6 +23,7 @@ import {
   Ws4InboxListSchema,
   decisionResultFromWs4,
   inboxItemFromWs4,
+  isWaitingWs4Item,
   mapWithConcurrency,
   revokeResultFromWs4,
 } from "@matrix-os/contracts/mobile";
@@ -350,7 +351,7 @@ export function defaultMobileClientDeps(getToken: () => Promise<string | null>, 
       ));
       const list = await read("/api/agents/inbox", (value) => Ws4InboxListSchema.parse(value), cursor ? { limit: "100", cursor } : { limit: "100" });
       if (list === UNSUPPORTED) throw new FeatureUnsupportedError();
-      const wires = list.items.map((item) => Ws4InboxItemSchema.safeParse(item)).flatMap((parsed) => (parsed.success && parsed.data.state === "open" ? [parsed.data] : []));
+      const wires = list.items.map((item) => Ws4InboxItemSchema.safeParse(item)).flatMap((parsed) => (parsed.success && isWaitingWs4Item(parsed.data) ? [parsed.data] : []));
       // The card needs the approval itself (digest, generation, hold); at most 4 reads at a time.
       const approvals = await mapWithConcurrency(wires, 4, async (wire) => {
         const id = wire.target.kind === "approval" ? wire.target.approvalId : undefined;
