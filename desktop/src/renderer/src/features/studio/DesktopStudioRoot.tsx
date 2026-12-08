@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { MessageSquare, Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import {
-  buildCurrentComputer, buildSessionTree, SetupChecklist, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, EmptyState, fleetHealth, FleetStatus, isTypingTarget, MatrixAgentButton, Rail, RightPanelHost, setActiveContext, ShellLayout,
+  buildCurrentComputer, buildSessionTree, SetupChecklist, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, EmptyState, fleetHealth, FleetStatus, MatrixAgentButton, Rail, RightPanelHost, setActiveContext, ShellLayout,
   ShortcutSheet, StatusBar, StudioSidebar, TabBar, Titlebar, ViewSwitcher, useStudioRootAttributes,
   type SidebarRow,
 } from "@matrix-os/ui/studio";
@@ -16,12 +16,21 @@ import { useUi } from "../../stores/ui";
 import { useStudioShell } from "../../stores/studio/studio-shell";
 import { desktopComputersStore } from "../../stores/studio/computers";
 import { useFirstRun } from "../first-run/first-run-store";
+import { localStudioComputers } from "../first-run/local-studio-model";
+import { useLocalTerminals } from "../terminal-window/use-local-terminals";
+import { useSshMachines } from "../terminal-window/use-ssh-machines";
+import type { LocalMachine, LocalTerminalFact } from "../../../../shared/local-terminals";
 import { TabErrorBoundary, TabPane } from "../mission-control/TabContent";
 import { desktopTabViews } from "./desktop-tab-views";
-import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
+import { useChecklistObservation, useOverlayLease, useShowReopenedHiddenTab, useStudioKeys } from "./desktop-studio-hooks";
+import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, openStudioRow, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
 import { desktopStudioMaterial, useDesktopFlagLookup } from "./use-desktop-studio-flags";
 
 const REFRESH_MS = 30_000;
+const NO_FACTS: readonly LocalTerminalFact[] = [];
+const NO_MACHINES: readonly LocalMachine[] = [];
+
+const openComputersPage = () => studioHost.host.openTab({ kind: "builtin", computerId: "local", path: "__computers__" }, { title: "Computers" });
 
 /** R22: the list refreshes on mount, window focus and every 30 s while visible; refresh never flashes loading over shown data. */
 function useFleetRefresh() {
@@ -78,6 +87,7 @@ export interface DesktopStudioRootProps {
  * Studio on Electron Desktop for the current computer (spec 2781 A3). Shares Electron's tab workspace,
  * so Desktop ↔ Canvas ↔ Studio keeps every open chat, terminal and app (R26).
  */
+// react-doctor-disable-next-line react-doctor/no-high-complexity-react-function -- composition root for the Electron Studio shell: keys, overlay lease, checklist and row opening already live in desktop-studio-hooks.ts / studio-actions.ts; what remains is slot wiring
 export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
   const isFlagOn = useDesktopFlagLookup();
   const layout = useStudioShell((s) => s.layout);
@@ -88,6 +98,11 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
   const status = useConnection((s) => s.status);
   const data = useCurrentComputerData();
   const fleet = useFleetRefresh();
+  // This Mac and SSH machines sit next to Matrix computers (R15), from the same local engine the first run uses.
+  const local = useLocalTerminals();
+  const ssh = useSshMachines();
+  const localFacts = local.state.status === "ready" ? local.state.facts : NO_FACTS;
+  const sshMachines = ssh.state.status === "ready" ? ssh.state.machines : NO_MACHINES;
   const firstRunHydrated = useFirstRun((s) => s.hydrated);
   const facts = useFirstRun((s) => s.state.facts);
   const refreshFleet = useCallback(() => { void desktopComputersStore.refresh(); }, []);
@@ -97,35 +112,10 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [popoverOpen, setPopoverOpen] = useState(false);
   useStudioRootAttributes(true, "system", desktopStudioMaterial());
-
-  // A tab hidden by ⌘W that comes back through ⌘⇧T, the palette or a link shows again in the strip.
-  // Native app pages paint above the renderer; the sheet takes the overlay lease so they hide while it is open.
-  useEffect(() => {
-    if (!sheetOpen) return;
-    useUi.getState().acquireRendererOverlay();
-    return () => useUi.getState().releaseRendererOverlay();
-  }, [sheetOpen]);
-
-  const previousActive = useRef(activeTabId);
-  useEffect(() => {
-    // Only a new focus action shows a hidden tab; closing the last tab must not bring it straight back.
-    if (activeTabId !== previousActive.current && activeTabId && useStudioTabsView.getState().hidden.includes(activeTabId)) {
-      useStudioTabsView.getState().show(activeTabId);
-    }
-    previousActive.current = activeTabId;
-  }, [activeTabId]);
-
-  // Checklist facts come only from what really happened (R38); the store loads before anything is recorded.
-  useEffect(() => { if (!useFirstRun.getState().hydrated) void useFirstRun.getState().load(); }, []);
-  useEffect(() => {
-    if (!firstRunHydrated) return;
-    const observe = useFirstRun.getState().observe;
-    if (status === "signed-in") observe("signed-in");
-    if (data.connected) observe("computer-connected");
-    if (tabs.some((t) => t.kind === "terminal" || t.kind === "terminals")) observe("terminal-opened");
-    if (tabs.some((t) => t.kind === "project" || (t.kind === "work" && t.workRoute === "project"))) observe("project-opened");
-    if (data.namedSessions.some((s) => s.agent && s.agentVisualStatus)) observe("agent-started");
-  }, [firstRunHydrated, status, data.connected, data.namedSessions, tabs]);
+  useOverlayLease(sheetOpen);
+  useShowReopenedHiddenTab(activeTabId);
+  useChecklistObservation({ status, connected: data.connected, tabs, sessions: data.namedSessions, hydrated: firstRunHydrated });
+  useStudioKeys({ onViewChange, setLayout, openSheet: () => setSheetOpen(true) });
 
   useEffect(() => {
     useStudioTabsView.getState().setMounted(true);
@@ -138,7 +128,8 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
   const computer = useMemo(() => buildCurrentComputer({
     id: computerId, label: data.label, kind: data.kind, connection, projects: data.projects, sessions: data.namedSessions, now: Date.now(),
   }), [computerId, data.label, data.kind, connection, data.projects, data.namedSessions]);
-  const computers = useMemo(() => [computer, ...computersToTree(fleet, Date.now(), new Set([computerId]))], [computer, fleet, computerId]);
+  const localComputers = useMemo(() => localStudioComputers(typeof navigator === "undefined" ? "" : navigator.platform, localFacts, sshMachines), [localFacts, sshMachines]);
+  const computers = useMemo(() => [computer, ...localComputers, ...computersToTree(fleet, Date.now(), new Set([computerId]))], [computer, localComputers, fleet, computerId]);
   const rows = useMemo(() => buildSessionTree({ computers, selection: selection === "all" ? "all" : selection, collapsed, filter: search }), [computers, selection, collapsed, search]);
   const visibleTabs = useMemo(() => visibleStudioTabs(tabs, hidden), [tabs, hidden]);
   const tabViews = useMemo(() => desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection }), [visibleTabs, data.label, data.kind, connection]);
@@ -154,45 +145,9 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
   useEffect(() => { setActiveContext({ computerId, projectId: activeProject, tabId: activeTabId }); }, [computerId, activeProject, activeTabId]);
   const health = fleetHealth(computers.map((c) => ({ id: c.id, label: c.label, connection: c.connection })), status === "signed-in");
 
-  const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    {
-      const mod = event.metaKey || event.ctrlKey;
-      if (event.ctrlKey && event.metaKey && /^Digit[1-3]$/.test(event.code)) {
-        event.preventDefault();
-        onViewChange((["desktop", "canvas", "studio"] as const)[Number(event.code.slice(5)) - 1]!);
-        return;
-      }
-      if (mod && event.altKey && !event.shiftKey && event.code === "KeyB") {
-        event.preventDefault();
-        const rp = useStudioShell.getState().layout.rightPanel;
-        setLayout({ rightPanel: { ...rp, open: !rp.open } });
-        return;
-      }
-      if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "b") {
-        event.preventDefault();
-        setLayout({ sidebarCollapsed: !useStudioShell.getState().layout.sidebarCollapsed });
-        return;
-      }
-      if (event.key === "?" && !mod && !isTypingTarget(event.target)) {
-        event.preventDefault();
-        setSheetOpen(true);
-      }
-    }
-  });
-  useEffect(() => {
-    const listener = (event: KeyboardEvent) => onKeyDown(event);
-    window.addEventListener("keydown", listener);
-    return () => window.removeEventListener("keydown", listener);
-  }, []);
-
   const openRow = (row: SidebarRow) => {
-    const open = useTabs.getState().openTab;
-    if (row.type === "session") open({ kind: "terminal", title: row.session.title, sessionName: row.session.id });
-    else if (row.type === "project" && row.project.id !== "__loose__") open({ kind: "project", title: row.project.name, projectSlug: row.project.id });
-    else if (row.type === "computer") { setSelection(row.computer.id); return; }
-    else return;
-    const id = useTabs.getState().activeTabId;
-    if (id) activateStudioTab(id);
+    if (row.type === "computer") setSelection(row.computer.id);
+    else openStudioRow(row, computerId);
   };
 
   const newChat = () => { useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
@@ -284,6 +239,7 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
             onOpen={openRow}
             onToggle={(key) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))}
             onNew={newTerminal}
+            onAddComputer={openComputersPage}
             selectedKey={null}
             wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={isFlagOn}>{element}</RegistryRowMenu>}
           />
@@ -308,6 +264,7 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
             onRefresh={refreshFleet}
             onOpenComputer={(id) => openComputer(id, computers.find((c) => c.id === id)?.label)}
             onReconnect={(id) => desktopComputersStore.reconnect(id)}
+            onAddComputer={openComputersPage}
           />
         )} />} onOpenPalette={() => useUi.getState().setPaletteOpen(true)} />}
       />
