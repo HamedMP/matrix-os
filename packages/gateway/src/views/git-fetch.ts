@@ -175,7 +175,10 @@ export interface GitFetchResult { dir: string; sha: string; cleanup(): Promise<v
  */
 export async function fetchGitViewSource(
   input: { git: string; ref?: string },
-  options: { gitPath?: string; timeoutMs?: number; maxBytes?: number; tempRoot?: string } = {},
+  options: {
+    gitPath?: string; timeoutMs?: number; maxBytes?: number; tempRoot?: string;
+    onStagingDirectory?: (path: string) => void;
+  } = {},
 ): Promise<GitFetchResult> {
   const source = parseGitSource(input);
   if (!source) throw new GitFetchError("refused");
@@ -184,6 +187,7 @@ export async function fetchGitViewSource(
   const dest = join(root, "src");
   const home = join(root, "home");
   try {
+    options.onStagingDirectory?.(root);
     await mkdir(home, { mode: 0o700 });
     const gitPath = options.gitPath ?? "git";
     const timeoutMs = Math.min(options.timeoutMs ?? GIT_FETCH_TIMEOUT_MS, GIT_FETCH_TIMEOUT_MS);

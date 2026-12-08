@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { cp, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, posix } from "node:path";
+import { dirname, join, posix, resolve } from "node:path";
 import { APP_OS_SCOPES, type AppOsScope } from "@matrix-os/contracts/app-os";
 import {
   INSTALLED_VIEW_ID_PATTERN, MAX_VIEW_CONTRIBUTIONS, VIEW_INSTALL_PREVIEW_TTL_MS, VIEW_UNDO_TTL_MS, ViewContributionSchema,
@@ -35,7 +35,10 @@ export class ViewInstallError extends Error {
   }
 }
 
+interface StagingReservation { path: string | null }
+
 interface Preview {
+  reservation: StagingReservation;
   public: ViewInstallPreview;
   fetched: GitFetchResult;
   /** The prebuilt output inside the clone (prebuilt-only installs: no build step runs anywhere). */
@@ -131,19 +134,27 @@ function installedSource(manifest: Record<string, unknown>): { git: string; comm
  */
 export function createViewInstaller(options: {
   homePath: string;
-  fetch?: (source: { git: string; ref?: string }) => Promise<GitFetchResult>;
+  fetch?: (source: { git: string; ref?: string }, onStagingDirectory: (path: string) => void) => Promise<GitFetchResult>;
   now?: () => number;
   maxPreviews?: number;
   /** Where clones go; swept after a crash. Default: <tmp>/matrix-view-staging. */
   stagingRoot?: string;
 }) {
   const stagingRoot = options.stagingRoot ?? join(tmpdir(), "matrix-view-staging");
-  const fetchSource = options.fetch ?? ((source) => fetchGitViewSource(source, { tempRoot: stagingRoot }));
+  const fetchSource = options.fetch ?? ((source, onStagingDirectory) => fetchGitViewSource(source, {
+    tempRoot: stagingRoot, onStagingDirectory,
+  }));
   const now = options.now ?? Date.now;
   const maxPreviews = Math.min(options.maxPreviews ?? MAX_PREVIEWS, MAX_PREVIEWS);
   const previews = new Map<string, Preview>();
-  /** Previews whose clone is still running: counted against the cap before any I/O. */
-  let reserved = 0;
+  // Capacity and ownership span the clone, preview, commit, and final cleanup.
+  const reservations = new Set<StagingReservation>();
+  const inUse = (path: string) => {
+    const absolute = resolve(path);
+    for (const reservation of reservations) if (reservation.path === absolute) return true;
+    return false;
+  };
+  let closed = false;
   const withAppLock = createKeyedLock();
   const appsDir = resolveWithinHome(options.homePath, "apps");
 
@@ -170,10 +181,15 @@ export function createViewInstaller(options: {
     };
   }
 
+  async function release(reservation: StagingReservation, fetched?: GitFetchResult): Promise<void> {
+    try { await fetched?.cleanup(); }
+    finally { reservations.delete(reservation); }
+  }
+
   const drop = async (id: string) => {
     const preview = previews.get(id);
     previews.delete(id);
-    if (preview) await preview.fetched.cleanup();
+    if (preview) await release(preview.reservation, preview.fetched);
   };
   const undoRoot = resolveWithinHome(options.homePath, UNDO_DIR);
   /**
@@ -199,83 +215,86 @@ export function createViewInstaller(options: {
   const ready = (async () => {
     if (appsDir) await recoverAppsDir(appsDir);
     await mkdir(stagingRoot, { recursive: true, mode: 0o700 });
-    await sweepStaging(stagingRoot, now(), STAGING_MAX_AGE_MS);
+    await sweepStaging(stagingRoot, now(), STAGING_MAX_AGE_MS, inUse);
     await sweepUndo();
   })().catch((error: unknown) => {
     console.warn("[views] install recovery failed", error instanceof Error ? error.name : "UnknownError");
   });
+  let recurringSweep: Promise<void> | null = null;
   const timer = setInterval(() => {
-    sweep().catch((error: unknown) => console.warn("[views] preview sweep failed", error instanceof Error ? error.name : "UnknownError"));
+    recurringSweep ??= ready.then(async () => {
+      await sweep();
+      await sweepStaging(stagingRoot, now(), STAGING_MAX_AGE_MS, inUse);
+    }).catch((error: unknown) => {
+      console.warn("[views] preview sweep failed", error instanceof Error ? error.name : "UnknownError");
+    }).finally(() => { recurringSweep = null; });
   }, SWEEP_MS);
   timer.unref?.();
 
   async function preview(source: { git: string; ref?: string }): Promise<ViewInstallPreview> {
     await ready;
     await sweep();
-    // Reserve the slot before any I/O, so concurrent previews can't all pass the check (Codex P1).
-    if (previews.size + reserved >= maxPreviews) throw new ViewInstallError("busy");
-    reserved += 1;
-    let fetched: GitFetchResult;
-    try { fetched = await fetchSource(source); }
-    catch (error: unknown) {
-      reserved -= 1;
-      if (error instanceof GitFetchError) throw new ViewInstallError(error.code === "refused" ? "refused" : error.code === "too_large" ? "too_large" : "unavailable");
-      throw error;
-    }
+    if (closed) throw new ViewInstallError("unavailable");
+    if (reservations.size >= maxPreviews) throw new ViewInstallError("busy");
+    const reservation: StagingReservation = { path: null };
+    reservations.add(reservation);
+    let fetched: GitFetchResult | undefined;
     try {
-      return await describePreview(source, fetched);
-    } finally {
-      reserved -= 1;
-    }
-  }
-
-  async function describePreview(source: { git: string; ref?: string }, fetched: GitFetchResult): Promise<ViewInstallPreview> {
-    try {
-      const manifestPath = join(fetched.dir, "matrix.json");
-      const stat = await lstat(manifestPath).catch((error: unknown) => { if (isMissing(error)) return null; throw error; });
-      if (!stat || !stat.isFile() || stat.size > MAX_MANIFEST_BYTES) throw new ViewInstallError("invalid");
-      const raw: unknown = JSON.parse(await readFile(manifestPath, "utf8"));
-      const parsed = AppManifestSchema.safeParse(raw);
-      if (!parsed.success || !raw || typeof raw !== "object") throw new ViewInstallError("invalid");
-      const manifest = raw as Record<string, unknown>;
-      const views = (manifest.contributes as { views?: unknown } | undefined)?.views;
-      if (!Array.isArray(views) || views.length === 0 || views.length > MAX_VIEW_CONTRIBUTIONS) throw new ViewInstallError("invalid");
-      const contributions = views.map((view) => ViewContributionSchema.safeParse(view));
-      if (contributions.some((c) => !c.success)) throw new ViewInstallError("invalid");
-      // The prebuilt output: build.output for vite apps, the repo root for static ones.
-      const output = parsed.data.runtime === "static" ? "" : parsed.data.build?.output ?? "dist";
-      if (output && (!/^[A-Za-z0-9_-][A-Za-z0-9_./-]{0,63}$/.test(output) || output.split("/").includes(".."))) throw new ViewInstallError("invalid");
-      const outputDir = output ? join(fetched.dir, output) : fetched.dir;
-      const outStat = await lstat(outputDir).catch((error: unknown) => { if (isMissing(error)) return null; throw error; });
-      if (!outStat || !outStat.isDirectory() || outStat.isSymbolicLink()) throw new ViewInstallError("not_prebuilt");
-      const files = await listPrebuilt(outputDir);
-      for (const c of contributions) {
-        const entry = c.data!.entry;
-        const inOutput = output && entry.startsWith(`${output}/`) ? entry.slice(output.length + 1) : entry;
-        if (!files.includes(posix.normalize(inOutput))) throw new ViewInstallError("not_prebuilt");
-      }
-      const declared = parsed.data.permissions.filter((scope): scope is AppOsScope => Object.hasOwn(APP_OS_SCOPES, scope));
-      const installed = await readInstalled(parsed.data.slug);
-      const id = `vip_${randomBytes(18).toString("base64url").toLowerCase().replace(/[^a-z0-9]/g, "").padEnd(24, "0").slice(0, 24)}`;
-      const expiresAt = now() + VIEW_INSTALL_PREVIEW_TTL_MS;
-      const result: ViewInstallPreview = {
-        previewId: id, expiresAt: new Date(expiresAt).toISOString(),
-        app: parsed.data.slug, title: parsed.data.name.slice(0, 64), publisher: (parsed.data.author ?? parsed.data.slug).slice(0, 64),
-        version: parsed.data.version.slice(0, 32), sha: fetched.sha, digest: await digestOf(outputDir, files),
-        views: contributions.map((c) => ({ id: installedViewId(parsed.data.slug, c.data!.id), title: c.data!.title })),
-        permissions: declared.map((scope) => ({
-          scope, title: APP_OS_SCOPES[scope].title, risky: APP_OS_SCOPES[scope].tier === "risky",
-          ...(installed ? { granted: installed.granted.includes(scope) } : {}),
-        })),
-        ...(installed ? { update: { fromVersion: installed.version, fromCommit: installed.commit } } : {}),
-      };
-      previews.set(id, { public: result, fetched, outputDir, manifest, declared, expiresAt, git: source.git });
-      return result;
+      fetched = await fetchSource(source, (path) => { reservation.path = resolve(path); });
+      reservation.path ??= resolve(dirname(fetched.dir));
+      return await describePreview(source, fetched, reservation);
     } catch (error: unknown) {
-      await fetched.cleanup();
+      await release(reservation, fetched);
+      if (error instanceof GitFetchError) throw new ViewInstallError(error.code === "refused" ? "refused" : error.code === "too_large" ? "too_large" : "unavailable");
       if (error instanceof SyntaxError) throw new ViewInstallError("invalid");
       throw error;
     }
+  }
+
+  async function describePreview(
+    source: { git: string; ref?: string }, fetched: GitFetchResult, reservation: StagingReservation,
+  ): Promise<ViewInstallPreview> {
+    const manifestPath = join(fetched.dir, "matrix.json");
+    const stat = await lstat(manifestPath).catch((error: unknown) => { if (isMissing(error)) return null; throw error; });
+    if (!stat || !stat.isFile() || stat.size > MAX_MANIFEST_BYTES) throw new ViewInstallError("invalid");
+    const raw: unknown = JSON.parse(await readFile(manifestPath, "utf8"));
+    const parsed = AppManifestSchema.safeParse(raw);
+    if (!parsed.success || !raw || typeof raw !== "object") throw new ViewInstallError("invalid");
+    const manifest = raw as Record<string, unknown>;
+    const views = (manifest.contributes as { views?: unknown } | undefined)?.views;
+    if (!Array.isArray(views) || views.length === 0 || views.length > MAX_VIEW_CONTRIBUTIONS) throw new ViewInstallError("invalid");
+    const contributions = views.map((view) => ViewContributionSchema.safeParse(view));
+    if (contributions.some((c) => !c.success)) throw new ViewInstallError("invalid");
+    // The prebuilt output: build.output for vite apps, the repo root for static ones.
+    const output = parsed.data.runtime === "static" ? "" : parsed.data.build?.output ?? "dist";
+    if (output && (!/^[A-Za-z0-9_-][A-Za-z0-9_./-]{0,63}$/.test(output) || output.split("/").includes(".."))) throw new ViewInstallError("invalid");
+    const outputDir = output ? join(fetched.dir, output) : fetched.dir;
+    const outStat = await lstat(outputDir).catch((error: unknown) => { if (isMissing(error)) return null; throw error; });
+    if (!outStat || !outStat.isDirectory() || outStat.isSymbolicLink()) throw new ViewInstallError("not_prebuilt");
+    const files = await listPrebuilt(outputDir);
+    for (const c of contributions) {
+      const entry = c.data!.entry;
+      const inOutput = output && entry.startsWith(`${output}/`) ? entry.slice(output.length + 1) : entry;
+      if (!files.includes(posix.normalize(inOutput))) throw new ViewInstallError("not_prebuilt");
+    }
+    const declared = parsed.data.permissions.filter((scope): scope is AppOsScope => Object.hasOwn(APP_OS_SCOPES, scope));
+    const installed = await readInstalled(parsed.data.slug);
+    const id = `vip_${randomBytes(18).toString("base64url").toLowerCase().replace(/[^a-z0-9]/g, "").padEnd(24, "0").slice(0, 24)}`;
+    const expiresAt = now() + VIEW_INSTALL_PREVIEW_TTL_MS;
+    const result: ViewInstallPreview = {
+      previewId: id, expiresAt: new Date(expiresAt).toISOString(),
+      app: parsed.data.slug, title: parsed.data.name.slice(0, 64), publisher: (parsed.data.author ?? parsed.data.slug).slice(0, 64),
+      version: parsed.data.version.slice(0, 32), sha: fetched.sha, digest: await digestOf(outputDir, files),
+      views: contributions.map((c) => ({ id: installedViewId(parsed.data.slug, c.data!.id), title: c.data!.title })),
+      permissions: declared.map((scope) => ({
+        scope, title: APP_OS_SCOPES[scope].title, risky: APP_OS_SCOPES[scope].tier === "risky",
+        ...(installed ? { granted: installed.granted.includes(scope) } : {}),
+      })),
+      ...(installed ? { update: { fromVersion: installed.version, fromCommit: installed.commit } } : {}),
+    };
+    if (closed) throw new ViewInstallError("unavailable");
+    previews.set(id, { reservation, public: result, fetched, outputDir, manifest, declared, expiresAt, git: source.git });
+    return result;
   }
 
   async function commit(previewId: string, scopes: readonly string[]): Promise<ViewInstallResult> {
@@ -287,68 +306,65 @@ export function createViewInstaller(options: {
     // Only scopes the view declared; anything else is a bad request, never a silent grant.
     if (scopes.some((scope) => !preview.declared.includes(scope as AppOsScope))) throw new ViewInstallError("invalid");
     previews.delete(previewId);
-    return withAppLock(preview.public.app, () => commitLocked(preview, scopes));
+    try { return await withAppLock(preview.public.app, () => commitLocked(preview, scopes)); }
+    finally { await release(preview.reservation, preview.fetched); }
   }
 
   async function commitLocked(preview: Preview, scopes: readonly string[]): Promise<ViewInstallResult> {
-    try {
-      if (!appsDir || !SAFE_SLUG.test(preview.public.app)) throw new ViewInstallError("invalid");
-      const files = await listPrebuilt(preview.outputDir);
-      if ((await digestOf(preview.outputDir, files)) !== preview.public.digest) throw new ViewInstallError("refused");
-      const target = join(appsDir, preview.public.app);
-      const exists = await lstat(target).then(() => true, (error: unknown) => { if (isMissing(error)) return false; throw error; });
-      // A fresh install needs an empty slot; an update needs the version it previewed to still be there.
-      if (exists !== Boolean(preview.public.update)) throw new ViewInstallError("conflict");
-      if (exists) {
-        const current = await readInstalled(preview.public.app);
-        if (!current || current.commit !== preview.public.update!.fromCommit) throw new ViewInstallError("conflict");
-      }
-      const staging = join(appsDir, `.${preview.public.app}.installing-${randomUUID()}`);
-      await mkdir(appsDir, { recursive: true });
-      try {
-        await mkdir(staging);
-        for (const file of files) {
-          // The installed manifest is written below; a static repo's own matrix.json is its source.
-          if (file === "matrix.json") continue;
-          await mkdir(join(staging, posix.dirname(file)), { recursive: true });
-          await cp(join(preview.outputDir, file), join(staging, file), { errorOnExist: true, force: false, dereference: false });
-        }
-        const output = preview.manifest.runtime === "static" ? "" : ((preview.manifest.build as { output?: string } | undefined)?.output ?? "dist");
-        const views = ((preview.manifest.contributes as { views: { entry: string }[] }).views).map((view) => ({
-          ...view, entry: output && view.entry.startsWith(`${output}/`) ? view.entry.slice(output.length + 1) : view.entry,
-        }));
-        const installed = installedManifest(preview.manifest, {
-          views, scopes, git: preview.git, commit: preview.public.sha, digest: preview.public.digest,
-        });
-        await writeFile(join(staging, "matrix.json"), `${JSON.stringify(installed, null, 2)}\n`, { flag: "wx" });
-        const hashes = await hashInstalledFiles(staging);
-        if (!hashes) throw new ViewInstallError("too_large");
-        await writeInstalledRecord(staging, hashes, preview.public.digest);
-        if (exists) {
-          if (await hasLocalChanges(target)) throw new ViewInstallError("conflict");
-          // Swap in the new version; on any failure the old one goes back. A crash between the
-          // renames is finished at the next start (recoverAppsDir puts `.previous-*` back).
-          const previous = join(appsDir, `.${preview.public.app}.previous-${randomUUID()}`);
-          await rename(target, previous);
-          try { await rename(staging, target); }
-          catch (error: unknown) {
-            await rename(previous, target);
-            throw error;
-          }
-          await rm(previous, { recursive: true, force: true });
-        } else {
-          await rename(staging, target);
-        }
-      } catch (error: unknown) {
-        await rm(staging, { recursive: true, force: true });
-        if ((error as NodeJS.ErrnoException).code === "ENOTEMPTY" || (error as NodeJS.ErrnoException).code === "EEXIST") throw new ViewInstallError("conflict");
-        throw error;
-      }
-      invalidateAppIndexCache();
-      return { app: preview.public.app, views: preview.public.views.map((view) => view.id), sha: preview.public.sha, scopes: [...scopes] };
-    } finally {
-      await preview.fetched.cleanup();
+    if (!appsDir || !SAFE_SLUG.test(preview.public.app)) throw new ViewInstallError("invalid");
+    const files = await listPrebuilt(preview.outputDir);
+    if ((await digestOf(preview.outputDir, files)) !== preview.public.digest) throw new ViewInstallError("refused");
+    const target = join(appsDir, preview.public.app);
+    const exists = await lstat(target).then(() => true, (error: unknown) => { if (isMissing(error)) return false; throw error; });
+    // A fresh install needs an empty slot; an update needs the version it previewed to still be there.
+    if (exists !== Boolean(preview.public.update)) throw new ViewInstallError("conflict");
+    if (exists) {
+      const current = await readInstalled(preview.public.app);
+      if (!current || current.commit !== preview.public.update!.fromCommit) throw new ViewInstallError("conflict");
     }
+    const staging = join(appsDir, `.${preview.public.app}.installing-${randomUUID()}`);
+    await mkdir(appsDir, { recursive: true });
+    try {
+      await mkdir(staging);
+      for (const file of files) {
+        // The installed manifest is written below; a static repo's own matrix.json is its source.
+        if (file === "matrix.json") continue;
+        await mkdir(join(staging, posix.dirname(file)), { recursive: true });
+        await cp(join(preview.outputDir, file), join(staging, file), { errorOnExist: true, force: false, dereference: false });
+      }
+      const output = preview.manifest.runtime === "static" ? "" : ((preview.manifest.build as { output?: string } | undefined)?.output ?? "dist");
+      const views = ((preview.manifest.contributes as { views: { entry: string }[] }).views).map((view) => ({
+        ...view, entry: output && view.entry.startsWith(`${output}/`) ? view.entry.slice(output.length + 1) : view.entry,
+      }));
+      const installed = installedManifest(preview.manifest, {
+        views, scopes, git: preview.git, commit: preview.public.sha, digest: preview.public.digest,
+      });
+      await writeFile(join(staging, "matrix.json"), `${JSON.stringify(installed, null, 2)}\n`, { flag: "wx" });
+      const hashes = await hashInstalledFiles(staging);
+      if (!hashes) throw new ViewInstallError("too_large");
+      await writeInstalledRecord(staging, hashes, preview.public.digest);
+      if (exists) {
+        if (await hasLocalChanges(target)) throw new ViewInstallError("conflict");
+        // Swap in the new version; on any failure the old one goes back. A crash between the
+        // renames is finished at the next start (recoverAppsDir puts `.previous-*` back).
+        const previous = join(appsDir, `.${preview.public.app}.previous-${randomUUID()}`);
+        await rename(target, previous);
+        try { await rename(staging, target); }
+        catch (error: unknown) {
+          await rename(previous, target);
+          throw error;
+        }
+        await rm(previous, { recursive: true, force: true });
+      } else {
+        await rename(staging, target);
+      }
+    } catch (error: unknown) {
+      await rm(staging, { recursive: true, force: true });
+      if ((error as NodeJS.ErrnoException).code === "ENOTEMPTY" || (error as NodeJS.ErrnoException).code === "EEXIST") throw new ViewInstallError("conflict");
+      throw error;
+    }
+    invalidateAppIndexCache();
+    return { app: preview.public.app, views: preview.public.views.map((view) => view.id), sha: preview.public.sha, scopes: [...scopes] };
   }
 
   /** Moves a view's app (one this installer put there) aside for 10 minutes. */
@@ -409,7 +425,9 @@ export function createViewInstaller(options: {
     /** Resolves when startup recovery has run (tests, and the first call of each operation). */
     ready: () => ready,
     async close() {
+      closed = true;
       clearInterval(timer);
+      await recurringSweep;
       await Promise.all([...previews.keys()].map(drop));
     },
   };
