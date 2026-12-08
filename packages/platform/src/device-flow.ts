@@ -164,8 +164,8 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
       );
     });
 
-  // A denied row is already expired (see denyDeviceCode); it stays until the
-  // poller reads it, or for one code lifetime after the denial.
+  // A denied row is already expired (see denyDeviceCode); it stays for one code
+  // lifetime after the denial, so every poll in that window answers denied.
   async function gcExpired(threshold: number): Promise<void> {
     await config.db.ready;
     await config.db.executor
@@ -251,14 +251,10 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
           .where('device_code', '=', deviceCode)
           .executeTakeFirst();
 
-        // Before the expiry check: a denial also expires the row.
-        if (row && row.denied_at != null) {
-          await trx.executor
-            .deleteFrom('device_codes')
-            .where('device_code', '=', deviceCode)
-            .execute();
-          return { status: 'denied' } as const;
-        }
+        // Before the expiry check: a denial also expires the row. The row stays, so a
+        // client whose poll response was lost gets the same denial on its retry;
+        // gcExpired removes it one code lifetime after the denial.
+        if (row && row.denied_at != null) return { status: 'denied' } as const;
 
         if (!row || row.expires_at < ts) {
           if (row) {
