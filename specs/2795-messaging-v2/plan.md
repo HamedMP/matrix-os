@@ -124,7 +124,7 @@ Frames: 42.0 3141:87648; B5 3161:110165 (the copy only).
 
 **Failing tests first:**
 
-1. Seeded legacy rows that contain the marker are truncated.
+1. Seed a legacy request with retrieved Brain context and no fetched thread. Recover the exact mention in the inbox, canonical turn and Brain copy from the stored event and source identities. Include literal generated headings in the mention and verify that all three copies preserve the whole owner text while removing derived context. After enqueue succeeds and inbox acknowledgment is interrupted, retry settles the same canonical turn.
 2. A second run makes no writes.
 3. Brain sources get a new revision, and their old revision is not searchable.
 4. A crash mid-batch resumes.
