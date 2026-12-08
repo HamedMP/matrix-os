@@ -98,10 +98,12 @@ export interface ApprovalItem {
   proposal: Proposal;
   /** "Clashes with Dentist" when a busy event overlaps, else null. */
   clash: string | null;
+  /** False when the proposal ends after the events that were read: no clash is known, not "none". */
+  checked: boolean;
 }
 
 /** Agent proposals still in the future, earliest first, each with its first clash. Expired ones are left out (CAL-2). */
-export function toApprove(proposals: readonly Proposal[], events: readonly CalendarEvent[], now: number, timeZone = "UTC"): ApprovalItem[] {
+export function toApprove(proposals: readonly Proposal[], events: readonly CalendarEvent[], now: number, timeZone = "UTC", checkedUntil = Number.POSITIVE_INFINITY): ApprovalItem[] {
   return proposals
     .filter((proposal) => proposal.source === "agent" && instantToMs(proposal.start) > now)
     .sort((a, b) => instantToMs(a.start) - instantToMs(b.start))
@@ -112,7 +114,7 @@ export function toApprove(proposals: readonly Proposal[], events: readonly Calen
         const block = eventBusyBlock(event, "me", timeZone);
         return block !== null && instantToMs(block.start) < end && start < instantToMs(block.end);
       });
-      return { proposal, clash: clash ? `Clashes with ${clash.title || "another event"}` : null };
+      return { proposal, clash: clash ? `Clashes with ${clash.title || "another event"}` : null, checked: clash !== undefined || end <= checkedUntil };
     });
 }
 
