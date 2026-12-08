@@ -399,6 +399,12 @@ pub fn uninstall(service: &mut ServiceEnv<'_>, manager: Manager, service_file: O
                 // The unit is gone either way; a failed reload only delays
                 // systemd noticing.
                 let _ = service.runner.run("systemctl", &["--user", "daemon-reload"]);
+            } else {
+                // The owner deleted the unit file, but systemd may still
+                // have the service loaded and enabled. Nothing is left to
+                // protect, so a refusal (the unit is unknown) is fine.
+                let _ = service.runner.run("systemctl", &["--user", "disable", "--now", SYSTEMD_UNIT]);
+                let _ = service.runner.run("systemctl", &["--user", "daemon-reload"]);
             }
             Ok(())
         }
@@ -595,7 +601,7 @@ mod tests {
             runner.calls,
             vec!["systemctl --user disable --now matrix-node.service", "systemctl --user daemon-reload"]
         );
-        // A second uninstall has nothing to do and runs nothing.
+        // The unit file is already gone: systemd is still told to let go.
         let mut runner = FakeRunner::default();
         uninstall(
             &mut ServiceEnv { paths: &paths, env: &env, uid: 1000, runner: &mut runner },
@@ -603,7 +609,10 @@ mod tests {
             Some(&unit_path),
         )
         .unwrap();
-        assert!(runner.calls.is_empty());
+        assert_eq!(
+            runner.calls,
+            vec!["systemctl --user disable --now matrix-node.service", "systemctl --user daemon-reload"]
+        );
     }
 
     #[test]

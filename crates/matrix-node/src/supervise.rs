@@ -49,6 +49,7 @@ fn wait_for(timeout: Duration, mut done: impl FnMut() -> Result<bool>) -> Result
 /// `allow_root` carries the caller's `--allow-root` to the supervisor and,
 /// through it, to the node.
 pub fn start(paths: &NodePaths, allow_root: bool) -> Result<()> {
+    fsutil::ensure_private_dir(&paths.config_dir)?;
     fsutil::ensure_private_dir(&paths.state_dir)?;
     if is_running(paths)? {
         return Ok(());
@@ -190,6 +191,7 @@ fn stop_child(child: &mut Child) {
 /// `matrix-node supervise`: runs until asked to stop, the node stops on its
 /// own with success, or the owner removes the machine.
 pub fn run(paths: &NodePaths, stop_requested: &dyn Fn() -> bool) -> Result<()> {
+    fsutil::ensure_private_dir(&paths.config_dir)?;
     fsutil::ensure_private_dir(&paths.state_dir)?;
     let Some(_lock) = fsutil::flock_to_own(&paths.supervisor_lock_file())? else {
         return Err(Error::local("matrix-node is already supervised for this user."));

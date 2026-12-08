@@ -226,8 +226,10 @@ pub fn install(ctx: &Context<'_, '_>, out: &mut dyn Write) -> Result<()> {
         version,
         previous_sha256: record.as_ref().and_then(|record| record.previous_sha256.clone()),
         previous_version: record.as_ref().and_then(|record| record.previous_version.clone()),
-        service_file: None,
-        service_sha256: None,
+        // Kept until the rewritten file is recorded below: an install cut
+        // short here must still own the unit or plist that is on disk.
+        service_file: record.as_ref().and_then(|record| record.service_file.clone()),
+        service_sha256: record.as_ref().and_then(|record| record.service_sha256.clone()),
         pending_sha256: None,
         pending_version: None,
     };
@@ -325,10 +327,8 @@ pub fn stop_before_disconnect(ctx: &Context<'_, '_>) -> Result<daemon::RunLock> 
     })
 }
 
-/// The built-in supervisor's files under the state directory. The lock is
-/// last, so an interrupted uninstall can still tell they are ours.
-const SUPERVISOR_FILES: [&str; 5] =
-    ["node.log", "node.log.1", "stop.request", "restart.request", "supervisor.lock"];
+/// The node's log files, which only the built-in supervisor writes.
+const LOG_FILES: [&str; 2] = ["node.log", "node.log.1"];
 /// Scratch files an update or install leaves beside the binary. The
 /// `.matrix-node.` prefix is matrix-node's own.
 const SCRATCH_BINARY_FILES: [&str; 4] =
@@ -394,9 +394,13 @@ pub fn uninstall(ctx: &Context<'_, '_>, keep_pairing: bool, out: &mut dyn Write)
         fsutil::remove_file_if_exists(&ctx.paths.state_file())?;
     }
     if fsutil::regular_file_exists(&ctx.paths.supervisor_lock_file())? {
-        for name in SUPERVISOR_FILES {
+        for name in LOG_FILES {
             fsutil::remove_file_if_exists(&ctx.paths.state_dir.join(name))?;
         }
+        fsutil::remove_file_if_exists(&ctx.paths.stop_request_file())?;
+        fsutil::remove_file_if_exists(&ctx.paths.restart_request_file())?;
+        // Last, so an interrupted uninstall can still tell they are ours.
+        fsutil::remove_file_if_exists(&ctx.paths.supervisor_lock_file())?;
     }
     // Only inside our own real staging directory: a symlink at that path
     // (to some other directory of the owner's) is never followed.

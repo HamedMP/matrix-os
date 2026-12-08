@@ -78,17 +78,20 @@ impl NodePaths {
         self.state_dir.join("node.log")
     }
 
-    /// Held by the built-in supervisor while it runs.
+    /// Held by the built-in supervisor while it runs. Its lock and request
+    /// files sit beside the pairing, like the run lock: `stop` and
+    /// `disconnect` from a shell that resolves another state directory
+    /// still reach the supervisor.
     pub fn supervisor_lock_file(&self) -> PathBuf {
-        self.state_dir.join("supervisor.lock")
+        self.config_dir.join("supervisor.lock")
     }
 
     pub fn stop_request_file(&self) -> PathBuf {
-        self.state_dir.join("stop.request")
+        self.config_dir.join("stop.request")
     }
 
     pub fn restart_request_file(&self) -> PathBuf {
-        self.state_dir.join("restart.request")
+        self.config_dir.join("restart.request")
     }
 
     /// A verified new binary, waiting to be swapped in.
