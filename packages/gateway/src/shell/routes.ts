@@ -12,7 +12,6 @@ import {
 } from "./paste-assets.js";
 import {
   ShellPreferencesSchema,
-  type ShellThemeId,
   type ShellPreferencesStore,
 } from "./preferences.js";
 import type { ShellCommandRunner } from "./command-runner.js";
@@ -98,10 +97,6 @@ interface ShellSessionDiagnosticFailure {
   code: "session_list_unavailable";
 }
 
-interface ShellThemeConfigRoutes {
-  setShellTheme(themeId: ShellThemeId): Promise<void>;
-}
-
 interface TerminalInputRoutes {
   sendInput(name: string, data: string): Promise<void>;
 }
@@ -113,7 +108,6 @@ export interface ShellRouteDeps {
   workspace?: ShellWorkspaceRoutes;
   layouts?: ShellLayoutRoutes;
   shellBackend?: ShellBackendHealthRoutes;
-  shellThemeConfig?: ShellThemeConfigRoutes;
   commandRunner?: ShellCommandRunner;
   terminalInput?: TerminalInputRoutes;
   sessionCreateRateLimiter?: RateLimiter;
@@ -738,13 +732,7 @@ export function createShellRoutes(deps: ShellRouteDeps): Hono {
           503,
         );
       }
-      const shellThemeConfig = deps.shellThemeConfig;
-      const preferences = await deps.preferences.updateGlobal(
-        await c.req.json(),
-        shellThemeConfig
-          ? (next) => shellThemeConfig.setShellTheme(next.shellThemeId)
-          : undefined,
-      );
+      const preferences = await deps.preferences.updateGlobal(await c.req.json());
       return c.json({ preferences });
     } catch (err) {
       return safeError(c, err);
@@ -763,9 +751,6 @@ export function createShellRoutes(deps: ShellRouteDeps): Hono {
         SafeSessionNameSchema.parse(c.req.param("name")),
         ShellPreferencesSchema.parse(await c.req.json()),
       );
-      if (deps.shellThemeConfig) {
-        await deps.shellThemeConfig.setShellTheme(preferences.shellThemeId);
-      }
       return c.json({ preferences });
     } catch (err) {
       return safeError(c, err);
