@@ -4,6 +4,7 @@ import {
 } from "@matrix-os/contracts/brain";
 import type { BrainDatabase } from "../database.js";
 import { BrainError } from "../errors.js";
+import { seedPeopleApp } from "./seed-apps.js";
 
 type App = BrainSuggestion["app"];
 const APP_TITLES: Readonly<Record<App, string>> = {
@@ -97,6 +98,16 @@ export class BrainSuggestionService {
       if (placed !== "added" && placed !== "already-present") console.info(`[brain] ${suggestion.app} not placed on the Desktop: ${placed}`);
     }
     return suggestion;
+  }
+
+  /** Seeds the People app with Noted people when People is accepted (see seed-apps.ts). */
+  async seedPeople(noted: readonly BrainNotedChip[]): Promise<number> {
+    try {
+      return await seedPeopleApp(this.db, noted);
+    } catch (error: unknown) {
+      console.warn("[brain] People app seed failed:", error instanceof Error ? error.name : typeof error);
+      return 0;
+    }
   }
 
   /** C8: only accepted apps, read back from the database, plus true counts. */

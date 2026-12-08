@@ -72,7 +72,13 @@ export function createBrainOnboardingRoutes(runtime: () => BrainOnboardingRuntim
   app.post("/onboarding/suggestions/:id/decision", bodyLimit({ maxSize: 1024, onError: tooLarge }), async (c) => {
     const id = z.string().uuid().parse(c.req.param("id"));
     const input = BrainSuggestionDecisionSchema.parse(await c.req.json());
-    return c.json(await runtime().suggestions.decide(owner(c), id, input.decision, input.baseRevision));
+    const decided = await runtime().suggestions.decide(owner(c), id, input.decision, input.baseRevision);
+    if (decided.status === "accepted" && decided.app === "brain-people") {
+      // After the decision committed; idempotent, so an Undo + Accept never duplicates anyone.
+      const session = await service().latest(owner(c));
+      if (session) await runtime().suggestions.seedPeople(session.noted);
+    }
+    return c.json(decided);
   });
   app.get("/onboarding/summary", async (c) => {
     const session = await service().latest(owner(c));
