@@ -149,7 +149,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     if (id) activateStudioTab(id);
   };
 
-  const newChat = () => { useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
+  // A new chat opens on a draft (not the Chat index), as the ⌘N new-context shortcut does.
+  const newChat = () => { useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false, chatView: "draft" }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
   const newTerminal = () => { useTabs.getState().openTab({ kind: "terminals", title: "Terminal" }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
 
   const main = (
@@ -236,7 +237,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         main={main}
         statusBar={<StatusBar isFlagOn={isFlagOn} left={<FleetStatus health={health} />} onOpenPalette={() => useUi.getState().setPaletteOpen(true)} />}
       />
-      {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={isFlagOn} onOpenSettings={() => { setSheetOpen(false); useTabs.getState().openTab({ kind: "settings", title: "Settings" }); }} /> : null}
+      {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={isFlagOn} onOpenSettings={() => { setSheetOpen(false); useUi.getState().requestSettingsSection("shortcuts"); useTabs.getState().openTab({ kind: "settings", title: "Settings" }); }} /> : null}
     </div>
   );
 }
