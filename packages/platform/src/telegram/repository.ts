@@ -54,7 +54,11 @@ export function createTelegramRepository(platform: PlatformDB, key: Buffer, now:
       if (await trx.selectFrom("telegram_connections").select("owner").where("owner", "=", owner).executeTakeFirst()) throw new TelegramRepositoryError("already_linked");
       const live = await trx.selectFrom("telegram_link_challenges").select((eb) => eb.fn.countAll<number>().as("count")).where("expires_at", ">", time).executeTakeFirstOrThrow();
       if (Number(live.count) >= 10_000) throw new TelegramRepositoryError("capacity");
-      await trx.updateTable("telegram_link_challenges").set({ state: "blocked" }).where("owner", "=", owner).where("state", "in", ["open", "bound"]).execute();
+      const recent = await trx.selectFrom("telegram_link_challenges").select((eb) => eb.fn.countAll<number>().as("count")).where("owner", "=", owner)
+        .where("created_at", ">", time - TELEGRAM_LINK_TTL_MS).executeTakeFirstOrThrow();
+      if (Number(recent.count) >= 5) throw new TelegramRepositoryError("capacity");
+      // A replaced link stops counting as live capacity.
+      await trx.updateTable("telegram_link_challenges").set({ state: "blocked", expires_at: time }).where("owner", "=", owner).where("state", "in", ["open", "bound"]).execute();
       const code = Array.from({ length: 12 }, () => ALPHABET[randomInt(0, ALPHABET.length)]).join("");
       const linkId = randomUUID();
       const expiresAt = time + TELEGRAM_LINK_TTL_MS;
@@ -120,14 +124,16 @@ export function createTelegramRepository(platform: PlatformDB, key: Buffer, now:
       const removed = await trx.deleteFrom("telegram_connections")
         .where("owner" in where ? "owner" : "telegram_user_id", "=", "owner" in where ? where.owner : where.telegramUserId).returning("telegram_user_id").executeTakeFirst();
       if (!removed) return false;
+      // In-flight work is revoked too: its fence stops matching, so a pending poll can never deliver to an unlinked account.
       await trx.updateTable("telegram_jobs").set({ state: "revoked", payload: null, fence: null, lease_expires_at: null, finished_at: time })
-        .where("sender", "=", removed.telegram_user_id).where("state", "=", "ready").execute();
+        .where("sender", "=", removed.telegram_user_id).where("state", "in", ["ready", "leased"]).execute();
       return true;
     });
   }
 
   /** Telegram `update_id` is the job id, so a redelivered update is a no-op. */
-  async function enqueue(input: { id: string; sender: string; payload: Record<string, unknown>; expiresAt: number }): Promise<"queued" | "duplicate" | "rate_limited" | "full"> {
+  /** `notice`: a fixed system reply (STOP confirmation, slow-down) that the per-minute limit does not apply to. */
+  async function enqueue(input: { id: string; sender: string; payload: Record<string, unknown>; expiresAt: number; notice?: boolean }): Promise<"queued" | "duplicate" | "rate_limited" | "full"> {
     return transaction(async (trx) => {
       const time = now();
       const counts = await trx.selectFrom("telegram_jobs").select([
@@ -136,7 +142,7 @@ export function createTelegramRepository(platform: PlatformDB, key: Buffer, now:
         sql<string>`count(*) FILTER (WHERE sender = ${input.sender} AND created_at > ${time - 60_000})::text`.as("sender_minute"),
       ]).executeTakeFirstOrThrow();
       if (await trx.selectFrom("telegram_jobs").select("id").where("id", "=", input.id).executeTakeFirst()) return "duplicate";
-      if (Number(counts.sender_minute) >= TELEGRAM_PER_MINUTE) return "rate_limited";
+      if (!input.notice && Number(counts.sender_minute) >= TELEGRAM_PER_MINUTE) return "rate_limited";
       if (Number(counts.active) >= 10_000 || Number(counts.sender_active) >= 100) return "full";
       const row = await trx.insertInto("telegram_jobs").values({ id: input.id, sender: input.sender, payload: encryptWhatsAppPayload(input.payload, key),
         state: "ready", attempts: 0, fence: null, lease_expires_at: null, available_at: time, expires_at: input.expiresAt, created_at: time, finished_at: null })
