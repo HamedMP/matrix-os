@@ -265,6 +265,8 @@ describe("Web Studio", () => {
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
     await waitFor(() => expect(useCommandStore.getState().commands.has("app:__terminal__")).toBe(true));
+    // Visual QA (studio-palette-no-files): typing "Files" must find Files.
+    expect(useCommandStore.getState().commands.get("app:__file-browser__")?.label).toBe("Files");
     act(() => { useCommandStore.getState().commands.get("app:__terminal__")!.execute(); });
     expect(useWindowManager.getState().windows.map((w) => w.path)).toEqual(["__terminal__"]);
     act(() => { useCommandStore.getState().commands.get("app:__settings__")!.execute(); });
