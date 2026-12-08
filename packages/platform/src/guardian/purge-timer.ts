@@ -1,5 +1,6 @@
 import type { PlatformDB } from '../db.js';
 import { purgeExpiredGuardianRows } from '../database/onboarding-guardian.js';
+import { errorNameOf, logEvent } from '../structured-log.js';
 
 export const GUARDIAN_PURGE_INTERVAL_MS = 60 * 60_000;
 
@@ -15,7 +16,7 @@ export function startGuardianPurgeTimer(
     running = true;
     void purgeExpiredGuardianRows(db, now())
       .catch((err: unknown) => {
-        console.warn('[guardian] purge failed:', err instanceof Error ? err.name : typeof err);
+        logEvent('WARNING', 'guardian.purge_failed', { errorName: errorNameOf(err) });
       })
       .finally(() => { running = false; });
   }, intervalMs);
