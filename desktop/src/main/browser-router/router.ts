@@ -28,6 +28,30 @@ export interface BrowserRouterDeps {
   createClient?: typeof createRouteClient;
   startProxy?: typeof startRouteProxy;
   onState?: (slot: string, state: RouteState) => void;
+  /** What a tab shows about its route: told when a route connects, is lost, or tries again after a loss. */
+  onRouteState?: (event: BrowserRouteStateEvent) => void;
+}
+
+/** `computerId` is the computer's runtime slot, the value `browser:network-log` takes. */
+export interface BrowserRouteStateEvent {
+  computerId: string;
+  state: "connected" | "reconnecting" | "lost";
+}
+
+/** A tab's hold on its computer's route. The route closes when its last holder lets go. */
+export interface RouteLease {
+  partition: string;
+  /** Lets go, once; further calls do nothing. */
+  release(): void;
+}
+
+/** All 16 routes belong to computers with open tabs: another computer cannot be routed until one frees up. */
+export class RouteLimitError extends Error {
+  readonly code = "too_many_routes";
+  constructor() {
+    super("Too many routed computers");
+    this.name = "RouteLimitError";
+  }
 }
 
 interface Route {
@@ -36,8 +60,12 @@ interface Route {
   client: RouteClient;
   proxy: RouteProxy;
   network: NetworkLog;
-  /** A counter value from the last `partitionFor` for this computer; the lowest is closed first when a new computer needs room. */
+  /** A counter value from the last use of this computer's route; the lowest route nobody holds is closed first when a new computer needs room. */
   lastUsed: number;
+  /** Tabs (mounted or parked) holding this route. */
+  holders: number;
+  /** Set once the route was taken out of service; its leases then release nothing. */
+  closed: boolean;
 }
 
 /**
@@ -61,35 +89,55 @@ export function createBrowserRouter(deps: BrowserRouterDeps) {
   let epoch = 0;
   let uses = 0;
 
-  async function shut(route: Route): Promise<void> {
+  /**
+   * Takes a route out of service: out of the table at once, then its tunnel
+   * (which also abandons a connect still in flight) and its proxy.
+   */
+  async function retire(route: Route): Promise<void> {
+    if (route.closed) return;
+    route.closed = true;
+    if (routes.get(route.partition) === route) routes.delete(route.partition);
     route.client.close();
     await route.proxy.close();
   }
 
   /**
-   * Routes are never released tab by tab, so the cap is kept by closing the
-   * route that went unused the longest (its client and its proxy). Its tabs
-   * fail closed, and opening one again routes that computer afresh.
+   * At the cap, the route unused the longest among those no tab holds gives way.
+   * A route with tabs is never closed for room: when every route is held (or
+   * still being set up) the new computer is refused with `RouteLimitError`.
    */
-  async function makeRoom(): Promise<void> {
+  function makeRoom(): Promise<void> {
     let oldest: Route | null = null;
-    for (const route of routes.values()) if (!oldest || route.lastUsed < oldest.lastUsed) oldest = route;
-    // Every slot is a route still being built: nothing can be closed yet.
-    if (!oldest) throw new Error("Too many routed computers");
-    routes.delete(oldest.partition);
-    try {
-      await shut(oldest);
-    } catch (error: unknown) {
-      console.warn("[browser-router] Closing an unused route failed:", error instanceof Error ? error.name : "UnknownError");
+    for (const route of routes.values()) {
+      if (route.holders === 0 && (!oldest || route.lastUsed < oldest.lastUsed)) oldest = route;
     }
+    if (!oldest) throw new RouteLimitError();
+    return retire(oldest).catch((error: unknown) => {
+      console.warn("[browser-router] Closing an unused route failed:", error instanceof Error ? error.name : "UnknownError");
+    });
   }
 
   async function build(slot: string, partition: string): Promise<Route> {
+    // What the tabs were last told about this route; a first connect is not a recovery.
+    let told: BrowserRouteStateEvent["state"] | null = null;
+    let built: Route | null = null;
+    const tell = (state: BrowserRouteStateEvent["state"]) => {
+      if (told === state) return;
+      told = state;
+      deps.onRouteState?.({ computerId: slot, state });
+    };
     const client = createClient({
       getGatewayOrigin: deps.getGatewayOrigin,
       getToken: deps.getToken,
       runtimeSlot: slot,
-      onState: (state) => deps.onState?.(slot, state),
+      onState: (state) => {
+        deps.onState?.(slot, state);
+        // A route closed on purpose (last tab gone, sign-out) goes idle quietly.
+        if (built?.closed || state === "idle") return;
+        if (state === "routed") tell("connected");
+        else if (state === "route_lost") tell("lost");
+        else if (told === "lost") tell("reconnecting");
+      },
     });
     const proxy = await startProxy((host, port) => client.open(host, port));
     const network = createNetworkLog(slot);
@@ -106,38 +154,74 @@ export function createBrowserRouter(deps: BrowserRouterDeps) {
       client.close();
       throw error;
     }
-    return { slot, partition, client, proxy, network, lastUsed: 0 };
+    built = { slot, partition, client, proxy, network, lastUsed: 0, holders: 0, closed: false };
+    return built;
+  }
+
+  /** The computer's route, set up once however many callers ask at the same time. */
+  async function routeFor(slot: string): Promise<Route> {
+    const partition = routedPartitionFor(slot, deps.getAccount() ?? "");
+    let route = routes.get(partition);
+    if (!route) {
+      let building = pending.get(partition);
+      if (!building) {
+        const startedIn = epoch;
+        // At the cap, a route nobody holds gives way. It leaves `routes` before anything
+        // is awaited, so two new computers at once each close a different one.
+        const room = routes.size + pending.size >= MAX_ROUTES ? makeRoom() : Promise.resolve();
+        building = room.then(() => build(slot, partition)).then(async (fresh) => {
+          if (epoch !== startedIn) {
+            // The account changed, or the router closed, while this route was being set up: it belongs to nobody.
+            await retire(fresh);
+            throw new Error("Account changed");
+          }
+          routes.set(partition, fresh);
+          return fresh;
+        }).finally(() => pending.delete(partition));
+        pending.set(partition, building);
+      }
+      route = await building;
+    }
+    uses += 1;
+    route.lastUsed = uses;
+    return route;
   }
 
   return {
-    /** Configures (once) and returns the routed partition for a computer. */
+    /**
+     * Configures (once) and returns the routed partition for a computer, without
+     * holding its route: a tab takes `acquire` instead, so the route lives as long as it does.
+     */
     async partitionFor(slot: string): Promise<string> {
-      const partition = routedPartitionFor(slot, deps.getAccount() ?? "");
-      const existing = routes.get(partition);
-      if (existing) {
-        uses += 1;
-        existing.lastUsed = uses;
-        return existing.partition;
-      }
-      const startedIn = epoch;
-      let building = pending.get(partition);
-      if (!building) {
-        // At the cap, the least recently used route gives way. It leaves `routes` before
-        // anything is awaited, so two new computers at once each close a different one.
-        const room = routes.size + pending.size >= MAX_ROUTES ? makeRoom() : Promise.resolve();
-        building = room.then(() => build(slot, partition)).finally(() => pending.delete(partition));
-        pending.set(partition, building);
-      }
-      const route = await building;
-      if (epoch !== startedIn) {
-        // The account changed while this route was being built: it belongs to nobody now.
-        await shut(route);
-        throw new Error("Account changed");
-      }
-      uses += 1;
-      route.lastUsed = uses;
-      routes.set(partition, route);
-      return route.partition;
+      return (await routeFor(slot)).partition;
+    },
+    /**
+     * A tab's hold on its computer's route, for as long as the tab exists (shown or
+     * parked). When the last holder releases, the route's proxy and tunnel close,
+     * and a connect still in flight is abandoned.
+     */
+    async acquire(slot: string): Promise<RouteLease> {
+      let route = await routeFor(slot);
+      // Another computer may have taken this route's place between its setup and this turn.
+      if (route.closed) route = await routeFor(slot);
+      if (route.closed) throw new Error("Route closed");
+      const held = route;
+      held.holders += 1;
+      let released = false;
+      return {
+        partition: held.partition,
+        release: () => {
+          if (released) return;
+          released = true;
+          // A route already taken out of service (sign-out, router closed) has nothing left to release.
+          if (held.closed) return;
+          held.holders -= 1;
+          if (held.holders > 0) return;
+          void retire(held).catch((error: unknown) => {
+            console.warn("[browser-router] Closing a released route failed:", error instanceof Error ? error.name : "UnknownError");
+          });
+        },
+      };
     },
     /** The proxy credential for Electron's `login` event, only for our own listeners. */
     credentialFor(host: string, port: number): { username: string; password: string } | null {
@@ -162,9 +246,9 @@ export function createBrowserRouter(deps: BrowserRouterDeps) {
       return [...routes.values()].find((route) => route.slot === slot)?.client.state() ?? "idle";
     },
     async close(): Promise<void> {
-      const all = [...routes.values()];
-      routes.clear();
-      await Promise.all(all.map(shut));
+      // A route still being set up is discarded when it finishes.
+      epoch += 1;
+      await Promise.all([...routes.values()].map(retire));
     },
     /**
      * Any auth change (sign-in, sign-out, expiry, switch) closes every route,
@@ -173,9 +257,7 @@ export function createBrowserRouter(deps: BrowserRouterDeps) {
      */
     async authChanged(): Promise<void> {
       epoch += 1;
-      const all = [...routes.values()];
-      routes.clear();
-      await Promise.all(all.map(shut));
+      await Promise.all([...routes.values()].map(retire));
     },
   };
 }
