@@ -16,6 +16,15 @@ import {
 describe('platform/customer-vps-cloud-init', () => {
   const supportPublicKey = SUPPORT_PUBLIC_KEY_FIXTURE;
 
+  it('delivers the API verification material in the VPS gateway environment', async () => {
+    const apiPublicKey = Buffer.from('public verification material').toString('base64');
+    const rendered = renderCloudInitTemplate(await loadCustomerVpsCloudInitTemplate(), { ...input, apiPublicKey });
+    const document = parseDocument(rendered).toJS() as { write_files: { path: string; content: string }[] };
+    const hostEnv = document.write_files.find((file) => file.path === '/opt/matrix/env/host.env')?.content;
+    expect(hostEnv).toContain(`MATRIX_API_PUBLIC_KEY=${apiPublicKey}\n`);
+    expect(hostEnv).not.toContain('PLATFORM_API_SIGNING_KEY');
+  });
+
   it('provisions an explicit support credential and invokes the protected installer', async () => {
     const rendered = renderCloudInitTemplate(await loadCustomerVpsCloudInitTemplate(), {
       ...input, supportPublicKey,

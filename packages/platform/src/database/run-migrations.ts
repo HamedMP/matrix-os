@@ -18,6 +18,8 @@ import { FUNDED_PRICING_REVIEW_REVISION } from './funded-pricing-review-revision
 import { migrateWhatsApp } from './migrations/whatsapp.js';
 import { WHATSAPP_SCHEMA_REVISION } from './whatsapp-migration-revision.js';
 
+import { migratePlatformExternalActions } from '../public-api/external-action-log.js';
+
 export async function runPlatformStartupMigrations(db: Kysely<PlatformDatabase>): Promise<void> {
   await runPlatformMigration(db, migratePlatformSchema, {
     revision: PLATFORM_SCHEMA_REVISION, deadlockAttempts: 12,
@@ -48,6 +50,9 @@ export async function runPlatformStartupMigrations(db: Kysely<PlatformDatabase>)
   });
   await runPlatformMigration(db, migratePreviewPairPublisher, {
     scope: 'preview-pairs', revision: { generation: 5, fingerprint: 'collaboration-preview-pair-publisher-v5' }, deadlockAttempts: 12,
+  });
+  await runPlatformMigration(db, migratePlatformExternalActions, {
+    scope: 'platform-external-actions', revision: { generation: 1, fingerprint: 'platform-external-action-log-v1' }, deadlockAttempts: 12,
   });
   // A preview may have recorded a newer core generation without this channel.
   // Keep its core marker intact while independently ensuring our channel schema.

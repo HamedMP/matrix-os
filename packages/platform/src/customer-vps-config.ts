@@ -1,3 +1,4 @@
+import { readApiAccessKeys } from './api-tokens/access-keys.js';
 import {
   DEFAULT_GOLDEN_SNAPSHOT_CALLBACK_DEADLINE_MS,
   DEFAULT_GOLDEN_SNAPSHOT_FRESHNESS_MAX_AGE_MS,
@@ -27,6 +28,7 @@ export interface CustomerVpsConfig {
   sshKeyName?: string;
   /** Separate operator key used only for the matrix-support guest account. */
   supportPublicKey?: string;
+  apiPublicKey?: string;
   imageVersion: string;
   hostBundleUrl: string;
   hostBundleUrlOverride?: boolean;
@@ -141,6 +143,9 @@ export function loadCustomerVpsConfig(env: NodeJS.ProcessEnv = process.env): Cus
     env.GOLDEN_SNAPSHOT_ARCHITECTURE ?? 'x86',
   );
   const fundedAiRuntime = fundedAiRuntimeFromEnv(env);
+  const apiKeys = readApiAccessKeys(env, (error) => {
+    console.warn('[customer-vps] API verification key unavailable', error instanceof Error ? error.name : 'UnknownError');
+  });
   return {
     hetznerApiToken: env.HETZNER_API_TOKEN ?? '',
     location: env.HETZNER_LOCATION ?? 'nbg1',
@@ -149,6 +154,7 @@ export function loadCustomerVpsConfig(env: NodeJS.ProcessEnv = process.env): Cus
     image: env.HETZNER_IMAGE ?? 'ubuntu-24.04',
     sshKeyName: env.HETZNER_SSH_KEY_NAME || undefined,
     supportPublicKey: env.MATRIX_SUPPORT_SSH_PUBLIC_KEY || undefined,
+    ...(apiKeys?.algorithm === 'RS256' ? { apiPublicKey: apiKeys.verificationKey.export({ type: 'spki', format: 'der' }).toString('base64') } : {}),
     imageVersion,
     hostBundleUrl:
       env.MATRIX_HOST_BUNDLE_URL ??

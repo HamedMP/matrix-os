@@ -107,7 +107,7 @@ import { createPlatformPublicApiRoutes } from './public-api/routes.js';
 import { createApiTokenRoutes, devTokenOwner } from './api-tokens/routes.js';
 import { createRevocationPush } from './api-tokens/revocation-push.js';
 import { createApiTokenRepository } from './api-tokens/repository.js';
-import { listUserRuntimeComputersByClerkId } from './computer-repository.js';
+import { readApiAccessKeys } from './api-tokens/access-keys.js';
 import { createPlatformFeatureGate } from './public-api/feature-gate.js';
 import type { ServerFeatureFlags } from './feature-flags/server-flags.js';
 import { createPlatformMcpRoutes } from './mcp-registration.js';
@@ -555,22 +555,26 @@ export function createApp(deps: {
     getGatewayUrlForHandle,
   }));
   const studioGate = createPlatformFeatureGate({ ...(deps.studioFlags ? { flags: deps.studioFlags } : {}), env: appEnv });
-  const pushRevocation = createRevocationPush({ platformSecret, computersOf: async (owner) => (await listUserRuntimeComputersByClerkId(db, owner, 21))
-    .map((computer) => ({ handle: computer.handle, gatewayUrl: getGatewayUrlForHandle(computer.handle) })) });
+  const apiAccessKeys = readApiAccessKeys(appEnv, (err) => logPlatformRouteError('API signing key', err));
+  const substrates = deps.substrateRegistry ?? createPlatformSubstrateRegistry(db, appEnv);
+  const pushRevocation = createRevocationPush({
+    platformSecret, substrates, fetchDispatcher: customerVpsProxyDispatcher,
+    computersOf: (owner) => listActiveUserMachinesByClerkId(db, owner),
+  });
   const apiTokenRepository = createApiTokenRepository(db);
-  app.route('/', createPlatformPublicApiRoutes({ db, clerkAuth, platformJwtSecret, platformSecret, legacyContainerRoutingEnabled,
+  app.route('/', createPlatformPublicApiRoutes({ db, clerkAuth, apiAccessKeys, platformJwtSecret, platformSecret, legacyContainerRoutingEnabled,
     gate: studioGate, logRouteError: logPlatformRouteError,
     apiTokens: {
       list: (owner) => apiTokenRepository.list(owner),
       revoke: async (owner, tokenId) => {
         const result = await apiTokenRepository.revoke(owner, tokenId, 'token');
         if (result !== 'not_found') {
-          void pushRevocation(owner, tokenId).catch((err: unknown) => logPlatformRouteError('/api/v1/tokens.revoke push', err));
+          await pushRevocation(owner, tokenId).catch((err: unknown) => logPlatformRouteError('/api/v1/tokens.revoke push', err));
         }
         return result === 'not_found' ? 'not_found' : 'revoked';
       },
     } }));
-  app.route('/', createApiTokenRoutes({ db, clerkAuth, platformJwtSecret, legacyContainerRoutingEnabled, gate: studioGate, logRouteError: logPlatformRouteError,
+  app.route('/', createApiTokenRoutes({ db, clerkAuth, apiAccessKeys, platformJwtSecret, legacyContainerRoutingEnabled, gate: studioGate, logRouteError: logPlatformRouteError,
     edgeSecret: appEnv.EDGE_ROUTER_SECRET,
     ...(devTokenOwner(appEnv) ? { devOwner: devTokenOwner(appEnv)! } : {}),
     pushRevocation }));
@@ -673,7 +677,6 @@ export function createApp(deps: {
     clerkAuth: clerkAuth ?? undefined,
     syncJwtSecret: platformJwtSecret ?? undefined,
   });
-  const substrates = deps.substrateRegistry ?? createPlatformSubstrateRegistry(db, appEnv);
   // One journey configuration for /api/journey and the Guardian API, so both derive the same phase.
   const journeyLoaderConfig = {
     db, appOrigin: journeyAppOrigin, env: appEnv,
@@ -784,6 +787,7 @@ export function createApp(deps: {
     clerkAuth,
     appEnv,
     browserApprovals,
+    apiAccessKeys,
     platformSecret,
     platformJwtSecret,
     legacyContainerRoutingEnabled,

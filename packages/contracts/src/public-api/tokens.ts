@@ -9,6 +9,8 @@ import { APP_OS_SCOPE_NAMES, APP_OS_SCOPES, type AppOsScope } from "#app-os/scop
 export const API_TOKEN_AUDIENCE = "matrix-os-api";
 export const API_TOKEN_ISSUER = "matrix-os-platform";
 export const API_ACCESS_TTL_SEC = 300;
+/** Room for an RSA signature and the largest supported scope and computer lists. */
+export const API_ACCESS_MAX_JWT_LENGTH = 6144;
 /** Clock skew a computer accepts on an access JWT; issuance keeps every JWT this far inside its parent token's life. */
 export const API_VERIFIER_CLOCK_TOLERANCE_SEC = 30;
 export const API_TOKEN_PREFIX = "mtx_live_";
@@ -79,7 +81,7 @@ export const CreateApiTokenResponseSchema = z.object({ token: ApiTokenSchema, se
 export const ApiTokenListSchema = z.object({ items: z.array(ApiTokenSchema).max(200) });
 export const ApiTokenExchangeRequestSchema = z.strictObject({ token: z.string().regex(API_TOKEN_SECRET_PATTERN) });
 export const ApiTokenExchangeResponseSchema = z.object({
-  accessToken: z.string().min(16).max(4096),
+  accessToken: z.string().min(16).max(API_ACCESS_MAX_JWT_LENGTH),
   expiresAt: z.number().int(),
   scopes: z.array(z.string().max(64)).max(64),
   computers: z.array(ComputerSlot).max(50).nullable(),

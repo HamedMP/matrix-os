@@ -15,7 +15,7 @@ import {
   readJwtKeyConfig,
   validateSyncJwt,
 } from "./auth-jwt.js";
-import { API_TOKEN_CLAIMS_CONTEXT_KEY, verifyApiAccessJwt } from "./public-api/token-auth.js";
+import { API_TOKEN_CLAIMS_CONTEXT_KEY, readApiJwtKeyConfig, verifyApiAccessJwt } from "./public-api/token-auth.js";
 import {
   AUTH_CONTEXT_READY_CONTEXT_KEY,
   InvalidRequestPrincipalError,
@@ -270,7 +270,6 @@ export function authMiddleware(
     };
     // Read JWT config + handle per-call so env-var changes during tests
     // are picked up without recreating the middleware.
-    const jwtKey = await readJwtKeyConfig();
     const expectedHandle = process.env.MATRIX_HANDLE;
     const expectedRuntimeSlot = process.env.MATRIX_RUNTIME_SLOT;
 
@@ -390,10 +389,15 @@ export function authMiddleware(
 
     // Spec 2773 K3: `matrix-os-api` access tokens are accepted on the public API only;
     // its routes check scope and computer. Anywhere else this audience fails below.
-    if (normalizedPath.startsWith("/api/v1/") && jwtKey) {
+    if (normalizedPath.startsWith("/api/v1/")) {
       const bearer = c.req.header("Authorization")?.match(/^Bearer (\S+)$/)?.[1];
-      const claims = bearer && looksLikeJwt(bearer) ? await verifyApiAccessJwt(bearer, jwtKey) : null;
+      const apiKey = bearer && looksLikeJwt(bearer) ? readApiJwtKeyConfig() : null;
+      const claims = bearer && apiKey ? await verifyApiAccessJwt(bearer, apiKey) : null;
       if (claims) {
+        if (c.req.method === "GET" && normalizedPath.startsWith("/api/v1/stream/")) {
+          // The VPS reverse proxy otherwise buffers small SSE events.
+          c.header("X-Accel-Buffering", "no");
+        }
         c.set(API_TOKEN_CLAIMS_CONTEXT_KEY as never, claims as never);
         return nextWithReady(c, next);
       }
@@ -476,7 +480,8 @@ export function authMiddleware(
     // JWT validation as terminal. Falling back to the legacy shared-secret
     // path would let an attacker reuse a JWT-shaped token string as the
     // legacy bearer and bypass the JWT verifier entirely.
-    if (presentedToken && jwtKey && looksLikeJwt(presentedToken)) {
+    const jwtKey = presentedToken && looksLikeJwt(presentedToken) ? await readJwtKeyConfig() : null;
+    if (presentedToken && jwtKey) {
       try {
         const claims = await validateSyncJwt(presentedToken, {
           ...jwtKey,

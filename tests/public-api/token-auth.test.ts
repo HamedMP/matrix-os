@@ -66,6 +66,11 @@ describe("scoped tokens on the gateway", () => {
     expect(response.status).toBe(401);
   });
 
+  it("does not use the sync secret to verify production API credentials", async () => {
+    process.env.NODE_ENV = "production";
+    expect((await call(gateway(), "system.describe", await token(["system.read"], ["build"]))).status).toBe(401);
+  });
+
   it("denies a missing scope or another computer, and records the denial", async () => {
     const app = gateway();
     expect((await call(app, "system.describe", await token(["terminal.list"]))).status).toBe(403);

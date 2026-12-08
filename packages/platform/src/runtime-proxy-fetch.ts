@@ -43,7 +43,9 @@ export async function fetchRuntimeProxy(
 }
 
 export function shouldReleaseRuntimeProxyTimeout(method: string, path: string): boolean {
-  return method === "GET" && (path === "/api/files/media" || path === "/api/chats/events");
+  return method === "GET" && (
+    path === "/api/files/media" || path === "/api/chats/events" || path.startsWith("/api/v1/stream/")
+  );
 }
 
 // Bare, `/vm/<handle>`, and `/vm/<handle>/~runtime/<slot>` forms of the same upload.
