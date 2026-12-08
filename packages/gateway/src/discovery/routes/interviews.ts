@@ -8,8 +8,7 @@ import {
   ProgrammeIdSchema,
   RemindRequestSchema,
   UpdateInterviewRequestSchema,
-  DEFAULT_VOICE_PERSONAS,
-} from "@matrix-os/contracts/discovery";
+  DEFAULT_VOICE_PERSONAS, InvitationFilterSchema } from "@matrix-os/contracts/discovery";
 import { DiscoveryError } from "../errors.js";
 import type { InterviewService } from "../interview-service.js";
 import { requireAdmin, type DiscoveryPrincipalResolver } from "../principal.js";
@@ -126,6 +125,13 @@ export function registerInterviewRoutes(app: Hono, deps: InterviewRouteDeps): vo
     if (!deps.links) throw new DiscoveryError("unavailable");
     await deps.links.setStatus(slug, request.status);
     return c.json({ ok: true });
+  });
+
+  app.get("/programmes/:pid/invitations", async (c) => {
+    requireAdmin(deps.resolveActor(c));
+    const { pid } = await ids(c, false);
+    const filter = parse(InvitationFilterSchema, { ...(c.req.query("status") !== undefined ? { status: c.req.query("status") } : {}), ...(c.req.query("team") !== undefined ? { team: c.req.query("team") } : {}) });
+    return c.json(await deps.interviews.programmeInvitations(pid, filter));
   });
 
   app.get("/programmes/:pid/interviews/:iid/invitations", async (c) => {

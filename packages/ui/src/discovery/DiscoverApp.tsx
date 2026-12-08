@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { Plus } from "lucide-react";
-import { DISCOVERY_VIEW_LABELS, programmeWeek, type CreateProgrammeRequest, type DiscoveryLink, type DiscoveryView, type Programme } from "@matrix-os/contracts/discovery";
+import { DISCOVERY_VIEW_LABELS, programmeWeek, type CreateProgrammeRequest, type DiscoveryLink, type DiscoveryView, type InvitationFilter, InvitationFilterSchema, type Programme } from "@matrix-os/contracts/discovery";
 import { createDiscoveryClient, DiscoveryClientError, type DiscoveryClient } from "./client/discovery-client.js";
 import { EmptyTile } from "./empty/EmptyTiles.js";
 import type { EmptyTileKind } from "./empty/empty-tiles-copy.js";
@@ -9,6 +9,7 @@ import { DiscoveryHome } from "./home/DiscoveryHome.js";
 import { FirstDiscovery } from "./home/FirstDiscovery.js";
 import { DiscoverySidebarGroup } from "./sidebar/DiscoverySidebarGroup.js";
 import { InterviewsView } from "./interviews/InterviewsView.js";
+import { FilteredInvitations } from "./interviews/FilteredInvitations.js";
 import { PrivacySettings } from "./settings/PrivacySettings.js";
 import { QuestionnairesView } from "./questionnaires/QuestionnairesView.js";
 import { OpportunitiesView } from "./decide/OpportunitiesView.js";
@@ -62,7 +63,10 @@ export function DiscoverApp({ baseUrl = "", client: injected, captureAvailable =
 }
 
 function DiscoverWorkspace({ state, client, captureAvailable, hideNav, now, initialView }: { state: DiscoveryState; client: DiscoveryClient; captureAvailable: boolean; hideNav: boolean; now: () => number; initialView: DiscoveryView }) {
-  const [view, setView] = useState<DiscoveryView>(initialView);
+  const [view, setViewState] = useState<DiscoveryView>(initialView);
+  /** A home count's filter (#4210); any other navigation clears it. */
+  const [filter, setFilter] = useState<InvitationFilter | null>(null);
+  const setView = (next: DiscoveryView) => { setFilter(null); setViewState(next); };
   const [creating, setCreating] = useState(false);
   const afterCreate = useRef<DiscoveryView>("programmes");
   const rootRef = useRef<HTMLDivElement>(null);
@@ -71,7 +75,9 @@ function DiscoverWorkspace({ state, client, captureAvailable, hideNav, now, init
   const programme = state.programmes.find((p) => p.id === state.selectedId) ?? null;
   const open = (link: DiscoveryLink) => {
     if (link.programmeId && link.programmeId !== state.selectedId) state.setSelectedId(link.programmeId);
-    setView(link.view);
+    setViewState(link.view);
+    const parsed = InvitationFilterSchema.safeParse(link.filter ?? {});
+    setFilter(link.view === "interviews" && parsed.success && (parsed.data.status || parsed.data.team) ? parsed.data : null);
   };
 
   return (
@@ -86,7 +92,7 @@ function DiscoverWorkspace({ state, client, captureAvailable, hideNav, now, init
       <main className="mdisc-main">
         {programme ? <ProgrammeHeader programme={programme} now={now} stale={state.stale} onNew={isAdmin ? () => setCreating(true) : null} /> : null}
         <div className="mdisc-scroll">
-          <ViewContent view={view} state={state} client={client} programme={programme} isAdmin={isAdmin} captureAvailable={captureAvailable} now={now} onOpen={open} onCreate={(path) => { afterCreate.current = path === "interviews" ? "interviews" : "programmes"; setCreating(true); }} />
+          <ViewContent view={view} filter={filter} onClearFilter={() => setFilter(null)} state={state} client={client} programme={programme} isAdmin={isAdmin} captureAvailable={captureAvailable} now={now} onOpen={open} onCreate={(path) => { afterCreate.current = path === "interviews" ? "interviews" : "programmes"; setCreating(true); }} />
         </div>
       </main>
       {creating ? <CreateProgramme state={state} hostLabel={status.host.label} onDone={() => { setCreating(false); setView(afterCreate.current); afterCreate.current = "programmes"; }} onCancel={() => setCreating(false)} /> : null}
@@ -95,10 +101,12 @@ function DiscoverWorkspace({ state, client, captureAvailable, hideNav, now, init
   );
 }
 
-interface ProgrammeViewProps { client: DiscoveryClient; programme: Programme; isAdmin: boolean; captureAvailable: boolean; now: () => number; changeSeq: number }
+interface ProgrammeViewProps { client: DiscoveryClient; programme: Programme; isAdmin: boolean; captureAvailable: boolean; now: () => number; changeSeq: number; filter: InvitationFilter | null; onClearFilter: () => void }
 
 const PROGRAMME_VIEWS: Partial<Record<DiscoveryView, (props: ProgrammeViewProps) => ReactNode>> = {
-  interviews: ({ client, programme, isAdmin, now, changeSeq }) => <InterviewsView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} now={now} changeSeq={changeSeq} />,
+  interviews: ({ client, programme, isAdmin, now, changeSeq, filter, onClearFilter }) => (filter && isAdmin
+    ? <FilteredInvitations client={client} programmeId={programme.id} filter={filter} onClear={onClearFilter} />
+    : <InterviewsView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} now={now} changeSeq={changeSeq} />),
   adoption: ({ client, programme, isAdmin }) => <AdoptionView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} />,
   opportunities: ({ client, programme, isAdmin }) => <OpportunitiesView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} />,
   questionnaires: ({ client, programme, isAdmin, captureAvailable }) => <QuestionnairesView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} desktopCapable={captureAvailable} />,
@@ -107,8 +115,10 @@ const PROGRAMME_VIEWS: Partial<Record<DiscoveryView, (props: ProgrammeViewProps)
     : <EmptyState title="Discovery settings" body="Only programme admins change these." />),
 };
 
-function ViewContent({ view, state, client, programme, isAdmin, captureAvailable, now, onOpen, onCreate }: {
+function ViewContent({ view, state, client, programme, isAdmin, captureAvailable, now, onOpen, onCreate, filter, onClearFilter }: {
   view: DiscoveryView;
+  filter: InvitationFilter | null;
+  onClearFilter: () => void;
   state: DiscoveryState;
   client: DiscoveryClient;
   programme: Programme | null;
@@ -130,7 +140,7 @@ function ViewContent({ view, state, client, programme, isAdmin, captureAvailable
     return state.overviewError ? <EmptyState title="Home could not load" body={state.overviewError} /> : null;
   }
   const render = PROGRAMME_VIEWS[view];
-  if (render) return render({ client, programme, isAdmin, captureAvailable, now, changeSeq: state.changeSeq });
+  if (render) return render({ client, programme, isAdmin, captureAvailable, now, changeSeq: state.changeSeq, filter, onClearFilter });
   const empty = VIEW_EMPTY[view];
   if (empty) return <div className="mdisc-tile-wrap"><EmptyTile kind={empty} /></div>;
   return <EmptyState title={DISCOVERY_VIEW_LABELS[view]} body="Nothing here yet for this programme." />;

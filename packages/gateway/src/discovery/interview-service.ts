@@ -12,6 +12,9 @@ import {
   type InvitationRow,
   type InvitationStatus,
   type RemindResult,
+  PROGRAMME_INVITATIONS_PAGE,
+  type InvitationFilter,
+  type ProgrammeInvitationList,
 } from "@matrix-os/contracts/discovery";
 import type { DiscoveryDb, DiscoveryInterviewsTable, DiscoveryTrx } from "./database.js";
 import { DiscoveryError } from "./errors.js";
@@ -346,6 +349,40 @@ export class InterviewService {
       };
     });
     return { items, counts };
+  }
+
+  /** Home count links: the programme's invitations by status and/or team, newest first (status and names only, like the per-interview list). */
+  async programmeInvitations(programmeId: string, filter: InvitationFilter): Promise<ProgrammeInvitationList> {
+    let query = this.options.db
+      .selectFrom("discovery_invitations as i")
+      .innerJoin("discovery_participants as p", "p.id", "i.participant_id")
+      .innerJoin("discovery_interviews as v", "v.id", "i.interview_id")
+      .where("i.programme_id", "=", programmeId);
+    if (filter.status) query = query.where("i.status", "=", filter.status);
+    if (filter.team) query = query.where("p.team_label", "=", filter.team);
+    const [rows, total] = await Promise.all([
+      query.select(["i.id", "i.interview_id", "v.draft", "i.status", "i.progress", "i.remind_count", "i.last_reminded_at", "i.invited_at", sql<string | null>`to_char(i.due_at, 'YYYY-MM-DD')`.as("due_at"), "p.kind", "p.display_name", "p.role_label", "p.team_label"])
+        .orderBy("i.invited_at", "desc").orderBy("i.id", "desc").limit(PROGRAMME_INVITATIONS_PAGE).execute(),
+      query.select((eb) => eb.fn.countAll<string>().as("n")).executeTakeFirstOrThrow(),
+    ]);
+    return {
+      total: Number(total.n),
+      items: rows.map((row) => {
+        const draft = typeof row.draft === "string" ? JSON.parse(row.draft) as { title?: string } : row.draft as { title?: string };
+        return {
+          id: row.id,
+          interviewId: row.interview_id,
+          interviewTitle: (draft?.title ?? "").slice(0, INTERVIEW_LIMITS.titleMax),
+          participant: { kind: row.kind, displayName: row.display_name, roleLabel: row.role_label, teamLabel: row.team_label },
+          status: row.status,
+          progress: row.progress,
+          remindCount: row.remind_count,
+          invitedAt: iso(row.invited_at),
+          lastRemindedAt: isoOrNull(row.last_reminded_at),
+          dueAt: dateOnly(row.due_at),
+        };
+      }),
+    };
   }
 
   /** ≤2 reminders per person, ≥24 h apart, enforced in the UPDATE so concurrent clicks remind once. */

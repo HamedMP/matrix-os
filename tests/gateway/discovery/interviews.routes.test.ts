@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Hono } from "hono";
 import { randomBytes } from "node:crypto";
-import { defaultInterviewDraft, INTERVIEW_LIMITS, InterviewSchema, InvitationListSchema } from "../../../packages/contracts/src/discovery/index.js";
+import { defaultInterviewDraft, INTERVIEW_LIMITS, InterviewSchema, InvitationListSchema, ProgrammeInvitationListSchema } from "../../../packages/contracts/src/discovery/index.js";
 import { startDiscovery, type DiscoveryRuntime } from "../../../packages/gateway/src/startup/discovery.js";
 import { hostKeyFromBytes } from "../../../packages/gateway/src/discovery/host-key.js";
 import { InterviewService } from "../../../packages/gateway/src/discovery/interview-service.js";
@@ -199,6 +199,24 @@ describe("/api/discovery interviews and invitations", () => {
     } finally {
       process.env.TZ = tz;
     }
+  });
+
+  it("lists the programme's invitations by status and team for home count links", async () => {
+    const first = await published();
+    const second = await published();
+    await app.request(req(`${base()}/${first.id}/invitations`, { method: "POST", body: { people: [person(1), { ...person(2), teamLabel: "Operations" }] } }));
+    await app.request(req(`${base()}/${second.id}/invitations`, { method: "POST", body: { people: [person(3)] } }));
+    const [done] = await handle.db.selectFrom("discovery_invitations").select("id").where("interview_id", "=", second.id).execute();
+    await handle.db.updateTable("discovery_invitations").set({ status: "done" }).where("id", "=", done.id).execute();
+    const list = (query: string, actor?: "member") => app.request(req(`/api/discovery/programmes/${pid}/invitations${query}`, actor ? { actor } : {}));
+    const byStatus = ProgrammeInvitationListSchema.parse(await (await list("?status=done")).json());
+    expect(byStatus).toMatchObject({ total: 1, items: [{ interviewId: second.id, status: "done", participant: { teamLabel: "Finance" } }] });
+    const byTeam = ProgrammeInvitationListSchema.parse(await (await list("?team=Operations")).json());
+    expect(byTeam.items.map((i) => i.participant.displayName)).toEqual(["Person 2"]);
+    expect(ProgrammeInvitationListSchema.parse(await (await list("")).json()).total).toBe(3);
+    expect((await list("?status=bogus")).status).toBe(400);
+    expect((await list("?status=done", "member")).status).toBe(403);
+    expect(JSON.stringify(byStatus)).not.toContain("@acme.example");
   });
 
   it("lists voice personas without provider names", async () => {
