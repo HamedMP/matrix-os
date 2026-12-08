@@ -20,4 +20,3 @@ export function listingStateLine(listing: StorePublisherListing): { label: strin
     default: { const exhaustive: never = latest.state; return exhaustive; }
   }
 }
-
