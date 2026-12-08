@@ -174,6 +174,15 @@ describe("Docs home content (HOME-2)", () => {
     expect(await screen.findByRole("heading", { name: "No documents yet" })).toBeTruthy();
   });
 
+  // Fault (Codex P1/P2): a first-run home hides This computer and offers only a canned rabbit prompt.
+  it("keeps the sources and the editable Ask a rabbit box on an empty home", async () => {
+    installOfficeHome(true, { rows: [] });
+    renderApp();
+    await screen.findByRole("heading", { name: "No documents yet" });
+    expect(within(screen.getByRole("group", { name: "Sources" })).getByRole("button", { name: /This computer/ })).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Ask a rabbit" })).getByRole("textbox")).toBeTruthy();
+  });
+
   // Fault: the slot import runs on every load, or the mark is written before the import succeeds.
   it("imports the old recents slot once", async () => {
     const { bridge, state, kv } = installOfficeHome(true, { rows: [] });
