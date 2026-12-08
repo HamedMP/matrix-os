@@ -1,6 +1,6 @@
 import type { ComponentType, ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
-import type { StudioTabRef, StudioTabKind } from "@matrix-os/contracts/studio";
+import { isStudioBuiltinPath, type StudioTabRef, type StudioTabKind } from "@matrix-os/contracts/studio";
 import { createRegistry } from "./create-registry.js";
 
 /** Owner flag: an entry whose flag resolves off is hidden, never shown disabled (R7, R39). */
@@ -51,7 +51,18 @@ export interface TabSurface extends Flagged {
   component: ComponentType<TabSurfaceProps>;
 }
 export const tabSurfaces = createRegistry<TabSurface>("tab-surfaces");
-export const registerTabSurface = (surface: TabSurface) => tabSurfaces.register(surface);
+/** Built-in surfaces must name a `__name__` path (retired `__workspace__` is refused); one surface per kind/path. */
+export const registerTabSurface = (surface: TabSurface) => {
+  if (surface.kind === "builtin" && !isStudioBuiltinPath(surface.path)) {
+    throw new Error(`[studio:tab-surfaces] invalid built-in path "${String(surface.path)}"`);
+  }
+  if (surface.kind !== "builtin" && surface.path !== undefined) {
+    throw new Error(`[studio:tab-surfaces] only built-in surfaces take a path ("${surface.id}")`);
+  }
+  const clash = tabSurfaces.list().find((s) => s.kind === surface.kind && s.path === surface.path);
+  if (clash) throw new Error(`[studio:tab-surfaces] "${surface.id}" duplicates "${clash.id}" for ${surface.kind}${surface.path ? ` ${surface.path}` : ""}`);
+  return tabSurfaces.register(surface);
+};
 
 /** Built-in paths render through their registered surface, never `AppViewer` (R25). */
 export function resolveTabSurface(ref: StudioTabRef, list = tabSurfaces.list()): TabSurface | null {
