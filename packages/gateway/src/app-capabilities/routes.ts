@@ -121,10 +121,11 @@ export function createAppCapabilityRoutes(options: Options): Hono {
           return null;
         });
         const grant = nativeGmail ? { appId: app, grantSource, grantRevision: grantRevision(app, current) } : undefined;
-        const settled = new AbortController();
+        const settled = new AbortController(), undelivered = new AbortController();
         // The platform cannot read this runtime's grant. While the signed call is in flight, report a changed
-        // grant so the platform refuses the call's next Gmail request. The report skips the call queue and is
-        // retried for up to five seconds; one that still fails is logged, and the result is withheld below.
+        // grant so the platform refuses the call's next Gmail request. The report skips the call queue, has
+        // reserved capacity on the platform, and is retried for up to five seconds. If it still cannot be
+        // delivered the call itself is cancelled, which the platform also checks before each Gmail request.
         if (grant) void (async () => {
           while (!settled.signal.aborted) {
             await new Promise(resolve => setTimeout(resolve, 100));
@@ -132,12 +133,15 @@ export function createAppCapabilityRoutes(options: Options): Hono {
             if (settled.signal.aborted || latest === grant.grantRevision) continue;
             return client.reportAppGrant(owner, { ...grant, grantRevision: latest }, AbortSignal.timeout(5_000));
           }
-        })().catch((error: unknown) => console.warn("[app-capabilities] Gmail grant report failed", error instanceof Error ? error.name : "UnknownError"));
+        })().catch((error: unknown) => {
+          console.warn("[app-capabilities] Gmail grant report failed; cancelling the call", error instanceof Error ? error.name : "UnknownError");
+          undelivered.abort();
+        });
         const result = await client.callAppAction(owner, {
           service: input.service, action: input.action, label: account.label,
           connectionId: account.connectionId, params, read: action.risk === "read",
           ...(grant ? { processingClaim: { ownerId: owner, googleAccountId: account.connectionId, ...grant } } : {}),
-        }, signal).finally(() => settled.abort());
+        }, grant ? AbortSignal.any([signal, undelivered.signal]) : signal).finally(() => settled.abort());
         if (input.service === "gmail") {
           // A request already at Gmail when the grant changed still completes. Withhold its result here.
           const accessAtRelease = await readGrant();

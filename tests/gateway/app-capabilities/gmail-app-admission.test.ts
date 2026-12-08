@@ -714,6 +714,64 @@ describe("native Gmail through the app capability route", () => {
     expect(f.fetchGmail.mock.calls.map(([, init]) => init?.method)).toEqual(lookup === 2 ? ["GET"] : []);
   });
 
+  it("stops a waiting send when the platform's call limit is full as the grant is withdrawn", async () => {
+    const f = await fixture();
+    const ledger = db.googleData!.requestLedger;
+    const record = ledger.appGrantCurrent.bind(ledger);
+    const recorded = Promise.withResolvers<void>(), stuck = Promise.withResolvers<void>();
+    const reported = vi.spyOn(ledger, "appGrantCurrent");
+    const list = db.listConnectedServices.bind(db);
+    let hold = false, limited = false;
+    vi.spyOn(db, "listConnectedServices").mockImplementation(async id => { if (hold) await stuck.promise; return list(id); });
+    const held: Promise<Response>[] = [];
+    f.token.mockImplementation(async () => {
+      if (f.token.mock.calls.length === 2) {
+        // The send holds one platform slot. Ordinary calls from the runtime take the rest and stay in flight,
+        // until the real limiter refuses the next one.
+        hold = true;
+        for (let n = 0; n < 9 && !limited; n++) {
+          const call = Promise.resolve(f.platform.fetch(new Request(baseUrl, { headers: {
+            authorization: `Bearer ${machineToken}`, ...delegatedIntegrationHeaders(ownerId, machineToken) } })));
+          limited = await Promise.race([call.then(response => response.status === 429), new Promise<boolean>(resolve => setTimeout(resolve, 100, false))]);
+          if (!limited) held.push(call);
+        }
+        reported.mockImplementation(async value => { const current = await record(value); recorded.resolve(); return current; });
+        await setGrant({ gmail: ["get_thread"] });
+        await Promise.race([recorded.promise, new Promise(resolve => setTimeout(resolve, 4000))]);
+      }
+      return "synthetic-google-token";
+    });
+    const response = await f.call("send_draft", reviewedDraft);
+    stuck.resolve();
+    await Promise.all(held);
+    expect.soft(limited).toBe(true);
+    expect.soft(response.status).toBeGreaterThanOrEqual(500);
+    expect(f.fetchGmail.mock.calls.map(([, init]) => init?.method)).toEqual(["GET"]);
+  });
+
+  it("stops a waiting send when its grant withdrawal cannot be delivered at all", async () => {
+    const f = await fixture();
+    const ledger = db.googleData!.requestLedger;
+    const record = ledger.appGrantCurrent.bind(ledger);
+    let down = false;
+    vi.spyOn(ledger, "appGrantCurrent").mockImplementation(async value => {
+      if (down) throw new Error("ledger unavailable");
+      return record(value);
+    });
+    f.token.mockImplementation(async () => {
+      if (f.token.mock.calls.length === 2) {
+        down = true;
+        await setGrant({ gmail: ["get_thread"] });
+        // Long enough for the runtime to see the change and for all three report attempts to fail.
+        await new Promise(resolve => setTimeout(resolve, 2500));
+      }
+      return "synthetic-google-token";
+    });
+    const response = await f.call("send_draft", reviewedDraft);
+    expect.soft(response.status).toBeGreaterThanOrEqual(500);
+    expect(f.fetchGmail.mock.calls.map(([, init]) => init?.method)).toEqual(["GET"]);
+  });
+
   it("delivers a grant withdrawal past a full call queue and retries a failed attempt", async () => {
     const stuck = Promise.withResolvers<Response>();
     let reports = 0;
