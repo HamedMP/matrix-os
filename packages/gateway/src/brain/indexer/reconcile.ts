@@ -1,4 +1,5 @@
 import { BRAIN_NOTE_MAX_BYTES } from "@matrix-os/contracts/brain";
+import { BrainError } from "../errors.js";
 import { noteEtag, type VaultService } from "../vault-service.js";
 import { readVaultFile, resolveVaultPath, type VaultFileRead } from "../path-policy.js";
 import type { IndexWriteFence, VaultIndex } from "./vault-index.js";
@@ -16,9 +17,10 @@ export type IndexFromDiskResult = "indexed" | "unchanged" | "removed" | "over_li
  */
 export async function indexFromDisk(homePath: string, index: VaultIndex, path: string, fence?: IndexWriteFence, learn = true): Promise<IndexFromDiskResult> {
   const remove = async (): Promise<"removed" | "unchanged"> => ((await index.removeNote(path)) ? "removed" : "unchanged");
+  let absolute: string;
   let file: VaultFileRead | null;
   try {
-    const absolute = await resolveVaultPath(homePath, path, "note");
+    absolute = await resolveVaultPath(homePath, path, "note");
     // No-follow, bounded read through one handle; a file over the cap is not read at all.
     file = await readVaultFile(homePath, absolute, learn ? BRAIN_NOTE_MAX_BYTES : 0);
   } catch (error: unknown) {
@@ -29,7 +31,20 @@ export async function indexFromDisk(homePath: string, index: VaultIndex, path: s
   if (!learn) return "fenced";
   // Files over the cap are indexed by title only.
   const bytes = file.bytes ?? Buffer.alloc(0);
-  return index.indexNote(path, bytes.toString("utf8"), noteEtag(bytes), file.info.mtime, fence);
+  const sampled = file.info;
+  return index.indexNote(path, bytes.toString("utf8"), noteEtag(bytes), sampled.mtime, async () => {
+    // The disk read preceded the index transaction. A complete move (or a rollback)
+    // can fit in that gap. Recheck the opened file while settlement shares our DB lock.
+    try {
+      const current = (await readVaultFile(homePath, absolute, 0))?.info;
+      if (!current || current.dev !== sampled.dev || current.ino !== sampled.ino || current.size !== sampled.size ||
+          current.birthtimeMs !== sampled.birthtimeMs || current.ctimeMs !== sampled.ctimeMs || current.mtimeMs !== sampled.mtimeMs) return false;
+    } catch (error: unknown) {
+      if (error instanceof BrainError && error.code === "invalid") return false;
+      throw error;
+    }
+    return fence ? fence() : true;
+  });
 }
 
 /**
