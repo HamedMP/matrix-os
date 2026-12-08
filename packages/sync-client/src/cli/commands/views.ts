@@ -67,6 +67,34 @@ const install = defineCommand({
   },
 });
 
+const uninstall = defineCommand({
+  meta: { name: "uninstall", description: "Uninstall a view installed from Git (Undo works for 10 minutes)" },
+  args: { ...profileArgs, view: { type: "positional", required: true, description: "View id, for example view:agents-first.main" } },
+  run: async ({ args }) => {
+    const json = args.json === true;
+    try {
+      const result = await (await gatewayClient(args)).views.uninstall({ view: String(args.view) });
+      console.log(json ? formatCliSuccess(result) : `Uninstalled ${result.view}. Undo within 10 minutes: matrix views undo ${result.undo.token}`);
+    } catch (error: unknown) {
+      reportApiFailure(error, json);
+    }
+  },
+});
+
+const undo = defineCommand({
+  meta: { name: "undo", description: "Bring back a view you just uninstalled" },
+  args: { ...profileArgs, token: { type: "positional", required: true, description: "The vun_… token uninstall printed" } },
+  run: async ({ args }) => {
+    const json = args.json === true;
+    try {
+      const result = await (await gatewayClient(args)).views.restore({ token: String(args.token) });
+      console.log(json ? formatCliSuccess(result) : `Restored ${result.app}`);
+    } catch (error: unknown) {
+      reportApiFailure(error, json);
+    }
+  },
+});
+
 export const viewsCommand = defineCommand({
   meta: { name: "views", description: "List and manage Matrix views (Studio, Canvas, Desktop, skins, installed views)" },
   subCommands: {
@@ -94,5 +122,7 @@ export const viewsCommand = defineCommand({
     enable: toggle(true),
     disable: toggle(false),
     install,
+    uninstall,
+    undo,
   },
 });

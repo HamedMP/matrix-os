@@ -3,15 +3,19 @@ import { cp, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node
 import { join, posix } from "node:path";
 import { APP_OS_SCOPES, type AppOsScope } from "@matrix-os/contracts/app-os";
 import {
-  MAX_VIEW_CONTRIBUTIONS, VIEW_INSTALL_PREVIEW_TTL_MS, ViewContributionSchema,
-  type ViewInstallPreview, type ViewInstallResult,
+  MAX_VIEW_CONTRIBUTIONS, VIEW_INSTALL_PREVIEW_TTL_MS, VIEW_UNDO_TTL_MS, ViewContributionSchema,
+  type ViewInstallPreview, type ViewInstallResult, type ViewUninstallResult,
 } from "@matrix-os/contracts/view-registry";
+import { listUniqueAppManifests } from "../app-runtime/app-index.js";
 import { AppManifestSchema, SAFE_SLUG } from "../app-runtime/manifest-schema.js";
 import { invalidateAppIndexCache } from "../app-runtime/app-index.js";
 import { resolveWithinHome } from "../path-security.js";
 import { fetchGitViewSource, GitFetchError, type GitFetchResult } from "./git-fetch.js";
 
 const MAX_PREVIEWS = 16;
+const MAX_UNDO = 32;
+const UNDO_DIR = "system/view-trash";
+const UNDO_NAME = /^vun_[a-z0-9]{24}-[a-z0-9][a-z0-9-]{0,63}$/;
 const MAX_MANIFEST_BYTES = 64 * 1024;
 const MAX_PREBUILT_FILES = 5_000;
 const SWEEP_MS = 60_000;
@@ -115,8 +119,30 @@ export function createViewInstaller(options: {
     previews.delete(id);
     if (preview) await preview.fetched.cleanup();
   };
+  const undoRoot = resolveWithinHome(options.homePath, UNDO_DIR);
+  const undos = new Map<string, { app: string; path: string; expiresAt: number }>();
+  /** Expired uninstalls, including ones from before a restart (by mtime). Symlinks and stray names are left alone. */
+  const sweepUndo = async () => {
+    for (const [token, entry] of [...undos]) {
+      if (entry.expiresAt > now()) continue;
+      undos.delete(token);
+      await rm(entry.path, { recursive: true, force: true });
+    }
+    if (!undoRoot) return;
+    let names: string[];
+    try { names = await readdir(undoRoot); }
+    catch (error: unknown) { if (isMissing(error)) return; throw error; }
+    for (const name of names) {
+      if (!UNDO_NAME.test(name) || undos.has(name.slice(0, 28))) continue;
+      const path = join(undoRoot, name);
+      const stat = await lstat(path).catch((error: unknown) => { if (isMissing(error)) return null; throw error; });
+      if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) continue;
+      if (stat.mtimeMs + VIEW_UNDO_TTL_MS <= now()) await rm(path, { recursive: true, force: true });
+    }
+  };
   const sweep = async () => {
     for (const [id, preview] of [...previews]) if (preview.expiresAt <= now()) await drop(id);
+    await sweepUndo();
   };
   const timer = setInterval(() => {
     sweep().catch((error: unknown) => console.warn("[views] preview sweep failed", error instanceof Error ? error.name : "UnknownError"));
@@ -248,9 +274,50 @@ export function createViewInstaller(options: {
     }
   }
 
+  /** Moves a view's app (one this installer put there) aside for 10 minutes. */
+  async function uninstall(viewId: string): Promise<ViewUninstallResult> {
+    if (!appsDir || !undoRoot) throw new ViewInstallError("unavailable");
+    await sweepUndo();
+    if (undos.size >= MAX_UNDO) throw new ViewInstallError("busy");
+    const match = /^view:([a-z0-9-]{1,32})\.([a-z0-9-]{1,48})$/.exec(viewId);
+    if (!match) throw new ViewInstallError("invalid");
+    const apps = await listUniqueAppManifests(appsDir);
+    const app = apps.find((entry) => entry.slug.slice(0, 32) === match[1]
+      && ((entry.manifest as { contributes?: { views?: { id?: unknown }[] } }).contributes?.views ?? []).some((view) => view?.id === match[2]));
+    if (!app) throw new ViewInstallError("expired");
+    // Only a view this installer put there; an app the owner or the agent built is not removed here.
+    try {
+      if (!(await readInstalled(app.slug))) throw new ViewInstallError("expired");
+    } catch (error: unknown) {
+      if (error instanceof ViewInstallError && error.code === "conflict") throw new ViewInstallError("refused");
+      throw error;
+    }
+    const token = `vun_${randomBytes(18).toString("base64url").toLowerCase().replace(/[^a-z0-9]/g, "").padEnd(24, "0").slice(0, 24)}`;
+    await mkdir(undoRoot, { recursive: true });
+    const path = join(undoRoot, `${token}-${app.slug}`);
+    await rename(join(appsDir, app.slug), path);
+    const expiresAt = now() + VIEW_UNDO_TTL_MS;
+    undos.set(token, { app: app.slug, path, expiresAt });
+    invalidateAppIndexCache();
+    return { view: viewId as ViewUninstallResult["view"], app: app.slug, undo: { token, expiresAt: new Date(expiresAt).toISOString() } };
+  }
+
+  async function undo(token: string): Promise<{ app: string }> {
+    const entry = undos.get(token);
+    if (!entry || entry.expiresAt <= now() || !appsDir) throw new ViewInstallError("expired");
+    const target = join(appsDir, entry.app);
+    if (await lstat(target).then(() => true, (error: unknown) => { if (isMissing(error)) return false; throw error; })) throw new ViewInstallError("conflict");
+    await rename(entry.path, target);
+    undos.delete(token);
+    invalidateAppIndexCache();
+    return { app: entry.app };
+  }
+
   return {
     preview,
     commit,
+    uninstall,
+    undo,
     async close() {
       clearInterval(timer);
       await Promise.all([...previews.keys()].map(drop));
