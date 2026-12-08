@@ -81,8 +81,11 @@ export const BrainEntityListQuerySchema = z.object({
 });
 export const BrainEntityListSchema = z.object({ entities: z.array(BrainEntitySchema).max(500) });
 
-export const BrainEntityDecisionSchema = z.object({
-  decision: z.enum(["confirm", "dismiss"]),
+export const BrainEntityDecisionSchema = z.object({ baseRevision: z.number().int().positive() });
+
+/** An owner correction to a candidate or confirmed entity; `data` is validated against the entity's kind. */
+export const BrainEntityUpdateSchema = z.object({
+  data: z.record(z.string(), z.unknown()),
   baseRevision: z.number().int().positive(),
 });
 
