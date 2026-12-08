@@ -38,6 +38,7 @@ describe("forking a project chat", () => {
   const projectParentId = "chat_fork_project_parent";
   const selection = { instanceId: "codex_default", model: "gpt-5.6-sol" };
   let projectAvailable: boolean;
+  let projectIds: string[];
 
   beforeEach(async () => {
     projectAvailable = true;
@@ -56,11 +57,11 @@ describe("forking a project chat", () => {
       id: projectParentId, clientRequestId: "req_fork_project_parent", title: "Project chat",
       projectId: project.id, defaultWorktreeId: worktreeId, currentSelection: selection,
     });
-    await seedChatMessages(h.fixture.db, projectParentId, 2);
+    projectIds = await seedChatMessages(h.fixture.db, projectParentId, 2);
   });
 
   async function forkProjectChat() {
-    const response = await fork({ clientRequestId: "req_fork_project" }, projectParentId);
+    const response = await fork({ clientRequestId: "req_fork_project", throughMessageId: projectIds.at(-1) }, projectParentId);
     expect(response.status).toBe(201);
     return CanonicalForkChatResponseSchema.parse(await response.json()).record;
   }
