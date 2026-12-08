@@ -1,9 +1,26 @@
-// Routes each adapter call to the engine its workspace runs on (spec 2772 E2).
-// The engine is carried in the session name (`matrix-w-` Zellij, `matrix-h-`
-// herdr-core), so routing needs no lookup and survives restarts.
+// Workspaces share a stable session suffix across both engines (spec 2772 E2).
+import type { TerminalEngine } from "@matrix-os/contracts/terminal-engine";
 import { TerminalRuntimeError } from "./errors.js";
 import { isHerdrSessionName } from "./herdr-labels.js";
 import type { ZellijRuntimeAdapter } from "./runtime.js";
+
+type WorkspaceEngine = { zellijSessionName: string; engine?: TerminalEngine | undefined };
+
+export function engineSessionName(name: string, engine: TerminalEngine): string {
+  return name.replace(/^matrix-[wh]-/, engine === "herdr" ? "matrix-h-" : "matrix-w-");
+}
+
+export function storedTabEngine(workspace: WorkspaceEngine, tab: { engine?: TerminalEngine | undefined }): TerminalEngine {
+  return tab.engine ?? (isHerdrSessionName(workspace.zellijSessionName) ? "herdr" : "zellij");
+}
+
+export function tabSessionName(workspace: WorkspaceEngine, tab: { engine?: TerminalEngine | undefined }): string {
+  return engineSessionName(workspace.zellijSessionName, storedTabEngine(workspace, tab));
+}
+
+export function newTabSessionName(workspace: WorkspaceEngine): string {
+  return workspace.engine ? engineSessionName(workspace.zellijSessionName, workspace.engine) : workspace.zellijSessionName;
+}
 
 type Adapter = ZellijRuntimeAdapter;
 

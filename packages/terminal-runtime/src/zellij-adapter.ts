@@ -595,6 +595,29 @@ export class ZellijCliRuntimeAdapter implements ZellijRuntimeAdapter {
     return archivedTabRuntimeIdentity(tabs, panes, internalName, expected);
   }
 
+  async migrationPane(session: string, tabId: number, paneId: string, internalName: string): Promise<{ cwd: string; command: string } | undefined> {
+    const target = await this.resolveWorkspaceTarget(session);
+    const schema = z.array(z.object({
+      tab_id: z.number(), id: z.number(), is_plugin: z.boolean(), is_held: z.boolean().optional(),
+      tab_name: z.string().optional(), pane_cwd: z.string().max(4096).optional(), pane_command: z.string().max(4096).optional(),
+    })).max(10_000);
+    const inventory = await this.readStructuredJson(target.sessionName, "list-panes", schema, target.binaryPath);
+    const panes = inventory.filter((pane) => !pane.is_plugin && pane.tab_id === tabId);
+    // Herdr cannot reproduce a split Zellij tab. Keep it until it has one pane.
+    const pane = panes.length === 1 ? panes[0] : undefined;
+    if (!pane || pane.tab_name !== internalName || `terminal_${pane.id}` !== paneId || pane.is_held || !pane.pane_cwd || !pane.pane_command) return undefined;
+    return { cwd: pane.pane_cwd, command: pane.pane_command };
+  }
+
+  async closeMigrationSource(session: string, name: string): Promise<void> {
+    try {
+      const current = await this.findTabByInternalNameReadOnly(session, name);
+      if (current) await this.closeTab(session, current.tabId);
+    } catch (error) {
+      if (!isMissingZellijSessionFailure(error)) throw error;
+    }
+  }
+
   async getCommandState(sessionNameInput: string, tabIdInput: number, paneIdInput: string): Promise<TerminalCommandState> {
     return this.readCommandObservation(sessionNameInput, tabIdInput, paneIdInput, terminalCommandStateFromPanes, 'unknown');
   }
@@ -1038,5 +1061,5 @@ async function removeAttachmentRouteDirectory(directory: string): Promise<void> 
 function isMissingZellijSessionFailure(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   const stderr = (error as Error & { stderr?: unknown }).stderr;
-  return typeof stderr === "string" && /(?:no active zellij sessions found|\bsession\b.*\b(?:not found|does not exist)\b)/i.test(stderr);
+  return typeof stderr === "string" && /(?:no active session!|no active zellij sessions found|\bsession\b.*\b(?:not found|does not exist)\b)/i.test(stderr);
 }

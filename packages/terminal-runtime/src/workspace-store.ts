@@ -21,6 +21,7 @@ import {
   applyAddressFacts, extractAddressFacts, MAX_RETIRED_ADDRESS_SPACES, readAddressFacts, retireAddressSpace,
 } from "./address-facts.js";
 import { TerminalRuntimeError } from "./errors.js";
+import { engineSessionName, storedTabEngine, tabSessionName } from "./engine-routing-adapter.js";
 import { isHerdrSessionName } from "./herdr-labels.js";
 import {
   LAUNCH_FACT_KEYS, launchFactsKey, readLaunchFacts, serializeLaunchFacts, type LaunchFacts,
@@ -36,6 +37,9 @@ const MAX_STATE_BYTES = 16 * 1024 * 1024;
 const DEFAULT_SIZE = { cols: 120, rows: 36 } as const;
 const StartupCommandSchema = z.array(z.string().min(1).max(4096)).max(128);
 const InternalTabSchema = TerminalTabSchema.omit({}).extend({
+  engine: TerminalEngineSchema.optional(),
+  previousEngine: TerminalEngineSchema.optional(),
+  migrationSeed: z.string().regex(/^seed-[a-f0-9-]{36}$/).optional(),
   zellijTabName: z.string().regex(/^matrix-tab-[0-9a-f]{32}$/),
   zellijTabId: z.number().int().min(0).nullable(),
   zellijPaneId: z.string().regex(/^terminal_[0-9]+$/).nullable(),
@@ -132,7 +136,7 @@ export class TerminalWorkspaceStore {
   private readonly snapshotDirectory: string;
   private readonly launchFactsPath: string;
   private readonly now: () => Date;
-  private readonly newWorkspaceEngine: TerminalEngine;
+  private newWorkspaceEngine: TerminalEngine;
   private writes: Promise<void> = Promise.resolve();
   /** The launch facts file as last written, so unchanged facts are not rewritten. */
   private writtenLaunchFacts: string | null = null;
@@ -143,6 +147,7 @@ export class TerminalWorkspaceStore {
    */
   private readonly herdrWorkspacesPath: string;
   private herdrWorkspacesOnDisk = serializeHerdrWorkspaces({});
+  private writtenState: string | null = null;
   private readonly addressFactsPath: string;
   /** The address facts file as last written. */
   private writtenAddressFacts: string | null = null;
@@ -242,6 +247,7 @@ export class TerminalWorkspaceStore {
         zellijTabId: null,
         zellijPaneId: null,
         startupCommand,
+        ...(workspace.engine && workspace.engine !== storedTabEngine(workspace, {}) ? { engine: workspace.engine } : {}),
         ...nextAddress(workspace),
       });
       workspace.tabs[id] = tab;
@@ -421,6 +427,80 @@ export class TerminalWorkspaceStore {
     });
   }
 
+  setNewWorkspaceEngine(engine: TerminalEngine): void {
+    this.newWorkspaceEngine = engine;
+  }
+
+  async commitEngineMove(ref: TerminalRef, expected: InternalTab, target: {
+    engine: TerminalEngine; tabId: number; paneId: string; cwd: string; migrationSeed?: string;
+  }, guard: () => void): Promise<void> {
+    await this.mutate((state) => {
+      const workspace = state.workspaces[ref.workspaceId];
+      const tab = workspace?.tabs[ref.tabId];
+      if (!workspace || !tab || tab.revision !== expected.revision || tab.zellijTabName !== expected.zellijTabName
+        || tab.zellijTabId !== expected.zellijTabId || tab.zellijPaneId !== expected.zellijPaneId
+        || tab.engine !== expected.engine || tab.nativeHost || tab.previousEngine) throw new TerminalRuntimeError("conflict");
+      tab.previousEngine = storedTabEngine(workspace, tab);
+      if (target.migrationSeed) tab.migrationSeed = target.migrationSeed;
+      tab.engine = target.engine;
+      tab.zellijTabId = target.tabId;
+      tab.zellijPaneId = target.paneId;
+      tab.cwd = target.cwd;
+      tab.zellijPaneAssignedAt = this.now().toISOString();
+      workspace.engine = target.engine;
+      tab.revision++;
+      workspace.revision++;
+      state.revision++;
+    }, guard);
+  }
+
+  async clearPreviousEngine(ref: TerminalRef, internalName: string, engine: TerminalEngine): Promise<void> {
+    await this.mutate((state) => {
+      const tab = state.workspaces[ref.workspaceId]?.tabs[ref.tabId];
+      if (tab?.zellijTabName === internalName && tab.previousEngine === engine) {
+        delete tab.previousEngine;
+        delete tab.migrationSeed;
+        delete tab.heldOnExit;
+        delete tab.exitRecorded;
+      }
+    });
+  }
+
+  async setZellijTabDefaults(): Promise<void> {
+    await this.mutate((state) => {
+      for (const workspace of Object.values(state.workspaces)) {
+        if (workspace.engine === "herdr") workspace.engine = "zellij";
+      }
+    });
+  }
+
+  async promoteEmptyZellijWorkspaces(): Promise<void> {
+    await this.mutate((state) => {
+      for (const workspace of Object.values(state.workspaces)) {
+        if (workspace.engine !== "herdr") workspace.engine = "herdr";
+      }
+    });
+  }
+
+  async finalizeEngineRollback(): Promise<void> {
+    await this.mutate((state) => {
+      for (const workspace of Object.values(state.workspaces)) {
+        for (const tab of Object.values(workspace.tabs)) {
+          if (tab.previousEngine) throw new TerminalRuntimeError("conflict");
+          if (storedTabEngine(workspace, tab) === "herdr") {
+            if (tab.status !== "exited" && tab.status !== "failed") throw new TerminalRuntimeError("conflict");
+            tab.zellijTabId = null;
+            tab.zellijPaneId = null;
+          }
+          delete tab.engine;
+        }
+        delete workspace.engine;
+        workspace.zellijSessionName = engineSessionName(workspace.zellijSessionName, "zellij");
+      }
+      state.revision++;
+    });
+  }
+
   async restoreTabStartupIntent(refInput: TerminalRef, commandInput: string[]): Promise<TerminalTab> {
     const ref = TerminalRefSchema.parse(refInput);
     const startupCommand = StartupCommandSchema.parse(commandInput);
@@ -473,12 +553,15 @@ export class TerminalWorkspaceStore {
     ansi: string;
     viewport: string[];
     scrollback: string[];
-  }): Promise<TerminalSnapshot> {
+  }, expected?: { session: string; paneId: string }): Promise<TerminalSnapshot> {
     const ref = TerminalRefSchema.parse(refInput);
     return this.mutate(async (state) => {
       const workspace = state.workspaces[ref.workspaceId];
       const tab = workspace?.tabs[ref.tabId];
       if (!workspace || !tab) throw new TerminalRuntimeError("not_found");
+      if (expected && (tab.zellijPaneId !== expected.paneId || tabSessionName(workspace, tab) !== expected.session)) {
+        throw new TerminalRuntimeError("conflict");
+      }
       const previous = await this.readSnapshot(ref);
       const now = this.now().toISOString();
       tab.revision = Math.max(tab.revision, previous?.revision ?? 0) + 1;
@@ -753,7 +836,7 @@ export class TerminalWorkspaceStore {
     }
   }
 
-  private async mutate<T>(operation: (state: State) => T | Promise<T>): Promise<T> {
+  private async mutate<T>(operation: (state: State) => T | Promise<T>, guard?: () => void): Promise<T> {
     let resolveResult!: (value: T | PromiseLike<T>) => void;
     let rejectResult!: (reason?: unknown) => void;
     const result = new Promise<T>((resolve, reject) => {
@@ -764,7 +847,7 @@ export class TerminalWorkspaceStore {
       try {
         const state = await this.load();
         const value = await operation(state);
-        await this.persist(state);
+        await this.persist(state, guard);
         resolveResult(value);
       } catch (error) {
         rejectResult(error);
@@ -776,6 +859,7 @@ export class TerminalWorkspaceStore {
   private async load(): Promise<State> {
     try {
       const state = StateSchema.parse(await readStateJson(this.statePath) ?? { schemaVersion: 2, revision: 0, workspaces: {} });
+      this.writtenState = `${JSON.stringify(state, null, 2)}\n`;
       const herdr = HerdrWorkspacesSchema.parse(await readStateJson(this.herdrWorkspacesPath) ?? { version: 1, workspaces: {} });
       this.herdrWorkspacesOnDisk = serializeHerdrWorkspaces(herdr.workspaces);
       for (const workspace of Object.values(herdr.workspaces)) {
@@ -814,7 +898,7 @@ export class TerminalWorkspaceStore {
    * facts), after the facts files. A crash between them leaves facts for tabs
    * the state does not list yet, which are ignored and dropped on the next write.
    */
-  private async persist(state: State): Promise<void> {
+  private async persist(state: State, guard?: () => void): Promise<void> {
     const parsed = StateSchema.parse(state);
     const facts = new Map<string, LaunchFacts>();
     for (const workspace of Object.values(parsed.workspaces)) {
@@ -838,19 +922,22 @@ export class TerminalWorkspaceStore {
       await writeTextAtomic(this.addressFactsPath, addressFacts);
       this.writtenAddressFacts = addressFacts;
     }
-    // herdr workspaces next: a crash before the state write never loses one.
+    // The original session name keeps each workspace in one file through tab moves.
     const herdr: Record<string, InternalWorkspace> = {};
     for (const [id, workspace] of Object.entries(parsed.workspaces)) {
-      if (workspace.engine !== "herdr" && !isHerdrSessionName(workspace.zellijSessionName)) continue;
+      if (!isHerdrSessionName(workspace.zellijSessionName)) continue;
       herdr[id] = workspace;
       delete parsed.workspaces[id as keyof typeof parsed.workspaces];
     }
+    // Rollback writes the Zellij copy before removing the herdr copy.
+    const serializedState = `${JSON.stringify(parsed, null, 2)}\n`;
+    if (serializedState !== this.writtenState) await writeTextAtomic(this.statePath, serializedState, guard);
     const herdrSerialized = serializeHerdrWorkspaces(herdr);
     if (herdrSerialized !== this.herdrWorkspacesOnDisk) {
-      await writeTextAtomic(this.herdrWorkspacesPath, herdrSerialized);
+      await writeTextAtomic(this.herdrWorkspacesPath, herdrSerialized, guard);
       this.herdrWorkspacesOnDisk = herdrSerialized;
     }
-    await writeTextAtomic(this.statePath, `${JSON.stringify(parsed, null, 2)}\n`);
+
   }
 
   private async persistSnapshot(snapshot: TerminalSnapshot): Promise<void> {
@@ -886,6 +973,9 @@ export class TerminalWorkspaceStore {
 
   private toPublicTab(tab: InternalTab): TerminalTab {
     const {
+      engine: _engine,
+      previousEngine: _previousEngine,
+      migrationSeed: _migrationSeed,
       zellijTabName: _tabName,
       zellijTabId: _tabId,
       zellijPaneId: _paneId,
@@ -917,7 +1007,7 @@ async function readStateJson(path: string): Promise<unknown> {
   }
 }
 
-async function writeTextAtomic(path: string, content: string): Promise<void> {
+export async function writeTextAtomic(path: string, content: string, guard?: () => void): Promise<void> {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const temporaryPath = `${path}.${randomBytes(8).toString("hex")}.tmp`;
   const handle = await open(temporaryPath, "wx", 0o600);
@@ -928,6 +1018,7 @@ async function writeTextAtomic(path: string, content: string): Promise<void> {
     } finally {
       await handle.close();
     }
+    guard?.();
     await rename(temporaryPath, path);
     const directoryHandle = await open(dirname(path), "r");
     try {
