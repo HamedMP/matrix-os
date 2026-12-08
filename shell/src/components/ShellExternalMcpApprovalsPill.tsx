@@ -4,9 +4,9 @@ import { ExternalMcpApprovalsIndicator, ExternalMcpApprovalsPanel } from "@matri
 import type { SettingsSectionId } from "@/components/Settings";
 import { useShellExternalMcpApprovals } from "@/lib/external-mcp-approvals";
 
-/** Notification-stack pill for pending external MCP writes; opens Settings → Integrations, where they are decided. */
+/** Opens the Settings page for pending external MCP writes. */
 export function ShellExternalMcpApprovalsPill({ openSettings }: { openSettings: (section: SettingsSectionId) => void }) {
-  return <ExternalMcpApprovalsIndicator transport={useShellExternalMcpApprovals()} onOpen={() => openSettings("integrations")} />;
+  return <ExternalMcpApprovalsIndicator transport={useShellExternalMcpApprovals()} onOpen={() => openSettings("mcp")} />;
 }
 
 /** Settings → Integrations section for the same owner routes. */

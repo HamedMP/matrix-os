@@ -11,6 +11,14 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/websocket-auth", () => ({ buildAuthenticatedWebSocketUrl: vi.fn(async () => "ws://gateway.test/ws") }));
+vi.mock("@clerk/nextjs", () => ({
+  useUser: () => ({ user: null, isLoaded: true }),
+  useAuth: () => ({ isLoaded: true, isSignedIn: false }),
+}));
+vi.mock("@/hooks/useMatrixBillingAccess", () => ({
+  useMatrixBillingAccess: () => ({ active: true, entitlement: null, accessReason: null }),
+}));
+vi.mock("@/components/UserButton", () => ({ UserButton: () => null }));
 vi.mock("@/lib/gateway", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/gateway")>()),
   getGatewayUrl: () => `${window.location.origin}/vm/alice`,
@@ -46,7 +54,7 @@ describe("shell external MCP approvals wiring", () => {
     fetchMock.mockClear();
     vi.stubGlobal("fetch", fetchMock);
   });
-  afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.pushState({}, "", "/"); });
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); window.history.pushState({}, "", "/"); });
 
   // Fault: under /vm/<handle> the approvals go to a VPS gateway that has no owner routes, so nothing can be approved.
   it("lists and approves pending writes from Settings → Integrations through the platform origin", async () => {
@@ -59,19 +67,31 @@ describe("shell external MCP approvals wiring", () => {
   });
 
   // Fault: the notification pill never appears, or clicking it opens some other Settings section.
-  it("shows the pill in the notification stack and opens Settings → Integrations", async () => {
+  it.each([
+    { flags: "all", frame: "Studio", page: "MCP & connectors", navigation: "Settings" },
+    { flags: "all,-studio_v2_lifecycle", frame: "legacy", page: "Connect Apps", navigation: "Settings sections" },
+  ])("opens the approvals page when the pill is clicked in the $frame frame", async ({ flags, frame, page, navigation }) => {
+    vi.stubEnv("NEXT_PUBLIC_MATRIX_FLAGS", flags);
+    const { Settings } = await import("../../shell/src/components/Settings.js");
     function Harness() {
-      const { settingsOpen, settingsDefaultSection, openSettings } = useSettingsNavigation();
+      const { settingsOpen, settingsDefaultSection, settingsNavigationRequestId, setSettingsOpen, openSettings } = useSettingsNavigation();
       return <>
         <ShellNotificationStack><ShellExternalMcpApprovalsPill openSettings={openSettings} /></ShellNotificationStack>
-        {settingsOpen ? <p>Settings open at {settingsDefaultSection}</p> : null}
+        <Settings open={settingsOpen} defaultSection={settingsDefaultSection}
+          navigationRequestId={settingsNavigationRequestId} onOpenChange={setSettingsOpen} />
       </>;
     }
     render(<Harness />);
     const pill = await screen.findByRole("button", { name: "1 external MCP write waiting for approval" });
     expect(screen.getByTestId("shell-notification-stack").contains(pill)).toBe(true);
     await act(async () => { fireEvent.click(pill); });
-    expect(screen.getByText("Settings open at integrations")).toBeTruthy();
+    expect(await screen.findByRole("navigation", { name: navigation })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Approve create_issue on linear-1a2b3c4d" })).toBeTruthy();
+    if (frame === "Studio") {
+      expect(screen.getByRole("button", { name: page }).getAttribute("aria-current")).toBe("page");
+    } else {
+      expect(screen.getByRole("heading", { name: page })).toBeTruthy();
+    }
     expect(fetchMock).toHaveBeenCalledWith(approvalsUrl, expect.objectContaining({ method: "GET" }));
   });
 });

@@ -82,14 +82,19 @@ const sections = [
   { id: "system", label: "System", icon: MonitorIcon },
 ] as const;
 
-export type SettingsSectionId = typeof sections[number]["id"];
-type SectionId = SettingsSectionId | "default-installs";
+type LegacySectionId = typeof sections[number]["id"];
+export type SettingsSectionId = LegacySectionId | "mcp";
+type SectionId = LegacySectionId | "default-installs";
 type LegacySettingsSectionId = "agent" | "providers";
-type SettingsSectionInputId = SectionId | LegacySettingsSectionId;
+type SettingsSectionInputId = SettingsSectionId | "default-installs" | LegacySettingsSectionId;
 type SettingsSection = { id: SectionId; label: string; icon: typeof PaletteIcon };
 
-function normalizeSettingsSectionId(section: SettingsSectionInputId): SectionId {
+function normalizeSettingsSectionId(section: SettingsSectionInputId): SectionId | "mcp" {
   return section === "agent" || section === "providers" ? "agents-providers" : section;
+}
+
+function legacySectionId(section: SectionId | "mcp"): SectionId {
+  return section === "mcp" ? "integrations" : section;
 }
 
 // Sections temporarily hidden from the Settings nav for the paid-beta scope.
@@ -232,10 +237,10 @@ function SettingsFrame({
   const canonicalDefaultSection = normalizeSettingsSectionId(defaultSection ?? "agents-providers");
   const canonicalLockedSection = lockedSection === undefined
     ? undefined
-    : normalizeSettingsSectionId(lockedSection);
+    : legacySectionId(normalizeSettingsSectionId(lockedSection));
   // Self-hosted frames have no managed account: Billing and Organization are
   // hosted-only and their sections read Clerk, which is absent there.
-  const hostedOnlySection = (section: SectionId | undefined) =>
+  const hostedOnlySection = (section: SectionId | "mcp" | undefined) =>
     !showBillingSection && (section === "billing" || section === "organization");
   const resolvedDefaultSection = onboardingMode
     ? "default-installs"
@@ -268,7 +273,8 @@ function SettingsFrame({
         return result;
       }, [])
     : standardFrameSections;
-  const [activeSection, setActiveSection] = useState<SectionId>(openingSection);
+  const legacyOpeningSection = legacySectionId(openingSection);
+  const [activeSection, setActiveSection] = useState<SectionId>(legacyOpeningSection);
   // Studio v2 frame: registered pages only. Onboarding and locked billing keep today's frame.
   const studioFrame = studioLifecycle && !onboardingMode && !resolvedLockedSection;
   // Fail closed (WS-7): hosted-only pages follow this runtime; every other page flag needs capability AND PostHog.
@@ -339,10 +345,11 @@ function SettingsFrame({
       }
     } else {
       setMobileDetail(openingSection !== "appearance");
-      if (activeSection !== openingSection) setActiveSection(openingSection);
+      if (activeSection !== legacyOpeningSection) setActiveSection(legacyOpeningSection);
     }
   } else if (!open) {
-    if (activeSection !== resolvedDefaultSection) setActiveSection(resolvedDefaultSection);
+    const legacyDefaultSection = legacySectionId(resolvedDefaultSection);
+    if (activeSection !== legacyDefaultSection) setActiveSection(legacyDefaultSection);
   }
 
   useGettingStartedBlocker(open || mounted);
