@@ -52,17 +52,18 @@ export async function recordMilestone(
   return withAccountDeletionOwnerLock(db, input.clerkUserId, async (trx, admission) => {
     if (!admission.newWorkAllowed) throw new MilestoneOwnerDeletedError();
     const at = input.at.toISOString();
-    if (input.runRef) {
-      // One receipt per (owner, milestone, run): a retry after a lost response
-      // returns the first answer and is not counted again.
+    // Runtime reports can come from several computers. The receipt already
+    // includes the owner, so use the report's UTC day for active-day dedupe.
+    const receiptRef = input.milestone === 'active_day' ? `day-${at.slice(0, 10)}` : input.runRef;
+    if (receiptRef) {
       const claimed = await trx.executor.insertInto('growth_milestone_receipts').values({
-        clerk_user_id: input.clerkUserId, milestone: input.milestone, run_ref: input.runRef,
+        clerk_user_id: input.clerkUserId, milestone: input.milestone, run_ref: receiptRef,
         first_time: false, activated: false, count: 1,
       }).onConflict((oc) => oc.doNothing()).returning('run_ref').executeTakeFirst();
       if (!claimed) {
         const saved = await trx.executor.selectFrom('growth_milestone_receipts').select(['first_time', 'activated', 'count'])
           .where('clerk_user_id', '=', input.clerkUserId).where('milestone', '=', input.milestone)
-          .where('run_ref', '=', input.runRef).executeTakeFirstOrThrow();
+          .where('run_ref', '=', receiptRef).executeTakeFirstOrThrow();
         return { firstTime: saved.first_time, activated: saved.activated, count: Number(saved.count), replayed: true };
       }
     }
@@ -75,11 +76,11 @@ export async function recordMilestone(
         ...(input.durationSeconds === undefined ? {} : { durationSeconds: input.durationSeconds }),
       })).firstTime;
     }
-    if (input.runRef) {
+    if (receiptRef) {
       await trx.executor.updateTable('growth_milestone_receipts')
         .set({ first_time: recorded.firstTime, activated, count: recorded.count })
         .where('clerk_user_id', '=', input.clerkUserId).where('milestone', '=', input.milestone)
-        .where('run_ref', '=', input.runRef).execute();
+        .where('run_ref', '=', receiptRef).execute();
     }
     return { ...recorded, activated };
   });
