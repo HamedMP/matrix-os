@@ -214,6 +214,7 @@ export function DesktopFoldersLayer({
   zIndex,
   popoverZIndex,
   tilePx,
+  onOverlayChange,
 }: {
   controller: DesktopFoldersController;
   apps: DesktopFolderAppRenderer;
@@ -223,6 +224,8 @@ export function DesktopFoldersLayer({
   zIndex?: number;
   popoverZIndex: number;
   tilePx?: number;
+  /** Electron: a folder menu or popover is open (the shell holds a renderer overlay lease). */
+  onOverlayChange?: (open: boolean) => void;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
   const openFolder = controller.folders.find((folder) => folder.folderId === controller.openFolderId) ?? null;
@@ -231,6 +234,12 @@ export function DesktopFoldersLayer({
     { kind: "separator", id: "folder-separator" },
     { kind: "action", id: "delete-folder", label: "Delete folder", danger: true, onSelect: () => controller.deleteFolder(folder.folderId) },
   ];
+  const popoverOpen = openFolder !== null;
+  useEffect(() => {
+    if (!popoverOpen || !onOverlayChange) return;
+    onOverlayChange(true);
+    return () => onOverlayChange(false);
+  }, [onOverlayChange, popoverOpen]);
   if (!controller.available) return null;
   return (
     <>
@@ -251,7 +260,7 @@ export function DesktopFoldersLayer({
               />
             </span>
           ) : (
-            <DesktopContextMenu items={menuFor(folder)} label={folder.name} zIndex={popoverZIndex}>
+            <DesktopContextMenu items={menuFor(folder)} label={folder.name} zIndex={popoverZIndex} onOpenChange={onOverlayChange}>
               <button
                 type="button"
                 aria-label={`${folder.name} folder, ${folder.items.length} ${folder.items.length === 1 ? "app" : "apps"}`}
