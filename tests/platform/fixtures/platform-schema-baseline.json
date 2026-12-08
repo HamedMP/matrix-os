@@ -4233,56 +4233,6 @@
       "numeric_scale": 0
     },
     {
-      "table_name": "device_codes",
-      "column_name": "client_kind",
-      "data_type": "text",
-      "is_nullable": "YES",
-      "column_default": null,
-      "character_maximum_length": null,
-      "numeric_precision": null,
-      "numeric_scale": null
-    },
-    {
-      "table_name": "device_codes",
-      "column_name": "client_label",
-      "data_type": "text",
-      "is_nullable": "YES",
-      "column_default": null,
-      "character_maximum_length": null,
-      "numeric_precision": null,
-      "numeric_scale": null
-    },
-    {
-      "table_name": "device_codes",
-      "column_name": "client_host_label",
-      "data_type": "text",
-      "is_nullable": "YES",
-      "column_default": null,
-      "character_maximum_length": null,
-      "numeric_precision": null,
-      "numeric_scale": null
-    },
-    {
-      "table_name": "device_codes",
-      "column_name": "request_ip_prefix",
-      "data_type": "text",
-      "is_nullable": "YES",
-      "column_default": null,
-      "character_maximum_length": null,
-      "numeric_precision": null,
-      "numeric_scale": null
-    },
-    {
-      "table_name": "device_codes",
-      "column_name": "denied_at",
-      "data_type": "bigint",
-      "is_nullable": "YES",
-      "column_default": null,
-      "character_maximum_length": null,
-      "numeric_precision": 64,
-      "numeric_scale": 0
-    },
-    {
       "table_name": "discovery_email_codes",
       "column_name": "slug",
       "data_type": "text",
@@ -15759,12 +15709,6 @@
       "name": "containers_pkey",
       "type": "p",
       "definition": "PRIMARY KEY (handle)"
-    },
-    {
-      "table_name": "device_codes",
-      "name": "device_codes_client_kind_check",
-      "type": "c",
-      "definition": "CHECK (((client_kind IS NULL) OR (client_kind = ANY (ARRAY['cli'::text, 'electron_desktop'::text, 'native_mobile'::text]))))"
     },
     {
       "table_name": "device_codes",
