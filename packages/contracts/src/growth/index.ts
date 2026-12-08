@@ -1,5 +1,4 @@
 /** `@matrix-os/contracts/growth`: Studio v2 WS-16 launch and growth (spec 2793). */
-export const GMAIL_GRANT_CAP = 90;
 
 export * from "#growth/capacity";
 export * from "#growth/waitlist";
