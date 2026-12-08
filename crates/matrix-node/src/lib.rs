@@ -12,6 +12,8 @@ pub mod enroll;
 pub mod env;
 pub mod error;
 pub mod exec;
+#[cfg(test)]
+mod fixtures;
 pub mod fsutil;
 pub mod health;
 pub mod heartbeat;
@@ -27,6 +29,7 @@ pub mod privilege;
 pub mod reach;
 pub mod service;
 pub mod supervise;
+pub mod updater;
 pub mod validate;
 pub mod version;
 

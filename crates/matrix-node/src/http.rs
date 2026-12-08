@@ -50,6 +50,15 @@ impl Reply {
     }
 }
 
+/// The result of [`PlatformClient::download`].
+#[derive(Debug)]
+pub struct Download {
+    pub status: u16,
+    /// Lowercase hex SHA-256 of what was written.
+    pub sha256: String,
+    pub bytes: u64,
+}
+
 pub struct PlatformClient {
     agent: ureq::Agent,
     base: String,
@@ -61,7 +70,7 @@ impl PlatformClient {
         PlatformClient::with_timeout(base, CALL_TIMEOUT)
     }
 
-    /// A client whose every call ends by `timeout`.
+    /// A client whose every call, download included, ends by `timeout`.
     pub fn with_timeout(base: &str, timeout: Duration) -> PlatformClient {
         // rustls marks the ring provider deprecated because it has no
         // post-quantum key exchange. It is still the provider that
@@ -133,6 +142,61 @@ impl PlatformClient {
             .uri(format!("{}{path}", self.base))
             .body(&[][..])
             .is_ok_and(|request| self.agent.run(request).is_ok())
+    }
+
+    /// Streams `GET path` into a new private file at `dest`, hashing as it
+    /// goes. A non-200 status writes nothing. More than `max_bytes` is an
+    /// error, and the partial file is removed.
+    pub fn download(&self, path: &str, dest: &std::path::Path, max_bytes: u64) -> Result<Download> {
+        use sha2::{Digest, Sha256};
+        use std::io::{Read, Write};
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let request = ureq::http::Request::builder()
+            .method("GET")
+            .uri(format!("{}{path}", self.base))
+            .body(&[][..])
+            .map_err(|err| Error::local(format!("Could not build the download request: {err}")))?;
+        let mut response = self.agent.run(request).map_err(|err| self.unreachable(&err))?;
+        let status = response.status().as_u16();
+        if status != 200 {
+            return Ok(Download { status, sha256: String::new(), bytes: 0 });
+        }
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(dest)
+            .map_err(|err| Error::io("create", dest, err))?;
+        let mut reader = response.body_mut().with_config().limit(max_bytes.saturating_add(1)).reader();
+        let mut hasher = Sha256::new();
+        let mut total = 0u64;
+        let mut chunk = vec![0u8; 64 * 1024];
+        let outcome = loop {
+            let read = match reader.read(&mut chunk) {
+                Ok(0) => break Ok(()),
+                Ok(read) => read,
+                Err(err) => break Err(self.unreachable(&ureq::Error::Io(err))),
+            };
+            total += read as u64;
+            if total > max_bytes {
+                break Err(Error::remote(format!(
+                    "The download is larger than the {max_bytes} bytes allowed."
+                )));
+            }
+            hasher.update(&chunk[..read]);
+            if let Err(err) = file.write_all(&chunk[..read]) {
+                break Err(Error::io("write", dest, err));
+            }
+        };
+        let outcome = outcome.and_then(|()| file.sync_all().map_err(|err| Error::io("flush", dest, err)));
+        if let Err(err) = outcome {
+            // The partial file is useless; removing it is best effort.
+            let _ = std::fs::remove_file(dest);
+            return Err(err);
+        }
+        let sha256 = hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
+        Ok(Download { status, sha256, bytes: total })
     }
 
     pub fn post_json(
