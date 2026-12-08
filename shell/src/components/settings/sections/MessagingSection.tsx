@@ -1,9 +1,10 @@
 "use client";
-import { WhatsAppSettingsPanel } from "@matrix-os/ui";
+import { SlackStorageNotice, useMessagingV2, WhatsAppSettingsPanel } from "@matrix-os/ui";
+import { getShellFeatureFlagSource } from "@/lib/posthog-client";
 import { useAuth } from "@clerk/nextjs";
 import { isSelfHostedRuntime } from "@/lib/self-host-mode";
 import { WHATSAPP_SETTINGS_PATH } from "@matrix-os/contracts";
-import { useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 const subscribeRuntime = () => () => {};
 const serverRuntime = () => null;
 const platformOrigin = process.env.NEXT_PUBLIC_MATRIX_APP_URL;
@@ -35,6 +36,8 @@ function MessagingContent({ children }: { children: React.ReactNode }) {
 }
 function ManagedMessaging() {
   const { userId, sessionId, getToken } = useAuth();
+  const [flagSource] = useState(getShellFeatureFlagSource);
+  const messagingV2 = useMessagingV2(flagSource);
   return (
     <MessagingContent>
       <WhatsAppSettingsPanel
@@ -55,6 +58,7 @@ function ManagedMessaging() {
           return res.json();
         }}
       />
+      {messagingV2 ? <SlackStorageNotice /> : null}
     </MessagingContent>
   );
 }
