@@ -137,6 +137,28 @@ describe('platform billing routes', () => {
     expect(stripe.createCheckoutSession).not.toHaveBeenCalled();
   });
 
+  it('refuses checkout before claiming an attempt when the plan has no machine in the region', async () => {
+    const app = createApp('user_123', {
+      ...env,
+      MATRIX_RUNTIME_CATALOG_JSON: JSON.stringify({ profiles: [{
+        sku: 'starter', label: 'Starter', provider: 'hetzner', serverType: 'cpx22',
+        vcpu: 2, memoryGb: 4, diskGb: 80, regionSlug: 'region_fsn1', active: true,
+      }] }),
+    });
+    const res = await app.request('/billing/checkout', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        planSlug: 'matrix_starter', interval: 'monthly', regionSlug: 'region_ash', runtimeSlot: 'studio',
+      }),
+    });
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: 'plan_unavailable_in_region' });
+    expect(stripe.createCheckoutSession).not.toHaveBeenCalled();
+    await expect(getLatestCheckoutAttempt(db, 'user_123')).resolves.toBeUndefined();
+  });
+
   it('creates monthly checkout sessions from server-owned plan and region selections', async () => {
     const app = createApp();
 

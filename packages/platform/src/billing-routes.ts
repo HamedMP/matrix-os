@@ -280,15 +280,15 @@ export function createBillingRoutes(options: {
     const selectedPlan = DEFAULT_BILLING_PLAN_DEFINITIONS.find((plan) => plan.slug === parsed.data.planSlug);
     const serverType = selectedPlan
       ? resolveServerType(loadRuntimeCatalog(env), selectedPlan.defaultCatalogSku, parsed.data.regionSlug)
-        ?? undefined
-      : undefined;
+      : null;
+    if (!serverType) return c.json({ error: 'plan_unavailable_in_region' }, 409);
     // A bare-metal plan (Studio v2 Builder) is never provisioned on Hetzner. Until the paid metal
     // provisioner and its capacity check are wired here, nobody can pay for one: the buyer waits in line.
     if (serverType === 'metal') return c.json({ error: 'builder_waitlist' }, 409);
     const developerToolsWereOmitted = typeof body === 'object'
       && body !== null
       && !Object.hasOwn(body, 'developerTools');
-    const developerTools = developerToolsWereOmitted && serverType
+    const developerTools = developerToolsWereOmitted
       ? defaultDeveloperToolsForServerType(serverType)
       : parsed.data.developerTools;
 
@@ -382,7 +382,7 @@ export function createBillingRoutes(options: {
         && !matrixServerTypesForPlan(parsed.data.planSlug, parsed.data.regionSlug).includes(parsed.data.serverType)) {
         return c.json({ error: 'Invalid request' }, 400);
       }
-      if (serverType && !developerToolsAllowedForServerType(serverType, developerTools)) {
+      if (!developerToolsAllowedForServerType(serverType, developerTools)) {
         return c.json({ error: 'Invalid request' }, 400);
       }
       if (primaryPrebillingRequired && parsed.data.runtimeSlot === 'primary' && !options.prebilling) {
@@ -396,7 +396,7 @@ export function createBillingRoutes(options: {
         planSlug: parsed.data.planSlug,
         billingInterval: parsed.data.interval,
         regionSlug: parsed.data.regionSlug,
-        ...(serverType ? { serverType } : {}),
+        serverType,
       };
       // Resolved once per request, before the claim transaction (PostHog is never asked inside it).
       const newCardTrials = parsed.data.runtimeSlot === 'primary'
@@ -501,7 +501,7 @@ export function createBillingRoutes(options: {
       }
       const customer = await getBillingCustomerByClerkUserId(options.db, clerkUserId);
       let preparation: { intentId: string; expiresAt: string } | undefined;
-      if (options.prebilling && serverType && parsed.data.runtimeSlot === 'primary') {
+      if (options.prebilling && parsed.data.runtimeSlot === 'primary') {
         try {
           preparation = await options.prebilling.createIntent({
             checkoutAttemptId: attempt.attempt.id,
