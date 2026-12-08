@@ -3,3 +3,5 @@ export { SlackStorageNotice, SLACK_STORAGE_NOTICE_COPY } from './SlackStorageNot
 export { useMessagingV2, MESSAGING_V2_POSTHOG_FLAGS } from './use-messaging-v2.js';
 export { SlackWorkspacePanel, SLACK_ROUTE_COPY } from './slack/SlackWorkspacePanel.js';
 export { createMessagingClient, createFetchMessagingTransport, MessagingRequestError, type MessagingClient, type MessagingTransport } from './messaging-client.js';
+export { MessagingOverviewList, whatsAppRowDetail, slackRowDetail } from './MessagingOverviewList.js';
+export { RabbitChannelPanel, remainingLabel } from './RabbitChannelPanel.js';
