@@ -7,7 +7,11 @@ import { StyleSheet } from "react-native-unistyles";
 import { MBanner } from "@/components/m/Banner";
 import { KeyAccessoryBar, applyArmedCtrl } from "@/components/session/KeyAccessoryBar";
 import { TerminalSurface, type TerminalSurfaceHandle } from "@/components/TerminalSurface";
-import { Button, Icon, PressableScale } from "@/components/ui";
+import { Button, Chip, Icon, PressableScale } from "@/components/ui";
+import { ChildCardStrip } from "@/components/session/ChildCardStrip";
+import { SpawnPicker } from "@/components/session/SpawnPicker";
+import { SteerSheet } from "@/components/session/SteerSheet";
+import { useSessionAgents } from "@/lib/session/use-session-agents";
 import { BackIcon } from "@/components/ui/icons";
 import { AnalyticsMask } from "@/lib/analytics";
 import { mTokens } from "@/lib/m-tokens";
@@ -17,6 +21,8 @@ import { sessionHref } from "@/lib/studio/session-routes";
 import { useSessionConnection } from "@/lib/session/use-session-connection";
 
 export interface SessionViewProps {
+  /** Every computer, for spawning on another one (M3.8). */
+  computers?: readonly { id: string; label: string; online: boolean }[];
   computerId: string;
   computerLabel: string;
   session: StudioSession | null;
@@ -41,7 +47,7 @@ function useAfter(on: boolean, delayMs: number): boolean {
 }
 
 /** M3 Session view: observe (M3.1), take control with the key bar (M3.2), tabs (M3.5), reconnect (M3.11), failed (M3.12), attaching (M3.13). */
-export function SessionView({ computerId, computerLabel, session, sessionId, siblings, onRestart }: SessionViewProps) {
+export function SessionView({ computerId, computerLabel, session, sessionId, siblings, onRestart, computers = [] }: SessionViewProps) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const surface = useRef<TerminalSurfaceHandle | null>(null);
@@ -53,6 +59,7 @@ export function SessionView({ computerId, computerLabel, session, sessionId, sib
   const showReconnecting = useAfter(mode.phase === "reconnecting", RECONNECTING_AFTER_MS);
   const controlling = mode.phase === "controlling" || (mode.phase === "reconnecting" && mode.resumeTo === "controlling");
   const title = session ? (session.agent ? `${session.name} · ${session.agent}` : session.name) : "Session";
+  const agents = useSessionAgents(computerId, sessionId, session?.name ?? "agent");
 
   const typed = (data: string) => {
     const { data: out, used } = applyArmedCtrl(data, ctrlArmed);
@@ -96,6 +103,21 @@ export function SessionView({ computerId, computerLabel, session, sessionId, sib
         </ScrollView>
       ) : null}
 
+      {agents.children !== null ? (
+        <View style={styles.agentRow}>
+          <Chip testID="session-steer" label="Steer" onPress={agents.openSteer} />
+          <Chip testID="session-spawn" label="Spawn…" onPress={agents.openSpawn} />
+        </View>
+      ) : null}
+      {agents.children ? (
+        <ChildCardStrip
+          nodes={agents.children}
+          onOpen={(child) => {
+            if (child.sessionRef) router.push(sessionHref(child.where.computerId ?? computerId, child.sessionRef) as never);
+          }}
+        />
+      ) : null}
+      {agents.notice ? <View style={styles.inset}><MBanner testID="session-agents-notice" tone={agents.notice.tone} message={agents.notice.message} /></View> : null}
       {mode.leaseRevoked && mode.phase === "observing" ? (
         <View style={styles.inset}><MBanner testID="session-lease-revoked" tone="info" message="Another device took control. You're watching." /></View>
       ) : null}
@@ -164,6 +186,8 @@ export function SessionView({ computerId, computerLabel, session, sessionId, sib
         />
       ) : null}
       <View style={{ height: insets.bottom }} />
+      <SteerSheet visible={agents.steerOpen} busy={agents.busy} error={agents.error} onClose={agents.close} onSend={(text, steerMode) => void agents.steer(text, steerMode)} />
+      <SpawnPicker visible={agents.spawnOpen} computers={computers} busy={agents.busy} error={agents.error} onClose={agents.close} onSpawn={(choice) => void agents.spawn(choice)} />
     </KeyboardAvoidingView>
   );
 }
@@ -180,6 +204,7 @@ const styles = StyleSheet.create((theme) => ({
   tileActive: { backgroundColor: theme.v2.colors.controlPrimary },
   tileLabel: { ...theme.v2.text.footnoteMedium, color: theme.v2.colors.textDefault },
   inset: { paddingHorizontal: mTokens.margin, paddingVertical: theme.v2.space[4] },
+  agentRow: { flexDirection: "row", gap: theme.v2.space[8], paddingHorizontal: mTokens.margin, paddingVertical: theme.v2.space[4] },
   surface: { flex: 1 },
   dim: { opacity: 0.5 },
   overlay: {

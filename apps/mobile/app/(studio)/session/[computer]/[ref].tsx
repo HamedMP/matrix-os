@@ -33,6 +33,7 @@ export default function SessionRoute() {
       session={session}
       sessionId={parsed.sessionId}
       siblings={workspaceSiblings(sessions, parsed.sessionId)}
+      computers={data.computers.map((candidate) => ({ id: candidate.id, label: candidate.label, online: candidate.availability === "available" }))}
       onRestart={async () => {
         try {
           return await client.computer(parsed.computerId).terminals.create(session?.name ?? twoWordShellSessionName());
