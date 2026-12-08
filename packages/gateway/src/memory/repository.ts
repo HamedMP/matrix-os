@@ -9,6 +9,14 @@ import {
 import { MemoryConflictError, MemoryLimitError, MemoryNotFoundError, MemoryNotStoredError } from "./errors.js";
 
 export interface MemoryOwner { type: "personal" | "organization"; ownerId: string }
+type MemoryVisibility = { excludePrivate: boolean; projectId?: string };
+type RememberResult = { item: MemoryItem; created: boolean };
+type ScopedRememberResult = RememberResult | { item: null; created: false };
+
+function visibleMemory(consumer: MemoryVisibility): RawBuilder<unknown> {
+  const project = consumer.projectId ? sql`(scope <> 'project' OR scope_ref = ${consumer.projectId})` : sql`scope <> 'project'`;
+  return sql`${project} ${consumer.excludePrivate ? sql`AND scope <> 'private'` : sql``}`;
+}
 
 /** A second live memory already holds this text. */
 export class MemoryDuplicateError extends Error {
@@ -93,10 +101,9 @@ export class MemoryRepository {
    * Consumer recall (chat context, kernel, rabbits): scope is filtered in SQL before the limit, so other projects'
    * newer memories never crowd out eligible ones. Private memories never reach shared chats or rabbits.
    */
-  async listForConsumer(owner: MemoryOwner, consumer: { excludePrivate: boolean; projectId?: string; q?: string }, limit: number): Promise<MemoryItem[]> {
-    const project = consumer.projectId ? sql`(scope <> 'project' OR scope_ref = ${consumer.projectId})` : sql`scope <> 'project'`;
+  async listForConsumer(owner: MemoryOwner, consumer: MemoryVisibility & { q?: string }, limit: number): Promise<MemoryItem[]> {
     const rows = await sql<MemoryRow>`SELECT ${COLUMNS} FROM memory_items
-      WHERE ${this.where(owner)} AND state = 'active' AND ${project} ${consumer.excludePrivate ? sql`AND scope <> 'private'` : sql``}
+      WHERE ${this.where(owner)} AND state = 'active' AND ${visibleMemory(consumer)}
         ${searchFilter(consumer.q)}
       ORDER BY pinned DESC, updated_at DESC, id DESC LIMIT ${Math.min(100, Math.max(1, limit))}`.execute(this.db);
     return rows.rows.map(toItem);
@@ -142,19 +149,28 @@ export class MemoryRepository {
    * Store a memory unless learning is paused or the text is suppressed. Idempotent by normalized content: the
    * same live text returns the existing item. At the 5,000 cap the oldest unpinned active memory is retired.
    */
-  async remember(owner: MemoryOwner, input: MemoryRemember, executor?: Transaction<unknown>): Promise<{ item: MemoryItem; created: boolean }> {
+  async remember(owner: MemoryOwner, input: MemoryRemember, executor?: Transaction<unknown>): Promise<RememberResult>;
+  async remember(owner: MemoryOwner, input: MemoryRemember, executor: Transaction<unknown>, visibility: MemoryVisibility | undefined): Promise<ScopedRememberResult>;
+  async remember(owner: MemoryOwner, input: MemoryRemember, executor?: Transaction<unknown>, visibility?: MemoryVisibility): Promise<ScopedRememberResult> {
     const value = MemoryRememberSchema.parse(input);
     const hash = memoryContentHash(value.content);
-    const work = async (tx: Transaction<unknown>) => {
+    const sameText = sql`${this.where(owner)} AND content_hash = ${hash} AND state <> 'forgotten'`;
+    const duplicate = async (tx: Transaction<unknown>): Promise<ScopedRememberResult> => {
+      const existing = await sql<MemoryRow>`SELECT ${COLUMNS} FROM memory_items WHERE ${sameText}
+        ${visibility ? sql`AND ${visibleMemory(visibility)}` : sql``}`.execute(tx);
+      if (existing.rows[0]) return { item: toItem(existing.rows[0]), created: false };
+      if (visibility) return { item: null, created: false };
+      throw new MemoryConflictError(0);
+    };
+    const work = async (tx: Transaction<unknown>): Promise<ScopedRememberResult> => {
       await this.lockOwner(tx, owner);
       if ((await this.settingsWithin(tx, owner)).paused) throw new MemoryNotStoredError("paused");
       const suppressed = await sql`SELECT 1 FROM memory_suppressions WHERE ${this.where(owner)} AND content_hash = ${hash}`.execute(tx);
       if (suppressed.rows.length) throw new MemoryNotStoredError("suppressed");
       if (value.pinned) {
         // A retried pinned remember of a stored text returns it rather than failing on the pin cap.
-        const stored = await sql<MemoryRow>`SELECT ${COLUMNS} FROM memory_items
-          WHERE ${this.where(owner)} AND content_hash = ${hash} AND state <> 'forgotten'`.execute(tx);
-        if (stored.rows[0]) return { item: toItem(stored.rows[0]), created: false };
+        const stored = await sql`SELECT 1 FROM memory_items WHERE ${sameText}`.execute(tx);
+        if (stored.rows.length) return duplicate(tx);
         await this.assertPinnedRoom(tx, owner);
       }
       const inserted = await sql<MemoryRow>`INSERT INTO memory_items
@@ -167,10 +183,7 @@ export class MemoryRepository {
         await this.retireOverflow(tx, owner);
         return { item: toItem(inserted.rows[0]), created: true };
       }
-      const existing = await sql<MemoryRow>`SELECT ${COLUMNS} FROM memory_items
-        WHERE ${this.where(owner)} AND content_hash = ${hash} AND state <> 'forgotten'`.execute(tx);
-      if (!existing.rows[0]) throw new MemoryConflictError(0);
-      return { item: toItem(existing.rows[0]), created: false };
+      return duplicate(tx);
     };
     return executor ? work(executor) : this.db.transaction().execute(work);
   }
