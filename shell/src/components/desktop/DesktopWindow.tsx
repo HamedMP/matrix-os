@@ -19,7 +19,6 @@ import { publishingAppSlugFromPath } from "@/components/app-viewer-helpers";
 import { AppSiteButton } from "@/components/app-sites/AppSiteButton";
 import { ChatApp } from "@/components/ChatApp";
 import { FileBrowser } from "@/components/file-browser/FileBrowser";
-import { ShellRabbitsTab } from "@/components/rabbits/RabbitsTab";
 import { PreviewWindow } from "@/components/preview-window/PreviewWindow";
 import { TerminalApp } from "@/components/terminal/TerminalApp";
 import { TrafficLights } from "./DesktopDockControls";
@@ -232,8 +231,6 @@ export function DesktopWindow({
           />
         ) : win.path === "__file-browser__" ? (
           <FileBrowser windowId={win.id} />
-        ) : win.path === "__rabbits__" ? (
-          <ShellRabbitsTab /> /* swarm-stub: mount via registerBuiltinSurface from WS-9 */
         ) : win.path === "__preview-window__" ? (
           <PreviewWindow />
         ) : win.path === "__chat__" ? (
