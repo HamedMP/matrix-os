@@ -40,6 +40,13 @@ import { useInstalledApps } from "../installed-apps/installed-apps";
 import { useUi } from "../../stores/ui";
 import OrganizationSection from "../organization/OrganizationSection";
 import NotificationsSection from "./sections/NotificationsSection";
+import { SettingsFrame as StudioSettingsFrame, resolveSettingsSectionId as resolveStudioSectionId } from "@matrix-os/ui/settings";
+import { lifecycleFlagsOn } from "@matrix-os/ui/billing";
+import "@matrix-os/ui/settings.css";
+import { ensureDesktopSettingsPages, INSTALLED_APPS_FLAG } from "./studio-settings-pages";
+
+// Studio v2 (spec 2792 LC-11): pages for the shared frame; shown only when the flags are on.
+ensureDesktopSettingsPages();
 
 export type SettingsSectionId =
   | "account"
@@ -92,6 +99,11 @@ const SECTION_GROUPS = Object.keys(SECTIONS_BY_GROUP);
 
 export function isSettingsSectionId(value: string): value is SettingsSectionId {
   return SECTIONS.some((candidate) => candidate.id === value);
+}
+
+/** Studio v2 lifecycle flags (swarm-stub for WS-2 client.flags; the dev build sets VITE_MATRIX_FLAGS). */
+function studioSettingsEnabled(): boolean {
+  return lifecycleFlagsOn(import.meta.env.VITE_MATRIX_FLAGS);
 }
 
 export function resolveSettingsSectionId(value: string): SettingsSectionId | null {
@@ -162,10 +174,26 @@ export default function SettingsView({
   useEffect(() => {
     if (!requestedSection) return;
     if (controlledSection !== undefined) return;
-    const resolvedSection = resolveSettingsSectionId(requestedSection);
+    const resolvedSection = studioSettingsEnabled()
+      ? resolveStudioSectionId(requestedSection) as SettingsSectionId
+      : resolveSettingsSectionId(requestedSection);
     if (resolvedSection) setLocalSection(resolvedSection);
     useUi.getState().clearRequestedSettingsSection();
   }, [controlledSection, requestedSection]);
+
+  const installsAvailable = useInstalledApps()?.available === true;
+  if (studioSettingsEnabled() && controlledSection === undefined) {
+    return (
+      <div className="flex min-h-0 flex-1">
+        <StudioSettingsFrame
+          activeId={section}
+          onNavigate={(id) => setLocalSection(id as SettingsSectionId)}
+          flagOn={(flag) => flag !== INSTALLED_APPS_FLAG || installsAvailable}
+          context={{ automaticCreditRefreshEnabled, active }}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="flex min-h-0 flex-1">
