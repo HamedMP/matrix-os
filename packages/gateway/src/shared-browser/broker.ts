@@ -179,7 +179,8 @@ export function createSharedBrowserBroker(options: {
     if(queued>=16)throw new SharedBrowserError("browser_busy");
     let admittedRevision=revision;
     if(active && active!==row)throw new SharedBrowserError("browser_busy");
-    if(active && ["human","paused"].includes(phase)){
+    if(active && phase==="human")throw new SharedBrowserError("browser_changed");
+    if(active && phase==="paused"){
       await awaitResume(row,signal);registered(binding,signal);
       await controlTail;
       if(parsed.data.action!=="snapshot")throw new SharedBrowserError("observe_again");
@@ -307,11 +308,18 @@ export function createSharedBrowserBroker(options: {
     if(relatedTargetHandoff || !value.content)return resumed;
     return{...resumed,content:[value.content,resumed.content].filter((content):content is string=>Boolean(content)).join("\n\n").slice(0,32_000)};
   }
-  async function control(ownerId:string,raw:SharedBrowserControl):Promise<SharedBrowserState> {
+  async function control(ownerId:string,raw:SharedBrowserControl,tabId?:string):Promise<SharedBrowserState> {
     if(closed || ownerId!==options.ownerId)throw new SharedBrowserError("run_unavailable");
     const parsed=SharedBrowserControlSchema.safeParse(raw);if(!parsed.success)throw new SharedBrowserError("invalid_action");
     if(controls>=4)throw new SharedBrowserError("browser_busy");
     const {action}=parsed.data;
+    if(tabId !== undefined) {
+      const allowed = action === "takeover" ? phase === "agent" || phase === "paused"
+        : action === "resume" && (phase === "human" || phase === "paused");
+      if (!active || controls > 0 || !allowed || !currentDriver().agentTabIds?.().includes(tabId)) {
+        throw new SharedBrowserError("browser_changed");
+      }
+    }
     if(action==="pause" && !active)throw new SharedBrowserError("run_unavailable");
     // Invalidate queued work immediately, before waiting for the current action.
     if(action!=="resume")pauseRunning(action);

@@ -7,6 +7,9 @@ import { FEATURE_GATE_PORT, fileTransferKilled, setWs9FeatureGateSource, ws9Flag
 import { registerFileJobRoutes } from "../file-jobs/routes.js";
 import { recoverBatchRenames } from "../file-jobs/batch-rename.js";
 import { projectWriteAdmission, registerFileVersionRoutes, type ProjectWriteAdmit } from "../files/versions-routes.js";
+import type { BrowserLabHandle } from "../browser-lab/routes.js";
+import { registerBrowserAgentTabRoutes } from "../browser-route/agent-tab-routes.js";
+import { getOptionalRequestPrincipal, readPrincipalRuntimeConfig } from "../request-principal.js";
 import { registerBrowserRouteRoutes } from "../browser-route/routes.js";
 import { reservedSelfPorts } from "../browser-route/egress-policy.js";
 import { createFileTagsRecentsRepository } from "../files/tags-recents-repository.js";
@@ -44,6 +47,8 @@ export interface Ws9RouteDeps {
   env?: Readonly<Record<string, string | undefined>>;
   homePath?: string;
   ownerId?: string;
+  browserAgentTabs?: BrowserLabHandle["agentTabs"];
+  optionalPrincipal?: typeof getOptionalRequestPrincipal;
   watcher?: { on(listener: (event: FileChangeEvent) => void): void };
   osViewState?: NewAppPlacementRepository | null;
   onOsViewChanged?: (ownerId: string, state: OsViewStateResponse) => void;
@@ -78,6 +83,12 @@ export function registerWs9Routes(app: Hono, deps: Ws9RouteDeps = {}): Ws9Routes
   });
 
   const { homePath, ownerId, watcher, osViewState } = deps;
+  registerBrowserAgentTabRoutes(app, {
+    agentTabs: deps.browserAgentTabs,
+    enabled: workstreamOn,
+    ownerId,
+    optionalPrincipal: deps.optionalPrincipal ?? ((c) => getOptionalRequestPrincipal(c, readPrincipalRuntimeConfig(env))),
+  });
   if (homePath) registerFileVersionRoutes(app, { homePath, enabled: workstreamOn, ...(deps.admitWrite ? { admitWrite: deps.admitWrite } : {}) });
   if (!homePath || !ownerId || !watcher || !osViewState) {
     return { close() {}, placer: null };
@@ -147,6 +158,8 @@ export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promi
     env: ctx.env,
     homePath: ctx.homePath,
     ownerId: ctx.ownerId,
+    browserAgentTabs: ctx.browserAgentTabs,
+    optionalPrincipal: ctx.optionalPrincipal,
     watcher: ctx.watcher,
     osViewState: ctx.osViewState,
     admitWrite: projectWriteAdmission(ctx.officeDocuments?.projectPathAdmission, (c) => ctx.requirePrincipal(c).userId),
