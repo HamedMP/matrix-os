@@ -1,7 +1,8 @@
 import { execFile, spawn as spawnProcess } from "node:child_process";
 import { safeAnalytics, type AgentsAnalytics } from "../analytics.js";
 import { randomUUID } from "node:crypto";
-import { lstat, readFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, open, readlink, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { sql, type Kysely, type Selectable, type Transaction, type Updateable } from "kysely";
@@ -102,7 +103,7 @@ export const defaultRaceGit: RaceGit = {
     try {
       const { stdout } = await execFileAsync("git", ["diff", "--no-color", "--no-ext-diff", "--unified=3", baseCommit, "--"], { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: MAX_DIFF_BYTES });
       // `git diff` leaves out files git does not track yet: a racer that only adds files is not "no changes".
-      return stdout + await untrackedDiff(cwd, MAX_DIFF_BYTES - stdout.length);
+      return stdout + await untrackedDiff(cwd, MAX_DIFF_BYTES - Buffer.byteLength(stdout));
     } catch (error: unknown) {
       console.warn("[agents] race diff failed:", error instanceof Error ? error.name : "unknown_error");
       return null;
@@ -167,11 +168,13 @@ export const defaultRaceGit: RaceGit = {
 /** New files as new-file hunks, within `budget` bytes; regular, small text files with plain names only. */
 async function untrackedDiff(cwd: string, budget: number): Promise<string> {
   const listed = await execFileAsync("git", ["ls-files", "--others", "--exclude-standard", "-z"], { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: MAX_DIFF_BYTES });
+  const root = await realpath(cwd);
   let out = "";
   for (const path of listed.stdout.split("\0").filter(Boolean).slice(0, MAX_UNTRACKED_FILES)) {
-    const text = PLAIN_PATH.test(path) ? await newFileDiff(cwd, path) : null;
+    const text = PLAIN_PATH.test(path) ? await newFileDiff(root, path) : null;
     if (text === null) continue;
-    if (out.length + text.length > budget) break;
+    budget -= Buffer.byteLength(text);
+    if (budget < 0) break;
     out += text;
   }
   return out;
@@ -180,9 +183,35 @@ async function untrackedDiff(cwd: string, budget: number): Promise<string> {
 /** One untracked file as the patch `git diff` would print for it once added; null when it is not a small text file. */
 async function newFileDiff(cwd: string, path: string): Promise<string | null> {
   try {
-    const stat = await lstat(join(cwd, path));
-    if (!stat.isFile() || stat.size === 0 || stat.size > MAX_UNTRACKED_BYTES) return null;
-    const data = await readFile(join(cwd, path));
+    const target = join(cwd, path);
+    const file = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    let data: Buffer;
+    let mode: number;
+    try {
+      const stat = await file.stat();
+      if (!stat.isFile() || stat.size === 0 || stat.size > MAX_UNTRACKED_BYTES) return null;
+      // O_NOFOLLOW protects the leaf. Verify the opened file's path as well, since a
+      // directory in the checkout may have been replaced while Git was listing files.
+      if (process.platform === "linux") {
+        if (await readlink(`/proc/self/fd/${file.fd}`) !== target) return null;
+      } else {
+        if (await realpath(target) !== target) return null;
+        const current = await lstat(target);
+        if (current.dev !== stat.dev || current.ino !== stat.ino) return null;
+      }
+      mode = stat.mode;
+      data = Buffer.allocUnsafe(stat.size + 1);
+      let offset = 0;
+      while (offset < data.length) {
+        const { bytesRead } = await file.read(data, offset, data.length - offset, offset);
+        if (bytesRead === 0) break;
+        offset += bytesRead;
+      }
+      if (offset !== stat.size) return null;
+      data = data.subarray(0, offset);
+    } finally {
+      await file.close();
+    }
     const text = data.toString("utf8");
     // Binary or not UTF-8: a text patch would not reproduce the file.
     if (data.includes(0) || !Buffer.from(text, "utf8").equals(data)) return null;
@@ -190,11 +219,12 @@ async function newFileDiff(cwd: string, path: string): Promise<string | null> {
     const endsWithNewline = lines.at(-1) === "";
     if (endsWithNewline) lines.pop();
     return `${[
-      `diff --git a/${path} b/${path}`, `new file mode ${stat.mode & 0o111 ? "100755" : "100644"}`, "--- /dev/null", `+++ b/${path}`,
+      `diff --git a/${path} b/${path}`, `new file mode ${mode & 0o111 ? "100755" : "100644"}`, "--- /dev/null", `+++ b/${path}`,
       `@@ -0,0 +1,${lines.length} @@`, ...lines.map((line) => `+${line}`), ...(endsWithNewline ? [] : ["\\ No newline at end of file"]),
     ].join("\n")}\n`;
   } catch (error: unknown) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn("[agents] race untracked file unreadable:", (error as NodeJS.ErrnoException).code ?? "unknown_error");
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "ENOENT" && code !== "ELOOP") console.warn("[agents] race untracked file unreadable:", code ?? "unknown_error");
     return null;
   }
 }
