@@ -130,12 +130,14 @@ export type TerminalSearchResult = z.infer<typeof TerminalSearchResultSchema>;
 /**
  * The search header (3c.5): never "No matches" when nothing was searched.
  * `searched` counts computers that answered; `total` all computers asked.
+ * `incomplete` marks answers that left terminals unread or matches unread.
  */
-export function terminalSearchHeader(input: { matches: number; searched: number; total: number }): string {
+export function terminalSearchHeader(input: { matches: number; searched: number; total: number; incomplete?: boolean }): string {
   if (input.searched === 0) return "No computers reachable · Retry";
+  const tail = input.incomplete ? " · Incomplete results" : "";
   if (input.matches === 0) {
-    return input.searched < input.total ? `No matches · Searched ${input.searched} of ${input.total} computers` : "No matches";
+    return input.searched < input.total ? `No matches · Searched ${input.searched} of ${input.total} computers${tail}` : `No matches${tail}`;
   }
   const head = `${input.matches} ${input.matches === 1 ? "match" : "matches"} · ${input.searched} ${input.searched === 1 ? "computer" : "computers"}`;
-  return input.searched < input.total ? `${head} · Searched ${input.searched} of ${input.total} computers` : head;
+  return input.searched < input.total ? `${head} · Searched ${input.searched} of ${input.total} computers${tail}` : `${head}${tail}`;
 }

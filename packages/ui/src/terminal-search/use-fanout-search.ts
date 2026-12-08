@@ -6,11 +6,16 @@ import { terminalSearchHeader, type TerminalSearchHit, type TerminalSearchResult
 
 export const PER_COMPUTER_TIMEOUT_MS = 2_000;
 export const SKELETON_DELAY_MS = 150;
+/** Pages read per computer (50 hits each); more pages start only in the first 1.2 s of the 2 s. */
+export const MAX_PAGES_PER_COMPUTER = 4;
+const PAGE_START_BUDGET_MS = 1_200;
 
 export interface SearchFilters {
   /** ISO time: only terminals active since then (⌘⇧F "Last 24 h"). */
   since?: string;
   agentsOnly?: boolean;
+  /** The next page, from a result's `nextCursor`. */
+  cursor?: string;
 }
 
 export interface SearchComputer {
@@ -24,6 +29,7 @@ export interface SearchComputer {
 export interface FanoutGroup {
   computer: { slug: string; label: string };
   hits: TerminalSearchHit[];
+  /** Some terminals could not be read, or more matches remain than were read. */
   partial: boolean;
   /** Set when the computer was unreachable and these hits are its last synced output. */
   lastSeenAt?: string;
@@ -56,7 +62,35 @@ export interface FanoutResult {
   total: number;
   /** Slugs that timed out or failed. */
   unreachable: string[];
+  /** Slugs that answered with incomplete coverage (unreadable terminals or more matches), hits or not. */
+  incomplete: string[];
   header: string;
+}
+
+/** Follows `nextCursor` while time allows; a later page that fails keeps the pages read, marked partial. */
+async function searchPages(
+  computer: SearchComputer,
+  query: string,
+  signal: AbortSignal,
+  filters: SearchFilters | undefined,
+  race: <T>(work: Promise<T>) => Promise<T>,
+): Promise<TerminalSearchResult> {
+  const started = Date.now();
+  const first = await race(computer.search(query, signal, filters));
+  const hits = [...first.hits];
+  let result: TerminalSearchResult = { ...first, hits };
+  for (let page = 1; page < MAX_PAGES_PER_COMPUTER && result.nextCursor; page += 1) {
+    if (signal.aborted || Date.now() - started > PAGE_START_BUDGET_MS) break;
+    try {
+      const next = await race(computer.search(query, signal, { ...filters, cursor: result.nextCursor }));
+      hits.push(...next.hits);
+      result = { ...next, hits, partial: result.partial || next.partial };
+    } catch (error: unknown) {
+      if (!signal.aborted) console.warn("[terminal-search] next page failed", computer.slug, error instanceof Error ? error.name : "unknown_error");
+      break;
+    }
+  }
+  return { ...result, partial: result.partial || result.nextCursor !== null };
 }
 
 export async function fanoutSearch(
@@ -71,11 +105,15 @@ export async function fanoutSearch(
     const abort = () => controller.abort();
     signal.addEventListener("abort", abort, { once: true });
     const timer = setTimeout(abort, timeoutMs);
+    const race = <T,>(work: Promise<T>) => Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        if (controller.signal.aborted) reject(new Error("aborted"));
+        controller.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+      }),
+    ]);
     try {
-      const result = await Promise.race([
-        computer.search(query, controller.signal, options.filters),
-        new Promise<never>((_, reject) => controller.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true })),
-      ]);
+      const result = await searchPages(computer, query, controller.signal, options.filters, race);
       return { computer, result };
     } catch (error: unknown) {
       if (!signal.aborted) console.warn("[terminal-search] computer search failed", computer.slug, error instanceof Error ? error.name : "unknown_error");
@@ -87,6 +125,7 @@ export async function fanoutSearch(
   }));
   const groups: FanoutGroup[] = [];
   const unreachable: string[] = [];
+  const incomplete: string[] = [];
   const cacheKey = `${query}\u0000${options.filters?.since ?? ""}\u0000${options.filters?.agentsOnly ? 1 : 0}`;
   for (const { computer, result } of settled) {
     if (!result) {
@@ -99,11 +138,15 @@ export async function fanoutSearch(
       continue;
     }
     options.cache?.set(computer.slug, cacheKey, result, new Date((options.now ?? Date.now)()).toISOString());
+    if (result.partial) incomplete.push(computer.slug);
     if (result.hits.length > 0) groups.push({ computer: { slug: computer.slug, label: computer.label }, hits: result.hits, partial: result.partial });
   }
   const matches = groups.reduce((sum, group) => sum + group.hits.length, 0);
   const searched = computers.length - unreachable.length;
-  return { groups, matches, searched, total: computers.length, unreachable, header: terminalSearchHeader({ matches, searched, total: computers.length }) };
+  return {
+    groups, matches, searched, total: computers.length, unreachable, incomplete,
+    header: terminalSearchHeader({ matches, searched, total: computers.length, incomplete: incomplete.length > 0 }),
+  };
 }
 
 export type FanoutState =
