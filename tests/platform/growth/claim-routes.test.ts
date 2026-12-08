@@ -109,6 +109,23 @@ describe('claim routes', () => {
     expect(await readInApp()).toEqual(paused);
   });
 
+  it.each([true, false])('stops setup once the redeemed computer is ready (explicit claim %s)', async (explicit) => {
+    const invited = await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });
+    if (invited.kind !== 'invited') throw new Error('invite failed');
+    const token = (await rotateClaimToken(db, invited.holds[0]!.holdId))!;
+    const claim = () => call('/api/growth/waitlist/claim', { method: 'POST', body: JSON.stringify({ token }) });
+    if (explicit) {
+      expect((await claim()).status).toBe(200);
+      expect((await claim()).status).toBe(200);
+    }
+    await redeemFreeTierInvite(db, 'user_a');
+    await insertFreeMetalRuntime(db, { machineId: 'ws16-used', clerkUserId: 'user_a', handle: 'alice', at: T0, status: 'provisioning' });
+    if (explicit) expect(await (await claim()).json()).toMatchObject({ state: 'claimed', next: 'provision_free' });
+    await db.executor.updateTable('user_machines').set({ status: 'running' }).where('machine_id', '=', 'ws16-used').execute();
+    expect(await (await call(`/api/growth/waitlist/claim/${token}`)).json()).toMatchObject({ state: 'used' });
+    expect(await (await claim()).json()).toMatchObject({ code: 'hold_used' });
+  });
+
   it('refuses a leaked claim link for another owner with 403', async () => {
     const { token } = await inviteOwner();
     expect((await call(`/api/growth/waitlist/claim/${token}`, { user: 'user_mallory' })).status).toBe(403);
