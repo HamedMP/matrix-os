@@ -322,3 +322,41 @@ describe("Web Mobile computers and Undo (Greptile #4134 round 2)", () => {
     await waitFor(() => expect(vi.mocked(globalThis.fetch).mock.calls.some(([u]) => String(u).includes("/revoke"))).toBe(true));
   });
 });
+
+describe("Web Mobile round 3 (Greptile #4134)", () => {
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllEnvs(); });
+
+  it("follows the inbox cursor so later pages show", async () => {
+    const { readInbox } = await import("../../shell/src/components/mobile/studio/web-mobile-data");
+    const item = (id: string, kind = "info") => ({
+      id, source: "agents", sourceRef: "x", kind, state: "open", revision: 1, title: id, preview: null, harness: null, computerId: null,
+      target: { kind: "tab", workspaceId: "w", tabId: "t" }, actions: [], suggestedReplies: [], readAt: null, readDevice: null, snoozedUntil: null,
+      createdAt: new Date(NOW).toISOString(), updatedAt: new Date(NOW).toISOString(), seq: 1,
+    });
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      return url.searchParams.get("cursor") === "c2"
+        ? json({ nextCursor: null, counts: {}, items: [item("late", "question")] })
+        : json({ nextCursor: "c2", counts: {}, items: [item("first")] });
+    });
+    const computer = { id: "alice:primary", handle: "alice", slot: "primary", label: "Main", kind: "customer", availability: "available", baseUrl: "https://app.matrix-os.com/vm/alice" } as const;
+    const result = await readInbox(computer as never, fetchImpl as unknown as typeof fetch);
+    expect(result.items.map((i) => i.id)).toEqual(["first", "late"]);
+    expect(result.nextCursor).toBeNull();
+  });
+
+  it("leaves Chat-scoped terminal tabs out of Studio rows", async () => {
+    const { studioSessionsFromWorkspaces } = await import("../../packages/contracts/src/mobile");
+    const rows = studioSessionsFromWorkspaces("alice:primary", { workspaces: [{ id: "w", projectId: "p", tabs: [
+      { id: "t1", name: "shell", status: "idle", revision: 1 },
+      { id: "t2", name: "chat tool", status: "running", revision: 1, accessScope: "chat" },
+    ] }] });
+    expect(rows.map((r) => r.name)).toEqual(["shell"]);
+  });
+
+  it("ignores NEXT_PUBLIC_MATRIX_FLAGS in a production build", async () => {
+    const { webMobileFlagOverrides } = await vi.importActual<typeof import("../../shell/src/components/mobile/studio/use-web-mobile-studio-flag.js")>("../../shell/src/components/mobile/studio/use-web-mobile-studio-flag.js");
+    expect(webMobileFlagOverrides("studio_v2,studio_v2_mobile", "production")).toEqual({});
+    expect(webMobileFlagOverrides("studio_v2,studio_v2_mobile", "development")).toMatchObject({ studio_v2: true, studio_v2_mobile: true });
+  });
+});
