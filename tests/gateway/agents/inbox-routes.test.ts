@@ -72,8 +72,8 @@ describe("agents inbox routes", () => {
     expect(response.status).toBe(413);
   });
 
-  it("answers 503 feature_disabled when the flag is off, 503 unavailable without a database, 404 for anyone else", async () => {
-    expect(await (await appWith({ enabled: false }).request("/api/agents/inbox")).json()).toEqual({ error: "feature_disabled" });
+  it("answers 503 unavailable when the flag is off, 503 unavailable without a database, 404 for anyone else", async () => {
+    expect(await (await appWith({ enabled: false }).request("/api/agents/inbox")).json()).toEqual({ error: "unavailable" });
     expect((await appWith({ enabled: false }).request("/api/agents/inbox")).status).toBe(503);
     const missing = await appWith({ services: null }).request("/api/agents/inbox/counts");
     expect(missing.status).toBe(503);

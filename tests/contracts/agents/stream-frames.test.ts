@@ -17,7 +17,7 @@ describe("agents stream frames", () => {
   it("rejects an inbox event whose payload is not an item", () => {
     const frame = { type: "event", seq: 3, event: { type: "inbox.item.upserted", subjectKind: "inbox_item", subjectId: "x", revision: 1, at: "2026-12-08T00:00:00Z", payload: { item: { id: "nope" } } } };
     expect(parseAgentsServerFrame(JSON.stringify(frame))).toBeNull();
-    expect(parseAgentsServerFrame('{"type":"snapshot-required","seq":4}')).toEqual({ type: "snapshot-required", seq: 4 });
+    expect(parseAgentsServerFrame('{"type":"resync_required","seq":4}')).toEqual({ type: "resync_required", seq: 4 });
     expect(parseAgentsServerFrame("not json")).toBeNull();
   });
 

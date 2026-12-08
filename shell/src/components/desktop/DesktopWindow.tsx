@@ -24,6 +24,8 @@ import { WebStoreHost } from "@/components/store/WebStoreHost";
 import { PreviewWindow } from "@/components/preview-window/PreviewWindow";
 import { TerminalApp } from "@/components/terminal/TerminalApp";
 import { TrafficLights } from "./DesktopDockControls";
+import "./builtin-surface-mounts";
+import { RegisteredBuiltinSurface } from "./ws9-builtins";
 import type { CollaborativeAppDirectoryItem } from "@matrix-os/contracts";
 import { sharedAppWindowPath, sharedAppWindowTitle } from "@/lib/shared-app-target";
 import { DiscoverWindow } from "@/components/discovery/DiscoverWindow";
@@ -298,8 +300,8 @@ export function DesktopWindow({
           <ActivityMonitorApp />
         ) : win.path === "__brain__" ? (<LazyShellBrain />
         ) : (
-          <AppViewer path={win.path} active={active}
-            sharedAppTarget={win.sharedAppTarget} onOpenApp={onAppOpen} visible={visible} />
+          <RegisteredBuiltinSurface windowId={win.id} path={win.path} title={win.title} active={active} visible={visible} mobile={false} presentation="desktop" close={() => onCloseWindow(win.id)} fallback={<AppViewer path={win.path} active={active}
+            sharedAppTarget={win.sharedAppTarget} onOpenApp={onAppOpen} visible={visible} />} />
         )}
         {interacting && (
           <div className="absolute inset-0 z-10" />

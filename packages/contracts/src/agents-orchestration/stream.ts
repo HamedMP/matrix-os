@@ -1,8 +1,9 @@
 import { z } from "zod/v4";
 import { ActivityInboxItemSchema } from "./inbox.js";
+import { AgentApprovalSchema } from "./approvals.js";
 
 /**
- * `/ws/agents/stream?cursor=<seq>`: one ordered event stream per computer
+ * `/ws/agents/stream?after=<seq>`: one ordered event stream per computer
  * (spec 2782 Linearizability). `seq` order equals commit order.
  */
 export const AGENTS_STREAM_PATH = "/ws/agents/stream";
@@ -22,6 +23,7 @@ export type AgentsEventType = z.infer<typeof AgentsEventTypeSchema>;
 export const AgentsSubjectKindSchema = z.enum(["inbox_item", "approval", "node", "space", "race", "wait_edge", "owner"]);
 
 const InboxItemEventPayload = z.object({ item: ActivityInboxItemSchema }).strict();
+const ApprovalEventPayload = z.object({ approval: AgentApprovalSchema }).strict();
 const InboxReadPayload = z.object({ itemIds: z.array(z.string().uuid()).max(2_000), readAt: z.string(), device: z.string().max(64) }).strict();
 
 /** Payloads we know are typed; others stay bounded JSON until their layer lands. */
@@ -35,7 +37,8 @@ export const AgentsEventSchema = z.object({
 }).strict().superRefine((event, context) => {
   const schema = event.type === "inbox.item.upserted" || event.type === "inbox.item.resolved"
     ? InboxItemEventPayload
-    : event.type === "inbox.read" ? InboxReadPayload : null;
+    : event.type === "inbox.read" ? InboxReadPayload
+      : event.type.startsWith("approval.") ? ApprovalEventPayload : null;
   if (schema && !schema.safeParse(event.payload).success) {
     context.addIssue({ code: "custom", message: "payload does not match event type", path: ["payload"] });
   }
@@ -50,7 +53,7 @@ export const AgentsServerFrameSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("event"), seq: z.number().int().min(1), event: AgentsEventSchema }).strict(),
   z.object({ type: z.literal("heartbeat"), seq: z.number().int().min(0), at: z.string() }).strict(),
   /** The cursor is older than the retained log (or the subscriber fell behind): refetch, then resume from `seq`. */
-  z.object({ type: z.literal("snapshot-required"), seq: z.number().int().min(0) }).strict(),
+  z.object({ type: z.literal("resync_required"), seq: z.number().int().min(0) }).strict(),
   z.object({ type: z.literal("shutdown") }).strict(),
   z.object({ type: z.literal("error"), code: z.enum(["unavailable", "feature_disabled", "not_found", "capacity", "invalid_frame"]) }).strict(),
 ]);

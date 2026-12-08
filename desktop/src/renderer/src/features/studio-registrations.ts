@@ -5,6 +5,7 @@
  * (`host.openTab(ref)`, `host.openSettings(pageId)`; program D13).
  */
 import { registerStudioBuiltins, studioHost } from "@matrix-os/ui/studio";
+import { registerAgentsStudio } from "./agents/studio-registrations";
 import { bindDesktopStudioHost } from "./studio/desktop-studio-host";
 
 const host = studioHost.host;
@@ -13,4 +14,5 @@ bindDesktopStudioHost();
 
 // ── Workstream registrations: add your import at the top and one call here, e.g. ──
 // registerBrainStudio(host);
+registerAgentsStudio(host);
 void host;

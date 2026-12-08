@@ -31,7 +31,8 @@ export function agentsErrorStatus(code: AgentsErrorCode): number {
 export function agentsErrorResponse(c: Context, error: unknown, label: string): Response {
   if (error instanceof AgentsError) {
     const body: Record<string, unknown> = { error: error.code };
-    if (error.detail !== undefined) body.detail = error.detail;
+    // Typed detail (e.g. the current approval on stale_approval) is spread beside the code.
+    if (error.detail && typeof error.detail === "object" && !Array.isArray(error.detail)) Object.assign(body, error.detail);
     return c.json(body, STATUS[error.code]);
   }
   console.error(`[agents] ${label} failed:`, error instanceof Error ? error.name : "unknown_error", error instanceof Error ? error.message : "");
