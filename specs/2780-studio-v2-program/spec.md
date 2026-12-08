@@ -56,7 +56,7 @@ Each workstream owns its files, has its own flag and its own spec, and ships as 
 | 15 | ENG-771 | Lifecycle: signup, onboarding, billing, plans, usage, account pool, Settings consolidation | `specs/2792-lifecycle-billing` | platform billing/onboarding, contracts billing-catalog, ui settings | ENG-606, ENG-701, ENG-159 |
 | 16 | ENG-772 | Launch & growth: activation event, funnel, credit caps, chat import, share page + referral, Gmail | `specs/2793-launch-growth` | platform growth, gateway imports, integrations gmail | ENG-704, ENG-275, ENG-640, ENG-208, ENG-637, ENG-638 |
 | 17 | ENG-773 | Mobile (Native + Web Mobile), widgets, push, Live Activities | `specs/2794-mobile` | apps/mobile, shell mobile | ENG-703 |
-| 18 (proposed) | ticket on approval | Academy (Matrix Education): skill profile from AI Insights + Matrix usage, tracks on your own projects with a rabbit tutor, certificates; Academy for teams (aggregate, 5+); workshops and education plans | `specs/2796-education` | contracts academy, gateway academy, platform academy, client academy, ui academy, home/system/academy | ENG-440, ENG-500, ENG-494, ENG-621 |
+| 18 (proposed) | ENG-780 | Academy (Matrix Education): skill profile from AI Insights + Matrix usage, tracks on your own projects with a rabbit tutor, certificates; Academy for teams (aggregate, 5+); workshops and education plans | `specs/2796-education` | contracts academy, gateway academy, platform academy, client academy, ui academy, home/system/academy | ENG-440, ENG-500, ENG-494, ENG-621 |
 | — | ENG-702 | Website (separate repo FinnaAI/matrix-os-site) | — | site repo | ENG-702 |
 
 ## Waves

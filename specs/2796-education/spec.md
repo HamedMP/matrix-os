@@ -1,6 +1,6 @@
 # 2796: Matrix Academy (Matrix Education)
 
-Status: Draft, proposed workstream · Owner: Hamed · Ticket: ENG-756 (program); a WS ticket is created when the workstream is approved (Q1) · Workstream: WS-18 (proposed) · Flags: `studio_v2` AND `studio_v2_academy` (personal), plus `studio_v2_academy_teams` and `studio_v2_academy_workshops`
+Status: Draft, proposed workstream · Owner: Hamed · Ticket: ENG-780 (parent ENG-756; related ENG-422 Academy app prototype) · Workstream: WS-18 (proposed) · Flags: `studio_v2` AND `studio_v2_academy` (personal), plus `studio_v2_academy_teams` and `studio_v2_academy_workshops`
 
 Design: Figma `USFVlYYFZ3WKJBAzFZSceC`:
 - Studio page, section **86 · Academy (Matrix Education)** (`3349:224665`). It holds frames 86.1–86.16 and the components board 86.0 (`3349:224669`).
@@ -53,6 +53,7 @@ Non-goals for v1:
 | D10 | Contribution to org totals is on by default for members of an org that has Academy for teams. A member can opt out. |
 | D11 | Org admins see the Team tab. A new **team lead** flag on WS-11 groups lets a lead see their own team's totals and assign tracks to it. |
 | D12 | Workshop seats can be a temporary workshop pool or the participants' own computers, chosen per workshop. |
+| D13 | Academy may use ENG-500 team usage data: in an org that runs ENG-500, adoption and weekly-active numbers read its `member_usage` rows instead of new plumbing. Academy still displays them only as aggregates (D1). Skill states still come from ED-30 contributions, because ENG-500 has no tool or feature data. |
 
 ## 3. What exists today
 
@@ -409,9 +410,9 @@ Contributions from other workstreams (single-line or small, owned by them):
 
 ## 16. Risks and open questions for Hamed
 
-- **Q1.** Create an ENG ticket for WS-18 and add it to the program? *Recommend:* yes, assigned to Hamed, once this spec is approved.
-- **Q2.** Two privacy stories in one org: ENG-500 shows a named per-member usage leaderboard, while Academy is aggregate-only. *Recommend:* keep them separate. Academy never reads ENG-500 rows. Revisit ENG-500 Q4 before both ship to the same org.
-- **Q3.** v1 track catalog. *Recommend:*
+- **Q1.** Resolved: ENG-780 was created (Hamed, 2026-12-08).
+- **Q2.** Resolved (D13): Academy may read ENG-500 rows for adoption, and shows them only as aggregates. Remaining risk: in an org with ENG-500, members already see named usage there. Academy's "aggregate only" promise covers Academy screens, not the ENG-500 app.
+- **Q3.** v1 track catalog. ENG-422 already has a beginner-first curriculum prototype: 9 main courses, 91 lessons, plus 81 optional practice labs (local commit `35d7b81e58`, not pushed). *Recommend:* convert that curriculum into ED-10 track packages first. Then add:
   - Prompting foundations
   - Your first agent (from the AI gym)
   - Agentic coding
@@ -427,4 +428,4 @@ Contributions from other workstreams (single-line or small, owned by them):
 
 ## Program reconciliation (2780, 2026-12-08)
 
-Added to the 2780 workstream table as **proposed** WS-18. It is not part of the launch scope until Hamed approves Q1. The decision is logged in `design-decisions-log.md`. Open question 57 now points the bridge rename to 2797.
+Added to the 2780 workstream table as **proposed** WS-18. Ticket: ENG-780. It stays proposed until Hamed puts it into a wave. The decision is logged in `design-decisions-log.md`. Open question 57 now points the bridge rename to 2797.
