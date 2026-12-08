@@ -146,11 +146,11 @@ export class VaultService {
    * Optimistic save. The new bytes go to a temp file in the same folder and are fsynced first; the
    * owner lock then covers only the etag check and the rename, so a crash never leaves a half note.
    */
-  async write(input: BrainWriteNoteRequest): Promise<BrainWriteNoteResult> {
-    return this.writeNote(input, false);
+  async write(input: BrainWriteNoteRequest, targetStillCurrent?: () => Promise<boolean>): Promise<BrainWriteNoteResult> {
+    return this.writeNote(input, false, targetStillCurrent);
   }
 
-  private async writeNote(input: BrainWriteNoteRequest, holdsMutationLock: boolean): Promise<BrainWriteNoteResult> {
+  private async writeNote(input: BrainWriteNoteRequest, holdsMutationLock: boolean, targetStillCurrent?: () => Promise<boolean>): Promise<BrainWriteNoteResult> {
     await this.ensureVault();
     const absolute = await resolveVaultPath(this.homePath, input.path, "note");
     if (Buffer.byteLength(input.content) > BRAIN_NOTE_MAX_BYTES) throw new BrainError("too_large");
@@ -177,19 +177,20 @@ export class VaultService {
         if (input.baseEtag === null ? current !== null : current?.etag !== input.baseEtag) {
           throw new BrainNoteConflict(current);
         }
-        // Check the parent before the final ownership check and publication.
+        // A move remaps capture targets under this same owner lock, including pending appends.
+        if (targetStillCurrent && !await targetStillCurrent()) throw new BrainNoteConflict(current);
         await this.inside(this.homePath, absolute);
         await lock.assertHeld();
         await rename(temp, absolute);
         renamed = true;
-        return { created: current === null };
+        // A queued move may rename this path as soon as the owner lock is released.
+        return { created: current === null, mtime: (await lstat(absolute)).mtime };
       });
       const result = await (holdsMutationLock ? publish() : withOwnerFileMutation(this.homePath, publish));
-      const info = await lstat(absolute);
       const etag = noteEtag(input.content);
-      await this.runHook(() => this.hooks?.afterWrite(input.path, input.content, etag, info.mtime));
+      await this.runHook(() => this.hooks?.afterWrite(input.path, input.content, etag, result.mtime));
       this.onChange({ path: input.path, change: result.created ? "created" : "updated", etag });
-      return { path: input.path, etag, updatedAt: info.mtime.toISOString(), created: result.created };
+      return { path: input.path, etag, updatedAt: result.mtime.toISOString(), created: result.created };
     } finally {
       if (!renamed) await unlink(temp).catch((error: unknown) => {
         if (errorCode(error) !== "ENOENT") console.warn("[brain] temp cleanup failed:", errorCode(error) ?? "unknown");
