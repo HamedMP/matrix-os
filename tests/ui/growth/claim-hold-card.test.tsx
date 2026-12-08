@@ -48,6 +48,12 @@ describe("ClaimHoldCard (81.2)", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  it("shows a non-hour sleep threshold exactly", () => {
+    render(<ClaimHoldCard client={client()} hold={{ ...HOLD, sleepAfterMinutes: 90 }}
+      claim={{ region: "eu-de" }} onClaimed={vi.fn()} now={() => NOW} />);
+    expect(screen.getByText(/sleep after 1 hour 30 minutes idle/)).toBeInTheDocument();
+  });
+
   it("omits the credit clause without a campaign amount", () => {
     const { starterCreditMicrousd: _omit, ...hold } = HOLD;
     void _omit;

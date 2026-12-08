@@ -56,7 +56,7 @@ export async function sendDueInvites(deps: OutboxSenderDeps): Promise<{ sent: nu
       RETURNING id, hold_id, clerk_user_id, generation, attempts, lease_token
     `.execute(deps.db.executor)).rows[0];
     if (!row) break;
-    const outcome = await sendOne(deps, row);
+    const outcome = await sendOne(deps, row, now);
     const done = now();
     const doneAt = done.toISOString();
     // Every completion write is guarded by the lease: a pass that lost the row writes nothing.
@@ -83,11 +83,11 @@ export async function sendDueInvites(deps: OutboxSenderDeps): Promise<{ sent: nu
   return result;
 }
 
-async function sendOne(deps: OutboxSenderDeps, row: Claimed): Promise<'sent' | 'hold_closed' | 'token_unavailable' | 'no_email' | GrowthMailError['code'] | 'unavailable'> {
+async function sendOne(deps: OutboxSenderDeps, row: Claimed, now: () => Date): Promise<'sent' | 'hold_closed' | 'token_unavailable' | 'no_email' | GrowthMailError['code'] | 'unavailable'> {
   const hold = await deps.db.executor.selectFrom('growth_waitlist_holds')
     .select(['region_id', 'expires_at']).where('id', '=', row.hold_id)
     .where('claimed_at', 'is', null).where('released_at', 'is', null).executeTakeFirst();
-  if (!hold) return 'hold_closed';
+  if (!hold || +new Date(hold.expires_at) <= +now()) return 'hold_closed';
   let to: string | null;
   try {
     to = await deps.emails.read(row.clerk_user_id);
@@ -97,10 +97,11 @@ async function sendOne(deps: OutboxSenderDeps, row: Claimed): Promise<'sent' | '
   }
   if (!to) return 'no_email';
   const token = await prepareInviteClaimToken(deps.db, {
-    holdId: row.hold_id, outboxId: row.id, generation: row.generation, leaseToken: row.lease_token, key: deps.claimTokenKey,
+    holdId: row.hold_id, outboxId: row.id, generation: row.generation, leaseToken: row.lease_token, key: deps.claimTokenKey, at: now(),
   });
   if (!token) return 'token_unavailable';
   const region = await getFreeRegion(deps.db, hold.region_id);
+  if (+new Date(hold.expires_at) <= +now()) return 'hold_closed';
   try {
     await deps.mailer.sendWaitlistInvite({
       to, claimUrl: deps.claimUrl(token), regionLabel: region?.label ?? hold.region_id,

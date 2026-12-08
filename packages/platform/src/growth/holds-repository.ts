@@ -375,7 +375,7 @@ export async function rotateClaimToken(db: PlatformDB, holdId: string): Promise<
 
 /** Reconstructs the same token while this outbox generation owns the lease. */
 export async function prepareInviteClaimToken(db: PlatformDB, input: {
-  holdId: string; outboxId: string; generation: number; leaseToken: string; key: Buffer;
+  holdId: string; outboxId: string; generation: number; leaseToken: string; key: Buffer; at: Date;
 }): Promise<string | null> {
   const derive = (generation: number) => createHmac('sha256', input.key)
     .update(`${input.holdId}:${generation}`).digest('base64url');
@@ -385,6 +385,7 @@ export async function prepareInviteClaimToken(db: PlatformDB, input: {
   if (input.generation > 1) recognizedHashes.push(hashClaimToken(derive(input.generation - 1)));
   const row = await db.executor.updateTable('growth_waitlist_holds').set({ token_hash: hash })
     .where('id', '=', input.holdId).where('claimed_at', 'is', null).where('released_at', 'is', null)
+    .where(sql<boolean>`expires_at > ${input.at.toISOString()}::timestamptz`)
     // Keep an older randomly issued link valid if this worker cannot recover it.
     .where((eb) => eb.or([eb('token_hash', 'is', null), eb('token_hash', 'in', recognizedHashes)]))
     .where((eb) => eb.exists(eb.selectFrom('growth_outbox').select('id')

@@ -106,6 +106,13 @@ function ClaimedHold({ onContinue, pending, online, failed }: {
   );
 }
 
+function sleepDuration(minutes: number): string {
+  const hours = Math.floor(minutes / 60);
+  const remainder = minutes % 60;
+  return [hours && `${hours} hour${hours === 1 ? "" : "s"}`, remainder && `${remainder} minute${remainder === 1 ? "" : "s"}`]
+    .filter(Boolean).join(" ");
+}
+
 export function ClaimHoldCard({ client, hold, claim, onClaimed, onJoinAgain, joiningAgain = false, joinAgainError = null, now = defaultNow }: ClaimHoldCardProps) {
   const offset = useServerOffset(hold.serverNow, now);
   const current = useNow(now) + offset;
@@ -176,7 +183,7 @@ export function ClaimHoldCard({ client, hold, claim, onClaimed, onJoinAgain, joi
       </Button>
       {hold.sleepAfterMinutes ? (
         <p style={styles.fine}>
-          Free computers sleep after {hold.sleepAfterMinutes >= 60 ? `${Math.round(hold.sleepAfterMinutes / 60)} hours` : `${hold.sleepAfterMinutes} minutes`} idle and wake in about 20 seconds.
+          Free computers sleep after {sleepDuration(hold.sleepAfterMinutes)} idle and wake in about 20 seconds.
         </p>
       ) : null}
     </section>
