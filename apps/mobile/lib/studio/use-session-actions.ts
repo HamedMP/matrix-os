@@ -9,7 +9,7 @@ import { sessionKey } from "@/lib/studio/sessions";
 import { toggled, useSessionPrefs } from "@/lib/studio/session-prefs";
 import { UNDO_WINDOW_MS, createUndoQueue, type UndoQueue } from "@/lib/studio/undo-queue";
 import { studioQueryKeys } from "@/lib/studio/cache-keys";
-import { createOfflineActionQueue, type QueuedEntry } from "@/lib/studio/offline-action-queue";
+import { DropQueuedEntry, KeepQueuedEntry, createOfflineActionQueue, type QueuedEntry } from "@/lib/studio/offline-action-queue";
 
 function newRequestId(): string {
   const random = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto?.randomUUID;
@@ -43,7 +43,8 @@ export function useSessionActions(ownerId: string | null | undefined, context: S
   const { isOffline, labelOf } = context;
   const offlineQueue = useMemo(() => createOfflineActionQueue({ storage: AsyncStorage, ownerId: ownerId ?? "self-hosted", newId: newRequestId }), [ownerId]);
   const queryClient = useQueryClient();
-  const { prefs, update } = useSessionPrefs(ownerId);
+  // A self-hosted computer has no account id: its prefs still need a stable home.
+  const { prefs, update } = useSessionPrefs(ownerId ?? "self-hosted");
   const [toast, setToast] = useState<StudioToast | null>(null);
   const [renames, setRenames] = useState<Record<string, string>>({});
 
@@ -129,13 +130,24 @@ export function useSessionActions(ownerId: string | null | undefined, context: S
       const { action } = entry;
       // swarm-stub: pin, archive and move are device-local until WS-4; only renames reach the computer.
       if (action.kind !== "rename") return;
-      await client.computer(action.computerId).sessions.rename({ id: action.sessionId, revision: action.baseRevision }, action.name);
+      // A computer that is still away keeps its edits queued without holding up the others.
+      if (isOffline?.(action.computerId)) throw new KeepQueuedEntry();
       const key = `${action.computerId}/${action.sessionId}`;
-      setRenames((current) => {
+      const clear = () => setRenames((current) => {
         const next = { ...current };
         delete next[key];
         return next;
       });
+      try {
+        await client.computer(action.computerId).sessions.rename({ id: action.sessionId, revision: action.baseRevision }, action.name);
+      } catch (error: unknown) {
+        // Still away: keep it and stop. Back but refused (it changed elsewhere): drop it and say so.
+        if (isOffline?.(action.computerId)) throw error;
+        clear();
+        setToast({ id: `rename-${key}`, message: `Couldn't rename to ${action.name}. It changed on another device.`, tone: "error" });
+        throw new DropQueuedEntry();
+      }
+      clear();
       await queryClient.invalidateQueries({ queryKey: studioQueryKeys.summary(ownerId ?? "self-hosted", action.computerId) });
     };
     try {
@@ -143,7 +155,7 @@ export function useSessionActions(ownerId: string | null | undefined, context: S
     } catch (error: unknown) {
       console.warn("[studio] offline replay failed", error instanceof Error ? error.name : typeof error);
     }
-  }, [client, offlineQueue, ownerId, queryClient]);
+  }, [client, isOffline, offlineQueue, ownerId, queryClient]);
 
   return { prefs, toast, dismissToast: () => setToast(null), archive, togglePin, rename, renames, replayOffline };
 }

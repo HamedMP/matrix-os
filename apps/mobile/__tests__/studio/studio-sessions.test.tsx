@@ -182,4 +182,13 @@ describe("Studio sessions (M2.1, M2.9, M2.10, M2.11)", () => {
     expect(mockRename).toHaveBeenLastCalledWith(expect.objectContaining({ id: "dev", revision: 1 }), "build");
     expect(JSON.parse(mockStore.get("matrix.studio.offline-queue.user_1") ?? "[]")).toEqual([]);
   });
+
+  it("keeps Show more under the offline banner for a computer with many cached rows (Greptile #4131)", async () => {
+    const { SessionSectionFooter } = require("../../components/studio/SessionList");
+    const onShowMore = jest.fn();
+    render(<SessionSectionFooter section={{ key: main.id, title: "Main computer · 60", computerId: main.id, state: "offline", data: [row("s0")], hiddenCount: 10 }} onRetry={jest.fn()} onShowMore={onShowMore} />);
+    expect(screen.getByTestId("studio-section-offline-alice:primary")).toBeTruthy();
+    fireEvent.press(screen.getByRole("button", { name: "Show 10 more" }));
+    expect(onShowMore).toHaveBeenCalledWith(main.id);
+  });
 });

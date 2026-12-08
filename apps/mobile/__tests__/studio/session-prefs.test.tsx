@@ -19,4 +19,12 @@ describe("session preferences load (Greptile #4131)", () => {
     expect(result.current.prefs.pinned.has("a:primary/old")).toBe(true);
     expect(JSON.parse(mockStore.get("matrix.studio.session-prefs.u") ?? "{}")).toEqual({ pinned: ["a:primary/old"], archived: ["a:primary/new"] });
   });
+
+  it("saves a self-hosted user's edits under a stable scope (Greptile #4131)", async () => {
+    mockStore.clear();
+    const { result } = renderHook(() => useSessionPrefs("self-hosted"));
+    await act(async () => { mockRelease?.(); });
+    act(() => result.current.update((current) => ({ ...current, pinned: toggled(current.pinned, "self:primary/a", true) })));
+    expect(JSON.parse(mockStore.get("matrix.studio.session-prefs.self-hosted") ?? "{}")).toEqual({ pinned: ["self:primary/a"], archived: [] });
+  });
 });
