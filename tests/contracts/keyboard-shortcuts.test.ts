@@ -394,6 +394,16 @@ describe("formatBinding", () => {
   });
 });
 
+// Studio v2 right panel (spec 2781, program D9): ⌘⌥B / Ctrl+Alt+B, carried from any focus so it works while
+// an app, Browser or VS Code tab (a native view) has focus.
+describe("Studio right-panel shortcut", () => {
+  it("binds studio.right-panel to Mod+Alt+B on both platforms and runs from any focus", () => {
+    expect(resolveShortcuts(null, "mac")["studio.right-panel"]).toEqual(["Cmd+Alt+B"]);
+    expect(resolveShortcuts(null, "other")["studio.right-panel"]).toEqual(["Ctrl+Alt+B"]);
+    expect(SHORTCUT_ACTIONS.find((action) => action.id === "studio.right-panel")).toMatchObject({ anywhere: true });
+  });
+});
+
 // Studio v2 shortcut contract (spec 2780 open questions Q41 and D9).
 describe("Studio v2 agent, voice and capture shortcuts", () => {
   it("binds the agent, voice and capture actions with the accepted keys", () => {
@@ -415,8 +425,8 @@ describe("Studio v2 agent, voice and capture shortcuts", () => {
     expect(SHORTCUT_ACTIONS.filter((action) => action.keyUp).map((action) => action.id)).toEqual(["voice.talk", "voice.dictate"]);
   });
 
-  it("runs talk, dictation and the agent toggle with focus anywhere", () => {
-    expect(SHORTCUT_ACTIONS.filter((action) => action.anywhere).map((action) => action.id).sort()).toEqual(["agent.toggle", "voice.dictate", "voice.talk"]);
+  it("runs talk, dictation, the agent toggle and the Studio right panel with focus anywhere", () => {
+    expect(SHORTCUT_ACTIONS.filter((action) => action.anywhere).map((action) => action.id).sort()).toEqual(["agent.toggle", "studio.right-panel", "voice.dictate", "voice.talk"]);
     expect(shortcutScope("voice.talk")).toBe("main");
   });
 });

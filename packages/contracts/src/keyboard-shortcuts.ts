@@ -19,7 +19,7 @@ export const SHORTCUT_ACTION_IDS = [
   "app.switch-6", "app.switch-7", "app.switch-8", "app.switch-9",
   "app.show-desktop", "app.toggle-full-size", "app.open-files",
   "app.tile-left", "app.tile-right", "app.tile-top", "app.tile-bottom", "app.restore-size",
-  "nav.palette", "nav.quick-open", "nav.settings",
+  "nav.palette", "nav.quick-open", "nav.settings", "studio.right-panel",
   "tabs.new-context", "tabs.new", "tabs.close",
   "chat.new-thread", "chat.open",
   // Studio v2 (spec 2780 Q41/D9): the Matrix agent overlay, voice and Brain capture.
@@ -175,6 +175,8 @@ export const SHORTCUT_ACTIONS: readonly ShortcutActionDefinition[] = [
   action("nav.palette", "navigation", "Command palette", "Search commands and apps.", ...mod("K")),
   action("nav.quick-open", "navigation", "Go to file", "Find and open a file by name.", ...mod("P")),
   action("nav.settings", "navigation", "Settings", "Open Settings.", ...mod(",")),
+  // Studio v2 (spec 2781, D9). From any focus, so it also works while an app, Browser or VS Code tab has focus.
+  action("studio.right-panel", "navigation", "Toggle right panel", "Show or hide Studio's right panel.", ["Cmd+Alt+B"], ["Ctrl+Alt+B"], { anywhere: true }),
   action("tabs.new-context", "tabs", "New", "Create something new in the current app.", ...mod("N")),
   action("tabs.new", "tabs", "New tab", "Open a new tab in the current app.", ...mod("T")),
   action("tabs.close", "tabs", "Close tab", "Close the current tab.", ...mod("W")),

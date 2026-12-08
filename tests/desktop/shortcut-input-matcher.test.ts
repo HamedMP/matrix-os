@@ -47,6 +47,16 @@ const CTRL_TAB = { key: "Tab", code: "Tab", control: true };
 const DEFAULT_SOURCE = {};
 
 describe("shortcut input matcher", () => {
+  // Fault (Greptile on #4106): ⌘⌥B reached Studio only through the renderer's keydown listener, so it did
+  // nothing while an app, Browser or VS Code tab (a separate native view) had focus.
+  it.each(["mac", "other"] as const)("carries the Studio right-panel toggle from any focus on %s", (platform) => {
+    const { run, press } = setup({ platform });
+    const key = platform === "mac" ? { key: "b", code: "KeyB", meta: true, alt: true } : { key: "b", code: "KeyB", control: true, alt: true };
+    expect(press(key, { nativeView: true })).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith("studio.right-panel");
+    expect(isMainProcessShortcut("studio.right-panel")).toBe(true);
+  });
+
   it("runs a bound action once and stops the page and menu from seeing the key", () => {
     const { run, press } = setup();
     const preventDefault = press(CTRL_TAB);

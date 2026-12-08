@@ -189,10 +189,10 @@ const noEvent = { preventDefault: () => undefined };
 
 /**
  * Actions whose surfaces live in other features (the Matrix agent, voice, Brain
- * capture) are announced as a window event; the owning feature subscribes to it.
+ * capture, Studio's right panel) are announced as a window event; the owning feature subscribes to it.
  */
 export const OWNED_SHORTCUT_EVENT = "matrix:shortcut-action";
-const OWNED_SHORTCUT_ACTIONS = ["agent.toggle", "agent.side-panel", "brain.capture", "voice.talk", "voice.dictate"] as const;
+const OWNED_SHORTCUT_ACTIONS = ["agent.toggle", "agent.side-panel", "brain.capture", "voice.talk", "voice.dictate", "studio.right-panel"] as const;
 export type OwnedShortcutActionId = (typeof OWNED_SHORTCUT_ACTIONS)[number];
 function isOwnedShortcutAction(id: ShortcutActionId): id is OwnedShortcutActionId {
   return (OWNED_SHORTCUT_ACTIONS as readonly ShortcutActionId[]).includes(id);
@@ -239,6 +239,7 @@ const SHORTCUT_HANDLERS: Record<MainShortcutActionId, () => void> = {
     ui.setQuickOpenOpen(!ui.quickOpenOpen);
   },
   "nav.settings": () => showApp({ kind: "settings", title: "Settings" }),
+  "studio.right-panel": announce("studio.right-panel"),
   "tabs.new-context": () => handleNewContextShortcut(noEvent),
   "tabs.new": () => { handleNewTopLevelTabShortcut(noEvent); },
   "tabs.close": () => handleCloseTopLevelTabShortcut(noEvent),
