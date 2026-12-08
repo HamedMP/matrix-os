@@ -1015,7 +1015,7 @@ describe("ShellSocket resize coalescing", () => {
     ]);
   });
 
-  it("releases its size request with a soft proposal and sends nothing hard until resized again", () => {
+  it("withdraws its size request while parked and proposes it again when it comes back", () => {
     const h = createHarness();
     connectAndAttach(h);
     h.timers.advance(300);
@@ -1023,16 +1023,31 @@ describe("ShellSocket resize coalescing", () => {
     h.timers.advance(90);
     h.socket.resize(130, 44);
 
-    h.socket.releaseSize();
+    h.socket.setParked(true);
     h.timers.advance(1_000);
     const modes = () => h.latest().sentFrames().filter((frame) => frame.type === "resize").map((frame) => frame.mode);
     expect(modes()).toEqual(["hard", "soft"]);
 
-    // The same dims after a release are proposed again: the server forgot them.
-    h.socket.resize(120, 40);
+    // The server forgot the proposal, so the same dims are proposed again.
+    h.socket.setParked(false);
     h.timers.advance(90);
     expect(modes()).toEqual(["hard", "soft", "hard"]);
-    expect(h.latest().resizeFrames().at(-1)).toEqual({ cols: 120, rows: 40 });
+    expect(h.latest().resizeFrames().at(-1)).toEqual({ cols: 130, rows: 44 });
+  });
+
+  it("reconnects as an observer while parked, so a hidden tab never takes the writer lease", () => {
+    const h = createHarness();
+    connectAndAttach(h);
+    h.socket.setParked(true);
+
+    h.latest().serverClose();
+    h.timers.advance(500);
+    expect(h.latest().url).toContain("&lease=observe");
+
+    h.socket.setParked(false);
+    h.latest().serverClose();
+    h.timers.advance(5_000);
+    expect(h.latest().url).toContain("&lease=exclusive");
   });
 
   it("sends last known dims 900ms after attach when none were sent", () => {

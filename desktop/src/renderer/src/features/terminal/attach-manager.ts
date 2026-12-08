@@ -3,8 +3,8 @@
 // manager keeps at most `liveSocketCap` (default 1) live: the active view plus
 // the most recently used parked views, least recently used closed first. A
 // parked view keeps receiving output (its xterm stays mounted) but never sends
-// input or size, and withdraws its size request, so it cannot take the writer
-// role or hold the shared grid at its size.
+// input or size, withdraws its size request and reconnects only as an observer,
+// so it cannot take the writer role or hold the shared grid at its size.
 // Lesson L9: a generation counter drops events from closed sockets. Detached
 // terminals restore instantly from a bounded LRU of serialized buffers.
 
@@ -20,8 +20,11 @@ export interface SocketControl {
   sendInput(data: string): void;
   sendBinary(data: string): void;
   resize(cols: number, rows: number): void;
-  /** Withdraw this client's size request so other views can size the shared grid. */
-  releaseSize?(): void;
+  /**
+   * The view went to the background or came back: a parked socket withdraws its
+   * size request and reconnects only as an observer.
+   */
+  setParked?(parked: boolean): void;
   scroll?(frame: { type: "scroll-query" } | { type: "scroll-to"; line: number }): void;
   /** The view gained or lost focus (herdr-core passes it to programs that ask). */
   focus?(focused: boolean): void;
@@ -66,8 +69,11 @@ export interface ActiveAttachment {
   write(data: string): void;
   writeBinary(data: string): void;
   resize(cols: number, rows: number): void;
-  /** Withdraw this client's size request so other views can size the shared grid. */
-  releaseSize?(): void;
+  /**
+   * The view went to the background or came back: a parked socket withdraws its
+   * size request and reconnects only as an observer.
+   */
+  setParked?(parked: boolean): void;
   scroll?(frame: { type: "scroll-query" } | { type: "scroll-to"; line: number }): void;
   focus(focused: boolean): void;
   facts(display: TerminalDisplayFacts): void;
@@ -264,6 +270,7 @@ export class AttachManager {
   private resume(entry: LiveSocket, events: ShellSocketEvents): ActiveAttachment {
     entry.events = events;
     entry.parked = false;
+    this.setSocketParked(entry, false);
     this.active = entry;
     this.live.delete(entry.sessionName);
     this.live.set(entry.sessionName, entry);
@@ -289,14 +296,18 @@ export class AttachManager {
     } catch (err: unknown) {
       console.warn("[attach-manager] socket focus report failed:", errorText(err));
     }
-    // A background view must not keep the workspace grid at its size.
-    try {
-      entry.socket.releaseSize?.();
-    } catch (err: unknown) {
-      console.warn("[attach-manager] socket size release failed:", errorText(err));
-    }
+    // A background view must not hold the workspace grid or take the writer lease.
+    this.setSocketParked(entry, true);
     entry.parked = true;
     if (this.active === entry) this.active = null;
+  }
+
+  private setSocketParked(entry: LiveSocket, parked: boolean): void {
+    try {
+      entry.socket.setParked?.(parked);
+    } catch (err: unknown) {
+      console.warn("[attach-manager] socket park report failed:", errorText(err));
+    }
   }
 
   private reusable(entry: LiveSocket): boolean {

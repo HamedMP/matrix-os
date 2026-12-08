@@ -145,8 +145,11 @@ export class ShellSocket {
   private requestedOwnership: "exclusive" | "observe" = "exclusive";
   private lastKnownDims: Dims | null = null;
   private lastSentDims: Dims | null = null;
-  /** The size request was withdrawn (the view is in the background) until the next resize. */
-  private sizeReleased = false;
+  /**
+   * The view is in the background: no hard size proposal, and reconnects only
+   * observe, so a hidden tab never takes the writer lease from a visible one.
+   */
+  private parked = false;
   private resizeSentSinceAttach = false;
   private inStartupWindow = true;
   private reconnectTimer: TimerHandle | null = null;
@@ -230,7 +233,6 @@ export class ShellSocket {
       console.warn("[shell-socket] ignoring non-finite resize dims");
       return;
     }
-    this.sizeReleased = false;
     this.lastKnownDims = {
       cols: clampInt(cols, MIN_COLS, MAX_COLS),
       rows: clampInt(rows, MIN_ROWS, MAX_ROWS),
@@ -244,18 +246,24 @@ export class ShellSocket {
   }
 
   /**
-   * Withdraw this client's hard size proposal so other clients size the shared
-   * workspace grid. Pending and fallback resizes are dropped until `resize()`.
+   * The view went to the background (true) or came back (false). Parking
+   * withdraws this client's hard size proposal, so other views size the shared
+   * workspace grid, and makes reconnects observe-only. Coming back proposes the
+   * size again; a lease lost while parked is not reclaimed here.
    */
-  releaseSize(): void {
-    if (this.disposed) return;
-    this.sizeReleased = true;
+  setParked(parked: boolean): void {
+    if (this.disposed || this.parked === parked) return;
+    this.parked = parked;
     if (this.resizeTimer !== null) {
       this.clearT(this.resizeTimer);
       this.resizeTimer = null;
     }
-    // The server forgets the proposal, so the same dims must be proposed again later.
+    // The server forgets the proposal, so the same dims must be proposed again.
     this.lastSentDims = null;
+    if (!parked) {
+      if (this.lastKnownDims) this.resize(this.lastKnownDims.cols, this.lastKnownDims.rows);
+      return;
+    }
     if (this.currentState !== "attached" || this.socket === null || this.lastKnownDims === null) return;
     // A soft proposal's dims are ignored; it releases this client's hard proposal.
     this.sendFrame({ type: "resize", terminalRef: this.terminalRef, mode: "soft", size: this.lastKnownDims });
@@ -354,7 +362,7 @@ export class ShellSocket {
       : LIVE_TAIL_FROM_SEQ;
     const size = this.lastKnownDims;
     const sizingSuffix = size ? `&cols=${size.cols}&rows=${size.rows}` : "";
-    const leaseSuffix = `&lease=${this.requestedOwnership}`;
+    const leaseSuffix = `&lease=${this.parked ? "observe" : this.requestedOwnership}`;
     // Herdr terminals (spec 2701) attach through their own socket with the same frames.
     const path = isHerdrTerminalRef(this.terminalRef) ? "/ws/terminal/herdr" : "/ws/terminal/tab";
     return `${base}${path}?workspaceId=${encodeURIComponent(this.terminalRef.workspaceId)}&tabId=${encodeURIComponent(this.terminalRef.tabId)}&client=electron&fromSeq=${fromSeq}${chatSuffix}${runtimeSuffix}${sizingSuffix}${leaseSuffix}&inputCapability=binary-input-v1&scrollCapability=native-scroll-v1`;
@@ -607,7 +615,7 @@ export class ShellSocket {
   }
 
   private flushResize(): void {
-    if (this.disposed || this.sizeReleased || this.currentState !== "attached" || this.socket === null) return;
+    if (this.disposed || this.parked || this.currentState !== "attached" || this.socket === null) return;
     const dims = this.lastKnownDims;
     if (dims === null) return;
     if (this.lastSentDims !== null && this.lastSentDims.cols === dims.cols && this.lastSentDims.rows === dims.rows) {

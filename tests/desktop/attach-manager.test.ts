@@ -16,7 +16,7 @@ class FakeSocketControl implements SocketControl {
   readonly binaryInputs: string[] = [];
   readonly resizes: Array<{ cols: number; rows: number }> = [];
   readonly scrolls: Array<{ type: string }> = [];
-  sizeReleases = 0;
+  readonly parkedStates: boolean[] = [];
 
   constructor(
     readonly sessionName: string,
@@ -44,8 +44,8 @@ class FakeSocketControl implements SocketControl {
     this.scrolls.push(frame);
   }
 
-  releaseSize(): void {
-    this.sizeReleases += 1;
+  setParked(parked: boolean): void {
+    this.parkedStates.push(parked);
   }
 
   detach(): void {
@@ -423,17 +423,15 @@ describe("AttachManager warm attachments (most recently used, bounded)", () => {
     expect(current.calls.states).toEqual(["attached"]);
   });
 
-  it("releases a parked tab's size request so the active tab can shrink the shared grid", () => {
+  it("tells a socket when its tab is parked and when it comes back", () => {
     const { manager, created } = warmManager();
-    const first = manager.attach("alpha", recordingEvents().events, { cols: 200, rows: 60 }, undefined, { viewKey: "view-alpha" });
-    first.park();
-    expect(created[0]?.sizeReleases).toBe(1);
+    manager.attach("alpha", recordingEvents().events, { cols: 200, rows: 60 }, undefined, { viewKey: "view-alpha" }).park();
+    expect(created[0]?.parkedStates).toEqual([true]);
 
-    manager.attach("beta", recordingEvents().events, { cols: 80, rows: 24 }, undefined, { viewKey: "view-beta" });
-    const again = manager.attach("alpha", recordingEvents().events, undefined, undefined, { viewKey: "view-alpha" });
-    again.resize(120, 40);
-    expect(created[0]?.resizes).toEqual([{ cols: 200, rows: 60 }, { cols: 120, rows: 40 }]);
-    expect(created[1]?.sizeReleases).toBe(1);
+    manager.attach("beta", recordingEvents().events, undefined, undefined, { viewKey: "view-beta" });
+    manager.attach("alpha", recordingEvents().events, undefined, undefined, { viewKey: "view-alpha" });
+    expect(created[0]?.parkedStates).toEqual([true, false]);
+    expect(created[1]?.parkedStates).toEqual([true]);
   });
 
   it("keeps streaming output to a parked view but never forwards its input or size", () => {
