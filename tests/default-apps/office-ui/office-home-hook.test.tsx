@@ -104,7 +104,52 @@ describe("useOfficeHome reconciliation", () => {
   });
 });
 
+describe("useOfficeHome round 4 (Codex)", () => {
+  // Fault: a removed file reopened elsewhere (newer revision) stayed hidden after a reload.
+  it("shows a removed file again once a reload returns a newer revision of it", async () => {
+    const a = row("Documents/a.docx");
+    let recent = [a];
+    const officeHome = {
+      list: vi.fn(async ({ view }: { view: string }) => page(view === "pinned" ? [] : recent)),
+      remove: vi.fn(async () => ({ removed: true, revision: 2 })),
+    } as unknown as MatrixOSOfficeHome;
+    const { result } = renderHook(() => useOfficeHome(officeHome, "reopened"));
+    await waitFor(() => expect(result.current.items).toHaveLength(1));
+    act(() => { result.current.remove(a); });
+    await waitFor(() => expect(result.current.removed?.id).toBe(a.id));
+    recent = [{ ...a, revision: 3 }];
+    act(() => { result.current.reload(); });
+    await waitFor(() => expect(result.current.items.map((item) => item.revision)).toEqual([3]));
+  });
+
+  // Fault: a pin that failed for a reason other than a conflict rolled back with no message.
+  it("says when a pin could not be saved", async () => {
+    const a = row("Documents/a.docx");
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const officeHome = {
+      list: vi.fn(async ({ view }: { view: string }) => page(view === "pinned" ? [] : [a])),
+      pin: vi.fn(async () => { throw bridgeError("unavailable"); }),
+    } as unknown as MatrixOSOfficeHome;
+    const { result } = renderHook(() => useOfficeHome(officeHome, "pinfail"));
+    await waitFor(() => expect(result.current.items).toHaveLength(1));
+    act(() => { result.current.togglePin(a); });
+    await waitFor(() => expect(result.current.removeFailed).toMatch(/Couldn't pin/));
+  });
+});
+
 describe("useOfficeHomeFlag recheck", () => {
+  // Fault: on a host without a feature snapshot, one transient unavailable switched a confirmed home off.
+  it("keeps a probe-confirmed home on through a single failed recheck", async () => {
+    let answer: () => Promise<unknown> = async () => ({ enabled: true });
+    const bridge = { officeHome: { enabled: () => answer() } } as never;
+    const { result } = renderHook(() => useOfficeHomeFlag(bridge));
+    await waitFor(() => expect(result.current).toBe(true));
+    answer = async () => { throw bridgeError("unavailable"); };
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(result.current).toBe(true);
+  });
+
   // Fault: one transient `unavailable` on a focus recheck switched an active home off.
   it("keeps a confirmed home on through a single failed recheck", async () => {
     let answer: () => Promise<unknown> = async () => ({ enabled: true });

@@ -74,9 +74,11 @@ export function useOfficeHomeFlag(bridge: OfficeHomeBridge | undefined): OfficeH
       (error: unknown) => {
         if (!isUnavailable(error)) console.warn("[office-home] probe failed", error instanceof Error ? error.name : "UnknownError");
         if (!live) return;
-        // A network hiccup never overrides a positive snapshot.
-        if (read === true && !isUnavailable(error)) { setProbed(true); return; }
-        if (read === true && probedRef.current === true && strikes.current === 0) {
+        // A home already confirmed (snapshot or an earlier probe) is not switched off by a network
+        // hiccup, and only by a second `unavailable` a moment later; a cold start stays fail-closed.
+        const confirmed = read === true || probedRef.current === true;
+        if (confirmed && !isUnavailable(error)) { setProbed(true); return; }
+        if (confirmed && probedRef.current === true && strikes.current === 0) {
           strikes.current = 1;
           retry = setTimeout(() => setRecheck((value) => value + 1), FLAG_RECHECK_RETRY_MS);
           return;
@@ -135,10 +137,17 @@ export const UNDO_MAX = 5;
 /** Removed ids remembered per view to drop stale list replies (oldest forgotten first). */
 const REMOVING_MAX = 64;
 
-function rememberRemoving(set: Set<string>, id: string): void {
-  set.delete(id);
-  set.add(id);
-  while (set.size > REMOVING_MAX) set.delete(set.values().next().value as string);
+/** Remembers a removal with the row's revision: a reply holding a newer revision (reopened elsewhere) is live again. */
+function rememberRemoving(map: Map<string, number>, id: string, revision: number): void {
+  map.delete(id);
+  map.set(id, revision);
+  while (map.size > REMOVING_MAX) map.delete(map.keys().next().value as string);
+}
+
+/** False for a row removed here at this revision or older; a newer revision is a reopened file. */
+function stillRemoved(map: Map<string, number>, item: OfficeHomeItem): boolean {
+  const removedAt = map.get(item.id);
+  return removedAt !== undefined && item.revision <= removedAt;
 }
 
 /** The reply's rows, except where this view already holds a newer revision of the same row. */
@@ -188,7 +197,7 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   // Ids removed in this view: a list reply read before the removal must not bring them back.
-  const removing = useRef(new Set<string>());
+  const removing = useRef(new Map<string, number>());
   // Bumped by every list load: a next-page reply from an older load is dropped.
   const listGeneration = useRef(0);
 
@@ -199,14 +208,17 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
     Promise.all([officeHome.list({ view: "recent", limit: 24 }), officeHome.list({ view: "pinned", limit: 24 })]).then(
       ([recent, pinned]) => {
         if (!current || generationAtStart !== listGeneration.current) return;
-        const keep = (item: OfficeHomeItem) => !removing.current.has(item.id);
+        const keep = (item: OfficeHomeItem) => !stillRemoved(removing.current, item);
+        const recentItems = recent.items.filter(keep);
+        const pinnedItems = pinned.items.filter(keep);
         // Rows changed here since the read started (a confirmed pin) keep their newer revision.
-        setItems((local) => preferNewer(recent.items.filter(keep), local));
-        setPinnedServer((local) => preferNewer(pinned.items.filter(keep), local));
+        setItems((local) => preferNewer(recentItems, local));
+        setPinnedServer((local) => preferNewer(pinnedItems, local));
         setCounts(recent.counts); setAsOf(recent.asOf); setStatus("ready");
         setCursors({ recent: recent.nextCursor, pinned: pinned.nextCursor });
+        // The warm cache holds the reconciled rows, so a remount never shows a removed card.
         memory.delete(cacheKey);
-        memory.set(cacheKey, { items: recent.items, pinned: pinned.items, counts: recent.counts, asOf: recent.asOf });
+        memory.set(cacheKey, { items: recentItems, pinned: pinnedItems, counts: recent.counts, asOf: recent.asOf });
         while (memory.size > MEMORY_MAX) memory.delete(memory.keys().next().value as string);
       },
       (error: unknown) => {
@@ -228,7 +240,7 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
     officeHome.list({ view, limit: 24, cursor }).then(
       (raw) => {
         if (!live.current || generationAtStart !== listGeneration.current) return;
-        const reply = { ...raw, items: raw.items.filter((item) => !removing.current.has(item.id)) };
+        const reply = { ...raw, items: raw.items.filter((item) => !stillRemoved(removing.current, item)) };
         const append = (list: OfficeHomeItem[]) => mergeById(list, reply.items.filter((item) => !list.some((entry) => entry.id === item.id)));
         if (view === "recent") setItems((list) => [...list, ...reply.items.filter((item) => !list.some((entry) => entry.id === item.id))]);
         else setPinnedServer((list) => append(list));
@@ -262,7 +274,8 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
         console.warn("[office-home] pin failed", error instanceof Error ? error.name : "UnknownError");
         setPending((list) => list.filter((entry) => entry.id !== item.id));
         // The gateway's pin cap: a retry cannot work until the owner unpins a file, so say so.
-        if (code === "limit") setRemoveError(`You can pin up to ${OFFICE_HOME_MAX_PINNED} files. Unpin one first.`);
+        // Any other failure (offline, busy bridge) is said too: the choice never just disappears.
+        setRemoveError(code === "limit" ? `You can pin up to ${OFFICE_HOME_MAX_PINNED} files. Unpin one first.` : `Couldn't pin ${item.name} · Try again`);
       },
     );
   }, [officeHome]);
@@ -298,7 +311,12 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
       setPending((list) => list.filter((entry) => entry.id !== id));
       setRemoveError("Couldn't pin · No longer on your home");
       reload();
-    }, (error: unknown) => console.warn("[office-home] reread failed", error instanceof Error ? error.name : "UnknownError"));
+    }, (error: unknown) => {
+      console.warn("[office-home] reread failed", error instanceof Error ? error.name : "UnknownError");
+      // Clear this lookup so a retry starts from the current revision, and say it failed.
+      if (resolutions.current.get(id) === token) resolutions.current.delete(id);
+      if (live.current) setRemoveError("Couldn't check the latest pin · Try keep mine again");
+    });
   }, [pending, officeHome, sendPin, reload]);
 
   const useTheirs = useCallback((id: string) => {
@@ -316,7 +334,7 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
     if (!officeHome) return;
     const seq = ++removalSeq.current;
     // A list reply that started before this click must not bring the card back.
-    rememberRemoving(removing.current, item.id);
+    rememberRemoving(removing.current, item.id, item.revision);
     // Optimistic: the card goes at once; a failure puts it back and says so.
     setItems((list) => list.filter((entry) => entry.id !== item.id));
     setPinnedServer((list) => list.filter((entry) => entry.id !== item.id));
@@ -324,6 +342,8 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
       ({ revision }) => {
         if (!live.current) return;
         // Ordered by click, not by reply, so a slow older reply never takes the newer one's place.
+        // The removal's own revision: only a newer one (reopened elsewhere) shows the card again.
+        rememberRemoving(removing.current, item.id, revision);
         setRemovals((list) => [...list, { item, revision, seq, until: Date.now() + UNDO_WINDOW_MS }].sort((x, y) => x.seq - y.seq).slice(-UNDO_MAX));
         // The server stops counting a removed row as pinned; Undo reloads the count.
         if (item.pinnedAt !== null) setCounts((value) => (value && value.pinned !== null ? { ...value, pinned: Math.max(0, value.pinned - 1) } : value));

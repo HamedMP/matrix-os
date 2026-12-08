@@ -180,7 +180,7 @@ export interface MatrixOSOfficeHome {
    * records where the owner left an existing row; "save" records an edit without reordering.
    * `edited` is read only with "open".
    */
-  touch(options: { path: string; source?: OfficeHomeSource; anchor?: OfficeHomeAnchor; intent?: "open" | "anchor" | "save"; edited?: boolean }): Promise<{ item: OfficeHomeItem }>;
+  touch(options: { path: string; source?: OfficeHomeSource; anchor?: OfficeHomeAnchor; intent?: "open" | "anchor" | "save"; edited?: boolean; editedAt?: string }): Promise<{ item: OfficeHomeItem }>;
   pin(options: { id: string; pinned: boolean; baseRevision: number }): Promise<{ item: OfficeHomeItem }>;
   remove(options: { id: string; baseRevision: number }): Promise<{ removed: true; revision: number }>;
   /** Undoes a remove at the revision `remove` answered; the row returns with its pin and place. */
