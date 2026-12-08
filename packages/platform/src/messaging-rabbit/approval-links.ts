@@ -62,17 +62,24 @@ export function createApprovalLinks(db: Kysely<ApprovalLinkDatabase>, now: () =>
       .returningAll().executeTakeFirst() ?? null;
   }
 
-  async function settle(tokenHash: string, outcome: 'decided' | 'retry', surface: string): Promise<void> {
+  /** Only the claim that owns `revision` may settle: a slower, expired claim cannot clear or complete a newer one. */
+  async function settle(tokenHash: string, revision: number, outcome: 'decided' | 'retry', surface: string): Promise<void> {
     if (outcome === 'retry') {
-      await db.updateTable('messaging_approval_links').set({ state: 'pending', decision: null, lease_until: null }).where('token_hash', '=', tokenHash).where('state', '=', 'submitting').execute();
+      await db.updateTable('messaging_approval_links').set({ state: 'pending', decision: null, lease_until: null }).where('token_hash', '=', tokenHash)
+        .where('state', '=', 'submitting').where('revision', '=', revision).execute();
       return;
     }
     await db.updateTable('messaging_approval_links').set({ state: 'decided', lease_until: null, decided_surface: surface, decided_at: now() })
-      .where('token_hash', '=', tokenHash).where('state', '=', 'submitting').execute();
+      .where('token_hash', '=', tokenHash).where('state', '=', 'submitting').where('revision', '=', revision).execute();
   }
 
   async function sweep(): Promise<void> {
     const at = now();
+    // A crash between claim and settle: past its lease the link is usable again, or expired if its time is up.
+    await db.updateTable('messaging_approval_links').set({ state: 'pending', decision: null, lease_until: null }).where('state', '=', 'submitting')
+      .where('lease_until', '<', at).where('expires_at', '>', at).execute();
+    await db.updateTable('messaging_approval_links').set({ state: 'expired' }).where('state', '=', 'submitting').where('lease_until', '<', at)
+      .where('expires_at', '<=', at).execute();
     await db.updateTable('messaging_approval_links').set({ state: 'expired' }).where('state', '=', 'pending').where('expires_at', '<=', at).execute();
     await db.deleteFrom('messaging_approval_links').where('state', 'in', ['decided', 'expired']).where('created_at', '<', new Date(at.getTime() - 30 * 86_400_000)).execute();
   }
