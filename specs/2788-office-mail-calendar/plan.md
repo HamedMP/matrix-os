@@ -147,7 +147,7 @@ Test boundaries used throughout:
 ### O4 `feat(office): add home sources, Shared with me, Org, Trash and Ask a rabbit`
 
 **Files:**
-- `packages/gateway/src/office/home/sources.ts`: Drive goes through `google_drive/list_files`, filtered to docx/xlsx; Shared and Org go through the WS-11 service; Trash goes through WS-9.
+- `packages/gateway/src/office/home/sources.ts`: Drive lists DOCX/XLSX via `google_drive/list_files` and returns opaque remote references without a local path or thumbnail requirement. An owner-authorized open resolves the current Drive account binding and fetches bytes through the provider as an unsaved document. Shared and Org go through the WS-11 service. Local Trash goes through WS-9.
 - `home/apps/_shared/office-ui/home/{SourceChips.tsx,AskRabbitBox.tsx}`
 - `home/apps/docs/src/ui/agent/start-from-prompt.ts`
 - `home/apps/sheets/src/agent/start-from-prompt.ts`
@@ -156,6 +156,7 @@ Test boundaries used throughout:
 - `tests/gateway/office/home-sources.test.ts`:
   - a missing WS-11 gives `counts.shared = null`, and the nav entry is hidden;
   - Drive not connected gives the "Connect Drive" chip;
+  - a listed Drive document with no local copy opens from the real gateway and provider fixture. No local file exists before the user saves. Revoked or mismatched Drive access returns a generic refusal and fetches no file.
   - provider timeout is 10 s.
 - `tests/default-apps/office-ui/ask-rabbit.test.tsx`:
   - the result is an unsaved document with proposed changes and nothing is saved;

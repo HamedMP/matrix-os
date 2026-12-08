@@ -268,11 +268,13 @@ OfficeAnchorSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("paragraph"), index: z.int().min(0).max(1_000_000), label: z.string().max(120) }),
   z.strictObject({ kind: z.literal("cell"), sheet: z.string().min(1).max(31), ref: z.string().regex(/^[A-Z]{1,3}[1-9][0-9]{0,6}$/), label: z.string().max(120) }),
 ])
-OfficeHomeItemSchema = z.strictObject({ id: z.uuid(), app, path: HomeRelativePath /* ≤4096, app-files rules */, name: z.string().max(255),
+OfficeLocalHomeItemSchema = z.strictObject({ id: z.uuid(), app, path: HomeRelativePath /* ≤4096, app-files rules */, name: z.string().max(255),
   source, sourceLabel: z.string().max(80), lastOpenedAt: z.iso.datetime(), lastEditedAt: z.iso.datetime().nullable(),
   lastEditedBy: z.strictObject({ kind: z.enum(["owner","agent","member"]), label: z.string().max(80) }).nullable(),
   pinnedAt: z.iso.datetime().nullable(), anchor: OfficeAnchorSchema.nullable(), revisionCount: z.int().min(0).nullable(),
   trackChanges: z.boolean().nullable(), state: z.enum(["ok","missing"]), revision: z.int().min(1) })
+OfficeDriveHomeItemSchema = OfficeLocalHomeItemSchema.omit({ path: true }).extend({ kind: z.literal("drive"), driveRef: OpaqueDriveRefSchema })
+OfficeHomeItemSchema = z.union([OfficeLocalHomeItemSchema, OfficeDriveHomeItemSchema])
 OfficeHomeListRequestSchema   = { app, view, source?: OfficeSourceSchema, cursor?: z.string().max(256), limit: z.int().min(1).max(50).default(24) }
 OfficeHomeListResponseSchema  = { items: OfficeHomeItemSchema[] /* ≤50 */, nextCursor: string|null,
                                   counts: { pinned: int|null, shared: int|null, org: int|null, trash: int|null }, asOf: iso }
@@ -359,6 +361,7 @@ The apps use the bridge route `POST /api/bridge/office` with `{ app, input: { ki
 | Route | Principal | Extra checks | Limits |
 |---|---|---|---|
 | `/api/office/home/*`, `/api/office/*/thumbnail` | owner, via the request-principal helpers (`packages/gateway/src/request-principal.ts`, owner checked against `officeFenceOwnerIds()` as `app-files/routes.ts:78-84` does); members and peers get 403. WS-2 scoped tokens need `office:read` (list, thumbnail) or `office:write` (touch, pin, remove, restore, import) | validate home containment and reject protected paths for metadata, including a missing target. Use `resolveExistingFileApiPath` only when reading file contents | `bodyLimit` 64 KiB (import: 128 KiB), errors via `onError` → `too_large`; Zod strict |
+| `POST /api/office/home/drive/open` | owner with current Drive access for the listed source account, or an owner token with `office:read` | validate bounded opaque Drive reference and file type against the current account binding. Read only through the provider integration | 1 KiB request body. Bound download to the editor file budget and provider timeout. Return an unsaved document until the owner saves a local copy. |
 | `POST /api/bridge/office` | owner session plus the app identity bound by the shell | app ∈ {docs, sheets}, `listingTrust: first_party`, manifest `files` permission (same admission as `app-files/routes.ts:73-89`) | as above; per-app in-flight budget 4 |
 | existing `/api/office/*` and `/api/bridge/files` | unchanged | unchanged | unchanged |
 | integration actions | the bridge capability path (`/api/bridge/capabilities`) | writes need approval when called by an agent; in-app sends need an explicit click | reply caps in `app-capabilities.ts` |
