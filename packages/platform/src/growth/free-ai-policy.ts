@@ -50,13 +50,16 @@ export function nextUtcMidnight(at: Date): { at: string; afterSeconds: number } 
 /**
  * An upper bound on the owner's promotional spend in the current UTC day,
  * across every runtime: the promotional part of each funded reservation
- * created today, reduced to its actual cost once settled or released.
+ * created today, reduced to its actual cost once settled or released, and
+ * zero for one that expired before it started.
  */
 export async function readOwnerPromotionalSpendToday(executor: Executor, ownerId: string, at: Date): Promise<number> {
   const result = await sql<{ spent: string | null }>`
     SELECT COALESCE(SUM(CASE
       WHEN r.status = 'released' THEN LEAST(r.promotional_reserved_microusd, COALESCE(r.actual_microusd, 0))
       WHEN r.status = 'settled' THEN LEAST(r.promotional_reserved_microusd, COALESCE(r.actual_microusd, r.reserved_microusd))
+      -- Expired before it started: nothing ran, its hold was returned. Started ones keep the hold (usage unknown).
+      WHEN r.status = 'expired' AND r.started_at IS NULL THEN 0
       ELSE r.promotional_reserved_microusd
     END), 0) AS spent
     FROM ai_funded_usage_reservations r
