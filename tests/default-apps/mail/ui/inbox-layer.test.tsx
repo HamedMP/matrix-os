@@ -130,9 +130,71 @@ it("reopens Assistant redlines in a provider draft and sends exactly once after 
   const confirmation = await screen.findByRole("alertdialog", { name: "Unresolved changes" });
   expect(sendCalls()).toHaveLength(0);
   await act(async () => { fireEvent.click(within(confirmation).getByRole("button", { name: "Accept all and send" })); });
-  expect(sendCalls()).toHaveLength(1);
+  await vi.waitFor(() => expect(sendCalls()).toHaveLength(1));
   expect(sendCalls()[0][2]).toEqual({ draftId: "original-draft" });
   const updated = service.mock.calls.find(([, action]) => action === "update_draft")?.[2];
   expect(updated).toMatchObject({ bodyText: expect.stringContaining("from the Assistant") });
   expect(updated).not.toMatchObject({ bodyHtml: expect.stringContaining("redline-ins") });
+});
+
+it("opens Settings Connect Apps from the no-account card and never calls Outlook", async () => {
+  const { bridge, service } = installBridge(true);
+  bridge.integrations = async () => [];
+  const openApp = vi.fn();
+  vi.stubGlobal("MatrixOS", { ...bridge, openApp });
+  const view = render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Connect an account" }));
+  expect(openApp).toHaveBeenCalledWith("Settings", "settings://integrations?connect=gmail");
+  expect(service).not.toHaveBeenCalled();
+  view.unmount();
+  vi.stubGlobal("MatrixOS", { ...bridge, integrations: async () => [
+    { service: "microsoft_outlook", account_label: "Work", status: "active" },
+  ] });
+  render(<App />);
+  expect(await screen.findByText("Outlook mail is coming soon")).toBeTruthy();
+  expect(service).not.toHaveBeenCalled();
+});
+
+it("computes home counts from synced Gmail summaries and drafts Rabbit output as a reviewable proposal", async () => {
+  const { bridge, service } = installBridge(true);
+  bridge.capabilities = async () => ({ version: 1, integrations: true, ai: true });
+  const generate = vi.fn(async () => ({ text: "Hello from a rabbit." }));
+  vi.stubGlobal("MatrixOS", { ...bridge, ai: { generate } });
+  render(<App />);
+  await screen.findByRole("grid");
+  fireEvent.click(screen.getByRole("button", { name: "Home" }));
+  const home = screen.getByRole("region", { name: "Mail home" });
+  expect(within(home).getByText("Based on the last 25 conversations.")).toBeTruthy();
+  expect(within(home).getByRole("heading", { name: "Needs reply 25" })).toBeTruthy();
+  expect(generate).not.toHaveBeenCalled();
+  fireEvent.change(await within(home).findByRole("textbox", { name: "Ask a rabbit to draft" }), { target: { value: "Write a short thank-you" } });
+  fireEvent.click(within(home).getByRole("button", { name: "Draft it" }));
+  expect(await screen.findByText("Inserted by Assistant")).toBeTruthy();
+  expect(generate).toHaveBeenCalledOnce();
+  expect(service.mock.calls.some(([, action]) => action === "send_draft")).toBe(false);
+});
+
+it("reports Reconnecting at 800 ms and Offline at five seconds of a pending inbox refresh", async () => {
+  const { service } = installBridge(true);
+  render(<App />);
+  await screen.findByText(/Up to date/);
+  const request = service.getMockImplementation()!;
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  service.mockImplementation(async (...args) => {
+    if (args[1] === "list_threads_query") await pending;
+    return request(...args);
+  });
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+    expect(screen.getByText("Reconnecting")).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(4200); });
+    expect(screen.getByText("Offline")).toBeTruthy();
+    await act(async () => { release(); });
+    expect(screen.getByText(/Up to date/)).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
 });

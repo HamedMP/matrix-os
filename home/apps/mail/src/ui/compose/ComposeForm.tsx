@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Maximize2, Minimize2, Paperclip, Send, Trash2, X } from "lucide-react";
-import { ReviewBar, TextField } from "../../../../_shared/office-ui";
+import { ReviewBar, TextField, withHitstop } from "../../../../_shared/office-ui";
 import type { DraftIssue } from "../../../../_shared/office-accounts/types/mail";
 import { collectKnownAddresses } from "../../compose/address-book";
 import { formatBytes } from "../../compose/attachments";
@@ -55,6 +55,7 @@ export function ComposeForm(props: ComposeFormProps) {
   const editor = useRef<RichEditorHandle>(null);
   const send = useRef<HTMLButtonElement>(null);
   const review = useRef<HTMLDivElement>(null);
+  const composer = useRef<HTMLElement>(null);
 
   const [signatures] = useState(() => createSignatureStore(bridge));
   const [showCopies, setShowCopies] = useState(draft.draft.cc.length > 0 || draft.draft.bcc.length > 0);
@@ -115,6 +116,15 @@ export function ComposeForm(props: ComposeFormProps) {
     else void submit();
   };
 
+  const acceptAll = (after?: () => void) => {
+    const revision = store.getSnapshot().drafts[id]?.revision;
+    withHitstop(() => {
+      if (revision !== store.getSnapshot().drafts[id]?.revision || !composer.current) return;
+      body.accept("all");
+      after?.();
+    }, composer.current);
+  };
+
   const close = () => {
     const latest = store.getSnapshot().drafts[id];
     const pristine = latest && latest.kind === "new" && !latest.draft.id && !latest.draft.subject.trim()
@@ -148,7 +158,7 @@ export function ComposeForm(props: ComposeFormProps) {
   );
 
   return (
-    <section className={popped ? "mail-compose mail-compose--popped" : "mail-compose"} aria-label={title} data-mail-keys="off">
+    <section ref={composer} className={popped ? "mail-compose mail-compose--popped" : "mail-compose"} aria-label={title} data-mail-keys="off">
       <header className="mail-compose__header">
         <h2 className="mail-compose__title">{title}</h2>
         <button type="button" className="oui-icon-button" aria-label={popped ? "Dock composer" : "Pop out composer"} title={popped ? "Dock" : "Pop out"} onClick={onTogglePop}>
@@ -186,7 +196,7 @@ export function ComposeForm(props: ComposeFormProps) {
               onNext={() => setReviewIndex(Math.min(changes.length - 1, index + 1))}
               onAccept={() => current && body.accept([current.id])}
               onReject={() => current && body.reject([current.id])}
-              onAcceptAll={() => body.accept("all")}
+              onAcceptAll={() => acceptAll()}
               onRejectAll={() => body.reject("all")}
               busy={busy}
               detail={current ? `${current.kind === "insert" || current.kind === "moveTo" ? "Inserted" : "Deleted"} by ${current.author}` : undefined}
@@ -279,7 +289,7 @@ export function ComposeForm(props: ComposeFormProps) {
       )}
       <ConfirmSend open={confirming} pending={changes.length} onCancel={() => setConfirming(false)}
         onReview={() => { setConfirming(false); requestAnimationFrame(() => review.current?.querySelector("button")?.focus()); }}
-        onConfirm={() => { setConfirming(false); body.accept("all"); void submit(); }}
+        onConfirm={() => { setConfirming(false); acceptAll(() => void submit()); }}
       />
       <DiscardDialog
         open={discardOpen}
