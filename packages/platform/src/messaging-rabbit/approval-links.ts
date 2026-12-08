@@ -11,8 +11,6 @@ export interface ApprovalLinkDatabase {
 }
 export type ApprovalLinkRow = ApprovalLinkDatabase['messaging_approval_links'];
 export const APPROVAL_LINK_TTL_MS = 24 * 3_600_000;
-/** High-risk actions (the spending class lands with WS-6) get the shorter window. */
-export const APPROVAL_LINK_HIGH_RISK_TTL_MS = 3_600_000;
 export const APPROVAL_LINKS_PER_OWNER = 100;
 export const APPROVAL_LEASE_MS = 30_000;
 export const hashApprovalToken = (token: string) => createHash('sha256').update(token).digest('hex');
@@ -27,7 +25,7 @@ export class ApprovalLinkError extends Error {
  */
 export function createApprovalLinks(db: Kysely<ApprovalLinkDatabase>, now: () => Date = () => new Date()) {
   async function create(input: { owner: string; machineId: string; chatId: string; runId: string; approvalId: string; actionDigest?: string;
-    title: string; risk: 'low' | 'medium' | 'high'; channel: 'whatsapp' | 'telegram' }): Promise<{ token: string; expiresAt: Date }> {
+    title: string; risk: 'low' | 'medium'; channel: 'whatsapp' | 'telegram' }): Promise<{ token: string; expiresAt: Date }> {
     return db.transaction().execute(async (trx) => {
       await sql`SELECT pg_advisory_xact_lock(hashtext(${`approval-links:${input.owner}`}))`.execute(trx);
       const at = now();
@@ -40,7 +38,7 @@ export function createApprovalLinks(db: Kysely<ApprovalLinkDatabase>, now: () =>
       await trx.updateTable('messaging_approval_links').set({ state: 'expired' }).where('owner', '=', input.owner).where('approval_id', '=', input.approvalId)
         .where('state', '=', 'pending').execute();
       const token = randomBytes(32).toString('base64url');
-      const expiresAt = new Date(at.getTime() + (input.risk === 'high' ? APPROVAL_LINK_HIGH_RISK_TTL_MS : APPROVAL_LINK_TTL_MS));
+      const expiresAt = new Date(at.getTime() + APPROVAL_LINK_TTL_MS);
       await trx.insertInto('messaging_approval_links').values({ token_hash: hashApprovalToken(token), owner: input.owner, machine_id: input.machineId, chat_id: input.chatId,
         run_id: input.runId, approval_id: input.approvalId, action_digest: input.actionDigest ?? null, title: input.title.slice(0, 640), risk: input.risk, channel: input.channel,
         state: 'pending', lease_until: null, decided_surface: null, decision: null, revision: 1, expires_at: expiresAt, decided_at: null, created_at: at }).execute();
@@ -59,6 +57,7 @@ export function createApprovalLinks(db: Kysely<ApprovalLinkDatabase>, now: () =>
     const at = now();
     return await db.updateTable('messaging_approval_links').set({ state: 'submitting', decision, lease_until: new Date(at.getTime() + APPROVAL_LEASE_MS), revision: sql<number>`revision + 1` })
       .where('token_hash', '=', hashApprovalToken(token)).where('owner', '=', owner).where('expires_at', '>', at)
+      .where('risk', 'in', ['low', 'medium'])
       .where((eb) => eb.or([eb('state', '=', 'pending'), eb.and([eb('state', '=', 'submitting'), eb('lease_until', '<', at)])]))
       .returningAll().executeTakeFirst() ?? null;
   }
@@ -95,14 +94,12 @@ export interface ApprovalLinkRequest { owner: string; machineId: string; chatId:
   approval: { approvalId: string; actionDigest?: string; title: string; risk: 'low' | 'medium' | 'high' } }
 
 /**
- * R-W7: a high-risk approval (the class spending falls in) gets a link only when the canonical approval
- * carries its action digest, so the decision is pinned to exactly that action. Without it the channel
- * points the owner to Matrix instead (null). The canonical approval has no amount, vendor, payment
- * method or requester fields yet, so the page cannot show them; those land with the WS-6 spending class.
+ * R-W7: High-risk approvals require decision details the canonical approval does
+ * not carry yet (amount, vendor, payment method and requester). Send the owner to Matrix.
  */
 export function createApprovalLinkIssuer(links: Pick<ApprovalLinks, 'create'>, publicOrigin: string) {
   return (channel: 'whatsapp' | 'telegram') => async (input: ApprovalLinkRequest): Promise<string | null> => {
-    if (input.approval.risk === 'high' && !input.approval.actionDigest) return null;
+    if (input.approval.risk === 'high') return null;
     const { token } = await links.create({ owner: input.owner, machineId: input.machineId, chatId: input.chatId, runId: input.runId, channel,
       approvalId: input.approval.approvalId, title: input.approval.title, risk: input.approval.risk,
       ...(input.approval.actionDigest ? { actionDigest: input.approval.actionDigest } : {}) });

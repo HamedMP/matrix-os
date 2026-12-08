@@ -10,7 +10,7 @@ import type { Kysely } from "kysely";
 import { createTestPlatformDb, destroyTestPlatformDb } from "./platform-db-test-helper.js";
 import type { PlatformDB } from "../../packages/platform/src/db.js";
 import { migrateMessagingV2 } from "../../packages/platform/src/database/migrations/messaging-v2.js";
-import { createApprovalLinkIssuer, createApprovalLinks, APPROVAL_LINK_HIGH_RISK_TTL_MS, APPROVAL_LINKS_PER_OWNER, type ApprovalLinkDatabase } from "../../packages/platform/src/messaging-rabbit/approval-links.js";
+import { createApprovalLinkIssuer, createApprovalLinks, APPROVAL_LINK_TTL_MS, APPROVAL_LINKS_PER_OWNER, hashApprovalToken, type ApprovalLinkDatabase } from "../../packages/platform/src/messaging-rabbit/approval-links.js";
 import { createApprovalRoutes } from "../../packages/platform/src/messaging-rabbit/approval-routes.js";
 import { createTelegramRepository } from "../../packages/platform/src/telegram/repository.js";
 import { createTelegramService } from "../../packages/platform/src/telegram/service.js";
@@ -36,8 +36,8 @@ function setup() {
   const app = new Hono().route("/", createApprovalRoutes({ links, relay, resolveOwner: async () => caller, publicOrigin: origin, publishableKey: "pk_test_x", now: () => clock }));
   return { links, app };
 }
-const link = (links: ReturnType<typeof setup>["links"], risk: "low" | "high" = "low") => links.create({ owner: "user_owner", machineId: "machine_1", chatId: "chat_1",
-  runId: "run_1", approvalId: "approval_1", title: "Book a table for two at 7pm", risk, channel: "whatsapp" });
+const link = (links: ReturnType<typeof setup>["links"]) => links.create({ owner: "user_owner", machineId: "machine_1", chatId: "chat_1",
+  runId: "run_1", approvalId: "approval_1", title: "Book a table for two at 7pm", risk: "low", channel: "whatsapp" });
 const decide = (app: Hono, token: string, decision = "approve", from = origin) => app.request(`/api/messaging/approvals/${token}/decision`,
   { method: "POST", headers: { "content-type": "application/json", origin: from }, body: JSON.stringify({ decision }) });
 
@@ -78,20 +78,29 @@ describe("Approval links (R-W7)", () => {
     expect(relay).toHaveBeenCalledTimes(1);
   });
 
-  it("issues no link for a high-risk approval without its canonical action digest (codex P1-6)", async () => {
+  it("refuses high-risk approval links even with a digest and keeps low- and medium-risk links", async () => {
     const { links } = setup();
     const issue = createApprovalLinkIssuer(links, origin)("whatsapp");
     const base = { owner: "user_owner", machineId: "machine_1", chatId: "chat_1", runId: "run_1" };
     const approval = { approvalId: "approval_pay", title: "Pay $310 for the flight", risk: "high" as const, allowedDecisions: ["approve", "decline"] };
     expect(await issue({ ...base, approval })).toBeNull();
+    expect(await issue({ ...base, approval: { ...approval, actionDigest: "d".repeat(64) } })).toBeNull();
     const rows = await (db.kysely as unknown as Kysely<ApprovalLinkDatabase>).selectFrom("messaging_approval_links").select("approval_id").execute();
     expect(rows).toEqual([]);
-    // With the digest the link is issued and pins it, so the decision applies to exactly that action.
-    const url = await issue({ ...base, approval: { ...approval, actionDigest: "d".repeat(64) } });
-    expect(url).toMatch(new RegExp(`^${origin}/approve/[A-Za-z0-9_-]{43}$`));
-    expect(await links.view(url!.split("/").at(-1)!, "user_owner")).toMatchObject({ action_digest: "d".repeat(64), risk: "high" });
-    // Lower-risk approvals keep their link without a digest.
-    expect(await issue({ ...base, approval: { ...approval, approvalId: "approval_low", risk: "medium" } })).toMatch(/\/approve\//);
+    for (const risk of ["low", "medium"] as const) {
+      expect(await issue({ ...base, approval: { ...approval, approvalId: `approval_${risk}`, risk } })).toMatch(/\/approve\//);
+    }
+  });
+
+  it("blocks an already-issued high-risk link from offering or relaying a decision", async () => {
+    const { links, app } = setup();
+    const { token } = await link(links);
+    await (db.kysely as unknown as Kysely<ApprovalLinkDatabase>).updateTable("messaging_approval_links")
+      .set({ risk: "high", action_digest: "d".repeat(64) })
+      .where("token_hash", "=", hashApprovalToken(token)).executeTakeFirstOrThrow();
+    expect(await (await app.request(`/api/messaging/approvals/${token}`)).json()).toMatchObject({ state: "expired" });
+    expect((await decide(app, token)).status).toBe(409);
+    expect(relay).not.toHaveBeenCalled();
   });
 
   it("keeps the link usable after a relay failure, and the retry applies once", async () => {
@@ -133,10 +142,10 @@ describe("Approval links (R-W7)", () => {
     expect(relay).not.toHaveBeenCalled();
   });
 
-  it("expires a high-risk link after one hour and caps live links per owner", async () => {
+  it("expires a low-risk link after 24 hours and caps live links per owner", async () => {
     const { links, app } = setup();
-    const { token } = await link(links, "high");
-    clock = new Date(clock.getTime() + APPROVAL_LINK_HIGH_RISK_TTL_MS);
+    const { token } = await link(links);
+    clock = new Date(clock.getTime() + APPROVAL_LINK_TTL_MS);
     expect(await (await app.request(`/api/messaging/approvals/${token}`)).json()).toMatchObject({ state: "expired" });
     expect((await decide(app, token)).status).toBe(409);
     for (let i = 0; i < APPROVAL_LINKS_PER_OWNER; i++) await links.create({ owner: "user_cap", machineId: "m", chatId: "chat_1", runId: "run_1", approvalId: `a${i}`, title: "t", risk: "low", channel: "telegram" });
@@ -145,7 +154,7 @@ describe("Approval links (R-W7)", () => {
 });
 
 describe("Telegram sends an approval link for a run waiting on approval", () => {
-  it("replies with the single-use link and never the purchase details", async () => {
+  it("replies with a single-use link for a medium-risk approval", async () => {
     const config = readTelegramConfig({ TELEGRAM_BOT_TOKEN: `123456:${"A".repeat(35)}`, TELEGRAM_BOT_USERNAME: "matrix_os_bot",
       TELEGRAM_WEBHOOK_SECRET: "s".repeat(40), TELEGRAM_WEBHOOK_PATH_SECRET: "p".repeat(40) })!;
     const repository = createTelegramRepository(db, Buffer.alloc(32, 3), () => clock.getTime());
@@ -154,7 +163,7 @@ describe("Telegram sends an approval link for a run waiting on approval", () => 
     const linked = await repository.confirm("user_owner", (await repository.pending("user_owner"))!.linkId);
     const api = { sendMessage: vi.fn(async () => undefined) };
     const agent = { start: vi.fn(async () => ({ machineId: "machine_1", chatId: "chat_1", runId: "run_1" })),
-      poll: vi.fn(async () => ({ state: "approval", approval: { approvalId: "approval_1", title: "Pay $310 for the flight", risk: "high", allowedDecisions: ["approve", "decline"] } })) };
+      poll: vi.fn(async () => ({ state: "approval", approval: { approvalId: "approval_1", title: "Reserve the table", risk: "medium", allowedDecisions: ["approve", "decline"] } })) };
     const approvalLink = vi.fn(async () => `${origin}/approve/${"t".repeat(43)}`);
     const service = createTelegramService({ config, repository, agent: agent as never, api, enabled: async () => true, publicUrl: origin, now: () => clock.getTime(), approvalLink, logError: () => undefined });
     await repository.enqueue({ id: "tg:1", sender: "42", payload: { kind: "incoming", text: "Book the flight", username: "hamed", connectionId: linked.id }, expiresAt: clock.getTime() + 60_000 });
@@ -163,7 +172,7 @@ describe("Telegram sends an approval link for a run waiting on approval", () => 
     expect(api.sendMessage).toHaveBeenLastCalledWith("42", expect.stringContaining(`${origin}/approve/`));
   });
 
-  it("points to Matrix instead when no link may be issued for the approval (codex P1-6)", async () => {
+  it("sends a high-risk Telegram approval with a digest to the Matrix Chat", async () => {
     const config = readTelegramConfig({ TELEGRAM_BOT_TOKEN: `123456:${"A".repeat(35)}`, TELEGRAM_BOT_USERNAME: "matrix_os_bot",
       TELEGRAM_WEBHOOK_SECRET: "s".repeat(40), TELEGRAM_WEBHOOK_PATH_SECRET: "p".repeat(40) })!;
     const repository = createTelegramRepository(db, Buffer.alloc(32, 3), () => clock.getTime());
@@ -172,14 +181,13 @@ describe("Telegram sends an approval link for a run waiting on approval", () => 
     const linked = await repository.confirm("user_owner", (await repository.pending("user_owner"))!.linkId);
     const api = { sendMessage: vi.fn(async () => undefined) };
     const agent = { start: vi.fn(async () => ({ machineId: "machine_1", chatId: "chat_1", runId: "run_1" })),
-      poll: vi.fn(async () => ({ state: "approval", approval: { approvalId: "approval_1", title: "Pay $310 for the flight", risk: "high", allowedDecisions: ["approve", "decline"] } })) };
+      poll: vi.fn(async () => ({ state: "approval", approval: { approvalId: "approval_1", title: "Pay $310 for the flight", risk: "high", actionDigest: "d".repeat(64), allowedDecisions: ["approve", "decline"] } })) };
     const links = createApprovalLinks(db.kysely as unknown as Kysely<ApprovalLinkDatabase>, () => clock);
     const service = createTelegramService({ config, repository, agent: agent as never, api, enabled: async () => true, publicUrl: origin, now: () => clock.getTime(),
       approvalLink: createApprovalLinkIssuer(links, origin)("telegram"), logError: () => undefined });
     await repository.enqueue({ id: "tg:1", sender: "42", payload: { kind: "incoming", text: "Book the flight", username: "hamed", connectionId: linked.id }, expiresAt: clock.getTime() + 60_000 });
     for (let i = 0; i < 4; i++) await service.tick();
     expect(api.sendMessage).toHaveBeenCalledTimes(1);
-    expect(api.sendMessage.mock.calls[0]![1]).toMatch(/^Matrix needs you\. Open this Chat to continue:/);
-    expect(api.sendMessage.mock.calls[0]![1]).not.toContain("/approve/");
+    expect(api.sendMessage.mock.calls[0]![1]).toBe(`Open Matrix to review this approval.\n${origin}/open?chat=chat_1`);
   });
 });

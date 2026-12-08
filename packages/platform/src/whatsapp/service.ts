@@ -7,9 +7,12 @@ import { WhatsAppPreparedAdmissionSchema, type WhatsAppAgentClient, type WhatsAp
 import type { WhatsAppMatrixCodeLinks } from './matrix-code-link.js';
 
 export const WHATSAPP_LINKED_TEXT = 'Linked to your Matrix. You can text Matrix here any time. Reply STOP to unlink.';
-/** R-W7: the chat carries only the title and the link; amounts and payment details stay on the page. */
+/** R-W7: the chat carries the approval title and single-use link. */
 export function approvalText(title: string, url: string): string {
   return `Matrix needs your OK: ${title.slice(0, 300)}\nApprove or decline here (the link works once):\n${url}`;
+}
+export function approvalHandoffText(chatUrl: string): string {
+  return `Open Matrix to review this approval.\n${chatUrl}`;
 }
 export const WHATSAPP_CODE_REJECTED_TEXT = "That code didn't work. Get a new code in Matrix Settings > Messaging and send it from the number you entered.";
 
@@ -54,7 +57,7 @@ export function createWhatsAppService(deps: {
   codes?: WhatsAppMatrixCodeLinks;
   /** R-W7: a run waiting on an approval gets a single-use approval link instead of a bare Chat link. */
   analytics?: import('../messaging-rabbit/analytics.js').MessagingAnalytics;
-  /** Null: no link may be issued for this approval (high risk without its action digest); the owner is pointed to Matrix. */
+  /** Null sends the owner to the Matrix Chat to review the approval. */
   approvalLink?: (input: { owner: string; machineId: string; chatId: string; runId: string; approval: import('./agent-client.js').WhatsAppAgentApproval }) => Promise<string | null>;
 }) {
   const { config, repository: repo, agent } = deps;
@@ -178,7 +181,7 @@ export function createWhatsAppService(deps: {
         if (await saveCheckpoint(job, { ...job.payload, failures: 0 })) await repo.retry(job.id, job.fence, 2000);
         return;
       }
-      if (result.state === 'approval' && deps.approvalLink) {
+      if (result.state === 'approval' && result.approval.risk !== 'high' && deps.approvalLink) {
         // Already sent: keep waiting for the decision and the answer.
         if (payload.notified?.includes(result.approval.approvalId)) {
           if (await saveCheckpoint(job, { ...job.payload, failures: 0 })) await repo.retry(job.id, job.fence, 5_000);
@@ -194,9 +197,9 @@ export function createWhatsAppService(deps: {
         }
       }
       const chatUrl = matrixChatHandoffUrl(config.publicUrl, payload.checkpoint.chatId);
-      const text = result.state === 'attention' || result.state === 'approval'
-        ? `Your Matrix agent needs your attention. Open this Chat to continue:\n${chatUrl}`
-        : (result.state === 'complete' && result.text || 'Your Matrix agent finished. Open Matrix to view the Chat.');
+      const text = result.state === 'approval' ? approvalHandoffText(chatUrl)
+        : result.state === 'attention' ? `Your Matrix agent needs your attention. Open this Chat to continue:\n${chatUrl}`
+          : (result.state === 'complete' && result.text || 'Your Matrix agent finished. Open Matrix to view the Chat.');
       const fullReplySuffix = '\n\nOpen Matrix for the full reply.';
       const handoff = fullReplySuffix + '\n' + chatUrl;
       const deliveryText = result.state === 'complete' && text.endsWith(fullReplySuffix)
