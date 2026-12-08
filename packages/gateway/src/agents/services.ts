@@ -11,6 +11,8 @@ import { startWatchdog, type Watchdog } from "./watchdog.js";
 import { createSessionsService, type SessionsService } from "./sessions-service.js";
 import type { AgentsAnalytics } from "./analytics.js";
 import { createDecisionsService, type DecisionsService } from "./decisions-service.js";
+import { createBroadcastService, type BroadcastService } from "./broadcast-service.js";
+import { createReviewBatchesService, type ReviewBatchesService } from "./review-batches.js";
 import { createProjectTestsService, type ProjectTestsService } from "./project-tests/service.js";
 import { createRaceService, type RaceGit, type RaceService, type RaceWorktrees } from "./race/service.js";
 import { terminalAgentEnvelope } from "../terminal-agent/envelope.js";
@@ -35,6 +37,8 @@ export interface AgentOrchestrationServices {
   races: RaceService;
   projectTests: ProjectTestsService;
   decisions: DecisionsService;
+  broadcasts: BroadcastService;
+  reviewBatches: ReviewBatchesService;
   sessions: SessionsService;
   stream: AgentsStreamHub;
   close(): Promise<void>;
@@ -104,11 +108,13 @@ export async function createAgentOrchestrationServices(options: {
     db, inbox, computerId: options.computerId, envelope: terminalAgentEnvelope, ...(options.sendText ? { sendText: options.sendText } : {}),
     ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner),
   });
+  const broadcasts = createBroadcastService({ db, nodes, ...(options.now ? { now: options.now } : {}) });
+  const reviewBatches = createReviewBatchesService({ db, nodes, spawn, ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner) });
   const projectTests = createProjectTestsService({ homePath: options.homePath ?? "/nonexistent", ...(options.now ? { now: options.now } : {}) });
   const sessions = createSessionsService({ db, nodes, ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner) });
   const sources: GatewayInboxSource[] = [];
   if (options.terminalEvents) {
-    sources.push(createTerminalStatusInboxSource({ hub: options.terminalEvents, inbox, ownerId, computerId: options.computerId, nodes }));
+    sources.push(createTerminalStatusInboxSource({ hub: options.terminalEvents, inbox, ownerId, computerId: options.computerId, nodes, hasOpenApproval: (ref) => approvals.hasOpenItemForTab(ownerId, ref) }));
   }
   for (const factory of options.inboxSources ?? []) sources.push(factory({ inbox, ownerId }));
   for (const source of sources) source.start();
@@ -141,6 +147,8 @@ export async function createAgentOrchestrationServices(options: {
     races,
     projectTests,
     decisions,
+    broadcasts,
+    reviewBatches,
     sessions,
     stream,
     async close() {
