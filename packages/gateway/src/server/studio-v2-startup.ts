@@ -1,0 +1,145 @@
+import type { createNodeWebSocket } from "@hono/node-ws";
+import type { Hono } from "hono";
+import type { Kysely } from "kysely";
+import type { startUsageHistory } from "../ai-usage/history-service.js";
+import type { PushAdapter } from "../channels/push.js";
+import type { createGatewayOfficeDocuments } from "../office/gateway-wiring.js";
+import type { OsViewStateRepository } from "../os-view-state/repository.js";
+import type { getOptionalRequestPrincipal, requireRequestPrincipal } from "../request-principal.js";
+import type { BotServices } from "../startup/bots.js";
+import type { createGatewayHomeMirrorLifecycle } from "../sync/home-mirror-lifecycle.js";
+import type { TerminalAgentServices } from "../terminal-agent/services.js";
+import type { Watcher } from "../watcher.js";
+import type { createFundedAiServices } from "./funded-ai-services.js";
+import type { ServerMessage } from "./types.js";
+
+/**
+ * Studio v2 startup composer (program spec 2780, ownership: gateway `server.ts` line budget).
+ *
+ * `server.ts` builds one {@link StudioV2StartupContext} and calls {@link startStudioV2} once.
+ * Each workstream mounts its gateway routes and services from a module in its own files
+ * and adds exactly ONE line to {@link STUDIO_V2_MODULES}. Modules start in list order and
+ * close in reverse order. A module that throws or hangs is logged and skipped, so one
+ * workstream cannot take the gateway down; its routes stay unmounted and its feature reads
+ * as unavailable. Every module must still gate its routes behind its Studio v2 flag.
+ */
+export interface StudioV2StartupContext {
+  app: Hono;
+  upgradeWebSocket: ReturnType<typeof createNodeWebSocket>["upgradeWebSocket"];
+  env: Readonly<Record<string, string | undefined>>;
+  homePath: string;
+  /** Owner Postgres (`kyselyInstance`). */
+  kysely: Kysely<any> | null;
+  /** Chat repository Postgres handle (`chatRepository.kysely`). */
+  chatKysely: Kysely<any> | null;
+  /** Owner database services handle (`ownerDatabaseServices.kyselyInstance`). */
+  ownerKysely: Kysely<any> | null;
+  ownerId: string | undefined;
+  ownerIds: readonly string[];
+  handle: string | undefined;
+  requirePrincipal: typeof requireRequestPrincipal;
+  optionalPrincipal: typeof getOptionalRequestPrincipal;
+  broadcastToOwner: (ownerId: string, message: ServerMessage) => void;
+  watcher: Watcher;
+  osViewState: OsViewStateRepository | null;
+  botServices: BotServices | undefined;
+  pushAdapter: PushAdapter;
+  fundedCredentialProvider: ReturnType<typeof createFundedAiServices>["fundedCredentialProvider"];
+  terminalAgents: TerminalAgentServices;
+  officeDocuments: ReturnType<typeof createGatewayOfficeDocuments>;
+  homeMirrorReadiness: ReturnType<typeof createGatewayHomeMirrorLifecycle>["readiness"];
+  usageHistory: ReturnType<typeof startUsageHistory> | undefined;
+}
+
+export interface StudioV2ModuleHandle {
+  close?: () => void | Promise<void>;
+}
+
+export interface StudioV2Module {
+  /** `ws<N>-<area>`, unique. */
+  id: string;
+  start: (ctx: StudioV2StartupContext) => Promise<StudioV2ModuleHandle | void>;
+}
+
+/**
+ * One line per workstream, in start order. Keep entries additive: a workstream
+ * edits only its own line.
+ */
+export const STUDIO_V2_MODULES: readonly StudioV2Module[] = [
+  // ws<N>: { id: "ws<N>-<area>", start: start<Area>Studio },
+];
+
+export interface StudioV2Started {
+  started: string[];
+  failed: string[];
+  close: () => Promise<void>;
+}
+
+interface RunOptions {
+  log: (message: string, moduleId: string, error: unknown) => void;
+  startTimeoutMs?: number;
+}
+
+export const STUDIO_V2_MODULE_START_TIMEOUT_MS = 30_000;
+
+class StudioV2ModuleTimeoutError extends Error {
+  constructor(id: string, ms: number) {
+    super(`Studio v2 module ${id} did not start within ${ms} ms`);
+    this.name = "StudioV2ModuleTimeoutError";
+  }
+}
+
+async function startWithTimeout(module: StudioV2Module, ctx: StudioV2StartupContext, ms: number) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new StudioV2ModuleTimeoutError(module.id, ms)), ms);
+  });
+  try {
+    return await Promise.race([module.start(ctx), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function runStudioV2Modules(
+  ctx: StudioV2StartupContext,
+  modules: readonly StudioV2Module[],
+  options: RunOptions,
+): Promise<StudioV2Started> {
+  const ids = new Set<string>();
+  for (const module of modules) {
+    if (ids.has(module.id)) throw new Error(`Duplicate Studio v2 module id: ${module.id}`);
+    ids.add(module.id);
+  }
+  const timeoutMs = options.startTimeoutMs ?? STUDIO_V2_MODULE_START_TIMEOUT_MS;
+  const started: string[] = [];
+  const failed: string[] = [];
+  const handles: Array<{ id: string; handle: StudioV2ModuleHandle }> = [];
+  for (const module of modules) {
+    try {
+      const handle = await startWithTimeout(module, ctx, timeoutMs);
+      started.push(module.id);
+      if (handle) handles.push({ id: module.id, handle });
+    } catch (error: unknown) {
+      failed.push(module.id);
+      options.log("Studio v2 module failed to start", module.id, error);
+    }
+  }
+  return {
+    started,
+    failed,
+    async close() {
+      for (const { id, handle } of [...handles].reverse()) {
+        try {
+          await handle.close?.();
+        } catch (error: unknown) {
+          options.log("Studio v2 module failed to close", id, error);
+        }
+      }
+    },
+  };
+}
+
+export function startStudioV2(ctx: StudioV2StartupContext, log: RunOptions["log"]): Promise<StudioV2Started> {
+  return runStudioV2Modules(ctx, STUDIO_V2_MODULES, { log });
+}
