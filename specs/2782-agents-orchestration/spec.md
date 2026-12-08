@@ -52,6 +52,9 @@ Where code and the gap reports disagree, the code wins. Paths are under `package
 | 5.2 Swarm overview (3061:16356) | INB-8 |
 | 3c.3 Activity tab (3039:5283), 4.4 dark (3064:23913) | INB-1..4, INB-11 |
 | 3c.4 All caught up (3039:5831), L6.1 Agents empty (3185:126455) | INB-5 |
+| 90.1 Deadlock cycle (3442:238135), 90.2 dark (3442:238423) (section 90: 3442:238131) | LIV-4 |
+| 90.3 Stalled agent (3442:238533), 90.4 dark (3442:238802) (section 90: 3442:238131) | LIV-1, LIV-2 |
+| 90.5 Partial inbox · unreachable computer (3442:238902), 90.6 dark (3442:239149) (section 90: 3442:238131) | INB-5 |
 | L11.1 Archived · chats, sessions and projects (3186:145936) | SES-2 (agent-session rows only; the view is WS-5) |
 | 3c.2 Notification toasts (3039:5102) | INB-9 |
 | 5.4 Ping → jump (3062:19688) | INB-10 |
@@ -84,7 +87,7 @@ Every frame in sections J3, J4 and 80, the race frames in J2 and every 34.x fram
 | 5.7 Team board (3065:20582), 26.3 Factory · one-tap merge approve (3134:75604), 40.2 Internal tools · release approval steps (3139:85579), 38.9 Agents store (3152:108530), 32.7 (3138:83643) | WS-11 / WS-8 / WS-12 | `ActivityInboxItemSchema`; 26.3 merge approvals are not agent-prompt approvals (open question 9) |
 | 31.3 Approvals in Matrix, Slack, email or phone (3136:81387), 41.3 WhatsApp approval links (3140:87956), 81.16 Telegram · agent needs you (3210:189222) | WS-13 / WS-16 | `agents.inbox.list` + `agents.approvals.decide` through a linked human principal (open question 10) |
 
-No frame exists for the deadlock, stall and partially-loaded inbox states. They are specified textually here (LIV-4, LIV-2, INB-5); Hamed must add them in the next design pass (open question 1). The 34.4 computer row ("Computer is reconnecting for 12 minutes", Restart computer, Move agents) is the visual reference for LIV-5.
+The deadlock, stalled-agent, and partially-loaded inbox states are designed in Figma section **90 · Agents states · Deadlock, Stalled & Partial Inbox (2782)** (`3442:238131`, right below section 85): `90.1`/`90.2` light & dark (LIV-4 deadlock cycle + `409 wait_cycle`), `90.3`/`90.4` light & dark (LIV-2 watchdog stall + LIV-1 stale dot), and `90.5`/`90.6` light & dark (INB-5 "Caught up on 3 of 4 computers · build-server unreachable" + single-computer fallback), using plush `Mascot/Rabbit 3D` art and Studio Light/Dark tokens. The 34.4 computer row ("Computer is reconnecting for 12 minutes", Restart computer, Move agents) remains the visual reference for LIV-5.
 
 ## Requirements
 
@@ -188,7 +191,7 @@ No frame exists for the deadlock, stall and partially-loaded inbox states. They 
 
 ## Screen states (quality bar §3)
 
-Every WS-4 screen implements loading, empty, error and offline. Missing frames are open question 1.
+Every WS-4 screen implements loading, empty, error and offline. Deadlock, stalled-agent, and partial-inbox frames are in section 90 (`3442:238131`, `90.1`–`90.6`).
 
 | Screen | Loading | Empty | Error | Offline / partial |
 |---|---|---|---|---|
@@ -435,7 +438,7 @@ Lanes: `tests/perf/agents/**` run in a required `Agents Perf` CI job (selected w
 
 ## Risks and open questions for Hamed
 
-1. Figma has no frames for the Deadlock, Stalled and "caught up on 3 of 4" states. Add them in the next pass?
+1. ~~Figma has no frames for the Deadlock, Stalled and "caught up on 3 of 4" states. Add them in the next pass?~~ **Resolved (2026-12-08):** Added in section **90 · Agents states** (`3442:238131`) in Light & Studio Dark with plush `Mascot/Rabbit 3D` art: `90.1`/`90.2` Deadlock (`3442:238135`, `3442:238423`), `90.3`/`90.4` Stalled (`3442:238533`, `3442:238802`), `90.5`/`90.6` Partial inbox (`3442:238902`, `3442:239149`).
 2. Approve the mobile parity exception (no spawn and no race launch on phones in v1).
 3. Codex hooks: does `PermissionRequest` in `hooks.json` honour a returned decision? It needs a spike. Without it, Codex terminals are observe-only, while Codex chat threads keep app-server approvals.
 4. Coordinator auto-approval (13.3: "unless orchestration allows"): keep it human-only in v1?
