@@ -55,6 +55,7 @@ async function shutdownFixture(appAiRuntime: { close(): Promise<void> }) {
     supervisedBrowserRuntime: service("browser approvals"),
     managedFeatureRestart: service("managed feature restart"),
     githubDeveloperSetup: service("GitHub developer setup"),
+    studioV2: service("Studio v2"),
     jevInboxRuntime: null, chatDriveContext: service("drive"), matrixMcpCapabilities: service("mcp"),
     workspaceStartupRecoveryController: service("recovery"), terminalPasteAssetCleanup: service("paste"),
     chatIdleReaper: null, chatAttachmentCleanup: service("attachments"),
