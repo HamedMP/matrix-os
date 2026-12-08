@@ -192,6 +192,7 @@ describe("round 2: races", () => {
   let launches: number;
   let stopped: TabRef[];
   let spawnGate: Promise<void> | null;
+  let codexSpawnGate: Promise<void> | null;
   let headGate: Promise<void> | null;
   let snapshot: "clean" | "saved" | "failed" | "uncaptured";
   let testRuns: string[];
@@ -204,6 +205,7 @@ describe("round 2: races", () => {
     const runner: SpawnRunner = {
       async run(input) {
         if (spawnGate) await spawnGate;
+        if (input.argv?.[0] === "codex") await codexSpawnGate;
         launches += 1;
         tab += 1;
         const ref = { workspaceId: "w1", tabId: `r${tab}` };
@@ -256,6 +258,7 @@ describe("round 2: races", () => {
     launches = 0;
     stopped = [];
     spawnGate = null;
+    codexSpawnGate = null;
     headGate = null;
     snapshot = "clean";
     testRuns = [];
@@ -358,6 +361,27 @@ describe("round 2: races", () => {
       expect(current.entries[0]!.state).toBe("failed");
     } finally {
       intercept.mockRestore();
+    }
+  });
+
+  it("keeps a losing checkout while its claimed launch is still starting", async () => {
+    clock = Date.parse("2026-12-08T10:00:00Z");
+    await boot();
+    const starting = deferred();
+    codexSpawnGate = starting.promise;
+    try {
+      const race = await createRace();
+      await vi.waitFor(async () => {
+        const [winner, loser] = await entryRows(race.id);
+        expect(winner?.state).toBe("running");
+        expect(loser).toMatchObject({ state: "pending", node_id: null, launch_claimed_at: expect.any(Date) });
+      });
+      await services.races.pick(OWNER, race.id, { entryId: race.entries[0]!.id, baseRevision: race.revision, confirmNoTests: true });
+      clock += 6_000;
+      await services.races.advance();
+      expect(removed).toEqual([]);
+    } finally {
+      starting.resolve();
     }
   });
 

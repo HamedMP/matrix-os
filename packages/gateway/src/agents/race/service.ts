@@ -574,7 +574,9 @@ export function createRaceService(options: {
       let outcome: "removed" | "kept" | null = loser.worktree_id ? "kept" : null;
       try {
         await abortTests((entryId) => entryId === loser.id);
-        const stopped = !loser.node_id || await confirmStopped(ownerId, loser.node_id);
+        // An unresolved launch may already have a terminal using this checkout.
+        const stopped = loser.state !== "pending" && (loser.node_id
+          ? await confirmStopped(ownerId, loser.node_id) : loser.launch_claimed_at === null);
         const { worktree_id: worktreeId, worktree_path: worktreePath } = loser;
         const { worktrees } = options;
         if (stopped && worktreeId && worktreePath && worktrees.remove) {
