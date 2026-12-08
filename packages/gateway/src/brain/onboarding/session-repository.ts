@@ -12,6 +12,11 @@ import { extractNoted, nextQuestion } from "./noted-extractor.js";
 
 const SESSION_TTL_MS = 14 * 24 * 60 * 60_000;
 const TRANSCRIPT_MAX = 40;
+const MODEL_TURN_TIMEOUT_MS = 15_000;
+/** Sessions with a turn in flight (one gateway serves one owner; this is a hard bound, not a target). */
+const TURNS_MAX = 1_000;
+/** Longer than any turn can run (model timeout plus the write): past this a slot counts as abandoned. */
+const TURN_STALE_MS = 60_000;
 const HELLO = "Hi, I'm Matrix. Tell me a little about your life — the people, places and things that matter — and I'll set up your Brain around it.";
 
 export class BrainOnboardingConflict extends BrainError {
@@ -36,12 +41,33 @@ function toState(row: Record<string, unknown>): BrainOnboardingState {
  * the write, never inside a transaction.
  */
 export class BrainOnboardingService {
+  /**
+   * Turn admission: session id → when its in-flight turn started. One turn per session may be
+   * between its revision check and its write (the model call sits there), so parallel answers at
+   * the same revision cannot each call the model. Entries leave in `finally`; the map is capped,
+   * and an entry older than any turn can run (a turn that never settled) is swept before the cap applies.
+   */
+  private readonly turns = new Map<string, number>();
+
   constructor(
     private readonly db: Kysely<BrainDatabase>,
     private readonly answer: BrainAnswerPort | null,
     private readonly now: () => Date = () => new Date(),
     private readonly analytics: BrainAnalytics = noBrainAnalytics,
   ) {}
+
+  /** Claims the session's turn slot, or returns false when a turn is already in flight. Synchronous. */
+  private admitTurn(sessionId: string): boolean {
+    const at = this.now().getTime();
+    const started = this.turns.get(sessionId);
+    if (started !== undefined && at - started < TURN_STALE_MS) return false;
+    if (started === undefined && this.turns.size >= TURNS_MAX) {
+      for (const [id, since] of this.turns) if (at - since >= TURN_STALE_MS) this.turns.delete(id);
+      if (this.turns.size >= TURNS_MAX) throw new BrainError("capacity");
+    }
+    this.turns.set(sessionId, at);
+    return true;
+  }
 
   async get(ownerId: string): Promise<BrainOnboardingState | null> {
     await this.db.updateTable("brain_onboarding_sessions").set({ status: "expired" })
@@ -130,12 +156,21 @@ export class BrainOnboardingService {
   async answerTurn(ownerId: string, sessionId: string, baseRevision: number, text: string): Promise<BrainOnboardingState> {
     const state = await this.active(ownerId);
     if (state.id !== sessionId || state.revision !== baseRevision) throw new BrainOnboardingConflict(state);
-    const chips = state.notedBy.kind === "model" ? await extractNoted(text, this.answer, AbortSignal.timeout(15_000)) : await extractNoted(text, null, AbortSignal.timeout(1_000));
-    const seen = new Set(state.noted.map((chip) => `${chip.kind}:${chip.label.toLowerCase()}`));
-    const noted = [...state.noted, ...chips.filter((chip) => !seen.has(`${chip.kind}:${chip.label.toLowerCase()}`))].slice(0, 50);
-    const at = this.now().toISOString();
-    const transcript = [...state.transcript, { role: "person", text, at }, { role: "matrix", text: nextQuestion(noted), at }].slice(-TRANSCRIPT_MAX);
-    return this.write(ownerId, sessionId, baseRevision, { noted, transcript, ...(state.stage === "hello" ? { stage: "life" as const } : {}) });
+    // Admitted before the model is called: a concurrent turn for this session answers 409 here.
+    if (!this.admitTurn(sessionId)) throw new BrainOnboardingConflict(state);
+    const admittedAt = this.turns.get(sessionId);
+    try {
+      // A model failure falls back to the local rules inside extractNoted, so chips never block the talk.
+      const chips = state.notedBy.kind === "model" ? await extractNoted(text, this.answer, AbortSignal.timeout(MODEL_TURN_TIMEOUT_MS)) : await extractNoted(text, null, AbortSignal.timeout(1_000));
+      const seen = new Set(state.noted.map((chip) => `${chip.kind}:${chip.label.toLowerCase()}`));
+      const noted = [...state.noted, ...chips.filter((chip) => !seen.has(`${chip.kind}:${chip.label.toLowerCase()}`))].slice(0, 50);
+      const at = this.now().toISOString();
+      const transcript = [...state.transcript, { role: "person", text, at }, { role: "matrix", text: nextQuestion(noted), at }].slice(-TRANSCRIPT_MAX);
+      return await this.write(ownerId, sessionId, baseRevision, { noted, transcript, ...(state.stage === "hello" ? { stage: "life" as const } : {}) });
+    } finally {
+      // Only this turn's own slot: a slot re-claimed after going stale belongs to a newer turn.
+      if (this.turns.get(sessionId) === admittedAt) this.turns.delete(sessionId);
+    }
   }
 
   async updateNoted(ownerId: string, sessionId: string, baseRevision: number, noted: BrainNotedChip[]): Promise<BrainOnboardingState> {
