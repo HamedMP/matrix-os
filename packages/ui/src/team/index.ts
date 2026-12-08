@@ -12,6 +12,8 @@ export * from "./TeamSettingsPanel.js";
 export * from "./TeamSidebar.js";
 export * from "./JoinCard.js";
 export * from "./join-model.js";
+export * from "./join-requests-model.js";
+export * from "./JoinRequestsSection.js";
 export * from "./ViewerCard.js";
 export * from "./useAppViewer.js";
 export * from "./org-switcher-model.js";
