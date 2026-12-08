@@ -333,9 +333,10 @@ Every frame in section 61 (`3142:108007`) and section 62 (`3142:108011`) is list
 
 - `request_text` now means the mention text only.
 - One idempotent scrub job (`slack/storage-scrub.ts`) runs at startup, in bounded batches of 100:
-  - truncates Slack-bound inbox rows at the earliest generated context boundary, either `\n\nSlack thread (untrusted source material` or the generated `Company Brain evidence` section. Test a legacy request with Brain excerpts and no fetched thread;
+  - reconstructs the original Slack mention from the stored event envelope using the producer's existing normalization and cap. Replace the derived request text while retaining a one-way digest of its original enqueue identity for reconciliation. Coordinate with the inbox claim so a resumed worker can reconcile an already accepted exact turn or enqueue the clean mention once. The existing owner, chat, actor and request ID fence still applies;
   - rewrites `company_brain_documents` rows of kind `slack_thread` at `\nBounded thread context:`, through the normal revisioned write;
-  - truncates canonical Chat user messages in Slack-bound Chats at those same generated context boundaries and preserves the original mention.
+  - rewrites the exact canonical user turn identified by the inbox request and accepted-turn identity with the recovered mention. Leave rows whose original mention or turn cannot be established out of normal reads and report them for repair. Do not infer the original text from a heading that the author could have typed.
+- Regressions cover a legacy request with Brain excerpts and no fetched thread, a literal generated heading inside the author's mention, and a restart after canonical enqueue but before inbox acknowledgment. Verify the owner text remains, retrieved context is gone, and the same request settles once.
 - It records `slack_storage_scrub_version` in owner state.
 
 ## Contracts
