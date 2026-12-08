@@ -1,39 +1,60 @@
 import { toast } from "sonner";
+import { MatrixComputerRuntimeSlotSchema, TerminalRefSchema } from "@matrix-os/contracts";
 import type { InboxTarget } from "@matrix-os/contracts/agents-orchestration";
 import { useConnection } from "../../stores/connection";
 import { openTerminalSession } from "../mission-control/navigation-roots";
 
-// Inventory runtime slots ("primary", "preview-1"); anything else is not a computer to switch to.
-const RUNTIME_SLOT = /^[a-z0-9][a-z0-9_-]{0,79}$/;
 // The current-computer placeholders some adapters still send.
 const CURRENT = new Set(["this", "current"]);
 
 /**
  * Opens an Agents row's terminal on the row's computer (D63). `computerId` is the row's inventory `runtimeSlot`.
  * Another computer: switch the runtime (which flushes notes and drops the old computer's caches), verify the
- * switch and its API, then hand the workspace/tab to the current-runtime consumer. A failed or unverified switch
- * leaves the current computer as it was and says so; it never opens the other computer's ids here.
+ * switch and its API, then hand the workspace/tab to the current-runtime consumer. The row belongs to the owner
+ * signed in when it was clicked: if the account changes at any point during the switch (another user, or a
+ * sign-out and back), nothing opens. A failed or unverified switch leaves the current computer as it was.
  */
 export async function openAgentTerminal(target: Extract<InboxTarget, { workspaceId: string; tabId: string }>, computerId: string | undefined): Promise<void> {
-  const sessionName = `${target.workspaceId}:${target.tabId}`;
-  const current = useConnection.getState().runtimeSlot ?? "primary";
+  const ref = TerminalRefSchema.safeParse({ workspaceId: target.workspaceId, tabId: target.tabId });
+  if (!ref.success) {
+    toast.error("Couldn't open that terminal.");
+    return;
+  }
+  const sessionName = `${ref.data.workspaceId}:${ref.data.tabId}`;
+  const before = useConnection.getState();
+  if (before.status !== "signed-in" || !before.userId) {
+    toast.error("Couldn't open that terminal.");
+    return;
+  }
+  const current = before.runtimeSlot ?? "primary";
   if (!computerId || CURRENT.has(computerId) || computerId === current) {
     openTerminalSession(sessionName);
     return;
   }
-  if (!RUNTIME_SLOT.test(computerId)) {
+  if (!MatrixComputerRuntimeSlotSchema.safeParse(computerId).success) {
     toast.error("Couldn't open that terminal.");
     return;
   }
+  const owner = { platformHost: before.platformHost, userId: before.userId };
+  let ownerChanged = false;
+  const unsubscribe = useConnection.subscribe((state) => {
+    if (state.status === "signed-out" || (state.userId !== null && state.userId !== owner.userId) || state.platformHost !== owner.platformHost) ownerChanged = true;
+  });
   try {
     await useConnection.getState().selectRuntime(computerId);
   } catch (error: unknown) {
     console.warn("[agents] computer switch failed:", error instanceof Error ? error.name : "UnknownError");
     toast.error("Couldn't switch to that computer.");
     return;
+  } finally {
+    unsubscribe();
   }
-  const { runtimeSlot, api } = useConnection.getState();
-  if (runtimeSlot !== computerId || !api) {
+  const after = useConnection.getState();
+  if (ownerChanged || after.status !== "signed-in" || after.userId !== owner.userId || after.platformHost !== owner.platformHost) {
+    toast.error("Couldn't open that terminal.");
+    return;
+  }
+  if (after.runtimeSlot !== computerId || !after.api) {
     toast.error("Couldn't switch to that computer.");
     return;
   }
