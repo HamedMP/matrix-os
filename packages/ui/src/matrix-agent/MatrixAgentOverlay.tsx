@@ -27,36 +27,40 @@ export interface MatrixAgentBodyProps {
   modelLabel?: string;
 }
 
-type SendState = { status: "idle" } | { status: "sending" } | { status: "failed"; message: string };
+type SendState = { status: "idle" } | { status: "failed"; message: string };
 
 function Composer({ port, onTalk, focusKey }: { port: MatrixAgentChatPort; onTalk?: () => void; focusKey: number }) {
   const store = useMatrixAgentStore();
   const draft = useMatrixAgent((snapshot) => snapshot.draft);
   const [send, setSend] = useState<SendState>({ status: "idle" });
+  // The sending guard lives in the store: closing or switching surfaces mid-send keeps Send off.
+  const sending = useMatrixAgent((snapshot) => snapshot.sending);
   const input = useRef<HTMLTextAreaElement>(null);
   useEffect(() => { input.current?.focus(); }, [focusKey]);
 
   const submit = async () => {
     const text = draft.trim();
-    if (!text || send.status === "sending") return;
     const snapshot = store.getSnapshot();
+    if (!text || snapshot.sending) return;
     const context = activeContext(snapshot.context, snapshot.dismissedContext);
     if (!port.submit) {
       // This renderer sends from the Chat tab; the draft goes there intact.
       if (port.openChatTab({ draft: snapshot.draft, context })) { store.consumeTurn(); store.close(); }
       return;
     }
-    setSend({ status: "sending" });
+    store.setSending(true);
+    setSend({ status: "idle" });
     try {
       const accepted = await port.submit({ text, context });
       if (!accepted) { setSend({ status: "failed", message: "Couldn't send. Your message is still here." }); return; }
       // Clear only after the server accepted the turn, and only if the owner did not keep typing.
       if (store.getSnapshot().draft === snapshot.draft) store.consumeTurn();
       else store.restoreContext();
-      setSend({ status: "idle" });
     } catch (error: unknown) {
       console.warn("[matrix-agent] send failed:", error instanceof Error ? error.name : typeof error);
       setSend({ status: "failed", message: "Couldn't send. Your message is still here." });
+    } finally {
+      store.setSending(false);
     }
   };
 
@@ -73,7 +77,7 @@ function Composer({ port, onTalk, focusKey }: { port: MatrixAgentChatPort; onTal
       <textarea ref={input} aria-label="Message Matrix" placeholder="Or type what you need…" rows={1} value={draft}
         onChange={(event) => { store.setDraft(event.target.value); if (send.status === "failed") setSend({ status: "idle" }); }} onKeyDown={onKeyDown} />
       {onTalk ? <button type="button" aria-label="Talk to Matrix" className="matrix-agent-icon-button" onClick={onTalk}><Mic size={15} aria-hidden="true" /></button> : null}
-      <button type="button" aria-label="Send" className="matrix-agent-send" disabled={!draft.trim() || send.status === "sending"} onClick={() => { void submit(); }}>
+      <button type="button" aria-label="Send" className="matrix-agent-send" disabled={!draft.trim() || sending} onClick={() => { void submit(); }}>
         <ArrowUp size={15} aria-hidden="true" />
       </button>
     </div>

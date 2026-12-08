@@ -126,6 +126,21 @@ describe("MinimizedRabbit", () => {
     expect(screen.queryByTestId("rabbit-peek")).toBeNull();
   });
 
+  it("moves the peek out of the way when a composer appears while it shows", () => {
+    vi.useFakeTimers();
+    mount();
+    act(() => store.setInbox(needsInbox()));
+    expect(screen.getByTestId("rabbit-peek")).toBeInTheDocument();
+    const composer = document.createElement("div");
+    composer.setAttribute("data-matrix-composer", "");
+    composer.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1440, height: 900, right: 1440, bottom: 900, x: 0, y: 0, toJSON: () => ({}) });
+    document.body.appendChild(composer);
+    try {
+      act(() => { vi.advanceTimersByTime(600); });
+      expect(screen.queryByTestId("rabbit-peek")).toBeNull();
+    } finally { composer.remove(); }
+  });
+
   it("never places the peek over a composer", () => {
     const composer = document.createElement("div");
     composer.setAttribute("data-matrix-composer", "");

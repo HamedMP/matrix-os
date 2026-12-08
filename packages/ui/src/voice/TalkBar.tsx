@@ -114,7 +114,9 @@ export function TalkButton({ controller, onPrefetch }: { controller: TalkControl
     onPointerDown={(event) => { if (event.button === 0) { event.preventDefault(); void controller.press(); } }}
     onPointerUp={() => controller.release()} onPointerLeave={() => controller.release()}
     onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); if (!event.repeat) void controller.press(); } }}
-    onKeyUp={(event) => { if (event.key === "Enter" || event.key === " ") controller.release(); }}>
+    onKeyUp={(event) => { if (event.key === "Enter" || event.key === " ") controller.release(); }}
+    // A hold must end even when its key-up lands elsewhere (Tab away mid-hold, a cancelled touch).
+    onBlur={() => controller.release()} onPointerCancel={() => controller.release()}>
     <Mic size={14} aria-hidden="true" />
   </button>;
 }

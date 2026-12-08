@@ -24,6 +24,8 @@ export interface MatrixAgentSnapshot {
   dismissedContext: string[];
   /** Bumped on every open so hosts can move focus into the composer. */
   openGeneration: number;
+  /** A turn is being sent; survives closing and switching surfaces, so it cannot be sent twice. */
+  sending: boolean;
   /** The attention peek: which item it shows and until when; survives remounts. */
   peek: { key: string; until: number } | null;
   /** Items whose peek was dismissed or timed out; never peek twice (newest 32). */
@@ -56,6 +58,7 @@ export interface MatrixAgentStore {
   consumeTurn(): void;
   /** After a send while the owner kept typing: chips come back, the new draft stays. */
   restoreContext(): void;
+  setSending(sending: boolean): void;
   /** Starts the peek for a new item (once per item). */
   beginPeek(key: string, until: number): void;
   /** Ends the peek; the item never peeks again. */
@@ -67,7 +70,7 @@ export interface MatrixAgentStore {
 export function createMatrixAgentStore({ now = Date.now }: { now?: () => number } = {}): MatrixAgentStore {
   const listeners = createListenerSet();
   let snapshot: MatrixAgentSnapshot = {
-    inbox: null, attention: IDLE_RABBIT_ATTENTION, open: false, surface: "overlay", draft: "", context: [], dismissedContext: [], openGeneration: 0,
+    inbox: null, attention: IDLE_RABBIT_ATTENTION, open: false, surface: "overlay", draft: "", context: [], dismissedContext: [], openGeneration: 0, sending: false,
     peek: null, peekedKeys: [],
   };
   const emit = (next: MatrixAgentSnapshot) => {
@@ -126,6 +129,7 @@ export function createMatrixAgentStore({ now = Date.now }: { now?: () => number 
     },
     consumeTurn() { emit({ ...snapshot, draft: "", dismissedContext: [] }); },
     restoreContext() { if (snapshot.dismissedContext.length > 0) emit({ ...snapshot, dismissedContext: [] }); },
+    setSending(sending) { if (snapshot.sending !== sending) emit({ ...snapshot, sending }); },
     beginPeek(key, until) {
       if (snapshot.peekedKeys.includes(key) || snapshot.peek?.key === key) return;
       emit({ ...snapshot, peek: { key, until } });
@@ -135,7 +139,7 @@ export function createMatrixAgentStore({ now = Date.now }: { now?: () => number 
       emit({ ...snapshot, peek: snapshot.peek?.key === key ? null : snapshot.peek, peekedKeys: [...snapshot.peekedKeys.filter((entry) => entry !== key), key].slice(-32) });
     },
     reset() {
-      emit({ inbox: null, attention: IDLE_RABBIT_ATTENTION, open: false, surface: "overlay", draft: "", context: [], dismissedContext: [], openGeneration: snapshot.openGeneration + 1, peek: null, peekedKeys: [] });
+      emit({ inbox: null, attention: IDLE_RABBIT_ATTENTION, open: false, surface: "overlay", draft: "", context: [], dismissedContext: [], openGeneration: snapshot.openGeneration + 1, sending: false, peek: null, peekedKeys: [] });
     },
   };
   return store;

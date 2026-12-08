@@ -28,9 +28,12 @@ describe("TicketedTalkSurface (WS-12 Discover voice)", () => {
     await waitFor(() => expect(transport.openSocket).toHaveBeenCalledWith("/ws/voice/session", "t".repeat(43)));
     expect(transport.createSession).not.toHaveBeenCalled();
     act(() => { socket.readyState = 1; socket.onopen?.({}); });
-    act(() => { socket.onmessage?.({ data: JSON.stringify({ type: "ready", epoch: 1, seq: 1, sessionId: "vs_disc", persona: "juniper", audioLocality: "cloud", output: { codec: "pcm_s16le", sampleRateHz: 16000 }, maxSessionMs: 1000 }) }); });
+    // The adapter's early "listening" is not the accepted session yet.
+    act(() => { socket.onmessage?.({ data: JSON.stringify({ type: "state", epoch: 1, seq: 1, state: "listening" }) }); });
+    expect(onConnected).not.toHaveBeenCalled();
+    act(() => { socket.onmessage?.({ data: JSON.stringify({ type: "ready", epoch: 1, seq: 2, sessionId: "vs_disc", persona: "juniper", audioLocality: "cloud", output: { codec: "pcm_s16le", sampleRateHz: 16000 }, maxSessionMs: 1000 }) }); });
     expect(onConnected).toHaveBeenCalledTimes(1);
-    act(() => { socket.onmessage?.({ data: JSON.stringify({ type: "noted", epoch: 1, seq: 2, noteId: "n1", text: "Sam", detail: "housemate" }) }); });
+    act(() => { socket.onmessage?.({ data: JSON.stringify({ type: "noted", epoch: 1, seq: 3, noteId: "n1", text: "Sam", detail: "housemate" }) }); });
     expect(screen.getByRole("list", { name: "Noted" })).toHaveTextContent("Samhousemate");
     fireEvent.click(screen.getByRole("button", { name: "End talk" }));
     await waitFor(() => expect(onClose).toHaveBeenCalledWith("stopped"));
