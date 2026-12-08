@@ -39,6 +39,7 @@ export function nodeFromRow(row: Row): AgentNode {
     labels: typeof row.labels === "string" ? JSON.parse(row.labels) : row.labels, harness: row.harness, template: row.template,
     placement: row.placement, focus: row.focus, lifetime: row.lifetime, state: row.state, createdBy: row.created_by,
     depth: row.depth, exitCode: row.exit_code, revision: row.revision,
+    agentStatus: row.agent_status ?? null, statusMessage: row.status_message ?? null,
     createdAt: iso(row.created_at as Date)!, lastProgressAt: iso(row.last_progress_at as Date)!,
   });
 }
@@ -89,7 +90,7 @@ export function createSpawnService(options: {
     await db.insertInto("agent_nodes").values({
       id, owner_id: ownerId, computer_id: options.computerId, workspace_id: tab.workspaceId, tab_id: tab.tabId, incarnation: "adopted",
       parent_node_id: null, space_id: null, name: "Terminal", labels: "{}", harness: null, template: null, placement: "tab", focus: false,
-      pin_side: false, lifetime: "outlive", keep: true, state: "live", exit_code: null, created_by: "user", depth: 0, display_name: null,
+      pin_side: false, lifetime: "outlive", keep: true, state: "live", exit_code: null, created_by: "user", depth: 0, agent_status: null, status_message: null, display_name: null,
       pinned: false, archived_at: null, deleted_at: null, revision: 1, last_progress_at: at, created_at: at, finished_at: null,
     }).onConflict((conflict) => conflict.column("id").doNothing()).execute();
     return (await db.selectFrom("agent_nodes").selectAll().where("id", "=", id).executeTakeFirstOrThrow());
@@ -165,7 +166,7 @@ export function createSpawnService(options: {
             name: input.name, labels: JSON.stringify(input.labels ?? {}), harness: input.harness ?? null, template: input.template ?? null,
             placement: input.target, focus: !input.background && initiator.kind === "user", pin_side: input.pinSide,
             lifetime: input.lifetime, keep: input.keep, state: "live", exit_code: null, created_by: initiator.kind,
-            depth, display_name: null, pinned: false, archived_at: null, deleted_at: null, revision: 1,
+            depth, agent_status: null, status_message: null, display_name: null, pinned: false, archived_at: null, deleted_at: null, revision: 1,
             last_progress_at: at, created_at: at, finished_at: null,
           }).returningAll().executeTakeFirstOrThrow();
           await trx.updateTable("agent_spawn_requests").set({ node_id: id }).where("owner_id", "=", ownerId)

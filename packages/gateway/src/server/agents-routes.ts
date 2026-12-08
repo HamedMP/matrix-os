@@ -3,6 +3,7 @@ import type { UpgradeWebSocket } from "hono/ws";
 import type { Kysely } from "kysely";
 import type { RequestPrincipal } from "../request-principal.js";
 import type { TerminalEventHub } from "../terminal-agent/events.js";
+import type { TerminalAgentServices } from "../terminal-agent/services.js";
 import type { AgentsDatabase } from "../agents/database.js";
 import { readAgentsFlags } from "../agents/flags.js";
 import { createAgentOrchestrationServices, type AgentOrchestrationServices } from "../agents/services.js";
@@ -10,7 +11,8 @@ import { createAgentsRouteContext } from "../agents/routes/context.js";
 import { createAgentsInboxRoutes } from "../agents/routes/inbox.js";
 import { createAgentsApprovalRoutes } from "../agents/routes/approvals.js";
 import { createAgentsSpawnRoutes } from "../agents/routes/spawn.js";
-import type { SpawnRunner } from "../agents/spawn-service.js";
+import { createAgentsNodeRoutes } from "../agents/routes/nodes.js";
+import type { SpawnRunner, TabRef } from "../agents/spawn-service.js";
 import { isInteractiveOwnerPrincipal, hasVerifiedRuntimeBearer } from "../request-principal.js";
 import { isDirectLoopbackCaller } from "../terminal-agent/local-token.js";
 import { registerAgentsStreamWebSocket } from "../agents/routes/stream-ws.js";
@@ -26,7 +28,12 @@ export interface AgentOrchestrationMount {
  * Routes always exist: with the flag off they answer 503 `unavailable` (featureGate contract), and
  * without an owner database 503 `unavailable`. Data is kept either way.
  */
-export function mountAgentOrchestration(options: {
+/** The terminal side WS-4 builds on, as server.ts has it. */
+export interface AgentTerminalDeps {
+  terminalAgents: Pick<TerminalAgentServices, "events" | "agents" | "verbs">;
+}
+
+export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
   app: Hono;
   upgradeWebSocket: UpgradeWebSocket;
   db: Kysely<any> | null;
@@ -38,18 +45,28 @@ export function mountAgentOrchestration(options: {
   /** terminal-agent `agents.run` (spawn) and the owner's home (cwd resolution). */
   runner?: SpawnRunner;
   homePath?: string;
+  sendText?: (ref: TabRef, text: string) => Promise<void>;
+  terminate?: (ref: TabRef) => Promise<void>;
   env?: Record<string, string | undefined>;
 }): AgentOrchestrationMount {
   const env = options.env ?? process.env;
+  const { terminalAgents } = options;
+  const terminalEvents = options.terminalEvents ?? terminalAgents?.events;
+  const resolveCaller = options.resolveCaller ?? (terminalAgents ? (caller: { sessionName: string; paneId: string }) => terminalAgents.agents.resolveCaller(caller) : undefined);
+  const runner = options.runner ?? terminalAgents?.agents;
+  const sendText = options.sendText ?? (terminalAgents ? async (ref: TabRef, text: string) => { await terminalAgents.verbs.send(ref, { text }); } : undefined);
+  const terminate = options.terminate ?? (terminalAgents ? (ref: TabRef) => terminalAgents.agents.stop(ref) : undefined);
   const flags = readAgentsFlags(env);
   const owners = [...new Set(options.ownerIds.map((id) => id.trim()).filter(Boolean))];
   const computerId = env.MATRIX_HANDLE?.trim() || null;
   const ready: Promise<AgentOrchestrationServices | null> = flags.enabled && options.db && owners.length === 1
     ? createAgentOrchestrationServices({
       db: options.db as Kysely<AgentsDatabase>, ownerId: owners[0]!, computerId,
-      ...(options.terminalEvents ? { terminalEvents: options.terminalEvents } : {}),
-      ...(options.runner ? { runner: options.runner } : {}),
+      ...(terminalEvents ? { terminalEvents } : {}),
+      ...(runner ? { runner } : {}),
       ...(options.homePath ? { homePath: options.homePath } : {}),
+      ...(sendText ? { sendText } : {}),
+      ...(terminate ? { terminate } : {}),
     }).catch((error: unknown) => {
       console.error("[agents] startup failed:", error instanceof Error ? error.name : "unknown_error", error instanceof Error ? error.message : "");
       return null;
@@ -57,12 +74,13 @@ export function mountAgentOrchestration(options: {
     : Promise.resolve(null);
   const context = createAgentsRouteContext({
     enabled: flags.enabled, services: () => ready, getPrincipal: options.getPrincipal, ownerIds: owners,
-    ...(options.resolveCaller ? { resolveCaller: options.resolveCaller } : {}),
+    ...(resolveCaller ? { resolveCaller } : {}),
     isHuman: (c) => isHumanCaller(c, options.getPrincipal, env),
   });
   options.app.route("/api/agents", createAgentsInboxRoutes(context));
   options.app.route("/api/agents", createAgentsApprovalRoutes(context));
   options.app.route("/api/agents", createAgentsSpawnRoutes(context));
+  options.app.route("/api/agents", createAgentsNodeRoutes(context));
   registerAgentsStreamWebSocket({ app: options.app, upgradeWebSocket: options.upgradeWebSocket, context });
   return {
     services: () => ready,

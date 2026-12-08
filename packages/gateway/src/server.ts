@@ -1686,7 +1686,7 @@ export async function createGateway(config: GatewayConfig) {
     captureTerminalEvent, getPrincipal: requireRequestPrincipal,
     logBestEffortFailure, logUnexpectedJsonParseFailure, logUnexpectedWsSendFailure,
   });
-  agentOrchestration = mountAgentOrchestration({ app, upgradeWebSocket, db: kyselyInstance, ownerIds: terminalRuntimeOwnerIds, getPrincipal: requireRequestPrincipal, terminalEvents: terminalAgents.events, resolveCaller: (caller) => terminalAgents.agents.resolveCaller(caller), runner: terminalAgents.agents, homePath });
+  agentOrchestration = mountAgentOrchestration({ app, upgradeWebSocket, db: kyselyInstance, ownerIds: terminalRuntimeOwnerIds, getPrincipal: requireRequestPrincipal, homePath, terminalAgents });
 
   slackRuntime = await startOwnerSlack({
     app, ownerId: process.env.MATRIX_USER_ID?.trim(), token: internalPlatformToken,

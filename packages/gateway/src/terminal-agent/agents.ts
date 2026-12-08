@@ -356,7 +356,14 @@ export function createTerminalAgents(options: {
       return { ref, tab, ...(parent ? { parent } : {}), firstMessage };
     },
 
-    async describe(ref: TerminalRef): Promise<TerminalAgentRecord | undefined> {
+    /** Ends this tab (spec 2782 SES-1 "Stop agent"); a tab that is already gone is a no-op. */
+    async stop(ref: TerminalRef): Promise<void> {
+      const tab = await findTab(ref);
+      if (!tab) return;
+      await admitWorkspace(ref.workspaceId, () => options.runtime.terminateTab(ref, tab.incarnation));
+    },
+
+        async describe(ref: TerminalRef): Promise<TerminalAgentRecord | undefined> {
       return options.registry.get(ref);
     },
 

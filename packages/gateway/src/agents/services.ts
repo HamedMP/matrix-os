@@ -4,7 +4,9 @@ import { bootstrapAgentsDatabase, type AgentsDatabase } from "./database.js";
 import { createInboxService, type InboxService } from "./inbox-service.js";
 import { createApprovalsService, type ApprovalsService } from "./approvals-service.js";
 import { createApprovalDecisionPort, type ApprovalDecisionPort } from "./approvals/decision-port.js";
-import { createSpawnService, type SpawnRunner, type SpawnService } from "./spawn-service.js";
+import { createSpawnService, type SpawnRunner, type SpawnService, type TabRef } from "./spawn-service.js";
+import { createNodesService, type NodesService } from "./nodes-service.js";
+import { terminalAgentEnvelope } from "../terminal-agent/agents.js";
 import { createAgentsStreamHub, type AgentsStreamHub } from "./stream-hub.js";
 import { createTerminalStatusInboxSource } from "./sources/terminal-status.js";
 import type { GatewayInboxSource } from "./sources/types.js";
@@ -20,6 +22,7 @@ export interface AgentOrchestrationServices {
   /** For WS-13 C5, WS-14 B4, WS-17 B1: the one way to decide an approval. */
   approvalDecisions: ApprovalDecisionPort;
   spawn: SpawnService;
+  nodes: NodesService;
   stream: AgentsStreamHub;
   close(): Promise<void>;
 }
@@ -38,6 +41,9 @@ export async function createAgentOrchestrationServices(options: {
   /** Starts agents in terminal tabs (terminal-agent `agents.run`); spawning is unavailable without it. */
   runner?: SpawnRunner;
   homePath?: string;
+  /** Terminal verbs for send/stop (terminal-agent verbs and the runtime). */
+  sendText?: (ref: TabRef, text: string) => Promise<void>;
+  terminate?: (ref: TabRef) => Promise<void>;
   /** Extra sources injected at startup (never imported). */
   inboxSources?: ReadonlyArray<(deps: { inbox: InboxService; ownerId: string }) => GatewayInboxSource>;
   now?: () => Date;
@@ -54,9 +60,14 @@ export async function createAgentOrchestrationServices(options: {
     onChange: (owner) => stream.notify(owner),
     runner: options.runner ?? { run: async () => { throw new AgentsError("unavailable"); } },
   });
+  const unavailable = async () => { throw new AgentsError("unavailable"); };
+  const nodes = createNodesService({
+    db, sendText: options.sendText ?? unavailable, terminate: options.terminate ?? unavailable, envelope: terminalAgentEnvelope,
+    ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner),
+  });
   const sources: GatewayInboxSource[] = [];
   if (options.terminalEvents) {
-    sources.push(createTerminalStatusInboxSource({ hub: options.terminalEvents, inbox, ownerId, computerId: options.computerId }));
+    sources.push(createTerminalStatusInboxSource({ hub: options.terminalEvents, inbox, ownerId, computerId: options.computerId, nodes }));
   }
   for (const factory of options.inboxSources ?? []) sources.push(factory({ inbox, ownerId }));
   for (const source of sources) source.start();
@@ -83,6 +94,7 @@ export async function createAgentOrchestrationServices(options: {
     approvals,
     approvalDecisions: createApprovalDecisionPort(approvals, ownerId),
     spawn,
+    nodes,
     stream,
     async close() {
       if (closed) return;
