@@ -17,6 +17,11 @@
  *   join stands. If the invite was revoked meanwhile it does not: no teams, the
  *   seat goes back, and a membership this join created is queued for removal
  *   (`clerk-cleanups.ts`). A membership Clerk says already existed is never removed.
+ * - A join can also end without knowing what Clerk did (the answer was lost, or
+ *   the process stopped before `finishJoin`). The first claim records its time
+ *   and whether the projection already showed a member; when such a join fails,
+ *   the membership is removed only if there was no member at that claim and
+ *   Clerk dates the membership at or after it. Anything older is left alone.
  * - Link invites need `team_invite_links`; email invites only the parent flag.
  */
 import { randomUUID } from "node:crypto";
@@ -46,6 +51,8 @@ export interface JoinUpstream {
   createMembership(organizationId: string, actorId: string, role: "org:admin" | "org:member"): Promise<{ created: boolean }>;
   /** Undoes a created membership (run from the cleanup queue); an already missing one is success. */
   removeMembership(organizationId: string, actorId: string): Promise<void>;
+  /** The membership and when Clerk created it, or null (run from the cleanup queue, before a conditional removal). */
+  getMembership(organizationId: string, actorId: string): Promise<{ createdAt: Date | null } | null>;
   listVerifiedEmails(actorId: string): Promise<string[]>;
 }
 
@@ -220,7 +227,8 @@ export class TeamJoin {
         const taken = seat && await trx.insertInto("organization_invite_redemptions")
           .values({ invite_id: invite.invite_id, actor_id: actorId, state, created_at: now, updated_at: now })
           .onConflict((conflict) => conflict.columns(["invite_id", "actor_id"])
-            .doUpdateSet({ state, attempts: 0, updated_at: now, revision: sql`organization_invite_redemptions.revision + 1` })
+            // A new try: its own attempt budget and its own first claim (the failed try settled its Clerk side).
+            .doUpdateSet({ state, attempts: 0, first_claimed_at: null, member_at_first_claim: null, updated_at: now, revision: sql`organization_invite_redemptions.revision + 1` })
             .where("organization_invite_redemptions.state", "=", "failed"))
           .returning("actor_id").executeTakeFirst();
         if (taken) {
@@ -255,10 +263,20 @@ export class TeamJoin {
     if (await membershipRemovalPending(this.deps.db, invite.organization_id, actorId)) return { status: "pending", organizationName };
     // Claim one attempt before calling Clerk: only while attempts remain, the invite is not revoked, and
     // no other caller claimed it within the lease. The sweeper never fails a row inside its lease, so a
-    // seat cannot be returned while a Clerk call for it may still succeed.
-    const leaseStart = new Date(this.now().getTime() - CLAIM_LEASE_MS);
+    // seat cannot be returned while a Clerk call for it may still succeed. The first claim also records
+    // its time and whether the projection already shows the person as a member; later claims keep both
+    // (COALESCE), so a join that fails without knowing what Clerk did can still tell its own membership.
+    const now = this.now();
+    const leaseStart = new Date(now.getTime() - CLAIM_LEASE_MS);
     const claimed = await this.deps.db.updateTable("organization_invite_redemptions")
-      .set({ attempts: sql`attempts + 1`, updated_at: this.now() })
+      .set({
+        attempts: sql`attempts + 1`,
+        updated_at: now,
+        first_claimed_at: sql`COALESCE(first_claimed_at, ${now})`,
+        member_at_first_claim: sql`COALESCE(member_at_first_claim, EXISTS (
+          SELECT 1 FROM organization_memberships m
+          WHERE m.organization_id = ${invite.organization_id} AND m.actor_id = ${actorId} AND m.state = 'active'))`,
+      })
       .where("invite_id", "=", invite.invite_id).where("actor_id", "=", actorId).where("state", "=", "awaiting_upstream")
       .where("attempts", "<", UPSTREAM_MAX_ATTEMPTS)
       .where((eb) => eb.or([eb("attempts", "=", 0), eb("updated_at", "<=", leaseStart)]))
@@ -297,7 +315,7 @@ export class TeamJoin {
     const outcome = await this.deps.db.transaction().execute(async (trx) => {
       await lockOrganizationSeats(trx, invite.organization_id);
       const current = await trx.selectFrom("organization_invites").select("state").where("invite_id", "=", invite.invite_id).forUpdate().executeTakeFirst();
-      const row = await trx.selectFrom("organization_invite_redemptions").select("state")
+      const row = await trx.selectFrom("organization_invite_redemptions").select(["state", "first_claimed_at", "member_at_first_claim"])
         .where("invite_id", "=", invite.invite_id).where("actor_id", "=", actorId).forUpdate().executeTakeFirst();
       if (row?.state === "joined") return "joined" as const;
       const waiting = row?.state === "awaiting_upstream";
@@ -318,13 +336,10 @@ export class TeamJoin {
         // The invite is revoked, so the returned seat never reopens it.
         await returnSeat(trx, invite.invite_id, false);
       }
-      if (created) {
-        const reliedOn = await trx.selectFrom("organization_invite_redemptions as r")
-          .innerJoin("organization_invites as i", "i.invite_id", "r.invite_id").select("r.invite_id")
-          .where("i.organization_id", "=", invite.organization_id).where("r.actor_id", "=", actorId)
-          .where("r.invite_id", "<>", invite.invite_id).where("r.state", "in", ["joined", "awaiting_upstream"]).executeTakeFirst();
-        if (!reliedOn) await enqueueClerkCleanup(trx, { organizationId: invite.organization_id, kind: "remove_membership", targetId: actorId, now });
-      }
+      // This call made the membership: remove it. It was told "already a member": an earlier attempt
+      // of this join whose answer was lost may have made it, so that is checked against the first claim.
+      if (created) await queueMembershipRemoval(trx, invite, actorId, { certain: true }, now);
+      else if (row && waiting) await queueMembershipRemoval(trx, invite, actorId, { certain: false, firstClaimedAt: row.first_claimed_at, memberAtFirstClaim: row.member_at_first_claim }, now);
       return "ended" as const;
     });
     await this.deps.cleanups?.run({ organizationId: invite.organization_id });
@@ -426,11 +441,18 @@ export class TeamJoin {
               .set({ state: "failed", updated_at: this.now(), revision: sql`revision + 1` })
               .where("invite_id", "=", row.invite_id).where("actor_id", "=", row.actor_id).where("state", "=", "awaiting_upstream")
               .where("updated_at", "<=", leaseStart)
-              .returning("actor_id").executeTakeFirst();
-            if (updated) await returnSeat(trx, row.invite_id, reopen);
-            return Boolean(updated);
+              .returning(["first_claimed_at", "member_at_first_claim"]).executeTakeFirst();
+            if (!updated) return false;
+            await returnSeat(trx, row.invite_id, reopen);
+            // The join ends without knowing what its claimed Clerk calls did (a lost answer, or a stop
+            // before the completion transaction): a membership made since its first claim is its own.
+            await queueMembershipRemoval(trx, row, row.actor_id, { certain: false, firstClaimedAt: updated.first_claimed_at, memberAtFirstClaim: updated.member_at_first_claim }, this.now());
+            return true;
           });
-          if (marked) failed += 1;
+          if (marked) {
+            failed += 1;
+            await this.deps.cleanups?.run({ organizationId: row.organization_id });
+          }
           continue;
         }
         if (row.kind === "link" && !linksOn) continue;
@@ -482,6 +504,35 @@ export class TeamJoin {
       });
     }
   }
+}
+
+/**
+ * A join that does not stand must not leave its Clerk membership behind. Queued in the caller's
+ * transaction; Clerk is called after the commit (`clerk-cleanups.ts`).
+ * - `certain`: the join's own Clerk call reported that it created the membership. It is removed.
+ * - otherwise the join claimed attempts whose outcome it never learned. The membership is removed
+ *   only if the projection showed no active membership at the first claim AND Clerk dates the
+ *   membership at or after that claim (checked at Clerk by the cleanup). A join that never claimed,
+ *   or a person who was already a member, queues nothing.
+ * Nothing is queued while another join of the same person in this organization relies on it.
+ */
+async function queueMembershipRemoval(
+  trx: Kysely<TeamOrgDatabase>,
+  invite: Pick<InviteRow, "invite_id" | "organization_id">,
+  actorId: string,
+  evidence: { certain: true } | { certain: false; firstClaimedAt: Date | null; memberAtFirstClaim: boolean | null },
+  now: Date,
+) {
+  if (!evidence.certain && (!evidence.firstClaimedAt || evidence.memberAtFirstClaim !== false)) return;
+  const reliedOn = await trx.selectFrom("organization_invite_redemptions as r")
+    .innerJoin("organization_invites as i", "i.invite_id", "r.invite_id").select("r.invite_id")
+    .where("i.organization_id", "=", invite.organization_id).where("r.actor_id", "=", actorId)
+    .where("r.invite_id", "<>", invite.invite_id).where("r.state", "in", ["joined", "awaiting_upstream"]).executeTakeFirst();
+  if (reliedOn) return;
+  await enqueueClerkCleanup(trx, {
+    organizationId: invite.organization_id, kind: "remove_membership", targetId: actorId, now,
+    ...(evidence.certain ? {} : { createdSince: evidence.firstClaimedAt! }),
+  });
 }
 
 /** Adds the person to the invite's teams that still exist. Safe to repeat. */

@@ -95,7 +95,10 @@ export async function createTeamOrg(options: {
       now,
       upstream: {
         ...(upstream ? { revokeInvitation: (organizationId: string, invitationId: string) => upstream.revokeInvitation(organizationId, invitationId) } : {}),
-        ...(joinUpstream ? { removeMembership: (organizationId: string, actorId: string) => joinUpstream.removeMembership(organizationId, actorId) } : {}),
+        ...(joinUpstream ? {
+          removeMembership: (organizationId: string, actorId: string) => joinUpstream.removeMembership(organizationId, actorId),
+          getMembership: (organizationId: string, actorId: string) => joinUpstream.getMembership(organizationId, actorId),
+        } : {}),
       },
     });
     invites = new TeamInvites({ db: options.db, groups, cleanups, appOrigin: resolveAppOrigin(options.env), now, ...(upstream ? { upstream } : {}) });

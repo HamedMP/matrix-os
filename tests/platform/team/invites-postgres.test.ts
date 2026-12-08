@@ -61,6 +61,7 @@ describe.skipIf(!process.env.MATRIX_TEST_POSTGRES_URL)("team groups and invites 
     const upstream: JoinUpstream = {
       createMembership: async (_org, actorId) => { await createMembership?.(actorId); added.push(actorId); return { created: true }; },
       removeMembership: async (_org, actorId) => { removed.push(actorId); },
+      getMembership: async (_org, actorId) => (added.includes(actorId) && !removed.includes(actorId) ? { createdAt: new Date() } : null),
       listVerifiedEmails: async () => [],
     };
     return { join: new TeamJoin({ db, upstream, cleanups: new ClerkCleanups({ db, upstream }) }), added, removed };
@@ -202,6 +203,30 @@ describe.skipIf(!process.env.MATRIX_TEST_POSTGRES_URL)("team groups and invites 
         expect(await outcome(entry.inviteId, racer(index))).toMatchObject({ inTeam: joined });
         expect((await outcome(entry.inviteId, racer(index))).redemption === "joined").toBe(joined);
       }
+    });
+
+    it("P0-2: a lost Clerk answer, then a revoke: the sweeper ends the join and removes the membership made since the first claim", async () => {
+      const target = await link();
+      let now = new Date();
+      const madeAt = new Date(now.getTime() + 5);
+      const removed: string[] = [];
+      const upstream: JoinUpstream = {
+        // Clerk makes the membership, but the answer never arrives.
+        createMembership: async () => { throw new Error("The operation timed out"); },
+        getMembership: async () => ({ createdAt: madeAt }),
+        removeMembership: async (_org, actorId) => { removed.push(actorId); },
+        listVerifiedEmails: async () => [],
+      };
+      const join = new TeamJoin({ db, upstream, now: () => now, cleanups: new ClerkCleanups({ db, upstream, now: () => now }) });
+      expect((await join.accept(target.code, racer(1))).status).toBe("pending");
+      await invites().revoke({ organizationId: org, inviteId: target.inviteId, actorId: admin });
+      now = new Date(now.getTime() + 61_000);
+      // Two sweepers at once: the join ends once and the membership is removed once.
+      const sweeps = await Promise.all([join.retryAwaitingUpstream(), join.retryAwaitingUpstream()]);
+      expect(sweeps.reduce((sum, sweep) => sum + sweep.failed, 0)).toBe(1);
+      expect(removed).toEqual([racer(1)]);
+      expect(await outcome(target.inviteId, racer(1))).toEqual({ redemption: "failed", inTeam: false });
+      expect(await db.selectFrom("organization_clerk_cleanups").select("kind").execute()).toEqual([]);
     });
   });
 
