@@ -48,6 +48,7 @@ export function createWhatsAppService(deps: {
   /** R-W3 Matrix-code linking. */
   codes?: WhatsAppMatrixCodeLinks;
   /** R-W7: a run waiting on an approval gets a single-use approval link instead of a bare Chat link. */
+  analytics?: import('../messaging-rabbit/analytics.js').MessagingAnalytics;
   approvalLink?: (input: { owner: string; machineId: string; chatId: string; runId: string; approval: import('./agent-client.js').WhatsAppAgentApproval }) => Promise<string>;
 }) {
   const { config, repository: repo, agent } = deps;
@@ -206,7 +207,10 @@ export function createWhatsAppService(deps: {
     }
     if ((!payload.owner || !payload.connectionId) && deps.codes) {
       const redeemed = await deps.codes.redeem(job.sender, payload.text, payload.phone);
-      if (redeemed.status === 'linked') { await reply(job, WHATSAPP_LINKED_TEXT, redeemed.owner, redeemed.connectionId); return; }
+      if (redeemed.status === 'linked') {
+        deps.analytics?.capture(redeemed.owner, { event: 'messaging_rabbit_linked', channel: 'whatsapp', method: 'matrix_code' });
+        await reply(job, WHATSAPP_LINKED_TEXT, redeemed.owner, redeemed.connectionId); return;
+      }
       if (redeemed.status === 'rejected') { await reply(job, WHATSAPP_CODE_REJECTED_TEXT); return; }
     }
     if (!payload.owner || !payload.connectionId) {

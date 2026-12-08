@@ -2,6 +2,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { RabbitConnectionStatusSchema, RabbitLinkStartRequestSchema, RabbitLinkStartSchema, type MessagingErrorCode, type RabbitConnectionStatus } from "@matrix-os/contracts";
 import type { MessagingFeatureGate } from "./feature-gate.js";
+import type { MessagingAnalytics } from "./analytics.js";
 import { MatrixCodeLinkError, maskNumber, type WhatsAppMatrixCodeLinks } from "../whatsapp/matrix-code-link.js";
 
 export interface RabbitLinkRouteOptions {
@@ -17,6 +18,7 @@ export interface RabbitLinkRouteOptions {
     businessNumber: string | null;
   };
   now?: () => Date;
+  analytics?: MessagingAnalytics;
 }
 
 function fail(c: Context, error: MessagingErrorCode, status: 401 | 403 | 409 | 413 | 422 | 429 | 503) {
@@ -96,6 +98,7 @@ export function createRabbitLinkRoutes(options: RabbitLinkRouteOptions): Hono<{ 
   app.delete("/api/messaging/rabbit/whatsapp/connection", async (c) => {
     try {
       await options.whatsapp!.disconnect(c.get("rabbitOwner"));
+      options.analytics?.capture(c.get("rabbitOwner"), { event: "messaging_rabbit_unlinked", channel: "whatsapp" });
       return c.body(null, 204);
     } catch (error: unknown) {
       console.warn("[messaging] WhatsApp unlink failed", error instanceof Error ? error.name : "UnknownError");
