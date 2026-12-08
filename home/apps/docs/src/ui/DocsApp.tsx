@@ -208,7 +208,8 @@ function DocsHome({ handles, files, author, folderMemory, bridge }: { handles: S
           onOpenPicker={commands.openFromMatrix}
           onNewBlank={commands.newBlank}
           onTemplate={(id) => void actions.newFromTemplate(id)}
-          onAskRabbit={(prompt) => void actions.newBlank().then(() => setRabbitPrompt({ prompt }))}
+          // The prompt binds to the document this create opened, never to one a racing open put in its place.
+          onAskRabbit={(prompt) => void actions.newBlank(() => setRabbitPrompt({ prompt }))}
           onOpenLocal={commands.openFromComputer}
           onNewFromMarkdown={commands.newFromMarkdown}
         />

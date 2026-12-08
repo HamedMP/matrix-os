@@ -10,6 +10,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OfficeHomeCounts, OfficeHomeItem } from "../../../../home/apps/_shared/matrix-os";
 import { clearOfficeHomeMemory } from "../../../../home/apps/_shared/office-ui/home/office-home-client";
+import { DocumentSession } from "../../../../home/apps/docs/src/session/document-session";
 import { docxFromParagraphs, findSurface, installBridge, renderApp } from "./harness";
 
 afterEach(() => { cleanup(); clearOfficeHomeMemory(); vi.restoreAllMocks(); });
@@ -368,6 +369,29 @@ describe("Ask a rabbit (HOME-7)", () => {
     await waitFor(() => expect(prompts.some((prompt) => prompt.includes("Draft a kickoff memo"))).toBe(true));
     expect(await screen.findByRole("group", { name: "Assistant mode" }, { timeout: 5000 })).toBeTruthy();
     expect(bridge.files.writes).toHaveLength(0);
+  });
+
+  // Fault (Codex P1): an open that wins the race against the rabbit's create gets the rabbit's prompt.
+  it("never runs the rabbit's prompt against a document that replaced its new one", async () => {
+    const bytes = await docxFromParagraphs(["Signed contract"]);
+    installOfficeHome(true, { rows: [row("Documents/a.docx")] }, { "Documents/a.docx": bytes });
+    const prompts: string[] = [];
+    Object.assign((window as unknown as { MatrixOS: Record<string, unknown> }).MatrixOS, {
+      capabilities: async () => ({ ai: true }),
+      ai: { routes: async () => ({ routes: [], defaultRoute: null }), generate: async ({ prompt }: { prompt: string }) => { prompts.push(prompt); return { text: "{\"kind\":\"docx\",\"edits\":[]}" }; } },
+    });
+    // A Files open request lands while the blank document is being created, and wins.
+    vi.spyOn(DocumentSession.prototype, "createNew").mockImplementationOnce(async function (this: DocumentSession) {
+      await this.open("Documents/a.docx");
+      return { status: "superseded" } as const;
+    });
+    renderApp();
+    const box = await screen.findByRole("region", { name: "Ask a rabbit" });
+    fireEvent.change(within(box).getByRole("textbox"), { target: { value: "Draft a kickoff memo" } });
+    fireEvent.click(within(box).getByRole("button", { name: /Draft it/ }));
+    await findSurface();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(prompts.some((prompt) => prompt.includes("Draft a kickoff memo"))).toBe(false);
   });
 
   // Fault: without AI access the box still offers a run that cannot work.

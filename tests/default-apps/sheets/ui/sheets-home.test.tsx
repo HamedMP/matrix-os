@@ -117,6 +117,33 @@ describe("Sheets Ask a rabbit (HOME-7)", () => {
     expect(app.host.session).not.toBeNull();
     expect(app.bridge.fileStore.writes).toHaveLength(0);
   });
+
+  // Fault (Codex P1): an open that wins the race against the rabbit's new workbook gets the rabbit's request.
+  it("never runs the request against a workbook that replaced its new one", async () => {
+    const prompts: string[] = [];
+    const bytes = await workbookBytes();
+    const app = await renderApp((bridge) => {
+      withOfficeHome(bridge, true, [row("model.xlsx")]);
+      bridge.fileStore.put("model.xlsx", bytes);
+      Object.assign(bridge, {
+        capabilities: async () => ({ ai: true }),
+        ai: { generate: async ({ prompt }: { prompt: string }) => { prompts.push(prompt); return { text: "{}" }; } },
+      });
+    });
+    // A Files open request lands while the new workbook is being created, and wins.
+    const openNew = app.host.openNew.bind(app.host);
+    app.host.openNew = async () => {
+      await app.host.open("model.xlsx");
+      void openNew;
+      return { status: "superseded" } as const;
+    };
+    const box = await screen.findByRole("region", { name: "Ask a rabbit" });
+    fireEvent.change(within(box).getByRole("textbox"), { target: { value: "Build a monthly budget" } });
+    fireEvent.click(within(box).getByRole("button", { name: /Draft it/ }));
+    await waitFor(() => expect(app.host.session?.getState().path).toBe("model.xlsx"));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(prompts.some((prompt) => prompt.includes("Build a monthly budget"))).toBe(false);
+  });
 });
 
 describe("Sheets keyboard shortcut sheet (X-4)", () => {
