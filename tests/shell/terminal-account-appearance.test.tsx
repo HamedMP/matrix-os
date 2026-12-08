@@ -55,6 +55,33 @@ describe("account terminal appearance in the Web Terminal", () => {
     expect(useTerminalSettings.getState().account).toBeNull();
   });
 
+  it("closing the window that owns the look keeps unsaved edits and the open conflict in the other window", async () => {
+    let patches = 0;
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method !== "PATCH") return doc(DEFAULT_TERMINAL_APPEARANCE, patches === 0 ? 1 : 2);
+      patches += 1;
+      if (patches === 1) return new Response(JSON.stringify({ error: "terminal_appearance_conflict", latestRevision: 2 }), { status: 409 });
+      return doc({ ...DEFAULT_TERMINAL_APPEARANCE, darkThemeId: "forest" }, 3);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const reads = () => fetchMock.mock.calls.filter(([, init]) => !init?.method || init.method === "GET").length;
+    const first = render(<TerminalAccountAppearanceSync />);
+    render(<><TerminalAccountAppearanceSync /><TerminalThemeFooterControl fallback={<span>legacy picker</span>} /></>);
+    fireEvent.click(await screen.findByRole("button", { name: "Terminal theme" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Forest, dark" }));
+    await screen.findByText("Changed on another device");
+    const readsBefore = reads();
+    first.unmount();
+    // The next window takes over and reloads; the user's edit and the conflict stay.
+    await waitFor(() => expect(reads()).toBeGreaterThan(readsBefore));
+    await waitFor(() => expect(useTerminalSettings.getState().account?.themeId).toBe("forest"));
+    expect(screen.getByText("Changed on another device")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Keep mine" }));
+    await waitFor(() => expect(patches).toBe(2));
+    const lastPatch = fetchMock.mock.calls.filter(([, init]) => init?.method === "PATCH").at(-1)!;
+    expect(JSON.parse(String(lastPatch[1]!.body))).toMatchObject({ baseRevision: 2, patch: { darkThemeId: "forest" } });
+  });
+
   it("the theme panel opens outside the narrow, clipped sessions sidebar", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => doc()));
     render(
