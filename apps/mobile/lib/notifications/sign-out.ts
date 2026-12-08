@@ -3,6 +3,7 @@ import { Platform } from "react-native";
 import { queuePushChange } from "@/lib/push-registration-sync";
 import { unregisterPushDelivery } from "@/lib/push";
 import { confirmHostedDeliveryDetached, prepareNotificationSignOut, SELF_HOSTED_NOTIFICATION_OWNER } from "./native-state";
+import { clearDeviceSecret } from "./mobile-actions";
 
 // A write can use the full wake retry budget and finish its last attempt.
 const PUSH_WRITE_DRAIN_MS = RUNTIME_WAKE_BUDGET_MS + RUNTIME_WAKE_ATTEMPT_TIMEOUT_MS;
@@ -51,6 +52,12 @@ async function finishSignOut(input: NotificationSignOut, cleanup: ReturnType<typ
     if (input.ownerId) await detachDelivery(input.ownerId, gateways, input.getToken, cleanup.isCurrent);
   } catch (error: unknown) {
     console.warn("[mobile] Notification delivery cleanup unavailable", error instanceof Error ? error.name : "UnknownError");
+  }
+  try {
+    // Spec 2794 §6: the push-action device secret does not outlive the session.
+    await clearDeviceSecret();
+  } catch (error: unknown) {
+    console.warn("[mobile] Device secret cleanup unavailable", error instanceof Error ? error.name : "UnknownError");
   }
   try {
     if (!await cleanup.complete()) return;
