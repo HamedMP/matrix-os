@@ -95,7 +95,7 @@ describe("StoreView Discover (79.1)", () => {
     const { port } = gatewayPort({ connections: [{ service: "gmail", status: "active" }] });
     render(<StoreView port={port} />);
     const section = await screen.findByRole("heading", { name: "Made for you" });
-    expect(screen.getByText("Uses Gmail, which you've already connected")).toBeTruthy();
+    expect(screen.getByText("Ready with Gmail")).toBeTruthy();
     const tiles = section.parentElement!.querySelectorAll(".mxs-tile");
     expect(tiles.length).toBeGreaterThan(0);
     expect(tiles.length).toBeLessThanOrEqual(4);
