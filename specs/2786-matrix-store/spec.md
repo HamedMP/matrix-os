@@ -245,7 +245,7 @@ Checked against `get_metadata` on 3187:148388 on 2026-12-07: the section has 74 
   - "Leave the file out";
   - "Fix it yourself" opens the file in the editor.
 
-  After any of them, only the affected chunk is checked again. The screen also says "N other changes are ready" with Review them.
+  After any of them, the scrub compares the new artifact with the scanned one by per-file sha256 and rescans every file that changed or was added (a rebuild can replace many `dist/` chunks, not just the affected one), with the full personal-data and secret checks. Earlier results for those files are invalidated; their findings return to unseen, and R-SC-8's "seen every finding group" applies again, so Continue stays disabled until the changed bytes are checked and reviewed. Unchanged files keep their results. The screen also says "N other changes are ready" with Review them.
 
 **Review and publisher states**
 

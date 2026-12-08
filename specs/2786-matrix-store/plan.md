@@ -430,7 +430,7 @@ Ships one host-bundle release after S-R1, so the previous bundle never reads a d
 **Files:**
 
 - Gateway:
-  - `packages/gateway/src/store/{findings,blocked-resolution,rescan-chunk}.ts`
+  - `packages/gateway/src/store/{findings,blocked-resolution,rescan-changed}.ts`
   - `repository.ts` (`store_scrub_decisions`)
 - Client: `packages/client/src/store/publish.ts`
 - UI: `packages/ui/src/store/{ScrubReview,ScrubCountTiles,StoreScrubFinding,ScrubDiffPanel,BlockedSecretPanel}.tsx`
@@ -444,6 +444,7 @@ Ships one host-bundle release after S-R1, so the previous bundle never reads a d
   - zero findings return `checkedFiles > 0` and never a bare "clean".
 - `tests/gateway/store/blocked-resolution.test.ts`:
   - "leave file out" drops the file and re-checks only its chunk;
+  - after the agent fix rebuilds the app and changes three `dist/` chunks (including two that had passed), all three changed files and any added file are rescanned with the personal-data and secret checks, their earlier results are invalidated, and Continue stays disabled until they are checked and reviewed; a planted email in a previously passing chunk is found;
   - the agent fix calls `chats.create` (R19) once (idempotency key), and a task with no result after 30 min surfaces "Matrix couldn't finish this".
 - `tests/ui/store/scrub-review.test.tsx`: Restore keeps the user's choice visible on a 409 with "Changed elsewhere · Review".
 - `tests/e2e/store/blocked-secret.e2e.test.ts`
@@ -588,3 +589,12 @@ Ships one host-bundle release after S-R1, so the previous bundle never reads a d
 6. Hamed approves.
 
 The PR body links ENG-764, the native stack (for stacked layers) and this spec, and carries the surface matrix and the Invariants section. Agents never merge.
+
+## Public docs deliverable
+
+Required by the constitution (documentation-driven development) and the 2780 quality bar §7.
+
+- **What:** a separate PR in `FinnaAI/matrix-os-site` under `content/docs/` covering browsing and installing from the Store, publishing with the privacy check, the public review guidelines, reporting an app, and the org store. Copy follows the shipped UI; no provider names or internal paths.
+- **Owner:** the WS-8 builder (ENG-764), reviewed by Hamed. ENG-702 (website) does not cover it.
+- **When:** drafted with the last user-visible layer of each stack, merged before `studio_v2_store` passes internal rollout.
+- **Done when:** the pages are live on matrix-os.com/docs and the site PR is linked from ENG-764 and from that last layer's PR body.
