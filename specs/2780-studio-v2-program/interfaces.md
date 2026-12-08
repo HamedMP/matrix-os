@@ -312,3 +312,8 @@ Decisions made while the swarm runs. Each names the request, the contract, and w
   - Nobody adds stub files to `view-import-baseline.json`, and nobody adds `pattern-allow` lines for them.
   - In `hamed/studio-v2-dev` only, the integrator keeps one dev-only commit that lists the stub files in the baseline. It never reaches a PR.
   - WS-2 publishes how a consumer gets a namespace: its routes declared with `defineApiRoute` generate `client.<domain>`. WS-5, 7, 9, 11, 12 and 16 write their gateway routes that way now, so the swap is mechanical.
+- **D15 · Self-serve client domains without breaking D5.** WS-2 (`e45ef44f2f`) lets each domain self-serve: a domain adds its own `domains/<domain>.ts`, one line in `domains/index.ts`, and `registerOperationHandler` / `registerPlatformOperationHandler` calls. Because D5 still holds (workstream branches do not merge WS-2, which carries ENG-635), this work goes on a separate side branch:
+  - The side branch is `hamed/ws<N>-ops` from `e45ef44f2f`. It holds only the domain file, the index line and the handler registrations, with the schemas copied from or re-exported by the producer's contracts.
+  - The integrator merges it into `hamed/studio-v2-dev`, so the dev build gets real `client.<domain>` calls.
+  - On `main` it becomes the consumer's first layer after WS-2 lands, at which point D14's stub swap happens.
+  - Priority: after the workstream's planned layers for tonight. Stubs already make the dev build testable.
