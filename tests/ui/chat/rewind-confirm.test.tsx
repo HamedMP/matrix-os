@@ -4,9 +4,10 @@ import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-li
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { sql } from "kysely";
 import { RewindConfirm } from "../../../packages/ui/src/chat/RewindMarker.js";
-import { REWIND_BUSY, useChatBranching } from "../../../packages/ui/src/chat/use-chat-branching.js";
+import { REWIND_BUSY, useChatBranching, ws5ErrorCode, ws5HttpStatus } from "../../../packages/ui/src/chat/use-chat-branching.js";
 import { createWs5ChatClient } from "../../../packages/ui/src/chat/ws5-chat-client.js";
 import { createWs5TestApp, seedChatMessages } from "../../gateway/ws5/ws5-test-app.js";
+import { AppError, classifyHttpStatus } from "../../../desktop/src/shared/app-error.js";
 
 let h: Awaited<ReturnType<typeof createWs5TestApp>>;
 let ids: string[];
@@ -100,4 +101,22 @@ it("says so with allowlisted copy when the run does not stop", async () => {
   expect(result.current.pendingRewindConfirm).toBeNull();
   expect(result.current.errorFor(ids[1]!)).toBe(REWIND_BUSY);
   expect(await visible()).toBe("8");
+});
+
+// Fault (Codex P1-4, stack #4227): Electron's API client carries the gateway code in AppError.detail, so a busy chat
+// showed the generic conflict and never offered "Stop and rewind".
+it("asks before stopping the run when the Electron client reports the busy chat", async () => {
+  const { client, sent } = recordingClient();
+  // Shaped exactly as desktop/src/renderer/src/lib/api.ts throws for a non-OK response.
+  const electron = { ...client, rewind: async (...args: Parameters<typeof client.rewind>) => {
+    try { return await client.rewind(...args); } catch (cause: unknown) {
+      const status = ws5HttpStatus(cause) ?? 500;
+      throw new AppError(classifyHttpStatus(status), { detail: ws5ErrorCode(cause), httpStatus: status });
+    }
+  } };
+  const { result } = renderHook(() => useChatBranching({ client: electron, chatId }));
+  await act(async () => { await result.current.rewindTo(ids[1]!); });
+  expect(result.current.pendingRewindConfirm).toEqual({ messageId: ids[1] });
+  expect(result.current.errorFor(ids[1]!)).toBeNull();
+  expect(sent).toHaveLength(1);
 });

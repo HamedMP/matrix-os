@@ -17,10 +17,13 @@ export function ws5HttpStatus(error: unknown): number | undefined {
   return typeof value === "number" ? value : undefined;
 }
 
-/** A short server error code from either transport shape (`code` or a JSON `body.error.code`). */
+/**
+ * A short server error code from any transport shape: Web `code`, Electron `AppError.detail`, or a JSON
+ * `body.error.code`.
+ */
 export function ws5ErrorCode(error: unknown): string | undefined {
   if (typeof error !== "object" || error === null) return undefined;
-  const direct = (error as { code?: unknown }).code;
+  const direct = (error as { code?: unknown }).code ?? (error as { detail?: unknown }).detail;
   if (typeof direct === "string") return direct;
   const nested = (error as { body?: { error?: { code?: unknown } } }).body?.error?.code;
   return typeof nested === "string" ? nested : undefined;
