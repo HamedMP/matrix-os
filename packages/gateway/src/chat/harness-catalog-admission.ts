@@ -23,7 +23,7 @@ function settingsHarnessKind(kind: CanonicalProviderDriverKind): ProviderHarness
   return null;
 }
 
-function systemHarnessKind(kind: CanonicalProviderDriverKind): ProviderHarnessKind | null {
+function systemHarnessKind(kind: CanonicalProviderDriverKind): Extract<ProviderHarnessKind, "hermes" | "openclaw"> | null {
   if (kind === "hermes" || kind === "openclaw") return kind;
   return null;
 }
