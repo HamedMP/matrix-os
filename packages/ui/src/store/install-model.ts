@@ -1,4 +1,4 @@
-import type { StoreConnection, StoreInstallJob, StoreInstallPlan, StoreWorksWith } from "@matrix-os/contracts/store";
+import type { StoreConnection, StoreInstallJob, StoreInstallPlan, StoreInstalledApp, StoreWorksWith } from "@matrix-os/contracts/store";
 
 export type InstallStep = "integrations" | "permissions" | "progress";
 
@@ -22,7 +22,8 @@ export function skippedServices(integrations: readonly StoreWorksWith[], invento
  * afterwards (a sign-in that finishes late, another window), so the app is never granted it.
  */
 export function reviewedSkips(integrations: readonly StoreWorksWith[], inventory: readonly StoreConnection[] | null | undefined, ownerSkipped: readonly string[]): StoreWorksWith[] {
-  return integrations.filter(s => ownerSkipped.includes(s.id) || !isServiceConnected(s.id, inventory));
+  const chosen = new Set(ownerSkipped);
+  return integrations.filter(s => chosen.has(s.id) || !isServiceConnected(s.id, inventory));
 }
 
 export function humanizeAction(action: string): string {
@@ -40,6 +41,29 @@ export function progressLines(job: Pick<StoreInstallJob, "firstParty" | "version
 
 export function isTerminal(job: Pick<StoreInstallJob, "state">): boolean {
   return job.state === "installed" || job.state === "failed";
+}
+
+/** Consecutive failed status checks after which the Store stops asking on its own. */
+export const JOB_POLL_MAX_FAILURES = 6;
+
+/** A status error no retry can fix: the gateway no longer has the job (it expired), or refuses the request. */
+export function isPermanentJobError(code: string): boolean {
+  return code === "not_found" || code === "forbidden" || code === "invalid_request";
+}
+
+/** Wait before the next status check: `baseMs` while healthy, doubling per consecutive failure, at most 16 times as long. */
+export function jobPollDelay(baseMs: number, failures: number): number {
+  return baseMs * 2 ** Math.min(failures, 4);
+}
+
+/**
+ * How a job the gateway no longer knows ended, from what is installed on the computer: installed
+ * when its listing is there, otherwise failed (an install that did not finish leaves nothing).
+ */
+export function settleLostJob(job: StoreInstallJob, installed: readonly Pick<StoreInstalledApp, "listingId" | "launchPath" | "version">[]): StoreInstallJob {
+  const app = installed.find(item => item.listingId === job.listingId);
+  if (!app) return { ...job, state: "failed", errorCode: null, failedStep: null };
+  return { ...job, state: "installed", stepsDone: progressLines(job, []).length, launchPath: app.launchPath, version: app.version, errorCode: null, failedStep: null };
 }
 
 export function joinNames(names: readonly string[]): string {

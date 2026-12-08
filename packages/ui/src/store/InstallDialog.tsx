@@ -13,10 +13,12 @@ import { Dialog } from "../Dialog.js";
 import { StoreAppIcon, StoreIntegrationChip } from "./StoreParts.js";
 import { StoreRequestError, type StoreClient, type StorePort } from "./store-port.js";
 import { OrgApprovalRequest } from "./OrgApprovalRequest.js";
-import { humanizeAction, installSteps, isServiceConnected, isTerminal, joinNames, progressLines, restoreAccessCopy, reviewedSkips, skippedServices, type InstallStep } from "./install-model.js";
+import { JOB_POLL_MAX_FAILURES, humanizeAction, installSteps, isPermanentJobError, isServiceConnected, isTerminal, jobPollDelay, joinNames, progressLines, restoreAccessCopy, reviewedSkips, settleLostJob, skippedServices, type InstallStep } from "./install-model.js";
 import { Button } from "../Button.js";
 
 const JOB_POLL_MS = 400;
+/** Consecutive failed status checks, and whether the dialog stopped asking after too many. */
+const POLL_HEALTHY: { failures: number; stalled: boolean } = { failures: 0, stalled: false };
 
 export interface InstallDialogProps {
   listing: StoreListingView;
@@ -158,7 +160,10 @@ function ProgressHeading({ plan, job }: { plan: StoreInstallPlan; job: StoreInst
   return <h3 id="mxs-install-progress" className="mxs-dialog__heading">Installing {plan.name}…</h3>;
 }
 
-function ProgressStep({ plan, job, onHide, onRetry, onOpen }: { plan: StoreInstallPlan; job: StoreInstallJob; onHide(): void; onRetry(): void; onOpen(): void }) {
+function ProgressStep({ plan, job, stalled, onHide, onRetry, onCheckAgain, onOpen }: {
+  /** `stalled`: the status could not be read after several tries, so the dialog stopped asking. */
+  plan: StoreInstallPlan; job: StoreInstallJob; stalled: boolean; onHide(): void; onRetry(): void; onCheckAgain(): void; onOpen(): void;
+}) {
   const lines = progressLines(job, plan.integrations);
   const done = job.state === "installed";
   const failed = job.state === "failed";
@@ -174,21 +179,23 @@ function ProgressStep({ plan, job, onHide, onRetry, onOpen }: { plan: StoreInsta
       {done && job.limitedBy.length > 0 ? (
         <p className="mxs-banner" role="note">Installed without {joinNames(limitedNames(plan, job))}, so {plan.name} stays limited. {restoreAccessCopy(limitedNames(plan, job))}</p>
       ) : null}
+      {stalled && !done && !failed ? <p className="mxs-banner" role="alert">Can't check on this install right now. It may still be running.</p> : null}
       <div className="mxs-dialog__actions">
         {done ? <Button variant="primary" size="sm" onClick={onOpen}>Open {plan.name}</Button>
           : failed ? <Button variant="primary" size="sm" onClick={onRetry}>Try again</Button>
+          : stalled ? <><Button variant="ghost" size="sm" onClick={onHide}>Hide</Button><Button variant="primary" size="sm" onClick={onCheckAgain}>Check again</Button></>
           : <><span className="mxs-muted">You can close this. It keeps installing.</span><Button variant="ghost" size="sm" onClick={onHide}>Hide</Button></>}
       </div>
     </section>
   );
 }
 
-function InstallBody({ client, planError, plan, step, steps, job, inventory, skipped, gate, connect, starting, onRetryPlan, onConnect, onRetryInventory, onSkip, onStep, onInstall, onClose, onRetryInstall, onOpen }: {
+function InstallBody({ client, planError, plan, step, steps, job, stalled, inventory, skipped, gate, connect, starting, onRetryPlan, onConnect, onRetryInventory, onSkip, onStep, onInstall, onClose, onRetryInstall, onCheckAgain, onOpen }: {
   client: StoreClient;
-  planError: string | null; plan: StoreInstallPlan | null; step: InstallStep | null; steps: InstallStep[]; job: StoreInstallJob | null;
+  planError: string | null; plan: StoreInstallPlan | null; step: InstallStep | null; steps: InstallStep[]; job: StoreInstallJob | null; stalled: boolean;
   inventory: InstallDialogProps["inventory"]; skipped: StoreWorksWith[]; gate: InventoryGate; connect: ConnectState; starting: boolean;
   onRetryPlan(): void; onConnect(service: string): void; onRetryInventory(): void; onSkip(): void; onStep(step: InstallStep): void; onInstall(): void; onClose(): void;
-  onRetryInstall(): void; onOpen(path: string, name: string): void;
+  onRetryInstall(): void; onCheckAgain(): void; onOpen(path: string, name: string): void;
 }) {
   if (planError) {
     return (
@@ -212,7 +219,7 @@ function InstallBody({ client, planError, plan, step, steps, job, inventory, ski
       ) : step === "permissions" ? (
         <PermissionsStep plan={plan} skipped={skipped} gate={gate} onRetryInventory={onRetryInventory} onInstall={onInstall} busy={starting} />
       ) : job ? (
-        <ProgressStep plan={plan} job={job} onHide={onClose} onRetry={onRetryInstall} onOpen={() => { if (job.launchPath) onOpen(job.launchPath, plan.name); onClose(); }} />
+        <ProgressStep plan={plan} job={job} stalled={stalled} onHide={onClose} onRetry={onRetryInstall} onCheckAgain={onCheckAgain} onOpen={() => { if (job.launchPath) onOpen(job.launchPath, plan.name); onClose(); }} />
       ) : null}
     </>
   );
@@ -223,6 +230,7 @@ export function InstallDialog({ listing, client, port, inventory, refreshInvento
   const [planError, setPlanError] = useState<string | null>(null);
   const [step, setStep] = useState<InstallStep | null>(null);
   const [job, setJob] = useState<StoreInstallJob | null>(null);
+  const [poll, setPoll] = useState(POLL_HEALTHY);
   const [starting, setStarting] = useState(false);
   const [connect, setConnect] = useState<ConnectState>(null);
   const [attempt, setAttempt] = useState(0);
@@ -246,7 +254,7 @@ export function InstallDialog({ listing, client, port, inventory, refreshInvento
 
   useEffect(() => {
     const controller = new AbortController();
-    setPlan(null); setPlanError(null); setJob(null); setOwnerSkipped([]);
+    setPlan(null); setPlanError(null); setJob(null); setOwnerSkipped([]); setPoll(POLL_HEALTHY);
     client.installPlan(listing.id, controller.signal).then(
       next => { if (controller.signal.aborted) return; setPlan(next); setStep(installSteps(next)[0]!); },
       (error: unknown) => { if (!controller.signal.aborted) setPlanError(codeOf(error)); },
@@ -258,20 +266,38 @@ export function InstallDialog({ listing, client, port, inventory, refreshInvento
 
   // Install is never optimistic: progress comes only from the job the gateway reports.
   useEffect(() => {
-    if (!job || isTerminal(job)) return;
+    if (!job || isTerminal(job) || poll.stalled) return;
     const controller = new AbortController();
+    const settle = (next: StoreInstallJob) => {
+      setJob(next);
+      setPoll(current => (current.failures === 0 && !current.stalled ? current : POLL_HEALTHY));
+      if (next.state === "installed" && installedJobId.current !== next.id) { installedJobId.current = next.id; onInstalled(next); }
+    };
     const timer = setTimeout(() => {
       client.installJob(job.id, controller.signal).then(
-        next => {
+        next => { if (!controller.signal.aborted) settle(next); },
+        (error: unknown) => {
           if (controller.signal.aborted) return;
-          setJob(next);
-          if (next.state === "installed" && installedJobId.current !== next.id) { installedJobId.current = next.id; onInstalled(next); }
+          console.warn("[store] install status unavailable", codeOf(error));
+          if (!isPermanentJobError(codeOf(error))) {
+            // An outage: wait longer each time, and stop asking after a bounded number of tries.
+            setPoll(current => ({ failures: current.failures + 1, stalled: current.failures + 1 >= JOB_POLL_MAX_FAILURES }));
+            return;
+          }
+          // The job is gone for good (it expired). What is installed on the computer says how it ended.
+          client.installed(controller.signal).then(
+            page => { if (!controller.signal.aborted) settle(settleLostJob(job, page.items)); },
+            (reason: unknown) => {
+              if (controller.signal.aborted) return;
+              console.warn("[store] installed apps unavailable", codeOf(reason));
+              setPoll({ failures: 0, stalled: true });
+            },
+          );
         },
-        (error: unknown) => { if (!controller.signal.aborted) console.warn("[store] install status unavailable", codeOf(error)); setJob(current => current ? { ...current } : current); },
       );
-    }, JOB_POLL_MS);
+    }, jobPollDelay(JOB_POLL_MS, poll.failures));
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [client, job, onInstalled]);
+  }, [client, job, poll, onInstalled]);
 
 
   const startConnect = (service: string) => {
@@ -324,7 +350,7 @@ export function InstallDialog({ listing, client, port, inventory, refreshInvento
         <div><h2 className="mxs-dialog__title">Get {listing.name}</h2>{plan ? <p className="mxs-muted">Installs on {plan.computer.name}</p> : null}</div>
         <Button variant="ghost" size="sm" className="mxs-dialog__close" aria-label="Close" onClick={close}>✕</Button>
       </header>
-      <InstallBody client={client} planError={planError} plan={plan} step={step} steps={steps} job={job} inventory={effectiveInventory} skipped={skipped} gate={gate} connect={connect} starting={starting}
+      <InstallBody client={client} planError={planError} plan={plan} step={step} steps={steps} job={job} stalled={poll.stalled} onCheckAgain={() => setPoll(POLL_HEALTHY)} inventory={effectiveInventory} skipped={skipped} gate={gate} connect={connect} starting={starting}
         onRetryPlan={() => setAttempt(n => n + 1)} onConnect={startConnect} onRetryInventory={refreshInventory} onSkip={skip} onStep={setStep} onInstall={install} onClose={close}
         onRetryInstall={() => { setJob(null); setAttempt(n => n + 1); }} onOpen={onOpen} />
     </Dialog>
