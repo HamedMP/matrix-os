@@ -226,4 +226,16 @@ describe("a push button that failed can be pressed again (Greptile #4133)", () =
     await expect(answerPushAction(response, { fetchImpl, os: "ios" })).resolves.toBe("skipped");
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
+
+  it("opens the Inbox and stays retryable when a failed answer cannot even post its notice (Codex run 4 P1-2)", async () => {
+    const { answerPushAction } = require("../../lib/notifications/mobile-actions");
+    const notifications = jest.requireMock("expo-notifications");
+    notifications.scheduleNotificationAsync.mockRejectedValueOnce(new Error("unavailable"));
+    const action = { v: 1 as const, approvalId: "apr_n", revision: 2, actionToken: TOKEN, diffLines: 3 };
+    const response = { actionIdentifier: "deny", notification: { request: { identifier: "n-notice", content: { data: { v: 1, notificationId: "n", handle: "alice", runtimeSlot: "primary", mobileAction: action } } } } };
+    const fetchImpl = jest.fn(async () => new Response("{}", { status: 503 }));
+    await expect(answerPushAction(response, { fetchImpl, os: "ios" })).resolves.toBe("open");
+    await answerPushAction(response, { fetchImpl, os: "ios" });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
 });
