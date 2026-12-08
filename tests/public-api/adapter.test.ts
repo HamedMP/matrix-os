@@ -91,7 +91,7 @@ describe("POST /api/v1/<operation>", () => {
     const response = await gateway().app.request("/api/v1/openapi.json");
     const doc = await response.json() as { openapi: string; paths: Record<string, unknown> };
     expect(doc.openapi).toBe("3.1.0");
-    expect(Object.keys(doc.paths)).toEqual(expect.arrayContaining(["/api/v1/system.describe", "/api/v1/terminal.tabs.list", "/api/v1/terminal.events"]));
+    expect(Object.keys(doc.paths)).toEqual(expect.arrayContaining(["/api/v1/system.describe", "/api/v1/terminal.tabs.list", "/api/v1/stream/terminal.events"]));
   });
 });
 

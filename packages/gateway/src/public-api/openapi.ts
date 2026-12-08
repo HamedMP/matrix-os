@@ -57,8 +57,25 @@ export function buildOpenApiDocument(options: { server: "gateway" | "platform"; 
     if (operation.kind === "call") {
       paths[path] = { post: callOperation(name, binding, name) };
     } else {
-      paths[path] = {
-        summary: binding.title,
+      // Codex P2: streams are served as server-sent events at GET /api/v1/stream/<operation>
+      // (streams.ts); apps use the App OS socket, which x-matrix-stream still names.
+      paths[`${PUBLIC_API_PREFIX}/stream/${name}`] = {
+        get: {
+          operationId: `stream_${name}`,
+          summary: binding.title,
+          tags: [name.split(".")[0]],
+          "x-matrix-operation": name,
+          "x-matrix-stability": binding.stability,
+          ...(operation.scope ? { "x-matrix-scope": operation.scope } : {}),
+          parameters: [{
+            name: "after", in: "query", required: false,
+            description: "Cursor of the last event received (<epoch>.<seq>); the stream resends what came after it, or resync_required.",
+            schema: { type: "string", maxLength: 64 },
+          }],
+          responses: {
+            200: { description: "Server-sent events, one per event, each with its cursor as the event id", content: { "text/event-stream": { schema: schemaOf(operation.event, "output") } } },
+          },
+        },
         "x-matrix-stream": {
           operation: name, socket: APP_OS_SOCKET_PATH, stability: binding.stability,
           ...(operation.scope ? { scope: operation.scope } : {}),

@@ -16,15 +16,19 @@ describe("OpenAPI document", () => {
     expect(await readFile(ARTIFACT, "utf8")).toBe(serializeOpenApi(doc));
   });
 
+  /** Calls are POST /api/v1/<op>; streams are GET /api/v1/stream/<op>, the route streams.ts serves (Codex P2). */
+  const pathOf = (name: string) => (APP_OS_OPERATIONS[name as keyof typeof APP_OS_OPERATIONS] as AppOsOperation).kind === "call"
+    ? `/api/v1/${name}` : `/api/v1/stream/${name}`;
+
   it("has one path per binding and more than zero", () => {
-    const expected = Object.keys(PUBLIC_API_BINDINGS).map((name) => `/api/v1/${name}`).sort();
+    const expected = Object.keys(PUBLIC_API_BINDINGS).map(pathOf).sort();
     expect(expected.length).toBeGreaterThan(0);
     expect(Object.keys(doc.paths).sort()).toEqual(expected);
   });
 
-  it("describes calls as POST with strict input and streams as x-matrix-stream", () => {
+  it("describes calls as POST with strict input and streams as server-sent events", () => {
     for (const name of Object.keys(PUBLIC_API_BINDINGS)) {
-      const item = doc.paths[`/api/v1/${name}`]!;
+      const item = doc.paths[pathOf(name)]!;
       const operation = APP_OS_OPERATIONS[name as keyof typeof APP_OS_OPERATIONS] as AppOsOperation;
       if (operation.kind === "call") {
         const input = item.post.requestBody.content["application/json"].schema;
@@ -32,6 +36,8 @@ describe("OpenAPI document", () => {
         expect(item.post.responses["200"], name).toBeDefined();
         expect(item.post.responses["503"], name).toBeDefined();
       } else {
+        expect(item.get.responses["200"].content["text/event-stream"], name).toBeDefined();
+        expect(item.get.parameters.map((p: { name: string }) => p.name), name).toEqual(["after"]);
         expect(item["x-matrix-stream"].socket, name).toBe("/ws/app-os");
         expect(item["x-matrix-stream"].event, name).toBeTypeOf("object");
       }
