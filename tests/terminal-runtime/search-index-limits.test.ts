@@ -164,7 +164,7 @@ describe("terminal search service capture cancellation", () => {
     const slow = deferred<string[] | null>();
     const signals: AbortSignal[] = [];
     const search = createTerminalSearch({
-      directory: { list: async () => [entry(1)] },
+      directory: { listIncarnated: async () => [{ entry: entry(1), incarnation: "ti_first" }] },
       capture: async (_ref, _lines, signal) => { signals.push(signal); return slow.promise; },
     });
     const searching = search.search({ q: "needle", limit: 10 });
