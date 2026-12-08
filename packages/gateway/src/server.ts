@@ -1968,7 +1968,6 @@ export async function createGateway(config: GatewayConfig) {
       customMcp.stop();
       await processManager.shutdownAll();
       await forwardTunnelHub.close();
-      ws9Routes.close();
       await watcher.close();
       await homeMirrorLifecycle.mirror?.stop();
       await homeMirrorLifecycle.startup?.catch((err: unknown) => {
