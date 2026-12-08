@@ -29,7 +29,7 @@ export function BtwSheet({ open, asking, error, revision, chatId, chatTitle, cli
       </header>
       {asking ? <p role="status" className="px-3 py-2 text-xs" style={{ color: "var(--text-secondary)" }}>Asking on the side…</p> : null}
       {error ? (
-        <p role="alert" className="flex items-center gap-2 px-3 py-2 text-xs" style={{ color: "var(--danger)" }}>
+        <p role="alert" className="flex items-center gap-2 px-3 py-2 text-xs" style={{ color: "var(--studio-tint-text-failed, var(--danger-text, var(--destructive-text, var(--text-primary))))" }}>
           {error}
           {onRetry ? <button type="button" className="underline" onClick={onRetry}>Retry</button> : null}
         </p>
