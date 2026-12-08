@@ -349,7 +349,6 @@ export default function CommandPalette() {
             <PaletteItem icon={<Globe2 size={14} />} label="Open Browser" onSelect={() => run(() => openTab(HOSTED_SHELL_TAB_SPEC))} />
             <PaletteItem icon={<SquareTerminal size={14} />} label="Open Terminal" onSelect={() => run(() => openTab({ kind: "terminals", title: "Terminal" }))} />
             <PaletteItem icon={<Notebook size={14} />} label="Open Notes" onSelect={() => run(() => openTab({ kind: "notes", title: "Notes" }))} />
-            {brainAvailable && <PaletteItem icon={<Notebook size={14} />} label="Open Brain" onSelect={() => run(() => openTab({ kind: "brain", title: "Brain" }))} />}
             <DiscoverWhenAvailable><PaletteItem icon={<Sparkles size={14} />} label="Open Discover" onSelect={() => run(() => openTab({ kind: "discover", title: "Discover" }))} /></DiscoverWhenAvailable>
             <PaletteItem
               icon={<LayoutGrid size={14} />}

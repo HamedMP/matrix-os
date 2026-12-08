@@ -21,12 +21,10 @@ export type TabKind =
   | "editor"
   | "vscode"
   | "notes"
-  | "brain"
   | "discover"
   | "apps"
   | "app"
   | "settings"
-  | "store"
   | "shared"
   // A surface registered through @matrix-os/ui/studio registerTabSurface (built-ins, WS-6/7/11 pages).
   | "studio";

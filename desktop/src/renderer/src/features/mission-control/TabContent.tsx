@@ -17,8 +17,6 @@ import NotesWorkspace from "../notes/NotesWorkspace";
 import DiscoveryRoute from "../discovery/DiscoveryRoute";
 import DesktopChatCollaboration from "../chat/DesktopChatCollaboration";
 import { DesktopSharedTerminal } from "../terminal/DesktopSharedTerminal";
-const BrainView = lazy(() => import("../brain/BrainView"));
-import ElectronStoreHost from "../store/ElectronStoreHost";
 import { StudioSurfacePane } from "../studio/StudioSurfacePane";
 
 export class TabErrorBoundary extends Component<{
@@ -97,8 +95,6 @@ export function TabPane({
       return <EmbedHost kind="code-editor" active={active} layoutRevision={layoutRevision} visualScale={visualScale} />;
     case "notes":
       return <NotesWorkspace active={active} />;
-    case "brain":
-      return <Suspense fallback={null}><BrainView /></Suspense>;
     case "discover":
       return <DiscoveryRoute />;
     case "apps":
