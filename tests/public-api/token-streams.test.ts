@@ -12,6 +12,7 @@ import { authMiddleware } from "../../packages/gateway/src/auth";
 import { unbindPublicApi } from "../../packages/gateway/src/public-api/define-route";
 import { registerPublicApi } from "../../packages/gateway/src/public-api/register";
 import { registerStreamSource } from "../../packages/gateway/src/public-api/streams";
+import { issueSyncJwt } from "../../packages/platform/src/sync-jwt";
 import { issueApiAccessJwt } from "../../packages/platform/src/api-tokens/exchange";
 
 const SECRET = "s".repeat(40);
@@ -34,6 +35,37 @@ async function token(id: string, scopes: string[]) {
 }
 
 describe("token streams and admission edge cases", () => {
+  it("disables proxy buffering for an admitted owner-session stream", async () => {
+    process.env.PLATFORM_JWT_SECRET = SECRET;
+    process.env.MATRIX_HANDLE = "owner";
+    const session = await issueSyncJwt({
+      secret: SECRET, clerkUserId: "user_owner", handle: "owner", gatewayUrl: "https://owner.matrix-os.com",
+      sessionProvenance: "clerk-browser", verifiedHumanBrowser: true,
+    });
+    const app = new Hono();
+    app.use("*", authMiddleware("runtime"));
+    const api = registerPublicApi(app, {
+      env: { NODE_ENV: "production", MATRIX_CLERK_USER_ID: "user_owner", MATRIX_FLAGS: "studio_v2,studio_v2_api" },
+      terminal: null, terminalOwnerIds: [],
+    });
+    const log = createStreamReplayLog({ epoch: "e1" });
+    registerStreamSource("terminal.events", { log: () => log, subscribe: () => () => undefined });
+    try {
+      const response = await app.request("/api/v1/stream/terminal.events", {
+        headers: { authorization: `Bearer ${session.token}` },
+      });
+      try {
+        expect(response.status).toBe(200);
+        expect(response.headers.get("x-accel-buffering")).toBe("no");
+        expect(response.headers.get("cache-control")).toBe("no-cache");
+      } finally {
+        await response.body?.cancel();
+      }
+    } finally {
+      await api.close();
+    }
+  });
+
   // Fault (review #1): a revoked token's open stream kept delivering events.
   it("closes a token's open stream when the platform pushes its revocation", async () => {
     process.env.PLATFORM_JWT_SECRET = SECRET;
