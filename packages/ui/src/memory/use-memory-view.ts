@@ -118,11 +118,12 @@ export function useMemoryView(client: MemoryClient) {
 
   const edit = useCallback(async (item: MemoryItem, content: string) => {
     setActionError(null);
-    setFailedEdit(null);
+    // Only this row's pending state: another row's failed draft or open conflict stays as it is.
+    setFailedEdit((previous) => previous?.id === item.id ? null : previous);
     replaceItem({ ...item, content });
     try {
       replaceItem(await client.update(item.id, { baseRevision: item.revision, content }));
-      setConflict(null);
+      setConflict((previous) => previous?.id === item.id ? null : previous);
     } catch (cause: unknown) {
       if (isRevisionConflict(cause)) {
         const theirs = await fetchTheirs(item.id).catch((reason: unknown) => {
