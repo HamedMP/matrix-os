@@ -108,6 +108,7 @@ function useWaitlistState(client: GrowthClient, region: string | undefined, onJo
     setEntry(null);
     setLoadError(null);
     setJoinError(null);
+    setPending(false);
     const timer = setTimeout(() => { if (!cancelled) setShowSkeleton(true); }, SKELETON_DELAY_MS);
     Promise.all([client.getFreeCapacity(region ? { region } : {}), client.getMyWaitlist()])
       .then(([nextCapacity, mine]) => {
@@ -137,9 +138,11 @@ function useWaitlistState(client: GrowthClient, region: string | undefined, onJo
       setEntry(joined);
       onJoined?.(joined);
     } catch (error: unknown) {
-      if (mounted.current) setJoinError(errorCodeOf(error));
+      // A join answered for an earlier region or client never touches the current card.
+      if (mounted.current && startedIn === generation.current) setJoinError(errorCodeOf(error));
     } finally {
-      if (mounted.current) setPending(false);
+      // Always settle the flag; a stale join leaves a newer join's flag alone.
+      if (mounted.current) setPending((current) => (startedIn === generation.current ? false : current));
     }
   }, [capacity, client, onJoined, pending]);
 
